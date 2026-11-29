@@ -113,6 +113,53 @@ test('on an application: a step’s own "Next" and a section’s "Add", never an
     assert.equal(accounts.submits(t), false, t);
 });
 
+test('checkout, payment and donation submit buttons are always blocked by submits() and denied()', () => {
+  const blocked = [
+    'Pay now',
+    'Pay $49.99',
+    'Pay £12.50',
+    'Pay €99.00',
+    'Pay USD 49.99',
+    'Pay with card',
+    'Place order',
+    'Place your order',
+    'Place my order',
+    'Complete order',
+    'Complete purchase',
+    'Buy now',
+    'Confirm and pay',
+    'Confirm & pay',
+    'Submit order',
+    'Authorize payment',
+    'Authorise payment',
+    'Checkout',
+    'Check out',
+    'Checkout now',
+    'Proceed to checkout',
+    'Complete checkout',
+    'Express checkout',
+    'Donate now',
+    'Donate $25',
+    'Donate £10',
+    'Complete donation',
+    'Finish and pay',
+    'Finish & pay',
+  ];
+  for (const text of blocked) {
+    assert.equal(accounts.submits(text), true, `submits(${text})`);
+    assert.equal(accounts.denied(text), true, `denied(${text})`);
+    assert.equal(accounts.intent(text), null, `intent(${text})`);
+    assert.equal(accounts.stepIntent(text), null, `stepIntent(${text})`);
+  }
+  // Existing sign-in, sign-up and step controls stay unaffected.
+  assert.equal(accounts.submits('Sign In'), false);
+  assert.equal(accounts.submits('Create Account'), false);
+  assert.equal(accounts.submits('Sign in to apply at Moody’s'), false);
+  assert.equal(accounts.submits('Finish Later'), false);
+  assert.equal(accounts.denied('Create Account'), false);
+  assert.equal(accounts.denied('Save and Continue'), false);
+});
+
 test('what a page says after a submit', () => {
   const exists = [
     'An account with this email address already exists. Sign in',

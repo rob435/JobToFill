@@ -4,7 +4,7 @@
  * Kept as plain JSON in storage.local "passwords" (like the AI keys, and in the backup file with them):
  *   { version: 1, defaultPassword, defaultCardId,
  *     credentials: [{ id, host, portal?, username, password, note, createdAt, updatedAt, previousPassword? }],
- *     cards: [{ id, label, name, number, expMonth, expYear, cvc }] }
+ *     cards: [{ id, label, name, number, expMonth, expYear, cvc, billingPostalCode }] }
  * Only the background hands them to a page: during a fill you started, on HTTPS, into visible fields.
  */
 (function (root) {
@@ -318,12 +318,23 @@
 
   const local = () => JTF.api.storage.local;
 
+  /** Normalise optional card fields so older saved cards carry billingPostalCode: ''. */
+  function normalizeCard(card) {
+    if (!card || typeof card !== 'object') return card;
+    const raw = card.billingPostalCode;
+    const billingPostalCode = typeof raw === 'string' || typeof raw === 'number' ? String(raw).trim() : '';
+    return Object.assign({}, card, { billingPostalCode });
+  }
+
   async function read() {
     const got = await local().get(KEY);
-    return JTF.util.mergeDefaults(got[KEY], emptyData());
+    const data = JTF.util.mergeDefaults(got[KEY], emptyData());
+    data.cards = (Array.isArray(data.cards) ? data.cards : []).map(normalizeCard);
+    return data;
   }
 
   async function write(data) {
+    if (data && Array.isArray(data.cards)) data.cards = data.cards.map(normalizeCard);
     await local().set({ [KEY]: data });
   }
 
@@ -359,9 +370,14 @@
     return matches[0] || null;
   }
 
-  function defaultCard(data) {
-    const cards = data.cards || [];
-    return cards.find((c) => c.id === data.defaultCardId) || cards[0] || null;
+  function defaultCard(data, cardId) {
+    const cards = (data && data.cards) || [];
+    const card =
+      (cardId && cards.find((c) => c.id === cardId)) ||
+      cards.find((c) => c.id === (data && data.defaultCardId)) ||
+      cards[0] ||
+      null;
+    return card ? normalizeCard(card) : null;
   }
 
   /* -------------------------------------------------- the old encrypted vault */
@@ -409,7 +425,7 @@
       }
       for (const c of old.cards || []) {
         if (!c || data.cards.some((x) => x.id === c.id || x.number === c.number)) continue;
-        data.cards.push(c);
+        data.cards.push(normalizeCard(c));
         added.cards++;
       }
       if (!data.cards.some((c) => c.id === data.defaultCardId))
@@ -472,6 +488,7 @@
     write,
     update,
     findCredential,
+    normalizeCard,
     defaultCard,
     legacy,
     importLegacy,

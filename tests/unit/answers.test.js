@@ -1167,3 +1167,188 @@ test('the rest of a long question goes with it as help, and still says what kind
     null,
   );
 });
+
+test('withheld: bare retail, SMS, WhatsApp and checkout-wallet opt-ins and card secrets never go under any setting', () => {
+  for (const [question, extra] of [
+    ['Email me with news and offers', { kind: 'checkbox' }],
+    ['Email me with news and offers', {}],
+    ['Text me with news and offers', { kind: 'checkbox' }],
+    ['Text me with news and offers', {}],
+    ['WhatsApp', { kind: 'radio', options: ['Yes', 'No'] }],
+    ['WhatsApp', {}],
+    ['SMS', { kind: 'radio', options: ['Yes', 'No'] }],
+    ['Save my info for faster checkout', { kind: 'checkbox' }],
+    ['Save my information for a faster checkout', {}],
+    ['Save this card for future purchases', { kind: 'checkbox' }],
+    ['I don’t want to receive emails about Mailchimp, related products, and feature updates', { kind: 'checkbox' }],
+    ['Can we stay in touch?', { kind: 'radio', options: ['Yes', 'No'] }],
+    ['Newsletter', { kind: 'checkbox' }],
+    ['Newsletter', { kind: 'radio', options: ['Yes', 'No'] }],
+    ['Communication preference', { kind: 'radio', options: ['Yes - I consent to receiving SMS text messages', 'No'] }],
+    ['Mobile phone', { kind: 'tel', section: 'Text offers', help: 'Stay up to date on exclusive discounts' }],
+  ]) {
+    assert.equal(A.withheld({ question, ...extra }, '', ALL), 'optin', `${question} (ALL)`);
+    assert.equal(A.withheld({ question, ...extra }, ''), 'optin', `${question} (default)`);
+    assert.equal(A.withheld({ question, ...extra }, ALL), 'optin', `${question} (2-arg allow)`);
+  }
+  for (const question of [
+    'CVC',
+    'Security code',
+    'Card security code',
+    'Credit card number',
+    'Bank routing number',
+    'Name on card',
+    'Passcode',
+  ]) {
+    assert.equal(A.withheld({ question, kind: 'text' }, 'CVC is 123', ALL), 'secret', question);
+    assert.equal(A.withheld({ question, kind: 'text' }, ALL), 'secret', `${question} (2-arg allow)`);
+  }
+  // 2-arg call withheld(item, aiSensitive) never mistakes the allow object for answer guidance.
+  assert.equal(
+    A.withheld({ question: 'Have you ever been convicted of a criminal offence?', kind: 'select' }, NONE),
+    'guidance',
+  );
+  assert.equal(
+    A.withheld({ question: 'Have you ever been convicted of a criminal offence?', kind: 'select' }, only('legal')),
+    null,
+  );
+  // Legitimate questions that merely mention words like "Newsletter" in referral options or "other roles" stay allowed.
+  assert.equal(
+    A.withheld(
+      { question: 'How did you hear about us?', kind: 'select', options: ['LinkedIn', 'Newsletter', 'Other'] },
+      '',
+    ),
+    null,
+  );
+  assert.equal(
+    A.withheld(
+      { question: 'Which other roles at Acme interest you?', kind: 'checkboxes', options: ['Trading', 'Quant'] },
+      '',
+    ),
+    null,
+  );
+  assert.equal(A.withheld({ question: 'What is your dietary requirement?', kind: 'text' }, ''), null);
+});
+
+test('general forms: checkout and account are hard-blocked; questionnaires require aiQuestionnaires opt-in', async () => {
+  const p = profile();
+  p.personal.organization = 'Northwind Labs';
+  p.customAnswers = [
+    { id: 'ca1', question: 'T-shirt size', answer: 'M', scope: 'any', host: '' },
+    { id: 'ca2', question: 'Dietary requirements', answer: 'Vegetarian', scope: 'any', host: '' },
+    { id: 'ca3', question: 'Internal team code', answer: 'ALPHA', scope: 'host', host: 'forms.northwind.example' },
+    { id: 'ca4', question: 'Other site secret code', answer: 'BETA', scope: 'host', host: 'other.example' },
+  ];
+  const items = [
+    { id: 'q1', question: 'What is your T-shirt size?', kind: 'select', options: ['S', 'M', 'L'] },
+    { id: 'q2', question: 'What is your favourite movie?', kind: 'text' },
+    { id: 'q3', question: 'Email me with news and offers', kind: 'checkbox' },
+    { id: 'q4', question: 'WhatsApp', kind: 'radio', options: ['Yes', 'No'] },
+    { id: 'q5', question: 'Save my info for faster checkout', kind: 'checkbox' },
+    { id: 'q6', question: 'Card number', kind: 'text' },
+    { id: 'q7', question: 'What is your gender?', kind: 'select', options: ['Male', 'Female'] },
+  ];
+
+  // 1. Checkout and account forms are hard-blocked even with aiQuestionnaires: true and ALL aiSensitive.
+  for (const formKind of ['checkout', 'account']) {
+    const mock = fakeChat({ answer: (q) => ({ id: q.id, answer: 'M' }) });
+    const out = await A.answer(
+      mock.chat,
+      { profile: p, formKind, settings: { aiAnswers: true, aiQuestionnaires: true, aiSensitive: ALL } },
+      items,
+    );
+    assert.equal(mock.calls.length, 0, `${formKind}: zero network calls`);
+    assert.deepEqual(out.answers, []);
+    assert.equal(out.calls, 0);
+    assert.equal(out.blocked, 'blocked-form-kind');
+    assert.equal(out.skipped.length, items.length);
+    assert.ok(out.skipped.every((s) => s.withheld === 'blocked-form-kind'));
+
+    // Also via answerBatch(questions, ctx).
+    const batchOut = await A.answerBatch(items, {
+      chat: mock.chat,
+      profile: p,
+      formKind,
+      settings: { aiQuestionnaires: true, aiSensitive: ALL },
+    });
+    assert.equal(mock.calls.length, 0, `${formKind} via answerBatch: zero calls`);
+    assert.deepEqual(batchOut.answers, []);
+    assert.equal(batchOut.blocked, 'blocked-form-kind');
+  }
+
+  // 2. Questionnaire and general forms require settings.aiQuestionnaires === true.
+  for (const formKind of ['questionnaire', 'general']) {
+    for (const settings of [undefined, {}, { aiQuestionnaires: false }, { aiQuestionnaires: 'true' }]) {
+      const mock = fakeChat({ answer: (q) => ({ id: q.id, answer: 'M' }) });
+      const out = await A.answerBatch(items, { chat: mock.chat, profile: p, formKind, settings });
+      assert.equal(mock.calls.length, 0, `${formKind} with ${JSON.stringify(settings)}: zero calls`);
+      assert.deepEqual(out.answers, []);
+      assert.equal(out.blocked, 'opt-in-required');
+      assert.ok(out.skipped.every((s) => s.withheld === 'opt-in-required'));
+    }
+  }
+
+  // 3. With aiQuestionnaires: true, uses generalSystemPrompt, includes matching saved answers only, and withholds sensitive/marketing/secret items.
+  const mock = fakeChat({
+    answer: (q) =>
+      /t-shirt/i.test(q.question) ? { id: q.id, answer: 'M', basis: 'material' } : { id: q.id, answer: '' },
+  });
+  const out = await A.answerBatch(items, {
+    chat: mock.chat,
+    profile: p,
+    formKind: 'questionnaire',
+    host: 'forms.northwind.example',
+    page: { title: 'Summit RSVP' },
+    settings: { aiQuestionnaires: true, aiSensitive: NONE },
+    today: CTX.today,
+  });
+  assert.equal(mock.calls.length, 1, 'one chat call, no essay audit needed');
+  const [{ system, last }] = mock.calls;
+  assert.equal(system, A.generalSystemPrompt({ name: 'Alex Morgan', lang: 'en-GB', allow: NONE }));
+  assert.match(system, /Use ONLY facts in the PERSON’S PROFILE, SAVED ANSWERS/);
+  assert.match(system, /Do NOT write job-application or cover-letter prose/);
+  assert.match(system, /return an empty string ""/);
+  assert.doesNotMatch(last, /^JOB:/m, 'no job framing on general forms');
+  assert.match(last, /SAVED ANSWERS/);
+  assert.match(last, /T-shirt size/);
+  assert.match(last, /ALPHA/, 'matching host-scoped saved answer included');
+  assert.doesNotMatch(last, /BETA/, 'other host-scoped saved answer excluded');
+  assert.doesNotMatch(
+    last,
+    /news and offers|WhatsApp|faster checkout|Card number|gender/i,
+    'withheld items never sent',
+  );
+
+  assert.deepEqual(
+    out.answers.map((a) => [a.id, a.value]),
+    [['q1', 'M']],
+  );
+  const bySkip = Object.fromEntries(out.skipped.map((s) => [s.id, s]));
+  assert.equal(bySkip.q2.withheld, undefined, 'empty "" returned by model becomes skipped');
+  assert.equal(bySkip.q3.withheld, 'optin');
+  assert.equal(bySkip.q4.withheld, 'optin');
+  assert.equal(bySkip.q5.withheld, 'optin');
+  assert.equal(bySkip.q6.withheld, 'secret');
+  assert.equal(bySkip.q7.withheld, 'eeo');
+
+  // 4. Even with aiSensitive: ALL on general forms, secrets and marketing opt-ins stay strictly withheld.
+  const allMock = fakeChat({ answer: (q) => ({ id: q.id, answer: '' }) });
+  const allOut = await A.answer(
+    allMock.chat,
+    { profile: p, formKind: 'general', settings: { aiQuestionnaires: true, aiSensitive: ALL }, today: CTX.today },
+    items,
+  );
+  assert.equal(allMock.calls.length, 1);
+  assert.doesNotMatch(allMock.calls[0].last, /news and offers|WhatsApp|faster checkout|Card number/i);
+  assert.equal(allOut.skipped.find((s) => s.id === 'q3').withheld, 'optin');
+  assert.equal(allOut.skipped.find((s) => s.id === 'q6').withheld, 'secret');
+
+  // 5. Explicit formKind: 'job' via answerBatch runs the exact unchanged job-app path (same SHA-256 systemPrompt).
+  const jobMock = fakeChat({ answer: (q) => ({ id: q.id, answer: 'Yes' }) });
+  await A.answerBatch(
+    [{ id: 'j1', question: 'Do you have practical Python experience?', kind: 'select', options: ['Yes', 'No'] }],
+    { chat: jobMock.chat, input: { profile: p, kit: {}, cvText: '', job: { company: 'Acme' } }, formKind: 'job' },
+  );
+  assert.equal(jobMock.calls.length, 1);
+  assert.equal(sha(jobMock.calls[0].system), '24d8df20b5265058e42902ae3f7abc687d35af7c59edaddc9d5fd79c8a605f1f');
+});

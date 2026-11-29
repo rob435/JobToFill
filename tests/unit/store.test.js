@@ -170,3 +170,143 @@ test('store: the Discover cache keeps the lists whole and checks per firm, the n
   await store.setDiscoverCache({ careers: { a: { at: 1 } } });
   assert.deepEqual((await chrome.storage.local.get('discoverCache')).discoverCache.listed, listed);
 });
+
+test('store: aiQuestionnaires is opt-in (off by default), coerced strictly, and travels in backups', async () => {
+  assert.equal(store.DEFAULT_SETTINGS.aiQuestionnaires, false);
+  assert.equal(store.DEFAULT_SETTINGS.revision, 2, 'revision is not bumped');
+  assert.equal((await store.getSettings()).aiQuestionnaires, false, 'fresh install');
+
+  // Settings saved before aiQuestionnaires existed, or with non-boolean junk, stay off.
+  await chrome.storage.local.set({ settings: { revision: 2, aiAnswers: true } });
+  assert.equal((await store.getSettings()).aiQuestionnaires, false);
+  await chrome.storage.local.set({ settings: { revision: 2, aiQuestionnaires: 'true' } });
+  assert.equal((await store.getSettings()).aiQuestionnaires, false);
+
+  await store.saveSettings({ aiQuestionnaires: 'yes' });
+  assert.equal((await store.getSettings()).aiQuestionnaires, false, 'non-boolean opt-in rejected');
+  await store.saveSettings({ aiQuestionnaires: true });
+  assert.equal((await store.getSettings()).aiQuestionnaires, true);
+
+  // Round-trips in backup files; older backups without the key default to false.
+  const exported = JSON.parse(JSON.stringify(await store.exportData()));
+  assert.equal(exported.settings.aiQuestionnaires, true);
+  installChrome();
+  await store.importData(exported);
+  assert.equal((await store.getSettings()).aiQuestionnaires, true);
+
+  delete exported.settings.aiQuestionnaires;
+  installChrome();
+  await store.importData(exported);
+  assert.equal((await store.getSettings()).aiQuestionnaires, false);
+});
+
+test('store: mergeLearned updates safe profile paths, ignores invalid/secret paths, and deduplicates custom answers', async () => {
+  const { profile } = await store.getActive();
+  const updated = await store.mergeLearned(profile.id, {
+    profilePatches: {
+      'personal.username': '  ada_lovelace  ',
+      'personal.displayName': 'Ada L.',
+      'billing.city': 'Oxford',
+      'billing.sameAsShipping': false,
+      'education.0.school': 'Imperial College London',
+      skills: 'Python, SQL',
+      // Invalid, empty, metadata and secret paths are ignored.
+      '': 'ignored',
+      '   ': 'ignored',
+      id: 'hacked',
+      name: 'Hacked',
+      customAnswers: 'not-an-array',
+      personal: 'not-an-object',
+      'personal.a.b': 'too-deep',
+      'education.99.school': 'out-of-range',
+      '__proto__.polluted': 'yes',
+      'constructor.prototype.polluted': 'yes',
+      'account.password': 'hunter2',
+      'cc.number': '4242424242424242',
+      'cc.cvc': '123',
+      'personal.password': 'secret',
+      'personal.iban': 'GB00',
+      'billing.cardNumber': '4242',
+      'contact.apiKey': 'sk-123',
+    },
+    customAnswers: [
+      { question: 'T-Shirt Size?', answer: 'M' },
+      { question: 'T-shirt size', answer: 'L', scope: 'host', host: 'Events.Example.COM', matchMode: 'exact' },
+      // Secret custom answers are never saved.
+      { question: 'Password', answer: 'hunter2' },
+      { question: 'Card number', answer: '4242 4242 4242 4242' },
+      { question: 'CVV', answer: '123' },
+      { question: 'IBAN', answer: 'GB00' },
+      // Blank question or answer ignored.
+      { question: '', answer: 'nope' },
+      { question: 'Dietary requirements', answer: '   ' },
+    ],
+  });
+
+  assert.equal(updated.id, profile.id);
+  assert.equal(updated.personal.username, 'ada_lovelace');
+  assert.equal(updated.personal.displayName, 'Ada L.');
+  assert.equal(updated.billing.city, 'Oxford');
+  assert.equal(updated.billing.sameAsShipping, false);
+  assert.equal(updated.education[0].school, 'Imperial College London');
+  assert.equal(updated.skills, 'Python, SQL');
+  assert.equal({}.polluted, undefined, 'no prototype pollution');
+  assert.equal(updated.personal.password, undefined);
+  assert.equal(updated.personal.iban, undefined);
+  assert.equal(updated.billing.cardNumber, undefined);
+  assert.equal(updated.contact.apiKey, undefined);
+  assert.equal(updated.account, undefined);
+  assert.equal(updated.cc, undefined);
+
+  assert.equal(updated.customAnswers.length, 2);
+  const [globalEntry, hostEntry] = updated.customAnswers;
+  assert.equal(globalEntry.question, 'T-Shirt Size?');
+  assert.equal(globalEntry.answer, 'M');
+  assert.equal(globalEntry.scope, 'any');
+  assert.equal(globalEntry.host, '');
+  assert.equal(globalEntry.matchMode, 'smart');
+  assert.equal(globalEntry.source, 'learned');
+  assert.match(globalEntry.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+
+  assert.equal(hostEntry.scope, 'host');
+  assert.equal(hostEntry.host, 'events.example.com');
+  assert.equal(hostEntry.matchMode, 'exact');
+  assert.equal(hostEntry.source, 'learned');
+
+  // Re-learning updates matching normalised question + scope + host in place (keeping id) and supports array patches.
+  const second = await store.mergeLearned(null, {
+    profilePatches: [{ path: 'address.city', value: 'London' }],
+    customAnswers: [
+      { question: 't-shirt size', value: 'XL', scope: 'any', host: 'ignored.example' },
+      { question: 'T-shirt size', answer: 'S', scope: 'host', host: 'events.example.com', matchMode: 'bogus' },
+      { question: 'Dietary requirements', answer: 'Vegetarian' },
+    ],
+  });
+  assert.equal(second.address.city, 'London');
+  assert.equal(second.customAnswers.length, 3);
+  const updatedGlobal = second.customAnswers.find((a) => a.id === globalEntry.id);
+  const updatedHost = second.customAnswers.find((a) => a.id === hostEntry.id);
+  assert.equal(updatedGlobal.answer, 'XL');
+  assert.equal(updatedGlobal.scope, 'any');
+  assert.equal(updatedGlobal.host, '');
+  assert.equal(updatedHost.answer, 'S');
+  assert.equal(updatedHost.matchMode, 'smart', 'unknown matchMode defaults to smart');
+
+  // Concurrent mergeLearned calls are serialised via exclusive() and do not drop each other.
+  await Promise.all([
+    store.mergeLearned(profile.id, {
+      profilePatches: { 'personal.firstName': 'Ada' },
+      customAnswers: [{ question: 'Time zone', answer: 'Europe/London' }],
+    }),
+    store.mergeLearned(profile.id, {
+      profilePatches: { 'personal.lastName': 'Lovelace' },
+      customAnswers: [{ question: 'Accessibility notes', answer: 'None' }],
+    }),
+  ]);
+  const finalProfile = (await store.getActive()).profile;
+  assert.equal(finalProfile.personal.firstName, 'Ada');
+  assert.equal(finalProfile.personal.lastName, 'Lovelace');
+  assert.equal(finalProfile.customAnswers.length, 5);
+
+  await assert.rejects(store.mergeLearned('does-not-exist', { profilePatches: { skills: 'C' } }), /Profile not found/);
+});

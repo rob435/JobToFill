@@ -57,6 +57,9 @@
     searchHistory: false,
     // Questions the rules leave empty are answered by the AI (when a key is set up) as part of each fill.
     aiAnswers: true,
+    // Opt-in: let the AI answer unfamiliar questions on general forms and questionnaires (never checkouts, cards or
+    // sign-ins).
+    aiQuestionnaires: false,
     // Questions the AI never sees unless switched on here (Settings › Cover letters & AI, answers.withheld): eeo
     // (diversity and social-mobility monitoring), consent (declarations, typed signatures, AI-use disclosures; never
     // marketing opt-ins), legal (government officials, criminal and regulatory history, sanctions, vetting and checks),
@@ -131,6 +134,7 @@
   /** Saved settings over the defaults, nested ones key by key (settings saved before a key existed get its default). */
   function withDefaults(saved) {
     const settings = Object.assign({}, DEFAULT_SETTINGS, saved || {});
+    settings.aiQuestionnaires = settings.aiQuestionnaires === true;
     settings.aiSensitive = aiSensitiveSettings(settings);
     settings.discoverAi = discoverAiSettings(settings);
     return settings;
@@ -177,6 +181,7 @@
     const settings = await getSettings();
     const sensitive = settings.aiSensitive;
     Object.assign(settings, patch);
+    if (patch && 'aiQuestionnaires' in patch) settings.aiQuestionnaires = patch.aiQuestionnaires === true;
     // { aiSensitive: { legal: true } } switches that one on and leaves the others as they were.
     if (patch && patch.aiSensitive)
       settings.aiSensitive = aiSensitiveSettings({ aiSensitive: { ...sensitive, ...patch.aiSensitive } });
@@ -214,6 +219,119 @@
   async function setActive(id) {
     return saveSettings({ activeProfileId: id });
   }
+
+  // Profile sections mergeLearned() may update; secrets (passwords, cards, bank details, tokens) are never written.
+  const LEARNABLE_SCALARS = new Set(['skills', 'languages', 'summary', 'coverLetter', 'extraDetails']);
+  const LEARNABLE_OBJECTS = new Set([
+    'personal',
+    'contact',
+    'address',
+    'billing',
+    'links',
+    'job',
+    'eeo',
+    'compliance',
+    'availability',
+  ]);
+  const LEARNABLE_LISTS = new Set(['education', 'experience']);
+  const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+  const SECRET_LEARNED =
+    /\b(password|passcode|secret|cvc2?|cvv2?|card number|card pan|credit card|debit card|payment card|security code|iban|sort code|routing number|account number|bank account|api key|auth token|access token|refresh token|otp|pin)\b/;
+  const MATCH_MODES = ['smart', 'exact', 'regex'];
+
+  /** Is `path` a safe profile path mergeLearned() may write to (never prototype keys or sensitive secrets)? */
+  function safeLearnedPath(path, profile) {
+    if (typeof path !== 'string') return '';
+    const trimmed = path.trim();
+    if (!trimmed) return '';
+    const parts = trimmed.split('.');
+    if (parts.some((k) => !/^[a-zA-Z0-9_-]+$/.test(k) || UNSAFE_KEYS.has(k))) return '';
+    if (SECRET_LEARNED.test(JTF.util.normalize(parts.join(' ')))) return '';
+    const root = parts[0];
+    if (LEARNABLE_SCALARS.has(root)) return parts.length === 1 ? trimmed : '';
+    if (LEARNABLE_OBJECTS.has(root)) return parts.length === 2 ? trimmed : '';
+    if (LEARNABLE_LISTS.has(root)) {
+      if (parts.length !== 3 || !/^\d+$/.test(parts[1])) return '';
+      const list = profile[root];
+      return Array.isArray(list) && Number(parts[1]) < list.length ? trimmed : '';
+    }
+    return '';
+  }
+
+  /** Deduplication key for saved custom answers: normalised question + scope + host. */
+  function customAnswerKey(entry) {
+    const scope = entry && entry.scope === 'host' ? 'host' : 'any';
+    const host =
+      scope === 'host'
+        ? String((entry && entry.host) || '')
+            .trim()
+            .toLowerCase()
+        : '';
+    return `${JTF.util.normalize((entry && entry.question) || '')}#${scope}#${host}`;
+  }
+
+  /**
+   * Apply confirmed learned edits (`profilePatches` as { path: value } or [{ path, value }], and `customAnswers`) to
+   * one profile in an exclusive read-modify-write. Ignores empty/invalid/secret paths and deduplicates custom answers
+   * by normalised question + scope + host.
+   */
+  const mergeLearned = exclusive(async function mergeLearned(profileId, learned) {
+    const { profiles, order, settings } = await loadAll();
+    const id = profileId || settings.activeProfileId;
+    const profile = profiles[id];
+    if (!profile) throw new Error('Profile not found.');
+    const { profilePatches, customAnswers } = learned || {};
+    const patchEntries = Array.isArray(profilePatches)
+      ? profilePatches.map((p) => (p && typeof p === 'object' ? [p.path, p.value] : ['', undefined]))
+      : profilePatches && typeof profilePatches === 'object'
+        ? Object.entries(profilePatches)
+        : [];
+    for (const [rawPath, rawValue] of patchEntries) {
+      const path = safeLearnedPath(rawPath, profile);
+      if (!path) continue;
+      if (typeof rawValue === 'boolean') JTF.util.setPath(profile, path, rawValue);
+      else if (typeof rawValue === 'number' && Number.isFinite(rawValue))
+        JTF.util.setPath(profile, path, String(rawValue));
+      else if (typeof rawValue === 'string' && rawValue.trim()) JTF.util.setPath(profile, path, rawValue.trim());
+    }
+    if (Array.isArray(customAnswers) && customAnswers.length) {
+      const list = Array.isArray(profile.customAnswers) ? profile.customAnswers : (profile.customAnswers = []);
+      const now = new Date().toISOString();
+      for (const item of customAnswers) {
+        if (!item || typeof item !== 'object') continue;
+        const question = String(item.question || '').trim();
+        const rawAnswer = item.answer != null ? item.answer : item.value;
+        const answer =
+          typeof rawAnswer === 'string' ? rawAnswer.trim() : rawAnswer == null ? '' : String(rawAnswer).trim();
+        if (!question || !answer) continue;
+        if (SECRET_LEARNED.test(JTF.util.normalize(question))) continue;
+        const rawHost = String(item.host || '')
+          .trim()
+          .toLowerCase();
+        const scope = item.scope === 'host' && rawHost ? 'host' : 'any';
+        const host = scope === 'host' ? rawHost : '';
+        const matchMode = MATCH_MODES.includes(item.matchMode) ? item.matchMode : 'smart';
+        const key = customAnswerKey({ question, scope, host });
+        const existing = list.find((x) => customAnswerKey(x) === key);
+        const record = {
+          id: (existing && existing.id) || item.id || JTF.util.uid(),
+          question,
+          answer,
+          scope,
+          host,
+          matchMode,
+          source: 'learned',
+          updatedAt: now,
+        };
+        if (existing) Object.assign(existing, record);
+        else list.push(record);
+      }
+    }
+    profiles[id] = profile;
+    if (!order.includes(id)) order.push(id);
+    await area().set({ profiles, profileOrder: order });
+    return profile;
+  });
 
   /* -------------------------------------------------------------- documents */
 
@@ -1017,6 +1135,7 @@
     getSettings,
     saveSettings,
     saveProfile,
+    mergeLearned,
     createProfile,
     deleteProfile,
     setActive,

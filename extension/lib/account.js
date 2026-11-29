@@ -16,10 +16,10 @@
   const JTF = (root.JTF = root.JTF || {});
   const norm = (s) => JTF.util.normalize(s);
 
-  // Never clicked, whatever else the text says: job applications, money, deleting, other sign-in services,
+  // Never clicked, whatever else the text says: job applications, money, donations, deleting, other sign-in services,
   // password resets, uploads, leaving.
   const NEVER =
-    /\b(apply|applying|application|applications|withdraw|delete|remove|pay|payment|purchase|buy|order|checkout|unsubscribe|deactivate|forgot|forgotten|reset|recover|google|linked ?in|facebook|apple|microsoft|indeed|git ?hub|twitter|yahoo|amazon|sso|single sign|saml|dropbox|drive|upload|cancel|decline|reject|log ?out|sign ?out|guest|skip)\b/;
+    /\b(apply|applying|application|applications|withdraw|delete|remove|pay|payment|purchase|buy|order|checkout|check out|donate|donating|donation|donations|unsubscribe|deactivate|forgot|forgotten|reset|recover|google|linked ?in|facebook|apple|microsoft|indeed|git ?hub|twitter|yahoo|amazon|sso|single sign|saml|dropbox|drive|upload|cancel|decline|reject|log ?out|sign ?out|guest|skip)\b/;
   // Allowed only as the one submit button of a pure sign-up or sign-in form.
   const ONLY_SUBMIT = /^(submit|send|save|done|ok|continue|next|proceed|finish|complete( registration)?|confirm)$/;
 
@@ -75,16 +75,19 @@
     /^(?:next|next step|next page|next section|save (?:and )?(?:continue|next|proceed)|save (?:and )?go to (?:the )?next (?:step|page)|continue to (?:the )?next (?:step|page|section)|go to (?:the )?next (?:step|page|section))$/;
   // A bare "Continue" or "Proceed": only on a page that shows it is one step of several (the content side checks).
   const NEXT_PLAIN = /^(?:continue|proceed)$/;
-  // Never on the way to the next step: anything that sends, finishes, agrees or pays.
-  const SENDS = /\b(?:submit|send|finish|complete|confirm|review|done|agree|accept|sign|pay|withdraw)\b/;
+  // Never on the way to the next step: anything that sends, finishes, agrees, pays, buys or donates.
+  const SENDS =
+    /\b(?:submit|send|finish|complete|confirm|review|done|agree|accept|sign|pay|payment|purchase|buy|order|checkout|donate|donation|withdraw)\b/;
   // A section's own "Add" for another entry: Workday's "Add" and "Add Another", Greenhouse's "+ Add another education",
   // iCIMS's "Add More (Education)" and "Add More (Professional Experience)", "Add another language".
   const ADD_ENTRY =
     /^add(?: another| more| new| an?)?(?: (?:professional experience|work experience|work history|employment history|experience|job|position|employment|role|education|school|degree|qualification|language|entry))?$/;
-  // What sends an application ("Submit", "Submit Application", "Send application", "Finish"): its last step. Not
-  // iCIMS's "Finish Later", which keeps the application to carry on with.
+  // What sends an application ("Submit", "Submit Application", "Send application", "Finish") or a purchase, payment or
+  // donation ("Pay now", "Pay $49.99", "Place your order", "Complete purchase", "Buy now", "Confirm & pay",
+  // "Authorize payment", "Checkout", "Donate now"): its last step. Not iCIMS's "Finish Later", which keeps the
+  // application to carry on with.
   const SUBMITS =
-    /^(?:submit|send|finish|complete)\b(?! later\b)|\bsubmit\b(?! later\b)|\bsend (?:my |your |the )?application\b|^apply(?: now)?$/;
+    /^(?:submit|send|finish|complete)\b(?! later\b)|\bsubmit\b(?! later\b)|\bsend (?:my |your |the )?application\b|^apply(?: now)?$|^pay$|\bpay (?:now|with card|by card|\d+|(?:usd|gbp|eur|cad|aud|chf|jpy|inr) \d+)\b|\b(?:confirm|finish|review|continue|approve) (?:and )?pay\b|\bplace (?:my |your |the )?order\b|\b(?:complete|confirm|finish) (?:my |your |the )?(?:order|purchase|payment|checkout|donation|transaction)\b|\bbuy(?: it)? now\b|^buy$|\bpurchase(?: now)?$|\bauthori[sz]e (?:my |your |the )?(?:payment|purchase|order|charge|card|transaction)\b|^(?:express |complete |proceed to |go to |continue to )?check ?out(?: now)?$|\bdonate(?: now| today)?$|^donate (?:now|\d+|(?:usd|gbp|eur|cad|aud|chf|jpy|inr) \d+)\b|\bmake (?:a |my |your )?donation\b/;
 
   /**
    * What clicking a control on an application would do, for the clicks allowed there: 'next' (a step's own "Next",
