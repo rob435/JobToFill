@@ -263,6 +263,38 @@ test('tightened JOB_TYPES: LinkedIn, Summary, or Job Title alone do not false-tr
   assert.equal(aiReveal.context.jobContext, true);
   const aiRevealNoTitle = matcher.plan(aiRevealDescs, p);
   assert.equal(aiRevealNoTitle.context.formKind, 'job');
+
+  // add-dialog.html: First Name, Last Name, LinkedIn, "Why do you want to work here?" under Work Experience
+  // counts as jobContext even without opts.title so addEntries() clicks the Education/Work Experience Add buttons.
+  const addDialogDescs = [
+    desc({ label: 'First Name', section: 'My Information', ancestors: 'application' }),
+    desc({ label: 'Last Name', section: 'My Information', ancestors: 'application' }),
+    desc({ label: 'LinkedIn profile', section: 'My Information', ancestors: 'application' }),
+    desc(
+      { label: 'Why do you want to work here?', section: 'Work Experience', ancestors: 'application' },
+      { kind: 'textarea' },
+    ),
+  ];
+  assert.equal(matcher.plan(addDialogDescs, p).context.jobContext, true);
+  assert.equal(matcher.plan(addDialogDescs, p, { title: 'Apply: Graduate Analyst – Careers' }).context.formKind, 'job');
+
+  // Workday My Information Step 1 ("How Did You Hear About Us?" with job-board options [LinkedIn, Job Board, ...])
+  // IS recognised as jobContext even without opts.title, while workshop [A friend, Instagram, Poster] stays questionnaire.
+  const wdStep1 = matcher.plan(
+    [
+      desc('First Name'),
+      desc('Last Name'),
+      desc('Email Address', { kind: 'email' }),
+      desc('Phone Number', { kind: 'tel' }),
+      desc('How Did You Hear About Us?', {
+        kind: 'select',
+        options: opts('LinkedIn', 'Job Board', 'Referral', 'Other'),
+      }),
+    ],
+    p,
+  );
+  assert.equal(wdStep1.context.formKind, 'job');
+  assert.equal(wdStep1.context.jobContext, true);
 });
 
 /* ----------------------------------------------------- 2. sectionScope, billing & otherPerson */
@@ -1000,6 +1032,10 @@ test('non-Workday/Greenhouse ATS fixes: Paylocity, Shopify, Ashby, Lever, Pinpoi
     ),
     3,
   );
+  // "Prefer not to say" must NEVER match "No" or "Yes" on a binary [Yes, No] EEO question (e.g. Workday DCS disability).
+  p.eeo.disability = 'Prefer not to say';
+  assert.equal(matcher.matchOption(opts('Select One', 'Yes', 'No'), fields.resolve('eeo.disability', p)), -1);
+  assert.equal(matcher.matchOption(opts('Yes', 'No', 'No answer'), fields.resolve('eeo.disability', p)), 2);
   assert.equal(
     matcher.matchOption(
       opts('Christian', 'Muslim', 'I do not belong to any religious community', 'Prefer not to say'),

@@ -24,7 +24,6 @@
     'I choose not to self-identify',
     'Not specified',
     'Undisclosed',
-    'No answer',
   ];
 
   /**
