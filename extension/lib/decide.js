@@ -22,7 +22,7 @@
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations and interview slots too: left for you when your profile can't tell.
   const NOT_FOR_AI =
-    /^(name\.|email$|phone|address\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary$|compliance\.sanctions$|job\.availability$)/;
+    /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary$|compliance\.sanctions$|job\.availability$)/;
   // Boxes the AI never writes in.
   const NO_AI_KINDS = new Set(['file', 'password', 'email', 'tel', 'url']);
   // "If other, please specify" after a diversity or password question belongs to it.
@@ -120,6 +120,10 @@
         // its own about your studies.
         entry: !!r.entry,
         part: r.part,
+        sectionScope: r.sectionScope || 'default',
+        inverted: !!r.inverted,
+        fieldSignup: r.signup,
+        hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,
         answer: r.answer,
         question: U.normalize(M().questionText(desc)),
@@ -169,11 +173,18 @@
    */
   function field(desc, r, profile, context, opts = {}) {
     const def = F().DEFS[r.type];
-    const ctx = contextOf(desc, r, context, opts.ctx);
+    const extraCtx =
+      r.mirrorOf != null && opts.mirrored !== undefined
+        ? Object.assign({}, opts.ctx, { mirrorValue: opts.mirrored })
+        : opts.ctx;
+    const ctx = contextOf(desc, r, context, extraCtx);
     if (def && def.file) return { action: F().uploadApplies(r.type, profile, ctx.question) ? 'upload' : 'skip' };
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     // An opt-in is yours to decide.
     if (def && def.leave) return { action: 'leave' };
+    // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.
+    if (r.mirrorOf != null && opts.mirrored !== undefined && r.type === 'account.passwordConfirm' && !opts.mirrored)
+      return { action: 'skip' };
     // "Please specify" after a list is for the answer the list didn't have: only once "Other" is its choice. "…or
     // write N/A if you selected another answer" (r.type 'na') is N/A until then, and yours to write after.
     if ((r.part === 'specify' || r.type === 'na') && opts.followed != null) {
@@ -367,7 +378,8 @@
   function shown(desc, v) {
     const p = picks(desc, v);
     if (p === null) return { text: M().formatForText(v, desc) || v.text || '' };
-    return { picked: p, text: p.map((i) => desc.options[i].text).join(' | ') };
+    const opts = desc.options || [];
+    return { picked: p, text: p.map((i) => (opts[i] ? opts[i].text : v.text || '')).join(' | ') };
   }
 
   /**
@@ -380,7 +392,7 @@
    * fill with the defaults) }.
    */
   function page(descs, profile, opts = {}) {
-    const { results, context } = M().plan(descs, profile);
+    const { results, context } = M().plan(descs, profile, opts.planOpts);
     const ctx = Object.assign({}, context, opts.context);
     const docs = opts.docs || {};
     const uploadTypes = new Set(
@@ -398,7 +410,13 @@
         const list = r.follows != null ? descs[r.follows] : null;
         const known = list && (list.options || []).length && out[r.follows];
         const followed = known ? out[r.follows].text || '' : null;
-        d = field(desc, r, profile, ctx, { ctx: { consents: !!opts.consents }, followed });
+        const mirrored =
+          r.mirrorOf != null && out[r.mirrorOf]
+            ? out[r.mirrorOf].action === 'fill'
+              ? out[r.mirrorOf].text || ''
+              : ''
+            : undefined;
+        d = field(desc, r, profile, ctx, { ctx: { consents: !!opts.consents }, followed, mirrored });
         entry.action = d.action;
         if (d.action === 'upload') {
           const carried = carriedBy(desc, r, profile, uploadTypes, (t) => !!docs[t]);

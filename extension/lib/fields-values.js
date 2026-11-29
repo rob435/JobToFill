@@ -10,6 +10,23 @@
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
 
+  // Common decline-to-answer phrasings so "Decline to answer" / "Prefer not to say" match Pinpoint, Rippling and ATS
+  // comboboxes that filter or label their decline option differently.
+  const DECLINE_CANDIDATES = [
+    'Prefer not to say',
+    'Decline to answer',
+    'Decline to self-identify',
+    'I do not wish to answer',
+    'I don’t wish to answer',
+    'Prefer not to answer',
+    'Prefer not to disclose',
+    'Rather not say',
+    'I choose not to self-identify',
+    'Not specified',
+    'Undisclosed',
+    'No answer',
+  ];
+
   /**
    * A resolved value. `text` is what goes into a text box; `candidates` are
    * alternative spellings for matching <select>/radio options; `canonical`
@@ -21,6 +38,7 @@
     const v = Object.assign({ text: t, kind: 'text' }, extra || {});
     if (!v.candidates) v.candidates = [t];
     if (v.canonical === undefined) v.canonical = JTF.matcher ? JTF.matcher.canonicalOf(t) : null;
+    if (v.canonical === 'decline') v.candidates = [...new Set([...v.candidates, ...DECLINE_CANDIDATES])];
     return v;
   }
 

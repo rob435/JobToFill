@@ -1903,7 +1903,7 @@ test('a SuccessFactors sign-up page is a sign-up page with a country-code box', 
     results.map((r) => r && r.type),
     [
       'email',
-      'email',
+      'email.confirm',
       'account.password',
       'account.passwordConfirm',
       'name.first',
@@ -1913,6 +1913,8 @@ test('a SuccessFactors sign-up page is a sign-up page with a country-code box', 
       'address.country',
     ],
   );
+  assert.equal(results[1].mirrorOf, 0);
+  assert.equal(results[3].mirrorOf, 2);
   assert.equal(context.signup, true);
   assert.equal(context.hasCountryCodeField, true);
   assert.equal(context.jobContext, false);

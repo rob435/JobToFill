@@ -172,10 +172,19 @@
     const personal = p.personal || {};
     const contact = p.contact || {};
     const address = p.address || {};
+    const billing = p.billing || {};
     const more = extra || {};
     // { source, label, word (needs EDGES), strict (also in serialized HTML), long (written answers) }
     const terms = [];
     const add = (source, label, flags) => source && terms.push(Object.assign({ source, label }, flags));
+
+    const delivery = clean(address.deliveryInstructions);
+    if (delivery.length >= MIN_SENTENCE) {
+      for (const s of sentences([delivery])) add(literal(s), '[delivery instructions]', { long: true, strict: true });
+      add(literal(delivery), '[delivery instructions]', { word: true, strict: true, long: true });
+    } else if (delivery.length >= 6) {
+      add(literal(delivery), '[delivery instructions]', { word: true, strict: true });
+    }
 
     for (const s of sentences([
       p.summary,
@@ -214,31 +223,71 @@
       const base = name.replace(/\.[a-z0-9]{1,5}$/i, '');
       if (base !== name && base.length >= 4 && /[\s_.\-\d]/.test(base)) add(literal(base), label, { word: true });
     }
-    for (const u of more.usernames || []) {
+    const usernames = [...(more.usernames || [])];
+    if (clean(personal.username).length >= 3) usernames.push(personal.username);
+    for (const u of usernames) {
       const name = clean(u);
-      if (name.length >= 3) add(`${BEFORE}${literal(name)}${AFTER}`, '[username]', { strict: true });
+      if (name.length >= 3) add(literal(name), '[username]', { word: true, strict: true });
+    }
+    const addCardPan = (raw) => {
+      const digits = String(raw || '').replace(/\D/g, '');
+      if (digits.length >= 13 && digits.length <= 19)
+        add(`(?<!\\d)${digits.split('').join('[\\s-]?')}(?!\\d)`, '[card]', { strict: true });
+    };
+    const addCardCvc = (raw) => {
+      const digits = String(raw || '').trim();
+      if (/^\d{3,4}$/.test(digits))
+        add(`(?<![\\p{L}\\p{N}_-])${exact(digits)}(?![\\p{L}\\p{N}_-])`, '[card]', { strict: true });
+    };
+    for (const c of more.cards || []) {
+      if (!c) continue;
+      addCardPan(c.number);
+      addCardCvc(c.cvc);
+      if (clean(c.billingPostalCode).length >= 3) {
+        const bp = clean(c.billingPostalCode).replace(/[\s-]+/g, '');
+        if (bp.length >= 3) add(Array.from(bp, escapeChar).join('[\\s-]?'), '[postcode]', { word: true, strict: true });
+      }
     }
     for (const s of more.secrets || []) {
       const secret = String(s || '');
-      if (secret.length >= 4)
+      const trimmed = secret.trim();
+      const digits = trimmed.replace(/[\s-]+/g, '');
+      if (/^\d{13,19}$/.test(digits) && /^[\d\s-]+$/.test(trimmed)) {
+        addCardPan(trimmed);
+      } else if (/^\d{3,4}$/.test(trimmed)) {
+        addCardCvc(trimmed);
+      } else if (secret.length >= 4) {
         add([...new Set([secret, escapeHtml(secret)])].map(exact).join('|'), '[password]', { strict: true });
+      }
     }
     add(phonePattern(contact.phone, contact.phoneCountryCode), '[phone]', { strict: true });
+    add(phonePattern(billing.phone, contact.phoneCountryCode), '[phone]', { strict: true });
     add(datePattern(personal.dob), '[date of birth]', { strict: true });
     if (clean(address.line1).length >= 3)
       add(`${literal(address.line1, '[\\s,]+')}\\.?`, '[address]', { word: true, strict: true });
     if (clean(address.line2).length >= 3)
       add(`${literal(address.line2, '[\\s,]+')}\\.?`, '[address line 2]', { word: true, strict: true });
-    const postcode = clean(address.postalCode).replace(/[\s-]+/g, '');
-    if (postcode.length >= 3)
-      add(Array.from(postcode, escapeChar).join('[\\s-]?'), '[postcode]', { word: true, strict: true });
+    if (clean(billing.line1).length >= 3)
+      add(`${literal(billing.line1, '[\\s,]+')}\\.?`, '[billing address]', { word: true, strict: true });
+    if (clean(billing.line2).length >= 3)
+      add(`${literal(billing.line2, '[\\s,]+')}\\.?`, '[billing address]', { word: true, strict: true });
+    for (const rawPc of [address.postalCode, billing.postalCode]) {
+      const postcode = clean(rawPc).replace(/[\s-]+/g, '');
+      if (postcode.length >= 3)
+        add(Array.from(postcode, escapeChar).join('[\\s-]?'), '[postcode]', { word: true, strict: true });
+    }
     for (const e of [...(p.experience || []).map((x) => x && x.company), p.job && p.job.currentCompany])
       for (const name of employerNames(e)) add(literal(name), '[employer]', { word: true });
+    for (const org of [personal.organization, address.organization, billing.organization])
+      for (const name of employerNames(org)) add(literal(name), '[organisation]', { word: true });
     const names = [
       [personal.firstName, '[first name]'],
       [personal.lastName, '[last name]'],
       [personal.middleName, '[middle name]'],
       [personal.preferredName, '[preferred name]'],
+      [personal.displayName, '[display name]'],
+      [billing.firstName, '[first name]'],
+      [billing.lastName, '[last name]'],
     ];
     for (const [value, label] of names) for (const part of nameParts(value)) add(literal(part), label, { word: true });
     for (const [handle, label] of handles) add(literal(handle), label, { word: true });

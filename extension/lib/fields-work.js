@@ -567,6 +567,8 @@
       get(p, ctx) {
         const answer = availableAnswer(p.job.startDate, ctx.question, ctx.today);
         if (answer) return answer;
+        // Never offer a raw date against a binary Yes/No question when no specific date was asked about.
+        if (CHOICE.includes(ctx.kind) && P.hasYesNoOptions({ options: ctx.options })) return null;
         // The earliest you can start: never an option that starts before it (matcher.bestDate).
         const v = dateVal(p.job.startDate, ctx.part, 9);
         return v && v.date ? Object.assign(v, { earliest: true }) : v;

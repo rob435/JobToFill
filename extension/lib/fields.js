@@ -25,6 +25,7 @@
   const P = (JTF.fieldParts = JTF.fieldParts || {});
   const {
     AUTOCOMPLETE,
+    CARD_HOST_RE,
     CHOICE,
     DEFAULT_KINDS,
     ETHNICITY_CHOICES,
@@ -32,6 +33,7 @@
     SANCTIONS_FOLLOW_UP,
     TEXTISH,
     TWO_SANCTIONED_PLACES,
+    billingResolve,
     blankCustomAnswer,
     blankEducation,
     blankExperience,
@@ -42,6 +44,8 @@
     eduLevelOf,
     entryLevels,
     gradeHeld,
+    hasCardHint,
+    hasSeparateBilling,
     isAcknowledgement,
     isOptIn,
     languageEntries,
@@ -66,7 +70,7 @@
 
   /** Types that only make sense on a job application; their presence switches on job context. */
   const JOB_TYPES =
-    /^(edu\.|exp\.title|exp\.description|job\.|eeo\.|file\.|links\.(linkedin|github|portfolio)|coverLetter|skills|summary)/;
+    /^(edu\.(?!school$)|exp\.(description|start|end|current|location|country|supervisor)|job\.(?!current(Company|Title)$)|eeo\.|compliance\.|file\.|coverLetter|skills)/;
 
   /** Types whose value is a date and that may be split into month / year / day boxes. */
   const DATE_TYPES = new Set([
@@ -135,11 +139,15 @@
     DEFS,
     RULES,
     AUTOCOMPLETE,
+    CARD_HOST_RE,
     JOB_TYPES,
     DATE_TYPES,
     KINDS: { TEXTISH, CHOICE, DEFAULT_KINDS },
     resolve,
     labelOf,
+    billingResolve,
+    hasCardHint,
+    hasSeparateBilling,
     workCountries,
     countriesAsked,
     followUpAnswer,

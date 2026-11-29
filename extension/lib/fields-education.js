@@ -476,6 +476,8 @@
     const n = `${year}${SUFFIX(year)}`;
     const word = ORDINALS[year - 1] || n;
     const extra = [];
+    const deg = JTF.matcher ? JTF.matcher.degreeGroup(U.normalize(((p.education || [])[0] || {}).degree || '')) : null;
+    if (deg === 'master' || deg === 'doctorate') extra.push('Graduate', 'Postgraduate');
     if (year === total) extra.push('Final year', 'Final', 'Senior');
     else if (year === total - 1) extra.push('Penultimate year', 'Penultimate');
     if (year === 1) extra.push('Freshman');
@@ -552,7 +554,8 @@
 
   // "Highest Education Obtained", "…qualification you hold": what you have finished. "…currently pursuing" is not.
   const HELD = /\b(obtained|held|hold|completed|attained|achieved|awarded|earned|gained)\b/;
-  const UNDER_WAY = /\b(pursuing|studying|current(ly)?|expected|will be|working towards|in progress)\b/;
+  const UNDER_WAY =
+    /\b(pursuing|studying|current(ly)?|expected|will be|working towards|in progress|upon graduation|when you graduate)\b|\bonce you\b.*\bgraduat/;
   const SOME_COLLEGE =
     /\bsome (college|university|uni)\b|\bcurrently (studying|enrolled)\b|\b(in progress|ongoing|working towards|studying towards)\b/;
 
@@ -826,6 +829,8 @@
     if (type === 'edu.equivalent') return qualsOf(q).some((x) => heldQuals(p).includes(x));
     // Northern Ireland's community background is yours to give, wherever you are applying.
     if (type === 'eeo.community') return true;
+    // Delivery instructions / order notes are optional: leave blank without flagging missing when unset.
+    if (type === 'address.deliveryInstructions') return true;
     // A block of the form's education or job entries past those your profile lists (the second and third that iCIMS
     // read from a CV of one degree and a school): yours to check, never filled in by the AI.
     const entries =
@@ -917,8 +922,35 @@
       get(p, ctx) {
         const i = ctx.index || 0;
         if (list === 'experience' && !ctx.jobContext) {
-          // A "Company" box on a checkout form is not your employer.
-          return key === 'company' && i === 0 ? val(p.address.organization) : null;
+          if (i !== 0) return null;
+          if (key === 'company') {
+            if (ctx.sectionScope === 'billing') return val(P.billingResolve(p, 'organization'));
+            if (ctx.checkoutContext || ctx.sectionScope === 'shipping') return val(p.address && p.address.organization);
+            const cur = currentJob(p);
+            if (ctx.accountContext) return val((p.personal && p.personal.organization) || (cur && cur.company));
+            if (ctx.questionnaireContext)
+              return val(
+                (p.personal && p.personal.organization) ||
+                  (cur && cur.company) ||
+                  (p.address && p.address.organization),
+              );
+            // General address form ("First name", "Company (optional)", "Address", "City"): never leak employer.
+            if (ctx.hasAddressFields)
+              return val((p.address && p.address.organization) || (p.personal && p.personal.organization));
+            return val(
+              (p.personal && p.personal.organization) || (cur && cur.company) || (p.address && p.address.organization),
+            );
+          }
+          if (
+            key === 'title' &&
+            !ctx.checkoutContext &&
+            ctx.sectionScope !== 'shipping' &&
+            ctx.sectionScope !== 'billing'
+          ) {
+            const cur = currentJob(p);
+            return cur ? val(cur.title) : null;
+          }
+          return null;
         }
         const { e, level } = entryAt(p, list, ctx);
         // No studies at the level asked: "…graduate (Master) GPA? Please indicate N/A if you do not have one.", and
@@ -945,7 +977,17 @@
           }
           const typical = key === 'endDate' ? 6 : 9;
           const raw = key === 'endDate' ? endAfterStart(e) : e[key];
-          const v = windowAnswer(raw, ctx.question, typical) || dateVal(raw, ctx.part, typical);
+          const win = windowAnswer(raw, ctx.question, typical);
+          if (win) return win;
+          // Never offer a raw date against a binary Yes/No question when no graduation date window was asked.
+          if (
+            list === 'education' &&
+            key === 'endDate' &&
+            CHOICE.includes(ctx.kind) &&
+            P.hasYesNoOptions({ options: ctx.options })
+          )
+            return null;
+          const v = dateVal(raw, ctx.part, typical);
           // PDT's "What is your anticipated graduation date?" [Fall 2027 | Spring 2028 | … | Other]: "Other" for a term
           // the list doesn't have.
           if (v && list === 'education' && CHOICE.includes(ctx.kind)) v.fallback = ['Other', 'Other (please specify)'];
