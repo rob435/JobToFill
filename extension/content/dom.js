@@ -6,7 +6,20 @@
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
-  const U = JTF.util;
+  // Defensive accessors: sandboxed/about:blank frames may run without util fully ready or on a torn-down realm.
+  const normalize = (s) =>
+    JTF.util && typeof JTF.util.normalize === 'function'
+      ? JTF.util.normalize(s)
+      : String(s || '')
+          .toLowerCase()
+          .trim();
+  const cleanLabel = (s, max) =>
+    JTF.util && typeof JTF.util.cleanLabel === 'function'
+      ? JTF.util.cleanLabel(s, max)
+      : String(s || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, max || 300);
 
   // Toggle buttons: Ashby's Yes/No, and Oracle Recruiting Cloud's multiple-choice pills, a <ul role="list"> of
   // <li><button aria-pressed> that carry no aria-pressed at all until one is picked.
@@ -19,8 +32,14 @@
   // A date typed in parts that aren't inputs: MUI X's and React Aria's date fields show "MM" "DD" "YYYY" as
   // role="spinbutton" spans (contenteditable) in a role="group" that carries the question.
   const SEGMENT = '[role="spinbutton"]:not(input)';
-  const CONTROL_SELECTOR = `input, select, textarea, [role="combobox"], [aria-haspopup="listbox"], ${ARIA_CHOICE}, ${SEGMENT}, ${EDITOR}`;
-  const COUNTED_SELECTOR = `input:not([type="hidden"]), select, textarea, [role="combobox"], [aria-haspopup="listbox"], ${ARIA_CHOICE}, ${SEGMENT}, ${EDITOR}`;
+  // Google Forms' focusable dropdown triggers (role="listbox" tabindex="0"), never tabindex="-1" open menus;
+  // intl-tel-input's phone country picker buttons (Workable, Teamtailor).
+  const EXTRA_COMBO =
+    '[role="listbox"][tabindex="0"], button.iti__selected-country, .iti__selected-country[role="combobox"], .iti__selected-flag[role="combobox"]';
+  const CONTROL_SELECTOR = `input, select, textarea, [role="combobox"], [aria-haspopup="listbox"], ${EXTRA_COMBO}, ${ARIA_CHOICE}, ${SEGMENT}, ${EDITOR}`;
+  const COUNTED_SELECTOR = `input:not([type="hidden"]), select, textarea, [role="combobox"], [aria-haspopup="listbox"], ${EXTRA_COMBO}, ${ARIA_CHOICE}, ${SEGMENT}, ${EDITOR}`;
+  const INTERACTIVE_SELECTOR =
+    'input:not([type="hidden"]), select, textarea, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="textbox"], [role="radio"], [role="checkbox"], [role="switch"], [aria-haspopup="listbox"], button.iti__selected-country';
   const SKIP_INPUT_TYPES = new Set([
     'hidden',
     'submit',
@@ -73,6 +92,13 @@
   // What a dropdown shows before a choice ("Select an option", "Choose one…"), never a question that starts the same
   // way ("Select your college/university/school * Please search via full name or acronym…").
   const placeholderish = (t) => PLACEHOLDERISH.test(t) && t.split(/\s+/).length <= 4;
+  // Generic placeholder aria-labels (Rippling's "Select", "Select...", "Search", "textbox") that name no question.
+  const GENERIC_ARIA =
+    /^(please )?(select|choose|pick|search|type to search|start typing|filter|textbox|combobox|listbox|dropdown|input|menu)( (one|an? (option|item|answer|value|response|choice)|options?|from (the )?(list|options)|here))?$/;
+  const isGenericAria = (t) => {
+    const n = normalize(t).replace(/ (required|optional)$/, '');
+    return !!n && GENERIC_ARIA.test(n);
+  };
   // A drop zone's instructions ("Click to upload or drag and drop here", "PDF, max 5MB") say nothing about
   // what the upload is for: the label is further out.
   const UPLOAD_WORDS = new Set(
@@ -83,9 +109,118 @@
   // "Upload either DOC, DOCX, RTF, PDF, or TXT file types (1MB max)" (Phenom), "Choose File* No file selected" and
   // "file-input" (BambooHR), "from Device" (CharlieHR's source menu) are boilerplate too.
   const isUploadBoilerplate = (t) =>
-    U.normalize(t)
+    normalize(t)
       .split(' ')
       .every((w) => !w || UPLOAD_WORDS.has(w) || /^\d+(mb|kb|gb)?$/.test(w));
+
+  /* --------------------------------------------------- shadow DOM & cache */
+
+  // Per-scan memoization context (created in collect(), discarded in finally): eliminates O(N²) layout queries and
+  // repeated ancestor/label sweeps without retaining stale DOM state across scans.
+  let scanCache = null;
+  // Last open shadow roots observed per document, so queryAllDeep outside collect() stays fast on shadowless pages.
+  const docShadowRoots = new WeakMap();
+
+  /** One step up the tree, crossing open shadow root boundaries back to the host element. */
+  function parentOf(n) {
+    if (!n) return null;
+    if (n.parentElement) return n.parentElement;
+    const p = n.parentNode;
+    return p && p.host ? p.host : null;
+  }
+
+  /** Like Element#closest, but keeps climbing out through open shadow roots to light-DOM ancestors. */
+  function closestAcross(el, selector) {
+    let n = el;
+    while (n && n.nodeType === 1) {
+      if (typeof n.closest === 'function') {
+        const hit = n.closest(selector);
+        if (hit) return hit;
+        const r = n.getRootNode && n.getRootNode();
+        n = r && r.host ? r.host : null;
+      } else {
+        if (n.matches && n.matches(selector)) return n;
+        n = parentOf(n);
+      }
+    }
+    return null;
+  }
+
+  /** Does `anc` contain `node`, even when `node` sits inside one or more open shadow roots under `anc`? */
+  function containsAcross(anc, node) {
+    if (!anc || !node) return false;
+    if (anc.contains && anc.contains(node)) return true;
+    for (let n = node; n; n = parentOf(n)) {
+      if (n === anc) return true;
+      if (anc.contains && n.nodeType === 1 && anc.contains(n)) return true;
+    }
+    return false;
+  }
+
+  /** querySelectorAll across `rootNode` and any open shadow roots beneath it. */
+  function queryAllDeep(rootNode, selector) {
+    if (!rootNode || !rootNode.querySelectorAll) return [];
+    const out = Array.from(rootNode.querySelectorAll(selector));
+    const doc = rootNode.ownerDocument || rootNode;
+    // Fast path during a scan when the document has no shadow roots at all.
+    if (scanCache && !scanCache.hasShadow) return out;
+    if (rootNode === doc && !scanCache) {
+      const known = docShadowRoots.get(doc);
+      if (known && !known.size) return out;
+    }
+    if (!doc || typeof doc.createTreeWalker !== 'function') return out;
+    try {
+      const walker = doc.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.shadowRoot) out.push(...queryAllDeep(n.shadowRoot, selector));
+      }
+    } catch (err) {
+      /* detached or non-traversable root */
+    }
+    return out;
+  }
+
+  const bodyOf = (node) => {
+    const doc = node && (node.ownerDocument || (node.nodeType === 9 ? node : null));
+    return (doc && (doc.body || doc.documentElement)) || null;
+  };
+
+  function getStyle(el) {
+    if (!el || el.nodeType !== 1) return null;
+    if (scanCache && scanCache.style.has(el)) return scanCache.style.get(el);
+    const win = el.ownerDocument && el.ownerDocument.defaultView;
+    const style = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
+    if (scanCache) scanCache.style.set(el, style);
+    return style;
+  }
+
+  function getRect(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    if (scanCache && scanCache.rect.has(el)) return scanCache.rect.get(el);
+    const rect = el.getBoundingClientRect();
+    if (scanCache) scanCache.rect.set(el, rect);
+    return rect;
+  }
+
+  /** Fast single-selector check for whether a frame has any interactive form controls (used by background frame filter). */
+  function hasInteractiveControls(doc) {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    if (!d || !d.documentElement || typeof d.querySelector !== 'function') return false;
+    try {
+      if (d.querySelector(INTERACTIVE_SELECTOR)) return true;
+      const rootEl = d.body || d.documentElement;
+      if (rootEl && typeof d.createTreeWalker === 'function') {
+        const walker = d.createTreeWalker(rootEl, NodeFilter.SHOW_ELEMENT);
+        let seen = 0;
+        for (let n = walker.nextNode(); n && seen < 500; n = walker.nextNode(), seen++) {
+          if (n.shadowRoot && n.shadowRoot.querySelector(INTERACTIVE_SELECTOR)) return true;
+        }
+      }
+    } catch (err) {
+      return false;
+    }
+    return false;
+  }
 
   /** The root of a rich-text editor: editable itself, inside nothing editable (its paragraphs are not fields). */
   function isEditor(el) {
@@ -101,19 +236,33 @@
   function isVisible(el, opts) {
     if (!el || !el.isConnected) return false;
     const checkOpacity = !(opts && opts.ignoreOpacity);
+    const bucket = scanCache ? (checkOpacity ? scanCache.visible : scanCache.visibleIgnoreOpacity) : null;
+    if (bucket && bucket.has(el)) return bucket.get(el);
+    let vis = true;
     if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity, checkVisibilityCSS: true }))
-      return false;
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return false;
-    const win = el.ownerDocument.defaultView;
-    // Parked far off-screen: a honeypot or a hidden harvesting field.
-    if (rect.right + win.scrollX < 0 || rect.bottom + win.scrollY < 0) return false;
-    const style = win.getComputedStyle(el);
-    if (style.visibility === 'hidden' || style.display === 'none') return false;
-    if (checkOpacity && parseFloat(style.opacity) === 0) return false;
-    // Clipped down to nothing: the "visually hidden" 1px <select> a dropdown widget keeps for the form (Tom Select).
-    if (style.clip === 'rect(0px, 0px, 0px, 0px)' || /^inset\((50|100)%/.test(style.clipPath)) return false;
-    return true;
+      vis = false;
+    if (vis) {
+      const rect = getRect(el);
+      if (!rect || rect.width < 1 || rect.height < 1) vis = false;
+      else {
+        const win = el.ownerDocument && el.ownerDocument.defaultView;
+        const sx = (win && win.scrollX) || 0;
+        const sy = (win && win.scrollY) || 0;
+        // Parked far off-screen: a honeypot or a hidden harvesting field.
+        if (rect.right + sx < 0 || rect.bottom + sy < 0) vis = false;
+      }
+    }
+    if (vis) {
+      const style = getStyle(el);
+      if (style) {
+        if (style.visibility === 'hidden' || style.display === 'none') vis = false;
+        else if (checkOpacity && parseFloat(style.opacity) === 0) vis = false;
+        // Clipped down to nothing: the "visually hidden" 1px <select> a dropdown widget keeps for the form (Tom Select).
+        else if (style.clip === 'rect(0px, 0px, 0px, 0px)' || /^inset\((50|100)%/.test(style.clipPath)) vis = false;
+      }
+    }
+    if (bucket) bucket.set(el, vis);
+    return vis;
   }
 
   /**
@@ -130,8 +279,14 @@
   // What an open dialog or menu shows over the page, which Radix and MUI leave aria-hidden behind it.
   const OVERLAY =
     'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]';
-  // During collect(): each aria-hidden wrapper's verdict, worked out once per scan.
-  let idleMemo = null;
+
+  function visibleOverlays(doc) {
+    if (!doc || !doc.querySelectorAll) return [];
+    if (scanCache && scanCache.overlays.has(doc)) return scanCache.overlays.get(doc);
+    const list = Array.from(doc.querySelectorAll(OVERLAY)).filter((o) => isVisible(o));
+    if (scanCache) scanCache.overlays.set(doc, list);
+    return list;
+  }
 
   /**
    * aria-hidden="true" around a form while nothing is open over it says nothing about the fields: Meta Careers keeps
@@ -139,21 +294,19 @@
    * field or two (a honeypot's wrapper, a widget's shim), or the page behind a dialog or menu open outside it, hides.
    */
   function idleWrapper(a) {
-    if (idleMemo && idleMemo.has(a)) return idleMemo.get(a);
+    if (scanCache && scanCache.idle.has(a)) return scanCache.idle.get(a);
+    const overlays = visibleOverlays(a.ownerDocument);
     const idle =
       a.querySelectorAll(COUNTED_SELECTOR).length >= 3 &&
-      !Array.from(a.ownerDocument.querySelectorAll(OVERLAY)).some(
-        (o) => !a.contains(o) && !o.contains(a) && isVisible(o),
-      );
-    if (idleMemo) idleMemo.set(a, idle);
+      !overlays.some((o) => !containsAcross(a, o) && !containsAcross(o, a));
+    if (scanCache) scanCache.idle.set(a, idle);
     return idle;
   }
 
   /** Hidden from assistive technology by aria-hidden="true" on it or around it, other than by an idle wrapper. */
   function ariaHidden(el) {
     const HIDDEN = '[aria-hidden="true"]';
-    for (let a = el.closest(HIDDEN); a; a = a.parentElement && a.parentElement.closest(HIDDEN))
-      if (!idleWrapper(a)) return true;
+    for (let a = closestAcross(el, HIDDEN); a; a = closestAcross(parentOf(a), HIDDEN)) if (!idleWrapper(a)) return true;
     return false;
   }
 
@@ -168,13 +321,14 @@
    */
   function showsSecret(el) {
     if (!isVisible(el)) return false;
-    const rect = el.getBoundingClientRect();
-    if (rect.width < SECRET_MIN_PX || rect.height < SECRET_MIN_PX) return false;
-    const win = el.ownerDocument.defaultView;
-    if (win.innerWidth < SECRET_MIN_PX || win.innerHeight < SECRET_MIN_PX) return false;
+    const rect = getRect(el);
+    if (!rect || rect.width < SECRET_MIN_PX || rect.height < SECRET_MIN_PX) return false;
+    const win = el.ownerDocument && el.ownerDocument.defaultView;
+    if (!win || win.innerWidth < SECRET_MIN_PX || win.innerHeight < SECRET_MIN_PX) return false;
     let opacity = 1;
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement || (n.getRootNode() && n.getRootNode().host)) {
-      const own = parseFloat(win.getComputedStyle(n).opacity);
+    for (let n = el; n && n.nodeType === 1; n = parentOf(n)) {
+      const style = getStyle(n);
+      const own = style ? parseFloat(style.opacity) : 1;
       if (Number.isFinite(own)) opacity *= own;
     }
     return opacity >= SECRET_MIN_OPACITY;
@@ -269,7 +423,7 @@
    */
   function listsChoices(native) {
     const real = Array.from(native.options).filter(
-      (o) => o.value !== '' && !JTF.matcher.isPlaceholder(U.normalize(o.text)),
+      (o) => o.value !== '' && !JTF.matcher.isPlaceholder(normalize(o.text)),
     );
     return real.length > 1;
   }
@@ -295,25 +449,101 @@
     return null;
   }
 
+  /**
+   * A backing <input type="text"> a dropdown button keeps directly beside itself in the same wrapper to hold the
+   * selected value for the form (Workday Canvas Kit Select on LBG f24/f25: <button aria-haspopup="listbox"> +
+   * <input type="text">): unlabelled, no ARIA role of its own, never a separate field.
+   */
+  function isCompanionInput(c) {
+    if (!c || c.localName !== 'input') return false;
+    if ((c.getAttribute('type') || 'text').toLowerCase() !== 'text') return false;
+    if (c.getAttribute('role') || c.hasAttribute('aria-haspopup') || c.hasAttribute('aria-autocomplete')) return false;
+    const p = c.parentElement;
+    if (!p || p.localName === 'form' || p.localName === 'fieldset') return false;
+    const face = Array.from(p.children).find((sib) => sib !== c && sib.matches && sib.matches(WIDGET_FACE));
+    if (!face) return false;
+    if (c.getAttribute('placeholder') || c.getAttribute('aria-label') || c.getAttribute('aria-labelledby'))
+      return false;
+    if (labelsOf(c).length) return false;
+    const hasOwnName = !!c.name && c.name !== face.getAttribute('name');
+    const hasOwnId = !!c.id && c.id !== face.id && !c.id.startsWith(face.id + '-');
+    if (hasOwnName && hasOwnId) return false;
+    return true;
+  }
+
+  /**
+   * An empty decorative icon shim rendered beside a real native radio/checkbox (Jobvite AngularJS's
+   * <i class="icon" role="radio"> right before <input type="radio">): no label or text of its own, never a real
+   * <button> ARIA widget (Radix RadioGroup / Ashby Checkbox) whose hidden native input has aria-hidden/tabindex=-1.
+   */
+  function isAriaIconShim(c) {
+    if (!c || (c.localName !== 'i' && c.localName !== 'span') || !c.matches || !c.matches(ARIA_CHOICE)) return false;
+    const role = c.getAttribute('role');
+    if (role !== 'radio' && role !== 'checkbox') return false;
+    if (c.getAttribute('aria-label') || c.getAttribute('aria-labelledby') || textOf(c)) return false;
+    const r = c.id && c.getRootNode && c.getRootNode();
+    if (r && labelsForId(r, c.id).length) return false;
+    const sel = `input[type="${role}"]:not([aria-hidden="true"])`;
+    for (let p = c.parentElement, i = 0; p && i < 2; p = p.parentElement, i++) {
+      const real = p.querySelector(sel);
+      if (real && real.getAttribute('tabindex') !== '-1') return true;
+    }
+    return false;
+  }
+
   /** The hidden native <select> the widget `el` belongs to stands in for (see isStandIn), if any. */
   function standsFor(el) {
     if (!el || el.localName === 'select') return null;
-    const body = el.ownerDocument.body;
-    for (let node = el, depth = 0; node && node !== body && depth < 6; node = node.parentElement, depth++) {
+    if (scanCache && scanCache.standsFor.has(el)) return scanCache.standsFor.get(el);
+    let found = null;
+    const body = bodyOf(el);
+    for (let node = el, depth = 0; node && node !== body && depth < 6; node = parentOf(node), depth++) {
       // Climbed out of the widget: its container holds other fields.
       if (depth > 0) {
         const others = Array.from(node.querySelectorAll(COUNTED_SELECTOR)).some(
-          (c) => c !== el && !el.contains(c) && !c.contains(el) && !isStandIn(c) && isVisible(c),
+          (c) =>
+            c !== el &&
+            !containsAcross(el, c) &&
+            !containsAcross(c, el) &&
+            !isStandIn(c) &&
+            !isCompanionInput(c) &&
+            isVisible(c),
         );
-        if (others) return null;
+        if (others) break;
       }
       const inner = Array.from(node.querySelectorAll('select')).find(isStandIn);
-      if (inner) return inner;
+      if (inner) {
+        found = inner;
+        break;
+      }
       // The widget comes right after the <select> it replaces (a bare box after one is just the next field).
       const prev = node.previousElementSibling;
-      if (prev && (depth > 0 || el.getAttribute('role') === 'combobox') && isStandIn(prev)) return prev;
+      if (prev && (depth > 0 || el.getAttribute('role') === 'combobox') && isStandIn(prev)) {
+        found = prev;
+        break;
+      }
     }
-    return null;
+    if (scanCache) scanCache.standsFor.set(el, found);
+    return found;
+  }
+
+  /** Pre-indexed <label for="id"> lookup (O(1) during collect(), fallback querySelectorAll outside). */
+  function labelsForId(rootNode, id) {
+    if (!rootNode || !id) return [];
+    if (scanCache) {
+      const byRoot = scanCache.labelMap.get(rootNode);
+      return (byRoot && byRoot.get(id)) || [];
+    }
+    return rootNode.querySelectorAll ? Array.from(rootNode.querySelectorAll(`label[for="${CSS.escape(id)}"]`)) : [];
+  }
+
+  function idCountIn(rootNode, id) {
+    if (!rootNode || !id) return 0;
+    if (scanCache) {
+      const byRoot = scanCache.idCounts.get(rootNode);
+      return (byRoot && byRoot.get(id)) || 0;
+    }
+    return rootNode.querySelectorAll ? rootNode.querySelectorAll(`[id="${CSS.escape(id)}"]`).length : 0;
   }
 
   function labelsOf(el) {
@@ -321,19 +551,37 @@
     try {
       list = el.labels ? Array.from(el.labels) : [];
     } catch (err) {
-      return [];
+      list = [];
     }
     // Two boxes sharing an id (Dayforce's "Import Resume" box and its "Resume Upload" box below): a <label for> names
     // the one it sits beside, not whichever comes first in the page.
-    const root = el.id && el.getRootNode();
-    if (!root || !root.querySelectorAll || root.querySelectorAll(`[id="${CSS.escape(el.id)}"]`).length < 2) return list;
-    const named = Array.from(root.querySelectorAll(`label[for="${CSS.escape(el.id)}"]`));
-    return [...new Set([...list, ...named])].filter((l) => l.contains(el) || beside(l, el));
+    const rootNode = el.id && el.getRootNode && el.getRootNode();
+    if (rootNode && idCountIn(rootNode, el.id) >= 2) {
+      const named = labelsForId(rootNode, el.id);
+      list = [...new Set([...list, ...named])].filter((l) => containsAcross(l, el) || beside(l, el));
+    } else if (!list.length && el.id && rootNode) {
+      // Non-labelable elements (div[role="combobox"], custom elements) can still be targeted by <label for="id">.
+      const named = labelsForId(rootNode, el.id);
+      if (named.length) list = named;
+    }
+    if (!list.length && el.closest) {
+      const wrap = el.closest('label');
+      if (wrap && (!wrap.getAttribute('for') || (el.id && wrap.getAttribute('for') === el.id))) {
+        const first = wrap.querySelector('input:not([type="hidden"]), select, textarea');
+        if (!first || first === el) list = [wrap];
+      }
+    }
+    // Web component wrapper (<label for="wc"> + <my-input id="wc">#shadow<input>): inherit host's <label for>.
+    if (!list.length && el.getRootNode) {
+      const r = el.getRootNode();
+      if (r && r.host && countedIn(r).length <= 1) return labelsOf(r.host);
+    }
+    return list;
   }
 
   /** Does `a` sit beside `b`: within a few levels of a container that holds both? */
   function beside(a, b) {
-    for (let x = a.parentElement, i = 0; x && i < 5; x = x.parentElement, i++) if (x.contains(b)) return true;
+    for (let x = parentOf(a), i = 0; x && i < 5; x = parentOf(x), i++) if (containsAcross(x, b)) return true;
     return false;
   }
 
@@ -359,17 +607,19 @@
 
   function textOf(node, skip) {
     if (!node) return '';
-    if (node.nodeType === 3) return node.nodeValue.replace(/\s+/g, ' ').trim();
-    const doc = node.ownerDocument || document;
-    const walker = doc.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode(n) {
-        if (n.nodeType === 3) return NodeFilter.FILTER_ACCEPT;
-        return unread(n, skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
-      },
-    });
+    if (node.nodeType === 3) return (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+    if (!skip && scanCache && node.nodeType === 1 && scanCache.text.has(node)) return scanCache.text.get(node);
     let out = '';
-    for (let t = walker.nextNode(); t; t = walker.nextNode()) out += t.nodeValue + ' ';
-    return out.replace(/\s+/g, ' ').trim();
+    const walk = (n) => {
+      for (let c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) out += (c.nodeValue || '') + ' ';
+        else if (c.nodeType === 1 && !unread(c, skip)) walk(c);
+      }
+    };
+    walk(node);
+    const result = out.replace(/\s+/g, ' ').trim();
+    if (!skip && scanCache && node.nodeType === 1) scanCache.text.set(node, result);
+    return result;
   }
 
   // What starts a line of its own in a rich-text label.
@@ -394,13 +644,13 @@
       }
     };
     walk(node);
-    return lines.map((t) => U.cleanLabel(t, 2000)).filter(Boolean);
+    return lines.map((t) => cleanLabel(t, 2000)).filter(Boolean);
   }
 
   /** Not display: none nor visibility: hidden (whatever its size). */
   function shown(node) {
-    const style = node.ownerDocument.defaultView.getComputedStyle(node);
-    return style.display !== 'none' && style.visibility !== 'hidden';
+    const style = getStyle(node);
+    return !style || (style.display !== 'none' && style.visibility !== 'hidden');
   }
 
   /**
@@ -408,18 +658,26 @@
    * screen readers only (a 1px clipped "Select an option").
    */
   function visibleText(node) {
-    const win = node.ownerDocument.defaultView;
-    return textOf(node, (n) => {
-      const style = win.getComputedStyle(n);
+    if (!node) return '';
+    if (scanCache && node.nodeType === 1 && scanCache.visibleText.has(node)) return scanCache.visibleText.get(node);
+    const out = textOf(node, (n) => {
+      const style = getStyle(n);
+      if (!style) return false;
       if (style.display === 'none' || style.visibility === 'hidden') return true;
-      const rect = n.getBoundingClientRect();
-      return rect.width <= 1 && rect.height <= 1 && style.overflow === 'hidden';
+      const rect = getRect(n);
+      return !!rect && rect.width <= 1 && rect.height <= 1 && style.overflow === 'hidden';
     });
+    if (scanCache && node.nodeType === 1) scanCache.visibleText.set(node, out);
+    return out;
   }
 
   function byId(el, id) {
-    const rootNode = el.getRootNode();
-    return (rootNode.getElementById && rootNode.getElementById(id)) || el.ownerDocument.getElementById(id);
+    if (!el || !id) return null;
+    for (let r = el.getRootNode && el.getRootNode(); r; r = r.host && r.host.getRootNode && r.host.getRootNode()) {
+      const hit = r.getElementById && r.getElementById(id);
+      if (hit) return hit;
+    }
+    return (el.ownerDocument && el.ownerDocument.getElementById && el.ownerDocument.getElementById(id)) || null;
   }
 
   /**
@@ -435,14 +693,25 @@
     const notes = [];
     for (const id of (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)) {
       const ref = byId(el, id);
-      if (!ref || ref === el || (outside && el.contains(ref)) || isStatus(ref)) continue;
+      if (!ref || ref === el || (outside && containsAcross(el, ref)) || isStatus(ref)) continue;
       // A note hidden from view that the label points at too (Microsoft Forms' "Single line text." after each
       // question) only counts when nothing else names the field.
       (ref.getAttribute('aria-hidden') === 'true' ? notes : parts).push(textOf(ref));
     }
     if (!parts.some(Boolean)) parts.push(...notes);
-    if (!parts.some(Boolean)) for (const l of labelsOf(el)) if (!machineLabel(l, el)) parts.push(textOf(l));
-    return U.cleanLabel(parts.filter(Boolean).join(' '));
+    const fromAria = cleanLabel(parts.filter(Boolean).join(' '));
+    // Weak aria-labelledby ("Select One", "Select") must not shadow a real <label for>.
+    if (!fromAria || isGenericAria(fromAria)) {
+      const fromLabels = [];
+      for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(textOf(l));
+      const joined = cleanLabel(fromLabels.filter(Boolean).join(' '));
+      if (joined && (!fromAria || !isGenericAria(joined))) return joined;
+    }
+    if (fromAria) return fromAria;
+    // Single control inside an open shadow root: inherit host's aria-labelledby if present.
+    const r = el.getRootNode && el.getRootNode();
+    if (r && r.host && countedIn(r).length <= 1) return explicitLabel(r.host, outside);
+    return '';
   }
 
   /**
@@ -451,8 +720,8 @@
    */
   function machineLabel(l, el) {
     const hidden = l.hidden || (l.style && l.style.display === 'none');
-    const text = U.normalize(l.textContent);
-    return hidden && !!text && [el.name, el.id].some((n) => n && U.normalize(n) === text);
+    const text = normalize(l.textContent);
+    return hidden && !!text && [el.name, el.id].some((n) => n && normalize(n) === text);
   }
 
   /**
@@ -460,13 +729,15 @@
    * begin full time employment?" over two chosen selects): the text before the group they make.
    */
   function datePartsQuestion(el) {
-    let group = el.parentElement;
-    for (let i = 0; group && i < 6 && countedIn(group).length < 2; i++) group = group.parentElement;
-    if (!group || group === el.ownerDocument.body || countedIn(group).length > 3) return '';
-    for (let node = group, i = 0; node && i < 3; node = node.parentElement, i++) {
+    const body = bodyOf(el);
+    let group = parentOf(el);
+    for (let i = 0; group && i < 6 && countedIn(group).length < 2; i++) group = parentOf(group);
+    if (!group || group === body || countedIn(group).length > 3) return '';
+    for (let node = group, i = 0; node && i < 3; node = parentOf(node), i++) {
       const t = previousText(node);
       if (t) return t;
-      if (!node.parentElement || countedIn(node.parentElement).length > countedIn(group).length) break;
+      const p = parentOf(node);
+      if (!p || countedIn(p).length > countedIn(group).length) break;
     }
     return '';
   }
@@ -474,11 +745,11 @@
   function nextText(el) {
     let sib = el.nextSibling;
     for (let i = 0; sib && i < 3; i++, sib = sib.nextSibling) {
-      if (sib.nodeType === 3 && sib.nodeValue.trim()) return U.cleanLabel(sib.nodeValue);
+      if (sib.nodeType === 3 && sib.nodeValue.trim()) return cleanLabel(sib.nodeValue);
       if (sib.nodeType === 1) {
         if (sib.matches(CONTROL_SELECTOR)) return '';
         const t = textOf(sib);
-        if (t) return U.cleanLabel(t);
+        if (t) return cleanLabel(t);
       }
     }
     return '';
@@ -489,11 +760,11 @@
     for (let i = 0; sib && i < 4; i++, sib = sib.previousSibling) {
       if (sib.nodeType === 3) {
         const t = sib.nodeValue.trim();
-        if (t) return U.cleanLabel(t, 200);
+        if (t) return cleanLabel(t, 200);
       } else if (sib.nodeType === 1) {
         if (sib.matches(CONTROL_SELECTOR) || sib.querySelector(CONTROL_SELECTOR)) return '';
         const t = textOf(sib);
-        if (t) return U.cleanLabel(t, 200);
+        if (t) return cleanLabel(t, 200);
       }
     }
     return '';
@@ -513,8 +784,8 @@
     const el = field.el;
     const members = field.members || [el];
     if (members.some((m) => m.required || m.getAttribute('aria-required') === 'true')) return true;
-    if (el.closest && el.closest('[aria-required="true"]')) return true;
-    const group = el.closest && el.closest('fieldset, [role="radiogroup"], [role="group"]');
+    if (closestAcross(el, '[aria-required="true"]')) return true;
+    const group = closestAcross(el, 'fieldset, [role="radiogroup"], [role="group"], [role="list"]');
     // A radio's or checkbox's own label is an option ("A*"), not its question.
     const labels = field.kind === 'radio' || field.kind === 'checkboxes' ? [] : [...labelsOf(el)];
     for (const owner of [el, group].filter(Boolean)) {
@@ -523,7 +794,7 @@
         if (l) labels.push(l);
       }
     }
-    const legend = group && group.querySelector(':scope > legend');
+    const legend = group && group.localName === 'fieldset' && group.querySelector(':scope > legend');
     if (legend) labels.push(legend);
     return labels.some(
       (l) =>
@@ -533,20 +804,28 @@
     );
   }
 
-  /** Hidden helper inputs (react-select's required shim, the checkbox behind ARIA buttons) aren't fields. */
+  const hasRealAriaChoice = (parent) =>
+    !!parent && Array.from(parent.querySelectorAll(ARIA_CHOICE)).some((a) => !isAriaIconShim(a));
+
+  /** Hidden helper inputs (react-select's required shim, Workday's backing input, Jobvite icon shims) aren't fields. */
   function isShim(c) {
     // The hidden <select> behind a dropdown widget is the widget's, not a field beside it.
     if (c.localName === 'select') return isStandIn(c);
-    if (c.localName !== 'input') return false;
+    if (c.localName !== 'input') return isAriaIconShim(c);
     if (c.getAttribute('aria-hidden') === 'true') return true;
-    return c.tabIndex < 0 && !!c.parentElement && !!c.parentElement.querySelector(ARIA_CHOICE);
+    if (isCompanionInput(c)) return true;
+    const ti = c.getAttribute('tabindex');
+    const negTab = ti != null ? parseInt(ti, 10) < 0 : c.tabIndex < 0;
+    return negTab && hasRealAriaChoice(c.parentElement);
   }
 
   function foreignControls(container, members) {
     let n = 0;
-    for (const c of container.querySelectorAll(COUNTED_SELECTOR)) {
-      if (members.has(c) || isShim(c)) continue;
-      if ([...members].some((m) => m.contains(c) || c.contains(m))) continue;
+    const list = countedIn(container);
+    const memberArr = [...members];
+    for (const c of list) {
+      if (members.has(c)) continue;
+      if (memberArr.some((m) => containsAcross(m, c) || containsAcross(c, m))) continue;
       n++;
     }
     return n;
@@ -568,70 +847,177 @@
     return text && box.getAttribute('title') === text ? { box, text } : null;
   }
 
+  /** Column and/or row <th> headers for a control sitting inside a table cell (matrix grids, tabular HR forms). */
+  function tableHeaders(el) {
+    const td = closestAcross(el, 'td, th');
+    const tr = td && td.parentElement && td.parentElement.localName === 'tr' ? td.parentElement : null;
+    const table = tr && tr.closest && tr.closest('table');
+    if (!td || !tr || !table) return { col: '', row: '' };
+    const cellsOf = (r) =>
+      Array.from(r.cells || r.children || []).filter((c) => c.localName === 'td' || c.localName === 'th');
+    const rowCells = cellsOf(tr);
+    let colIdx = 0;
+    for (const cell of rowCells) {
+      if (cell === td) break;
+      colIdx += Number(cell.colSpan || cell.getAttribute('colspan')) || 1;
+    }
+    let col = '';
+    const theadRows = table.querySelectorAll('thead tr');
+    const firstRow = table.querySelector('tr');
+    const headRow = (theadRows.length && theadRows[theadRows.length - 1]) || (firstRow !== tr ? firstRow : null);
+    if (headRow) {
+      let at = 0;
+      const inThead = !!theadRows.length;
+      for (const cell of cellsOf(headRow)) {
+        const span = Number(cell.colSpan || cell.getAttribute('colspan')) || 1;
+        if (at <= colIdx && colIdx < at + span) {
+          if (cell.localName === 'th' || inThead) col = cleanLabel(textOf(cell), 160);
+          break;
+        }
+        at += span;
+      }
+    }
+    let row = '';
+    const first = rowCells[0];
+    if (
+      first &&
+      first !== td &&
+      (first.localName === 'th' || (!first.querySelector(CONTROL_SELECTOR) && colIdx > 0)) &&
+      !first.querySelector(CONTROL_SELECTOR)
+    ) {
+      row = cleanLabel(textOf(first), 200);
+    }
+    return { col, row };
+  }
+
+  // Shortcut key badges rendered beside radio options (Tally's "A", "B", "C" / "1 2 3 4"): never a question.
+  const isKeyBadges = (t) => {
+    const s = String(t || '').trim();
+    if (!s) return false;
+    const parts = s.split(/\s+/);
+    return parts.length >= 2 && parts.length <= 20 && parts.every((p) => /^[a-z0-9][.)]?$/i.test(p));
+  };
+
+  function memberLabelSet(members) {
+    const out = new Set();
+    for (const m of members) for (const l of labelsOf(m)) out.add(l);
+    return out;
+  }
+
   /**
    * Label for a control without a proper <label>: walk up to the largest
    * ancestor that contains no other control and use its text, else the text
    * just before it. Labels belonging to `members` (radio options) are ignored.
    */
-  function contextLabel(start, members) {
+  function contextLabel(start, members, skipNode) {
     // What a dropdown shows as its choice ("Italy") is its value, not its label.
     const shown = members.size === 1 ? shownValue(start) : null;
+    const memberLabels = memberLabelSet(members);
     const skip = (n) =>
-      members.has(n) || (n.localName === 'label' && n.control && members.has(n.control)) || (shown && n === shown.box);
+      n === skipNode ||
+      members.has(n) ||
+      memberLabels.has(n) ||
+      (n.localName === 'label' && n.control && members.has(n.control)) ||
+      (shown && n === shown.box);
+    const body = bodyOf(start);
     let node = start;
     let boilerplate = '';
     for (let depth = 0; depth < 6; depth++) {
-      const parent = node.parentElement;
-      if (!parent || parent === node.ownerDocument.body) break;
-      if (foreignControls(parent, members) > 0) return previousText(node) || boilerplate;
+      const parent = parentOf(node);
+      if (!parent || parent === body) break;
+      if (foreignControls(parent, members) > 0) {
+        const prev = previousText(node);
+        if (prev && !isKeyBadges(prev)) return prev;
+        if (members.size === 1) {
+          const th = tableHeaders(start);
+          if (th.col) return th.col;
+          if (th.row) return th.row;
+        }
+        return boilerplate;
+      }
       const t = shown && parent === shown.box ? '' : textOf(parent, skip);
-      if (t && !placeholderish(t)) {
-        if (!isUploadBoilerplate(t)) return U.cleanLabel(t, 200);
-        boilerplate = boilerplate || U.cleanLabel(t, 200);
+      if (t && !placeholderish(t) && !isKeyBadges(t)) {
+        if (!isUploadBoilerplate(t)) return cleanLabel(t, 200);
+        boilerplate = boilerplate || cleanLabel(t, 200);
       }
       node = parent;
     }
-    return previousText(node) || boilerplate;
+    const prev = previousText(node);
+    if (prev && !isKeyBadges(prev)) return prev;
+    if (members.size === 1) {
+      const th = tableHeaders(start);
+      if (th.col) return th.col;
+      if (th.row) return th.row;
+    }
+    return boilerplate;
   }
 
   function commonAncestor(nodes) {
-    let a = nodes[0].parentElement;
-    while (a && !nodes.every((n) => a.contains(n))) a = a.parentElement;
+    let a = parentOf(nodes[0]);
+    while (a && !nodes.every((n) => containsAcross(a, n))) a = parentOf(a);
     return a;
+  }
+
+  /** True when `own` contains nothing beyond the group's option texts or single-character key badges (Tally, Rippling). */
+  function onlyOptionNoise(own, members) {
+    if (!own) return true;
+    if (isKeyBadges(own)) return true;
+    const normOwn = normalize(own);
+    if (!normOwn) return true;
+    const optTexts = members.map((m) => normalize(optionLabel(m))).filter(Boolean);
+    if (normOwn === normalize(optTexts.join(' '))) return true;
+    let rem = ` ${normOwn} `;
+    for (const opt of optTexts.slice().sort((a, b) => b.length - a.length)) {
+      if (opt) rem = rem.replace(` ${opt} `, ' ');
+    }
+    rem = rem.trim();
+    return !rem || isKeyBadges(rem);
   }
 
   function groupQuestion(members) {
     const first = members[0];
-    // A list of toggles names its question too (Oracle's pills: <ul role="list" aria-label="Do any of…">).
-    const group = first.closest('[role="radiogroup"], [role="group"], [role="list"][aria-label]');
-    if (group && members.every((m) => group.contains(m))) {
+    // A list of toggles or Google Forms' role="list" checkboxes names its question via aria-labelledby / aria-label.
+    const group = closestAcross(first, '[role="radiogroup"], [role="group"], [role="list"]');
+    if (group && members.every((m) => containsAcross(group, m))) {
       const l = explicitLabel(group) || group.getAttribute('aria-label');
-      if (l) return U.cleanLabel(l);
+      if (l && !isGenericAria(l)) return cleanLabel(l);
     }
     const set = new Set(members);
     // A <label for> naming the group's own container (Ant Design's Form.Item over a Radio.Group or Checkbox.Group).
-    for (let a = members.length > 1 ? commonAncestor(members) : null, i = 0; a && i < 3; a = a.parentElement, i++) {
+    for (let a = members.length > 1 ? commonAncestor(members) : null, i = 0; a && i < 3; a = parentOf(a), i++) {
       const t = containerLabel(a);
       if (t && foreignControls(a, set) === 0) return t;
     }
     // A fieldset around just this group; one around a whole page section ("3. Questions") is not the question.
-    const fieldset = first.closest('fieldset');
-    if (fieldset && members.every((m) => fieldset.contains(m)) && foreignControls(fieldset, set) === 0) {
+    const fieldset = closestAcross(first, 'fieldset');
+    if (fieldset && members.every((m) => containsAcross(fieldset, m)) && foreignControls(fieldset, set) === 0) {
       const t = fieldsetTitle(fieldset);
-      if (t) return U.cleanLabel(t);
+      if (t) return cleanLabel(t);
+    }
+    // Matrix table row: all radios/checkboxes sit in cells of one <tr> whose leading <th> is the question.
+    const tr = closestAcross(first, 'tr');
+    if (tr && members.length > 1 && members.every((m) => containsAcross(tr, m)) && foreignControls(tr, set) === 0) {
+      const th = tableHeaders(first);
+      if (th.row) return th.row;
     }
     const start = members.length > 1 ? commonAncestor(members) : first;
     if (!start) return '';
-    const skip = (n) => set.has(n) || (n.localName === 'label' && n.control && set.has(n.control));
+    const memberLabels = memberLabelSet(members);
+    const skip = (n) =>
+      set.has(n) || memberLabels.has(n) || (n.localName === 'label' && n.control && set.has(n.control));
     // A container that starts with its question (see questionFirst): that, without the options after it.
-    if (members.length > 1 && questionFirst(start)) return U.cleanLabel(textOf(start.firstElementChild), 300);
+    if (members.length > 1 && questionFirst(start)) return cleanLabel(textOf(start.firstElementChild), 300);
+    let skipOptionsBox = null;
     if (members.length > 1 && foreignControls(start, set) === 0) {
-      // Text inside the group container that is not an option label, e.g. a heading.
+      // Text inside the group container that is not an option label, e.g. a heading (skip Tally key badges "A B C"
+      // and Rippling option spans that aren't wrapped in <label for>).
       const own = textOf(start, skip);
-      const optionText = members.map(optionLabel).join(' ');
-      if (own && U.normalize(own) !== U.normalize(optionText)) return U.cleanLabel(own, 200);
+      if (own && !onlyOptionNoise(own, members)) return cleanLabel(own, 200);
+      skipOptionsBox = start;
     }
-    return contextLabel(start, set);
+    // Tally / Rippling: when `start` held only options/key badges, climb while skipping `start` so option spans
+    // and "A B C" badges never shadow the real question above (without skipping a <label> to steal a section <legend>).
+    return contextLabel(start, set, skipOptionsBox);
   }
 
   /** A fieldset's question: its <legend>, or a leading label or heading that is not an option's label. */
@@ -651,21 +1037,17 @@
   function optionLabel(el) {
     const own = el.localName === 'input' ? '' : textOf(el);
     // The visible <label for> ("Yes") over an aria-labelledby that repeats the question ("Do you have… yes").
-    const visible = U.cleanLabel(
+    const visible = cleanLabel(
       labelsOf(el)
         .map((l) => textOf(l))
         .join(' '),
     );
-    return (
-      visible ||
-      explicitLabel(el) ||
-      el.getAttribute('aria-label') ||
-      own ||
-      nextText(el) ||
-      wrapperText(el) ||
-      el.value ||
-      ''
-    );
+    const base =
+      visible || explicitLabel(el) || el.getAttribute('aria-label') || own || nextText(el) || wrapperText(el);
+    if (base) return base;
+    // Matrix table cell: the column <th> header names the option ("Never", "Sometimes", "Often").
+    const th = tableHeaders(el);
+    return th.col || el.value || '';
   }
 
   /**
@@ -673,9 +1055,9 @@
    * "<span><span class="MuiCheckbox-root"><input></span>3.51 to 3.99</span>" (Aluna's GPA bands).
    */
   function wrapperText(el) {
-    for (let a = el.parentElement, i = 0; a && i < 3; a = a.parentElement, i++) {
+    for (let a = parentOf(el), i = 0; a && i < 3; a = parentOf(a), i++) {
       if (countedIn(a).some((c) => c !== el)) return '';
-      const t = U.cleanLabel(textOf(a), 200);
+      const t = cleanLabel(textOf(a), 200);
       if (t) return t.length <= 120 ? t : '';
     }
     return '';
@@ -711,7 +1093,7 @@
     for (let node = el, depth = 0; node && depth < 3; node = node.parentElement, depth++) {
       if (node !== el && node.contains(label)) return '';
       for (let c = node.previousElementSibling; c; c = c.previousElementSibling) {
-        if (c === label || c.contains(label)) return U.cleanLabel(parts.reverse().join(' '), 200);
+        if (c === label || c.contains(label)) return cleanLabel(parts.reverse().join(' '), 200);
         if (c.matches(CONTROL_SELECTOR) || c.querySelector(CONTROL_SELECTOR)) return '';
         if (!SKIP_TEXT_TAGS.has(c.localName) && shown(c)) parts.push(visibleText(c));
       }
@@ -725,23 +1107,37 @@
    * question above a lone "Acknowledge/Confirm" checkbox. Big sections don't count.
    */
   function groupLabel(el) {
-    const group = el.closest('fieldset, [role="group"], [role="radiogroup"]');
-    if (!group || group.querySelectorAll(COUNTED_SELECTOR).length > 4) return '';
+    const group = closestAcross(el, 'fieldset, [role="group"], [role="radiogroup"]');
+    if (!group || countedIn(group).length > 4) return '';
     let t = '';
     if (group.localName === 'fieldset') t = fieldsetTitle(group);
     if (!t) t = explicitLabel(group) || group.getAttribute('aria-label') || '';
-    return U.cleanLabel(t, 200);
+    return cleanLabel(t, 200);
   }
 
-  const countedIn = (node) => Array.from(node.querySelectorAll(COUNTED_SELECTOR)).filter((c) => !isShim(c));
+  function countedIn(node) {
+    if (!node || !node.querySelectorAll) return [];
+    if (scanCache && scanCache.controlCount.has(node)) return scanCache.controlCount.get(node);
+    const raw =
+      scanCache && !scanCache.hasShadow
+        ? Array.from(node.querySelectorAll(COUNTED_SELECTOR))
+        : queryAllDeep(node, COUNTED_SELECTOR);
+    const list = raw.filter((c) => !isShim(c));
+    if (scanCache) scanCache.controlCount.set(node, list);
+    return list;
+  }
 
   const isPicker = (c) =>
-    c.localName === 'select' || c.getAttribute('role') === 'combobox' || c.hasAttribute('aria-haspopup');
+    c.localName === 'select' ||
+    c.getAttribute('role') === 'combobox' ||
+    c.hasAttribute('aria-haspopup') ||
+    (c.matches && c.matches(EXTRA_COMBO));
 
-  // A picker's label that names no answer on its own: Meta Careers' "Code" beside its "Phone number" box.
-  const BARE_LABEL = /^(code|prefix)$/;
+  // A picker's label that names no answer on its own: Meta Careers' "Code" beside its "Phone number" box, or
+  // Rippling's phone country picker labelled "Search".
+  const BARE_LABEL = /^(code|prefix|search|select|country code)$/;
   const bareLabel = (c) =>
-    isPicker(c) && BARE_LABEL.test(U.normalize(explicitLabel(c) || c.getAttribute('aria-label') || ''));
+    isPicker(c) && BARE_LABEL.test(normalize(explicitLabel(c) || c.getAttribute('aria-label') || ''));
 
   /**
    * The label over a picker and a box side by side, neither of them labelled (or the picker only "Code"), that
@@ -749,22 +1145,35 @@
    * points at neither; Meta Careers'), a currency and an amount. The text just before the pair, looking out until
    * other fields start.
    */
-  function clusterLabel(el) {
-    let cluster = el.parentElement;
-    for (let i = 0; cluster && i < 6 && countedIn(cluster).length < 2; i++) cluster = cluster.parentElement;
-    if (!cluster || cluster === el.ownerDocument.body) return '';
+  function clusterInfo(el) {
+    const body = bodyOf(el);
+    let cluster = parentOf(el);
+    for (let i = 0; cluster && i < 6 && countedIn(cluster).length < 2; i++) cluster = parentOf(cluster);
+    if (!cluster || cluster === body) return null;
     const members = countedIn(cluster);
-    if (members.length !== 2 || members.filter(isPicker).length !== 1) return '';
-    if (!bareLabel(el) && members.some((c) => explicitLabel(c) || c.getAttribute('aria-label'))) return '';
+    if (members.length !== 2 || members.filter(isPicker).length !== 1) return null;
+    const realLabel = (c) => {
+      const t = explicitLabel(c) || c.getAttribute('aria-label') || '';
+      return t && !isGenericAria(t) ? t : '';
+    };
+    if (!bareLabel(el) && members.some(realLabel)) return null;
     let node = cluster;
     for (let i = 0; i < 5; i++) {
       const t = previousText(node);
-      if (t) return t;
-      const parent = node.parentElement;
-      if (!parent || parent === el.ownerDocument.body || countedIn(parent).length > members.length) break;
+      if (t) return { label: t, partner: members.find((m) => m !== el) || null };
+      const parent = parentOf(node);
+      if (!parent || parent === body || countedIn(parent).length > members.length) break;
       node = parent;
     }
-    return '';
+    return null;
+  }
+
+  /** True when `el` is an unlabelled picker paired right beside a phone box under a "Phone" label (Rippling). */
+  function isPhoneCodePartner(partner, group) {
+    if (!partner || partner.localName !== 'input') return false;
+    const type = (partner.getAttribute('type') || 'text').toLowerCase();
+    const hints = `${partner.getAttribute('placeholder') || ''} ${partner.getAttribute('name') || ''} ${group || ''}`;
+    return type === 'tel' || /\b(phone|mobile|telephone|tel)\b/i.test(hints);
   }
 
   // What a dropdown says before a choice that names no question: "Select one", "Please select", "Choose an option".
@@ -779,7 +1188,8 @@
    */
   function headingBefore(el) {
     const me = new Set([el]);
-    for (let node = el, i = 0; node && node !== el.ownerDocument.body && i < 8; node = node.parentElement, i++) {
+    const body = bodyOf(el);
+    for (let node = el, i = 0; node && node !== body && i < 8; node = parentOf(node), i++) {
       const notes = [];
       for (let block = node.previousElementSibling, k = 0; block && k < 3; block = block.previousElementSibling, k++) {
         if (block.matches(CONTROL_SELECTOR) || block.querySelector(CONTROL_SELECTOR)) return null;
@@ -790,11 +1200,12 @@
         }
         const head = textOf(heading);
         const all = textOf(block);
-        const question = U.cleanLabel(head.replace(/^\d{1,3}\s*[.)]\s+/, ''), 300);
-        const help = U.cleanLabel([all.slice(all.indexOf(head) + head.length), ...notes].join(' '), 300);
+        const question = cleanLabel(head.replace(/^\d{1,3}\s*[.)]\s+/, ''), 300);
+        const help = cleanLabel([all.slice(all.indexOf(head) + head.length), ...notes].join(' '), 300);
         return question ? { question, help, block } : null;
       }
-      if (node.parentElement && foreignControls(node.parentElement, me) > 0) return null;
+      const p = parentOf(node);
+      if (p && foreignControls(p, me) > 0) return null;
     }
     return null;
   }
@@ -807,10 +1218,12 @@
    * fields too, or has no legend.
    */
   function legendAsked(el) {
-    const block = el.closest('fieldset, [role="group"], [role="radiogroup"]');
+    const block = closestAcross(el, 'fieldset, [role="group"], [role="radiogroup"]');
     if (!block) return null;
-    // The hidden box Workday keeps the choice's id in is nothing a person fills.
-    const others = countedIn(block).filter((c) => c !== el && !el.contains(c) && isVisible(c, { ignoreOpacity: true }));
+    // The hidden box Workday keeps the choice's id in (and its companion backing input) is nothing a person fills.
+    const others = countedIn(block).filter(
+      (c) => c !== el && !containsAcross(el, c) && isVisible(c, { ignoreOpacity: true }),
+    );
     if (others.length) return null;
     let legend =
       block.localName === 'fieldset' ? Array.from(block.children).find((c) => c.localName === 'legend') : null;
@@ -819,20 +1232,20 @@
         .split(/\s+/)
         .filter(Boolean)
         .map((id) => byId(block, id))
-        .filter((ref) => ref && !ref.contains(el));
+        .filter((ref) => ref && !containsAcross(ref, el));
       legend = refs.length === 1 ? refs[0] : null;
     }
     const lines = legend ? linesOf(legend) : [];
     if (!lines.length) return null;
-    const asked = JTF.matcher.asks(lines);
+    const asked = JTF.matcher && JTF.matcher.asks ? JTF.matcher.asks(lines) : null;
     const whole = lines.join(' ');
     return {
       // No line stands out (Lloyds' neurodiversity paragraphs, which end "…There is no obligation to disclose this in
       // order to request adjustments for the recruitment process."): all of it, for the matcher to find what it asks
       // in (its last sentence, past the first 300 characters), and for the AI to read whole.
-      question: asked ? U.cleanLabel(asked.question, 300) : U.cleanLabel(whole, 900),
+      question: asked ? cleanLabel(asked.question, 300) : cleanLabel(whole, 900),
       help: '',
-      preamble: asked ? U.cleanLabel(asked.help, 900) : whole.length > 300 ? U.cleanLabel(whole, 900) : '',
+      preamble: asked ? cleanLabel(asked.help, 900) : whole.length > 300 ? cleanLabel(whole, 900) : '',
       block,
       legend: true,
     };
@@ -849,7 +1262,7 @@
     const pops = Array.from(el.ownerDocument.querySelectorAll('body > #attachmentDropdown'));
     const buttons = Array.from(el.ownerDocument.querySelectorAll('button[jv-add-attachment]'));
     const button = pops.length === buttons.length ? buttons[pops.indexOf(pop)] : null;
-    return button ? U.cleanLabel(button.getAttribute('attachment-label') || explicitLabel(button)) : '';
+    return button ? cleanLabel(button.getAttribute('attachment-label') || explicitLabel(button)) : '';
   }
 
   /**
@@ -862,19 +1275,20 @@
    */
   function uploadContext(el) {
     const me = new Set([el]);
+    const body = bodyOf(el);
     for (let node = el, i = 0; node && i < 12; i++) {
       const said = [];
       for (let sib = node.previousElementSibling, k = 0; sib && k < 4; sib = sib.previousElementSibling, k++) {
         if (sib.matches(CONTROL_SELECTOR) || sib.querySelector(CONTROL_SELECTOR)) break;
         // A button says what it does ("Upload your CV" opening CharlieHR's CV reader), not what the upload is for.
         if (sib.matches('button, [role="button"]')) continue;
-        const t = U.cleanLabel(textOf(sib), 200);
+        const t = cleanLabel(textOf(sib), 200);
         if (t) said.unshift(t);
       }
       const t = said.join(' ');
-      if (t && !isUploadBoilerplate(t)) return U.cleanLabel(t, 300);
-      const parent = node.parentElement;
-      if (!parent || parent === el.ownerDocument.body || foreignControls(parent, me) > 0) break;
+      if (t && !isUploadBoilerplate(t)) return cleanLabel(t, 300);
+      const parent = parentOf(node);
+      if (!parent || parent === body || foreignControls(parent, me) > 0) break;
       node = parent;
     }
     return '';
@@ -890,25 +1304,6 @@
   // A legend that is the form's own key, not words: Phenom's "QUESTIONNAIRE-3-2288" and "secondaryJsqData".
   const machineName = (t) => !/\s/.test(t) && /\d|[a-z][A-Z]|_/.test(t);
 
-  function sectionHeading(el) {
-    let node = el;
-    for (let i = 0; i < 8; i++) {
-      const parent = node.parentElement;
-      if (!parent || parent === el.ownerDocument.body) break;
-      let found = null;
-      for (const c of parent.children) {
-        if (c === node) break;
-        if (c.matches(HEADING)) found = c;
-        else if (!c.querySelector(CONTROL_SELECTOR)) found = c.querySelector(HEADING) || found;
-      }
-      const t = found ? U.cleanLabel(textOf(found), 120) : '';
-      if (t && !machineName(t)) return t;
-      if (parent.matches(SECTION_END)) break;
-      node = parent;
-    }
-    return '';
-  }
-
   /** How high a heading ranks: h2 is 2; a legend or a role="heading" without aria-level ranks below every <hN>. */
   const headingLevel = (h) =>
     /^h[1-6]$/.test(h.localName) ? Number(h.localName[1]) : Number(h.getAttribute('aria-level')) || 7;
@@ -921,60 +1316,110 @@
   const STEP_BAR = 'nav, [role="navigation"], [role="toolbar"], [role="tablist"], [role="menubar"]';
 
   /**
+   * Precompute, in one O(children) sweep per parent container, the nearest heading and section instructions preceding
+   * each child element (memoized in scanCache.sectionInfo so 60 sibling fields never pay O(N²)).
+   */
+  function parentSectionMaps(parent) {
+    if (scanCache && scanCache.sectionInfo.has(parent)) return scanCache.sectionInfo.get(parent);
+    const headings = new Map();
+    const helps = new Map();
+    let found = null;
+    let parts = null; // the text after the last heading before `c`
+    let level = 0; // that heading's level
+    let open = false; // until a field or a field's label comes
+    for (const c of parent.children) {
+      headings.set(c, found);
+      helps.set(c, parts ? cleanLabel(parts.join(' '), 400) : '');
+      const field = c.matches(CONTROL_SELECTOR) || !!c.querySelector(CONTROL_SELECTOR);
+      if (c.matches(HEADING)) found = c;
+      else if (!field) found = c.querySelector(HEADING) || found;
+      const heading = c.matches(HEADING) ? c : field ? null : Array.from(c.querySelectorAll(HEADING)).pop();
+      // Fields under a heading as high as that one are a section of their own (Revolut's Education note is not for
+      // questions after the diversity survey). An entry's own heading under them is lower.
+      const own = field && !heading ? c.querySelector(HEADING) : null;
+      if (heading) {
+        // A header block can hold the instructions after its heading.
+        const all = textOf(c);
+        const head = textOf(heading);
+        parts = [head && all.includes(head) ? all.slice(all.lastIndexOf(head) + head.length) : ''];
+        level = headingLevel(heading);
+        open = true;
+      } else if (own && parts && headingLevel(own) <= level) {
+        parts = null;
+        open = false;
+      } else if (field || c.matches('label') || c.querySelector('label')) open = false;
+      // What a person reads: never a script's source (Trakstar's reCAPTCHA set-up) or a hidden error template
+      // (Eploy's "Sorry, the email address you have supplied is already registered…").
+      else if (
+        open &&
+        !SKIP_TEXT_TAGS.has(c.localName) &&
+        shown(c) &&
+        !c.matches(STEP_BAR) &&
+        !c.querySelector(STEP_BAR)
+      )
+        parts.push(visibleText(c));
+    }
+    const info = { headings, helps };
+    if (scanCache) scanCache.sectionInfo.set(parent, info);
+    return info;
+  }
+
+  function sectionHeading(el) {
+    if (!el) return '';
+    if (scanCache && scanCache.sectionHeadCache.has(el)) return scanCache.sectionHeadCache.get(el);
+    const body = bodyOf(el);
+    let node = el;
+    let result = '';
+    for (let i = 0; i < 8; i++) {
+      const parent = parentOf(node);
+      if (!parent || parent === body) break;
+      if (node.parentElement === parent) {
+        const found = parentSectionMaps(parent).headings.get(node);
+        const t = found ? cleanLabel(textOf(found), 120) : '';
+        if (t && !machineName(t)) {
+          result = t;
+          break;
+        }
+      }
+      if (parent.matches && parent.matches(SECTION_END)) break;
+      node = parent;
+    }
+    if (scanCache) scanCache.sectionHeadCache.set(el, result);
+    return result;
+  }
+
+  /**
    * The instructions right under the heading of a section a control sits in: the text between that heading and the
    * section's first field ("If your school/university uses a GPA system, enter your GPA on a 0- 4.0 scale. Otherwise,
    * provide your overall result…" under Workday's "Education", above every entry). The nearest section that has any.
    */
   function sectionHelp(el) {
+    if (!el) return '';
+    if (scanCache && scanCache.sectionHelpCache.has(el)) return scanCache.sectionHelpCache.get(el);
+    const body = bodyOf(el);
     let node = el;
+    let result = '';
     for (let i = 0; i < 8; i++) {
-      const parent = node.parentElement;
-      if (!parent || parent === el.ownerDocument.body) break;
-      let parts = null; // the text after the last heading before `node`
-      let level = 0; // that heading's level
-      let open = false; // until a field or a field's label comes
-      for (const c of parent.children) {
-        if (c === node) break;
-        const field = c.matches(CONTROL_SELECTOR) || !!c.querySelector(CONTROL_SELECTOR);
-        const heading = c.matches(HEADING) ? c : field ? null : Array.from(c.querySelectorAll(HEADING)).pop();
-        // Fields under a heading as high as that one are a section of their own: the instructions before them were
-        // another section's (Revolut's Education note, "Please enter the name of the universities you are affiliated
-        // with…", is not for its questions after the diversity survey). An entry's own heading under them is lower.
-        const own = field && !heading ? c.querySelector(HEADING) : null;
-        if (heading) {
-          // A header block can hold the instructions after its heading.
-          const all = textOf(c);
-          const head = textOf(heading);
-          parts = [head && all.includes(head) ? all.slice(all.lastIndexOf(head) + head.length) : ''];
-          level = headingLevel(heading);
-          open = true;
-        } else if (own && parts && headingLevel(own) <= level) {
-          parts = null;
-          open = false;
-        } else if (field || c.matches('label') || c.querySelector('label')) open = false;
-        // What a person reads: never a script's source (Trakstar's reCAPTCHA set-up) or a hidden error template
-        // (Eploy's "Sorry, the email address you have supplied is already registered…").
-        else if (
-          open &&
-          !SKIP_TEXT_TAGS.has(c.localName) &&
-          shown(c) &&
-          !c.matches(STEP_BAR) &&
-          !c.querySelector(STEP_BAR)
-        )
-          parts.push(visibleText(c));
+      const parent = parentOf(node);
+      if (!parent || parent === body) break;
+      if (node.parentElement === parent) {
+        const t = parentSectionMaps(parent).helps.get(node) || '';
+        if (t) {
+          result = t;
+          break;
+        }
       }
-      const t = parts ? U.cleanLabel(parts.join(' '), 400) : '';
-      if (t) return t;
-      if (parent.matches(SECTION_END)) break;
+      if (parent.matches && parent.matches(SECTION_END)) break;
       node = parent;
     }
-    return '';
+    if (scanCache) scanCache.sectionHelpCache.set(el, result);
+    return result;
   }
 
   function ancestorHints(el) {
     const out = [];
-    let a = el.parentElement;
-    for (let i = 0; a && i < 4; i++, a = a.parentElement) {
+    let a = parentOf(el);
+    for (let i = 0; a && i < 4; i++, a = parentOf(a)) {
       for (const attr of ['data-automation-id', 'data-testid', 'data-qa', 'id']) {
         const v = a.getAttribute(attr);
         if (v && v.length < 80) out.push(v);
@@ -987,6 +1432,32 @@
 
   /** What a control says it opens (aria-haspopup): "listbox", "dialog" (a date picker's calendar), "menu"… */
   const popupOf = (el) => (el.getAttribute('aria-haspopup') || '').toLowerCase();
+
+  // Roleless location autocomplete inputs (Shopify's _systemfield_location_label, Lever's location-input) whose
+  // validation demands picking a suggestion from the dropdown.
+  const LOCATION_COMBO_ATTR =
+    /(_systemfield_location_label|location[-_]?input|location[-_]?autocomplete|places[-_]?autocomplete)/i;
+
+  function isRolelessLocationCombo(el) {
+    if (!el || el.localName !== 'input') return false;
+    const hints = [
+      el.getAttribute('name'),
+      el.id,
+      el.getAttribute('class'),
+      el.getAttribute('data-qa'),
+      el.getAttribute('data-testid'),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (LOCATION_COMBO_ATTR.test(hints)) return true;
+    const desc = [
+      explicitLabel(el, true),
+      describedBy(el),
+      el.getAttribute('aria-label') || '',
+      el.getAttribute('placeholder') || '',
+    ].join(' ');
+    return /\bselect (a )?(location|city|address) from (the )?(dropdown|list|suggestions)\b/i.test(desc);
+  }
 
   function isComboInput(el) {
     const role = el.getAttribute('role');
@@ -1002,7 +1473,8 @@
       // Workday's search prompts ("School or University", "Country / Territory Phone Code"): a bare input whose
       // text is wiped unless a suggestion is picked.
       el.getAttribute('data-uxi-widget-type') === 'selectinput' ||
-      suggestsBeside(el)
+      suggestsBeside(el) ||
+      isRolelessLocationCombo(el)
     );
   }
 
@@ -1016,7 +1488,9 @@
       !!parent &&
       el.localName === 'input' &&
       !!parent.querySelector(':scope > input[type="hidden"]') &&
-      !!parent.querySelector(':scope > [class*="dropdown" i]:not(select)')
+      !!parent.querySelector(
+        ':scope > [class*="dropdown" i]:not(select), :scope > [class*="autocomplete" i]:not(input), :scope > [class*="suggest" i]:not(input), :scope > [role="listbox"]',
+      )
     );
   }
 
@@ -1032,7 +1506,7 @@
 
   /** Which part of a date a role="spinbutton" holds: what it is called ("Month"), else its range (1–31, 1–12, 0–9999). */
   function dateUnit(el) {
-    const name = U.normalize(el.getAttribute('aria-label') || '');
+    const name = normalize(el.getAttribute('aria-label') || '');
     const named = PART_NAMES.find(([, re]) => re.test(name));
     if (named) return named[0];
     if (NOT_A_DATE_PART.test(name)) return null;
@@ -1087,7 +1561,10 @@
     // Bold / Italic in an editor toolbar are not an answer, nor a site's filters in its navigation.
     if (
       !parent ||
-      el.closest('[role="toolbar"], [role="menubar"], [role="tablist"], [contenteditable], nav, [role="navigation"]')
+      closestAcross(
+        el,
+        '[role="toolbar"], [role="menubar"], [role="tablist"], [contenteditable], nav, [role="navigation"]',
+      )
     )
       return [];
     const list = inListItem(el)
@@ -1098,13 +1575,34 @@
     return list.length >= 2 && list.length <= 12 ? list : [];
   }
 
+  /** Is this [role="listbox"] a standalone Google Forms-style dropdown trigger (not an open popup menu or chip list)? */
+  function isListboxTrigger(el) {
+    if (el.getAttribute('role') !== 'listbox') return false;
+    if (el.localName === 'ul' || el.localName === 'ol') return false;
+    const ti = el.getAttribute('tabindex');
+    if (ti != null ? parseInt(ti, 10) < 0 : el.tabIndex < 0) return false;
+    if (el.matches('[data-automation-id="selectedItemList"]')) return false;
+    const rootNode = el.getRootNode && el.getRootNode();
+    if (el.id && rootNode && rootNode.querySelector) {
+      const esc = CSS.escape(el.id);
+      if (rootNode.querySelector(`[aria-controls~="${esc}"], [aria-owns~="${esc}"]`)) return false;
+    }
+    return true;
+  }
+
+  /** Is this button an intl-tel-input country picker (Workable, Teamtailor)? */
+  const isItiCountryButton = (el) =>
+    !!el && el.matches && el.matches('button.iti__selected-country, .iti__selected-country, .iti__selected-flag');
+
   function kindOf(el) {
     const tag = el.localName;
     // One date in parts: the scan makes one field of all its parts (collect).
     if (el.matches(SEGMENT)) return dateSegments(el) ? 'date' : null;
+    if (isItiCountryButton(el)) return 'combo';
+    if (el.getAttribute('role') === 'listbox') return isListboxTrigger(el) ? 'combo' : null;
     if (isAriaChoice(el)) {
-      // A wrapper around a real input is handled through the input.
-      if (el.querySelector('input[type="radio"], input[type="checkbox"]')) return null;
+      // A wrapper around a real input is handled through the input, and empty icon shims beside radios (Jobvite) are skipped.
+      if (el.querySelector('input[type="radio"], input[type="checkbox"]') || isAriaIconShim(el)) return null;
       if (el.matches(TOGGLE)) return pressedGroup(el).length ? (inListItem(el) ? 'checkbox' : 'radio') : null;
       return el.getAttribute('role') === 'radio' ? 'radio' : 'checkbox';
     }
@@ -1117,7 +1615,9 @@
       // search: that one sits in the header or a search landmark.
       if (type === 'search' && el.parentElement && el.parentElement.closest('[role="combobox"]')) return 'combobox';
       if (type === 'search' && el.getAttribute('role') === 'combobox' && popupOf(el) === 'listbox')
-        return el.closest('header, nav, [role="banner"], [role="navigation"], [role="search"]') ? null : 'combobox';
+        return closestAcross(el, 'header, nav, [role="banner"], [role="navigation"], [role="search"], search')
+          ? null
+          : 'combobox';
       // A button that opens a list is a dropdown that shows its choice as its value: Revolut's "Select one", whose
       // <input type="button" aria-haspopup="listbox"> opens a list of options on a click.
       if (type === 'button' && popupOf(el) === 'listbox') return 'combo';
@@ -1134,20 +1634,82 @@
     // A custom dropdown (button / div). Wrappers around a real input are handled via the input; not the hidden
     // <select> a widget keeps for the form, nor the search box of its closed menu (Choices).
     const inner = el.querySelectorAll('input:not([type="hidden"]), select, textarea');
-    if (Array.from(inner).some((c) => !isStandIn(c) && isVisible(c, { ignoreOpacity: true }))) return null;
+    if (Array.from(inner).some((c) => !isStandIn(c) && !isCompanionInput(c) && isVisible(c, { ignoreOpacity: true })))
+      return null;
     return 'combo';
+  }
+
+  // Non-form navigation, utility, search and header/footer UI chrome (Workday gear #settingsSelectorButton, Wikipedia
+  // "Tools"/"Main menu"/"Appearance", Vercel footer theme switcher, PyPI/Mailchimp "Show password", header searches).
+  const NAV_CHROME =
+    'nav, [role="navigation"], search, [role="search"], [data-automation-id="navigationContainer"], [data-automation-id="utilityButtonBar"], [data-automation-id="utilityButtonBarSettingsMenu"], [data-automation-id="utilityMenuButton"], #settingsSelectorButton';
+  const THEME_CHROME =
+    /\b(display|color|colour|site|page|ui)?\s*(theme|appearance|dark\s*mode|light\s*mode|color\s*scheme|colour\s*scheme)\b/i;
+
+  function isUiChrome(el, kind) {
+    if (closestAcross(el, NAV_CHROME)) return true;
+    const inHeader = closestAcross(el, 'header, [role="banner"]');
+    if (inHeader) {
+      if (kind === 'combo' || kind === 'combobox' || kind === 'checkbox' || kind === 'radio') return true;
+      if (el.localName === 'input') {
+        const name = (el.getAttribute('name') || '').toLowerCase();
+        const hint = `${el.getAttribute('placeholder') || ''} ${el.getAttribute('aria-label') || ''}`.trim();
+        if (/^(search|q|s|query|keyword)$/.test(name) || /^search\b/i.test(hint)) return true;
+      }
+    }
+    if (closestAcross(el, 'footer, [role="contentinfo"], aside, [role="complementary"]')) {
+      if (kind === 'radio' || kind === 'checkbox' || kind === 'combo') {
+        const group = closestAcross(el, 'fieldset, [role="radiogroup"], [role="group"], form');
+        const info = [
+          el.getAttribute('name'),
+          el.getAttribute('aria-label'),
+          group ? group.getAttribute('aria-label') : '',
+          group && group.localName === 'fieldset' ? fieldsetTitle(group) : '',
+        ].join(' ');
+        if (THEME_CHROME.test(info)) return true;
+      }
+    }
+    if (kind === 'checkbox') {
+      const lbl = normalize(
+        explicitLabel(el) ||
+          el.getAttribute('aria-label') ||
+          nextText(el) ||
+          (el.localName !== 'input' ? textOf(el) : ''),
+      );
+      if (/^(show|hide|reveal)( my)? passwords?$/.test(lbl)) return true;
+      if (/^(show|hide)$/.test(lbl)) {
+        const scope = el.form || closestAcross(el, 'fieldset, section, form') || parentOf(parentOf(el));
+        if (scope && scope.querySelector && scope.querySelector('input[type="password"]')) return true;
+      }
+    }
+    return false;
+  }
+
+  // Interactive readonly inputs: Flatpickr, Air/Bootstrap/MUI/Ant/Element datepickers and dropdown triggers.
+  const READONLY_WIDGET_ANCESTOR =
+    '.flatpickr-wrapper, .react-datepicker-wrapper, .react-datepicker__input-container, .ant-picker, .el-date-editor, .datepicker, .air-datepicker, [class*="datepicker" i], [class*="date-picker" i], [class*="calendar" i]';
+  const READONLY_WIDGET_CLASS = /\b(flatpickr-input|hasDatepicker|datepicker|date-picker|air-datepicker)\b/i;
+
+  function isReadonlyWidget(el, kind) {
+    if (kind === 'date' || kind === 'month') return true;
+    if (el.hasAttribute('aria-haspopup') || el.hasAttribute('data-datepicker') || el.hasAttribute('data-flatpickr'))
+      return true;
+    if (READONLY_WIDGET_CLASS.test(String(el.className || ''))) return true;
+    return !!closestAcross(el, READONLY_WIDGET_ANCESTOR);
   }
 
   function isUsable(el, kind) {
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
-    if (el.closest('fieldset[disabled]')) return false;
-    if (el.closest('[data-jtf-ui]')) return false;
+    if (closestAcross(el, 'fieldset[disabled]')) return false;
+    if (closestAcross(el, '[data-jtf-ui]')) return false;
     // A CAPTCHA (its "I'm not a robot" box, an image CAPTCHA's answer) is never filled.
     if (JTF.flow && JTF.flow.inCaptcha(el)) return false;
+    if (isUiChrome(el, kind)) return false;
     if (kind === 'file') return true;
+    if (kind === 'text' && isCompanionInput(el)) return false;
     if (kind === 'radio' || kind === 'checkbox') {
       // The hidden input behind an ARIA widget (Radix, Ashby's Yes/No) is a shim: use the widget.
-      if (!isAriaChoice(el) && isShim(el) && el.parentElement.querySelector(ARIA_CHOICE)) return false;
+      if (!isAriaChoice(el) && isShim(el) && hasRealAriaChoice(el.parentElement)) return false;
       return (
         isVisible(el, { ignoreOpacity: true }) || labelsOf(el).some((l) => isVisible(l)) || isVisible(el.parentElement)
       );
@@ -1155,7 +1717,9 @@
     if (kind === 'combobox') return isVisible(el, { ignoreOpacity: true }) || isVisible(el.parentElement);
     // An empty MUI X date keeps its "MM/DD/YYYY" see-through under the label until the field has focus.
     if (el.matches(SEGMENT)) return !ariaHidden(el) && isVisible(el, { ignoreOpacity: true });
-    if (el.readOnly) return false;
+    const isReadOnly =
+      el.readOnly || ((el.localName === 'input' || el.localName === 'textarea') && el.hasAttribute('readonly'));
+    if (isReadOnly && !isReadonlyWidget(el, kind)) return false;
     if (ariaHidden(el)) return false;
     // A <select> made transparent and laid over what shows its choice (react-phone-number-input's country, over the
     // flag) is what a person clicks.
@@ -1171,7 +1735,7 @@
    * navigation or account menu is not one.
    */
   function isChoiceMenu(el) {
-    if (el.getAttribute('aria-haspopup') !== 'menu' || !el.closest('form, fieldset')) return false;
+    if (el.getAttribute('aria-haspopup') !== 'menu' || !closestAcross(el, 'form, fieldset')) return false;
     const ids = (el.getAttribute('aria-controls') || '').split(/\s+/).filter(Boolean);
     const menu = ids.map((id) => byId(el, id)).find(Boolean) || el.nextElementSibling;
     return (
@@ -1187,9 +1751,9 @@
    * a person fills. It carries the <label for> and the chosen id, but no option text. Null for any other button.
    */
   function menuSelectOf(el) {
-    if (!/^(true|menu)$/.test(popupOf(el)) || !el.matches('button, [role="button"]') || !el.closest('form'))
+    if (!/^(true|menu)$/.test(popupOf(el)) || !el.matches('button, [role="button"]') || !closestAcross(el, 'form'))
       return null;
-    for (let a = el.parentElement, i = 0; a && i < 4; a = a.parentElement, i++) {
+    for (let a = parentOf(el), i = 0; a && i < 4; a = parentOf(a), i++) {
       const others = Array.from(a.querySelectorAll(`${COUNTED_SELECTOR}, [aria-haspopup]`)).some(
         (c) => c !== el && c.localName !== 'select' && isVisible(c),
       );
@@ -1202,10 +1766,35 @@
 
   function collectControls(rootNode, out) {
     const doc = rootNode.ownerDocument || rootNode;
-    const walker = doc.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT);
+    const start = rootNode.nodeType === 9 ? rootNode.documentElement : rootNode;
+    if (!start || !doc || typeof doc.createTreeWalker !== 'function') return out;
+    const labelMap = scanCache ? new Map() : null;
+    const idCounts = scanCache ? new Map() : null;
+    if (scanCache) {
+      scanCache.labelMap.set(rootNode, labelMap);
+      scanCache.idCounts.set(rootNode, idCounts);
+    }
+    const walker = doc.createTreeWalker(start, NodeFilter.SHOW_ELEMENT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (n.matches(CONTROL_SELECTOR) || isChoiceMenu(n) || menuSelectOf(n)) out.push(n);
-      if (n.shadowRoot) collectControls(n.shadowRoot, out);
+      if (scanCache) {
+        if (n.id) idCounts.set(n.id, (idCounts.get(n.id) || 0) + 1);
+        if (n.localName === 'label') {
+          const f = n.getAttribute('for');
+          if (f) {
+            let list = labelMap.get(f);
+            if (!list) labelMap.set(f, (list = []));
+            list.push(n);
+          }
+        }
+      }
+      if (n.matches && (n.matches(CONTROL_SELECTOR) || isChoiceMenu(n) || menuSelectOf(n))) out.push(n);
+      if (n.shadowRoot) {
+        if (scanCache) {
+          scanCache.hasShadow = true;
+          scanCache.shadowRoots.add(n.shadowRoot);
+        }
+        collectControls(n.shadowRoot, out);
+      }
     }
     return out;
   }
@@ -1215,8 +1804,17 @@
     if (el.matches(TOGGLE)) list = pressedGroup(el);
     else {
       const role = el.getAttribute('role');
-      const group = el.closest(role === 'radio' ? '[role="radiogroup"]' : '[role="group"], fieldset');
-      const scope = group || el.parentElement;
+      // Google Forms groups multi-select [role="checkbox"] options under [role="list"] (never an outer page-wide list
+      // that also holds other question controls).
+      let group = closestAcross(
+        el,
+        role === 'radio' ? '[role="radiogroup"]' : '[role="group"], [role="list"], fieldset',
+      );
+      if (group && group.getAttribute('role') === 'list') {
+        const all = countedIn(group);
+        if (!all.every((c) => c.getAttribute('role') === role) || all.length > 25) group = null;
+      }
+      const scope = group || parentOf(el);
       list = scope ? Array.from(scope.querySelectorAll(`[role="${role}"]`)) : [el];
       if (!group && list.length > 12) list = [el];
     }
@@ -1225,8 +1823,8 @@
 
   /** Radios with no name (Gem's React forms): the group is the smallest wrapper holding several of them. */
   function namelessRadios(el) {
-    let a = el.parentElement;
-    for (let i = 0; a && i < 5; i++, a = a.parentElement) {
+    let a = parentOf(el);
+    for (let i = 0; a && i < 5; i++, a = parentOf(a)) {
       const list = Array.from(a.querySelectorAll('input[type="radio"]:not([name])'));
       if (list.length > 1) return list.filter((m) => isUsable(m, 'radio'));
     }
@@ -1251,20 +1849,40 @@
    * <fieldset> are one checklist, unless their options read as statements (those stay single).
    */
   function fieldsetCheckboxes(el) {
-    const fs = el.closest('fieldset');
+    const fs = closestAcross(el, 'fieldset');
     if (!fs || !fieldsetTitle(fs)) return null;
-    const controls = Array.from(fs.querySelectorAll(COUNTED_SELECTOR)).filter((c) => !isShim(c));
+    const controls = countedIn(fs);
     if (controls.length < 2 || !controls.every((c) => c.localName === 'input' && c.type === 'checkbox')) return null;
     if (statements(controls)) return null;
     return controls.filter((m) => isUsable(m, 'checkbox'));
   }
 
+  /**
+   * Ungrouped Yes/No checkbox pairs inside a non-fieldset question wrapper (JazzHR's screening questions: two
+   * <input type="checkbox"> with distinct names labelled "Yes" and "No" under one question div).
+   */
+  function yesNoCheckboxes(el) {
+    if (!/^(yes|no)\b/i.test(optionLabel(el).trim())) return null;
+    const body = bodyOf(el);
+    for (let a = parentOf(el), i = 0; a && a !== body && a.localName !== 'form' && i < 4; a = parentOf(a), i++) {
+      const controls = countedIn(a);
+      if (controls.length < 2) continue;
+      if (controls.length > 2) return null;
+      if (!controls.every((c) => c.localName === 'input' && c.type === 'checkbox')) return null;
+      const labels = controls.map((c) => optionLabel(c).trim());
+      if (labels.some((t) => /^yes\b/i.test(t)) && labels.some((t) => /^no\b/i.test(t)))
+        return controls.filter((m) => isUsable(m, 'checkbox'));
+      return null;
+    }
+    return null;
+  }
+
   /** The text of a <label for> that names a container rather than a control (Ant Design's Form.Item over a group). */
   function containerLabel(node) {
     if (!node || !node.id) return '';
-    const root = node.getRootNode();
-    const label = root.querySelector && root.querySelector(`label[for="${CSS.escape(node.id)}"]`);
-    return label ? U.cleanLabel(textOf(label)) : '';
+    const rootNode = node.getRootNode && node.getRootNode();
+    const label = labelsForId(rootNode, node.id)[0];
+    return label ? cleanLabel(textOf(label)) : '';
   }
 
   /**
@@ -1274,7 +1892,7 @@
   function questionFirst(a) {
     const first = a.firstElementChild;
     if (!first || first.matches(COUNTED_SELECTOR) || first.querySelector(COUNTED_SELECTOR)) return false;
-    const q = U.cleanLabel(textOf(first), 300);
+    const q = cleanLabel(textOf(first), 300);
     const controls = countedIn(a);
     return (
       !!q &&
@@ -1290,10 +1908,10 @@
    * options read like statements (as for fieldsetCheckboxes).
    */
   function labelledCheckboxes(el) {
-    let a = el.parentElement;
+    let a = parentOf(el);
     // Gem's sit four wrappers below their question ("If you have held a U.S. security clearance in the past, what
     // clearance level have you held?" over "Confidential", "Secret"…); a wrapper holding other fields ends the search.
-    for (let i = 0; a && i < 6; i++, a = a.parentElement) {
+    for (let i = 0; a && i < 6; i++, a = parentOf(a)) {
       const controls = countedIn(a);
       if (!controls.every((c) => c.localName === 'input' && c.type === 'checkbox')) return null;
       if (a.getAttribute('role') !== 'group' && !containerLabel(a) && !questionFirst(a)) continue;
@@ -1306,8 +1924,9 @@
   function groupMembers(el) {
     if (isAriaChoice(el)) return ariaMembers(el, kindOf(el));
     if (el.type === 'radio' && !el.hasAttribute('name')) return namelessRadios(el);
-    if (el.type === 'checkbox' && !el.hasAttribute('name')) return labelledCheckboxes(el) || [el];
-    const scope = el.form || el.getRootNode();
+    if (el.type === 'checkbox' && !el.hasAttribute('name'))
+      return labelledCheckboxes(el) || yesNoCheckboxes(el) || [el];
+    const scope = el.form || (el.getRootNode && el.getRootNode()) || el.ownerDocument;
     const type = el.type;
     const selector = `input[type="${type}"][name="${CSS.escape(el.name)}"]`;
     const named = Array.from(scope.querySelectorAll(selector)).filter(
@@ -1317,11 +1936,20 @@
       // Ashby names each box after its option, so the same option under two questions shares a name (Redgate's
       // "Ethnicity" in its equality form and again in its diversity survey, "Prefer not to say" under every question):
       // a name held by one box in its fieldset names an option, and the other boxes are other questions'.
-      const fs = named.length > 1 && el.closest('fieldset');
-      const own = fs ? named.filter((m) => fs.contains(m)) : named;
-      if (own.length <= 1) return fieldsetCheckboxes(el) || own;
+      const fs = named.length > 1 && closestAcross(el, 'fieldset');
+      const own = fs ? named.filter((m) => containsAcross(fs, m)) : named;
+      if (own.length <= 1) return fieldsetCheckboxes(el) || yesNoCheckboxes(el) || own;
     }
     return named;
+  }
+
+  function safeHostname(el) {
+    try {
+      const win = (el && el.ownerDocument && el.ownerDocument.defaultView) || root;
+      return (win && win.location && win.location.hostname) || '';
+    } catch (err) {
+      return '';
+    }
   }
 
   function describe(el, kind, members) {
@@ -1329,6 +1957,9 @@
     const editor = isEditor(el);
     // The question and note over a dropdown that only says "Select one" (see headingBefore).
     let asked = null;
+    const acRaw = (el.getAttribute('autocomplete') || '').toLowerCase();
+    const docEl = (el.ownerDocument && el.ownerDocument.documentElement) || null;
+    const langHolder = closestAcross(el, '[lang]') || docEl;
     const desc = {
       kind,
       inputType:
@@ -1337,15 +1968,16 @@
           : editor
             ? 'textarea'
             : el.localName,
-      autocomplete: (el.getAttribute('autocomplete') || '').toLowerCase(),
+      autocomplete: acRaw,
+      autocompleteTokens: acRaw.trim() ? acRaw.trim().split(/\s+/).filter(Boolean) : [],
       maxLength: el.maxLength > 0 ? el.maxLength : 0,
       // Editors keep theirs in aria-placeholder or data-placeholder ("Tell us why you'd like to join").
       placeholderRaw:
         el.getAttribute('placeholder') ||
         (editor ? el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || '' : ''),
       // The page's language and site, for formats it doesn't spell out (day or month first).
-      lang: ((el.closest && el.closest('[lang]')) || document.documentElement).getAttribute('lang') || '',
-      host: location.hostname,
+      lang: (langHolder && langHolder.getAttribute && langHolder.getAttribute('lang')) || '',
+      host: safeHostname(el),
       // A box that opens a calendar (aria-haspopup="dialog") takes a whole date.
       popup: popupOf(el),
       options: null,
@@ -1357,7 +1989,7 @@
     if (kind === 'radio' || kind === 'checkboxes') {
       s.question = groupQuestion(members);
       s.name = el.getAttribute('name') || '';
-      desc.options = members.map((m) => ({ text: U.cleanLabel(optionLabel(m), 200), value: optionValue(m) }));
+      desc.options = members.map((m) => ({ text: cleanLabel(optionLabel(m), 200), value: optionValue(m) }));
     } else {
       const combo = kind === 'combo' || kind === 'combobox';
       const native = combo ? standsFor(el) : null;
@@ -1366,27 +1998,43 @@
       // of the one it sets (BambooHR).
       s.label = explicitLabel(el, combo) || (native || held ? explicitLabel(native || held) : '');
       s.aria = el.getAttribute('aria-label') || '';
+      // Web component host aria-label when this control is the sole control inside an open shadow root.
+      if (!s.aria && !s.label && el.getRootNode) {
+        const r = el.getRootNode();
+        if (r && r.host && countedIn(r).length <= 1) s.aria = r.host.getAttribute('aria-label') || '';
+      }
+      // intl-tel-input names its button "Change country for phone number, currently selected United States (+1)":
+      // strip the current selection so the classifier sees the phone country picker label cleanly.
+      if (isItiCountryButton(el) && s.aria) s.aria = s.aria.replace(/,\s*(currently\s+)?selected\b.*$/i, '').trim();
       // BambooHR names its button after the label and the choice ("Country United States"): the choice is no question.
-      const shown = held ? U.cleanLabel(visibleText(el)) : '';
+      const shown = held ? cleanLabel(visibleText(el)) : '';
       if (shown && s.aria.length > shown.length && s.aria.endsWith(shown))
         s.aria = s.aria.slice(0, -shown.length).trim();
       s.placeholder = desc.placeholderRaw;
       s.name = el.getAttribute('name') || '';
       s.id = el.id || '';
       s.title = el.getAttribute('title') || '';
-      // A dropdown labelled only "Select one" (Revolut's) is asked by the heading over it: that is its question. So
-      // is one named after what it shows, required or not (Workday's questionnaire buttons: " Select One Required",
-      // then " No Required" once chosen), by the legend of the fieldset it has to itself.
-      const own = U.normalize(s.label || s.aria).replace(/ (required|optional)$/, '');
-      const bare = combo && BARE_CHOICE.test(own);
-      const showsOnly = combo && !!own && !held && own === U.normalize(visibleText(el));
-      asked = bare || showsOnly ? legendAsked(el) || (bare ? headingBefore(el) : null) : null;
+      // A dropdown labelled only "Select one" (Revolut's), or empty inside a <fieldset><legend> (Workday LBG f24),
+      // or named after what it shows (Workday's " Select One Required" / " No Required"), gets its question from its
+      // fieldset legend or the heading before it.
+      const rawOwn = s.label || s.aria;
+      const own = normalize(rawOwn).replace(/ (required|optional)$/, '');
+      const bare = combo && (BARE_CHOICE.test(own) || GENERIC_ARIA.test(own));
+      const showsOnly = combo && !!own && !held && own === normalize(visibleText(el));
+      asked =
+        bare || showsOnly || (combo && !own)
+          ? legendAsked(el) || (bare || (combo && !own) ? headingBefore(el) : null)
+          : null;
       if (asked) {
         // "Select One" is the list's prompt; a choice it shows ("Bachelor Degree") is an answer, never a hint.
-        s.placeholder = bare ? s.label || s.aria : '';
+        s.placeholder = bare ? rawOwn : '';
         s.label = '';
         s.aria = '';
         s.question = asked.question;
+      } else if (s.aria && isGenericAria(s.aria)) {
+        // Rippling's aria-label="Select" / "Search" / "textbox" must not block contextLabel / clusterLabel.
+        if (!s.placeholder) s.placeholder = s.aria;
+        s.aria = '';
       }
       if (kind === 'checkbox' && !s.label) s.label = nextText(el);
       const vl = combo ? valueList(el) : null;
@@ -1400,25 +2048,34 @@
       let around = vl ? vl.root : el;
       if (native) while (around.parentElement && !around.parentElement.contains(native)) around = around.parentElement;
       if (!s.label && !s.aria && !asked) s.nearby = contextLabel(around, new Set([around]));
-      const unit = U.normalize(s.label || s.nearby || '');
+      const unit = normalize(s.label || s.nearby || '');
       if (/^(day|month|year)\b/.test(unit) && unit.split(' ').length <= 4) {
         const q = datePartsQuestion(el);
         if (q) s.question = q;
       }
-      const group =
-        groupLabel(el) ||
-        (kind === 'file' ? jobviteUploadLabel(el) : '') ||
-        (((!s.label && !s.aria) || bareLabel(el)) && kind !== 'checkbox' ? clusterLabel(el) : '');
+      const cluster = ((!s.label && !s.aria) || bareLabel(el)) && kind !== 'checkbox' ? clusterInfo(el) : null;
+      const group = groupLabel(el) || (kind === 'file' ? jobviteUploadLabel(el) : '') || (cluster ? cluster.label : '');
       // A legend already read as the question (legendAsked) is no context besides.
-      if (group && U.normalize(group) !== U.normalize(s.label || s.aria) && !(asked && asked.legend)) {
+      if (group && normalize(group) !== normalize(s.label || s.aria) && !(asked && asked.legend)) {
         // For an upload or a lone checkbox the group's legend is the question; elsewhere it is context.
         if (kind === 'file' || kind === 'checkbox') s.question = group;
         else s.group = group;
       }
+      // Rippling phone country picker: unlabelled (or generic "Search") picker beside <input type="tel"> under "Phone".
+      if (
+        combo &&
+        cluster &&
+        !s.label &&
+        !s.aria &&
+        !s.nearby &&
+        isPhoneCodePartner(cluster.partner, group) &&
+        /\b(phone|mobile|telephone|tel)\b/i.test(group)
+      )
+        s.nearby = 'Phone country code';
       if (kind === 'file' && [s.label, s.aria, s.question].every((t) => !t || isUploadBoilerplate(t)))
         s.nearby = uploadContext(el) || s.nearby;
       if (kind === 'checkbox') {
-        if (!s.label && isAriaChoice(el)) s.label = U.cleanLabel(textOf(el));
+        if (!s.label && isAriaChoice(el)) s.label = cleanLabel(textOf(el));
         desc.options = [{ text: s.label || s.aria || '', value: optionValue(el) }];
       }
       // A dropdown widget offers the options of the <select> it stands in for (read without opening it), and takes
@@ -1427,7 +2084,7 @@
       if (kind === 'select' || native) desc.multiple = !!(native || el).multiple;
       if (vl) {
         desc.multiple = vl.multiple;
-        desc.options = vl.rows.map((r) => ({ text: U.cleanLabel(textOf(r), 200) || rowValue(r), value: rowValue(r) }));
+        desc.options = vl.rows.map((r) => ({ text: cleanLabel(textOf(r), 200) || rowValue(r), value: rowValue(r) }));
       }
       if (list)
         desc.options = Array.from(list.options).map((o) => ({
@@ -1439,7 +2096,7 @@
         }));
     }
     // The heading over a "Select one" is its question, not its section: that is the one over the list of questions.
-    const inSection = asked ? asked.block.parentElement : el;
+    const inSection = asked ? parentOf(asked.block) : el;
     s.section = sectionHeading(inSection);
     s.sectionHelp = sectionHelp(inSection);
     // An upload that takes several files ("Resume/CV/Transcripts" on Workday) can take the letter and transcript too.
@@ -1456,18 +2113,40 @@
 
   /** Scan a document: [{ el, kind, members, desc }] in document order. */
   function collect(doc) {
-    idleMemo = new Map();
+    const target = doc || (typeof document !== 'undefined' ? document : null);
+    if (!target || !target.documentElement) return [];
+    scanCache = {
+      visible: new WeakMap(),
+      visibleIgnoreOpacity: new WeakMap(),
+      style: new WeakMap(),
+      rect: new WeakMap(),
+      text: new WeakMap(),
+      visibleText: new WeakMap(),
+      controlCount: new WeakMap(),
+      sectionInfo: new WeakMap(),
+      sectionHeadCache: new WeakMap(),
+      sectionHelpCache: new WeakMap(),
+      idle: new WeakMap(),
+      overlays: new Map(),
+      standsFor: new WeakMap(),
+      labelMap: new Map(),
+      idCounts: new Map(),
+      hasShadow: false,
+      shadowRoots: new Set(),
+    };
     try {
-      return collectFields(doc);
+      const fields = collectFields(target);
+      docShadowRoots.set(target, new Set(scanCache.shadowRoots));
+      return fields;
     } finally {
-      idleMemo = null;
+      scanCache = null;
     }
   }
 
   function collectFields(doc) {
     const fields = [];
     const seen = new Set();
-    for (const el of collectControls(doc || document, [])) {
+    for (const el of collectControls(doc, [])) {
       if (seen.has(el)) continue;
       if (el.localName === 'input' && el.type === 'hidden') {
         const vl = valueList(el);
@@ -1544,5 +2223,10 @@
     shownValue,
     valueList,
     rowValue,
+    hasInteractiveControls,
+    parentOf,
+    closestAcross,
+    containsAcross,
+    queryAllDeep,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -423,26 +423,59 @@
     /\b(error|invalid|danger|is-invalid|has-error|feedback|validation|warning)\b|--error|__error|-error\b/i;
 
   /**
+   * True when Constraint Validation reports a genuine mismatch: ignores patternMismatch caused by an empty
+   * pattern="" attribute (Shopify PCI's "Name on card" iframe, where empty pattern fails every non-empty string).
+   */
+  function hasRealValidityError(el) {
+    const v = el && el.validity;
+    if (!v || v.valid || v.valueMissing) return false;
+    if (v.patternMismatch && el.getAttribute('pattern') === '') {
+      return !!(
+        v.typeMismatch ||
+        v.tooLong ||
+        v.tooShort ||
+        v.rangeUnderflow ||
+        v.rangeOverflow ||
+        v.stepMismatch ||
+        v.badInput ||
+        v.customError
+      );
+    }
+    return true;
+  }
+
+  /**
    * What the page says is wrong with a box, if anything: its own validity (pattern, type, length), else the error
    * message it points to (aria-errormessage, aria-describedby) or shows beside it ("Please enter a valid phone
    * number"). A form that only says "Required" before it is filled has nothing to say about what was written.
    */
   function complaint(el) {
     if (!el || !el.isConnected) return '';
-    const v = el.validity;
-    if (v && !v.valid && !v.valueMissing) return el.validationMessage || 'not accepted';
+    if (hasRealValidityError(el)) return el.validationMessage || 'not accepted';
     const said = [];
     for (const attr of ['aria-errormessage', 'aria-describedby']) {
       for (const id of (el.getAttribute(attr) || '').split(/\s+/).filter(Boolean)) {
-        const ref = (el.getRootNode().getElementById && el.getRootNode().getElementById(id)) || null;
+        const rootNode = el.getRootNode && el.getRootNode();
+        const ref =
+          (rootNode && rootNode.getElementById && rootNode.getElementById(id)) ||
+          (el.ownerDocument && el.ownerDocument.getElementById && el.ownerDocument.getElementById(id)) ||
+          null;
         if (ref && dom().isVisible(ref)) said.push(dom().textOf(ref));
       }
     }
-    // Error text in the box's own row: up to where other fields start.
-    for (let a = el.parentElement, i = 0; a && i < 4; a = a.parentElement, i++) {
-      if (Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some((c) => c !== el)) break;
+    // Error text in the box's own row: up to where other fields start (crossing shadow roots).
+    for (let a = dom().parentOf(el), i = 0; a && i < 4; a = dom().parentOf(a), i++) {
+      if (
+        Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some(
+          (c) => c !== el && !dom().containsAcross(c, el),
+        )
+      )
+        break;
       for (const n of a.querySelectorAll('[role="alert"], [aria-live="assertive"], [class]')) {
-        if (n.contains(el) || (n.getAttribute('role') !== 'alert' && !ERROR_CLASS.test(n.getAttribute('class'))))
+        if (
+          dom().containsAcross(n, el) ||
+          (n.getAttribute('role') !== 'alert' && !ERROR_CLASS.test(n.getAttribute('class') || ''))
+        )
           continue;
         if (n.querySelector('input, select, textarea') || !dom().isVisible(n)) continue;
         said.push(dom().textOf(n));
@@ -459,14 +492,20 @@
     return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
   }
 
-  function setChecked(el, checked) {
+  /**
+   * Toggle a native or ARIA radio/checkbox without firing contradictory event storms (Rippling React #185):
+   * yield one microtask after the primary click so React 18/19 controlled state commits before any fallback runs.
+   */
+  async function setChecked(el, checked) {
     if (isChecked(el) === checked) return;
     if (el.localName !== 'input') {
       pointerClick(el);
+      await Promise.resolve();
       if (isChecked(el) !== checked) key(el, ' ');
       return;
     }
     el.click();
+    await Promise.resolve();
     if (el.checked !== checked) {
       el.checked = checked;
       fire(el, 'input');
@@ -475,6 +514,11 @@
   }
 
   /* ---------------------------------------------------------- has a value? */
+
+  const isRealText = (t) => {
+    const s = String(t || '').trim();
+    return !!s && !M().isPlaceholder(JTF.util.normalize(s));
+  };
 
   function isUntouchedSelect(el) {
     const opt = el.options[el.selectedIndex];
@@ -489,6 +533,14 @@
     // A value list's choice is what its hidden input holds ("United States (+1)" behind "+1").
     const vl = dom().valueList(el);
     if (vl && vl.hidden.value.trim()) return vl.hidden.value.trim();
+    // intl-tel-input country button: visible dial code ("+1") or selected country from aria-label / title.
+    if (el.matches && el.matches('.iti__selected-country, .iti__selected-flag')) {
+      const aria = el.getAttribute('aria-label') || '';
+      const m = aria.match(/(?:currently\s+)?selected\s+(.+)$/i);
+      if (m && m[1].trim()) return m[1].trim();
+      const title = (el.getAttribute('title') || '').trim();
+      if (title) return title;
+    }
     // What the button shows: the choice, not a placeholder kept for screen readers or hidden once chosen.
     return dom().visibleText(el) || '';
   }
@@ -499,6 +551,41 @@
   // is the only sign of them. Its one-choice dropdowns (antd v4/v5) use the class for the choice, which another
   // pick replaces: not a chip to clear first.
   const TAG = '[class*="selection-item"]';
+  // Tag/chip text inputs (Paylocity's react-tagsinput: typing + Enter turns text into sibling tag pills and clears input).
+  const TAG_INPUT_WRAP =
+    '.react-tagsinput, [class*="tagsinput" i]:not(input), [class*="tag-input" i]:not(input), [class*="chip-input" i]:not(input), [class*="tokenfield" i]';
+  const TAG_CHIP =
+    '.react-tagsinput-tag, [class*="tagsinput-tag" i], [class*="tag-chip" i], [class*="chip-item" i], [class*="MuiChip-root"], [class*="ant-tag"], [data-automation-id="selectedItem"]';
+
+  function isTagInput(el) {
+    if (!el || el.localName !== 'input') return false;
+    if (/\b(react-tagsinput-input|tagsinput-input)\b/i.test(String(el.className || ''))) return true;
+    return !!dom().closestAcross(el, TAG_INPUT_WRAP);
+  }
+
+  /** Rendered tag/chip pills beside a text/tag input (Paylocity's react-tagsinput, MUI/Ant chip boxes). */
+  function tagChipsOf(el) {
+    if (!el || el.localName !== 'input') return [];
+    const wrap = dom().closestAcross(el, TAG_INPUT_WRAP);
+    if (wrap) {
+      const chips = Array.from(wrap.querySelectorAll(TAG_CHIP)).filter(
+        (c) => !dom().containsAcross(c, el) && dom().isVisible(c, { ignoreOpacity: true }) && !!dom().textOf(c),
+      );
+      if (chips.length) return chips.filter((c) => !chips.some((o) => o !== c && o.contains(c)));
+    }
+    const body = el.ownerDocument && (el.ownerDocument.body || el.ownerDocument.documentElement);
+    for (let a = dom().parentOf(el), i = 0; a && i < 3 && a !== body; a = dom().parentOf(a), i++) {
+      const others = Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).filter(
+        (c) => c !== el && !dom().containsAcross(c, el) && dom().isVisible(c, { ignoreOpacity: true }),
+      );
+      if (others.length) break;
+      const chips = Array.from(a.querySelectorAll(TAG_CHIP)).filter(
+        (c) => !dom().containsAcross(c, el) && dom().isVisible(c, { ignoreOpacity: true }) && !!dom().textOf(c),
+      );
+      if (chips.length) return chips.filter((c) => !chips.some((o) => o !== c && o.contains(c)));
+    }
+    return [];
+  }
 
   /**
    * The selected values ("chips") of a react-select style widget, looking only inside its own
@@ -508,14 +595,14 @@
    */
   function chipsOf(el) {
     const selector = isMulti(el) ? `${CHIP}, ${TAG}` : CHIP;
-    let a = el.parentElement;
-    for (let i = 0; a && i < 5; i++, a = a.parentElement) {
+    let a = dom().parentOf(el);
+    for (let i = 0; a && i < 5; i++, a = dom().parentOf(a)) {
       const others = Array.from(
         a.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="combobox"]'),
       ).filter(
         (c) =>
           c !== el &&
-          !c.contains(el) &&
+          !dom().containsAcross(c, el) &&
           c.getAttribute('aria-hidden') !== 'true' &&
           c.tabIndex >= 0 &&
           dom().isVisible(c, { ignoreOpacity: true }),
@@ -529,14 +616,19 @@
 
   /**
    * react-select without readable class names: its input sits in a wrapper carrying data-value, and
-   * the value container holds either the placeholder (id …-placeholder) or the chosen value(s).
+   * the value container holds either the placeholder (id …-placeholder, or placeholder text like "Select a state")
+   * or the chosen value(s).
    */
   function unnamedChips(el) {
     const wrapper = el.parentElement;
     const container = wrapper && wrapper.hasAttribute('data-value') ? wrapper.parentElement : null;
     if (!container) return [];
     return Array.from(container.children).filter(
-      (c) => c !== wrapper && !/-placeholder$/.test(c.id) && !!dom().textOf(c),
+      (c) =>
+        c !== wrapper &&
+        !/-placeholder$/.test(c.id) &&
+        !/placeholder/i.test(String(c.className || '')) &&
+        isRealText(dom().textOf(c)),
     );
   }
 
@@ -578,7 +670,7 @@
       for (const o of lb.querySelectorAll('[role="option"][aria-selected="true"]')) {
         const t = dom().textOf(o);
         if (box == null) box = boxText(el);
-        if (t && box.includes(JTF.util.normalize(t))) out.push(t);
+        if (isRealText(t) && box.includes(JTF.util.normalize(t))) out.push(t);
       }
     }
     return out;
@@ -596,7 +688,7 @@
    */
   function besideText(el) {
     const shown = dom().shownValue(el);
-    return shown ? shown.text : '';
+    return shown && isRealText(shown.text) ? shown.text : '';
   }
 
   /** Does this control already hold something the user (or site) put there? */
@@ -608,28 +700,29 @@
       case 'select':
         return !isUntouchedSelect(el);
       case 'radio':
-        return members.some((m) => isChecked(m) && !m.defaultChecked);
+        // Controlled React/Element Plus radios sync the checked HTML attribute (defaultChecked = true) when selected:
+        // never treat a checked radio as unfilled just because defaultChecked is true (Pinpoint, Paylocity).
+        return members.some(isChecked);
       case 'checkboxes':
         return members.some((m) => isChecked(m) !== !!m.defaultChecked);
       case 'checkbox':
         return isChecked(el);
       case 'file':
         return el.files && el.files.length > 0;
-      case 'combo': {
-        const t = comboText(el);
-        return !!t && !M().isPlaceholder(JTF.util.normalize(t));
-      }
+      case 'combo':
+        return isRealText(comboText(el));
       case 'combobox':
         return (
-          !!el.value.trim() ||
-          chipsOf(el).length > 0 ||
-          keptChips(el).length > 0 ||
-          shownChoices(el).length > 0 ||
-          !!besideText(el)
+          isRealText(el.value) ||
+          chipsOf(el).some((c) => isRealText(dom().textOf(c))) ||
+          keptChips(el).some(isRealText) ||
+          shownChoices(el).some(isRealText) ||
+          isRealText(besideText(el))
         );
       default: {
         const shown = partsValue(el);
         if (shown != null) return !!shown;
+        if (tagChipsOf(el).length > 0) return true;
         // A bare scheme or a dial code the widget put there ("+33" in react-phone-number-input) is still empty, and
         // so is a mask's row of empty slots.
         const v = textIn(el).trim();
@@ -647,14 +740,14 @@
     if (kind === 'select') return M().matchOption(field.desc.options, v) === el.selectedIndex;
     if (kind !== 'combo' && kind !== 'combobox') return true;
     const native = dom().standsFor(el);
-    const chips = kind === 'combobox' && !el.value.trim() ? chipsOf(el).map((c) => dom().textOf(c)) : [];
+    const chips = kind === 'combobox' && !isRealText(el.value) ? chipsOf(el).map((c) => dom().textOf(c)) : [];
     const shown = native
       ? nativePicks(native)
       : kind === 'combo'
         ? [comboText(el)]
-        : el.value.trim()
+        : isRealText(el.value)
           ? [el.value]
-          : [...chips, ...shownChoices(el), besideText(el)].filter(Boolean);
+          : [...chips, ...shownChoices(el), besideText(el)].filter(isRealText);
     return shown.some((text) => text && M().matchOption([{ text, value: '' }], v) === 0);
   }
 
@@ -682,33 +775,42 @@
         return '';
       case 'combo': {
         const t = comboText(el);
-        return M().isPlaceholder(JTF.util.normalize(t)) ? '' : t;
+        return isRealText(t) ? t : '';
       }
-      case 'combobox':
-        return (
-          el.value.trim() ||
-          chipsOf(el)
-            .map((c) => dom().textOf(c))
-            .filter(Boolean)
-            .join(', ') ||
-          [...new Set([...keptChips(el), ...shownChoices(el), besideText(el)].filter(Boolean))].join(', ')
-        );
+      case 'combobox': {
+        const val = el.value.trim();
+        if (isRealText(val)) return val;
+        const chips = chipsOf(el)
+          .map((c) => dom().textOf(c))
+          .filter(isRealText);
+        if (chips.length) return chips.join(', ');
+        return [...new Set([...keptChips(el), ...shownChoices(el), besideText(el)].filter(isRealText))].join(', ');
+      }
       default: {
         const shown = partsValue(el);
         if (shown != null) return shown;
         const v = textIn(el).trim();
-        return isEmptyMask(v) ? '' : v;
+        if (v && !isEmptyMask(v)) return v;
+        const tags = tagChipsOf(el)
+          .map((c) => dom().textOf(c))
+          .filter(Boolean);
+        return tags.length ? tags.join(', ') : '';
       }
     }
   }
 
   /* ---------------------------------------------------- custom dropdowns */
 
-  const OPEN_WAIT = 600;
+  const OPEN_FIRST_WAIT = 220;
+  const OPEN_FALLBACK_WAIT = 450;
   const SEARCH_WAIT = 2500;
+  // Escalating microtask-first check schedule: 0ms microtask check for synchronous/React updates, then 15->30->50ms.
+  const FAST_WAIT = [0, 15, 30, 50, 50, 50, 50];
+  const nextFrame = () =>
+    typeof requestAnimationFrame === 'function' ? new Promise((r) => requestAnimationFrame(r)) : sleep(16);
 
   const LISTBOX_LIKE =
-    '[role="listbox"], ul[class*="listbox" i], ul[class*="result" i], ul[class*="option" i], ul[class*="dropdown" i], ul[class*="suggest" i], ul[class*="autocomplete" i], [class*="listbox-results" i], [class*="listbox-drop" i], [class*="dropdown-menu" i], [class*="dropdown-results" i], [class*="select-menu" i], [class*="cx-select" i][class*="list" i], [class*="select__menu" i]';
+    '[role="listbox"], ul[class*="listbox" i], ul[class*="result" i], ul[class*="option" i], ul[class*="dropdown" i], ul[class*="suggest" i], ul[class*="autocomplete" i], ul.iti__country-list, [class*="listbox-results" i], [class*="listbox-drop" i], [class*="dropdown-menu" i], [class*="dropdown-results" i], [class*="select-menu" i], [class*="cx-select" i][class*="list" i], [class*="select__menu" i]';
 
   /**
    * The row of chips a Workday prompt shows for what was picked ("Italy (+39)"), or any list of nothing but picked
@@ -735,8 +837,15 @@
     return false;
   }
 
-  /** Workday's search prompts look up what was typed when Enter is pressed. */
-  const searchesOnEnter = (el) => el.getAttribute('data-uxi-widget-type') === 'selectinput';
+  /** Search prompts that submit their query on Enter (Workday selectinput, or comboboxes whose hint asks for Enter). */
+  function searchesOnEnter(el) {
+    if (el.getAttribute('data-uxi-widget-type') === 'selectinput') return true;
+    if (el.localName !== 'input') return false;
+    const isCombo = el.getAttribute('role') === 'combobox' || el.hasAttribute('aria-autocomplete');
+    if (!isCombo) return false;
+    const hint = `${el.getAttribute('placeholder') || ''} ${el.getAttribute('aria-label') || ''}`;
+    return /\b(press|hit)\s+enter\b/i.test(hint);
+  }
 
   /**
    * Are `a` and `b` parts of one widget (a box and its toggle button, iCIMS's box and the menu after it): nothing else
@@ -787,6 +896,13 @@
     return null;
   }
 
+  /** A Google Forms closed dropdown trigger ([role="listbox"][tabindex="0"] with only its closed placeholder visible). */
+  function isClosedListboxTrigger(lb, el) {
+    if (lb === el || lb.getAttribute('role') !== 'listbox' || lb.tabIndex < 0) return false;
+    if (lb.localName === 'ul' || lb.localName === 'ol') return false;
+    return lb.getAttribute('aria-expanded') !== 'true';
+  }
+
   function listboxFor(el) {
     // A value list's rows show once its box is clicked (see dom.valueList).
     const vl = dom().valueList(el);
@@ -804,12 +920,22 @@
       const around = lb && el.getAttribute('aria-expanded') === 'true' ? popupAround(lb, el) : null;
       if (around) return around;
     }
+    // intl-tel-input button: its country list sits inside the .iti container or an appended .iti__country-selector.
+    if (el.matches && el.matches('.iti__selected-country, .iti__selected-flag')) {
+      const iti = dom().closestAcross(el, '.iti');
+      const nearList = iti && iti.querySelector('ul.iti__country-list');
+      if (nearList && dom().isVisible(nearList)) return nearList;
+      const portalList = Array.from(doc.querySelectorAll('ul.iti__country-list')).find((u) => dom().isVisible(u));
+      if (portalList) return portalList;
+    }
     const comboLike =
       el.getAttribute('role') === 'combobox' ||
+      el.getAttribute('role') === 'listbox' ||
       el.hasAttribute('aria-haspopup') ||
       el.hasAttribute('aria-autocomplete') ||
       el.getAttribute('aria-expanded') === 'true' ||
-      !!el.closest(
+      !!dom().closestAcross(
+        el,
         '[role="combobox"], [class*="select" i], [class*="combobox" i], [class*="dropdown" i], [class*="listbox" i]',
       ) ||
       !!dom().standsFor(el) ||
@@ -821,30 +947,51 @@
         : LISTBOX_LIKE
       : '[role="listbox"]';
     const all = Array.from(rootNode.querySelectorAll(selector));
-    if (rootNode !== doc) all.push(...doc.querySelectorAll(selector));
+    if (rootNode !== doc) all.push(...dom().queryAllDeep(doc, selector));
     // A list inside another combobox is that one's (Choices keeps its value and its menu inside its own).
     const theirs = (lb) => {
-      const owner = lb.closest('[role="combobox"]');
-      return !!owner && !owner.contains(el) && !el.contains(owner);
+      const owner = dom().closestAcross(lb, '[role="combobox"]');
+      return !!owner && !dom().containsAcross(owner, el) && !dom().containsAcross(el, owner);
     };
     const cands = all.filter(
       (lb) =>
+        lb !== el &&
         dom().isVisible(lb) &&
-        !lb.closest('[data-jtf-ui]') &&
-        !lb.contains(el) &&
+        !dom().closestAcross(lb, '[data-jtf-ui]') &&
+        !dom().containsAcross(lb, el) &&
         !isChipList(lb) &&
+        !isClosedListboxTrigger(lb, el) &&
         !clippedAway(lb) &&
         !theirs(lb) &&
         !ownedElsewhere(lb, el),
     );
     // Nested matches (ul inside div.oj-listbox-drop): keep the outermost.
-    const visible = cands.filter((lb) => !cands.some((o) => o !== lb && o.contains(lb)));
-    if (!visible.length) return null;
-    for (let a = el.parentElement, i = 0; a && i < 6; a = a.parentElement, i++) {
-      const near = visible.find((lb) => a.contains(lb));
+    const visible = cands.filter((lb) => !cands.some((o) => o !== lb && dom().containsAcross(o, lb)));
+    if (!visible.length) {
+      // Google Forms' standalone [role="listbox"][tabindex="0"] expands its options inside itself when clicked.
+      if (
+        el.getAttribute('role') === 'listbox' &&
+        (el.getAttribute('aria-expanded') === 'true' || optionsIn(el).filter((o) => dom().isVisible(o)).length >= 2)
+      )
+        return el;
+      return null;
+    }
+    for (let a = dom().parentOf(el), i = 0; a && i < 6; a = dom().parentOf(a), i++) {
+      const near = visible.find((lb) => dom().containsAcross(a, lb));
       if (near) return near;
     }
-    return visible[visible.length - 1]; // portals are usually appended last
+    // Prefer a floating/portal listbox (fixed/absolute or body-level portal) over an unrelated static inline list.
+    const win = doc.defaultView;
+    const floating = visible.filter((lb) => {
+      if (!win || !win.getComputedStyle) return true;
+      for (let n = lb, i = 0; n && i < 4 && n !== doc.body; n = dom().parentOf(n), i++) {
+        const pos = win.getComputedStyle(n).position;
+        if (pos === 'fixed' || pos === 'absolute') return true;
+      }
+      return lb.parentElement === doc.body;
+    });
+    const pool = floating.length ? floating : visible;
+    return pool[pool.length - 1]; // portals are usually appended last
   }
 
   const OPTION_ROLES = '[role="option"]';
@@ -907,8 +1054,12 @@
     return opts.filter((o) => o.getAttribute('aria-disabled') !== 'true' && dom().isVisible(o));
   }
 
-  /** Is the dropdown still fetching results ("Loading…", aria-busy)? */
+  const LOADING_SEL =
+    '[aria-busy="true"], [role="progressbar"], [class*="loading" i], [class*="spinner" i], [class*="spin" i]';
+
+  /** Is the dropdown still fetching results ("Loading…", "Searching…", aria-busy, progressbar)? */
   function isLoading(el) {
+    if (el.getAttribute('aria-busy') === 'true' || dom().closestAcross(el, '[aria-busy="true"]')) return true;
     // A Workday prompt's search goes to the server (0.7 to 2.2 s for a skill on Lloyds' form): until the results
     // come there is no list at all, only a popup at the end of <body> that says it is busy.
     if (searchesOnEnter(el)) {
@@ -916,9 +1067,25 @@
       if (busy && dom().isVisible(busy)) return true;
     }
     const lb = listboxFor(el);
-    const menu = lb ? lb.parentElement || lb : null;
-    if (lb && lb.getAttribute('aria-busy') === 'true') return true;
-    return !!(menu && menu.querySelector('[class*="loading" i], [class*="spinner" i], [aria-busy="true"]'));
+    if (!lb) {
+      // Async autocompletes (MUI Autocomplete, Element Plus remote el-select, Ant/Headless) often render a loading
+      // popper before [role="listbox"] becomes non-empty/visible.
+      const pop = Array.from(
+        el.ownerDocument.querySelectorAll(
+          '.MuiAutocomplete-loading, .MuiAutocomplete-popper, .el-select__popper, .el-select-dropdown__empty, .el-popper, [role="presentation"]',
+        ),
+      ).find((p) => {
+        if (!dom().isVisible(p)) return false;
+        if (p.matches('.MuiAutocomplete-loading') || p.querySelector(LOADING_SEL)) return true;
+        return /^(loading|searching)/i.test((dom().textOf(p) || '').trim());
+      });
+      return !!pop;
+    }
+    if (lb.getAttribute('aria-busy') === 'true') return true;
+    const menu = lb.parentElement || lb;
+    if (menu.querySelector(LOADING_SEL)) return true;
+    const txt = (dom().textOf(lb) || '').trim();
+    return /^(loading|searching)/i.test(txt);
   }
 
   const optionsKey = (opts) =>
@@ -930,34 +1097,98 @@
       .join('|');
 
   /**
-   * Wait until the options stop changing (async searches return in stages), up to `timeout` ms, and as long again
-   * while the widget says it is still searching. `done()`: the widget settled the search some other way (Workday
-   * picks a search's only match itself, and lists nothing): no more waiting.
+   * MutationObserver-backed option waiter: confirms immediately after 1 rAF (~16ms) once options are present with no
+   * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading.
    */
   async function waitForOptions(el, timeout, previous, staleList, done) {
     const start = Date.now();
-    let lastKey = null;
-    let stable = 0;
-    let empty = 0;
-    let opts = [];
-    const waited = () => Date.now() - start;
-    while (waited() < timeout || (waited() < timeout * 2 && isLoading(el))) {
-      if (done && done()) return [];
-      opts = currentOptions(el);
-      // An empty menu that has stopped loading ("No options") won't fill up later. A Workday prompt's search
-      // answers with a list of its own ("No Items."): that one is final at once.
-      if (!opts.length && Date.now() - start > 900 && !isLoading(el)) return opts;
-      const list = staleList !== undefined && !opts.length ? listboxFor(el) : null;
-      if (list && list !== staleList && !isLoading(el) && ++empty >= 2) return opts;
-      const key = optionsKey(opts);
-      const fresh = previous == null || key !== previous;
-      if (opts.length && key === lastKey && fresh && !isLoading(el)) {
-        if (++stable >= 2) return opts;
-      } else stable = 0;
-      lastKey = key;
-      await sleep(40);
+    const doc = el.ownerDocument;
+    const rootNode = el.getRootNode && el.getRootNode();
+    const targets = [];
+    if (doc && doc.body) targets.push(doc.body);
+    if (rootNode && rootNode !== doc && rootNode.nodeType === 11) targets.push(rootNode);
+
+    let wake = null;
+    let dirty = false;
+    let obs = null;
+    const ping = () => {
+      dirty = true;
+      if (wake) {
+        const fn = wake;
+        wake = null;
+        fn();
+      }
+    };
+    if (typeof MutationObserver === 'function' && targets.length) {
+      obs = new MutationObserver(ping);
+      for (const t of targets) {
+        obs.observe(t, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['hidden', 'style', 'class', 'aria-expanded', 'aria-busy', 'aria-hidden'],
+        });
+      }
     }
-    return opts;
+    const waitSignal = (ms) =>
+      new Promise((resolve) => {
+        if (dirty) {
+          dirty = false;
+          resolve();
+          return;
+        }
+        const onWake = () => {
+          clearTimeout(timer);
+          dirty = false;
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          if (wake === onWake) wake = null;
+          resolve();
+        }, ms);
+        wake = onWake;
+      });
+
+    let sawLoading = false;
+    let empty = 0;
+    try {
+      while (true) {
+        if (done && done()) return [];
+        const loading = isLoading(el);
+        if (loading) sawLoading = true;
+        const opts = currentOptions(el);
+        const elapsed = Date.now() - start;
+        const noSpinnerBail = Math.min(timeout, 350);
+        const loadingBail = Math.max(timeout, 900);
+        const loadingCap = Math.max(timeout * 2, 1400);
+        const key = optionsKey(opts);
+        const fresh = previous == null || key !== previous;
+
+        // Options present, fresh, and no spinner: confirm after 1 rAF (~16ms).
+        if (opts.length && fresh && !loading) {
+          await nextFrame();
+          if (done && done()) return [];
+          const again = currentOptions(el);
+          if (again.length && optionsKey(again) === key && !isLoading(el)) return again;
+          continue;
+        }
+
+        // An empty menu that replaced staleList and stopped loading ("No Items.") won't fill up later.
+        if (!opts.length && !loading && staleList !== undefined) {
+          const list = listboxFor(el);
+          if (list && list !== staleList && ++empty >= 2) return opts;
+        }
+
+        if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) return opts;
+        if (elapsed >= (loading ? loadingCap : loadingBail)) return opts;
+
+        const targetWait = loading ? loadingCap : sawLoading ? loadingBail : noSpinnerBail;
+        const step = Math.min(40, Math.max(10, targetWait - elapsed));
+        await waitSignal(step);
+      }
+    } finally {
+      if (obs) obs.disconnect();
+    }
   }
 
   function describeOptions(opts) {
@@ -977,6 +1208,7 @@
 
   /** Type like a person: key events around the input event, so widgets that open on keyup notice. */
   function typeQuery(el, query) {
+    if (el.value === query) return;
     const last = query.slice(-1) || 'a';
     const code = /[a-z]/i.test(last) ? 'Key' + last.toUpperCase() : /\d/.test(last) ? 'Digit' + last : 'Space';
     const init = { key: last, code, bubbles: true, cancelable: true, composed: true };
@@ -1006,26 +1238,54 @@
     el.getAttribute('aria-readonly') !== 'true' &&
     el.getAttribute('inputmode') !== 'none';
 
+  // Adaptive per-page opener memory: remembers whether 'click' or 'arrow' opened this page's comboboxes so
+  // comboboxes 2..N try the working opener immediately instead of paying a fallback wait on every single widget.
+  const pageOpenerHint = new WeakMap();
+
+  function getOpenerHint(doc, kindKey) {
+    const map = doc && pageOpenerHint.get(doc);
+    return map ? map.get(kindKey) : null;
+  }
+
+  function setOpenerHint(doc, kindKey, how) {
+    if (!doc) return;
+    let map = pageOpenerHint.get(doc);
+    if (!map) pageOpenerHint.set(doc, (map = new Map()));
+    map.set(kindKey, how);
+  }
+
+  async function tryOpen(el, how, waitMs) {
+    if (how === 'arrow') {
+      el.focus({ preventScroll: true });
+      key(el, 'ArrowDown');
+    } else {
+      pointerClick(el);
+    }
+    return waitForOptions(el, waitMs);
+  }
+
   async function openMenu(el, searchable) {
     let opts = currentOptions(el);
     if (opts.length) return opts;
-    if (el.localName === 'input' && !buttonInput(el)) {
-      el.focus({ preventScroll: true });
-      key(el, 'ArrowDown');
-      opts = await waitForOptions(el, OPEN_WAIT);
-      // A read-only picker that ignores the keyboard: click it like a person would.
-      if (!opts.length && !searchable && !listboxFor(el)) {
-        pointerClick(el);
-        opts = await waitForOptions(el, OPEN_WAIT);
-      }
-    } else {
-      pointerClick(el);
-      opts = await waitForOptions(el, OPEN_WAIT);
-      if (!opts.length && !listboxFor(el)) {
-        el.focus({ preventScroll: true });
-        key(el, 'ArrowDown');
-        opts = await waitForOptions(el, OPEN_WAIT);
-      }
+    // Already marked open with a visible listbox: wait briefly instead of double-triggering (avoids React #185 loops).
+    if (el.getAttribute('aria-expanded') === 'true' && listboxFor(el)) return waitForOptions(el, OPEN_FIRST_WAIT);
+    const isInput = el.localName === 'input' && !buttonInput(el);
+    const kindKey = isInput ? (searchable ? 'input-search' : 'input-ro') : 'button';
+    const doc = el.ownerDocument;
+    const hint = getOpenerHint(doc, kindKey);
+    const defaultOrder = isInput ? ['arrow', 'click'] : ['click', 'arrow'];
+    const order = hint ? [hint, ...defaultOrder.filter((x) => x !== hint)] : defaultOrder;
+    // First attempt: fast 220ms budget.
+    opts = await tryOpen(el, order[0], OPEN_FIRST_WAIT);
+    if (opts.length) {
+      setOpenerHint(doc, kindKey, order[0]);
+      return opts;
+    }
+    // Search-only inputs only list matches after typing: don't pay a second click wait when ArrowDown found no listbox.
+    if (isInput && searchable && order[1] === 'click' && !hint) return opts;
+    if (!opts.length && !listboxFor(el)) {
+      opts = await tryOpen(el, order[1], OPEN_FALLBACK_WAIT);
+      if (opts.length) setOpenerHint(doc, kindKey, order[1]);
     }
     return opts;
   }
@@ -1051,10 +1311,17 @@
         if (c.length >= 2 && c.length <= 24 && !/[.,]/.test(c) && !/^[A-Z]{3}$/.test(c)) add(c);
       return { full: out.slice(0, 4), narrow: null };
     }
+    // Location autocompletes (Lever, Shopify, Paylocity): "San Francisco, California" often misses while
+    // "San Francisco, CA" or "San Francisco" matches cleanly.
+    if (v.text && v.text.includes(',')) {
+      for (const c of v.candidates || []) if (c.length <= 40) add(c);
+      const city = v.text.split(',')[0].trim();
+      if (city.length >= 3) add(city);
+    }
     const words = JTF.util
       .tokens(v.search || v.text)
       .filter((w) => w.length > 3 && !/^(university|college|school|institute|of|the)$/.test(w));
-    return { full: out.slice(0, 3), narrow: words.length > 1 ? words.sort((a, b) => b.length - a.length)[0] : null };
+    return { full: out.slice(0, 4), narrow: words.length > 1 ? words.sort((a, b) => b.length - a.length)[0] : null };
   }
 
   /** Did picking `text` register: a chip, the input's own value, or a closed menu showing it? */
@@ -1086,24 +1353,30 @@
 
   /** Walk the highlight down with ArrowDown until `option` is the active row, then press Enter. */
   async function chooseByKeyboard(el, option) {
+    if (submits(el)) return;
     const list = currentOptions(el);
     const idx = list.indexOf(option);
     if (idx < 0) return;
-    el.focus({ preventScroll: true });
-    key(el, 'ArrowDown');
-    await sleep(30);
-    if (!list.some((o) => isActiveRow(el, o))) {
+    const doc = el.ownerDocument;
+    const lb = listboxFor(el);
+    // For non-<input> comboboxes/listboxes (buttons, divs), keys may need to go to whichever of el or lb holds focus.
+    const active = dom().deepActiveElement(doc);
+    const target = el.localName !== 'input' && lb && active === lb ? lb : el;
+    if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+    key(target, 'ArrowDown');
+    await sleep(25);
+    if (!list.some((o) => isActiveRow(target, o) || isActiveRow(el, o))) {
       // No visible highlight to follow: the first press lands on the first row.
-      for (let i = 0; i < idx; i++) key(el, 'ArrowDown');
+      for (let i = 0; i < idx; i++) key(target, 'ArrowDown');
     } else {
-      for (let i = 0; i < list.length && !isActiveRow(el, option); i++) {
-        key(el, 'ArrowDown');
-        await sleep(20);
+      for (let i = 0; i < list.length && !isActiveRow(target, option) && !isActiveRow(el, option); i++) {
+        key(target, 'ArrowDown');
+        await sleep(15);
       }
     }
-    await sleep(20);
-    key(el, 'Enter');
-    await sleep(40);
+    await sleep(15);
+    key(target, 'Enter');
+    await sleep(30);
   }
 
   /**
@@ -1142,9 +1415,11 @@
    */
   function boxText(el) {
     let box = el;
-    for (let a = el.parentElement, i = 0; a && i < 5 && a !== el.ownerDocument.body; a = a.parentElement, i++) {
+    const body = el.ownerDocument && (el.ownerDocument.body || el.ownerDocument.documentElement);
+    for (let a = dom().parentOf(el), i = 0; a && i < 5 && a !== body; a = dom().parentOf(a), i++) {
       const others = Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="combobox"]'));
-      const own = (c) => c === el || c.contains(el) || c.getAttribute('aria-hidden') === 'true' || c.tabIndex < 0;
+      const own = (c) =>
+        c === el || dom().containsAcross(c, el) || c.getAttribute('aria-hidden') === 'true' || c.tabIndex < 0;
       if (others.some((c) => !own(c))) break;
       box = a;
     }
@@ -1197,18 +1472,20 @@
     const spot = underPointer(option);
     for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
       const Ctor = type.startsWith('pointer') ? PointerEvent : MouseEvent;
-      // Over and move start where the mouse is and bubble up through the option; enter is the option's own.
-      (type.endsWith('enter') ? option : spot).dispatchEvent(new Ctor(type, { bubbles: true, composed: true }));
+      const isEnter = type.endsWith('enter');
+      // pointerenter/mouseenter never bubble per DOM spec (bubbling enter causes React/Floating-UI error #185 loops).
+      (isEnter ? option : spot).dispatchEvent(new Ctor(type, { bubbles: !isEnter, composed: !isEnter }));
     }
     const before = currentOptions(el);
     const box = boxText(el);
     const native = dom().standsFor(el);
     const held = native ? nativePicks(native).map((t) => JTF.util.normalize(t)) : [];
     pointerClick(spot);
-    // Registered once the value shows, or the menu closes behind the click (slow re-renders included). A category
-    // that opens its own options instead (Workday's "Social Media" > "LinkedIn") says so.
-    for (let waited = 0; waited < 300; waited += 30) {
-      await sleep(30);
+    // Registered once the value shows, or the menu closes behind the click (zero-delay microtask check first, then
+    // escalating backoff 15ms -> 30ms -> 50ms). A category opening sub-options (Workday's "Social Media") says drilled.
+    for (const delay of FAST_WAIT) {
+      if (delay === 0) await sleep(0);
+      else await sleep(delay);
       // The <select> a widget stands in for has the option: registered, whatever the widget shows (chosen's menu
       // stays in place, clipped, once closed).
       if (native && nativeTook(native, text, held)) return text;
@@ -1229,20 +1506,25 @@
       // Or the box shows the pick (a tag) while the menu stays open: Element Plus's multiple el-select, whose menu
       // doesn't say aria-multiselectable. A single choice's menu is closing by now; one still open takes several.
       if (want && !box.includes(want) && boxText(el).includes(want)) {
-        for (let w = 0; w < 300 && listboxFor(el); w += 30) await sleep(30);
+        for (const w of FAST_WAIT) {
+          if (!listboxFor(el)) break;
+          if (w === 0) await Promise.resolve();
+          else await sleep(w);
+        }
         if (listboxFor(el)) takesSeveral.add(el);
         return text;
       }
       const now = currentOptions(el);
       if (!option.isConnected && now.length && optionsKey(now) !== optionsKey(before)) return { drilled: true };
     }
-    // Some widgets only take the keyboard: highlight the option, then press Enter.
-    if (option.isConnected && el.localName === 'input') {
+    // Some widgets (including non-<input> comboboxes) only take the keyboard: highlight the option, then press Enter.
+    if (option.isConnected && !submits(el)) {
       await chooseByKeyboard(el, option);
-      for (let waited = 0; waited < 150; waited += 30) {
+      for (const delay of [0, 15, 30, 50, 50]) {
+        if (delay === 0) await Promise.resolve();
+        else await sleep(delay);
         if ((native && nativeTook(native, text, held)) || selectionShows(el, text, typed) || !listboxFor(el))
           return text;
-        await sleep(30);
       }
     }
     return null;
@@ -1256,15 +1538,34 @@
     const box = dom().deepActiveElement(el.ownerDocument);
     if (!box || box === el || box.localName !== 'input' || !/^(text|search)$/.test(box.type)) return null;
     if (box.readOnly || !dom().isVisible(box)) return null;
-    if (el.contains(box)) return box;
+    if (dom().containsAcross(el, box)) return box;
     const vl = dom().valueList(el);
-    if (vl) return vl.root.contains(box) ? box : null;
+    if (vl) return dom().containsAcross(vl.root, box) ? box : null;
     const lb = listboxFor(el);
     if (!lb) return null;
     if (lb.id && (box.getAttribute('aria-controls') || '').split(/\s+/).includes(lb.id)) return box;
-    for (let a = lb.parentElement, i = 0; a && i < 4; a = a.parentElement, i++)
-      if (a.contains(box)) return a.contains(el) ? null : box;
+    for (let a = dom().parentOf(lb), i = 0; a && i < 4; a = dom().parentOf(a), i++)
+      if (dom().containsAcross(a, box)) return dom().containsAcross(a, el) ? null : box;
     return null;
+  }
+
+  // Modal/drawer containers where dispatching Escape would dismiss the entire application dialog (Recruitee/Framer).
+  const MODAL_ANCESTOR =
+    '[role="dialog"], [aria-modal="true"], dialog, .modal, [class*="modal" i], [class*="drawer" i]';
+
+  /** Is this dropdown still visibly open (has a visible listbox or remains aria-expanded="true")? */
+  function isMenuOpen(el) {
+    return !!listboxFor(el) || el.getAttribute('aria-expanded') === 'true';
+  }
+
+  /** Wait with 0ms microtask check then escalating 15->30->50ms backoff until the menu closes. */
+  async function waitClosed(el, schedule = [0, 15, 30, 50, 50, 50]) {
+    for (const delay of schedule) {
+      if (delay === 0) await Promise.resolve();
+      else await sleep(delay);
+      if (!isMenuOpen(el)) return true;
+    }
+    return !isMenuOpen(el);
   }
 
   /**
@@ -1273,27 +1574,101 @@
    * would find it still open.
    */
   async function menuGone(el) {
-    for (let waited = 0; waited < 500 && el.getAttribute('aria-expanded') === 'false' && listboxFor(el); waited += 40)
-      await sleep(40);
-    return !listboxFor(el);
+    if (!isMenuOpen(el)) return true;
+    if (el.getAttribute('aria-expanded') === 'false' && listboxFor(el)) {
+      for (const delay of [0, 15, 30, 50, 50, 50, 50, 50, 50]) {
+        if (delay === 0) await Promise.resolve();
+        else await sleep(delay);
+        if (!listboxFor(el)) return true;
+      }
+    }
+    return !isMenuOpen(el);
+  }
+
+  /**
+   * Pick a safe non-interactive element to receive an outside click that closes stubborn menus (Workable, Rippling,
+   * valueList, Workday Skills) without clicking any button/link/submit or dismissing a surrounding modal.
+   */
+  function neutralClickTarget(el, inModal) {
+    const doc = el.ownerDocument;
+    const lb = listboxFor(el);
+    const scope = inModal || el.form || doc.body;
+    if (!scope) return null;
+    const safe = (n) =>
+      n &&
+      n !== el &&
+      !dom().containsAcross(n, el) &&
+      !dom().containsAcross(el, n) &&
+      (!lb || (!dom().containsAcross(lb, n) && !dom().containsAcross(n, lb))) &&
+      !submits(n) &&
+      !dom().closestAcross(
+        n,
+        'a, button, input, select, textarea, label, [role="button"], [role="option"], [role="menuitem"], [role="link"], [role="combobox"]',
+      );
+    for (const n of scope.querySelectorAll('h1, h2, h3, h4, h5, p, legend')) {
+      if (dom().isVisible(n) && safe(n)) return n;
+    }
+    return inModal || doc.body;
+  }
+
+  async function closeMenuOnce(el) {
+    if (await menuGone(el)) return;
+    const doc = el.ownerDocument;
+    const typed = el.localName === 'input' && !buttonInput(el);
+    const inModal = dom().closestAcross(el, MODAL_ANCESTOR);
+
+    if (inModal) {
+      // Inside a modal/drawer (Recruitee): NEVER dispatch Escape, which bubbles and wipes the whole application modal.
+      // Try trigger-toggle first for buttons/divs, then a safe neutral click inside the modal container.
+      if (!typed && isMenuOpen(el)) {
+        pointerClick(el);
+        if (await waitClosed(el)) return;
+      }
+      if (isMenuOpen(el)) {
+        if (typed) {
+          el.blur();
+          focusOut(el);
+        }
+        const target = neutralClickTarget(el, inModal);
+        if (target) pointerClick(target);
+        await waitClosed(el);
+      }
+      return;
+    }
+
+    key(typed ? el : dom().deepActiveElement(doc) || el, 'Escape');
+    // The menu goes on the widget's next render (Radix Select) or fades out (MUI; Workday's Canvas Kit Select for 200 ms
+    // after a pick, aria-expanded="true" all the while).
+    if (await waitClosed(el, [0, 15, 30, 50, 50, 50, 50, 50])) return;
+
+    // A button/div trigger that ignores Escape (Rippling's div[role="combobox"]): toggle it closed first.
+    if (!typed && isMenuOpen(el)) {
+      pointerClick(el);
+      if (await waitClosed(el)) return;
+    }
+
+    // Still open (Workable's <input role="combobox">, Rippling's menuList, value lists, Workday Skills):
+    // blur typed inputs and click a safe neutral target outside the menu so outside-click listeners close it cleanly.
+    if (isMenuOpen(el)) {
+      if (typed) {
+        el.blur();
+        focusOut(el);
+      }
+      const target = neutralClickTarget(el, null);
+      if (target) pointerClick(target);
+      await waitClosed(el);
+    }
+    await menuGone(el);
   }
 
   async function closeMenu(el) {
-    if (await menuGone(el)) return;
-    const typed = el.localName === 'input' && !buttonInput(el);
-    key(typed ? el : el.ownerDocument.activeElement || el, 'Escape');
-    // The menu goes on the widget's next render (Radix Select) or fades out (MUI; Workday's Canvas Kit Select for 200 ms
-    // after a pick, aria-expanded="true" all the while): clicking its button before that would open it again, over the
-    // next field, and an open Radix Select leaves the rest of the page aria-hidden and unclickable.
-    for (let waited = 0; waited < 400 && listboxFor(el); waited += 30) await sleep(30);
-    // A value list hides its box while open and closes on a click anywhere else. So do a Workday prompt's results,
-    // which Escape leaves where they are (its Skills list stays open after every pick, rows of ticks and all).
-    if ((dom().valueList(el) || searchesOnEnter(el)) && listboxFor(el)) {
-      pointerClick(el.ownerDocument.body);
-      for (let waited = 0; waited < 400 && listboxFor(el); waited += 30) await sleep(30);
+    await closeMenuOnce(el);
+    // Chosen multi-select schedules a 50ms setTimeout(container_mousedown) on focus: let it settle so it neither
+    // pops back open nor steals focus from the next widget filled 20ms later.
+    if (el.closest && el.closest('.chosen-container-multi')) {
+      await sleep(60);
+      if (isMenuOpen(el)) await closeMenuOnce(el);
     }
-    // A button toggles its menu: clicked again, it closes.
-    if (!(await menuGone(el)) && !typed) pointerClick(el);
   }
 
   /**
@@ -1426,9 +1801,17 @@
           chipsOf(el)
             .map((c) => dom().textOf(c))
             .find((t) => t && !held.includes(t) && M().matchOption([{ text: t, value: '' }], yours) === 0);
+        if (dom().deepActiveElement(box.ownerDocument) !== box) box.focus({ preventScroll: true });
         typeQuery(box, query);
         if (searchesOnEnter(el)) key(el, 'Enter');
         opts = await waitForOptions(el, SEARCH_WAIT, before, shown, searchesOnEnter(el) ? itself : null);
+        // If another widget's delayed timer stole focus and cleared our query mid-search, reclaim focus and retry once.
+        if (pick(yours) < 0 && !box.value && dom().deepActiveElement(box.ownerDocument) !== box) {
+          box.focus({ preventScroll: true });
+          typeQuery(box, query);
+          if (searchesOnEnter(el)) key(el, 'Enter');
+          opts = await waitForOptions(el, SEARCH_WAIT, before, shown, searchesOnEnter(el) ? itself : null);
+        }
         const took = searchesOnEnter(el) ? itself() : null;
         if (took) return { chosen: took, opts: [], multi, offered: true, listed: [] };
         if (opts.length) sawAny = true;
@@ -1461,6 +1844,26 @@
   }
 
   /**
+   * Free-text street address autocomplete (Shopify Checkout's billing-address1): accepts exact typed street text
+   * directly; blindly clicking a Google Places suggestion mutates "742 Evergreen Terrace" into "... Rd".
+   */
+  function isFreeTextAddressCombo(field) {
+    const { el, desc } = field;
+    if (!el || el.localName !== 'input' || !typeable(el)) return false;
+    if (searchesOnEnter(el) || dom().standsFor(el) || dom().suggestsBeside(el)) return false;
+    const acTokens =
+      (desc && desc.autocompleteTokens) || (desc && desc.autocomplete ? desc.autocomplete.split(/\s+/) : []);
+    const isStreetAc = acTokens.some((t) => t === 'address-line1' || t === 'street-address');
+    const s = (desc && desc.signals) || {};
+    const hints = `${s.name || ''} ${s.id || ''}`;
+    const isStreetAttr = /\b(address[-_]?1|address[-_]?line[-_]?1|street[-_]?address)\b/i.test(hints);
+    if (!isStreetAc && !isStreetAttr) return false;
+    const text = `${s.label || ''} ${s.describedby || ''} ${s.nearby || ''}`;
+    if (/\bselect (a |an )?(location|address) from (the )?(dropdown|list)\b/i.test(text)) return false;
+    return true;
+  }
+
+  /**
    * Pick `v` in a custom dropdown. { status: 'filled', value } or { status: 'nomatch', options }: the options the
    * list offered when none of them was yours (a button's menu, read whole as it opened; none for a box that searches
    * as you type), so the question can be looked at again with them and never needs opening a second time to ask.
@@ -1469,6 +1872,19 @@
     const el = field.el;
     const isInput = el.localName === 'input';
     const searchable = typeable(el);
+
+    // Street-address autocomplete (Shopify billing-address1): keep exact user street text unless the widget clears
+    // it on blur or demands picking a dropdown suggestion.
+    if (searchable && !v.many && isFreeTextAddressCombo(field)) {
+      const full = M().formatForText(v, field.desc) || v.text;
+      if (full) {
+        typeValue(el, full);
+        await closeMenu(el);
+        await sleep(50);
+        if (textTook(el, full) && !complaint(el)) return { status: 'filled', value: full, typed: true };
+      }
+    }
+
     const items = v.kind === 'list' ? v.items.map((item) => JTF.fields.val(item)) : null;
     const chosen = [];
     let sawOptions = false;
@@ -1497,6 +1913,8 @@
       // Every slot or statement that fits: ask again until none is left.
       if (multi && v.many && r.chosen && chosen.length < 40) queue.push(v);
       if (!multi) break;
+      // Let multi-select widgets (Tom Select, select2) flush post-pick setTimeout/rAF input resets before next query.
+      if (r.chosen && queue.length) await nextFrame();
     }
 
     // A prompt only keeps a picked suggestion: typed text would be wiped as soon as the box loses focus.
@@ -1519,24 +1937,74 @@
   }
 
   /**
+   * Open a closed combobox ONCE, read its options, and let the caller either pick an option while still open or
+   * close cleanly (Contract 2: enables single-open secondLook / peekAndPick without double-opening menus).
+   */
+  async function openAndRead(field) {
+    const empty = { open: false, options: [], multi: false, close: async () => {}, pick: async () => false };
+    if (!field || (field.kind !== 'combo' && field.kind !== 'combobox')) return empty;
+    const el = field.el;
+    const isInput = el.localName === 'input';
+    const searchable = typeable(el);
+    let closed = false;
+    const close = async () => {
+      if (closed) return;
+      closed = true;
+      await closeMenu(el);
+      if (isInput) el.blur();
+    };
+    const opts = await openMenu(el, searchable);
+    const lb = listboxFor(el);
+    const open = opts.length > 0 || !!lb;
+    const multi = isMulti(el);
+    const box = virtualScroller(lb, opts, el);
+    let options;
+    if (box) {
+      const read = await readVirtualList(el, box);
+      options = read.map((o) => ({ text: o.text, value: o.value, el: null }));
+    } else {
+      const described = describeOptions(opts);
+      options = described.map((o, i) => ({ text: o.text, value: o.value, el: opts[i] }));
+    }
+    const pick = async (opt) => {
+      if (closed || !opt) return false;
+      let target = opt.nodeType === 1 && opt.isConnected ? opt : opt.el && opt.el.isConnected ? opt.el : null;
+      if (!target) {
+        const want = JTF.util.normalize(typeof opt === 'string' ? opt : opt.text || opt.value || '');
+        const now = currentOptions(el);
+        target = now.find((o) => JTF.util.normalize(dom().textOf(o) || o.getAttribute('aria-label') || '') === want);
+        if (!target && box) {
+          const r = await findInVirtualList(
+            el,
+            box,
+            { text: typeof opt === 'string' ? opt : opt.text, candidates: [] },
+            [],
+          );
+          target = r.idx >= 0 ? r.opts[r.idx] : null;
+        }
+      }
+      if (!target) return false;
+      const picked = await choose(el, target);
+      if (picked) {
+        await close();
+        return true;
+      }
+      return false;
+    };
+    return { open, options, multi, close, pick };
+  }
+
+  /**
    * The options a custom dropdown offers, read by opening it and closing it again without choosing anything:
    * { options: [text], multi }. A searchable box that only lists matches for what's typed gives no options.
    */
   async function peekOptions(field) {
-    const el = field.el;
-    if (field.kind !== 'combo' && field.kind !== 'combobox') return null;
-    const isInput = el.localName === 'input';
-    const searchable = typeable(el);
+    if (!field || (field.kind !== 'combo' && field.kind !== 'combobox')) return null;
+    const handle = await openAndRead(field);
     try {
-      const opts = await openMenu(el, searchable);
-      const multi = isMulti(el);
-      // A virtual list has only the rows in view in the page: scroll through it for the rest.
-      const box = virtualScroller(listboxFor(el), opts, el);
-      const options = offeredTexts(box ? await readVirtualList(el, box) : describeOptions(opts));
-      return { options, multi };
+      return { options: offeredTexts(handle.options), multi: handle.multi };
     } finally {
-      await closeMenu(el);
-      if (isInput) el.blur();
+      await handle.close();
     }
   }
 
@@ -1553,7 +2021,8 @@
     if (lb && lb.querySelector('[role="menuitemcheckbox"]')) return true;
     if (el.getAttribute('aria-multiselectable') === 'true') return true;
     // Ant Design's mode="multiple" says so only in its class ("ant-select-multiple"): no aria-multiselectable.
-    return !!el.closest(
+    return !!dom().closestAcross(
+      el,
       '[class*="is-multi" i], [class*="isMulti" i], [class*="--multi" i], [class*="select-multiple" i]',
     );
   }
@@ -1561,7 +2030,7 @@
   /* ------------------------------------------------------------ popups */
 
   const POPUP =
-    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .flatpickr-calendar.open, .ui-datepicker, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
+    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .flatpickr-calendar.open, .ant-picker-dropdown, .ui-datepicker, .air-datepicker, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
 
   /**
    * The popups on the page: `shown` (visible), and `present` (laid out, however transparent). A picker fading in
@@ -1569,7 +2038,9 @@
    * transparent while closed was already present before.
    */
   function openPopups(doc) {
-    const all = Array.from(doc.querySelectorAll(POPUP)).filter((p) => !p.closest('[data-jtf-ui]'));
+    const all = dom()
+      .queryAllDeep(doc, POPUP)
+      .filter((p) => !dom().closestAcross(p, '[data-jtf-ui]'));
     return {
       shown: all.filter((p) => dom().isVisible(p)),
       present: all.filter((p) => dom().isVisible(p, { ignoreOpacity: true })),
@@ -1587,6 +2058,7 @@
       typing.delete(el);
       await pending;
     }
+    if (!before) return;
     const doc = el.ownerDocument;
     const fresh = () => {
       const now = openPopups(doc);
@@ -1594,16 +2066,21 @@
         ...now.present.filter((p) => !before.present.includes(p)),
         ...now.shown.filter((p) => !before.shown.includes(p)),
       ];
-      return opened.filter((p) => !p.contains(el));
+      return opened.filter((p) => !dom().containsAcross(p, el));
     };
     // Widgets open on focus synchronously: nothing new now means nothing to close (and no time lost per box).
     if (!fresh().length) return;
-    // Escape or a click outside would also close a modal the form itself sits in: leave those alone.
+    // Escape or a click outside would also close a modal the form itself sits in, or cancel an Ant Design RangePicker
+    // after only its first box is typed: leave those alone.
     const modal = '[role="dialog"], [aria-modal="true"]';
-    if (el.closest(modal) || before.present.some((p) => p.matches(modal))) return;
+    if (dom().closestAcross(el, modal) || before.present.some((p) => p.matches(modal))) return;
+    const range = dom().closestAcross(el, '.ant-picker-range');
+    if (range && Array.from(range.querySelectorAll('input')).some((i) => !i.value)) return;
     const active = dom().deepActiveElement(doc);
     if (active && active !== el && active !== doc.body) key(active, 'Escape');
     key(el, 'Escape');
+    await Promise.resolve();
+    if (!fresh().length) return;
     await sleep(30);
     if (!fresh().length) return;
     for (const type of ['mousedown', 'mouseup', 'click'])
@@ -1613,28 +2090,68 @@
 
   /* ---------------------------------------------------------- calendars */
 
-  // react-datepicker (Phenom, Ashby and many React forms): the box sits in .react-datepicker__input-container, its
-  // calendar (.react-datepicker) opens beside it, and each month, year or day is a cell ("Choose March 2026").
-  const CALENDAR_INPUT = '.react-datepicker__input-container';
-  const CALENDAR = '.react-datepicker';
-  const isCalendarBox = (el) => el.localName === 'input' && !!el.closest(CALENDAR_INPUT);
+  // Calendar widgets: react-datepicker (Phenom, Ashby), Flatpickr, Ant Design (.ant-picker), MUI X DateCalendar,
+  // Bootstrap/jQuery/Air datepickers, and ARIA datepicker dialogs (aria-haspopup="dialog|grid").
+  const CALENDAR_INPUT =
+    '.react-datepicker__input-container, .react-datepicker-wrapper, .flatpickr-wrapper, .ant-picker, .el-date-editor, .datepicker, .air-datepicker, [class*="datepicker" i], [class*="date-picker" i]';
+  const CALENDAR_INPUT_CLASS = /\b(flatpickr-input|hasDatepicker|datepicker|date-picker|air-datepicker)\b/i;
+  const CALENDAR =
+    '.react-datepicker, .flatpickr-calendar.open, .ant-picker-dropdown, .MuiDateCalendar-root, .air-datepicker, .datepicker-dropdown, .ui-datepicker';
+  const isCalendarBox = (el) =>
+    !!el &&
+    el.localName === 'input' &&
+    (!!dom().closestAcross(el, CALENDAR_INPUT) ||
+      CALENDAR_INPUT_CLASS.test(String(el.className || '')) ||
+      el.hasAttribute('data-datepicker') ||
+      el.hasAttribute('data-flatpickr') ||
+      /^(dialog|grid)$/.test((el.getAttribute('aria-haspopup') || '').toLowerCase()));
   const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-  /** The calendar a box opened: the one beside it (react-datepicker puts it next to the box), else a new one. */
+  /** The calendar a box opened: the one beside it (react-datepicker / flatpickr), else a newly opened popup. */
   function calendarOf(el, before) {
-    const wrapper = el.closest('.react-datepicker-wrapper') || el.closest(CALENDAR_INPUT);
-    const beside = wrapper.parentElement && wrapper.parentElement.querySelector(CALENDAR);
+    const wrapper = dom().closestAcross(el, CALENDAR_INPUT);
+    const parent = wrapper && dom().parentOf(wrapper);
+    const beside = parent && parent.querySelector(CALENDAR);
     if (beside && dom().isVisible(beside, { ignoreOpacity: true })) return beside;
     const fresh = openPopups(el.ownerDocument).present.filter((p) => !before.present.includes(p));
-    return fresh.map((p) => (p.matches(CALENDAR) ? p : p.querySelector(CALENDAR))).find(Boolean) || null;
+    const matched = fresh.map((p) => (p.matches(CALENDAR) ? p : p.querySelector(CALENDAR))).find(Boolean);
+    if (matched) return matched;
+    // Generic ARIA grid/dialog calendar popup opened by this input.
+    return (
+      fresh.find(
+        (p) =>
+          p.matches('[role="grid"], [role="dialog"]') &&
+          !!p.querySelector('button[role="gridcell"], [role="gridcell"] button, .flatpickr-day, .ant-picker-cell'),
+      ) || null
+    );
   }
 
-  /** The year and month a calendar shows: "month 2026-10" (its month's label), else "October 2026" (its title). */
+  /** The year and month a calendar shows: supports react-datepicker, Flatpickr, Ant Design, MUI X, Air/Bootstrap. */
   function shownPeriod(cal) {
     const month = cal.querySelector('.react-datepicker__month');
     const m = month && /(\d{4})-(\d{2})/.exec(month.getAttribute('aria-label') || '');
     if (m) return { year: +m[1], month: +m[2] };
-    const title = cal.querySelector('.react-datepicker__current-month, .react-datepicker-year-header');
+    // Flatpickr: month <select> + numeric year <input class="cur-year">.
+    const fpMonth = cal.querySelector('.flatpickr-monthDropdown-months');
+    const fpYear = cal.querySelector('input.cur-year');
+    if (fpYear && /^\d{4}$/.test(fpYear.value)) {
+      const mIdx = fpMonth ? +fpMonth.value + 1 : 1;
+      return { year: +fpYear.value, month: mIdx };
+    }
+    // Ant Design: separate year and month header buttons.
+    const antYear = cal.querySelector('.ant-picker-year-btn');
+    const antMonth = cal.querySelector('.ant-picker-month-btn');
+    if (antYear) {
+      const y = /\b(\d{4})\b/.exec(antYear.textContent || '');
+      if (y) {
+        const mt = JTF.util.normalize(antMonth ? antMonth.textContent : '');
+        const mi = MONTH_NAMES.findIndex((n) => new RegExp(`\\b${n}`).test(mt));
+        return { year: +y[1], month: mi >= 0 ? mi + 1 : 1 };
+      }
+    }
+    const title = cal.querySelector(
+      '.react-datepicker__current-month, .react-datepicker-year-header, .MuiPickersCalendarHeader-label, .flatpickr-current-month, .datepicker-switch, .air-datepicker-nav--title, .ui-datepicker-title',
+    );
     const t = JTF.util.normalize(title ? title.textContent : '');
     const y = /\b(\d{4})\b/.exec(t);
     if (!y) return null;
@@ -1642,7 +2159,7 @@
     return { year: +y[1], month: name >= 0 ? name + 1 : 1 };
   }
 
-  /** Set a calendar's own year or month <select> (Phenom's header, dropdownMode="select") the way a pick does. */
+  /** Set a calendar's own year or month <select> (Phenom's header, dropdownMode="select", Flatpickr) the way a pick does. */
   function chooseIn(select, index) {
     if (index < 0 || select.selectedIndex === index) return;
     setNativeValue(select, select.options[index].value);
@@ -1650,12 +2167,18 @@
   }
 
   /**
-   * Bring `want` ({ year, month }) into view: through the header's year and month lists when it has them, else its
-   * arrows, a month (a year, for a month picker) at a time, until the calendar shows it or stops moving.
+   * Bring `want` ({ year, month }) into view: through the header's year/month lists or Flatpickr year input when
+   * present, else its arrows, a month (a year, for a month picker) at a time, until the calendar shows it or stops.
    */
   async function showPeriod(el, before, want, step) {
     const cal = () => calendarOf(el, before);
     if (!cal()) return;
+    const fpYear = cal().querySelector('input.cur-year');
+    if (fpYear && String(want.year) !== fpYear.value) {
+      setNativeValue(fpYear, String(want.year));
+      fire(fpYear, 'input');
+      fire(fpYear, 'change');
+    }
     for (const select of cal().querySelectorAll('select')) {
       const opts = Array.from(select.options, (o) => JTF.util.normalize(o.text));
       if (opts.length && opts.every((t) => /^\d{4}$/.test(t))) chooseIn(select, opts.indexOf(String(want.year)));
@@ -1670,10 +2193,16 @@
       const at = step === 'year' ? shown.year : shown.year * 12 + shown.month;
       if (at === target) return;
       const back = at > target;
-      const arrow = Array.from(cal().querySelectorAll('button')).find((b) =>
-        back
-          ? /navigation--previous/.test(b.className) || /^previous\b/i.test(b.getAttribute('aria-label') || '')
-          : /navigation--next/.test(b.className) || /^next\b/i.test(b.getAttribute('aria-label') || ''),
+      const arrow = Array.from(cal().querySelectorAll('button, span[class*="prev" i], span[class*="next" i]')).find(
+        (b) => {
+          const cls = String(b.className || '');
+          const lbl = b.getAttribute('aria-label') || b.getAttribute('title') || '';
+          return back
+            ? /navigation--previous|prev-month|header-prev-btn|ui-datepicker-prev|nav--action.*prev/i.test(cls) ||
+                /^previous\b|^prev\b/i.test(lbl)
+            : /navigation--next|next-month|header-next-btn|ui-datepicker-next|nav--action.*next/i.test(cls) ||
+                /^next\b/i.test(lbl);
+        },
       );
       if (!arrow || arrow.disabled || !pointerClick(arrow)) return;
       await sleep(i % 12 === 11 ? 20 : 0);
@@ -1682,19 +2211,21 @@
     }
   }
 
-  const cellOff = (c) => c.getAttribute('aria-disabled') === 'true' || /--disabled\b/.test(c.className);
+  const cellOff = (c) =>
+    c.getAttribute('aria-disabled') === 'true' ||
+    c.disabled ||
+    /--disabled\b|flatpickr-disabled|ant-picker-cell-disabled|\bdisabled\b/.test(String(c.className || ''));
 
   /**
-   * Pick a date in its calendar as a person does, for a box that takes no typing: Phenom's month boxes blur
-   * themselves on focus and drop what is typed, so "03/2026" only goes in as 2026 in the header's year list, then
-   * "Mar". True when the box then holds a date; false when the date can't be picked there (greyed out: a "To" before
-   * its "From"), the calendar closed again.
+   * Pick a date in its calendar as a person does, for a box that takes no typing or is readonly: react-datepicker,
+   * Flatpickr, Ant Design, MUI X, Air/Bootstrap/jQuery UI. True when the box then holds a date; false otherwise.
    */
   async function pickInCalendar(el, v) {
     const d = v.date;
     if (!d || !d.year || !isCalendarBox(el)) return false;
     const before = openPopups(el.ownerDocument);
-    // Already open from the writes before? react-datepicker opens on a click and never closes on one.
+    // Already open from the writes before? Most calendars open on focus + click.
+    el.focus({ preventScroll: true });
     pointerClick(el);
     await sleep(60);
     const cal = calendarOf(el, before);
@@ -1718,9 +2249,20 @@
         (c) => c.textContent.trim() === String(want.year),
       );
     } else if (now) {
-      cell = Array.from(now.querySelectorAll('.react-datepicker__day')).find(
-        (c) => !/--outside-month/.test(c.className) && +c.textContent.trim() === want.day,
-      );
+      const iso = `${want.year}-${String(want.month).padStart(2, '0')}-${String(want.day).padStart(2, '0')}`;
+      cell =
+        now.querySelector(`td.ant-picker-cell-in-view[title="${iso}"]`) ||
+        Array.from(now.querySelectorAll('.react-datepicker__day')).find(
+          (c) => !/--outside-month/.test(c.className) && +c.textContent.trim() === want.day,
+        ) ||
+        Array.from(now.querySelectorAll('.flatpickr-day:not(.prevMonthDay):not(.nextMonthDay)')).find(
+          (c) => +c.textContent.trim() === want.day,
+        ) ||
+        Array.from(
+          now.querySelectorAll(
+            '.MuiPickersDay-root, button[role="gridcell"], [role="gridcell"] button, td.day:not(.old):not(.new), .air-datepicker-cell.-day-:not(.-other-month-)',
+          ),
+        ).find((c) => +c.textContent.trim() === want.day);
     }
     if (cell && !cellOff(cell)) {
       pointerClick(cell);
@@ -1765,11 +2307,13 @@
   // "Uploading…" for ever). Phenom, iCIMS and others have the same kind of menu.
   const UPLOAD_TRIGGER =
     /^(upload|attach|add|choose|select|browse|import)( a| an| your| my| new)? (resume|cv|curriculum vitae|cover letter|letter|document|file|attachment|transcript)s?\b/;
+  const DROPZONE_TRIGGER =
+    /\b(drop|drag\s*(and|&)\s*drop)\s+(a\s+|an\s+|your\s+)?(resume|cv|cover letter|document|file)s?\b/i;
   const DEVICE_OPTION =
     /^(upload|select|choose|browse|pick|attach|add)?( a)?( file)?( from)?( my| this| your| the| local)? ?(device|computer|desktop|pc|mac|local (drive|disk|files?)|files?|hard drive)$|^(choose|select|browse for) (a )?files?$|\bvon (meinem |diesem )?gerat\b|\bdepuis (l |mon |votre )?(appareil|ordinateur)\b|\bdesde (el |mi |su )?(dispositivo|equipo|ordenador)\b/;
-  // Never chosen: anything that signs in to or fetches from another service.
+  // Never chosen or clicked: third-party imports (Indeed, LinkedIn, Dropbox, Google Drive) or "or Paste resume".
   const CLOUD_OPTION =
-    /dropbox|google|drive|one ?drive|\bbox\b|icloud|linked ?in|indeed|seek|\burl\b|\blink\b|paste|sign ?in|log ?in|cloud|camera|photo|scan/;
+    /dropbox|google|drive|one ?drive|\bbox\b|icloud|linked ?in|indeed|seek|\burl\b|\blink\b|paste|sign ?in|log ?in|cloud|camera|photo|scan|apply (with|using)\b|use my\b/;
   // Avature's "Upload Resume: From Device" (Bain): its hidden file box only counts once the button has opened it.
   const RESUME_METHOD = '.uploadResumeTriggerFile, a[data-registermethod="file"]';
   const TRIGGERS = 'button, a, [role="button"], [role="link"], [id$=":_attachIcon"], [tabindex]:not([tabindex="-1"])';
@@ -1778,25 +2322,47 @@
   const triggerText = (el) =>
     JTF.util.normalize(dom().textOf(el) || el.getAttribute('aria-label') || el.getAttribute('title') || '');
 
+  /** Rough upload role ('cover' vs 'transcript' vs 'resume') to tell whether a native file input already handled it. */
+  const uploadRole = (text) => {
+    const t = JTF.util.normalize(text);
+    if (/\bcover letter\b/.test(t)) return 'cover';
+    if (/\btranscript\b/.test(t)) return 'transcript';
+    return 'resume';
+  };
+
   /**
    * The upload tiles on a page that have no file box yet: [{ el, box, desc }], `desc` being what to classify it
    * by (its own wording and the label of its row: "* Resume", "Additional Documents (References…)").
    */
   function uploadTriggers(doc) {
-    const found = Array.from(doc.querySelectorAll(TRIGGERS)).filter((el) => {
-      if (!dom().isVisible(el) || el.closest('[data-jtf-ui]') || el.disabled) return false;
-      // Never a link that leaves the page or a button that submits its form.
-      if (el.localName === 'a' && !/^(#|javascript:|$)/i.test((el.getAttribute('href') || '').trim())) return false;
-      if (submits(el)) return false;
-      return /:_attachIcon$/.test(el.id) || UPLOAD_TRIGGER.test(triggerText(el)) || el.matches(RESUME_METHOD);
-    });
+    const found = dom()
+      .queryAllDeep(doc, TRIGGERS)
+      .filter((el) => {
+        if (!dom().isVisible(el) || dom().closestAcross(el, '[data-jtf-ui]') || el.disabled) return false;
+        // Never a link that leaves the page or a button that submits its form.
+        if (el.localName === 'a' && !/^(#|javascript:|$)/i.test((el.getAttribute('href') || '').trim())) return false;
+        if (submits(el)) return false;
+        const text = triggerText(el);
+        // Never click "or Paste resume" (JazzHR), "Use My Indeed Resume" / "Apply Using LinkedIn" (Breezy), or cloud imports.
+        if (!el.matches(RESUME_METHOD) && !/:_attachIcon$/.test(el.id) && CLOUD_OPTION.test(text)) return false;
+        return (
+          /:_attachIcon$/.test(el.id) ||
+          UPLOAD_TRIGGER.test(text) ||
+          DROPZONE_TRIGGER.test(text) ||
+          el.matches(RESUME_METHOD)
+        );
+      });
     // The innermost of nested candidates (a link inside a focusable tile).
-    const list = found.filter((el) => !found.some((o) => o !== el && el.contains(o)));
+    const list = found.filter((el) => !found.some((o) => o !== el && dom().containsAcross(el, o)));
+    const filledFiles = dom()
+      .queryAllDeep(doc, 'input[type="file"]')
+      .filter((inp) => inp.files && inp.files.length > 0 && !/:_file$/.test(inp.id));
     const out = [];
     for (const el of list) {
       let box = el;
-      for (let a = el.parentElement; a && a !== doc.body; a = a.parentElement) {
-        if (list.some((o) => o !== el && a.contains(o))) break;
+      const body = doc.body || doc.documentElement;
+      for (let a = dom().parentOf(el); a && a !== body; a = dom().parentOf(a)) {
+        if (list.some((o) => o !== el && dom().containsAcross(a, o))) break;
         if (a.querySelector('input:not([type="hidden"]):not([type="file"]), select, textarea')) break;
         box = a;
       }
@@ -1812,6 +2378,20 @@
       if (own && row.startsWith(own)) row = row.slice(own.length).trim();
       else if (own) row = row.replace(own, ' ').trim();
       if (el.matches(RESUME_METHOD)) row = `Resume ${row}`.trim();
+      // If a native <input type="file"> in the same form ALREADY succeeded for this role (e.g. JazzHR's resume box
+      // alongside a secondary button), skip trigger-clicking so we never stall or show a false error toast.
+      if (!/:_attachIcon$/.test(el.id) && !el.matches(RESUME_METHOD) && filledFiles.length) {
+        const wantRole = uploadRole(`${own} ${row}`);
+        const form = el.form || dom().closestAcross(el, 'form');
+        const already = filledFiles.some((f) => {
+          if (form && f.form && f.form !== form) return false;
+          const fText = `${f.name || ''} ${f.id || ''} ${f.getAttribute('aria-label') || ''} ${
+            f.labels && f.labels[0] ? dom().textOf(f.labels[0]) : ''
+          }`;
+          return uploadRole(fText) === wantRole;
+        });
+        if (already) continue;
+      }
       const desc = {
         kind: 'file',
         inputType: 'file',
@@ -1832,12 +2412,20 @@
    */
   function deviceOption(doc, trigger, before) {
     return (
-      Array.from(doc.querySelectorAll(MENU_ITEMS)).find((el) => {
-        if (before.has(el) || trigger.contains(el) || el.closest('[data-jtf-ui]') || !dom().isVisible(el)) return false;
-        if (submits(el)) return false;
-        const t = triggerText(el);
-        return t.length <= 60 && DEVICE_OPTION.test(t) && !CLOUD_OPTION.test(t);
-      }) || null
+      dom()
+        .queryAllDeep(doc, MENU_ITEMS)
+        .find((el) => {
+          if (
+            before.has(el) ||
+            dom().containsAcross(trigger, el) ||
+            dom().closestAcross(el, '[data-jtf-ui]') ||
+            !dom().isVisible(el)
+          )
+            return false;
+          if (submits(el)) return false;
+          const t = triggerText(el);
+          return t.length <= 60 && DEVICE_OPTION.test(t) && !CLOUD_OPTION.test(t);
+        }) || null
     );
   }
 
@@ -1875,9 +2463,13 @@
 
   async function attachVia(trigger, doc, opts) {
     const page = trigger.el.ownerDocument;
-    const visibleItems = new Set(Array.from(page.querySelectorAll(MENU_ITEMS)).filter((el) => dom().isVisible(el)));
+    const visibleItems = new Set(
+      dom()
+        .queryAllDeep(page, MENU_ITEMS)
+        .filter((el) => dom().isVisible(el)),
+    );
     const dialogsBefore = new Set(shownDialogs(page));
-    const earlier = new Set(page.querySelectorAll('input[type="file"]'));
+    const earlier = new Set(dom().queryAllDeep(page, 'input[type="file"]'));
     let input = null;
     const catchPicker = (e) => {
       const t = e.composedPath ? e.composedPath()[0] : e.target;
@@ -1898,7 +2490,9 @@
       }
       // A file box made but never clicked.
       if (!input && chose) {
-        const fresh = Array.from(page.querySelectorAll('input[type="file"]')).filter((el) => !earlier.has(el));
+        const fresh = dom()
+          .queryAllDeep(page, 'input[type="file"]')
+          .filter((el) => !earlier.has(el));
         input = fresh[fresh.length - 1] || null;
       }
     } finally {
@@ -1911,7 +2505,11 @@
       const opened = shownDialogs(page).filter((d) => !dialogsBefore.has(d));
       if (opened.length) await closeDialogs(page, opened);
       // Close a menu that offered nothing usable.
-      else if (Array.from(page.querySelectorAll(MENU_ITEMS)).some((el) => !visibleItems.has(el) && dom().isVisible(el)))
+      else if (
+        dom()
+          .queryAllDeep(page, MENU_ITEMS)
+          .some((el) => !visibleItems.has(el) && dom().isVisible(el))
+      )
         key(page.activeElement || page.body, 'Escape');
       return { status: 'nomatch' };
     }
@@ -1921,17 +2519,31 @@
     const name = JTF.util.normalize(doc.name.replace(/\.[a-z0-9]+$/i, ''));
     // Avature names it beside the file box, away from its button.
     const near = trigger.el.matches(RESUME_METHOD) ? input.closest('fieldset') : null;
-    const shows = () => {
-      const text = JTF.util.normalize(
+    const boxTextNow = () =>
+      JTF.util.normalize(
         trigger.box.isConnected ? `${trigger.box.textContent} ${near ? near.textContent : ''}` : page.body.textContent,
       );
+    const shows = () => {
+      const text = boxTextNow();
       return (
         (!!name && text.includes(name)) ||
-        /\b(uploaded|upload (complete|successful)|erfolgreich hochgeladen)\b/.test(text)
+        /\b(uploaded|upload (complete|successful)|erfolgreich hochgeladen|[1-9]\d*\s+files?\s+(attached|selected|uploaded)|file\s+(attached|added))\b/.test(
+          text,
+        )
       );
     };
-    for (let waited = 0; waited < 8000 && !shows(); waited += 200) await sleep(200);
-    return { status: 'filled', confirmed: shows(), target: trigger.box };
+    const uploading = () => {
+      if (/\buploading\b/.test(boxTextNow())) return true;
+      const scope = trigger.box.isConnected ? trigger.box : page.body;
+      const busy = scope && scope.querySelector(LOADING_SEL);
+      return !!(busy && dom().isVisible(busy));
+    };
+    // Trim the 8s poll when input.files already succeeded and no uploading/spinner indicator is active.
+    for (let waited = 0; waited < 8000 && !shows(); waited += 80) {
+      await sleep(80);
+      if (waited >= 560 && input.files && input.files.length > 0 && !uploading() && !complaint(input)) break;
+    }
+    return { status: 'filled', confirmed: shows() || !!(input.files && input.files.length > 0), target: trigger.box };
   }
 
   /* ------------------------------------------------------------- dates */
@@ -1971,6 +2583,73 @@
   /* ------------------------------------------------------------- apply */
 
   /**
+   * Gate openPopups(doc) in apply() strictly to inputs that can open a popup (combobox-like, calendar, or date boxes):
+   * plain text/email/tel/url/number/password/textarea inputs skip both popup DOM sweeps completely.
+   */
+  function mayOpenPopup(el, kind, v) {
+    if (kind === 'combobox' || kind === 'date' || kind === 'month') return true;
+    if (v && (v.date || v.kind === 'date')) return true;
+    if (isCalendarBox(el)) return true;
+    return (
+      el.getAttribute('role') === 'combobox' ||
+      el.hasAttribute('aria-autocomplete') ||
+      el.hasAttribute('aria-haspopup') ||
+      el.hasAttribute('aria-controls') ||
+      el.hasAttribute('aria-owns') ||
+      el.hasAttribute('list') ||
+      (el.classList && el.classList.contains('ui-autocomplete-input'))
+    );
+  }
+
+  /** Locate an option in `<select>` by intended value or normalized text (never trusting stale indices after shifts). */
+  function findOptionIndex(el, want) {
+    const opts = Array.from(el.options);
+    if (want.value !== undefined && want.value !== '') {
+      const byVal = opts.findIndex((o) => o.value === want.value);
+      if (byVal >= 0) return byVal;
+    }
+    if (want.text) {
+      const byText = opts.findIndex((o) => JTF.util.normalize(o.text) === want.text);
+      if (byText >= 0) return byText;
+    }
+    return want.idx != null && opts[want.idx] ? want.idx : -1;
+  }
+
+  /** Fill a tag/chip input (Paylocity's react-tagsinput) once per item without duplicating existing chips. */
+  async function fillTagInput(el, v, text) {
+    const items =
+      v.kind === 'list' && v.items && v.items.length
+        ? v.items
+        : text
+            .split(/,\s*/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+    const existing = () => tagChipsOf(el).map((c) => JTF.util.normalize(dom().textOf(c)));
+    const added = [];
+    for (const item of items.slice(0, 12)) {
+      const norm = JTF.util.normalize(item);
+      if (!norm || existing().some((t) => t === norm || t.includes(norm))) continue;
+      const beforeCount = tagChipsOf(el).length;
+      el.focus({ preventScroll: true });
+      typeQuery(el, item);
+      key(el, 'Enter');
+      await Promise.resolve();
+      await sleep(30);
+      if (tagChipsOf(el).length > beforeCount) {
+        added.push(item);
+      } else if (el.value.trim()) {
+        // Widget did not consume Enter into a chip: leave the typed value cleanly instead of looping.
+        fire(el, 'change');
+        added.push(item);
+        break;
+      }
+    }
+    el.blur();
+    focusOut(el);
+    return added;
+  }
+
+  /**
    * Fill one scanned field with resolved value `v`.
    * Returns { status: 'filled' | 'skipped' | 'nomatch' | 'error', reason? }.
    */
@@ -1989,20 +2668,50 @@
       switch (kind) {
         case 'select': {
           // A list that takes several (<select multiple>) gets every one of your answers it offers.
-          const picked = JTF.decide.picks(desc, v);
+          let picked = JTF.decide.picks(desc, v);
+          // Lazy <select> (Shopify phone_country_select): 0 options in DOM until focus/mousedown populates them.
+          if (!picked.length && el.options.length <= 1) {
+            focusIn(el);
+            el.focus({ preventScroll: true });
+            el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true }));
+            el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true }));
+            for (let waited = 0; waited < 250 && el.options.length <= 1; waited += 25) await sleep(25);
+            if (el.options.length > 1) {
+              desc.options = Array.from(el.options).map((o) => ({
+                text: o.text,
+                value: o.value,
+                disabled: o.disabled,
+                group: o.parentElement && o.parentElement.localName === 'optgroup' ? o.parentElement.label : '',
+              }));
+              picked = JTF.decide.picks(desc, v);
+            }
+          }
           if (!picked.length) return { status: 'nomatch' };
           if (el.multiple && (v.kind === 'list' || v.many)) {
             const picks = picked;
+            const pickValues = picks.map((i) => ({
+              idx: i,
+              value: el.options[i] ? el.options[i].value : '',
+              text: el.options[i] ? JTF.util.normalize(el.options[i].text) : '',
+            }));
             history.push({ el, kind, prev: el.selectedIndex, prevMany: Array.from(el.options, (o) => o.selected) });
             focusIn(el);
             picks.forEach((i) => (el.options[i].selected = true));
             fire(el, 'input');
             fire(el, 'change');
             focusOut(el);
-            return { status: 'filled', check: { idx: el.selectedIndex, picks } };
+            return { status: 'filled', check: { idx: el.selectedIndex, picks, pickValues } };
           }
           const idx = picked[0];
-          history.push({ el, kind, prev: el.selectedIndex });
+          const opt = el.options[idx];
+          const wantVal = opt ? opt.value : '';
+          const wantText = opt ? JTF.util.normalize(opt.text) : '';
+          history.push({
+            el,
+            kind,
+            prev: el.selectedIndex,
+            prevVal: el.options[el.selectedIndex] ? el.options[el.selectedIndex].value : '',
+          });
           // Picked as a person does, focused and left: a form that checks on blur (Formik, react-hook-form's
           // "onBlur") then drops its "Select your degree".
           focusIn(el);
@@ -2010,7 +2719,7 @@
           fire(el, 'input');
           fire(el, 'change');
           focusOut(el);
-          return { status: 'filled', check: { idx } };
+          return { status: 'filled', check: { idx, value: wantVal, text: wantText } };
         }
         case 'radio': {
           const [idx] = JTF.decide.picks(desc, v);
@@ -2018,7 +2727,7 @@
           // Already your answer (a page that writes the checked attribute makes every choice look like its default).
           if (isChecked(members[idx])) return { status: 'skipped', reason: 'has value' };
           history.push({ el, kind, members, prev: members.map(isChecked) });
-          setChecked(members[idx], true);
+          await setChecked(members[idx], true);
           return { status: 'filled', target: members[idx], check: { targets: [members[idx]] } };
         }
         case 'checkboxes': {
@@ -2028,14 +2737,14 @@
           const picks = JTF.decide.picks(desc, v);
           if (!picks.length) return { status: 'nomatch' };
           history.push({ el, kind, members, prev: members.map(isChecked) });
-          for (const i of picks) setChecked(members[i], true);
+          for (const i of picks) await setChecked(members[i], true);
           return { status: 'filled', target: members[picks[0]], check: { targets: picks.map((i) => members[i]) } };
         }
         case 'checkbox': {
           // One option of a checklist ("London" under "Which offices…?"), or a yes/no box.
           if (!JTF.decide.picks(desc, v).length) return { status: 'skipped', reason: 'not one of your answers' };
           history.push({ el, kind, prev: isChecked(el) });
-          setChecked(el, true);
+          await setChecked(el, true);
           return { status: 'filled', check: { targets: [el] } };
         }
         case 'file': {
@@ -2044,7 +2753,8 @@
           if (!docs.length) return { status: 'nomatch' };
           history.push({ el, kind, prev: el.files });
           setFile(el, docs, v.keep);
-          return { status: 'filled' };
+          const hadFiles = !!(el.files && el.files.length > 0);
+          return { status: 'filled', check: { count: docs.length, names: docs.map((d) => d.name), hadFiles } };
         }
         case 'combo':
         case 'combobox': {
@@ -2057,7 +2767,7 @@
               // A single choice is replaced by the next pick: only a list that takes several must be emptied first.
               if (!clearPicked(el) && isMulti(el)) return { status: 'skipped', reason: 'has value' };
               await sleep(150);
-              key(el, 'Escape'); // clearing can pop the menu open again
+              if (!dom().closestAcross(el, MODAL_ANCESTOR)) key(el, 'Escape'); // clearing can pop the menu open again
             }
             let res = await fillCombo(field, v);
             // Nothing picked, yet it holds your answer now: the site chose it meanwhile (Workday sets the phone code
@@ -2069,8 +2779,8 @@
               history.push(res.typed ? { el, kind, prev } : { el, kind, prev: '', picked: true });
             // A button's pick is taken back by picking what it showed before, where its list still offers that.
             if (res.status === 'filled' && kind === 'combo') history.push({ el, kind, prev: shown, menu: true });
-            // Read back later only when it can be read now: a widget that never shows its pick isn't picked again.
-            if (res.status === 'filled') res.check = { had: hasValue(field) };
+            // Read back later only when it can be read now: record whether it agreed so snap-backs are caught.
+            if (res.status === 'filled') res.check = { had: hasValue(field), v, agreed: agrees(field, v) };
             return res;
           }
           // Custom dropdown handling switched off: type into searchable ones, leave buttons alone.
@@ -2087,7 +2797,24 @@
             text = M().formatForText(Object.assign({}, v, { text: v.international }), desc);
           if (!text) return { status: 'nomatch' };
           history.push({ el, kind, prev: textIn(el) });
-          const before = openPopups(el.ownerDocument);
+          // Readonly datepicker (Flatpickr, Bootstrap/Air/MUI/Ant): pick via calendar first so JS state updates.
+          if (el.readOnly && v.date && isCalendarBox(el)) {
+            const said = complaint(el);
+            if (await pickInCalendar(el, v))
+              return {
+                status: 'filled',
+                check: { text: textIn(el), ways: [textIn(el)], way: -1, said, calendar: true },
+              };
+          }
+          // Tag/chip input (Paylocity's react-tagsinput): commit each tag cleanly once so recheck never duplicates chips.
+          if (isTagInput(el)) {
+            const said = complaint(el);
+            const added = await fillTagInput(el, v, text);
+            if (added.length || tagChipsOf(el).length)
+              return { status: 'filled', check: { text, ways: [text], way: 0, said, tagInput: true } };
+          }
+          const trackPopups = mayOpenPopup(el, kind, v);
+          const before = trackPopups ? openPopups(el.ownerDocument) : null;
           const said = complaint(el);
           if (v.date && v.kind === 'date') text = await dateOrderAsked(el, v, desc, text);
           // The other ways to write it, for a box that turns this one down: those its own rules (pattern, length,
@@ -2105,11 +2832,11 @@
           let way = await writeText(el, wrote, 0, strict);
           // Not kept, or rejected at once by its rules (a pattern or type the attributes didn't show): the next way of
           // writing it ("415 555 0100" for a US mask), and the first back when none does.
-          const rejected = () => !!el.validity && !el.validity.valid && !el.validity.valueMissing;
+          const rejected = () => hasRealValidityError(el);
           for (let i = 1; i < Math.min(ways.length, 8) && (way < 0 || rejected()); i++)
             way = await writeText(el, (wrote = ways[i]), 0, strict);
           if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), 0, strict);
-          await closePopups(el, before);
+          if (before) await closePopups(el, before);
           // A date box that takes no typing at all (Phenom's month boxes) gets its date from its calendar.
           if (way < 0 && v.date && isCalendarBox(el) && (await pickInCalendar(el, v)))
             return { status: 'filled', check: { text: textIn(el), ways: [textIn(el)], way, said, calendar: true } };
@@ -2123,6 +2850,25 @@
 
   /* ------------------------------------------------------ check and repair */
 
+  /** Check whether a file upload container shows one of the uploaded filenames or a confirmation message. */
+  function fileShowsUploaded(el, names) {
+    const body = el.ownerDocument && (el.ownerDocument.body || el.ownerDocument.documentElement);
+    let box = dom().parentOf(el);
+    for (let i = 0; box && i < 3 && box !== body; i++) {
+      const text = JTF.util.normalize(box.textContent || '');
+      if (
+        (names || []).some((n) => {
+          const stem = JTF.util.normalize(String(n || '').replace(/\.[a-z0-9]+$/i, ''));
+          return !!stem && text.includes(stem);
+        }) ||
+        /\b(uploaded|attached|file selected)\b/.test(text)
+      )
+        return true;
+      box = dom().parentOf(box);
+    }
+    return false;
+  }
+
   /**
    * Is what `apply` wrote (its result's `check`) still there, and does the page take it? { ok }, or { gone } (the
    * box was re-made: find it again), { lost } (empty again, or put back as it was), { refused: what the page says }.
@@ -2131,9 +2877,29 @@
     const { el, kind } = field;
     if (!el.isConnected) return { gone: true };
     switch (kind) {
-      case 'select':
-        if (check.picks) return check.picks.every((i) => el.options[i].selected) ? { ok: true } : { lost: true };
+      case 'select': {
+        if (check.pickValues) {
+          return check.pickValues.every((p) => {
+            const idx = findOptionIndex(el, p);
+            return idx >= 0 && el.options[idx].selected;
+          })
+            ? { ok: true }
+            : { lost: true };
+        }
+        if (check.picks)
+          return check.picks.every((i) => el.options[i] && el.options[i].selected) ? { ok: true } : { lost: true };
+        // Match by intended value or normalized text (Shopify removes the placeholder <option> after selection,
+        // shifting indices down by 1: comparing only selectedIndex === check.idx would corrupt CA -> Colorado!).
+        const cur = el.options[el.selectedIndex];
+        if (!cur) return { lost: true };
+        if (check.value !== undefined && check.value !== '') {
+          if (cur.value === check.value) return { ok: true };
+          if (check.text && JTF.util.normalize(cur.text) === check.text) return { ok: true };
+          return { lost: true };
+        }
+        if (check.text) return JTF.util.normalize(cur.text) === check.text ? { ok: true } : { lost: true };
         return el.selectedIndex === check.idx ? { ok: true } : { lost: true };
+      }
       case 'radio':
       case 'checkbox':
       case 'checkboxes':
@@ -2141,11 +2907,29 @@
         return check.targets.every(isChecked) ? { ok: true } : { lost: true };
       case 'combo':
       case 'combobox':
-        return !check.had || hasValue(field) ? { ok: true } : { lost: true };
-      case 'file':
+        if (!check.had) return { ok: true };
+        if (!hasValue(field)) return { lost: true };
+        if (check.agreed && check.v && !agrees(field, check.v)) return { lost: true };
         return { ok: true };
+      case 'file': {
+        if (!check || !check.hadFiles) return { ok: true };
+        if (el.files && el.files.length > 0) return { ok: true };
+        // Frameworks like Teamtailor ingest e.target.files and reset input.value = '' while rendering the filename.
+        return fileShowsUploaded(el, check.names) ? { ok: true } : { lost: true };
+      }
       default: {
-        if (!textTook(el, check.text, check.strict)) return { lost: true };
+        if (check.tagInput && tagChipsOf(el).length > 0) {
+          const said = complaint(el);
+          return said && said !== check.said ? { refused: said } : { ok: true };
+        }
+        if (!textTook(el, check.text, check.strict)) {
+          // A text field that converted its value into rendered tag/chip pills (react-tagsinput) still succeeded.
+          if (tagChipsOf(el).length > 0) {
+            const said = complaint(el);
+            return said && said !== check.said ? { refused: said } : { ok: true };
+          }
+          return { lost: true };
+        }
         const said = complaint(el);
         return said && said !== check.said ? { refused: said } : { ok: true };
       }
@@ -2183,19 +2967,31 @@
     const first = verify(field, check);
     if (first.ok || first.gone) return first;
     if (kind === 'select') {
-      if (check.picks) check.picks.forEach((i) => (el.options[i].selected = true));
-      else el.selectedIndex = check.idx;
+      if (check.pickValues) {
+        for (const p of check.pickValues) {
+          const idx = findOptionIndex(el, p);
+          if (idx >= 0) el.options[idx].selected = true;
+        }
+      } else if (check.picks) {
+        check.picks.forEach((i) => el.options[i] && (el.options[i].selected = true));
+      } else {
+        const idx = findOptionIndex(el, check);
+        if (idx >= 0) el.selectedIndex = idx;
+      }
       fire(el, 'input');
       fire(el, 'change');
     } else if (kind === 'radio' || kind === 'checkbox' || kind === 'checkboxes') {
       for (const t of check.targets) if (!isChecked(t)) await tickHarder(t);
     } else if (kind === 'combo' || kind === 'combobox') {
       if (opts && opts.comboboxes) await fillCombo(field, v);
+    } else if (kind === 'file') {
+      const docs = (v && (v.documents || (v.document ? [v.document] : []))) || [];
+      if (docs.length) setFile(el, docs, v && v.keep);
     } else if (check.calendar) {
       // Picked from its calendar, and the calendar is still the only way in.
       if (await pickInCalendar(el, v)) check.text = textIn(el);
     } else if (first.lost) {
-      const before = openPopups(el.ownerDocument);
+      const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       const ways = writeWays(el);
       const order = ways.map((w, i) => i).filter((i) => i !== check.way);
       if (check.way >= 0) order.push(check.way);
@@ -2205,9 +3001,9 @@
         if (verify(field, check).ok) break;
       }
       // A calendar or suggestion list the writing opened is closed again, as after the first fill.
-      await closePopups(el, before);
+      if (before) await closePopups(el, before);
     } else {
-      const before = openPopups(el.ownerDocument);
+      const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       let fixed = false;
       for (const text of check.ways.slice(0, 8)) {
         if (text === check.text) continue;
@@ -2221,7 +3017,7 @@
         }
       }
       if (!fixed) await writeText(el, check.ways[0], 0, check.strict);
-      await closePopups(el, before);
+      if (before) await closePopups(el, before);
     }
     const now = verify(field, check);
     return now.ok ? { ok: true, fixed: true } : now;
@@ -2232,8 +3028,8 @@
    * Returns false when the widget offers no way to clear it.
    */
   function clearPicked(el) {
-    let a = el.parentElement;
-    for (let i = 0; a && i < 5; i++, a = a.parentElement) {
+    let a = dom().parentOf(el);
+    for (let i = 0; a && i < 5; i++, a = dom().parentOf(a)) {
       const clear = a.querySelector(
         '[class*="clear-indicator"], [class*="clearIndicator"], [aria-label="Clear" i], [aria-label*="clear selection" i], [title="Clear" i], [title^="Remove all" i], [title*="clear selection" i]',
       );
@@ -2317,12 +3113,15 @@
           if (!(await unpick(h.el, h.prev))) continue;
         } else if (h.kind === 'select') {
           if (h.prevMany) h.prevMany.forEach((on, i) => h.el.options[i] && (h.el.options[i].selected = on));
-          else h.el.selectedIndex = h.prev;
+          else {
+            const idx = h.prevVal ? findOptionIndex(h.el, { value: h.prevVal, idx: h.prev }) : h.prev;
+            if (idx >= 0) h.el.selectedIndex = idx;
+          }
           fire(h.el, 'change');
         } else if (h.kind === 'radio' || h.kind === 'checkboxes') {
-          h.members.forEach((m, i) => setChecked(m, h.prev[i]));
+          for (let i = 0; i < h.members.length; i++) await setChecked(h.members[i], h.prev[i]);
         } else if (h.kind === 'checkbox') {
-          setChecked(h.el, h.prev);
+          await setChecked(h.el, h.prev);
         } else if (h.kind === 'file') {
           const dt = new DataTransfer();
           for (const f of h.prev || []) dt.items.add(f);
@@ -2330,7 +3129,7 @@
           fire(h.el, 'change');
         } else if (h.picked) {
           if (!clearPicked(h.el)) continue;
-          key(h.el, 'Escape'); // clearing can pop the menu open again
+          if (!dom().closestAcross(h.el, MODAL_ANCESTOR)) key(h.el, 'Escape');
           h.el.blur();
         } else if (isEditable(h.el)) {
           insertRich(h.el, h.prev || '');
@@ -2346,29 +3145,127 @@
     return n;
   }
 
+  /** Capture a field's current state so `restore()` can revert it (Contract 2). */
+  function snapshot(field) {
+    const { el, kind, members } = field;
+    if (kind === 'select')
+      return {
+        el,
+        kind,
+        prev: el.selectedIndex,
+        prevVal: el.options[el.selectedIndex] ? el.options[el.selectedIndex].value : '',
+        prevMany: el.multiple ? Array.from(el.options, (o) => o.selected) : null,
+      };
+    if (kind === 'radio' || kind === 'checkboxes') return { el, kind, members, prev: members.map(isChecked) };
+    if (kind === 'checkbox') return { el, kind, prev: isChecked(el) };
+    if (kind === 'file') return { el, kind, prev: el.files };
+    if (kind === 'combo') return { el, kind, prev: comboText(el), menu: true };
+    if (kind === 'combobox') return { el, kind, prev: el.value || '', picked: !el.value };
+    return { el, kind, prev: textIn(el) };
+  }
+
+  /** Revert a snapshot entry (or array of entries) produced by `snapshot()` (Contract 2). */
+  function restore(snap) {
+    return undo(Array.isArray(snap) ? snap.slice() : snap ? [snap] : []);
+  }
+
   /* --------------------------------------------------------- highlight */
 
   const highlighted = [];
 
-  /** Outline a filled field: solid purple, dashed orange for the AI's answers (`how`: true or 'ai'), red to check. */
-  function highlight(el, how) {
-    const target =
-      el.type === 'radio' || el.type === 'checkbox'
-        ? (el.labels && el.labels[0]) || el
-        : el.type === 'file'
-          ? el.parentElement || el
-          : el;
+  function highlightTarget(el) {
+    if (!el) return null;
+    return el.type === 'radio' || el.type === 'checkbox'
+      ? (el.labels && el.labels[0]) || el
+      : el.type === 'file'
+        ? el.parentElement || el
+        : el;
+  }
+
+  function applyHighlightNow(el, how) {
+    const target = highlightTarget(el);
     if (!target || !target.style) return;
     // A field to check takes the place of its fill outline.
     if (how === 'check') clearOne(target);
     if (highlighted.some((h) => h.target === target)) return;
     const ai = how === true || how === 'ai';
     highlighted.push({ target, outline: target.style.outline, offset: target.style.outlineOffset });
+    target.setAttribute('data-jtf-hl', '1');
     target.style.outline = `2px ${ai ? 'dashed' : 'solid'} ${how === 'check' ? CHECK_HIGHLIGHT : ai ? AI_HIGHLIGHT : HIGHLIGHT}`;
     target.style.outlineOffset = '1px';
     const clear = () => clearOne(target);
     target.addEventListener('focus', clear, { once: true });
     target.addEventListener('mousedown', clear, { once: true });
+  }
+
+  /** Outline a filled field: solid purple, dashed orange for the AI's answers (`how`: true or 'ai'), red to check. */
+  function highlight(el, how) {
+    applyHighlightNow(el, how);
+  }
+
+  /**
+   * Apply or clear highlights on a batch of elements in a single requestAnimationFrame (Contract 2):
+   * tags targets with data-jtf-hl="1" so structural MutationObservers ignore JTF's own highlight mutations.
+   */
+  function highlightBatch(els, on = true) {
+    const list = Array.isArray(els) ? els : [];
+    const run = () => {
+      if (on === false) {
+        for (const item of list) {
+          const el = item && item.nodeType === 1 ? item : item && item.el;
+          const target = highlightTarget(el);
+          if (target) clearOne(target);
+        }
+        return;
+      }
+      // Read targets first, then mutate styles together to avoid read/write layout thrashing.
+      const resolved = list
+        .map((item) => {
+          const el = item && item.nodeType === 1 ? item : item && item.el;
+          const how = item && item.nodeType !== 1 && item.how !== undefined ? item.how : on === true ? false : on;
+          return el ? { el, how } : null;
+        })
+        .filter(Boolean);
+      for (const { el, how } of resolved) applyHighlightNow(el, how);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      return new Promise((resolve) => {
+        requestAnimationFrame(() => {
+          run();
+          resolve();
+        });
+      });
+    }
+    run();
+    return Promise.resolve();
+  }
+
+  /** Smoothly scroll `el` into view and briefly flash a purple reveal ring (Contract 2: "Jump to next required"). */
+  function scrollAndFlash(el) {
+    const target = highlightTarget(el);
+    if (!target || !target.isConnected) return false;
+    const win = target.ownerDocument && target.ownerDocument.defaultView;
+    const still = win && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof target.scrollIntoView === 'function')
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    if (target.style) {
+      const prevOutline = target.style.outline;
+      const prevOffset = target.style.outlineOffset;
+      const prevShadow = target.style.boxShadow;
+      const hadHl = target.hasAttribute('data-jtf-hl');
+      target.setAttribute('data-jtf-hl', '1');
+      target.style.outline = `3px solid ${HIGHLIGHT}`;
+      target.style.outlineOffset = '2px';
+      target.style.boxShadow = '0 0 0 6px rgba(124, 92, 255, 0.25)';
+      setTimeout(() => {
+        if (!target.isConnected) return;
+        target.style.outline = prevOutline;
+        target.style.outlineOffset = prevOffset;
+        target.style.boxShadow = prevShadow;
+        if (!hadHl && !highlighted.some((h) => h.target === target)) target.removeAttribute('data-jtf-hl');
+      }, 1600);
+    }
+    return true;
   }
 
   function clearOne(target) {
@@ -2377,6 +3274,7 @@
     const h = highlighted[i];
     h.target.style.outline = h.outline;
     h.target.style.outlineOffset = h.offset;
+    h.target.removeAttribute('data-jtf-hl');
     highlighted.splice(i, 1);
   }
 
@@ -2386,16 +3284,24 @@
 
   JTF.fill = {
     apply,
+    verify,
     repair,
     undo,
     hasValue,
     currentValue,
     highlight,
+    highlightBatch,
     clearHighlights,
+    scrollAndFlash,
     typeValue,
     peekOptions,
+    openAndRead,
     uploadTriggers,
     attachVia,
     closeDialogs,
+    pointerClick,
+    submits,
+    snapshot,
+    restore,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
