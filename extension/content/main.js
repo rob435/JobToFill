@@ -625,6 +625,18 @@
     };
   }
 
+  /** If a calendar popup closed during fill (e.g. jQuery UI datepicker) is mid-fadeout, wait for display:none. */
+  async function waitFadingPopups() {
+    const sel = '.ui-datepicker, .datepicker, .flatpickr-calendar, .pika-single';
+    const fading = () =>
+      Array.from(document.querySelectorAll(sel)).filter((el) => {
+        const s = getComputedStyle(el);
+        return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity) < 1;
+      });
+    for (let waited = 0; waited < 500 && fading().length; waited += 50)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
   /** Wait until form-relevant DOM stops changing (used outside an active watcher, e.g. settleFirst / CV parse). */
   function settle(max = 2500, quiet = 500) {
     const w = createStructuralWatcher([]);
@@ -868,10 +880,13 @@
       } else if (type === 'edu.degree') {
         dep = dt === 'edu.field' || (!dt && (LIST_KINDS.has(f.kind) || f.kind === 'select'));
       } else {
-        // Non-cascade triggers only invalidate unclassified lists or same-section lists, never unrelated EEO/compliance.
+        // Non-cascade triggers only invalidate unclassified lists that haven't settled yet — never already-classified
+        // or nomatch fields (e.g. custom answers, EEO, compliance) on unrelated questions.
+        const existing = state.outcomes.get(f.el);
         dep =
           (ds === scope || ds === 'default') &&
-          !/^(eeo|compliance)\./.test(dt || '') &&
+          !dt &&
+          (!existing || existing.state !== 'nomatch') &&
           (LIST_KINDS.has(f.kind) || f.kind === 'select') &&
           !JTF.fill.hasValue(f);
       }
@@ -880,9 +895,11 @@
       state.peeked.delete(f.el);
       if (attempts) attempts.delete(f.el);
       const o = state.outcomes.get(f.el);
-      if (o && (!/^(filled|kept)$/.test(o.state) || !JTF.fill.hasValue(f))) {
-        state.outcomes.delete(f.el);
-        if (done) done.delete(f.el);
+      if (o && (!/^(filled|kept|consent|left)$/.test(o.state) || !JTF.fill.hasValue(f))) {
+        if (!/^(consent|left)$/.test(o.state)) {
+          state.outcomes.delete(f.el);
+          if (done) done.delete(f.el);
+        }
       }
       invalidated.push(f);
     }
@@ -1037,6 +1054,7 @@
     const attempts = new WeakMap();
     const placedValues = new WeakMap();
     const primarySkipped = new WeakSet();
+    const countedConsents = new WeakSet();
     const filledKeys = new Set();
     const keptKeys = new Set();
     const written = [];
@@ -1277,7 +1295,10 @@
             ? { action: 'fill', value: resolveSameAsShipping(r) }
             : JTF.decide.field(field.desc, r, profile, context, { ctx: extra, followed });
         if (d.action === 'consent') {
-          if (!JTF.fill.hasValue(field)) report.consents++;
+          if (!JTF.fill.hasValue(field) && !countedConsents.has(field.el)) {
+            countedConsents.add(field.el);
+            report.consents++;
+          }
           mark(field, r, d, null, label);
           return null;
         }
@@ -1412,7 +1433,10 @@
           if (r.type === 'account.password') primarySkipped.add(field.el);
           report.failed++;
           report.unmatched.push(label);
-          if (res.status === 'nomatch' && !retry) enqueueWaiting(field, r, label, { wasFailed: true });
+          if (res.status === 'nomatch' && !retry) {
+            const seenOpts = res && res.options ? res.options.join('|') : optionsKey(field);
+            enqueueWaiting(field, r, label, { wasFailed: true, options: seenOpts });
+          }
         }
         return res.status;
       };
@@ -1619,7 +1643,6 @@
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
       // Convergence Round 0 — main fill pass on currentScan.
-      const convergenceStart = Date.now();
       let roundTriggers = [];
       let roundChoices = 0;
       for (const [field, r] of todo) {
@@ -1673,12 +1696,16 @@
       // Single-open secondLook on Round 0 (0 scans when 0 unpeeked candidates exist).
       const looked = await secondLook(currentScan);
       currentScan = looked.scanned;
-      if (looked.added) report.reread = looked.added;
+      if (looked.added) {
+        report.reread = looked.added;
+        roundChoices += looked.added;
+      }
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
-      // Convergence Rounds 1 .. MAX_ROUNDS - 1 (budget-guarded at 4500ms, 0ms fast exit when clean).
-      // Only wait on `waiting` entries that can plausibly change (<select>s awaiting XHR/cascade options, or
-      // comboboxes when a cascade trigger fired): never re-open unchanged `nomatch` comboboxes across rounds.
+      // Convergence Rounds 1 .. MAX_ROUNDS - 1 (budget-guarded at 4500ms for follow-up rounds only, 0ms fast exit
+      // when clean). Only wait on `waiting` entries that can plausibly change (<select>s awaiting XHR/cascade
+      // options, or comboboxes when a cascade trigger fired): never re-open unchanged `nomatch` comboboxes.
+      const convergenceStart = Date.now();
       for (let round = 1; round < MAX_ROUNDS && Date.now() - convergenceStart < CONVERGENCE_BUDGET_MS; round++) {
         const waitingSelects = waiting.some((w) => w.field && w.field.kind === 'select');
         const awaitingCascade = waiting.some((w) => w.awaitingCascade);
@@ -1847,6 +1874,9 @@
       if (checked.repaired) report.repaired = checked.repaired;
       if (checked.restored) report.restored = (report.restored || 0) + checked.restored;
       if (checked.scanned) currentScan = checked.scanned;
+
+      // If a datepicker closed during fill (e.g. jQuery UI .ui-datepicker) is still mid-fadeout, let it finish.
+      await waitFadingPopups();
 
       // Batch all fill highlights in one pass (tagged data-jtf-hl="1" so observers ignore them).
       applyHighlights(hlFilled, false, settings);
