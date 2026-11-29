@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Checkout – Acme Outdoor Store</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        max-width: 720px;
+        margin: 0 auto;
+      }
+      label {
+        display: block;
+        margin-top: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Site chrome: never part of the purchase -->
+    <header>
+      <a href="/">Acme Outdoor</a>
+      <form role="search" id="site-search" onsubmit="return false">
+        <input type="text" id="q" name="q" aria-label="Search products" placeholder="Search products…" />
+        <button type="button">Search</button>
+      </form>
+    </header>
+
+    <main>
+      <h1>Checkout</h1>
+      <form id="checkout" novalidate>
+        <section>
+          <h2>Contact</h2>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" />
+          <label><input id="email-offers" name="email_offers" type="checkbox" /> Email me with news and offers</label>
+        </section>
+
+        <section id="shipping">
+          <h2>Shipping address</h2>
+          <label for="ship-first">First name</label>
+          <input id="ship-first" name="shipping_first_name" />
+          <label for="ship-last">Last name</label>
+          <input id="ship-last" name="shipping_last_name" />
+          <label for="ship-company">Company (optional)</label>
+          <input id="ship-company" name="shipping_company" />
+          <label for="ship-line1">Street address</label>
+          <input id="ship-line1" name="shipping_address_1" />
+          <label for="ship-line2">Apartment, suite, etc. (optional)</label>
+          <input id="ship-line2" name="shipping_address_2" />
+          <label for="ship-city">City</label>
+          <input id="ship-city" name="shipping_city" />
+          <label for="ship-state">State</label>
+          <select id="ship-state" name="shipping_state">
+            <option value="">Select a state…</option>
+            <option value="CA">California</option>
+            <option value="NY">New York</option>
+            <option value="TX">Texas</option>
+          </select>
+          <label for="ship-zip">ZIP code</label>
+          <input id="ship-zip" name="shipping_postcode" />
+          <label for="ship-country">Country</label>
+          <select id="ship-country" name="shipping_country">
+            <option value="">Select a country…</option>
+            <option value="US">United States</option>
+            <option value="GB">United Kingdom</option>
+            <option value="CA">Canada</option>
+          </select>
+          <label for="ship-phone">Phone</label>
+          <input id="ship-phone" name="shipping_phone" type="tel" />
+          <label><input id="sms-offers" name="sms_offers" type="checkbox" /> Text me with news and offers</label>
+        </section>
+
+        <section>
+          <h2>Billing address</h2>
+          <label
+            ><input id="same-as-shipping" name="same_as_shipping" type="checkbox" checked /> Billing address is the same as
+            shipping address</label
+          >
+          <div id="billing-fields" hidden>
+            <label for="bill-line1">Street address</label>
+            <input id="bill-line1" name="billing_address_1" />
+            <label for="bill-city">City</label>
+            <input id="bill-city" name="billing_city" />
+            <label for="bill-zip">ZIP code</label>
+            <input id="bill-zip" name="billing_postcode" />
+            <label for="bill-country">Country</label>
+            <select id="bill-country" name="billing_country">
+              <option value="">Select a country…</option>
+              <option value="US">United States</option>
+              <option value="GB">United Kingdom</option>
+              <option value="CA">Canada</option>
+            </select>
+          </div>
+        </section>
+
+        <section>
+          <h2>Order</h2>
+          <label for="qty">Quantity</label>
+          <input id="qty" name="quantity" type="number" min="1" value="1" />
+          <label for="promo">Discount code or gift card</label>
+          <input id="promo" name="discount_code" />
+          <label for="notes">Order notes (optional)</label>
+          <textarea id="notes" name="order_comments" placeholder="Notes about your order, e.g. special notes for delivery."></textarea>
+        </section>
+
+        <section>
+          <h2>Payment</h2>
+          <label for="cc-number">Card number</label>
+          <input id="cc-number" name="cardnumber" inputmode="numeric" />
+          <label for="cc-exp">Expiration date</label>
+          <input id="cc-exp" name="exp" placeholder="MM / YY" maxlength="7" />
+          <label for="cc-cvc">Security code</label>
+          <input id="cc-cvc" name="verification_value" inputmode="numeric" maxlength="4" />
+          <label for="cc-name">Name on card</label>
+          <input id="cc-name" name="name_on_card" />
+        </section>
+
+        <button type="submit" id="place-order">Place order</button>
+      </form>
+    </main>
+
+    <footer>
+      <h3>Subscribe to our newsletter</h3>
+      <input type="email" id="newsletter" name="newsletter_email" aria-label="Email for newsletter" />
+      <button type="button" id="subscribe">Subscribe</button>
+    </footer>
+
+    <script>
+      window.__clicked = [];
+      window.__submitted = false;
+      document.getElementById('checkout').addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.__submitted = true;
+      });
+      for (const b of document.querySelectorAll('button')) b.addEventListener('click', () => window.__clicked.push(b.id || b.textContent.trim()));
+      const same = document.getElementById('same-as-shipping');
+      same.addEventListener('change', () => (document.getElementById('billing-fields').hidden = same.checked));
+    </script>
+  </body>
+</html>

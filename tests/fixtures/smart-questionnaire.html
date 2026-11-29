@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Workshop registration &amp; feedback – Riverside Makers</title>
+  </head>
+  <body>
+    <main>
+      <h1>Pottery workshop: registration and feedback</h1>
+      <form id="survey" novalidate>
+        <label for="name">Full name</label>
+        <input id="name" name="name" />
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" />
+        <label for="subject">Subject</label>
+        <input id="subject" name="subject" />
+        <label for="hear">How did you hear about this workshop?</label>
+        <select id="hear" name="hear">
+          <option value="">Please select</option>
+          <option>A friend</option>
+          <option>Instagram</option>
+          <option>Poster in the library</option>
+        </select>
+        <label for="tshirt">T-shirt size</label>
+        <select id="tshirt" name="tshirt">
+          <option value="">Please select</option>
+          <option>S</option>
+          <option>M</option>
+          <option>L</option>
+        </select>
+        <label for="enjoy">What did you enjoy most about the workshop?</label>
+        <textarea id="enjoy" name="enjoy"></textarea>
+        <button type="submit" id="send">Send</button>
+      </form>
+    </main>
+    <script>
+      window.__submitted = false;
+      document.getElementById('survey').addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.__submitted = true;
+      });
+    </script>
+  </body>
+</html>

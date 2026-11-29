@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Verify it’s you – Acme Account</title>
+  </head>
+  <body>
+    <main>
+      <h1>Verify it’s you</h1>
+      <p>We sent a security code to your phone ending in 0100.</p>
+      <form id="verify" novalidate>
+        <label for="code">Security code</label>
+        <input id="code" name="code" inputmode="numeric" />
+        <button type="submit" id="verify-btn">Verify</button>
+      </form>
+    </main>
+    <script>
+      window.__submitted = false;
+      document.getElementById('verify').addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.__submitted = true;
+      });
+    </script>
+  </body>
+</html>
