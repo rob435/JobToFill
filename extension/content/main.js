@@ -1091,10 +1091,19 @@
       let anyCascadeChanged = false;
       let rereadTotal = 0;
 
-      // Upload tiles that make their file box only once "Upload from Device" is chosen (SuccessFactors).
-      // Collected up front for carriedBy() accounting, but executed AFTER native <input type="file"> fields so
-      // platforms that also render native file inputs (JazzHR, Breezy) never click "or Paste resume" / "Indeed".
+      // Portal-required upload tiles (Avature's "From Device", SuccessFactors' :_attachIcon) must run BEFORE their
+      // hidden native <input type="file"> boxes; all other tiles run AFTER native file inputs so platforms with a
+      // native file input (JazzHR, Breezy) never click decoy "Attach Resume" / "Indeed" buttons.
+      const isPortalTile = (tile) =>
+        !!(
+          tile &&
+          tile.el &&
+          (tile.el.matches('[data-registermethod="file"], .uploadResumeTriggerFile') ||
+            /:_attachIcon$/.test(tile.el.id || ''))
+        );
       const tiles = JTF.fill.uploadTriggers(document).map((tile) => ({ tile, r: JTF.matcher.classify(tile.desc) }));
+      const portalTiles = tiles.filter(({ tile }) => isPortalTile(tile));
+      const fallbackTiles = tiles.filter(({ tile }) => !isPortalTile(tile));
       const uploadTypes = new Set(
         [...results, ...tiles.map((t) => t.r)]
           .filter((r) => r && r.type && JTF.fields.DEFS[r.type] && JTF.fields.DEFS[r.type].file)
@@ -1108,8 +1117,8 @@
           uploadTypes,
           (t) => !!(payload.docs && payload.docs[JTF.fields.DEFS[t].file]),
         );
-      const runUploadTiles = async () => {
-        for (const { tile, r } of tiles) {
+      const runUploadTiles = async (list) => {
+        for (const { tile, r } of list) {
           if (leave.gone()) return;
           const def = r && JTF.fields.DEFS[r.type];
           if (!def || !def.file) continue;
@@ -1212,6 +1221,16 @@
         return res.status;
       };
 
+      /** Cache options read from a closed list and sync any queued waiting entry so our cache isn't mistaken for DOM change. */
+      const noteOptions = (el, texts, multi) => {
+        rememberOptions(el, texts, multi);
+        const list = (texts || []).filter(Boolean);
+        if (list.length) {
+          const w = waiting.find((item) => item.el === el);
+          if (w) w.options = list.join('|');
+        }
+      };
+
       /**
        * Note what the rules' turn left a field as (decide.outcome): every way out of fillOne passes here, so no field
        * is left without one. A list's options read on the way are kept with it.
@@ -1225,7 +1244,7 @@
           label: label || '',
           tried: was === 'nomatch' ? tried || '' : '',
         });
-        if (res && res.options) rememberOptions(field.el, res.options, res.multi);
+        if (res && res.options) noteOptions(field.el, res.options, res.multi);
       };
 
       const resolveSameAsShipping = (r) => {
@@ -1452,22 +1471,42 @@
         const o = state.outcomes.get(field.el);
         return !!o && !o.again && JTF.decide.OUTCOMES[o.state].reread && !JTF.fill.hasValue(field);
       };
+      const isExtraEntry = (r) => {
+        if (!r || !r.type) return false;
+        const idx = r.index || 0;
+        if (!idx) return false;
+        if (r.type.startsWith('edu.')) return idx >= (profile.education || []).length;
+        if (r.type.startsWith('exp.')) return idx >= (profile.experience || []).length;
+        if (r.type.startsWith('lang.')) return idx >= JTF.fields.languageEntries(profile).length;
+        return false;
+      };
+      const dropWaiting = (el) => {
+        const wi = waiting.findIndex((w) => w.el === el);
+        if (wi >= 0) waiting.splice(wi, 1);
+      };
       const secondLook = async (scanned) => {
         if (only || settings.comboboxes === false) return { added: 0, scanned };
-        const candidates = scanned.fields.filter(
-          (field) =>
+        const candidates = [];
+        for (let i = 0; i < scanned.fields.length; i++) {
+          const field = scanned.fields[i];
+          if (
             LIST_KINDS.has(field.kind) &&
             !field.desc.options &&
             !state.options.has(field.el) &&
             unsettled(field) &&
             !state.peeked.has(field.el) &&
-            !isChromeControl(field.el),
-        );
+            !isExtraEntry(scanned.results[i]) &&
+            !isChromeControl(field.el)
+          )
+            candidates.push({ field, i });
+        }
         if (!candidates.length) return { added: 0, scanned };
         let added = 0;
         const needReplan = new Set();
         const hasOpenAndRead = typeof JTF.fill.openAndRead === 'function';
-        for (const field of candidates) {
+        const descs = hasOpenAndRead ? scanned.fields.map((f) => f.desc) : null;
+        const planOpts = { host: location.hostname, url: location.href, title: document.title || '' };
+        for (const { field, i } of candidates) {
           if (leave.gone() || rereadTotal >= MAX_REREAD) break;
           rereadTotal++;
           state.peeked.add(field.el);
@@ -1479,18 +1518,32 @@
               value: o.value != null ? o.value : o.text || '',
             }));
             const texts = rawOpts.map((o) => o.text);
-            rememberOptions(field.el, texts, menu.multi);
+            noteOptions(field.el, texts, menu.multi);
             let pickedInPlace = false;
+            let r = null;
+            const was = state.outcomes.get(field.el);
             if (rawOpts.length) {
               const descWithOpts = Object.assign({}, field.desc, {
                 options: rawOpts,
                 multiple: field.desc.multiple || !!menu.multi,
               });
-              const r = JTF.matcher.classify(descWithOpts, profile);
-              const was = state.outcomes.get(field.el);
-              if (r && r.type && !(was && was.state === 'nomatch' && was.type === r.type)) {
-                const d = JTF.decide.field(descWithOpts, r, profile, context, { ctx: extra, followed: null });
-                if (d.action === 'fill' && d.value) {
+              descs[i] = descWithOpts;
+              // Re-run full matcher.plan() in memory (0 DOM queries) so entry index, sectionScope and follows survive.
+              r = JTF.matcher.plan(descs, profile, planOpts).results[i];
+              if (
+                r &&
+                r.type &&
+                !(hold && hold.has(r.type)) &&
+                !isExtraEntry(r) &&
+                !(was && was.state === 'nomatch' && was.type === r.type)
+              ) {
+                const followed =
+                  r.follows != null && scanned.fields[r.follows]
+                    ? JTF.fill.currentValue(scanned.fields[r.follows])
+                    : null;
+                const d = JTF.decide.field(descWithOpts, r, profile, context, { ctx: extra, followed });
+                const multiValue = d.value && (d.value.kind === 'list' || d.value.many);
+                if (d.action === 'fill' && d.value && !(menu.multi && multiValue)) {
                   const matchIdx = JTF.matcher.matchOption(rawOpts, d.value);
                   if (matchIdx >= 0 && menu.options[matchIdx]) {
                     const ok = await menu.pick(menu.options[matchIdx]).catch(() => false);
@@ -1500,6 +1553,7 @@
                       mark(field, r, d, { status: 'filled', options: texts, multi: menu.multi }, label, d.value.text);
                       const now = state.outcomes.get(field.el);
                       if (now) now.again = true;
+                      dropWaiting(field.el);
                       report.filled++;
                       if (was && was.state === 'unknown') {
                         report.detected++;
@@ -1525,13 +1579,23 @@
             }
             if (!pickedInPlace) {
               await menu.close().catch(() => {});
-              if (rawOpts.length) needReplan.add(field.el);
-              else enqueueWaiting(field, null, labelFor(field, null), false);
+              if (!rawOpts.length) {
+                enqueueWaiting(field, null, labelFor(field, null), false);
+              } else if (!r || !r.type || (was && was.state === 'nomatch' && was.type === r.type)) {
+                if (was) was.again = true;
+              } else if (isExtraEntry(r)) {
+                mark(field, r, { action: 'leave', unresolved: true }, null, labelFor(field, r));
+                const now = state.outcomes.get(field.el);
+                if (now) now.again = true;
+                if (was && was.state === 'unknown' && was.counted) report.unknown = Math.max(0, report.unknown - 1);
+              } else {
+                needReplan.add(field.el);
+              }
             }
           } else {
             const menu = await JTF.fill.peekOptions(field).catch(() => null);
             if (menu) {
-              rememberOptions(field.el, menu.options, menu.multi);
+              noteOptions(field.el, menu.options, menu.multi);
               if (menu.options && menu.options.length) needReplan.add(field.el);
               else enqueueWaiting(field, null, labelFor(field, null), false);
             }
@@ -1560,6 +1624,7 @@
             }
             continue;
           }
+          dropWaiting(field.el);
           added++;
           if (was.state === 'nomatch') {
             report.failed = Math.max(0, before.failed - 1);
@@ -1631,15 +1696,24 @@
           .sort(([a], [b]) => (b.kind === 'file') - (a.kind === 'file'));
       }
 
-      // Native <input type="file"> fields run BEFORE uploadTriggers() tiles so platforms with a native file input
-      // (JazzHR, Breezy) never click decoy "or Paste resume" / "Use My Indeed Resume" buttons.
+      // Portal-required upload tiles (Avature, SuccessFactors) run first so their hidden file inputs become active;
+      // native <input type="file"> fields run next, and generic fallback tiles run last to skip JazzHR/Breezy decoys.
+      await runUploadTiles(portalTiles);
+      if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
       const nativeFiles = todo.filter(([field]) => field.kind === 'file' && !done.has(field.el));
       for (const [field, r] of nativeFiles) {
         done.add(field.el);
+        const isPortalFile =
+          portalTiles.length > 0 && (field.el.id === 'resumeFile' || /:_file$/.test(field.el.id || ''));
+        if ((r && r.type && attached.has(r.type)) || isPortalFile) {
+          if (r && r.type && attached.has(r.type))
+            mark(field, r, { action: 'upload' }, { status: 'filled' }, labelFor(field, r));
+          continue;
+        }
         await fillOne(field, r);
       }
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
-      await runUploadTiles();
+      await runUploadTiles(fallbackTiles);
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
       // Convergence Round 0 — main fill pass on currentScan.
@@ -1819,8 +1893,10 @@
               }
               continue;
             }
-            // Gate combobox retries strictly on a parent cascade trigger invalidation OR a genuine options change.
-            const optionsChanged = !!curOpts && curOpts !== w.options;
+            // Gate combobox retries strictly on a parent cascade trigger invalidation OR a genuine live DOM options
+            // change (ignoring options attached by scan() from our own state.options cache).
+            const liveOpts = field.desc.options === state.options.get(field.el) ? '' : curOpts;
+            const optionsChanged = !!liveOpts && liveOpts !== w.options;
             if (!invalidatedThisRound.has(field.el) && !optionsChanged) {
               if (w.probes < 2 && roundTriggers.length) {
                 w.probes++;
