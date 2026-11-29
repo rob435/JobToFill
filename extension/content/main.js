@@ -2580,11 +2580,6 @@
       } catch (err) {
         if (target.scrollIntoView) target.scrollIntoView();
       }
-      try {
-        if (typeof target.focus === 'function') target.focus({ preventScroll: true });
-      } catch (err) {
-        /* unfocusable */
-      }
       if (target.style) {
         const prev = target.style.outline;
         const prevOffset = target.style.outlineOffset;
@@ -2595,6 +2590,13 @@
           target.style.outline = prev;
           target.style.outlineOffset = prevOffset;
         }, 1600);
+      }
+    }
+    if (target) {
+      try {
+        if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+      } catch (err) {
+        /* unfocusable */
       }
     }
     const label = U.cleanLabel(JTF.matcher.questionText(field.desc), 60) || field.kind;
