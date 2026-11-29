@@ -376,3 +376,46 @@ test('Shadow DOM traversal helpers, roleless location autocomplete, and Rippling
     restore();
   }
 });
+
+test('Phase 3 regression: desc.formIndex across multiple forms and Google Forms role=list with inline Other text input', () => {
+  const { document, restore } = makeDoc(`
+    <form id="login">
+      <label for="u0">Username</label><input id="u0" name="acct" type="text">
+      <label for="p0">Password</label><input id="p0" name="pw" type="password" autocomplete="current-password">
+    </form>
+    <form id="signup">
+      <label for="u1">Username</label><input id="u1" name="acct" type="text">
+      <label for="p1">Password</label><input id="p1" name="pw" type="password" autocomplete="new-password">
+    </form>
+    <div class="orphan"><label for="out">Notes</label><input id="out" type="text"></div>
+    <form id="gforms">
+      <div role="listitem">
+        <div role="heading" id="gf-h1">What has been your experience with Fairlearn? *</div>
+        <div role="list">
+          <div><div role="checkbox" id="i22" tabindex="0" aria-checked="false" aria-label="Nothing yet, just interested!"></div><span>Nothing yet, just interested!</span></div>
+          <div><div role="checkbox" id="i25" tabindex="0" aria-checked="false" aria-label="Used it in my work"></div><span>Used it in my work</span></div>
+          <div><div role="checkbox" id="i49" tabindex="0" aria-checked="false" aria-label="Other"></div><span>Other:</span><input id="gf-other" type="text" aria-label="Other response"></div>
+        </div>
+      </div>
+    </form>
+  `);
+  try {
+    const fields = dom.collect(document);
+    const byId = (id) => fields.find((f) => f.el.id === id);
+    assert.equal(byId('u0').desc.formIndex, 0);
+    assert.equal(byId('p0').desc.formIndex, 0);
+    assert.equal(byId('u1').desc.formIndex, 1);
+    assert.equal(byId('p1').desc.formIndex, 1);
+    assert.equal(byId('out').desc.formIndex, null, 'control outside any <form> gets formIndex: null');
+    assert.equal(byId('gf-other').desc.formIndex, 2);
+
+    const gfGroup = fields.find((f) => f.kind === 'checkboxes');
+    assert.ok(gfGroup, 'Google Forms [role="list"] checkboxes stay grouped even with inline Other text input');
+    assert.equal(gfGroup.members.length, 3);
+    assert.equal(gfGroup.desc.signals.question, 'What has been your experience with Fairlearn?');
+    assert.equal(gfGroup.desc.formIndex, 2);
+    assert.ok(byId('gf-other'), 'inline Other response text input still collected separately');
+  } finally {
+    restore();
+  }
+});

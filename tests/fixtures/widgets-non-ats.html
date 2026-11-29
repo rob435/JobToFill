@@ -141,6 +141,11 @@
             <input id="rip-phone" type="tel" placeholder="Phone number" />
           </div>
         </div>
+        <div class="row">
+          <label for="rip-race">Please identify your race</label>
+          <input id="rip-race" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="rip-race-list" placeholder="Select..." />
+          <ul id="rip-race-list" role="listbox" hidden></ul>
+        </div>
       </form>
     </section>
 
@@ -229,11 +234,14 @@
         <div class="row upload-box">
           <label for="resume-file">Resume</label>
           <input id="resume-file" type="file" />
-          <div style="margin-top: 6px; display: flex; gap: 6px;">
-            <button type="button" id="paste-resume">or Paste resume</button>
-            <button type="button" id="indeed-resume">Use My Indeed Resume</button>
-            <button type="button" id="linkedin-resume">Apply Using LinkedIn</button>
-          </div>
+        </div>
+        <div class="row secondary-upload-links" style="display: flex; gap: 6px;">
+          <a href="#" id="attach-resume-link">Attach resume</a>
+          <span>or</span>
+          <a href="#" id="paste-resume">Paste resume</a>
+          <button type="button" id="indeed-resume">Use My Indeed Resume</button>
+          <button type="button" id="linkedin-resume">Apply Using LinkedIn</button>
+          <button type="button" id="import-resume">Import resume</button>
         </div>
 
         <div class="row jv-group">
@@ -322,9 +330,15 @@
         </div>
 
         <div class="row">
-          <label for="ashby-loc">Location</label>
+          <label for="ashby-loc">Location * Start typing and select a location from the dropdown.</label>
           <input id="ashby-loc" name="_systemfield_location_label" type="text" autocomplete="off" />
           <ul id="ashby-loc-list" role="listbox" hidden></ul>
+        </div>
+
+        <div class="row">
+          <label for="public-site-address-address-1">Address Line 1</label>
+          <input id="public-site-address-address-1" name="address1" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pay-addr-list" autocomplete="off" />
+          <ul id="pay-addr-list" role="listbox" hidden></ul>
         </div>
       </form>
     </section>
@@ -414,7 +428,7 @@
         payOver18Clicks: 0,
         tagsAdded: [],
         settingsClicks: 0,
-        trapClicks: { paste: 0, indeed: 0, linkedin: 0 },
+        trapClicks: { attach: 0, paste: 0, indeed: 0, linkedin: 0, import: 0 },
         shimClicks: 0,
         openReadOpens: 0,
         openReadValue: '',
@@ -493,6 +507,42 @@
         wireClickOnlyCombo('rip-spon', 'rip-spon-list', { ignoreEscape: true });
         wireClickOnlyCombo('rip-unknown', 'rip-unknown-list', { ignoreEscape: true });
         wireClickOnlyCombo('rip-phone-cc', 'rip-cc-list', { ignoreEscape: true });
+
+        // Rippling searchable EEO race combobox: opens ONLY on click (ignores ArrowDown), filters options client-side
+        // so typing "Decline to answer" filters out "Prefer not to say" -> must open unfiltered and match decline!
+        const ripRace = document.getElementById('rip-race');
+        const ripRaceList = document.getElementById('rip-race-list');
+        const RACE_OPTS = ['Hispanic or Latino', 'White', 'Asian', 'Two or More Races', 'Prefer not to say'];
+        const renderRace = (q) => {
+          const needle = (q || '').trim().toLowerCase();
+          ripRaceList.innerHTML = '';
+          const shown = needle ? RACE_OPTS.filter((o) => o.toLowerCase().includes(needle)) : RACE_OPTS;
+          for (const text of shown) {
+            const li = document.createElement('li');
+            li.setAttribute('role', 'option');
+            li.textContent = text;
+            li.addEventListener('click', (e) => {
+              e.stopPropagation();
+              ripRace.value = text;
+              ripRaceList.hidden = true;
+              ripRace.setAttribute('aria-expanded', 'false');
+            });
+            ripRaceList.appendChild(li);
+          }
+          ripRaceList.hidden = false;
+          ripRace.setAttribute('aria-expanded', 'true');
+        };
+        ripRace.addEventListener('click', (e) => {
+          e.stopPropagation();
+          renderRace(ripRace.value);
+        });
+        ripRace.addEventListener('input', () => renderRace(ripRace.value));
+        document.addEventListener('click', (e) => {
+          if (!ripRace.contains(e.target) && !ripRaceList.contains(e.target)) {
+            ripRaceList.hidden = true;
+            ripRace.setAttribute('aria-expanded', 'false');
+          }
+        });
 
         // React #185 detector: non-bubbling pointerenter/mouseenter + single-tick burst detection.
         const radioBox = document.getElementById('rip-radio-box');
@@ -579,7 +629,12 @@
         document.getElementById('settingsSelectorButton').addEventListener('click', () => {
           window.__widgetState.settingsClicks++;
         });
-        document.getElementById('paste-resume').addEventListener('click', () => {
+        document.getElementById('attach-resume-link').addEventListener('click', (e) => {
+          e.preventDefault();
+          window.__widgetState.trapClicks.attach++;
+        });
+        document.getElementById('paste-resume').addEventListener('click', (e) => {
+          e.preventDefault();
           window.__widgetState.trapClicks.paste++;
         });
         document.getElementById('indeed-resume').addEventListener('click', () => {
@@ -587,6 +642,9 @@
         });
         document.getElementById('linkedin-resume').addEventListener('click', () => {
           window.__widgetState.trapClicks.linkedin++;
+        });
+        document.getElementById('import-resume').addEventListener('click', () => {
+          window.__widgetState.trapClicks.import++;
         });
         for (const s of document.querySelectorAll('.jv-shim')) {
           s.addEventListener('click', () => {
@@ -747,32 +805,62 @@
           if (!fpInput.contains(e.target) && !fpCal.contains(e.target)) fpCal.classList.remove('open');
         });
 
-        // Roleless location autocomplete (Ashby _systemfield_location_label)
+        // Roleless async location autocomplete (Shopify _systemfield_location_label: 450ms Places latency, NO spinner!)
         const loc = document.getElementById('ashby-loc');
         const locList = document.getElementById('ashby-loc-list');
+        let locTimer = null;
         loc.addEventListener('input', () => {
+          clearTimeout(locTimer);
           const q = loc.value.trim().toLowerCase();
           locList.innerHTML = '';
-          if (!q) {
-            locList.hidden = true;
-            return;
-          }
-          const rows = ['San Francisco, Cebu, Philippines', 'San Francisco, CA, USA'].filter((r) =>
-            r.toLowerCase().includes(q.split(',')[0].trim()),
-          );
-          for (const r of rows) {
+          locList.hidden = true;
+          if (!q) return;
+          locTimer = setTimeout(() => {
+            const rows = ['San Francisco, Cebu, Philippines', 'San Francisco, CA, USA'].filter((r) =>
+              r.toLowerCase().includes(q.split(',')[0].trim()),
+            );
+            for (const r of rows) {
+              const li = document.createElement('li');
+              li.setAttribute('role', 'option');
+              li.textContent = r;
+              li.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                loc.value = r;
+                loc.dataset.picked = '1';
+                locList.hidden = true;
+              });
+              locList.appendChild(li);
+            }
+            locList.hidden = rows.length === 0;
+          }, 450);
+        });
+
+        // Paylocity ATS Address Line 1 combobox (autocomplete="off", 400ms async suggestion, must pick to validate).
+        const payAddr = document.getElementById('public-site-address-address-1');
+        const payAddrList = document.getElementById('pay-addr-list');
+        let addrTimer = null;
+        payAddr.addEventListener('input', () => {
+          clearTimeout(addrTimer);
+          const q = payAddr.value.trim().toLowerCase();
+          payAddrList.innerHTML = '';
+          payAddrList.hidden = true;
+          payAddr.setAttribute('aria-expanded', 'false');
+          if (!q) return;
+          addrTimer = setTimeout(() => {
             const li = document.createElement('li');
             li.setAttribute('role', 'option');
-            li.textContent = r;
+            li.textContent = '1 Market St, San Francisco, CA 94105';
             li.addEventListener('mousedown', (e) => {
               e.preventDefault();
-              loc.value = r;
-              loc.dataset.picked = '1';
-              locList.hidden = true;
+              payAddr.value = '1 Market St';
+              payAddr.dataset.picked = '1';
+              payAddrList.hidden = true;
+              payAddr.setAttribute('aria-expanded', 'false');
             });
-            locList.appendChild(li);
-          }
-          locList.hidden = rows.length === 0;
+            payAddrList.appendChild(li);
+            payAddrList.hidden = false;
+            payAddr.setAttribute('aria-expanded', 'true');
+          }, 400);
         });
       }
 

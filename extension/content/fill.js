@@ -1100,7 +1100,7 @@
    * MutationObserver-backed option waiter: confirms immediately after 1 rAF (~16ms) once options are present with no
    * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading.
    */
-  async function waitForOptions(el, timeout, previous, staleList, done) {
+  async function waitForOptions(el, timeout, previous, staleList, done, minNoSpinnerWait) {
     const start = Date.now();
     const doc = el.ownerDocument;
     const rootNode = el.getRootNode && el.getRootNode();
@@ -1158,7 +1158,7 @@
         if (loading) sawLoading = true;
         const opts = currentOptions(el);
         const elapsed = Date.now() - start;
-        const noSpinnerBail = Math.min(timeout, 350);
+        const noSpinnerBail = Math.min(timeout, Math.max(350, minNoSpinnerWait || 0));
         const loadingBail = Math.max(timeout, 900);
         const loadingCap = Math.max(timeout * 2, 1400);
         const key = optionsKey(opts);
@@ -1264,7 +1264,7 @@
     return waitForOptions(el, waitMs);
   }
 
-  async function openMenu(el, searchable) {
+  async function openMenu(el, searchable, preferOpen) {
     let opts = currentOptions(el);
     if (opts.length) return opts;
     // Already marked open with a visible listbox: wait briefly instead of double-triggering (avoids React #185 loops).
@@ -1281,8 +1281,9 @@
       setOpenerHint(doc, kindKey, order[0]);
       return opts;
     }
-    // Search-only inputs only list matches after typing: don't pay a second click wait when ArrowDown found no listbox.
-    if (isInput && searchable && order[1] === 'click' && !hint) return opts;
+    // Search-only inputs only list matches after typing: skip second click wait unless we specifically want unfiltered
+    // options first (e.g. EEO "Decline to answer" whose site wording is often "Prefer not to say").
+    if (isInput && searchable && order[1] === 'click' && !hint && !preferOpen) return opts;
     if (!opts.length && !listboxFor(el)) {
       opts = await tryOpen(el, order[1], OPEN_FALLBACK_WAIT);
       if (opts.length) setOpenerHint(doc, kindKey, order[1]);
@@ -1749,11 +1750,12 @@
    * Pick one option for `v` in an open (or openable) dropdown, skipping options already chosen.
    * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open.
    */
-  async function pickOne(el, v, searchable, already) {
-    // A Workday prompt lists nothing worth reading before a search: go straight to typing (not for checklists).
-    const straight = searchable && searchesOnEnter(el) && !v.many;
+  async function pickOne(el, v, searchable, already, asyncSuggest) {
+    const isDecline = v && (v.canonical === 'decline' || (M().canonicalOf && M().canonicalOf(v.text) === 'decline'));
+    // A Workday prompt or async Places/Mapbox location autocomplete lists nothing before typing: go straight to typing.
+    const straight = searchable && (searchesOnEnter(el) || asyncSuggest) && !v.many && !isDecline;
     if (straight) el.focus({ preventScroll: true });
-    let opts = straight ? [] : await openMenu(el, searchable);
+    let opts = straight ? [] : await openMenu(el, searchable, isDecline);
     // The menu offered options when it opened, though a search may find none later.
     const offered = opts.length > 0;
     // What it listed then, whole: a list that isn't typed into, with every row in the page (see `listed` below).
@@ -1785,6 +1787,7 @@
     // Statements and slots are judged against the whole list as it opened: typing would only hide some.
     if (idx < 0 && box && !v.many) {
       const { full, narrow } = searchQueries(v);
+      const queryMinWait = asyncSuggest ? 900 : 0;
       let sawAny = false;
       for (const query of narrow ? [...full, narrow] : full) {
         // A single word is a last resort: when the full spelling already listed options, they were all
@@ -1804,20 +1807,46 @@
         if (dom().deepActiveElement(box.ownerDocument) !== box) box.focus({ preventScroll: true });
         typeQuery(box, query);
         if (searchesOnEnter(el)) key(el, 'Enter');
-        opts = await waitForOptions(el, SEARCH_WAIT, before, shown, searchesOnEnter(el) ? itself : null);
+        opts = await waitForOptions(el, SEARCH_WAIT, before, shown, searchesOnEnter(el) ? itself : null, queryMinWait);
         // If another widget's delayed timer stole focus and cleared our query mid-search, reclaim focus and retry once.
         if (pick(yours) < 0 && !box.value && dom().deepActiveElement(box.ownerDocument) !== box) {
           box.focus({ preventScroll: true });
           typeQuery(box, query);
           if (searchesOnEnter(el)) key(el, 'Enter');
-          opts = await waitForOptions(el, SEARCH_WAIT, before, shown, searchesOnEnter(el) ? itself : null);
+          opts = await waitForOptions(
+            el,
+            SEARCH_WAIT,
+            before,
+            shown,
+            searchesOnEnter(el) ? itself : null,
+            queryMinWait,
+          );
         }
         const took = searchesOnEnter(el) ? itself() : null;
         if (took) return { chosen: took, opts: [], multi, offered: true, listed: [] };
         if (opts.length) sawAny = true;
         idx = pick(yours);
         if (idx >= 0) break;
-        if (!opts.length && !listboxFor(el)) break; // no suggestions at all: not a dropdown
+        if (!opts.length && !listboxFor(el) && !asyncSuggest) break; // no suggestions at all: not a dropdown
+      }
+      // Searchable EEO comboboxes (Rippling, Pinpoint): typing "Decline to answer" filters out "Prefer not to say" /
+      // "I do not wish to disclose". Clear the filter and match against unfiltered options (or decline stems).
+      if (idx < 0 && isDecline && box.isConnected) {
+        if (box.value) {
+          const before = optionsKey(opts);
+          clearQuery(box);
+          opts = await waitForOptions(el, 350, before);
+          idx = pick(yours);
+        }
+        if (idx < 0) {
+          for (const stem of ['prefer not', 'not to', 'decline', 'disclose']) {
+            const before = optionsKey(opts);
+            typeQuery(box, stem);
+            opts = await waitForOptions(el, 350, before);
+            idx = pick(yours);
+            if (idx >= 0) break;
+          }
+        }
       }
     }
     // Yours isn't in it: the option for that, searched for by its name ("Other").
@@ -1844,8 +1873,10 @@
   }
 
   /**
-   * Free-text street address autocomplete (Shopify Checkout's billing-address1): accepts exact typed street text
-   * directly; blindly clicking a Google Places suggestion mutates "742 Evergreen Terrace" into "... Rd".
+   * Free-text checkout street address autocomplete (Shopify Checkout's billing-address1 with
+   * autocomplete="shipping|billing address-line1"): accepts exact typed street text directly; blindly clicking a
+   * Google Places suggestion mutates "742 Evergreen Terrace" into "... Rd". ATS role="combobox" address pickers with
+   * autocomplete="off" (Paylocity's public-site-address-address-1) do require selecting a suggestion.
    */
   function isFreeTextAddressCombo(field) {
     const { el, desc } = field;
@@ -1854,13 +1885,27 @@
     const acTokens =
       (desc && desc.autocompleteTokens) || (desc && desc.autocomplete ? desc.autocomplete.split(/\s+/) : []);
     const isStreetAc = acTokens.some((t) => t === 'address-line1' || t === 'street-address');
+    if (!isStreetAc) return false;
     const s = (desc && desc.signals) || {};
-    const hints = `${s.name || ''} ${s.id || ''}`;
-    const isStreetAttr = /\b(address[-_]?1|address[-_]?line[-_]?1|street[-_]?address)\b/i.test(hints);
-    if (!isStreetAc && !isStreetAttr) return false;
     const text = `${s.label || ''} ${s.describedby || ''} ${s.nearby || ''}`;
     if (/\bselect (a |an )?(location|address) from (the )?(dropdown|list)\b/i.test(text)) return false;
     return true;
+  }
+
+  /**
+   * Remote async location/address autocomplete (Shopify's _systemfield_location_label, Paylocity's Address Line 1):
+   * queries Places/Mapbox after typing without always showing a spinner, so wait past the 350ms local-filter bail.
+   */
+  function isAsyncSuggestCombo(field, v) {
+    const { el, desc } = field;
+    if (!el || el.localName !== 'input' || !typeable(el)) return false;
+    if (searchesOnEnter(el) || dom().standsFor(el) || isFreeTextAddressCombo(field)) return false;
+    const s = (desc && desc.signals) || {};
+    const hints = `${s.name || ''} ${s.id || ''} ${s.label || ''} ${s.placeholder || ''} ${s.describedby || ''} ${s.nearby || ''}`;
+    if (/\bselect (a |an )?(location|address) from (the )?(dropdown|list)\b|\bstart typing\b/i.test(hints)) return true;
+    if (/\b(location|address[-_]?1|address[-_]?line[-_]?1|street[-_]?address)\b/i.test(`${s.name || ''} ${s.id || ''}`))
+      return true;
+    return !!(v && v.kind === 'location');
   }
 
   /**
@@ -1892,9 +1937,10 @@
     let multi = isMulti(el);
     const queue = multi && items ? items.slice() : [v];
 
+    const asyncSuggest = searchable && !v.many && isAsyncSuggestCombo(field, v);
     while (queue.length) {
       const value = queue.shift();
-      const r = await pickOne(el, value, searchable, chosen);
+      const r = await pickOne(el, value, searchable, chosen, asyncSuggest);
       if (r.listed && r.listed.length) listed = r.listed;
       if (r.opts.length || r.offered || listboxFor(el)) sawOptions = true;
       if (r.chosen) chosen.push(r.chosen);
@@ -2306,14 +2352,14 @@
   // the box that "Upload from Device" makes uploads anything (a file put straight into an earlier one stays
   // "Uploading…" for ever). Phenom, iCIMS and others have the same kind of menu.
   const UPLOAD_TRIGGER =
-    /^(upload|attach|add|choose|select|browse|import)( a| an| your| my| new)? (resume|cv|curriculum vitae|cover letter|letter|document|file|attachment|transcript)s?\b/;
+    /^(upload|attach|add|choose|select|browse)( a| an| your| my| new)? (resume|cv|curriculum vitae|cover letter|letter|document|file|attachment|transcript)s?\b/;
   const DROPZONE_TRIGGER =
     /\b(drop|drag\s*(and|&)\s*drop)\s+(a\s+|an\s+|your\s+)?(resume|cv|cover letter|document|file)s?\b/i;
   const DEVICE_OPTION =
     /^(upload|select|choose|browse|pick|attach|add)?( a)?( file)?( from)?( my| this| your| the| local)? ?(device|computer|desktop|pc|mac|local (drive|disk|files?)|files?|hard drive)$|^(choose|select|browse for) (a )?files?$|\bvon (meinem |diesem )?gerat\b|\bdepuis (l |mon |votre )?(appareil|ordinateur)\b|\bdesde (el |mi |su )?(dispositivo|equipo|ordenador)\b/;
-  // Never chosen or clicked: third-party imports (Indeed, LinkedIn, Dropbox, Google Drive) or "or Paste resume".
+  // Never chosen or clicked: third-party imports (Indeed, LinkedIn, Dropbox, Google Drive), manual entry, or "or Paste resume".
   const CLOUD_OPTION =
-    /dropbox|google|drive|one ?drive|\bbox\b|icloud|linked ?in|indeed|seek|\burl\b|\blink\b|paste|sign ?in|log ?in|cloud|camera|photo|scan|apply (with|using)\b|use my\b/;
+    /dropbox|google|drive|one ?drive|\bbox\b|icloud|linked ?in|indeed|seek|\burl\b|\blink\b|\bpaste\b|\bimport\b|\bmanual\b|sign ?in|log ?in|cloud|camera|photo|scan|apply (with|using)\b|use my\b/;
   // Avature's "Upload Resume: From Device" (Bain): its hidden file box only counts once the button has opened it.
   const RESUME_METHOD = '.uploadResumeTriggerFile, a[data-registermethod="file"]';
   const TRIGGERS = 'button, a, [role="button"], [role="link"], [id$=":_attachIcon"], [tabindex]:not([tabindex="-1"])';
@@ -2354,9 +2400,16 @@
       });
     // The innermost of nested candidates (a link inside a focusable tile).
     const list = found.filter((el) => !found.some((o) => o !== el && dom().containsAcross(el, o)));
-    const filledFiles = dom()
+    const nativeFiles = dom()
       .queryAllDeep(doc, 'input[type="file"]')
-      .filter((inp) => inp.files && inp.files.length > 0 && !/:_file$/.test(inp.id));
+      .filter((inp) => {
+        if (/:_file$/.test(inp.id) || inp.id === 'resumeFile' || inp.disabled) return false;
+        const lbl = `${inp.name || ''} ${inp.id || ''} ${inp.getAttribute('aria-label') || ''} ${
+          inp.labels && inp.labels[0] ? dom().textOf(inp.labels[0]) : ''
+        }`;
+        // Skip "Autofill from resume" / "Import resume" parse boxes — only count real application file inputs.
+        return !/\b(autofill|auto[- ]?fill|parse|import)\b/i.test(lbl);
+      });
     const out = [];
     for (const el of list) {
       let box = el;
@@ -2378,19 +2431,21 @@
       if (own && row.startsWith(own)) row = row.slice(own.length).trim();
       else if (own) row = row.replace(own, ' ').trim();
       if (el.matches(RESUME_METHOD)) row = `Resume ${row}`.trim();
-      // If a native <input type="file"> in the same form ALREADY succeeded for this role (e.g. JazzHR's resume box
-      // alongside a secondary button), skip trigger-clicking so we never stall or show a false error toast.
-      if (!/:_attachIcon$/.test(el.id) && !el.matches(RESUME_METHOD) && filledFiles.length) {
+      // If a real native <input type="file"> for this upload role ALREADY exists in the same form (JazzHR's resume box
+      // beside "Attach resume / or Paste resume", Breezy's resume input beside "Use My Indeed Resume"), skip the
+      // menu trigger so we never stall 2-4s or show a false error toast.
+      if (!/:_attachIcon$/.test(el.id) && !el.matches(RESUME_METHOD) && nativeFiles.length) {
         const wantRole = uploadRole(`${own} ${row}`);
         const form = el.form || dom().closestAcross(el, 'form');
-        const already = filledFiles.some((f) => {
-          if (form && f.form && f.form !== form) return false;
+        const hasNative = nativeFiles.some((f) => {
+          const fForm = f.form || dom().closestAcross(f, 'form');
+          if (form && fForm && fForm !== form) return false;
           const fText = `${f.name || ''} ${f.id || ''} ${f.getAttribute('aria-label') || ''} ${
             f.labels && f.labels[0] ? dom().textOf(f.labels[0]) : ''
           }`;
           return uploadRole(fText) === wantRole;
         });
-        if (already) continue;
+        if (hasNative) continue;
       }
       const desc = {
         kind: 'file',
