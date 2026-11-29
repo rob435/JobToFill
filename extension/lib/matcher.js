@@ -1041,7 +1041,9 @@
   const JOB_HOST_RE =
     /(?:^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|myworkdaysite\.com|smartrecruiters\.com|icims\.com|taleo\.net|successfactors\.(?:com|eu)|bamboohr\.com|workable\.com|breezy\.hr|jazz\.co|applytojob\.com|recruitee\.com|teamtailor\.com|pinpointhq\.com|rippling\.com|paylocity\.com|dayforcehcm\.com|ultipro\.com|ukg\.com|avature\.net|brassring\.com|jobvite\.com|personio\.(?:de|com)|eightfold\.ai|phenom\.com)$/i;
   const JOB_PAGE_RE =
-    /\b(job application|apply for (?:this |the )?(?:job|role|position|vacancy|internship)|career application|submit your application|candidate application)\b/i;
+    /\b(job application|apply for (?:this |the )?(?:job|role|position|vacancy|internship)|career application|submit your application|candidate application|job opening|open (?:position|role))\b|\/(careers?|jobs?|apply|applications?|postings?)\b|\b(intern|internship|graduate (?:scheme|programme|program|role|engineer|analyst)|summer analyst|software engineer|research intern|quantitative|data scientist|product manager|associate|developer)\b(?:\s+\w+){0,3}\s*[-–—|@]\s*\S/i;
+  const JOB_ROLE_SECTION_RE =
+    /\b(job application|application for|intern(ship)?|graduate (?:scheme|programme|program)|summer analyst|research intern|software engineer|position|vacancy)\b/i;
   const CHECKOUT_HINT_RE =
     /\b(checkout|shipping address|billing address|payment (?:method|details|information)|delivery address|order summary|place order|pay now)\b/i;
   const ACCOUNT_HINT_RE =
@@ -1437,11 +1439,21 @@
     const prelimTypes = results.filter((r) => r && r.type).map((r) => r.type);
     const hasEduPaired =
       prelimTypes.includes('edu.school') && prelimTypes.some((t) => /^(exp\.|links\.linkedin$|summary$)/.test(t));
+    const hasJobRoleSignal =
+      prelimTypes.includes('links.linkedin') &&
+      descs.some((d) => {
+        const s = d.signals || {};
+        return (
+          JOB_ROLE_SECTION_RE.test(String(s.section || '')) ||
+          /\b(internship|job application|this (?:role|position|internship|vacancy))\b/i.test(questionText(d))
+        );
+      });
     const prelimJobContext =
       Boolean(pagePlatform && pagePlatform !== 'general') ||
       JOB_HOST_RE.test(pageHost) ||
       JOB_PAGE_RE.test(pageTitle + ' ' + pageUrl) ||
       hasEduPaired ||
+      hasJobRoleSignal ||
       results.some(
         (r, i) => r && r.type && F().JOB_TYPES.test(r.type) && (r.type !== 'file.resume' || namesCv(descs[i], 0)),
       );

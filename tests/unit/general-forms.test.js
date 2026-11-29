@@ -247,6 +247,22 @@ test('tightened JOB_TYPES: LinkedIn, Summary, or Job Title alone do not false-tr
   assert.equal(jobWithHear.context.formKind, 'job');
   assert.equal(jobWithHear.context.jobContext, true);
   assert.equal(fields.resolve('job.referralSource', p, jobWithHear.context).text, 'LinkedIn');
+
+  // Minimal job application (ai-reveal.html: "Quant Research Intern - Acme Capital", Full name, LinkedIn, internship Q)
+  // IS recognised as formKind: 'job' (both via title and via role heading/internship question + LinkedIn).
+  const aiRevealDescs = [
+    desc({ label: 'Full name', section: 'Quant Research Intern' }),
+    desc({ label: 'LinkedIn profile', section: 'Quant Research Intern' }),
+    desc(
+      { label: 'Have you completed an internship at a financial firm?', section: 'Quant Research Intern' },
+      { kind: 'select', options: opts('Select...', 'Yes', 'No') },
+    ),
+  ];
+  const aiReveal = matcher.plan(aiRevealDescs, p, { title: 'Quant Research Intern - Acme Capital' });
+  assert.equal(aiReveal.context.formKind, 'job');
+  assert.equal(aiReveal.context.jobContext, true);
+  const aiRevealNoTitle = matcher.plan(aiRevealDescs, p);
+  assert.equal(aiRevealNoTitle.context.formKind, 'job');
 });
 
 /* ----------------------------------------------------- 2. sectionScope, billing & otherPerson */
