@@ -108,7 +108,7 @@ const TOGGLES = [
   [
     'autoAdvance',
     'Move through multi-step applications for me',
-    'On an application in steps (Workday, Oracle, Phenom…), JobToFill clicks the step’s own “Next” or “Save and Continue” once everything on it is filled, then fills the next step. It stops at anything left for you (a required box, the terms, an error) and before the step that submits: that is always yours. Each step is saved with the employer’s site as you go, as when you click “Next” yourself.',
+    'On an application in steps (Workday, Oracle, Phenom…), JobToFill clicks the step’s own “Next” or “Save and Continue” once everything on it is filled, then fills the next step. It stops at anything left for you (a required box, the terms, an error) and before the step that submits: that is always yours. Never runs on checkouts. Each step is saved with the employer’s site as you go, as when you click “Next” yourself.',
   ],
 ];
 

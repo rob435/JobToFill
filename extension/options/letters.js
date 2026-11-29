@@ -552,10 +552,21 @@ function sensitiveGroup(settings) {
 
 async function answersGroup(kit, saveKit, settings, profile, refresh) {
   const box = el('input', { type: 'checkbox', checked: settings.aiAnswers !== false, name: 'ai-answers' });
+  const generalBox = el('input', {
+    type: 'checkbox',
+    checked: settings.aiQuestionnaires === true,
+    disabled: !box.checked,
+    name: 'ai-questionnaires',
+  });
   box.addEventListener('change', async () => {
     // Firefox asks once before anything is sent to the AI provider; straight from the click.
     if (box.checked && !(await requestAiConsent())) box.checked = false;
+    generalBox.disabled = !box.checked;
     await store.saveSettings({ aiAnswers: box.checked });
+  });
+  generalBox.addEventListener('change', async () => {
+    if (generalBox.checked && !(await requestAiConsent())) generalBox.checked = false;
+    await store.saveSettings({ aiQuestionnaires: generalBox.checked });
   });
   const entries = (await store.getAnswers()).filter((e) => e.profileId === profile.id);
   const rows = entries.slice(0, 30).map((e) =>
@@ -600,19 +611,39 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
     'Answers to new questions',
     'After each fill, questions JobToFill has no saved answer for (“Why Figma?”, “Which desk interests you most?”, “Do you have practical Python experience?”) are answered by the same AI model from your CV, notes and the job’s description, then checked like letters: choices must be one of the options, and written answers keep to the word limit and use only facts from your material. Diversity questions, declarations and ID numbers are only sent if you switch them on below, and legal and health questions only with answer guidance or switched on; passwords, card details and marketing opt-ins never are. Answers are outlined in dashed orange for you to read before submitting.',
     el(
-      'label',
-      { className: 'check top' },
-      box,
+      'div',
+      { className: 'stack' },
       el(
-        'span',
-        {},
-        el('strong', { textContent: 'Answer new questions with AI when I fill a page' }),
-        el('br'),
-        el('small', {
-          className: 'muted',
-          textContent:
-            'Uses your API key above. When it’s off, the popup still offers “Answer them with AI” for one page.',
-        }),
+        'label',
+        { className: 'check top' },
+        box,
+        el(
+          'span',
+          {},
+          el('strong', { textContent: 'Answer new questions with AI when I fill a page' }),
+          el('br'),
+          el('small', {
+            className: 'muted',
+            textContent:
+              'Uses your API key above. When it’s off, the popup still offers “Answer them with AI” for one page.',
+          }),
+        ),
+      ),
+      el(
+        'label',
+        { className: 'check top sub-check' },
+        generalBox,
+        el(
+          'span',
+          {},
+          el('strong', { textContent: 'Also answer unfamiliar questions on general forms and questionnaires' }),
+          el('br'),
+          el('small', {
+            className: 'muted',
+            textContent:
+              'Uses your profile and saved answers on surveys, event registrations and contact forms. Never runs on checkouts, payment pages or sign-in pages; passwords, cards and marketing opt-ins are never sent.',
+          }),
+        ),
       ),
     ),
     el(

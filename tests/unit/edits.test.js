@@ -143,3 +143,86 @@ test('same() compares stored values, not object identity or key order', async ()
   assert.ok(!same([1, 2], [2, 1]));
   assert.ok(!same(null, {}));
 });
+
+test('everyday identity, delivery instructions and billing fields merge cleanly across concurrent edits', async () => {
+  const { mergeEdits } = await edits();
+  const base = stored();
+  // Even on an older profile where `billing` was absent in `base`, concurrent edits on both sides combine cleanly.
+  const mine = structuredClone(base);
+  mine.personal.username = 'ada_l';
+  mine.personal.displayName = 'Ada';
+  mine.address.deliveryInstructions = 'Leave with concierge';
+  mine.billing = { sameAsShipping: false, line1: '10 Fleet Street' };
+
+  const theirs = structuredClone(base);
+  theirs.personal.organization = 'Analytical Engines Ltd';
+  theirs.billing = { sameAsShipping: false, postalCode: 'EC4Y 1AA' };
+
+  const out = mergeEdits(base, mine, theirs);
+  assert.equal(out.personal.username, 'ada_l');
+  assert.equal(out.personal.displayName, 'Ada');
+  assert.equal(out.personal.organization, 'Analytical Engines Ltd');
+  assert.equal(out.address.deliveryInstructions, 'Leave with concierge');
+  assert.deepEqual(out.billing, { sameAsShipping: false, line1: '10 Fleet Street', postalCode: 'EC4Y 1AA' });
+
+  // Re-ticking "same as shipping" keeps entered billing fields intact.
+  const base2 = structuredClone(out);
+  const mine2 = structuredClone(base2);
+  mine2.billing.sameAsShipping = true;
+  const theirs2 = structuredClone(base2);
+  theirs2.billing.city = 'London';
+  const out2 = mergeEdits(base2, mine2, theirs2);
+  assert.deepEqual(out2.billing, {
+    sameAsShipping: true,
+    line1: '10 Fleet Street',
+    postalCode: 'EC4Y 1AA',
+    city: 'London',
+  });
+});
+
+test('saved answers metadata (scope, host, matchMode, source, updatedAt) merges by id without clobbering', async () => {
+  const { mergeEdits } = await edits();
+  const base = stored();
+  base.customAnswers[0] = {
+    id: 'a1',
+    question: 'T-shirt size',
+    answer: 'M',
+    scope: 'any',
+    host: '',
+    matchMode: 'smart',
+    source: 'manual',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+  const mine = structuredClone(base);
+  mine.customAnswers[0].scope = 'host';
+  mine.customAnswers[0].host = 'events.example.com';
+  mine.customAnswers[0].matchMode = 'exact';
+
+  const theirs = structuredClone(base);
+  theirs.customAnswers[0].answer = 'L';
+  theirs.customAnswers[0].updatedAt = '2026-11-29T10:00:00.000Z';
+  theirs.customAnswers.push({
+    id: 'learned-tz',
+    question: 'Time zone',
+    answer: 'Europe/London',
+    scope: 'any',
+    host: '',
+    matchMode: 'smart',
+    source: 'learned',
+    updatedAt: '2026-11-29T10:01:00.000Z',
+  });
+
+  const out = mergeEdits(base, mine, theirs);
+  assert.deepEqual(out.customAnswers[0], {
+    id: 'a1',
+    question: 'T-shirt size',
+    answer: 'L',
+    scope: 'host',
+    host: 'events.example.com',
+    matchMode: 'exact',
+    source: 'manual',
+    updatedAt: '2026-11-29T10:00:00.000Z',
+  });
+  assert.equal(out.customAnswers.at(-1).id, 'learned-tz');
+  assert.equal(out.customAnswers.at(-1).source, 'learned');
+});

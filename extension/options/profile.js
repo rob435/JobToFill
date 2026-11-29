@@ -110,6 +110,27 @@ const FORMS = {
         ],
       },
       {
+        title: 'Accounts & everyday forms',
+        hint: 'Optional details for sign-ups, accounts, events and questionnaires.',
+        fields: [
+          f('personal.username', 'Username', {
+            autocomplete: 'username',
+            placeholder: 'ada_lovelace',
+            hint: 'Used for sign-ups and account forms; sites that ask for “Username or email” still get your email.',
+          }),
+          f('personal.displayName', 'Display name', {
+            autocomplete: 'nickname',
+            placeholder: 'Ada',
+            hint: 'Used on everyday forms and accounts; job applications still use your legal name.',
+          }),
+          f('personal.organization', 'Organisation', {
+            autocomplete: 'organization',
+            placeholder: 'e.g. Acme Ltd or University of Leeds',
+            hint: 'Company, university or group for registrations and questionnaires.',
+          }),
+        ],
+      },
+      {
         title: 'Contact',
         fields: [
           f('contact.email', 'Email', { type: 'email', autocomplete: 'email' }),
@@ -147,8 +168,14 @@ const FORMS = {
           f('address.organization', 'Company (shipping forms)', {
             hint: 'Only used for the “Company” line on checkout forms.',
           }),
+          f('address.deliveryInstructions', 'Delivery instructions', {
+            wide: true,
+            placeholder: 'Leave with reception',
+            hint: 'Used for delivery notes on checkout forms; left blank on job applications.',
+          }),
         ],
       },
+      { render: renderBilling },
       {
         title: 'Other',
         fields: [
@@ -470,7 +497,59 @@ function groupOptions(node, groups) {
   return node;
 }
 
-function renderForm(key, { state, scheduleSave }) {
+const BILLING_FIELDS = [
+  f('billing.firstName', 'First name', { autocomplete: 'billing given-name' }),
+  f('billing.lastName', 'Last name', { autocomplete: 'billing family-name' }),
+  f('billing.organization', 'Organisation', { autocomplete: 'billing organization' }),
+  f('billing.line1', 'Street address', { wide: true, autocomplete: 'billing address-line1' }),
+  f('billing.line2', 'Apartment, suite, unit', { wide: true, autocomplete: 'billing address-line2' }),
+  f('billing.city', 'City', { autocomplete: 'billing address-level2' }),
+  f('billing.state', 'State / county / region', {
+    autocomplete: 'billing address-level1',
+    hint: 'Either “CA” or “California” works.',
+  }),
+  f('billing.postalCode', 'ZIP / postal code', { autocomplete: 'billing postal-code' }),
+  f('billing.country', 'Country', { list: 'countries', autocomplete: 'billing country-name' }),
+  f('billing.phone', 'Phone number', { type: 'tel', autocomplete: 'billing tel' }),
+];
+
+/** Collapsible billing address: stays hidden until "Billing address is the same as shipping" is unticked. */
+function renderBilling({ state, scheduleSave }) {
+  const sameAsShipping = util.getPath(state.profile, 'billing.sameAsShipping') !== false;
+  const box = el('input', {
+    type: 'checkbox',
+    name: 'billing.sameAsShipping',
+    checked: sameAsShipping,
+    attrs: { 'aria-expanded': String(!sameAsShipping), 'aria-controls': 'billing-fields' },
+  });
+  const fieldsWrap = el(
+    'div',
+    { id: 'billing-fields', className: 'billing-fields', hidden: sameAsShipping },
+    grid(
+      BILLING_FIELDS.map((fs) =>
+        control(fs, util.getPath(state.profile, fs.path), (v) => {
+          util.setPath(state.profile, fs.path, v);
+          scheduleSave();
+        }),
+      ),
+    ),
+  );
+  box.addEventListener('change', () => {
+    util.setPath(state.profile, 'billing.sameAsShipping', box.checked);
+    fieldsWrap.hidden = box.checked;
+    box.setAttribute('aria-expanded', String(!box.checked));
+    scheduleSave();
+  });
+  return group(
+    'Billing address',
+    'Used for billing sections on checkout forms when they differ from your delivery address.',
+    el('label', { className: 'check' }, box, el('span', { textContent: 'Billing address is the same as shipping' })),
+    fieldsWrap,
+  );
+}
+
+function renderForm(key, ctx) {
+  const { state, scheduleSave } = ctx;
   const spec = FORMS[key];
   const bind = (fs) => {
     const node = control(fs, util.getPath(state.profile, fs.path), (v) => {
@@ -481,7 +560,7 @@ function renderForm(key, { state, scheduleSave }) {
   };
   return [
     sectionHead(spec.title, spec.intro),
-    ...spec.groups.map((g) => group(g.title, g.hint, grid(g.fields.map(bind)))),
+    ...spec.groups.map((g) => (g.render ? g.render(ctx) : group(g.title, g.hint, grid(g.fields.map(bind))))),
   ];
 }
 
@@ -550,65 +629,236 @@ function renderList(key, { state, scheduleSave }) {
   return [sectionHead(spec.title, spec.intro), group(null, null, wrap)];
 }
 
-/* --------------------------------------------------------- custom answers */
+/* ---------------------------------------------------------- saved answers */
+
+const ANSWER_TEMPLATES = [
+  { label: '+ Time zone', question: 'Time zone', placeholder: 'e.g. Europe/London' },
+  { label: '+ Dietary requirements', question: 'Dietary requirements', placeholder: 'e.g. Vegetarian' },
+  { label: '+ T-shirt size', question: 'T-shirt size', placeholder: 'e.g. M' },
+  { label: '+ Accessibility notes', question: 'Accessibility notes', placeholder: 'e.g. None' },
+];
+
+const SCOPE_OPTIONS = [
+  ['any', 'Any site'],
+  ['host', 'Only on:'],
+];
+
+const MATCH_MODES = [
+  ['smart', 'Smart'],
+  ['exact', 'Exact'],
+  ['regex', 'Regex'],
+];
+
+/** Clean a pasted URL or hostname down to its bare host ("https://docs.google.com/forms" -> "docs.google.com"). */
+const cleanHost = (raw) =>
+  String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase();
+
+/** New saved answer with backwards-compatible metadata defaults. */
+function makeCustomAnswer(extra) {
+  return {
+    scope: 'any',
+    host: '',
+    matchMode: 'smart',
+    source: 'manual',
+    updatedAt: new Date().toISOString(),
+    ...fields.blankCustomAnswer(),
+    ...extra,
+  };
+}
 
 function renderAnswers({ state, scheduleSave }) {
-  const wrap = el('div');
+  const rowsWrap = el('div', { className: 'answers-rows' });
+  const filterInput = el('input', {
+    type: 'search',
+    name: 'answers-filter',
+    className: 'answers-filter',
+    placeholder: 'Filter saved answers…',
+    autocomplete: 'off',
+    attrs: { 'aria-label': 'Filter saved answers' },
+  });
+
+  const touch = (a) => {
+    a.updatedAt = new Date().toISOString();
+    scheduleSave();
+  };
+
+  const renderRow = (a, list, placeholder) => {
+    const scopeSelect = el(
+      'select',
+      { name: 'scope', className: 'answer-select', attrs: { 'aria-label': 'Site scope' } },
+      SCOPE_OPTIONS.map(([v, label]) => el('option', { value: v, textContent: label })),
+    );
+    scopeSelect.value = a.scope === 'host' ? 'host' : 'any';
+
+    const hostInput = el('input', {
+      type: 'text',
+      name: 'host',
+      className: 'answer-host',
+      value: a.host || '',
+      placeholder: 'docs.google.com',
+      autocomplete: 'off',
+      hidden: scopeSelect.value !== 'host',
+      attrs: { 'aria-label': 'Site hostname' },
+    });
+    hostInput.addEventListener('input', () => {
+      a.host = cleanHost(hostInput.value);
+      touch(a);
+    });
+    hostInput.addEventListener('change', () => {
+      const cleaned = cleanHost(hostInput.value);
+      hostInput.value = cleaned;
+      a.host = cleaned;
+      touch(a);
+    });
+    scopeSelect.addEventListener('change', () => {
+      a.scope = scopeSelect.value;
+      hostInput.hidden = a.scope !== 'host';
+      if (a.scope === 'host') hostInput.focus();
+      touch(a);
+    });
+
+    const modeSelect = el(
+      'select',
+      { name: 'matchMode', className: 'answer-select', attrs: { 'aria-label': 'Match mode' } },
+      MATCH_MODES.map(([v, label]) => el('option', { value: v, textContent: label })),
+    );
+    modeSelect.value = MATCH_MODES.some(([v]) => v === a.matchMode) ? a.matchMode : 'smart';
+    modeSelect.addEventListener('change', () => {
+      a.matchMode = modeSelect.value;
+      touch(a);
+    });
+
+    const meta = el(
+      'div',
+      { className: 'answer-meta' },
+      el('span', { className: 'answer-scope-pair' }, scopeSelect, hostInput),
+      modeSelect,
+      a.source === 'learned' ? el('span', { className: 'pill learned-badge', textContent: 'Learned' }) : null,
+    );
+
+    return el(
+      'div',
+      { className: 'answer-row', dataset: { id: a.id || '' } },
+      control(
+        { path: 'question', label: 'When the question contains…', placeholder: 'how did you hear | referral' },
+        a.question,
+        (v) => {
+          a.question = v;
+          touch(a);
+        },
+      ),
+      control(
+        { path: 'answer', label: 'Answer with', type: 'textarea', rows: 2, placeholder: placeholder || '' },
+        a.answer,
+        (v) => {
+          a.answer = v;
+          touch(a);
+        },
+      ),
+      el('button', {
+        type: 'button',
+        className: 'small danger remove',
+        textContent: 'Remove',
+        onclick: () => {
+          const idx = list.indexOf(a);
+          if (idx >= 0) list.splice(idx, 1);
+          scheduleSave();
+          draw();
+        },
+      }),
+      meta,
+    );
+  };
+
+  const lastPlaceholder = new WeakMap();
 
   const draw = () => {
     const list = state.profile.customAnswers;
-    const rows = list.map((a, i) =>
-      el(
-        'div',
-        { className: 'answer-row' },
-        control(
-          { path: 'question', label: 'When the question contains…', placeholder: 'how did you hear | referral' },
-          a.question,
-          (v) => {
-            a.question = v;
-            scheduleSave();
-          },
-        ),
-        control({ path: 'answer', label: 'Answer with', type: 'textarea', rows: 2 }, a.answer, (v) => {
-          a.answer = v;
-          scheduleSave();
+    const q = filterInput.value.trim().toLowerCase();
+    const visible = q
+      ? list.filter((a) =>
+          [a.question, a.answer, a.host].some((s) =>
+            String(s || '')
+              .toLowerCase()
+              .includes(q),
+          ),
+        )
+      : list;
+    const rows = visible.map((a) => renderRow(a, list, lastPlaceholder.get(a)));
+    if (rows.length) {
+      rowsWrap.replaceChildren(...rows);
+    } else if (list.length) {
+      rowsWrap.replaceChildren(
+        el('p', { className: 'empty', textContent: `No saved answers match “${filterInput.value.trim()}”.` }),
+      );
+    } else {
+      rowsWrap.replaceChildren(
+        el('p', {
+          className: 'empty',
+          textContent:
+            'No saved answers yet. Add one below, pick a template above, or use “Learn from this page” in the toolbar popup after typing answers into a form.',
         }),
-        el('button', {
-          type: 'button',
-          className: 'small danger remove',
-          textContent: 'Remove',
-          onclick: () => {
-            list.splice(i, 1);
-            scheduleSave();
-            draw();
-          },
-        }),
-      ),
-    );
-    const empty = el('p', {
-      className: 'empty',
-      textContent:
-        'No custom answers yet. Add one below, or use “Learn from this page” in the toolbar popup after typing answers into a form.',
-    });
-    const add = el('button', {
-      type: 'button',
-      textContent: '+ Add answer',
-      onclick: () => (list.push(fields.blankCustomAnswer()), draw()),
-    });
-    wrap.replaceChildren(rows.length ? el('div', {}, rows) : empty, add);
+      );
+    }
   };
+
+  filterInput.addEventListener('input', draw);
+
+  const addEntry = (extra, focusField, placeholder) => {
+    const list = state.profile.customAnswers;
+    const entry = makeCustomAnswer(extra);
+    if (placeholder) lastPlaceholder.set(entry, placeholder);
+    list.push(entry);
+    const q = filterInput.value.trim().toLowerCase();
+    if (
+      q &&
+      !String(entry.question || '')
+        .toLowerCase()
+        .includes(q)
+    )
+      filterInput.value = '';
+    if (extra && extra.question) scheduleSave();
+    draw();
+    const last = rowsWrap.lastElementChild;
+    const target = last && last.querySelector(focusField);
+    if (target) target.focus();
+  };
+
+  const chips = el(
+    'div',
+    { className: 'answer-chips', attrs: { role: 'group', 'aria-label': 'Quick answer templates' } },
+    ANSWER_TEMPLATES.map((tpl) =>
+      el('button', {
+        type: 'button',
+        className: 'small chip',
+        textContent: tpl.label,
+        onclick: () => addEntry({ question: tpl.question }, 'textarea[name="answer"]', tpl.placeholder),
+      }),
+    ),
+  );
+
+  const add = el('button', {
+    type: 'button',
+    textContent: '+ Add answer',
+    onclick: () => addEntry({}, 'input[name="question"]'),
+  });
 
   draw();
   return [
     sectionHead(
-      'Custom answers',
-      'Answers for the questions that differ on every site: “Why do you want to work here?”, “Do you have a clearance?”, “Can you work weekends?”.',
+      'Saved answers',
+      'Reusable answers for questions that differ from site to site: “Why do you want to work here?”, “T-shirt size”, “Dietary requirements”, “Time zone”.',
     ),
     group(
       'Your answers',
-      'Matching ignores case and punctuation. Separate alternatives with | , or write a regular expression like /^why .* (us|here)/. ' +
-        'Custom answers win over the built-in fields, and Yes/No answers also pick the right radio button or dropdown option.',
-      wrap,
+      'Smart mode matches natural wording variations automatically; Exact matches plain phrases or a | b alternatives; Regex matches patterns like /^why .* (us|here)/. Scope an answer to one site when it only applies there. Saved answers win over built-in fields, and Yes/No answers pick the right radio button or dropdown option.',
+      el('div', { className: 'answers-toolbar' }, filterInput, chips),
+      rowsWrap,
+      add,
     ),
   ];
 }

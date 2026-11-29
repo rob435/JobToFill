@@ -284,6 +284,17 @@ function cardsGroup(data, profile, save) {
         if (d.defaultCardId === c.id) d.defaultCardId = null;
       });
     };
+    const postcode = el('input', {
+      value: c.billingPostalCode || '',
+      placeholder: 'Profile’s',
+      autocomplete: 'off',
+      attrs: { 'aria-label': `Billing postcode for card ending ${last4(c.number)}` },
+      onchange: () =>
+        save((d) => {
+          const target = d.cards.find((x) => x.id === c.id);
+          if (target) target.billingPostalCode = postcode.value.trim();
+        }),
+    });
     return el(
       'tr',
       {},
@@ -305,6 +316,7 @@ function cardsGroup(data, profile, save) {
       el('td', { textContent: c.name }),
       el('td', { className: 'mono', textContent: masked(c.number) }),
       el('td', { className: 'mono', textContent: `${util.pad2(c.expMonth)}/${String(c.expYear).slice(-2)}` }),
+      el('td', {}, postcode),
       el(
         'td',
         {},
@@ -329,6 +341,7 @@ function cardsGroup(data, profile, save) {
     expMonth: input('cardExpMonth', { inputMode: 'numeric', placeholder: 'MM', maxLength: 2 }),
     expYear: input('cardExpYear', { inputMode: 'numeric', placeholder: 'YYYY', maxLength: 4 }),
     cvc: input('cardCvc', { inputMode: 'numeric', placeholder: 'Optional', maxLength: 4 }),
+    billingPostalCode: input('cardBillingPostalCode', { placeholder: 'Optional' }),
   };
   const error = el('p', { className: 'error' });
   const add = (e) => {
@@ -351,29 +364,35 @@ function cardsGroup(data, profile, save) {
         expMonth,
         expYear,
         cvc: card.cvc.value.trim(),
+        billingPostalCode: card.billingPostalCode.value.trim(),
       });
       if (!d.defaultCardId) d.defaultCardId = id;
     });
   };
-  const labels = {
-    label: 'Nickname',
-    name: 'Name on card',
-    number: 'Card number',
-    expMonth: 'Expiry month',
-    expYear: 'Expiry year',
-    cvc: 'Security code',
-  };
+  const fieldsList = [
+    ['label', 'Nickname'],
+    ['name', 'Name on card'],
+    ['number', 'Card number'],
+    ['expMonth', 'Expiry month'],
+    ['expYear', 'Expiry year'],
+    ['cvc', 'Security code'],
+    ['billingPostalCode', 'Billing postcode', 'Leave blank to use your profile’s billing postcode.'],
+  ];
 
   return group(
     `Payment cards (${data.cards.length})`,
     'The selected card fills checkout forms, including card fields inside payment providers’ secure frames (Stripe, Adyen, Braintree…).',
     rows.length
-      ? table(['Use', 'Card', 'Name', 'Number', 'Expires', ''], rows)
+      ? table(['Use', 'Card', 'Name', 'Number', 'Expires', 'Billing postcode', ''], rows)
       : el('p', { className: 'empty', textContent: 'No cards yet.' }),
     el(
       'form',
       { className: 'stack spaced', onsubmit: add },
-      grid(Object.entries(labels).map(([key, label]) => labelled(label, card[key]))),
+      grid(
+        fieldsList.map(([key, label, hint]) =>
+          labelled(label, card[key], hint ? el('small', { textContent: hint }) : null),
+        ),
+      ),
       error,
       el('div', { className: 'row' }, el('button', { type: 'submit', textContent: 'Add card' })),
     ),

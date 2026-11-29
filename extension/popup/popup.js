@@ -12,14 +12,28 @@ import {
   requestSiteAccess,
 } from '../ui/common.js';
 
-const { store, util, ai } = globalThis.JTF;
+const { store, util, ai, fields, passwords } = globalThis.JTF;
+
+const CONTEXT_LABELS = {
+  job: 'Job application',
+  checkout: 'Checkout',
+  account: 'Sign-in',
+  questionnaire: 'Questionnaire',
+  general: 'Form',
+};
 
 let tab = null;
 // The tab the popup is for, once init has looked it up (a click on Fill can come before that).
 let tabFound = null;
 // A page JobToFill can't run on (the browser's own pages, add-on stores): the page's buttons stay off.
 let offPage = false;
-let suggestions = [];
+let currentFormKind = null;
+let pendingEditsCount = 0;
+let savedCards = [];
+let selectedCardId = null;
+let jobToolsOpen = false;
+let quickRunning = false;
+let learnEntries = [];
 
 const send = (message) => api.runtime.sendMessage({ tabId: tab.id, ...message });
 
@@ -39,9 +53,106 @@ function sectionFor(type) {
     'exp.': 'experience',
     'eeo.': 'eeo',
     'file.': 'documents',
+    'cc.': 'passwords',
+    'account.': 'passwords',
+    'billing.': 'personal',
   };
   for (const [prefix, section] of Object.entries(prefixes)) if (type.startsWith(prefix)) return section;
   return ['skills', 'languages', 'summary', 'coverLetter'].includes(type) ? 'writing' : 'personal';
+}
+
+/* ----------------------------------------------------- context & cards */
+
+const last4 = (number) =>
+  String(number || '')
+    .replace(/\D/g, '')
+    .slice(-4);
+
+function cardTitle(c) {
+  const name = c.label || (fields && fields.cardBrand(c.number)) || 'Card';
+  const tail = last4(c.number);
+  return tail ? `${name} •••• ${tail}` : name;
+}
+
+/** Quiet context pill and job-tools disclosure based on detected page mode. */
+function renderContext() {
+  const pill = $('#context-pill');
+  const label = !offPage && currentFormKind ? CONTEXT_LABELS[currentFormKind] : '';
+  pill.hidden = !label;
+  if (label) {
+    pill.textContent = label;
+    pill.dataset.kind = currentFormKind;
+  } else {
+    delete pill.dataset.kind;
+  }
+
+  const tuck = !offPage && !!currentFormKind && currentFormKind !== 'job' && !quickRunning;
+  const toggle = $('#job-tools-toggle');
+  const row = $('#letter-row');
+  toggle.hidden = !tuck;
+  toggle.setAttribute('aria-expanded', String(jobToolsOpen));
+  toggle.querySelector('.chev').textContent = jobToolsOpen ? '▾' : '▸';
+  row.hidden = tuck && !jobToolsOpen;
+}
+
+/** Show inline saved-card pills on checkout pages when more than one card is stored. */
+function renderCardPicker() {
+  const box = $('#card-picker');
+  const pills = $('#card-pills');
+  const show = !offPage && currentFormKind === 'checkout' && savedCards.length > 1;
+  box.hidden = !show;
+  if (!show) return pills.replaceChildren();
+  pills.replaceChildren(
+    ...savedCards.map((c) =>
+      el('button', {
+        type: 'button',
+        className: 'card-pill',
+        textContent: cardTitle(c),
+        dataset: { cardId: c.id },
+        attrs: { role: 'radio', 'aria-checked': String(selectedCardId === c.id) },
+        onclick: () => {
+          selectedCardId = c.id;
+          for (const btn of $$('#card-pills .card-pill'))
+            btn.setAttribute('aria-checked', String(btn.dataset.cardId === selectedCardId));
+        },
+      }),
+    ),
+  );
+}
+
+/** Read saved cards for the checkout card selector. */
+async function renderCards() {
+  const data = passwords
+    ? await passwords.read().catch(() => ({ cards: [], defaultCardId: null }))
+    : (await api.storage.local.get('passwords').catch(() => ({}))).passwords || { cards: [], defaultCardId: null };
+  savedCards = Array.isArray(data.cards) ? data.cards : [];
+  if (!selectedCardId || !savedCards.some((c) => c.id === selectedCardId)) {
+    const def = passwords
+      ? passwords.defaultCard(data)
+      : savedCards.find((c) => c.id === data.defaultCardId) || savedCards[0];
+    selectedCardId = (def && def.id) || null;
+  }
+  renderCardPicker();
+}
+
+/** Show a count pill ("Learn · N") on the Learn tool when post-fill user edits are waiting. */
+function renderLearnBadge() {
+  const badge = $('#learn-badge');
+  const label = $('#learn-label');
+  const show = !offPage && pendingEditsCount > 0;
+  label.hidden = show;
+  badge.hidden = !show;
+  if (show) badge.textContent = `Learn · ${pendingEditsCount}`;
+}
+
+/** Update popup context and badges from stepState, fill or inspect responses. */
+function applyPageState(st) {
+  if (!st || typeof st !== 'object') return;
+  if (st.formKind && CONTEXT_LABELS[st.formKind]) currentFormKind = st.formKind;
+  if (typeof st.pendingEditsCount === 'number') pendingEditsCount = Math.max(0, st.pendingEditsCount);
+  renderContext();
+  renderCardPicker();
+  renderLearnBadge();
 }
 
 /* ------------------------------------------------------------- profiles */
@@ -91,6 +202,14 @@ function explain(message) {
   return message;
 }
 
+async function jumpNextRequired(button) {
+  const res = await send({ type: 'jtf:jump-next-required', action: 'jumpNextRequired' }).catch(() => null);
+  if (res && typeof res.remaining === 'number') {
+    if (res.remaining <= 0) button.closest('.required-row').hidden = true;
+    else button.textContent = `${res.remaining} required left — jump to next`;
+  }
+}
+
 function renderResult(r) {
   if (r.error)
     return showResult(
@@ -128,6 +247,16 @@ function renderResult(r) {
         })
       : null,
   );
+  const emptyReq = Number(r.emptyRequiredCount) || 0;
+  const jumpButton = emptyReq
+    ? el('button', {
+        id: 'jump-required',
+        className: 'link small jump-required',
+        type: 'button',
+        textContent: `${emptyReq} required left — jump to next`,
+        onclick: () => jumpNextRequired(jumpButton),
+      })
+    : null;
   showResult(
     el(
       'div',
@@ -136,6 +265,7 @@ function renderResult(r) {
       el('span', { textContent: r.filled === 1 ? 'field filled' : 'fields filled' }),
       skipped,
     ),
+    jumpButton ? el('p', { className: 'result-list required-row' }, jumpButton) : null,
     r.missing.length ? resultLine('Missing from your profile:', r.missing) : null,
     r.unmatched.length ? resultLine('No matching option:', r.unmatched) : null,
     r.check && r.check.length ? resultLine('Check (outlined in red):', r.check) : null,
@@ -357,7 +487,11 @@ async function fill() {
   label.textContent = 'Filling…';
   try {
     tab = tab || (await tabFound);
-    renderResult(await send({ type: 'jtf:fill' }));
+    const msg = { type: 'jtf:fill', action: 'fill' };
+    if (currentFormKind === 'checkout' && selectedCardId) msg.cardId = selectedCardId;
+    const res = await send(msg);
+    applyPageState(res);
+    renderResult(res);
   } catch (err) {
     renderResult({ error: String(err.message || err) });
   } finally {
@@ -393,7 +527,9 @@ async function renderQuick() {
           ? `Quick apply ${status.message}. Review before submitting.`
           : status.message;
   // Never back on for a page JobToFill can't run on (init turned it off).
-  $('#quick-apply').disabled = offPage || (!!mine && status.state === 'running');
+  quickRunning = !!mine && status.state === 'running';
+  $('#quick-apply').disabled = offPage || quickRunning;
+  renderContext();
 }
 
 /**
@@ -460,6 +596,7 @@ async function undo() {
 async function inspect() {
   const r = await send({ type: 'jtf:inspect' });
   if (r.error) return renderResult(r);
+  applyPageState(r);
   const button = $('#inspect');
   button.setAttribute('aria-pressed', String(!!r.on));
   button.querySelector('span').textContent = r.on ? `Hide labels (${r.detected} found)` : 'Show detected fields';
@@ -490,49 +627,267 @@ async function snapshot() {
 
 /* ---------------------------------------------------------------- learn */
 
+const LEARN_EMPTY_DEFAULT = 'Nothing new to learn here. Type your answers into the form first, then try again.';
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (err) {
+    return '';
+  }
+}
+
+/** Normalise both Contract 4 bucketed responses and legacy { suggestions } into three groups. */
+function normalizeLearn(r, tabUrl) {
+  const fallbackHost = hostOf(tabUrl);
+  const hasBuckets = Array.isArray(r.profileFill) || Array.isArray(r.profileUpdate) || Array.isArray(r.customAnswers);
+  if (hasBuckets) {
+    return {
+      profileFill: (r.profileFill || []).map((x) => ({
+        bucket: 'fill',
+        path: x.path,
+        label: x.label || x.question || x.path,
+        value: x.value,
+        checked: true,
+      })),
+      profileUpdate: (r.profileUpdate || []).map((x) => ({
+        bucket: 'update',
+        path: x.path,
+        label: x.label || x.question || x.path,
+        oldValue: x.oldValue || '',
+        value: x.value,
+        checked: false,
+      })),
+      customAnswers: (r.customAnswers || []).map((x) => ({
+        bucket: 'custom',
+        question: x.question,
+        answer: x.answer != null ? x.answer : x.value,
+        host: x.host || fallbackHost,
+        kind: x.kind || 'text',
+        scope: x.suggestedScope === 'host' && (x.host || fallbackHost) ? 'host' : 'any',
+        replaces: x.replaces || null,
+        checked: x.checked !== false,
+      })),
+      skippedSensitive: Number(r.skippedSensitive) || 0,
+    };
+  }
+  const profileFill = [];
+  const profileUpdate = [];
+  const customAnswers = [];
+  for (const s of r.suggestions || r.items || []) {
+    if (s.kind === 'profile') {
+      if (s.oldValue)
+        profileUpdate.push({
+          bucket: 'update',
+          path: s.path,
+          label: s.label || s.question || s.path,
+          oldValue: s.oldValue,
+          value: s.value,
+          checked: false,
+        });
+      else
+        profileFill.push({
+          bucket: 'fill',
+          path: s.path,
+          label: s.label || s.question || s.path,
+          value: s.value,
+          checked: true,
+        });
+    } else {
+      customAnswers.push({
+        bucket: 'custom',
+        question: s.question,
+        answer: s.answer != null ? s.answer : s.value,
+        host: s.host || fallbackHost,
+        kind: s.kind || 'text',
+        scope: s.suggestedScope === 'host' && (s.host || fallbackHost) ? 'host' : 'any',
+        replaces: s.replaces || null,
+        checked: s.checked !== false,
+      });
+    }
+  }
+  return { profileFill, profileUpdate, customAnswers, skippedSensitive: Number(r.skippedSensitive) || 0 };
+}
+
 async function learn() {
   const r = await send({ type: 'jtf:learn' });
   if (r.error) return renderResult(r);
-  suggestions = r.suggestions || [];
-  $('#learn-panel').hidden = false;
-  $('#learn-empty').hidden = suggestions.length > 0;
-  $('#learn-save').hidden = suggestions.length === 0;
-  $('#learn-list').replaceChildren(
-    ...suggestions.map((s, i) =>
+  const { profileFill, profileUpdate, customAnswers, skippedSensitive } = normalizeLearn(r, tab && tab.url);
+  learnEntries = [];
+  const nodes = [];
+
+  const addGroup = (title, list, renderItem) => {
+    if (!list.length) return;
+    nodes.push(el('li', { className: 'learn-group-head', attrs: { role: 'presentation' }, textContent: title }));
+    for (const item of list) {
+      const index = learnEntries.push(item) - 1;
+      nodes.push(renderItem(item, index));
+    }
+  };
+
+  addGroup('Add to profile', profileFill, (item, index) =>
+    el(
+      'li',
+      { className: 'learn-item', dataset: { bucket: 'fill' } },
       el(
-        'li',
+        'label',
         {},
+        el('input', { type: 'checkbox', checked: item.checked, dataset: { index: String(index) } }),
         el(
-          'label',
+          'span',
           {},
-          el('input', { type: 'checkbox', checked: true, dataset: { index: String(i) } }),
+          el('div', { className: 'learn-q', textContent: item.label }),
+          el('div', { className: 'learn-a', textContent: item.value }),
+        ),
+      ),
+    ),
+  );
+
+  addGroup('Update profile', profileUpdate, (item, index) =>
+    el(
+      'li',
+      { className: 'learn-item', dataset: { bucket: 'update' } },
+      el(
+        'label',
+        {},
+        el('input', { type: 'checkbox', checked: item.checked, dataset: { index: String(index) } }),
+        el(
+          'span',
+          {},
+          el('div', { className: 'learn-q', textContent: item.label }),
           el(
-            'span',
-            {},
-            el('div', { className: 'learn-q', textContent: s.kind === 'profile' ? s.label : s.question }),
-            el('div', { className: 'learn-a', textContent: s.value }),
+            'div',
+            { className: 'learn-diff' },
+            el('span', { className: 'learn-old', textContent: item.oldValue }),
+            ' → ',
+            el('span', { className: 'learn-new', textContent: item.value }),
           ),
         ),
       ),
     ),
   );
+
+  addGroup('Save as reusable answer', customAnswers, (item, index) => {
+    const scopeBtn = el('button', {
+      type: 'button',
+      className: 'learn-scope',
+      textContent: item.scope === 'host' ? 'This site only' : 'Any site',
+      disabled: !item.host,
+      title: item.host ? `Toggle between any site and ${item.host}` : 'Site address unavailable',
+      attrs: { 'aria-pressed': String(item.scope === 'host') },
+      onclick: () => {
+        item.scope = item.scope === 'host' ? 'any' : 'host';
+        scopeBtn.textContent = item.scope === 'host' ? 'This site only' : 'Any site';
+        scopeBtn.setAttribute('aria-pressed', String(item.scope === 'host'));
+      },
+    });
+    return el(
+      'li',
+      { className: 'learn-item', dataset: { bucket: 'custom' } },
+      el(
+        'label',
+        {},
+        el('input', { type: 'checkbox', checked: item.checked, dataset: { index: String(index) } }),
+        el(
+          'span',
+          {},
+          el('div', { className: 'learn-q', textContent: item.question }),
+          el('div', { className: 'learn-a', textContent: item.answer }),
+        ),
+      ),
+      el('div', { className: 'learn-scope-row' }, scopeBtn),
+    );
+  });
+
+  $('#learn-panel').hidden = false;
+  $('#learn-empty').textContent = LEARN_EMPTY_DEFAULT;
+  $('#learn-empty').hidden = learnEntries.length > 0;
+  $('#learn-save').hidden = learnEntries.length === 0;
+  const skippedNote = $('#learn-skipped');
+  skippedNote.hidden = !skippedSensitive;
+  if (skippedSensitive)
+    skippedNote.textContent = `Skipped ${plural(skippedSensitive, 'sensitive field')} (passwords, cards or opt-ins).`;
+  $('#learn-list').replaceChildren(...nodes);
+}
+
+/** Local fallback when the background doesn't expose saveLearned yet. */
+async function saveLearnedFallback(profile, profilePatches, customAnswers) {
+  if (typeof store.mergeLearned === 'function') {
+    await store.mergeLearned(profile.id, { profilePatches, customAnswers });
+    return profile.name;
+  }
+  for (const p of profilePatches) if (p.path) util.setPath(profile, p.path, p.value);
+  const now = new Date().toISOString();
+  for (const c of customAnswers) {
+    const scope = c.scope === 'host' ? 'host' : 'any';
+    const host = scope === 'host' ? c.host || '' : '';
+    const normQ = util.normalize(c.question);
+    const existing =
+      (c.replaces && profile.customAnswers.find((a) => a.id === c.replaces)) ||
+      profile.customAnswers.find(
+        (a) =>
+          util.normalize(a.question) === normQ &&
+          (a.scope || 'any') === scope &&
+          (a.host || '').toLowerCase() === host.toLowerCase(),
+      );
+    if (existing) {
+      existing.answer = c.answer;
+      existing.scope = scope;
+      existing.host = host;
+      existing.matchMode = existing.matchMode || c.matchMode || 'smart';
+      existing.source = existing.source || 'learned';
+      existing.updatedAt = now;
+    } else {
+      profile.customAnswers.push({
+        id: util.uid(),
+        question: c.question,
+        answer: c.answer,
+        scope,
+        host,
+        matchMode: c.matchMode || 'smart',
+        source: 'learned',
+        updatedAt: now,
+      });
+    }
+  }
+  await store.saveProfile(profile);
+  return profile.name;
 }
 
 async function saveLearned() {
-  const picked = $$('#learn-list input:checked').map((input) => suggestions[+input.dataset.index]);
+  const picked = $$('#learn-list input[type="checkbox"]:checked').map((input) => learnEntries[+input.dataset.index]);
   if (!picked.length) return;
   const { profile } = await store.getActive();
-  for (const s of picked) {
-    const existing = s.replaces && profile.customAnswers.find((a) => a.id === s.replaces);
-    if (s.kind === 'profile') util.setPath(profile, s.path, s.value);
-    else if (existing) existing.answer = s.value;
-    else profile.customAnswers.push({ id: util.uid(), question: s.question, answer: s.value });
-  }
-  await store.saveProfile(profile);
+  const profilePatches = picked
+    .filter((s) => s.bucket === 'fill' || s.bucket === 'update')
+    .map((s) => ({ path: s.path, value: s.value }));
+  const customAnswers = picked
+    .filter((s) => s.bucket === 'custom')
+    .map((s) => ({
+      question: s.question,
+      answer: s.answer,
+      scope: s.scope === 'host' ? 'host' : 'any',
+      host: s.scope === 'host' ? s.host || '' : '',
+      matchMode: 'smart',
+      source: 'learned',
+      ...(s.replaces ? { replaces: s.replaces } : {}),
+    }));
+  const res = await send({
+    type: 'jtf:save-learned',
+    action: 'saveLearned',
+    profileId: profile.id,
+    profilePatches,
+    customAnswers,
+  }).catch(() => null);
+  let profileName = (res && res.profileName) || profile.name;
+  if (!res || !res.ok) profileName = await saveLearnedFallback(profile, profilePatches, customAnswers);
+  pendingEditsCount = 0;
+  renderLearnBadge();
   $('#learn-list').replaceChildren();
+  $('#learn-skipped').hidden = true;
   $('#learn-save').hidden = true;
   $('#learn-empty').hidden = false;
-  $('#learn-empty').textContent = `Saved ${plural(picked.length, 'item')} to “${profile.name}”.`;
+  $('#learn-empty').textContent = `Saved ${plural(picked.length, 'item')} to “${profileName}”.`;
 }
 
 /* --------------------------------------------------------------- access */
@@ -571,10 +926,17 @@ async function init() {
     $('#fill').setAttribute('aria-describedby', 'page-note');
   }
 
+  $('#job-tools-toggle').addEventListener('click', () => {
+    jobToolsOpen = !jobToolsOpen;
+    renderContext();
+  });
   $('#write-letter').addEventListener('click', writeLetter);
   $('#quick-apply').addEventListener('click', () => quickApply().catch((err) => showQuickError(err)));
   $('#quick-last').addEventListener('click', openLastQuick);
-  const onStorage = (changes) => (changes.quickStatus || changes.quickApply) && renderQuick();
+  const onStorage = (changes) => {
+    if (changes.quickStatus || changes.quickApply) renderQuick();
+    if (changes.passwords) renderCards();
+  };
   api.storage.onChanged.addListener(onStorage);
   $('#inspect').addEventListener('click', inspect);
   $('#learn').addEventListener('click', learn);
@@ -607,7 +969,18 @@ async function init() {
     if (run && (run.status === 'running' || Date.now() - (run.finishedAt || run.startedAt) < 15 * 60000)) renderAi(run);
   }
 
-  await Promise.all([renderProfiles(), renderAccess(), renderQuick(), renderWatchNews()]);
+  const pageState = !offPage
+    ? send({ type: 'jtf:step-state', action: 'stepState' }).catch(() => null)
+    : Promise.resolve(null);
+  const [st] = await Promise.all([
+    pageState,
+    renderProfiles(),
+    renderCards(),
+    renderAccess(),
+    renderQuick(),
+    renderWatchNews(),
+  ]);
+  applyPageState(st);
 }
 
 init();
