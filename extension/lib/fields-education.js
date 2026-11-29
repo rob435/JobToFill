@@ -787,7 +787,25 @@
   /** The entry a question is about: the one at the level of study it names ("Undergraduate GPA"), else entry `index`. */
   function entryAt(p, list, ctx) {
     const level = list === 'education' ? eduLevelOf(ctx.question) : null;
-    const e = level ? entryOfLevel(p.education || [], level) : (p[list] || [])[ctx.index || 0];
+    if (level) return { e: entryOfLevel(p.education || [], level) || null, level };
+    const items = p[list] || [];
+    if (list === 'education' && !ctx.entry && /\b(current|currently|most recent|latest)\b/.test(ctx.question || '')) {
+      const now = ctx.today || new Date();
+      const nowM = now.getFullYear() * 12 + now.getMonth();
+      const active = items.find((ed) => {
+        const d = U.parseDate(ed.endDate);
+        return (
+          d &&
+          d.year * 12 + (d.month || 6) - 1 >= nowM &&
+          (!JTF.matcher || JTF.matcher.degreeGroup(U.normalize(ed.degree || '')) !== 'highschool')
+        );
+      });
+      const uni = items.find(
+        (ed) => !JTF.matcher || JTF.matcher.degreeGroup(U.normalize(ed.degree || '')) !== 'highschool',
+      );
+      return { e: active || uni || items[0] || null, level };
+    }
+    const e = items[ctx.index || 0];
     return { e: e || null, level };
   }
 

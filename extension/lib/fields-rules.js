@@ -21,6 +21,7 @@
     TRANSCRIPT_NAMED,
     TWO_SANCTIONED_PLACES,
     YEAR_ASKED,
+    availableAnswer,
     hasHonorificOptions,
     hasYesNoOptions,
     qualsOf,
@@ -496,8 +497,14 @@
       /when (can|could|would) you (like to |be able to )?(start|begin|join)|when (are|will) you (be )?(able|available) to (start|begin|join)|available (start|to start|to begin|from)|\bavailability\b|earliest (possible )?(start|date)|date (you are )?available|(desired|preferred|target|anticipated) start|expected start|join(ing)? date|how soon|start (date|dates) (for|of) (the|this|your) (internship|placement|programme|program|role|position|job)|\bdate (that )?you (could|can|would|will) (start|begin|join)\b|\b(ready|available) for (full ?time )?(employment|work)\b|\beintritt\w*|\bdisponibilit[ea]\b|\bdate de debut\b|\b(will|would|could|can) (you )?be (able|available) to (start|begin|commence|join)\b|\b(what|which) date\b.*\bavailab|\bwhen (are|will|would) you (be )?available\b|\b(best|ideal|preferred|desired|earliest|possible|likely|proposed|target|anticipated) start (date|time)\b|\b(free|ready|able) to (start|begin|commence|join)\b|\bwhen (are|do|would|will) you (aiming|planning|hoping|looking|intending|expecting|want|like) to (start|begin|join)\b|\bable to work (as of|from|starting( on| from)?|by) |\bable to work on (the )?\d/,
       {
         not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`),
-        // Binary Yes/No questions only match when they name a concrete date for availableAnswer().
-        test: (desc, text) => !hasYesNoOptions(desc) || DAY_MONTH.test(text) || /\b(19|20)\d{2}\b/.test(text),
+        // Binary Yes/No questions only match when availableAnswer() can actually evaluate a concrete start date
+        // (excluding modal full-time conversion questions like Shopify #13).
+        test: (desc, text) =>
+          !hasYesNoOptions(desc) ||
+          (!!availableAnswer('2027-01-01', text) &&
+            !/\b(begin|start) working full ?time\b|\bpathway to full ?time\b|\bpermanent employment\b|\bwithin \d+ months\b/.test(
+              text,
+            )),
       },
     ),
     // "The internship runs from 1 July to 30 September 2027. Can you confirm that you are available…?"
