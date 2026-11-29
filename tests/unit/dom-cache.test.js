@@ -1,0 +1,378 @@
+// Unit tests for content/dom.js per-scan WeakMap memoization, O(L) label indexing, Contract 3 exports,
+// shadow-DOM traversal helpers, and P0/P1 DOM discovery & label extraction fixes (on linkedom).
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parseHTML } = require('linkedom');
+const { load } = require('./helpers');
+
+const JTF = load();
+require('../../extension/content/dom.js');
+const dom = JTF.dom;
+
+/** Parse HTML into a linkedom window with layout shims so isVisible() works like a browser. */
+function makeDoc(html, opts = {}) {
+  const win = parseHTML(`<!doctype html><html lang="en"><body>${html}</body></html>`);
+  const { document, Element } = win;
+  if (!globalThis.NodeFilter)
+    globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 };
+  if (!globalThis.CSS) globalThis.CSS = { escape: (s) => String(s).replace(/([^\w-])/g, '\\$1') };
+  if (!win.CSS) win.CSS = globalThis.CSS;
+  win.scrollX = 0;
+  win.scrollY = 0;
+  win.innerWidth = 1280;
+  win.innerHeight = 900;
+  win.location = { hostname: opts.host || 'example.com' };
+  const styleCalls = new Map();
+  const rectCalls = new Map();
+  win.getComputedStyle = (el) => {
+    styleCalls.set(el, (styleCalls.get(el) || 0) + 1);
+    const hidden = el.hidden || (el.getAttribute && /display:\s*none/i.test(el.getAttribute('style') || ''));
+    return {
+      display: hidden ? 'none' : 'block',
+      visibility:
+        el.getAttribute && /visibility:\s*hidden/i.test(el.getAttribute('style') || '') ? 'hidden' : 'visible',
+      opacity: el.getAttribute && /opacity:\s*0\b/i.test(el.getAttribute('style') || '') ? '0' : '1',
+      clip: 'auto',
+      clipPath: 'none',
+      overflow: 'visible',
+    };
+  };
+  const origRect = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function () {
+    rectCalls.set(this, (rectCalls.get(this) || 0) + 1);
+    if (this.hidden || (this.getAttribute && /display:\s*none/i.test(this.getAttribute('style') || '')))
+      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    return { left: 10, top: 10, right: 210, bottom: 40, width: 200, height: 30 };
+  };
+  return {
+    win,
+    document,
+    styleCalls,
+    rectCalls,
+    restore() {
+      Element.prototype.getBoundingClientRect = origRect;
+    },
+  };
+}
+
+test('dom.collect: per-scan memoization avoids repeated style/rect/label queries and discards cache after return', () => {
+  const rows = [];
+  for (let i = 0; i < 40; i++) {
+    if (i % 10 === 0) rows.push(`<h2>Section ${i / 10 + 1}</h2><p>Instructions for section ${i / 10 + 1}.</p>`);
+    rows.push(
+      `<div class="row"><label for="f-${i}">Field ${i}</label><input id="f-${i}" name="field_${i}" type="text"></div>`,
+    );
+  }
+  const { document, styleCalls, rectCalls, restore } = makeDoc(`<form>${rows.join('')}</form>`);
+  try {
+    let labelQueries = 0;
+    const origQsa = document.querySelectorAll.bind(document);
+    document.querySelectorAll = (sel) => {
+      if (String(sel).includes('label[for=')) labelQueries++;
+      return origQsa(sel);
+    };
+    const fields = dom.collect(document);
+    assert.equal(fields.length, 40);
+    assert.equal(labelQueries, 0, 'pre-indexed <label for> avoids per-control label[for=] queries');
+    // Every element should have getComputedStyle and getBoundingClientRect called at most once during the scan.
+    const maxStyle = Math.max(0, ...styleCalls.values());
+    const maxRect = Math.max(0, ...rectCalls.values());
+    assert.equal(maxStyle, 1, `expected <= 1 getComputedStyle per element, got ${maxStyle}`);
+    assert.equal(maxRect, 1, `expected <= 1 getBoundingClientRect per element, got ${maxRect}`);
+
+    // Cache is discarded after collect(): DOM mutations show up immediately on the next collect().
+    const added = document.createElement('div');
+    added.innerHTML = '<label for="f-new">Extra</label><input id="f-new" type="text">';
+    document.querySelector('form').appendChild(added);
+    const second = dom.collect(document);
+    assert.equal(second.length, 41);
+  } finally {
+    restore();
+  }
+});
+
+test('Contract 3: autocompleteTokens parsing and hasInteractiveControls()', () => {
+  const { document, restore } = makeDoc(`
+    <form>
+      <label for="a1">Billing street</label>
+      <input id="a1" type="text" autocomplete="billing address-line1">
+      <label for="plain">Plain</label>
+      <input id="plain" type="text">
+    </form>
+  `);
+  try {
+    assert.equal(dom.hasInteractiveControls(document), true);
+    const fields = dom.collect(document);
+    assert.equal(fields.length, 2);
+    assert.equal(fields[0].desc.autocomplete, 'billing address-line1');
+    assert.deepEqual(fields[0].desc.autocompleteTokens, ['billing', 'address-line1']);
+    assert.deepEqual(fields[1].desc.autocompleteTokens, []);
+
+    const empty = parseHTML('<!doctype html><html><body><div>No controls here</div></body></html>');
+    assert.equal(dom.hasInteractiveControls(empty.document), false);
+    assert.equal(dom.hasInteractiveControls(null), false);
+    assert.equal(dom.hasInteractiveControls({}), false);
+  } finally {
+    restore();
+  }
+});
+
+test('Mailchimp about:blank / torn-down frame hardening: never throws on missing documentElement, body, or util', () => {
+  assert.deepEqual(dom.collect(null), []);
+  assert.deepEqual(dom.collect({}), []);
+  assert.deepEqual(dom.collect({ documentElement: null }), []);
+  const { document, restore } = makeDoc('<form><label for="x">Email</label><input id="x" type="email"></form>');
+  const savedUtil = JTF.util;
+  try {
+    JTF.util = undefined;
+    const fields = dom.collect(document);
+    assert.equal(fields.length, 1);
+    assert.equal(fields[0].desc.signals.label, 'Email');
+  } finally {
+    JTF.util = savedUtil;
+    restore();
+  }
+});
+
+test('LBG f24/f25 companion input collapse and navigationContainer gear exclusion', () => {
+  const { document, restore } = makeDoc(`
+    <header>
+      <div data-automation-id="navigationContainer">
+        <div data-automation-id="utilityButtonBar">
+          <button aria-haspopup="listbox" id="settingsSelectorButton" data-automation-id="utilityMenuButton">Settings</button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <fieldset>
+        <legend>
+          <div>
+            <p>Lloyds Banking Group is committed to valuing diversity around your ethnicity/disability/sexuality.</p>
+            <p>What is your age (in years) as at today?*</p>
+          </div>
+        </legend>
+        <div>
+          <div>
+            <button aria-haspopup="listbox" type="button" name="q_age" id="primaryQuestionnaire--age"></button>
+            <input type="text" class="css-77hcv">
+          </div>
+        </div>
+      </fieldset>
+    </main>
+  `);
+  try {
+    const fields = dom.collect(document);
+    assert.equal(fields.length, 1, 'companion backing input and header gear button are excluded');
+    assert.equal(fields[0].kind, 'combo');
+    assert.equal(fields[0].desc.signals.question, 'What is your age (in years) as at today?');
+  } finally {
+    restore();
+  }
+});
+
+test('Google Forms listbox & role=list checkboxes, Tally key badges, Rippling generic aria-label & weak aria-labelledby', () => {
+  const { document, restore } = makeDoc(`
+    <form>
+      <div class="gf-dd">
+        <span id="gf-q1">Preferred office</span>
+        <div role="listbox" tabindex="0" aria-labelledby="gf-q1" aria-expanded="false">
+          <div role="option" aria-selected="true">Choose</div>
+        </div>
+      </div>
+      <div class="gf-cb">
+        <div id="gf-q2" role="heading">Which topics interest you?</div>
+        <div role="list" aria-labelledby="gf-q2">
+          <div role="checkbox" tabindex="0" aria-checked="false" aria-label="ML">ML</div>
+          <div role="checkbox" tabindex="0" aria-checked="false" aria-label="Systems">Systems</div>
+        </div>
+      </div>
+      <div class="tally-block">
+        <h3>Do you know the company goal?</h3>
+        <div class="tally-radios">
+          <div><span>A</span><input type="radio" name="t1" id="t1a" value="yes"><label for="t1a">Yes</label></div>
+          <div><span>B</span><input type="radio" name="t1" id="t1b" value="no"><label for="t1b">No</label></div>
+        </div>
+      </div>
+      <div class="rippling-q">
+        <div class="q-label">Do you require sponsorship?</div>
+        <div id="field-67" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Select" tabindex="0"></div>
+      </div>
+      <div class="weak-labelledby">
+        <span id="weak-lbl">Select One</span>
+        <label for="real-sel">Country of residence</label>
+        <select id="real-sel" aria-labelledby="weak-lbl"><option value="">Select One</option><option>UK</option></select>
+      </div>
+    </form>
+  `);
+  try {
+    const fields = dom.collect(document);
+    const byKind = (k) => fields.filter((f) => f.kind === k);
+    const gfCombo = byKind('combo').find((f) => f.el.getAttribute('role') === 'listbox');
+    assert.ok(gfCombo, 'Google Forms [role="listbox"][tabindex="0"] collected as combo');
+    assert.equal(gfCombo.desc.signals.label, 'Preferred office');
+
+    const gfChecks = byKind('checkboxes')[0];
+    assert.ok(gfChecks, 'Google Forms [role="list"] checkboxes grouped');
+    assert.equal(gfChecks.members.length, 2);
+    assert.equal(gfChecks.desc.signals.question, 'Which topics interest you?');
+
+    const tallyRadio = byKind('radio')[0];
+    assert.equal(tallyRadio.desc.signals.question, 'Do you know the company goal?');
+
+    const ripCombo = byKind('combo').find((f) => f.el.id === 'field-67');
+    assert.ok(ripCombo);
+    assert.equal(ripCombo.desc.signals.aria, '');
+    assert.equal(ripCombo.desc.signals.nearby, 'Do you require sponsorship?');
+
+    const weakSel = byKind('select')[0];
+    assert.equal(weakSel.desc.signals.label, 'Country of residence');
+  } finally {
+    restore();
+  }
+});
+
+test('UI chrome exclusion, readonly datepicker vs readonly display text, Jobvite shims, JazzHR Yes/No, table headers, and intl-tel-input', () => {
+  const { document, restore } = makeDoc(`
+    <header>
+      <nav aria-label="Page tools"><input type="checkbox" id="nav-tools"><label for="nav-tools">Tools</label></nav>
+      <form><input type="text" name="search" placeholder="Search For Products"></form>
+    </header>
+    <main>
+      <form>
+        <div><label for="pw">Password</label><input id="pw" type="password"><input type="checkbox" id="sp"><label for="sp">Show passwords</label></div>
+        <div class="flatpickr-wrapper"><label for="dp">Start date</label><input id="dp" class="flatpickr-input" type="text" readonly></div>
+        <div><label for="ro-link">Link to This Job</label><input id="ro-link" type="text" readonly value="https://example.com/job"></div>
+        <div class="jv-group">
+          <div>Do you need visa sponsorship?</div>
+          <i role="radio" aria-selected="false" tabindex="0"></i><input type="radio" name="visa" id="v1" value="Yes"><label for="v1">Yes</label>
+          <i role="radio" aria-selected="false" tabindex="0"></i><input type="radio" name="visa" id="v2" value="No"><label for="v2">No</label>
+        </div>
+        <div class="jazz-yn">
+          <div>Are you willing to work on-site?</div>
+          <label><input type="checkbox" name="q_yes"> Yes</label>
+          <label><input type="checkbox" name="q_no"> No</label>
+        </div>
+        <div class="iti">
+          <button type="button" class="iti__selected-country" aria-expanded="false" aria-label="Change country for phone number, currently selected United States (+1)">+1</button>
+          <input type="tel" name="phone" aria-label="Phone number">
+        </div>
+        <table>
+          <thead><tr><th></th><th>Never</th><th>Often</th></tr></thead>
+          <tbody>
+            <tr><th>How often do you travel?</th><td><input type="radio" name="travel" value="never"></td><td><input type="radio" name="travel" value="often"></td></tr>
+          </tbody>
+        </table>
+      </form>
+    </main>
+    <footer>
+      <fieldset><legend>Select a display theme</legend><label><input type="radio" name="theme" value="dark">Dark</label></fieldset>
+    </footer>
+  `);
+  try {
+    const fields = dom.collect(document);
+    const ids = fields.map((f) => f.el.id || f.el.name || f.el.className);
+    assert.ok(!ids.includes('nav-tools'), 'nav checkbox excluded');
+    assert.ok(!ids.includes('search'), 'header search excluded');
+    assert.ok(!ids.includes('sp'), 'Show passwords toggle excluded');
+    assert.ok(!ids.includes('ro-link'), 'genuinely readonly text box excluded');
+    assert.ok(!ids.includes('theme'), 'footer theme switcher excluded');
+
+    assert.ok(
+      fields.some((f) => f.el.id === 'dp'),
+      'readonly flatpickr datepicker kept',
+    );
+    const radios = fields.filter((f) => f.kind === 'radio');
+    assert.equal(radios.length, 2, 'Jobvite ghost <i role="radio"> shims filtered; only visa + travel remain');
+    const visa = radios.find((f) => f.el.name === 'visa');
+    assert.equal(visa.desc.signals.question, 'Do you need visa sponsorship?');
+    const travel = radios.find((f) => f.el.name === 'travel');
+    assert.equal(travel.desc.signals.question, 'How often do you travel?');
+    assert.deepEqual(
+      travel.desc.options.map((o) => o.text),
+      ['Never', 'Often'],
+    );
+
+    const jazzYn = fields.find((f) => f.kind === 'checkboxes');
+    assert.ok(jazzYn, 'JazzHR Yes/No checkbox pair grouped');
+    assert.equal(jazzYn.desc.signals.question, 'Are you willing to work on-site?');
+
+    const itiBtn = fields.find((f) => f.el.className === 'iti__selected-country');
+    assert.ok(itiBtn, 'intl-tel-input country button collected');
+    assert.equal(itiBtn.kind, 'combo');
+    assert.equal(itiBtn.desc.signals.aria, 'Change country for phone number');
+  } finally {
+    restore();
+  }
+});
+
+test('Shadow DOM traversal helpers, roleless location autocomplete, and Rippling radio stem extraction', () => {
+  const { document, restore } = makeDoc(`
+    <form>
+      <section>
+        <h2>Contact details</h2>
+        <div>
+          <label for="wc-email">Email address</label>
+          <my-input id="wc-email"></my-input>
+        </div>
+      </section>
+      <div>
+        <label for="loc-input">Location</label>
+        <input id="loc-input" name="_systemfield_location_label" type="text" autocomplete="off">
+      </div>
+      <div class="rip-block">
+        <div class="rip-stem">Are you legally authorized to work in the United States?</div>
+        <div class="rip-opts">
+          <div class="rip-row"><input type="radio" name="rip_auth" value="yes"><span>Yes</span></div>
+          <div class="rip-row"><input type="radio" name="rip_auth" value="no"><span>No</span></div>
+        </div>
+      </div>
+    </form>
+  `);
+  try {
+    // Attach a mock open shadowRoot (linkedom lacks native attachShadow, so simulate host/getRootNode/shadowRoot).
+    const host = document.getElementById('wc-email');
+    const shadowDoc = parseHTML(
+      '<!doctype html><html><body><div class="inner"><input type="email" name="email"></div></body></html>',
+    ).document;
+    const shadowRoot = shadowDoc.body;
+    const innerInput = shadowRoot.querySelector('input');
+    innerInput.getBoundingClientRect = () => ({ left: 10, top: 10, right: 200, bottom: 40, width: 190, height: 30 });
+    Object.defineProperty(innerInput, 'isConnected', { value: true, configurable: true });
+    Object.defineProperty(innerInput, 'ownerDocument', { value: document, configurable: true });
+    innerInput.getRootNode = () => shadowRoot;
+    const innerDiv = shadowRoot.querySelector('.inner');
+    Object.defineProperty(innerDiv, 'ownerDocument', { value: document, configurable: true });
+    innerDiv.getRootNode = () => shadowRoot;
+    Object.defineProperty(innerDiv, 'parentElement', { value: null, configurable: true });
+    Object.defineProperty(innerDiv, 'parentNode', { value: shadowRoot, configurable: true });
+    Object.defineProperty(shadowRoot, 'host', { value: host, configurable: true });
+    Object.defineProperty(shadowRoot, 'ownerDocument', { value: document, configurable: true });
+    Object.defineProperty(host, 'shadowRoot', { value: shadowRoot, configurable: true });
+
+    assert.equal(dom.parentOf(innerDiv), host);
+    assert.equal(dom.closestAcross(innerInput, 'form'), document.querySelector('form'));
+    assert.equal(dom.containsAcross(document.querySelector('section'), innerInput), true);
+    assert.ok(dom.queryAllDeep(document, 'input').includes(innerInput));
+
+    const fields = dom.collect(document);
+    const shadowField = fields.find((f) => f.el === innerInput);
+    assert.ok(shadowField, 'shadow-DOM input collected');
+    assert.equal(shadowField.desc.signals.label, 'Email address', 'inherits light-DOM <label for> on shadow host');
+    assert.equal(shadowField.desc.signals.section, 'Contact details', 'inherits light-DOM section heading');
+
+    const locField = fields.find((f) => f.el.id === 'loc-input');
+    assert.ok(locField);
+    assert.equal(locField.kind, 'combobox', 'roleless _systemfield_location_label classified as combobox');
+
+    const ripRadio = fields.find((f) => f.kind === 'radio' && f.el.name === 'rip_auth');
+    assert.ok(ripRadio);
+    assert.equal(
+      ripRadio.desc.signals.question,
+      'Are you legally authorized to work in the United States?',
+      'Rippling non-label option spans do not shadow the question stem',
+    );
+  } finally {
+    restore();
+  }
+});

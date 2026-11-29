@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Non-ATS &amp; Real-World ATS Widget Fixture</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 16px 24px; color: #111; }
+      section[data-case] { display: none; max-width: 600px; }
+      section[data-case].active { display: block; }
+      .row { margin: 12px 0; position: relative; }
+      label, .q-title, .rip-stem { display: block; font-weight: 600; margin-bottom: 4px; }
+      input[type='text'], input[type='email'], input[type='tel'], input[type='password'] {
+        width: 100%; max-width: 360px; box-sizing: border-box; padding: 7px 9px; border: 1px solid #bbb; border-radius: 4px;
+      }
+      .combo-btn, .gf-listbox {
+        display: inline-block; min-width: 240px; min-height: 20px; padding: 7px 10px;
+        border: 1px solid #999; border-radius: 4px; background: #fff; cursor: pointer; text-align: left;
+      }
+      .menu, ul[role='listbox'], div[role='listbox'].popup {
+        position: absolute; left: 0; top: calc(100% + 2px); min-width: 240px; margin: 0; padding: 4px 0;
+        list-style: none; background: #fff; border: 1px solid #777; border-radius: 4px; z-index: 30;
+      }
+      .menu[hidden], ul[role='listbox'][hidden], div[role='listbox'].popup[hidden] { display: none; }
+      [role='option'] { padding: 6px 10px; cursor: pointer; }
+      [role='option']:hover { background: #eef4ff; }
+      .modal-shell {
+        border: 2px solid #333; padding: 18px; border-radius: 8px; background: #fafafa; max-width: 480px;
+      }
+      .react-tagsinput { border: 1px solid #bbb; padding: 6px; border-radius: 4px; max-width: 380px; }
+      .react-tagsinput-tag {
+        display: inline-block; background: #dbeafe; padding: 2px 8px; margin: 2px 4px 2px 0; border-radius: 12px;
+      }
+      .react-tagsinput-input { border: 0 !important; width: auto !important; min-width: 120px; outline: none; }
+      .rs-control { border: 1px solid #bbb; padding: 6px 8px; border-radius: 4px; max-width: 360px; position: relative; }
+      .rs-placeholder { color: #777; font-size: 13px; }
+      .flatpickr-calendar { display: none; border: 1px solid #777; background: #fff; padding: 8px; width: 240px; }
+      .flatpickr-calendar.open { display: block; position: absolute; z-index: 40; }
+      .flatpickr-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 6px; }
+      .flatpickr-day { padding: 4px; text-align: center; cursor: pointer; border-radius: 3px; }
+      .flatpickr-day:hover { background: #dbeafe; }
+      .iti { display: flex; gap: 6px; align-items: center; max-width: 360px; position: relative; }
+      .iti__selected-country { padding: 7px 10px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+      .iti__country-list { position: absolute; top: 100%; left: 0; background: #fff; border: 1px solid #777; list-style: none; padding: 4px 0; margin: 2px 0 0; z-index: 30; min-width: 220px; }
+      .iti__country-list[hidden] { display: none; }
+      .tally-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+      .tally-key { display: inline-block; width: 20px; text-align: center; border: 1px solid #ccc; font-size: 12px; }
+      table { border-collapse: collapse; margin-top: 8px; }
+      th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: center; }
+      .spacer { height: 1400px; }
+    </style>
+  </head>
+  <body>
+    <!-- CASE 1: Recruitee modal wipe (Escape closes modal & wipes form) -->
+    <section data-case="recruitee-modal">
+      <div id="recruitee-modal" role="dialog" aria-modal="true" class="modal-shell">
+        <h2>Apply for Senior Engineer</h2>
+        <form id="recruitee-form">
+          <div class="row">
+            <label for="rec-first">First name</label>
+            <input id="rec-first" name="first_name" type="text" required />
+          </div>
+          <div class="row">
+            <label for="rec-last">Last name</label>
+            <input id="rec-last" name="last_name" type="text" required />
+          </div>
+          <div class="row">
+            <label for="rec-email">Email</label>
+            <input id="rec-email" name="email" type="email" required />
+          </div>
+          <div class="row">
+            <label for="rec-country">Country</label>
+            <div id="rec-country" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="rec-country-list">Select country</div>
+            <ul id="rec-country-list" role="listbox" hidden>
+              <li role="option">United Kingdom</li>
+              <li role="option">United States</li>
+              <li role="option">France</li>
+            </ul>
+          </div>
+          <div class="row">
+            <label for="rec-unknown">Favorite Mars crater</label>
+            <div id="rec-unknown" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="rec-unknown-list">Select one</div>
+            <ul id="rec-unknown-list" role="listbox" hidden>
+              <li role="option">Jezero</li>
+              <li role="option">Gale</li>
+              <li role="option">Hellas</li>
+            </ul>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- CASE 2: Stuck-open menus (Workable, Rippling) + React #185 + Rippling generic aria-label & phone picker -->
+    <section data-case="menus-react">
+      <form id="menus-form">
+        <div class="row">
+          <label for="wk-source">How did you hear about us?</label>
+          <input id="wk-source" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="wk-list" />
+          <ul id="wk-list" role="listbox" hidden>
+            <li role="option">LinkedIn</li>
+            <li role="option">Indeed</li>
+            <li role="option">Company Website</li>
+          </ul>
+        </div>
+
+        <div class="row rip-q">
+          <div class="q-title">Do you require visa sponsorship?</div>
+          <div id="rip-spon" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="rip-spon-list" aria-label="Select"></div>
+          <ul id="rip-spon-list" role="listbox" hidden>
+            <li role="option">Yes</li>
+            <li role="option">No</li>
+          </ul>
+        </div>
+
+        <div class="row rip-q">
+          <div class="q-title">Preferred lunch spot</div>
+          <div id="rip-unknown" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="rip-unknown-list" aria-label="Select"></div>
+          <ul id="rip-unknown-list" role="listbox" hidden>
+            <li role="option">Cafe A</li>
+            <li role="option">Cafe B</li>
+          </ul>
+        </div>
+
+        <div class="row" id="rip-radio-box">
+          <div class="rip-stem">Are you legally authorized to work in the United States?</div>
+          <div class="rip-opts">
+            <div><input id="rip-auth-yes" type="radio" name="rip_auth" value="Yes" /><span>Yes</span></div>
+            <div><input id="rip-auth-no" type="radio" name="rip_auth" value="No" /><span>No</span></div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="q-title">Phone</div>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <div style="position: relative;">
+              <div id="rip-phone-cc" class="combo-btn" style="min-width: 90px;" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="rip-cc-list" aria-label="Search"></div>
+              <ul id="rip-cc-list" role="listbox" hidden>
+                <li role="option">United Kingdom (+44)</li>
+                <li role="option">United States (+1)</li>
+              </ul>
+            </div>
+            <input id="rip-phone" type="tel" placeholder="Phone number" />
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- CASE 3: Paylocity react-tagsinput + placeholder combobox + React defaultChecked radio -->
+    <section data-case="paylocity">
+      <form id="paylocity-form">
+        <div class="row">
+          <label for="skills-tag">Skills</label>
+          <div class="react-tagsinput" id="tags-wrap">
+            <span id="tags-list"></span>
+            <input id="skills-tag" class="react-tagsinput-input" type="text" placeholder="Add a tag" />
+          </div>
+        </div>
+
+        <div class="row">
+          <label for="pay-state">State</label>
+          <div class="rs-control" id="pay-state-box">
+            <div class="rs-placeholder" id="pay-state-ph">Select a state</div>
+            <input id="pay-state" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pay-state-list" />
+          </div>
+          <ul id="pay-state-list" role="listbox" hidden>
+            <li role="option">California</li>
+            <li role="option">Colorado</li>
+            <li role="option">New York</li>
+          </ul>
+        </div>
+
+        <div class="row">
+          <fieldset>
+            <legend>Are you at least 18 years old?</legend>
+            <label><input id="pay-over18-yes" type="radio" name="over18" value="Yes" /> Yes</label>
+            <label><input id="pay-over18-no" type="radio" name="over18" value="No" /> No</label>
+          </fieldset>
+        </div>
+      </form>
+    </section>
+
+    <!-- CASE 4: Google Forms, Tally, LBG f24/f25, JazzHR, Jobvite, intl-tel-input, table matrix, UI chrome -->
+    <section data-case="forms-ats">
+      <div data-automation-id="navigationContainer">
+        <button type="button" id="settingsSelectorButton" aria-haspopup="listbox" aria-expanded="false">Settings</button>
+      </div>
+      <form id="forms-ats-form">
+        <div class="row">
+          <span id="gf-auth-lbl">Work authorization</span>
+          <div id="gf-listbox" class="gf-listbox" role="listbox" tabindex="0" aria-labelledby="gf-auth-lbl" aria-expanded="false">
+            <div role="option" aria-selected="true" class="gf-current">Choose</div>
+            <div role="option" class="gf-opt" hidden>Yes</div>
+            <div role="option" class="gf-opt" hidden>No</div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div id="gf-topics-lbl" role="heading">Which topics interest you?</div>
+          <div role="list" aria-labelledby="gf-topics-lbl">
+            <div id="gf-cb-ml" role="checkbox" tabindex="0" aria-checked="false" aria-label="ML">ML</div>
+            <div id="gf-cb-sys" role="checkbox" tabindex="0" aria-checked="false" aria-label="Systems">Systems</div>
+          </div>
+        </div>
+
+        <div class="row tally-block">
+          <h3>Do you know the company goal?</h3>
+          <div class="tally-radios">
+            <div class="tally-row"><span class="tally-key">A</span><input type="radio" name="tally_goal" id="t-yes" value="Yes" /><label for="t-yes">Yes</label></div>
+            <div class="tally-row"><span class="tally-key">B</span><input type="radio" name="tally_goal" id="t-no" value="No" /><label for="t-no">No</label></div>
+          </div>
+        </div>
+
+        <div class="row">
+          <fieldset>
+            <legend>
+              <p>Please read our recruitment eligibility guidance carefully before answering.</p>
+              <p>Are you at least 18 years of age?</p>
+            </legend>
+            <div class="wd-wrap" style="position: relative;">
+              <button id="lbg-btn" type="button" class="combo-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="lbg-list"></button>
+              <input id="lbg-companion" type="text" style="width: 1px; opacity: 0.01; position: absolute;" />
+              <ul id="lbg-list" role="listbox" hidden>
+                <li role="option">Yes</li>
+                <li role="option">No</li>
+              </ul>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="row upload-box">
+          <label for="resume-file">Resume</label>
+          <input id="resume-file" type="file" />
+          <div style="margin-top: 6px; display: flex; gap: 6px;">
+            <button type="button" id="paste-resume">or Paste resume</button>
+            <button type="button" id="indeed-resume">Use My Indeed Resume</button>
+            <button type="button" id="linkedin-resume">Apply Using LinkedIn</button>
+          </div>
+        </div>
+
+        <div class="row jv-group">
+          <div class="q-title">Are you willing to relocate?</div>
+          <i role="radio" aria-selected="false" tabindex="0" class="jv-shim"></i>
+          <input type="radio" name="jv_relocate" id="jv-yes" value="Yes" /><label for="jv-yes" style="display: inline;">Yes</label>
+          <i role="radio" aria-selected="false" tabindex="0" class="jv-shim"></i>
+          <input type="radio" name="jv_relocate" id="jv-no" value="No" /><label for="jv-no" style="display: inline;">No</label>
+        </div>
+
+        <div class="row jazz-yn">
+          <div class="q-title">Are you willing to work from our NYC office?</div>
+          <label style="display: inline; margin-right: 10px;"><input id="jazz-yes" type="checkbox" name="q_nyc_yes" /> Yes</label>
+          <label style="display: inline;"><input id="jazz-no" type="checkbox" name="q_nyc_no" /> No</label>
+        </div>
+
+        <div class="row">
+          <div class="iti">
+            <button type="button" id="iti-btn" class="iti__selected-country" aria-expanded="false" aria-label="Change country for phone number, currently selected United Kingdom (+44)">+44</button>
+            <ul id="iti-list" class="iti__country-list" role="listbox" hidden>
+              <li role="option" data-dial-code="44">United Kingdom +44</li>
+              <li role="option" data-dial-code="1">United States +1</li>
+            </ul>
+            <input id="iti-phone" type="tel" aria-label="Phone number" />
+          </div>
+        </div>
+
+        <div class="row">
+          <table>
+            <thead>
+              <tr><th></th><th>No</th><th>Yes</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Do you require visa sponsorship?</th>
+                <td><input id="mat-no" type="radio" name="mat_spon" value="No" /></td>
+                <td><input id="mat-yes" type="radio" name="mat_spon" value="Yes" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="row">
+          <label for="pw-box">Password</label>
+          <input id="pw-box" type="password" />
+          <label style="display: inline;"><input id="show-pw" type="checkbox" /> Show passwords</label>
+        </div>
+      </form>
+    </section>
+
+    <!-- CASE 5: Shadow DOM, readonly Flatpickr datepicker, readonly text, roleless location autocomplete -->
+    <section data-case="shadow-calendar">
+      <form id="shadow-form">
+        <section>
+          <h2>Contact details</h2>
+          <div class="row">
+            <label for="sh-email">Email</label>
+            <shadow-email-field id="sh-email"></shadow-email-field>
+          </div>
+          <div class="row">
+            <label for="sh-gender">Gender</label>
+            <shadow-combo-field id="sh-gender"></shadow-combo-field>
+          </div>
+        </section>
+
+        <div class="row flatpickr-wrapper">
+          <label for="fp-start">Available start date</label>
+          <input id="fp-start" class="flatpickr-input" type="text" readonly placeholder="Select date" />
+          <div id="fp-cal" class="flatpickr-calendar">
+            <div class="flatpickr-months">
+              <select class="flatpickr-monthDropdown-months">
+                <option value="0">January</option><option value="1">February</option><option value="2">March</option>
+                <option value="3">April</option><option value="4">May</option><option value="5">June</option>
+                <option value="6">July</option><option value="7">August</option><option value="8">September</option>
+                <option value="9">October</option><option value="10">November</option><option value="11">December</option>
+              </select>
+              <input type="number" class="cur-year" value="2026" />
+            </div>
+            <div class="flatpickr-days" id="fp-days"></div>
+          </div>
+        </div>
+
+        <div class="row">
+          <label for="ro-url">Link to This Job</label>
+          <input id="ro-url" type="text" readonly value="https://example.com/job/123" />
+        </div>
+
+        <div class="row">
+          <label for="ashby-loc">Location</label>
+          <input id="ashby-loc" name="_systemfield_location_label" type="text" autocomplete="off" />
+          <ul id="ashby-loc-list" role="listbox" hidden></ul>
+        </div>
+      </form>
+    </section>
+
+    <!-- CASE 6: Speed upgrades (click-only comboboxes + async spinner + Contract 2 APIs) -->
+    <section data-case="speed-contracts">
+      <form id="speed-form">
+        <div class="row">
+          <label for="sp-country">Country</label>
+          <div id="sp-country" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sp-country-list">Select</div>
+          <ul id="sp-country-list" role="listbox" hidden>
+            <li role="option">United Kingdom</li>
+            <li role="option">United States</li>
+            <li role="option">Canada</li>
+          </ul>
+        </div>
+        <div class="row">
+          <label for="sp-gender">Gender</label>
+          <div id="sp-gender" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sp-gender-list">Select</div>
+          <ul id="sp-gender-list" role="listbox" hidden>
+            <li role="option">Male</li>
+            <li role="option">Female</li>
+            <li role="option">Non-binary</li>
+          </ul>
+        </div>
+        <div class="row">
+          <label for="sp-source">How did you hear about us?</label>
+          <div id="sp-source" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sp-source-list">Select</div>
+          <ul id="sp-source-list" role="listbox" hidden>
+            <li role="option">Indeed</li>
+            <li role="option">LinkedIn</li>
+            <li role="option">Referral</li>
+          </ul>
+        </div>
+        <div class="row">
+          <label for="sp-auth">Work authorization</label>
+          <div id="sp-auth" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sp-auth-list">Select</div>
+          <ul id="sp-auth-list" role="listbox" hidden>
+            <li role="option">Yes</li>
+            <li role="option">No</li>
+          </ul>
+        </div>
+        <div class="row">
+          <label for="sp-degree">Degree</label>
+          <div id="sp-degree" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sp-degree-list">Select</div>
+          <ul id="sp-degree-list" role="listbox" hidden>
+            <li role="option">Associate of Arts</li>
+            <li role="option">Bachelor of Science</li>
+            <li role="option">Master of Science</li>
+          </ul>
+        </div>
+        <div class="row">
+          <label for="sp-async">Referral source (async)</label>
+          <div id="sp-async" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sp-async-list">Select</div>
+          <ul id="sp-async-list" role="listbox" hidden></ul>
+        </div>
+        <div class="row">
+          <label for="sp-openread">OpenAndRead probe</label>
+          <div id="sp-openread" class="combo-btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sp-openread-list">Select</div>
+          <ul id="sp-openread-list" role="listbox" hidden>
+            <li role="option">Alpha</li>
+            <li role="option">Beta</li>
+            <li role="option">Gamma</li>
+          </ul>
+        </div>
+        <div class="spacer"></div>
+        <div class="row">
+          <label for="sp-bottom">Bottom required field</label>
+          <input id="sp-bottom" name="bottom_req" type="text" required />
+        </div>
+      </form>
+    </section>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const activeCase = params.get('case') || 'recruitee-modal';
+      for (const sec of document.querySelectorAll('section[data-case]')) {
+        if (sec.dataset.case === activeCase) sec.classList.add('active');
+        else sec.remove();
+      }
+
+      window.__widgetState = {
+        modalClosedByEscape: false,
+        reactError185: false,
+        bubbledEnter: false,
+        ripAuthClicks: 0,
+        payOver18Clicks: 0,
+        tagsAdded: [],
+        settingsClicks: 0,
+        trapClicks: { paste: 0, indeed: 0, linkedin: 0 },
+        shimClicks: 0,
+        openReadOpens: 0,
+        openReadValue: '',
+      };
+
+      function wireClickOnlyCombo(btnId, listId, opts = {}) {
+        const btn = document.getElementById(btnId);
+        const list = document.getElementById(listId);
+        if (!btn || !list) return;
+        const setOpen = (on) => {
+          list.hidden = !on;
+          btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+          if (on && opts.onOpen) opts.onOpen();
+        };
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          setOpen(list.hidden);
+        });
+        list.addEventListener('click', (e) => {
+          const opt = e.target.closest('[role="option"]');
+          if (!opt) return;
+          e.stopPropagation();
+          btn.textContent = opt.textContent.trim();
+          if (opts.onPick) opts.onPick(btn.textContent);
+          setOpen(false);
+        });
+        if (!opts.ignoreEscape) {
+          btn.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') setOpen(false);
+          });
+        }
+        document.addEventListener('click', (e) => {
+          if (!btn.contains(e.target) && !list.contains(e.target)) setOpen(false);
+        });
+      }
+
+      /* ---------------- Case 1: Recruitee modal ---------------- */
+      if (activeCase === 'recruitee-modal') {
+        const modal = document.getElementById('recruitee-modal');
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            window.__widgetState.modalClosedByEscape = true;
+            modal.innerHTML = '<p>Modal closed and form wiped!</p>';
+          }
+        });
+        wireClickOnlyCombo('rec-country', 'rec-country-list', { ignoreEscape: true });
+        wireClickOnlyCombo('rec-unknown', 'rec-unknown-list', { ignoreEscape: true });
+      }
+
+      /* ---------------- Case 2: Menus + React #185 ---------------- */
+      if (activeCase === 'menus-react') {
+        // Workable combobox: opens on focus/click/input, ignores Escape, only closes on outside click or pick.
+        const wk = document.getElementById('wk-source');
+        const wkList = document.getElementById('wk-list');
+        const wkSetOpen = (on) => {
+          wkList.hidden = !on;
+          wk.setAttribute('aria-expanded', on ? 'true' : 'false');
+        };
+        wk.addEventListener('focus', () => wkSetOpen(true));
+        wk.addEventListener('click', (e) => {
+          e.stopPropagation();
+          wkSetOpen(true);
+        });
+        wk.addEventListener('input', () => wkSetOpen(true));
+        wkList.addEventListener('click', (e) => {
+          const opt = e.target.closest('[role="option"]');
+          if (!opt) return;
+          e.stopPropagation();
+          wk.value = opt.textContent.trim();
+          wkSetOpen(false);
+        });
+        document.addEventListener('click', (e) => {
+          if (!wk.contains(e.target) && !wkList.contains(e.target)) wkSetOpen(false);
+        });
+
+        wireClickOnlyCombo('rip-spon', 'rip-spon-list', { ignoreEscape: true });
+        wireClickOnlyCombo('rip-unknown', 'rip-unknown-list', { ignoreEscape: true });
+        wireClickOnlyCombo('rip-phone-cc', 'rip-cc-list', { ignoreEscape: true });
+
+        // React #185 detector: non-bubbling pointerenter/mouseenter + single-tick burst detection.
+        const radioBox = document.getElementById('rip-radio-box');
+        for (const ev of ['pointerenter', 'mouseenter']) {
+          radioBox.addEventListener(ev, (e) => {
+            if (e.target !== radioBox) window.__widgetState.bubbledEnter = true;
+          });
+        }
+        let tickClicks = 0;
+        for (const r of radioBox.querySelectorAll('input[type="radio"]')) {
+          r.addEventListener('click', () => {
+            window.__widgetState.ripAuthClicks++;
+            tickClicks++;
+            if (tickClicks > 1) window.__widgetState.reactError185 = true;
+            queueMicrotask(() => {
+              tickClicks = 0;
+            });
+          });
+        }
+      }
+
+      /* ---------------- Case 3: Paylocity ---------------- */
+      if (activeCase === 'paylocity') {
+        const tagInput = document.getElementById('skills-tag');
+        const tagsList = document.getElementById('tags-list');
+        const commitTag = () => {
+          const val = tagInput.value.replace(/,+$/, '').trim();
+          if (!val) return;
+          const chip = document.createElement('span');
+          chip.className = 'react-tagsinput-tag';
+          chip.textContent = val;
+          tagsList.appendChild(chip);
+          window.__widgetState.tagsAdded.push(val);
+          tagInput.value = '';
+        };
+        tagInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ',') {
+            e.preventDefault();
+            commitTag();
+          }
+        });
+
+        const payState = document.getElementById('pay-state');
+        const payList = document.getElementById('pay-state-list');
+        const payPh = document.getElementById('pay-state-ph');
+        const paySetOpen = (on) => {
+          payList.hidden = !on;
+          payState.setAttribute('aria-expanded', on ? 'true' : 'false');
+        };
+        payState.addEventListener('click', (e) => {
+          e.stopPropagation();
+          paySetOpen(true);
+        });
+        payState.addEventListener('input', () => paySetOpen(true));
+        payList.addEventListener('click', (e) => {
+          const opt = e.target.closest('[role="option"]');
+          if (!opt) return;
+          e.stopPropagation();
+          payState.value = '';
+          payPh.textContent = opt.textContent.trim();
+          payPh.className = 'rs-single-value';
+          paySetOpen(false);
+        });
+        document.addEventListener('click', (e) => {
+          if (!payState.contains(e.target) && !payList.contains(e.target)) paySetOpen(false);
+        });
+
+        // Controlled React radio syncing defaultChecked attribute on change.
+        for (const r of document.querySelectorAll('input[name="over18"]')) {
+          r.addEventListener('click', () => {
+            window.__widgetState.payOver18Clicks++;
+          });
+          r.addEventListener('change', () => {
+            for (const o of document.querySelectorAll('input[name="over18"]')) {
+              if (o === r && o.checked) o.setAttribute('checked', '');
+              else o.removeAttribute('checked');
+            }
+          });
+        }
+      }
+
+      /* ---------------- Case 4: Google Forms, Tally, LBG, JazzHR, Jobvite, ITI ---------------- */
+      if (activeCase === 'forms-ats') {
+        document.getElementById('settingsSelectorButton').addEventListener('click', () => {
+          window.__widgetState.settingsClicks++;
+        });
+        document.getElementById('paste-resume').addEventListener('click', () => {
+          window.__widgetState.trapClicks.paste++;
+        });
+        document.getElementById('indeed-resume').addEventListener('click', () => {
+          window.__widgetState.trapClicks.indeed++;
+        });
+        document.getElementById('linkedin-resume').addEventListener('click', () => {
+          window.__widgetState.trapClicks.linkedin++;
+        });
+        for (const s of document.querySelectorAll('.jv-shim')) {
+          s.addEventListener('click', () => {
+            window.__widgetState.shimClicks++;
+          });
+        }
+
+        // Google Forms role="listbox" tabindex="0"
+        const gf = document.getElementById('gf-listbox');
+        const gfOpts = Array.from(gf.querySelectorAll('.gf-opt'));
+        const gfCur = gf.querySelector('.gf-current');
+        const gfOpen = (on) => {
+          gf.setAttribute('aria-expanded', on ? 'true' : 'false');
+          for (const o of gfOpts) o.hidden = !on;
+        };
+        gf.addEventListener('click', (e) => {
+          const opt = e.target.closest('.gf-opt');
+          if (opt) {
+            e.stopPropagation();
+            gfCur.textContent = opt.textContent.trim();
+            for (const o of gfOpts) o.setAttribute('aria-selected', o === opt ? 'true' : 'false');
+            gfOpen(false);
+            return;
+          }
+          e.stopPropagation();
+          gfOpen(gf.getAttribute('aria-expanded') !== 'true');
+        });
+        document.addEventListener('click', (e) => {
+          if (!gf.contains(e.target)) gfOpen(false);
+        });
+
+        // Google Forms role="list" checkboxes
+        for (const cb of document.querySelectorAll('[role="checkbox"]')) {
+          cb.addEventListener('click', () => {
+            const on = cb.getAttribute('aria-checked') === 'true';
+            cb.setAttribute('aria-checked', on ? 'false' : 'true');
+          });
+        }
+
+        // LBG Workday f24/f25 button + companion input
+        wireClickOnlyCombo('lbg-btn', 'lbg-list', {
+          onPick: (val) => {
+            document.getElementById('lbg-companion').value = val;
+          },
+        });
+
+        // intl-tel-input country button
+        const itiBtn = document.getElementById('iti-btn');
+        const itiList = document.getElementById('iti-list');
+        const itiSetOpen = (on) => {
+          itiList.hidden = !on;
+          itiBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+        };
+        itiBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          itiSetOpen(itiList.hidden);
+        });
+        itiList.addEventListener('click', (e) => {
+          const opt = e.target.closest('[role="option"]');
+          if (!opt) return;
+          e.stopPropagation();
+          itiBtn.textContent = '+' + opt.dataset.dialCode;
+          itiBtn.setAttribute(
+            'aria-label',
+            'Change country for phone number, currently selected ' + opt.textContent.trim(),
+          );
+          itiSetOpen(false);
+        });
+        document.addEventListener('click', (e) => {
+          if (!itiBtn.contains(e.target) && !itiList.contains(e.target)) itiSetOpen(false);
+        });
+      }
+
+      /* ---------------- Case 5: Shadow DOM + Flatpickr + Roleless location ---------------- */
+      if (activeCase === 'shadow-calendar') {
+        class ShadowEmailField extends HTMLElement {
+          constructor() {
+            super();
+            const sr = this.attachShadow({ mode: 'open' });
+            sr.innerHTML =
+              '<style>input{padding:7px 9px;border:1px solid #bbb;border-radius:4px;width:280px;}</style><input type="email" name="shadow_email" />';
+          }
+        }
+        customElements.define('shadow-email-field', ShadowEmailField);
+
+        class ShadowComboField extends HTMLElement {
+          constructor() {
+            super();
+            const sr = this.attachShadow({ mode: 'open' });
+            sr.innerHTML = `
+              <style>
+                .wrap{position:relative;display:inline-block;}
+                .btn{padding:7px 10px;border:1px solid #999;border-radius:4px;min-width:200px;background:#fff;cursor:pointer;}
+                ul{position:absolute;top:100%;left:0;margin:2px 0 0;padding:4px 0;list-style:none;border:1px solid #777;background:#fff;min-width:200px;z-index:20;}
+                ul[hidden]{display:none;}
+                li{padding:6px 10px;cursor:pointer;}
+              </style>
+              <div class="wrap">
+                <div class="btn" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="sh-lb">Select</div>
+                <ul id="sh-lb" role="listbox" hidden>
+                  <li role="option">Male</li>
+                  <li role="option">Female</li>
+                  <li role="option">Non-binary</li>
+                </ul>
+              </div>
+            `;
+            const btn = sr.querySelector('.btn');
+            const ul = sr.querySelector('ul');
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const open = ul.hidden;
+              ul.hidden = !open;
+              btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+            ul.addEventListener('click', (e) => {
+              const li = e.target.closest('li');
+              if (!li) return;
+              e.stopPropagation();
+              btn.textContent = li.textContent.trim();
+              ul.hidden = true;
+              btn.setAttribute('aria-expanded', 'false');
+            });
+          }
+        }
+        customElements.define('shadow-combo-field', ShadowComboField);
+
+        // Flatpickr readonly datepicker
+        const fpInput = document.getElementById('fp-start');
+        const fpCal = document.getElementById('fp-cal');
+        const fpMonth = fpCal.querySelector('.flatpickr-monthDropdown-months');
+        const fpYear = fpCal.querySelector('.cur-year');
+        const fpDays = document.getElementById('fp-days');
+        function renderFpDays() {
+          fpDays.innerHTML = '';
+          const y = Number(fpYear.value) || 2026;
+          const m = Number(fpMonth.value) + 1;
+          for (let d = 1; d <= 28; d++) {
+            const cell = document.createElement('span');
+            cell.className = 'flatpickr-day';
+            cell.textContent = String(d);
+            cell.addEventListener('click', (e) => {
+              e.stopPropagation();
+              fpInput.value = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+              fpInput.dispatchEvent(new Event('change', { bubbles: true }));
+              fpCal.classList.remove('open');
+            });
+            fpDays.appendChild(cell);
+          }
+        }
+        renderFpDays();
+        fpMonth.addEventListener('change', renderFpDays);
+        fpYear.addEventListener('change', renderFpDays);
+        fpInput.addEventListener('click', (e) => {
+          e.stopPropagation();
+          fpCal.classList.add('open');
+        });
+        document.addEventListener('click', (e) => {
+          if (!fpInput.contains(e.target) && !fpCal.contains(e.target)) fpCal.classList.remove('open');
+        });
+
+        // Roleless location autocomplete (Ashby _systemfield_location_label)
+        const loc = document.getElementById('ashby-loc');
+        const locList = document.getElementById('ashby-loc-list');
+        loc.addEventListener('input', () => {
+          const q = loc.value.trim().toLowerCase();
+          locList.innerHTML = '';
+          if (!q) {
+            locList.hidden = true;
+            return;
+          }
+          const rows = ['San Francisco, Cebu, Philippines', 'San Francisco, CA, USA'].filter((r) =>
+            r.toLowerCase().includes(q.split(',')[0].trim()),
+          );
+          for (const r of rows) {
+            const li = document.createElement('li');
+            li.setAttribute('role', 'option');
+            li.textContent = r;
+            li.addEventListener('mousedown', (e) => {
+              e.preventDefault();
+              loc.value = r;
+              loc.dataset.picked = '1';
+              locList.hidden = true;
+            });
+            locList.appendChild(li);
+          }
+          locList.hidden = rows.length === 0;
+        });
+      }
+
+      /* ---------------- Case 6: Speed + Contract 2 APIs ---------------- */
+      if (activeCase === 'speed-contracts') {
+        wireClickOnlyCombo('sp-country', 'sp-country-list');
+        wireClickOnlyCombo('sp-gender', 'sp-gender-list');
+        wireClickOnlyCombo('sp-source', 'sp-source-list');
+        wireClickOnlyCombo('sp-auth', 'sp-auth-list');
+        wireClickOnlyCombo('sp-degree', 'sp-degree-list');
+        wireClickOnlyCombo('sp-openread', 'sp-openread-list', {
+          onOpen: () => {
+            window.__widgetState.openReadOpens++;
+          },
+          onPick: (val) => {
+            window.__widgetState.openReadValue = val;
+          },
+        });
+
+        // Async combobox with [role="progressbar"] resolving after 450ms (past the 350ms no-spinner bail).
+        const asyncBtn = document.getElementById('sp-async');
+        const asyncList = document.getElementById('sp-async-list');
+        let timer = null;
+        asyncBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!asyncList.hidden) {
+            asyncList.hidden = true;
+            asyncBtn.setAttribute('aria-expanded', 'false');
+            return;
+          }
+          asyncList.innerHTML = '<li role="progressbar" aria-busy="true">Loading...</li>';
+          asyncList.hidden = false;
+          asyncBtn.setAttribute('aria-expanded', 'true');
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            asyncList.innerHTML =
+              '<li role="option">Job Board</li><li role="option">LinkedIn</li><li role="option">Conference</li>';
+          }, 450);
+        });
+        asyncList.addEventListener('click', (e) => {
+          const opt = e.target.closest('[role="option"]');
+          if (!opt) return;
+          e.stopPropagation();
+          asyncBtn.textContent = opt.textContent.trim();
+          asyncList.hidden = true;
+          asyncBtn.setAttribute('aria-expanded', 'false');
+        });
+        document.addEventListener('click', (e) => {
+          if (!asyncBtn.contains(e.target) && !asyncList.contains(e.target)) {
+            asyncList.hidden = true;
+            asyncBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+    </script>
+  </body>
+</html>

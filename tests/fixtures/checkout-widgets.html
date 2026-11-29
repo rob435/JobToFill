@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Checkout Widgets — Shopify &amp; E-commerce Fixture</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 16px 24px; color: #111; }
+      header, footer { padding: 10px 0; border-bottom: 1px solid #ddd; margin-bottom: 16px; }
+      footer { border-bottom: 0; border-top: 1px solid #ddd; margin-top: 24px; }
+      .row { margin: 10px 0; position: relative; max-width: 440px; }
+      label { display: block; font-weight: 600; margin-bottom: 4px; }
+      input[type='text'], input[type='email'], input[type='tel'], select {
+        width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #bbb; border-radius: 4px;
+      }
+      ul[role='listbox'] {
+        position: absolute; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px 0;
+        list-style: none; background: #fff; border: 1px solid #888; border-radius: 4px; z-index: 20;
+      }
+      ul[role='listbox'][hidden] { display: none; }
+      ul[role='listbox'] li { padding: 6px 10px; cursor: pointer; }
+      ul[role='listbox'] li:hover { background: #eef4ff; }
+    </style>
+  </head>
+  <body>
+    <header role="banner">
+      <nav aria-label="Site menu">
+        <input type="checkbox" id="nav-tools" />
+        <label for="nav-tools">Tools</label>
+      </nav>
+      <form id="header-search-form">
+        <input type="text" id="site-search" name="search" placeholder="Search For Products" />
+      </form>
+    </header>
+
+    <main>
+      <h1>Checkout</h1>
+      <form id="checkout-form" novalidate>
+        <div class="row">
+          <label for="co-email">Email</label>
+          <input id="co-email" name="email" type="email" autocomplete="email" required />
+        </div>
+
+        <div class="row">
+          <label for="co-country">Country/Region</label>
+          <select id="co-country" name="countryCode" autocomplete="shipping country" required>
+            <option value="">Select country</option>
+            <option value="CA">Canada</option>
+            <option value="GB">United Kingdom</option>
+            <option value="US">United States</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <label for="co-first">First name</label>
+          <!-- Shopify PCI pattern="" bug: empty pattern attribute should never fail validation -->
+          <input id="co-first" name="firstName" type="text" autocomplete="shipping given-name" pattern="" required />
+        </div>
+
+        <div class="row">
+          <label for="co-last">Last name</label>
+          <input id="co-last" name="lastName" type="text" autocomplete="shipping family-name" pattern="" required />
+        </div>
+
+        <div class="row">
+          <label for="billing-address1">Address</label>
+          <!-- Shopify address autocomplete: suggests "1 Market St Rd" but must not mutate user's exact street text -->
+          <input
+            id="billing-address1"
+            name="address1"
+            type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="addr-suggestions"
+            autocomplete="shipping address-line1"
+            required
+          />
+          <ul id="addr-suggestions" role="listbox" hidden></ul>
+        </div>
+
+        <div class="row">
+          <label for="co-apt">Apartment, suite, etc. (optional)</label>
+          <input id="co-apt" name="address2" type="text" autocomplete="shipping address-line2" />
+        </div>
+
+        <div class="row">
+          <label for="co-city">City</label>
+          <input id="co-city" name="city" type="text" autocomplete="shipping address-level2" pattern="" required />
+        </div>
+
+        <div class="row">
+          <label for="zone">State</label>
+          <!-- Shopify State select: removes index-0 placeholder on change, shifting CA from index 5 -> 4 and CO into 5 -->
+          <select id="zone" name="zone" autocomplete="shipping address-level1" required>
+            <option value="">State</option>
+            <option value="AL">Alabama</option>
+            <option value="AK">Alaska</option>
+            <option value="AZ">Arizona</option>
+            <option value="AR">Arkansas</option>
+            <option value="CA">California</option>
+            <option value="CO">Colorado</option>
+            <option value="NY">New York</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <label for="co-zip">ZIP code</label>
+          <input id="co-zip" name="postalCode" type="text" autocomplete="shipping postal-code" required />
+        </div>
+
+        <div class="row">
+          <label for="phone-country">Phone country</label>
+          <!-- Shopify lazy <select>: starts with 0 options and populates only on focus / mousedown -->
+          <select id="phone-country" name="phone_country_select" aria-label="Phone country code"></select>
+        </div>
+
+        <div class="row">
+          <label for="co-phone">Phone</label>
+          <input id="co-phone" name="phone" type="tel" autocomplete="tel" />
+        </div>
+
+        <div class="row">
+          <button type="submit" id="place-order">Place order</button>
+        </div>
+      </form>
+    </main>
+
+    <footer role="contentinfo">
+      <fieldset>
+        <legend>Select a display theme</legend>
+        <label><input type="radio" name="display_theme" value="light" /> Light</label>
+        <label><input type="radio" name="display_theme" value="dark" /> Dark</label>
+      </fieldset>
+    </footer>
+
+    <script>
+      window.__checkoutState = {
+        submitted: false,
+        zoneChanges: [],
+        zonePlaceholderRemoved: false,
+        lazySelectPopulated: false,
+        addrSuggestionClicked: false,
+      };
+
+      const form = document.getElementById('checkout-form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.__checkoutState.submitted = true;
+      });
+      document.getElementById('place-order').addEventListener('click', () => {
+        window.__checkoutState.submitted = true;
+      });
+
+      // Shopify State index-shift trap: removes the leading "" placeholder on first real selection,
+      // shifting every remaining option index down by 1 (CA moves 5 -> 4; CO moves 6 -> 5).
+      const zone = document.getElementById('zone');
+      zone.addEventListener('change', () => {
+        const chosenVal = zone.value;
+        window.__checkoutState.zoneChanges.push(chosenVal);
+        const first = zone.options[0];
+        if (chosenVal && first && first.value === '') {
+          zone.remove(0);
+          zone.value = chosenVal;
+          window.__checkoutState.zonePlaceholderRemoved = true;
+        }
+      });
+
+      // Shopify lazy <select>: 0 options until focus or mousedown.
+      const phoneCountry = document.getElementById('phone-country');
+      function populatePhoneCountries() {
+        if (phoneCountry.options.length > 0) return;
+        const items = [
+          ['', 'Select country'],
+          ['CA', 'Canada (+1)'],
+          ['GB', 'United Kingdom (+44)'],
+          ['US', 'United States (+1)'],
+        ];
+        for (const [val, label] of items) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = label;
+          phoneCountry.appendChild(opt);
+        }
+        window.__checkoutState.lazySelectPopulated = true;
+      }
+      phoneCountry.addEventListener('focus', populatePhoneCountries);
+      phoneCountry.addEventListener('mousedown', populatePhoneCountries);
+
+      // Shopify address autocomplete: pops up a suggestion that alters the street ("1 Market St Rd").
+      const addr = document.getElementById('billing-address1');
+      const addrList = document.getElementById('addr-suggestions');
+      function closeAddr() {
+        addrList.hidden = true;
+        addr.setAttribute('aria-expanded', 'false');
+      }
+      addr.addEventListener('input', () => {
+        const q = addr.value.trim();
+        addrList.innerHTML = '';
+        if (!q) {
+          closeAddr();
+          return;
+        }
+        const suggestions = [q + ' Rd, San Francisco, CA', q + ' Ave, San Francisco, CA'];
+        for (const text of suggestions) {
+          const li = document.createElement('li');
+          li.setAttribute('role', 'option');
+          li.textContent = text;
+          li.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            window.__checkoutState.addrSuggestionClicked = true;
+            addr.value = text;
+            addr.dispatchEvent(new Event('change', { bubbles: true }));
+            closeAddr();
+          });
+          addrList.appendChild(li);
+        }
+        addrList.hidden = false;
+        addr.setAttribute('aria-expanded', 'true');
+      });
+      addr.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeAddr();
+      });
+      document.addEventListener('click', (e) => {
+        if (!addr.contains(e.target) && !addrList.contains(e.target)) closeAddr();
+      });
+    </script>
+  </body>
+</html>
