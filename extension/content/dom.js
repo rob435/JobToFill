@@ -981,6 +981,15 @@
     if (group && members.every((m) => containsAcross(group, m))) {
       const l = explicitLabel(group) || group.getAttribute('aria-label');
       if (l && !isGenericAria(l)) return cleanLabel(l);
+      if (group.getAttribute('role') === 'list') {
+        const item = closestAcross(group, '[role="listitem"]');
+        const itemLbl = item ? explicitLabel(item) || item.getAttribute('aria-label') : '';
+        if (itemLbl && !isGenericAria(itemLbl)) return cleanLabel(itemLbl);
+        const head = headingBefore(group);
+        if (head && head.question) return head.question;
+        const prev = previousText(group);
+        if (prev && !isKeyBadges(prev)) return prev;
+      }
     }
     const set = new Set(members);
     // A <label for> naming the group's own container (Ant Design's Form.Item over a Radio.Group or Checkbox.Group).
@@ -1812,7 +1821,13 @@
       );
       if (group && group.getAttribute('role') === 'list') {
         const all = countedIn(group);
-        if (!all.every((c) => c.getAttribute('role') === role) || all.length > 25) group = null;
+        const same = all.filter((c) => c.getAttribute('role') === role);
+        const others = all.filter((c) => c.getAttribute('role') !== role);
+        // Google Forms places the "Other" checkbox's inline text input inside the same [role="list"].
+        const onlyOtherText =
+          others.length <= 1 &&
+          others.every((c) => c.localName === 'input' && (c.getAttribute('type') || 'text').toLowerCase() === 'text');
+        if (same.length < 2 || same.length > 30 || !onlyOtherText) group = null;
       }
       const scope = group || parentOf(el);
       list = scope ? Array.from(scope.querySelectorAll(`[role="${role}"]`)) : [el];
@@ -1952,6 +1967,17 @@
     }
   }
 
+  function formIndexOf(el) {
+    const form = (el && el.form) || closestAcross(el, 'form');
+    if (!form) return null;
+    if (scanCache && scanCache.formIndex && scanCache.formIndex.has(form)) return scanCache.formIndex.get(form);
+    const doc = form.ownerDocument || (el && el.ownerDocument);
+    if (!doc) return null;
+    const forms = doc.forms && doc.forms.length ? Array.from(doc.forms) : Array.from(doc.querySelectorAll('form'));
+    const idx = forms.indexOf(form);
+    return idx >= 0 ? idx : null;
+  }
+
   function describe(el, kind, members) {
     const s = {};
     const editor = isEditor(el);
@@ -1968,6 +1994,7 @@
           : editor
             ? 'textarea'
             : el.localName,
+      formIndex: formIndexOf(el),
       autocomplete: acRaw,
       autocompleteTokens: acRaw.trim() ? acRaw.trim().split(/\s+/).filter(Boolean) : [],
       maxLength: el.maxLength > 0 ? el.maxLength : 0,
@@ -2115,6 +2142,10 @@
   function collect(doc) {
     const target = doc || (typeof document !== 'undefined' ? document : null);
     if (!target || !target.documentElement) return [];
+    const forms =
+      target.forms && target.forms.length ? Array.from(target.forms) : Array.from(target.querySelectorAll('form'));
+    const formIndex = new WeakMap();
+    forms.forEach((f, i) => formIndex.set(f, i));
     scanCache = {
       visible: new WeakMap(),
       visibleIgnoreOpacity: new WeakMap(),
@@ -2129,6 +2160,7 @@
       idle: new WeakMap(),
       overlays: new Map(),
       standsFor: new WeakMap(),
+      formIndex,
       labelMap: new Map(),
       idCounts: new Map(),
       hasShadow: false,

@@ -61,6 +61,7 @@ test('Checkout widgets: Shopify State index-shift, PCI pattern="", lazy <select>
         return {
           has,
           firstTokens: first ? first.desc.autocompleteTokens : null,
+          firstFormIndex: first ? first.desc.formIndex : undefined,
           addrTokens: addr ? addr.desc.autocompleteTokens : null,
           hasSearch: ids.includes('site-search'),
           hasNavTools: ids.includes('nav-tools'),
@@ -72,6 +73,7 @@ test('Checkout widgets: Shopify State index-shift, PCI pattern="", lazy <select>
   }, tabId);
   assert.equal(c3.has, true);
   assert.deepEqual(c3.firstTokens, ['shipping', 'given-name']);
+  assert.equal(c3.firstFormIndex, 1, 'checkout form is document.forms[1] (after header search form[0])');
   assert.deepEqual(c3.addrTokens, ['shipping', 'address-line1']);
   assert.equal(c3.hasSearch, false, 'header product search excluded');
   assert.equal(c3.hasNavTools, false, 'nav Tools checkbox excluded');
@@ -185,6 +187,11 @@ test('Workable & Rippling: stuck-open menus closed, React #185 prevented, generi
   assert.equal(await checked(page, '#rip-auth-yes'), true);
   assert.equal(await text(page, '#rip-phone-cc'), 'United States (+1)');
   assert.match(await value(page, '#rip-phone'), /415.*555.*0100/);
+  assert.equal(
+    await value(page, '#rip-race'),
+    'Prefer not to say',
+    'searchable EEO combobox matches "Prefer not to say" for "Decline to answer" without filtering it out',
+  );
 
   // Menus that ignore Escape (including unknown combobox opened by secondLook) must be closed!
   assert.deepEqual(await openMenusCount(page), { expanded: 0, visibleLists: 0 }, 'zero stuck-open menus');
@@ -307,7 +314,11 @@ test('Google Forms, Tally, LBG f24/f25, JazzHR upload trap & Yes/No, Jobvite shi
 
   const st = await page.evaluate(() => window.__widgetState);
   assert.equal(st.settingsClicks, 0, 'Workday navigationContainer gear button never clicked');
-  assert.deepEqual(st.trapClicks, { paste: 0, indeed: 0, linkedin: 0 }, 'upload trap buttons never clicked');
+  assert.deepEqual(
+    st.trapClicks,
+    { attach: 0, paste: 0, indeed: 0, linkedin: 0, import: 0 },
+    'secondary attach/paste/Indeed/LinkedIn/import upload traps never clicked when native file input exists',
+  );
   assert.equal(st.shimClicks, 0, 'Jobvite ghost <i role="radio"> shims never clicked');
   assert.deepEqual(await openMenusCount(page), { expanded: 0, visibleLists: 0 });
   await page.close();
@@ -345,9 +356,13 @@ test('Shadow DOM, readonly Flatpickr datepicker, genuinely readonly text, and ro
   // Genuinely readonly text untouched
   assert.equal(await value(page, '#ro-url'), 'https://example.com/job/123');
 
-  // Roleless location autocomplete picked San Francisco, CA, USA (not Cebu)
+  // Roleless async Places location autocomplete (450ms, no spinner) picked San Francisco, CA, USA (not Cebu)
   assert.equal(await value(page, '#ashby-loc'), 'San Francisco, CA, USA');
   assert.equal(await page.$eval('#ashby-loc', (el) => el.dataset.picked), '1');
+
+  // Paylocity ATS Address Line 1 combobox (autocomplete="off", 400ms async) picked suggestion cleanly
+  assert.equal(await value(page, '#public-site-address-address-1'), '1 Market St');
+  assert.equal(await page.$eval('#public-site-address-address-1', (el) => el.dataset.picked), '1');
   await page.close();
 });
 
