@@ -41,6 +41,14 @@ function show(which) {
   if (doc) $('#preview').src = pdfUrl(which) + '#toolbar=0&view=FitH';
 }
 
+const FORM_KIND_LABELS = {
+  job: 'application',
+  checkout: 'checkout',
+  account: 'sign-in page',
+  questionnaire: 'questionnaire',
+  general: 'form',
+};
+
 async function render() {
   for (const url of Object.values(state.urls)) URL.revokeObjectURL(url);
   state.urls = {};
@@ -61,10 +69,17 @@ async function render() {
     /* no address */
   }
   // Filled in, never sent: the person still reviews the form and presses Submit.
-  $('#site').textContent = host ? `For the application on ${host}` : '';
-  $('#note').hidden = !rec.note;
-  $('#note').textContent = rec.note || '';
-  show('letter');
+  const kindWord = FORM_KIND_LABELS[rec.formKind] || 'application';
+  $('#site').textContent = host ? `For the ${kindWord} on ${host}` : '';
+  const notes = [rec.note];
+  if (rec.emptyRequiredCount > 0)
+    notes.push(
+      `${rec.emptyRequiredCount} required ${rec.emptyRequiredCount === 1 ? 'field' : 'fields'} still empty on the page.`,
+    );
+  const noteText = notes.filter(Boolean).join(' ');
+  $('#note').hidden = !noteText;
+  $('#note').textContent = noteText;
+  show(rec.letter || !rec.cv ? 'letter' : 'cv');
 }
 
 $('#tab-letter').onclick = () => state.record && show('letter');

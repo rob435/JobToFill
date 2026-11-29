@@ -11,6 +11,7 @@
     <header class="bar">
       <img src="../icons/icon32.png" alt="" width="22" height="22" />
       <h1>JobToFill</h1>
+      <span id="context-pill" class="pill context-pill" hidden></span>
       <select id="profile" aria-label="Active profile" title="Active profile" hidden></select>
     </header>
 
@@ -42,26 +43,37 @@
         checkout page, then click the JobToFill button again.
       </p>
 
-      <div class="letter-row" role="group" aria-label="Cover letter">
-        <button id="write-letter" class="letter" type="button" title="Find this job’s description and write a cover letter for it">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v.5l8 5 8-5V6H4Zm16 2.9-8 5-8-5V18h16V8.9Z"
-            />
-          </svg>
-          <span>Write cover letter</span>
+      <section id="card-picker" class="card-picker" aria-label="Payment card" hidden>
+        <span class="card-picker-label muted small">Card</span>
+        <div id="card-pills" class="card-pills" role="radiogroup" aria-label="Choose card to fill"></div>
+      </section>
+
+      <div id="job-tools-wrap" class="job-tools-wrap">
+        <button id="job-tools-toggle" class="job-tools-toggle" type="button" aria-expanded="false" aria-controls="letter-row" hidden>
+          <span>Job tools</span>
+          <span class="chev" aria-hidden="true">▸</span>
         </button>
-        <button
-          id="quick-apply"
-          class="letter"
-          type="button"
-          title="Writes the cover letter, tailors your CV and fills the whole form in one go, without asking. You still review it and press Submit."
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z" />
-          </svg>
-          <span>Quick apply</span>
-        </button>
+        <div id="letter-row" class="letter-row" role="group" aria-label="Cover letter">
+          <button id="write-letter" class="letter" type="button" title="Find this job’s description and write a cover letter for it">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 2v.5l8 5 8-5V6H4Zm16 2.9-8 5-8-5V18h16V8.9Z"
+              />
+            </svg>
+            <span>Write cover letter</span>
+          </button>
+          <button
+            id="quick-apply"
+            class="letter"
+            type="button"
+            title="Writes the cover letter, tailors your CV and fills the whole form in one go, without asking. You still review it and press Submit."
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z" />
+            </svg>
+            <span>Quick apply</span>
+          </button>
+        </div>
       </div>
       <p id="quick-status" class="note quick-status" hidden aria-live="polite"></p>
       <button
@@ -93,7 +105,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3Zm-7 9.2V16c0 2.2 3.1 4 7 4s7-1.8 7-4v-3.8l-7 3.8-7-3.8Z" />
           </svg>
-          <span>Learn from this page</span>
+          <span id="learn-label">Learn from this page</span>
+          <span id="learn-badge" class="pill learn-badge" hidden></span>
         </button>
         <button id="discover" class="tool" type="button" title="Find internships at reputable firms that keep a low profile">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -125,6 +138,7 @@
         </div>
         <p id="learn-empty" class="muted small" hidden>Nothing new to learn here. Type your answers into the form first, then try again.</p>
         <ul id="learn-list" class="learn-list"></ul>
+        <p id="learn-skipped" class="muted small" hidden></p>
         <button id="learn-save" class="primary" type="button" hidden>Save selected</button>
       </section>
 
@@ -160,6 +174,7 @@
     <script src="../lib/fields-rules.js"></script>
     <script src="../lib/fields.js"></script>
     <script src="../lib/matcher.js"></script>
+    <script src="../lib/passwords.js"></script>
     <script src="../lib/store.js"></script>
     <script src="../lib/ai.js"></script>
     <script type="module" src="popup.js"></script>

@@ -30,10 +30,11 @@ export function same(a, b) {
 export function mergeEdits(base, mine, theirs, originOf = null) {
   if (same(mine, base)) return theirs;
   if (same(theirs, base) || same(theirs, mine)) return mine;
-  if (isObject(base) && isObject(mine) && isObject(theirs)) {
+  if (isObject(mine) && isObject(theirs) && (base === undefined || isObject(base))) {
+    const b = base || {};
     const out = {};
-    for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine), ...Object.keys(base)])) {
-      const value = mergeEdits(base[key], mine[key], theirs[key], originOf);
+    for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine), ...Object.keys(b)])) {
+      const value = mergeEdits(b[key], mine[key], theirs[key], originOf);
       if (value !== undefined) out[key] = value;
     }
     return out;

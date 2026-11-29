@@ -374,3 +374,15 @@ test('countries: any spelling of the same country, never a different one', () =>
   assert.equal(pick(opts('North Korea', 'Ireland'), country('Korea')), null);
   assert.equal(pick(opts('Northern Ireland', 'Ireland'), country('Ireland')), 'Ireland');
 });
+
+test('everyday account and checkout options: phone type, contact method, titles and expiry parts', () => {
+  const p = profile();
+  p.contact.phoneType = 'Mobile';
+  assert.equal(pick(opts('Select', 'Home', 'Mobile', 'Work'), fields.resolve('phone.type', p)), 'Mobile');
+  p.contact.preferredContact = 'Email';
+  assert.equal(pick(opts('Phone', 'Email', 'Text message'), fields.resolve('contact.preference', p)), 'Email');
+  p.personal.prefix = 'Dr';
+  assert.equal(pick(opts('—', 'Mr', 'Ms', 'Mrs', 'Dr'), fields.resolve('name.prefix', p)), 'Dr');
+  assert.equal(pick(opts('01', '07', '12'), fields.val('07')), '07');
+  assert.equal(pick(opts('2028', '2029', '2030'), fields.val('2030')), '2030');
+});
