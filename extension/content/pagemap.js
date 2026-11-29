@@ -802,7 +802,8 @@
     if (!r || !r.type) {
       out.rules = { type: null, status: 'unknown' };
       // The questions a fill leaves to the AI (content/main.js pendingQuestions): no rule, nothing in it yet.
-      if (!NOT_FOR_AI.has(kind) && U.normalize(question).length >= 3 && !hasValue) out.forAi = true;
+      const aiAllowedKind = w.formKind !== 'checkout' && w.formKind !== 'account';
+      if (aiAllowedKind && !NOT_FOR_AI.has(kind) && U.normalize(question).length >= 3 && !hasValue) out.forAi = true;
     } else {
       out.rules = { type: r.type };
       if (r.index) out.rules.index = r.index;
@@ -865,15 +866,26 @@
     const win = doc.defaultView || root;
     const r = values === 'redacted' ? JTF.redact.redactor(o.profile, { files: o.files }) : null;
     const href = (win.location && win.location.href) || doc.URL || '';
+    const host = (win.location && win.location.hostname) || '';
+    const platform = platformIn(doc);
     const fields = dom().collect(doc);
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
       o.profile || null,
+      { host, url: href, title: doc.title || '', platform: platform || '' },
     );
+    const formKind =
+      (planned.context && planned.context.formKind) ||
+      (JTF.flow && JTF.flow.formKindOf
+        ? JTF.flow.formKindOf({ fields, results: planned.results, context: planned.context })
+        : planned.context && planned.context.jobContext
+          ? 'job'
+          : 'general');
     const w = {
       doc,
       win,
       values,
+      formKind,
       opts: o,
       t: (s) => (s ? (r ? r.text(s) : s).replace(FILE_NAME, '[file]') : ''),
       ident: r ? (s) => r.ident(s) : (s) => s,
@@ -955,7 +967,8 @@
       isTop: isTop(),
       hasFocus: typeof doc.hasFocus === 'function' ? doc.hasFocus() : false,
       values,
-      platform: platformIn(doc),
+      formKind,
+      platform,
       widgets: widgetsIn(doc),
       progress: w.progress.step || w.progress.text || w.progress.bar || null,
       alerts: w.alerts,
@@ -1164,6 +1177,7 @@
   /** This frame's map for the background (a CAPTCHA's frame is left out). */
   function pageMap(opts) {
     const href = location.href;
+    if (!U || !dom() || !snap()) return { url: String(href || ''), isTop: isTop(), skipped: 'unavailable' };
     if (JTF.accounts && JTF.accounts.isCaptchaFrame(href))
       return { url: snap().cleanUrl(href), isTop: isTop(), skipped: 'captcha' };
     try {

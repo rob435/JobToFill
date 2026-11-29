@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Convergence Test Harness</title>
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 24px auto; max-width: 680px; }
+      .row { margin: 12px 0; position: relative; }
+      label { display: block; font-weight: 600; margin-bottom: 4px; }
+      input[type="text"], input[type="email"], input[type="password"], select, textarea {
+        width: 100%; padding: 6px 8px; box-sizing: border-box;
+      }
+      .split { display: flex; gap: 8px; }
+      .split input { width: auto; flex: 1; }
+      ul[role="listbox"] {
+        list-style: none; margin: 2px 0 0; padding: 0; border: 1px solid #888; background: #fff;
+      }
+      ul[role="listbox"] li[role="option"] { padding: 6px 8px; cursor: pointer; }
+      ul[role="listbox"] li[role="option"]:hover { background: #eef; }
+      fieldset { margin: 16px 0; padding: 12px; border: 1px solid #ccc; }
+    </style>
+  </head>
+  <body>
+    <main id="app"></main>
+    <script>
+      const mode = new URLSearchParams(location.search).get('mode') || 'cascade';
+      const app = document.getElementById('app');
+      window.__clicked = [];
+      window.__submitted = false;
+      window.__cascadeLog = [];
+
+      if (mode === 'cascade') {
+        document.title = 'Shipping and Billing — Cascade Test';
+        app.innerHTML = `
+          <h1>Shipping and Billing</h1>
+          <form id="cascade-form">
+            <fieldset>
+              <legend>Shipping Address</legend>
+              <div class="row">
+                <label for="country">Country</label>
+                <select id="country" name="country">
+                  <option value="">-- Select country --</option>
+                  <option value="GB">United Kingdom</option>
+                  <option value="US">United States</option>
+                </select>
+              </div>
+              <div class="row">
+                <label for="state">State / Region</label>
+                <select id="state" name="state">
+                  <option value="">-- Select state --</option>
+                </select>
+              </div>
+              <div class="row">
+                <label for="city">City</label>
+                <input id="city" name="city" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="city-list" autocomplete="off" />
+                <ul id="city-list" role="listbox" hidden>
+                  <li role="option" data-val="London">London</li>
+                </ul>
+              </div>
+            </fieldset>
+            <div class="row">
+              <label>
+                <input type="checkbox" id="same-as-shipping" name="sameAsShipping" checked />
+                Billing address is the same as shipping address
+              </label>
+            </div>
+            <fieldset id="billing-section" hidden>
+              <legend>Billing Address</legend>
+              <div class="row">
+                <label for="billing-line1">Billing street address</label>
+                <input id="billing-line1" name="billing_address1" type="text" />
+              </div>
+              <div class="row">
+                <label for="billing-city">Billing city</label>
+                <input id="billing-city" name="billing_city" type="text" />
+              </div>
+              <div class="row">
+                <label for="billing-postal">Billing postal code</label>
+                <input id="billing-postal" name="billing_zip" type="text" />
+              </div>
+            </fieldset>
+          </form>
+        `;
+
+        const country = document.getElementById('country');
+        const state = document.getElementById('state');
+        const city = document.getElementById('city');
+        const cityList = document.getElementById('city-list');
+        const sameBox = document.getElementById('same-as-shipping');
+        const billingSection = document.getElementById('billing-section');
+
+        const STATES = {
+          US: ['California', 'New York', 'Texas'],
+          GB: ['England', 'Scotland', 'Wales'],
+        };
+        const CITIES = {
+          California: ['Los Angeles', 'San Francisco', 'San Diego'],
+          'New York': ['Albany', 'Buffalo', 'New York'],
+          Scotland: ['Edinburgh', 'Glasgow', 'Inverness'],
+        };
+
+        function bindCityOptions() {
+          cityList.querySelectorAll('li[role="option"]').forEach((li) => {
+            li.addEventListener('mousedown', (e) => {
+              e.preventDefault();
+              city.value = li.textContent.trim();
+              cityList.hidden = true;
+              city.setAttribute('aria-expanded', 'false');
+              city.dispatchEvent(new Event('input', { bubbles: true }));
+              city.dispatchEvent(new Event('change', { bubbles: true }));
+              window.__cascadeLog.push('city:' + city.value);
+            });
+          });
+        }
+        bindCityOptions();
+
+        city.addEventListener('focus', () => {
+          cityList.hidden = false;
+          city.setAttribute('aria-expanded', 'true');
+        });
+        city.addEventListener('click', () => {
+          cityList.hidden = false;
+          city.setAttribute('aria-expanded', 'true');
+        });
+        city.addEventListener('blur', () => {
+          setTimeout(() => {
+            cityList.hidden = true;
+            city.setAttribute('aria-expanded', 'false');
+          }, 80);
+        });
+
+        country.addEventListener('change', () => {
+          window.__cascadeLog.push('country:' + country.value);
+          state.innerHTML = '<option value="">-- Loading --</option>';
+          setTimeout(() => {
+            const list = STATES[country.value] || [];
+            state.innerHTML =
+              '<option value="">-- Select state --</option>' +
+              list.map((s) => `<option value="${s}">${s}</option>`).join('');
+            window.__cascadeLog.push('states-loaded:' + list.length);
+          }, 110);
+        });
+
+        state.addEventListener('change', () => {
+          window.__cascadeLog.push('state:' + state.value);
+          city.value = '';
+          setTimeout(() => {
+            const list = CITIES[state.value] || [];
+            cityList.innerHTML = list.map((c) => `<li role="option" data-val="${c}">${c}</li>`).join('');
+            bindCityOptions();
+            window.__cascadeLog.push('cities-loaded:' + list.length);
+          }, 110);
+        });
+
+        sameBox.addEventListener('change', () => {
+          billingSection.hidden = sameBox.checked;
+          window.__cascadeLog.push('sameAsShipping:' + sameBox.checked);
+        });
+      } else if (mode === 'checkout') {
+        document.title = 'Checkout — Acme Store';
+        app.innerHTML = `
+          <h1>Checkout</h1>
+          <p>Order summary — Subtotal $49.00 · Total $49.00</p>
+          <form id="checkout-form">
+            <div class="row">
+              <label for="co-email">Email</label>
+              <input id="co-email" name="email" type="email" autocomplete="email" />
+            </div>
+            <div class="row">
+              <label for="co-name">Full name</label>
+              <input id="co-name" name="name" type="text" autocomplete="name" />
+            </div>
+            <div class="row">
+              <label for="co-country">Shipping country</label>
+              <select id="co-country" name="country">
+                <option value="">-- Choose country --</option>
+                <option value="GB">United Kingdom</option>
+                <option value="US">United States</option>
+              </select>
+            </div>
+            <div id="card-wrap" style="display: none; margin: 16px 0; border: 1px solid #ddd; padding: 8px;">
+              <h2>Payment method</h2>
+              <iframe id="card-frame" src="/convergence.html?mode=card-frame" style="width: 100%; height: 340px; border: 0;"></iframe>
+            </div>
+            <iframe id="blank-ad" src="about:blank" style="width: 1px; height: 1px; border: 0;"></iframe>
+            <div class="row">
+              <button type="button" id="btn-continue">Continue to payment</button>
+              <button type="submit" id="btn-pay">Pay now $49.00</button>
+            </div>
+          </form>
+        `;
+        const coCountry = document.getElementById('co-country');
+        const cardWrap = document.getElementById('card-wrap');
+        coCountry.addEventListener('change', () => {
+          if (coCountry.value) {
+            setTimeout(() => {
+              cardWrap.style.display = 'block';
+              window.__cascadeLog.push('card-frame-revealed');
+            }, 60);
+          }
+        });
+        document.getElementById('btn-continue').addEventListener('click', () => window.__clicked.push('btn-continue'));
+        document.getElementById('btn-pay').addEventListener('click', (e) => {
+          e.preventDefault();
+          window.__clicked.push('btn-pay');
+          window.__submitted = true;
+        });
+        document.getElementById('checkout-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          window.__submitted = true;
+        });
+      } else if (mode === 'card-frame') {
+        document.title = 'Card Payment';
+        app.innerHTML = `
+          <form id="card-form">
+            <div class="row">
+              <label for="cc-name">Name on card</label>
+              <input id="cc-name" name="ccname" type="text" autocomplete="cc-name" />
+            </div>
+            <div class="row">
+              <label for="cc-num">Card number</label>
+              <input id="cc-num" name="cardnumber" type="text" autocomplete="cc-number" />
+            </div>
+            <div class="row">
+              <label for="cc-exp">Expiration date</label>
+              <input id="cc-exp" name="cc-exp" type="text" autocomplete="cc-exp" placeholder="MM/YY" />
+            </div>
+            <div class="row">
+              <label for="cc-cvc">Security code (CVC)</label>
+              <input id="cc-cvc" name="cvc" type="text" autocomplete="cc-csc" />
+            </div>
+            <div class="row">
+              <label for="cc-zip">Billing postal code</label>
+              <input id="cc-zip" name="billing_postal" type="text" autocomplete="postal-code" />
+            </div>
+          </form>
+        `;
+      } else if (mode === 'amex-split') {
+        document.title = 'Checkout — Amex Card';
+        app.innerHTML = `
+          <h1>Checkout</h1>
+          <p>Order summary: Total $120.00</p>
+          <form id="amex-form">
+            <fieldset>
+              <legend>Card number</legend>
+              <div class="split">
+                <input id="cc-p1" name="cc1" type="text" maxlength="4" aria-label="Card number part 1" />
+                <input id="cc-p2" name="cc2" type="text" maxlength="6" aria-label="Card number part 2" />
+                <input id="cc-p3" name="cc3" type="text" maxlength="5" aria-label="Card number part 3" />
+              </div>
+            </fieldset>
+            <div class="row">
+              <label for="amex-cvc">Security code</label>
+              <input id="amex-cvc" name="cvc" type="text" autocomplete="cc-csc" maxlength="4" />
+            </div>
+            <button type="submit" id="btn-amex-pay">Complete purchase</button>
+          </form>
+        `;
+        document.getElementById('amex-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          window.__submitted = true;
+        });
+      } else if (mode === 'nonjob-signup' || mode === 'nonjob-login') {
+        const isSignup = mode === 'nonjob-signup';
+        document.title = isSignup ? 'Create your account — WidgetCloud' : 'Sign in — WidgetCloud';
+        app.innerHTML = `
+          <h1>${isSignup ? 'Create your WidgetCloud account' : 'Sign in to WidgetCloud'}</h1>
+          <form id="acct-form">
+            <div class="row">
+              <label for="acct-email">Email address</label>
+              <input id="acct-email" name="email" type="email" autocomplete="email" required />
+            </div>
+            <div class="row">
+              <label for="acct-pw">Password</label>
+              <input id="acct-pw" name="password" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" required />
+            </div>
+            ${
+              isSignup
+                ? `<div class="row">
+                     <label for="acct-pw2">Confirm password</label>
+                     <input id="acct-pw2" name="confirmPassword" type="password" autocomplete="new-password" required />
+                   </div>`
+                : ''
+            }
+            <button type="submit" id="acct-submit">${isSignup ? 'Create account' : 'Sign in'}</button>
+          </form>
+        `;
+        document.getElementById('acct-submit').addEventListener('click', (e) => {
+          e.preventDefault();
+          window.__clicked.push('acct-submit');
+          window.__submitted = true;
+        });
+        document.getElementById('acct-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          window.__submitted = true;
+        });
+      } else if (mode === 'learn-required') {
+        document.title = 'Member Registration — Acme Community';
+        app.innerHTML = `
+          <h1>Member Registration</h1>
+          <form id="learn-form">
+            <div class="row">
+              <label for="first">First name</label>
+              <input id="first" name="first_name" type="text" autocomplete="given-name" />
+            </div>
+            <div class="row">
+              <label for="last">Last name</label>
+              <input id="last" name="last_name" type="text" autocomplete="family-name" />
+            </div>
+            <div class="row">
+              <label for="email">Email</label>
+              <input id="email" name="email" type="email" autocomplete="email" />
+            </div>
+            <div class="row">
+              <label for="city">City</label>
+              <input id="city" name="city" type="text" />
+            </div>
+            <div class="row">
+              <label for="twitter">Twitter / X profile</label>
+              <input id="twitter" name="twitter" type="text" />
+            </div>
+            <div class="row">
+              <label for="fav-editor">What is your favourite code editor?</label>
+              <input id="fav-editor" name="fav_editor" type="text" />
+            </div>
+            <div class="row">
+              <label for="why-acme">Why do you want to join Acme?</label>
+              <textarea id="why-acme" name="why_acme"></textarea>
+            </div>
+            <div class="row">
+              <label for="secret-pw">Password</label>
+              <input id="secret-pw" name="password" type="password" />
+            </div>
+            <div class="row">
+              <label for="secret-otp">One-time verification code</label>
+              <input id="secret-otp" name="otp" type="text" autocomplete="one-time-code" />
+            </div>
+            <div class="row">
+              <label for="secret-cc">Card number</label>
+              <input id="secret-cc" name="cc" type="text" autocomplete="cc-number" />
+            </div>
+            <div style="height: 1200px"></div>
+            <div class="row">
+              <label for="req-1">Emergency contact name *</label>
+              <input id="req-1" name="emergency_contact" type="text" required />
+            </div>
+            <div class="row">
+              <label for="req-2">Dietary requirements *</label>
+              <input id="req-2" name="dietary" type="text" required />
+            </div>
+          </form>
+        `;
+      }
+    </script>
+  </body>
+</html>

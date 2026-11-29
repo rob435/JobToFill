@@ -8,6 +8,7 @@
   if (root.__jtf) return;
   const JTF = root.JTF;
   const U = JTF.util;
+  const nativeHighlight = JTF.fill && JTF.fill.highlight;
 
   // history: what fills and the AI's answers changed since the last Undo, each field once (see remember);
   // pending: the questions left empty for the AI, by an id never given to another (see pendingQuestions), and
@@ -36,6 +37,12 @@
     options: new WeakMap(),
     several: new WeakSet(),
     peeked: new WeakSet(),
+    // Post-fill manual edits tracked in memory only (zero silent writes to storage).
+    userEdits: new Map(),
+    filledValues: new WeakMap(),
+    filling: false,
+    editsStop: null,
+    requiredCursor: 0,
   };
 
   // This copy of the script's own mark on the ids it hands out: one injected after the page changed doesn't reuse
@@ -99,6 +106,11 @@
       );
   }
 
+  // Defensive fallback for "Same as shipping" toggle when running before W1 rules merge.
+  const SAME_AS_SHIPPING_POS =
+    /\b(same as (?:my |the )?(?:shipping|delivery)|use (?:my |the )?(?:shipping|delivery) address as billing|billing (?:and shipping|address is the same as (?:shipping|delivery)))\b/i;
+  const SAME_AS_SHIPPING_INV = /\b(different billing address|use a different billing|bill to a different)\b/i;
+
   function scan(profile) {
     const fields = JTF.dom.collect(document);
     // A closed list read before is known by its options from now on, as a <select> is.
@@ -107,44 +119,89 @@
       if (!f.desc.options && state.options.has(f.el)) f.desc.options = state.options.get(f.el);
       if (state.several.has(f.el)) f.desc.multiple = true;
     }
+    const planOpts = { host: location.hostname, url: location.href, title: document.title || '' };
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
       profile,
+      planOpts,
     );
+    // Pre-merge fallback for billing.sameAsShipping toggles (dormant once W1 defines the rule).
+    if (!JTF.fields.DEFS['billing.sameAsShipping']) {
+      fields.forEach((f, i) => {
+        const r = planned.results[i];
+        if ((r && r.type) || (f.kind !== 'checkbox' && f.kind !== 'radio')) return;
+        const q = JTF.matcher.questionText(f.desc);
+        if (SAME_AS_SHIPPING_INV.test(q))
+          planned.results[i] = { type: 'billing.sameAsShipping', inverted: true, source: 'rule', score: 1 };
+        else if (SAME_AS_SHIPPING_POS.test(q))
+          planned.results[i] = { type: 'billing.sameAsShipping', inverted: false, source: 'rule', score: 1 };
+      });
+    }
     splitBoxes(fields, planned.results);
-    // A follow-up box knows the list it follows ("Please specify" after "How did you hear about us?").
-    for (const r of planned.results) if (r && r.follows != null) r.followsField = fields[r.follows];
+    // A follow-up box knows the list it follows; a confirm box knows the primary field it mirrors.
+    for (let i = 0; i < planned.results.length; i++) {
+      const r = planned.results[i];
+      if (!r) continue;
+      if (r.follows != null) r.followsField = fields[r.follows];
+      if (r.mirrorOf != null && fields[r.mirrorOf]) {
+        r.mirrorField = fields[r.mirrorOf];
+      } else if (r.type === 'account.passwordConfirm') {
+        for (let j = i - 1; j >= 0; j--) {
+          if (
+            planned.results[j] &&
+            planned.results[j].type === 'account.password' &&
+            fields[j].el.form === fields[i].el.form
+          ) {
+            r.mirrorOf = j;
+            r.mirrorField = fields[j];
+            break;
+          }
+        }
+      }
+    }
+    if (!planned.context.formKind && JTF.flow && JTF.flow.formKindOf)
+      planned.context.formKind = JTF.flow.formKindOf({ fields, results: planned.results, context: planned.context });
     return { fields, results: planned.results, context: planned.context };
   }
 
   // Numbers written over several short boxes, by what the first box asks for.
   const PHONE_PART = /^phone(\.national)?$/;
-  const SPLIT_FAMILIES = [PHONE_PART, /^cc\.number$/, /^address\.postalCode$/];
+  const CC_PART = /^cc\.number$/;
+  const SPLIT_FAMILIES = [PHONE_PART, CC_PART, /^address\.postalCode$/];
   const SHORT_BOXES = new Set(['text', 'tel', 'number']);
 
   // A part that is one piece of a date (month, year…); a phone's "whole" or "national" says which number, not a piece.
   const datePart = (r) => !!r.part && r.part !== 'whole' && r.part !== 'national';
 
-  /** Do two boxes sit in the same small row: a common ancestor within three levels of both? */
+  const parentShadow = (n) =>
+    n ? n.assignedSlot || n.parentElement || (n.parentNode && n.parentNode.host) || null : null;
+
+  /** Do two boxes sit in the same small row: a common ancestor within three levels of both (crossing shadow roots)? */
   function sameRow(a, b) {
-    for (let x = a.parentElement, i = 0; x && i < 3; x = x.parentElement, i++) {
-      if (!x.contains(b)) continue;
-      for (let y = b.parentElement, j = 0; y && j < 3; y = y.parentElement, j++) if (y === x) return true;
+    const contains = (box, el) =>
+      JTF.flow && JTF.flow.containsAcrossShadow ? JTF.flow.containsAcrossShadow(box, el) : box.contains(el);
+    for (let x = parentShadow(a), i = 0; x && i < 3; x = parentShadow(x), i++) {
+      if (!contains(x, b)) continue;
+      for (let y = parentShadow(b), j = 0; y && j < 3; y = parentShadow(y), j++) if (y === x) return true;
       return false;
     }
     return false;
   }
 
   /**
-   * A number split over short boxes in one row: "(___) ___-____" for a US phone, a card number in fours, a ZIP code
-   * and its +4. The first box is recognised, the next are short boxes beside it that ask for nothing else (or for
-   * part of the same: "Prefix" in a phone row); each gets `segment`: its place and every box's length.
+   * A number split over short boxes in one row: "(___) ___-____" for a US phone, a card number in fours (or Amex
+   * 4-6-5), a ZIP code and its +4. The first box is recognised, the next are short boxes beside it that ask for
+   * nothing else (or for part of the same: "Prefix" in a phone row); each gets `segment`: its place and every box's
+   * length.
    */
   function splitBoxes(fields, results) {
     for (let i = 0; i < fields.length; i++) {
       const r = results[i];
       const family = r && r.type && !datePart(r) && SPLIT_FAMILIES.find((re) => re.test(r.type));
-      const short = (k) => SHORT_BOXES.has(fields[k].kind) && fields[k].el.maxLength > 0 && fields[k].el.maxLength <= 5;
+      // Amex cards split into 4-6-5 boxes, so card splits allow maxLength up to 6.
+      const maxLen = family === CC_PART ? 6 : 5;
+      const short = (k) =>
+        SHORT_BOXES.has(fields[k].kind) && fields[k].el.maxLength > 0 && fields[k].el.maxLength <= maxLen;
       if (!family || !short(i)) continue;
       // A box beside it with no label of its own is part of the same answer, whatever its screen-reader name makes
       // it look like ("Prefix", the middle three digits of a US number, reads like Mr or Ms).
@@ -245,8 +302,8 @@
     return '';
   }
 
-  // Sites choose these for you (Workday, from where your connection seems to be): one that isn't yours is put right.
-  const CORRECTED = new Set(['address.country', 'phone.countryCode']);
+  // Sites choose these for you (Workday, Shopify, WooCommerce): one that isn't yours is put right.
+  const CORRECTED = new Set(['address.country', 'billing.country', 'billing.sameAsShipping', 'phone.countryCode']);
 
   function labelFor(field, r) {
     if (r && r.type === 'custom') return U.cleanLabel(JTF.matcher.questionText(field.desc), 60);
@@ -438,30 +495,140 @@
     return !!name && U.normalize(text).includes(name);
   }
 
-  /** Wait until the page stops changing (an uploaded CV being parsed), for at most `max` ms. */
-  function settle(max = 2500, quiet = 500) {
-    return new Promise((resolve) => {
-      let timer = null;
-      let cap = null;
-      const observer = new MutationObserver(() => {
-        clearTimeout(timer);
-        timer = setTimeout(done, quiet);
-      });
-      function done() {
-        observer.disconnect();
-        clearTimeout(timer);
-        clearTimeout(cap);
-        resolve();
+  // Form/control elements and alert containers whose DOM or visibility changes matter to convergence.
+  const FORM_MUTATION_SEL =
+    'input, select, textarea, option, optgroup, fieldset, form, iframe, [role="combobox"], [role="listbox"], [role="option"], [role="radio"], [role="checkbox"], [role="textbox"], [contenteditable], [role="alert"], [aria-live]';
+  const STRUCTURAL_ATTRS = [
+    'hidden',
+    'disabled',
+    'readonly',
+    'aria-hidden',
+    'aria-expanded',
+    'aria-invalid',
+    'class',
+    'style',
+  ];
+
+  function isOwnUiNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.localName === 'jobtofill-ui' || node.hasAttribute('data-jtf-ui')) return true;
+    return JTF.flow && JTF.flow.closestAcrossShadow
+      ? !!JTF.flow.closestAcrossShadow(node, '[data-jtf-ui], jobtofill-ui')
+      : !!node.closest('[data-jtf-ui], jobtofill-ui');
+  }
+
+  function isFormRelevant(node) {
+    if (!node || node.nodeType !== 1 || isOwnUiNode(node)) return false;
+    return node.matches(FORM_MUTATION_SEL) || !!node.querySelector(FORM_MUTATION_SEL);
+  }
+
+  /**
+   * Observe structural DOM and form-control mutations while a fill runs, ignoring JobToFill's own overlays/highlights
+   * and unrelated class/style animations outside form subtrees. Provides a 0ms fast path when no structural change
+   * occurred.
+   */
+  function createStructuralWatcher(initialFields) {
+    let dirty = false;
+    let listeners = [];
+    const observed = new Set();
+    const recordRelevant = (m) => {
+      if (isOwnUiNode(m.target)) return false;
+      if (m.type === 'childList') {
+        for (const n of m.addedNodes) if (isFormRelevant(n)) return true;
+        for (const n of m.removedNodes) if (isFormRelevant(n)) return true;
+        // Adding/removing text inside an error/alert/option element also matters.
+        if (
+          m.target &&
+          m.target.nodeType === 1 &&
+          m.target.matches('[role="alert"], [aria-live], .error, [class*="error" i], select, option')
+        )
+          return true;
+        return false;
       }
-      observer.observe(document.documentElement, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        characterData: true,
-      });
-      timer = setTimeout(done, quiet);
-      cap = setTimeout(done, max);
+      if (m.type === 'attributes') {
+        if (m.attributeName === 'style' && m.target && m.target.hasAttribute && m.target.hasAttribute('data-jtf-hl'))
+          return false;
+        if (m.attributeName === 'aria-invalid') return true;
+        return isFormRelevant(m.target);
+      }
+      return false;
+    };
+    const observer = new MutationObserver((records) => {
+      if (!records.some(recordRelevant)) return;
+      dirty = true;
+      const notify = listeners;
+      for (const fn of notify) fn();
     });
+    const opts = { childList: true, subtree: true, attributes: true, attributeFilter: STRUCTURAL_ATTRS };
+    const watchRoot = (r) => {
+      if (!r || observed.has(r)) return;
+      observed.add(r);
+      try {
+        observer.observe(r, opts);
+      } catch (err) {
+        /* detached root */
+      }
+    };
+    watchRoot(document.documentElement);
+    for (const f of initialFields || []) {
+      const r = f && f.el && f.el.getRootNode && f.el.getRootNode();
+      if (r && r !== document) watchRoot(r);
+    }
+    return {
+      watchFields(list) {
+        for (const f of list || []) {
+          const r = f && f.el && f.el.getRootNode && f.el.getRootNode();
+          if (r && r !== document) watchRoot(r);
+        }
+      },
+      isDirty: () => dirty,
+      reset() {
+        dirty = false;
+      },
+      /**
+       * Wait for structural quiet. Returns immediately (0ms) when !dirty and neither initialWait nor force is set.
+       * When waiting on an async cascade (!dirty yet, initialWait > 0), wakes as soon as a structural mutation arrives
+       * and settles for `quiet` ms (or exits after `initialWait` ms if nothing changes).
+       */
+      settle(max = 900, quiet = 80, { initialWait = 0, minWait = 0, force = false } = {}) {
+        if (!dirty && !force && !initialWait && !minWait) return Promise.resolve(false);
+        return new Promise((resolve) => {
+          let saw = dirty;
+          let timer = null;
+          let cap = null;
+          const started = Date.now();
+          const finish = () => {
+            listeners = listeners.filter((fn) => fn !== onMutation);
+            clearTimeout(timer);
+            clearTimeout(cap);
+            dirty = false;
+            resolve(saw);
+          };
+          const arm = (delay) => {
+            clearTimeout(timer);
+            const remain = minWait ? Math.max(delay, minWait - (Date.now() - started)) : delay;
+            timer = setTimeout(finish, Math.max(0, remain));
+          };
+          const onMutation = () => {
+            saw = true;
+            arm(quiet);
+          };
+          listeners.push(onMutation);
+          arm(saw ? quiet : initialWait || minWait || quiet);
+          cap = setTimeout(finish, max);
+        });
+      },
+      disconnect() {
+        listeners = [];
+        observer.disconnect();
+      },
+    };
+  }
+
+  /** Wait until form-relevant DOM stops changing (used outside an active watcher, e.g. settleFirst / CV parse). */
+  function settle(max = 2500, quiet = 500) {
+    const w = createStructuralWatcher([]);
+    return w.settle(max, quiet, { force: true }).finally(() => w.disconnect());
   }
 
   /**
@@ -521,24 +688,222 @@
    * next link not on the page yet; any other, nothing (null).
    */
   function linkOnce(field, v, question) {
+    const all =
+      JTF.flow && JTF.flow.queryAllDeep
+        ? JTF.flow.queryAllDeep(document, 'input:not([type="hidden"]), textarea')
+        : Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea'));
     const taken = new Set(
-      Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea'))
-        .filter((b) => b !== field.el && b.value && JTF.dom.isVisible(b))
-        .map((b) => JTF.fields.linkKey(b.value)),
+      all.filter((b) => b !== field.el && b.value && JTF.dom.isVisible(b)).map((b) => JTF.fields.linkKey(b.value)),
     );
     return taken.has(JTF.fields.linkKey(v.text)) ? JTF.fields.nextLink(state.profile, taken, question) : v;
+  }
+
+  /** Apply highlight outlines in a single batch when W2's highlightBatch is available, tagging [data-jtf-hl]. */
+  function applyHighlights(els, how, settings) {
+    if ((settings && settings.highlight === false) || !els || !els.length) return;
+    const unique = [...new Set(els.filter((el) => el && el.isConnected))];
+    if (!unique.length) return;
+    if (!how && typeof JTF.fill.highlightBatch === 'function') {
+      JTF.fill.highlightBatch(unique, true);
+      return;
+    }
+    for (const el of unique) {
+      if (el.setAttribute) el.setAttribute('data-jtf-hl', '1');
+      JTF.fill.highlight(el, how);
+    }
+  }
+
+  /** Count visible unfilled required fields on the page (never inside CAPTCHAs). */
+  function countEmptyRequired(fields) {
+    return (fields || []).filter((f) => JTF.dom.isRequired(f) && !JTF.flow.inCaptcha(f.el) && !JTF.fill.hasValue(f))
+      .length;
+  }
+
+  /** Is this control a sensitive input that passive edit tracking and Learn must never capture? */
+  function isSensitiveControl(el) {
+    if (!el || el.nodeType !== 1) return true;
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'password' || type === 'file' || type === 'hidden') return true;
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (/\b(cc-|current-password|new-password|one-time-code)\b/.test(ac)) return true;
+    if (isOwnUiNode(el) || JTF.flow.inCaptcha(el)) return true;
+    return false;
+  }
+
+  /** Lightweight delegating change/blur listeners tracking manual post-fill edits in memory only. */
+  function attachEditTracker() {
+    if (state.editsStop) return;
+    const record = (e) => {
+      if (state.filling) return;
+      const el = (e.composedPath && e.composedPath()[0]) || e.target;
+      if (!el || el.nodeType !== 1 || !/^(input|select|textarea)$/.test(el.localName)) return;
+      if (isSensitiveControl(el)) return;
+      const val =
+        el.localName === 'select'
+          ? (el.options[el.selectedIndex] && el.options[el.selectedIndex].text) || el.value || ''
+          : el.type === 'checkbox' || el.type === 'radio'
+            ? el.checked
+              ? el.value || 'on'
+              : ''
+            : String(el.value || '').trim();
+      const prevFilled = state.filledValues.get(el);
+      const prevAi = state.aiFilled.get(el);
+      if (!val || val === prevFilled || val === prevAi) state.userEdits.delete(el);
+      else state.userEdits.set(el, { at: Date.now() });
+    };
+    const cleanup = () => {
+      document.removeEventListener('change', record, true);
+      document.removeEventListener('blur', record, true);
+      window.removeEventListener('pagehide', cleanup);
+      if (state.editsStop === cleanup) state.editsStop = null;
+    };
+    document.addEventListener('change', record, true);
+    document.addEventListener('blur', record, true);
+    window.addEventListener('pagehide', cleanup);
+    state.editsStop = cleanup;
+  }
+
+  /** Number of live, non-sensitive manual post-fill edits detected on this page (zero storage writes). */
+  function countPendingEdits() {
+    let n = 0;
+    for (const [el] of state.userEdits) {
+      if (!el || !el.isConnected || isSensitiveControl(el)) {
+        state.userEdits.delete(el);
+        continue;
+      }
+      const val =
+        el.localName === 'select'
+          ? (el.options[el.selectedIndex] && el.options[el.selectedIndex].text) || el.value || ''
+          : el.type === 'checkbox' || el.type === 'radio'
+            ? el.checked
+              ? el.value || 'on'
+              : ''
+            : String(el.value || '').trim();
+      if (!val || val === state.filledValues.get(el)) {
+        state.userEdits.delete(el);
+        continue;
+      }
+      n++;
+    }
+    return n;
   }
 
   /** Fill the page; what it changed joins what Undo takes back, even when it stops part-way with an error. */
   async function fill(payload) {
     const history = [];
+    state.filling = true;
     try {
       return await fillPage(payload, history);
     } finally {
+      state.filling = false;
       remember(history);
       if (state.leave) state.leave();
       state.leave = null;
+      attachEditTracker();
     }
+  }
+
+  // Priority cascade triggers filled in Pass 0 before dependent fields.
+  const PASS0_TYPES = new Set(['billing.sameAsShipping', 'address.country', 'billing.country']);
+  // Field types whose changes invalidate dependent options/fields and trigger another convergence round.
+  const CASCADE_TYPES = new Set([
+    'billing.sameAsShipping',
+    'address.country',
+    'billing.country',
+    'address.state',
+    'billing.state',
+    'edu.country',
+    'edu.degree',
+  ]);
+  const MAX_ROUNDS = 4;
+  const CONVERGENCE_BUDGET_MS = 4500;
+  const MAX_ATTEMPTS = 2;
+  const CHROME_SKIP = 'nav, [role="navigation"], [role="search"], [data-automation-id="utilityButtonBar"]';
+
+  const isChromeControl = (el) => {
+    if (!el || !JTF.dom.isVisible(el)) return true;
+    return JTF.flow && JTF.flow.closestAcrossShadow
+      ? !!JTF.flow.closestAcrossShadow(el, CHROME_SKIP)
+      : !!el.closest(CHROME_SKIP);
+  };
+
+  /**
+   * Clear stale cached options, peek marks, oscillation counts and unsettled outcomes on fields that depend on a
+   * cascade trigger that just changed (e.g. Country changing US -> UK invalidates State/City/Phone Code comboboxes).
+   */
+  function invalidateDependents(changedField, changedResult, allFields, allResults, attempts, done) {
+    const type = (changedResult && changedResult.type) || null;
+    const scope = (changedResult && changedResult.sectionScope) || 'default';
+    const form = (changedField && changedField.el && changedField.el.form) || null;
+    const invalidated = [];
+    for (let i = 0; i < allFields.length; i++) {
+      const f = allFields[i];
+      if (!f || f.el === changedField.el) continue;
+      if (form && f.el.form && f.el.form !== form) continue;
+      const r = allResults[i];
+      const dt = (r && r.type) || null;
+      const ds = (r && r.sectionScope) || 'default';
+      let dep;
+      if (type === 'billing.sameAsShipping') {
+        dep = ds === 'billing' || (!!dt && dt.startsWith('billing.')) || !JTF.fill.hasValue(f);
+      } else if (type === 'address.country') {
+        dep =
+          (ds === scope || ds === 'default') &&
+          (/^(address\.(state|city|postalCode)|phone(\.countryCode)?)$/.test(dt || '') ||
+            (!dt && (LIST_KINDS.has(f.kind) || f.kind === 'select')));
+      } else if (type === 'billing.country') {
+        dep =
+          (ds === 'billing' || ds === scope) &&
+          (/^((billing|address)\.(state|city|postalCode))$/.test(dt || '') ||
+            (!dt && (LIST_KINDS.has(f.kind) || f.kind === 'select')));
+      } else if (type === 'address.state' || type === 'billing.state') {
+        dep =
+          (ds === scope || ds === 'default') &&
+          (/^((billing|address)\.(city|postalCode))$/.test(dt || '') ||
+            (!dt && (LIST_KINDS.has(f.kind) || f.kind === 'select')));
+      } else if (type === 'edu.country') {
+        dep =
+          /^edu\.(school|location|degree|field)$/.test(dt || '') ||
+          (!dt && (LIST_KINDS.has(f.kind) || f.kind === 'select'));
+      } else if (type === 'edu.degree') {
+        dep = dt === 'edu.field' || (!dt && (LIST_KINDS.has(f.kind) || f.kind === 'select'));
+      } else {
+        dep = (LIST_KINDS.has(f.kind) || f.kind === 'select') && !JTF.fill.hasValue(f);
+      }
+      if (!dep) continue;
+      state.options.delete(f.el);
+      state.peeked.delete(f.el);
+      if (attempts) attempts.delete(f.el);
+      const o = state.outcomes.get(f.el);
+      if (o && (!/^(filled|kept)$/.test(o.state) || !JTF.fill.hasValue(f))) {
+        state.outcomes.delete(f.el);
+        if (done) done.delete(f.el);
+      }
+      invalidated.push(f);
+    }
+    return invalidated;
+  }
+
+  /** Set a checkbox to `wantChecked` (including unticking "Same as shipping" when a separate billing address is set). */
+  function setCheckboxState(field, wantChecked, history) {
+    const el = field.el;
+    const nowChecked =
+      el.localName === 'input'
+        ? !!el.checked
+        : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
+    if (nowChecked === wantChecked) return { status: 'skipped', reason: 'has value' };
+    history.push({ el, kind: 'checkbox', prev: nowChecked });
+    el.click();
+    const after =
+      el.localName === 'input'
+        ? !!el.checked
+        : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
+    if (after !== wantChecked && el.localName === 'input') {
+      el.checked = wantChecked;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return { status: 'filled', target: el };
   }
 
   async function fillPage(payload, history) {
@@ -561,22 +926,28 @@
         outcomes: new WeakMap(),
         ruled: true,
       });
-    let scanned = await scanWhenDrawn(profile);
+    let currentScan = await scanWhenDrawn(profile);
+    const readyAt = Date.now();
     // Room for each of your education and job entries first: a section's own "Add" (Workday's My Experience starts
     // with none), then the page is read again.
-    if (!payload.only && scanned.context.jobContext && (await JTF.flow.addEntries(profile, () => scan(profile)))) {
+    if (!payload.only && currentScan.context.jobContext && (await JTF.flow.addEntries(profile, () => scan(profile)))) {
       await settle(1500, 300);
-      scanned = scan(profile);
+      currentScan = scan(profile);
     }
-    const { fields, results, context } = scanned;
+    const { fields, results, context } = currentScan;
     context.jobLocation = jobLocation(payload);
     const hosts = { applicationHosts: payload.applicationHosts };
-    const page = JTF.flow.analyze({ fields, results }, hosts);
+    const page = JTF.flow.analyze({ fields, results, context }, hosts);
     // A step of nothing the rules know, on an application's address (iCIMS's "Job Specific Questions"): its questions
     // are the job's, for the AI.
-    if (page.byAddress) context.jobContext = true;
-    // On a pure sign-up page in an account flow, the sign-up form's own terms box is part of creating the account.
-    const accountTerms = !!payload.accountFlow && page.kind === 'signup' && page.pure;
+    if (page.byAddress) {
+      context.jobContext = true;
+      context.formKind = 'job';
+    }
+    const formKind = context.formKind || page.formKind || (context.jobContext ? 'job' : 'general');
+    context.formKind = formKind;
+    // On a pure job-portal sign-up page in an account flow, the sign-up form's own terms box is part of creating the account.
+    const accountTerms = !!payload.accountFlow && page.kind === 'signup' && page.pure && page.jobPortal;
 
     // A username box alone needs nothing more; password and card boxes ask the background for theirs.
     const needs = {
@@ -590,6 +961,7 @@
         type: 'jtf:secrets',
         password: needs.password ? (context.signup ? 'signup' : 'login') : null,
         card: needs.card,
+        cardId: payload.cardId || null,
         // What the sign-up page says its password must be, so a new one fits it.
         rules: needs.password && context.signup ? passwordRules(fields, results) : null,
         portal: JTF.flow.portal(),
@@ -603,7 +975,11 @@
       host: location.hostname,
       title: document.title,
       top: isTop(),
+      readyAt,
       jobContext: context.jobContext,
+      formKind,
+      cascadeChanged: false,
+      hasIframes: document.querySelectorAll('iframe').length > 0,
       detected: 0,
       filled: 0,
       skipped: 0,
@@ -620,489 +996,761 @@
       wantsLetter: false,
       passwordSource: (secrets && secrets.credential && secrets.credential.source) || null,
     };
-    // Attaching a cover letter fills just those fields, replacing whatever is in them.
+    const watcher = createStructuralWatcher(fields);
+    const hlFilled = [];
+    const noteFilledHighlight = (el) => {
+      if (!el) return;
+      if (settings.highlight !== false && JTF.fill.highlight !== nativeHighlight) {
+        if (el.setAttribute) el.setAttribute('data-jtf-hl', '1');
+        JTF.fill.highlight(el);
+      } else {
+        hlFilled.push(el);
+      }
+    };
     const only = payload.only ? new Set(payload.only) : null;
-    // Quick apply: `hold` leaves the CV and letter for later (they are still being written); `replace` puts
-    // the tailored ones in place of whatever an earlier fill or the person attached.
     const hold = payload.hold ? new Set(payload.hold) : null;
     const replace = payload.replace ? new Set(payload.replace) : null;
-    // A document asked for anew by this fill (the letter Quick apply or the studio just wrote, a tailored CV).
     const askedAnew = (t) => !!((payload.force && only && only.has(t)) || (replace && replace.has(t)));
-    // The documents put in before the page sent itself away to read them (iCIMS's résumé box): never a second time.
     const attachedBefore = new Set(payload.attached || []);
-    // What this fill puts in; an upload that sends the page away stops the fill (see leaveWatch).
     const attached = new Set();
     const leave = leaveWatch(attached);
     const docCache = {};
-    // What the fill decides with besides the page: the passwords and cards it was given, and whether it ticks
-    // acknowledgements (a sign-up page's own terms box, in an account flow).
     const extra = { secrets, consents: !!settings.consents || accountTerms };
     const valueFor = async (field, r, def) => {
       if (def && def.file) return documentValue(r.type, payload, docCache);
       return JTF.fields.resolve(r.type, profile, JTF.decide.contextOf(field.desc, r, context, extra));
     };
-    // Files first: sites like Breezy and Lever read an uploaded CV and rewrite the form, which would
-    // wipe answers filled before it. The rest is filled once the page has settled.
-    const order = fields.map((f, i) => i).sort((a, b) => (fields[b].kind === 'file') - (fields[a].kind === 'file'));
-    let uploaded = false;
-    let settled = false;
 
-    // Upload tiles that make their file box only once "Upload from Device" is chosen (SuccessFactors): first too.
-    const tiles = JTF.fill.uploadTriggers(document).map((tile) => ({ tile, r: JTF.matcher.classify(tile.desc) }));
-    // The uploads the form has, by type: your letter goes into your CV's upload only when the form has no letter upload.
-    const uploadTypes = new Set(
-      [...results, ...tiles.map((t) => t.r)]
-        .filter((r) => r && r.type && JTF.fields.DEFS[r.type] && JTF.fields.DEFS[r.type].file)
-        .map((r) => r.type),
-    );
-    const carriedBy = (field, r) =>
-      JTF.decide.carriedBy(
-        field.desc,
-        r,
-        profile,
-        uploadTypes,
-        (t) => !!(payload.docs && payload.docs[JTF.fields.DEFS[t].file]),
-      );
-    for (const { tile, r } of tiles) {
-      const def = r && JTF.fields.DEFS[r.type];
-      if (!def || !def.file) continue;
-      if (r.type === 'file.coverLetter') report.wantsLetter = true;
-      if (only && !only.has(r.type)) continue;
-      if (hold && hold.has(r.type)) {
-        report.held++;
-        continue;
-      }
-      report.detected++;
-      if (attachedBefore.has(r.type)) {
-        report.skipped++;
-        continue;
-      }
-      const label = JTF.fields.labelOf(r.type);
-      const v = await documentValue(r.type, payload, docCache);
-      if (!v) {
-        report.missing.push(label);
-        report.missingTypes.push(r.type);
-        continue;
-      }
-      const started = Date.now();
-      const res = await JTF.fill.attachVia(tile, v.document, { history });
-      traceStep({ el: tile.el, kind: 'file', desc: tile.desc }, r, v, res, started, 'upload menu');
-      report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
-      if (res.status === 'filled') {
-        report.filled++;
-        uploaded = true;
-        attached.add(r.type);
-        if (settings.highlight !== false) JTF.fill.highlight(res.target);
-        if (!res.confirmed) notes.push(`Check that your ${label.toLowerCase()} finished uploading.`);
-      } else {
-        report.failed++;
-        report.unmatched.push(label);
-        notes.push(`Couldn’t put your ${label.toLowerCase()} into its upload box: attach it by hand.`);
-      }
-    }
-    // Exactly which fields were filled (a follow-up box can share its type with the question it follows), and
-    // which already had an answer (an earlier fill's): a CV parse that clears either gets them put back.
+    // Per-element oscillation cap, placed values for mirrorOf parity, and skipped primary password tracking.
+    const attempts = new WeakMap();
+    const placedValues = new WeakMap();
+    const primarySkipped = new WeakSet();
     const filledKeys = new Set();
     const keptKeys = new Set();
-    // What went in, to read back once the page has settled (see recheck).
     const written = [];
-    // Lists that had nothing for you, perhaps because their options follow an earlier answer (see below).
     const waiting = [];
-    /**
-     * Your CV's upload that takes several files (`types`: the CV, then your letter and transcript): an empty box gets
-     * them all in one go. One that already has files only gets what must go in anew (the letter just written, a
-     * tailored CV: `only`, `replace`, Overwrite), never your CV a second time: a drop zone that uploads and empties
-     * its file box (Workday) gets just the new files, a plain file box keeps what it holds beside them (or, for a new
-     * CV, takes the whole set again).
-     */
-    const fillUpload = async (field, types, label) => {
-      if (attachedBefore.has('file.resume')) {
-        report.skipped++;
-        return 'skipped';
+    const enqueueWaiting = (field, r, label, wasFailed = true) => {
+      if (field.kind !== 'select' && !LIST_KINDS.has(field.kind)) return;
+      if (waiting.some((w) => w.el === field.el)) return;
+      waiting.push({ el: field.el, field, r, label, options: optionsKey(field), probes: 0, wasFailed: !!wasFailed });
+    };
+
+    try {
+      const order = fields.map((f, i) => i).sort((a, b) => (fields[b].kind === 'file') - (fields[a].kind === 'file'));
+      let uploaded = false;
+      let settled = false;
+      let anyCascadeChanged = false;
+      let rereadTotal = 0;
+
+      // Upload tiles that make their file box only once "Upload from Device" is chosen (SuccessFactors): first too.
+      const tiles = JTF.fill.uploadTriggers(document).map((tile) => ({ tile, r: JTF.matcher.classify(tile.desc) }));
+      const uploadTypes = new Set(
+        [...results, ...tiles.map((t) => t.r)]
+          .filter((r) => r && r.type && JTF.fields.DEFS[r.type] && JTF.fields.DEFS[r.type].file)
+          .map((r) => r.type),
+      );
+      const carriedBy = (field, r) =>
+        JTF.decide.carriedBy(
+          field.desc,
+          r,
+          profile,
+          uploadTypes,
+          (t) => !!(payload.docs && payload.docs[JTF.fields.DEFS[t].file]),
+        );
+      for (const { tile, r } of tiles) {
+        const def = r && JTF.fields.DEFS[r.type];
+        if (!def || !def.file) continue;
+        if (r.type === 'file.coverLetter') report.wantsLetter = true;
+        if (only && !only.has(r.type)) continue;
+        if (hold && hold.has(r.type)) {
+          report.held++;
+          continue;
+        }
+        report.detected++;
+        if (attachedBefore.has(r.type)) {
+          report.skipped++;
+          continue;
+        }
+        const label = JTF.fields.labelOf(r.type);
+        const v = await documentValue(r.type, payload, docCache);
+        if (!v) {
+          report.missing.push(label);
+          report.missingTypes.push(r.type);
+          continue;
+        }
+        const started = Date.now();
+        const res = await JTF.fill.attachVia(tile, v.document, { history });
+        traceStep({ el: tile.el, kind: 'file', desc: tile.desc }, r, v, res, started, 'upload menu');
+        report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
+        if (res.status === 'filled') {
+          report.filled++;
+          uploaded = true;
+          attached.add(r.type);
+          noteFilledHighlight(res.target);
+          if (!res.confirmed) notes.push(`Check that your ${label.toLowerCase()} finished uploading.`);
+        } else {
+          report.failed++;
+          report.unmatched.push(label);
+          notes.push(`Couldn’t put your ${label.toLowerCase()} into its upload box: attach it by hand.`);
+        }
       }
-      const docs = {};
-      for (const t of types) {
-        const v = await documentValue(t, payload, docCache);
-        if (v) docs[t] = v.document;
-      }
-      if (!docs['file.resume']) {
-        report.missing.push(label);
-        report.missingTypes.push('file.resume');
-        return null;
-      }
-      const have = types.filter((t) => docs[t]);
-      // Asked for anew by this fill, or by Overwrite.
-      const renew = have.filter((t) => settings.overwrite || askedAnew(t));
-      const el = field.el;
-      const kept = (el.files && el.files.length) || 0;
-      const text = uploadBox(el).textContent || '';
-      let put = have;
-      let keep = false;
-      if (kept || FILE_NAME.test(text)) {
-        if (kept) {
-          put = renew.includes('file.resume') ? have : renew;
-          keep = !renew.includes('file.resume');
-        } else put = renew.filter((t) => askedAnew(t) || !shows(text, docs[t]));
-        if (!put.length) {
+
+      const fillUpload = async (field, types, label) => {
+        if (attachedBefore.has('file.resume')) {
           report.skipped++;
           return 'skipped';
         }
-      }
-      // A plain file box keeps what it holds, but the letter a fill put there before gives way to the new one.
-      const before = state.attached.get(el) || {};
-      const v = {
-        text: put.map((t) => docs[t].name).join(', '),
-        kind: 'file',
-        documents: put.map((t) => docs[t]),
-        keep: keep ? { except: put.map((t) => before[t]).filter(Boolean) } : null,
-      };
-      const started = Date.now();
-      const res = await JTF.fill.apply(field, v, {
-        overwrite: true,
-        comboboxes: settings.comboboxes !== false,
-        history,
-      });
-      traceStep(field, { type: types.join('+') }, v, res, started, 'fill');
-      for (const t of put) report.docs[t] = res.status === 'filled' ? 'filled' : report.docs[t] || res.status;
-      if (res.status === 'filled') {
-        state.attached.set(el, Object.assign({}, before, ...put.map((t) => ({ [t]: docs[t].name }))));
-        put.forEach((t) => attached.add(t));
-        report.filled++;
-        uploaded = true;
-        if (settings.highlight !== false) JTF.fill.highlight(res.target || el);
-      } else {
-        report.failed++;
-        report.unmatched.push(label);
-      }
-      return res.status;
-    };
-    /**
-     * Note what the rules' turn left a field as (decide.outcome): every way out of fillOne passes here, so no field
-     * is left without one. A list's options read on the way are kept with it.
-     */
-    const mark = (field, r, d, res, label, tried) => {
-      const was = JTF.decide.outcome(r, d, res);
-      // Nothing recognised in a field that holds something: the person's answer, kept.
-      const held = was === 'unknown' && JTF.fill.hasValue(field);
-      state.outcomes.set(field.el, {
-        state: held ? 'kept' : was,
-        type: (r && r.type) || null,
-        label: label || '',
-        // The answer a list had no option for: the same one is not searched for again (see `prior`).
-        tried: was === 'nomatch' ? tried || '' : '',
-      });
-      if (res && res.options) rememberOptions(field.el, res.options, res.multi);
-    };
-    /** Fill one field from the profile; `count` adds what it asks about to the report's lists. */
-    const fillOne = async (field, r, { count = true } = {}) => {
-      // The page is on its way out (an upload sent it to be read): the one it comes back as is filled instead.
-      if (leave.gone()) return null;
-      if (!r || !r.type) {
-        if (count) report.unknown++;
-        mark(field, r);
-        state.outcomes.get(field.el).counted = count;
-        return null;
-      }
-      if (r.type === 'file.coverLetter' || r.type === 'coverLetter') report.wantsLetter = true;
-      // Your CV's upload that takes your letter too is in a fill of just the letter, and held with either.
-      const carried = carriedBy(field, r);
-      if (only && !carried.some((t) => only.has(t))) return null;
-      if (hold && carried.some((t) => hold.has(t))) {
-        report.held++;
-        mark(field, r, { action: 'leave' });
-        return null;
-      }
-      report.detected++;
-      const def = JTF.fields.DEFS[r.type];
-      const label = labelFor(field, r);
-      if (carried.length > 1) {
-        const status = await fillUpload(field, carried, label);
-        mark(field, r, { action: 'upload' }, status ? { status, reason: 'has value' } : null, label);
-        return status;
-      }
-      if (field.kind === 'file' && attachedBefore.has(r.type)) {
-        report.skipped++;
-        mark(field, r, null, { status: 'skipped', reason: 'has value' }, label);
-        return 'skipped';
-      }
-      const question = U.normalize(JTF.matcher.questionText(field.desc));
-      // "I'm not a robot" is only ticked when no CAPTCHA stands behind it.
-      if (r.type === 'human' && JTF.flow.captcha(document)) {
-        mark(field, r, { action: 'leave' }, null, label);
-        return null;
-      }
-      if (uploaded && !settled && field.kind !== 'file') {
-        await settle();
-        settled = true;
-        if (leave.gone()) return null;
-      }
-      const followed = r.followsField ? JTF.fill.currentValue(r.followsField) : null;
-      const d = JTF.decide.field(field.desc, r, profile, context, { ctx: extra, followed });
-      if (d.action === 'consent') {
-        if (!JTF.fill.hasValue(field)) report.consents++;
-        mark(field, r, d, null, label);
-        return null;
-      }
-      // An upload for a level you haven't studied at, an opt-in, a follow-up that isn't for you: nothing to do.
-      if (!d.unresolved && (d.action === 'skip' || d.action === 'leave')) {
-        mark(field, r, d, null, label);
-        return null;
-      }
-      let v = d.action === 'upload' ? await valueFor(field, r, def) : d.value;
-      // A box that holds part of a number (see splitBoxes) gets its part, or nothing when the number doesn't fit.
-      if (v && r.segment) {
-        v = segmentValue(v, r.segment);
-        if (!v || !v.text) {
-          mark(field, r, { action: 'skip' }, null, label);
-          return null;
+        const docs = {};
+        for (const t of types) {
+          const v = await documentValue(t, payload, docCache);
+          if (v) docs[t] = v.document;
         }
-      }
-      // A link in another box already: your next one, or nothing (see linkOnce).
-      if (v && /^links\./.test(r.type)) {
-        v = linkOnce(field, v, question);
-        if (!v) {
-          mark(field, r, { action: 'skip' }, null, label);
-          return null;
-        }
-      }
-      if (!v) {
-        // A document you haven't added is missing too; what the profile leaves empty on purpose isn't.
-        if (count && d.action !== 'leave') {
+        if (!docs['file.resume']) {
           report.missing.push(label);
-          report.missingTypes.push(r.type);
+          report.missingTypes.push('file.resume');
+          return null;
         }
-        traceStep(field, r, null, { status: 'nothing to put' }, 0, 'fill');
-        mark(field, r, d, null, label);
-        return null;
-      }
-      // An upload that lists this very file as taken (iCIMS shows the CV it read, its file box empty again): not again,
-      // unless asked for anew.
-      if (
-        field.kind === 'file' &&
-        v.document &&
-        !askedAnew(r.type) &&
-        shows(uploadBox(field.el).textContent || '', v.document)
-      ) {
-        report.skipped++;
-        mark(field, r, d, { status: 'skipped', reason: 'has value' }, label);
-        return 'skipped';
-      }
-      const started = Date.now();
-      // The fill before this one found none of this list's options to be this answer: it is not opened and searched
-      // again for the same one.
-      const before = state.prior.get(field.el);
-      const same =
-        !!before &&
-        before.state === 'nomatch' &&
-        before.type === r.type &&
-        before.tried === v.text &&
-        LIST_KINDS.has(field.kind) &&
-        !JTF.fill.hasValue(field);
-      const res = same
-        ? { status: 'nomatch', reason: 'as before' }
-        : await JTF.fill.apply(field, v, {
+        const have = types.filter((t) => docs[t]);
+        const renew = have.filter((t) => settings.overwrite || askedAnew(t));
+        const el = field.el;
+        const kept = (el.files && el.files.length) || 0;
+        const text = uploadBox(el).textContent || '';
+        let put = have;
+        let keep = false;
+        if (kept || FILE_NAME.test(text)) {
+          if (kept) {
+            put = renew.includes('file.resume') ? have : renew;
+            keep = !renew.includes('file.resume');
+          } else put = renew.filter((t) => askedAnew(t) || !shows(text, docs[t]));
+          if (!put.length) {
+            report.skipped++;
+            return 'skipped';
+          }
+        }
+        const before = state.attached.get(el) || {};
+        const v = {
+          text: put.map((t) => docs[t].name).join(', '),
+          kind: 'file',
+          documents: put.map((t) => docs[t]),
+          keep: keep ? { except: put.map((t) => before[t]).filter(Boolean) } : null,
+        };
+        const started = Date.now();
+        const res = await JTF.fill.apply(field, v, {
+          overwrite: true,
+          comboboxes: settings.comboboxes !== false,
+          history,
+        });
+        traceStep(field, { type: types.join('+') }, v, res, started, 'fill');
+        for (const t of put) report.docs[t] = res.status === 'filled' ? 'filled' : report.docs[t] || res.status;
+        if (res.status === 'filled') {
+          state.attached.set(el, Object.assign({}, before, ...put.map((t) => ({ [t]: docs[t].name }))));
+          put.forEach((t) => attached.add(t));
+          report.filled++;
+          uploaded = true;
+          noteFilledHighlight(res.target || el);
+        } else {
+          report.failed++;
+          report.unmatched.push(label);
+        }
+        return res.status;
+      };
+
+      /**
+       * Note what the rules' turn left a field as (decide.outcome): every way out of fillOne passes here, so no field
+       * is left without one. A list's options read on the way are kept with it.
+       */
+      const mark = (field, r, d, res, label, tried) => {
+        const was = JTF.decide.outcome(r, d, res);
+        const held = was === 'unknown' && JTF.fill.hasValue(field);
+        state.outcomes.set(field.el, {
+          state: held ? 'kept' : was,
+          type: (r && r.type) || null,
+          label: label || '',
+          tried: was === 'nomatch' ? tried || '' : '',
+        });
+        if (res && res.options) rememberOptions(field.el, res.options, res.multi);
+      };
+
+      const resolveSameAsShipping = (r) => {
+        const b = profile && profile.billing;
+        const separate = !!(b && b.sameAsShipping === false && (b.line1 || b.postalCode || b.city));
+        const yes = r.inverted ? separate : !separate;
+        return JTF.fields.val(yes ? 'Yes' : 'No');
+      };
+
+      /** Fill one field from the profile; `count` adds what it asks about to the report's lists. */
+      const fillOne = async (field, r, { count = true } = {}) => {
+        if (leave.gone()) return null;
+        if (!r || !r.type) {
+          if (count) report.unknown++;
+          mark(field, r);
+          state.outcomes.get(field.el).counted = count;
+          return null;
+        }
+        if (r.type === 'file.coverLetter' || r.type === 'coverLetter') report.wantsLetter = true;
+        const carried = carriedBy(field, r);
+        if (only && !carried.some((t) => only.has(t))) return null;
+        if (hold && carried.some((t) => hold.has(t))) {
+          report.held++;
+          mark(field, r, { action: 'leave' });
+          return null;
+        }
+        report.detected++;
+        const def = JTF.fields.DEFS[r.type];
+        const label = r.type === 'billing.sameAsShipping' && !def ? 'Billing same as shipping' : labelFor(field, r);
+        if (carried.length > 1) {
+          const status = await fillUpload(field, carried, label);
+          mark(field, r, { action: 'upload' }, status ? { status, reason: 'has value' } : null, label);
+          return status;
+        }
+        if (field.kind === 'file' && attachedBefore.has(r.type)) {
+          report.skipped++;
+          mark(field, r, null, { status: 'skipped', reason: 'has value' }, label);
+          return 'skipped';
+        }
+        const question = U.normalize(JTF.matcher.questionText(field.desc));
+        if (r.type === 'human' && JTF.flow.captcha(document)) {
+          mark(field, r, { action: 'leave' }, null, label);
+          return null;
+        }
+        if (uploaded && !settled && field.kind !== 'file') {
+          await watcher.settle(2500, 400, { force: true });
+          settled = true;
+          if (leave.gone()) return null;
+        }
+
+        // Cross-field mirrorOf parity (email.confirm, account.passwordConfirm, phone.confirm).
+        const primaryField = r.mirrorField || (r.mirrorOf != null ? currentScan.fields[r.mirrorOf] : null);
+        if (primaryField && r.type === 'account.passwordConfirm') {
+          const primOutcome = state.outcomes.get(primaryField.el);
+          if (
+            primarySkipped.has(primaryField.el) ||
+            ((!primOutcome || !/^(filled|kept)$/.test(primOutcome.state)) && !JTF.fill.hasValue(primaryField))
+          ) {
+            mark(field, r, { action: 'skip' }, null, label);
+            return 'skipped';
+          }
+        }
+
+        const followed = r.followsField ? JTF.fill.currentValue(r.followsField) : null;
+        const d =
+          r.type === 'billing.sameAsShipping' && !def
+            ? { action: 'fill', value: resolveSameAsShipping(r) }
+            : JTF.decide.field(field.desc, r, profile, context, { ctx: extra, followed });
+        if (d.action === 'consent') {
+          if (!JTF.fill.hasValue(field)) report.consents++;
+          mark(field, r, d, null, label);
+          return null;
+        }
+        if (!d.unresolved && (d.action === 'skip' || d.action === 'leave')) {
+          if (r.type === 'account.password') primarySkipped.add(field.el);
+          mark(field, r, d, null, label);
+          return null;
+        }
+        let v = d.action === 'upload' ? await valueFor(field, r, def) : d.value;
+        // Mirror the exact value placed in (or already present in) the primary field.
+        if (primaryField) {
+          const mirrored = placedValues.get(primaryField.el) || JTF.fill.currentValue(primaryField);
+          if (!U.isBlank(mirrored)) {
+            const sensitive = r.type === 'account.passwordConfirm';
+            v = JTF.fields.val(mirrored, sensitive ? { sensitive: true } : {});
+          }
+        }
+        // Card billing postal code inside payment frames/sections overrides shipping postal code when set.
+        if (
+          secrets &&
+          secrets.card &&
+          secrets.card.billingPostalCode &&
+          (r.type === 'cc.postalCode' || (r.type === 'address.postalCode' && needs.card && !isTop()))
+        ) {
+          v = JTF.fields.val(secrets.card.billingPostalCode);
+        }
+        if (v && r.segment) {
+          v = segmentValue(v, r.segment);
+          if (!v || !v.text) {
+            mark(field, r, { action: 'skip' }, null, label);
+            return null;
+          }
+        }
+        if (v && /^links\./.test(r.type)) {
+          v = linkOnce(field, v, question);
+          if (!v) {
+            mark(field, r, { action: 'skip' }, null, label);
+            return null;
+          }
+        }
+        if (!v) {
+          if (r.type === 'account.password') primarySkipped.add(field.el);
+          if (count && d.action !== 'leave') {
+            report.missing.push(label);
+            report.missingTypes.push(r.type);
+          }
+          traceStep(field, r, null, { status: 'nothing to put' }, 0, 'fill');
+          mark(field, r, d, null, label);
+          return null;
+        }
+        if (
+          field.kind === 'file' &&
+          v.document &&
+          !askedAnew(r.type) &&
+          shows(uploadBox(field.el).textContent || '', v.document)
+        ) {
+          report.skipped++;
+          mark(field, r, d, { status: 'skipped', reason: 'has value' }, label);
+          return 'skipped';
+        }
+
+        // Per-element oscillation cap (max 2 attempts unless options changed or value text differs).
+        const curOptKey = optionsKey(field);
+        const prevTry = attempts.get(field.el);
+        if (
+          prevTry &&
+          prevTry.count >= MAX_ATTEMPTS &&
+          prevTry.optionsKey === curOptKey &&
+          prevTry.triedText === v.text
+        ) {
+          return 'skipped';
+        }
+        attempts.set(field.el, {
+          count: prevTry && prevTry.optionsKey === curOptKey ? prevTry.count + 1 : 1,
+          optionsKey: curOptKey,
+          triedText: v.text,
+        });
+
+        const started = Date.now();
+        const before = state.prior.get(field.el);
+        const same =
+          !!before &&
+          before.state === 'nomatch' &&
+          before.type === r.type &&
+          before.tried === v.text &&
+          LIST_KINDS.has(field.kind) &&
+          !JTF.fill.hasValue(field);
+        let res;
+        if (same) {
+          res = { status: 'nomatch', reason: 'as before' };
+        } else if (r.type === 'billing.sameAsShipping' && field.kind === 'checkbox') {
+          res = setCheckboxState(field, v.canonical === 'yes', history);
+        } else {
+          res = await JTF.fill.apply(field, v, {
             overwrite: settings.overwrite || !!payload.force || !!(replace && replace.has(r.type)),
             correct: CORRECTED.has(r.type),
             comboboxes: settings.comboboxes !== false,
             history,
           });
-      traceStep(field, r, v, res, same ? 0 : started, 'fill');
-      mark(field, r, d, res, label, v.text);
-      if ((def && def.file) || r.type === 'coverLetter')
-        report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
-      if (res.status === 'filled') {
-        report.filled++;
-        if (def && def.consent) report.ticked++;
-        if (field.kind === 'file') {
-          uploaded = true;
-          attached.add(r.type);
-        } else filledKeys.add(keyOf(r, question));
-        if (res.check) written.push({ field, v, check: res.check, label, key: keyOf(r, question) });
-        if (settings.highlight !== false) JTF.fill.highlight(res.target || field.el);
-      } else if (res.status === 'skipped') {
-        report.skipped++;
-        if (field.kind !== 'file' && res.reason === 'has value') keptKeys.add(keyOf(r, question));
-      } else {
-        report.failed++;
-        report.unmatched.push(label);
-        if (res.status === 'nomatch' && field.kind === 'select')
-          waiting.push({ field, r, label, options: optionsKey(field) });
-      }
-      return res.status;
-    };
-    // The country goes in first, and the page is read again once it has: the address fields below it follow the
-    // country (Workday shows "Province" and "City (Comune)" for Italy, "County" and "City" for the United Kingdom).
-    let todo = order.map((i) => [fields[i], results[i]]);
-    const countries = todo.filter(([, r]) => r && r.type === 'address.country');
-    const done = new Set(countries.map(([field]) => field.el));
-    let moved = false;
-    for (const [field, r] of countries) if ((await fillOne(field, r)) === 'filled') moved = true;
-    if (moved) {
-      await settle(2500, 400);
-      let again = scan(profile);
-      // Workday hides the whole form for a moment while it draws the new country's address fields: read it once it
-      // is back.
-      for (let waited = 0; again.fields.length < fields.length / 2 && waited < 8000; waited += 300) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        again = scan(profile);
-      }
-      if (again.fields.length < fields.length / 2) await settle(1500, 300);
-      const known = new Set(fields.map((f) => f.el));
-      fields.push(...again.fields.filter((field) => !known.has(field.el)));
-      todo = again.fields
-        .map((field, i) => [field, again.results[i]])
-        .sort(([a], [b]) => (b.kind === 'file') - (a.kind === 'file'));
-    }
-    for (const [field, r] of todo) if (!done.has(field.el)) await fillOne(field, r);
-    // An upload sent the page away to be read (iCIMS's résumé box): the background fills the page it comes back as.
-    if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
-
-    // A late CV parse can still clear or re-render fields after they were filled (by this fill or an earlier
-    // one, as Quick apply's details go in before its CV): fill those again.
-    if (uploaded && (filledKeys.size || keptKeys.size)) {
-      await settle();
-      const again = scan(profile);
-      for (let i = 0; i < again.fields.length; i++) {
-        const field = again.fields[i];
-        const r = again.results[i];
-        if (!r || !r.type || field.kind === 'file' || JTF.fill.hasValue(field)) continue;
-        if (hold && hold.has(r.type)) continue;
-        const question = U.normalize(JTF.matcher.questionText(field.desc));
-        const key = keyOf(r, question);
-        if (!filledKeys.has(key) && !keptKeys.has(key)) continue;
-        const def = JTF.fields.DEFS[r.type];
-        if (def && def.consent && !settings.consents) continue;
-        let v = await valueFor(field, r, JTF.fields.DEFS[r.type]);
-        // A list of link boxes that grew a box: the new one is no box the parse cleared.
-        if (v && /^links\./.test(r.type)) v = linkOnce(field, v, question);
-        if (!v) continue;
-        const res = await JTF.fill.apply(field, v, {
-          overwrite: false,
-          comboboxes: settings.comboboxes !== false,
-          history,
-        });
+        }
+        traceStep(field, r, v, res, same ? 0 : started, 'fill');
+        mark(field, r, d, res, label, v.text);
+        if ((def && def.file) || r.type === 'coverLetter')
+          report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
         if (res.status === 'filled') {
-          report.restored = (report.restored || 0) + 1;
-          if (settings.highlight !== false) JTF.fill.highlight(res.target || field.el);
-        }
-      }
-    }
-    // A closed list the rules couldn't settle by its words (nothing recognised, nothing in your profile, none of
-    // its options yours) is opened and read, once, and looked at again with its options, as a <select> is from the
-    // start: Lloyds' "Undergraduate subject grade" [1st | 2:1 | 2:2] is your class, its "Post Graduate
-    // Qualification?" [Yes | No] a yes or no, and a "County Court Judgements" question over Yes and No no county.
-    const unsettled = (field) => {
-      const o = state.outcomes.get(field.el);
-      return !!o && !o.again && JTF.decide.OUTCOMES[o.state].reread && !JTF.fill.hasValue(field);
-    };
-    const secondLook = async () => {
-      if (only || settings.comboboxes === false) return 0;
-      let read = 0;
-      for (const field of scan(profile).fields) {
-        if (leave.gone()) return 0;
-        if (!LIST_KINDS.has(field.kind) || field.desc.options || !unsettled(field)) continue;
-        if (state.peeked.has(field.el) || read >= MAX_REREAD) continue;
-        read++;
-        state.peeked.add(field.el);
-        const menu = await JTF.fill.peekOptions(field).catch(() => null);
-        if (menu) rememberOptions(field.el, menu.options, menu.multi);
-      }
-      const next = scan(profile);
-      let added = 0;
-      for (let i = 0; i < next.fields.length; i++) {
-        const field = next.fields[i];
-        const r = next.results[i];
-        if (!LIST_KINDS.has(field.kind) || !state.options.has(field.el) || !unsettled(field)) continue;
-        const was = state.outcomes.get(field.el);
-        was.again = true;
-        // Read the same way, with the same answer none of its options was: nothing new to try.
-        if (!r || !r.type || (was.state === 'nomatch' && was.type === r.type)) continue;
-        // Counted once already (as unknown, missing or unmatched): only what changes is put right.
-        const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
-        const status = await fillOne(field, r, { count: false });
-        const now = state.outcomes.get(field.el);
-        if (now) now.again = true;
-        if (was.state !== 'unknown') report.detected = before.detected;
-        else if (was.counted) report.unknown = Math.max(0, report.unknown - 1);
-        if (status !== 'filled') {
-          if (was.state === 'nomatch') {
-            report.failed = before.failed;
-            report.unmatched.length = before.unmatched;
+          report.filled++;
+          if (def && def.consent) report.ticked++;
+          if (field.kind === 'file') {
+            uploaded = true;
+            attached.add(r.type);
+          } else {
+            filledKeys.add(keyOf(r, question));
+            const placed = JTF.fill.currentValue(field) || v.text;
+            placedValues.set(field.el, placed);
+            if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
+            state.userEdits.delete(field.el);
           }
-          continue;
+          if (res.check) written.push({ field, v, check: res.check, label, key: keyOf(r, question) });
+          noteFilledHighlight(res.target || field.el);
+        } else if (res.status === 'skipped') {
+          report.skipped++;
+          if (field.kind !== 'file' && res.reason === 'has value') {
+            keptKeys.add(keyOf(r, question));
+            const cur = JTF.fill.currentValue(field);
+            if (cur) placedValues.set(field.el, cur);
+          } else if (r.type === 'account.password') {
+            primarySkipped.add(field.el);
+          }
+        } else {
+          if (r.type === 'account.password') primarySkipped.add(field.el);
+          report.failed++;
+          report.unmatched.push(label);
+          if (res.status === 'nomatch') enqueueWaiting(field, r, label);
         }
-        added++;
-        const drop = (list, item) => list.includes(item) && list.splice(list.indexOf(item), 1);
-        if (was.state === 'nomatch') {
-          report.failed = Math.max(0, before.failed - 1);
-          drop(report.unmatched, was.label);
-        } else if (was.state === 'missing') {
-          drop(report.missing, was.label);
-          if (was.type !== r.type) drop(report.missingTypes, was.type);
-        }
-      }
-      return added;
-    };
-    const reread = await secondLook();
-    if (reread) report.reread = reread;
-    if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
+        return res.status;
+      };
 
-    // Answers can reveal more questions: the ethnicity subgroup once the group is picked, "If yes,
-    // please give details", the country once "Yes, I need sponsorship" is chosen. Fill fields that
-    // weren't on the page before, a couple of rounds at most. So are fields the page drew late (the next step of an
-    // application still arriving when it was read: Workday's header alone, then its questions).
-    const seen = new Set(fields.map((f) => f.el));
-    const late = () =>
-      JTF.dom.collect(document).some((f) => !seen.has(f.el) && f.kind !== 'file' && !JTF.fill.hasValue(f));
-    for (let round = 0; round < 2 && (filledKeys.size || uploaded || waiting.length || late()); round++) {
-      await settle(1500, 300);
-      const next = scan(profile);
-      const fresh = next.fields
-        .map((field, i) => [field, next.results[i]])
-        .filter(([field]) => !seen.has(field.el) && field.kind !== 'file' && !JTF.fill.hasValue(field));
-      next.fields.forEach((f) => seen.add(f.el));
-      let added = 0;
-      for (const [field, r] of fresh) {
-        if ((await fillOne(field, r, { count: false })) === 'filled') added++;
-      }
-      // A list whose options come from an earlier answer (the universities of the country you studied in, a
-      // degree's subjects) had none of yours when it was reached: once its options have changed, it is tried again.
-      for (const w of waiting.splice(0)) {
-        const field = next.fields.find((f) => f.el === w.field.el);
-        if (!field || JTF.fill.hasValue(field)) continue;
-        if (optionsKey(field) === w.options) {
-          waiting.push(w);
-          continue;
+      const dropFrom = (list, item) => {
+        const idx = list.indexOf(item);
+        if (idx >= 0) list.splice(idx, 1);
+      };
+
+      // A closed list the rules couldn't settle by its words is opened and read once; when JTF.fill.openAndRead is
+      // available, a resolved option is picked in-place while the menu is already open (zero double-open, zero extra scan).
+      const unsettled = (field) => {
+        const o = state.outcomes.get(field.el);
+        return !!o && !o.again && JTF.decide.OUTCOMES[o.state].reread && !JTF.fill.hasValue(field);
+      };
+      const secondLook = async (scanned) => {
+        if (only || settings.comboboxes === false) return { added: 0, scanned };
+        const candidates = scanned.fields.filter(
+          (field) =>
+            LIST_KINDS.has(field.kind) &&
+            !field.desc.options &&
+            unsettled(field) &&
+            !state.peeked.has(field.el) &&
+            !isChromeControl(field.el),
+        );
+        if (!candidates.length) return { added: 0, scanned };
+        let added = 0;
+        const needReplan = new Set();
+        const hasOpenAndRead = typeof JTF.fill.openAndRead === 'function';
+        for (const field of candidates) {
+          if (leave.gone() || rereadTotal >= MAX_REREAD) break;
+          rereadTotal++;
+          state.peeked.add(field.el);
+          if (hasOpenAndRead) {
+            const menu = await JTF.fill.openAndRead(field).catch(() => null);
+            if (!menu || !menu.open) continue;
+            const rawOpts = (menu.options || []).map((o) => ({
+              text: o.text || '',
+              value: o.value != null ? o.value : o.text || '',
+            }));
+            const texts = rawOpts.map((o) => o.text);
+            rememberOptions(field.el, texts, menu.multi);
+            let pickedInPlace = false;
+            if (rawOpts.length) {
+              const descWithOpts = Object.assign({}, field.desc, {
+                options: rawOpts,
+                multiple: field.desc.multiple || !!menu.multi,
+              });
+              const r = JTF.matcher.classify(descWithOpts, profile);
+              const was = state.outcomes.get(field.el);
+              if (r && r.type && !(was && was.state === 'nomatch' && was.type === r.type)) {
+                const d = JTF.decide.field(descWithOpts, r, profile, context, { ctx: extra, followed: null });
+                if (d.action === 'fill' && d.value) {
+                  const matchIdx = JTF.matcher.matchOption(rawOpts, d.value);
+                  if (matchIdx >= 0 && menu.options[matchIdx]) {
+                    const ok = await menu.pick(menu.options[matchIdx]).catch(() => false);
+                    if (ok) {
+                      pickedInPlace = true;
+                      const label = labelFor(field, r);
+                      mark(field, r, d, { status: 'filled', options: texts, multi: menu.multi }, label, d.value.text);
+                      const now = state.outcomes.get(field.el);
+                      if (now) now.again = true;
+                      report.filled++;
+                      if (was && was.state === 'unknown') {
+                        report.detected++;
+                        if (was.counted) report.unknown = Math.max(0, report.unknown - 1);
+                      } else if (was && was.state === 'nomatch') {
+                        report.failed = Math.max(0, report.failed - 1);
+                        dropFrom(report.unmatched, was.label);
+                      } else if (was && was.state === 'missing') {
+                        dropFrom(report.missing, was.label);
+                        if (was.type !== r.type) dropFrom(report.missingTypes, was.type);
+                      }
+                      const q = U.normalize(JTF.matcher.questionText(descWithOpts));
+                      filledKeys.add(keyOf(r, q));
+                      const placed = JTF.fill.currentValue(field) || rawOpts[matchIdx].text;
+                      placedValues.set(field.el, placed);
+                      if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
+                      noteFilledHighlight(field.el);
+                      added++;
+                    }
+                  }
+                }
+              }
+            }
+            if (!pickedInPlace) {
+              await menu.close().catch(() => {});
+              if (rawOpts.length) needReplan.add(field.el);
+              else enqueueWaiting(field, null, labelFor(field, null), false);
+            }
+          } else {
+            const menu = await JTF.fill.peekOptions(field).catch(() => null);
+            if (menu) {
+              rememberOptions(field.el, menu.options, menu.multi);
+              if (menu.options && menu.options.length) needReplan.add(field.el);
+              else enqueueWaiting(field, null, labelFor(field, null), false);
+            }
+          }
         }
-        const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
-        const status = await fillOne(field, w.r, { count: false });
-        Object.assign(report, { detected: before.detected, failed: before.failed });
-        report.unmatched.length = before.unmatched;
-        if (status !== 'filled') continue;
-        report.failed--;
-        report.unmatched.splice(report.unmatched.indexOf(w.label), 1);
-        added++;
+        if (!needReplan.size) return { added, scanned };
+        const next = scan(profile);
+        watcher.watchFields(next.fields);
+        for (let i = 0; i < next.fields.length; i++) {
+          const field = next.fields[i];
+          const r = next.results[i];
+          if (!needReplan.has(field.el) || !state.options.has(field.el) || !unsettled(field)) continue;
+          const was = state.outcomes.get(field.el);
+          was.again = true;
+          if (!r || !r.type || (was.state === 'nomatch' && was.type === r.type)) continue;
+          const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
+          const status = await fillOne(field, r, { count: false });
+          const now = state.outcomes.get(field.el);
+          if (now) now.again = true;
+          if (was.state !== 'unknown') report.detected = before.detected;
+          else if (was.counted) report.unknown = Math.max(0, report.unknown - 1);
+          if (status !== 'filled') {
+            if (was.state === 'nomatch') {
+              report.failed = before.failed;
+              report.unmatched.length = before.unmatched;
+            }
+            continue;
+          }
+          added++;
+          if (was.state === 'nomatch') {
+            report.failed = Math.max(0, before.failed - 1);
+            dropFrom(report.unmatched, was.label);
+          } else if (was.state === 'missing') {
+            dropFrom(report.missing, was.label);
+            if (was.type !== r.type) dropFrom(report.missingTypes, was.type);
+          }
+        }
+        return { added, scanned: next };
+      };
+
+      // Pass 0 — Priority Cascade Triggers (billing.sameAsShipping, address.country, billing.country).
+      let todo = order.map((i) => [fields[i], results[i]]);
+      const pass0 = todo.filter(([, r]) => r && PASS0_TYPES.has(r.type));
+      const done = new Set(pass0.map(([field]) => field.el));
+      const seen = new Set(fields.map((f) => f.el));
+      let moved = false;
+      const pass0Changed = [];
+      for (const [field, r] of pass0) {
+        if ((await fillOne(field, r)) === 'filled') {
+          moved = true;
+          anyCascadeChanged = true;
+          pass0Changed.push([field, r]);
+        }
       }
-      // The lists among them that their words didn't settle get their second look too.
-      if (fresh.length) added += await secondLook();
-      report.revealed = (report.revealed || 0) + added;
-      if (!added) break;
+      if (moved) {
+        // Wait for country/billing cascade DOM updates (and AJAX option lists).
+        await watcher.settle(1200, 120, { initialWait: 350 });
+        let again = scan(profile);
+        // Workday hides the whole form for a moment while it draws the new country's address fields: read once back.
+        for (let waited = 0; again.fields.length < fields.length / 2 && waited < 8000; waited += 300) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          again = scan(profile);
+        }
+        if (again.fields.length < fields.length / 2) await watcher.settle(1500, 300, { force: true });
+        for (const [cf, cr] of pass0Changed) invalidateDependents(cf, cr, again.fields, again.results, attempts, done);
+        currentScan = again;
+        watcher.watchFields(again.fields);
+        again.fields.forEach((f) => seen.add(f.el));
+        todo = again.fields
+          .map((field, i) => [field, again.results[i]])
+          .sort(([a], [b]) => (b.kind === 'file') - (a.kind === 'file'));
+      }
+
+      // Convergence Round 0 — main fill pass on currentScan.
+      const convergenceStart = Date.now();
+      let roundTriggers = [];
+      let roundChoices = 0;
+      for (const [field, r] of todo) {
+        if (done.has(field.el)) continue;
+        done.add(field.el);
+        const beforeDirty = watcher.isDirty();
+        const status = await fillOne(field, r);
+        if (status === 'filled') {
+          const isChoice = /^(select|radio|checkbox|combo|combobox)$/.test(field.kind);
+          if (isChoice) roundChoices++;
+          const isCascade = r && CASCADE_TYPES.has(r.type);
+          const causedMutation = !beforeDirty && watcher.isDirty();
+          if (isCascade || (causedMutation && isChoice)) {
+            anyCascadeChanged = true;
+            roundTriggers.push([field, r]);
+          }
+        }
+      }
+      if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
+
+      // A late CV parse can still clear or re-render fields after they were filled: restore those.
+      if (uploaded && (filledKeys.size || keptKeys.size)) {
+        await watcher.settle(2500, 400, { force: true });
+        currentScan = scan(profile);
+        watcher.watchFields(currentScan.fields);
+        for (let i = 0; i < currentScan.fields.length; i++) {
+          const field = currentScan.fields[i];
+          const r = currentScan.results[i];
+          if (!r || !r.type || field.kind === 'file' || JTF.fill.hasValue(field)) continue;
+          if (hold && hold.has(r.type)) continue;
+          const question = U.normalize(JTF.matcher.questionText(field.desc));
+          const key = keyOf(r, question);
+          if (!filledKeys.has(key) && !keptKeys.has(key)) continue;
+          const def = JTF.fields.DEFS[r.type];
+          if (def && def.consent && !settings.consents) continue;
+          let v = await valueFor(field, r, def);
+          if (v && /^links\./.test(r.type)) v = linkOnce(field, v, question);
+          if (!v) continue;
+          const res = await JTF.fill.apply(field, v, {
+            overwrite: false,
+            comboboxes: settings.comboboxes !== false,
+            history,
+          });
+          if (res.status === 'filled') {
+            report.restored = (report.restored || 0) + 1;
+            noteFilledHighlight(res.target || field.el);
+          }
+        }
+      }
+
+      // Single-open secondLook on Round 0 (0 scans when 0 unpeeked candidates exist).
+      const looked = await secondLook(currentScan);
+      currentScan = looked.scanned;
+      if (looked.added) report.reread = looked.added;
+      if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
+
+      // Convergence Rounds 1 .. MAX_ROUNDS - 1 (budget-guarded at 4500ms, 0ms fast exit when clean).
+      for (let round = 1; round < MAX_ROUNDS && Date.now() - convergenceStart < CONVERGENCE_BUDGET_MS; round++) {
+        const needsWait = watcher.isDirty() || waiting.length > 0 || roundTriggers.length > 0 || roundChoices > 0;
+        if (!needsWait) break;
+        const initialWait = waiting.length > 0 || roundTriggers.length > 0 ? 450 : roundChoices > 0 ? 220 : 0;
+        const minWait = round === 1 && roundChoices > 0 ? 220 : 0;
+        const mutated = await watcher.settle(900, 80, { initialWait, minWait });
+        roundChoices = 0;
+        if (!mutated && !waiting.length && !roundTriggers.length) break;
+        const next = scan(profile);
+        watcher.watchFields(next.fields);
+        for (const [tf, tr] of roundTriggers) invalidateDependents(tf, tr, next.fields, next.results, attempts, done);
+        roundTriggers = [];
+        currentScan = next;
+
+        const waitingEls = new Set(waiting.map((w) => w.el));
+        const fresh = next.fields
+          .map((field, i) => [field, next.results[i]])
+          .filter(
+            ([field]) =>
+              !waitingEls.has(field.el) &&
+              (!seen.has(field.el) || !done.has(field.el)) &&
+              field.kind !== 'file' &&
+              !JTF.fill.hasValue(field),
+          );
+        next.fields.forEach((f) => seen.add(f.el));
+
+        let added = 0;
+        for (const [field, r] of fresh) {
+          done.add(field.el);
+          const beforeDirty = watcher.isDirty();
+          const status = await fillOne(field, r, { count: false });
+          if (status === 'filled') {
+            added++;
+            const isChoice = /^(select|radio|checkbox|combo|combobox)$/.test(field.kind);
+            if (isChoice) roundChoices++;
+            const isCascade = r && CASCADE_TYPES.has(r.type);
+            const causedMutation = !beforeDirty && watcher.isDirty();
+            if (isCascade || (causedMutation && isChoice)) {
+              anyCascadeChanged = true;
+              roundTriggers.push([field, r]);
+            }
+          }
+        }
+
+        // Retry waiting lists (both <select> and cascading combo/combobox elements).
+        for (const w of waiting.splice(0)) {
+          const idx = next.fields.findIndex((f) => f.el === w.el);
+          if (idx < 0) continue;
+          const field = next.fields[idx];
+          const freshR = (next.results[idx] && next.results[idx].type ? next.results[idx] : null) || w.r;
+          if (JTF.fill.hasValue(field)) {
+            if (w.wasFailed) {
+              report.failed = Math.max(0, report.failed - 1);
+              dropFrom(report.unmatched, w.label);
+            }
+            continue;
+          }
+          if (field.kind === 'select') {
+            if (optionsKey(field) === w.options) {
+              if (w.probes < 2 && (roundTriggers.length || watcher.isDirty())) {
+                w.probes++;
+                waiting.push(w);
+              }
+              continue;
+            }
+            const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
+            const status = await fillOne(field, freshR, { count: false });
+            Object.assign(report, { detected: before.detected, failed: before.failed });
+            report.unmatched.length = before.unmatched;
+            if (status === 'filled') {
+              if (w.wasFailed) {
+                report.failed = Math.max(0, report.failed - 1);
+                dropFrom(report.unmatched, w.label);
+              }
+              added++;
+              if (freshR && CASCADE_TYPES.has(freshR.type)) {
+                anyCascadeChanged = true;
+                roundTriggers.push([field, freshR]);
+              }
+            }
+          } else if (LIST_KINDS.has(field.kind) && w.probes < 2) {
+            w.probes++;
+            state.options.delete(field.el);
+            state.peeked.delete(field.el);
+            attempts.delete(field.el);
+            const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
+            const status = freshR && freshR.type ? await fillOne(field, freshR, { count: false }) : null;
+            Object.assign(report, { detected: before.detected, failed: before.failed });
+            report.unmatched.length = before.unmatched;
+            if (status === 'filled') {
+              if (w.wasFailed) {
+                report.failed = Math.max(0, report.failed - 1);
+                dropFrom(report.unmatched, w.label);
+              }
+              added++;
+              if (freshR && CASCADE_TYPES.has(freshR.type)) {
+                anyCascadeChanged = true;
+                roundTriggers.push([field, freshR]);
+              }
+            } else if (w.probes < 2 && (roundTriggers.length || watcher.isDirty())) {
+              waiting.push(w);
+            }
+          }
+        }
+
+        if (fresh.length) {
+          const sl = await secondLook(currentScan);
+          currentScan = sl.scanned;
+          added += sl.added;
+        }
+        report.revealed = (report.revealed || 0) + added;
+        if (!added && !watcher.isDirty() && !roundTriggers.length && !waiting.length) break;
+      }
+
+      const checked = await recheck(written, { profile, settings, history, watcher });
+      report.check = checked.check;
+      if (checked.repaired) report.repaired = checked.repaired;
+      if (checked.restored) report.restored = (report.restored || 0) + checked.restored;
+      if (checked.scanned) currentScan = checked.scanned;
+
+      // Batch all fill highlights in one pass (tagged data-jtf-hl="1" so observers ignore them).
+      applyHighlights(hlFilled, false, settings);
+
+      report.cascadeChanged = anyCascadeChanged;
+      report.hasIframes = document.querySelectorAll('iframe').length > 0;
+      report.missing = [...new Set(report.missing)];
+      report.missingTypes = [...new Set(report.missingTypes)];
+      report.unmatched = [...new Set(report.unmatched)];
+      remember(history);
+      report.undoable = state.history.length > 0;
+
+      // Only scan again if recheck/DOM mutations invalidated currentScan.
+      if (watcher.isDirty()) {
+        currentScan = scan(profile);
+        watcher.reset();
+      }
+      // AI eligibility: job applications (existing path) OR opt-in general/questionnaire forms (never checkout/account).
+      const aiEligible =
+        formKind === 'job' ||
+        ((formKind === 'questionnaire' || formKind === 'general') && settings.aiQuestionnaires === true);
+      if (!only && aiEligible)
+        report.pending = await pendingQuestions(profile, context, { peek: !!payload.ai, settings }, currentScan);
+      if (watcher.isDirty()) {
+        currentScan = scan(profile);
+        watcher.reset();
+      }
+      report.emptyRequiredCount = countEmptyRequired(currentScan.fields);
+      report.pendingEditsCount = countPendingEdits();
+      report.account = JTF.flow.analyze(currentScan, { ignore: payload.accountIgnore, ...hosts });
+      return report;
+    } finally {
+      watcher.disconnect();
     }
-    const checked = await recheck(written, { profile, settings, history });
-    report.check = checked.check;
-    if (checked.repaired) report.repaired = checked.repaired;
-    if (checked.restored) report.restored = (report.restored || 0) + checked.restored;
-    report.missing = [...new Set(report.missing)];
-    report.missingTypes = [...new Set(report.missingTypes)];
-    report.unmatched = [...new Set(report.unmatched)];
-    remember(history);
-    report.undoable = state.history.length > 0;
-    // Only a job application's leftovers go to the AI (never a checkout's gift message or a sign-up page).
-    if (!only && context.jobContext)
-      report.pending = await pendingQuestions(profile, context, { peek: !!payload.ai, settings });
-    // What kind of page this is now (sign-in, sign-up, emailed code…), for signing in and creating accounts.
-    report.account = JTF.flow.analyze(scan(profile), { ignore: payload.accountIgnore, ...hosts });
-    return report;
   }
 
   /** Note what the fill did with a field, for a bug report's snapshot (content/snapshot.js). Never the value. */
@@ -1164,16 +1812,32 @@
   const keyOf = (r, question) =>
     [r.type, r.index || 0, r.part || '', r.segment ? r.segment.index : '', question].join('|');
 
+  /** Does any written field already look disconnected, empty or invalid, or did structural mutations occur? */
+  function needsRecheckSettle(written, watcher) {
+    if (watcher && watcher.isDirty()) return true;
+    for (const w of written) {
+      const el = w.field && w.field.el;
+      if (!el || !el.isConnected) return true;
+      if (el.getAttribute && el.getAttribute('aria-invalid') === 'true') return true;
+      if (el.validity && !el.validity.valid) return true;
+      if (!JTF.fill.hasValue(w.field)) return true;
+    }
+    return false;
+  }
+
   /**
    * Read back what a fill wrote (`written`: { field, v, check, label, key }) once the page has settled, and put right
    * what didn't hold: a box a re-render made anew gets its answer again, one emptied or put back gets it typed or
    * pasted, one whose rules or messages turn it down ("Please enter a valid phone number") gets it written another
    * way. What is still wrong is outlined in red and listed (`check`), with what the page says when it says something.
    */
-  async function recheck(written, { profile, settings, history }) {
-    const out = { check: [], repaired: 0, restored: 0 };
+  async function recheck(written, { profile, settings, history, watcher }) {
+    const out = { check: [], repaired: 0, restored: 0, scanned: null };
     if (!written.length) return out;
-    await settle(1200, 150);
+    if (needsRecheckSettle(written, watcher)) {
+      if (watcher) await watcher.settle(400, 60, { force: true });
+      else await settle(400, 60);
+    }
     const opts = { comboboxes: settings.comboboxes !== false, history };
     let fresh = null;
     for (const w of written) {
@@ -1193,9 +1857,9 @@
         const again = await JTF.fill.apply(field, w.v, Object.assign({ overwrite: false }, opts));
         if (again.status !== 'filled') continue;
         out.restored++;
-        if (settings.highlight !== false) JTF.fill.highlight(again.target || field.el);
+        applyHighlights([again.target || field.el], false, settings);
         if (!again.check) continue;
-        await settle(600, 120);
+        await settle(400, 60);
         res = await JTF.fill.repair(field, w.v, again.check, opts).catch(() => ({ ok: true }));
       }
       if (res.fixed || !res.ok)
@@ -1214,8 +1878,9 @@
       if (res.gone) continue;
       const said = res.refused && !/^(marked invalid|not accepted)$/.test(res.refused) ? res.refused : '';
       out.check.push(said ? `${w.label} (“${U.cleanLabel(said, 80)}”)` : w.label);
-      if (settings.highlight !== false) JTF.fill.highlight(w.check.targets ? w.check.targets[0] : field.el, 'check');
+      applyHighlights([w.check.targets ? w.check.targets[0] : field.el], 'check', settings);
     }
+    out.scanned = fresh;
     return out;
   }
 
@@ -1268,7 +1933,7 @@
 
   const MAX_PENDING = 40;
   // Closed lists opened to be read in one fill, for the rules' second look.
-  const MAX_REREAD = 40;
+  const MAX_REREAD = 25;
   // Questions kept for answers still to come: several reads' worth (Quick apply's second fill, the AI's second
   // round), the oldest let go first.
   const KEPT_PENDING = MAX_PENDING * 8;
@@ -1285,8 +1950,8 @@
    * parse, a revealed follow-up) and be read again before the AI's answers come back, and an answer still goes to
    * the question it was written for.
    */
-  async function pendingQuestions(profile, context, { peek, settings }) {
-    const { fields, results } = scan(profile);
+  async function pendingQuestions(profile, context, { peek, settings }, existingScan) {
+    const { fields, results } = existingScan || scan(profile);
     const allow = (settings && settings.aiSensitive) || null;
     const items = [];
     const prevOf = (i) => (i > 0 ? { field: fields[i - 1], r: results[i - 1] } : null);
@@ -1346,6 +2011,7 @@
     const { profile } = payload;
     const settings = payload.settings || {};
     const history = [];
+    state.filling = true;
     try {
       const { fields, results, context } = scan(profile);
       context.jobLocation = jobLocation(payload);
@@ -1379,9 +2045,15 @@
         });
         traceStep(field, r, d.value, res, started, 'fill');
         note(d, res);
-        if (res.status === 'filled' && settings.highlight !== false) JTF.fill.highlight(res.target || field.el);
+        if (res.status === 'filled') {
+          const placed = JTF.fill.currentValue(field) || d.value.text;
+          if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
+          state.userEdits.delete(field.el);
+          applyHighlights([res.target || field.el], false, settings);
+        }
       }
     } finally {
+      state.filling = false;
       remember(history);
     }
   }
@@ -1431,9 +2103,11 @@
    */
   async function applyAnswers(list, payload) {
     const history = [];
+    state.filling = true;
     try {
       return await putAnswers(list, payload, history);
     } finally {
+      state.filling = false;
       remember(history);
     }
   }
@@ -1445,36 +2119,42 @@
     const fresh = () => (collected = collected || JTF.dom.collect(document));
     const results = [];
     const written = [];
-    for (const a of list || []) {
-      const field = answerField(a, fresh);
-      if (!field) {
-        results.push({ id: a.id, status: 'gone' });
-        continue;
+    const watcher = createStructuralWatcher([]);
+    try {
+      for (const a of list || []) {
+        const field = answerField(a, fresh);
+        if (!field) {
+          results.push({ id: a.id, status: 'gone' });
+          continue;
+        }
+        // Something typed in the meantime is the person's answer.
+        if (JTF.fill.hasValue(field)) {
+          results.push({ id: a.id, status: 'skipped' });
+          continue;
+        }
+        const v = answerValue(a);
+        const started = Date.now();
+        const res = await JTF.fill.apply(field, v, {
+          overwrite: false,
+          comboboxes: settings.comboboxes !== false,
+          history,
+        });
+        traceStep(field, { type: 'ai' }, v, res, started, 'AI answer');
+        if (res.status === 'filled') {
+          filled++;
+          state.aiFilled.set(field.el, JTF.fill.currentValue(field));
+          state.userEdits.delete(field.el);
+          applyHighlights([res.target || field.el], true, settings);
+          if (res.check) written.push({ field, v, check: res.check, label: U.cleanLabel(a.question, 60), key: null });
+        }
+        results.push({ id: a.id, status: res.status });
       }
-      // Something typed in the meantime is the person's answer.
-      if (JTF.fill.hasValue(field)) {
-        results.push({ id: a.id, status: 'skipped' });
-        continue;
-      }
-      const v = answerValue(a);
-      const started = Date.now();
-      const res = await JTF.fill.apply(field, v, {
-        overwrite: false,
-        comboboxes: settings.comboboxes !== false,
-        history,
-      });
-      traceStep(field, { type: 'ai' }, v, res, started, 'AI answer');
-      if (res.status === 'filled') {
-        filled++;
-        state.aiFilled.set(field.el, JTF.fill.currentValue(field));
-        if (settings.highlight !== false) JTF.fill.highlight(res.target || field.el, true);
-        if (res.check) written.push({ field, v, check: res.check, label: U.cleanLabel(a.question, 60), key: null });
-      }
-      results.push({ id: a.id, status: res.status });
+      const checked = await recheck(written, { profile: state.profile, settings, history, watcher });
+      remember(history);
+      return { filled, results, check: checked.check, undoable: state.history.length > 0 };
+    } finally {
+      watcher.disconnect();
     }
-    const checked = await recheck(written, { profile: state.profile, settings, history });
-    remember(history);
-    return { filled, results, check: checked.check, undoable: state.history.length > 0 };
   }
 
   /**
@@ -1514,47 +2194,154 @@
 
   /* ---------------------------------------------------------------- learn */
 
-  /** Suggest profile values and custom answers from what is typed on this page. */
+  // Types and sensitive questions Learn must never capture into profile patches or custom answers.
+  const LEARN_EXCLUDED_TYPE =
+    /^(account\.|cc\.|file\.|consent\.|optIn|page\.|referee\.|human$|coverLetter$|billing\.sameAsShipping$)/;
+  const LEARN_SENSITIVE_Q =
+    /\b(password|passcode|pin\b|otp|one[- ]time|verification code|2fa|mfa|credit card|debit card|card number|cvv|cvc|csc|security code|expir(?:y|ation)|routing number|iban|swift|sort code|account number|ssn|social security|national insurance|passport number|tax id|tin\b|ein\b|driver'?s? licen[cs]e|secret|token)\b/i;
+  const LEARN_SENSITIVE_CUSTOM_Q =
+    /\b(gender|race|ethnicity|disability|veteran|sexual orientation|pronouns|criminal|conviction|felony|medical|health condition)\b/i;
+  const LEARN_CONSENT_CHECKBOX_Q =
+    /\b(agree|accept|consent|terms|privacy|policy|newsletter|marketing|offers|promot|updates|sms|whatsapp|email me|text me|save my info|remember me|keep me signed)\b/i;
+
+  function isHostSpecificOrEssay(question, value, host) {
+    if (String(value || '').trim().length > 160) return true;
+    if (
+      /\b(why do you want|why are you interested|cover letter|tell us about|additional comments|order notes|delivery instructions|special instructions|message to)\b/i.test(
+        question,
+      )
+    )
+      return true;
+    const brand = String(host || '')
+      .replace(/^www\./i, '')
+      .split('.')[0];
+    if (brand && brand.length >= 4 && !/^(localhost|127|jobs|careers|apply|boards|forms)$/.test(brand)) {
+      const re = new RegExp(`\\b${brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      if (re.test(question) || re.test(String(value || ''))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Suggest profile fills, profile updates and custom answers from what is on this page (zero storage writes).
+   * Strictly excludes secrets, credentials, payment fields, consents, opt-ins, uploads, referees and OTP boxes.
+   */
   function learn(payload) {
     const { profile } = payload;
     const { fields, results } = scan(profile);
-    const out = [];
+    const host = location.hostname;
+    const profileFill = [];
+    const profileUpdate = [];
+    const customAnswers = [];
+    let skippedSensitive = 0;
     const seen = new Set();
     fields.forEach((field, i) => {
-      if (field.kind === 'password' || field.kind === 'file') return;
+      if (field.kind === 'file') return;
       const r = results[i];
+      const def = r && r.type ? JTF.fields.DEFS[r.type] : null;
       const value = JTF.fill.currentValue(field);
+      if (field.kind === 'password' || isSensitiveControl(field.el)) {
+        if (!U.isBlank(value)) skippedSensitive++;
+        return;
+      }
       if (U.isBlank(value) || value.length > 4000) return;
+      if (
+        (r && r.type && LEARN_EXCLUDED_TYPE.test(r.type)) ||
+        (def && (def.secret || def.file || def.consent)) ||
+        (r && r.otherPerson)
+      ) {
+        if ((r && r.type && /^(account\.|cc\.)/.test(r.type)) || (def && def.secret)) skippedSensitive++;
+        return;
+      }
       // The AI's answers are kept for this application already, and often name this employer: not custom answers.
       if (state.aiFilled.get(field.el) === value) return;
       const question = JTF.matcher.questionText(field.desc);
-      if (r && r.type === 'custom') {
-        if (U.normalize(r.answer) !== U.normalize(value))
-          out.push({ kind: 'custom', question, value, replaces: r.answerId });
+      if (LEARN_SENSITIVE_Q.test(question)) {
+        skippedSensitive++;
         return;
       }
-      const def = r && r.type ? JTF.fields.DEFS[r.type] : null;
+      const edited = state.userEdits.has(field.el);
+      if (r && r.type === 'custom') {
+        if (U.normalize(r.answer) !== U.normalize(value)) {
+          const hostSpecific = isHostSpecificOrEssay(question, value, host);
+          customAnswers.push({
+            kind: 'custom',
+            question,
+            value,
+            answer: value,
+            replaces: r.answerId,
+            suggestedScope: hostSpecific ? 'host' : 'any',
+            host,
+            checked: !hostSpecific,
+            edited,
+          });
+        }
+        return;
+      }
       if (def) {
-        if (def.secret || JTF.fields.DATE_TYPES.has(r.type) || r.part) return;
+        if (JTF.fields.DATE_TYPES.has(r.type) || r.part) return;
         let path = def.path;
         if (!path && def.list && (profile[def.list] || [])[r.index || 0] && def.key !== 'current' && !def.derived)
           path = `${def.list}.${r.index || 0}.${def.key}`;
-        if (!path || !U.isBlank(U.getPath(profile, path))) return;
+        if (!path) return;
         // A grade the profile holds another way is not one to learn: Accenture's "Other" for your GPA, or the 2:1 a
         // fill gave your "68%", never becomes your classification.
         if (JTF.fields.gradeHeld(r.type, profile, { question: U.normalize(question), index: r.index || 0 })) return;
-        if (seen.has(path)) return;
-        seen.add(path);
-        out.push({ kind: 'profile', path, label: def.label, value, question });
+        const existing = U.getPath(profile, path);
+        if (U.isBlank(existing)) {
+          if (seen.has('fill:' + path)) return;
+          seen.add('fill:' + path);
+          profileFill.push({ kind: 'profile', path, label: def.label, value, question, checked: true, edited });
+        } else if (U.normalize(existing) !== U.normalize(value) && state.filledValues.get(field.el) !== value) {
+          if (seen.has('upd:' + path)) return;
+          seen.add('upd:' + path);
+          profileUpdate.push({
+            kind: 'profileUpdate',
+            path,
+            label: def.label,
+            value,
+            oldValue: String(existing),
+            currentValue: String(existing),
+            question,
+            checked: false,
+            edited,
+          });
+        }
         return;
       }
       if (!question || question.length < 3) return;
+      if (field.kind === 'checkbox' && LEARN_CONSENT_CHECKBOX_Q.test(question)) return;
+      if (LEARN_SENSITIVE_CUSTOM_Q.test(question)) {
+        skippedSensitive++;
+        return;
+      }
+      if (state.filledValues.get(field.el) === value) return;
       const key = U.normalize(question);
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push({ kind: 'custom', question, value });
+      if (seen.has('custom:' + key)) return;
+      seen.add('custom:' + key);
+      const hostSpecific = isHostSpecificOrEssay(question, value, host);
+      customAnswers.push({
+        kind: 'custom',
+        question,
+        value,
+        answer: value,
+        suggestedScope: hostSpecific ? 'host' : 'any',
+        host,
+        checked: !hostSpecific,
+        edited,
+      });
     });
-    return { url: location.href, suggestions: out };
+    const items = [...profileFill, ...profileUpdate, ...customAnswers];
+    return {
+      url: location.href,
+      host,
+      profileFill,
+      profileUpdate,
+      customAnswers,
+      skippedSensitive,
+      items,
+      suggestions: items,
+    };
   }
 
   /* -------------------------------------------------------------- inspect */
@@ -1564,7 +2351,13 @@
       state.overlay.forEach((t) => t.remove());
       state.overlay = null;
       JTF.fill.clearHighlights();
-      return { on: false };
+      const scanned = payload && payload.profile ? scan(payload.profile) : null;
+      return {
+        on: false,
+        formKind: scanned ? scanned.context.formKind || (scanned.context.jobContext ? 'job' : 'general') : null,
+        pendingEditsCount: countPendingEdits(),
+        emptyRequiredCount: scanned ? countEmptyRequired(scanned.fields) : 0,
+      };
     }
     const { profile } = payload;
     const { fields, results, context } = scan(profile);
@@ -1625,7 +2418,57 @@
       const over = parseFloat(tag.style.left) + widths[i] - pageWidth;
       if (over > 0) tag.style.left = Math.max(0, parseFloat(tag.style.left) - over) + 'px';
     });
-    return { on: true, detected, total: fields.length };
+    return {
+      on: true,
+      detected,
+      total: fields.length,
+      formKind: context.formKind || (context.jobContext ? 'job' : 'general'),
+      pendingEditsCount: countPendingEdits(),
+      emptyRequiredCount: countEmptyRequired(fields),
+    };
+  }
+
+  /** Scroll to and flash the next unfilled visible required field in this frame, cycling through them. */
+  function jumpNextRequired(payload) {
+    const scanned = scan((payload && payload.profile) || state.profile || null);
+    const missing = scanned.fields.filter(
+      (f) => JTF.dom.isRequired(f) && !JTF.flow.inCaptcha(f.el) && !JTF.fill.hasValue(f),
+    );
+    if (!missing.length) {
+      state.requiredCursor = 0;
+      return { ok: false, remaining: 0, label: '' };
+    }
+    const idx = state.requiredCursor % missing.length;
+    state.requiredCursor = (idx + 1) % missing.length;
+    const field = missing[idx];
+    const target = field.kind === 'radio' || field.kind === 'checkboxes' ? field.members[0] : field.el;
+    if (typeof JTF.fill.scrollAndFlash === 'function') {
+      JTF.fill.scrollAndFlash(target);
+    } else if (target) {
+      try {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (err) {
+        if (target.scrollIntoView) target.scrollIntoView();
+      }
+      try {
+        if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+      } catch (err) {
+        /* unfocusable */
+      }
+      if (target.style) {
+        const prev = target.style.outline;
+        const prevOffset = target.style.outlineOffset;
+        target.setAttribute('data-jtf-hl', '1');
+        target.style.outline = '2px solid #7c3aed';
+        target.style.outlineOffset = '2px';
+        setTimeout(() => {
+          target.style.outline = prev;
+          target.style.outlineOffset = prevOffset;
+        }, 1600);
+      }
+    }
+    const label = U.cleanLabel(JTF.matcher.questionText(field.desc), 60) || field.kind;
+    return { ok: true, label, remaining: missing.length };
   }
 
   /* ------------------------------------------------- single-field inserts */
@@ -1637,35 +2480,108 @@
     return { el, kind, members: [el], desc: JTF.dom.describe(el, kind, [el]) };
   }
 
+  function resolveFallbackInsert(type, profile) {
+    if (!profile) return null;
+    const p = profile.personal || {};
+    const b = profile.billing || {};
+    if (type === 'account.username') {
+      const u = p.username || (profile.account && profile.account.username) || '';
+      return u ? JTF.fields.val(u) : null;
+    }
+    if (type === 'name.display') {
+      const d = p.displayName || p.preferredName || [p.firstName, p.lastName].filter(Boolean).join(' ');
+      return d ? JTF.fields.val(d) : null;
+    }
+    if (type === 'personal.organization') {
+      const org = p.organization || p.company || ((profile.experience || [])[0] && profile.experience[0].company) || '';
+      return org ? JTF.fields.val(org) : null;
+    }
+    if (type === 'billing.address') {
+      const parts = [b.line1, b.line2, b.city, b.state, b.postalCode, b.country].filter(Boolean);
+      return parts.length ? JTF.fields.val(parts.join(', ')) : null;
+    }
+    return null;
+  }
+
+  const FALLBACK_INSERT_LABELS = {
+    'account.username': 'Username',
+    'name.display': 'Display name',
+    'personal.organization': 'Organisation',
+    'billing.address': 'Billing address',
+  };
+
   /** Context menu "Insert …": put one profile value into the focused field. */
   async function fillActive(type, payload) {
     const field = fieldForElement(JTF.dom.deepActiveElement(document));
     if (!field) return { ok: false, reason: 'no field' };
-    const v = JTF.fields.resolve(type, payload.profile, { index: 0, kind: field.kind, jobContext: true });
+    const v =
+      (JTF.fields.DEFS[type]
+        ? JTF.fields.resolve(type, payload.profile, { index: 0, kind: field.kind, jobContext: true })
+        : null) || resolveFallbackInsert(type, payload.profile);
     if (!v) {
-      toast(`Your profile has no ${JTF.fields.labelOf(type)} yet.`);
+      const label = JTF.fields.DEFS[type] ? JTF.fields.labelOf(type) : FALLBACK_INSERT_LABELS[type] || type;
+      toast(`Your profile has no ${label} yet.`);
       return { ok: false, reason: 'missing' };
     }
     const history = [];
-    const res = await JTF.fill
-      .apply(field, v, { overwrite: true, comboboxes: true, history })
-      .finally(() => remember(history));
-    if (res.status === 'filled' && payload.settings.highlight !== false) JTF.fill.highlight(field.el);
-    return { ok: res.status === 'filled' };
+    state.filling = true;
+    try {
+      const res = await JTF.fill.apply(field, v, { overwrite: true, comboboxes: true, history });
+      if (res.status === 'filled') {
+        const placed = JTF.fill.currentValue(field) || v.text;
+        if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
+        state.userEdits.delete(field.el);
+        applyHighlights([field.el], false, payload.settings);
+      }
+      return { ok: res.status === 'filled' };
+    } finally {
+      state.filling = false;
+      remember(history);
+    }
+  }
+
+  /** Context menu "Saved answers": put a chosen saved answer into the focused field. */
+  async function fillActiveText(text, payload) {
+    const field = fieldForElement(JTF.dom.deepActiveElement(document));
+    if (!field) return { ok: false, reason: 'no field' };
+    if (U.isBlank(text)) return { ok: false, reason: 'missing' };
+    const v = JTF.fields.val(String(text));
+    const history = [];
+    state.filling = true;
+    try {
+      const res = await JTF.fill.apply(field, v, { overwrite: true, comboboxes: true, history });
+      if (res.status === 'filled') {
+        const placed = JTF.fill.currentValue(field) || v.text;
+        if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
+        state.userEdits.delete(field.el);
+        applyHighlights([field.el], false, (payload && payload.settings) || {});
+      }
+      return { ok: res.status === 'filled' };
+    } finally {
+      state.filling = false;
+      remember(history);
+    }
   }
 
   /** Context menu "Generate strong password": fill the focused box and empty password boxes next to it. */
   function insertPassword(password) {
     const active = JTF.dom.deepActiveElement(document);
     const scope = (active && active.form) || document;
-    const targets = Array.from(scope.querySelectorAll('input[type="password"]')).filter(
-      (el) => el === active || (!el.value && JTF.dom.isVisible(el)),
-    );
+    const allPw =
+      JTF.flow && JTF.flow.queryAllDeep
+        ? JTF.flow.queryAllDeep(scope, 'input[type="password"]')
+        : Array.from(scope.querySelectorAll('input[type="password"]'));
+    const targets = allPw.filter((el) => el === active || (!el.value && JTF.dom.isVisible(el)));
     if (active && active.localName === 'input' && !targets.includes(active)) targets.unshift(active);
-    targets.forEach((el) => {
-      JTF.fill.typeValue(el, password);
-      JTF.fill.highlight(el);
-    });
+    state.filling = true;
+    try {
+      targets.forEach((el) => {
+        JTF.fill.typeValue(el, password);
+        applyHighlights([el], false, {});
+      });
+    } finally {
+      state.filling = false;
+    }
     return { filled: targets.length };
   }
 
@@ -1696,19 +2612,32 @@
     version: 1,
     fill: serial(fill),
     applyAnswers: serial(applyAnswers),
-    accountState: (payload) => JTF.flow.analyze(accountScan(payload), { ignore: payload && payload.ignore }),
+    accountState: (payload) =>
+      JTF.flow.analyze(accountScan(payload), {
+        ignore: payload && payload.ignore,
+        applicationHosts: payload && payload.applicationHosts,
+      }),
     accountClick: serial((which, payload) => {
-      const res = JTF.flow.click(which, accountScan(payload), { ignore: payload && payload.ignore });
+      const res = JTF.flow.click(which, accountScan(payload), {
+        ignore: payload && payload.ignore,
+        applicationHosts: payload && payload.applicationHosts,
+        allowNonJob: payload && payload.allowNonJob,
+      });
       return Object.assign({}, res, { state: res.state ? { kind: res.state.kind, ready: res.state.ready } : null });
     }),
     accountWait: (token, payload) =>
-      JTF.flow.wait(token, () => accountScan(payload), (payload && payload.timeout) || 5 * 60e3),
+      JTF.flow.wait(token, () => accountScan(payload), (payload && payload.timeout) || 5 * 60e3, {
+        applicationHosts: payload && payload.applicationHosts,
+      }),
     /** Stop watching for the CAPTCHA or terms the flow waited on: the flow has ended (background.js endFlow). */
     accountStop: () => JTF.flow.stopWait(),
     // A multi-step application's step (Settings › "Move through multi-step applications for me"): what stands
     // between it and its next, and its own "Next" clicked when nothing does.
     stepState: (payload) =>
-      JTF.flow.stepState(accountScan(payload), { applicationHosts: payload && payload.applicationHosts }),
+      Object.assign(
+        JTF.flow.stepState(accountScan(payload), { applicationHosts: payload && payload.applicationHosts }),
+        { pendingEditsCount: countPendingEdits() },
+      ),
     advance: serial((label, payload) => {
       const res = JTF.flow.advance(accountScan(payload), label, {
         applicationHosts: payload && payload.applicationHosts,
@@ -1718,10 +2647,18 @@
     pending: serial(async (payload) => {
       // The questions an AI answer revealed are the rules' first (the AI's second round asks with `rules`).
       if (payload.rules) await rulesFirst(payload);
-      const { context } = scan(payload.profile);
+      const scanned = scan(payload.profile);
+      const { context } = scanned;
       context.jobLocation = jobLocation(payload);
+      const formKind = context.formKind || (context.jobContext ? 'job' : 'general');
       return {
-        items: await pendingQuestions(payload.profile, context, { peek: !!payload.ai, settings: payload.settings }),
+        formKind,
+        items: await pendingQuestions(
+          payload.profile,
+          context,
+          { peek: !!payload.ai, settings: payload.settings },
+          scanned,
+        ),
       };
     }),
     hold,
@@ -1734,8 +2671,10 @@
     /** Where the job is, as a fill reads it from this page (for the detection benchmark's reading of a saved page). */
     jobLocation: () => ({ jobLocation: jobLocation(null) }),
     inspect,
+    jumpNextRequired: serial(jumpNextRequired),
     toast,
     fillActive: serial(fillActive),
+    fillActiveText: serial(fillActiveText),
     insertPassword: serial(insertPassword),
     /**
      * A redacted copy of this frame's form for a bug report, with what the last fills here did (content/snapshot.js).
@@ -1759,9 +2698,16 @@
     aiFilled: (field) => state.aiFilled.has(field.el) && state.aiFilled.get(field.el) === JTF.fill.currentValue(field),
     /** Put back what every fill and AI answer changed since the last Undo, once the one under way has finished. */
     undo: serial(async () => {
-      const n = await JTF.fill.undo(state.history);
-      JTF.fill.clearHighlights();
-      return { undone: n };
+      state.filling = true;
+      try {
+        const n = await JTF.fill.undo(state.history);
+        state.userEdits.clear();
+        state.filledValues = new WeakMap();
+        JTF.fill.clearHighlights();
+        return { undone: n };
+      } finally {
+        state.filling = false;
+      }
     }),
   };
   Object.defineProperty(root, '__jtf', { value: api, configurable: true });

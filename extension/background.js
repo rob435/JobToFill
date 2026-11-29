@@ -86,12 +86,20 @@ const CONTENT_FILES = [
 // Right-click → "Insert from profile" entries.
 // prettier-ignore
 const INSERT_TYPES = [
-  'name.full', 'name.first', 'name.last', 'email', 'phone',
+  'name.full', 'name.first', 'name.last', 'name.display', 'account.username', 'email', 'phone',
+  'personal.organization',
   'address.line1', 'address.city', 'address.state', 'address.postalCode', 'address.country',
   'links.linkedin', 'links.github', 'links.website',
   'edu.school', 'edu.degree', 'edu.field', 'job.currentCompany', 'job.currentTitle',
   'summary', 'coverLetter',
 ];
+const INSERT_FALLBACK_LABELS = {
+  'account.username': 'Username',
+  'name.display': 'Display name',
+  'personal.organization': 'Organisation',
+  'billing.address': 'Billing address',
+};
+const menuLabelFor = (type) => (fields.DEFS[type] ? fields.labelOf(type) : INSERT_FALLBACK_LABELS[type] || type);
 
 /* ---------------------------------------------------------- active fills */
 
@@ -129,33 +137,112 @@ async function execute(tabId, frameIds, details) {
   }
 }
 
-async function ensureInjected(tabId, frameIds) {
-  const probe = await execute(tabId, frameIds, { func: () => !!globalThis.__jtf });
-  const missing = probe.filter((r) => !r.result).map((r) => r.frameId);
+async function ensureInjected(tabId, frameIds, opts) {
+  const allFrames = !opts || opts.allFrames !== false || !!frameIds;
+  const probe = await execute(tabId, frameIds, {
+    func: (forceAll) => {
+      if (globalThis.__jtf && globalThis.__jtf.version === 1) return { ready: true, needsInject: false };
+      let isTop;
+      try {
+        isTop = window.self === window.top;
+      } catch (err) {
+        isTop = false;
+      }
+      if (isTop || forceAll) return { ready: false, needsInject: true };
+      const dom = globalThis.JTF && globalThis.JTF.dom;
+      if (dom && typeof dom.hasInteractiveControls === 'function')
+        return { ready: false, needsInject: !!dom.hasInteractiveControls(document) };
+      const sel =
+        'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), select, textarea, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="textbox"], [role="checkbox"], [role="radio"], [role="switch"], form button';
+      if (document.querySelector(sel)) return { ready: false, needsInject: true };
+      const root = document.documentElement || document;
+      if (root && document.createTreeWalker) {
+        const walker = document.createTreeWalker(root, 1);
+        for (let n = walker.nextNode(); n; n = walker.nextNode())
+          if (n.shadowRoot) return { ready: false, needsInject: true };
+      }
+      return { ready: false, needsInject: false };
+    },
+    args: [allFrames],
+  });
+  const missing = probe.filter((r) => r.result && !r.result.ready && r.result.needsInject).map((r) => r.frameId);
   if (missing.length) await execute(tabId, missing, { files: CONTENT_FILES });
 }
 
 /**
- * Call globalThis.__jtf[method](...args) in the content script of each frame. A frame whose call threw answers
- * { frameId, error }: Chromium would otherwise hand back no result at all, which reads as a page with nothing on it.
+ * Call globalThis.__jtf[method](...args) in the content script of each frame.
+ * Warm frames execute in a single executeScript roundtrip (probe + dispatch combined). Cold frames without
+ * interactive controls (blank/ad/tracker child iframes) skip injecting CONTENT_FILES unless opts.allFrames or
+ * explicit frameIds are given. A frame whose call threw answers { frameId, error }.
  */
-async function callFrames(tabId, method, args, frameIds) {
-  await ensureInjected(tabId, frameIds);
+async function callFrames(tabId, method, args, frameIds, opts) {
+  const allFrames = !!(opts && opts.allFrames) || !!frameIds;
   const results = await execute(tabId, frameIds, {
-    func: async (name, params) => {
-      try {
-        return globalThis.__jtf && (await globalThis.__jtf[name](...params));
-      } catch (err) {
-        return { error: String((err && err.message) || err) };
+    func: async (name, params, forceAll) => {
+      if (globalThis.__jtf && globalThis.__jtf.version === 1) {
+        try {
+          return { ready: true, value: await globalThis.__jtf[name](...params) };
+        } catch (err) {
+          return { ready: true, value: { error: String((err && err.message) || err) } };
+        }
       }
+      let isTop;
+      try {
+        isTop = window.self === window.top;
+      } catch (err) {
+        isTop = false;
+      }
+      if (isTop || forceAll) return { ready: false, needsInject: true };
+      const dom = globalThis.JTF && globalThis.JTF.dom;
+      if (dom && typeof dom.hasInteractiveControls === 'function')
+        return { ready: false, needsInject: !!dom.hasInteractiveControls(document) };
+      const sel =
+        'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), select, textarea, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="textbox"], [role="checkbox"], [role="radio"], [role="switch"], form button';
+      if (document.querySelector(sel)) return { ready: false, needsInject: true };
+      const root = document.documentElement || document;
+      if (root && document.createTreeWalker) {
+        const walker = document.createTreeWalker(root, 1);
+        for (let n = walker.nextNode(); n; n = walker.nextNode())
+          if (n.shadowRoot) return { ready: false, needsInject: true };
+      }
+      return { ready: false, needsInject: false };
     },
-    args: [method, args || []],
+    args: [method, args || [], allFrames],
   });
-  return results.map((r) => ({
-    frameId: r.frameId,
-    ...(r.error ? { error: String(r.error.message || r.error) } : {}),
-    ...(r.result || {}),
-  }));
+  const coldIds = results.filter((r) => r.result && !r.result.ready && r.result.needsInject).map((r) => r.frameId);
+  const merged = new Map();
+  for (const r of results) {
+    if (r.result && r.result.ready) {
+      merged.set(r.frameId, {
+        frameId: r.frameId,
+        ...(r.error ? { error: String(r.error.message || r.error) } : {}),
+        ...(r.result.value || {}),
+      });
+    } else if (r.error) {
+      merged.set(r.frameId, { frameId: r.frameId, error: String(r.error.message || r.error) });
+    }
+  }
+  if (coldIds.length) {
+    await execute(tabId, coldIds, { files: CONTENT_FILES });
+    const ran = await execute(tabId, coldIds, {
+      func: async (name, params) => {
+        try {
+          return globalThis.__jtf && (await globalThis.__jtf[name](...params));
+        } catch (err) {
+          return { error: String((err && err.message) || err) };
+        }
+      },
+      args: [method, args || []],
+    });
+    for (const r of ran) {
+      merged.set(r.frameId, {
+        frameId: r.frameId,
+        ...(r.error ? { error: String(r.error.message || r.error) } : {}),
+        ...(r.result || {}),
+      });
+    }
+  }
+  return [...merged.values()];
 }
 
 const CANT_RUN = 'JobToFill can’t run on this page (browser pages and add-on stores are off-limits).';
@@ -202,22 +289,37 @@ async function fillPayload(tabId) {
     ? (letter.analysis && letter.analysis.location) || (letter.posting && letter.posting.location)
     : '';
   const jobLocation = (known && known.location) || written || '';
-  return { payload: { profile: filled, settings, docs, jobLocation }, letter: mine };
+  return { payload: { profile: filled, settings, docs, jobLocation }, letter: mine, tab };
 }
 
 /**
- * The hosts of a tab's frames whose address is a job application's (iCIMS's …/questions?in_iframe=1, Workday's
- * …/apply), and `also` (the step before's, when auto-advance moved on from it): a step there holding nothing but the
- * employer's own questions is still part of the application, and those questions are the AI's.
+ * Derive initial application hosts from the tab URL and any previously known step hosts, avoiding a redundant
+ * pre-fill executeScript roundtrip across all frames (child frames also check their own ATS URL in byAddress()).
  */
-async function applicationHosts(tabId, also) {
-  const frames = await execute(tabId, undefined, { func: () => location.href }).catch(() => []);
+function initialApplicationHosts(tabUrl, also) {
   const hosts = new Set(also || []);
-  for (const f of frames) {
-    const url = typeof f.result === 'string' ? f.result : '';
-    if (url && jobpage.ats(url).stage === 'application') hosts.add(new URL(url).hostname);
+  if (tabUrl && jobpage.ats(tabUrl).stage === 'application') {
+    const h = hostOf(tabUrl);
+    if (h) hosts.add(h);
   }
   return [...hosts];
+}
+
+// Form kinds ordered by priority when merging multiple frames in one tab.
+const FORM_KIND_ORDER = ['job', 'checkout', 'account', 'questionnaire', 'general'];
+function pickFormKind(frames) {
+  const kinds = (frames || []).map((f) => (f && f.formKind) || (f && f.jobContext ? 'job' : null)).filter(Boolean);
+  for (const k of FORM_KIND_ORDER) if (kinds.includes(k)) return k;
+  return 'general';
+}
+
+/** Can the AI answer leftover questions on this formKind under these settings? Never on checkout or account. */
+function aiAllowedForKind(formKind, settings) {
+  const kind = formKind || 'job';
+  if (kind === 'checkout' || kind === 'account') return { ok: false, reason: 'blocked-form-kind' };
+  if ((kind === 'questionnaire' || kind === 'general') && !(settings && settings.aiQuestionnaires === true))
+    return { ok: false, reason: 'opt-in-required' };
+  return { ok: true };
 }
 
 // tabId -> the fill running in that tab: { plain, done }. Two at once would each take the other's changes for the
@@ -254,11 +356,12 @@ function fillTab(tabId, options) {
 
 /** One fill of a tab (fillTab runs them one at a time). */
 async function fillOnce(tabId, opts) {
-  const { payload, letter } = await fillPayload(tabId);
+  const { payload, letter, tab } = await fillPayload(tabId);
   if (opts.consents) payload.settings = { ...payload.settings, consents: true };
   const { settings } = payload;
   if (opts.only) Object.assign(payload, { only: opts.only, force: opts.force !== false });
   if (opts.replace) payload.replace = opts.replace;
+  if (opts.cardId) payload.cardId = String(opts.cardId);
   let hold = opts.hold || null;
   // Quick apply is still writing this application's letter and tailoring its CV: a Fill meanwhile leaves
   // those uploads to it, so the tailored CV doesn't find the usual one already in its place.
@@ -270,7 +373,7 @@ async function fillOnce(tabId, opts) {
   // With AI answers on, the page opens custom dropdowns it left empty to read their options for the model.
   const aiReady = opts.only || opts.ai === false ? { ok: false, reason: 'off' } : await aiAvailable(settings);
   payload.ai = aiReady.ok;
-  payload.applicationHosts = await applicationHosts(tabId, opts.applicationHosts);
+  payload.applicationHosts = initialApplicationHosts(tab && tab.url, opts.applicationHosts);
   payload.accountFlow = !!opts.flow && !opts.only && settings.accountFlow !== false;
   // So is the next step of an application, after auto-advance clicked "Next" (Workday shows its header and step bar
   // a moment before the step's questions).
@@ -291,15 +394,70 @@ async function fillOnce(tabId, opts) {
   }
 }
 
+/**
+ * Probe child frames for visible interactive controls after a top-frame cascade (e.g. changing Country or payment
+ * method on Stripe Checkout Demo unhides a card iframe), returning child frameIds that were unfilled or newly mounted.
+ */
+async function revealedChildFrames(tabId, priorFrames) {
+  const filledIds = new Set(priorFrames.filter((f) => f && f.filled > 0).map((f) => f.frameId));
+  const probed = await execute(tabId, undefined, {
+    func: () => {
+      try {
+        if (window.self === window.top) return false;
+      } catch (err) {
+        /* cross-origin child frame */
+      }
+      if (!document.body) return false;
+      const sel =
+        'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), select, textarea, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="textbox"]';
+      const hasVisible = (root) => {
+        for (const el of root.querySelectorAll(sel)) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 || r.height > 0) return true;
+        }
+        return false;
+      };
+      if (hasVisible(document)) return true;
+      const walker = document.createTreeWalker(document.documentElement || document, 1);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.shadowRoot && hasVisible(n.shadowRoot)) return true;
+      }
+      return false;
+    },
+  }).catch(() => []);
+  return probed.filter((r) => r.frameId !== 0 && r.result === true && !filledIds.has(r.frameId)).map((r) => r.frameId);
+}
+
 /** fillOnce, once its payload is ready: the frames' fills, the AI's turn, the account flow's or the steps' next move. */
 async function fillFrames(tabId, opts, payload, letter, aiReady) {
   const { profile, settings } = payload;
+  const fillStartedAt = Date.now();
   let frames;
   const names = [profile.personal.firstName, profile.personal.lastName, profile.personal.preferredName];
   beginFill(tabId, profile.contact.email, letter && letter.id, names);
   pageReloads.delete(tabId);
   try {
     frames = await orReload(tabId, callFrames(tabId, 'fill', [payload]));
+    // Cross-frame cascade re-fill: when a top-frame cascade (Country / billing / payment toggle) reveals or mounts
+    // a previously hidden/empty child frame (e.g. Stripe card iframe), fill those child frames while secrets are open.
+    if (
+      !opts.only &&
+      !pageReloads.has(tabId) &&
+      !frames.some((f) => f.reloading) &&
+      frames.some((f) => f.cascadeChanged) &&
+      (frames.some((f) => f.hasIframes) || frames.length > 1)
+    ) {
+      await sleep(200);
+      const retryIds = await revealedChildFrames(tabId, frames);
+      if (retryIds.length) {
+        const retried = await callFrames(tabId, 'fill', [{ ...payload, again: true }], retryIds).catch(() => []);
+        for (const rf of retried) {
+          const idx = frames.findIndex((f) => f.frameId === rf.frameId);
+          if (idx >= 0) frames[idx] = rf;
+          else frames.push(rf);
+        }
+      }
+    }
   } catch (err) {
     // A frame that went away mid-fill (Firefox then turns down the whole call) because an upload sent it to be read.
     if (!pageReloads.has(tabId)) return { error: await explainError(err, tabId) };
@@ -334,7 +492,15 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
       'Quick apply is still writing your cover letter and tailoring your CV: it puts them in when they’re ready.',
     );
   const top = frames.find((f) => f.frameId === 0);
-  if (summary.jobContext && !opts.only && settings.logApplications !== false && top && top.url) {
+  // Only genuine job applications are logged to Application History (never checkouts, accounts, or general forms).
+  if (
+    summary.formKind === 'job' &&
+    summary.jobContext &&
+    !opts.only &&
+    settings.logApplications !== false &&
+    top &&
+    top.url
+  ) {
     await store.addHistory({
       url: top.url,
       host: top.host,
@@ -344,29 +510,40 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     });
   }
   // What the rules left empty goes to the AI, in the background: the fill doesn't wait for it.
+  // Gated by formKind: allowed on 'job' when aiAnswers is on, on 'questionnaire'/'general' only when aiQuestionnaires
+  // is explicitly opted in, and never on 'checkout' or 'account'.
   const pending = frames.flatMap((f) => (f.pending || []).map((item) => ({ ...item, frameId: f.frameId })));
   summary.pending = pending.length;
   let run = null;
-  if (pending.length && !opts.only && opts.ai !== false) {
+  const kindGate = aiAllowedForKind(summary.formKind, settings);
+  if (pending.length && !opts.only && opts.ai !== false && kindGate.ok) {
     if (aiReady.ok) {
-      summary.ai = { status: 'running', stage: 'job', asked: pending.length };
+      summary.ai = { status: 'running', stage: summary.formKind === 'job' ? 'job' : 'writing', asked: pending.length };
       const aiToast = opts.aiToast != null ? opts.aiToast : opts.toast;
-      run = answerWithAi(tabId, pending, { toast: aiToast && settings.toast !== false, again: payload.again });
+      run = answerWithAi(tabId, pending, {
+        toast: aiToast && settings.toast !== false,
+        again: payload.again,
+        formKind: summary.formKind,
+      });
       if (opts.waitAi) summary.ai = await run;
     } else summary.ai = { status: aiReady.reason, asked: pending.length };
   }
   // Signing in and creating job-portal accounts (Settings › "Sign in and create job-portal accounts for me").
-  const account = await accountStep(tabId, frames, settings, opts).catch((err) => ({
+  const pageReadyAt = frames.reduce((max, f) => Math.max(max, (f && f.readyAt) || 0), 0) || fillStartedAt;
+  const account = await accountStep(tabId, frames, settings, { ...opts, fillStartedAt: pageReadyAt }).catch((err) => ({
     lines: [`JobToFill couldn’t continue signing you in: ${String((err && err.message) || err)}`],
     end: true,
   }));
   const flowLines = (account && account.lines) || [];
   summary.account = account ? { lines: flowLines, clicked: account.clicked || [] } : null;
-  // A multi-step application's next step (Settings › "Move through multi-step applications for me"): from a step of an
-  // application, whether this fill filled anything on it (a returning candidate's My Information is filled already),
-  // or from a step without questions reached by the steps before (Workday's Review).
+  // A multi-step application's next step (Settings › "Move through multi-step applications for me"): hard-blocked on
+  // checkout forms so autoAdvance never advances a purchase flow.
   const stepping =
-    !flowLines.length && !opts.only && settings.autoAdvance && (opts.advance || frames.some((f) => f.jobContext));
+    summary.formKind !== 'checkout' &&
+    !flowLines.length &&
+    !opts.only &&
+    settings.autoAdvance &&
+    (opts.advance || frames.some((f) => f.jobContext));
   // A step is only left once it is done: the AI's answers first (this fill's, or those an earlier fill still writes).
   const settle = async () => {
     if (run) summary.ai = await run;
@@ -436,12 +613,13 @@ async function refill(tabId, opts, payload, letter, aiReady, reload) {
   if (!(await frameBack(tabId, reload)))
     return { error: 'The page reloaded once your CV went in, and hasn’t come back: press Fill when it has.' };
   const docs = [...new Set([...(payload.attached || []), ...reload.docs])];
+  const tab = await api.tabs.get(tabId).catch(() => null);
   const again = {
     ...payload,
     attached: docs,
     settleFirst: true,
     settings: { ...payload.settings, overwrite: true },
-    applicationHosts: await applicationHosts(tabId, payload.applicationHosts),
+    applicationHosts: initialApplicationHosts(tab && tab.url, payload.applicationHosts),
   };
   return fillFrames(tabId, { ...opts, reloaded: { docs } }, again, letter, aiReady);
 }
@@ -512,6 +690,8 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
     const states = await callFrames(tabId, 'stepState', [{ profile: payload.profile, applicationHosts: hosts }]).catch(
       () => [],
     );
+    // Hard-block auto-advance on checkout flows under any circumstances.
+    if (states.some((s) => s && s.formKind === 'checkout')) return null;
     // A step without questions (Workday's Review) only counts on the way through the steps before it.
     const step = (s) => s.application || (steps > 0 && !s.fields);
     return states.find((s) => s.application && s.next) || states.find((s) => step(s) && (s.final || s.progress));
@@ -623,6 +803,9 @@ function mergeReports(frames) {
     frames: frames.length,
     undoable: false,
     jobContext: false,
+    formKind: pickFormKind(frames),
+    emptyRequiredCount: 0,
+    pendingEditsCount: 0,
     wantsLetter: false,
     ticked: 0,
     held: 0,
@@ -636,7 +819,7 @@ function mergeReports(frames) {
     if (f.error && typeof f.filled !== 'number') errors.push(f.error);
     if (typeof f.filled !== 'number') continue;
     // prettier-ignore
-    for (const key of ['filled', 'detected', 'skipped', 'failed', 'unknown', 'consents', 'restored', 'revealed', 'repaired', 'ticked', 'held'])
+    for (const key of ['filled', 'detected', 'skipped', 'failed', 'unknown', 'consents', 'restored', 'revealed', 'repaired', 'ticked', 'held', 'emptyRequiredCount', 'pendingEditsCount'])
       summary[key] = (summary[key] || 0) + (f[key] || 0);
     for (const [type, status] of Object.entries(f.docs || {}))
       if (summary.docs[type] !== 'filled') summary.docs[type] = status;
@@ -719,8 +902,11 @@ function isSecureUrl(url) {
 const PAYMENT_HOSTS = [
   'stripe.com', 'stripe.network', 'braintreegateway.com', 'braintree-api.com', 'adyen.com', 'adyenpayments.com',
   'paypal.com', 'checkout.com', 'squareup.com', 'squarecdn.com', 'recurly.com', 'chargify.com', 'shopifycs.com',
-  'shopifyinc.com', 'authorize.net', 'worldpay.com', 'mollie.com', 'klarna.com', 'cybersource.com', 'globalpay.com',
-  'paddle.com', 'chargebee.com',
+  'shopifyinc.com', 'pay.shopify.com', 'authorize.net', 'worldpay.com', 'mollie.com', 'klarna.com',
+  'cybersource.com', 'globalpay.com', 'globalpayments.com', 'paddle.com', 'chargebee.com', 'razorpay.com',
+  'paystack.com', 'vgs.io', 'verygoodvault.com', 'bluesnap.com', 'spreedly.com', 'airwallex.com', 'worldline.com',
+  'mercadopago.com', 'elavon.com', 'fiserv.com', 'shift4.com', 'zuora.com', 'fastspring.com', 'lemonsqueezy.com',
+  'nmi.com', 'payrix.com', 'finix.com', 'cardinalcommerce.com',
 ];
 
 /** Good enough for "same site": the last two labels (three for co.uk-style domains). */
@@ -885,7 +1071,9 @@ async function secretsFor(msg, sender) {
   }
 
   if (msg.card) {
-    const card = passwords.defaultCard(data);
+    const wantId = typeof msg.cardId === 'string' && msg.cardId ? msg.cardId : null;
+    const card =
+      (wantId && (data.cards || []).find((c) => c.id === wantId)) || passwords.defaultCard(data, wantId || undefined);
     if (!cardAllowedIn(sender)) out.notes.push(`Card not filled into a frame from ${url.hostname}.`);
     else if (!card) out.notes.push('No card saved: add one under JobToFill › Passwords & cards.');
     else
@@ -895,6 +1083,7 @@ async function secretsFor(msg, sender) {
         expMonth: card.expMonth,
         expYear: card.expYear,
         cvc: card.cvc,
+        billingPostalCode: card.billingPostalCode || '',
       };
   }
 
@@ -980,6 +1169,7 @@ api.storage.onChanged.addListener((changes, areaName) => {
   // Re-created on every change, so the file is written once things have been quiet for half a minute.
   if (areaName === 'local' && Object.keys(changes).some(store.backsUp))
     api.alarms.create('jtf-backup', { delayInMinutes: 0.5 });
+  if (areaName === 'local' && ('profiles' in changes || 'settings' in changes)) createMenus().catch(() => {});
 });
 
 /** Firefox's background page can make blob URLs; Chromium's service worker can't, so it gets a data URL. */
@@ -1067,14 +1257,73 @@ const snapshotNote = (version, when) =>
   jtf-trace JSON at the end, with the page map (the page as an outline of its text, fields and buttons) in pageMap.
   The Content-Security-Policy at the top keeps anything in the page from running.`;
 
-/** Saved logins for the sites in these frames: their usernames and passwords are redacted too (never sent to a page). */
-async function snapshotSecrets(hosts) {
+const escapeReg = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Scrub 3- or 4-digit card security codes next to CVC/CVV/security-code labels without corrupting CSS/ports. */
+function scrubCvcs(text, cvcs) {
+  if (typeof text !== 'string' || !cvcs || !cvcs.length) return text;
+  let out = text;
+  for (const cvc of cvcs) {
+    const re = new RegExp(
+      `((?:cvc|cvv|csc|cid|security\\s*code|card\\s*code)[^\\d\\n]{0,16})${escapeReg(cvc)}(?!\\d)`,
+      'gi',
+    );
+    out = out.replace(re, '$1[cvc]');
+  }
+  return out;
+}
+
+/**
+ * Saved logins, cards and extended profile details for the redactor (never sent to a page). Card PANs (raw, digits,
+ * spaced/dashed), CVCs and billing/extended profile values are passed through so snapshots and page maps stay PII-free.
+ */
+async function snapshotSecrets(hosts, profile) {
   const data = await passwords.read().catch(() => null);
-  if (!data) return { usernames: [], secrets: [] };
-  const creds = (data.credentials || []).filter((c) => hosts.some((h) => h && util.hostMatches(h, c.host)));
+  const usernames = [];
+  const secrets = [];
+  const cards = [];
+  const cvcs = [];
+  if (data) {
+    const creds = (data.credentials || []).filter((c) => hosts.some((h) => h && util.hostMatches(h, c.host)));
+    for (const c of creds) {
+      if (c.username) usernames.push(c.username);
+      if (c.password) secrets.push(c.password);
+    }
+    if (data.defaultPassword) secrets.push(data.defaultPassword);
+    for (const card of data.cards || []) {
+      cards.push(card);
+      const raw = String(card.number || '').trim();
+      const digits = raw.replace(/\D/g, '');
+      if (raw.length >= 12) secrets.push(raw);
+      if (digits.length >= 12) {
+        secrets.push(digits);
+        if (digits.length === 15) {
+          const g = [digits.slice(0, 4), digits.slice(4, 10), digits.slice(10)];
+          secrets.push(g.join(' '), g.join('-'));
+        } else {
+          const g = digits.match(/.{1,4}/g) || [];
+          if (g.length > 1) secrets.push(g.join(' '), g.join('-'));
+        }
+      }
+      if (card.cvc) {
+        const cvc = String(card.cvc).trim();
+        if (cvc.length >= 4) secrets.push(cvc);
+        if (cvc.length >= 3) cvcs.push(cvc);
+      }
+      if (card.billingPostalCode && String(card.billingPostalCode).trim().length >= 3)
+        usernames.push(String(card.billingPostalCode).trim());
+    }
+  }
+  const p = (profile && profile.personal) || {};
+  const b = (profile && profile.billing) || {};
+  for (const v of [p.username, p.displayName, p.organization, b.line1, b.line2, b.postalCode]) {
+    if (v && String(v).trim().length >= 3) usernames.push(String(v).trim());
+  }
   return {
-    usernames: creds.map((c) => c.username).filter(Boolean),
-    secrets: [...creds.map((c) => c.password), data.defaultPassword].filter(Boolean),
+    usernames: [...new Set(usernames)],
+    secrets: [...new Set(secrets)],
+    cards,
+    cvcs: [...new Set(cvcs)],
   };
 }
 
@@ -1136,7 +1385,7 @@ async function snapshotTab(tabId, opts = {}) {
     .map(([which, d]) => ({ which, name: d.name }));
   let frames;
   try {
-    frames = await callFrames(tabId, 'snapshot', [{ profile, files }]);
+    frames = await callFrames(tabId, 'snapshot', [{ profile, files }], undefined, { allFrames: true });
   } catch (err) {
     return { error: await explainError(err, tabId) };
   }
@@ -1152,18 +1401,23 @@ async function snapshotTab(tabId, opts = {}) {
       return '';
     }
   })();
-  const redact = redaction.redactor(profile, {
-    files,
-    ...(await snapshotSecrets([host, ...frames.map((f) => f.host)])),
-  });
+  const extraSecrets = await snapshotSecrets([host, ...frames.map((f) => f.host)], profile);
+  const redact = redaction.redactor(profile, { files, ...extraSecrets });
   // A frame that couldn't redact itself still names where it is and what it's called: those go through here.
-  for (const f of frames) Object.assign(f, { url: redact.text(f.url || ''), title: redact.text(f.title || '') });
+  for (const f of frames)
+    Object.assign(f, {
+      url: scrubCvcs(redact.text(f.url || ''), extraSecrets.cvcs),
+      title: scrubCvcs(redact.text(f.title || ''), extraSecrets.cvcs),
+    });
   // How the extension saw the page, as the AI would be shown it: redacted in each frame, then again here with the
-  // saved logins. A page map that fails leaves the snapshot as it was.
+  // saved logins and cards. A page map that fails leaves the snapshot as it was.
   const mapped = await pageMapTab(tabId, { values: 'redacted', payload }).catch((err) => ({ error: String(err) }));
-  const pageMap = mapped.error ? null : redact.text(mapped.text);
+  const pageMap = mapped.error ? null : scrubCvcs(redact.text(mapped.text), extraSecrets.cvcs);
   const when = new Date();
-  const html = snapshotFile(frames, redact, { version: api.runtime.getManifest().version, when, pageMap });
+  const html = scrubCvcs(
+    snapshotFile(frames, redact, { version: api.runtime.getManifest().version, when, pageMap }),
+    extraSecrets.cvcs,
+  );
   if (opts.returnHtml) return { html };
 
   const stamp = `${localDate(when).replace(/-/g, '')}-${localTime(when).replace(':', '')}`;
@@ -1197,7 +1451,7 @@ const PAGEMAP_VALUES = new Set(['state', 'redacted', 'full']);
 
 /** Put the page map's walker into each frame (after the content scripts it builds on), once. */
 async function ensurePageMap(tabId, frameIds) {
-  await ensureInjected(tabId, frameIds);
+  await ensureInjected(tabId, frameIds, { allFrames: true });
   const probe = await execute(tabId, frameIds, { func: () => !!(globalThis.__jtf && globalThis.__jtf.pageMap) });
   const missing = probe.filter((r) => !r.result).map((r) => r.frameId);
   if (missing.length) await execute(tabId, missing, { files: PAGEMAP_FILES });
@@ -1247,14 +1501,19 @@ async function pageMapTab(tabId, opts = {}) {
       return '';
     }
   });
-  const redact = redaction.redactor(profile, { files, ...(await snapshotSecrets(hosts)) });
-  return { map: redactedMap(map, redact), text: redact.text(text) };
+  const extraSecrets = await snapshotSecrets(hosts, profile);
+  const redact = redaction.redactor(profile, { files, ...extraSecrets });
+  return {
+    map: redactedMap(map, redact, extraSecrets.cvcs),
+    text: scrubCvcs(redact.text(text), extraSecrets.cvcs),
+  };
 }
 
-/** Every text in a page map through the redactor (`scripts/pagemap.mjs --json` saves it), its refs left as they are. */
-function redactedMap(map, redact) {
+/** Every text in a page map through the redactor (`scripts/pagemap.mjs --json` saves it), its refs and formKind left as they are. */
+function redactedMap(map, redact, cvcs) {
   const walk = (v, key) => {
-    if (typeof v === 'string') return key === 'ref' || key === 'local' ? v : redact.text(v);
+    if (typeof v === 'string')
+      return key === 'ref' || key === 'local' || key === 'formKind' ? v : scrubCvcs(redact.text(v), cvcs);
     if (Array.isArray(v)) return v.map((x) => walk(x));
     if (!v || typeof v !== 'object') return v;
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
@@ -1324,11 +1583,11 @@ const JOB_FILE = 'lib/jobpage.js';
 
 /** Call the in-page jobContext() in each frame, adding the job page reader where it's missing. */
 async function readJobPages(tabId, frameIds) {
-  await ensureInjected(tabId, frameIds);
+  await ensureInjected(tabId, frameIds, { allFrames: true });
   const probe = await execute(tabId, frameIds, { func: () => !!(globalThis.JTF && globalThis.JTF.jobpage) });
   const missing = probe.filter((r) => !r.result).map((r) => r.frameId);
   if (missing.length) await execute(tabId, missing, { files: [JOB_FILE] });
-  return callFrames(tabId, 'jobContext', [], frameIds);
+  return callFrames(tabId, 'jobContext', [], frameIds, { allFrames: true });
 }
 
 /*
@@ -1799,8 +2058,11 @@ function declinedOn(tabId, url) {
 
 async function answerRound(tabId, pending, ctx) {
   const { profile, settings, config, controller, report, tab } = ctx;
+  const formKind = ctx.formKind || 'job';
   // Ids are per frame: the model gets them unique.
   const items = pending.map((p) => ({ ...p, id: `${p.frameId}:${p.id}` }));
+  if (!aiAllowedForKind(formKind, settings).ok)
+    return { keys: items.map((it) => answers.questionKey(it)), answered: 0, filled: 0, items: [], skipped: [] };
   const byId = new Map(items.map((it) => [it.id, it]));
   const kit = await store.getKit(profile.id);
   // The candidate's own rules for answers: the answer guidance in settings and the profile's extra details.
@@ -1825,8 +2087,12 @@ async function answerRound(tabId, pending, ctx) {
   let written = { answers: [], skipped: [], calls: 0 };
   if (rest.length) {
     if (!ctx.job) {
-      report({ stage: 'job' });
-      ctx.job = (await jobFor(tabId).catch(() => null)) || {};
+      if (formKind === 'job') {
+        report({ stage: 'job' });
+        ctx.job = (await jobFor(tabId).catch(() => null)) || {};
+      } else {
+        ctx.job = { company: '', title: (tab && tab.title) || '', url: (tab && tab.url) || '' };
+      }
     }
     report({ stage: 'writing', company: ctx.job.company || '' });
     const [cvText, bank] = await Promise.all([cvTextFor(profile, kit), store.answerBank(profile.id)]);
@@ -1835,9 +2101,23 @@ async function answerRound(tabId, pending, ctx) {
       if (r.usage && typeof r.usage.cost === 'number') ctx.cost = (ctx.cost || 0) + r.usage.cost;
       return r;
     };
-    written = await answers.answer(
+    const runAnswers = typeof answers.answerBatch === 'function' ? answers.answerBatch : answers.answer;
+    written = await runAnswers(
       chat,
-      { profile, kit, cvText, job: ctx.job, bank, guidance, allow, today: Date.now() },
+      {
+        profile,
+        kit,
+        cvText,
+        job: ctx.job,
+        bank,
+        guidance,
+        allow,
+        today: Date.now(),
+        formKind,
+        settings,
+        host: hostOf(tab && tab.url),
+        page: { url: (tab && tab.url) || '', title: (tab && tab.title) || '' },
+      },
       rest,
       {
         signal: controller.signal,
@@ -1954,6 +2234,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
       job: null,
       cost: 0,
       again: !!opts.again,
+      formKind: opts.formKind || 'job',
     };
     const first = await answerRound(tabId, pending, ctx);
     const total = { ...first };
@@ -2000,16 +2281,19 @@ async function answerWithAi(tabId, pending, opts = {}) {
   }
 }
 
-/** "Answer with AI" from the popup: the questions on the page now, whatever the setting says. */
+/** "Answer with AI" from the popup: the questions on the page now, respecting formKind safety gates. */
 async function answerPage(tabId, opts = {}) {
   const { profile, settings } = await store.getActive();
   const ready = await aiAvailable(settings, { force: true });
   if (!ready.ok) return { status: ready.reason };
   const frames = await callFrames(tabId, 'pending', [{ profile, settings, ai: true }]);
+  const formKind = pickFormKind(frames);
+  const kindGate = aiAllowedForKind(formKind, settings);
+  if (!kindGate.ok) return { status: kindGate.reason, asked: 0, answered: 0, filled: 0, items: [], skipped: [] };
   const pending = frames.flatMap((f) => (f.items || []).map((item) => ({ ...item, frameId: f.frameId })));
   if (!pending.length) return { status: 'done', asked: 0, answered: 0, filled: 0, items: [], skipped: [] };
-  const run = answerWithAi(tabId, pending, { toast: !!opts.toast });
-  return opts.wait ? run : { status: 'running', stage: 'job', asked: pending.length };
+  const run = answerWithAi(tabId, pending, { toast: !!opts.toast, formKind });
+  return opts.wait ? run : { status: 'running', stage: formKind === 'job' ? 'job' : 'writing', asked: pending.length };
 }
 
 // The page keeps a port open while the AI works; each ping is an event, which keeps this worker awake.
@@ -2542,14 +2826,23 @@ function clickStep(tabId, flow, page, which, line, after) {
     lines: [line],
     clicked: flow.clicks.map((c) => c.label),
     act: async () => {
+      // Real job portals (notably Workday) enforce a ~500ms minimum dwell time before accepting an account submit
+      // click; ensure a brief human-paced pause when the fill finished faster than that.
+      if (which === 'submit' && flow.fillStartedAt) {
+        const elapsed = Date.now() - flow.fillStartedAt;
+        if (elapsed < 600) await sleep(600 - elapsed);
+      }
       // The code it emails: watched for in this tab, whatever "Fill codes by themselves" says.
       if (which === 'submit' && page.kind === 'signup' && (await otpReady())) await watchOtp(tabId).catch(() => {});
       // Which password went in, before the next page's fill says another.
       const made = which === 'submit' && page.kind === 'signup' ? await lastSecrets.get(tabId) : null;
       const { profile } = await store.getActive();
-      const [res] = await callFrames(tabId, 'accountClick', [which, { profile, ignore }], [page.frameId]).catch(() => [
-        null,
-      ]);
+      const [res] = await callFrames(
+        tabId,
+        'accountClick',
+        [which, { profile, ignore, allowNonJob: !!flow.allowNonJob }],
+        [page.frameId],
+      ).catch(() => [null]);
       if (res && res.clicked) {
         if (made) {
           flow.generated = made.source === 'generated' ? made.id : null;
@@ -2824,10 +3117,25 @@ async function accountStep(tabId, frames, settings, opts) {
     /* not a web page */
   }
   if (!secure) return null;
+  // Never run account auto-submit on checkout pages.
+  if (page.formKind === 'checkout') {
+    if (flow) await endFlow(tabId);
+    return null;
+  }
   if (flow && !sameFlowSite(flow, page.url, page.portal)) {
     await endFlow(tabId);
     flow = null;
     if (!opts.flow) return null;
+  }
+  // P0 safety: never auto-click Sign in / Create account on everyday non-job sites unless this tab is already in
+  // an active job-portal flow, Quick apply, or came from a same-site job trail.
+  let allowNonJob = false;
+  if (!flow && !opts.quick && !page.jobPortal) {
+    const trail = await readTrail(tabId);
+    const here = (page.url || '').split('#')[0];
+    const onJobTrail = trail.some((t) => t.url !== here && sameSite(hostOf(t.url), page.host));
+    if (!onJobTrail) return null;
+    allowNonJob = true;
   }
   if (!flow)
     flow = {
@@ -2840,8 +3148,10 @@ async function accountStep(tabId, frames, settings, opts) {
       clicks: [],
       stage: 'start',
       quick: !!opts.quick,
+      allowNonJob: allowNonJob || !!opts.quick,
     };
   if (page.portal && !flow.portal) flow.portal = page.portal;
+  if (opts.fillStartedAt) flow.fillStartedAt = opts.fillStartedAt;
   flow.waiting = null;
   const step = await flowDecide(tabId, flow, page, { auto: !!opts.auto });
   if (step.end) await endFlow(tabId);
@@ -3071,16 +3381,126 @@ async function updateBadge() {
 
 const sum = (frames, key) => frames.reduce((n, f) => n + (f[key] || 0), 0);
 
+const tabIdOf = async (msg) => (msg && msg.tabId != null ? msg.tabId : activeTabId());
+
 const HANDLERS = {
   // From the popup and settings page.
-  'jtf:fill': (msg) => fillTab(msg.tabId, { toast: !!msg.toast, flow: true }),
-  'jtf:undo': async (msg) => ({ undone: sum(await callFrames(msg.tabId, 'undo'), 'undone') }),
+  'jtf:fill': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    if (tabId == null) return { error: CANT_RUN };
+    return fillTab(tabId, { toast: !!msg.toast, flow: true, cardId: msg.cardId || null });
+  },
+  'jtf:undo': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    if (tabId == null) return { error: CANT_RUN };
+    return { undone: sum(await callFrames(tabId, 'undo'), 'undone') };
+  },
   'jtf:inspect': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    if (tabId == null) return { error: CANT_RUN };
     const { profile, settings } = await store.getActive();
-    const frames = await callFrames(msg.tabId, 'inspect', [
-      { profile, settings, docs: await store.docInfo(profile.id) },
-    ]);
-    return { on: frames.some((f) => f.on), detected: sum(frames, 'detected') };
+    const frames = await callFrames(tabId, 'inspect', [{ profile, settings, docs: await store.docInfo(profile.id) }]);
+    return {
+      on: frames.some((f) => f.on),
+      detected: sum(frames, 'detected'),
+      formKind: pickFormKind(frames),
+      pendingEditsCount: sum(frames, 'pendingEditsCount'),
+      emptyRequiredCount: sum(frames, 'emptyRequiredCount'),
+    };
+  },
+  'jtf:step-state': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    if (tabId == null) return { error: CANT_RUN };
+    const { profile } = await store.getActive();
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    const hosts = initialApplicationHosts(tab && tab.url, msg.applicationHosts);
+    const states = await callFrames(tabId, 'stepState', [{ profile, applicationHosts: hosts }]);
+    const formKind = pickFormKind(states);
+    const primary =
+      states.find((s) => s.application && s.next) ||
+      states.find((s) => s.application) ||
+      states.find((s) => s.frameId === 0) ||
+      states[0] ||
+      {};
+    return {
+      formKind,
+      pendingEditsCount: sum(states, 'pendingEditsCount'),
+      emptyRequiredCount: sum(states, 'emptyRequiredCount'),
+      application: !!primary.application,
+      fields: sum(states, 'fields'),
+      next: primary.next || '',
+      final: !!primary.final,
+      progress: primary.progress || null,
+    };
+  },
+  'jtf:jump-next-required': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    if (tabId == null) return { error: CANT_RUN };
+    const { profile } = await store.getActive();
+    const frames = await callFrames(tabId, 'jumpNextRequired', [{ profile }]);
+    const hit = frames.find((f) => f && f.ok);
+    const remaining = sum(frames, 'remaining');
+    return hit
+      ? { ok: true, label: hit.label || '', frameId: hit.frameId, remaining }
+      : { ok: false, label: '', frameId: null, remaining: 0 };
+  },
+  'jtf:save-learned': async (msg) => {
+    const profilePatches = msg.profilePatches || {};
+    const customAnswers = Array.isArray(msg.customAnswers) ? msg.customAnswers : [];
+    const patchCount = Array.isArray(profilePatches) ? profilePatches.length : Object.keys(profilePatches || {}).length;
+    let updated;
+    if (typeof store.mergeLearned === 'function') {
+      updated = await store.mergeLearned(msg.profileId || null, { profilePatches, customAnswers });
+    } else {
+      const all = await store.loadAll();
+      const targetId = (msg.profileId && all.profiles[msg.profileId] && msg.profileId) || all.settings.activeProfileId;
+      const prof = all.profiles[targetId] || (await store.getActive()).profile;
+      const next = structuredClone(prof);
+      const entries = Array.isArray(profilePatches)
+        ? profilePatches.map((p) => [p && p.path, p && p.value])
+        : Object.entries(profilePatches || {});
+      const FORBIDDEN_PATH = /(^|\.)(__proto__|constructor|prototype)(\.|$)|^(account|cc|passwords|cards)\b/i;
+      for (const [p, v] of entries) {
+        if (!p || typeof p !== 'string' || FORBIDDEN_PATH.test(p) || util.isBlank(v)) continue;
+        util.setPath(next, p, String(v));
+      }
+      const list = Array.isArray(next.customAnswers) ? next.customAnswers.slice() : [];
+      const now = Date.now();
+      for (const ca of customAnswers) {
+        const q = String((ca && ca.question) || '').trim();
+        const ans = String((ca && (ca.answer != null ? ca.answer : ca.value)) || '').trim();
+        if (!q || !ans) continue;
+        if (/\b(password|passcode|otp|card number|cvv|cvc|ssn|social security)\b/i.test(q)) continue;
+        const scope = ca.scope === 'host' ? 'host' : 'any';
+        const host = scope === 'host' ? String(ca.host || '').trim() : '';
+        const normQ = util.normalize(q);
+        const idx = list.findIndex(
+          (x) =>
+            (ca.replaces && x.id === ca.replaces) ||
+            (util.normalize(x.question || '') === normQ && (x.scope || 'any') === scope && (x.host || '') === host),
+        );
+        const entry = {
+          id: idx >= 0 && list[idx].id ? list[idx].id : util.uid(),
+          question: q,
+          answer: ans,
+          scope,
+          host,
+          matchMode: ca.matchMode || 'fuzzy',
+          source: 'learned',
+          updatedAt: now,
+        };
+        if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+        else list.push(entry);
+      }
+      next.customAnswers = list;
+      updated = await store.saveProfile(next);
+    }
+    return {
+      ok: true,
+      saved: patchCount + customAnswers.length,
+      profileId: updated && updated.id,
+      profileName: updated && updated.name,
+    };
   },
   'jtf:backup': () => writeBackup({ force: true }),
   'jtf:snapshot': (msg) => snapshotTab(msg.tabId, { returnHtml: !!msg.returnHtml, saveAs: msg.saveAs !== false }),
@@ -3112,9 +3532,41 @@ const HANDLERS = {
   'jtf:watch-check': () => checkWatchlist(),
   'jtf:watch-badge': async () => ({ fresh: await updateBadge() }),
   'jtf:learn': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    if (tabId == null) return { error: CANT_RUN };
     const { profile } = await store.getActive();
-    const frames = await callFrames(msg.tabId, 'learn', [{ profile }]);
-    return { suggestions: frames.flatMap((f) => f.suggestions || []) };
+    const frames = await callFrames(tabId, 'learn', [{ profile }]);
+    const profileFill = [];
+    const profileUpdate = [];
+    const customAnswers = [];
+    let skippedSensitive = 0;
+    const seenFill = new Set();
+    const seenUpd = new Set();
+    const seenCustom = new Set();
+    for (const f of frames) {
+      skippedSensitive += f.skippedSensitive || 0;
+      for (const item of f.profileFill || []) {
+        if (item.path && !seenFill.has(item.path)) {
+          seenFill.add(item.path);
+          profileFill.push(item);
+        }
+      }
+      for (const item of f.profileUpdate || []) {
+        if (item.path && !seenUpd.has(item.path)) {
+          seenUpd.add(item.path);
+          profileUpdate.push(item);
+        }
+      }
+      for (const item of f.customAnswers || []) {
+        const k = util.normalize(item.question || '');
+        if (k && !seenCustom.has(k)) {
+          seenCustom.add(k);
+          customAnswers.push(item);
+        }
+      }
+    }
+    const items = [...profileFill, ...profileUpdate, ...customAnswers];
+    return { profileFill, profileUpdate, customAnswers, skippedSensitive, items, suggestions: items };
   },
   // From content scripts, during a fill.
   'jtf:secrets': secretsFor,
@@ -3134,6 +3586,17 @@ const HANDLERS = {
   },
 };
 
+// Contract 4 action aliases accepted alongside canonical `jtf:*` message types.
+const ACTION_TYPES = {
+  fill: 'jtf:fill',
+  stepState: 'jtf:step-state',
+  jumpNextRequired: 'jtf:jump-next-required',
+  saveLearned: 'jtf:save-learned',
+  learn: 'jtf:learn',
+  inspect: 'jtf:inspect',
+  undo: 'jtf:undo',
+};
+
 // prettier-ignore
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
@@ -3142,9 +3605,10 @@ const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.ru
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  const handler = msg && HANDLERS[msg.type];
+  const type = msg && (msg.type || (msg.action && ACTION_TYPES[msg.action]));
+  const handler = type && HANDLERS[type];
   if (!handler || sender.id !== api.runtime.id) return false;
-  const allowed = CONTENT_ONLY.has(msg.type) ? isContentScript(sender) : isExtensionPage(sender);
+  const allowed = CONTENT_ONLY.has(type) ? isContentScript(sender) : isExtensionPage(sender);
   if (!allowed) return false;
   Promise.resolve()
     .then(() => handler(msg, sender))
@@ -3159,16 +3623,44 @@ api.commands.onCommand.addListener(async (command) => {
   if (tabId != null && command === 'fill-page') await fillTab(tabId, { toast: true, flow: true });
 });
 
-async function createMenus() {
-  await api.contextMenus.removeAll();
-  const add = (props) => api.contextMenus.create(props);
-  add({ id: 'jtf-fill', title: 'Fill this page', contexts: ['page', 'editable', 'frame'] });
-  add({ id: 'jtf-insert', title: 'Insert from profile', contexts: ['editable'] });
-  for (const type of INSERT_TYPES) {
-    add({ id: 'jtf-insert:' + type, parentId: 'jtf-insert', title: fields.labelOf(type), contexts: ['editable'] });
-  }
-  add({ id: 'jtf-genpass', title: 'Generate strong password', contexts: ['editable'] });
-  add({ id: 'jtf-otp', title: 'Insert verification code from email', contexts: ['editable'] });
+let menuQueue = Promise.resolve();
+function createMenus() {
+  menuQueue = menuQueue
+    .catch(() => {})
+    .then(async () => {
+      await api.contextMenus.removeAll();
+      const { profile } = await store.getActive().catch(() => ({ profile: null }));
+      const add = (props) => api.contextMenus.create(props);
+      add({ id: 'jtf-fill', title: 'Fill this page', contexts: ['page', 'editable', 'frame'] });
+      add({ id: 'jtf-insert', title: 'Insert from profile', contexts: ['editable'] });
+      const types = [...INSERT_TYPES];
+      const b = profile && profile.billing;
+      if (b && b.sameAsShipping === false && (b.line1 || b.city || b.postalCode)) {
+        const idx = types.indexOf('address.country');
+        types.splice(idx >= 0 ? idx + 1 : types.length, 0, 'billing.address');
+      }
+      for (const type of types) {
+        add({ id: 'jtf-insert:' + type, parentId: 'jtf-insert', title: menuLabelFor(type), contexts: ['editable'] });
+      }
+      const saved = ((profile && profile.customAnswers) || [])
+        .filter((a) => a && a.question && !util.isBlank(a.answer))
+        .slice(0, 6);
+      if (saved.length) {
+        add({ id: 'jtf-saved', title: 'Saved answers', contexts: ['editable'] });
+        saved.forEach((a, i) => {
+          const aid = a.id || String(i);
+          add({
+            id: `jtf-saved:${aid}`,
+            parentId: 'jtf-saved',
+            title: util.cleanLabel(a.question, 55),
+            contexts: ['editable'],
+          });
+        });
+      }
+      add({ id: 'jtf-genpass', title: 'Generate strong password', contexts: ['editable'] });
+      add({ id: 'jtf-otp', title: 'Insert verification code from email', contexts: ['editable'] });
+    });
+  return menuQueue;
 }
 
 api.contextMenus.onClicked.addListener((info, tab) => {
@@ -3185,6 +3677,13 @@ async function handleMenuClick(info, tab) {
   } else if (id.startsWith('jtf-insert:')) {
     const { profile, settings } = await store.getActive();
     await callFrames(tab.id, 'fillActive', [id.slice('jtf-insert:'.length), { profile, settings }], frameIds);
+  } else if (id.startsWith('jtf-saved:')) {
+    const aid = id.slice('jtf-saved:'.length);
+    const { profile, settings } = await store.getActive();
+    const list = (profile && profile.customAnswers) || [];
+    const hit = list.find((a, i) => (a && (a.id || String(i))) === aid);
+    if (hit && !util.isBlank(hit.answer))
+      await callFrames(tab.id, 'fillActiveText', [String(hit.answer), { profile, settings }], frameIds);
   } else if (id === 'jtf-genpass') {
     await generatePasswordInto(tab, info, frameIds);
   } else if (id === 'jtf-otp') {
