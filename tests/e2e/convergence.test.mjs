@@ -3,7 +3,7 @@
 // non-submit safety, and checkout autoAdvance hard block.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PROFILE, checked, frameWith, launch, selectedText, typeInto, value } from './harness.mjs';
+import { PROFILE, RESUME_PDF, checked, frameWith, launch, selectedText, typeInto, value } from './harness.mjs';
 
 let h;
 
@@ -267,4 +267,101 @@ test('P0 non-job accountFlow safety: fills everyday non-job signup and login wit
       d.credentials = [];
     }),
   );
+});
+
+test('unchanged nomatch combobox is not retried across convergence rounds when no parent cascade fired', async () => {
+  const page = await h.open('convergence.html?mode=nomatch-combo');
+  try {
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(await value(page, '#first'), 'Ada');
+    assert.equal(await selectedText(page, '#source'), 'LinkedIn');
+    const opens = await page.evaluate(() => window.__comboOpens);
+    assert.ok(opens <= 2, `expected unchanged nomatch combobox to open at most 1-2 times, got ${opens}`);
+  } finally {
+    await page.close();
+  }
+});
+
+test('native file inputs run before uploadTriggers so decoy upload buttons are skipped when native upload succeeds', async () => {
+  const profileId = await h.bg(async () => (await globalThis.JTF.store.getActive()).profile.id);
+  await h.bg(
+    ([id, dataUrl]) =>
+      globalThis.JTF.store.setDoc(id, 'resume', {
+        name: 'Ada_Lovelace_CV.pdf',
+        type: 'application/pdf',
+        size: 60,
+        dataUrl,
+      }),
+    [profileId, RESUME_PDF],
+  );
+  const page = await h.open('convergence.html?mode=upload-order');
+  try {
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(
+      await page.$eval('#resume-file', (el) => (el.files && el.files[0] && el.files[0].name) || ''),
+      'Ada_Lovelace_CV.pdf',
+      'native file input attached the resume',
+    );
+    assert.equal(
+      await page.evaluate(() => window.__decoyClicked),
+      false,
+      'decoy upload trigger never clicked once native file input succeeded',
+    );
+    assert.equal(r.failed, 0, JSON.stringify(r));
+    assert.ok(
+      !(r.notes || []).some((n) => /Couldn’t put your/i.test(n)),
+      `unexpected upload failure toast: ${JSON.stringify(r.notes)}`,
+    );
+  } finally {
+    await h.bg((id) => globalThis.JTF.store.removeDoc(id, 'resume'), profileId);
+    await page.close();
+  }
+});
+
+test('OpenCart slow XHR Region/State cascade: pre-populated UK select replaced after 550ms XHR gets US state filled', async () => {
+  const page = await h.open('convergence.html?mode=opencart-xhr');
+  try {
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(await selectedText(page, '#shipping_country_id'), 'United States');
+    assert.equal(
+      await selectedText(page, '#shipping_zone_id'),
+      'California',
+      'state select retried after 550ms XHR replaced UK counties with US states',
+    );
+    assert.equal(await value(page, '#shipping_city'), 'San Francisco');
+    assert.deepEqual(r.unmatched, [], JSON.stringify(r));
+    assert.equal(r.failed, 0, JSON.stringify(r));
+  } finally {
+    await page.close();
+  }
+});
+
+test('respects user-unticked billing.sameAsShipping checkbox without re-ticking it or collapsing billing fields', async () => {
+  await setBilling(null);
+  const page = await h.open('convergence.html?mode=shopify-billing-untick');
+  try {
+    // User explicitly unticks "Use shipping address as billing address" to open separate billing fields.
+    await page.click('#same-as-shipping');
+    assert.equal(await checked(page, '#same-as-shipping'), false);
+    assert.equal(await page.$eval('#billing-section', (el) => el.hidden), false);
+
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined, r.error);
+    assert.equal(await value(page, '#ship-email'), 'ada@example.com');
+    assert.equal(
+      await checked(page, '#same-as-shipping'),
+      false,
+      'user-unticked same-as-shipping checkbox stays unticked',
+    );
+    assert.equal(
+      await page.$eval('#billing-section', (el) => el.hidden),
+      false,
+      'billing section opened by user stays visible',
+    );
+  } finally {
+    await page.close();
+  }
 });

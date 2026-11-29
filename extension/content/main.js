@@ -868,7 +868,12 @@
       } else if (type === 'edu.degree') {
         dep = dt === 'edu.field' || (!dt && (LIST_KINDS.has(f.kind) || f.kind === 'select'));
       } else {
-        dep = (LIST_KINDS.has(f.kind) || f.kind === 'select') && !JTF.fill.hasValue(f);
+        // Non-cascade triggers only invalidate unclassified lists or same-section lists, never unrelated EEO/compliance.
+        dep =
+          (ds === scope || ds === 'default') &&
+          !/^(eeo|compliance)\./.test(dt || '') &&
+          (LIST_KINDS.has(f.kind) || f.kind === 'select') &&
+          !JTF.fill.hasValue(f);
       }
       if (!dep) continue;
       state.options.delete(f.el);
@@ -884,14 +889,21 @@
     return invalidated;
   }
 
-  /** Set a checkbox to `wantChecked` (including unticking "Same as shipping" when a separate billing address is set). */
-  function setCheckboxState(field, wantChecked, history) {
+  /**
+   * Set a checkbox to `wantChecked` (including unticking "Same as shipping" when a separate billing address is set).
+   * When `!overwrite` and the user already toggled the checkbox away from its default (e.g. manually unticking
+   * "Use shipping address as billing address" on Shopify checkout), treat it as kept and leave it alone.
+   */
+  function setCheckboxState(field, wantChecked, history, overwrite) {
     const el = field.el;
     const nowChecked =
       el.localName === 'input'
         ? !!el.checked
         : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
     if (nowChecked === wantChecked) return { status: 'skipped', reason: 'has value' };
+    if (!overwrite && ((el.localName === 'input' && el.checked !== el.defaultChecked) || state.userEdits.has(el))) {
+      return { status: 'skipped', reason: 'has value' };
+    }
     history.push({ el, kind: 'checkbox', prev: nowChecked });
     el.click();
     const after =
@@ -1029,10 +1041,29 @@
     const keptKeys = new Set();
     const written = [];
     const waiting = [];
-    const enqueueWaiting = (field, r, label, wasFailed = true) => {
+    const enqueueWaiting = (field, r, label, opts = {}) => {
       if (field.kind !== 'select' && !LIST_KINDS.has(field.kind)) return;
-      if (waiting.some((w) => w.el === field.el)) return;
-      waiting.push({ el: field.el, field, r, label, options: optionsKey(field), probes: 0, wasFailed: !!wasFailed });
+      const wasFailed = typeof opts === 'boolean' ? opts : opts.wasFailed !== false;
+      const awaitingCascade = typeof opts === 'object' && !!opts.awaitingCascade;
+      const optSnapshot = typeof opts === 'object' && opts.options != null ? opts.options : optionsKey(field);
+      const existing = waiting.find((w) => w.el === field.el);
+      if (existing) {
+        if (wasFailed) existing.wasFailed = true;
+        if (awaitingCascade) existing.awaitingCascade = true;
+        if (r && r.type && (!existing.r || !existing.r.type)) existing.r = r;
+        if (label && !existing.label) existing.label = label;
+        return;
+      }
+      waiting.push({
+        el: field.el,
+        field,
+        r,
+        label,
+        options: optSnapshot,
+        probes: 0,
+        wasFailed,
+        awaitingCascade,
+      });
     };
 
     try {
@@ -1042,7 +1073,9 @@
       let anyCascadeChanged = false;
       let rereadTotal = 0;
 
-      // Upload tiles that make their file box only once "Upload from Device" is chosen (SuccessFactors): first too.
+      // Upload tiles that make their file box only once "Upload from Device" is chosen (SuccessFactors).
+      // Collected up front for carriedBy() accounting, but executed AFTER native <input type="file"> fields so
+      // platforms that also render native file inputs (JazzHR, Breezy) never click "or Paste resume" / "Indeed".
       const tiles = JTF.fill.uploadTriggers(document).map((tile) => ({ tile, r: JTF.matcher.classify(tile.desc) }));
       const uploadTypes = new Set(
         [...results, ...tiles.map((t) => t.r)]
@@ -1057,43 +1090,48 @@
           uploadTypes,
           (t) => !!(payload.docs && payload.docs[JTF.fields.DEFS[t].file]),
         );
-      for (const { tile, r } of tiles) {
-        const def = r && JTF.fields.DEFS[r.type];
-        if (!def || !def.file) continue;
-        if (r.type === 'file.coverLetter') report.wantsLetter = true;
-        if (only && !only.has(r.type)) continue;
-        if (hold && hold.has(r.type)) {
-          report.held++;
-          continue;
+      const runUploadTiles = async () => {
+        for (const { tile, r } of tiles) {
+          if (leave.gone()) return;
+          const def = r && JTF.fields.DEFS[r.type];
+          if (!def || !def.file) continue;
+          if (r.type === 'file.coverLetter') report.wantsLetter = true;
+          if (only && !only.has(r.type)) continue;
+          // Skip trigger tiles when a native <input type="file"> already handled this document type.
+          if (attached.has(r.type) || report.docs[r.type] === 'filled' || report.docs[r.type] === 'skipped') continue;
+          if (hold && hold.has(r.type)) {
+            report.held++;
+            continue;
+          }
+          report.detected++;
+          if (attachedBefore.has(r.type)) {
+            report.skipped++;
+            continue;
+          }
+          const label = JTF.fields.labelOf(r.type);
+          const v = await documentValue(r.type, payload, docCache);
+          if (!v) {
+            report.missing.push(label);
+            report.missingTypes.push(r.type);
+            continue;
+          }
+          const started = Date.now();
+          const res = await JTF.fill.attachVia(tile, v.document, { history });
+          traceStep({ el: tile.el, kind: 'file', desc: tile.desc }, r, v, res, started, 'upload menu');
+          report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
+          if (res.status === 'filled') {
+            report.filled++;
+            uploaded = true;
+            attached.add(r.type);
+            noteFilledHighlight(res.target);
+            if (!res.confirmed) notes.push(`Check that your ${label.toLowerCase()} finished uploading.`);
+          } else {
+            report.failed++;
+            report.unmatched.push(label);
+            notes.push(`Couldn’t put your ${label.toLowerCase()} into its upload box: attach it by hand.`);
+          }
         }
-        report.detected++;
-        if (attachedBefore.has(r.type)) {
-          report.skipped++;
-          continue;
-        }
-        const label = JTF.fields.labelOf(r.type);
-        const v = await documentValue(r.type, payload, docCache);
-        if (!v) {
-          report.missing.push(label);
-          report.missingTypes.push(r.type);
-          continue;
-        }
-        const started = Date.now();
-        const res = await JTF.fill.attachVia(tile, v.document, { history });
-        traceStep({ el: tile.el, kind: 'file', desc: tile.desc }, r, v, res, started, 'upload menu');
-        report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
-        if (res.status === 'filled') {
-          report.filled++;
-          uploaded = true;
-          attached.add(r.type);
-          noteFilledHighlight(res.target);
-          if (!res.confirmed) notes.push(`Check that your ${label.toLowerCase()} finished uploading.`);
-        } else {
-          report.failed++;
-          report.unmatched.push(label);
-          notes.push(`Couldn’t put your ${label.toLowerCase()} into its upload box: attach it by hand.`);
-        }
-      }
+      };
 
       const fillUpload = async (field, types, label) => {
         if (attachedBefore.has('file.resume')) {
@@ -1123,6 +1161,7 @@
             keep = !renew.includes('file.resume');
           } else put = renew.filter((t) => askedAnew(t) || !shows(text, docs[t]));
           if (!put.length) {
+            for (const t of have) report.docs[t] = report.docs[t] || 'skipped';
             report.skipped++;
             return 'skipped';
           }
@@ -1179,7 +1218,7 @@
       };
 
       /** Fill one field from the profile; `count` adds what it asks about to the report's lists. */
-      const fillOne = async (field, r, { count = true } = {}) => {
+      const fillOne = async (field, r, { count = true, retry = false, forceCorrect = false } = {}) => {
         if (leave.gone()) return null;
         if (!r || !r.type) {
           if (count) report.unknown++;
@@ -1295,6 +1334,7 @@
           !askedAnew(r.type) &&
           shows(uploadBox(field.el).textContent || '', v.document)
         ) {
+          report.docs[r.type] = report.docs[r.type] || 'skipped';
           report.skipped++;
           mark(field, r, d, { status: 'skipped', reason: 'has value' }, label);
           return 'skipped';
@@ -1326,15 +1366,16 @@
           before.tried === v.text &&
           LIST_KINDS.has(field.kind) &&
           !JTF.fill.hasValue(field);
+        const overwrite = !!(settings.overwrite || payload.force || (replace && replace.has(r.type)));
         let res;
         if (same) {
           res = { status: 'nomatch', reason: 'as before' };
         } else if (r.type === 'billing.sameAsShipping' && field.kind === 'checkbox') {
-          res = setCheckboxState(field, v.canonical === 'yes', history);
+          res = setCheckboxState(field, v.canonical === 'yes', history, overwrite);
         } else {
           res = await JTF.fill.apply(field, v, {
-            overwrite: settings.overwrite || !!payload.force || !!(replace && replace.has(r.type)),
-            correct: CORRECTED.has(r.type),
+            overwrite,
+            correct: forceCorrect || CORRECTED.has(r.type),
             comboboxes: settings.comboboxes !== false,
             history,
           });
@@ -1371,7 +1412,7 @@
           if (r.type === 'account.password') primarySkipped.add(field.el);
           report.failed++;
           report.unmatched.push(label);
-          if (res.status === 'nomatch') enqueueWaiting(field, r, label);
+          if (res.status === 'nomatch' && !retry) enqueueWaiting(field, r, label, { wasFailed: true });
         }
         return res.status;
       };
@@ -1393,6 +1434,7 @@
           (field) =>
             LIST_KINDS.has(field.kind) &&
             !field.desc.options &&
+            !state.options.has(field.el) &&
             unsettled(field) &&
             !state.peeked.has(field.el) &&
             !isChromeControl(field.el),
@@ -1506,6 +1548,12 @@
         return { added, scanned: next };
       };
 
+      // Snapshot native <select> option lists before Pass 0 so slow XHR cascades (e.g. OpenCart shipping_zone_id
+      // replacing UK counties with US states 300-600ms after Country changes) are detected even when the select
+      // started with many options or a default value.
+      const prePass0Options = new WeakMap();
+      for (const f of fields) if (f.kind === 'select') prePass0Options.set(f.el, optionsKey(f));
+
       // Pass 0 — Priority Cascade Triggers (billing.sameAsShipping, address.country, billing.country).
       let todo = order.map((i) => [fields[i], results[i]]);
       const pass0 = todo.filter(([, r]) => r && PASS0_TYPES.has(r.type));
@@ -1521,8 +1569,8 @@
         }
       }
       if (moved) {
-        // Wait for country/billing cascade DOM updates (and AJAX option lists).
-        await watcher.settle(1200, 120, { initialWait: 350 });
+        // Wait for country/billing cascade DOM updates (and XHR option lists).
+        await watcher.settle(1200, 120, { initialWait: 500 });
         let again = scan(profile);
         // Workday hides the whole form for a moment while it draws the new country's address fields: read once back.
         for (let waited = 0; again.fields.length < fields.length / 2 && waited < 8000; waited += 300) {
@@ -1530,7 +1578,27 @@
           again = scan(profile);
         }
         if (again.fields.length < fields.length / 2) await watcher.settle(1500, 300, { force: true });
-        for (const [cf, cr] of pass0Changed) invalidateDependents(cf, cr, again.fields, again.results, attempts, done);
+        for (const [cf, cr] of pass0Changed) {
+          const inv = invalidateDependents(cf, cr, again.fields, again.results, attempts, done);
+          // Any country-dependent <select> (e.g. OpenCart Region/State) whose option list hasn't updated yet from
+          // before Pass 0 may still have an XHR in flight: watch it in `waiting` until its options change.
+          if (cr && (cr.type === 'address.country' || cr.type === 'billing.country')) {
+            for (const depField of inv) {
+              if (depField.kind !== 'select') continue;
+              const pre = prePass0Options.get(depField.el);
+              const cur = optionsKey(depField);
+              if (pre != null && cur === pre) {
+                const idx = again.fields.indexOf(depField);
+                const depR = idx >= 0 ? again.results[idx] : null;
+                enqueueWaiting(depField, depR, labelFor(depField, depR), {
+                  wasFailed: false,
+                  awaitingCascade: true,
+                  options: pre,
+                });
+              }
+            }
+          }
+        }
         currentScan = again;
         watcher.watchFields(again.fields);
         again.fields.forEach((f) => seen.add(f.el));
@@ -1538,6 +1606,17 @@
           .map((field, i) => [field, again.results[i]])
           .sort(([a], [b]) => (b.kind === 'file') - (a.kind === 'file'));
       }
+
+      // Native <input type="file"> fields run BEFORE uploadTriggers() tiles so platforms with a native file input
+      // (JazzHR, Breezy) never click decoy "or Paste resume" / "Use My Indeed Resume" buttons.
+      const nativeFiles = todo.filter(([field]) => field.kind === 'file' && !done.has(field.el));
+      for (const [field, r] of nativeFiles) {
+        done.add(field.el);
+        await fillOne(field, r);
+      }
+      if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
+      await runUploadTiles();
+      if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
       // Convergence Round 0 — main fill pass on currentScan.
       const convergenceStart = Date.now();
@@ -1553,7 +1632,7 @@
           if (isChoice) roundChoices++;
           const isCascade = r && CASCADE_TYPES.has(r.type);
           const causedMutation = !beforeDirty && watcher.isDirty();
-          if (isCascade || (causedMutation && isChoice)) {
+          if (isCascade || (causedMutation && isChoice && (!r || !/^(eeo|compliance)\./.test(r.type)))) {
             anyCascadeChanged = true;
             roundTriggers.push([field, r]);
           }
@@ -1598,17 +1677,31 @@
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
       // Convergence Rounds 1 .. MAX_ROUNDS - 1 (budget-guarded at 4500ms, 0ms fast exit when clean).
+      // Only wait on `waiting` entries that can plausibly change (<select>s awaiting XHR/cascade options, or
+      // comboboxes when a cascade trigger fired): never re-open unchanged `nomatch` comboboxes across rounds.
       for (let round = 1; round < MAX_ROUNDS && Date.now() - convergenceStart < CONVERGENCE_BUDGET_MS; round++) {
-        const needsWait = watcher.isDirty() || waiting.length > 0 || roundTriggers.length > 0 || roundChoices > 0;
+        const waitingSelects = waiting.some((w) => w.field && w.field.kind === 'select');
+        const awaitingCascade = waiting.some((w) => w.awaitingCascade);
+        const needsWait = watcher.isDirty() || waitingSelects || roundTriggers.length > 0 || roundChoices > 0;
         if (!needsWait) break;
-        const initialWait = waiting.length > 0 || roundTriggers.length > 0 ? 450 : roundChoices > 0 ? 220 : 0;
+        const initialWait = awaitingCascade
+          ? 600
+          : waitingSelects || roundTriggers.length > 0
+            ? 450
+            : roundChoices > 0
+              ? 220
+              : 0;
         const minWait = round === 1 && roundChoices > 0 ? 220 : 0;
         const mutated = await watcher.settle(900, 80, { initialWait, minWait });
         roundChoices = 0;
-        if (!mutated && !waiting.length && !roundTriggers.length) break;
+        if (!mutated && !waitingSelects && !roundTriggers.length) break;
         const next = scan(profile);
         watcher.watchFields(next.fields);
-        for (const [tf, tr] of roundTriggers) invalidateDependents(tf, tr, next.fields, next.results, attempts, done);
+        const invalidatedThisRound = new Set();
+        for (const [tf, tr] of roundTriggers) {
+          for (const dep of invalidateDependents(tf, tr, next.fields, next.results, attempts, done))
+            invalidatedThisRound.add(dep.el);
+        }
         roundTriggers = [];
         currentScan = next;
 
@@ -1635,36 +1728,49 @@
             if (isChoice) roundChoices++;
             const isCascade = r && CASCADE_TYPES.has(r.type);
             const causedMutation = !beforeDirty && watcher.isDirty();
-            if (isCascade || (causedMutation && isChoice)) {
+            if (isCascade || (causedMutation && isChoice && (!r || !/^(eeo|compliance)\./.test(r.type)))) {
               anyCascadeChanged = true;
               roundTriggers.push([field, r]);
             }
           }
         }
 
-        // Retry waiting lists (both <select> and cascading combo/combobox elements).
+        // Retry waiting lists: <select>s whose options changed (or awaiting an XHR cascade), and combo/combobox
+        // elements ONLY when a parent cascade trigger invalidated them or their inline options genuinely changed.
         for (const w of waiting.splice(0)) {
           const idx = next.fields.findIndex((f) => f.el === w.el);
           if (idx < 0) continue;
           const field = next.fields[idx];
           const freshR = (next.results[idx] && next.results[idx].type ? next.results[idx] : null) || w.r;
-          if (JTF.fill.hasValue(field)) {
-            if (w.wasFailed) {
-              report.failed = Math.max(0, report.failed - 1);
-              dropFrom(report.unmatched, w.label);
-            }
-            continue;
-          }
+          const curOpts = optionsKey(field);
           if (field.kind === 'select') {
-            if (optionsKey(field) === w.options) {
-              if (w.probes < 2 && (roundTriggers.length || watcher.isDirty())) {
+            if (curOpts === w.options) {
+              if (JTF.fill.hasValue(field) && !w.awaitingCascade) {
+                if (w.wasFailed) {
+                  report.failed = Math.max(0, report.failed - 1);
+                  dropFrom(report.unmatched, w.label);
+                }
+                continue;
+              }
+              if (w.probes < 2 && (w.awaitingCascade || roundTriggers.length || watcher.isDirty())) {
                 w.probes++;
                 waiting.push(w);
               }
               continue;
             }
+            if (JTF.fill.hasValue(field) && !w.awaitingCascade) {
+              if (w.wasFailed) {
+                report.failed = Math.max(0, report.failed - 1);
+                dropFrom(report.unmatched, w.label);
+              }
+              continue;
+            }
             const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
-            const status = await fillOne(field, freshR, { count: false });
+            const status = await fillOne(field, freshR, {
+              count: false,
+              retry: true,
+              forceCorrect: w.awaitingCascade,
+            });
             Object.assign(report, { detected: before.detected, failed: before.failed });
             report.unmatched.length = before.unmatched;
             if (status === 'filled') {
@@ -1678,13 +1784,31 @@
                 roundTriggers.push([field, freshR]);
               }
             }
-          } else if (LIST_KINDS.has(field.kind) && w.probes < 2) {
+          } else if (LIST_KINDS.has(field.kind)) {
+            if (JTF.fill.hasValue(field)) {
+              if (w.wasFailed) {
+                report.failed = Math.max(0, report.failed - 1);
+                dropFrom(report.unmatched, w.label);
+              }
+              continue;
+            }
+            // Gate combobox retries strictly on a parent cascade trigger invalidation OR a genuine options change.
+            const optionsChanged = !!curOpts && curOpts !== w.options;
+            if (!invalidatedThisRound.has(field.el) && !optionsChanged) {
+              if (w.probes < 2 && roundTriggers.length) {
+                w.probes++;
+                waiting.push(w);
+              }
+              continue;
+            }
+            if (w.probes >= 2) continue;
             w.probes++;
+            w.options = curOpts;
             state.options.delete(field.el);
             state.peeked.delete(field.el);
             attempts.delete(field.el);
             const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
-            const status = freshR && freshR.type ? await fillOne(field, freshR, { count: false }) : null;
+            const status = freshR && freshR.type ? await fillOne(field, freshR, { count: false, retry: true }) : null;
             Object.assign(report, { detected: before.detected, failed: before.failed });
             report.unmatched.length = before.unmatched;
             if (status === 'filled') {
@@ -1697,7 +1821,7 @@
                 anyCascadeChanged = true;
                 roundTriggers.push([field, freshR]);
               }
-            } else if (w.probes < 2 && (roundTriggers.length || watcher.isDirty())) {
+            } else if (w.probes < 2 && roundTriggers.length) {
               waiting.push(w);
             }
           }
@@ -1709,7 +1833,13 @@
           added += sl.added;
         }
         report.revealed = (report.revealed || 0) + added;
-        if (!added && !watcher.isDirty() && !roundTriggers.length && !waiting.length) break;
+        if (
+          !added &&
+          !watcher.isDirty() &&
+          !roundTriggers.length &&
+          !waiting.some((w) => w.awaitingCascade || (w.field && w.field.kind === 'select'))
+        )
+          break;
       }
 
       const checked = await recheck(written, { profile, settings, history, watcher });
@@ -2450,11 +2580,6 @@
       } catch (err) {
         if (target.scrollIntoView) target.scrollIntoView();
       }
-      try {
-        if (typeof target.focus === 'function') target.focus({ preventScroll: true });
-      } catch (err) {
-        /* unfocusable */
-      }
       if (target.style) {
         const prev = target.style.outline;
         const prevOffset = target.style.outlineOffset;
@@ -2465,6 +2590,13 @@
           target.style.outline = prev;
           target.style.outlineOffset = prevOffset;
         }, 1600);
+      }
+    }
+    if (target) {
+      try {
+        if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+      } catch (err) {
+        /* unfocusable */
       }
     }
     const label = U.cleanLabel(JTF.matcher.questionText(field.desc), 60) || field.kind;
