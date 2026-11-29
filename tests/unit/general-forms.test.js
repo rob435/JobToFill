@@ -209,6 +209,44 @@ test('tightened JOB_TYPES: LinkedIn, Summary, or Job Title alone do not false-tr
   );
   assert.equal(jotform.context.jobContext, false);
   assert.equal(jotform.context.formKind, 'questionnaire');
+
+  // Event questionnaire with "How did you hear about this workshop?" stays questionnaire (never job),
+  // and does not fall back to "Other" on a non-job workshop dropdown.
+  const workshopDescs = [
+    desc('Full name'),
+    desc('Email', { kind: 'email' }),
+    desc('Subject'),
+    desc('How did you hear about this workshop?', {
+      kind: 'select',
+      options: opts('A friend', 'Instagram', 'Poster', 'Other'),
+    }),
+    desc('T-shirt size', { kind: 'select', options: opts('S', 'M', 'L') }),
+    desc('Additional notes', { kind: 'textarea' }),
+  ];
+  const workshop = matcher.plan(workshopDescs, p);
+  assert.equal(workshop.context.formKind, 'questionnaire');
+  assert.equal(workshop.context.jobContext, false);
+  assert.equal(workshop.context.questionnaireContext, true);
+  assert.equal(
+    matcher.matchOption(
+      workshopDescs[3].options,
+      fields.resolve('job.referralSource', p, { ...workshop.context, options: workshopDescs[3].options }),
+    ),
+    -1,
+  );
+
+  // On an actual job application, "How did you hear about us?" still resolves normally.
+  const jobWithHear = matcher.plan(
+    [
+      desc('First name'),
+      desc({ label: 'Resume / CV' }, { kind: 'file' }),
+      desc('How did you hear about us?', { kind: 'select', options: opts('LinkedIn', 'Other') }),
+    ],
+    p,
+  );
+  assert.equal(jobWithHear.context.formKind, 'job');
+  assert.equal(jobWithHear.context.jobContext, true);
+  assert.equal(fields.resolve('job.referralSource', p, jobWithHear.context).text, 'LinkedIn');
 });
 
 /* ----------------------------------------------------- 2. sectionScope, billing & otherPerson */

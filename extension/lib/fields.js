@@ -70,7 +70,7 @@
 
   /** Types that only make sense on a job application; their presence switches on job context. */
   const JOB_TYPES =
-    /^(edu\.(?!school$)|exp\.(description|start|end|current|location|country|supervisor)|job\.(?!current(Company|Title)$)|eeo\.|compliance\.|file\.|coverLetter|skills)/;
+    /^(edu\.(?!school$)|exp\.(description|start|end|current|location|country|supervisor)|job\.(?!current(Company|Title)$|referralSource$)|eeo\.|compliance\.|file\.|coverLetter|skills)/;
 
   /** Types whose value is a date and that may be split into month / year / day boxes. */
   const DATE_TYPES = new Set([

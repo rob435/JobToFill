@@ -603,7 +603,13 @@
         }
         // An option that names it wins over broader ones: "Job Board / LinkedIn", "Social Media (LinkedIn, …)".
         if (words.length <= 3) v.named = new RegExp(`\\b${words.join(' ?')}\\b`);
-        v.fallback = ['Other', 'Other (please specify)', 'Others', 'Something else'];
+        const hasJobSiteOption = ((ctx && ctx.options) || []).some((o) =>
+          /\b(job board|linked ?in|indeed|glassdoor|handshake|google for jobs|milkround|careers|recruiter|bright network)\b/i.test(
+            (o && o.text) || '',
+          ),
+        );
+        if (!ctx || ctx.jobContext !== false || hasJobSiteOption)
+          v.fallback = ['Other', 'Other (please specify)', 'Others', 'Something else'];
         return v;
       },
     },
