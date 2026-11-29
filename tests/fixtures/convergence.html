@@ -350,6 +350,159 @@
             </div>
           </form>
         `;
+      } else if (mode === 'nomatch-combo') {
+        document.title = 'Apply: Software Engineer — Combobox Retry Guard';
+        window.__comboOpens = 0;
+        app.innerHTML = `
+          <h1>Apply for Software Engineer</h1>
+          <form id="combo-form">
+            <div class="row">
+              <label for="first">First name</label>
+              <input id="first" name="first" type="text" />
+            </div>
+            <div class="row">
+              <label for="source">How did you hear about us?</label>
+              <select id="source" name="source">
+                <option value="">Select…</option>
+                <option value="LinkedIn">LinkedIn</option>
+                <option value="Referral">Referral</option>
+              </select>
+              <div id="source-note" role="alert"></div>
+            </div>
+            <div class="row">
+              <label for="race-combo">Race / Ethnicity</label>
+              <input id="race-combo" name="race" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="race-list" autocomplete="off" />
+              <ul id="race-list" role="listbox" hidden>
+                <li role="option" data-val="Martian">Martian</li>
+                <li role="option" data-val="Jovian">Jovian</li>
+              </ul>
+            </div>
+          </form>
+        `;
+        const src = document.getElementById('source');
+        src.addEventListener('change', () => {
+          document.getElementById('source-note').textContent = 'Source recorded: ' + src.value;
+        });
+        const race = document.getElementById('race-combo');
+        const raceList = document.getElementById('race-list');
+        const openRace = () => {
+          if (raceList.hidden) window.__comboOpens++;
+          raceList.hidden = false;
+          race.setAttribute('aria-expanded', 'true');
+        };
+        race.addEventListener('click', openRace);
+        race.addEventListener('focus', openRace);
+        race.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowDown' || e.key === 'Enter') openRace();
+          if (e.key === 'Escape') {
+            raceList.hidden = true;
+            race.setAttribute('aria-expanded', 'false');
+          }
+        });
+        race.addEventListener('blur', () => {
+          setTimeout(() => {
+            raceList.hidden = true;
+            race.setAttribute('aria-expanded', 'false');
+          }, 40);
+        });
+      } else if (mode === 'upload-order') {
+        document.title = 'Apply: Backend Engineer — Upload Precedence';
+        window.__decoyClicked = false;
+        app.innerHTML = `
+          <h1>Apply for Backend Engineer</h1>
+          <form id="upload-form">
+            <div class="row">
+              <label for="first">First name</label>
+              <input id="first" name="first" type="text" />
+            </div>
+            <div class="row">
+              <label for="resume-file">Resume / CV</label>
+              <input id="resume-file" name="resume" type="file" accept=".pdf,.doc,.docx" />
+            </div>
+            <div class="row">
+              <button type="button" id="decoy-upload" aria-haspopup="menu">Attach Resume</button>
+            </div>
+          </form>
+        `;
+        document.getElementById('decoy-upload').addEventListener('click', () => {
+          window.__decoyClicked = true;
+        });
+      } else if (mode === 'opencart-xhr') {
+        document.title = 'Checkout — OpenCart XHR Cascade';
+        app.innerHTML = `
+          <h1>Checkout</h1>
+          <p>Order summary — Total $25.00</p>
+          <form id="opencart-form">
+            <div class="row">
+              <label for="shipping_country_id">Country</label>
+              <select id="shipping_country_id" name="shipping_country_id">
+                <option value="">--- Please Select ---</option>
+                <option value="222" selected>United Kingdom</option>
+                <option value="223">United States</option>
+              </select>
+            </div>
+            <div class="row">
+              <label for="shipping_zone_id">Region / State</label>
+              <select id="shipping_zone_id" name="shipping_zone_id">
+                <option value="">--- Please Select ---</option>
+                <option value="3513">Aberdeen</option>
+                <option value="3542">Edinburgh</option>
+                <option value="3560">Highland</option>
+                <option value="3610">Yorkshire</option>
+              </select>
+            </div>
+            <div class="row">
+              <label for="shipping_city">City</label>
+              <input id="shipping_city" name="shipping_city" type="text" />
+            </div>
+          </form>
+        `;
+        const country = document.getElementById('shipping_country_id');
+        const zone = document.getElementById('shipping_zone_id');
+        country.addEventListener('change', () => {
+          // Simulate OpenCart's 550ms XHR replacing pre-populated UK counties with US states.
+          setTimeout(() => {
+            if (country.value === '223') {
+              zone.innerHTML =
+                '<option value="">--- Please Select ---</option>' +
+                '<option value="3613">Alabama</option>' +
+                '<option value="3624">California</option>' +
+                '<option value="3655">New York</option>' +
+                '<option value="3669">Texas</option>';
+              window.__cascadeLog.push('opencart-us-zones-loaded');
+            }
+          }, 550);
+        });
+      } else if (mode === 'shopify-billing-untick') {
+        document.title = 'Checkout — Shopify Billing Preference';
+        app.innerHTML = `
+          <h1>Checkout</h1>
+          <p>Order summary — Total $38.00</p>
+          <form id="shopify-form">
+            <div class="row">
+              <label for="ship-email">Email</label>
+              <input id="ship-email" name="email" type="email" autocomplete="email" />
+            </div>
+            <div class="row">
+              <label>
+                <input type="checkbox" id="same-as-shipping" name="sameAsShipping" checked />
+                Use shipping address as billing address
+              </label>
+            </div>
+            <fieldset id="billing-section" hidden>
+              <legend>Billing address</legend>
+              <div class="row">
+                <label for="bill-line1">Billing address</label>
+                <input id="bill-line1" name="billing_address1" type="text" />
+              </div>
+            </fieldset>
+          </form>
+        `;
+        const box = document.getElementById('same-as-shipping');
+        const sec = document.getElementById('billing-section');
+        box.addEventListener('change', () => {
+          sec.hidden = box.checked;
+        });
       }
     </script>
   </body>
