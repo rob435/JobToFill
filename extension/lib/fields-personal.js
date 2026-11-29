@@ -781,15 +781,18 @@
       secret: 'password',
       get(p, ctx) {
         const cred = ctx && ctx.secrets && ctx.secrets.credential;
-        if (cred && !U.isBlank(cred.username)) return val(cred.username);
+        // Only a site-specific saved login username overrides personal.username / signup guard; generated & default
+        // credentials carry the profile's email as username.
+        if (cred && cred.source === 'saved' && !U.isBlank(cred.username)) return val(cred.username);
         const q = U.normalize((ctx && ctx.question) || '');
         const asksEmailToo = /\be ?mail\b/.test(q);
-        if (ctx && (ctx.jobContext || ctx.checkoutContext)) return val(p.contact.email);
-        if (asksEmailToo) return val(p.contact.email);
+        if (ctx && (ctx.jobContext || ctx.checkoutContext))
+          return val((cred && !U.isBlank(cred.username) && cred.username) || p.contact.email);
+        if (asksEmailToo) return val((cred && !U.isBlank(cred.username) && cred.username) || p.contact.email);
         if (p.personal && !U.isBlank(p.personal.username)) return val(p.personal.username);
         // Never stuff an "@domain" email into a pure username box on signup (Codeberg, PyPI, Wikipedia, Mailchimp, HN).
         if (ctx && (ctx.hasSeparateEmail || ctx.fieldSignup || ctx.signup)) return null;
-        return val(p.contact.email);
+        return val((cred && !U.isBlank(cred.username) && cred.username) || p.contact.email);
       },
     },
     'account.password': {

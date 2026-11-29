@@ -1708,7 +1708,13 @@
       // entry's above them.
       // Chicago Trading Co's "What is your expected graduation month?" after Greenhouse's education block (an
       // unrecognised "Alternate Email" between them) asks again what the entry had: still your degree, not a new entry.
-      const ownQuestion = st.index >= 0 && key !== st.lead && norm(questionText(descs[i])).split(' ').length >= 6;
+      // Lever's "What is your current degree program?" after an earlier degree question also asks about entry 0.
+      const qNorm = norm(questionText(descs[i]));
+      const qLen = qNorm.split(' ').length;
+      const ownQuestion =
+        st.index >= 0 &&
+        ((key !== st.lead && qLen >= 6) ||
+          (qLen >= 5 && /\b(current|currently|most recent|latest|highest)\b/.test(qNorm)));
       if (
         !detached &&
         ((prev !== g &&
@@ -1793,22 +1799,33 @@
         if (pwIdxs.length >= 2 || confirmIdxs.length > 0 || hasNewPwAC) {
           formSignup = true;
         } else if (pwIdxs.length === 1 && !hasCurrentPwAC) {
-          const headings = norm(
+          // Strip scheme + host + query so "login.mailchimp.com/signup/" matches "/signup/", never the "login." subdomain.
+          const pagePath = String(pageUrl || '')
+            .trim()
+            .replace(/^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i, '')
+            .replace(/[?#].*$/, '');
+          const fieldHeadings = norm(
             idxs
               .map((i) => {
                 const s = descs[i].signals || {};
                 return [s.section, s.group, s.ancestors].filter(Boolean).join(' ');
               })
-              .concat(singleForm ? [pageTitle, pageUrl] : [])
               .join(' '),
           );
+          const headings = norm([fieldHeadings].concat(singleForm ? [pageTitle, pagePath] : []).join(' '));
+          const signupUrl =
+            singleForm && /(?:^|\/)(sign[-_]?up|register|registration|create[-_]?account)(?:\/|$)/i.test(pagePath);
           const formTypes = idxs.map((i) => results[i] && results[i].type).filter(Boolean);
           const hasEmail = formTypes.some((t) => t === 'email' || t === 'email.school');
           const hasUser = formTypes.includes('account.username');
           const hasName = formTypes.some((t) => /^name\.(first|last|full|display)$/.test(t));
           const hasPhone = formTypes.includes('phone');
           const idFamilies = (hasEmail ? 1 : 0) + (hasUser ? 1 : 0) + (hasName ? 1 : 0) + (hasPhone ? 1 : 0);
-          if ((SIGNUP_HEADING_RE.test(headings) && !LOGIN_HEADING_RE.test(headings)) || idFamilies >= 2)
+          if (
+            (signupUrl && !LOGIN_HEADING_RE.test(fieldHeadings)) ||
+            (SIGNUP_HEADING_RE.test(headings) && !LOGIN_HEADING_RE.test(headings)) ||
+            idFamilies >= 2
+          )
             formSignup = true;
         }
       }
@@ -3217,13 +3234,12 @@
     if (new RegExp('m{1,2}' + S + 'd{1,2}' + S + 'y{2,4}').test(hint)) return [mm, dd, yy4 ? y : y.slice(2)].join(sep);
     if (new RegExp('m{1,2}' + S + 'y{4}').test(hint)) return [mm, y].join(sep);
     if (new RegExp('m{1,2}' + S + 'y{2}').test(hint)) {
-      if (/\bm{1,2}\s+\/\s+y{2}\b/.test(hint)) return `${mm} / ${y.slice(2)}`;
+      if (desc.maxLength === 7 && /\bm{1,2}\s+\/\s+y{2}\b/.test(hint)) return `${mm} / ${y.slice(2)}`;
       return [mm, y.slice(2)].join(sep);
     }
     if (new RegExp('y{4}' + S + 'm{1,2}').test(hint)) return [y, mm].join(sep);
     if (/^\s*y{4}\s*$/.test(hint)) return y;
-    if (v.defaultFormat === 'MM/YY')
-      return desc.maxLength && desc.maxLength >= 7 ? `${mm} / ${y.slice(2)}` : `${mm}/${y.slice(2)}`;
+    if (v.defaultFormat === 'MM/YY') return desc.maxLength === 7 ? `${mm} / ${y.slice(2)}` : `${mm}/${y.slice(2)}`;
     const order = dateOrder(desc);
     if (day || (calendar && d.month)) {
       if (order === 'ymd') return [y, mm, dd].join('-');

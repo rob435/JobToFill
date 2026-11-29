@@ -383,13 +383,27 @@ test('new general-form defs: name.display, address.deliveryInstructions, cc.post
   p.billing.sameAsShipping = true;
   assert.equal(fields.resolve('cc.postalCode', p, {}).text, '94107');
 
-  // account.username prefers personal.username on pure username boxes; email on "Username or email".
+  // account.username prefers saved login username, then personal.username on pure username boxes (never generated/default
+  // credential email on signup); email on "Username or email".
+  const genCred = { secrets: { credential: { username: 'ada@example.com', password: 'Gen!1', source: 'generated' } } };
+  const defCred = { secrets: { credential: { username: 'ada@example.com', password: 'Def!1', source: 'default' } } };
+  const savedCred = { secrets: { credential: { username: 'ada_saved', password: 'Sav!1', source: 'saved' } } };
   assert.equal(fields.resolve('account.username', p, { question: 'username' }).text, 'ada_lovelace');
+  assert.equal(fields.resolve('account.username', p, { question: 'username', ...genCred }).text, 'ada_lovelace');
+  assert.equal(fields.resolve('account.username', p, { question: 'username', ...defCred }).text, 'ada_lovelace');
+  assert.equal(fields.resolve('account.username', p, { question: 'username', ...savedCred }).text, 'ada_saved');
   assert.equal(fields.resolve('account.username', p, { question: 'username or email' }).text, 'ada@example.com');
-  // Without personal.username, never dump @ email into a pure username box on signup / alongside Email field.
+  // Without personal.username, never dump @ email (even from generated/default credential) into a pure username box on signup.
   p.personal.username = '';
-  assert.equal(fields.resolve('account.username', p, { question: 'username', hasSeparateEmail: true }), null);
-  assert.equal(fields.resolve('account.username', p, { question: 'username', fieldSignup: true }), null);
+  assert.equal(
+    fields.resolve('account.username', p, { question: 'username', hasSeparateEmail: true, ...genCred }),
+    null,
+  );
+  assert.equal(fields.resolve('account.username', p, { question: 'username', fieldSignup: true, ...defCred }), null);
+  assert.equal(
+    fields.resolve('account.username', p, { question: 'username', fieldSignup: true, ...savedCred }).text,
+    'ada_saved',
+  );
   assert.equal(
     fields.resolve('account.username', p, { question: 'username or email', fieldSignup: false }).text,
     'ada@example.com',
@@ -648,8 +662,9 @@ test('card safety: cc.cvc/cc.exp/cc.name gating, Verification code in card conte
   assert.equal(fields.resolve('cc.name', p, { ...card, part: 'first' }).text, 'Ada');
   assert.equal(fields.resolve('cc.name', p, { ...card, part: 'last' }).text, 'Lovelace');
 
-  // formatDate MM / YY on maxLength >= 7 inputs (never MM/YYYY unless yyyy hinted).
+  // formatDate MM / YY: compact 04/29 when no maxLength (checkout.html fixture), spaced 04 / 29 at maxLength: 7.
   const expVal = fields.resolve('cc.exp', p, card);
+  assert.equal(matcher.formatForText(expVal, { placeholderRaw: 'MM / YY', signals: {} }), '04/29');
   assert.equal(matcher.formatForText(expVal, { maxLength: 7, signals: {} }), '04 / 29');
   assert.equal(matcher.formatForText(expVal, { placeholderRaw: 'MM / YY', maxLength: 7, signals: {} }), '04 / 29');
   assert.equal(matcher.formatForText(expVal, { placeholderRaw: 'MM / YYYY', maxLength: 9, signals: {} }), '04/2029');
@@ -718,13 +733,21 @@ test('everyday traps: Subject, newsletter email, search bars, per-form signup, S
   );
   assert.equal(changePw.context.signup, false);
 
-  // Single-password Mailchimp signup ([Email, Username, Password]) sets signup=true & hasSeparateEmail=true.
+  // Single-password Mailchimp signup: both [Email, Username, Password] AND 2-field [Email, Password] on
+  // https://login.mailchimp.com/signup/ (subdomain "login." must not cancel "/signup/").
   const mailchimp = matcher.plan(
     [desc('Email', { kind: 'email' }), desc('Username'), desc('Password', { kind: 'password' })],
     p,
   );
   assert.equal(mailchimp.context.signup, true);
   assert.equal(mailchimp.results[1].hasSeparateEmail, true);
+  const mailchimp2 = matcher.plan([desc('Email', { kind: 'email' }), desc('Password', { kind: 'password' })], p, {
+    host: 'login.mailchimp.com',
+    url: 'https://login.mailchimp.com/signup/',
+    title: 'Signup | Mailchimp',
+  });
+  assert.equal(mailchimp2.context.signup, true, 'login. subdomain must not cancel /signup/ URL path');
+  assert.equal(mailchimp2.results[1].signup, true);
 
   // Stripe Demo address input with "Suite 550" in placeholder stays address.line1 (never yields to address.line2).
   assert.equal(
@@ -840,8 +863,8 @@ test('non-Workday/Greenhouse ATS fixes: Paylocity, Shopify, Ashby, Lever, Pinpoi
   assert.equal(
     typeOf(
       desc(
-        'Internships at Shopify are a potential pathway to full time, permanent employment. Would you be able to begin working full-time at Shopify immediately after?',
-        { kind: 'select', options: yn },
+        'Internships at Shopify are a potential pathway to full time, permanent employment. Would you be able to begin working full-time at Shopify in 2027/2028?',
+        { kind: 'select', options: opts('', 'Yes', 'No') },
       ),
     ),
     null,
@@ -909,6 +932,27 @@ test('non-Workday/Greenhouse ATS fixes: Paylocity, Shopify, Ashby, Lever, Pinpoi
       jobContext: true,
       index: 0,
       question: util.normalize("Level of education completed once you've graduated?"),
+    }).text,
+    'BSc',
+  );
+  // Lever Saviynt: "What is your current degree program?" after an earlier degree question stays entry 0 (BSc), never A-levels.
+  const saviyntPlan = matcher.plan(
+    [
+      desc('Degree', { kind: 'select', options: opts("Bachelor's Degree", "Master's Degree") }),
+      desc('What is your current degree program?', {
+        kind: 'radio',
+        options: opts("Bachelor's Degree", "Master's Degree", 'Ph.D. / Doctorate', 'Other / Post-Doctoral'),
+      }),
+    ],
+    p,
+  );
+  assert.equal(saviyntPlan.results[1].type, 'edu.degree');
+  assert.equal(saviyntPlan.results[1].index, 0);
+  assert.equal(
+    fields.resolve('edu.degree', p, {
+      jobContext: true,
+      index: saviyntPlan.results[1].index,
+      question: util.normalize('What is your current degree program?'),
     }).text,
     'BSc',
   );
