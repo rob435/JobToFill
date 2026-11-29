@@ -1041,9 +1041,11 @@
   const JOB_HOST_RE =
     /(?:^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|myworkdaysite\.com|smartrecruiters\.com|icims\.com|taleo\.net|successfactors\.(?:com|eu)|bamboohr\.com|workable\.com|breezy\.hr|jazz\.co|applytojob\.com|recruitee\.com|teamtailor\.com|pinpointhq\.com|rippling\.com|paylocity\.com|dayforcehcm\.com|ultipro\.com|ukg\.com|avature\.net|brassring\.com|jobvite\.com|personio\.(?:de|com)|eightfold\.ai|phenom\.com)$/i;
   const JOB_PAGE_RE =
-    /\b(job application|apply for (?:this |the )?(?:job|role|position|vacancy|internship)|career application|submit your application|candidate application|job opening|open (?:position|role))\b|\/(careers?|jobs?|apply|applications?|postings?)\b|\b(intern|internship|graduate (?:scheme|programme|program|role|engineer|analyst)|summer analyst|software engineer|research intern|quantitative|data scientist|product manager|associate|developer)\b(?:\s+\w+){0,3}\s*[-–—|@]\s*\S/i;
+    /\b(job application|apply for (?:this |the )?(?:job|role|position|vacancy|internship)|career application|submit your application|candidate application|job opening|open (?:position|role))\b|\bapply\s*[-–—:]|\/(careers?|jobs?|apply|applications?|postings?)\b|\b(intern|internship|graduate (?:scheme|programme|program|role|engineer|analyst)|summer analyst|software engineer|research intern|quantitative|data scientist|product manager|associate|developer)\b(?:\s+\w+){0,3}\s*[-–—|@]\s*\S/i;
   const JOB_ROLE_SECTION_RE =
-    /\b(job application|application for|intern(ship)?|graduate (?:scheme|programme|program)|summer analyst|research intern|software engineer|position|vacancy)\b/i;
+    /\b(job application|application for|intern(ship)?|graduate (?:scheme|programme|program)|summer analyst|research intern|software engineer|position|vacancy|work experience|employment history|education)\b/i;
+  const JOB_SOURCE_OPTION_RE =
+    /\b(job board|linked ?in|indeed|glassdoor|handshake|google for jobs|milkround|careers|recruiter|bright network|campus recruiting)\b/i;
   const CHECKOUT_HINT_RE =
     /\b(checkout|shipping address|billing address|payment (?:method|details|information)|delivery address|order summary|place order|pay now)\b/i;
   const ACCOUNT_HINT_RE =
@@ -1445,15 +1447,25 @@
         const s = d.signals || {};
         return (
           JOB_ROLE_SECTION_RE.test(String(s.section || '')) ||
-          /\b(internship|job application|this (?:role|position|internship|vacancy))\b/i.test(questionText(d))
+          /\b(internship|job application|this (?:role|position|internship|vacancy)|work (?:here|for us|with us))\b/i.test(
+            questionText(d),
+          )
         );
       });
+    const hasJobSourceSignal = results.some(
+      (r, i) =>
+        r &&
+        r.type === 'job.referralSource' &&
+        (/\b(job|role|position|vacancy|opening|career|internship|application)\b/i.test(questionText(descs[i])) ||
+          (descs[i].options || []).some((o) => JOB_SOURCE_OPTION_RE.test((o && o.text) || ''))),
+    );
     const prelimJobContext =
       Boolean(pagePlatform && pagePlatform !== 'general') ||
       JOB_HOST_RE.test(pageHost) ||
       JOB_PAGE_RE.test(pageTitle + ' ' + pageUrl) ||
       hasEduPaired ||
       hasJobRoleSignal ||
+      hasJobSourceSignal ||
       results.some(
         (r, i) => r && r.type && F().JOB_TYPES.test(r.type) && (r.type !== 'file.resume' || namesCv(descs[i], 0)),
       );
@@ -3141,7 +3153,10 @@
       }
     }
 
-    const best = bestText(opts, cands, v);
+    // A "Prefer not to say" / decline answer must never fall through to a Yes or No option via text similarity.
+    const textPool =
+      v.canonical === 'decline' ? opts.filter((o) => !['yes', 'no'].includes(canonicalOf(o.text))) : opts;
+    const best = textPool.length ? bestText(textPool, cands, v) : null;
     return best && best.score >= 45 ? best.i : -1;
   }
 
