@@ -228,11 +228,18 @@ async function backgroundReady(driver) {
 export async function launch() {
   const server = await serve(0);
   const port = server.address().port;
-  const driver = isFirefox ? await firefoxDriver() : await chromiumDriver();
-  await backgroundReady(driver);
-  await driver.bg(() => globalThis.JTF.store.loadAll());
-  // Tests that want the automatic backup file, or acknowledgement boxes ticked, switch them on themselves.
-  await driver.bg(() => globalThis.JTF.store.saveSettings({ autoBackup: false, consents: false }));
+  let driver = null;
+  try {
+    driver = isFirefox ? await firefoxDriver() : await chromiumDriver();
+    await backgroundReady(driver);
+    await driver.bg(() => globalThis.JTF.store.loadAll());
+    // Tests that want the automatic backup file, or acknowledgement boxes ticked, switch them on themselves.
+    await driver.bg(() => globalThis.JTF.store.saveSettings({ autoBackup: false, consents: false }));
+  } catch (err) {
+    if (driver) await driver.close().catch(() => {});
+    server.close();
+    throw err;
+  }
 
   const h = {
     ...driver,
