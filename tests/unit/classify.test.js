@@ -28,7 +28,7 @@ test('labels on text inputs', () => {
     'Preferred Name (optional)': 'name.preferred',
     'Name you go by': 'name.preferred',
     'Known as': 'name.preferred',
-    'Display name': 'name.preferred',
+    'Display name': 'name.display',
     'What should we call you?': 'name.preferred',
     'Nom d’usage': 'name.preferred',
     'Bevorzugter Name': 'name.preferred',
@@ -41,7 +41,7 @@ test('labels on text inputs', () => {
     'Legal last name': 'name.last',
     Email: 'email',
     'E-mail address': 'email',
-    'Confirm email': 'email',
+    'Confirm email': 'email.confirm',
     Phone: 'phone',
     'Mobile number': 'phone',
     Telephone: 'phone',
@@ -91,7 +91,7 @@ test('labels on text inputs', () => {
     'Name on card': 'cc.name',
     'Cardholder name': 'cc.name',
     CVV: 'cc.cvc',
-    'Security code': 'cc.cvc',
+    'Card security code': 'cc.cvc',
     'Expiration date': 'cc.exp',
     'Expiry month': 'cc.exp:month',
     'Expiry year': 'cc.exp:year',
@@ -1277,7 +1277,7 @@ test('SuccessFactors account pages: "Country/Region Code", "Country/Region of Re
 test('account pages: retyped emails, chosen and retyped passwords, passcodes, "I’m not a robot"', () => {
   const pw = (label) => typeOf(desc(label, { kind: 'password', inputType: 'password' }));
   for (const label of ['Retype Email Address:*', 'Confirm Email', 'Re-enter email', 'Verify email address'])
-    assert.equal(typeOf(desc(label)), 'email', label);
+    assert.equal(typeOf(desc(label)), 'email.confirm', label);
   for (const label of ['Choose Password:*', 'Create Password', 'New Password', 'Password'])
     assert.equal(pw(label), 'account.password', label);
   for (const label of [
@@ -1293,8 +1293,13 @@ test('account pages: retyped emails, chosen and retyped passwords, passcodes, "I
   assert.equal(pw('One-Time Password'), 'otp');
   assert.equal(typeOf(desc('Verification code')), 'otp');
   assert.equal(typeOf(desc('Enter the 6-digit code')), 'otp');
-  assert.equal(typeOf(desc('Security code')), 'cc.cvc', 'a card’s security code is not an emailed code');
-  assert.equal(typeOf(desc('Promo code')), null);
+  assert.equal(typeOf(desc('Security code')), null, 'bare "Security code" is gated without card context');
+  assert.equal(
+    typeOf(desc({ label: 'Security code', section: 'Payment' })),
+    'cc.cvc',
+    'a card’s security code in a payment section is not an emailed code',
+  );
+  assert.equal(typeOf(desc('Promo code')), 'page');
   // A plain checkbox, never a CAPTCHA widget's ARIA box.
   const box = (label, inputType) => typeOf(desc(label, { kind: 'checkbox', inputType }));
   assert.equal(box("I'm not a robot", 'checkbox'), 'human');
@@ -1721,7 +1726,7 @@ test('boxes that are not yours to fill from the profile: a name "if different", 
   assert.equal(typeOf(desc('Legal Last Name (if different from preferred name)')), null);
   assert.equal(typeOf(desc('Preferred Name')), 'name.preferred');
   assert.equal(typeOf(desc('Alternate Email')), 'contact.other', 'yours to add, never the AI’s');
-  assert.equal(typeOf(desc('Confirm email')), 'email');
+  assert.equal(typeOf(desc('Confirm email')), 'email.confirm');
   const p = fields.createProfile('Student');
   p.contact.email = 'alex.morgan@gmail.com';
   const ask = (q) => fields.resolve('email', p, { question: util.normalize(q) });

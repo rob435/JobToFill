@@ -162,7 +162,7 @@
         // Nor does a Yes say you are re-joining after a career break, were made redundant there or took part in one
         // of its programmes (Lloyds).
         const now =
-          /^(do|are) you (currently |presently )?(work|working|employed)\b|^are you re ?joining\b|\bmade redundant by\b|\b(taken part|participated) in\b/.test(
+          /^(do|are) you (currently |presently )?(work|working|employed)\b|^i am a current (employee|staff member|worker|contractor)\b|^are you re ?joining\b|\bmade redundant by\b|\b(taken part|participated) in\b/.test(
             ctx.question || '',
           );
         return v && now && v.canonical !== 'no' ? null : v;

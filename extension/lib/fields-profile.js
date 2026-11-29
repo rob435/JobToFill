@@ -27,7 +27,16 @@
   }
 
   function blankCustomAnswer() {
-    return { id: U.uid(), question: '', answer: '' };
+    return {
+      id: U.uid(),
+      question: '',
+      answer: '',
+      scope: 'any',
+      host: '',
+      matchMode: 'smart',
+      source: 'manual',
+      updatedAt: '',
+    };
   }
 
   function createProfile(name) {
@@ -43,6 +52,9 @@
         pronouns: '',
         dob: '',
         nationality: '',
+        username: '',
+        displayName: '',
+        organization: '',
       },
       contact: {
         email: '',
@@ -53,7 +65,29 @@
         phoneType: 'Mobile',
         preferredContact: 'Email',
       },
-      address: { line1: '', line2: '', city: '', state: '', postalCode: '', country: '', organization: '' },
+      address: {
+        line1: '',
+        line2: '',
+        city: '',
+        state: '',
+        postalCode: '',
+        country: '',
+        organization: '',
+        deliveryInstructions: '',
+      },
+      billing: {
+        sameAsShipping: true,
+        firstName: '',
+        lastName: '',
+        organization: '',
+        line1: '',
+        line2: '',
+        city: '',
+        state: '',
+        postalCode: '',
+        country: '',
+        phone: '',
+      },
       links: { linkedin: '', github: '', portfolio: '', website: '', twitter: '' },
       job: {
         yearsExperience: '',

@@ -133,6 +133,51 @@ test('an empty profile redacts nothing', () => {
   assert.equal(none.text('Ada Lovelace 415 555 0100'), 'Ada Lovelace 415 555 0100');
 });
 
+test('general profile fields, billing details, and payment card secrets are redacted', () => {
+  const p = {
+    personal: {
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      username: 'ada_handle99',
+      displayName: 'Countess',
+      organization: 'Babbage Institute Ltd',
+    },
+    address: {
+      organization: 'ShipCo Logistics',
+      deliveryInstructions: 'Leave parcel with reception concierge',
+    },
+    billing: {
+      sameAsShipping: false,
+      firstName: 'Augusta',
+      lastName: 'Byron',
+      organization: 'King Holdings Inc',
+      line1: '12 St James Square',
+      line2: 'Floor 3',
+      postalCode: 'SW1Y 4JH',
+      phone: '+44 20 7946 0958',
+    },
+  };
+  const red = redactor(p, { secrets: ['4242 4242 4242 4242', '842'] });
+  assert.equal(red.text('User ada_handle99 (Countess)'), 'User [username] ([display name])');
+  assert.equal(red.strict('data-user="ada_handle99"'), 'data-user="[username]"');
+  assert.equal(
+    red.text('Org: Babbage Institute Ltd / ShipCo Logistics / King Holdings Inc'),
+    'Org: [organisation] / [organisation] / [organisation]',
+  );
+  assert.equal(red.text('Notes: Leave parcel with reception concierge.'), 'Notes: [delivery instructions].');
+  assert.equal(
+    red.text('Bill to Augusta Byron, 12 St James Square, Floor 3, SW1Y 4JH, 020 7946 0958'),
+    'Bill to [first name] [last name], [billing address], [billing address], [postcode], [phone]',
+  );
+  assert.equal(
+    red.strict('Card 4242424242424242 or 4242-4242-4242-4242 or 4242 4242 4242 4242'),
+    'Card [card] or [card] or [card]',
+  );
+  assert.equal(red.strict('CVC 842'), 'CVC [card]');
+  // A longer number containing 842 is not redacted as CVC.
+  assert.equal(red.strict('Order 18429'), 'Order 18429');
+});
+
 /* -------------------------------------------------------------- the copy */
 
 const PAGE = `<!doctype html><html lang="en"><head>

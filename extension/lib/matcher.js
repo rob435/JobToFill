@@ -41,9 +41,14 @@
   const SHORT_VALUE =
     /^(name\.|edu\.(school|degree|field|gpa|classification|location|country|start|end)|exp\.(company|title|location|country)|address\.|location$|email$|phone|links\.|nationality$|pronouns$|job\.(currentCompany|currentTitle|salary|yearsExperience|startDate|referralSource)$)/;
   // Types a Yes/No question never asks for ("Has a bonding company ever denied you?" is not your employer).
-  // A box about a referee: its id ("jobPostingApplication_reference_0_email") or the section it sits in ("References").
-  const REFEREE_ID = /\breferences?\b|\breferees?\b/;
-  const REFEREE_SECTION = /^(\w+ )?(references?|referees?)( (details|information|\d+))?$/;
+  // A box about a referee or another person: its id ("jobPostingApplication_reference_0_email") or section ("References",
+  // "Emergency Contact", "Parent / Guardian").
+  const REFEREE_ID =
+    /\breferences?\b|\breferees?\b|\bemergency[_ -]?contact\b|\bnext[_ -]?of[_ -]?kin\b|\bguardian\b|\bbeneficiary\b|\bco[_ -]?applicant\b|\bguarantor\b/;
+  const REFEREE_SECTION =
+    /^(\w+ )?(references?|referees?|emergency contact|next of kin|parent(?: or)? guardian|guardian s?|spouse|beneficiary|co ?applicant|guarantor|child s?(?: information| details)?)( (details|information|contact|\d+))?$/;
+  const EEO_OR_COMPLIANCE_GUARD =
+    /\b(degree|universit\w*|higher education|occupation|earner|aged? 14|government|official|politically|employed|work(s|ing)? (at|for)|carer|caring|free school meals)\b/;
   const TEXT_KINDS = new Set(['text', 'textarea']);
   const NEVER_YES_NO =
     /^(name\.|edu\.(school|degree|field|gpa|classification|location|country)|exp\.(company|title|location|country)|address\.|location$|email$|phone|links\.|nationality$|pronouns$|account\.|job\.current(Company|Title)$)/;
@@ -71,7 +76,7 @@
   // A bare "Please specify" / "If other, please tell us where": the box for the answer a list above didn't have.
   const SPECIFY =
     /^(please )?(specify|explain|state)\b|^(if )?other\b|\bselected other\b|^(please )?(tell us|let us know) (where|which|more)\b/;
-  const EMAIL_TYPES = new Set(['email', 'email.school', 'account.username']);
+  const EMAIL_TYPES = new Set(['email', 'email.school', 'email.confirm', 'account.username']);
   // Field types a lone checkbox can answer: "I am authorized to work in the US", "I have read the
   // privacy notice", or one option of a checklist ("London" under "Which offices…?").
   const CHECKBOX_TYPES = new Set([
@@ -82,6 +87,8 @@
     'exp.current',
     'consent',
     'optIn',
+    'billing.sameAsShipping',
+    'name.hasPreferred',
     'edu.end', // "I confirm that I will graduate in 2027": ticked only when your date says so
     'job.locations',
     'skills',
@@ -98,9 +105,9 @@
 
   // A paragraph's sentences: "…of any individual. We recognise that… If you are invited for an interview, are…".
   // A long label cut short ("…confirm that they are… Are you at least 18 years of age?") ends a sentence where it was cut.
-  // "(e.g. Masters, PhD)" ends none.
+  // "(e.g. Masters, PhD)" ends none; optional "*" after "?" (Shopify's "Which Shopify Port…? * Please note…") still splits.
   const SENTENCE_END =
-    /(?<=[.?!…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)\s+(?=["'“(]?[A-Z0-9])/;
+    /(?<=[.?!…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)(?:\s*\*+)?\s+(?=["'“(]?[A-Z0-9])/;
   // A radio group's question too: Accenture's "…we have to confirm that they are legally entitled to work. Are you at
   // least 18 years of age?" over its Yes and No asks your age.
   const FOCUS_KEYS = new Set(['label', 'question', 'aria', 'nearby', 'group']);
@@ -112,15 +119,18 @@
    */
   function focusOf(raw) {
     const all = raw.split(SENTENCE_END).filter((t) => t.trim());
-    if (all.length < 2 || raw.split(/\s+/).length < 20) return '';
-    // An instruction after the question ("If your university is not listed, select other", Isio) is not what it asks.
-    const said = all.filter((t) => !INSTRUCTION.test(norm(t)));
+    const hasAskAndNote =
+      all.some((t) => /\?\s*\*?$/.test(t.trim())) &&
+      all.some((t) => NOTE_LINE.test(norm(t)) || INSTRUCTION.test(norm(t)));
+    if (all.length < 2 || (raw.split(/\s+/).length < 20 && !hasAskAndNote)) return '';
+    // An instruction or "Please note…" disclaimer after the question is not what it asks.
+    const said = all.filter((t) => !INSTRUCTION.test(norm(t)) && !NOTE_LINE.test(norm(t)));
     const sentences = said.length ? said : all;
     // A statement to agree to that ends it is what it asks ("…What do we mean by disability? The Equality Act 2010
     // describes… I have read and understood").
     const end = norm(sentences[sentences.length - 1]);
     if (ACK_LINE.test(end)) return end;
-    const asks = sentences.filter((t) => /\?\s*$/.test(t.trim()));
+    const asks = sentences.filter((t) => /\?\s*\*?$/.test(t.trim()));
     return norm(asks.length ? asks[asks.length - 1] : sentences[sentences.length - 1]);
   }
 
@@ -269,9 +279,9 @@
     return opts.length > 0 && opts.length <= 3 && opts.every((o) => canonicalOf(o.text));
   }
 
-  // (WSP's job search filters: "Search in city or region", "Search in country or region".)
+  // (WSP's job search filters, OpenCart's "Search For Products", PyPI's "Search PyPI", store finders.)
   const SITE_SEARCH =
-    /^search\b.*\b(jobs?|job titles?|roles?|vacancies|openings|positions|keywords?|careers?|skills)\b|^search (in|by|within|across) (the )?(city|country|region|location|area|keywords?|jobs?|job titles?|titles?|departments?|category|categories|teams?|functions?|business)\b/;
+    /^search\b.*\b(jobs?|job titles?|roles?|vacancies|openings|positions|keywords?|careers?|skills|products?|items?|catalog(ue)?|store|shop|site|orders?|projects?|packages?|articles?|docs?|documentation|wiki\w*|pypi|help|faq|support|recipes?|courses?|events?|people|users?|posts?)\b|^search (in|by|within|across|for) (the )?(city|country|region|location|area|zip|post ?code|keywords?|jobs?|job titles?|titles?|departments?|category|categories|teams?|functions?|business|products?|items?|name|e ?mail|store|sku)\b|^(find|search) a (store|shop|branch|dealer|location)\b|^search (pypi|wikipedia|site|store|catalog|products|here)\b|^search$/;
   const LANGUAGE_NAME =
     '(?:english|french|german|deutsch|spanish|espanol|italian|italiano|portuguese|dutch|nederlands|polish|swedish|norwegian|danish|finnish|chinese|japanese|korean|arabic|russian)';
   const LANGUAGE_PICKER = new RegExp(
@@ -281,43 +291,85 @@
   // Teamtailor's "Already working at Isio? Let’s recruit together and find your next colleague." under the form: the
   // colleagues' own sign-in ("Email address without domain").
   const EMPLOYEE_CORNER = /^already (working|work) (at|for|with)\b/;
-  // A box in the site's search bar that asks nothing itself: Goldman Sachs' "e.g., Asset Management, Transaction
-  // Banking, Software Engineering, etc." (named "name", in div#rs-search-input) is its job search, not your name.
+  // A box in the site's search bar that asks nothing itself: Goldman Sachs' job search, OpenCart header search.
   const SEARCH_BAR = /(^|[^a-z])search(box|bar|input|field|form)?([^a-z]|$)/i;
+  const SEARCH_NAME = /^(search|q|s|query|search[_-]?(query|term|text|input)|keywords?)$/i;
   const ASKS_ABOUT_YOU =
     /\b(your|school|universit\w*|college|institution|employer|company|degree|major|subject|city|address)\b/;
-  const searchBar = (desc, s) =>
-    TEXT_KINDS.has(desc.kind) &&
-    !s.label &&
-    !s.aria &&
-    !s.question &&
-    SEARCH_BAR.test([s.ancestors, s.id, s.attrs].join(' ')) &&
-    !ASKS_ABOUT_YOU.test(norm(s.placeholder || ''));
+  function searchBar(desc, s) {
+    if (!TEXT_KINDS.has(desc.kind) && desc.inputType !== 'search') return false;
+    const ph = norm(s.placeholder || '');
+    const own = norm([s.label, s.aria, s.question, s.placeholder].filter(Boolean).join(' '));
+    if (SEARCH_NAME.test(s.name || '') && !ASKS_ABOUT_YOU.test(norm([s.placeholder, s.aria, s.question].join(' '))))
+      return true;
+    if (/^search\b/.test(ph) && !ASKS_ABOUT_YOU.test(ph)) return true;
+    return SEARCH_BAR.test([s.ancestors, s.id, s.attrs, s.name].join(' ')) && !ASKS_ABOUT_YOU.test(own);
+  }
+
+  // Footer/section newsletter subscribe inputs (Supabase footer) and Shopify SMS marketing / Shop Pay phone boxes:
+  // checked BEFORE fromAutocomplete so autocomplete="email"/"tel" and fallback() never pollute them.
+  const NEWSLETTER_EMAIL =
+    /\b(newsletter|mailing list)\b|\bsubscribe\b.{0,35}\b(newsletter|e ?mail|updates|news|offers|deals|blog|list)\b|\b(sign up|join)\b.{0,25}\b(our )?(newsletter|mailing list)\b/;
+  const SMS_MARKETING_PHONE =
+    /\b(text offers|sms offers|text me (with|about)|sms updates|exclusive discounts|stay up to date on new releases|save (my|this) (info|information) for a? ?faster checkout)\b|^remember me$/;
+  // Everyday transactional & UI chrome traps -> classified as 'page' (leave: true, never filled or sent to AI).
+  const PROMO_CODE =
+    /\b(promo(tional)?|coupon|voucher|discount|gift ?card|redemption|offer|reward|referral) (code|number|no|id|pin)\b|\b(coupon|voucher|promo ?code|gift ?card)\b/;
+  const COMMERCE_TRAP =
+    /\b(qty|quantity|item count|number of (items|tickets|guests)|tip amount|gratuity|donation (amount|frequency)|custom amount)\b|^other amount$|\b(order|tracking|invoice|receipt|booking|reservation|confirmation|ticket|case|claim|membership|loyalty|sku|serial|part) (number|no|id|code)\b/;
+  const CHROME_TRAP =
+    /^(sort by|filter by|filter results|items per page|per page|results per page|(select |choose |change )?currency|(select a |choose a |change )?(display )?theme|appearance|color mode|dark mode|show passwords?|hide passwords?|main menu|page tools|navigation)\b/;
+
+  function isMarketingContactInput(desc, s) {
+    if (!['email', 'tel', 'text'].includes(desc.kind)) return false;
+    const own = norm([s.label, s.aria, s.question, s.placeholder, s.name, s.id, s.describedby, s.nearby].join(' '));
+    const surround = norm([s.section, s.group, s.ancestors].join(' '));
+    if (desc.kind !== 'tel') {
+      if (NEWSLETTER_EMAIL.test(own) || /\b(newsletter|mailing list)\b/.test(surround)) return true;
+      if (/\bfooter\b/.test(surround) && /\bsubscribe\b/.test(own + ' ' + surround)) return true;
+    }
+    if (SMS_MARKETING_PHONE.test(own) || SMS_MARKETING_PHONE.test(norm([s.section, s.group].join(' ')))) return true;
+    return false;
+  }
 
   /** Classify one control. Returns { type, part, score, source } or null. */
   function classify(desc) {
-    const ac = fromAutocomplete(desc);
-    if (ac) return refine(ac, desc);
-
-    const signals = signalTexts(desc);
     const s = desc.signals || {};
-    // "Citizen or permanent resident of Cuba, Iran, North Korea, or Syria" among the options: a sanctions question,
-    // whatever it says ("If you selected a response other than none of the above…" too).
-    if (sanctionsOptions(desc)) return { type: 'compliance.sanctions', part: null, score: 1, source: 'options' };
-    // "Do any of the following apply to you?" over declarations and a "None of these apply to me".
-    if (DECLARATION_KINDS.includes(desc.kind) && declarationList(desc.options))
-      return { type: 'compliance.declarations', part: null, score: 1, source: 'options' };
-    // "Which university…? Please select "Other" if yours is not listed" is the question, not its follow-up box.
+    // Marketing newsletter email boxes & Shopify SMS-offers / Remember-me phone boxes stay untouched even with
+    // autocomplete="email" or autocomplete="tel".
+    if (isMarketingContactInput(desc, s)) return { type: 'optIn', part: null, score: 1, source: 'page' };
+    // Header / toolbar product search bars must never get filled even if adjacent labels mention "Phones".
     const asked = String(s.question || s.label || s.aria || s.nearby || '');
-    // The site's own job search ("Search jobs, skills or qualifications" on BCG's careers page), language switcher
-    // ("English UK (English UK)" on Capgemini, "Select language, current: English") or corner for its own staff: never
-    // a question about you.
     const said = norm(asked || s.placeholder || '');
     if (
       SITE_SEARCH.test(said) ||
       LANGUAGE_PICKER.test(said) ||
       EMPLOYEE_CORNER.test(norm(s.section || '')) ||
       searchBar(desc, s)
+    )
+      return { type: 'page', part: null, score: 1, source: 'page' };
+
+    const ac = fromAutocomplete(desc);
+    if (ac) return refine(ac, desc);
+
+    const signals = signalTexts(desc);
+    // "Citizen or permanent resident of Cuba, Iran, North Korea, or Syria" among the options: a sanctions question,
+    // whatever it says ("If you selected a response other than none of the above…" too).
+    if (sanctionsOptions(desc)) return { type: 'compliance.sanctions', part: null, score: 1, source: 'options' };
+    // "Do any of the following apply to you?" over declarations and a "None of these apply to me".
+    if (DECLARATION_KINDS.includes(desc.kind) && declarationList(desc.options))
+      return { type: 'compliance.declarations', part: null, score: 1, source: 'options' };
+    // Commerce & UI chrome traps: promo/coupon/gift-card codes, cart quantity, tips/donations, order/tracking/SKU
+    // numbers, sort/filter/currency/theme/show-password/tools controls -> page (leave: true).
+    if (
+      desc.kind !== 'file' &&
+      (((TEXT_KINDS.has(desc.kind) || desc.kind === 'number') &&
+        PROMO_CODE.test(said) &&
+        !/\b(employee referral|referral name|who referred)\b/.test(said)) ||
+        (COMMERCE_TRAP.test(said) &&
+          !/\b(salary|compensation|wage|pay expectation|account name|username)\b/.test(said)) ||
+        CHROME_TRAP.test(said) ||
+        (desc.kind === 'checkbox' && /^(tools|show|hide|menu|main menu|dark mode|light mode)$/.test(said)))
     )
       return { type: 'page', part: null, score: 1, source: 'page' };
     // The question's first sentence: Isio's "…confirm which university you are currently studying… If your university
@@ -331,10 +383,11 @@
     const byType = new Map();
     const ruledOut = new Set();
     let best = null;
-    // A referee's details (Dayforce's "References" block: "First Name", "Email" with ids "…_reference_0_email") are
-    // someone else's: recognised, and left for you (never your own, nor the AI's guess).
+    // A referee's or another person's details from id/section (Dayforce's "References", "Emergency Contact"):
+    // recognised, and left for you (never your own, nor the AI's guess). Field-level other-person scoping runs in plan().
     if (
       desc.kind !== 'file' &&
+      !EEO_OR_COMPLIANCE_GUARD.test(said) &&
       (REFEREE_ID.test(norm([s.id, s.name].filter(Boolean).join(' '))) ||
         [s.section, s.group].some((t) => REFEREE_SECTION.test(norm(t))))
     )
@@ -354,6 +407,7 @@
       let score = 0;
       let hits = 0;
       let hitText = '';
+      let hitFocus = '';
       let hitKey = '';
       for (const s of signals) {
         if (!rule.re.test(s.text) || (rule.not && rule.not.test(s.text))) continue;
@@ -369,6 +423,7 @@
         if (weight > score) {
           score = weight;
           hitText = s.text;
+          hitFocus = !preamble ? s.focus : '';
           hitKey = s.key;
         }
       }
@@ -387,10 +442,12 @@
       // And the place you studied (Capgemini's "Which university did you attend or are currently attending for your
       // undergraduate degree?").
       const nameAsked = /^(which|what) (university|school|college|institution)\b/.test(hitText);
+      // And Lever Zoox's "What is your preferred first name and last name? If your legal ... you do not need to respond."
+      const askWords = (rule.type === 'name.preferred' && hitFocus ? hitFocus : hitText).split(' ').length;
       if (
         desc.kind === 'textarea' &&
         SHORT_VALUE.test(rule.type) &&
-        hitText.split(' ').length > 12 &&
+        askWords > 12 &&
         !gradeAsked &&
         !linkAsked &&
         !nameAsked
@@ -398,7 +455,7 @@
         continue;
       // "Inizio offers a full suite of services… have you interviewed with another agency? If so, provide agency
       // name" is never your name, whatever the box.
-      if (/^name\./.test(rule.type) && hitText.split(' ').length > 14) continue;
+      if (/^name\./.test(rule.type) && askWords > 14) continue;
       // "…please outline your current right to work status, visa type and expiry date" wants more than "No".
       if (desc.kind === 'textarea' && YES_NO_TYPES.test(rule.type) && EXPLAIN.test(hitText)) continue;
       const linkBox = LINK_TYPE.test(rule.type) && !desc.options && LINK_KINDS.includes(desc.kind);
@@ -411,7 +468,15 @@
       if ((rule.type === 'job.availability' || rule.type === 'contact.preference') && yesNoOptions(desc)) continue;
       if (rule.type === 'languages' && yesNoOptions(desc) && !F().languagesNamed(hitText).length) continue;
       score += 0.05 * (hits - 1);
-      const candidate = { type: rule.type, part: rule.part || null, score, source: 'rule', rule, key: hitKey };
+      const candidate = {
+        type: rule.type,
+        part: rule.part || null,
+        score,
+        source: 'rule',
+        rule,
+        key: hitKey,
+        inverted: !!rule.inverted,
+      };
       const prev = byType.get(rule.type);
       if (!prev || score > prev.score) byType.set(rule.type, candidate);
       if (!best || score > best.score + 1e-9) best = candidate;
@@ -435,16 +500,28 @@
       if (own) best = { ...own, score: best.score };
     }
     // "Name" labels a first/last pair more often than a full-name box: let specifics win.
+    // Never let a street-address example placeholder ("185 Berry Street Suite 550") steal address.line1 to line2.
     if (best.rule.yieldsTo) {
       for (const type of best.rule.yieldsTo) {
         const alt = byType.get(type);
-        if (alt && alt.score >= 0.5) {
+        if (
+          alt &&
+          alt.score >= 0.5 &&
+          !(
+            best.type === 'address.line1' &&
+            type === 'address.line2' &&
+            alt.key === 'placeholder' &&
+            ['label', 'question', 'aria', 'name'].includes(best.key)
+          )
+        ) {
           best = alt;
           break;
         }
       }
     }
-    return refine({ type: best.type, part: best.part, score: best.score, source: best.source }, desc);
+    const res = { type: best.type, part: best.part, score: best.score, source: best.source };
+    if (best.inverted) res.inverted = true;
+    return refine(res, desc);
   }
 
   // A statement about you ("Citizen or permanent resident of…"), never an ethnicity's "Middle Eastern (e.g. Iranian,
@@ -628,7 +705,12 @@
       !/^(compliance\.|eeo\.)/.test(r.type)
     )
       Object.assign(r, { type: 'consent', part: null });
-    if (desc.kind === 'email' && !EMAIL_TYPES.has(r.type)) r.type = 'email';
+    if (
+      desc.kind === 'email' &&
+      !EMAIL_TYPES.has(r.type) &&
+      !['optIn', 'referee', 'page', 'contact.other'].includes(r.type)
+    )
+      r.type = 'email';
     // A "Passcode" box is often type="password" (SuccessFactors): the emailed code, not your password.
     if (desc.kind === 'password' && !r.type.startsWith('account.pass') && r.type !== 'otp') r.type = 'account.password';
     return r;
@@ -664,6 +746,86 @@
     return U.cleanLabel([s.describedby, s.preamble, s.sectionHelp].filter(Boolean).join(' '), 600);
   }
 
+  // Stopwords stripped when comparing saved Q&A questions semantically (Tier 2).
+  // prettier-ignore
+  const CUSTOM_STOPWORDS = new Set([
+    'a', 'an', 'the', 'of', 'and', 'or', 'in', 'on', 'for', 'to', 'with', 'at', 'by', 'from', 'into', 'as',
+    'is', 'are', 'am', 'be', 'was', 'were', 'been', 'do', 'does', 'did', 'have', 'has', 'had',
+    'will', 'would', 'could', 'should', 'can', 'may', 'might', 'must',
+    'you', 'your', 'yours', 'yourself', 'i', 'my', 'me', 'we', 'us', 'our', 'it', 'its', 'they', 'their',
+    'what', 'which', 'where', 'when', 'who', 'whom', 'how', 'why', 'if', 'any', 'some', 'all', 'this', 'that',
+    'these', 'those', 'here', 'there', 'about', 'please', 'select', 'choose', 'pick', 'enter', 'provide',
+    'specify', 'state', 'indicate', 'tell', 'give', 'share', 'list', 'write', 'describe', 'explain', 'know',
+    'let', 'like', 'prefer', 'preferred', 'applicable', 'optional', 'required', 'more', 'details', 'info',
+    'information', 'answer', 'response', 'question', 'field', 'value', 'also', 'just', 'only', 'very',
+  ]);
+  // Broad tokens that cannot carry a 1-token semantic match on their own.
+  // prettier-ignore
+  const GENERIC_CUSTOM_TOKEN = new Set([
+    'address', 'number', 'email', 'phone', 'name', 'date', 'code', 'type', 'level', 'status', 'comment',
+    'notes', 'message', 'subject', 'title', 'country', 'state', 'city', 'company', 'school', 'office',
+    'location', 'requirement', 'size', 'option', 'choice', 'contact', 'person', 'account', 'profile',
+    'website', 'link', 'order', 'payment', 'delivery', 'shipping', 'billing', 'emergency', 'other',
+  ]);
+  // Subject / polarity words: if one side names one and the other does not, Tier 2 refuses the match.
+  const CUSTOM_SUBJECT_RE =
+    /\b(billing|shipping|delivery|emergency|guardian|parent|spouse|partner|child|son|daughter|manager|supervisor|referee|reference|company|personal|work|home|secondary|alternate)\b/g;
+  const CUSTOM_STRUCTURED_KINDS = new Set([
+    'select',
+    'radio',
+    'checkbox',
+    'checkboxes',
+    'combo',
+    'combobox',
+    'number',
+    'tel',
+  ]);
+  const CUSTOM_CHOICE_KINDS = new Set(['select', 'radio', 'checkboxes', 'combo', 'combobox']);
+
+  function stemCustomToken(w) {
+    if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+    if (w.length > 5 && w.endsWith('ing')) return w.slice(0, -3);
+    if (w.length > 4 && w.endsWith('ed')) return w.slice(0, -2);
+    if (w.length > 4 && /(?:ch|sh|x|z|s)es$/.test(w)) return w.slice(0, -2);
+    if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+    return w;
+  }
+
+  function customTokens(text) {
+    const folded = norm(text)
+      .replace(/\b(?:t|tee) shirts?\b|\bshirts?\b/g, 'tshirt')
+      .replace(/\be mails?\b/g, 'email')
+      .replace(/\btime zones?\b/g, 'timezone')
+      .replace(/\bco workers?\b/g, 'coworker')
+      .replace(/\bsub ?contractors?\b/g, 'subcontractor')
+      .replace(/\bdiet(?:ary)?\b/g, 'dietary')
+      .replace(/\ballerg(?:y|ies|ens?)\b/g, 'allergy')
+      .replace(/\b(?:hoodies?|sweatshirts?)\b/g, 'hoodie')
+      .replace(/\b(?:requirements?|restrictions?|preferences?|needs?)\b/g, 'requirement')
+      .replace(/\bsiz(?:e|es|ing)\b/g, 'size')
+      .replace(/\bpronounc\w*\b|\bpronunciation\b/g, 'pronunciation');
+    const out = [];
+    for (const raw of folded.split(' ')) {
+      if (!raw || CUSTOM_STOPWORDS.has(raw)) continue;
+      const t = stemCustomToken(raw);
+      if (t && !CUSTOM_STOPWORDS.has(t) && !out.includes(t)) out.push(t);
+    }
+    return out;
+  }
+
+  function customSubjects(text) {
+    const out = new Set();
+    for (const m of norm(text).matchAll(CUSTOM_SUBJECT_RE)) out.add(m[1]);
+    return out;
+  }
+
+  function subjectsConflict(a, b) {
+    if (!a.size && !b.size) return false;
+    for (const x of a) if (!b.has(x)) return true;
+    for (const x of b) if (!a.has(x)) return true;
+    return false;
+  }
+
   /** "how did you hear|referral" -> phrases; "/^why .* us\??$/i" -> RegExp. */
   function compilePattern(question) {
     const s = String(question || '').trim();
@@ -676,19 +838,103 @@
         return null;
       }
     }
-    const phrases = s.split('|').map(norm).filter(Boolean);
-    return phrases.length ? { phrases } : null;
+    const rawParts = s
+      .split('|')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const phrases = rawParts.map(norm).filter(Boolean);
+    if (!phrases.length) return null;
+    const branches = rawParts.map((p) => ({ tokens: customTokens(p), subjects: customSubjects(p) }));
+    return { phrases, branches };
   }
 
-  function matchCustom(desc, compiled) {
+  function compileCustom(list) {
+    return (list || [])
+      .map((item) => {
+        if (!item) return null;
+        if (item.answer && item.pattern) return item;
+        if (U.isBlank(item.answer)) return null;
+        const pattern = compilePattern(item.question);
+        return pattern ? { answer: item, pattern } : null;
+      })
+      .filter(Boolean);
+  }
+
+  function customKindCompatible(desc, ans) {
+    const text = String(ans || '').trim();
+    if (!text) return false;
+    if (CUSTOM_STRUCTURED_KINDS.has(desc.kind) && text.length > 60) return false;
+    if (CUSTOM_CHOICE_KINDS.has(desc.kind)) {
+      const opts = optionList(desc.options);
+      if (opts.length) {
+        const v = F().val(text);
+        if (desc.kind === 'checkboxes') return matchAll(desc.options, v).length > 0;
+        return matchOption(desc.options, v) >= 0;
+      }
+    }
+    return true;
+  }
+
+  function matchCustom(desc, compiledOrList, ctx) {
     const raw = questionText(desc);
     if (!raw) return null;
+    const compiled = compileCustom(compiledOrList);
+    if (!compiled.length) return null;
+    const host = (ctx && ctx.host) || desc.host || '';
     const padded = ' ' + norm(raw) + ' ';
-    for (const { answer, pattern } of compiled) {
-      if (pattern.re ? pattern.re.test(raw) : pattern.phrases.some((p) => padded.includes(' ' + p + ' ')))
-        return answer;
+    const fieldTokens = customTokens(raw);
+    const fieldSet = new Set(fieldTokens);
+    const fieldSubjects = customSubjects(raw);
+    let best = null;
+    for (let idx = 0; idx < compiled.length; idx++) {
+      const { answer: entry, pattern } = compiled[idx];
+      const hostScoped = entry.scope === 'host';
+      if (hostScoped) {
+        if (!host || !entry.host || !U.hostMatches(host, entry.host)) continue;
+      }
+      const mode = entry.matchMode || 'smart';
+      const ansText = String(entry.answer || '').trim();
+      if (CUSTOM_STRUCTURED_KINDS.has(desc.kind) && ansText.length > 60) continue;
+      let tier = 0;
+      let score = 0;
+      // Tier 1: exact / regex phrase match (existing semantics, score 100).
+      if (pattern.re) {
+        if (pattern.re.test(raw)) {
+          tier = hostScoped ? 4 : 2;
+          score = 100;
+        }
+      } else if (mode !== 'regex') {
+        if (pattern.phrases.some((p) => padded.includes(' ' + p + ' '))) {
+          tier = hostScoped ? 4 : 2;
+          score = 100;
+        } else if (mode !== 'exact' && fieldTokens.length && customKindCompatible(desc, entry.answer)) {
+          // Tier 2: semantic token match with subject/polarity & kind compatibility guards.
+          let bestDice = 0;
+          for (const br of pattern.branches || []) {
+            if (!br.tokens.length || subjectsConflict(br.subjects, fieldSubjects)) continue;
+            const shared = br.tokens.filter((t) => fieldSet.has(t));
+            const distinctive = shared.length === 1 && shared[0].length >= 5 && !GENERIC_CUSTOM_TOKEN.has(shared[0]);
+            if (shared.length < 2 && !distinctive) continue;
+            const dice = (2 * shared.length) / (br.tokens.length + fieldTokens.length);
+            if (dice >= 0.72 && dice > bestDice) bestDice = dice;
+          }
+          if (bestDice >= 0.72) {
+            tier = hostScoped ? 3 : 1;
+            score = bestDice * 100;
+          }
+        }
+      }
+      if (!tier) continue;
+      const updated = String(entry.updatedAt || '');
+      if (
+        !best ||
+        tier > best.tier ||
+        (tier === best.tier && score > best.score + 1e-9) ||
+        (tier === best.tier && Math.abs(score - best.score) <= 1e-9 && updated > best.updated)
+      )
+        best = { entry, tier, score, updated, idx };
     }
-    return null;
+    return best ? best.entry : null;
   }
 
   /* --------------------------------------------------------------------- plan */
@@ -782,6 +1028,154 @@
     return SECTION_HEADINGS[next].test(heading) && !SECTION_HEADINGS[prev].test(heading) ? next : null;
   }
 
+  const BILLING_SCOPE_RE = /\b(billing|invoice|invoicing|payment address|bill to)\b/;
+  const BILLING_ATTR_RE = /(?:^|[_-])(billing|billto|bill[_-])/;
+  const SHIPPING_SCOPE_RE = /\b(shipping|delivery|deliver to|ship to|dispatch|consignee)\b/;
+  const SHIPPING_ATTR_RE = /(?:^|[_-])(shipping|shipto|ship[_-]|delivery)/;
+  const MAILING_SCOPE_RE = /\bmailing address\b/;
+  const OTHER_PERSON_FIELD_RE =
+    /\b(emergency contact|next of kin|parent(?:\/|\s+or\s+|\s+)guardian|guardian s?\b|child s (school|name|first|last|age|dob|birth|e ?mail|phone|grade)|son s (school|name)|daughter s (school|name)|spouse s? (name|e ?mail|phone|number|first|last)|partner s? (name|e ?mail|phone|contact|number|first|last)|beneficiary (name|e ?mail|phone|address)|co ?applicant (name|e ?mail|phone|address)|guarantor (name|e ?mail|phone|address)|recommender s? (name|e ?mail|phone)|advisor s? (name|e ?mail|phone)|referee s? (name|e ?mail|phone)|reference \d|recipient (name|e ?mail|phone|address)? ?(if different|other than you))\b/;
+  const SCOPE_INHERITABLE = /^(name\.|address\.|location$|phone|email|exp\.company$|job\.currentCompany$)/;
+  const OTHER_PERSON_PROTECTED = /^(file\.|consent$|optIn$|page$|eeo\.|compliance\.|job\.|exp\.supervisor$|custom$)/;
+
+  const JOB_HOST_RE =
+    /(?:^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|myworkdaysite\.com|smartrecruiters\.com|icims\.com|taleo\.net|successfactors\.(?:com|eu)|bamboohr\.com|workable\.com|breezy\.hr|jazz\.co|applytojob\.com|recruitee\.com|teamtailor\.com|pinpointhq\.com|rippling\.com|paylocity\.com|dayforcehcm\.com|ultipro\.com|ukg\.com|avature\.net|brassring\.com|jobvite\.com|personio\.(?:de|com)|eightfold\.ai|phenom\.com)$/i;
+  const JOB_PAGE_RE =
+    /\b(job application|apply for (?:this |the )?(?:job|role|position|vacancy|internship)|career application|submit your application|candidate application)\b/i;
+  const CHECKOUT_HINT_RE =
+    /\b(checkout|shipping address|billing address|payment (?:method|details|information)|delivery address|order summary|place order|pay now)\b/i;
+  const ACCOUNT_HINT_RE =
+    /\b(sign ?in|log ?in|sign ?up|create (?:an |your )?account|register|registration|forgot password|reset password|two[- ]?factor|2fa|verify your email|account settings)\b/i;
+  const SIGNUP_HEADING_RE =
+    /\b(sign ?up|create(?: an| your| new)? account|register|registration|get started|join now|new account|open an account)\b/;
+  const LOGIN_HEADING_RE =
+    /\b(sign ?in|log ?in|existing (?:user|customer|account)|returning customer|already have an account)\b/;
+  const FORM_BUILDER_RE =
+    /(?:docs\.google\.com\/forms|forms\.gle|typeform\.com|tally\.so|forms\.office\.com|forms\.cloud\.microsoft|jotform\.com|surveymonkey\.com|airtable\.com\/.*shr|formstack\.com|wufoo\.com|paperform\.co|cognitoforms\.com|qualtrics\.com|lu\.ma|eventbrite\.)/i;
+  const PERSONAL_TITLE_NEAR = /^(name\.|address\.|dob$|phone|nationality$|email$)/;
+  const PERSONAL_SECTION_RE =
+    /\b(personal|contact|applicant|candidate|your details|about you|profile|passenger|guest)\b/;
+  const CARD_SECURITY_RE = /\b(security code|verification (?:code|number)|card code|cid|cvn)\b/;
+  const NOT_CARD_SECURITY_RE =
+    /\b(2fa|two factor|sms|text message|e ?mail|authenticator|one time|otp|captcha|promo|coupon|discount|postal|zip)\b/;
+  const CARD_WORD_RE = /\b(card|credit|debit|visa|mastercard|amex|cc)\b/;
+  const MIRROR_FAMILY = {
+    'email.confirm': /^email(?:\.school)?$/,
+    'account.passwordConfirm': /^account\.password$/,
+    'phone.confirm': /^phone$/,
+  };
+  const SUBSTANTIVE_KINDS = new Set(['text', 'textarea', 'radio', 'checkboxes', 'select', 'combo', 'combobox']);
+
+  function autocompleteTokensOf(desc) {
+    if (Array.isArray(desc.autocompleteTokens)) return desc.autocompleteTokens.map((t) => String(t).toLowerCase());
+    return String(desc.autocomplete || '')
+      .toLowerCase()
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+  }
+
+  /**
+   * Tag every control with sectionScope ('shipping' | 'billing' | 'otherPerson' | 'default') from HTML autocomplete
+   * section tokens, explicit container/field lexical signals, and sticky same-form section propagation.
+   */
+  function computeSectionScopes(descs, results) {
+    const scopes = new Array(descs.length).fill('default');
+    const pageHasBilling = descs.some((d, i) => {
+      const ac = autocompleteTokensOf(d);
+      if (ac.includes('billing')) return true;
+      const s = d.signals || {};
+      const r = results[i];
+      if (r && r.type === 'billing.sameAsShipping') return true;
+      const sec = norm([s.section, s.group].filter(Boolean).join(' '));
+      const attrs = String([s.name, s.id].filter(Boolean).join(' ')).toLowerCase();
+      return BILLING_SCOPE_RE.test(sec) || BILLING_ATTR_RE.test(attrs);
+    });
+
+    const stickyByForm = new Map();
+    for (let i = 0; i < descs.length; i++) {
+      const d = descs[i];
+      const r = results[i];
+      const s = d.signals || {};
+      const fKey = d.formIndex != null ? d.formIndex : '__single__';
+      if (!stickyByForm.has(fKey)) stickyByForm.set(fKey, { scope: 'default', section: '' });
+      const sticky = stickyByForm.get(fKey);
+      const normSection = norm(s.section || '');
+      const normGroup = norm(s.group || '');
+      const secAndGroup = [normSection, normGroup].filter(Boolean).join(' ');
+      const ownText = norm([s.label, s.aria, s.question, s.nearby].filter(Boolean).join(' '));
+      const rawAttrs = String([s.name, s.id].filter(Boolean).join(' ')).toLowerCase();
+      const normAttrs = norm([s.name, s.id].filter(Boolean).join(' '));
+      const ac = autocompleteTokensOf(d);
+
+      // Heading change resets sticky scope cleanly.
+      if (normSection && normSection !== sticky.section) {
+        sticky.section = normSection;
+        sticky.scope = 'default';
+        if (REFEREE_SECTION.test(normSection) && !EEO_OR_COMPLIANCE_GUARD.test(normSection))
+          sticky.scope = 'otherPerson';
+        else if (BILLING_SCOPE_RE.test(normSection) && !SHIPPING_SCOPE_RE.test(normSection)) sticky.scope = 'billing';
+        else if (
+          (SHIPPING_SCOPE_RE.test(normSection) || (pageHasBilling && MAILING_SCOPE_RE.test(normSection))) &&
+          !BILLING_SCOPE_RE.test(normSection)
+        )
+          sticky.scope = 'shipping';
+      }
+
+      const protectedType = r && r.type && OTHER_PERSON_PROTECTED.test(r.type);
+      const isCardField = r && r.type && r.type.startsWith('cc.');
+      const isSameAs = r && r.type === 'billing.sameAsShipping';
+
+      // 1. HTML autocomplete shipping / billing token (highest precedence).
+      let explicit = null;
+      if (ac.includes('billing')) explicit = 'billing';
+      else if (ac.includes('shipping')) explicit = 'shipping';
+
+      // 2. Explicit lexical signals on container or field.
+      if (!explicit && !protectedType && !isSameAs) {
+        const isOtherContainer =
+          (REFEREE_SECTION.test(normSection) || REFEREE_SECTION.test(normGroup)) &&
+          !EEO_OR_COMPLIANCE_GUARD.test(secAndGroup + ' ' + ownText);
+        const isOtherField =
+          d.kind !== 'file' &&
+          !EEO_OR_COMPLIANCE_GUARD.test(ownText) &&
+          (REFEREE_ID.test(normAttrs) || OTHER_PERSON_FIELD_RE.test(ownText));
+        if (isOtherContainer || isOtherField) {
+          explicit = 'otherPerson';
+        } else if (!isCardField) {
+          const hasBill =
+            BILLING_SCOPE_RE.test(secAndGroup) ||
+            BILLING_ATTR_RE.test(rawAttrs) ||
+            (BILLING_SCOPE_RE.test(ownText) && !SHIPPING_SCOPE_RE.test(ownText));
+          const hasShip =
+            SHIPPING_SCOPE_RE.test(secAndGroup) ||
+            SHIPPING_ATTR_RE.test(rawAttrs) ||
+            (SHIPPING_SCOPE_RE.test(ownText) && !BILLING_SCOPE_RE.test(ownText)) ||
+            (pageHasBilling && MAILING_SCOPE_RE.test(secAndGroup + ' ' + ownText));
+          if (hasBill && !hasShip) explicit = 'billing';
+          else if (hasShip && !hasBill) explicit = 'shipping';
+        }
+      }
+
+      if (explicit) {
+        scopes[i] = explicit;
+        // Propagate billing/shipping to contiguous address/person fields; otherPerson only from its section heading.
+        if ((explicit === 'billing' || explicit === 'shipping') && !isCardField && !isSameAs) {
+          sticky.scope = explicit;
+        }
+      } else if (sticky.scope === 'otherPerson') {
+        if (!protectedType && normSection === sticky.section && d.kind !== 'file') scopes[i] = 'otherPerson';
+      } else if (sticky.scope === 'billing' || sticky.scope === 'shipping') {
+        if (isSameAs || isCardField || (r && r.type && !SCOPE_INHERITABLE.test(r.type))) {
+          if (!normSection && !isSameAs) sticky.scope = 'default';
+        } else if (!normSection || normSection === sticky.section) {
+          scopes[i] = sticky.scope;
+        }
+      }
+    }
+    return scopes;
+  }
+
   /**
    * Classify every control on a page, then use document order to decide which
    * education / work-history entry each box belongs to: a repeated type
@@ -790,19 +1184,97 @@
    * again away from its section ("Which term matches your graduation date?" among
    * the screening questions) is about your first entry, not a new one.
    */
-  function plan(descs, profile) {
-    const compiled = ((profile && profile.customAnswers) || [])
-      .filter((a) => a && !U.isBlank(a.answer))
-      .map((a) => ({ answer: a, pattern: compilePattern(a.question) }))
-      .filter((c) => c.pattern);
+  function plan(descs, profile, opts) {
+    const pageOpts = opts || {};
+    const pageHost = pageOpts.host || (descs.find((d) => d && d.host) || {}).host || '';
+    const pageUrl = pageOpts.url || '';
+    const pageTitle = pageOpts.title || '';
+    const pagePlatform = pageOpts.platform || '';
+    const compiled = compileCustom((profile && profile.customAnswers) || []);
 
     const results = descs.map((desc) => {
       if (desc.kind !== 'file' && desc.kind !== 'password' && compiled.length) {
-        const a = matchCustom(desc, compiled);
+        const a = matchCustom(desc, compiled, { host: pageHost });
         if (a) return { type: 'custom', part: null, score: 3, source: 'custom', answer: a.answer, answerId: a.id };
       }
       return classify(desc);
     });
+
+    // Section scope pass ('shipping' | 'billing' | 'otherPerson' | 'default').
+    const scopes = computeSectionScopes(descs, results);
+    for (let i = 0; i < results.length; i++) {
+      if (scopes[i] === 'otherPerson') {
+        const cur = results[i];
+        if (!cur || !cur.type || !OTHER_PERSON_PROTECTED.test(cur.type)) {
+          results[i] = { type: 'referee', part: null, score: 1, source: 'section', sectionScope: 'otherPerson' };
+          continue;
+        }
+      }
+      if (results[i]) results[i].sectionScope = scopes[i];
+    }
+
+    // Group indices by formIndex so card context, signup detection, and mirror bindings stay scoped per <form>.
+    const formGroups = new Map();
+    for (let i = 0; i < descs.length; i++) {
+      const fKey = descs[i].formIndex != null ? descs[i].formIndex : '__single__';
+      if (!formGroups.has(fKey)) formGroups.set(fKey, []);
+      formGroups.get(fKey).push(i);
+    }
+
+    // Card-context gating & promotion per form (and hosted payment iframe host).
+    const hostIsCard = F().CARD_HOST_RE.test(pageHost);
+    for (const idxs of formGroups.values()) {
+      const formHasCard =
+        hostIsCard ||
+        idxs.some((i) => {
+          const r = results[i];
+          const ac = autocompleteTokensOf(descs[i]);
+          if (ac.some((t) => t.startsWith('cc-'))) return true;
+          if (!r || !r.type) return false;
+          if (['cc.number', 'cc.name', 'cc.type', 'cc.cvc'].includes(r.type)) return true;
+          if (r.type === 'cc.exp') {
+            const all = signalTexts(descs[i])
+              .map((t) => t.text)
+              .join(' ');
+            return r.source === 'autocomplete' || CARD_WORD_RE.test(all);
+          }
+          return false;
+        });
+
+      const hasAddressLine = idxs.some((i) => results[i] && results[i].type === 'address.line1');
+      const hasCompactCard = idxs.some(
+        (i) => results[i] && ['cc.number', 'cc.exp', 'cc.cvc'].includes(results[i].type),
+      );
+
+      for (const i of idxs) {
+        const r = results[i];
+        const d = descs[i];
+        if (formHasCard) {
+          // Inside payment/card context: bare "Security code" / "Verification code" -> cc.cvc (beating otp).
+          if ((!r || !r.type || r.type === 'otp') && ['text', 'tel', 'number', 'password'].includes(d.kind)) {
+            const all = signalTexts(d)
+              .map((t) => t.text)
+              .join(' ');
+            if (CARD_SECURITY_RE.test(all) && !NOT_CARD_SECURITY_RE.test(all)) {
+              results[i] = { type: 'cc.cvc', part: null, score: 0.9, source: 'card-context', sectionScope: scopes[i] };
+              continue;
+            }
+          }
+          // Compact card iframe/widget ZIP (no street address line in that form) -> cc.postalCode.
+          if (r && r.type === 'address.postalCode' && hasCompactCard && !hasAddressLine) {
+            r.type = 'cc.postalCode';
+          }
+        } else {
+          // Outside card context: drop bare cc.exp unless autocomplete or explicitly mentioning card.
+          if (r && r.type === 'cc.exp' && r.source !== 'autocomplete') {
+            const all = signalTexts(d)
+              .map((t) => t.text)
+              .join(' ');
+            if (!CARD_WORD_RE.test(all)) Object.assign(r, { type: null, dropped: 'cc.exp' });
+          }
+        }
+      }
+    }
 
     // "Title" just before the name boxes is Mr / Ms, not a job title.
     results.forEach((r, i) => {
@@ -824,7 +1296,7 @@
       for (let j = i - 1; j >= Math.max(0, i - 2); j--) {
         const prev = results[j] && DETAILS_OF[results[j].type];
         if (prev) {
-          results[i] = { type: prev, part: null, score: 1, source: 'follow-up' };
+          results[i] = { type: prev, part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
           return;
         }
       }
@@ -849,12 +1321,19 @@
         (!named || details) &&
         (details || SPECIFY.test(q) || /^if (you (have )?(selected|chose|picked|ticked) )?other\b|^other\b/.test(q))
       )
-        results[i] = { type: 'job.referralSource', part: 'specify', score: 1, source: 'follow-up', follows: at };
+        results[i] = {
+          type: 'job.referralSource',
+          part: 'specify',
+          score: 1,
+          source: 'follow-up',
+          follows: at,
+          sectionScope: scopes[i],
+        };
       else if (
         LIST_KINDS.includes(descs[i].kind) &&
         /^(which one|which|please (select|specify)|specify|source)$/.test(q)
       )
-        results[i] = { type: 'job.referralSource', part: null, score: 1, source: 'follow-up' };
+        results[i] = { type: 'job.referralSource', part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
     });
 
     // "If Other, Please Specify" right after any other list the profile answers (CTC's "State (If N/A, Select Other)",
@@ -876,7 +1355,7 @@
         return;
       const prev = results[i - 1];
       if (!prev || !prev.type || prev.part || !LIST_KINDS.includes(descs[i - 1].kind)) return;
-      if (/^(eeo\.|account\.|cc\.|consent$|optIn$|referee$|page$|custom$|na$)/.test(prev.type)) return;
+      if (/^(eeo\.|account\.|cc\.|consent$|optIn$|referee$|page$|custom$|na$|billing\.)/.test(prev.type)) return;
       results[i] = {
         type: prev.type,
         index: prev.index,
@@ -884,6 +1363,7 @@
         score: 1,
         source: 'follow-up',
         follows: i - 1,
+        sectionScope: scopes[i],
       };
     });
 
@@ -903,10 +1383,18 @@
       if (
         !list ||
         list.follows != null ||
-        /^(eeo\.|account\.|cc\.|consent$|optIn$|referee$|page$|custom$|na$)/.test(list.type)
+        /^(eeo\.|account\.|cc\.|consent$|optIn$|referee$|page$|custom$|na$|billing\.)/.test(list.type)
       )
         return;
-      results[i] = { type: list.type, part: list.part, unlisted: true, score: 1, source: 'follow-up', follows: at };
+      results[i] = {
+        type: list.type,
+        part: list.part,
+        unlisted: true,
+        score: 1,
+        source: 'follow-up',
+        follows: at,
+        sectionScope: scopes[i],
+      };
     });
 
     // Maven's "If you selected 'Other' for the above question, please specify here or write N/A if you selected another
@@ -915,7 +1403,15 @@
       if ((r && r.type) || !['text', 'textarea'].includes(descs[i].kind)) return;
       if (!NA_UNLESS_OTHER.test(norm(questionText(descs[i])))) return;
       const before = [i - 1, i - 2].find((j) => j >= 0 && LIST_KINDS.includes(descs[j].kind));
-      if (before != null) results[i] = { type: 'na', part: null, score: 1, source: 'follow-up', follows: before };
+      if (before != null)
+        results[i] = {
+          type: 'na',
+          part: null,
+          score: 1,
+          source: 'follow-up',
+          follows: before,
+          sectionScope: scopes[i],
+        };
     });
 
     // "If you selected a response to the prior question other than "none of the above"…" right after a sanctions
@@ -924,7 +1420,13 @@
       if ((r && r.type) || !(F().KINDS.CHOICE.includes(descs[i].kind) || descs[i].kind === 'checkbox')) return;
       if (!F().isSanctionsFollowUp(norm(questionText(descs[i])))) return;
       if (results.slice(Math.max(0, i - 2), i).some((x) => x && x.type === 'compliance.sanctions'))
-        results[i] = { type: 'compliance.sanctions', part: null, score: 1, source: 'follow-up' };
+        results[i] = {
+          type: 'compliance.sanctions',
+          part: null,
+          score: 1,
+          source: 'follow-up',
+          sectionScope: scopes[i],
+        };
     });
 
     // An upload that says it is for your CV ("Resume*", "Upload CV") is where it goes: one that names it nowhere, not
@@ -932,20 +1434,44 @@
     // (id …_files_resume) is still the CV's.
     const namesCv = (d, weight) =>
       signalTexts(d).some((t) => t.weight >= weight && /\b(resumes?|cvs?|curriculum|lebenslauf)\b/.test(t.text));
+    const prelimTypes = results.filter((r) => r && r.type).map((r) => r.type);
+    const hasEduPaired =
+      prelimTypes.includes('edu.school') && prelimTypes.some((t) => /^(exp\.|links\.linkedin$|summary$)/.test(t));
+    const prelimJobContext =
+      Boolean(pagePlatform && pagePlatform !== 'general') ||
+      JOB_HOST_RE.test(pageHost) ||
+      JOB_PAGE_RE.test(pageTitle + ' ' + pageUrl) ||
+      hasEduPaired ||
+      results.some(
+        (r, i) => r && r.type && F().JOB_TYPES.test(r.type) && (r.type !== 'file.resume' || namesCv(descs[i], 0)),
+      );
+
     if (results.some((r, i) => r && r.type === 'file.resume' && namesCv(descs[i], 0.75)))
       results.forEach((r, i) => {
         if (r && r.type === 'file.resume' && !namesCv(descs[i], 0))
           Object.assign(r, { type: null, dropped: 'file.resume' });
       });
+    // Non-job file uploads (Tally "Upload any graphic elements...") must never get a CV attached.
+    if (!prelimJobContext)
+      results.forEach((r, i) => {
+        if (r && r.type === 'file.resume' && !namesCv(descs[i], 0))
+          Object.assign(r, { type: null, dropped: 'file.resume' });
+      });
 
-    // A bare "Title" with no job's fields around it (Cambridge Associates', between the uploads and the address) is
-    // Mr / Ms; after "Company" (T Capital's) it is the job's.
+    // A bare "Title" near work-history fields stays exp.title; near personal/address fields or in a Personal Details
+    // section it is Mr / Ms (name.prefix); on a ticket/post/event form with neither nearby it is left alone.
     results.forEach((r, i) => {
       if (!r || r.type !== 'exp.title' || norm(questionText(descs[i])) !== 'title') return;
-      const near = results
-        .slice(Math.max(0, i - 2), i + 3)
-        .some((x) => x && x !== r && x.type && (/^exp\./.test(x.type) || /^(job\.currentCompany|gen\.)/.test(x.type)));
-      if (!near) Object.assign(r, { type: 'name.prefix', dropped: 'exp.title' });
+      const window = results.slice(Math.max(0, i - 2), i + 3).filter((x) => x && x !== r && x.type);
+      const nearJob = window.some(
+        (x) => /^exp\./.test(x.type) || /^(job\.currentCompany|gen\.(start|end))$/.test(x.type),
+      );
+      if (nearJob) return;
+      const nearPersonal =
+        window.some((x) => PERSONAL_TITLE_NEAR.test(x.type)) ||
+        PERSONAL_SECTION_RE.test(norm((descs[i].signals || {}).section));
+      if (nearPersonal) Object.assign(r, { type: 'name.prefix', dropped: 'exp.title' });
+      else Object.assign(r, { type: null, dropped: 'exp.title' });
     });
 
     // Appian's "Primary Mailing Address": one box for the whole address when the form has no city or postcode box; not
@@ -972,13 +1498,18 @@
     let prev = null;
     let detached = null; // the section of a run of one-off questions, all about the first entry
     for (let i = 0; i < results.length; i++) {
-      const r = results[i];
+      let r = results[i];
       if (!r || !r.type) {
-        // A question none of the rules knew ("Is this your first application to us this year?") ends the stretch: the
-        // "Degree title" after it is no second entry's.
+        // Bare "Subject" inside a flat education block (no heading on the field) is still edu.field.
         const q = questionText(descs[i]);
-        if (/\?\s*$/.test(q) || norm(q).split(' ').length >= 6) prev = null;
-        continue;
+        if (prev === 'edu' && norm(q) === 'subject') {
+          r = results[i] = { type: 'edu.field', part: null, score: 0.8, source: 'section', sectionScope: scopes[i] };
+        } else {
+          // A question none of the rules knew ("Is this your first application to us this year?") ends the stretch: the
+          // "Degree title" after it is no second entry's.
+          if (/\?\s*$/.test(q) || norm(q).split(' ').length >= 6) prev = null;
+          continue;
+        }
       }
       // A list's "please specify" box answers for the list: the same entry, never the next one.
       if ((r.part === 'specify' || r.unlisted) && r.follows != null) {
@@ -989,6 +1520,28 @@
       }
       if (r.type === 'custom') {
         prev = null;
+        continue;
+      }
+      // Billing / shipping checkout fields never join an experience/education history block (prevents WooCommerce's
+      // billing_company from hijacking billing_country into exp.country).
+      if (scopes[i] === 'billing' || scopes[i] === 'shipping') {
+        if (groupOf(r.type)) r.index = 0;
+        prev = null;
+        detached = null;
+        continue;
+      }
+      // A standalone Company/Organization box on a non-job form (checkout/contact/registration without adjacent work
+      // history fields) never hijacks subsequent Country / City / State / Postcode boxes.
+      if (
+        !prelimJobContext &&
+        r.type === 'exp.company' &&
+        !results
+          .slice(i + 1, i + 4)
+          .some((x) => x && x.type && /^(exp\.(title|start|end|current|description|supervisor)|gen\.)/.test(x.type))
+      ) {
+        r.index = 0;
+        prev = null;
+        detached = null;
         continue;
       }
       // Under "Secondary education" / "A-levels": dates are that school's, places and addresses not yours.
@@ -1007,10 +1560,13 @@
       // The entry a box of no section of its own ("From", "Location", "Country") belongs to: the one just before, but
       // never a language's, which holds no dates, places or descriptions.
       const host = prev === 'lang' ? null : prev;
-      // "Summary" between a job's dates and title describes that job (Breezy's work history).
+      // "Summary" between a job's dates and title describes that job (Breezy's work history); in an education block it
+      // is not your personal summary unless the heading explicitly left education.
       if (host && r.type === 'summary' && /^(summary|description)$/.test(norm(questionText(descs[i])))) {
+        const sec = norm((descs[i].signals || {}).section);
+        const leftEdu = host === 'edu' && sec && !SECTION_HEADINGS.edu.test(sec);
         if (host === 'exp') r.type = 'exp.description';
-        else {
+        else if (!leftEdu) {
           r.dropped = r.type;
           r.type = null;
           continue;
@@ -1182,14 +1738,113 @@
       prev = g;
     }
 
+    // Split phone pair: either tel-area-code + phone, or an unclassified "Area code" right before a phone box.
+    for (let i = 0; i < results.length - 1; i++) {
+      const a = results[i];
+      const b = results[i + 1];
+      if (descs[i].formIndex !== descs[i + 1].formIndex || scopes[i] !== scopes[i + 1]) continue;
+      if (
+        (!a || !a.type) &&
+        ['text', 'tel', 'number'].includes(descs[i].kind) &&
+        /^(phone |tel(ephone)? )?area ?code$/.test(norm(questionText(descs[i]))) &&
+        b &&
+        b.type === 'phone' &&
+        !b.part
+      ) {
+        results[i] = { type: 'phone', part: 'area', score: 0.9, source: 'section', sectionScope: scopes[i] };
+        b.part = 'local';
+        continue;
+      }
+      if (a && a.type === 'phone' && a.part === 'area' && b && b.type === 'phone' && !b.part) b.part = 'local';
+    }
+
     // A country-code box speaks for the number box beside it (Workday's "Country Phone Code" then "Phone Number",
     // react-phone-number-input's country menu then its number box): that one takes the number without its code. A
     // phone box elsewhere on the page takes the whole number (a "+{44} 0000 000000" mask makes "07386…" a wrong one).
     const codeBoxes = results.map((r, i) => (r && r.type === 'phone.countryCode' ? i : -1)).filter((i) => i >= 0);
     if (codeBoxes.length)
       results.forEach((r, i) => {
-        if (r && r.type === 'phone') r.part = codeBoxes.some((c) => Math.abs(c - i) <= 2) ? 'national' : 'whole';
+        if (r && r.type === 'phone' && !r.part)
+          r.part = codeBoxes.some((c) => Math.abs(c - i) <= 2) ? 'national' : 'whole';
       });
+
+    // Per-form signup detection (so dual Login+Signup pages like Hacker News never mark Login as signup, and
+    // change-password forms with "Current password" never generate a new password), plus hasSeparateEmail and mirrorOf.
+    let anySignup = false;
+    const singleForm = formGroups.size === 1;
+    for (const idxs of formGroups.values()) {
+      const pwIdxs = idxs.filter(
+        (i) => descs[i].kind === 'password' || (results[i] && results[i].type === 'account.password'),
+      );
+      const confirmIdxs = idxs.filter((i) => results[i] && results[i].type === 'account.passwordConfirm');
+      const hasNewPwAC = idxs.some((i) => autocompleteTokensOf(descs[i]).includes('new-password'));
+      const hasCurrentPwAC = idxs.some((i) => autocompleteTokensOf(descs[i]).includes('current-password'));
+      const hasCurrentPwLabel = pwIdxs.some((i) =>
+        /\b(current|old|existing) pass(word|phrase)?\b/.test(
+          signalTexts(descs[i])
+            .map((t) => t.text)
+            .join(' '),
+        ),
+      );
+      const isChangePassword = hasCurrentPwLabel || (hasCurrentPwAC && (hasNewPwAC || pwIdxs.length >= 2));
+
+      let formSignup = false;
+      if (!isChangePassword) {
+        if (pwIdxs.length >= 2 || confirmIdxs.length > 0 || hasNewPwAC) {
+          formSignup = true;
+        } else if (pwIdxs.length === 1 && !hasCurrentPwAC) {
+          const headings = norm(
+            idxs
+              .map((i) => {
+                const s = descs[i].signals || {};
+                return [s.section, s.group, s.ancestors].filter(Boolean).join(' ');
+              })
+              .concat(singleForm ? [pageTitle, pageUrl] : [])
+              .join(' '),
+          );
+          const formTypes = idxs.map((i) => results[i] && results[i].type).filter(Boolean);
+          const hasEmail = formTypes.some((t) => t === 'email' || t === 'email.school');
+          const hasUser = formTypes.includes('account.username');
+          const hasName = formTypes.some((t) => /^name\.(first|last|full|display)$/.test(t));
+          const hasPhone = formTypes.includes('phone');
+          const idFamilies = (hasEmail ? 1 : 0) + (hasUser ? 1 : 0) + (hasName ? 1 : 0) + (hasPhone ? 1 : 0);
+          if ((SIGNUP_HEADING_RE.test(headings) && !LOGIN_HEADING_RE.test(headings)) || idFamilies >= 2)
+            formSignup = true;
+        }
+      }
+      if (formSignup) anySignup = true;
+
+      const formHasEmail = idxs.some(
+        (i) => results[i] && (results[i].type === 'email' || results[i].type === 'email.school'),
+      );
+      for (const i of idxs) {
+        const r = results[i];
+        if (!r || !r.type) continue;
+        if (r.type === 'account.password' || r.type === 'account.passwordConfirm' || r.type === 'account.username') {
+          const isExplicitCurrent =
+            r.type === 'account.password' && autocompleteTokensOf(descs[i]).includes('current-password');
+          r.signup = isExplicitCurrent ? false : formSignup;
+          if (r.type === 'account.username' && formHasEmail) r.hasSeparateEmail = true;
+        }
+        const family = MIRROR_FAMILY[r.type];
+        if (family) {
+          let primary = null;
+          const pos = idxs.indexOf(i);
+          for (let pass = 0; pass < 2 && primary == null; pass++) {
+            for (let k = pos - 1; k >= 0; k--) {
+              const j = idxs[k];
+              const prevR = results[j];
+              if (!prevR || !prevR.type || !family.test(prevR.type)) continue;
+              if (prevR.type === 'phone' && prevR.part && !['national', 'whole'].includes(prevR.part)) continue;
+              if (pass === 0 && scopes[j] !== scopes[i]) continue;
+              primary = j;
+              break;
+            }
+          }
+          r.mirrorOf = primary;
+        }
+      }
+    }
 
     const types = results.filter((r) => r && r.type).map((r) => r.type);
     const passwordFields = descs.filter((d) => d.kind === 'password').length;
@@ -1205,15 +1860,73 @@
     let formCountries = [...asked];
     const members = formCountries.filter((c) => c !== 'EU');
     if (members.length && members.every((c) => JTF.geo.workRights([c]).has('EU'))) formCountries = members;
+
+    // 4-way formKind classification in strict priority order: job -> checkout -> account -> questionnaire -> general.
+    const hasBillingSection =
+      results.some((r) => r && r.sectionScope === 'billing') || types.includes('billing.sameAsShipping');
+    const hasShippingSection = results.some((r) => r && r.sectionScope === 'shipping');
+    const hasAddressFields = types.some((t) => /^address\.(line1|city|state|postalCode|country|full)$/.test(t));
+
+    const jobContext = prelimJobContext || types.some((t) => F().JOB_TYPES.test(t));
+    const allHeadings = [
+      pageTitle,
+      pageUrl,
+      ...descs.map((d) => [(d.signals || {}).section, (d.signals || {}).group].filter(Boolean).join(' ')),
+    ].join(' ');
+    const contactAddressCount = types.filter((t) =>
+      /^(address\.|name\.|email|phone|exp\.company$|location$)/.test(t),
+    ).length;
+    const checkoutContext =
+      !jobContext &&
+      (types.some((t) => /^cc\./.test(t)) ||
+        (hasShippingSection && hasBillingSection) ||
+        types.includes('billing.sameAsShipping') ||
+        (CHECKOUT_HINT_RE.test(allHeadings) && contactAddressCount >= 2));
+
+    const hasAccountAuth = types.some((t) => /^(account\.|otp$)/.test(t)) || passwordFields > 0;
+    const nonAccountCount = types.filter(
+      (t) => !/^(account\.|otp$|email(\.confirm)?$|name\.|consent$|optIn$|page$|human$)/.test(t),
+    ).length;
+    const accountContext =
+      !jobContext &&
+      !checkoutContext &&
+      (anySignup || (hasAccountAuth && (nonAccountCount <= 3 || ACCOUNT_HINT_RE.test(allHeadings))));
+
+    const unknownOrCustomCount = descs.filter((d, i) => {
+      if (!SUBSTANTIVE_KINDS.has(d.kind)) return false;
+      const r = results[i];
+      return !r || !r.type || r.type === 'custom';
+    }).length;
+    const hasNonSearch = descs.some((d, i) => !(results[i] && results[i].type === 'page'));
+    const questionnaireContext =
+      !jobContext &&
+      !checkoutContext &&
+      !accountContext &&
+      (FORM_BUILDER_RE.test(pageHost + ' ' + pageUrl) || (hasNonSearch && unknownOrCustomCount >= 2));
+
+    const formKind = jobContext
+      ? 'job'
+      : checkoutContext
+        ? 'checkout'
+        : accountContext
+          ? 'account'
+          : questionnaireContext
+            ? 'questionnaire'
+            : 'general';
+
     const context = {
+      formKind,
+      jobContext,
+      checkoutContext,
+      accountContext,
+      questionnaireContext,
+      signup: anySignup,
+      hasBillingSection,
+      hasShippingSection,
+      hasAddressFields,
       formCountries: formCountries.length === 1 ? formCountries : [],
-      jobContext: types.some((t) => F().JOB_TYPES.test(t)),
       hasCountryCodeField: types.includes('phone.countryCode'),
       passwordFields,
-      signup:
-        passwordFields >= 2 ||
-        types.includes('account.passwordConfirm') ||
-        descs.some((d) => /\bnew-password\b/.test(d.autocomplete || '')),
     };
     return { results, context };
   }
@@ -1232,15 +1945,20 @@
   }
 
   const DECLINE =
-    /\bdecline|prefer not|\bnot (specified|disclosed|stated|declared)\b|not (wish|want) to|(don t|do not|does not) wish|(don t|do not) want to|rather not|not to (say|answer|disclose|self identify|specify|provide|state|respond)|choose not|not disclose|undisclosed|wish not to/;
+    /\bdecline|prefer not|\bnot (specified|disclosed|stated|declared|provided)\b|not (wish|want) to|(don t|do not|does not) wish|(don t|do not) want to|rather not|not to (say|answer|disclose|self identify|specify|provide|state|respond)|choose not|not disclose|undisclosed|wish not to|\bno (answer|response|comment)\b|\bopt out\b|\bwithhold\b/;
 
   /** Map an answer or option to yes / no / decline / male / female / nonbinary, if it is one. */
   function canonicalOf(text) {
     const t = norm(text);
     if (!t || t.length > 160) return null;
-    if (/^(yes|y|true|yep|yeah)\b/.test(t)) return 'yes';
-    if (/^(no|n|false|nope)\b/.test(t)) return 'no';
     if (DECLINE.test(t)) return 'decline';
+    if (/^(yes|y|true|yep|yeah)\b/.test(t)) return 'yes';
+    if (
+      /^(no|n|false|nope)\b|^(no thanks|no thank you|disagree|i disagree|do not agree|don t agree|i do not agree)\b/.test(
+        t,
+      )
+    )
+      return 'no';
     if (/\bnon ?binary\b|genderqueer|gender ?(non|queer|fluid|nonconforming)|\bnon conforming\b/.test(t))
       return 'nonbinary';
     // "Trans Woman" is its own option, not the Female answer: Redgate's survey lists it, alphabetically, before "Woman".
@@ -1252,10 +1970,10 @@
     )
       return 'no';
     if (/\bi am\b|\bi have\b|\bi identify\b|\bi do\b|\bi will\b|\bi can\b|\bi m\b|\bi agree\b/.test(t)) return 'yes';
-    // Acknowledgement answers: "I confirm", "Acknowledged", "I accept".
+    // Acknowledgement answers: "I confirm", "Acknowledged", "I accept", "Accept", "Agree".
     // "Acknowledge/Confirm", "Acknowledge & agree", "Understood".
     if (
-      /^i (confirm|acknowledge|accept|consent|understand|certify)\b|^(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|understood|consent)( (and )?(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|understood|consent))*$/.test(
+      /^i (confirm|acknowledge|accept|consent|understand|certify|agree)\b|^(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent)( (and )?(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent))*$/.test(
         t,
       )
     )
@@ -1335,18 +2053,124 @@
   // "m b a" -> "mba", "ph d" -> "phd": acronyms survive punctuation stripping.
   const squash = (s) => s.replace(/\b([a-z]) (?=[a-z]\b)/g, '$1');
 
+  const FOLD_CHARS = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th' };
+  /** Unicode accent + ligature + abbreviation folding ("São Paulo" -> "sao paulo", "U.S.A." -> "usa", "Ms." -> "ms"). */
+  function fold(s) {
+    const mapped = String(s || '')
+      .toLowerCase()
+      .replace(/[ßæœøłđðþ]/g, (ch) => FOLD_CHARS[ch] || ch)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    return squash(norm(mapped));
+  }
+
+  // Curated domain synonym groups for everyday & checkout option lists.
+  const SYNONYM_GROUPS = [
+    ['mr', 'mister'],
+    ['mrs', 'missus'],
+    ['ms'],
+    ['miss'],
+    ['dr', 'doctor'],
+    ['prof', 'professor'],
+    ['mx'],
+    ['mobile', 'cell', 'cellular', 'mobile phone', 'cell phone', 'cellphone'],
+    ['home', 'landline', 'residential', 'home phone'],
+    ['work', 'office', 'business phone', 'work phone'],
+    ['apartment', 'apt', 'flat', 'unit', 'suite', 'ste'],
+    ['personal', 'individual', 'consumer', 'private'],
+    ['business', 'company', 'organisation', 'organization', 'corporate', 'commercial', 'enterprise'],
+    ['visa'],
+    ['mastercard', 'master card', 'mc'],
+    ['american express', 'amex'],
+    ['discover'],
+    ['jcb'],
+    ['diners club', 'diners'],
+    ['email', 'e mail'],
+    ['phone', 'telephone', 'call', 'phone call'],
+    ['sms', 'text', 'text message'],
+  ];
+  const SYNONYM_MAP = new Map();
+  for (const grp of SYNONYM_GROUPS) {
+    const folded = grp.map(fold);
+    const set = new Set(folded);
+    for (const term of folded) SYNONYM_MAP.set(term, set);
+  }
+  const FUZZY_LOW_WEIGHT = new Set(['other', 'general', 'level', 'type', 'status', 'option', 'non', 'all', 'any']);
+
+  function stemOptionToken(t) {
+    if (t.length < 5) return t;
+    if (t.endsWith('ing') && t.length > 5) return t.slice(0, -3);
+    if (t.endsWith('ed') && t.length > 5) return t.slice(0, -2);
+    if (/(?:ch|sh|x|z|s)es$/.test(t) && t.length > 5) return t.slice(0, -2);
+    if (t.endsWith('s') && !t.endsWith('ss')) return t.slice(0, -1);
+    return t;
+  }
+
+  function fuzzyTokenScore(s, c) {
+    const st = U.tokens(s).map(stemOptionToken);
+    const ct = U.tokens(c).map(stemOptionToken);
+    if (!st.length || !ct.length) return 0;
+    const weightOf = (t) => (FUZZY_LOW_WEIGHT.has(t) || t.length <= 3 ? 0.5 : t.length >= 6 ? 1.5 : 1);
+    const sIdx = new Map();
+    st.forEach((t, i) => {
+      if (!sIdx.has(t)) sIdx.set(t, i);
+    });
+    const matchedPos = [];
+    let matchedW = 0;
+    let cTotal = 0;
+    let sTotal = 0;
+    for (const t of st) sTotal += weightOf(t);
+    for (const t of ct) {
+      const w = weightOf(t);
+      cTotal += w;
+      let pos = sIdx.get(t);
+      if (pos == null) {
+        const syns = SYNONYM_MAP.get(t);
+        if (syns) {
+          for (const syn of syns) {
+            if (sIdx.has(syn)) {
+              pos = sIdx.get(syn);
+              break;
+            }
+          }
+        }
+      }
+      if (pos != null) {
+        matchedW += w;
+        matchedPos.push(pos);
+      }
+    }
+    if (!matchedPos.length) return 0;
+    if (st.length >= 2 && ct.length >= 2 && matchedPos.length < 2) {
+      const dice = (2 * matchedW) / (sTotal + cTotal);
+      if (dice < 0.65) return 0;
+    }
+    const dice = (2 * matchedW) / (sTotal + cTotal);
+    let inOrder = 0;
+    for (let k = 1; k < matchedPos.length; k++) if (matchedPos[k] > matchedPos[k - 1]) inOrder++;
+    const orderBonus = matchedPos.length >= 2 && inOrder === matchedPos.length - 1 ? 4 : 0;
+    const sc = Math.min(65, dice * 58 + orderBonus);
+    return sc >= 50 ? sc : 0;
+  }
+
   function textScore(o, raw) {
     let best = 0;
-    const c = squash(raw);
+    const c = fold(raw);
+    const cSyns = SYNONYM_MAP.get(c);
+    const guarded = !o.signed && !NONE_OPTION.test(o.n) && !/^other\b/.test(o.n);
     for (const field of [o.n, o.nv]) {
       if (!field) continue;
-      const s = squash(field);
+      const s = fold(field);
       let sc;
       if (s === c || s.replace(/ /g, '') === c.replace(/ /g, '')) sc = 100;
+      else if (cSyns && cSyns.has(s) && !o.signed) sc = 90;
       else if (s.startsWith(c + ' ') || c.startsWith(s + ' ')) sc = 80;
       else if ((' ' + s + ' ').includes(' ' + c + ' ')) sc = 70;
       else if (s.length >= 3 && (' ' + c + ' ').includes(' ' + s + ' ')) sc = 60;
-      else sc = jaccard(U.tokens(s), U.tokens(c)) * 60;
+      else {
+        sc = jaccard(U.tokens(s), U.tokens(c)) * 60;
+        if (sc < 50 && guarded && !NONE_OPTION.test(c)) sc = Math.max(sc, fuzzyTokenScore(s, c));
+      }
       if (field === o.nv && field !== o.n) sc *= 0.9; // prefer the visible text
       if (sc > best) best = sc;
     }
@@ -1588,7 +2412,7 @@
   const DOES_NOT_NEED =
     /\b(not|never|no longer|won t|don t|doesn t|dont|wont|without) (\w+ )?(require|need|requiring|needing)\b|\bwithout (\w+ )?sponsor|\bno (\w+ )?sponsor\w* (is |will be )?(required|needed)|\bsponsor\w* (is |will be )?not (required|needed)/;
   const NOT_AUTHORIZED =
-    /\b(not|no longer|un) ?(currently |yet |legally )*(authori[sz]ed|eligible|permitted|entitled|allowed)\b|\bno (current )?(work|employment) authori[sz]ation\b|\b(do not|don t) (currently )?have (the |a )?(\w+ )?(right|authori[sz]ation|permission) to work\b/;
+    /\b(not|no longer|un) ?(currently |yet |legally )*(authori[sz]ed|eligible|permitted|entitled|allowed)\b|\bno (current )?(work|employment) authori[sz]ation\b|\b(do not|don t) (currently )?have (the |a )?(\w+ )?(right|authori[sz]ation|permission) to work\b|\b(seeking|need(s|ing)?|requir(e|es|ing)) (\w+ )?(work|employment) authori[sz]ation\b/;
   const GRADUATED =
     /\b(not|no longer) (currently )?(enrolled|a (current )?student|in (school|education|university|college)|studying)\b|\b(already )?graduated\b|\balumn/;
 
@@ -2120,9 +2944,56 @@
     // Ethnicity lists: the most specific option offered, never a fuzzy guess between subgroups.
     if (v.kind === 'ethnicity' && v.eth) return bestEthnicity(opts, options, v.eth);
 
+    // Structured option value / code matching for region, month, year, day, and cardBrand.
+    if (v.kind === 'region' && v.code) {
+      const code = fold(v.code);
+      const hit =
+        opts.find((o) => !o.signed && (fold(o.value) === code || fold(o.text) === code)) ||
+        opts.find(
+          (o) =>
+            !o.signed &&
+            new RegExp(`(?:^|\\s|\\()${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s*[-–—:]|\\)|$)`).test(
+              fold(o.text),
+            ),
+        );
+      if (hit) return hit.i;
+    }
+    if (v.kind === 'month' && v.date && v.date.month) {
+      const m = v.date.month;
+      const m2 = U.pad2(m);
+      const hit =
+        opts.find((o) => /^0?\d{1,2}$/.test(o.value) && +o.value === m) ||
+        opts.find((o) => o.n === m2 || o.n === String(m) || new RegExp(`^0?${m}\\b`).test(o.n));
+      if (hit) return hit.i;
+    }
+    if (v.kind === 'year' && v.date && v.date.year) {
+      const y4 = String(v.date.year);
+      const y2 = y4.slice(2);
+      const hit =
+        opts.find((o) => o.value === y4 || o.value === y2) || opts.find((o) => !o.signed && (o.n === y4 || o.n === y2));
+      if (hit) return hit.i;
+    }
+    if (v.kind === 'day' && v.date && v.date.day) {
+      const d = v.date.day;
+      const hit =
+        opts.find((o) => /^0?\d{1,2}$/.test(o.value) && +o.value === d) ||
+        opts.find((o) => /^0?\d{1,2}$/.test(o.n) && +o.n === d);
+      if (hit) return hit.i;
+    }
+    if (v.kind === 'cardBrand') {
+      const syns = SYNONYM_MAP.get(fold(v.text));
+      if (syns) {
+        const hit = opts.find((o) => syns.has(fold(o.text)) || (o.value && syns.has(fold(o.value))));
+        if (hit) return hit.i;
+      }
+    }
+
     const cands = [...new Set((v.candidates || [v.text]).map(norm).filter(Boolean))];
     for (const c of cands) {
-      const hit = opts.find((o) => o.n === c && !o.signed) || opts.find((o) => o.nv === c && !o.signed);
+      const fc = fold(c);
+      const hit =
+        opts.find((o) => (o.n === c || fold(o.text) === fc) && !o.signed) ||
+        opts.find((o) => (o.nv === c || (o.value && fold(o.value) === fc)) && !o.signed);
       if (hit) return hit.i;
     }
     // An option that names the value ("Job Board / LinkedIn", "Social Media (LinkedIn, Instagram…)") over broader ones.
@@ -2194,11 +3065,24 @@
       if (kept.length) pool = kept;
     }
 
-    // Status lists ("I am not currently authorized to work in the U.S." / "German Citizen" / "European Citizen"):
-    // never the status you don't have; your citizenship when it is listed.
+    // Status lists ("I am not currently authorized to work in the U.S." / "German Citizen" / "European Citizen" /
+    // Ashby Benchling's "Can work for any employer" / "Can work for current employer" / "Seeking work authorization"):
+    // never the status you don't have; your citizenship or unrestricted status when listed.
     if (v.authorized === 'yes' && pool.some((o) => NOT_AUTHORIZED.test(o.n))) {
       const kept = pool.filter((o) => !NOT_AUTHORIZED.test(o.n));
       if (kept.length) pool = kept;
+    }
+    if (v.authorized === 'no' && pool.some((o) => NOT_AUTHORIZED.test(o.n))) {
+      const denied = pool.find((o) => NOT_AUTHORIZED.test(o.n));
+      if (denied) return denied.i;
+    }
+    if (v.authorized === 'yes' && v.sponsor === 'no' && pool.length >= 2) {
+      const unrestricted = pool.find(
+        (o) =>
+          /\b(any employer|all employers|unrestricted|without restriction)\b/.test(o.n) &&
+          !/\b(current employer|specific employer|not)\b/.test(o.n),
+      );
+      if (unrestricted) return unrestricted.i;
     }
     if (v.citizen && v.citizen.length && v.authorized !== 'no') {
       const mine = pool.filter(
@@ -2332,11 +3216,14 @@
     if (new RegExp('d{1,2}' + S + 'm{1,2}' + S + 'y{2,4}').test(hint)) return [dd, mm, yy4 ? y : y.slice(2)].join(sep);
     if (new RegExp('m{1,2}' + S + 'd{1,2}' + S + 'y{2,4}').test(hint)) return [mm, dd, yy4 ? y : y.slice(2)].join(sep);
     if (new RegExp('m{1,2}' + S + 'y{4}').test(hint)) return [mm, y].join(sep);
-    if (new RegExp('m{1,2}' + S + 'y{2}').test(hint)) return [mm, y.slice(2)].join(sep);
+    if (new RegExp('m{1,2}' + S + 'y{2}').test(hint)) {
+      if (/\bm{1,2}\s+\/\s+y{2}\b/.test(hint)) return `${mm} / ${y.slice(2)}`;
+      return [mm, y.slice(2)].join(sep);
+    }
     if (new RegExp('y{4}' + S + 'm{1,2}').test(hint)) return [y, mm].join(sep);
     if (/^\s*y{4}\s*$/.test(hint)) return y;
     if (v.defaultFormat === 'MM/YY')
-      return desc.maxLength && desc.maxLength >= 7 ? `${mm}/${y}` : `${mm}/${y.slice(2)}`;
+      return desc.maxLength && desc.maxLength >= 7 ? `${mm} / ${y.slice(2)}` : `${mm}/${y.slice(2)}`;
     const order = dateOrder(desc);
     if (day || (calendar && d.month)) {
       if (order === 'ymd') return [y, mm, dd].join('-');
@@ -2432,6 +3319,8 @@
         [other.join('/'), other.join('-'), other.join('.'), `${y}/${mm}/${dd}`].forEach(add);
         [`${d.day} ${month} ${y}`, `${month} ${d.day}, ${y}`].forEach(add);
         add(`${d.day} ${month.slice(0, 3)} ${y}`);
+      } else if (v.defaultFormat === 'MM/YY') {
+        [`${mm}/${y.slice(2)}`, `${mm} / ${y.slice(2)}`, `${mm}/${y}`].forEach(add);
       } else [`${mm}/${y}`, `${y}-${mm}`, `${month} ${y}`, `${mm}/${y.slice(2)}`, `${mm}-${y}`].forEach(add);
     } else if (/^https?:\/\//i.test(text)) {
       const host = text.replace(/^https?:\/\//i, '');
@@ -2454,10 +3343,12 @@
     textVariants,
     classify,
     plan,
+    matchCustom,
     asks,
     questionText,
     helpText,
     canonicalOf,
+    fold,
     matchOption,
     matchAll,
     optionSpan,

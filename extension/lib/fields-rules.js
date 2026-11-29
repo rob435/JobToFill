@@ -45,7 +45,7 @@
   // Lloyds' "…By submitting this application form, you declare that the information in this form is… true and correct…
   // Are you happy to submit your application?" [Yes | No] is a declaration too (answering it sends nothing).
   const CONSENT =
-    /acknowledg|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you (have )?(understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
+    /acknowledg|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
   const OPT_IN =
     /marketing|newsletter|promotion|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?)|other (roles|positions|opportunities|openings)|keep (me|my)|contact me|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\b(job|vacancy|posting) (posting )?notifications?\b/;
 
@@ -77,8 +77,52 @@
     return opts.filter((o) => unit(o.text)).length / opts.length >= 0.6;
   }
 
-  // Expiry dates of passports, visas and licences are not card expiry dates.
-  const NOT_ID_DOCUMENT = /passport|visa|permit|licen[cs]e|certif|document|\bid\b/;
+  // Expiry dates of passports, visas, licences, coupons, certificates and subscriptions are not card expiry dates.
+  const NOT_ID_DOCUMENT =
+    /passport|visa|permit|licen[cs]e|certif|document|\bid\b|coupon|voucher|promo|discount|gift|offer|subscription|membership|warranty|insurance|badge|contract|policy|domain|token|session|trial/;
+
+  // Non-job everyday dates that must never match dob or job.startDate.
+  const NON_JOB_DATE =
+    /\b(expir(y|ation) date|valid (thru|through|until)|delivery date|ship(ping)? date|check ?in|check ?out|departure( date)?|return date|appointment( date)?|event date|reservation date|booking date|preferred (delivery|appointment|visit|pickup|pick up|collection|service) date|pickup date|due date)\b/;
+
+  // Hosted payment iframe hosts where bare "Security code" / "Expiration date" is unambiguously a card field.
+  const CARD_HOST_RE =
+    /(^|\.)(stripe\.com|stripe\.network|pci\.shopifyinc\.com|shopifycs\.com|adyen\.com|braintreegateway\.com|braintree-api\.com|paypal\.com|squareup\.com|squareupsandbox\.com|checkout\.com|worldpay\.com|mollie\.com|globalpayments\.com|cybersource\.com|authorize\.net|klarna\.com|razorpay\.com|paystack\.com|vgs\.io|verygoodvault\.com|bluesnap\.com|spreedly\.com|airwallex\.com|worldline\.com|mercadopago\.com|elavon\.com|fiserv\.com|shift4\.com|zuora\.com|fastspring\.com|lemonsqueezy\.com|nmi\.com|payrix\.com|finix\.com|cardinalcommerce\.com|recurly\.com|chargebee\.com|paddle\.com|pay\.google\.com)$/i;
+
+  function hasCardHint(desc) {
+    if (desc && desc.host && CARD_HOST_RE.test(desc.host)) return true;
+    const s = (desc && desc.signals) || {};
+    const hay = [
+      s.label,
+      s.question,
+      s.aria,
+      s.placeholder,
+      s.section,
+      s.group,
+      s.ancestors,
+      s.name,
+      s.id,
+      s.attrs,
+      s.describedby,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return /\b(card|credit|debit|payment|billing|checkout|cvv|cvc|csc|amex|visa|mastercard|3[- ]?digit|4[- ]?digit|back of)\b/i.test(
+      hay,
+    );
+  }
+
+  function hasEduContext(desc) {
+    const s = (desc && desc.signals) || {};
+    const hay = [s.section, s.group, s.ancestors, s.id, s.name, s.describedby].filter(Boolean).join(' ');
+    if (
+      /\b(education|academic|school|universit\w*|college|degree|qualif\w*|a[- ]?levels?|gcses?|highers|studies|major|course|faculty)\b/i.test(
+        hay,
+      )
+    )
+      return true;
+    return (desc.options || []).some((o) => subjectsNamed(U.normalize(o && o.text)).length > 0);
+  }
 
   // The whole number, its code included: "Mobile number (inc. country code)", "Telephone number (with international
   // dialling code)", "Phone number, including country and area code", "Mobile (incl. dialling code)", "Mobile phone
@@ -119,14 +163,14 @@
     R('file.resume', /resume|\bcv\b|curriculum|lebenslauf|attach|upload|document|\bfile\b/, {
       kinds: ['file'],
       // "Autofill from resume" / "Apply with resume" read the file and rewrite the form: not the resume upload.
-      // Nor Personio's "Other ( Optional )" or "Employment reference ( Optional )".
-      not: /photo|picture|image|avatar|headshot|^(?!.*\b(resume|cv)\b).*(\b(portfolio|cover)\b|transcript)|certificat|passport|\bid\b|writing sample|^(upload )?(other|others|misc\w*|any other)( optional)?$|\b(employment |character |job )?references?\b|\b(other|additional|supporting|further) (\w+ )?(documents?|files?|attachments?|materials?)\b|auto ?fill|automatically fill|apply with (your )?(resume|cv)|pre ?fill|parse/,
+      // Nor Personio's "Other ( Optional )" or "Employment reference ( Optional )", nor brand/graphic/receipt uploads.
+      not: /photo|picture|image|avatar|headshot|^(?!.*\b(resume|cv)\b).*(\b(portfolio|cover)\b|transcript|graphic|logo|design|artwork|brand|asset|media|video|audio|screen ?shot|receipt|invoice|bill|statement|proof of|tax|bank|pay ?slip|pay ?stub|slides?|deck|presentation|spreadsheet)|certificat|passport|\bid\b|writing sample|^(upload )?(other|others|misc\w*|any other)( optional)?$|\b(employment |character |job )?references?\b|\b(other|additional|supporting|further) (\w+ )?(documents?|files?|attachments?|materials?)\b|auto ?fill|automatically fill|apply with (your )?(resume|cv)|pre ?fill|parse/,
       // An "Attach" button whose id or group says "cover letter" is not the resume upload.
       // So is a "Portfolio" upload, unless it also asks for the CV ("Resume / portfolio").
       // So is a code sample or a programming exercise ("If you would like to share a file of your code sample…",
-      // "Write a program in C++ … Attach the file").
+      // "Write a program in C++ … Attach the file"), or graphic/logo/receipt assets on everyday forms.
       notAny:
-        /^(?!.*\b(resume|cv|curriculum)\b).*(cover ?letter|motivation(al)? letter|letter of motivation|anschreiben|lettre de motivation|\b(portfolio|work samples?)\b|\b(other|additional|supporting|further) (\w+ )?(documents?|files?|attachments?|materials?)\b|\bcode samples?\b|\bsamples? of (your )?code\b|\bwrite a (program|function|script)\b|\b(coding|programming) (exercise|task|assignment|challenge|test|question)\b|\bsource code\b|transcript)|writing sample|headshot|photo|passport/,
+        /^(?!.*\b(resume|cv|curriculum)\b).*(cover ?letter|motivation(al)? letter|letter of motivation|anschreiben|lettre de motivation|\b(portfolio|work samples?)\b|\b(other|additional|supporting|further) (\w+ )?(documents?|files?|attachments?|materials?)\b|\bcode samples?\b|\bsamples? of (your )?code\b|\bwrite a (program|function|script)\b|\b(coding|programming) (exercise|task|assignment|challenge|test|question)\b|\bsource code\b|transcript|\b(graphic|logo|artwork|screen ?shot|receipt|invoice)s?\b)|writing sample|headshot|photo|passport/,
       // …unless what it says names the CV too: "Resume/CV/Transcripts" above a "(transcripts are required…)" note.
       unlessAny: CV_NAMED,
       // A CV reader that fills the form in ("AUTOFILL FOR SPEED, save time by uploading your cv" on CharlieHR, whose
@@ -140,7 +184,7 @@
     // Passwords. "Passcode" and "One-time password" are the emailed code, not your password.
     R(
       'otp',
-      /\b(one ?time|verification|confirmation|access|auth\w*|e ?mail(ed)?|sms|login|sign ?in) (pass ?)?(code|pin|passcode|password)\b|\bpass ?code\b|\botp\b|\b\d digit (code|pin)\b|\benter (the |your )?(code|pin)\b/,
+      /\b(one ?time|verification|confirmation|access|auth\w*|e ?mail(ed)?|sms|login|sign ?in|2fa|mfa) (pass ?|security )?(code|pin|passcode|password)\b|\bpass ?code\b|\botp\b|\b\d digit (code|pin)\b|\benter (the |your )?(security )?(code|pin)\b/,
       {
         kinds: ['text', 'tel', 'number', 'password'],
         not: /promo|coupon|discount|voucher|gift|referral|invit|postal|zip|area code|country|card|cvv|cvc|tax/,
@@ -157,34 +201,45 @@
     R(
       'cc.name',
       /card ?holder|name on (the |your )?card|(card|cc) ?(owner|name)|name (as it )?(appears )?on (your )?card|karteninhaber|titular de la tarjeta|nom du titulaire/,
-      { not: /green card|permanent resident/ },
+      {
+        not: /green card|permanent resident|gift ?card|loyalty|reward|member(ship)?|library|student|id card|identity|business card|insurance|health|medical|transit|metro|oyster|e ?gift|voucher|prepaid/,
+      },
     ),
     R(
       'cc.exp',
       /(exp|expir\w*|valid|card|cc)\b.*\b(month|mm)\b|\b(month|mm)\b.*\b(exp|expir\w*)\b|\b(cc|card)month\b/,
-      { part: 'month', not: NOT_ID_DOCUMENT },
+      { part: 'month', not: NOT_ID_DOCUMENT, notAny: NOT_ID_DOCUMENT, unlessAny: /\b(card|cc|credit|debit)\b/ },
     ),
     R(
       'cc.exp',
       /(exp|expir\w*|valid|card|cc)\b.*\b(year|yy|yyyy)\b|\b(year|yy|yyyy)\b.*\b(exp|expir\w*)\b|\b(cc|card)year\b/,
-      { part: 'year', not: NOT_ID_DOCUMENT },
+      { part: 'year', not: NOT_ID_DOCUMENT, notAny: NOT_ID_DOCUMENT, unlessAny: /\b(card|cc|credit|debit)\b/ },
     ),
     R(
       'cc.exp',
       /expir|\bexp ?date|\bexp\b|valid (thru|through|until)|\bmm ?yy\b|gueltig|gultig|ablaufdatum|vencimiento|date d expiration|scadenza/,
-      { not: NOT_ID_DOCUMENT },
+      { not: NOT_ID_DOCUMENT, notAny: NOT_ID_DOCUMENT, unlessAny: /\b(card|cc|credit|debit)\b/ },
     ),
+    // Unambiguous CVC/CVV terms always match; bare "Security code" / "Verification number" requires card context
+    // (hosted payment iframe, card wording, or another cc.* field in matcher.plan) so 2FA/CAPTCHA boxes never leak CVC.
+    R('cc.cvc', /\b(cvv2?|cvc2?|csc|cvn|cvd|ccv)\b|card ?(security|verification) ?(code|number|value)?|card code/, {
+      not: /postal|zip|promo|coupon|gift|discount|otp|sms|2fa|mfa|captcha/,
+    }),
+    R('cc.cvc', /security ?code|verification (number|value)|\bcid\b/, {
+      not: /postal|zip|promo|coupon|gift|discount|otp|sms|e ?mail|sent|login|sign ?in|2fa|mfa|captcha|robot|human|image/,
+      test: (desc) => hasCardHint(desc),
+    }),
     R(
-      'cc.cvc',
-      /\b(cvv2?|cvc2?|csc|cvn|cvd|ccv)\b|security ?code|card ?(security|verification) ?(code|number|value)?|card code|verification (number|value)|\bcid\b/,
-      { not: /postal|zip|promo|coupon|gift|discount/ },
+      'cc.postalCode',
+      /\b(card|credit card|debit card|payment)\b.{0,20}\b(zip|zip ?code|postal|post ?code|postcode)\b/,
+      { kinds: TEXTISH },
     ),
     R(
       'cc.number',
       /(card|cc|kreditkarten|tarjeta|carte) ?(number|no|num|nummer|numero)|credit ?card|debit ?card|card ?#|\bccnum|\bcard$/,
-      // An identity card (HKID), student or membership card is not a payment card.
+      // An identity card (HKID), student, gift, loyalty or membership card is not a payment card.
       {
-        not: /type|name|holder|expir|exp date|cvv|cvc|security|zip|postal|brand|phone|gift|identity|\bid\b|hkid|national|passport|student|membership|loyalty|library|insurance|health/,
+        not: /type|name|holder|expir|exp date|cvv|cvc|security|zip|postal|brand|phone|gift|e ?gift|identity|\bid\b|hkid|national|passport|student|membership|loyalty|reward|voucher|promo|coupon|library|insurance|health/,
       },
     ),
     R('cc.type', /card ?(type|brand|network)|type of card/, { kinds: CHOICE }),
@@ -300,7 +355,7 @@
     // Chicago office 5 days a week?" (job.onsite leaves offices somewhere in particular to this).
     R(
       'job.workIn',
-      /\b(willing|happy|open|prepared) to (work|working|be based|be located|live|be)\b.*\b(in|at|from|out of|near)\b/,
+      /\b(willing|happy|open|prepared)( and able)? to (work|working|be based|be located|live|be)\b.*\b(in|at|from|out of|near)\b/,
       {
         kinds: CHOICE.concat(['text']),
         not: /relocat|commut|\bremote(ly)?\b/,
@@ -309,7 +364,7 @@
     ),
     R(
       'job.locations',
-      /\b(first|second|top|1st|2nd) (choice|preference) (of )?(office|location|city)|\b(first|top) choice (office )?locations?\b|\blocations?\b.*\b(interested|prefer|willing|open to|relocat|consider|like to (work|apply)|want to (work|apply)|wish to (work|apply))|\b(preferred|desired|target|ideal) (work |office |job |internship |role )?(locations?|offices?|cities)|\bwhich (other )?(offices?|locations?|cities)\b|\b(office|location|city) preferences?\b|where would you (like|prefer|want) to (work|be based)|\brelocat\w* (where|which (cities|locations|offices))\b|^where\b.*\brelocat/,
+      /\b(first|second|top|1st|2nd) (choice|preference) (of )?(office|location|city)|\b(first|top) choice (office )?locations?\b|\blocations?\b.*\b(interested|prefer|willing|open to|relocat|consider|like to (work|apply)|want to (work|apply)|wish to (work|apply))|\b(preferred|desired|target|ideal) (work |office |job |internship |role )?(locations?|offices?|cities)|\boffice(?: ?s)? to relocat\w*|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?|hubs?|sites?)\b|\bwhich\b.{0,30}\b(applying to work (from|at|in)|work (from|out of)|relocat\w* to)\b|\bwhich location are you applying (for|to)\b|\b(office|location|city) preferences?\b|where would you (like|prefer|want) to (work|be based)|\brelocat\w* (where|which (cities|locations|offices))\b|^where\b.*\brelocat/,
       // "…willing to relocate to one of the following locations New York… Please confirm" [Yes / No] is about relocating;
       // Netcraft's "Please confirm the length of role you're looking for and your preferred location" asks more.
       {
@@ -317,7 +372,16 @@
         test: (desc) => !hasYesNoOptions(desc),
       },
     ),
-    R('job.relocate', /relocat/, { not: /adjustments?\b|accommodat/ }),
+    R('job.relocate', /relocat/, {
+      not: /adjustments?\b|accommodat|\boffice(?: ?s)? to relocat|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?)\b/,
+      test: (desc) =>
+        hasYesNoOptions(desc) ||
+        !(
+          desc.options &&
+          desc.options.length >= 2 &&
+          desc.options.filter((o) => JTF.geo.placesNamed(U.normalize(o.text)).length > 0).length >= 2
+        ),
+    }),
     R(
       'job.over18',
       /\b(18|eighteen)\b.*\b(years|older|age)\b|\b(at least|over|above|older than) (the age of )?(18|eighteen)\b|legal (working )?age|age of majority/,
@@ -340,8 +404,8 @@
     ),
     R(
       'job.referrer',
-      /\b(name|names|details|team)\b.{0,40}\breferr(er|al)s?\b|\breferred (to us |to you )?by\b.{0,80}\b(name|names)\b|\breferr(er|al) s? (name|full name)\b|\b(name|names) of (the )?(person|people|employee|colleague)s? who referred you\b/,
-      { kinds: LONG_TEXT },
+      /^referred by\b|\bwho referred you\b|\b(name|names|details|team)\b.{0,40}\breferr(er|al)s?\b|\breferr(ed|al)\b.{0,80}\b(name|names)\b|\breferr(er|al) s? (name|full name)\b|\b(name|names) of (the )?(person|people|employee|colleague|team member|individual)s? who referred you\b/,
+      { kinds: LONG_TEXT, not: /\bhow did you\b|\bsource\b/ },
     ),
     // The list that follows "How did you first hear about BNY?" (Job Board → "Please select the specific source").
     R(
@@ -401,7 +465,7 @@
     // "Are you willing to work in the office 5 days a week?" (where it is is the AI's to weigh up)
     R(
       'job.onsite',
-      /\b(\d|two|three|four|five) days (a|per|each) week\b|\bfully in ?person\b|\bin (the )?office (full ?time|every day|daily)\b|\b(willing|able|happy|comfortable|open) to (work|be) (on ?site|onsite|in (the |our )?office|in person)\b|\bhybrid (work(ing)? )?(model|policy|arrangement)\b/,
+      /\b(\d(\s*(?:to|-)\s*\d)?|two|three|four|five) (days|times) (a|per|each)? ?(week )?(in (the |our )?office|on ?site|in person)?\b(?<!\b\d days\b)|\b(\d|two|three|four|five) days (a|per|each) week\b|\b(\d|two|three|four|five) days in (the |our )?office\b|\b(in ?office|on ?site) (requirement|schedule|policy|days|expectation)\b|\bgo into (the |our )?office\b|\bfully in ?person\b|\bin (the )?office (full ?time|every day|daily)\b|\b(willing|able|happy|comfortable|open)( and (able|willing))? to (work|be) (on ?site|onsite|in (the |our )?office|in person)\b|\bwork(ing)? on ?site\b|\bhybrid (work(ing)? )?(model|policy|arrangement)\b/,
       // An office somewhere in particular ("at our Jupiter, FL office", "onsite in San Francisco") depends on where
       // you live: left for the AI, which weighs it against your location and relocation answer.
       {
@@ -419,7 +483,7 @@
     R(
       'job.fullTimeStart',
       /\b(expect|plan|intend|anticipate|hope|looking|likely) to (begin|start|commence|enter|seek)\b.{0,30}\b(full ?time|permanent|graduate) (employment|work|job|role|position)s?\b|\b(begin|start|commence)\w* (full ?time|permanent) (employment|work)\b/,
-      { kinds: CHOICE.concat(TEXTISH) },
+      { kinds: CHOICE.concat(TEXTISH), test: (desc) => !hasYesNoOptions(desc) },
     ),
     // "Do you require a visitor visa to enter the UK for your interviews?": a visit, not work sponsorship.
     R(
@@ -429,25 +493,33 @@
     ),
     R(
       'job.startDate',
-      /when (can|could|would) you (like to |be able to )?(start|begin|join)|when (are|will) you (be )?(able|available) to (start|begin|join)|available (start|to start|to begin|from)|\bavailability\b|earliest (possible )?(start|date)|date (you are )?available|(desired|preferred) start|expected start|join(ing)? date|how soon|start (date|dates) (for|of) (the|this|your) (internship|placement|programme|program|role|position|job)|\bdate (that )?you (could|can|would|will) (start|begin|join)\b|\b(ready|available) for (full ?time )?(employment|work)\b|\beintritt\w*|\bdisponibilit[ea]\b|\bdate de debut\b|\b(will|would|could|can) (you )?be (able|available) to (start|begin|commence|join)\b|\b(what|which) date\b.*\bavailab|\bwhen (are|will|would) you (be )?available\b|\b(best|ideal|preferred|desired|earliest|possible|likely|proposed) start (date|time)\b|\b(free|ready|able) to (start|begin|commence|join)\b|\bwhen (are|do|would|will) you (aiming|planning|hoping|looking|intending|expecting|want|like) to (start|begin|join)\b|\bable to work (as of|from|starting( on| from)?|by) |\bable to work on (the )?\d/,
-      { not: INTERVIEW_SLOTS },
+      /when (can|could|would) you (like to |be able to )?(start|begin|join)|when (are|will) you (be )?(able|available) to (start|begin|join)|available (start|to start|to begin|from)|\bavailability\b|earliest (possible )?(start|date)|date (you are )?available|(desired|preferred|target|anticipated) start|expected start|join(ing)? date|how soon|start (date|dates) (for|of) (the|this|your) (internship|placement|programme|program|role|position|job)|\bdate (that )?you (could|can|would|will) (start|begin|join)\b|\b(ready|available) for (full ?time )?(employment|work)\b|\beintritt\w*|\bdisponibilit[ea]\b|\bdate de debut\b|\b(will|would|could|can) (you )?be (able|available) to (start|begin|commence|join)\b|\b(what|which) date\b.*\bavailab|\bwhen (are|will|would) you (be )?available\b|\b(best|ideal|preferred|desired|earliest|possible|likely|proposed|target|anticipated) start (date|time)\b|\b(free|ready|able) to (start|begin|commence|join)\b|\bwhen (are|do|would|will) you (aiming|planning|hoping|looking|intending|expecting|want|like) to (start|begin|join)\b|\bable to work (as of|from|starting( on| from)?|by) |\bable to work on (the )?\d/,
+      {
+        not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`),
+        // Binary Yes/No questions only match when they name a concrete date for availableAnswer().
+        test: (desc, text) => !hasYesNoOptions(desc) || DAY_MONTH.test(text) || /\b(19|20)\d{2}\b/.test(text),
+      },
     ),
     // "The internship runs from 1 July to 30 September 2027. Can you confirm that you are available…?"
     R(
       'job.startDate',
       new RegExp(`\\bfrom (\\d{1,2}(st|nd|rd|th)? )?(${MONTH_RE})\\b.*\\b(to|until|till|through)\\b.*\\bavailab`),
-      { not: INTERVIEW_SLOTS },
+      { not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`) },
     ),
     // "I confirm that the listed dates are suitable for me; 14th June – 22nd August": dates to check your start date
     // against (availableAnswer), not an acknowledgement. Without dates it stays one.
     R('job.startDate', /\bdates?\b.*\b(suits?|suitable|convenient|work for (me|you))\b/, {
       kinds: CHOICE,
-      not: INTERVIEW_SLOTS,
+      not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`),
       test: (desc, text) => DAY_MONTH.test(text) || /\b(19|20)\d{2}\b/.test(text),
     }),
     R(
       'job.yearsExperience',
       /years (of )?(relevant |professional |total |work |industry )?experience|how many years|experience in years|total experience|\byrs\b/,
+      {
+        not: /^(do|have|are) you (have|possess)\b.*\b(minimum|at least)\b/,
+        test: (desc) => !hasYesNoOptions(desc),
+      },
     ),
     R(
       'job.currentCompany',
@@ -455,9 +527,21 @@
     ),
     R(
       'job.currentTitle',
-      /current (job )?(title|position|role|designation|occupation)|present (title|position|role)|most recent (job )?(title|position|role)|^headline$|professional headline|\b(title|position) of your (most recent|current|latest)\b/,
+      /current (job )?(title|position|role|designation|occupation)|present (title|position|role)|most recent (job )?(title|position|role)|^headline$|professional headline|\b(title|position) of your (most recent|current|latest)\b|\bwhat is your (current )?(job )?(role|title|position|occupation)( or (role|title|position))?\b/,
       // Pharus' "Most Recent Role Company" asks for the company.
       { not: /\b(role|position|job) (company|employer|organi[sz]ation)\b/ },
+    ),
+
+    // Checkout billing-same-as-shipping toggle (evaluated BEFORE consent and optIn).
+    R(
+      'billing.sameAsShipping',
+      /\b(billing|invoice|payment)( address)? (is )?(the )?same as (my |the )?(shipping|delivery|mailing|home|contact)\b|\bsame as (my |the )?(shipping|delivery|mailing)( address)?\b|\buse (my |the )?(shipping|delivery)( address)? (as|for) (my |the )?(billing|invoice)( address)?\b|\b(my )?billing and (shipping|delivery) address(es)? are (the )?same\b|\bbilling same as shipping\b|\bcopy (shipping|delivery) address\b/,
+      { kinds: ['checkbox', 'radio', 'select', 'combo', 'combobox'] },
+    ),
+    R(
+      'billing.sameAsShipping',
+      /\b(use|enter|bill to|ship to) a different (billing |shipping |delivery )?address\b|\bdifferent (billing|shipping|delivery) address\b|\bbilling address is different\b/,
+      { kinds: ['checkbox', 'radio', 'select', 'combo', 'combobox'], inverted: true },
     ),
 
     // Acknowledgements ("I have read the privacy notice", "Acknowledge/Confirm"), never marketing opt-ins
@@ -474,10 +558,10 @@
     }),
     // Lloyds asks for them in a sentence, over a text area: "Secondary email address It’s important we are able to
     // contact you… so please include a secondary email address (personal…) if you have one.", "…please include a
-    // secondary Phone Number if you have one."
+    // secondary Phone Number if you have one.", plus LBG's "Phone Extension".
     R(
       'contact.other',
-      /^(fax|pager|telex)( (number|no))?$|^(alternate|alternative|secondary|additional|backup|second|other) (e ?mail|email address|phone|phone number|telephone|mobile)( number)?$|^secondary e ?mail address\b|\b(include|provide|add|enter|give us) an? (alternate|alternative|secondary|additional|backup|second) (e ?mail( address)?|phone( number)?|telephone( number)?|mobile( number)?)\b/,
+      /^(fax|pager|telex)( (number|no))?$|^(phone|telephone|tel|work|office)? ?ext(ension)?( (number|no))?$|^(phone|telephone|tel) (number )?ext(ension)?\b|^(alternate|alternative|secondary|additional|backup|second|other) (e ?mail|email address|phone|phone number|telephone|mobile)( number)?$|^secondary e ?mail address\b|\b(include|provide|add|enter|give us) an? (alternate|alternative|secondary|additional|backup|second) (e ?mail( address)?|phone( number)?|telephone( number)?|mobile( number)?)\b/,
       { kinds: TEXTISH },
     ),
     R('exp.supervisor', /^(supervisor|line manager|manager|reporting manager)( s)?( name| full name)?$/, {
@@ -485,14 +569,27 @@
     }),
     R('edu.minor', /^minor( subject| field| area| concentration)?( of study)?$|^(your )?minor (subject|field|area)\b/),
     // Opt-ins ("Yes, Arma Partners can add me to the talent pool…", "Would you like to receive job alerts from us?",
-    // "Sms Consent", "Do you agree to be contacted via WhatsApp?"): recognised, and left for you.
+    // "Sms Consent", "Do you agree to be contacted via WhatsApp?", Ashby SMS/WhatsApp radios): recognised, and left for you.
     R('optIn', OPT_IN, {
       kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'],
       test: (desc, text) =>
         /\b(agree|consent|allow|permit|can|may|happy|receive|opt in|sign (me )?up|subscribe|add me|contact(ed)? me|retain|like to (be|join|hear))\b/.test(
           text,
+        ) ||
+        (desc.options || []).some((o) =>
+          /\b(consent|agree|opt in|receive|receiving)\b.*\b(sms|text message|whats ?app|marketing|emails?|updates|offers|news)\b/i.test(
+            (o && o.text) || '',
+          ),
         ),
     }),
+    // Bare retail/Shopify/checkout marketing & wallet opt-ins without the word "agree" ("Email me with news and
+    // offers", "Text me with news and offers", "Save my info for faster checkout", "Remember me", "Newsletter",
+    // Mailchimp's inverted "I don't want to receive emails about...").
+    R(
+      'optIn',
+      /\b(e ?mail|text|sms|whats ?app|notify|contact|send) me (with|about|exclusive)? ?(news|offers|updates|deals|promotions|discounts|special offers)\b|\b(keep me (up to date|updated|informed)|sign me up|subscribe)\b.{0,40}\b(newsletter|offers|deals|news|updates|promotions|marketing|events|new products)\b|\b(don t|do not) want to receive (e ?mails?|messages?|marketing|offers|updates|news)\b|^newsletter$|\bsubscribe to (our |the )?newsletter\b|\bcan we stay in touch\b|\bsave (my|this) (info|information|card|details|payment) (for|to|next time)\b|^remember me$|\bcreate an account( for faster checkout| with this information)?$/,
+      { kinds: ['checkbox', 'select', 'combo', 'combobox', 'radio'] },
+    ),
     // "I'm not a robot" as a plain <input type="checkbox">. A CAPTCHA widget's own box (role="checkbox" inside
     // reCAPTCHA's frame) is never one: those are left for you.
     R(
@@ -542,7 +639,7 @@
     ),
     R(
       'compliance.previouslyEmployed',
-      /^(do|are) you (currently |presently )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^(do|are) you (currently |presently )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned)\b.*\b(for|at|by|with)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
+      /^(do|are) you (currently |presently )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^(do|are) you (currently |presently )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
         not: /\bapplied\b|\binterview|\brelated|famil|relative|\bin (finance|banking|consulting|the industry|a similar)|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
@@ -673,7 +770,9 @@
     R(
       'dob',
       /birth ?(date|day)|date of birth|\bdob\b|\bbday\b|birthday|geburtsdatum|fecha de nacimiento|date de naissance|data di nascita/,
-      { not: /place|city|country|town/ },
+      {
+        not: /place|city|country|town|delivery|ship|appointment|event|reservation|check ?in|check ?out|departure|return|expir|valid thru/,
+      },
     ),
     R(
       'age',
@@ -686,7 +785,23 @@
     // Links (before names and websites)
     R('links.linkedin', /linked ?in/),
     R('links.github', /git ?hub/),
-    R('links.twitter', /twitter|\bx com\b|\bx (handle|profile|username)\b/),
+    R('links.twitter', /twitter|\bx com\b|\bx (handle|profile|username)\b|^x$/, {
+      test: (desc, hit) =>
+        hit !== 'x' ||
+        desc.kind === 'url' ||
+        /\b(x (profile|handle|account|url|link)|twitter|social|links?|handle)\b|@[a-z0-9_]|x\.com|https?:\/\//i.test(
+          [
+            desc.signals && desc.signals.describedby,
+            desc.signals && desc.signals.section,
+            desc.signals && desc.signals.placeholder,
+            desc.signals && desc.signals.name,
+            desc.signals && desc.signals.id,
+            desc.signals && desc.signals.ancestors,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        ),
+    }),
     R('links.portfolio', /portfolio|dribbble|behance|work samples?/, {
       not: /portfolio (compan|firms?|businesses|manag|construct|optimi|investment)/,
     }),
@@ -722,6 +837,8 @@
         // "Graduate Engineer / Summer Internship" is a job for graduates, not a date. "What year did you graduate from
         // high school?" is your school's date (eduLevelOf), "Do you expect to graduate with honours?" about the class.
         not: /^(did|have) you|^are you (a |an )?(recent |new |high school |college |university )?(graduate|grad|undergrad)s?\b|\b(university|school|college|institution) (that |which |where )?you( ve| have| will| are)? (\w+ ){0,2}graduat|\b(after|before|once) (completing|finishing)\b|\binterested in\b|\bopportunit|post ?grad|\bgraduate (degree|school|program|student)|\bgraduate (engineer|analyst|scheme|role|position|job|programme|trainee|consultant|developer|intake|associate|internship)s?\b|\bgpa\b|\bgrades?\b|\bwith (first class )?(honou?rs|distinction|merit|a (first|2 ?1|2 ?2))\b/,
+        // Binary Yes/No questions only match when they name a concrete graduation year for windowAnswer().
+        test: (desc, text) => !hasYesNoOptions(desc) || /\b(19|20)\d{2}\b/.test(text),
       },
     ),
     // "What year did you begin your undergraduate (e.g. Bachelor's) degree?", "When did you start your studies?".
@@ -811,27 +928,29 @@
     ),
     R(
       'edu.enrolled',
-      /\benrol+(ment|ed) status\b|\b(are|were) you (currently )?(enrol+ed|a (current )?student)\b|\bcurrent(ly)? (enrol+ed|study status|student status)\b|\b(study|student) status\b|^(are|were) you (currently |presently |now )?(a |an )?(current |full ?time )?(undergrad\w*|post ?grad\w*|graduate|masters?|phd|doctoral) student\b|^(are|were) you (currently |presently |now )?(studying|pursuing|undertaking|doing|completing|enrol+ed (in|on))( or (studying|completing|undertaking|pursuing))? (for )?(a |an |towards a )?(course of study at )?(\w+ ){0,3}(degree|m ?sc|m ?a|mba|ph ?d|masters?|bachelor\w*|post ?grad\w*|undergrad\w*|qualification|degree level)\b/,
+      /\benrol+(ment|ed) status\b|\b(are|were|will) you (be )?(currently )?(enrol+ed|a (current )?student)\b|\bcurrent(ly)? (enrol+ed|study status|student status)\b|\b(study|student) status\b|^(are|were) you (currently |presently |now )?(a |an )?(current |full ?time )?(undergrad\w*|post ?grad\w*|graduate|masters?|phd|doctoral) student\b|^(are|were) you (currently |presently |now )?(studying|pursuing|undertaking|doing|completing|enrol+ed (in|on))( or (studying|completing|undertaking|pursuing))? (for )?(a |an |towards a )?(course of study at )?(\w+ ){0,3}(degree|m ?sc|m ?a|mba|ph ?d|masters?|bachelor\w*|post ?grad\w*|undergrad\w*|qualification|degree level)\b/,
       {
         kinds: CHOICE.concat(['textarea']),
         // "Are you currently an undergraduate student?" is about your level; "…expected graduation" is a date.
-        not: /(?<!\bpost )\bgraduat(?!e students?\b)|\byear\b|\bdegree subject\b|\bmajor\b|\b(which|what|name of (the|your)) (university|school|college|institution)\b/,
+        // Shopify's "If you're currently enrolled in an educational program, which educational institution..." asks the school.
+        not: /(?<!\bpost )\bgraduat(?!e students?\b)|\byear\b|\bdegree subject\b|\bmajor\b|\b(which|what|name of (the|your))\b.{0,25}\b(university|school|college|institution)\b/,
       },
     ),
     R('edu.year', YEAR_ASKED, { kinds: CHOICE, not: /graduat|\b(19|20)\d{2}\b|\bnext\b|\bwill be\b/ }),
     R(
       'edu.year',
-      /\bdegree status\b|\bstatus of (your )?degree\b|\b(school|academic|study|class) year (you will have )?(completed|finished) by\b|\b(current |academic )?year of (study|studies|university|uni|college|degree|course|your (degree|course|studies|programme|program))\b|\b(what|which) year (of (your )?(study|studies|university|uni|degree|course|programme|program) )?are you (currently )?in\b|\bstudy year\b|\bcurrent year\b.*\b(study|studies|university|degree|course)\b|\byear in (school|university|college)\b|\bclass standing\b|\bacademic standing\b/,
+      /\bdegree status\b|\bstatus of (your )?degree\b|\b(school|academic|study|class) year (you will have )?(completed|finished) by\b|\b(current |academic )?year of (study|studies|university|uni|college|degree|course|your (degree|course|studies|programme|program))\b|\b(what|which) year (of (your )?(study|studies|university|uni|degree|course|programme|program) )?are you (currently )?in\b|\bwhat year of study\b|\bstudy year\b|\bcurrent (school|academic) year\b|\bcurrent year\b.*\b(study|studies|university|degree|course)\b|\byear in (school|university|college)\b|\bgrade level\b|\b(what|which) (is your )?(current )?(academic|school|class) (year|standing|level)\b|\bclass standing\b|\bacademic standing\b/,
       {
         // "If you are in your first year of studies and yet to receive your results, please type 'N/A'" asks for results.
-        not: /graduat|\bstart(?!s? of (summer|spring|autumn|fall|winter))|\bbegan|\bbegin(?!ning of (summer|spring|autumn|fall|winter))|\b(?<!year )complet|\b(?<!year )finish|\bentry|\bentered|high school|secondary|a levels?\b|gcse|\bresults?\b|\bgrades?\b|\bmarks\b/,
+        not: /graduat|\bstart(?!s? of (summer|spring|autumn|fall|winter))|\bbegan|\bbegin(?!ning of (summer|spring|autumn|fall|winter))|\b(?<!year )complet|\b(?<!year )finish|\bentry|\bentered|high school|secondary|a levels?\b|gcse|\bresults?\b|\bgrades?\b(?! level\b)|\bmarks\b/,
       },
     ),
     // "Which university are you enrolled in, or from which institution did you receive your most recent degree?",
+    // Shopify's "If you're currently enrolled in an educational program, which educational institution are you attending?",
     // Revolut's "Select the university you've graduated (or are about to graduate) from".
     R(
       'edu.school',
-      /^(which|what) (university|school|college|institution)\b|\b(confirm|tell us|select|choose|state|indicate) (which|what) (university|school|college|institution)\b|^(select|choose|pick|enter|name) (the|your) (university|school|college|institution) (that |which |where )?you\b|^name of (the |your )?(university|college)\b|^educator$|^educational (establishment|institution|provider)$/,
+      /\b(which|what) (educational |academic )?(university|school|college|institution)\b|\b(confirm|tell us|select|choose|state|indicate) (which|what) (educational |academic )?(university|school|college|institution)\b|^(select|choose|pick|enter|name) (the|your) (university|school|college|institution) (that |which |where )?you\b|^name of (the |your )?(university|college)\b|^educator$|^educational (establishment|institution|provider)$/,
       {
         not: /\b(university|college) degree\b|\b(university|college|school) (course|programme|program|subject)s?\b|\bschool (type|diploma|grades?|did you attend)\b|type of school|\bgraduat\w* (year|date)|\byear\b|\bgpa\b|\bcity\b|\bcountry\b|\blocation\b/,
       },
@@ -841,7 +960,7 @@
       'edu.school',
       /\bschool\b|universit|college|institut(e|ion)|alma mater|academy|hochschule|\becole\b|universidad/,
       {
-        not: /high school (diploma|graduate|completion)|degree|major|minor|gpa|\byear\b|\bdates?\b|\bstart|\bend\b|(?<!\b(under|post ?))graduat|\blocation\b|\bcity\b|(?<!\b(please|kindly) )\bstate\b|country|^(did|have|has|are|do|does|were|was|will|would|can|is) you\b|e ?mail|address|transcript|meals|type of school|school type|kind of school|fee paying|state school|grammar school|grading|\bscale\b|\bcourses?\b|\bevents?\b|\bfairs?\b|\bsociet(y|ies)\b/,
+        not: /high school (diploma|graduate|completion)|degree|major|minor|gpa|\byear\b|\bdates?\b|\bstart|\bend\b|(?<!\b(under|post ?))graduat|\blocation\b|\bcity\b|(?<!\b(please|kindly) )\bstate\b|country|^(did|have|has|are|do|does|were|was|will|would|can|is) you\b|e ?mail|address|transcript|meals|type of school|school type|kind of school|fee paying|state school|grammar school|grading|\bscale\b|\bcourses?\b|\bevents?\b|\bfairs?\b|\bsociet(y|ies)\b|tech(nical|nology)? stack|work school|programming|frameworks?|child s|son s|daughter s|dependent|emergency/,
       },
     ),
     // "State/City/Region of School", "School Location", "City of university": where that school is.
@@ -889,18 +1008,27 @@
       },
     ),
     R('edu.degree', /\bdegree\b|qualification|diploma|\baward\b/, {
-      not: /major|field|subject|discipline|categor|\byear\b|\bdate\b|level of|highest|degree of|\bdid you|have you|do you|are you|minimum|equivalent|\bclass\b|classification|\bgpa\b|\bgrades?\b|\bscore\b|\bresults?\b|\boutcome\b|\bpercentage\b|\bmarks?\b/,
+      not: /major|field|subject|discipline|categor|\byear\b|\bdate\b|level of|highest|degree of|\bdid you|have you|do you|are you|minimum|equivalent|\bclass\b|classification|\bgpa\b|\bgrades?\b|\bscore\b|\bresults?\b|\boutcome\b|\bpercentage\b|\bmarks?\b|certif|\bawards?\b|type an award/,
+      // Paylocity's "Certifications & Awards Earned" (placeholder "Type an award...") is not a degree.
+      notAny: /\bcertifications?\b|\bawards?\b/,
+      unlessAny: /\bdegree\b/,
       test: (desc) => !hasYesNoOptions(desc),
     }),
     // Revolut's "Select your faculty" [Business / Computer Science / Engineering…]: what you study, not a faculty member.
     R(
       'edu.field',
-      /\bcategor(y|ies)\b.*\b(degree|course|studies|subject)\b|fields? of study|\bmajors?\b|\bdisciplines?\b|concentration|area of study|speciali[sz]ation|course of study|program(me)? of study|\bsubjects?\b|study (field|area)|^(your |main |academic )?field$|\bfield (studied|of expertise)\b|course name|\b(your|which|what) (academic )?faculty\b(?! (members?|staff|advis\w*|supervisors?|sponsors?|contacts?|referees?))|^faculty$/,
+      /\bcategor(y|ies)\b.*\b(degree|course|studies|subject)\b|fields? of study|\bmajors?\b|\bdisciplines?\b|concentration|area of study|speciali[sz]ation|course of study|program(me)? of study|\b(degree|course|academic|main|study|school|university|college|a ?level|gcse|higher|undergrad\w*|post ?grad\w*) subjects?\b|\bsubjects? (area|studied|of study|taken)\b|study (field|area)|^(your |main |academic )?field$|\bfield (studied|of expertise)\b|course name|\b(your|which|what) (academic )?faculty\b(?! (members?|staff|advis\w*|supervisors?|sponsors?|contacts?|referees?))|^faculty$/,
       {
         // "Undergraduate subject grade" (Lloyds) asks for the grade.
         not: /minor|\b(secondary|second|additional|double|joint|other) (major|field|subject|discipline)|\bdid\b|field (sales|service|work|engineer|marketing|operations)|form ?field|field ?(set|label|wrapper|group|container|row|section|input)|\bsubjects? to\b|export control|\b(subject|course|degree|major|discipline) (grades?|results?|marks?|classification|outcome)\b/,
       },
     ),
+    // Bare "Subject" / "Subjects": only in education context (section/heading/options) so contact-form "Subject" never
+    // receives your university major.
+    R('edu.field', /\bsubjects?\b/, {
+      not: /minor|\b(secondary|second|additional|double|joint|other) subject|\bdid\b|\bsubjects? to\b|export control|\bsubject (grades?|results?|marks?|classification|outcome|line)\b|\b(message|inquiry|enquiry|contact|support|ticket|e ?mail|topic|feedback|complaint|request|reason|regarding)\b/,
+      test: (desc) => hasEduContext(desc),
+    }),
     // "University Course", "Course", "Course title", "Course studied", "Name of course", "Programme name": what you
     // study. Not its dates, code, grade or provider, a list of courses or modules, or "the course of the internship".
     R(
@@ -934,9 +1062,9 @@
     R(
       'edu.gpa',
       /\bgpa\b|grade point|\bcgpa\b|cumulative (grade|average)|grade average|\bgrades?\b/,
-      // "Number of GCSEs at grade 9-7" is a count, not your grade.
+      // "Number of GCSEs at grade 9-7" is a count, not your grade; "grade level" is academic year/standing.
       {
-        not: /test score|credit score|maximum|max possible|highest possible|grading scale|(?<!\bon (the|a|your) )scale used|\bgpa scale\b|\bnumber of\b|\bhow many\b/,
+        not: /test score|credit score|maximum|max possible|highest possible|grading scale|(?<!\bon (the|a|your) )scale used|\bgpa scale\b|\bnumber of\b|\bhow many\b|\bgrade level\b/,
       },
     ),
     // "What is your average percentage?", "Average mark (%)", "Percentage obtained in your degree": your average mark.
@@ -961,9 +1089,19 @@
       test: (desc, text) =>
         hasHonorificOptions(desc) || /salutation|honorific|prefix|anrede|civilit|\b(mr|mrs|ms|miss|mx)\b/.test(text),
     }),
+    // LBG Workday's "I have a preferred name" toggle checkbox.
+    R(
+      'name.hasPreferred',
+      /\bi have a preferred (first |full )?name\b|\bdo you (have|use) a preferred (first |full )?name\b|\bpreferred name (is )?different from (my |your )?legal name\b|\buse a different (preferred )?name\b/,
+      { kinds: ['checkbox', 'radio', 'select', 'combo', 'combobox'] },
+    ),
+    // General-form display / screen / public name (distinct from job-application legal preferred name).
+    R('name.display', /\b(display|screen|public|profile) ?name\b/, {
+      not: /user ?name|company|employer|school|business|card|organi|contact|\breferences?\b|\breferr|emergency|manager|screen ?name ?(on|in)/,
+    }),
     R(
       'name.preferred',
-      /\bpreferred (first |given |full |legal |short )?(name|forename)|\bpref(erred)? name|nick ?name|\bgoes by\b|\bgo by\b|\bknown as\b|\bchosen (first |full )?name|\bname you (go by|prefer|are known by|use|would (like|prefer)|like to (be called|go by))|\b(what|how) (should|do|can|may) (we|i) call you|\bcall you\b|\b(display|screen|short|common|informal|alias) name\b|\balias\b|\benglish (first |given |full )?name\b|\bspitzname|\brufname|\bbevorzugter (vor)?name|\bnom (d usage|usuel)|\bprenom usuel|\bsurnom\b|\bapodo\b|\bnombre (preferido|social)|\bsoprannome\b|\bnome (preferito|social)/,
+      /\bpreferred (first |given |full |legal |short )?(name|forename)|\bpreferred first (name )?(and|&) last name\b|\bpref(erred)? name|nick ?name|\bgoes by\b|\bgo by\b|\bknown as\b|\bchosen (first |full )?name|\bname you (go by|prefer|are known by|use|would (like|prefer)|like to (be called|go by))|\b(what|how) (should|do|can|may) (we|i) call you|\bcall you\b|\b(short|common|informal|alias) name\b|\balias\b|\benglish (first |given |full )?name\b|\bspitzname|\brufname|\bbevorzugter (vor)?name|\bnom (d usage|usuel)|\bprenom usuel|\bsurnom\b|\bapodo\b|\bnombre (preferido|social)|\bsoprannome\b|\bnome (preferito|social)/,
       {
         // "Legal First Name (if different from preferred name)" asks for the legal one.
         not: /user ?name|company|employer|school|business|card|organi|contact|\breferences?\b|\breferr|emergency|manager|screen ?name ?(on|in)|\bdifferent (from|to|than) (your |the )?pref(erred)? name\b/,
@@ -996,7 +1134,7 @@
         not: NAME_NOT,
         // Teamtailor's "Email address without domain" (placeholder "name") is an address, not a name.
         notAny: /\be ?mails?\b/,
-        yieldsTo: ['name.first', 'name.last', 'name.middle', 'name.preferred'],
+        yieldsTo: ['name.first', 'name.last', 'name.middle', 'name.preferred', 'name.display'],
       },
     ),
 
@@ -1020,10 +1158,20 @@
         not: /referr|reference|recruiter|career(s)? (service|office|advis)|advis[eo]r|tutor|professor|lecturer|supervisor|\bcontact\b/,
       },
     ),
+    // Confirm / re-enter email (mirrored from primary email field in matcher.plan / decide.js; never OTP codes).
+    R(
+      'email.confirm',
+      /\b(confirm|re ?enter|re ?type|verify|repeat|validate) (your )?(e ?mail|email address)\b|\b(e ?mail|email address) (confirmation|verification)\b|\bconfirm e ?mail\b|\be ?mail (confirm|2|two)\b/,
+      {
+        kinds: ['email', 'text'],
+        not: /\b(code|pin|otp|token|link|number|passcode|password)\b|referr|reference|recruiter|manager|supervisor|emergency|newsletter|marketing|subscribe/,
+        notAny: new RegExp(`${OTHERS_EMAIL.source}|\\b(newsletter|marketing|subscribe|mailing list)\\b`),
+      },
+    ),
     // Not someone else's, nor a second address of yours ("Alternate Email": the same one again says nothing).
     R('email', /e ?mail|courriel|correo|\bmail\b/, {
       not: /referr|reference|recruiter|manager|supervisor|emergency|friend|hiring|newsletter|marketing|subscribe|\b(alternate|alternative|secondary|additional|backup|second) e ?mail\b|\bwithout (the |a |your )?domain\b/,
-      notAny: OTHERS_EMAIL,
+      notAny: new RegExp(`${OTHERS_EMAIL.source}|\\b(newsletter|marketing|subscribe|mailing list)\\b`),
     }),
     R(
       'account.username',
@@ -1048,12 +1196,26 @@
       test: (desc) => /\b(phone|mobile|telephone)\b/.test(U.normalize((desc.signals && desc.signals.group) || '')),
     }),
     R(
+      'phone.confirm',
+      /\b(confirm|re ?enter|re ?type|verify|repeat) (your )?(phone|mobile|telephone)( number)?\b|\b(phone|mobile)( number)? (confirmation|verification)\b/,
+      {
+        kinds: TEXTISH,
+        not: new RegExp(`\\b(code|pin|otp|sms|token)\\b|${PHONE_NOT.source}`),
+        notAny: OTHER_PHONE,
+      },
+    ),
+    R(
       'phone',
       /phone|mobile|\bmobil(nummer|telefon)?\b|\bcell\b|cellular|telephone|\btel\b|contact (number|no)|telefon|telefono|\bportable\b|\bhandy\b|whats ?app|\bmob\b/,
       { not: PHONE_NOT, notAny: OTHER_PHONE, yieldsTo: ['phone.countryCode', 'phone.type'] },
     ),
 
     // Address
+    R(
+      'address.deliveryInstructions',
+      /\b(delivery|shipping|courier|driver) (instructions?|notes?|directions?|comments?|details?)\b|\b(order|checkout) (notes?|comments?|instructions?)\b|\bspecial (delivery|shipping) (instructions?|notes?|requests?)\b|\badd comments? about your order\b|\bnotes? about your order\b/,
+      { kinds: LONG_TEXT },
+    ),
     // iCIMS's "Type" [Mailing | Work | Home | Other] in "Addresses (1)" (its id …AddressType), "Address type".
     R('address.type', /\baddress ?type\b|\btype of (your )?address\b/, { kinds: CHOICE }),
     R(
@@ -1063,8 +1225,16 @@
         not: /line ?(1|one)|business unit/,
         kinds: TEXTISH,
         // "Which Building Services modules have you completed?" is not a flat number; "a full suite of services" is
-        // not a suite.
+        // not a suite; Stripe Demo's placeholder "185 Berry Street Suite 550" is a street-address example, not line 2.
         test: (desc, hit) => {
+          if (
+            /\b(street|st|ave(nue)?|road|rd|blvd|boulevard|drive|dr|lane|ln|way|court|ct|place|pl|parkway|pkwy)\b/.test(
+              hit,
+            ) &&
+            !/\b(line ?2|addr(ess)? ?2)\b/.test(hit)
+          )
+            return false;
+          if (/^\d+\s+[a-z]/.test(hit) && !/\b(line ?2|addr(ess)? ?2)\b/.test(hit)) return false;
           const words = hit.split(' ').length;
           return (
             /\baddress\b|\baddr\b/.test(hit) ||
@@ -1128,6 +1298,15 @@
         not: /\b(dual|other|another|any other|former|previous|second)\b|\b(any|one) of the following\b|\bcuba\b|\biran\b|\bnorth korea\b|\bsyria\b|\bcrimea\b|\bsanction/,
       },
     ),
+    // ITAR / EAR US Person yes/no question ("Are you a U.S. Person under ITAR / EAR...").
+    R(
+      'citizen',
+      /\b(are|is) you (a |an )?(u ?s|us|united states) person\b|\bu ?s person\b.*\b(itar|ear|export control)|\b(itar|ear|export control)\b.*\b(u ?s|us|united states) person\b/,
+      {
+        kinds: ['select', 'radio', 'combo', 'combobox'],
+        test: (desc) => hasYesNoOptions(desc),
+      },
+    ),
     R(
       'nationality',
       /nationality|citizenship|citizen of|country of (citizenship|nationality)|staatsangehorigkeit|nacionalidad|\bnationalite\b|\bnazionalita\b/,
@@ -1135,7 +1314,7 @@
     ),
     // "This position requires access to… U.S. export controls…" over "A United States citizen or national / Green Card
     // holder / refugee / asylee / None of the above": which kind of US person you are, from your nationality.
-    R('nationality', /\bexport controls?\b|\bus persons?\b|\bitar\b/, {
+    R('nationality', /\bexport controls?\b|\bus persons?\b|\bitar\b|\bear\b|\bexport administration regulations?\b/, {
       kinds: CHOICE,
       test: (desc) =>
         (desc.options || []).some((o) => /\b(citizen|national|green card|permanent resid\w*)\b/i.test(o.text || '')),
@@ -1174,14 +1353,18 @@
       {
         // "From (Actual)" (Workday) is an entry's date; "Expected start date" is when you could start the job. Oracle's
         // "Veteran First Civilian Start Date" is a veteran's own.
-        not: /when (can|could|would) you|availab|earliest|desired|preferred|^expected|\bexpected (start|to start|from)\b|can you start|internship|placement|programme|program\b|\bveteran|\bmilitary\b|\bcivilian\b|\barmed forces\b|\bdischarge/,
+        not: new RegExp(
+          `when (can|could|would) you|availab|earliest|desired|preferred|^expected|\\bexpected (start|to start|from)\\b|can you start|internship|placement|programme|program\\b|\\bveteran|\\bmilitary\\b|\\bcivilian\\b|\\barmed forces\\b|\\bdischarge|${NON_JOB_DATE.source}`,
+        ),
       },
     ),
     R(
       'gen.end',
       /^(end|to|until|finish|till)( date| month| year)?( (or )?(actual|expected|anticipated)( or (actual|expected|anticipated))?)?$|\bend ?date\b|\bend (month|year)\b|\bdate (to|left|ended|of leaving)\b|\bto (date|month|year)\b|\bended\b|\bfinish date\b|\bdate to\b|\bleaving date\b/,
       {
-        not: /open ended|\b(percentage|average|marks?|grades?|score|results?|gpa|total|overall)\b|\bveteran|\bmilitary\b|\bcivilian\b|\barmed forces\b|\bdischarge/,
+        not: new RegExp(
+          `open ended|\\b(percentage|average|marks?|grades?|score|results?|gpa|total|overall)\\b|\\bveteran|\\bmilitary\\b|\\bcivilian\\b|\\barmed forces\\b|\\bdischarge|${NON_JOB_DATE.source}`,
+        ),
       },
     ),
     R(
@@ -1195,10 +1378,15 @@
       'exp.title',
       /job ?title|\btitle\b|\bposition\b|\brole\b|designation|occupation|job name|berufsbezeichnung|\bpuesto\b|\bposte\b|job ?function/,
       {
-        not: /appl(y|ied|ying)|current|present|most recent|interest|desired|preferred|seeking|looking|\blevel\b|\btype\b|salary|why|how|which|what|referr|for this|\bopen\b|vacancy|\bdo you\b|have you|are you|did you|\bcourse\b|book|song|thesis|project|paper|publication|prefix|salutation|honorific|description|summary|responsibilit|duties|\b(this|the) (position|role) (requires|involves|is|will|may)\b|export control|\bmodules?\b|\b(mr|mrs|ms|miss|mx)\b/,
+        not: /appl(y|ied|ying)|current|present|most recent|interest|desired|preferred|preference|seeking|looking|\blevel\b|\btype\b|salary|why|how|which|what|referr|for this|\bopen\b|vacancy|\bdo you\b|have you|are you|did you|\bcourse\b|book|song|thesis|project|paper|publication|prefix|salutation|honorific|description|summary|responsibilit|duties|\b(this|the) (position|role) (requires|involves|is|will|may)\b|export control|\bmodules?\b|\b(mr|mrs|ms|miss|mx)\b/,
         // "Module title" (id "mod_title_1"), "Dissertation title": not a job.
         notAny: /\bmodules?\b|\bdissertation\b|\bthesis\b/,
-        test: (desc) => !hasHonorificOptions(desc),
+        // Pinpoint's "2nd preference" / "3rd preference" job-alert comboboxes are not your job history.
+        test: (desc) =>
+          !hasHonorificOptions(desc) &&
+          !/\b(1st|2nd|3rd|first|second|third|other|additional) (choice|preference)\b|\bjob alerts?\b|\bother roles?\b/i.test(
+            (desc.signals && (desc.signals.section || desc.signals.group)) || '',
+          ),
       },
     ),
     R(
@@ -1225,15 +1413,19 @@
       /\b(programming|coding|scripting|computer|software) languages?\b|\b(languages?|technologies|tools|frameworks) (and|or|&) (frameworks|tools|technologies|libraries)\b|\bwhich (of the following )?(technologies|tools|frameworks|programming)|\b(programming|coding) (experience|skills|knowledge) (with|in) (any of )?the following\b/,
       // "Which languages do you use?" wants the list; "your favourite language" wants one answer.
       {
-        not: /\brate your|years|favou?rite|\bbest\b|primary|\bmain\b|strongest|\bmost\b|preferred|\blevel\b|how (proficient|experienced|comfortable|much|long)/,
+        kinds: ['text', 'textarea', 'select', 'radio', 'checkboxes', 'combo', 'combobox'],
+        not: /\brate your|\brank your\b|years|favou?rite|\bbest\b|primary|\bmain\b|strongest|\bmost\b|preferred|\blevel\b|how (proficient|experienced|comfortable|much|long)/,
       },
     ),
     // Not "Please disclose whether AI tools were used…" or "…which teams may be the best fit based on your skill set
     // … anything else you'd like to note".
     // Nor an essay that mentions them ("Describe a product you built… the tech stack used", "What unique skills would
     // you bring?") or a kind of them the list doesn't say ("What are some AI specific technologies…?"): the AI's.
-    R('skills', /\bskills?\b|technologies|tech(nical)? stack|competenc|expertise|\btools\b|proficienc(y|ies)/, {
-      not: /\bwhy\b|\bgood fit\b|\bhope to (develop|gain|learn|build)\b|\bwords? (minimum|maximum|limit|max)\b|language|\bdo you\b|have you|rate your|years|\blevel\b|how (proficient|experienced|comfortable|much|long)|\bwhether\b|\bdisclose\b|\bai tools\b|\banything else\b|\bfeel free\b|\bbest fit\b|^(describe|tell (us|me)|explain|share|walk us through|give (us )?an example)\b|\bwould you bring\b|\bunique\b|\byou (built|developed|created|designed|made)\b|\b(ai|ml|machine learning|cloud|web|mobile|front ?end|back ?end|devops|security)( specific)? (technologies|tools|skills)\b/,
+    // Nor Ashby Notion's numeric rating "rank your proficiency in Swift from 1 - 10", Lever Veeva's "Which part of the
+    // tech stack are you most interested in", or Wikipedia's nav checkbox "Tools".
+    R('skills', /\bskills?\b|technologies|tech(nical|nology)? stack|competenc|expertise|\btools\b|proficienc(y|ies)/, {
+      kinds: ['text', 'textarea', 'select', 'radio', 'checkboxes', 'combo', 'combobox'],
+      not: /\bwhy\b|\bgood fit\b|\bhope to (develop|gain|learn|build)\b|\bwords? (minimum|maximum|limit|max)\b|language|\bdo you\b|have you|rate your|\brank your\b|\bfrom 1\b|\bscale of\b|\bmost interested\b|\bwhich part\b|years|\blevel\b|how (proficient|experienced|comfortable|much|long)|\bwhether\b|\bdisclose\b|\bai tools\b|\banything else\b|\bfeel free\b|\bbest fit\b|^(describe|tell (us|me)|explain|share|walk us through|give (us )?an example)\b|\bwould you bring\b|\bunique\b|\byou (built|developed|created|designed|made)\b|\b(ai|ml|machine learning|cloud|web|mobile|front ?end|back ?end|devops|security)( specific)? (technologies|tools|skills)\b/,
     }),
     // One entry of a form's languages (Workday's "Languages 1", one per "Add"): its "Language", its "I am fluent in this
     // language." and how well each of Reading, Speaking, Writing… goes. A lone "Languages" question is the next rule's.
@@ -1264,12 +1456,16 @@
     'street-address': ['address.street'], 'address-line1': ['address.line1'], 'address-line2': ['address.line2'],
     'address-level2': ['address.city'], 'address-level1': ['address.state'],
     country: ['address.country'], 'country-name': ['address.country'], 'postal-code': ['address.postalCode'],
-    'cc-name': ['cc.name'], 'cc-number': ['cc.number'], 'cc-exp': ['cc.exp'],
+    'cc-name': ['cc.name'], 'cc-given-name': ['cc.name', 'first'], 'cc-additional-name': ['cc.name', 'middle'],
+    'cc-family-name': ['cc.name', 'last'], 'cc-number': ['cc.number'], 'cc-exp': ['cc.exp'],
     'cc-exp-month': ['cc.exp', 'month'], 'cc-exp-year': ['cc.exp', 'year'], 'cc-csc': ['cc.cvc'], 'cc-type': ['cc.type'],
     bday: ['dob'], 'bday-day': ['dob', 'day'], 'bday-month': ['dob', 'month'], 'bday-year': ['dob', 'year'],
     sex: ['eeo.gender'], url: ['links.website'],
     tel: ['phone'], 'tel-national': ['phone.national'], 'tel-country-code': ['phone.countryCode'],
+    'tel-area-code': ['phone', 'area'], 'tel-local': ['phone', 'local'],
+    'tel-local-prefix': ['phone', 'localPrefix'], 'tel-local-suffix': ['phone', 'localSuffix'],
+    'tel-extension': ['contact.other'],
   };
 
-  Object.assign(P, { AUTOCOMPLETE, RULES, isAcknowledgement, isOptIn });
+  Object.assign(P, { AUTOCOMPLETE, CARD_HOST_RE, RULES, hasCardHint, isAcknowledgement, isOptIn });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
