@@ -641,72 +641,85 @@ function hostOf(url) {
 function normalizeLearn(r, tabUrl) {
   const fallbackHost = hostOf(tabUrl);
   const hasBuckets = Array.isArray(r.profileFill) || Array.isArray(r.profileUpdate) || Array.isArray(r.customAnswers);
-  if (hasBuckets) {
-    return {
-      profileFill: (r.profileFill || []).map((x) => ({
-        bucket: 'fill',
-        path: x.path,
-        label: x.label || x.question || x.path,
-        value: x.value,
-        checked: true,
-      })),
-      profileUpdate: (r.profileUpdate || []).map((x) => ({
-        bucket: 'update',
-        path: x.path,
-        label: x.label || x.question || x.path,
-        oldValue: x.oldValue || '',
-        value: x.value,
-        checked: false,
-      })),
-      customAnswers: (r.customAnswers || []).map((x) => ({
-        bucket: 'custom',
-        question: x.question,
-        answer: x.answer != null ? x.answer : x.value,
-        host: x.host || fallbackHost,
-        kind: x.kind || 'text',
-        scope: x.suggestedScope === 'host' && (x.host || fallbackHost) ? 'host' : 'any',
-        replaces: x.replaces || null,
-        checked: x.checked !== false,
-      })),
-      skippedSensitive: Number(r.skippedSensitive) || 0,
-    };
-  }
-  const profileFill = [];
-  const profileUpdate = [];
-  const customAnswers = [];
-  for (const s of r.suggestions || r.items || []) {
-    if (s.kind === 'profile') {
-      if (s.oldValue)
-        profileUpdate.push({
-          bucket: 'update',
-          path: s.path,
-          label: s.label || s.question || s.path,
-          oldValue: s.oldValue,
-          value: s.value,
-          checked: false,
-        });
-      else
-        profileFill.push({
+  const out = hasBuckets
+    ? {
+        profileFill: (r.profileFill || []).map((x) => ({
           bucket: 'fill',
-          path: s.path,
-          label: s.label || s.question || s.path,
-          value: s.value,
+          path: x.path,
+          label: x.label || x.question || x.path,
+          value: x.value,
           checked: true,
-        });
-    } else {
-      customAnswers.push({
-        bucket: 'custom',
-        question: s.question,
-        answer: s.answer != null ? s.answer : s.value,
-        host: s.host || fallbackHost,
-        kind: s.kind || 'text',
-        scope: s.suggestedScope === 'host' && (s.host || fallbackHost) ? 'host' : 'any',
-        replaces: s.replaces || null,
-        checked: s.checked !== false,
-      });
-    }
+        })),
+        profileUpdate: (r.profileUpdate || []).map((x) => ({
+          bucket: 'update',
+          path: x.path,
+          label: x.label || x.question || x.path,
+          oldValue: x.oldValue || '',
+          value: x.value,
+          checked: false,
+        })),
+        customAnswers: (r.customAnswers || []).map((x) => ({
+          bucket: 'custom',
+          question: x.question,
+          answer: x.answer != null ? x.answer : x.value,
+          host: x.host || fallbackHost,
+          kind: x.kind || 'text',
+          scope: x.suggestedScope === 'host' && (x.host || fallbackHost) ? 'host' : 'any',
+          replaces: x.replaces || null,
+          checked: x.checked !== false,
+        })),
+        skippedSensitive: Number(r.skippedSensitive) || 0,
+      }
+    : (() => {
+        const profileFill = [];
+        const profileUpdate = [];
+        const customAnswers = [];
+        for (const s of r.suggestions || r.items || []) {
+          if (s.kind === 'profile') {
+            if (s.oldValue)
+              profileUpdate.push({
+                bucket: 'update',
+                path: s.path,
+                label: s.label || s.question || s.path,
+                oldValue: s.oldValue,
+                value: s.value,
+                checked: false,
+              });
+            else
+              profileFill.push({
+                bucket: 'fill',
+                path: s.path,
+                label: s.label || s.question || s.path,
+                value: s.value,
+                checked: true,
+              });
+          } else {
+            customAnswers.push({
+              bucket: 'custom',
+              question: s.question,
+              answer: s.answer != null ? s.answer : s.value,
+              host: s.host || fallbackHost,
+              kind: s.kind || 'text',
+              scope: s.suggestedScope === 'host' && (s.host || fallbackHost) ? 'host' : 'any',
+              replaces: s.replaces || null,
+              checked: s.checked !== false,
+            });
+          }
+        }
+        return { profileFill, profileUpdate, customAnswers, skippedSensitive: Number(r.skippedSensitive) || 0 };
+      })();
+  // When the person explicitly clicked Learn with only one short host-scoped answer on the page, pre-tick it
+  // (still scoped to this site) so "Save selected" works in one click; multi-item sheets and long essays stay unticked.
+  if (
+    !out.profileFill.length &&
+    !out.profileUpdate.length &&
+    out.customAnswers.length === 1 &&
+    !out.customAnswers[0].checked &&
+    String(out.customAnswers[0].answer || '').trim().length <= 160
+  ) {
+    out.customAnswers[0].checked = true;
   }
-  return { profileFill, profileUpdate, customAnswers, skippedSensitive: Number(r.skippedSensitive) || 0 };
+  return out;
 }
 
 async function learn() {
