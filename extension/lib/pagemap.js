@@ -111,6 +111,7 @@
   }
 
   const COUNT_KEYS = ['fields', 'required', 'filled', 'invalid', 'actions', 'textBlocks', 'textChars', 'textElided'];
+  const FORM_KIND_RANK = { job: 5, checkout: 4, account: 3, questionnaire: 2, general: 1 };
   // Chromium hands a frame's map over with its keys sorted: the ones a reader looks for first go first again.
   // prettier-ignore
   const KEYS = [
@@ -164,6 +165,7 @@
       title: '',
       lang: '',
       host: '',
+      formKind: null,
       platform: null,
       widgets: {},
       progress: null,
@@ -194,6 +196,7 @@
         placed: f === top || !!parent,
         outline: renumber(f.outline, refs),
       };
+      if (f.formKind) frame.formKind = f.formKind;
       if (f.viewport) frame.viewport = f.viewport;
       const problem = f.problem || f.error || f.skipped;
       if (problem) frame.problem = String(problem);
@@ -204,6 +207,8 @@
       out.actions.push(...(f.actions || []).map(local));
       out.iframes.push(...(f.iframes || []).map(local));
       if (!out.platform) out.platform = f.platform || platformOf(f.url);
+      if (f.formKind && (FORM_KIND_RANK[f.formKind] || 0) > (FORM_KIND_RANK[out.formKind] || 0))
+        out.formKind = f.formKind;
       for (const [name, n] of Object.entries(f.widgets || {})) widgets[name] = (widgets[name] || 0) + n;
       if (!out.progress && f.progress) out.progress = Object.assign({ frame: index }, f.progress);
       for (const text of f.alerts || []) {

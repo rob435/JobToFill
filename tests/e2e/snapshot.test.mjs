@@ -323,3 +323,98 @@ test(
     await Promise.all([popup.close(), page.close()]);
   },
 );
+
+test('card PANs, CVCs, billing address and extended profile fields are redacted from snapshots and page maps', async () => {
+  const original = await h.profile();
+  await h.bg(async () => {
+    const { profile } = await globalThis.JTF.store.getActive();
+    profile.personal = {
+      ...profile.personal,
+      username: 'ada_engine_handle',
+      displayName: 'Countess Lovelace',
+      organization: 'Analytical Foundry Ltd',
+    };
+    profile.billing = {
+      sameAsShipping: false,
+      line1: '77 Billing Terrace',
+      line2: 'Suite 4B',
+      city: 'Oakland',
+      state: 'California',
+      postalCode: '94607',
+      country: 'United States',
+    };
+    await globalThis.JTF.store.saveProfile(profile);
+    await globalThis.JTF.passwords.update((d) => {
+      d.cards = [
+        {
+          id: 'snap-visa',
+          label: 'Visa',
+          name: 'Ada Lovelace',
+          number: '4532015112830366',
+          expMonth: '09',
+          expYear: '2029',
+          cvc: '739',
+          billingPostalCode: '10019',
+        },
+        {
+          id: 'snap-amex',
+          label: 'Amex',
+          name: 'Ada Lovelace',
+          number: '378282246310005',
+          expMonth: '04',
+          expYear: '2030',
+          cvc: '8431',
+          billingPostalCode: '10020',
+        },
+      ];
+    });
+  });
+
+  const page = await h.open('convergence.html?mode=checkout');
+  try {
+    await h.fill(page);
+    await page.$eval('#checkout-form', (form) => {
+      const box = document.createElement('div');
+      box.id = 'payment-summary';
+      box.innerHTML = `<p>Card: 4532 0151 1283 0366 / 4532-0151-1283-0366 / 4532015112830366 (CVC: 739)</p>
+        <p>Amex: 3782 822463 10005 (Security code: 8431) Billing ZIP: 10019</p>
+        <p>Billing: 77 Billing Terrace, Suite 4B, Oakland 94607</p>
+        <p>Handle: ada_engine_handle — Countess Lovelace — Analytical Foundry Ltd</p>`;
+      form.before(box);
+    });
+    const html = await snapshot(page);
+    assertNoPersonalData(html);
+    assert.doesNotMatch(
+      html,
+      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|8431|CVC:\s*739/i,
+      'card numbers and CVCs redacted from snapshot',
+    );
+    assert.doesNotMatch(
+      html,
+      /77 Billing Terrace|Suite 4B|94607|10019|ada_engine_handle|Countess Lovelace|Analytical Foundry/i,
+      'billing address and extended profile fields redacted from snapshot',
+    );
+
+    const mapped = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+    assert.equal(mapped.error, undefined, mapped.error);
+    assert.equal(mapped.map.formKind, 'checkout', 'formKind surfaced on page map');
+    const serialized = JSON.stringify(mapped.map) + '\n' + mapped.text;
+    assertNoPersonalData(serialized);
+    assert.doesNotMatch(
+      serialized,
+      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|8431|CVC:\s*739/i,
+      'card numbers and CVCs redacted from page map',
+    );
+    assert.doesNotMatch(
+      serialized,
+      /77 Billing Terrace|Suite 4B|94607|10019|ada_engine_handle|Countess Lovelace|Analytical Foundry/i,
+      'billing address and extended profile fields redacted from page map',
+    );
+  } finally {
+    await h.bg(async (orig) => {
+      await globalThis.JTF.store.saveProfile(orig);
+      await globalThis.JTF.passwords.update((d) => (d.cards = []));
+    }, original);
+    await page.close();
+  }
+});

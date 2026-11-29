@@ -15,6 +15,85 @@
   const dom = () => JTF.dom;
   const A = () => JTF.accounts;
 
+  /* ----------------------------------------------------------- shadow DOM */
+
+  /** One step up the tree across open shadow roots and slots. */
+  const parentAcrossShadow = (n) =>
+    n ? n.assignedSlot || n.parentElement || (n.parentNode && n.parentNode.host) || null : null;
+
+  /** Like Element#closest(), crossing open shadow-root boundaries. */
+  function closestAcrossShadow(el, selector) {
+    for (let n = el; n; n = parentAcrossShadow(n)) if (n.nodeType === 1 && n.matches && n.matches(selector)) return n;
+    return null;
+  }
+
+  /** Like Node#contains(), crossing open shadow-root boundaries. */
+  function containsAcrossShadow(container, target) {
+    if (!container || !target) return false;
+    if (container.contains && container.contains(target)) return true;
+    for (let n = parentAcrossShadow(target); n; n = parentAcrossShadow(n)) if (n === container) return true;
+    return false;
+  }
+
+  /** Document order comparison that falls back to shadow hosts when nodes live in different roots. */
+  function isAfter(anchor, el) {
+    if (!anchor || !el) return false;
+    if (anchor.getRootNode() === el.getRootNode())
+      return !!(anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const hostOf = (n) => {
+      let cur = n;
+      while (cur && cur.getRootNode() !== document) {
+        const r = cur.getRootNode();
+        if (!r || !r.host) break;
+        cur = r.host;
+      }
+      return cur;
+    };
+    const a = hostOf(anchor);
+    const b = hostOf(el);
+    return !!(
+      a &&
+      b &&
+      a !== b &&
+      a.getRootNode() === b.getRootNode() &&
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+    );
+  }
+
+  /** Every open shadow root reachable from `rootNode` (skipping JobToFill's own UI). */
+  function allRoots(rootNode) {
+    const start = rootNode || document;
+    const roots = [start];
+    const scanRoot = (r) => {
+      if (r.shadowRoot) {
+        roots.push(r.shadowRoot);
+        scanRoot(r.shadowRoot);
+      }
+      const doc = r.ownerDocument || r;
+      if (!doc || !doc.createTreeWalker) return;
+      const walker = doc.createTreeWalker(r, NodeFilter.SHOW_ELEMENT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.hasAttribute && n.hasAttribute('data-jtf-ui')) continue;
+        if (n.shadowRoot) {
+          roots.push(n.shadowRoot);
+          scanRoot(n.shadowRoot);
+        }
+      }
+    };
+    scanRoot(start);
+    return roots;
+  }
+
+  /** querySelectorAll across `rootNode` and any open shadow roots inside it. */
+  function queryAllDeep(rootNode, selector) {
+    const out = [];
+    for (const r of allRoots(rootNode)) {
+      if (!r.querySelectorAll) continue;
+      for (const el of r.querySelectorAll(selector)) out.push(el);
+    }
+    return out;
+  }
+
   /* -------------------------------------------------------------- CAPTCHAs */
 
   // CAPTCHA widgets, and the hidden field each fills in once the person has solved it. SuccessFactors renders
@@ -72,7 +151,7 @@
 
   /** Is this control part of a CAPTCHA (never filled or clicked)? */
   function inCaptcha(el) {
-    return !!el && (!!el.closest(CAPTCHA_BOX) || captchaAnswerBox(el));
+    return !!el && (!!closestAcrossShadow(el, CAPTCHA_BOX) || captchaAnswerBox(el));
   }
 
   /**
@@ -81,18 +160,18 @@
    */
   function captcha(doc) {
     doc = doc || document;
-    const frames = Array.from(doc.querySelectorAll('iframe'));
+    const frames = queryAllDeep(doc, 'iframe');
     for (const c of CAPTCHAS) {
       const widget =
         frames.some((f) => c.frame.test(f.src || '') && !/[?&]size=invisible\b/.test(f.src) && shown(f)) ||
-        Array.from(doc.querySelectorAll(c.box)).some(
+        queryAllDeep(doc, c.box).some(
           (b) => b.getAttribute('data-size') !== 'invisible' && !b.classList.contains('grecaptcha-badge') && shown(b),
         );
       if (!widget) continue;
-      const tokens = c.token ? Array.from(doc.querySelectorAll(c.token)) : [];
+      const tokens = c.token ? queryAllDeep(doc, c.token) : [];
       return { kind: c.kind, solved: tokens.some((t) => String(t.value || '').trim()), detectable: tokens.length > 0 };
     }
-    const box = Array.from(doc.querySelectorAll('input')).find((el) => captchaAnswerBox(el) && shown(el));
+    const box = queryAllDeep(doc, 'input').find((el) => captchaAnswerBox(el) && shown(el));
     if (box) return { kind: 'image', solved: box.value.trim().length >= 3, detectable: true };
     return null;
   }
@@ -116,7 +195,7 @@
       shown(el) &&
       !el.disabled &&
       el.getAttribute('aria-disabled') !== 'true' &&
-      !el.closest('[data-jtf-ui]') &&
+      !closestAcrossShadow(el, '[data-jtf-ui]') &&
       !inCaptcha(el) &&
       // A link that only runs script is fine; one that leaves for another site is not a sign-in control.
       !(
@@ -133,9 +212,9 @@
     return site(host) === site(location.hostname);
   }
 
-  /** Every visible control a person could click, with what it would do. */
+  /** Every visible control a person could click (including inside open shadow roots), with what it would do. */
   function controls(doc) {
-    return Array.from((doc || document).querySelectorAll(CLICKABLE))
+    return queryAllDeep(doc || document, CLICKABLE)
       .filter(usableControl)
       .map((el) => ({ el, text: controlText(el), intent: A().intent(controlText(el)) }))
       .filter((c) => c.text);
@@ -151,18 +230,23 @@
    */
   function requiredRows(doc) {
     const out = [];
-    for (const label of (doc || document).querySelectorAll('label')) {
-      if (!shown(label) || label.closest('[data-jtf-ui]')) continue;
+    for (const label of queryAllDeep(doc || document, 'label')) {
+      if (!shown(label) || closestAcrossShadow(label, '[data-jtf-ui]')) continue;
       const marked =
         /\*/.test(label.textContent) ||
         /^required$/i.test(label.getAttribute('title') || '') ||
         !!label.querySelector('.required');
       if (!marked) continue;
-      const target = label.htmlFor ? label.ownerDocument.getElementById(label.htmlFor) : null;
+      const rootNode = label.getRootNode();
+      const target = label.htmlFor
+        ? (rootNode.getElementById && rootNode.getElementById(label.htmlFor)) ||
+          label.ownerDocument.getElementById(label.htmlFor)
+        : null;
       if (target && /^(input|select|textarea)$/.test(target.localName) && target.type !== 'hidden') continue;
       const row =
-        label.closest('tr, li, .form-group, fieldset') || (label.parentElement && label.parentElement.parentElement);
-      const hidden = row ? Array.from(row.querySelectorAll('input[type="hidden"]')) : [];
+        closestAcrossShadow(label, 'tr, li, .form-group, fieldset') ||
+        (label.parentElement && label.parentElement.parentElement);
+      const hidden = row ? queryAllDeep(row, 'input[type="hidden"]') : [];
       if (!hidden.length) continue;
       const text = U.cleanLabel(dom().textOf(label), 80);
       out.push({
@@ -176,13 +260,15 @@
 
   /** Visible error and notice texts (a validation message, "An account with this email already exists"). */
   function messages(doc, selector) {
-    const els = Array.from((doc || document).querySelectorAll(selector)).filter(
+    const els = queryAllDeep(doc || document, selector).filter(
       (el) =>
-        shown(el) && !el.closest('[data-jtf-ui]') && !el.querySelector('input:not([type="hidden"]), select, textarea'),
+        shown(el) &&
+        !closestAcrossShadow(el, '[data-jtf-ui]') &&
+        !el.querySelector('input:not([type="hidden"]), select, textarea'),
     );
     const texts = [];
     for (const el of els) {
-      if (els.some((o) => o !== el && el.contains(o))) continue;
+      if (els.some((o) => o !== el && containsAcrossShadow(el, o))) continue;
       const t = U.cleanLabel(dom().textOf(el), 300);
       if (t.length >= 3 && !texts.includes(t)) texts.push(t);
     }
@@ -200,6 +286,77 @@
   const PAGE_CHROME =
     'header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"], [role="search"]';
 
+  // Defensive checkout-submission verbs (mirrors Contract 6 in lib/account.js even before W4 merges).
+  const CHECKOUT_SUBMIT =
+    /\b(pay now|pay \$?\d|place (your )?order|complete (purchase|order)|buy now|confirm (and|&) pay|submit order|authori[sz]e payment|proceed to checkout)\b|^checkout$/;
+  const isCheckoutSubmit = (text) => CHECKOUT_SUBMIT.test(U.normalize(text).slice(0, 80));
+
+  // Clues that a sign-in or sign-up page belongs to a job portal (never everyday e-commerce or SaaS sites).
+  const JOB_PORTAL_URL =
+    /\b(careers?|jobs?|recruit\w*|talent|hiring|apply|application|candidate|applicant|workday|myworkday|successfactors|sapsf|icims|taleo|oraclecloud|greenhouse|lever\.co|ashby|smartrecruiters|workable|teamtailor|recruitee|jobvite|bamboohr|breezy|pinpoint|eightfold|avature|phenom|paylocity|dayforce|ultipro|rippling)\b/i;
+  const JOB_PORTAL_TEXT =
+    /\b(careers?|career opportunities|candidate(?: account| portal| profile)?|applicant(?: account| portal| profile)?|job ?seeker|recruitment|recruiting|talent (?:network|community|portal)|(?:sign|log) ?in to apply|apply (?:for|at|to)\b|job application|workday|hiring portal)\b/i;
+  const ATS_DOM =
+    '[data-automation-id="signInContent"], [data-automation-id="signInFormo"], [data-automation-id="applyFlowPage"], [data-automation-id^="formField-"], [data-careersite-propertyid], input[name="career_company"], #grnhse_app, [class*="ashby-"], [class*="iCIMS_"], .rcmFieldLabel, .jv-page-body, [data-ui="application-form"]';
+  const CHECKOUT_TEXT =
+    /\b(checkout|shipping address|billing address|payment (?:method|details|information)|delivery address|order summary|place (?:your )?order|pay now)\b/i;
+  const QUESTIONNAIRE_HOST =
+    /(^|\.)(docs\.google\.com|typeform\.com|tally\.so|forms\.office\.com|forms\.cloud\.microsoft|jotform\.com|surveymonkey\.com|airtable\.com|formstack\.com|wufoo\.com|paperform\.co|cognitoforms\.com|qualtrics\.com)$/i;
+
+  /**
+   * Five-way form classification: 'job' | 'checkout' | 'account' | 'questionnaire' | 'general'.
+   * Uses matcher.plan()'s context.formKind (Contract 1) when present, with a deterministic fallback.
+   */
+  function formKindOf(scan, opts) {
+    const { fields = [], results = [], context = {} } = scan || {};
+    if (context && context.formKind) return context.formKind;
+    const F = JTF.fields;
+    const types = results.map((r) => (r && r.type) || null);
+    if (
+      (context && context.jobContext) ||
+      types.some((t) => t && F.JOB_TYPES.test(t)) ||
+      byAddress(fields, types, opts) ||
+      JTF.fill.uploadTriggers(document).length > 0
+    )
+      return 'job';
+    const hasCard = types.some((t) => t && (/^cc\./.test(t) || t === 'billing.sameAsShipping'));
+    const addrCount = types.filter((t) => t && /^(address\.|billing\.|name\.|email$|phone)/.test(t)).length;
+    if (
+      (context && context.checkoutContext) ||
+      hasCard ||
+      (addrCount >= 2 && CHECKOUT_TEXT.test(`${document.title} ${headings()}`))
+    )
+      return 'checkout';
+    const acctCount = types.filter((t) => t && /^(account\.|otp$)/.test(t)).length;
+    const nonAcct = fields.length - acctCount;
+    if ((context && (context.accountContext || context.signup)) || (acctCount > 0 && nonAcct <= 3)) return 'account';
+    const host = location.hostname || '';
+    const isFormBuilder =
+      QUESTIONNAIRE_HOST.test(host) && (!/docs\.google\.com$/i.test(host) || /\/forms\//i.test(location.pathname));
+    const unknownFields = fields.filter(
+      (f, i) =>
+        (!types[i] || types[i] === 'custom') &&
+        /^(text|textarea|radio|checkboxes|select|combo|combobox)$/.test(f.kind) &&
+        !closestAcrossShadow(f.el, PAGE_CHROME),
+    );
+    if ((context && context.questionnaireContext) || isFormBuilder || unknownFields.length >= 2) return 'questionnaire';
+    return 'general';
+  }
+
+  /** Does this sign-in / sign-up page belong to a job portal (eligible for automatic accountFlow clicks)? */
+  function isJobPortal(out, opts) {
+    if (out.formKind === 'checkout') return false;
+    if (out.portal || out.system) return true;
+    const hosts = (opts && opts.applicationHosts) || [];
+    if (hosts.includes(location.hostname)) return true;
+    if (JTF.jobpage && JTF.jobpage.ats && JTF.jobpage.ats(location.href).name) return true;
+    if (JOB_PORTAL_URL.test(location.href)) return true;
+    if (document.querySelector(ATS_DOM)) return true;
+    return JOB_PORTAL_TEXT.test(
+      [document.title, headings(), out.submit, out.toSignup, out.toSignin].filter(Boolean).join(' '),
+    );
+  }
+
   /**
    * A step of an application whose address says so (`opts.applicationHosts`, from the frames' addresses: iCIMS's
    * …/questions) but none of whose questions the rules know: "Please select your level of experience or exposure to
@@ -209,12 +366,16 @@
    */
   function byAddress(fields, types, opts) {
     const hosts = (opts && opts.applicationHosts) || [];
-    if (!hosts.includes(location.hostname) || types.some((t) => t && /^(account\.|email$|otp$)/.test(t))) return false;
+    const ownStage =
+      (JTF.jobpage && JTF.jobpage.ats && JTF.jobpage.ats(location.href).stage === 'application') ||
+      /\b(?:icims|myworkday|successfactors|oraclecloud)\b.*\/(?:questions|apply|application)\b/i.test(location.href);
+    if ((!hosts.includes(location.hostname) && !ownStage) || types.some((t) => t && /^(account\.|email$|otp$)/.test(t)))
+      return false;
     return fields.some(
       (f, i) =>
         !types[i] &&
         /^(select|radio|checkboxes|combo|combobox|text|textarea)$/.test(f.kind) &&
-        !f.el.closest(PAGE_CHROME) &&
+        !closestAcrossShadow(f.el, PAGE_CHROME) &&
         U.normalize(JTF.matcher.questionText(f.desc)).split(' ').length >= 4,
     );
   }
@@ -234,6 +395,8 @@
     const ignore = new Set((opts && opts.ignore) || []);
     const out = {
       kind: 'none',
+      formKind: 'general',
+      jobPortal: false,
       url: location.href,
       host: location.hostname,
       portal: A().portal(location.href, hints()),
@@ -257,6 +420,7 @@
       toEmail: '',
     };
     if (A().isCaptchaFrame(location.href)) return out;
+    out.formKind = formKindOf(scan, opts);
     const types = results.map((r) => (r && r.type) || null);
     const pick = (pred) => fields.map((f, i) => i).filter((i) => pred(types[i], fields[i]));
     const passwords = pick((t) => t === 'account.password');
@@ -275,6 +439,11 @@
       [...passwords, ...confirms].some((i) =>
         /\b(current|old|existing|temporary|previous)\b/.test(U.normalize(JTF.matcher.questionText(fields[i].desc))),
       ) || /\b(reset|change|update|forgot(ten)?|recover)\b.{0,20}\bpassword\b/i.test(`${document.title} ${headings()}`);
+    // Checkout forms (even with an optional "Create an account?" password box) are never auto-submitted as signups.
+    if (out.formKind === 'checkout') {
+      out.kind = 'none';
+      return out;
+    }
     // An upload tile without its file box yet (SuccessFactors' "Upload a Resume") is an application too.
     if (jobby.length || JTF.fill.uploadTriggers(document).length) out.kind = 'application';
     else if (changing) out.kind = 'none';
@@ -288,7 +457,7 @@
     } else {
       // No boxes yet, only ways in: "Sign in with Google", "Sign in with Apple", "Sign in with email" (Workday). The
       // wording is read first: only a page with such a button is looked at closer.
-      const candidates = Array.from(document.querySelectorAll(CLICKABLE));
+      const candidates = queryAllDeep(document, CLICKABLE);
       const email = candidates
         .filter((el) => A().intent(controlText(el)) === 'to-email' && usableControl(el))
         .map((el) => ({ el, text: controlText(el) }))[0];
@@ -297,6 +466,7 @@
         out.kind = 'chooser';
         out.pure = true;
         out.toEmail = email.text;
+        out.jobPortal = isJobPortal(out, opts);
         out.ready = true;
       }
       return out;
@@ -349,7 +519,7 @@
     // submit of a sign-in form beside it) leads back. Workday's is a <button> outside any form, after the form; the
     // header's "Sign In" before it opens a menu, so the ones after the form come first.
     const up = out.kind === 'login' ? all.find((x) => x.intent === 'to-signup' || x.intent === 'signup') : null;
-    const following = (x) => !!anchor && !!(anchor.el.compareDocumentPosition(x.el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const following = (x) => !!anchor && isAfter(anchor.el, x.el);
     const back =
       out.kind === 'signup'
         ? all
@@ -357,13 +527,14 @@
               (x) =>
                 x.intent === 'to-signin' ||
                 (x.intent === 'signin' &&
-                  (x.el.localName === 'a' || !form || !form.contains(x.el)) &&
+                  (x.el.localName === 'a' || !form || !containsAcrossShadow(form, x.el)) &&
                   !(x.el.matches(SUBMIT_TYPE) && x.el.form)),
             )
             .sort((a, b) => following(b) - following(a))[0]
         : null;
     out.toSignup = up ? up.text : '';
     out.toSignin = back ? back.text : '';
+    out.jobPortal = isJobPortal(out, opts);
     switches.set(out, { 'to-signup': up || null, 'to-signin': back || null });
     const codeFilled = out.kind !== 'verify' || codes.every(hasValue);
     out.ready =
@@ -380,7 +551,7 @@
     /\b(?:(?:sign|log) ?(?:in|on|up)|continue|connect)\b.*\b(?:google|apple|linked ?in|microsoft|facebook|indeed|git ?hub|twitter|yahoo|amazon)\b/i;
 
   const headings = () =>
-    Array.from(document.querySelectorAll('h1, h2, h3, [role="heading"]'))
+    queryAllDeep(document, 'h1, h2, h3, [role="heading"]')
       .filter(shown)
       .slice(0, 6)
       .map((h) => h.textContent)
@@ -402,10 +573,10 @@
     if (!anchor) return null;
     const want = kind === 'login' ? ['signin'] : kind === 'signup' ? ['signup'] : ['verify'];
     let scope = anchor.form || null;
-    for (let a = anchor.parentElement; !scope && a && a !== document.body; a = a.parentElement)
+    for (let a = parentAcrossShadow(anchor); !scope && a && a !== document.body; a = parentAcrossShadow(a))
       if (controls(a).some((c) => want.includes(c.intent))) scope = a;
     const list = controls(scope || document);
-    const after = (c) => !!(anchor.compareDocumentPosition(c.el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const after = (c) => isAfter(anchor, c.el);
     const rank = (c) => (after(c) ? 0 : 2) + (c.el.matches('a[href]') ? 1 : 0);
     const named = list.filter((c) => want.includes(c.intent)).sort((a, b) => rank(a) - rank(b));
     if (named.length) return named[0];
@@ -426,12 +597,19 @@
   function press(el, same) {
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'nearest' });
     const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
     const rootNode = el.getRootNode();
     const finder = rootNode.elementFromPoint ? rootNode : el.ownerDocument;
-    const top = finder.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    let top = finder.elementFromPoint(cx, cy);
+    while (top && top !== el && top.shadowRoot && top.shadowRoot.elementFromPoint) {
+      const deeper = top.shadowRoot.elementFromPoint(cx, cy);
+      if (!deeper || deeper === top) break;
+      top = deeper;
+    }
     let target = el;
-    if (top && top !== el && !el.contains(top)) {
-      const over = top.closest(CLICKABLE) || top;
+    if (top && top !== el && !containsAcrossShadow(el, top)) {
+      const over = closestAcrossShadow(top, CLICKABLE) || top;
       if (!(same || sameAccountControl)(over, el)) return { ok: false, reason: 'covered' };
       target = over;
     }
@@ -442,8 +620,8 @@
       composed: true,
       view,
       button: 0,
-      clientX: r.left + r.width / 2,
-      clientY: r.top + r.height / 2,
+      clientX: cx,
+      clientY: cy,
     };
     target.dispatchEvent(new view.PointerEvent('pointerdown', init));
     target.dispatchEvent(new view.MouseEvent('mousedown', init));
@@ -461,7 +639,7 @@
       said === 'only' &&
       ['signin', 'signup', 'verify'].includes(own) &&
       !!over.parentElement &&
-      over.parentElement.contains(el);
+      containsAcrossShadow(over.parentElement, el);
     return !!said && (said === own || filter);
   }
 
@@ -480,6 +658,7 @@
     const st = analyze(scan, opts);
     if (!st.pure || st.kind === 'application' || st.kind === 'none')
       return { refused: 'not a sign-in or sign-up page', state: st };
+    if (!st.jobPortal && !(opts && opts.allowNonJob)) return { refused: 'not a job portal', state: st };
     if (location.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname))
       return { refused: 'not a secure page', state: st };
     let target = null;
@@ -496,8 +675,9 @@
       target = controls(document).find((c) => c.intent === 'to-email' && c.text === st.toEmail) || null;
     }
     if (!target) return { refused: 'no such control', state: st };
-    // The last word: the wording must still pass, and never a denied one.
-    if (A().denied(target.text) || !A().intent(target.text)) return { refused: 'not an allowed control', state: st };
+    // The last word: the wording must still pass, and never a denied or checkout-submit one.
+    if (A().denied(target.text) || isCheckoutSubmit(target.text) || !A().intent(target.text))
+      return { refused: 'not an allowed control', state: st };
     const res = press(target.el);
     return res.ok ? { clicked: target.text, kind: st.kind, state: st } : { refused: res.reason, state: st };
   }
@@ -512,18 +692,18 @@
 
   /** Where a multi-step application is: { step, total, label } (as far as the page says), or null when it shows no steps. */
   function progress(doc) {
-    const current = Array.from(doc.querySelectorAll(CURRENT_STEP)).find(shown);
+    const current = queryAllDeep(doc, CURRENT_STEP).find(shown);
     if (current) {
       const label = U.cleanLabel(dom().textOf(current), 80);
       const m = label.match(STEP_OF);
       if (m) return { step: +m[1], total: +m[2], label };
-      const list = current.closest('ol, ul, [role="list"], [role="tablist"]');
+      const list = closestAcrossShadow(current, 'ol, ul, [role="list"], [role="tablist"]');
       const items = list ? Array.from(list.children).filter(shown) : [];
-      const i = items.findIndex((c) => c === current || c.contains(current));
+      const i = items.findIndex((c) => c === current || containsAcrossShadow(c, current));
       return i >= 0 ? { step: i + 1, total: items.length, label } : { label };
     }
-    for (const el of doc.querySelectorAll(STEP_TEXT)) {
-      if (!shown(el) || el.closest('[data-jtf-ui]')) continue;
+    for (const el of queryAllDeep(doc, STEP_TEXT)) {
+      if (!shown(el) || closestAcrossShadow(el, '[data-jtf-ui]')) continue;
       const text = [el.getAttribute('aria-valuetext'), dom().textOf(el)].filter(Boolean).join(' ').slice(0, 300);
       const m = text.match(STEP_OF);
       if (!m || +m[1] < 1 || +m[1] > +m[2]) continue;
@@ -583,24 +763,28 @@
   function nextControl(fields, steps) {
     const forward = controls(document).filter((c) => {
       const i = A().stepIntent(c.text);
-      return i === 'next' || (i === 'continue' && steps);
+      return !isCheckoutSubmit(c.text) && (i === 'next' || (i === 'continue' && steps));
     });
     const last = fields.length ? fields[fields.length - 1].el : null;
-    const after = (c) => !!last && !!(last.compareDocumentPosition(c.el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const after = (c) => !!last && isAfter(last, c.el);
     return forward.filter(after).pop() || forward[forward.length - 1] || null;
   }
 
   /**
-   * What stands between an application's step and its next, from a scan: { application, fields (how many), progress,
-   * next (the words of its "Next"), final (the page offers its submit, or is the last step: the person's), blockers
-   * (required fields still empty, the terms, a CAPTCHA), errors, ready, signature (tells the next step from this one) }.
+   * What stands between an application's step and its next, from a scan: { application, formKind, emptyRequiredCount,
+   * fields (how many), progress, next (the words of its "Next"), final (the page offers its submit, or is the last
+   * step: the person's), blockers (required fields still empty, the terms, a CAPTCHA), errors, ready, signature }.
    * `opts.applicationHosts`: the hosts whose pages are an application by their address (see byAddress).
    */
   function stepState(scan, opts) {
     const { fields, results } = scan;
     const st = progress(document);
+    const formKind = formKindOf(scan, opts);
+    const emptyRequiredCount = fields.filter((f) => isRequired(f) && !inCaptcha(f.el) && !JTF.fill.hasValue(f)).length;
     const out = {
-      application: analyze(scan, opts).kind === 'application',
+      application: formKind !== 'checkout' && analyze(scan, opts).kind === 'application',
+      formKind,
+      emptyRequiredCount,
       fields: fields.length,
       progress: st,
       next: '',
@@ -616,8 +800,10 @@
     };
     // Also on a step without questions, Workday's Review ("Submit"): the background takes it for the last step only on
     // the way through the steps before it.
-    out.final = controls(document).some((c) => A().submits(c.text)) || (!!st && st.total > 1 && st.step === st.total);
-    if (!out.application) return out;
+    out.final =
+      controls(document).some((c) => A().submits(c.text) || isCheckoutSubmit(c.text)) ||
+      (!!st && st.total > 1 && st.step === st.total);
+    if (!out.application || formKind === 'checkout') return out;
     const next = nextControl(fields, !!st);
     out.next = next ? next.text : '';
     const label = (f) => U.cleanLabel(JTF.matcher.questionText(f.desc), 60) || f.kind;
@@ -638,12 +824,18 @@
    */
   function advance(scan, label, opts) {
     const st = stepState(scan, opts);
+    if (st.formKind === 'checkout') return { refused: 'checkout form', state: st };
     if (!st.application) return { refused: 'not an application', state: st };
     if (!st.ready || st.next !== label) return { refused: 'not ready', state: st };
     const target = nextControl(scan.fields, !!st.progress);
     if (!target || target.text !== label) return { refused: 'no such control', state: st };
     // The last word: the wording must still pass, and never one that sends.
-    if (A().denied(target.text) || A().submits(target.text) || !A().stepIntent(target.text))
+    if (
+      A().denied(target.text) ||
+      A().submits(target.text) ||
+      isCheckoutSubmit(target.text) ||
+      !A().stepIntent(target.text)
+    )
       return { refused: 'not an allowed control', state: st };
     const res = press(target.el, sameStepControl);
     return res.ok ? { clicked: target.text, state: st } : { refused: res.reason, state: st };
@@ -658,7 +850,7 @@
   const SECTION_HEADING = 'h1, h2, h3, h4, h5, h6, [role="heading"], legend';
   const DIALOGS = '[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]';
   // Only those showing: a page keeps hidden ones ready (a cookie panel, the dialog an "Add" opens).
-  const shownDialogs = () => Array.from(document.querySelectorAll(DIALOGS)).filter(shown);
+  const shownDialogs = () => queryAllDeep(document, DIALOGS).filter(shown);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   /**
@@ -669,11 +861,11 @@
     const others = Object.keys(ENTRY_SECTIONS)
       .filter((k) => k !== kind)
       .map((k) => ENTRY_SECTIONS[k]);
-    for (const h of document.querySelectorAll(SECTION_HEADING)) {
+    for (const h of queryAllDeep(document, SECTION_HEADING)) {
       if (!shown(h) || !ENTRY_SECTIONS[kind].test(U.normalize(dom().textOf(h)))) continue;
-      for (let a = h.parentElement, i = 0; a && a !== document.body && i < 4; a = a.parentElement, i++) {
+      for (let a = parentAcrossShadow(h), i = 0; a && a !== document.body && i < 4; a = parentAcrossShadow(a), i++) {
         // Never as far as the page around this section and another.
-        const heads = Array.from(a.querySelectorAll(SECTION_HEADING)).filter(shown);
+        const heads = queryAllDeep(a, SECTION_HEADING).filter(shown);
         if (heads.some((x) => others.some((re) => re.test(U.normalize(dom().textOf(x)))))) break;
         if (controls(a).some((c) => A().stepIntent(c.text) === 'add')) return { el: a };
       }
@@ -686,7 +878,8 @@
     const seen = new Set();
     scan.fields.forEach((f, i) => {
       const r = scan.results[i];
-      if (section.el.contains(f.el) && r && r.type && r.type.startsWith(kind + '.')) seen.add(r.index || 0);
+      if (containsAcrossShadow(section.el, f.el) && r && r.type && r.type.startsWith(kind + '.'))
+        seen.add(r.index || 0);
     });
     return seen.size;
   }
@@ -800,6 +993,11 @@
     waiting: () => !!waiter,
     captcha,
     inCaptcha,
+    formKindOf,
+    queryAllDeep,
+    parentAcrossShadow,
+    closestAcrossShadow,
+    containsAcrossShadow,
     portal: () => A().portal(location.href, hints()),
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -41,37 +41,80 @@
 
   const TEXTY = new Set(['', 'text', 'tel', 'number', 'password', 'search']);
 
+  /** One step up the tree across open shadow roots and slots. */
+  const parentAcrossShadow = (n) =>
+    n ? n.assignedSlot || n.parentElement || (n.parentNode && n.parentNode.host) || null : null;
+
+  /** Like Node#contains(), crossing open shadow roots. */
+  function containsAcrossShadow(box, el) {
+    if (!box || !el) return false;
+    if (box.contains && box.contains(el)) return true;
+    for (let n = parentAcrossShadow(el); n; n = parentAcrossShadow(n)) if (n === box) return true;
+    return false;
+  }
+
+  /** querySelectorAll across `rootNode` and any open shadow roots inside it. */
+  function queryAllDeep(rootNode, selector, out = []) {
+    const start = rootNode || document;
+    if (!start || !start.querySelectorAll) return out;
+    for (const el of start.querySelectorAll(selector)) out.push(el);
+    if (start.shadowRoot) queryAllDeep(start.shadowRoot, selector, out);
+    const doc = start.ownerDocument || start;
+    if (doc && doc.createTreeWalker) {
+      const walker = doc.createTreeWalker(start, NodeFilter.SHOW_ELEMENT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.hasAttribute && n.hasAttribute('data-jtf-ui')) continue;
+        if (n.shadowRoot) queryAllDeep(n.shadowRoot, selector, out);
+      }
+    }
+    return out;
+  }
+
+  /** Focused element, descending through open shadow roots. */
+  function deepActiveElement() {
+    let a = document.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    return a;
+  }
+
   function labelText(el) {
     const bits = [el.getAttribute('aria-label'), el.placeholder, el.title];
+    const rootNode = el.getRootNode();
     if (el.id) {
       try {
-        for (const l of document.querySelectorAll(`label[for="${CSS.escape(el.id)}"]`)) bits.push(l.textContent);
+        const sel = `label[for="${CSS.escape(el.id)}"]`;
+        for (const scope of rootNode && rootNode !== document ? [rootNode, document] : [document])
+          if (scope.querySelectorAll) for (const l of scope.querySelectorAll(sel)) bits.push(l.textContent);
       } catch (err) {
         /* odd id */
       }
     }
-    const wrap = el.closest('label');
-    if (wrap) bits.push(wrap.textContent);
+    for (let n = parentAcrossShadow(el); n; n = parentAcrossShadow(n)) {
+      if (n.localName === 'label') {
+        bits.push(n.textContent);
+        break;
+      }
+    }
     for (const id of (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)) {
-      const l = document.getElementById(id);
+      const l = (rootNode && rootNode.getElementById && rootNode.getElementById(id)) || document.getElementById(id);
       if (l) bits.push(l.textContent);
     }
     return bits.filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 300);
   }
 
-  /** Text around a box: the form or section it sits in, for "We sent a code to r***@gmail.com". */
+  /** Text around a box: the form or section it sits in, across shadow roots, for "We sent a code to r***@gmail.com". */
   function contextText(el) {
-    let node = el.parentElement;
-    for (let i = 0; node && i < 6; i++, node = node.parentElement) {
-      const t = (node.innerText || '').replace(/\s+/g, ' ');
+    let node = parentAcrossShadow(el);
+    for (let i = 0; node && i < 6; i++, node = parentAcrossShadow(node)) {
+      const t = (node.innerText || node.textContent || '').replace(/\s+/g, ' ');
       if (t.length > 40 || node.localName === 'form') return t.slice(0, 1500);
     }
     return '';
   }
 
-  /** The one-time code boxes on this page: { inputs: [el, …], length, numeric } or null. */
+  /** The one-time code boxes on this page (including inside open shadow roots): { inputs, length, numeric } or null. */
   function findTarget() {
-    const inputs = [...document.querySelectorAll('input')].filter(
+    const inputs = queryAllDeep(document, 'input').filter(
       (el) => TEXTY.has((el.getAttribute('type') || '').toLowerCase()) && !state.done.has(el) && visible(el),
     );
     if (!inputs.length) return null;
@@ -85,14 +128,14 @@
     });
     const groups = new Map();
     for (const el of singles) {
-      let p = el.parentElement;
-      for (let i = 0; p && i < 3; i++, p = p.parentElement) {
-        const count = singles.filter((x) => p.contains(x)).length;
+      let p = parentAcrossShadow(el);
+      for (let i = 0; p && i < 4; i++, p = parentAcrossShadow(p)) {
+        const count = singles.filter((x) => containsAcrossShadow(p, x)).length;
         if (count >= 4) {
           if (!groups.has(p))
             groups.set(
               p,
-              singles.filter((x) => p.contains(x)),
+              singles.filter((x) => containsAcrossShadow(p, x)),
             );
           break;
         }
@@ -347,7 +390,7 @@
   const TEXT_EVERY = 4000;
   function check(options) {
     if (state.ended) return false;
-    const target = document.querySelector('input') && findTarget();
+    const target = findTarget();
     if (target) {
       pollForCode(target);
       return true;
@@ -372,7 +415,8 @@
   }
 
   const hasInput = (node) =>
-    node.nodeType === 1 && (node.localName === 'input' || (node.firstElementChild && !!node.querySelector('input')));
+    node.nodeType === 1 &&
+    (node.localName === 'input' || !!node.shadowRoot || (node.firstElementChild && !!node.querySelector('input')));
 
   function watch(options) {
     state.options = options || {};
@@ -410,7 +454,7 @@
    * once it holds it, false when it didn't take it, null when no box has the focus.
    */
   function fillFocused(code) {
-    const el = document.activeElement;
+    const el = deepActiveElement();
     if (!el || el.localName !== 'input') return null;
     const target = findTarget();
     if (target && target.inputs.includes(el)) return fillCode(target, code);
