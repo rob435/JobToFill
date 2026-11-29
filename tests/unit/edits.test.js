@@ -146,8 +146,9 @@ test('same() compares stored values, not object identity or key order', async ()
 
 test('everyday identity, delivery instructions and billing fields merge cleanly across concurrent edits', async () => {
   const { mergeEdits } = await edits();
+  // Legacy profile where `billing` was absent in `base`: concurrent additions on both sides combine cleanly.
   const base = stored();
-  // Even on an older profile where `billing` was absent in `base`, concurrent edits on both sides combine cleanly.
+  delete base.billing;
   const mine = structuredClone(base);
   mine.personal.username = 'ada_l';
   mine.personal.displayName = 'Ada';
@@ -165,16 +166,17 @@ test('everyday identity, delivery instructions and billing fields merge cleanly 
   assert.equal(out.address.deliveryInstructions, 'Leave with concierge');
   assert.deepEqual(out.billing, { sameAsShipping: false, line1: '10 Fleet Street', postalCode: 'EC4Y 1AA' });
 
-  // Re-ticking "same as shipping" keeps entered billing fields intact.
+  // Current profile with `billing` already present: key-by-key concurrent edits and re-ticking "same as shipping".
   const base2 = structuredClone(out);
   const mine2 = structuredClone(base2);
-  mine2.billing.sameAsShipping = true;
+  Object.assign(mine2.billing, { sameAsShipping: true, line2: 'Suite 4' });
   const theirs2 = structuredClone(base2);
-  theirs2.billing.city = 'London';
+  Object.assign(theirs2.billing, { city: 'London' });
   const out2 = mergeEdits(base2, mine2, theirs2);
   assert.deepEqual(out2.billing, {
     sameAsShipping: true,
     line1: '10 Fleet Street',
+    line2: 'Suite 4',
     postalCode: 'EC4Y 1AA',
     city: 'London',
   });
