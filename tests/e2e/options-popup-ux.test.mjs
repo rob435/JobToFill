@@ -423,24 +423,45 @@ test('popup Learn fallback saves host-scoped learned answers cleanly without sav
   const form = await h.open('greenhouse.html');
   const tabId = await h.tabId(form);
   await form.fill('#q_why', 'Fast deterministic form filling.');
+  // Temporarily hide jtf:save-learned (when present on the merged tree) so this genuinely exercises the local fallback.
+  await h.bg(() => {
+    const H = globalThis.JTFBackground.handlers;
+    globalThis.__savedSaveLearned = H['jtf:save-learned'];
+    delete H['jtf:save-learned'];
+  });
   const popup = await openExt(`popup/popup.html?tab=${tabId}`);
-  await popup.waitForSelector('#learn');
-  await popup.click('#learn');
-  await popup.waitForSelector('#learn-list li[data-bucket="custom"]');
-  const scopeBtn = popup.locator('#learn-list li[data-bucket="custom"] .learn-scope');
-  await scopeBtn.click();
-  assert.equal(await scopeBtn.textContent(), 'This site only');
-  await popup.click('#learn-save');
-  await popup.waitForSelector('#learn-empty:has-text("Saved")');
+  try {
+    await popup.waitForSelector('#learn');
+    await popup.click('#learn');
+    await popup.waitForSelector('#learn-list li[data-bucket="custom"]');
+    const scopeBtn = popup.locator('#learn-list li[data-bucket="custom"] .learn-scope');
+    const initial = await scopeBtn.textContent();
+    await scopeBtn.click();
+    const toggled = await scopeBtn.textContent();
+    assert.equal(toggled, initial === 'This site only' ? 'Any site' : 'This site only', 'scope button toggles cleanly');
+    if (toggled !== 'This site only') {
+      await scopeBtn.click();
+      assert.equal(await scopeBtn.textContent(), 'This site only');
+    }
+    const checkbox = popup.locator('#learn-list li[data-bucket="custom"] input[type="checkbox"]');
+    if (!(await checkbox.isChecked())) await checkbox.check();
+    await popup.click('#learn-save');
+    await popup.waitForSelector('#learn-empty:has-text("Saved")');
 
-  const p = await activeProfile();
-  const learned = p.customAnswers.find((a) => a.answer === 'Fast deterministic form filling.');
-  assert.ok(learned, 'saved via fallback');
-  assert.equal(learned.scope, 'host');
-  assert.ok(learned.host, 'captured tab hostname');
-  assert.equal(learned.matchMode, 'smart');
-  assert.equal(learned.source, 'learned');
-
+    const p = await activeProfile();
+    const learned = p.customAnswers.find((a) => a.answer === 'Fast deterministic form filling.');
+    assert.ok(learned, 'saved via fallback');
+    assert.equal(learned.scope, 'host');
+    assert.ok(learned.host, 'captured tab hostname');
+    assert.equal(learned.matchMode, 'smart');
+    assert.equal(learned.source, 'learned');
+  } finally {
+    await h.bg(() => {
+      if (globalThis.__savedSaveLearned)
+        globalThis.JTFBackground.handlers['jtf:save-learned'] = globalThis.__savedSaveLearned;
+      delete globalThis.__savedSaveLearned;
+    });
+    await Promise.all([form.close(), popup.close()]);
+  }
   assert.deepEqual(errors, []);
-  await Promise.all([form.close(), popup.close()]);
 });
