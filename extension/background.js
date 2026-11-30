@@ -36,6 +36,7 @@ if (typeof importScripts === 'function') {
     'lib/doctext.js',
     'lib/otp.js',
     'lib/nylas.js',
+    'lib/tracker.js',
     'lib/discover.js',
   );
 }
@@ -305,6 +306,21 @@ function initialApplicationHosts(tabUrl, also) {
   return [...hosts];
 }
 
+/**
+ * The hosts of a tab's frames whose address is a job application's (iCIMS's …/questions?in_iframe=1, Workday's
+ * …/apply), and `also` (the step before's, when auto-advance or Apply for me moved on from it): a step there holding
+ * nothing but the employer's own questions is still part of the application, and those questions are the AI's.
+ */
+async function applicationHosts(tabId, also) {
+  const frames = await execute(tabId, undefined, { func: () => location.href }).catch(() => []);
+  const hosts = new Set(also || []);
+  for (const f of frames) {
+    const url = typeof f.result === 'string' ? f.result : '';
+    if (url && jobpage.ats(url).stage === 'application') hosts.add(new URL(url).hostname);
+  }
+  return [...hosts];
+}
+
 // Form kinds ordered by priority when merging multiple frames in one tab.
 const FORM_KIND_ORDER = ['job', 'checkout', 'account', 'questionnaire', 'general'];
 function pickFormKind(frames) {
@@ -314,11 +330,14 @@ function pickFormKind(frames) {
 }
 
 /** Can the AI answer leftover questions on this formKind under these settings? Never on checkout or account. */
-function aiAllowedForKind(formKind, settings) {
+function aiAllowedForKind(formKind, settings, anyForm = false) {
   const kind = formKind || 'job';
   if (kind === 'checkout' || kind === 'account') return { ok: false, reason: 'blocked-form-kind' };
-  if ((kind === 'questionnaire' || kind === 'general') && !(settings && settings.aiQuestionnaires === true))
+  if (kind === 'questionnaire' || kind === 'general') {
+    if (settings && settings.aiQuestionnaires === true) return { ok: true };
+    if (anyForm && settings && settings.aiAnyForm === true) return { ok: true, anyForm: true };
     return { ok: false, reason: 'opt-in-required' };
+  }
   return { ok: true };
 }
 
@@ -358,6 +377,9 @@ function fillTab(tabId, options) {
 async function fillOnce(tabId, opts) {
   const { payload, letter, tab } = await fillPayload(tabId);
   if (opts.consents) payload.settings = { ...payload.settings, consents: true };
+  // A fill JobToFill makes itself, after your press (the check's, Apply for me's later ones): never over what you typed
+  // since, whatever Overwrite says.
+  if (opts.keep) payload.settings = { ...payload.settings, overwrite: false };
   const { settings } = payload;
   if (opts.only) Object.assign(payload, { only: opts.only, force: opts.force !== false });
   if (opts.replace) payload.replace = opts.replace;
@@ -371,7 +393,10 @@ async function fillOnce(tabId, opts) {
   }
   if (hold) payload.hold = hold;
   // With AI answers on, the page opens custom dropdowns it left empty to read their options for the model.
-  const aiReady = opts.only || opts.ai === false ? { ok: false, reason: 'off' } : await aiAvailable(settings);
+  const aiReady =
+    opts.only || opts.ai === false
+      ? { ok: false, reason: 'off' }
+      : await aiAvailable(settings, { force: !!opts.forceAi });
   payload.ai = aiReady.ok;
   payload.applicationHosts = initialApplicationHosts(tab && tab.url, opts.applicationHosts);
   payload.accountFlow = !!opts.flow && !opts.only && settings.accountFlow !== false;
@@ -380,7 +405,7 @@ async function fillOnce(tabId, opts) {
   if (opts.auto || opts.advance) payload.settleFirst = true;
   // A fill JobToFill makes itself on a page it may have been through (Quick apply's second, the account flow's)
   // builds on the one before it; one the person presses tries everything again.
-  payload.again = !!(opts.quick || opts.auto || opts.replace);
+  payload.again = !!(opts.quick || opts.auto || opts.replace || opts.pilot);
   if (payload.accountFlow) {
     const flow = await getFlow(tabId);
     if (flow) payload.accountIgnore = flowIgnore(flow);
@@ -492,7 +517,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
       'Quick apply is still writing your cover letter and tailoring your CV: it puts them in when they’re ready.',
     );
   const top = frames.find((f) => f.frameId === 0);
-  // Only genuine job applications are logged to Application History (never checkouts, accounts, or general forms).
+  // Logged on the side: reading the employer and the role off the page never holds up the fill.
+  // Only genuine job applications (with profile fields filled) are logged (never checkouts, accounts, or general forms).
   if (
     summary.formKind === 'job' &&
     summary.jobContext &&
@@ -500,23 +526,19 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     settings.logApplications !== false &&
     top &&
     top.url
-  ) {
-    await store.addHistory({
-      url: top.url,
-      host: top.host,
-      title: top.title,
-      filled: summary.filled,
-      profile: profile.name,
-    });
-  }
+  )
+    logApplication(tabId, top, summary.filled, profile.name).catch(() => {});
   // What the rules left empty goes to the AI, in the background: the fill doesn't wait for it.
   // Gated by formKind: allowed on 'job' when aiAnswers is on, on 'questionnaire'/'general' only when aiQuestionnaires
-  // is explicitly opted in, and never on 'checkout' or 'account'.
+  // (or aiAnyForm for open questions) is explicitly opted in, and never on 'checkout' or 'account'.
   const pending = frames.flatMap((f) => (f.pending || []).map((item) => ({ ...item, frameId: f.frameId })));
   summary.pending = pending.length;
   let run = null;
-  const kindGate = aiAllowedForKind(summary.formKind, settings);
-  if (pending.length && !opts.only && opts.ai !== false && kindGate.ok) {
+  // Stopped meanwhile (Apply for me's Stop): no AI is started, and nothing is clicked.
+  const halted = () => !!(opts.signal && opts.signal.aborted);
+  const anyForm = !frames.some((f) => f.jobContext) && summary.anyForm;
+  const kindGate = aiAllowedForKind(summary.formKind, settings, anyForm);
+  if (pending.length && !opts.only && opts.ai !== false && !halted() && kindGate.ok) {
     if (aiReady.ok) {
       summary.ai = { status: 'running', stage: summary.formKind === 'job' ? 'job' : 'writing', asked: pending.length };
       const aiToast = opts.aiToast != null ? opts.aiToast : opts.toast;
@@ -524,6 +546,9 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
         toast: aiToast && settings.toast !== false,
         again: payload.again,
         formKind: summary.formKind,
+        // Only another form's open questions (Settings › "Answer open questions on any form"): no job to look for.
+        noJob: !frames.some((f) => f.jobContext),
+        anyForm,
       });
       if (opts.waitAi) summary.ai = await run;
     } else summary.ai = { status: aiReady.reason, asked: pending.length };
@@ -542,6 +567,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     summary.formKind !== 'checkout' &&
     !flowLines.length &&
     !opts.only &&
+    !opts.pilot &&
+    !pilots.has(tabId) &&
     settings.autoAdvance &&
     (opts.advance || frames.some((f) => f.jobContext));
   // A step is only left once it is done: the AI's answers first (this fill's, or those an earlier fill still writes).
@@ -568,8 +595,17 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
       duration: summary.ai && summary.ai.status === 'running' ? 120000 : lines.length ? 20000 : undefined,
     });
   summary.notes.push(...lines);
+  // Fill this page: once the AI's answers are in, the page is checked and what it still wants put right (checkAfter).
+  const application = frames.some((f) => f.jobContext);
+  if (opts.check && !summary.error && !flowLines.length && !stepLines.length && summary.detected && application)
+    summary.checking = !!checkAfter(tabId, opts.quick ? 'quick' : 'fill', {
+      settle,
+      hosts: stepHosts(payload, frames),
+      // Quick apply's second fill leaves the AI to the run its first started: the check may still ask it.
+      ai: aiReady.ok || (!!opts.quick && (await aiAvailable(settings)).ok),
+    });
   // The click (or the wait for a CAPTCHA) comes after the toast that announces it.
-  if (account && account.act) await account.act().catch(() => {});
+  if (account && account.act && !halted()) await account.act().catch(() => {});
   // The next step is filled in the background: the fill that got here is done.
   if (advance && advance.act) advance.act().catch(() => advancing.delete(tabId));
   return summary;
@@ -804,6 +840,7 @@ function mergeReports(frames) {
     undoable: false,
     jobContext: false,
     formKind: pickFormKind(frames),
+    anyForm: frames.some((f) => !!f.anyForm),
     emptyRequiredCount: 0,
     pendingEditsCount: 0,
     wantsLetter: false,
@@ -1980,16 +2017,30 @@ async function jobFor(tabId) {
     };
   } else {
     const context = await jobContext(tabId);
-    const found = await findPosting(context).catch(() => null);
     const sameCompany = (p) =>
       !!p &&
       !!p.company &&
       !!context.company &&
       util.normalize(p.company).split(' ')[0] === util.normalize(context.company).split(' ')[0];
-    const ok =
-      found &&
-      found.posting &&
-      (['same', 'likely'].includes(found.verdict) || (found.verdict === 'unsure' && sameCompany(found.posting)));
+    const fits = (f) =>
+      !!f &&
+      !!f.posting &&
+      (['same', 'likely'].includes(f.verdict) || (f.verdict === 'unsure' && sameCompany(f.posting)));
+    let found = await findPosting(context).catch(() => null);
+    // A recruiter's follow-up names the employer but no job (Greenhouse's "Addepar Internship Questionnaire"): when
+    // nothing else is found, the application it follows, from the log, does, and its job page is read as if you had
+    // given its address. Never ahead of what the page itself leads to (a second role at the same firm).
+    const followed = !fits(found) ? await followedApplication(context).catch(() => null) : null;
+    if (followed) {
+      Object.assign(context, {
+        pasted: followed.jobUrl || followed.url,
+        company: followed.company || context.company,
+        title: followed.role || context.title,
+        location: followed.location || context.location,
+      });
+      found = (await findPosting(context).catch(() => null)) || found;
+    }
+    const ok = fits(found);
     // (Not an application step's text, which the finder has weighed already: Greencore's "Question Summary".)
     const onPage =
       context.posting &&
@@ -1999,17 +2050,37 @@ async function jobFor(tabId) {
         : null;
     const posting = (ok && found.posting) || onPage;
     const hint = (found && found.hint) || null;
+    // A posting that says little comes with the employer's own pages and its postings for other offices (find()).
+    const more = ok && posting === found.posting && Array.isArray(found.extra) ? found.extra : [];
     job = {
       company: (posting && posting.company) || context.company || (hint && hint.company) || '',
       title: (posting && posting.title) || (hint && hint.programme) || context.title || '',
       location: (posting && posting.location) || context.location || ((hint && hint.locations) || []).join(', '),
       url: (posting && posting.url) || url,
-      description: (posting && posting.description) || '',
+      description: [
+        (posting && posting.description) || '',
+        ...more.map((x) => `More about the job (${x.reason}: ${x.title}):\n${x.text}`),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
       companyNotes: (hint && hint.about) || '',
     };
   }
   await store.setTabJob(tabId, { host, url, job });
   return job;
+}
+
+/**
+ * The application in the log a page follows up, when the page is about no job of its own (no posting, no job id: a
+ * recruiter's questionnaire): the one whose employer its heading or words name, as an email of theirs would be put on
+ * it (tracker.match: the role decides between two at one firm). Null when none is, or it can't tell which.
+ */
+async function followedApplication(context) {
+  if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId)) return null;
+  const apps = (await store.getHistory()).filter((h) => h.url !== context.url && (h.company || h.title));
+  const page = { subject: context.title || '', text: String(context.pageText || '').slice(0, 4000), at: Date.now() };
+  const hit = globalThis.JTF.tracker.match(page, apps);
+  return (hit && hit.id && apps.find((a) => a.id === hit.id)) || null;
 }
 
 /** The text of the profile's CV, read once per file and kept with the cover letter material. */
@@ -2061,7 +2132,7 @@ async function answerRound(tabId, pending, ctx) {
   const formKind = ctx.formKind || 'job';
   // Ids are per frame: the model gets them unique.
   const items = pending.map((p) => ({ ...p, id: `${p.frameId}:${p.id}` }));
-  if (!aiAllowedForKind(formKind, settings).ok)
+  if (!aiAllowedForKind(formKind, settings, ctx.anyForm).ok)
     return { keys: items.map((it) => answers.questionKey(it)), answered: 0, filled: 0, items: [], skipped: [] };
   const byId = new Map(items.map((it) => [it.id, it]));
   const kit = await store.getKit(profile.id);
@@ -2076,7 +2147,9 @@ async function answerRound(tabId, pending, ctx) {
   const saved = await store.answersFor({ profileId: profile.id, tabId, url: tab.url });
   // An answer saved for this application stands in only for a question the AI may still be asked: never for a
   // declaration or a legal question it is kept from now (a setting switched off since, guidance taken out).
-  const reused = answers.reuse(items, saved).reused.filter((a) => !answers.withheld(byId.get(a.id), guidance, allow));
+  // A question the page turned an answer down for is asked afresh, never answered again from memory.
+  const fresh = items.filter((it) => !it.pageError && !it.overwrite);
+  const reused = answers.reuse(fresh, saved).reused.filter((a) => !answers.withheld(byId.get(a.id), guidance, allow));
   const taken = new Set(reused.map((a) => a.id));
   // What the model declined a moment ago on this page it would decline again: a fill JobToFill makes itself doesn't
   // ask a second time (one the person presses, or "Answer with AI", does).
@@ -2114,6 +2187,7 @@ async function answerRound(tabId, pending, ctx) {
         allow,
         today: Date.now(),
         formKind,
+        anyForm: !!ctx.anyForm,
         settings,
         host: hostOf(tab && tab.url),
         page: { url: (tab && tab.url) || '', title: (tab && tab.title) || '' },
@@ -2136,7 +2210,13 @@ async function answerRound(tabId, pending, ctx) {
   for (const frameId of [...new Set(all.map((a) => frameOf(a.id)))]) {
     const list = all
       .filter((a) => frameOf(a.id) === frameId)
-      .map((a) => ({ ...a, id: localId(a.id), question: byId.get(a.id).question }));
+      .map((a) => {
+        const it = byId.get(a.id);
+        const out = { ...a, id: localId(a.id), question: it.question };
+        // A fix: it may take the place of the answer JobToFill put there, and the field then waits for the page.
+        if (it.said != null) Object.assign(out, { overwrite: !!it.overwrite, said: it.said, pageError: it.pageError });
+        return out;
+      });
     const out = await callFrames(tabId, 'applyAnswers', [list, { settings }], [Number(frameId)]).catch(() => []);
     for (const f of out) {
       filled += f.filled || 0;
@@ -2220,21 +2300,26 @@ async function answerWithAi(tabId, pending, opts = {}) {
     if (current()) broadcast(tabId, run);
   };
   // The replaced run's keep-alive gives way to this one's, whose time limit counts from now.
-  if (replacing) await callFrames(tabId, 'release', [], [0]).catch(() => {});
+  // Apply for me holds the page for the whole run: an AI run inside it never lets go of that.
+  if (replacing && !pilots.has(tabId)) await callFrames(tabId, 'release', [], [0]).catch(() => {});
   await callFrames(tabId, 'hold', [240000], [0]).catch(() => {});
   try {
     const { profile, settings } = await store.getActive();
+    const tab = await api.tabs.get(tabId);
     const ctx = {
       profile,
       settings,
       config: await store.aiConfig(),
       controller,
       report,
-      tab: await api.tabs.get(tabId),
-      job: null,
+      tab,
+      // A form that isn't a job's is known by its address alone: no job posting is looked for.
+      job: opts.noJob ? { url: tab.url } : null,
       cost: 0,
-      again: !!opts.again,
+      // A fix asks only what the page still wants: what the model declined on this page stays declined.
+      again: !!opts.again || !!opts.fix,
       formKind: opts.formKind || 'job',
+      anyForm: !!opts.anyForm,
     };
     const first = await answerRound(tabId, pending, ctx);
     const total = { ...first };
@@ -2242,7 +2327,9 @@ async function answerWithAi(tabId, pending, opts = {}) {
       // Give the page a moment to show what the answers revealed, then answer only questions not asked before.
       await new Promise((resolve) => setTimeout(resolve, 700));
       // What the answers revealed is the rules' first ("Full degree title" once the degree type is chosen).
-      const frames = await callFrames(tabId, 'pending', [{ profile, settings, ai: true, rules: true }]).catch(() => []);
+      const frames = await callFrames(tabId, 'pending', [
+        { profile, settings, ai: true, rules: true, anyForm: !!opts.noJob },
+      ]).catch(() => []);
       const seen = new Set(first.keys);
       const fresh = frames
         .flatMap((f) => (f.items || []).map((item) => ({ ...item, frameId: f.frameId })))
@@ -2277,7 +2364,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
     if (run.toast && current() && error !== 'Stopped.') await showToast(tabId, aiSummaryText(run));
     return runView(run);
   } finally {
-    if (current()) callFrames(tabId, 'release', [], [0]).catch(() => {});
+    if (current() && !pilots.has(tabId)) callFrames(tabId, 'release', [], [0]).catch(() => {});
   }
 }
 
@@ -2288,11 +2375,17 @@ async function answerPage(tabId, opts = {}) {
   if (!ready.ok) return { status: ready.reason };
   const frames = await callFrames(tabId, 'pending', [{ profile, settings, ai: true }]);
   const formKind = pickFormKind(frames);
-  const kindGate = aiAllowedForKind(formKind, settings);
+  const anyForm = frames.some((f) => !!f.anyForm);
+  const kindGate = aiAllowedForKind(formKind, settings, anyForm);
   if (!kindGate.ok) return { status: kindGate.reason, asked: 0, answered: 0, filled: 0, items: [], skipped: [] };
   const pending = frames.flatMap((f) => (f.items || []).map((item) => ({ ...item, frameId: f.frameId })));
   if (!pending.length) return { status: 'done', asked: 0, answered: 0, filled: 0, items: [], skipped: [] };
-  const run = answerWithAi(tabId, pending, { toast: !!opts.toast, formKind });
+  const run = answerWithAi(tabId, pending, {
+    toast: !!opts.toast,
+    formKind,
+    noJob: formKind !== 'job',
+    anyForm,
+  });
   return opts.wait ? run : { status: 'running', stage: formKind === 'job' ? 'job' : 'writing', asked: pending.length };
 }
 
@@ -2323,7 +2416,7 @@ async function quickRunningFor(tabId) {
  * the worker), opened here as a background tab next to the application with ?quick=1; it reports progress
  * through store.setQuickStatus and asks for the rest of the fill with 'jtf:quick-fill'.
  */
-async function quickStart(tabId) {
+async function quickStart(tabId, opts = {}) {
   const tab = await api.tabs.get(tabId).catch(() => null);
   if (!tab || !/^(https?|file):/.test(tab.url || '')) return { error: CANT_RUN };
   const status = await store.getQuickStatus();
@@ -2343,7 +2436,12 @@ async function quickStart(tabId) {
   const now = await store.getQuickStatus();
   if (now && now.state === 'running' && now.studioTabId == null)
     await store.setQuickStatus({ ...now, studioTabId: studio.id });
-  quickFirst.set(tabId, quickFirstFill(tabId));
+  // Apply for me makes its own fills, and puts the letter and CV in when they're ready (see pilotRun). A Quick apply of
+  // its own is no late letter of an Apply for me before it.
+  if (!opts.pilot) {
+    await takePilotEnded(tabId);
+    quickFirst.set(tabId, quickFirstFill(tabId));
+  }
   return { ok: true, studioTabId: studio.id };
 }
 
@@ -2377,6 +2475,7 @@ async function quickFirstFill(tabId) {
       consents: true,
       aiToast: false,
       flow: true,
+      forceAi: true,
       announce,
     });
   } catch (err) {
@@ -2412,6 +2511,29 @@ async function quickFill(tabId, letterId, options) {
   const letter = (await store.getLetters()).find((l) => l.id === letterId);
   if (!letter) return { error: 'The letter could not be found.' };
   await store.saveLetter({ id: letterId, tabId, attachedAt: Date.now(), url: tab.url });
+  // Apply for me is going through the application: it puts them in, on the step that has their uploads.
+  const pilot = pilots.get(tabId);
+  if (pilot) {
+    Object.assign(pilot, { letters: 'done', cv: !!(options && options.cv) });
+    return { filled: 0, detected: 0, letter: true, cv: !!(options && options.cv), deferred: true };
+  }
+  // Apply for me ended (or was stopped) before they were ready: they go into their uploads, and nothing else is
+  // filled, ticked or pressed.
+  const ended = await takePilotEnded(tabId);
+  if (ended) {
+    const docs = ['file.coverLetter', 'coverLetter', ...(options && options.cv ? ['file.resume'] : [])];
+    const put = await fillTab(tabId, { quick: true, only: docs, force: true });
+    const docsIn = (put && put.docs) || {};
+    const cvIn = docsIn['file.resume'] === 'filled';
+    const letterIn = docsIn['file.coverLetter'] === 'filled' || docsIn.coverLetter === 'filled';
+    if (cvIn || letterIn)
+      await showToast(
+        tabId,
+        `Your ${[letterIn && 'cover letter', cvIn && 'tailored CV'].filter(Boolean).join(' and ')} ${cvIn && letterIn ? 'are' : 'is'} in now.`,
+        { duration: 15000 },
+      );
+    return { filled: (put && put.filled) || 0, detected: (put && put.detected) || 0, letter: letterIn, cv: cvIn };
+  }
   const first = await takeQuickFirst(tabId);
   const withCv = !!(options && options.cv);
   // AI answers the first fill started carry on (and say when they're in): a new run would start them over.
@@ -2430,7 +2552,16 @@ async function quickFill(tabId, letterId, options) {
     await showToast(tabId, [done.text, ...next].join('\n'), { undo: summary.undoable, duration: 20000 });
     return true;
   };
-  const summary = await fillTab(tabId, { quick: true, consents: true, replace, ai: !busy, aiToast: true, announce });
+  const summary = await fillTab(tabId, {
+    quick: true,
+    consents: true,
+    replace,
+    ai: !busy,
+    aiToast: true,
+    announce,
+    check: true,
+    forceAi: true,
+  });
   if (summary.error) return { error: summary.error };
   done = done || doneText(summary);
   return {
@@ -2488,6 +2619,13 @@ function quickDoneText(summary, first, { withCv, run }) {
  * letter, as a Fill would), so the form isn't left without them, and say why it stopped.
  */
 async function quickRelease(tabId, message) {
+  const pilot = pilots.get(tabId);
+  if (pilot) {
+    Object.assign(pilot, { letters: 'failed', reason: message || 'Quick apply stopped' });
+    return { attached: false };
+  }
+  // After an Apply for me that ended first, as after a Quick apply: the usual CV and letter, nothing else.
+  await takePilotEnded(tabId);
   await takeQuickFirst(tabId);
   const tab = await api.tabs.get(tabId).catch(() => null);
   if (!tab) return { attached: false };
@@ -2510,6 +2648,762 @@ api.tabs.onRemoved.addListener(async (tabId) => {
     if (status.tabId != null) await quickRelease(status.tabId, message).catch(() => {});
   }
 });
+
+/* -------------------------------------------- the check after a fill, and Apply for me */
+
+/*
+ * Each of the popup's three buttons ends with a check of the page: what it still wants (required boxes empty, boxes
+ * it turned down with a message) is put right where JobToFill can, the rules first and then the AI, never over what
+ * you typed. "Apply for me" does the rest too: the cover letter and CV, every step's own Next until the step that
+ * submits, the page's messages after each press. It never presses anything that sends the application.
+ */
+
+// tabId -> the run a button started there: { kind: fill | quick | auto, state: running | done | stopped | error, stage,
+// message, step, total, steps (Next presses), filled, ai (AI answers put in), fixed, left: [{ question, why }],
+// problems, final (reached the step that submits), lines (what it said on the page), startedAt, finishedAt }.
+const runs = new Map();
+const runKey = (tabId) => `run:${tabId}`;
+// tabId -> Apply for me's state while it runs there: { letters: off | running | done | failed, cv, reason }.
+const pilots = new Map();
+// Tabs where Apply for me ended (stopped, or done) while its letter and CV were still being written, kept in session
+// storage too (a worker restart must not forget it): when they arrive, they go into their uploads and nothing else is
+// filled or pressed on a page the person has taken back.
+const pilotEndedKey = (tabId) => `pilotEnded:${tabId}`;
+const PILOT_ENDED_KEPT = 15 * 60e3;
+
+/** Apply for me ended here with its letter and CV still being written (`stopped`: by the person). */
+function markPilotEnded(tabId, stopped) {
+  return sessionArea()
+    .set({ [pilotEndedKey(tabId)]: { stopped: !!stopped, at: Date.now() } })
+    .catch(() => {});
+}
+
+/** The mark markPilotEnded left for this tab, if fresh ({ stopped }), and forget it. */
+async function takePilotEnded(tabId) {
+  const kept = await sessionGet(pilotEndedKey(tabId), null);
+  if (kept)
+    await sessionArea()
+      .remove(pilotEndedKey(tabId))
+      .catch(() => {});
+  return kept && Date.now() - kept.at < PILOT_ENDED_KEPT ? kept : null;
+}
+
+const PILOT_STEPS = 15; // steps pressed through at most
+const PILOT_TRIES = 3; // presses of one step the page may turn down before it stops
+const PILOT_LETTERS = 5 * 60e3; // the longest a step with uploads waits for the letter and CV
+const PILOT_TOTAL = 25 * 60e3; // the longest a whole run takes
+const CHECK_ROUNDS = 3;
+
+/**
+ * What a run says to the popup (jtf:run-progress) and keeps for one opened later (session storage). One another run
+ * replaced (Apply for me pressed during Fill this page's check) says nothing more.
+ */
+function reportRun(tabId, run, patch) {
+  Object.assign(run, patch || {});
+  const view = reportView(run);
+  if (runs.get(tabId) !== run) return view;
+  api.runtime.sendMessage({ type: 'jtf:run-progress', tabId, run: view }).catch(() => {});
+  sessionArea()
+    .set({ [runKey(tabId)]: view })
+    .catch(() => {});
+  return view;
+}
+
+/** A new run in a tab, in place of one still going there (which stops). */
+function startRun(tabId, kind) {
+  const prior = runs.get(tabId);
+  if (prior && prior.state === 'running') prior.controller.abort();
+  const run = {
+    kind,
+    state: 'running',
+    stage: 'starting',
+    message: '',
+    step: null,
+    total: null,
+    steps: 0,
+    filled: 0,
+    ai: 0,
+    fixed: 0,
+    left: [],
+    problems: [],
+    final: false,
+    lines: [],
+    startedAt: Date.now(),
+    finishedAt: null,
+    controller: new AbortController(),
+  };
+  runs.set(tabId, run);
+  reportRun(tabId, run);
+  return run;
+}
+
+function finishRun(tabId, run, state, message, patch) {
+  if (run.state !== 'running') return reportRun(tabId, run);
+  return reportRun(tabId, run, { ...patch, state, message, stage: 'done', finishedAt: Date.now() });
+}
+
+/** The latest run in a tab (this worker's, else the one kept from before it restarted), or null. */
+async function runStatus(tabId) {
+  const run = runs.get(tabId);
+  if (run) return reportView(run);
+  const kept = await sessionGet(runKey(tabId), null);
+  if (!kept || kept.state !== 'running') return kept;
+  // Kept as running, but this worker never started it: the one that did was stopped in the middle.
+  const view = {
+    ...kept,
+    state: 'error',
+    stage: 'done',
+    finishedAt: Date.now(),
+    message: 'Stopped: JobToFill was restarted in the middle. What’s filled in stays: carry on yourself.',
+  };
+  await sessionArea()
+    .set({ [runKey(tabId)]: view })
+    .catch(() => {});
+  return view;
+}
+/** A run as the popup and session storage see it: no controller, and no field values in its problems. */
+function reportView(run) {
+  const view = { ...run };
+  delete view.controller;
+  delete view.done;
+  if (Array.isArray(view.problems)) view.problems = view.problems.map(({ value, ai, ...it }) => it);
+  return view;
+}
+
+/** `promise`, or `fallback` once `ms` have passed or `signal` aborts: no call into a page holds a run up for ever. */
+function within(promise, ms, signal, fallback = []) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    const done = (v) => {
+      clearTimeout(timer);
+      resolve(v);
+    };
+    Promise.resolve(promise).then(done, () => done(fallback));
+    if (signal) signal.addEventListener('abort', () => done(fallback), { once: true });
+  });
+}
+
+// Why a field is left for you, by what the page said about it (content/main.js problems).
+const LEFT_WHY = {
+  typed: 'you typed this yourself: JobToFill leaves it as it is',
+  upload: 'an upload the page turned down',
+  secret: 'a password or card detail',
+  consent: 'a declaration for you to confirm',
+  kept: 'a question JobToFill leaves to you (Settings › Cover letters & AI › Questions the AI may also answer)',
+  unknown: 'nothing in your profile or CV answers it',
+  ai: 'the AI couldn’t answer it from your profile and CV',
+  fill: 'your profile has no answer the page takes',
+  rules: 'none of the ways of writing your answer was taken',
+  waiting: 'JobToFill wrote it the way the page asks, but the page still says so: check it',
+  optin: 'an opt-in (talent pool, keeping your data, marketing): always yours',
+  grade: 'grades are never converted from one system to another: write it as the form asks',
+  missing: 'your profile has nothing for it: add it in Settings, or type it in',
+  noai: 'yours to answer: no AI answers questions here (Settings › Cover letters & AI)',
+};
+
+/** The field a problem is about, as a person reads it. */
+const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field', 80);
+
+/**
+ * Check the page and put right what it still wants, a few rounds at most: the rules first (a fill for what they have
+ * an answer to, the value written again the way the page's message asks), then the AI for the questions it may answer,
+ * told what the page said and what it turned down. `fill()` makes the rules' fill (its options are the caller's);
+ * `refused`: the step was just sent and turned down, so each message now is the page's verdict on what is there.
+ * Returns { fixed, items (what is still wrong, with who could put it right), errors (the page's banners), left }.
+ */
+async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused = false, fill = null } = {}) {
+  const { profile, settings } = await store.getActive();
+  const s = { ...settings, consents: true };
+  const since = run ? run.startedAt : 0;
+  const signal = run ? run.controller.signal : null;
+  const look = (fix, fresh) =>
+    within(
+      callFrames(tabId, 'problems', [{ profile, settings: s, fix, refused: fresh, since, applicationHosts: hosts }]),
+      60e3,
+      signal,
+    );
+  const asked = new Set();
+  // The AI's written answers on this page its own fact-check couldn't stand behind ("check this is true: …").
+  const unsure = [];
+  const noteUnsure = (out) => {
+    for (const it of (out && out.items) || [])
+      if (it.filled && (it.warnings || []).some((w) => /^check this is true/.test(w))) unsure.push(it.question);
+  };
+  // Why the AI left a question (the fill's run, then the check's own): "diversity question: yours…", "not in the
+  // material". Keyed by the question's words.
+  const reasons = new Map();
+  const keyOf = (q) => util.normalize(q).slice(0, 120);
+  const noteSkipped = (out) => {
+    for (const x of (out && out.skipped) || [])
+      if (x.question && x.reason) reasons.set(keyOf(x.question), { reason: x.reason, withheld: !!x.withheld });
+  };
+  noteSkipped(aiRuns.get(tabId));
+  let fixed = 0;
+  for (let round = 0; round < CHECK_ROUNDS; round++) {
+    if (run && run.controller.signal.aborted) break;
+    const frames = await look(true, refused && round === 0);
+    // Undo pressed since this check began: what it put back stays put back.
+    if (frames.some((f) => f.undone))
+      return { fixed, items: [], errors: [], left: [], waiting: [], unsure, undone: true };
+    if (signal && signal.aborted) break;
+    const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
+    const rewrote = frames.reduce((n, f) => n + (f.rewrote || 0), 0);
+    fixed += rewrote;
+    const fills = items.filter((it) => it.fix === 'fill');
+    const key = (it) => `${it.frameId}|${it.question}|${it.message}|${it.value}`;
+    const toAi = ai ? items.filter((it) => it.fix === 'ai' && it.ai && !asked.has(key(it))) : [];
+    const filling = fills.length && fill && round === 0;
+    if (!filling && !toAi.length && !rewrote) break;
+    if (filling) {
+      if (run) reportRun(tabId, run, { stage: 'fixing', message: 'putting in what your profile answers…' });
+      const r = await fill().catch(() => null);
+      fixed += (r && r.filled) || 0;
+    }
+    if (toAi.length) {
+      toAi.forEach((it) => asked.add(key(it)));
+      if (run)
+        reportRun(tabId, run, {
+          stage: 'fixing',
+          message: `asking the AI about ${plural(toAi.length, 'field')} the page still wants…`,
+        });
+      if (signal && signal.aborted) break;
+      const out = await answerWithAi(
+        tabId,
+        toAi.map((it) => ({ ...it.ai, frameId: it.frameId })),
+        { fix: true },
+      );
+      noteSkipped(out);
+      noteUnsure(out);
+      fixed += (out && out.filled) || 0;
+      if (run) run.ai += (out && out.filled) || 0;
+    }
+  }
+  const frames = await look(false, false);
+  const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
+  const errors = [...new Set(frames.flatMap((f) => f.errors || []))];
+  const said = (it) => reasons.get(keyOf(it.question || '')) || reasons.get(keyOf((it.ai && it.ai.question) || ''));
+  const leftOf = (it) => {
+    const why = it.fix === 'ai' && !it.why && said(it);
+    return {
+      question: problemName(it),
+      message: it.message,
+      why: why
+        ? why.withheld
+          ? why.reason
+          : `${LEFT_WHY.ai} (“${util.cleanLabel(why.reason, 80)}”)`
+        : LEFT_WHY[it.why] || LEFT_WHY[it.fix] || LEFT_WHY.unknown,
+    };
+  };
+  // With no AI to ask, a question the AI would have answered is yours: not one "the AI couldn't answer".
+  const left = items
+    .filter((it) => it.fix !== 'waiting')
+    .map((it) => (it.fix === 'ai' && !ai && !it.why ? { ...leftOf(it), why: LEFT_WHY.noai } : leftOf(it)));
+  // Written again the way the page asks, and the page still says the same: its verdict, or one it gives only when the
+  // step is sent. Apply for me presses to find out; a check with no press to follow lists them.
+  const waiting = items.filter((it) => it.fix === 'waiting').map(leftOf);
+  return { fixed, items, errors, left, waiting, unsure };
+}
+
+/** A list of fields, as a sentence: “A”, “B” and 2 more. */
+function fieldList(left, max = 3) {
+  const names = [...new Set(left.map((x) => `“${x.question}”`))];
+  return joinList(names.slice(0, max)) + (names.length > max ? ` and ${plural(names.length - max, 'more')}` : '');
+}
+
+/** What a run's check found, as lines for the page and the popup. */
+function checkLines(check) {
+  if (!check.left.length) return [];
+  const first = check.left[0];
+  const lines = [`Left for you: ${fieldList(check.left)}.`];
+  if (check.left.length === 1 || check.left.every((x) => x.why === first.why)) lines.push(`(${first.why})`);
+  return lines;
+}
+
+/**
+ * The check after Fill this page or Quick apply: once the AI's answers are in (`settle`), the page is checked and what
+ * it still wants put right. Runs in the background; its run says how it went. Returns the run.
+ */
+function checkAfter(tabId, kind, { settle, hosts, ai }) {
+  if (pilots.has(tabId)) return null;
+  const run = startRun(tabId, kind);
+  reportRun(tabId, run, { stage: 'answering', message: 'the AI is answering the questions left…' });
+  const stopped = () => runs.get(tabId) !== run || run.controller.signal.aborted;
+  run.done = (async () => {
+    if (settle) await settle();
+    if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped before checking the page.');
+    reportRun(tabId, run, { stage: 'checking', message: 'checking the page…' });
+    const check = await checkAndFix(tabId, {
+      hosts,
+      ai,
+      run,
+      // Never over what you typed since you pressed, whatever Overwrite says.
+      fill: () => fillTab(tabId, { pilot: true, ai: false, keep: true, applicationHosts: hosts }),
+    });
+    if (check.undone) return finishRun(tabId, run, 'stopped', 'Undone: the check stopped there.');
+    if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped.');
+    const left = [...check.left, ...check.waiting];
+    const lines = checkLines({ left });
+    const fixed = check.fixed ? `Put right ${plural(check.fixed, 'field')} the page still wanted. ` : '';
+    const message = left.length ? `${fixed}${lines.join(' ')}` : `${fixed}Everything the page asks for is in.`;
+    const { settings } = await store.getActive();
+    if (settings.toast !== false && (check.fixed || left.length))
+      await showToast(tabId, `Checked the page. ${message}`.trim(), { duration: 15000 }).catch(() => {});
+    return finishRun(tabId, run, left.length ? 'stopped' : 'done', message, {
+      fixed: run.fixed + check.fixed,
+      left,
+      problems: check.items,
+    });
+  })().catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
+  return run;
+}
+
+/** "Apply for me" from the popup: { ok } once it has started (it runs on in the background), or { error }. */
+async function autopilot(tabId) {
+  const tab = await api.tabs.get(tabId).catch(() => null);
+  if (!tab || !/^(https?|file):/.test(tab.url || '')) return { error: CANT_RUN };
+  const prior = runs.get(tabId);
+  if (prior && prior.kind === 'auto' && prior.state === 'running')
+    return { error: 'Apply for me is already running on this page.' };
+  const run = startRun(tabId, 'auto');
+  run.done = pilotRun(tabId, run).catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
+  return { ok: true };
+}
+
+/**
+ * What the steps say now: the step to work on, as advanceStep reads it; null when every frame answered and none is a
+ * step of an application; { failed: true } when the look itself failed (the page was going away mid-look).
+ */
+async function pilotLook(tabId, profile, hosts, steps, stale, signal) {
+  const states = await within(
+    callFrames(tabId, 'stepState', [{ profile, applicationHosts: hosts, stale }]),
+    15e3,
+    signal,
+  );
+  const read = states.filter((s) => s && s.signature);
+  if (!read.length) return { failed: true };
+  const step = (s) => s.application || (steps > 0 && !s.fields);
+  return (
+    read.find((s) => s.application && s.next) ||
+    read.find((s) => step(s) && (s.final || s.progress)) ||
+    read.find((s) => s.application) ||
+    null
+  );
+}
+
+/**
+ * After a press of a step's Next: 'moved' (another step, once it stays the same for a look), 'refused' (still the same
+ * step, now with an error), 'dialog' (a dialog opened over it), 'stuck' (nothing changed) or 'gone' (the tab closed). Only the step's own frame is read. A
+ * refusal is looked for first: an error under its fields can change what they say (the signature) without the step
+ * changing. A banner up before the press (Workday's "Errors Found") says nothing until it has gone and come back: a
+ * slow save is no refusal.
+ */
+async function afterPress(tabId, before, profile, hosts, signal) {
+  const until = Date.now() + ADVANCE_WAIT;
+  const at = (s) => (s.progress ? `${s.progress.step}/${s.progress.total}` : '');
+  let last = null;
+  let cleared = false;
+  await sleep(800);
+  while (Date.now() < until && !(signal && signal.aborted)) {
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    if (!tab) return 'gone';
+    if (tab.status !== 'loading') {
+      const states = await within(callFrames(tabId, 'stepState', [{ profile, applicationHosts: hosts }]), 15e3, signal);
+      const now = states.find((s) => s && s.frameId === before.frameId && s.signature);
+      if (!now) {
+        last = null;
+        await sleep(500);
+        continue;
+      }
+      // A dialog opened over the step, or the step now asked inside one: stop before anything touches it.
+      const opened = (now.dialogs || []).some((d) => !(before.dialogs || []).includes(d));
+      if (opened || (now.inDialog && !before.inDialog)) return 'dialog';
+      const fresh = now.errors.some((e) => !before.errors.includes(e));
+      if (before.errors.some((e) => !now.errors.includes(e))) cleared = true;
+      const sameStep = at(now) === at(before) && now.fields === before.fields && now.next === before.next;
+      if (now.errors.length && sameStep && (fresh || cleared)) return 'refused';
+      if (now.signature !== before.signature && now.signature === last) return 'moved';
+      last = now.signature;
+    }
+    await sleep(500);
+  }
+  return 'stuck';
+}
+
+/** Wait for Quick apply's letter and CV (Apply for me started it), at most PILOT_LETTERS. */
+async function lettersReady(tabId, pilot, signal) {
+  const until = Date.now() + PILOT_LETTERS;
+  while (pilot.letters === 'running' && Date.now() < until && !signal.aborted) {
+    const status = await store.getQuickStatus().catch(() => null);
+    // The writing tab went (closed, or a worker restart lost track of it): it isn't coming.
+    if (!status || status.tabId !== tabId || status.state !== 'running') {
+      if (pilot.letters === 'running') pilot.letters = status && status.state === 'done' ? 'done' : 'failed';
+      if (pilot.letters === 'failed' && !pilot.reason)
+        pilot.reason = String((status && status.message) || 'Quick apply stopped').replace(
+          /^Quick apply stopped:\s*/,
+          '',
+        );
+      break;
+    }
+    await sleep(1000);
+  }
+  if (pilot.letters === 'running' && !signal.aborted) {
+    pilot.letters = 'failed';
+    pilot.reason = 'they took too long';
+  }
+}
+
+/** Wait (ADVANCE_WAIT at most) for the tab to have finished loading, and a moment more. */
+async function tabSettled(tabId, signal) {
+  for (const until = Date.now() + ADVANCE_WAIT; Date.now() < until && !(signal && signal.aborted);) {
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    if (!tab || tab.status === 'complete') break;
+    await sleep(400);
+  }
+  await sleep(800);
+}
+
+/** The questions the AI answered whose written answer its own fact-check couldn't stand behind. */
+const unsureOf = (ai) =>
+  ((ai && ai.items) || [])
+    .filter((it) => it.filled && (it.warnings || []).some((w) => /^check this is true/.test(w)))
+    .map((it) => it.question);
+
+/** Apply for me's run: see autopilot(). */
+async function pilotRun(tabId, run) {
+  const { profile, settings } = await store.getActive();
+  const signal = run.controller.signal;
+  const started = Date.now();
+  const pilot = { letters: 'off', cv: false, reason: '' };
+  pilots.set(tabId, pilot);
+  const toast = (text, duration) =>
+    settings.toast !== false ? showToast(tabId, text, { duration: duration || 12000 }).catch(() => {}) : null;
+  const say = (stage, message) => reportRun(tabId, run, { stage, message });
+  const where = () => (run.total ? ` (step ${run.step} of ${run.total})` : '');
+  const notes = [];
+  const done = async (state, line) => {
+    if (pilot.letters === 'running') {
+      const status = await store.getQuickStatus().catch(() => null);
+      if (status && status.state === 'error') Object.assign(pilot, { letters: 'failed', reason: status.message });
+      else
+        notes.push(
+          signal.aborted
+            ? 'Your cover letter and tailored CV are still being written: they go into their uploads when ready (nothing else is filled or pressed), and they’re under Last quick apply.'
+            : 'Your cover letter and tailored CV are still being written: they go in by themselves when ready.',
+        );
+    }
+    if (pilot.letters === 'failed' && !notes.some((n) => /usual CV/.test(n)))
+      notes.push(
+        `No cover letter or tailored CV: ${String(pilot.reason || 'Quick apply stopped').replace(/^Quick apply stopped:\s*/, '')}`,
+      );
+    const lines = [line.replace(/^./, (c) => c.toUpperCase()), ...notes].filter(Boolean);
+    if (run.ai) lines.push(`The AI answered ${plural(run.ai, 'question')} (dashed orange outline): read them first.`);
+    await toast(`Apply for me: ${lines.join('\n')}`, 30000);
+    return finishRun(tabId, run, state, lines.join(' '), { lines });
+  };
+
+  const ready = await aiAvailable(settings, { force: true });
+  let hosts = await applicationHosts(tabId);
+  // The letter and CV, once the page is an application (or the job's own posting): a checkout's or a sign-in's text is
+  // no job to write for. A Quick apply already writing for this tab is carried on with: its letter and CV are these.
+  const startLetters = async () => {
+    if (!ready.ok || pilot.letters !== 'off' || signal.aborted) return;
+    const look = await pilotLook(tabId, profile, hosts, run.steps, [], signal);
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    const described = jobpage.ats((tab && tab.url) || '').stage === 'description';
+    if (!(look && look.application) && !described) return;
+    if (await quickRunningFor(tabId)) {
+      pilot.letters = 'running';
+      return;
+    }
+    pilot.letters = 'asked';
+    say('letters', 'writing your cover letter and tailoring your CV…');
+    const q = await quickStart(tabId, { pilot: true }).catch((err) => ({ error: String((err && err.message) || err) }));
+    if (!q.error || (await quickRunningFor(tabId))) pilot.letters = 'running';
+    else notes.push(`No cover letter or tailored CV: ${q.error}`);
+  };
+  if (!ready.ok)
+    notes.push(
+      ready.reason === 'setup'
+        ? 'No AI is set up (Settings › Cover letters & AI), so JobToFill filled what your profile answers and wrote no cover letter.'
+        : 'The AI isn’t allowed to answer here, so JobToFill filled what your profile answers.',
+    );
+  let tries = 0;
+  let refused = false;
+  let stale = [];
+  let flowWaits = 0;
+  let lookFails = 0;
+  let passes = 0;
+  // What was on the page when Next was last pressed: the control, the dialogs over the step, whether the step was in one.
+  let pressed = null;
+  try {
+    for (;;) {
+      if (signal.aborted) return done('stopped', 'stopped. What’s filled in stays: carry on yourself.');
+      if (Date.now() - started > PILOT_TOTAL) return done('stopped', 'stopped after 25 minutes: carry on yourself.');
+      // The page that keeps this worker awake is a new one after each step (and the AI's runs let go of it).
+      await within(callFrames(tabId, 'hold', [PILOT_TOTAL], [0]), 15e3, signal);
+      say('reading', `reading the page${where()}…`);
+      await within(callFrames(tabId, 'sweep'), 30e3, signal);
+      if (signal.aborted) continue;
+      // A job's description with no application on it (Brevan Howard's posting, whose only form is "Sign up to receive
+      // job alerts"): nothing there is the application's, so nothing is filled.
+      if (!run.steps) {
+        const tab = await api.tabs.get(tabId).catch(() => null);
+        const described = jobpage.ats((tab && tab.url) || '').stage === 'description';
+        if (described && (await pilotLook(tabId, profile, hosts, 0, [], signal)) === null)
+          return done(
+            'stopped',
+            'this is the job’s description, not its application: press its “Apply” button, then press Apply for me on the form.',
+          );
+      }
+      await startLetters();
+      if (signal.aborted) continue;
+      say('filling', `filling in your details${where()}…`);
+      // Only the first fill may write over what is there (Settings › Overwrite): later ones never touch what you typed.
+      const summary = await fillTab(tabId, {
+        pilot: true,
+        consents: true,
+        flow: true,
+        forceAi: true,
+        waitAi: ready.ok,
+        ai: ready.ok ? undefined : false,
+        keep: passes++ > 0,
+        signal,
+        applicationHosts: hosts,
+      });
+      if (signal.aborted) continue;
+      if (summary.error) {
+        // The page was going away under the fill (a step saving, a redirect): it is read again once it has loaded.
+        if (lookFails++ < 2) {
+          await tabSettled(tabId, signal);
+          continue;
+        }
+        return done('error', summary.error);
+      }
+      run.filled += summary.filled || 0;
+      run.ai += (summary.ai && summary.ai.filled) || 0;
+      hosts = await applicationHosts(tabId, hosts);
+      // A sign-in or sign-up page: the account flow (Settings › Sign in and create job-portal accounts for me) acts,
+      // and the application is carried on with once it is there; one it can't get through is yours.
+      const account = summary.account || { lines: [], clicked: [] };
+      if ((await getFlow(tabId)) && flowWaits < 8) {
+        // Signing in or creating the account is under way (a click, an emailed code): carried on once it's done.
+        flowWaits++;
+        say('account', account.lines[0] || 'signing you in…');
+        for (const until = Date.now() + 90e3; Date.now() < until && !signal.aborted;) {
+          await sleep(1500);
+          if (!(await getFlow(tabId))) break;
+        }
+        await sleep(1500);
+        continue;
+      }
+      if (account.lines && account.lines.length && !summary.jobContext && !/^Signed in/.test(account.lines[0]))
+        return done('stopped', account.lines.join(' '));
+      // The letter and CV go into this step's uploads: it waits for them (they may be ready already: the fill held the
+      // uploads while they were still being written).
+      if (summary.held && /^(running|done|failed)$/.test(pilot.letters)) {
+        if (pilot.letters === 'running') {
+          const at = await pilotLook(tabId, profile, hosts, run.steps, stale, signal);
+          if (at && at.progress && at.progress.total)
+            reportRun(tabId, run, { step: at.progress.step, total: at.progress.total });
+          say('letters', `waiting for your cover letter and tailored CV to go in${where()}…`);
+          await lettersReady(tabId, pilot, signal);
+        }
+        if (signal.aborted) continue;
+        const put =
+          pilot.letters === 'done'
+            ? await fillTab(tabId, {
+                pilot: true,
+                consents: true,
+                ai: false,
+                keep: true,
+                signal,
+                replace: ['file.coverLetter', 'coverLetter', ...(pilot.cv ? ['file.resume'] : [])],
+                applicationHosts: hosts,
+              })
+            : await fillTab(tabId, { pilot: true, only: QUICK_DOCS, force: false });
+        run.filled += (put && put.filled) || 0;
+        if (pilot.letters !== 'done')
+          notes.push(
+            `Your usual CV went in: the cover letter and tailored CV weren’t ready (${pilot.reason || 'see Last quick apply'}).`,
+          );
+      }
+      if (signal.aborted) continue;
+      say('checking', `checking the page${where()}…`);
+      const check = await checkAndFix(tabId, {
+        hosts,
+        ai: ready.ok,
+        run,
+        refused,
+        fill: () =>
+          fillTab(tabId, { pilot: true, consents: true, ai: false, keep: true, signal, applicationHosts: hosts }),
+      });
+      if (check.undone) return done('stopped', 'undone: Apply for me stopped there.');
+      if (signal.aborted) continue;
+      refused = false;
+      run.fixed += check.fixed;
+      reportRun(tabId, run, { left: check.left, problems: check.items });
+      const page = await pilotLook(tabId, profile, hosts, run.steps, stale, signal);
+      if (page && page.failed) {
+        if (lookFails++ < 3) {
+          await tabSettled(tabId, signal);
+          continue;
+        }
+        return done('stopped', `the page kept changing while JobToFill read it${where()}: carry on yourself.`);
+      }
+      lookFails = 0;
+      if (!page) {
+        const [acct] = await within(callFrames(tabId, 'accountState', [{ profile }], [0]), 15e3, signal);
+        if (acct && /^(login|signup|verify|chooser)$/.test(acct.kind || ''))
+          return done(
+            'stopped',
+            'this is a sign-in page: sign in (or create your account), then press Apply for me again on the application.',
+          );
+        if (!summary.detected && !run.steps)
+          return done(
+            'stopped',
+            'there’s no application form on this page: open the application itself, then press Apply for me again.',
+          );
+        return done(
+          check.left.length ? 'stopped' : 'done',
+          check.left.length
+            ? checkLines(check).join(' ')
+            : 'everything on this page is filled in. Check it, then submit it yourself.',
+        );
+      }
+      const p = page.progress;
+      if (p && p.total) reportRun(tabId, run, { step: p.step, total: p.total });
+      // A dialog the last press opened ("You're about to submit your application. [Cancel] [Continue]", "Are you
+      // sure?"), or a step now asked inside one: never answered for you.
+      if (pressed) {
+        const opened = (page.dialogs || []).filter((d) => !pressed.dialogs.includes(d));
+        if (opened.length || (page.inDialog && !pressed.inDialog))
+          return done(
+            'stopped',
+            `the page opened “${util.cleanLabel(opened[0] || page.inDialog, 90)}”${where()}: answer it yourself (JobToFill never does), then press Apply for me again.`,
+          );
+      }
+      const left = check.left;
+      if (page.final) {
+        run.final = true;
+        if (left.length)
+          return done(
+            'stopped',
+            `${run.steps || run.total ? `this is the last step${where()}, but the page still wants` : 'the form still wants'} ${fieldList(left)}: ${left[0].why}. Fill ${left.length === 1 ? 'it' : 'them'} in, then submit it yourself.`,
+          );
+        const waiting = check.items.filter((it) => it.fix === 'waiting');
+        return done(
+          'done',
+          `ready to submit${where()}: every ${run.steps ? 'step is' : 'field the page asks for is'} filled in and the page shows no errors${waiting.length ? ` (it hasn’t yet said whether it takes ${fieldList(waiting)})` : ''}. Check your application, then press Submit yourself.`,
+        );
+      }
+      if (!page.next)
+        return done(
+          left.length ? 'stopped' : 'done',
+          left.length
+            ? checkLines(check).join(' ')
+            : 'everything on this page is filled in. Check it, then submit it yourself.',
+        );
+      if (page.blockers.some((b) => b.kind === 'captcha'))
+        return done('stopped', 'complete the “I’m not a robot” check, then press Apply for me again.');
+      const terms = page.blockers.filter((b) => b.kind === 'terms');
+      if (terms.length)
+        return done(
+          'stopped',
+          `tick ${joinList(terms.map((b) => `“${b.label}”`))} yourself, then press Apply for me again.`,
+        );
+      const missing = page.blockers.filter((b) => b.kind === 'missing');
+      if (missing.length) {
+        const named = left.length ? left : missing.map((b) => ({ question: b.label, why: LEFT_WHY.unknown }));
+        return done(
+          'stopped',
+          `fill in ${fieldList(named)}${where()} (${named[0].why}), then press Apply for me again.`,
+        );
+      }
+      // A step isn't left on an answer the AI's own fact-check couldn't stand behind (as auto-advance does).
+      const unsure = [...unsureOf(summary.ai), ...(check.unsure || [])];
+      if (unsure.length)
+        return done(
+          'stopped',
+          `the AI’s answer to “${util.cleanLabel(unsure[0], 80)}”${where()} says something your CV doesn’t back up: check it (the popup lists it), then press Apply for me again.`,
+        );
+      // A banner on the step counts as answered only once something answered it: this step pressed and turned down, or
+      // a field put right since.
+      const real = page.errors.filter((e) => !stale.includes(e));
+      const answeredSince = tries > 0 || check.fixed > 0 || (check.waiting || []).length > 0;
+      if (real.length && (left.length || !answeredSince))
+        return done(
+          'stopped',
+          left.length
+            ? `the page says “${real[0]}”${where()}: ${fieldList(left)} ${left.length === 1 ? 'is' : 'are'} yours to put right (${left[0].why}). Then press Apply for me again.`
+            : `the page says “${real[0]}”${where()}: fix that, then press Apply for me again.`,
+        );
+      if (run.steps >= PILOT_STEPS) return done('stopped', `stopped after ${PILOT_STEPS} steps: carry on yourself.`);
+      // Pressed again only as the same control: what the step offers now isn't what was pressed (a dialog's own
+      // "Continue", another button) is yours to judge.
+      if (tries > 0 && pressed && page.next !== pressed.next)
+        return done(
+          'stopped',
+          `the page now offers “${page.next}” where it offered “${pressed.next}”${where()}: carry on yourself.`,
+        );
+      // Stopped meanwhile (a fill or the AI's answers were under way): nothing more is pressed.
+      if (signal.aborted) continue;
+      // Press the step's own Next: banners already answered by the fixes above don't hold it back.
+      stale = page.errors;
+      pressed = { next: page.next, dialogs: page.dialogs || [], inDialog: !!page.inDialog };
+      say('next', `pressing “${page.next}”${where()}…`);
+      const [res] = await within(
+        callFrames(tabId, 'advance', [page.next, { profile, applicationHosts: hosts, stale }], [page.frameId]),
+        15e3,
+        signal,
+      );
+      if (signal.aborted) continue;
+      if (!res || !res.clicked)
+        return done(
+          'stopped',
+          `JobToFill couldn’t press “${page.next}”${res && res.refused ? ` (${res.refused})` : ''}: carry on yourself.`,
+        );
+      const moved = await afterPress(tabId, page, profile, hosts, signal);
+      if (moved === 'gone') return finishRun(tabId, run, 'error', 'The application tab was closed.');
+      if (moved === 'dialog') {
+        const now = await pilotLook(tabId, profile, hosts, run.steps, [], signal);
+        const opened = ((now && now.dialogs) || []).filter((d) => !pressed.dialogs.includes(d));
+        const words = opened[0] || (now && now.inDialog) || '';
+        return done(
+          'stopped',
+          `the page opened ${words ? `“${util.cleanLabel(words, 90)}”` : 'a dialog'} after “${page.next}”${where()}: answer it yourself (JobToFill never does), then press Apply for me again.`,
+        );
+      }
+      if (moved === 'moved') {
+        run.steps++;
+        tries = 0;
+        stale = [];
+        reportRun(tabId, run, { steps: run.steps });
+        continue;
+      }
+      tries++;
+      refused = true;
+      if (tries >= PILOT_TRIES) {
+        const now = await pilotLook(tabId, profile, hosts, run.steps, [], signal);
+        const says =
+          now && !now.failed && now.errors.length
+            ? `the page still says “${now.errors[0]}”`
+            : `the page doesn’t move on after “${page.next}”`;
+        return done('stopped', `${says}${where()}. Check that step, then press Apply for me again.`);
+      }
+      say('fixing', `the page turned the step down${where()}: reading what it says…`);
+    }
+  } finally {
+    pilots.delete(tabId);
+    if (pilot.letters === 'running') markPilotEnded(tabId, signal.aborted);
+    // Stopped: a sign-in the run started goes no further either.
+    if (signal.aborted) {
+      clearTimeout(flowTimers.get(tabId));
+      flowTimers.delete(tabId);
+      endFlow(tabId).catch(() => {});
+    }
+    callFrames(tabId, 'release', [], [0]).catch(() => {});
+  }
+}
 
 /**
  * A content script asks for the code (or verify link) a page is waiting for. Only a code from an email
@@ -3269,6 +4163,14 @@ api.tabs.onRemoved.addListener((tabId) => {
   const run = aiRuns.get(tabId);
   if (run && run.status === 'running') run.controller.abort();
   aiRuns.delete(tabId);
+  // So would a check or Apply for me: they stop, and nothing of theirs is kept for a tab that is gone.
+  const kept = runs.get(tabId);
+  if (kept && kept.state === 'running') kept.controller.abort();
+  runs.delete(tabId);
+  pilots.delete(tabId);
+  sessionArea()
+    .remove([runKey(tabId), pilotEndedKey(tabId)])
+    .catch(() => {});
 });
 
 /** The page's CAPTCHA was solved (or its terms accepted): check the page again and take the next step. */
@@ -3377,6 +4279,265 @@ async function updateBadge() {
   return n;
 }
 
+/* ------------------------------------------------------ application tracker */
+
+/**
+ * The application log's entry for a fill: the page, and the job (employer, role, place, posting) as already found for
+ * the tab, else as the page itself names it (JTF.jobpage.applicationContext in the top frame; nothing is fetched).
+ * A later step of the same application updates its entry (store.addHistory).
+ */
+async function logApplication(tabId, top, filled, profileName) {
+  const known = await knownTabJob(tabId, top.url).catch(() => null);
+  let page = null;
+  if (!known || !known.company || !known.title) {
+    const [frame] = await readJobPages(tabId, [0]).catch(() => []);
+    page = frame && !frame.error ? frame : null;
+  }
+  const k = known || {};
+  const p = page || {};
+  const ats = p.ats && p.ats.name ? p.ats : jobpage.ats(top.url);
+  const posting = p.posting && p.posting.url ? p.posting.url : '';
+  return store.addHistory({
+    url: top.url,
+    host: top.host,
+    title: top.title,
+    filled,
+    profile: profileName,
+    company: String(k.company || p.company || '').slice(0, 120),
+    role: String(k.title || p.title || '').slice(0, 160),
+    location: String(k.location || p.location || '').slice(0, 120),
+    jobUrl: k.url && k.url !== top.url ? k.url : posting || p.canonical || '',
+    ats: ats.name || '',
+    jobId: String(ats.jobId || (p.jobIds || [])[0] || ''),
+    atsCompany: ats.company || '',
+  });
+}
+
+// The inbox is read every few hours while the tracker is on, and when its page opens or asks.
+const TRACK_MINUTES = 180;
+// The first look goes back to the oldest application still open, at most this far; each look after starts an hour
+// before the last one ended, so a message that arrived late is still seen.
+const TRACK_BACK = 120 * 24 * 3600 * 1000;
+const TRACK_OVERLAP = 3600 * 1000;
+// Per look: messages listed (newest first, without their bodies), and messages read in full.
+const TRACK_LIST = 2000;
+const TRACK_READ = 60;
+let tracking = null;
+
+/** Read the inbox for news of the applications in the log (one look at a time: the alarm and the page can coincide). */
+function checkApplications(opts) {
+  if (!tracking) tracking = runTracker(opts).finally(() => (tracking = null));
+  return tracking;
+}
+
+/** What a message's sender looks like on the tracker page: "Jane Street Recruiting <recruiting@janestreet.com>". */
+const senderLine = (from) =>
+  []
+    .concat(from || [])
+    .map((f) => (f && f.name ? `${f.name} <${f.email || ''}>` : (f && f.email) || ''))
+    .filter(Boolean)
+    .join(', ');
+
+/**
+ * One look at the inbox (Settings › Application log › "Follow my applications in my inbox"): the messages since the
+ * last look, listed without their bodies; those from a recruiting system or naming an employer applied to read in
+ * full; each one sorted (tracker.classify) and put on its application (tracker.match, tracker.advance). One that is
+ * news but could be no application or several waits under "Unsorted" for you. Nothing is sent, moved, marked or
+ * deleted, and nothing goes to the AI. → { read, looked, news, matched, unsorted, more, error }.
+ */
+async function runTracker() {
+  const { tracker } = globalThis.JTF;
+  const settings = await store.getSettings();
+  if (!settings.trackApplications) return { off: true };
+  const config = await otpReady();
+  if (!config) return { error: 'Connect your inbox first (Settings › Email codes).' };
+  const state = await store.getTracker();
+  const apps = await store.getHistory();
+  const now = Date.now();
+  if (!apps.length) {
+    const run = { at: now, read: 0, looked: 0, news: 0, matched: 0, unsorted: 0, more: 0 };
+    await store.setTracker({ lastRun: run, checkedAt: now });
+    return run;
+  }
+  const open = apps.filter((a) => !['rejected', 'withdrawn', 'offer'].includes(tracker.settle({ ...a }).stage));
+  const oldest = Math.min(...(open.length ? open : apps).map((a) => a.date || now));
+  const since = state.checkedAt ? state.checkedAt - TRACK_OVERLAP : Math.max(oldest - 86400000, now - TRACK_BACK);
+  // The stretches of mail still to read: since the last look, then any a look before ran out of room for.
+  const windows = [{ after: since, before: 0 }, ...(state.windows || [])];
+  const later = [];
+  const seen = new Set(state.seen || []);
+  const listed = [];
+  try {
+    for (const w of windows) {
+      if (listed.length >= TRACK_LIST) {
+        later.push(w);
+        continue;
+      }
+      let token = '';
+      const got = [];
+      do {
+        const page = await nylas.listMessages(config, { since: w.after, until: w.before, pageToken: token });
+        got.push(...page.messages);
+        token = page.next;
+      } while (token && listed.length + got.length < TRACK_LIST);
+      listed.push(...got);
+      // Newest first: what this look had no room for is older than the last message listed.
+      if (token && got.length) later.push({ after: w.after, before: Math.min(...got.map((m) => m.date || 0)) * 1000 });
+    }
+  } catch (err) {
+    const error = String((err && err.message) || err);
+    await store.setTracker({ lastRun: { at: now, error } });
+    return { error };
+  }
+  const me = config.email || '';
+  // Oldest first, so each application's events land in the order they happened.
+  const worth = listed
+    .filter((m) => !seen.has(m.id) && tracker.worth(m, apps, { me }))
+    .sort((a, b) => (a.date || 0) - (b.date || 0));
+  const reading = worth.slice(0, TRACK_READ);
+  // Those left unread are listed again next time (the ones read are remembered as seen).
+  const left = worth.slice(TRACK_READ);
+  if (left.length)
+    later.push({ after: (left[0].date || 0) * 1000 - 1000, before: (left[left.length - 1].date || 0) * 1000 + 1000 });
+  const news = [];
+  const done = [];
+  let failed = 0;
+  for (const m of reading) {
+    let full;
+    try {
+      full = await nylas.message(config, m.id);
+    } catch (err) {
+      failed++;
+      continue;
+    }
+    done.push(m.id);
+    const text = tracker.plainText(full.body || full.snippet || m.snippet);
+    const what = tracker.classify({ from: full.from, subject: full.subject, text });
+    if (!what.kind) continue;
+    const at = (full.date || m.date || 0) * 1000;
+    news.push({
+      messageId: m.id,
+      at,
+      from: senderLine(full.from),
+      fromList: full.from,
+      subject: full.subject || m.subject,
+      text,
+      ...what,
+    });
+  }
+  // Put on their applications, against the log as it is now (a stage set by hand meanwhile stays).
+  let matched = 0;
+  const unsorted = [];
+  await store.updateHistory((list) => {
+    const byId = new Map(list.map((a) => [a.id, a]));
+    for (const n of news) {
+      const hit = tracker.match({ from: n.fromList, subject: n.subject, text: n.text, at: n.at }, list);
+      if (hit && hit.id && byId.has(hit.id)) {
+        const next = tracker.advance(byId.get(hit.id), { ...n, why: hit.why });
+        byId.set(hit.id, next);
+        list[list.findIndex((a) => a.id === hit.id)] = next;
+        matched++;
+      } else if (n.kind !== 'received' || (n.fromList || []).some((f) => tracker.fromSystem(f && f.email))) {
+        // News for no application or for several: yours to sort. A bare "Thank you for applying" from a sender no
+        // fill names (a newsletter sign-up, a credit card) only when a recruiting system sent it.
+        unsorted.push({
+          messageId: n.messageId,
+          at: n.at,
+          from: n.from,
+          subject: n.subject,
+          quote: n.quote,
+          kind: n.kind,
+          detail: n.detail,
+          apps: (hit && hit.ambiguous) || [],
+          why: (hit && hit.why) || 'it names no employer you applied to',
+        });
+      }
+    }
+    return list;
+  });
+  const run = {
+    at: now,
+    since,
+    read: listed.length,
+    looked: done.length,
+    news: news.length,
+    matched,
+    unsorted: unsorted.length,
+    // Emails left for the next look (one look reads TRACK_READ in full), and whether older mail is still to list.
+    more: left.length + failed,
+    behind: later.length > (left.length ? 1 : 0),
+  };
+  await store.setTracker((t) => ({
+    ...t,
+    checkedAt: now,
+    windows: later.slice(0, 8),
+    seen: [...(t.seen || []), ...done],
+    unsorted: [...unsorted, ...(t.unsorted || []).filter((u) => !unsorted.some((x) => x.messageId === u.messageId))],
+    lastRun: run,
+  }));
+  return run;
+}
+
+/**
+ * The tracker page's changes, made here so they never cross a look at the inbox writing the log: a stage set by hand
+ * (or cleared), notes, an application removed; an unsorted email put on an application, added as a new one, or set
+ * aside.
+ */
+async function editApplications(msg) {
+  const { tracker } = globalThis.JTF;
+  const now = Date.now();
+  if (msg.action === 'stage' || msg.action === 'notes' || msg.action === 'remove') {
+    await store.updateHistory((list) =>
+      msg.action === 'remove'
+        ? list.filter((a) => a.id !== msg.id)
+        : list.map((a) => {
+            if (a.id !== msg.id) return a;
+            if (msg.action === 'notes') return { ...a, notes: String(msg.notes || '').slice(0, 4000) };
+            return tracker.setStage(a, msg.stage || null, now);
+          }),
+    );
+    return { ok: true };
+  }
+  if (msg.action === 'assign' || msg.action === 'dismiss') {
+    const t = await store.getTracker();
+    const u = (t.unsorted || []).find((x) => x.messageId === msg.messageId);
+    if (!u) return { ok: false };
+    if (msg.action === 'assign') {
+      const event = { ...u, at: u.at || now };
+      await store.updateHistory((list) => {
+        if (msg.id === 'new') {
+          const company = String(msg.company || '').trim() || 'Unknown employer';
+          return [
+            tracker.advance(
+              {
+                id: util.uid(),
+                date: u.at || now,
+                updatedAt: now,
+                url: '',
+                host: '',
+                title: u.subject,
+                filled: 0,
+                company,
+                role: '',
+                added: 'email',
+              },
+              event,
+            ),
+            ...list,
+          ];
+        }
+        return list.map((a) => (a.id === msg.id ? tracker.advance(a, event) : a));
+      });
+    }
+    await store.setTracker((s) => ({
+      ...s,
+      unsorted: (s.unsorted || []).filter((x) => x.messageId !== msg.messageId),
+    }));
+    return { ok: true };
+  }
+  return { ok: false };
+}
+
 /* -------------------------------------------------------------- messages */
 
 const sum = (frames, key) => frames.reduce((n, f) => n + (f[key] || 0), 0);
@@ -3385,14 +4546,58 @@ const tabIdOf = async (msg) => (msg && msg.tabId != null ? msg.tabId : activeTab
 
 const HANDLERS = {
   // From the popup and settings page.
+  // Fill this page: the rules, the AI's answers, then the check (see checkAfter).
   'jtf:fill': async (msg) => {
     const tabId = await tabIdOf(msg);
     if (tabId == null) return { error: CANT_RUN };
-    return fillTab(tabId, { toast: !!msg.toast, flow: true, cardId: msg.cardId || null });
+    return fillTab(tabId, {
+      toast: !!msg.toast,
+      flow: true,
+      check: msg.check !== false,
+      forceAi: !!msg.ai,
+      cardId: msg.cardId || null,
+    });
+  },
+  'jtf:autopilot': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    return tabId == null ? { error: CANT_RUN } : autopilot(tabId);
+  },
+  'jtf:run-status': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    return { run: tabId == null ? null : await runStatus(tabId) };
+  },
+  'jtf:run-stop': async (msg) => {
+    const tabId = await tabIdOf(msg);
+    if (tabId == null) return { stopped: false };
+    const run = runs.get(tabId);
+    if (!run || run.state !== 'running') {
+      // A card left showing a run this worker never started (it was restarted mid-run): it is closed now.
+      const view = await runStatus(tabId);
+      if (view) api.runtime.sendMessage({ type: 'jtf:run-progress', tabId, run: view }).catch(() => {});
+      return { stopped: false };
+    }
+    run.controller.abort();
+    const ai = aiRuns.get(tabId);
+    if (ai && ai.status === 'running') ai.controller.abort();
+    // Apply for me's sign-in goes no further either.
+    if (run.kind === 'auto') {
+      clearTimeout(flowTimers.get(tabId));
+      flowTimers.delete(tabId);
+      endFlow(tabId).catch(() => {});
+    }
+    // Said at once, whatever the run was waiting on.
+    finishRun(tabId, run, 'stopped', 'Stopped. What’s filled in stays: carry on yourself.');
+    return { stopped: true };
   },
   'jtf:undo': async (msg) => {
     const tabId = await tabIdOf(msg);
     if (tabId == null) return { error: CANT_RUN };
+    // A check or Apply for me still going would put back what this takes back: it stops first.
+    const run = runs.get(tabId);
+    if (run && run.state === 'running') {
+      run.controller.abort();
+      finishRun(tabId, run, 'stopped', 'Undone: stopped there.');
+    }
     return { undone: sum(await callFrames(tabId, 'undo'), 'undone') };
   },
   'jtf:inspect': async (msg) => {
@@ -3530,6 +4735,9 @@ const HANDLERS = {
     { ok: true }
   ),
   'jtf:watch-check': () => checkWatchlist(),
+  // The tracker page: a look at the inbox, and its changes to the log (see editApplications).
+  'jtf:tracker-check': () => checkApplications(),
+  'jtf:tracker-edit': (msg) => editApplications(msg),
   'jtf:watch-badge': async () => ({ fresh: await updateBadge() }),
   'jtf:learn': async (msg) => {
     const tabId = await tabIdOf(msg);
@@ -3714,11 +4922,15 @@ async function generatePasswordInto(tab, info, frameIds) {
 async function ensureAlarm() {
   if (!(await api.alarms.get('jtf-watch')))
     api.alarms.create('jtf-watch', { delayInMinutes: 5, periodInMinutes: WATCH_MINUTES });
+  if (!(await api.alarms.get('jtf-track')))
+    api.alarms.create('jtf-track', { delayInMinutes: 10, periodInMinutes: TRACK_MINUTES });
 }
 
 api.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'jtf-backup') await writeBackup();
   else if (alarm.name === 'jtf-watch' && (await store.getWatchlist()).length) await checkWatchlist();
+  else if (alarm.name === 'jtf-track' && (await store.getSettings()).trackApplications)
+    await checkApplications().catch(() => {});
 });
 
 // Passwords and cards kept by older versions in an encrypted vault: moved over by themselves while its key is still
@@ -3752,6 +4964,10 @@ globalThis.JTFBackground = {
   quickStart,
   quickFill,
   quickRelease,
+  autopilot,
+  runStatus,
+  checkAndFix,
+  runs,
   callFrames,
   ensureInjected,
   handleMenuClick,
@@ -3772,5 +4988,8 @@ globalThis.JTFBackground = {
   endFlow,
   checkWatchlist,
   updateBadge,
+  logApplication,
+  checkApplications,
+  editApplications,
   handlers: HANDLERS,
 };

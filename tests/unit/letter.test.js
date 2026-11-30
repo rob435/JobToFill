@@ -784,6 +784,55 @@ test('letter: extra details from the profile reach the candidate material', () =
   assert.doesNotMatch(L.materials({ ...profile, extraDetails: undefined }, kit, ''), /Extra details/);
 });
 
+test('letter: Your story reaches the material after the CV, each box under its label, and nothing when empty', () => {
+  const story = {
+    projects: 'PriceWatch: checks 2,000 listings a day.',
+    achievements: '',
+    motivation: 'I like work where the answer can be checked.',
+    moments: '  ',
+    interests: 'Rowing.',
+  };
+  const text = L.materials({ ...profile, story }, kit, 'Experience\nNorthwind analyst.');
+  assert.match(
+    text,
+    /\nCV:\nExperience\nNorthwind analyst\.\n\nAbout the candidate, in their own words:\nProjects:\nPriceWatch: checks 2,000 listings a day\.\n\nWhy this kind of work:\nI like work where the answer can be checked\.\n\nOutside work:\nRowing\.$/,
+  );
+  assert.doesNotMatch(text, /Achievements:|Moments/, 'an empty box has no label');
+  const blank = { projects: '', achievements: '', motivation: '', moments: '', interests: '' };
+  assert.equal(L.materials({ ...profile, story: blank }, kit, ''), L.materials(profile, kit, ''));
+  assert.equal(L.materials({ ...profile, story: undefined }, kit, ''), L.materials(profile, kit, ''));
+  assert.deepEqual(
+    L.STORY.map(([key]) => key),
+    Object.keys(JTF.fields.createProfile().story),
+    'every box on the settings page is read',
+  );
+});
+
+test('letter: a long story is shared fairly, so a short box keeps all of it', () => {
+  const story = {
+    projects: 'Built a recorder. '.repeat(500),
+    interests: 'Chess.',
+    moments: 'Fixed a bug. '.repeat(500),
+  };
+  const text = L.storyText({ story }, 3000);
+  assert.match(text, /\nOutside work:\nChess\.$/);
+  assert.ok(text.length < 3200, `${text.length} characters`);
+  const [, projects] = text.match(/Projects:\n([^\n]*)/);
+  const [, moments] = text.match(/Moments that show how they work:\n([^\n]*)/);
+  assert.ok(Math.abs(projects.length - moments.length) < 20, 'the two long boxes split what is left');
+  assert.match(projects, / \[…\]$/);
+  assert.equal(L.storyText({}), '');
+});
+
+test('letter: a story alone is enough to write from', () => {
+  const thin = JTF.fields.upgradeProfile({});
+  assert.equal(L.hasSubstance(thin, {}, ''), false);
+  thin.story.projects = 'Built a market-data recorder that writes every trade and book change for 500 markets. '.repeat(
+    4,
+  );
+  assert.equal(L.hasSubstance(thin, {}, ''), true);
+});
+
 test('letter: enforceCv restores every frozen field of the master, whatever the model writes', () => {
   const evil = structuredClone(MASTER);
   evil.name = 'Someone Else';
@@ -872,6 +921,147 @@ test('letter: tailor() edits the master CV, keeps frozen fields byte-identical a
   assert.deepEqual(result.after.missing, ['data pipeline', 'Kafka']);
   // The tailored CV renders as LaTeX and parses back to the same thing.
   assert.deepEqual(cvtex.parse(cvtex.render(result.cv)).cv, cvtex.normalize(result.cv));
+});
+
+test('letter: with Your story the writer is its advocate and mines it; without one the prompt is as it was', async () => {
+  const analysis = L.cleanAnalysis({ company: 'Acme Capital', role: 'Operations Summer Analyst' }, posting, {});
+  const run = async (p) => {
+    const { chat, calls } = scripted([good, { unsupported: [] }]);
+    await L.write(chat, { profile: p, kit, cvText: '', posting, analysis, today: Date.parse('2025-10-01') });
+    return calls[0].messages;
+  };
+  const plain = await run(profile);
+  const moments = 'Found the bug in our group project’s import a week before the deadline.';
+  const told = await run({ ...profile, story: { ...profile.story, moments } });
+  assert.doesNotMatch(plain[0].content, /Your aim/);
+  assert.match(
+    told[0].content,
+    /\n\nYour aim is to get the candidate an interview for this job\. Read all of CANDIDATE MATERIAL, above all the part of the candidate’s material headed “About the candidate, in their own words”/,
+  );
+  assert.match(told[0].content, /even when it isn’t on the CV/);
+  assert.equal(told[0].content.replace(/\n\nYour aim[\s\S]*?pleading\./, ''), plain[0].content, 'nothing else changes');
+  assert.match(
+    told[1].content,
+    /About the candidate, in their own words:\nMoments that show how they work:\nFound the bug/,
+  );
+});
+
+// Your story as the CV tests give it: two projects, only one of them on the master CV.
+const STORY = {
+  projects:
+    'Trading engine (Rust, Python; April 2026 to now). Replays any day byte for byte; 3,643 tests; the engine’s own share of tick-to-trade is 0.42 ms.\n\nMarket Tape: records 500 crypto futures markets.',
+  motivation: 'I like work where the answer can be checked.',
+};
+const ENGINE = {
+  heading: 'Trading engine',
+  tagline: 'live trading system',
+  right: 'Rust, Python',
+  bullets: ['Built an engine that replays any day byte for byte, with 3,643 tests', 'Its own tick-to-trade is 0.42 ms'],
+};
+/** The master as the model sends it back with the engine in eBaySpy's place among the projects. */
+const swapped = (entry = ENGINE) => {
+  const cv = structuredClone(MASTER);
+  const projects = cv.sections.find((s) => s.title === 'Projects');
+  projects.entries = [entry, ...projects.entries.filter((e) => e.heading !== 'eBaySpy')];
+  return { sections: cv.sections, changes: ['Projects: added Trading engine in place of eBaySpy'] };
+};
+const engineerJob = { company: 'Acme', role: 'Software Engineer', keywords: ['Rust', 'testing'], requirements: [] };
+
+test('letter: tailor() brings a project from Your story onto the master CV in place of the least relevant one', async () => {
+  const { chat, calls } = scripted([swapped()]);
+  const p = { ...profile, story: { ...profile.story, ...STORY } };
+  const result = await L.tailor(chat, {
+    profile: p,
+    kit: { ...kit, cvMaster: MASTER },
+    cvText: '',
+    analysis: engineerJob,
+  });
+  const projects = result.cv.sections.find((s) => s.title === 'Projects');
+  assert.deepEqual(
+    projects.entries.map((e) => e.heading),
+    ['Trading engine', 'Market Tape'],
+  );
+  assert.deepEqual(projects.entries[0], ENGINE);
+  assert.deepEqual(result.fromStory, { added: ['Trading engine'], dropped: ['eBaySpy'] });
+  assert.deepEqual(result.check.errors, [], 'its numbers and tools are from Your story, and eBaySpy only made room');
+  assert.match(calls[0].messages[0].content, /You may also bring in up to two projects from it/);
+  assert.match(calls[0].messages[1].content, /About the candidate, in their own words:\nProjects:\nTrading engine/);
+  // Every other frozen part of the CV is the master's.
+  for (const title of ['Education', 'Experience', 'Achievements', 'Skills'])
+    assert.deepEqual(
+      result.cv.sections.find((s) => s.title === title),
+      MASTER.sections.find((s) => s.title === title),
+    );
+});
+
+test('letter: a new CV entry stays out without Your story, or when the story names no such project', async () => {
+  const run = async (p, reply) => {
+    const { chat } = scripted([reply, reply, reply]);
+    return L.tailor(chat, { profile: p, kit: { ...kit, cvMaster: MASTER }, cvText: '', analysis: engineerJob });
+  };
+  const without = await run(profile, swapped());
+  const headings = (r) => r.cv.sections.find((s) => s.title === 'Projects').entries.map((e) => e.heading);
+  assert.deepEqual(headings(without), ['Market Tape', 'eBaySpy']);
+  assert.ok(without.restored.some((x) => /Removed “Trading engine”/.test(x)));
+  assert.deepEqual(without.fromStory, { added: [], dropped: [] });
+  const told = { ...profile, story: { ...profile.story, ...STORY } };
+  const invented = await run(told, swapped({ ...ENGINE, heading: 'Quant fund' }));
+  assert.deepEqual(headings(invented), ['Market Tape', 'eBaySpy']);
+  assert.ok(invented.restored.some((x) => /Removed “Quant fund”/.test(x)));
+  // Not a job or a school: only a projects section takes one.
+  const job = swapped();
+  job.sections.find((s) => s.title === 'Experience').entries.push(ENGINE);
+  const intoJobs = await run(told, job);
+  assert.deepEqual(
+    intoJobs.cv.sections.find((s) => s.title === 'Experience').entries.map((e) => e.heading),
+    ['Barclays'],
+  );
+});
+
+test('letter: a CV rebuilt from its file may take a project from Your story too, and says so', async () => {
+  const cvText =
+    'Ada Lovelace\nExperience\nNorthwind, Data intern, 2025\nCleaned 12,000 customer records in Python and SQL.\n'.repeat(
+      8,
+    );
+  const reply = {
+    sections: [
+      {
+        title: 'Experience',
+        entries: [
+          {
+            heading: 'Northwind',
+            right: '2025',
+            subheading: 'Data intern',
+            bullets: ['Cleaned 12,000 customer records in Python and SQL'],
+          },
+        ],
+      },
+      {
+        title: 'Projects',
+        entries: [{ heading: 'Trading engine', tagline: 'live trading system', bullets: ENGINE.bullets }],
+      },
+    ],
+  };
+  const { chat, calls } = scripted([reply]);
+  const p = { ...profile, story: { ...profile.story, ...STORY } };
+  const result = await L.tailor(chat, { profile: p, kit, cvText, analysis: engineerJob });
+  assert.match(calls[0].messages[0].content, /You may also bring in up to two projects from it/);
+  assert.deepEqual(result.check.errors, []);
+  assert.deepEqual(result.fromStory, { added: ['Trading engine'], dropped: [] });
+});
+
+test('letter: the CV writer reads all of Your story, not the 6,000 characters the rest of the material gets', async () => {
+  const long = { ...profile.story, ...STORY, moments: 'Fixed the import before the deadline. '.repeat(120) };
+  const { chat, calls } = scripted([swapped()]);
+  const p = { ...profile, story: long };
+  await L.tailor(chat, { profile: p, kit: { ...kit, cvMaster: MASTER }, cvText: '', analysis: engineerJob });
+  const user = calls[0].messages[1].content;
+  assert.match(
+    user,
+    /\nWhy this kind of work:\nI like work where the answer can be checked\./,
+    'the last box still arrives',
+  );
+  assert.match(user, /Name: Ada Lovelace/);
 });
 
 test('letter: tailor() without a master still rebuilds the CV from the file text', async () => {
@@ -997,4 +1187,174 @@ test('letter: tailor() without a master asks for no tech list and for label rows
   assert.equal(result.cv.sections[0].entries[0].subheading, undefined);
   assert.equal(result.cv.sections[0].entries[0].tagline, 'eBay deal detector');
   assert.deepEqual(result.cv.sections[1].lines, [{ label: 'Chess', text: 'University of Glasgow Chess Champion' }]);
+});
+
+test('letter: a link as a letterhead or signature shows it, the profile and never its tracking', () => {
+  const link = L.profileLink;
+  assert.equal(link('https://github.com/alexmorgan-jtf/JobToFill'), 'github.com/alexmorgan-jtf');
+  assert.equal(link('github.com/Ada?tab=repositories'), 'github.com/Ada');
+  assert.equal(
+    link('https://www.linkedin.com/in/alexmorgan-jtf?utm_source=share&utm_campaign=share_via&utm_medium=ios_app'),
+    'linkedin.com/in/alexmorgan-jtf',
+  );
+  assert.equal(link('https://uk.linkedin.com/in/ada-l/details/skills/'), 'linkedin.com/in/ada-l');
+  assert.equal(link('http://www.ada.dev/portfolio/#top'), 'ada.dev/portfolio');
+  assert.equal(link('https://x.com/ada/status/1'), 'x.com/ada');
+  // A shared file asks a stranger to sign in; an address or plain words are no link.
+  for (const u of [
+    'https://drive.google.com/file/d/x/view',
+    'https://www.dropbox.com/s/x/cv.pdf',
+    'mailto:a@b.co',
+    'my site',
+  ])
+    assert.equal(link(u), '', u);
+});
+
+test('letter: the phone as someone abroad dials it, from the country code and the number as typed', () => {
+  const phone = (c) => L.phoneOf(c);
+  assert.equal(phone({ phone: '07700 900123', phoneCountryCode: '+44' }), '+44 7700 900123');
+  assert.equal(phone({ phone: '7700 900123', phoneCountryCode: 'United Kingdom (+44)' }), '+44 7700 900123');
+  assert.equal(phone({ phone: '0044 7700 900123' }), '+44 7700 900123');
+  assert.equal(phone({ phone: '+447700900123' }), '+447700900123');
+  // Italy dials its 0 from abroad too.
+  assert.equal(phone({ phone: '06 6988 3145', phoneCountryCode: '+39' }), '+39 06 6988 3145');
+  assert.equal(phone({ phone: '07700 900123' }), '07700 900123');
+});
+
+test('letter: the contact line takes clean links, and a typed line loses the name and its tracking', () => {
+  const profile = {
+    personal: { firstName: 'Ada', lastName: 'Lovelace' },
+    contact: { email: 'ada@example.com', phone: '07700 900123', phoneCountryCode: '+44' },
+    links: { github: 'https://github.com/ada/JobToFill', linkedin: 'https://www.linkedin.com/in/ada?utm_source=share' },
+  };
+  assert.deepEqual(L.contactLine(profile, {}), ['+44 7700 900123', 'ada@example.com', 'github.com/ada']);
+  assert.deepEqual(
+    L.contactLine(profile, {
+      contact: 'Ada Lovelace | ada@example.com | https://www.linkedin.com/in/ada/?utm_source=share',
+    }),
+    ['ada@example.com', 'linkedin.com/in/ada'],
+  );
+});
+
+test('letter: a posting that says little is read with the pages found about it, labelled, and only then', async () => {
+  const short = {
+    ...posting,
+    title: 'Intern, London',
+    company: '3i',
+    description:
+      '3i is an investment company. Please register your interest in an internship by clicking Apply. '.repeat(5),
+  };
+  const related = [
+    {
+      title: 'Intern, Frankfurt · Frankfurt, Germany',
+      url: 'https://3i.wd103.myworkdayjobs.com/Intern_Career/job/Frankfurt-Germany/Intern--Frankfurt_',
+      text: '• Support in preparing investment proposals for internal decision-making.\n• Market analysis of selected sectors.',
+      kind: 'sibling',
+    },
+  ];
+  const asked = [];
+  const chat = async (messages) => {
+    asked.push(messages);
+    return { json: { isPosting: true, company: '3i', role: 'Internship' } };
+  };
+  await L.analyse(chat, short, {});
+  await L.analyse(chat, { ...short, related }, {});
+  const [plain, more] = asked;
+  assert.doesNotMatch(plain[0].content + plain[1].content, /MORE ABOUT THE JOB/);
+  assert.match(more[0].content, /never from another office’s posting/);
+  assert.match(
+    more[1].content,
+    /MORE ABOUT THE JOB[^\n]*\n--- Intern, Frankfurt · Frankfurt, Germany \(https:\/\/3i\.wd103/,
+  );
+  assert.match(more[1].content, /Support in preparing investment proposals/);
+  assert.ok(more[1].content.indexOf('Posting:') < more[1].content.indexOf('MORE ABOUT THE JOB'), 'the posting first');
+  assert.equal(L.relatedBlock(short), '');
+
+  // The letter's prompt carries them too, and its rule on employer facts says so.
+  const analysis = L.cleanAnalysis({ company: '3i', role: 'Internship' }, short, {});
+  const letters = [];
+  const write = async (messages, opts) => {
+    if (/write job application cover letters/.test(messages[0].content)) letters.push(messages);
+    return { json: opts && opts.json && /fact-checker/.test(messages[0].content) ? { unsupported: [] } : good };
+  };
+  await L.write(write, {
+    profile,
+    kit,
+    cvText: '',
+    posting: { ...short, related },
+    analysis,
+    today: Date.parse('2025-10-01'),
+  });
+  assert.match(letters[0][0].content, /use only what the JOB POSTING and MORE ABOUT THE JOB say/);
+  assert.match(letters[0][1].content, /JOB POSTING:\n[\s\S]*MORE ABOUT THE JOB[\s\S]*CANDIDATE MATERIAL:/);
+  await L.write(write, { profile, kit, cvText: '', posting: short, analysis, today: Date.parse('2025-10-01') });
+  assert.match(letters.at(-1)[0].content, /About the employer, use only what the JOB POSTING says\./);
+  assert.doesNotMatch(letters.at(-1)[1].content, /MORE ABOUT THE JOB/);
+});
+
+test('letter: the web search for a job keeps only pages the search itself returned, never anything about you', async () => {
+  let sent = null;
+  const search = async (messages, opts) => {
+    sent = { messages, opts };
+    return {
+      json: {
+        pages: [
+          {
+            url: 'https://www.3i.com/careers/early-careers/',
+            title: 'Early careers',
+            kind: 'programme',
+            why: '3i’s internships',
+          },
+          { url: 'https://made-up.example.com/3i-intern', title: 'Invented', kind: 'posting' },
+          { url: 'https://www.brightnetwork.co.uk/graduate-jobs/3i/intern-london', kind: 'posting' },
+        ],
+      },
+      sources: [
+        { url: 'https://www.3i.com/careers/early-careers', title: 'Early careers | 3i', text: '', kind: 'result' },
+        {
+          url: 'https://www.3i.com/careers/early-careers/',
+          title: '',
+          text: 'Our interns join a deal team for ten weeks.',
+          kind: 'page',
+        },
+        {
+          url: 'https://www.brightnetwork.co.uk/graduate-jobs/3i/intern-london',
+          title: 'Intern, London | 3i',
+          text: '',
+          kind: 'result',
+        },
+      ],
+      usage: { cost: 0.03 },
+      searches: 2,
+    };
+  };
+  const context = {
+    url: 'https://3i.wd103.myworkdayjobs.com/en-US/Intern_Career/job/London-United-Kingdom/Intern--London_',
+    title: 'Intern, London',
+    company: '3i',
+    jobIds: [],
+  };
+  const r = await L.findOnline(search, {
+    context,
+    posting: {
+      title: 'Intern, London',
+      company: '3i',
+      location: 'London',
+      description: 'Please register your interest.',
+    },
+  });
+  assert.deepEqual(
+    r.pages.map((p) => [p.url, p.kind]),
+    [
+      ['https://www.3i.com/careers/early-careers/', 'programme'],
+      ['https://www.brightnetwork.co.uk/graduate-jobs/3i/intern-london', 'posting'],
+    ],
+  );
+  assert.equal(r.pages[0].text, 'Our interns join a deal team for ten weeks.');
+  assert.equal(r.pages[1].title, 'Intern, London | 3i');
+  assert.equal(r.searches, 2);
+  const brief = sent.messages.map((m) => m.content).join('\n');
+  assert.match(brief, /Employer: 3i\nJob title: Intern, London/);
+  assert.doesNotMatch(brief, /Ada|Lovelace|ada@example\.com|07700/);
+  assert.equal(sent.opts.json, true);
 });

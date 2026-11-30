@@ -32,8 +32,14 @@ extension/
     discover-contacts.js  who to email at a firm: mailboxes, people and titles on its team and contact pages, the address pattern
     discover-sources.js   live sources: Hacker News "Who is hiring" posts, Simplify's internship lists (to leave out)
     discover-outreach.js  the speculative email the AI drafts and the checks it must pass; the AI reading a careers page, verified
+    discover-research.js  the web research: people (juniors too), headcount, addresses and format a search returns, each held to the
+                          sources; the addresses made from them, in every format a source gave
+    discover-hooks.js     a reason to write (common ground, their work, a way to show it) and the people at a firm from your
+                          university, each held to a source
+    discover-finder.js    address checks: MX through DNS over HTTPS, and Hunter.io with your key (domain search, finder, mailbox check)
     ai.js              chat client: Claude (Anthropic's Messages API, cached) and OpenAI-compatible (OpenRouter,
-                       DeepSeek, custom); the providers' suggested models, JSON, retries, fallback, errors
+                       DeepSeek, custom); the providers' suggested models, JSON, retries, fallback, errors; a reply
+                       that searches the web first (Claude's web search, OpenRouter's web plugin), with its sources
     letter.js          cover letter and CV prompts, and the checks every draft must pass
     cvtex.js           your CV as LaTeX: read into a model the tailoring edits, and written back as .tex
     answers.js         AI answers to the questions a fill leaves empty: what may be sent, limits, prompt, checks
@@ -41,8 +47,13 @@ extension/
     pagemap.js         page maps: the frames' maps merged into one page, and its text outline within a budget
     doctext.js         text from PDF and Word files (your CV, example letters), no dependencies
     otp.js             verification emails: the code or link in a message, and whether it is from the site asking
-    nylas.js           your recent email through Nylas (read-only), for verification codes
+    nylas.js           your email through Nylas: reads codes; saves or sends an outreach email when you press it; lists
+                       messages a page at a time and reads one in full, for the application tracker
+    tracker.js         the application tracker: an employer's email sorted (received, test, interview, offer, rejected),
+                       put on its application, the stages, the funnel and where you're being cut
     pdfdoc.js          PDF writer: TeX-style line breaking, embedded fonts, the letter and CV layouts
+    cvcheck.js         the CV check: what a reader trips on, from the CV's own layout (lines ending on one word, the free
+                       space) and words (grades, years, bullets without a number), no AI
   fonts/               Latin Modern (GUST font licence) as TrueType subsets, and English hyphenation patterns
   offscreen/           Chromium only: reads job pages' HTML for the background (its service worker has no DOMParser)
   content/             injected on demand into every frame
@@ -53,17 +64,24 @@ extension/
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     snapshot.js        "Save a snapshot for a bug report": the frame's form with your details taken out, and a trace
     otp.js             the code-box watcher, injected on its own into secure pages once Nylas is connected
-  ui/                  shared styles and helpers for the popup and settings page (ES modules)
+  ui/                  shared styles and helpers for the popup and settings page (ES modules); cvcheck.js draws the CV
+                       check (its findings and the page's thumbnail) for the settings page and the studio
   popup/               toolbar popup
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
+  tracker/             the Applications page: every application and how far it got, the funnel, where you're being cut,
+                       the emails to sort, stages set by hand and notes
   studio/              the cover letter page: find the job, write, check, preview, attach, tailor the CV
-  discover/            Discover internships page: search, careers and contact checks, email drafts, outreach, watchlist
+  discover/            Discover internships page: the Overview, search, careers and contact checks, email
+                       drafts, the Review queue, outreach with replies sorted, watchlist
   data/firms.json      the registry Discover searches: finance and tech firms (built by scripts/firms.mjs)
+  data/checks.json     every registry firm's careers pages, job boards, mailboxes and address format, found ahead of time,
+                       and the firms found gone (built by scripts/firm-checks.mjs: `npm run checks`)
   options/             settings page: main.js (shell), profile.js, letters.js, email.js, passwords.js, app.js, controls.js,
                        setup.js (Get started), edits.js (what the page changed, put onto the profile as stored now)
 tests/
   unit/                node:test, no browser
-  e2e/                 the real extension in Chromium (Playwright) or Firefox (Puppeteer + remote debugging)
+  e2e/                 the real extension in Chromium (Playwright) or Firefox (Puppeteer + remote debugging);
+                       mock-ai.mjs stands in for the AI provider (every prompt the extension sends, answered as a model would)
   live/                surveys of live application forms listed on Trackr (not run by npm test, see below)
   bench/               the detection benchmark: real forms (a private corpus) scored field by field (see below);
                        styles.mjs saves each form's stylesheets for reading its page again
@@ -81,7 +99,10 @@ tests/
                        virtual lists, and its links that grow a box at a time;
                        msforms.html: Microsoft Forms' question notes and date picker; eploy.html:
                        an upload in a dialog of its own; workday-steps.html: an application in four steps, its
-                       sections' own "Add" and the Review step's "Submit"; workday-questions.html: Lloyds'
+                       sections' own "Add" and the Review step's "Submit"; workday-validate.html: an application in
+                       five steps that checks each one only on "Save and Continue", as Workday's server does (digits-only
+                       phone, an unmarked required MM/YYYY date, a 150-character floor, a lingering "Errors Found"),
+                       ?lazy=1 draws a question once scrolled to, ?confirm=1 opens a submit confirmation; workday-questions.html: Lloyds'
                        application questions, each a rich-text legend over a Select that calls itself only
                        "Select One Required", its options there while its menu is open; dayforce-upload.html: two uploads
                        sharing an id; discover-home.html, discover-team.html and discover-careers.html: a small
@@ -124,9 +145,18 @@ OPENROUTER_API_KEY=sk-or-… node tests/live/survey-api.mjs --from report.json -
 node tests/live/survey.mjs --limit 20                      # the real extension in Chromium on live forms (HEADED=1 to watch)
 node tests/live/survey-sites.mjs --limit 60 --shard 0/3    # the sites with no rules: see below
 node tests/live/survey-sites.mjs --from report.json        # its summary again
+node tests/live/survey-descriptions.mjs --limit 30 --shard 0/3
+                                                           # is the job description found? one or two jobs per site
+node tests/live/survey-descriptions.mjs --from report.json # its tally again
+NODE_USE_ENV_PROXY=1 node tests/live/buttons.mjs --from forms.txt --md report.md
+                                                           # the popup's three buttons on live forms, AI stood in for
 ```
 
+`buttons.mjs` presses _Fill this page_, _Fill + letter & CV_ and _Apply for me_ on each live form, with `tests/e2e/mock-ai.mjs` standing in for the AI provider, and reports how each run ended, what was left and why, and how long it took. Every request off the machine that isn't a GET is aborted before it leaves (a CV upload, an autosave), so no employer ever receives the test applicant's details; presses of anything that submits and confirmation pages are flagged. Multi-step forms beyond their first step need their steps saved with the employer, so those are measured on the Workday replicas in `tests/fixtures` instead.
+
 The surveys above only reach job boards JobToFill already knows. `survey-sites.mjs` goes after the rest: the programmes on Trackr whose job page is on a site `jobpage.ats()` doesn't recognise (an employer's own careers site), up to two per site. For each it reads the job page as the letter studio does, clicks _Apply_ (only "Apply"-like links and buttons, never one in a form), and reports the controls on that page the scanner missed (Meta Careers' form, whole-page `aria-hidden`, was the first), the fields no rule recognises, and whether the job is found again from there (the wrong text taken for the job, a sign-in step that loses it). Nothing is filled or submitted. About a fifth of these sites put a bot check in front of a headless browser (Cloudflare's "Just a moment…"); those are listed, and need a person's browser.
+
+`survey-descriptions.mjs` asks whether the letter studio finds the job's description: on Trackr's open programmes, one job per site (two per big board: Workday tenants, Greenhouse boards, Oracle, tal.net, Avature), it reads the job page as the studio does (the page itself, the board's data, a background tab, and for a posting that says little, the same programme's other postings and the employer's own pages), presses _Apply_ (never in a form) and looks again from the page that opens. Each job is graded against what Trackr says it is: _good_ (150+ words with the parts an advert has), _thin_ (the employer wrote little), _more_ (thin, with more found beside it), _wrong_, _none_, or _wall_ (a bot check that turns away the cloud machine, not a person's browser). `--targets list.json` runs a list saved before (Trackr's API takes seconds a list). The first run (90 sites, 21 November 2026) found a full description on 48 job pages; what it missed is what PageUp's form-wrapped adverts, the "nav-wrapper" and "filter-data" page layouts, job pages under a section named "apply", lists named by `?annonce=` or a search, and 3i's three-sentence postings were fixed from. Run again, 53 were good and 3i's came with its Frankfurt posting's duties; of the rest, 16 turn the cloud machine away (Cloudflare, Incapsula, Workable's 429), 5 of Trackr's links now land on a closed job's error or home page, 10 are lists or searches that name no one job (ByteDance's and TikTok's searches, a Workday board searched for "summer"), and 5 are the job's own page, read whole, that the grade calls short or unlike an advert (a Spring Insight event, a firm's early-careers hub, a LinkedIn post, a law firm's recruitment page), so every open job page the machine could reach was found. 32 internships on the finance firms' boards that Discover lists (Workday, Greenhouse, Ashby, Lever) were all found.
 
 The first survey (117 live forms, 2,408 questions on Trackr's UK and US finance and tech trackers) is what the country-by-country right to work, job-site mapping, on-site and adjustments answers, and AI answers were built from. The rules now fill 1,546 of those questions (64%, up from 60%; about a third of the gain is the new profile answers, the rest is new and corrected rules), and about 30 right-to-work answers that were wrong for a British applicant on US forms are now right. Most of the 461 questions they still don't recognise are firm-specific, and those go to the AI.
 

@@ -380,6 +380,47 @@
     );
   }
 
+  // A site's search box asks too ("What job are you looking for?"), and is no question for anyone to answer.
+  const SEARCH_NAME = /^(q|query|keywords?|search\w*)$/i;
+  const sameOriginTop = () => {
+    try {
+      return window.top === window || !!window.top.location.hostname;
+    } catch (err) {
+      return false; // (a frame from another site: a chat widget's, an ad's)
+    }
+  };
+
+  /**
+   * Does a field the rules don't know (`type` none) ask an open question (decide.asks: "Describe a scenario where…",
+   * "…? (Max 150 words)"), outside the site's header, menus and search? On a form that isn't a job's, these alone go
+   * to the AI (never its "Gift message" or "What are you looking for?").
+   */
+  const asksOpenly = (f, type) =>
+    !type &&
+    /^(select|radio|checkboxes|combo|combobox|text|textarea|editor)$/.test(f.kind) &&
+    f.el.type !== 'search' &&
+    !SEARCH_NAME.test(f.el.name || f.el.id || '') &&
+    !closestAcrossShadow(f.el, PAGE_CHROME) &&
+    shown(f.el) &&
+    JTF.decide.asks(JTF.matcher.questionText(f.desc));
+
+  /**
+   * Does this frame ask open questions though none of its fields is a job application's by its type? 'job' when the
+   * page says it is part of applying (a recruiter's follow-up form on Greenhouse or Google Forms: "Addepar Internship
+   * Questionnaire", decide.forJob), 'any' on another page's form when the person lets the AI answer those (Settings ›
+   * Cover letters & AI › "Answer open questions on any form", `opts.anyForm`; only the page's own frames, never a chat
+   * widget's), else ''. Only when one of its boxes asks openly (asksOpenly); never on a page with a password, a card
+   * or a code (signing in, a checkout).
+   */
+  function questionnaire(scan, opts) {
+    const { fields, results } = scan;
+    const types = results.map((r) => (r && r.type) || null);
+    if (fields.some((f, i) => f.kind === 'password' || /^(account\.|cc\.|otp$)/.test(types[i] || ''))) return '';
+    if (!fields.some((f, i) => asksOpenly(f, types[i]))) return '';
+    if (JTF.decide.forJob(`${document.title} ${headings()}`)) return 'job';
+    return opts && opts.anyForm && sameOriginTop() ? 'any' : '';
+  }
+
   /**
    * What kind of page this frame is, from a scan ({ fields, results } as main.js makes them):
    *   kind     'login' | 'signup' | 'verify' | 'chooser' | 'application' | 'none'
@@ -761,11 +802,19 @@
 
   /** The step's own way on: a "Next" or "Save and Continue" at the foot of its form (a bare "Continue" on a page of steps). */
   function nextControl(fields, steps) {
+    const last = fields.length ? fields[fields.length - 1].el : null;
+    // Never a button in a dialog the step's fields aren't in: "You're about to submit your application. [Cancel]
+    // [Continue]" (or a cookie banner's "Continue") opened over the step is no way on.
+    const home = last && closestAcrossShadow(last, DIALOGS);
     const forward = controls(document).filter((c) => {
       const i = A().stepIntent(c.text);
-      return !isCheckoutSubmit(c.text) && (i === 'next' || (i === 'continue' && steps));
+      const box = closestAcrossShadow(c.el, DIALOGS);
+      return (
+        !isCheckoutSubmit(c.text) &&
+        (i === 'next' || (i === 'continue' && steps)) &&
+        (!box || !shown(box) || box === home)
+      );
     });
-    const last = fields.length ? fields[fields.length - 1].el : null;
     const after = (c) => !!last && isAfter(last, c.el);
     return forward.filter(after).pop() || forward[forward.length - 1] || null;
   }
@@ -776,6 +825,9 @@
    * step: the person's), blockers (required fields still empty, the terms, a CAPTCHA), errors, ready, signature }.
    * `opts.applicationHosts`: the hosts whose pages are an application by their address (see byAddress).
    */
+  // "* indicates a required field" is a note, not an error.
+  const REQUIRED_NOTE = /^\*?\s*(indicates|denotes) a required/i;
+
   function stepState(scan, opts) {
     const { fields, results } = scan;
     const st = progress(document);
@@ -792,9 +844,12 @@
       blockers: [],
       errors: [],
       ready: false,
+      // Dialogs shown over the step that hold none of its fields (a confirmation, a cookie banner), by their words.
+      dialogs: [],
       signature: [
         location.href,
         st ? `${st.step}/${st.total} ${st.label || ''}` : '',
+        fields.length,
         ...fields.slice(0, 12).map((f) => JTF.matcher.questionText(f.desc).slice(0, 60)),
       ].join('|'),
     };
@@ -813,8 +868,19 @@
     });
     const c = captcha(document);
     if (c && !c.solved) out.blockers.push({ kind: 'captcha', label: c.kind });
-    out.errors = messages(document, ERRORS).filter((t) => !/^\*?\s*(indicates|denotes) a required/i.test(t));
-    out.ready = !!next && !out.final && !out.blockers.length && !out.errors.length;
+    // The words of a dialog the step's own fields are asked in (an application drawn in a modal, or a confirmation
+    // with a box to tick), '' when none.
+    const asked = fields.map((f) => closestAcrossShadow(f.el, DIALOGS)).find((d) => d && shown(d));
+    out.inDialog = asked ? U.cleanLabel(dom().textOf(asked), 120) || 'a dialog' : '';
+    out.dialogs = shownDialogs()
+      .filter((d) => !fields.some((f) => containsAcrossShadow(d, f.el)))
+      .map((d) => U.cleanLabel(dom().textOf(d), 120))
+      .filter(Boolean);
+    out.errors = messages(document, ERRORS).filter((t) => !REQUIRED_NOTE.test(t));
+    // Messages already answered (Workday's "Errors Found" stays until the step is sent again, whatever is typed
+    // meanwhile): "Apply for me" may press again once each field they were about is put right.
+    const stale = new Set((opts && opts.stale) || []);
+    out.ready = !!next && !out.final && !out.blockers.length && !out.errors.some((t) => !stale.has(t));
     return out;
   }
 
@@ -983,6 +1049,8 @@
 
   JTF.flow = {
     analyze,
+    questionnaire,
+    asksOpenly,
     click,
     stepState,
     advance,
@@ -998,6 +1066,8 @@
     parentAcrossShadow,
     closestAcrossShadow,
     containsAcrossShadow,
+    /** The page's own error messages (banners, alerts), as a step's are read. */
+    pageErrors: () => messages(document, ERRORS).filter((t) => !REQUIRED_NOTE.test(t)),
     portal: () => A().portal(location.href, hints()),
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

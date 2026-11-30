@@ -189,19 +189,36 @@
    * The length a question asks for: { minWords, maxWords, maxChars, sentences } from "(250 word limit)", "In 150
    * words", "300–500 words", "max 1,000 characters", "2-4 sentences", the box's maxlength. Defaults by box.
    */
+  const FLOOR =
+    /\b(?:at least|a minimum of|minimum of|minimum|min\.?|no (?:fewer|less) than)\s*(\d{1,5})\s*-?\s*(words?|characters?|chars?)\b/g;
+
   function limits(item) {
     const raw = [item.question, item.help, item.placeholder]
       .filter(Boolean)
       .join(' ')
       .toLowerCase()
       .replace(/(\d),(\d{3})\b/g, '$1$2');
-    const out = { minWords: 0, maxWords: 0, maxChars: item.maxLength > 0 ? item.maxLength : 0, sentences: 0 };
-    let m = raw.match(/(\d{2,4})\s*(?:-|–|—|to)\s*(\d{2,4})\s*words?\b/);
+    const out = {
+      minWords: 0,
+      maxWords: 0,
+      minChars: 0,
+      maxChars: item.maxLength > 0 ? item.maxLength : 0,
+      sentences: 0,
+    };
+    // "(at least 150 characters)", "a minimum of 100 words": a floor, never the ceiling.
+    // Every floor, however many times it is said (the question's "(at least 150 characters)" and the page's message).
+    let rest = raw;
+    for (const f of raw.matchAll(FLOOR)) {
+      const key = /^w/.test(f[2]) ? 'minWords' : 'minChars';
+      out[key] = Math.max(out[key], +f[1]);
+      rest = rest.replace(f[0], ' ');
+    }
+    let m = rest.match(/(\d{2,4})\s*(?:-|–|—|to)\s*(\d{2,4})\s*words?\b/);
     if (m) {
       out.minWords = +m[1];
       out.maxWords = +m[2];
-    } else if ((m = raw.match(/(\d{1,4})\s*-?\s*words?\b/))) out.maxWords = +m[1];
-    m = raw.match(/(\d{2,5})\s*-?\s*(?:characters?|chars?)\b/);
+    } else if ((m = rest.match(/(\d{1,4})\s*-?\s*words?\b/))) out.maxWords = +m[1];
+    m = rest.match(/(\d{2,5})\s*-?\s*(?:characters?|chars?)\b/);
     if (m) out.maxChars = out.maxChars ? Math.min(out.maxChars, +m[1]) : +m[1];
     m = raw.match(/\b(\d|one|two|three|four|five|six)\s*(?:-|–|to|or)\s*(\d|two|three|four|five|six)\s*sentences?\b/);
     if (m) out.sentences = NUMBER_WORDS[m[2]] || +m[2];
@@ -236,7 +253,12 @@
     else if (l.maxWords) parts.push(`at most ${l.maxWords} words`);
     if (l.sentences) parts.push(`at most ${l.sentences} sentence${l.sentences === 1 ? '' : 's'}`);
     if (l.maxChars) parts.push(`at most ${l.maxChars} characters including spaces`);
-    if (!parts.length && kind === 'essay') parts.push('80–160 words');
+    if (l.minWords && !l.maxWords) parts.push(`at least ${l.minWords} words`);
+    if (l.minChars) parts.push(`at least ${l.minChars} characters`);
+    // The usual length, never below a floor the question sets ("at least 250 words": 250–330).
+    const floor = Math.max(l.minWords, Math.ceil(l.minChars / 6));
+    if (kind === 'essay' && !l.maxWords && !l.maxChars && !l.sentences)
+      parts.push(floor > 80 ? `${floor}–${floor + 80} words` : '80–160 words');
     if (!parts.length && kind === 'text') parts.push('a short phrase or one sentence');
     return parts.join(', ');
   }
@@ -367,6 +389,18 @@
     return scored.sort((a, b) => b.score - a.score || (b.at || 0) - (a.at || 0)).slice(0, 6);
   }
 
+  // The candidate's example letters (Settings › Cover letters & AI) for a batch with written answers: how they write,
+  // two at most, the start of each (where their voice is, before the letter's own facts pile up).
+  const VOICE_SAMPLES = 2;
+  const VOICE_CHARS = 1500;
+
+  /** The candidate's own letters to take written answers' voice from: none when no item wants a written answer. */
+  function voiceSamples(items, kit) {
+    const samples = ((kit && kit.samples) || []).filter((s) => s && L().words(s.text || s) >= 60);
+    if (!samples.length || !items.some((i) => answerKind(i) === 'essay')) return [];
+    return samples.slice(0, VOICE_SAMPLES).map((s) => L().clip(String(s.text || s), VOICE_CHARS));
+  }
+
   /* --------------------------------------------------------------- prompt */
 
   // What each kind of question the candidate lets the AI answer is answered with (see standingAnswers()).
@@ -413,6 +447,16 @@
     };
   }
 
+  // With example letters: the candidate's voice, never their facts or their structure.
+  const VOICE_ANSWERS = [
+    '- Write in the voice of the WRITING SAMPLES, the candidate’s own cover letters: their sentence length, word choice, tone and how they make a point, so the answers read as written by the same person. Take no facts, employers, reasons or phrases from them, and none of a letter’s greeting, opening or sign-off.',
+  ];
+
+  // With Your story filled in: where motivation and "tell us about a time" answers come from.
+  const STORY_ANSWERS = [
+    '- Motivation and experience questions ("Why do you want…", "Tell us about a time when…", "Describe a project you’re proud of", "What would you bring"): draw first on the part of CANDIDATE MATERIAL headed “About the candidate, in their own words”: their projects, results, stories and own reasons, choosing what this employer will care about most, in the way they talk about their work. Your aim is to get them to interview.',
+  ];
+
   function systemPrompt(o) {
     const uk = o.lang !== 'en-US';
     const may = allowed(o.allow);
@@ -441,8 +485,10 @@
       '',
       'Written answers:',
       '- First person, as the candidate. Plain, specific and confident: short declarative sentences, concrete detail from the material (what they did, how, the result), no flattery, no filler. Match the voice of the PREVIOUS ANSWERS when there are any.',
+      ...(o.voice ? VOICE_ANSWERS : []),
       '- Keep to each question’s "limit". Never exceed a word, sentence or character limit.',
       '- "Why us / why this role / what excites you" answers: connect two or three specific things the posting says about the work, team or programme to specific things the candidate has done or studied. Name the employer.',
+      ...(o.story ? STORY_ANSWERS : []),
       '- Follow-up boxes ("If yes, please give details", "If other, please specify", "If not, write N/A"): look at "follows" (the question before and its answer, or the id of a question in this list, whose answer is yours). Answer only when it applies, with the detail it asks for; write "N/A" only when the question itself says to; otherwise skip.',
       '- Short factual boxes (hometown, current university, strongest programming language, preferred name pronunciation): a few words.',
       '- Optional catch-all boxes ("Anything else you’d like to share?", "Additional information", "Use this space to clarify any answers", "Note to the hiring manager"): skip them.',
@@ -450,6 +496,14 @@
       `- Avoid these words and phrases: ${L().CLICHES.slice(0, 44).join(', ')}.`,
       '',
       ...(kinds.length ? ['Questions the candidate has asked you to answer too:', ...kinds, ''] : []),
+      // Only when the form turned answers down: every other prompt stays as the eval measured it.
+      ...(o.fixing
+        ? [
+            'Answers the form turned down:',
+            '- A question with "pageError" was answered before and the form refused that answer ("rejected", when shown) with this message. Answer it again so the form accepts it: do what the message asks (a length, a format, one of the options), with the same facts. Skip it if the message asks for something the material doesn’t give.',
+            '',
+          ]
+        : []),
       'Reply with JSON only: {"answers": [{"id": "…", "answer": "…" (or ["…", "…"] for multi), "basis": "material" | "guidance" | "posting" | "inferred"} or {"id": "…", "skip": true, "reason": "a few words"}]}. One entry per question, in order.',
     ].join('\n');
   }
@@ -476,6 +530,9 @@
     const limit = ['essay', 'text'].includes(kind) ? limitText(item, kind) : '';
     if (limit) q.limit = limit;
     if (item.required) q.required = true;
+    // A box the form turned down ("Error: Enter at least 150 characters."): what it said, and the answer it refused.
+    if (item.pageError) q.pageError = U.cleanLabel(item.pageError, 200);
+    if (item.pageError && item.rejected) q.rejected = U.cleanLabel(item.rejected, 300);
     // The question before, with its answer on the page; one being answered in this same list is named by its
     // id, so the two answers agree ("Do you have other offers?" then "If yes, list them").
     // Only when one question in the list reads so: two that ask the same words can't be told apart, and a wrong link
@@ -498,7 +555,11 @@
     // What the profile had that no option matched ("Trackr" for "How did you hear about us?").
     // Never a monitoring answer (withheld() keeps those questions back; this keeps their answers back whatever), unless
     // the candidate lets the AI answer those ("Female" where the options say "Woman").
-    if (item.guess && item.guess.value && (may.eeo || !/^eeo\./.test(item.guess.type || '')))
+    // Nor the profile's legal or health answers ("Yes: my father is a serving MP") unless that kind is switched on: the
+    // application facts hold them back too.
+    const held = sensitivity(item);
+    const kept = (held.legal && !may.legal) || (held.health && !may.health);
+    if (item.guess && item.guess.value && (may.eeo || !/^eeo\./.test(item.guess.type || '')) && !kept)
       q.profileValue = U.cleanLabel(item.guess.value, 200);
     // Relatives at the employer are a conflict of interest, which the candidate may have nothing to declare about.
     const declared = may.legal && sensitivity(item).legal && CONFLICT.test(norm(item.question));
@@ -530,6 +591,10 @@
         'EQUAL-OPPORTUNITY ANSWERS (the candidate’s own, for monitoring questions only; anything not here they left unanswered):',
         input.eeo || '(none)',
       );
+    if (input.voice && input.voice.length) {
+      parts.push('', 'WRITING SAMPLES (the candidate’s own cover letters, for other employers: their voice only):');
+      input.voice.forEach((v, i) => parts.push(`--- Sample ${i + 1} ---`, v));
+    }
     if (previous.length) {
       parts.push('', 'PREVIOUS ANSWERS (the candidate’s own, for other employers):');
       for (const p of previous)
@@ -821,7 +886,11 @@
     if (lim.maxChars && text.length > lim.maxChars)
       errors.push(`Too long: ${text.length} characters; the limit is ${lim.maxChars}.`);
     if (lim.minWords && n < lim.minWords - 10)
-      errors.push(`Too short: ${n} words; write ${lim.minWords}–${lim.maxWords}.`);
+      errors.push(
+        `Too short: ${n} words; write ${lim.maxWords ? `${lim.minWords}–${lim.maxWords}` : `at least ${lim.minWords}`}.`,
+      );
+    if (lim.minChars && text.length < lim.minChars)
+      errors.push(`Too short: ${text.length} characters; write at least ${lim.minChars}.`);
     if (kind === 'text' && !lim.maxWords && n > 45) errors.push(`This box wants a short answer, not ${n} words.`);
 
     // Numbers must come from the material, the posting or the question itself ("In 150 words…"); a grade's from the
@@ -1059,10 +1128,15 @@
         blocked: 'blocked-form-kind',
       };
     }
-    const general = GENERAL_FORM_KINDS.has(formKind);
-    if (general) {
-      const enabled = inp.settings ? inp.settings.aiQuestionnaires === true : inp.aiQuestionnaires === true;
-      if (!enabled) {
+    const isGeneralKind = GENERAL_FORM_KINDS.has(formKind);
+    let general = false;
+    if (isGeneralKind) {
+      const questionnairesOn = inp.settings ? inp.settings.aiQuestionnaires === true : inp.aiQuestionnaires === true;
+      const anyFormOn =
+        (inp.settings ? inp.settings.aiAnyForm === true : inp.aiAnyForm === true) && inp.anyForm === true;
+      if (questionnairesOn) {
+        general = true;
+      } else if (!anyFormOn) {
         return {
           answers: [],
           skipped: list.map((item) => ({
@@ -1133,7 +1207,13 @@
           own: candidate,
           company: job.company,
           role: job.title,
-          others: [...new Set(previous.map((p) => p.company).filter(Boolean))].filter(
+          // Other employers an answer mustn't name: those of the earlier answers and of the example letters it may sound like.
+          others: [
+            ...new Set([
+              ...previous.map((p) => p.company).filter(Boolean),
+              ...(voiceSamples(ask, inp.kit).length ? L().sampleCompanies(inp.kit.samples) : []),
+            ]),
+          ].filter(
             (c) =>
               !L()
                 .companyAliases(job.company)
@@ -1141,11 +1221,23 @@
           ),
           today: inp.today || Date.now(),
         };
-    const system = (general ? generalSystemPrompt : systemPrompt)({
-      name: L().fullName(inp.profile),
-      lang,
-      allow: may,
-    });
+    // The example letters go with a batch that has a written answer to sound like the candidate (voiceSamples), and
+    // the system prompt says how to use them only then: without letters, every prompt is the one the eval measured.
+    const systemFor = (voice) =>
+      general
+        ? generalSystemPrompt({
+            name: L().fullName(inp.profile),
+            lang,
+            allow: may,
+          })
+        : systemPrompt({
+            name: L().fullName(inp.profile),
+            lang,
+            allow: may,
+            fixing: ask.some((it) => !!it.pageError),
+            story: L().hasStory(inp.profile),
+            voice: voice.length > 0,
+          });
     let calls = 0;
 
     // The model sees plain ids (q1, q2, …): the page's own ("0:12", frame and field) are easy to garble.
@@ -1162,11 +1254,12 @@
     // its questions for the person, and the other batches' answers still go in. Stopped, or all failed: the run fails.
     const settled = await Promise.allSettled(
       batches.map(async (batch) => {
+        const voice = general ? [] : voiceSamples(batch, inp.kit);
         const user = general
           ? generalUserPrompt({ ...inp, candidate, savedAnswers, guidance, eeo, allow: may }, batch)
-          : userPrompt({ ...inp, candidate, guidance, eeo, allow: may }, batch, previous);
+          : userPrompt({ ...inp, candidate, guidance, eeo, allow: may, voice }, batch, previous);
         const messages = [
-          { role: 'system', content: system },
+          { role: 'system', content: systemFor(voice) },
           { role: 'user', content: user },
         ];
         const budget = batch.reduce(

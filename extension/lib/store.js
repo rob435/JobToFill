@@ -6,7 +6,11 @@
  *   profileOrder  [id, ...]
  *   settings      see DEFAULT_SETTINGS
  *   doc:<id>:<which>  { name, type, size, dataUrl, updatedAt }   (resume / coverLetter / transcript files)
- *   history       [{ date, url, host, title, filled }]  newest first
+ *   history       the application log, newest first: [{ id, date (first filled), updatedAt, url, host, title, filled,
+ *                 profile, company, role, location, jobUrl, ats, jobId, and what the tracker read of it (tracker.js):
+ *                 events, manual, stage, reached, stageAt, notes }]
+ *   tracker       the application tracker's own state: { checkedAt (mail read up to), seen: [message id], unsorted:
+ *                 [{ messageId, at, from, subject, quote, kind, detail, apps: [id], why }], lastRun }; never in a backup
  *   passwords     saved logins, your default password and payment cards, plain JSON (passwords.js); in backups
  *   vault         the encrypted vault of older versions, until it is moved into passwords or discarded (passwords.js)
  *   backupInfo    { at, path, error, paused, previous, dismissed }  the automatic backup file (background.js)
@@ -20,6 +24,7 @@
  *   quickApply    the one result of the last "Quick apply" (see saveQuickApply), and quickStatus, its progress.
  *                 In storage.session where there is one (memory only), else storage.local; never in a backup.
  *   nylas         the Nylas connection for verification codes: { apiKey, region, grantId, email }; in backups
+ *   finderKeys    the email finder's key for Discover ({ hunter }); in backups with the AI keys, unless that's off
  *                 with the AI keys
  *   watchlist     firms watched for new internships: [{ id, firm, boards, pages, emails, addedAt }] (Discover page)
  *   watch:<id>    what the last checks of a watched firm found: { seen: [key], fresh: [item], checkedAt, status,
@@ -28,10 +33,17 @@
  *                 listed (the names and domains on Simplify's lists, discoverSources.simplifyListings without its
  *                 roles), hn (this month's Hacker News "Who is
  *                 hiring" posts, discoverSources.hnHiring), careers: { [firmId]: { at, result } } (careers checks) and
- *                 contacts: { [firmId]: { at, result } } (discoverContacts.findContacts) }; never in a backup
+ *                 contacts: { [firmId]: { at, result } } (discoverContacts.findContacts) and research: { [firmId]: { at, result } }
+ *                 (discoverResearch.research and the address checks) and hooks: { [firmId]: { at, result } }
+ *                 (discoverHooks.find: reasons to write) and typed: { [firmId]: { at, list: [{ address, name }] } } (addresses
+ *                 the person typed in to write to) and queue: { items, at, cleared, declined, alerts, savedAt } (the review
+ *                 queue: the firms an email is being prepared for, with the drafts, the ids of those cleared from it,
+ *                 and the follow-ups skipped: { [firmId]: the sentAt of the email followed up }) }; never in a backup
  *   outreach      emails to firms, written on the Discover page: { [firmId]: { firm: { id, name, domain, site },
  *                 status: 'drafted'|'sent'|'replied'|'closed', to, subject, notes, contact: { name, title, email,
- *                 guessed }, way, at (first saved), sentAt, updatedAt } }; in backups
+ *                 guessed }, way, at (first saved), sentAt, updatedAt, and for one sent from the review queue body
+ *                 (the email as sent), reason (the label of the reason it opened with), sendAt (when a scheduled email
+ *                 goes), followedUpAt } }; in backups
  */
 (function (root) {
   'use strict';
@@ -50,16 +62,26 @@
     autoBackup: true,
     passwordStrategy: 'generate',
     logApplications: true,
+    // The application tracker reads employers' emails in the connected inbox (Nylas) to follow each application
+    // (background.js runTracker). Off unless switched on.
+    trackApplications: false,
     // models: the model chosen for each provider; fallback: use another provider you have a key for when
     // this one is out of credit or down; backupKeys: keep the API keys in the backup file; fast: Claude Opus's fast
     // mode (twice the price).
     ai: { provider: 'openrouter', model: '', baseUrl: '', models: {}, fallback: true, backupKeys: true, fast: false },
     searchHistory: false,
+    // A job whose description can't be found, or says little about the work, is looked for on the web by the person's
+    // AI model (its web search, at their cost) by itself; off, the letter studio offers it as a button.
+    jobWebSearch: false,
     // Questions the rules leave empty are answered by the AI (when a key is set up) as part of each fill.
     aiAnswers: true,
     // Opt-in: let the AI answer unfamiliar questions on general forms and questionnaires (never checkouts, cards or
     // sign-ins).
     aiQuestionnaires: false,
+    // …and, switched on, the open questions of any other form a fill meets ("What topics would you like covered?" on
+    // a society's sign-up), not just a job application's (content/account.js questionnaire). Never a sign-in, sign-up or
+    // checkout page's, nor a frame from another site.
+    aiAnyForm: false,
     // Questions the AI never sees unless switched on here (Settings › Cover letters & AI, answers.withheld): eeo
     // (diversity and social-mobility monitoring), consent (declarations, typed signatures, AI-use disclosures; never
     // marketing opt-ins), legal (government officials, criminal and regulatory history, sanctions, vetting and checks),
@@ -78,7 +100,16 @@
     setupDismissed: false,
     // The AI the Discover page uses: provider '' is the one under Settings › Cover letters & AI; effort 'quick' asks
     // for one round of ideas, 'thorough' for several angles and has pages read (discoverAiConfig).
-    discoverAi: { provider: '', model: '', effort: 'quick' },
+    discoverAi: {
+      provider: '',
+      model: '',
+      effort: 'quick',
+      ask: 'internship',
+      commonGround: false,
+      theirMorning: true,
+      keepReady: 0,
+      hideWritten: true,
+    },
   };
 
   // answerNotes: the candidate's own rules for answers ("I have never applied to any of these firms").
@@ -97,11 +128,12 @@
 
   const DOC_TYPES = ['resume', 'coverLetter', 'transcript'];
   const HISTORY_LIMIT = 500;
+  const TRACKER_SEEN_LIMIT = 5000;
   const LETTER_LIMIT = 25;
   const WATCH_LIMIT = 200;
   const SEEN_LIMIT = 1000;
   const CAREERS_CACHE_LIMIT = 300;
-  const OUTREACH_LIMIT = 500;
+  const OUTREACH_LIMIT = 2000;
   const OUTREACH_STATUSES = ['drafted', 'sent', 'replied', 'closed'];
   const area = () => JTF.api.storage.local;
 
@@ -115,13 +147,25 @@
     };
   }
 
-  /** The Discover page's AI choice over its defaults: { provider ('' = as Settings), model, effort }. */
+  /**
+   * The Discover page's AI choice over its defaults: { provider ('' = as Settings), model, effort, and the review
+   * queue's ask ('internship' | 'call' | 'project'), commonGround (send the names of the person's university, school and
+   * employers to the AI's web search; off unless switched on), theirMorning (a sent email arrives at 8:10 their
+   * time when it's outside their working day; on), keepReady (how many emails Review keeps prepared ahead from the
+   * last search: 0, off, by default; 5, 10 or 20) and hideWritten (firms already written to are left out of the
+   * results; on) }.
+   */
   function discoverAiSettings(settings) {
     const saved = (settings && settings.discoverAi) || {};
     return {
       provider: typeof saved.provider === 'string' ? saved.provider : '',
       model: typeof saved.model === 'string' ? saved.model : '',
       effort: saved.effort === 'thorough' ? 'thorough' : 'quick',
+      ask: ['call', 'project'].includes(saved.ask) ? saved.ask : 'internship',
+      commonGround: saved.commonGround === true,
+      theirMorning: saved.theirMorning !== false,
+      keepReady: [5, 10, 20].includes(saved.keepReady) ? saved.keepReady : 0,
+      hideWritten: saved.hideWritten !== false,
     };
   }
 
@@ -135,6 +179,7 @@
   function withDefaults(saved) {
     const settings = Object.assign({}, DEFAULT_SETTINGS, saved || {});
     settings.aiQuestionnaires = settings.aiQuestionnaires === true;
+    settings.aiAnyForm = settings.aiAnyForm === true;
     settings.aiSensitive = aiSensitiveSettings(settings);
     settings.discoverAi = discoverAiSettings(settings);
     return settings;
@@ -182,6 +227,7 @@
     const sensitive = settings.aiSensitive;
     Object.assign(settings, patch);
     if (patch && 'aiQuestionnaires' in patch) settings.aiQuestionnaires = patch.aiQuestionnaires === true;
+    if (patch && 'aiAnyForm' in patch) settings.aiAnyForm = patch.aiAnyForm === true;
     // { aiSensitive: { legal: true } } switches that one on and leaves the others as they were.
     if (patch && patch.aiSensitive)
       settings.aiSensitive = aiSensitiveSettings({ aiSensitive: { ...sensitive, ...patch.aiSensitive } });
@@ -500,6 +546,29 @@
     return { ...config, source: 'discover', effort: d.effort };
   }
 
+  /* ---------------------------------------------------------- email finder */
+
+  const FINDERS = ['hunter'];
+
+  /** The email finder keys Discover uses: { hunter: '…' } (only those set). */
+  async function getFinderKeys() {
+    const got = (await area().get('finderKeys')).finderKeys || {};
+    const keys = {};
+    for (const id of FINDERS) if (typeof got[id] === 'string' && got[id].trim()) keys[id] = got[id].trim();
+    return keys;
+  }
+
+  const setFinderKey = exclusive(async function setFinderKey(id, key) {
+    if (!FINDERS.includes(id)) throw new Error(`Unknown email finder: ${id}`);
+    const keys = await getFinderKeys();
+    const value = String(key || '').trim();
+    if (value) keys[id] = value;
+    else delete keys[id];
+    if (Object.keys(keys).length) await area().set({ finderKeys: keys });
+    else await area().remove('finderKeys');
+    return keys;
+  });
+
   /* ------------------------------------------------------ verification codes */
 
   /** The Nylas connection: { apiKey, region, grantId, email }, or null when not set up. */
@@ -791,23 +860,69 @@
 
   /* ---------------------------------------------------------------- history */
 
-  async function getHistory() {
-    return (await area().get('history')).history || [];
+  /** An id for an entry logged before entries had one: the same every time it is read. */
+  function legacyId(h) {
+    let n = 0;
+    for (const ch of `${h.date}|${h.url}`) n = (n * 31 + ch.charCodeAt(0)) | 0;
+    return `h${Number(h.date || 0).toString(36)}${(n >>> 0).toString(36)}`;
   }
 
-  /** Log an application. Re-filling the same page within an hour updates the entry. */
+  async function getHistory() {
+    const list = (await area().get('history')).history || [];
+    return list.filter((h) => h && typeof h === 'object').map((h) => (h.id ? h : { ...h, id: legacyId(h) }));
+  }
+
+  // What the first step found of the job stays: a later step's heading ("My Information") is no better a role. A later
+  // step only fills in what is still missing.
+  const STICKY = ['company', 'role', 'location', 'jobUrl', 'ats', 'jobId', 'atsCompany', 'title'];
+
+  /**
+   * Log an application. A later step of the same one (the same page within the hour, the same job id on the same site,
+   * or the same employer and role within 14 days: JTF.tracker.sameApplication) updates its entry, keeping the date it
+   * was first filled. → the entry.
+   */
   const addHistory = exclusive(async function addHistory(entry) {
     const history = await getHistory();
     const now = Date.now();
-    const recent = history.find((h) => h.url === entry.url && now - h.date < 3600000);
-    if (recent) Object.assign(recent, entry, { date: now, filled: Math.max(recent.filled || 0, entry.filled || 0) });
-    else history.unshift(Object.assign({ date: now }, entry));
+    const same = JTF.tracker
+      ? (h) => JTF.tracker.sameApplication(h, entry, now)
+      : (h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000;
+    const recent = history.find(same);
+    if (recent) {
+      const filled = Math.max(recent.filled || 0, entry.filled || 0);
+      for (const [k, v] of Object.entries(entry)) if (!(STICKY.includes(k) && recent[k])) recent[k] = v;
+      Object.assign(recent, { updatedAt: now, filled });
+    } else history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
     await area().set({ history: history.slice(0, HISTORY_LIMIT) });
+    return recent || history[0];
+  });
+
+  /** Change the log: `fn(history)` returns it as it should be (read fresh and written at once). */
+  const updateHistory = exclusive(async function updateHistory(fn) {
+    const next = (await fn(await getHistory())) || [];
+    await area().set({ history: next.slice(0, HISTORY_LIMIT) });
+    return next;
   });
 
   async function clearHistory() {
     await area().set({ history: [] });
   }
+
+  /** The application tracker's state (see the top of this file). */
+  async function getTracker() {
+    const t = (await area().get('tracker')).tracker || {};
+    return { checkedAt: 0, seen: [], unsorted: [], lastRun: null, ...t };
+  }
+
+  /** Change the tracker's state: an object merged in, or `fn(state)` returning the new one. */
+  const setTracker = exclusive(async function setTracker(patch) {
+    const now = await getTracker();
+    const next = typeof patch === 'function' ? await patch(now) : { ...now, ...patch };
+    next.seen = (next.seen || []).slice(-TRACKER_SEEN_LIMIT);
+    next.unsorted = (next.unsorted || []).slice(0, 200);
+    await area().set({ tracker: next });
+    return next;
+  });
 
   /* ---------------------------------------------------------------- backups */
 
@@ -827,7 +942,7 @@
   // the last Quick apply, the application log and caches are left out (the log rides along with the rest).
   // "vault": the encrypted vault of older versions, until its passwords are moved over (passwords.js).
   const BACKED_UP =
-    /^(profiles|profileOrder|settings|passwords|vault|aiKeys|nylas|answers|watchlist|outreach|doc:.+|kit:.+)$/;
+    /^(profiles|profileOrder|settings|passwords|vault|aiKeys|finderKeys|nylas|answers|watchlist|outreach|doc:.+|kit:.+)$/;
   const backsUp = (key) => BACKED_UP.test(key);
 
   /**
@@ -845,6 +960,7 @@
     if (saved.defaultPassword || (saved.credentials || []).length || (saved.cards || []).length || all.vault)
       return true;
     if (all.nylas || Object.values(all.aiKeys || {}).some((k) => String(k || '').trim())) return true;
+    if (Object.values(all.finderKeys || {}).some((k) => String(k || '').trim())) return true;
     return (
       (Array.isArray(all.answers) && all.answers.length > 0) ||
       (Array.isArray(all.watchlist) && all.watchlist.length > 0) ||
@@ -933,6 +1049,10 @@
       listed: listedOf(cache.listed),
       careers: cache.careers || {},
       contacts: cache.contacts || {},
+      research: cache.research || {},
+      hooks: cache.hooks || {},
+      typed: cache.typed || {},
+      queue: cache.queue && Array.isArray(cache.queue.items) ? cache.queue : null,
     });
   }
 
@@ -940,17 +1060,42 @@
    * Remember what Discover fetched: Trackr's list, Simplify's names and domains and the Hacker News posts whole, and
    * firms' careers and contact checks by firm id ({ [firmId]: { at, result } }, the newest few hundred of each).
    */
-  const setDiscoverCache = exclusive(async function setDiscoverCache({ trackr, hn, listed, careers, contacts }) {
+  const setDiscoverCache = exclusive(async function setDiscoverCache({
+    trackr,
+    hn,
+    listed,
+    careers,
+    contacts,
+    research,
+    hooks,
+    typed,
+    queue,
+  }) {
     const cache = await getDiscoverCache();
     if (trackr) cache.trackr = trackr;
     if (hn) cache.hn = hn;
     if (listed) cache.listed = listedOf(listed);
+    if (queue)
+      cache.queue = Array.isArray(queue.items)
+        ? {
+            items: queue.items,
+            at: Number(queue.at) || 0,
+            cleared: Array.isArray(queue.cleared) ? queue.cleared : [],
+            declined: queue.declined && typeof queue.declined === 'object' ? queue.declined : {},
+            // What went wrong and wasn't read yet, for the Discover tab the queue is handed to next.
+            alerts: Array.isArray(queue.alerts) ? queue.alerts : [],
+            savedAt: Number(queue.savedAt) || 0,
+          }
+        : null;
     for (const [key, add] of [
       ['careers', careers],
       ['contacts', contacts],
+      ['research', research],
+      ['hooks', hooks],
+      ['typed', typed],
     ]) {
       if (!add) continue;
-      cache[key] = Object.assign(cache[key], add);
+      cache[key] = Object.assign(cache[key] || {}, add);
       const ids = Object.keys(cache[key]).sort((a, b) => (cache[key][b].at || 0) - (cache[key][a].at || 0));
       for (const id of ids.slice(CAREERS_CACHE_LIMIT)) delete cache[key][id];
     }
@@ -975,10 +1120,13 @@
   }
 
   /**
-   * The records worth keeping from a stored or imported outreach object, the newest OUTREACH_LIMIT. Times are made
-   * numbers: an imported record without updatedAt is dated now (and at with it), and a sentAt that isn't a time goes.
+   * The records worth keeping from a stored or imported outreach object, the newest OUTREACH_LIMIT. Past the limit a
+   * draft nobody wrote a note on goes before a firm written to (that one stays left out of searches and followed up)
+   * or Closed by hand (the person's decision), and never the record just written (`keep`: the page shows it).
+   * Times are made numbers: an imported record without updatedAt is dated now (and at with it), and a sentAt that
+   * isn't a time goes.
    */
-  function outreachOf(raw) {
+  function outreachOf(raw, keep) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     const now = Date.now();
     const entries = Object.entries(raw)
@@ -992,8 +1140,16 @@
         else delete rec.sentAt;
         return [id, rec];
       });
-    entries.sort(([, a], [, b]) => b.updatedAt - a.updatedAt);
-    return Object.fromEntries(entries.slice(0, OUTREACH_LIMIT));
+    const newest = ([, a], [, b]) => b.updatedAt - a.updatedAt;
+    const written = (r) => !!(r.sentAt || r.status !== 'drafted' || String(r.notes || '').trim());
+    const rank = ([id, r]) => (id === keep ? 2 : written(r) ? 1 : 0);
+    if (entries.length > OUTREACH_LIMIT)
+      entries.splice(
+        0,
+        entries.length,
+        ...entries.sort((a, b) => rank(b) - rank(a) || newest(a, b)).slice(0, OUTREACH_LIMIT),
+      );
+    return Object.fromEntries(entries.sort(newest));
   }
 
   /** Every firm written to (or drafted for): { [firmId]: record }. */
@@ -1002,12 +1158,18 @@
   }
 
   /**
-   * Create or change a firm's outreach record: patch { firm, status, to, subject, notes, contact, way }. Status
-   * 'none', or a null patch, removes it. The first save sets `at`; the first 'sent', `sentAt`.
+   * Create or change a firm's outreach record: patch { firm, status, to, subject, notes, contact, way }, or a function
+   * of the record as stored (null when there's none) that returns one (or nothing, to leave it), so a change made from
+   * an older read (a reply line added to the notes) never undoes one written meanwhile. Status 'none', or a null patch, removes it. The first
+   * save sets `at`; the first 'sent', `sentAt`; `opts.at` dates a record made again with a time of its own (one
+   * removed and put back), never one that's there.
+   * Returns the record as stored.
    */
-  const setOutreach = exclusive(async function setOutreach(id, patch) {
+  const setOutreach = exclusive(async function setOutreach(id, change, opts = {}) {
     const all = await getOutreach();
     if (!id) throw new Error('An outreach record needs the firm’s id.');
+    const patch = typeof change === 'function' ? change(all[id] || null) : change;
+    if (typeof change === 'function' && !patch) return all[id] || null;
     if (!patch || patch.status === 'none') {
       delete all[id];
       await area().set({ outreach: all });
@@ -1015,15 +1177,16 @@
     }
     const now = Date.now();
     const old = all[id] || { status: 'drafted', to: '', subject: '', notes: '', at: now };
-    const next = Object.assign({}, old, patch, { updatedAt: now });
+    const next = Object.assign({}, old, patch, { updatedAt: (!all[id] && timeOf(opts.at)) || now });
     next.firm = firmRef(patch.firm || old.firm, id);
     if (!OUTREACH_STATUSES.includes(next.status))
       next.status = OUTREACH_STATUSES.includes(old.status) ? old.status : 'drafted';
     if (next.status === 'sent' && !next.sentAt) next.sentAt = now;
     for (const k of ['to', 'subject', 'notes']) next[k] = String(next[k] == null ? '' : next[k]);
     all[id] = next;
-    await area().set({ outreach: outreachOf(all) });
-    return next;
+    const kept = outreachOf(all, id);
+    await area().set({ outreach: kept });
+    return kept[id] || null;
   });
 
   /** Forget a firm's outreach record. */
@@ -1083,6 +1246,8 @@
       if (Object.keys(aiKeys).length) out.aiKeys = aiKeys;
       const nylas = await getNylas();
       if (nylas) out.nylas = nylas;
+      const finderKeys = await getFinderKeys();
+      if (Object.keys(finderKeys).length) out.finderKeys = finderKeys;
     }
     return out;
   }
@@ -1111,6 +1276,13 @@
       for (const [id, key] of Object.entries(data.aiKeys))
         if (PROVIDER_IDS.includes(id) && typeof key === 'string' && key.trim()) keys[id] = key.trim();
       set.aiKeys = keys;
+    }
+    if (data.finderKeys && typeof data.finderKeys === 'object') {
+      const keys = await getFinderKeys();
+      for (const id of FINDERS)
+        if (typeof data.finderKeys[id] === 'string' && data.finderKeys[id].trim())
+          keys[id] = data.finderKeys[id].trim();
+      if (Object.keys(keys).length) set.finderKeys = keys;
     }
     if (
       data.nylas &&
@@ -1177,7 +1349,10 @@
     clearQuickApply,
     getHistory,
     addHistory,
+    updateHistory,
     clearHistory,
+    getTracker,
+    setTracker,
     getWatchlist,
     saveWatch,
     removeWatch,
@@ -1186,6 +1361,8 @@
     setWatchState,
     getDiscoverCache,
     setDiscoverCache,
+    getFinderKeys,
+    setFinderKey,
     getOutreach,
     setOutreach,
     removeOutreach,

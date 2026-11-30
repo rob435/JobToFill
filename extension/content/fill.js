@@ -224,6 +224,9 @@
     el.focus({ preventScroll: true });
     el.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
     if (el.select) el.select();
+    // The browser types into whatever has the focus, and a widget may move it: Workday's date box gives it to the year
+    // once a month is typed in full, and back to the year whenever it redraws while the year is the part selected.
+    const focused = () => dom().deepActiveElement(doc) === el;
     for (const ch of text) {
       const init = keyInit(ch);
       const down = new KeyboardEvent('keydown', init);
@@ -232,7 +235,7 @@
         // A mask that takes the key on keypress puts the character in itself (and says so by cancelling it).
         const press = new KeyboardEvent('keypress', Object.assign({}, init, { charCode: ch.charCodeAt(0) }));
         el.dispatchEvent(press);
-        if (!press.defaultPrevented && !doc.execCommand('insertText', false, ch)) {
+        if (!press.defaultPrevented && !(focused() && doc.execCommand('insertText', false, ch))) {
           setNativeValue(el, el.value + ch);
           el.dispatchEvent(
             new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: ch }),
@@ -359,6 +362,9 @@
     const b = bare(want);
     if (!a || !b) return !a && !b;
     if (a === b) return true;
+    // A spin button holds the number, not how it was typed: Workday's month box holds "3" for "03" (its display
+    // draws "03").
+    if (el.getAttribute('role') === 'spinbutton' && /^\d+$/.test(a) && /^\d+$/.test(b)) return Number(a) === Number(b);
     // An editor may tidy what it took (quotes, spaces): the same start and about the same length, never twice over.
     if (isEditable(el)) return Math.abs(a.length - b.length) <= 0.1 * b.length && a.slice(0, 40) === b.slice(0, 40);
     return a.length >= 0.6 * b.length && (b.includes(a) || a.includes(b));
@@ -419,8 +425,16 @@
 
   const ERROR_TEXT =
     /\b(invalid|not valid|valid (\w+ )*(number|email|date|address|url|link|format|value|phone|postcode|zip)|format|must|should|required|please (enter|provide|use|select|choose|fill)|incorrect|not allowed|too (short|long)|at least|no more than|only (digits|numbers|letters)|enter a|doesn t match|does not match)\b/;
+  // More of what an error-styled message says: "can't be blank", "Please answer this question", "Error: …".
+  const PROBLEM_TEXT =
+    /\b(error|can t be (blank|empty)|cannot be (blank|empty)|please (complete|answer)|is missing|not (a )?valid|try again)\b/;
   const ERROR_CLASS =
     /\b(error|invalid|danger|is-invalid|has-error|feedback|validation|warning)\b|--error|__error|-error\b/i;
+
+  // Workday marks a field's message by its automation id ("errorMessage", "inputAlert"), not a class.
+  const ERROR_ID = /error|alert|invalid/i;
+  const errorNode = (n) =>
+    ERROR_CLASS.test(n.getAttribute('class') || '') || ERROR_ID.test(n.getAttribute('data-automation-id') || '');
 
   /**
    * True when Constraint Validation reports a genuine mismatch: ignores patternMismatch caused by an empty
@@ -471,12 +485,8 @@
         )
       )
         break;
-      for (const n of a.querySelectorAll('[role="alert"], [aria-live="assertive"], [class]')) {
-        if (
-          dom().containsAcross(n, el) ||
-          (n.getAttribute('role') !== 'alert' && !ERROR_CLASS.test(n.getAttribute('class') || ''))
-        )
-          continue;
+      for (const n of a.querySelectorAll('[role="alert"], [aria-live="assertive"], [class], [data-automation-id]')) {
+        if (dom().containsAcross(n, el) || (n.getAttribute('role') !== 'alert' && !errorNode(n))) continue;
         if (n.querySelector('input, select, textarea') || !dom().isVisible(n)) continue;
         said.push(dom().textOf(n));
       }
@@ -484,6 +494,49 @@
     const text = said.map((t) => JTF.util.cleanLabel(t, 160)).find((t) => ERROR_TEXT.test(JTF.util.normalize(t)));
     if (text) return text;
     return el.getAttribute('aria-invalid') === 'true' ? 'marked invalid' : '';
+  }
+
+  /**
+   * What the page says is wrong with a box, read strictly (for "Apply for me" and the check after a fill): only what a
+   * page shows as an error counts, never a box's help ("Please enter your phone number" under it). Its own validity
+   * (a pattern, a type, a length; not "required", which the check reads itself), else a message it is marked by:
+   * aria-invalid, aria-errormessage, an error-styled or alert node it points to or that stands in its row (Workday's
+   * data-automation-id="errorMessage"). '' when nothing says so.
+   */
+  function problemOf(el) {
+    if (!el || !el.isConnected) return '';
+    const v = el.validity;
+    if (v && !v.valid && !v.valueMissing && !v.customError) return el.validationMessage || 'not accepted';
+    const marked = el.getAttribute('aria-invalid') === 'true';
+    const root = el.getRootNode();
+    const byId = (id) => (root.getElementById ? root.getElementById(id) : null);
+    const said = [];
+    for (const id of (el.getAttribute('aria-errormessage') || '').split(/\s+/).filter(Boolean)) {
+      const ref = byId(id);
+      if (ref && dom().isVisible(ref)) said.push(dom().textOf(ref));
+    }
+    for (const id of (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)) {
+      const ref = byId(id);
+      if (!ref || !dom().isVisible(ref)) continue;
+      const errorish = [ref, ...ref.querySelectorAll('[class], [role], [data-automation-id]')].some(
+        (n) => n.getAttribute('role') === 'alert' || errorNode(n),
+      );
+      if (errorish || marked) said.push(dom().textOf(ref));
+    }
+    for (let a = el.parentElement, i = 0; a && i < 4; a = a.parentElement, i++) {
+      if (Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some((c) => c !== el)) break;
+      for (const n of a.querySelectorAll('[role="alert"], [aria-live="assertive"], [class], [data-automation-id]')) {
+        if (n.contains(el) || (n.getAttribute('role') !== 'alert' && !errorNode(n))) continue;
+        if (n.querySelector('input, select, textarea') || !dom().isVisible(n)) continue;
+        said.push(dom().textOf(n));
+      }
+    }
+    if (v && v.customError && el.validationMessage) said.push(el.validationMessage);
+    const text = said
+      .map((t) => JTF.util.cleanLabel(t, 160))
+      .find((t) => ERROR_TEXT.test(JTF.util.normalize(t)) || PROBLEM_TEXT.test(JTF.util.normalize(t)));
+    if (text) return text;
+    return marked ? 'marked invalid' : '';
   }
 
   /** Checked state of a native radio/checkbox or an ARIA one (role="radio", aria-pressed buttons). */
@@ -691,6 +744,21 @@
     return shown && isRealText(shown.text) ? shown.text : '';
   }
 
+  // The checked state each radio and box had when JobToFill first looked: the page's own default. A page that writes the
+  // checked attribute as you choose (Pinpoint's Yes / No cards), or draws the box anew with it (Phenom's "Please
+  // indicate if you have worked at Brevan Howard before?"), makes every later choice look like its default too: a
+  // named box is known by its name and value, so the one drawn anew keeps the first one's default.
+  const firstDefault = new WeakMap();
+  const firstDefaultByName = new Map();
+  function pageDefault(m) {
+    // By the page it is on too: the next step of a one-page application may ask another "q1" with a "yes".
+    const key = m.name ? `${location.pathname}|${m.type}|${m.name}|${m.value}` : null;
+    if (key && firstDefaultByName.has(key)) return firstDefaultByName.get(key);
+    if (!firstDefault.has(m)) firstDefault.set(m, !!m.defaultChecked);
+    if (key) firstDefaultByName.set(key, firstDefault.get(m));
+    return firstDefault.get(m);
+  }
+
   /** Does this control already hold something the user (or site) put there? */
   function hasValue(field) {
     const { el, kind, members } = field;
@@ -700,11 +768,12 @@
       case 'select':
         return !isUntouchedSelect(el);
       case 'radio':
-        // Controlled React/Element Plus radios sync the checked HTML attribute (defaultChecked = true) when selected:
-        // never treat a checked radio as unfilled just because defaultChecked is true (Pinpoint, Paylocity).
-        return members.some(isChecked);
+        // Every member's default is noted at the first look, not only those checked then.
+        members.forEach(pageDefault);
+        return members.some((m) => isChecked(m) && !pageDefault(m));
       case 'checkboxes':
-        return members.some((m) => isChecked(m) !== !!m.defaultChecked);
+        members.forEach(pageDefault);
+        return members.some((m) => isChecked(m) !== pageDefault(m));
       case 'checkbox':
         return isChecked(el);
       case 'file':
@@ -1054,16 +1123,32 @@
     return opts.filter((o) => o.getAttribute('aria-disabled') !== 'true' && dom().isVisible(o));
   }
 
-  const LOADING_SEL =
-    '[aria-busy="true"], [role="progressbar"], [class*="loading" i], [class*="spinner" i], [class*="spin" i]';
+  const LOADING_SEL = '[aria-busy="true"], [role="progressbar"], [class*="loading" i], [class*="spinner" i], .ant-spin';
+
+  const isShownLoader = (n) => {
+    if (!n || !n.isConnected) return false;
+    if (dom().isVisible(n)) return true;
+    // Some loaders (iCIMS's empty <div class="dropdown-loading">) have 0px height while shown and use display:none /
+    // .hide when idle: treat them as active unless hidden by display:none, visibility:hidden, or [hidden].
+    const win = n.ownerDocument && n.ownerDocument.defaultView;
+    if (!win) return false;
+    for (let cur = n; cur && cur.nodeType === 1; cur = dom().parentOf(cur)) {
+      if (cur.hidden) return false;
+      const s = win.getComputedStyle(cur);
+      if (s.display === 'none' || s.visibility === 'hidden') return false;
+    }
+    return true;
+  };
+  const hasVisibleLoading = (root) => !!root && Array.from(root.querySelectorAll(LOADING_SEL)).some(isShownLoader);
 
   /** Is the dropdown still fetching results ("Loading…", "Searching…", aria-busy, progressbar)? */
   function isLoading(el) {
+    const doc = el.ownerDocument;
     if (el.getAttribute('aria-busy') === 'true' || dom().closestAcross(el, '[aria-busy="true"]')) return true;
     // A Workday prompt's search goes to the server (0.7 to 2.2 s for a skill on Lloyds' form): until the results
     // come there is no list at all, only a popup at the end of <body> that says it is busy.
     if (searchesOnEnter(el)) {
-      const busy = el.ownerDocument.querySelector('[data-automation-id="responsiveMonikerPrompt"][aria-busy="true"]');
+      const busy = doc.querySelector('[data-automation-id="responsiveMonikerPrompt"][aria-busy="true"]');
       if (busy && dom().isVisible(busy)) return true;
     }
     const lb = listboxFor(el);
@@ -1071,19 +1156,21 @@
       // Async autocompletes (MUI Autocomplete, Element Plus remote el-select, Ant/Headless) often render a loading
       // popper before [role="listbox"] becomes non-empty/visible.
       const pop = Array.from(
-        el.ownerDocument.querySelectorAll(
+        doc.querySelectorAll(
           '.MuiAutocomplete-loading, .MuiAutocomplete-popper, .el-select__popper, .el-select-dropdown__empty, .el-popper, [role="presentation"]',
         ),
       ).find((p) => {
         if (!dom().isVisible(p)) return false;
-        if (p.matches('.MuiAutocomplete-loading') || p.querySelector(LOADING_SEL)) return true;
+        if (p.matches('.MuiAutocomplete-loading') || hasVisibleLoading(p)) return true;
         return /^(loading|searching)/i.test((dom().textOf(p) || '').trim());
       });
       return !!pop;
     }
     if (lb.getAttribute('aria-busy') === 'true') return true;
-    const menu = lb.parentElement || lb;
-    if (menu.querySelector(LOADING_SEL)) return true;
+    // Never widen the search to <body> / <html> when a portal listbox sits directly under document.body.
+    const parent = lb.parentElement;
+    const menu = parent && parent !== doc.body && parent !== doc.documentElement ? parent : lb;
+    if (hasVisibleLoading(menu)) return true;
     const txt = (dom().textOf(lb) || '').trim();
     return /^(loading|searching)/i.test(txt);
   }
@@ -1158,11 +1245,14 @@
         if (loading) sawLoading = true;
         const opts = currentOptions(el);
         const elapsed = Date.now() - start;
-        const noSpinnerBail = Math.min(timeout, Math.max(350, minNoSpinnerWait || 0));
-        const loadingBail = Math.max(timeout, 900);
-        const loadingCap = Math.max(timeout * 2, 1400);
         const key = optionsKey(opts);
         const fresh = previous == null || key !== previous;
+        // If an open menu still holds its pre-query options, give debounced remote searches (e.g. iCIMS 500ms keyup)
+        // up to 900ms before bailing, while keeping 350ms fast-bail for empty/unopened lists.
+        const awaitingDebounce = previous != null && opts.length > 0 && !fresh;
+        const noSpinnerBail = Math.min(timeout, Math.max(awaitingDebounce ? 900 : 350, minNoSpinnerWait || 0));
+        const loadingBail = Math.max(timeout, 900);
+        const loadingCap = Math.max(timeout * 2, 1400);
 
         // Options present, fresh, and no spinner: confirm after 1 rAF (~16ms).
         if (opts.length && fresh && !loading) {
@@ -1753,7 +1843,7 @@
   async function pickOne(el, v, searchable, already, asyncSuggest) {
     const isDecline = v && (v.canonical === 'decline' || (M().canonicalOf && M().canonicalOf(v.text) === 'decline'));
     // A Workday prompt or async Places/Mapbox location autocomplete lists nothing before typing: go straight to typing.
-    const straight = searchable && (searchesOnEnter(el) || asyncSuggest) && !v.many && !isDecline;
+    const straight = searchable && (searchesOnEnter(el) || (asyncSuggest && !el.value)) && !v.many && !isDecline;
     if (straight) el.focus({ preventScroll: true });
     let opts = straight ? [] : await openMenu(el, searchable, isDecline);
     // The menu offered options when it opened, though a search may find none later.
@@ -1902,7 +1992,7 @@
     if (searchesOnEnter(el) || dom().standsFor(el) || isFreeTextAddressCombo(field)) return false;
     const s = (desc && desc.signals) || {};
     const hints = `${s.name || ''} ${s.id || ''} ${s.label || ''} ${s.placeholder || ''} ${s.describedby || ''} ${s.nearby || ''}`;
-    if (/\bselect (a |an )?(location|address) from (the )?(dropdown|list)\b|\bstart typing\b/i.test(hints)) return true;
+    if (/\bselect (a |an )?(location|address) from (the )?(dropdown|list)\b/i.test(hints)) return true;
     if (/\b(location|address[-_]?1|address[-_]?line[-_]?1|street[-_]?address)\b/i.test(`${s.name || ''} ${s.id || ''}`))
       return true;
     return !!(v && v.kind === 'location');
@@ -2781,6 +2871,7 @@
           if (idx == null) return { status: 'nomatch' };
           // Already your answer (a page that writes the checked attribute makes every choice look like its default).
           if (isChecked(members[idx])) return { status: 'skipped', reason: 'has value' };
+          members.forEach(pageDefault);
           history.push({ el, kind, members, prev: members.map(isChecked) });
           await setChecked(members[idx], true);
           return { status: 'filled', target: members[idx], check: { targets: [members[idx]] } };
@@ -3337,10 +3428,62 @@
     while (highlighted.length) clearOne(highlighted[0].target);
   }
 
+  const NOT_TEXT = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox', 'file', 'password']);
+
+  /**
+   * Write `text` into a text box in place of what it holds: a value the page turned down, written the way its message
+   * asks ("4155550100" for "must contain only numbers"). Undoable with the fill. { status: 'filled' | 'failed' |
+   * 'skipped' }, and what the page says about it now.
+   */
+  async function rewrite(field, text, { history } = {}) {
+    const { el, kind } = field;
+    if (!el || !el.isConnected || NOT_TEXT.has(kind)) return { status: 'skipped', reason: 'not a text box' };
+    const prev = textIn(el);
+    if (prev === text) return { status: 'skipped', reason: 'same' };
+    if (history) history.push({ el, kind, prev });
+    const before = openPopups(el.ownerDocument);
+    const way = await writeText(el, text, 0, false);
+    await closePopups(el, before);
+    return way < 0 ? { status: 'failed', reason: 'not kept' } : { status: 'filled', said: complaint(el) };
+  }
+
+  // el -> what JobToFill last left in it. Its own typing fires events the browser marks as trusted, as a person's
+  // typing is (execCommand's input, the change on blur): main.js tells the two apart by the value they left.
+  const wrote = new WeakMap();
+  /** The value a box holds, as an input or change event leaves it. */
+  const valueIn = (el) =>
+    el.isContentEditable
+      ? el.textContent
+      : el.localName === 'input' && /^(radio|checkbox)$/i.test(el.type)
+        ? `${el.checked}|${el.value}` // a box's value is whether it is ticked
+        : 'value' in el
+          ? String(el.value)
+          : '';
+  /** A write that notes what it left in the boxes it changed (one it left alone is not its). */
+  const noting =
+    (fn) =>
+    async (field, ...args) => {
+      const els = field && field.el ? [field.el, ...(field.members || [])] : [];
+      const before = els.map(valueIn);
+      try {
+        return await fn(field, ...args);
+      } finally {
+        els.forEach((el, i) => {
+          const now = valueIn(el);
+          if (now !== before[i]) wrote.set(el, now);
+        });
+      }
+    };
+
   JTF.fill = {
-    apply,
+    apply: noting(apply),
     verify,
-    repair,
+    repair: noting(repair),
+    rewrite: noting(rewrite),
+    wrote: (el) => wrote.get(el),
+    valueIn,
+    complaint,
+    problemOf,
     undo,
     hasValue,
     currentValue,

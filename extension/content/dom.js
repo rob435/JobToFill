@@ -685,7 +685,27 @@
    * says "Date picker closed. No date currently selected." (or nothing yet), beside a `<label for>` saying "From".
    */
   const isStatus = (ref) =>
-    ref.hasAttribute('aria-live') || /^(status|alert|log)$/.test(ref.getAttribute('role') || '');
+    ref.hasAttribute('aria-live') || /^(status|alert|log)$/.test(ref.getAttribute('role') || '') || isReadout(ref);
+
+  /**
+   * A widget reading out its own value: Workday's date box is a role="group" labelled only by the aria-hidden
+   * "hiddenDateValueId-…" beside it, which says "current value is YYYY". That is the value, never the question.
+   */
+  const isReadout = (ref) =>
+    /^hiddenDateValueId\b/.test(ref.id || '') || /^\s*current value is\b/i.test(ref.textContent || '');
+
+  /** A group named by nothing but its own readout (Workday's date box): it asks nothing, the fieldset around it does. */
+  function namedByReadout(group) {
+    if (group.getAttribute('aria-label')) return false;
+    const refs = (group.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    return (
+      refs.length > 0 &&
+      refs.every((id) => {
+        const ref = byId(group, id);
+        return !ref || isReadout(ref);
+      })
+    );
+  }
 
   /** `outside`: only what lies outside the control: select2's combobox is "labelled" by its own selection ("Italy"). */
   function explicitLabel(el, outside) {
@@ -796,6 +816,19 @@
     }
     const legend = group && group.localName === 'fieldset' && group.querySelector(':scope > legend');
     if (legend) labels.push(legend);
+    // A group asked by a label or heading in the box around it, not a legend of its own (Pinpoint's <label
+    // class="external-form__label"><span class="external-form__label--required">Have you been dismissed…</span>), in a
+    // fieldset that is the whole section ("3. Questions"). Only what is shown: Breezy's hidden "A response is
+    // required" is the message it shows once the form is sent, not a mark.
+    const set = new Set(members);
+    if ((field.kind === 'radio' || field.kind === 'checkboxes') && !(group && foreignControls(group, set) === 0)) {
+      const start = members.length > 1 ? commonAncestor(members) : el.parentElement;
+      for (let a = start, i = 0; a && i < 4 && foreignControls(a, set) === 0; a = a.parentElement, i++)
+        for (const c of a.children)
+          if (/^(label|legend|h[1-6]|p|span|div)$/.test(c.localName) && !members.some((m) => c.contains(m)))
+            if (!(c.control && set.has(c.control)) && !c.querySelector(CONTROL_SELECTOR) && isVisible(c))
+              labels.push(c);
+    }
     return labels.some(
       (l) =>
         REQUIRED_TEXT.test(l.textContent || '') ||
@@ -1116,7 +1149,13 @@
    * question above a lone "Acknowledge/Confirm" checkbox. Big sections don't count.
    */
   function groupLabel(el) {
-    const group = closestAcross(el, 'fieldset, [role="group"], [role="radiogroup"]');
+    const GROUP = 'fieldset, [role="group"], [role="radiogroup"]';
+    let group = closestAcross(el, GROUP);
+    // Workday's "YYYY" box sits in a group named "current value is YYYY", inside the fieldset whose legend says "From".
+    while (group && namedByReadout(group)) {
+      const parent = parentOf(group);
+      group = parent ? closestAcross(parent, GROUP) : null;
+    }
     if (!group || countedIn(group).length > 4) return '';
     let t = '';
     if (group.localName === 'fieldset') t = fieldsetTitle(group);
@@ -1202,7 +1241,16 @@
       const notes = [];
       for (let block = node.previousElementSibling, k = 0; block && k < 3; block = block.previousElementSibling, k++) {
         if (block.matches(CONTROL_SELECTOR) || block.querySelector(CONTROL_SELECTOR)) return null;
-        const heading = block.matches(HEADING) ? block : block.querySelector(HEADING);
+        // A title line in plain text before its notes (Rippling's <p>Right to Work in the UK</p>, then "Why are we
+        // asking this?" and its paragraphs): the first short line of the block.
+        const lead = block.firstElementChild && block.firstElementChild.firstElementChild;
+        const title =
+          !block.matches(HEADING) && !block.querySelector(HEADING) && lead && block.children.length > 1
+            ? textOf(block.firstElementChild)
+            : '';
+        const heading = block.matches(HEADING)
+          ? block
+          : block.querySelector(HEADING) || (title && title.length <= 120 ? block.firstElementChild : null);
         if (!heading) {
           notes.unshift(textOf(block));
           continue;
