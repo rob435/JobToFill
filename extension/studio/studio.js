@@ -69,8 +69,12 @@ function fileName(kind, ext = 'pdf') {
  * CV's own, when it is tailored beside the letter), else by the letter's.
  */
 async function chat(messages, options = {}) {
+  if (state.context?.humanApplication || util.applicationDisallowsAi(state.job?.posting?.description))
+    throw new Error(util.NO_AI_REASON);
   const signal = options.signal || (state.controller && state.controller.signal);
+  signal?.throwIfAborted();
   const r = await ai.chat(state.config, { ...options, messages, signal });
+  signal?.throwIfAborted();
   return counted(r);
 }
 
@@ -274,6 +278,7 @@ async function findJob() {
   const context = await send({ type: 'jtf:job-context', tabId });
   if (!context || context.error) throw new Error((context && context.error) || 'JobToFill couldn’t read this page.');
   state.context = context;
+  if (context.humanApplication) throw new Error(util.NO_AI_REASON);
 
   const useHistory = state.settings.searchHistory && (await historyAllowed());
   const visited = [];
@@ -335,6 +340,7 @@ async function findJob() {
     );
 
   // Unsure? A quick second opinion from the model before writing a letter for the wrong job.
+  if (util.applicationDisallowsAi(found.posting?.description)) throw new Error(util.NO_AI_REASON);
   if (found.posting && found.verdict === 'unsure') {
     try {
       const second = await L.sameJob(chat, context, found.posting);
@@ -673,22 +679,31 @@ const letterForPdf = () => L.pdfInput(state.result);
 /** The letter as its PDF lays it out, to tell whether a PDF was made from the text as it is now. */
 const letterSource = () => JSON.stringify(letterForPdf());
 
-async function renderLetterPdf() {
+async function buildLetterPdf(result) {
   // What is laid out is the letter at this moment: an edit made while it renders makes this PDF out of date.
-  const letter = letterForPdf();
+  const letter = L.pdfInput(result);
+  const source = JSON.stringify(letter);
   const out = await pdfdoc.coverLetter(letter, {
     fonts: await fonts(),
     paper: state.kit.paper || 'a4',
     fit: true,
   });
+  return { ...out, source };
+}
+
+function presentLetterPdf(out) {
   if (state.letterPdf && state.letterPdf.url) URL.revokeObjectURL(state.letterPdf.url);
   state.letterPdf = {
     ...out,
-    source: JSON.stringify(letter),
     url: URL.createObjectURL(new Blob([out.bytes], { type: 'application/pdf' })),
   };
   if (state.showing === 'letter') showPreview('letter');
   return state.letterPdf;
+}
+
+async function renderLetterPdf() {
+  const out = await buildLetterPdf(state.result);
+  return out.source === letterSource() ? presentLetterPdf(out) : state.letterPdf;
 }
 
 function showPreview(which) {
@@ -719,25 +734,8 @@ function fillEditor() {
 }
 
 function checkContext() {
-  const { posting } = state.job;
-  return {
-    company: state.analysis.company,
-    role: state.analysis.role,
-    sources: L.materials(state.profile, state.kit, state.cvText),
-    posting: [
-      posting.description,
-      posting.title,
-      posting.company,
-      posting.location,
-      JSON.stringify(state.analysis),
-      L.relatedBlock(posting),
-    ].join('\n'),
-    samples: state.kit.samples || [],
-    today: Date.now(),
-    // The same range the writer aimed for, with the same slack.
-    minWords: state.result.options.minWords - 60,
-    maxWords: state.result.options.maxWords + 30,
-  };
+  const { profile, kit, cvText, analysis, job, result } = state;
+  return L.letterContext({ profile, kit, cvText, analysis, posting: job.posting }, result.options);
 }
 
 function renderChecks() {
@@ -747,14 +745,12 @@ function renderChecks() {
   const doubts = (state.result.check.unsupported || []).filter((c) => body.includes(c.quote.slice(0, 40)));
   const items = [
     ...check.errors.map((t) => ['bad', t]),
+    ...(state.result.check.auditFailure ? [['warn', state.result.check.auditFailure]] : []),
     ...doubts.map((c) => ['warn', `Check this is true: “${c.quote}” (${c.problem})`]),
     ...check.warnings.map((t) => ['warn', t]),
   ];
   if (!check.errors.length) {
-    items.unshift([
-      'ok',
-      `Every number, skill and name is from your material or the posting${doubts.length ? ', apart from the claims below' : ''}.`,
-    ]);
+    items.unshift(['ok', 'The local checks passed. Review the details before sending.']);
     items.unshift([
       'ok',
       `Written for ${state.analysis.company || 'this company'}${state.analysis.role ? `, ${state.analysis.role}` : ''}.`,
@@ -783,6 +779,11 @@ async function afterEdit() {
 }
 
 function onEdit() {
+  if (!$('#stop').hidden) {
+    // The person kept editing after asking for a rewrite. Their newer text wins.
+    $('#stop').click();
+    $('#use-status').textContent = 'Rewrite stopped to keep your edits.';
+  }
   const letter = state.result.letter;
   letter.salutation = $('#salutation').value.trim();
   letter.closing = $('#closing').value.trim();
@@ -805,33 +806,24 @@ function onHidden() {
   afterEdit().catch(() => {});
 }
 
-/**
- * The page closing: an edit not saved yet is kept, its PDF too when the one laid out is of this text; else the
- * stored PDF is marked as made from an earlier text, to be laid out again before it is used. A save that reads
- * storage first never lands, as the page is gone before the read comes back: Chromium takes one write onto the
- * letters as last seen stored, Firefox (which drops that) a message to the background (keepEdits).
- */
+// Keep a last keystroke as a patch to this letter only. Rebuild the PDF from the
+// saved text on demand instead of copying the entire library out of a closing tab.
 function flushOnHide() {
-  if (!state.result || !state.entry || !storedLetters || letterSource() === savedSource) return;
-  const i = storedLetters.findIndex((l) => l.id === state.entry.id);
-  if (i < 0) return;
-  const now = entryNow();
-  const edit = { id: state.entry.id, letter: now.letter, text: now.text, pdfStale: now.pdfStale };
-  if (!now.pdfStale) edit.pdf = now.pdf;
-  const letters = storedLetters.slice();
-  letters[i] = { ...letters[i], ...edit };
-  storedLetters = letters;
-  api.storage.local.set({ letters }).catch(() => {});
-  send({ type: 'jtf:keep', letter: edit }).catch(() => {});
+  if (!state.result || !state.entry || letterSource() === savedSource) return;
+  store.keepOnClose({
+    letter: {
+      id: state.entry.id,
+      letter: state.result.letter,
+      text: L.asText(state.result),
+      pdfStale: true,
+    },
+  });
 }
 
 /* ---------------------------------------------------------------- saving */
 
 let saving = Promise.resolve();
-// The letter as last saved (letterSource), and every letter as last seen stored: for the write made as the page
-// closes (flushOnHide).
 let savedSource = null;
-let storedLetters = null;
 
 /**
  * Save the letter (and `extra`, such as the CV) for this application. One save at a time: the CV, tailored beside
@@ -867,6 +859,7 @@ function entryNow(extra) {
     options: state.result.options,
     analysis: state.analysis,
     unsupported: state.result.check.unsupported || [],
+    auditFailure: state.result.check.auditFailure || '',
     text: L.asText(state.result),
     pdf: pdf
       ? {
@@ -884,7 +877,9 @@ function entryNow(extra) {
 
 async function writeEntry(extra) {
   const { source, ...entry } = entryNow(extra);
-  state.entry = await store.saveLetter(entry);
+  const saved = await store.saveLetter(entry, { existingOnly: !!state.entry });
+  if (!saved) throw new Error('That letter was deleted. Download your edits before closing Studio.');
+  state.entry = saved;
   savedSource = source;
   return state.entry;
 }
@@ -893,18 +888,14 @@ async function writeEntry(extra) {
 async function stillSameJob(url) {
   const context = state.context;
   if (!context || !context.url || !url) return true;
-  let before;
-  let now;
-  try {
-    before = new URL(context.url);
-    now = new URL(url);
-  } catch (err) {
-    return true;
-  }
-  if (before.hostname !== now.hostname) return false;
-  const ids = [...(context.jobIds || []), ...((state.job && state.job.posting && state.job.posting.jobIds) || [])];
-  const nowIds = (jobpage.ats(url) || {}).jobId;
-  return !nowIds || !ids.length || ids.some((id) => String(id).toLowerCase() === String(nowIds).toLowerCase());
+  return globalThis.JTF.application.compatible(
+    {
+      url: context.url,
+      posting: state.job?.posting,
+      jobIds: [...(context.jobIds || []), ...(state.job?.posting?.jobIds || [])],
+    },
+    url,
+  );
 }
 
 async function useForApplication() {
@@ -919,8 +910,9 @@ async function useForApplication() {
     status.textContent = 'The application tab is closed. Download the PDF to upload it by hand.';
     return;
   }
+  const different = !(await stillSameJob(tab.url));
   if (
-    !(await stillSameJob(tab.url)) &&
+    different &&
     !confirm(
       `That tab now shows ${tab.url}\n\nAttach the letter for ${state.analysis.company || 'this job'} there anyway?`,
     )
@@ -933,8 +925,13 @@ async function useForApplication() {
   editTimer = null;
   await renderLetterPdf();
   await saveEntry(cvExtra());
-  const r = await send({ type: 'jtf:attach', tabId, letterId: state.entry.id });
-  if (r && r.error) status.textContent = `Saved for this application, but: ${r.error}`;
+  const r = await send({
+    type: 'jtf:attach',
+    tabId,
+    letterId: state.entry.id,
+    confirmedUrl: different ? tab.url : null,
+  });
+  if (r && r.error) status.textContent = `Draft saved. ${r.error}`;
   else if (r && r.filled)
     status.textContent = `Attached to the form (${r.filled} field${r.filled === 1 ? '' : 's'}). It will be used on the next steps too.`;
   else
@@ -976,7 +973,13 @@ async function buildTailoredCv({ instructions = '', signal } = {}) {
     { signal },
   );
   const pdf = await pdfdoc.cv(result.cv, { fonts: await fonts(), paper: state.kit.paper || 'a4', fit: true });
+  signal?.throwIfAborted();
   return { result, pdf, tex: cvtex.render(result.cv) };
+}
+
+/** Hold back questionable edits until someone reviews them, including a CV that lost most of its text. */
+function reviewReason(check) {
+  return check.errors[0] || (check.incomplete ? check.warnings[0] : '');
 }
 
 /** "Added from Your story: Trading engine, in place of OutlierDetector.", as a check line, when it brought one in. */
@@ -997,27 +1000,24 @@ function showTailoredCv({ result, pdf, tex }) {
   };
   const { before, after, check } = result;
   $('#cv-coverage').hidden = false;
-  $('#cv-coverage').className = 'pill ok';
+  $('#cv-coverage').className = reviewReason(check) ? 'pill warn' : 'pill ok';
   $('#cv-coverage').textContent =
     `Keywords: ${before.matched.length} → ${after.matched.length} of ${after.matched.length + after.missing.length}`;
   $('#cv-keywords').textContent = after.missing.length
-    ? `Not in your CV (and not added, because it isn’t in your material): ${after.missing.slice(0, 12).join(', ')}`
-    : 'Your CV now uses every keyword the job lists.';
+    ? `This draft doesn’t include ${after.missing.slice(0, 12).join(', ')}. Add a term only if your experience supports it.`
+    : after.matched.length
+      ? 'This draft includes all the keywords identified in the posting.'
+      : 'No keywords were identified in this posting.';
   $('#cv-checks').replaceChildren(
     ...[
       ...(check.errors.length
         ? check.errors.map((t) => ['bad', t])
-        : [
-            [
-              'ok',
-              `No new facts: every number, skill and organisation is from your CV${L.hasStory(state.profile) ? ' or Your story' : ''}.`,
-            ],
-          ]),
+        : check.incomplete
+          ? []
+          : [['ok', 'The automated checks found no discrepancies. Read each change before using this CV.']]),
       ...storyLines(result.fromStory),
       ...check.warnings.map((t) => ['warn', t]),
-      ...(result.restored && result.restored.length
-        ? [['ok', `Kept your names, dates, places and titles exactly (${result.restored.length} edit(s) undone).`]]
-        : []),
+      ...(result.restored && result.restored.length ? result.restored.map((t) => ['warn', t]) : []),
       [pdf.overflow || pdf.pages > 1 ? 'warn' : 'ok', pdf.pages > 1 ? `${pdf.pages} pages.` : 'One page.'],
     ].map(([cls, text]) => el('li', { className: cls, textContent: text })),
   );
@@ -1025,6 +1025,7 @@ function showTailoredCv({ result, pdf, tex }) {
   reviewCv(result.cv).catch(() => {});
   $('#cv-result').hidden = false;
   $('#cv-use-wrap').hidden = false;
+  if (reviewReason(check)) $('#cv-use').checked = false;
   $('#cv-download').hidden = false;
   $('#cv-download-tex').hidden = false;
   $('#tab-cv').hidden = false;
@@ -1056,10 +1057,12 @@ async function tailorCv() {
   $('#cv-error').hidden = true;
   if (state.cvController) state.cvController.abort();
   state.cvController = new AbortController();
+  const signal = state.cvController.signal;
+  const analysis = state.analysis;
   try {
-    showTailoredCv(
-      await buildTailoredCv({ instructions: $('#instructions').value, signal: state.cvController.signal }),
-    );
+    const built = await buildTailoredCv({ instructions: $('#instructions').value, signal });
+    if (signal.aborted || analysis !== state.analysis) return;
+    showTailoredCv(built);
     // Not written yet? The letter's own save takes the CV with it.
     if (state.result) await saveEntry(cvExtra());
   } catch (err) {
@@ -1127,7 +1130,7 @@ async function reopen(previous) {
     letter: previous.letter,
     header: previous.header,
     options: previous.options || { minWords: 320, maxWords: 420 },
-    check: { errors: [], warnings: [], unsupported: previous.unsupported || [] },
+    check: { errors: [], warnings: [], unsupported: previous.unsupported || [], auditFailure: previous.auditFailure },
   };
   state.kit = await store.getKit(state.profile.id);
   state.cvText = (await readCv()).text;
@@ -1187,6 +1190,7 @@ function shareJob() {
   }
   store
     .setTabJob(tabId, {
+      profileId: state.profile.id,
       host,
       url: state.context.url,
       job: {
@@ -1289,7 +1293,8 @@ async function run(from = 'job') {
       instructions: $('#instructions').value,
     };
     let fixes = 0;
-    state.result = await L.write(chat, input, {
+    // Keep the previous letter editable until this entire rewrite, including any shortening, is ready.
+    let result = await L.write(chat, input, {
       signal,
       onProgress: (stage, detail) => {
         if (stage === 'writing' || stage === 'revising') {
@@ -1306,9 +1311,10 @@ async function run(from = 'job') {
         }
       },
     });
+    if (signal.aborted) return;
     current = 'check';
-    step('write', 'done', `${state.result.check.words} words`);
-    const left = state.result.check.errors.length + state.result.check.warnings.length;
+    step('write', 'done', `${result.check.words} words`);
+    const left = result.check.errors.length + result.check.warnings.length;
     step(
       'check',
       left ? 'warn' : 'done',
@@ -1321,12 +1327,16 @@ async function run(from = 'job') {
 
     current = 'pdf';
     step('pdf', 'active');
-    let pdf = await renderLetterPdf();
+    let pdf = await buildLetterPdf(result);
+    if (signal.aborted) return;
     if (pdf.overflow) {
       step('pdf', 'active', 'too long for one page, shortening');
-      state.result.letter = await L.shorten(chat, input, state.result, 60, { signal });
-      pdf = await renderLetterPdf();
+      result = await L.shorten(chat, input, result, 60, { signal });
+      pdf = await buildLetterPdf(result);
+      if (signal.aborted) return;
     }
+    state.result = result;
+    presentLetterPdf(pdf);
     step(
       'pdf',
       pdf.overflow ? 'warn' : 'done',
@@ -1334,9 +1344,9 @@ async function run(from = 'job') {
     );
     fillEditor();
     await saveEntry(state.cv ? cvExtra() : undefined);
-    $('#stop').hidden = true;
+    if (!signal.aborted) $('#stop').hidden = true;
   } catch (err) {
-    fail(err, current);
+    if (!signal.aborted) fail(err, current);
   }
 }
 
@@ -1468,18 +1478,28 @@ async function quickApply() {
     let pdf = await renderLetterPdf();
     if (pdf.overflow) {
       await quickStatus('shortening the letter…');
-      state.result.letter = await L.shorten(chat, input, state.result, 60, { signal });
+      state.result = await L.shorten(chat, input, state.result, 60, { signal });
       pdf = await renderLetterPdf();
     }
     step('check', 'done');
     step('pdf', pdf.overflow ? 'warn' : 'done');
-    const left = L.checkLetter(state.result.letter, checkContext()).errors.length + (pdf.overflow ? 1 : 0);
+    const checked = L.checkLetter(state.result.letter, checkContext());
+    const { unsupported, auditFailure } = state.result.check;
+    if (checked.severe || unsupported?.length || auditFailure)
+      throw new Error(
+        'The letter still needs a fact check. Use “Write cover letter” to review a draft before attaching it.',
+      );
+    const left = checked.errors.length + (pdf.overflow ? 1 : 0);
 
     current = 'tailor';
     let cvNote = '';
     await quickStatus('tailoring your CV…');
     const { built, err: cvErr } = await tailoring;
-    if (built) {
+    if (built && reviewReason(built.result.check)) {
+      // The studio can show an imperfect draft for review. Quick apply would attach it sight unseen.
+      cvNote = `Tailored CV withheld. ${reviewReason(built.result.check)}`;
+      step('tailor', 'warn', cvNote);
+    } else if (built) {
       state.cv = { ...built };
       step('tailor', 'done', `${built.result.cv.changes.length} changes`);
     } else {
@@ -1491,6 +1511,8 @@ async function quickApply() {
     }
 
     // The letter (with the CV, if there is one) is saved for this application so the form fill attaches them.
+    if ((await store.getActive()).profile.id !== state.profile.id)
+      throw new Error('The active profile changed. Start again with the new profile.');
     await saveEntry({ quick: true, ...cvExtra(true) });
     const letterText = L.asText(state.result);
     await store.saveQuickApply({
@@ -1632,10 +1654,6 @@ async function boot() {
     run('job');
   };
   for (const id of ['#salutation', '#body', '#closing']) $(id).addEventListener('input', onEdit);
-  storedLetters = await store.getLetters();
-  api.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.letters) storedLetters = changes.letters.newValue || [];
-  });
   document.addEventListener('visibilitychange', onHidden);
   window.addEventListener('pagehide', flushOnHide);
   const rewrite = () => run(state.analysis ? 'write' : 'cv');

@@ -705,6 +705,7 @@
       // "Top 3 programming languages" in a text box gets three programming languages, not Excel and Bloomberg.
       get(p, ctx) {
         const v = listVal(p.skills);
+        if (v && CHOICE.includes(ctx.kind)) v.skillList = true;
         if (!v || !PROGRAMMING_QUESTION.test(ctx.question || '') || !LONG_TEXT.includes(ctx.kind)) return v;
         let items = v.items.filter((i) => PROGRAMMING.test(U.normalize(i).replace(/\s*\(.*\)$/, '')));
         const top = (ctx.question || '').match(/\btop (\d|two|three|four|five)\b/);

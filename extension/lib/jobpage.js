@@ -373,6 +373,21 @@
       return set('workday', tenant, jobId, stage, { site, jobPath });
     }
 
+    // Sesame HR keeps the vacancy UUID across /overview and every /apply step.
+    if (
+      host === 'app.sesametime.com' &&
+      lower[0] === 'jobs' &&
+      parts[1] &&
+      parts[2] &&
+      parts[2].match(UUID_RE)?.[0] === parts[2]
+    )
+      return set(
+        'sesame',
+        parts[1].replace(/careers?$/i, '') || parts[1],
+        lower[2],
+        lower[3] === 'apply' ? 'application' : lower[3] === 'overview' ? 'description' : 'unknown',
+      );
+
     // SmartRecruiters: jobs.smartrecruiters.com/{company}/{id}-{slug}; one-click apply: /oneclick-ui/company/{co}/publication/{uuid}
     if (/^(jobs|careers)\.smartrecruiters\.com$/.test(host)) {
       if (lower[0] === 'oneclick-ui') {
@@ -380,9 +395,13 @@
         const pub = parts[lower.indexOf('publication') + 1];
         return set('smartrecruiters', co, pub && UUID_RE.test(pub) ? pub.toLowerCase() : null, 'application');
       }
-      m = (parts[1] || '').match(/^(\d{6,})(?:-|$)/) || (UUID_RE.test(parts[1] || '') ? [0, parts[1]] : null);
-      const stage = m ? (lower[2] === 'apply' ? 'application' : 'description') : 'unknown';
-      return set('smartrecruiters', parts[0], m ? m[1] : null, stage);
+      // Vitol's new link is /ni/Vitol/{uuid}-early-careers-2027-technology.
+      const offset = lower[0] === 'ni' && parts.length > 2 ? 1 : 0;
+      const slug = parts[offset + 1] || '';
+      const uuid = slug.match(UUID_RE);
+      m = slug.match(/^(\d{6,})(?:-|$)/) || (uuid?.index === 0 ? [0, uuid[0]] : null);
+      const stage = m ? (lower[offset + 2] === 'apply' ? 'application' : 'description') : 'unknown';
+      return set('smartrecruiters', parts[offset], m ? m[1] : null, stage);
     }
 
     // Workable: apply.workable.com/{account}/j/{shortcode}[/apply]; {account}.workable.com/j/{shortcode}
@@ -504,6 +523,20 @@
       return set('avature', companyFromHost(host), id, folder >= 0 ? 'description' : 'application', { folder: true });
     }
 
+    // PageUp: careersmanager.pageuppeople.com/{client}/{portal}/{lang}/job/{id}/{slug}; apply:
+    // secure.dc{n}.pageuppeople.com/apply/{client}/gateway/default.aspx?c=apply&lJobID={id} (Mercedes AMG HPP)
+    if (/(^|\.)pageuppeople\.com$/.test(host)) {
+      const j = lower.indexOf('job');
+      if (j > 0 && /^\d+$/.test(parts[j + 1] || ''))
+        return set('pageup', null, parts[j + 1], 'description', { client: parts[0], portal: parts[1] });
+      const id = (queryPairs(u).find(([k]) => /^l?jobid$/i.test(k)) || [])[1];
+      if (lower[0] === 'apply' && /^\d+$/.test(parts[1] || ''))
+        return set('pageup', null, /^\d+$/.test(id || '') ? id : null, id ? 'application' : 'unknown', {
+          client: parts[1],
+        });
+      return set('pageup', null, null, 'unknown');
+    }
+
     // Phenom People career sites: [/{site}]/{country}/{lang}/job/{id}/{slug}; apply: …/{country}/{lang}/apply?jobSeqNo=
     for (let k = 0; k <= 1 && k + 2 < parts.length; k++) {
       if (!/^[a-z]{2}(?:[-_][a-z]{2})?$/i.test(parts[k + 1]) || !/^[a-z-]{2,10}$/i.test(parts[k])) continue;
@@ -526,20 +559,6 @@
           : 'description'
         : 'unknown';
       return set('tal.net', host.split('.')[0].replace(/campus$|careers$/, ''), id, stage);
-    }
-
-    // PageUp: careersmanager.pageuppeople.com/{client}/{portal}/{lang}/job/{id}/{slug}; apply:
-    // secure.dc{n}.pageuppeople.com/apply/{client}/gateway/default.aspx?c=apply&lJobID={id} (Mercedes AMG HPP)
-    if (/(^|\.)pageuppeople\.com$/.test(host)) {
-      const j = lower.indexOf('job');
-      if (j > 0 && /^\d+$/.test(parts[j + 1] || ''))
-        return set('pageup', null, parts[j + 1], 'description', { client: parts[0], portal: parts[1] });
-      const id = (queryPairs(u).find(([k]) => /^l?jobid$/i.test(k)) || [])[1];
-      if (lower[0] === 'apply' && /^\d+$/.test(parts[1] || ''))
-        return set('pageup', null, /^\d+$/.test(id || '') ? id : null, id ? 'application' : 'unknown', {
-          client: parts[1],
-        });
-      return set('pageup', null, null, 'unknown');
     }
 
     // Sainoo: (www|{co}).sainoo.com/jobs/{id}[/apply] (France)
@@ -837,6 +856,10 @@
         break;
       case 'workday':
         if (a.stage === 'application') add(cut(/\/apply(\/.*)?$/i), 'the Workday job page');
+        break;
+      case 'sesame':
+        if (a.stage === 'application')
+          add(u.origin + u.pathname.split('/').slice(0, 4).join('/') + '/overview', 'the Sesame job page');
         break;
       case 'smartrecruiters':
         if (a.stage === 'application' && a.jobId && /^\d+$/.test(a.jobId))
@@ -1406,6 +1429,7 @@
     { ats: 'lever', title: ['.posting-headline h2', '.posting-header h2'], company: [], location: ['.posting-categories .location', '.posting-category.location', '.posting-header .posting-categories > :first-child'], description: ['.posting-page [data-qa="job-description"]', '.posting-page .section.page-centered'], all: true, skip: '.last-section-apply' },
     { ats: 'ashby', title: ['h1[class*="_title_"]', '.ashby-job-posting-heading'], company: [], location: ['[class*="_location_"]'], description: ['[class*="_descriptionText_"]', '.ashby-job-posting-right-pane'] },
     { ats: 'workday', title: ['[data-automation-id="jobPostingHeader"]'], company: [], location: ['[data-automation-id="locations"] dd', '[data-automation-id="locations"]'], description: ['[data-automation-id="jobPostingDescription"]'] },
+    { ats: 'sesame', title: ['h1'], company: [], location: [], description: ['.tiptap.ProseMirror[role="textbox"][contenteditable="false"]'] },
     { ats: 'smartrecruiters', title: ['h1.job-title', '.job-title'], company: ['.header-logo img[alt]'], location: ['.job-details .job-location', '[itemprop="jobLocation"]'], description: ['.job-sections', '[itemprop="description"]'] },
     { ats: 'workable', title: ['[data-ui="job-title"]', 'h1[data-ui="job-title"]'], company: [], location: ['[data-ui="job-location"]'], description: ['[data-ui="job-description"]', '[data-ui="job-requirements"]', '[data-ui="job-benefits"]'], all: true },
     { ats: 'icims', title: ['.iCIMS_Header h1', 'h1.iCIMS_Header', '.iCIMS_JobHeaderTag h1', '.iCIMS_Header'], company: [], location: ['.iCIMS_JobHeaderGroup .header.left span:not(.field-label)'], description: ['.iCIMS_InfoField_Job, .iCIMS_InfoMsg_Job', '.iCIMS_JobContent'], each: true },
@@ -2171,6 +2195,7 @@
         .find((l) => l && words(l) <= 12 && JOBBY_TITLE.test(l) && !isJobHeading(l) && !/[.:]$/.test(l));
       if (line) posting.title = line;
     }
+    if (!posting.company && a.name === 'sesame') posting.company = prettyCompany(a.company, [posting.description]);
     if (!posting.company) {
       const og = cleanCompany(metaContent(doc, ['og:site_name', 'application-name']));
       const texts = [doc.title, og, heads.join(' '), posting.description.slice(0, 3000)];
@@ -2607,7 +2632,8 @@
       return context;
     }
     const heads = headingTexts(doc);
-    const parts = titleParts(doc.title || '', heads);
+    // "Sesame - Overview" and "Sesame - Application personal details" name neither job nor employer.
+    const parts = titleParts(a.name === 'sesame' ? '' : doc.title || '', heads);
     let atsTitle = (sf && sf.title) || '';
     let atsCompany = '';
     let atsLocation = (sf && sf.location) || '';
@@ -2618,11 +2644,14 @@
       atsLocation = atsLocation || firstText(doc, rule.location, 150);
     }
     const og = cleanCompany(metaContent(doc, ['og:site_name', 'application-name']));
-    const logoAlt = cleanCompany(
-      attr(doc, 'header img[alt]', 'alt') ||
-        attr(doc, '[class*="logo"] img[alt]', 'alt') ||
-        attr(doc, 'img[class*="logo"][alt]', 'alt'),
-    );
+    const logoAlt =
+      a.name === 'sesame'
+        ? ''
+        : cleanCompany(
+            attr(doc, 'header img[alt]', 'alt') ||
+              attr(doc, '[class*="logo"] img[alt]', 'alt') ||
+              attr(doc, 'img[class*="logo"][alt]', 'alt'),
+          );
     const ogTitle = metaContent(doc, ['og:title', 'twitter:title']);
     // (Nor the site's own name: Atlassian's tab says "Job Details | Atlassian", its h1 the job.)
     const firstLabel = context.host.replace(/^www\./, '').split('.')[0];
@@ -3197,9 +3226,9 @@
   // prettier-ignore
   const TRACKR_REGIONS = { uk: 'UK', us: 'US', eu: 'EU', france: 'France', germany: 'Germany', italy: 'Italy', hong_kong: 'Hong Kong' };
   const TRACKR_TYPES =
-    /^(summer-internships|graduate-programmes|off-cycle-internships|spring-weeks|placements|vacation-schemes|training-contracts)$/;
+    /^(summer-internships|graduate-programmes|off-cycle-internships|spring-weeks|placements|industrial-placements|vacation-schemes|training-contracts|non-law-internships|first-year-schemes|apprenticeships|full-time-programmes|insight-programs|pre-university|events)$/;
   const TRACKR_KEY =
-    /^(uk|us|eu|france|germany|italy|hong[-_]kong)[-_](finance|tech|law|engineering)(?:[-_](20\d\d))?$/i;
+    /^(uk|us|eu|france|germany|italy|hong[-_]kong)[-_](finance|tech(?:nology)?|law|engineering)(?:[-_](20\d\d))?$/i;
   const TRACKR_TIMEOUT = 20000;
   const TRACKR_TAGS = /^(utm_source|utm_medium|utm_campaign|utm_content|utm_term|gh_src|source|src|ref|trid)$/i;
 
@@ -3209,7 +3238,7 @@
     if (!u || !/^https?:$/.test(u.protocol)) return null;
     const make = (m, type, extra) => ({
       region: TRACKR_REGIONS[m[1].toLowerCase().replace('-', '_')],
-      industry: m[2][0].toUpperCase() + m[2].slice(1).toLowerCase(),
+      industry: /^tech/i.test(m[2]) ? 'Tech' : m[2][0].toUpperCase() + m[2].slice(1).toLowerCase(),
       season: m[3] || null,
       type: type && TRACKR_TYPES.test(type) ? type : null,
       ...extra,
@@ -3289,7 +3318,17 @@
       ? [hint.type]
       : hint.industry === 'Law'
         ? ['vacation-schemes', 'training-contracts']
-        : ['summer-internships', 'graduate-programmes', 'off-cycle-internships'];
+        : hint.region === 'US'
+          ? [
+              'summer-internships',
+              'full-time-programmes',
+              hint.industry === 'Finance' ? 'insight-programs' : 'off-cycle-internships',
+            ]
+          : [
+              'summer-internships',
+              'graduate-programmes',
+              ['Tech', 'Engineering'].includes(hint.industry) ? 'industrial-placements' : 'off-cycle-internships',
+            ];
     return types.map((type) => ({
       url: `https://api.the-trackr.com/programmes?region=${encodeURIComponent(hint.region)}&industry=${hint.industry}&season=${hint.season}&type=${type}`,
       method: 'GET',

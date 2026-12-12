@@ -12,7 +12,6 @@ import {
   toolbarPinned,
 } from '../ui/common.js';
 import { renderBackup, renderHistory, renderSettings } from './app.js';
-import { mergeEdits, same } from './edits.js';
 import { renderEmail } from './email.js';
 import { renderLetters } from './letters.js';
 import { renderPasswords } from './passwords.js';
@@ -20,6 +19,7 @@ import { CLASSIFICATIONS, DEGREES, PROFILE_SECTIONS } from './profile.js';
 import { setupComplete, setupSteps } from './setup.js';
 
 const { store, geo } = globalThis.JTF;
+const { mergeEdits, same } = globalThis.JTF.profileEdits;
 
 const SECTIONS = {
   ...PROFILE_SECTIONS,
@@ -36,15 +36,10 @@ const state = { all: null, profile: null, section: 'personal' };
 /* ------------------------------------------------------------- autosave */
 
 let saveTimer = null;
-// The stored profile this page's copy last matched (read, written, or changed elsewhere and taken in): where the
-// copy differs from it is what this page has to save, and nothing else is written. `origins`: where each list
-// entry of the copy was in it, so an education entry moved here keeps a change made to it elsewhere.
+// The last stored state this page accepted. Rows keep their identity when another tab reorders them.
 let base = null;
-let origins = new WeakMap();
-// Every profile as last seen stored, and whether a write of this page's is on its way: for the write made as the
-// page closes, which can't wait for a read (see flushOnHide).
-let stored = null;
-let writing = false;
+// Keep the uncommitted base until the write lands. A closing tab may still have newer keystrokes.
+let writing = null;
 // Boxes typed in since they were drawn: one drawn again keeps what it shows (see redraw).
 const typed = new WeakSet();
 
@@ -59,26 +54,28 @@ function scheduleSave() {
   setSaveState('Saving…');
   renderSetup();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveNow, 350);
+  saveTimer = setTimeout(autosave, 350);
+}
+
+// Retry only background saves. An explicit save (e.g. before changing profiles) must still
+// report the failure to its caller rather than navigating away from unsaved work.
+async function autosave(attempt = 0) {
+  try {
+    await saveNow();
+  } catch {
+    if (saveTimer || !unsaved()) return;
+    if (attempt < 2) {
+      setSaveState('Couldn’t save. Retrying…');
+      saveTimer = setTimeout(() => autosave(attempt + 1), 500 * (attempt + 1));
+    } else setSaveState('Couldn’t save. Keep this tab open and edit again to retry.');
+  }
 }
 
 /** The page's copy of the profile is what is stored now: remember it, and where each list entry is in it. */
 function inStep() {
-  const next = new WeakMap();
-  const tag = (value) => {
-    if (Array.isArray(value))
-      value.forEach((x, i) => {
-        if (x && typeof x === 'object') next.set(x, i);
-        tag(x);
-      });
-    else if (value && typeof value === 'object') Object.values(value).forEach(tag);
-  };
-  tag(state.profile);
   base = structuredClone(state.profile);
-  origins = next;
 }
 
-const originOf = (entry) => origins.get(entry);
 const unsaved = () => !!state.profile && !!base && !same(state.profile, base);
 
 // Saves, and changes made elsewhere being taken in, one at a time.
@@ -91,17 +88,17 @@ function inTurn(fn) {
 
 /** Write the page's copy; from then on only what is typed after it differs from the stored profile. */
 async function write() {
-  const before = { base, origins };
+  const before = base;
   inStep();
-  stored = { ...stored, [state.profile.id]: base };
-  writing = true;
+  const snapshot = base;
+  writing = before;
   try {
-    await store.saveProfile(structuredClone(base));
+    await store.saveProfile(snapshot, (latest) => mergeEdits(before, snapshot, latest));
   } catch (err) {
-    ({ base, origins } = before);
+    base = before;
     throw err;
   } finally {
-    writing = false;
+    writing = null;
   }
 }
 
@@ -116,28 +113,23 @@ async function saveNow() {
     const latest = (await store.loadAll()).profiles[state.profile.id];
     // Deleted in another tab: the page moves to the profile now active (takeIn).
     if (!latest) return;
-    if (!same(latest, base)) await adopt(mergeEdits(base, state.profile, latest, originOf));
+    if (!same(latest, base)) await adopt(mergeEdits(base, state.profile, latest), latest);
     if (same(state.profile, latest)) inStep();
     else await write();
   });
   if (!saveTimer) setSaveState('All changes saved', true);
 }
 
-/**
- * The page is going away (its tab closed): what isn't saved yet is put onto the profile as last seen stored and
- * kept. A save that reads storage first never lands, as the page is gone before the read comes back: Chromium takes
- * one write of the profiles, Firefox (which drops that) a message to the background (keepEdits).
- */
+// A closing page cannot wait for a read. Send only this profile's pending edit to the
+// worker, which merges it under the same lock as a normal save.
 function flushOnHide() {
-  const latest = stored && state.profile && stored[state.profile.id];
-  if (!latest || !(writing || unsaved())) return;
-  const profile = mergeEdits(base, state.profile, latest, originOf);
-  api.storage.local.set({ profiles: { ...stored, [profile.id]: profile } }).catch(() => {});
-  api.runtime.sendMessage({ type: 'jtf:keep', profile }).catch(() => {});
+  if (!state.profile || !(writing || unsaved())) return;
+  store.keepOnClose({ edit: { base: writing || base, profile: state.profile } });
 }
 
 /** Show a profile changed elsewhere (with this page's edits on it), in place of the page's copy. */
-async function adopt(profile) {
+async function adopt(profile, latest) {
+  base = structuredClone(latest);
   state.profile = structuredClone(profile);
   state.all.profiles[profile.id] = state.profile;
   renderSetup();
@@ -151,7 +143,11 @@ async function adopt(profile) {
 async function redraw() {
   const container = $('#sections');
   const active = container.contains(document.activeElement) ? document.activeElement : null;
-  const named = (name) => Array.from(container.querySelectorAll(`[name="${CSS.escape(name)}"]`));
+  const row = active?.closest('[data-row-id]')?.dataset.rowId;
+  const named = (name) => {
+    const scope = row ? container.querySelector(`[data-row-id="${CSS.escape(row)}"]`) : container;
+    return scope ? Array.from(scope.querySelectorAll(`[name="${CSS.escape(name)}"]`)) : [];
+  };
   const spot = active && active.name ? { el: active, index: named(active.name).indexOf(active) } : null;
   const { scrollX, scrollY } = window;
   await show(state.section);
@@ -187,7 +183,7 @@ async function takeIn() {
   all.profiles[state.profile.id] = state.profile;
   if (!same(latest, base)) {
     const edited = unsaved();
-    await adopt(mergeEdits(base, state.profile, latest, originOf));
+    await adopt(mergeEdits(base, state.profile, latest), latest);
     if (edited && !same(state.profile, latest)) {
       clearTimeout(saveTimer);
       saveTimer = null;
@@ -253,7 +249,6 @@ function renderProfilePicker() {
 
 async function load() {
   state.all = await store.loadAll();
-  stored = structuredClone(state.all.profiles);
   state.profile = state.all.profiles[state.all.settings.activeProfileId];
   inStep();
   renderProfilePicker();
@@ -507,8 +502,10 @@ function onStorageChanged(changes, area) {
   if (Object.keys(changes).some((k) => /^(aiKeys|nylas|settings|doc:.+)$/.test(k))) readSetupFacts();
   // A backup was found, restored or written while this page is open.
   if (changes.backupInfo || changes.profiles) renderRestoreBanner();
-  if (changes.profiles) stored = changes.profiles.newValue || {};
-  if (changes.profiles || changes.profileOrder) inTurn(takeIn).catch(() => {});
+  if (changes.profiles || changes.profileOrder)
+    inTurn(takeIn).catch(() => {
+      if (unsaved() && !saveTimer) autosave();
+    });
 }
 
 async function init() {
@@ -526,7 +523,7 @@ async function init() {
   window.addEventListener('focus', () => readSetupFacts());
   if (api.action && api.action.onUserSettingsChanged) api.action.onUserSettingsChanged.addListener(readSetupFacts);
   // Another tab brought forward: saved now rather than after the pause. The tab closing: see flushOnHide.
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && unsaved() && saveNow());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && unsaved() && autosave());
   window.addEventListener('pagehide', flushOnHide);
   document.addEventListener('input', (e) => typed.add(e.target), true);
   $('#profile-select').addEventListener('change', (e) => switchTo(e.target.value));

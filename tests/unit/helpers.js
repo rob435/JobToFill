@@ -46,7 +46,18 @@ function installChrome() {
 
 function load() {
   if (!globalThis.chrome) installChrome();
-  for (const f of ['util', 'geo', ...FIELD_PARTS, 'fields', 'matcher', 'decide', 'account', 'passwords', 'store'])
+  for (const f of [
+    'util',
+    'geo',
+    ...FIELD_PARTS,
+    'fields',
+    'matcher',
+    'decide',
+    'account',
+    'passwords',
+    'application',
+    'store',
+  ])
     require(path.join(LIB, f + '.js'));
   return globalThis.JTF;
 }

@@ -26,6 +26,9 @@ extension/
     geo.js             countries (ISO codes + aliases) and US/CA/AU regions
     passwords.js       saved logins and cards, password generator and page password rules
     redact.js          your details taken out of text, for bug-report snapshots and redacted page maps
+    application.js     shared application identity, job aliases, attachment and answer eligibility
+    tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
+    profile-edits.js   merge profile edits by field and persistent row ID
     store.js           profiles, settings, documents, history, backups, cover letter material and letters
     util.js            text normalization, dates, and JTF.api (browser.* in Firefox, chrome.* elsewhere)
     discover.js        Discover: registry search, Trackr dedupe, careers crawl, job boards, verification, watchlist checks
@@ -43,6 +46,8 @@ extension/
     letter.js          cover letter and CV prompts, and the checks every draft must pass
     cvtex.js           your CV as LaTeX: read into a model the tailoring edits, and written back as .tex
     answers.js         AI answers to the questions a fill leaves empty: what may be sent, limits, prompt, checks
+    answer-session.js  apply and remember answers, checking for changes while the model works
+    jobs.js            five public sources, listing identity, status, ranking and advert checks
     jobpage.js         job postings: extraction, ATS APIs, finding the description, same-job validation
     pagemap.js         page maps: the frames' maps merged into one page, and its text outline within a budget
     doctext.js         text from PDF and Word files (your CV, example letters), no dependencies
@@ -68,16 +73,20 @@ extension/
                        check (its findings and the page's thumbnail) for the settings page and the studio
   popup/               toolbar popup
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
+  tracker/jobs.*       Find jobs, public list controls, search and the local shortlist
   tracker/             the Applications page: every application and how far it got, the funnel, where you're being cut,
                        the emails to sort, stages set by hand and notes
   studio/              the cover letter page: find the job, write, check, preview, attach, tailor the CV
   discover/            Discover internships page: the Overview, search, careers and contact checks, email
                        drafts, the Review queue, outreach with replies sorted, watchlist
+    directories.js     public list requests, partial results and cache fallback
+    search-form.js     filters and saved preferences
+    search.js          merge the search results and associate roles and contacts with firms
   data/firms.json      the registry Discover searches: finance and tech firms (built by scripts/firms.mjs)
   data/checks.json     every registry firm's careers pages, job boards, mailboxes and address format, found ahead of time,
                        and the firms found gone (built by scripts/firm-checks.mjs: `npm run checks`)
   options/             settings page: main.js (shell), profile.js, letters.js, email.js, passwords.js, app.js, controls.js,
-                       setup.js (Get started), edits.js (what the page changed, put onto the profile as stored now)
+                       setup.js (Get started)
 tests/
   unit/                node:test, no browser
   e2e/                 the real extension in Chromium (Playwright) or Firefox (Puppeteer + remote debugging);
@@ -123,6 +132,7 @@ npm run demo          # serves the demo and test forms at http://localhost:8080/
 npm run lint          # ESLint, Prettier, file checks, and Mozilla's add-on linter on the Firefox build
 npm run format        # Prettier + ESLint fixes
 npm run test:unit     # fast, no browser
+npm run test:resilience # targeted form, storage, writing and listing regressions (offline Chromium)
 npm run test:e2e      # the extension in headless Chromium (HEADED=1 to watch)
 npm run test:firefox  # the same fill and page tests in Firefox (FIREFOX_BIN=/path/to/firefox if it isn't on PATH)
 npm run build         # dist/: zips for the Chrome Web Store and Firefox Add-ons, and one to load unpacked (keeps the key)
@@ -134,6 +144,8 @@ npm run release       # a release: the signed .xpi, the Chrome zip and updates.j
 Adding support for a new kind of field usually means adding a rule to `RULES` (`extension/lib/fields-rules.js`) and a definition to `DEFS` in the part for its topic (`extension/lib/fields-education.js` for `edu.*`, `fields-diversity.js` for `eeo.*`…), plus a case in `tests/unit/classify.test.js`.
 
 ## Surveying live application forms
+
+The [reliability checks](reliability.md) explain the failure cases covered by CI and how to replay a saved form survey with altered option lists.
 
 `tests/live/` measures JobToFill against the forms people actually apply through. It reads the programmes that are open now from Trackr's public tracker lists, then reads each form's questions through its job board's public API: Greenhouse, Ashby, and Lever's server-rendered form. No browser is needed, and nothing is ever submitted. Every question goes through the same classification, value resolution and option matching as a real fill, and the questions left unanswered are printed, most common first.
 

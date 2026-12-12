@@ -919,7 +919,10 @@ test('live survey (Glasgow undergraduate): start-date options to the day, a year
   assert.deepEqual([...matcher.optionSpan(base[0])], [2027 * 12, 2027 * 12 + 4]);
   assert.equal(matcher.optionSpan(base[0]).day, 11);
   assert.deepEqual([...matcher.optionSpan('Spring (January - April) 2027')], [2027 * 12, 2027 * 12 + 4]);
+  assert.equal(pick('Work Term Availability', base), null, '28 June misses the explicit 10 May start');
+  p.job.startDate = '2027-05-10';
   assert.equal(pick('Work Term Availability', base), base[1]);
+  p.job.startDate = '2027-06-28';
   // Monzo: the first start you can make, to the day.
   const monzo = ['Start 1st June, finish 20th August 2027', 'Start 30th June, finish 17th September 2027'];
   assert.equal(pick('Please select your preferred start date and end date for the internship', monzo), monzo[1]);

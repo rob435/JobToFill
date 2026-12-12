@@ -57,7 +57,8 @@
     return null;
   }
 
-  const str = (v) => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim();
+  // Nested objects and flags from a malformed response must never print as “[object Object]” or “false”.
+  const str = (v) => (typeof v === 'string' || Number.isFinite(v) ? String(v) : '').replace(/\s+/g, ' ').trim();
 
   /** Canonical shape: trimmed strings, empty fields dropped, every section with `entries` and `lines`. */
   function normalize(input) {

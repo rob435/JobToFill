@@ -61,10 +61,15 @@
   function remember(entries) {
     // Boxes gone from the page (a step of a multi-step application left behind) have nothing to put back.
     state.history = state.history.filter((h) => h.el.isConnected);
-    const known = new Set(state.history.map((h) => h.el));
+    const known = new Map(state.history.map((h) => [h.el, h]));
     for (const h of entries) {
-      if (known.has(h.el) || !h.el.isConnected) continue;
-      known.add(h.el);
+      if (!h.el.isConnected || corrected(h)) continue;
+      const first = known.get(h.el) || h;
+      // The first snapshot is what Undo restores. Only these entries were written in this pass:
+      // a later fill which skips a manual correction must not claim the correction as its own.
+      if (!isSensitiveControl(h.el)) first.after = JTF.fill.heldNow(h);
+      if (known.has(h.el)) continue;
+      known.set(h.el, h);
       state.history.push(h);
     }
   }
@@ -123,7 +128,21 @@
       if (!f.desc.options && state.options.has(f.el)) f.desc.options = state.options.get(f.el);
       if (state.several.has(f.el)) f.desc.multiple = true;
     }
-    const planOpts = { host: location.hostname, url: location.href, title: document.title || '' };
+    const planOpts = {
+      host: location.hostname,
+      url: location.href,
+      title: document.title || '',
+      // Evaluated only for explicitly requested N/A rows. Pass flags, never the contents of imported history.
+      workFieldState(i) {
+        const field = fields[i];
+        // A checked radio imported with the page can count as its default in hasValue().
+        const value = JTF.fill.currentValue(field);
+        return {
+          writable: JTF.dom.isRequired(field) && !field.el.pattern && !(field.el.minLength > 3),
+          occupied: state.userEdits.has(field.el) || (!!value && value !== 'N/A'),
+        };
+      },
+    };
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
       profile,
@@ -683,7 +702,15 @@
     ]) {
       const held = new Set();
       results.forEach((r, i) => {
-        if (r && r.entry && r.type && r.type.startsWith(g) && (r.index || 0) >= mine && JTF.fill.hasValue(fields[i]))
+        if (
+          r &&
+          r.entry &&
+          !r.unusedJob &&
+          r.type &&
+          r.type.startsWith(g) &&
+          (r.index || 0) >= mine &&
+          JTF.fill.hasValue(fields[i])
+        )
           held.add((r.index || 0) + 1);
       });
       if (!mine || !held.size) continue;
@@ -1280,6 +1307,19 @@
         report.detected++;
         const def = JTF.fields.DEFS[r.type];
         const label = r.type === 'billing.sameAsShipping' && !def ? 'Billing same as shipping' : labelFor(field, r);
+        // Quick apply finishes asynchronously. The replacement permission covers the stock document,
+        // never a letter the applicant has edited or a file they have selected while it was writing.
+        if (
+          carried.some((t) => /^(?:file\.(?:resume|coverLetter)|coverLetter)$/.test(t) && askedAnew(t)) &&
+          (lastEdit.has(field.el) ||
+            state.userEdits.has(field.el) ||
+            typedByYou(field.el) ||
+            (r.type === 'coverLetter' && JTF.fill.hasValue(field) && !putInByUs(field)))
+        ) {
+          report.skipped++;
+          mark(field, r, null, { status: 'skipped', reason: 'edited since the fill' }, label);
+          return 'skipped';
+        }
         if (carried.length > 1) {
           const status = await fillUpload(field, carried, label);
           mark(field, r, { action: 'upload' }, status ? { status, reason: 'has value' } : null, label);
@@ -2080,7 +2120,7 @@
    * way. What is still wrong is outlined in red and listed (`check`), with what the page says when it says something.
    */
   async function recheck(written, { profile, settings, history, watcher }) {
-    const out = { check: [], repaired: 0, restored: 0, scanned: null };
+    const out = { check: [], failedIds: new Set(), repaired: 0, restored: 0, scanned: null };
     if (!written.length) return out;
     if (needsRecheckSettle(written, watcher)) {
       if (watcher) await watcher.settle(400, 60, { force: true });
@@ -2090,17 +2130,28 @@
     let fresh = null;
     for (const w of written) {
       let field = w.field;
-      let res = await JTF.fill.repair(field, w.v, w.check, opts).catch(() => ({ ok: true }));
+      if (corrected(field)) {
+        if (w.id) out.failedIds.add(w.id);
+        continue;
+      }
+      let res = await JTF.fill.repair(field, w.v, w.check, opts).catch(() => ({ ok: false }));
       if (res.gone) {
         // Made anew (a re-render, a CV parse): the same question, found again, gets the answer if it lost it.
+        if (w.id) {
+          out.failedIds.add(w.id);
+          continue;
+        }
         fresh = fresh || scan(profile);
-        const i = fresh.fields.findIndex(
-          (f, k) =>
-            fresh.results[k] &&
-            fresh.results[k].type &&
-            keyOf(fresh.results[k], U.normalize(JTF.matcher.questionText(f.desc))) === w.key,
-        );
-        if (i < 0 || JTF.fill.hasValue(fresh.fields[i])) continue;
+        const matching = fresh.fields
+          .map((_, i) => i)
+          .filter(
+            (k) =>
+              fresh.results[k]?.type &&
+              keyOf(fresh.results[k], U.normalize(JTF.matcher.questionText(fresh.fields[k].desc))) === w.key,
+          );
+        if (matching.length !== 1) continue;
+        const i = matching[0];
+        if (JTF.fill.hasValue(fresh.fields[i]) || corrected(fresh.fields[i])) continue;
         field = fresh.fields[i];
         const again = await JTF.fill.apply(field, w.v, Object.assign({ overwrite: false }, opts));
         if (again.status !== 'filled') continue;
@@ -2109,7 +2160,8 @@
         applyHighlights([again.target || field.el], false, settings);
         if (!again.check) continue;
         await settle(400, 60);
-        res = await JTF.fill.repair(field, w.v, again.check, opts).catch(() => ({ ok: true }));
+        if (corrected(field)) continue;
+        res = await JTF.fill.repair(field, w.v, again.check, opts).catch(() => ({ ok: false }));
       }
       if (res.fixed || !res.ok)
         traceStep(
@@ -2124,6 +2176,7 @@
         if (res.fixed) out.repaired++;
         continue;
       }
+      if (w.id) out.failedIds.add(w.id);
       if (res.gone) continue;
       const said = res.refused && !/^(marked invalid|not accepted)$/.test(res.refused) ? res.refused : '';
       out.check.push(said ? `${w.label} (“${U.cleanLabel(said, 80)}”)` : w.label);
@@ -2189,6 +2242,38 @@
 
   /** What a field asks, as the AI was given it (decide.aiItem), to tell one question from another. */
   const askedOf = (field) => U.normalize(U.cleanLabel(JTF.matcher.questionText(field.desc), 600));
+
+  // Keep the original instructions, not just a normalised label ("C#" and "C++" would compare equal).
+  // Compare like with like: the transient options read by opening a custom menu aren't part of its DOM.
+  function answerContext(field) {
+    const { question, kind, help, context, section, multiple, maxLength, options, placeholder } = JTF.decide.aiItem(
+      field.desc,
+      null,
+    );
+    const group = field.el.closest('fieldset')?.querySelector(':scope > legend')?.textContent;
+    return JSON.stringify([
+      question,
+      kind,
+      help,
+      context,
+      section,
+      // MUI only declares multi-select on the open menu. A later scan of the closed button lacks it.
+      LIST_KINDS.has(kind) && field.desc.multiple == null ? state.several.has(field.el) : multiple,
+      maxLength,
+      placeholder,
+      LIST_KINDS.has(kind) ? null : options,
+      U.cleanLabel(group || '', 300),
+    ]);
+  }
+  function awaitAnswer(id, field, item) {
+    state.pending.set(id, {
+      field,
+      question: item.question,
+      context: answerContext(field),
+      url: location.href,
+      edited: lastEdit.get(field.el),
+    });
+  }
 
   /**
    * Whose this frame's leftover questions are, for the AI: an application's ('job'), by its fields' types
@@ -2260,18 +2345,19 @@
         if (seen) rememberOptions(field.el, seen.options, seen.multi);
       }
       const id = `${RUN}-${++state.asked}`;
-      state.pending.set(id, { field, question: U.normalize(item.question) });
+      awaitAnswer(id, field, item);
       items.push({
         id,
         ...item,
         required: JTF.dom.isRequired(field),
-        follows: prev
-          ? {
-              question: U.cleanLabel(JTF.matcher.questionText(prev.field.desc), 200),
-              // Never a date of birth, a password or a diversity answer the AI isn't answering itself.
-              answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(prev.field).slice(0, 200),
-            }
-          : null,
+        follows:
+          prev && !JTF.decide.humanOnly(prev.field.desc)
+            ? {
+                question: U.cleanLabel(JTF.matcher.questionText(prev.field.desc), 200),
+                // Never a date of birth, a password or a diversity answer the AI isn't answering itself.
+                answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(prev.field).slice(0, 200),
+              }
+            : null,
       });
     }
     for (const id of state.pending.keys()) {
@@ -2345,16 +2431,30 @@
    * question; else the field on the page now that asks it (a re-render made it anew).
    */
   function answerField(a, fresh) {
-    const want = U.normalize(a.question);
-    const kept = state.pending.get(String(a.id));
-    if (kept && kept.field.el.isConnected && kept.question === want) {
-      const { el, kind, members } = kept.field;
-      if (askedOf({ desc: JTF.dom.describe(el, kind, members) }) === want) return kept.field;
+    const id = String(a.id);
+    const kept = state.pending.get(id);
+    state.pending.delete(id);
+    if (
+      !kept ||
+      kept.question !== a.question ||
+      kept.url !== location.href ||
+      lastEdit.get(kept.field.el) !== kept.edited
+    )
+      return null;
+    const want = U.normalize(kept.question);
+    const valid = (f) => !JTF.decide.humanOnly(f.desc) && answerContext(f) === kept.context;
+    const { el, kind, members } = kept.field;
+    if (el.isConnected && (!members || members.every((m) => m.isConnected))) {
+      const current = { el, kind, members, desc: JTF.dom.describe(el, kind, members) };
+      if (askedOf(current) === want) {
+        if (!JTF.dom.isUsable(el, kind === 'checkboxes' ? 'checkbox' : kind) || !valid(current)) return null;
+        return current;
+      }
     }
-    // Made anew by a re-render: the one field asking it now. Two that ask the same words ("I have read and
-    // understood" under two notices) can't be told apart, and an answer never goes to the wrong one.
+    // An identical, unique question may move during a redraw. Never fall back to an unrelated document,
+    // a control with a different contract, or the first of several indistinguishable questions.
     const same = fresh().filter((f) => askedOf(f) === want);
-    return same.length === 1 ? same[0] : null;
+    return same.length === 1 && valid(same[0]) && !lastEdit.has(same[0].el) ? same[0] : null;
   }
 
   /** The value object JTF.fill.apply takes for an AI answer. */
@@ -2398,12 +2498,24 @@
     const settings = (payload && payload.settings) || {};
     let filled = 0;
     let collected = null;
-    const fresh = () => (collected = collected || JTF.dom.collect(document));
+    const fresh = () => {
+      if (!collected || watcher.isDirty()) {
+        collected = JTF.dom.collect(document);
+        watcher.reset();
+      }
+      return collected;
+    };
     const results = [];
     const written = [];
     const watcher = createStructuralWatcher([]);
     try {
+      const prohibited = writingPolicy().humanApplication;
       for (const a of list || []) {
+        if (prohibited) {
+          state.pending.delete(String(a.id));
+          results.push({ id: a.id, status: 'skipped' });
+          continue;
+        }
         const field = answerField(a, fresh);
         if (!field) {
           results.push({ id: a.id, status: 'gone' });
@@ -2431,12 +2543,18 @@
           if (a.said != null && (a.pageError || a.overwrite || a.said))
             answered.set(field.el, { message: a.said, value: JTF.fill.currentValue(field) });
           applyHighlights([res.target || field.el], true, settings);
-          if (res.check) written.push({ field, v, check: res.check, label: U.cleanLabel(a.question, 60), key: null });
+          if (res.check)
+            written.push({ field, v, check: res.check, id: a.id, label: U.cleanLabel(a.question, 60), key: null });
         }
         results.push({ id: a.id, status: res.status });
       }
       const checked = await recheck(written, { profile: state.profile, settings, history, watcher });
       remember(history);
+      for (const r of results)
+        if (checked.failedIds.has(r.id)) {
+          r.status = 'failed';
+          filled--;
+        }
       return { filled, results, check: checked.check, undoable: state.history.length > 0 };
     } finally {
       watcher.disconnect();
@@ -2483,16 +2601,24 @@
   // What the person typed or picked themselves (a trusted input or change event), with what it left there: a fix never
   // writes over it. JobToFill's own typing is trusted too; a box still as JobToFill last left it is its own.
   const touched = new WeakMap();
+  const lastEdit = new WeakMap();
   for (const type of ['input', 'change'])
     document.addEventListener(
       type,
       (e) => {
         const target = e.composedPath ? e.composedPath()[0] : e.target;
-        if (e.isTrusted && target && target.nodeType === 1) touched.set(target, JTF.fill.valueIn(target));
+        if (e.isTrusted && target && target.nodeType === 1) {
+          touched.set(target, JTF.fill.valueIn(target));
+          if (!state.filling) lastEdit.set(target, e.timeStamp);
+        }
       },
       true,
     );
   const typedByYou = (el) => touched.has(el) && touched.get(el) !== JTF.fill.wrote(el);
+  // A trusted edit can land while we are filling a later field. The changed value belongs
+  // to the applicant, even if they cleared the box. A site resetting it fires no such edit.
+  const corrected = (field) =>
+    (field.members || [field.el]).some((el) => typedByYou(el) && touched.get(el) === JTF.fill.valueIn(el));
   // field -> { message, value }: the page's message a fix answered, and what it wrote. A page that says so only when
   // its step is sent (Workday's server) still shows the message until then: that field waits for its verdict.
   let answered = new WeakMap();
@@ -2707,7 +2833,7 @@
   function aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required }) {
     const item = JTF.decide.aiItem(field.desc, asked ? asked.guess : null);
     const id = `${RUN}-${++state.asked}`;
-    state.pending.set(id, { field, question: U.normalize(item.question) });
+    awaitAnswer(id, field, item);
     for (const key of state.pending.keys()) {
       if (state.pending.size <= KEPT_PENDING) break;
       state.pending.delete(key);
@@ -2722,12 +2848,13 @@
       overwrite: !!value,
       // What the page said, word for word, so the field waits for its verdict once answered (see `answered`).
       said: said || '',
-      follows: before
-        ? {
-            question: U.cleanLabel(JTF.matcher.questionText(before.desc), 200),
-            answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(before).slice(0, 200),
-          }
-        : null,
+      follows:
+        before && !JTF.decide.humanOnly(before.desc)
+          ? {
+              question: U.cleanLabel(JTF.matcher.questionText(before.desc), 200),
+              answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(before).slice(0, 200),
+            }
+          : null,
     };
   }
 
@@ -3161,9 +3288,14 @@
 
   /* --------------------------------------------------------- job context */
 
+  // Return only the result. No page text is needed in the background for this check.
+  const writingPolicy = () => ({
+    humanApplication: U.applicationDisallowsAi(document.body && document.body.innerText),
+  });
+
   /** What this page says about the job being applied for (see JTF.jobpage.applicationContext). */
   function jobContext() {
-    const out = { url: location.href, top: isTop(), title: document.title };
+    const out = { url: location.href, top: isTop(), title: document.title, ...writingPolicy() };
     try {
       return Object.assign(out, JTF.jobpage.applicationContext(document, location.href));
     } catch (err) {
@@ -3184,6 +3316,16 @@
   // (accountState, a bug report's snapshot) and waiting on it (accountWait) don't wait for a fill.
   const api = {
     version: 1,
+    get ready() {
+      return !!(
+        JTF.matcher?.plan &&
+        JTF.fields?.DEFS &&
+        JTF.decide?.field &&
+        JTF.dom?.collect &&
+        JTF.fill?.apply &&
+        JTF.flow
+      );
+    },
     fill: serial(fill),
     applyAnswers: serial(applyAnswers),
     accountState: (payload) =>
@@ -3253,6 +3395,7 @@
     },
     learn: serial(learn),
     jobContext,
+    writingPolicy,
     /** Where the job is, as a fill reads it from this page (for the detection benchmark's reading of a saved page). */
     jobLocation: () => ({ jobLocation: jobLocation(null) }),
     inspect,
@@ -3286,6 +3429,10 @@
       state.filling = true;
       try {
         const n = await JTF.fill.undo(state.history);
+        state.pending.clear();
+        state.leftBy = new WeakMap();
+        state.aiFilled = new WeakMap();
+        answered = new WeakMap();
         state.undoneAt = Date.now();
         state.userEdits.clear();
         state.filledValues = new WeakMap();

@@ -1,0 +1,169 @@
+// Public list and advert fixtures only. No requests leave the test browser.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isFirefox, launch, until, PROFILE } from './harness.mjs';
+
+test(
+  'Find jobs reads on demand, compares an advert, recognises the log and keeps simultaneous saves across tabs',
+  { skip: isFirefox && 'uses Playwright request routing' },
+  async (t) => {
+    const h = await launch();
+    t.after(() => h.close());
+    await h.setProfile({ ...PROFILE, skills: 'C++, Java, Python' });
+    const url = 'https://job-boards.greenhouse.io/acme/jobs/123456';
+    const date = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+    const opening = {
+      url,
+      name: 'Software Engineer',
+      company: { name: 'Acme' },
+      openingDate: date(-1),
+      closingDate: date(1),
+    };
+    const calls = [],
+      errors = [];
+    const open = async () => {
+      const page = await h.context.newPage();
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.route(/^https?:/, async (route) => {
+        const request = route.request();
+        const u = new URL(request.url());
+        calls.push(request.method() + ' ' + u.href);
+        if (u.hostname === 'api.the-trackr.com') {
+          const programmes =
+            u.searchParams.get('type') === 'summer-internships'
+              ? [
+                  opening,
+                  { ...opening, url: url + '1', name: 'C++ AI engineer' },
+                  { ...opening, url: url + '2', openingDate: date(3), closingDate: date(6) },
+                ]
+              : Array.from({ length: 35 }, (_, i) => ({
+                  ...opening,
+                  name: 'Business analyst ' + i,
+                  url: url + '3' + i,
+                  closingDate: null,
+                }));
+          return route.fulfill({ json: { programmes } });
+        }
+        if (u.href === 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/123456')
+          return route.fulfill({
+            json: {
+              id: 123456,
+              title: opening.name,
+              company_name: 'Acme',
+              content:
+                'Working with our engineering team, you will build services in C++ and Python. You must have the right to work in the UK. Previous experience in JavaScript is useful.',
+            },
+          });
+        return route.abort();
+      });
+      await page.goto(h.extUrl('tracker/jobs.html'));
+      await page.waitForSelector('#load:enabled');
+      await page.selectOption('#group', 'Hong Kong Finance');
+      await page.uncheck('#extras');
+      await page.uncheck('#simplify');
+      return page;
+    };
+    const a = await open();
+    assert.deepEqual(calls, []);
+    const load = async (page) => {
+      await page.click('#load');
+      await page.waitForSelector('#refresh:enabled:visible');
+    };
+    await load(a);
+    assert.equal(calls.length, 2);
+    assert.equal(await a.locator('.posting').count(), 30);
+    await a.click('#more');
+    assert.equal(await a.locator('.posting').count(), 37);
+    await a.check('#soon');
+    assert.equal(await a.locator('.posting').count(), 2);
+    await a.check('#upcoming');
+    assert.equal(await a.locator('.posting').count(), 3);
+    await a.uncheck('#upcoming');
+    await a.fill('#query', 'Software');
+    await a.click('.timing .link');
+    await a.waitForSelector('.evidence li');
+    assert.match(await a.textContent('.evidence'), /C\+\+, Python.*right to work/);
+    assert.equal(calls.length, 3);
+    const b = await open();
+    await load(b);
+    assert.equal(calls.length, 3, 'second tab reused both public lists');
+    await b.uncheck('#interests input[value=Defence]');
+    await a.waitForFunction(() => !document.querySelector('#interests input[value=Defence]').checked);
+    await b.fill('#query', 'C++ AI');
+    await Promise.all([a.click('.save'), b.click('.save')]);
+    for (const page of [a, b])
+      await page.waitForFunction(() => document.querySelector('#saved').textContent === 'Shortlist (2)');
+    await h.bg(
+      (jobUrl) =>
+        globalThis.JTF.store.addHistory({
+          jobUrl,
+          url: jobUrl + '?gh_src=example',
+          role: 'Software Engineer',
+          company: 'Acme',
+        }),
+      url,
+    );
+    await a.waitForFunction(() => !document.querySelector('.posting'));
+    await a.uncheck('#hide');
+    assert.match(await a.textContent('.posting'), /In applications/);
+    opening.closingDate = date(-1);
+    await a.click('#refresh');
+    await a.waitForSelector('#refresh:enabled:visible');
+    await a.reload();
+    await a.waitForSelector('#load:enabled');
+    await a.click('#saved');
+    assert.equal(await a.locator('.posting').count(), 2);
+    assert.equal(
+      await a.locator('.posting .pill.warn').filter({ hasText: 'Closed' }).count(),
+      2,
+      'fresh deadlines stay on the offline shortlist',
+    );
+    await a.locator('.save').first().click();
+    await b.waitForFunction(() => document.querySelector('#saved').textContent === 'Shortlist (1)');
+    assert.equal(calls.length, 5);
+    assert.ok(calls.every((c) => c.startsWith('GET ')));
+    assert.deepEqual(errors, []);
+  },
+);
+
+test('Find jobs opens a saved role offline, separates profiles and removes a deleted profile’s preferences', async (t) => {
+  const h = await launch();
+  t.after(() => h.close());
+  const current = await h.setProfile(PROFILE);
+  const page = await h.extPage('tracker/jobs.html');
+
+  await until(page.call, () => !document.querySelector('#load').disabled);
+  await page.call(async (id) => {
+    const { jobs, discover } = globalThis.JTF;
+    const [board] = discover.trackrBoards();
+    const list = jobs.trackr(
+      [{ name: 'Placement', url: 'https://jobs.example/software', company: { name: 'Example' } }],
+      board,
+    );
+    await globalThis.JTF.api.storage.local.set({
+      ['shortlist:' + id]: [null, { url: list[0].url }, ...list, { ...list[0], key: 'obsolete' }],
+    });
+    document.querySelector('#interests input').click();
+  }, current);
+  await until(page.call, () => document.querySelector('#saved').textContent === 'Shortlist (1)');
+  await page.call(() => document.querySelector('#saved').click());
+  const title = await until(page.call, () => document.querySelector('.posting .title')?.textContent);
+  assert.equal(title, 'Placement');
+  await page.close();
+  const check = await h.bg(async (id) => {
+    const { store, api } = globalThis.JTF;
+    const keys = ['shortlist:' + id, 'jobInterests:' + id];
+    const data = await api.storage.local.get(keys);
+    const backup = await store.exportData();
+    const other = await store.createProfile('Other');
+    const second = await api.storage.local.get('shortlist:' + other.id);
+    await store.deleteProfile(id);
+    return [
+      Object.keys(data).length,
+      Object.keys(second).length,
+      Object.keys(await api.storage.local.get(keys)).length,
+      JSON.stringify(backup).includes('jobs.example/software'),
+    ];
+  }, current);
+  assert.deepEqual(check, [2, 0, 0, false]);
+});

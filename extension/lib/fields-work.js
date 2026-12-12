@@ -39,6 +39,9 @@
     'TS/SCI': ['TS/SCI', 'Top Secret/SCI', 'Top Secret / SCI', 'TS SCI'],
   };
 
+  const WITHOUT_SPONSOR =
+    /without (the )?(need (for|of) |requiring |needing |requirement (of|for) |any )?(an? |any )?(form of |kind of |type of )?((employer|visa|company|immigration|work) (or |and )?)*sponsor|^(please )?(confirm|is it (true|correct|the case)) (that )?you (do not|don t|will not|won t|never) (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor|^(do|will) you not (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor/;
+
   function sponsorAware(v, p, about) {
     const canon = (t) => (JTF.matcher ? JTF.matcher.canonicalOf(t) : null);
     const need = canon(p.job.sponsorship);
@@ -50,6 +53,20 @@
     if (v && (authorized === 'yes' || authorized === 'no')) v.authorized = authorized;
     if (v && JTF.geo && JTF.geo.citizenWords) v.citizen = JTF.geo.citizenWords(p.personal.nationality);
     return v;
+  }
+
+  // A right to work today cannot establish that you will never need sponsorship.
+  // An explicit question about today alone needs more detail when sponsorship may be needed later.
+  function authorized(p, ctx) {
+    const specific = rightsStatements(p, ctx) || elsewhere(p, ctx, 'authorized') || workStatus(p, ctx);
+    if (specific) return specific;
+    const v = sponsorAware(val(p.job.authorized), p, 'authorized');
+    const q = ctx.question || '';
+    if (!v || !WITHOUT_SPONSOR.test(q) || v.canonical === 'no') return v;
+    if (!v.sponsor) return null;
+    if (v.sponsor === 'no') return v;
+    if (/\b(currently|today|right now)\b/.test(q) && !/\b(future|ever|permanent|indefinite)\b/.test(q)) return null;
+    return sponsorAware(val('No'), p, 'authorized');
   }
 
   /**
@@ -290,8 +307,25 @@
     return named.length ? named : JTF.geo.placesNamed(ctx.jobLocation || '');
   }
 
+  // An on-site preference says nothing about a dated placement or a promise to go back to school.
+  // Read the start separately from counts such as "5 days a week" in the same question.
+  function workPattern(p, ctx, answer) {
+    const v = val(answer);
+    if (v?.canonical !== 'yes') return v;
+    const q = ctx.question || '';
+    if (
+      /\b(return(ing)? to (school|college|university|studies|the program)|remain enrolled|go back to school)\b/.test(q)
+    )
+      return null;
+    const first = q.match(P.DAY_MONTH);
+    if (first && /\b(from|starting|start|between|beginning|as of|commencing|by)\b/.test(q.slice(0, first.index))) {
+      return availableAnswer(p.job.startDate, 'are you available from ' + q.slice(first.index), ctx.today);
+    }
+    return v;
+  }
+
   const ONSITE_DAYS =
-    /\b(\d|two|three|four|five) days (a|per|each) week\b|\bon ?site\b|\bin person\b|\bfull ?time in\b/;
+    /\b(\d|two|three|four|five) days (a|per|each) week\b|\bon ?site\b|\bin person\b|\bfull ?time in\b|\b(able|available) to work (in|at)\b.*\boffice\b/;
 
   /**
    * "Would you be willing to be based in our London office?": yes where you live, else your relocation answer; with
@@ -299,7 +333,11 @@
    */
   function workThere(p, ctx) {
     const canon = (t) => (JTF.matcher ? JTF.matcher.canonicalOf(t) : null);
-    const here = livesIn(p, placesAsked(ctx));
+    const places = placesAsked(ctx);
+    const cities = places.filter((place) => place.type === 'metro');
+    if (/\b(designated|specified|listed) office location\b/.test(ctx.question || '') && cities.length !== 1)
+      return null;
+    const here = livesIn(p, cities.length ? cities : places);
     const move = canon(p.job.relocate);
     let ok = here === true || move === 'yes' ? 'yes' : here === false && move === 'no' ? 'no' : null;
     if (ok && ONSITE_DAYS.test(ctx.question || '')) {
@@ -307,7 +345,28 @@
       if (onsite === 'no') ok = 'no';
       else if (onsite !== 'yes' && ok === 'yes') ok = null;
     }
-    return ok ? val(ok === 'yes' ? 'Yes' : 'No') : null;
+    return ok ? workPattern(p, ctx, ok === 'yes' ? 'Yes' : 'No') : null;
+  }
+
+  // A local applicant can meet “based here or willing to relocate?” without moving. Keep that fact separate
+  // for lists offering multiple Yes statements, even when a dropdown only reveals them after it opens.
+  function relocation(p, ctx) {
+    const q = ctx.question || '';
+    const cities = placesAsked(ctx).filter((place) => place.type === 'metro');
+    const local = cities.length ? livesIn(p, cities) : null;
+    const combined =
+      /\b(based|located|living|live|reside)\b.*\bor\b.*\brelocat|\brelocat\w* or commute\b|\brelocation assistance\b.*\bable to work\b/.test(
+        q,
+      );
+    const onsite = JTF.matcher.canonicalOf(p.job.onsite);
+    const atOffice = /\b(on ?site|in person|in office|days (a|per|each) week)\b/.test(q);
+    const answer = combined && local === true ? 'Yes' : p.job.relocate;
+    if (
+      JTF.matcher.canonicalOf(answer) === 'yes' &&
+      ((atOffice && onsite !== 'yes') || JTF.matcher.relocationCommitment(q))
+    )
+      return null;
+    return val(answer, { kind: 'relocation', local, onsite });
   }
 
   // Where people hear about jobs, and the broader options forms offer for each.
@@ -328,7 +387,7 @@
     /\b(school|campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global)\b/;
   const SOURCE_KINDS = [
     [
-      /\b(trackr|bright ?network|gradcracker|rate ?my ?(placement|apprenticeship)|targetjobs|target ?connect|prospects|milkround|handshake|indeed|glassdoor|monster|reed|totaljobs|efinancialcareers|otta|welcome to the jungle|wellfound|angel ?list|simplyhired|ziprecruiter|built ?in|the student room|gradireland|jobteaser|unitemps|careerjet|job ?board|job ?site)\b/,
+      /\b(trackr|bright ?network|gradcracker|rate ?my ?(placement|apprenticeship)|targetjobs|target ?connect|prospects|milkround|handshake|indeed|glassdoor|monster|reed|totaljobs|efinancialcareers|otta|welcome to the jungle|wellfound|angel ?list|simply ?hired|zip ?recruiter|built ?in|the student room|gradireland|jobteaser|unitemps|careerjet|job ?board|job ?site)\b/,
       JOB_SITE,
     ],
     [
@@ -369,6 +428,15 @@
     [/\b(company|careers?) (website|site|page)\b/, ['Company website', 'Careers website', 'Careers page', 'Website']],
   ];
 
+  // One test for both the referral question and its follow-up. A blank source proves neither.
+  const REFERRED = /\b(referr\w*|refer|employee|friend|colleague|relative|family)\b/;
+  const EVENT_SOURCE =
+    /\b(events?|fairs?|societ(y|ies)|campus|universit(y|ies)|careers? (service|office)|presentations?)\b/;
+  function referred(p) {
+    const source = U.normalize(p.job.referralSource);
+    return source ? REFERRED.test(source) : null;
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
     // "Are you a US citizen (or lawful permanent resident)?": yes from your nationality; no when the
@@ -398,11 +466,7 @@
     'job.authorized': {
       label: 'Authorized to work',
       path: 'job.authorized',
-      get: (p, ctx) =>
-        rightsStatements(p, ctx) ||
-        elsewhere(p, ctx, 'authorized') ||
-        workStatus(p, ctx) ||
-        sponsorAware(val(p.job.authorized), p, 'authorized'),
+      get: authorized,
     },
     'job.sponsorship': {
       label: 'Requires sponsorship',
@@ -432,9 +496,13 @@
       },
     },
     'job.workIn': { label: 'Willing to work in the place asked about', get: workThere },
-    'job.onsite': simple('Happy to work in the office / on site', 'job.onsite'),
+    'job.onsite': {
+      label: 'Happy to work in the office / on site',
+      path: 'job.onsite',
+      get: (p, ctx) => workPattern(p, ctx, p.job.onsite),
+    },
     'job.adjustments': simple('Adjustments needed in the recruitment process', 'job.adjustments'),
-    'job.relocate': simple('Willing to relocate', 'job.relocate'),
+    'job.relocate': { label: 'Willing to relocate', path: 'job.relocate', get: relocation },
     'job.over18': simple('Over 18', 'job.over18'),
     'job.salary': simple('Salary expectation', 'job.salary', numberVal),
     'job.noticePeriod': simple('Notice period', 'job.noticePeriod', noticeVal),
@@ -462,9 +530,17 @@
           new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference)\\b`).test(ctx.question || ''),
         );
         if (v && nth >= 0) v = v.items[nth] ? listVal(v.items[nth]) : null;
+        if (v && ctx.part === 'otherLocations') {
+          if (!ctx.previousLocation) return null;
+          const selected = [{ text: ctx.previousLocation }];
+          const other = v.items.filter((item) => JTF.matcher.matchOption(selected, val(item)) < 0);
+          v = listVal(other.join(', '));
+        }
         // FDM's "Which FDM Location…?" [Canada | Ireland | UK | USA | None]: London's country when the list has no
         // city of yours (its own nation only: never "Scotland" for London).
         if (v && CHOICE.includes(ctx.kind)) {
+          const limit = (ctx.question || '').match(/\b(?:up to|at most|maximum of) (\d+|one|two|three|four|five)\b/);
+          if (limit) v.maxChoices = { one: 1, two: 2, three: 3, four: 4, five: 5 }[limit[1]] || +limit[1];
           const places = v.items.flatMap((item) => JTF.geo.placesNamed(item)).filter((pl) => pl.type === 'metro');
           const nations = /^(England|Scotland|Wales|Northern Ireland)$/;
           v.fallback = [
@@ -545,7 +621,7 @@
           .filter((x) => x.d && months(x.d) >= nowM)
           .sort((a, b) => months(b.d) - months(a.d));
         const start = U.parseDate(p.job.startDate);
-        const raw = ends.length && !(start && months(start) > months(ends[0].d)) ? ends[0].raw : p.job.startDate;
+        const raw = ends.length && !(start && months(start) >= months(ends[0].d)) ? ends[0].raw : p.job.startDate;
         return dateVal(raw, ctx.part, 9);
       },
     },
@@ -593,6 +669,22 @@
         if (kind && kind[1] === JOB_SITE) {
           const mine = SOURCE_KINDS[0][0].exec(words.join(' '));
           v.avoid = (o) => {
+            // Freeform gives each board its own row, e.g. "Searching a job board (Indeed)".
+            // Only a single named site is specific. A list of examples is still generic.
+            const qualifier = String(o.text).match(/\(([^()]*)\)\s*$/)?.[1];
+            if (qualifier) {
+              const label = U.normalize(qualifier);
+              const board = /\b(job|jobs) board\s*\(/i.test(o.text);
+              if (
+                board &&
+                !/[,/;&]|\b(and|or|such as|e g|etc|other|others|please specify)\b/.test(qualifier.toLowerCase()) &&
+                !/^e g\b/.test(label) &&
+                label.replace(/ /g, '') !== words.join('')
+              )
+                return true;
+              const named = (SOURCE_KINDS[0][0].exec(label) || /\blinked ?in\b/.exec(label))?.[0];
+              if (named === label && !/^job ?(board|site)$/.test(label) && named !== mine?.[0]) return true;
+            }
             const bare = U.normalize(String(o.text).replace(/\([^)]*\)|\b(e\.?g\.?|such as|i\.?e\.?)\b.*$/gi, ' '));
             const site = SOURCE_KINDS[0][0].exec(bare) || /\blinked ?in\b/.exec(bare);
             return (
@@ -608,8 +700,10 @@
             (o && o.text) || '',
           ),
         );
-        if (!ctx || ctx.jobContext !== false || hasJobSiteOption)
+        if (!ctx || ctx.jobContext !== false || hasJobSiteOption) {
           v.fallback = ['Other', 'Other (please specify)', 'Others', 'Something else'];
+          v.genericOther = true;
+        }
         return v;
       },
     },
@@ -620,12 +714,13 @@
       derived: true,
       get(p, ctx) {
         const source = U.normalize(p.job.referralSource || '');
-        if (
-          /\b(events?|fairs?|societ(y|ies)|campus|universit(y|ies)|careers? (service|office)|presentations?)\b/.test(
-            source,
-          )
-        )
-          return null;
+        if (!source || EVENT_SOURCE.test(source)) return null;
+        if (/^did you (first )?hear about\b/.test(ctx.question || '')) {
+          const none = (ctx.options || []).find(
+            (o) => !o.disabled && /^(none|none of (these|the above|the following))$/.test(U.normalize(o.text)),
+          );
+          if (none) return val(none.text);
+        }
         return notApplicable(ctx);
       },
     },
@@ -633,9 +728,8 @@
     'job.referred': {
       label: 'Referred by an employee (yes/no)',
       get(p) {
-        const source = U.normalize(p.job.referralSource || '');
-        if (!source) return null;
-        return val(/\b(referr\w*|refer|employee|friend|colleague|relative|family)\b/.test(source) ? 'Yes' : 'No');
+        const answer = referred(p);
+        return answer == null ? null : val(answer ? 'Yes' : 'No');
       },
       derived: true,
     },
@@ -645,13 +739,14 @@
     'job.referrer': {
       label: 'Who referred you',
       get(p, ctx) {
-        const source = U.normalize(p.job.referralSource || '');
-        return /\b(referr\w*|refer|employee|friend|colleague|relative|family)\b/.test(source)
-          ? null
-          : otherwiseVal(ctx);
+        if (referred(p) !== false) return null;
+        return (
+          otherwiseVal(ctx) ||
+          (/^(were|have) you (been )?referred\b.*\bif (yes|so)\b/.test(ctx.question || '') ? val('No') : null)
+        );
       },
     },
   });
 
-  Object.assign(P, { countriesAsked, workCountries });
+  Object.assign(P, { WITHOUT_SPONSOR, countriesAsked, workCountries });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

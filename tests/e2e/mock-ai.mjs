@@ -229,7 +229,7 @@ function letterFor(prompt, job) {
   };
 }
 
-const TAILORED_CV = {
+export const TAILORED_CV = {
   name: 'Ada Lovelace',
   contact: [],
   sections: [
@@ -242,7 +242,17 @@ const TAILORED_CV = {
           subheading: 'Senior Engineer',
           bullets: ['Built a trade reconciliation tool in Python that checks 40,000 trades a night'],
         },
+        {
+          heading: 'Babbage Labs',
+          right: '2016 – 2020',
+          subheading: 'Engineer',
+          bullets: ['Wrote data quality tests for the settlement pipeline in SQL'],
+        },
       ],
+    },
+    {
+      title: 'Education',
+      entries: [{ heading: 'University of Cambridge', right: '2012 – 2016', subheading: 'BSc Mathematics' }],
     },
     { title: 'Skills', lines: [{ label: 'Skills', text: 'Python, SQL, Mathematics' }] },
   ],

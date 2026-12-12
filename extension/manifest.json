@@ -43,6 +43,8 @@
       "lib/account.js",
       "lib/redact.js",
       "lib/passwords.js",
+      "lib/application.js",
+      "lib/profile-edits.js",
       "lib/store.js",
       "lib/ai.js",
       "lib/letter.js",
@@ -54,6 +56,8 @@
       "lib/otp.js",
       "lib/nylas.js",
       "lib/tracker.js",
+      "lib/tab-jobs.js",
+      "lib/answer-session.js",
       "lib/discover.js",
       "background.js"
     ]

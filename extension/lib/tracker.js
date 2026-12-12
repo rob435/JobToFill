@@ -189,6 +189,13 @@
    */
   function sameApplication(a, b, now = Date.now()) {
     if (!a || !b) return false;
+    if (a.profileId && b.profileId ? a.profileId !== b.profileId : a.profile && b.profile && a.profile !== b.profile)
+      return false;
+    if (a.host && a.host === b.host) {
+      if (a.jobId && b.jobId && String(a.jobId) !== String(b.jobId)) return false;
+      if (a.atsCompany && b.atsCompany && fold(a.atsCompany) !== fold(b.atsCompany)) return false;
+      if (JTF.application?.otherJob(a.url, b.url)) return false;
+    }
     const last = a.updatedAt || a.date || 0;
     if (a.url && a.url === b.url && now - last < 3600000) return true;
     if (a.jobId && b.jobId && a.host === b.host && String(a.jobId) === String(b.jobId)) return true;

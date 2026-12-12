@@ -349,6 +349,16 @@
     )
       return { type: 'page', part: null, score: 1, source: 'page' };
 
+    // An explicit employer phone label outranks an inherited autocomplete="tel". References remain private.
+    if (
+      ['text', 'tel'].includes(desc.kind) &&
+      /^(\d+ )?(employer|company)( s)? (contact )?(phone|telephone|tel)( number| no)?$/.test(said)
+    ) {
+      const section = norm([s.section, s.group].join(' '));
+      if (REFEREE_SECTION.test(section)) return { type: 'referee', part: null, score: 1, source: 'section' };
+      if (!/\bemployer\b/.test(said) && !SECTION_HEADINGS.exp.test(section)) return null;
+      return { type: 'exp.employerPhone', part: null, score: 1, source: 'rule' };
+    }
     const ac = fromAutocomplete(desc);
     if (ac) return refine(ac, desc);
 
@@ -613,6 +623,12 @@
     // "United Kingdom (+44)", "United States (+1)"…: a dial code (Jane Street's picker beside the number has no label).
     if (looksLikePhoneCodes(opts)) return make('phone.countryCode');
     if (looksLikeDegreeClasses(opts)) return make('edu.classification');
+    // Maven asks which statement applies without naming the subject in the question.
+    if (
+      opts.some((o) => /^i am currently undertaking higher education\b/.test(norm(o.text))) &&
+      opts.some((o) => /^i have graduated from higher education$/.test(norm(o.text)))
+    )
+      return make('edu.studyStatus');
     return null;
   }
 
@@ -687,9 +703,12 @@
     const said = (desc.options || []).map((o) => norm(o.text));
     if (
       r.type === 'job.authorized' &&
-      said.some((t) => /^yes\b.*\b(require|need)\w*\b.*\bsponsor/.test(t)) &&
-      said.some((t) =>
-        /^no\b.*\b(already|have|has|hold|holds)\b.*\b(authori[sz]ation|authori[sz]ed|right to work|permit)\b/.test(t),
+      said.some((t) => /^yes\b.*\b(require|need)\w*\b.*\bsponsor/.test(t) && !DOES_NOT_NEED.test(t)) &&
+      said.some(
+        (t) =>
+          /^no\b.*\b(already|have|has|hold|holds)\b.*\b(authori[sz]ation|authori[sz]ed|right to work|permit)\b/.test(
+            t,
+          ) && !/\b(not|don t|cannot|can t)\b/.test(t),
       )
     )
       r.type = 'job.sponsorship';
@@ -951,6 +970,8 @@
     'edu.qualification',
     'edu.equivalent',
     'edu.enrolled',
+    'edu.studyStatus',
+    'edu.awardsAtGraduation',
   ]);
 
   function groupOf(type) {
@@ -959,6 +980,60 @@
     if (type.startsWith('exp.')) return 'exp';
     if (type.startsWith('lang.')) return 'lang';
     return null;
+  }
+
+  // D.A. Davidson asks for five numbered jobs and explicitly requests N/A in the rest.
+  // Check the complete block before marking anything. A CV-imported extra row on its own is never evidence.
+  const UNUSED_JOBS =
+    /\b(?:if you (?:have not had|have had fewer than|have fewer than|have less than)) (\d+|two|three|four|five) (?:employers|jobs)\b.{0,90}\b(?:write|enter|type|put) n a (?:for|in) (?:the )?(?:rest|remainder|remaining|unused)\b/;
+
+  function markUnusedJobs(descs, results, profile, workFieldState) {
+    const jobs = profile?.experience || [];
+    if (!jobs.length || jobs.some((job) => !String(job?.company || '').trim())) return;
+    descs.forEach((d, i) => {
+      if (results[i]?.type !== 'exp.company' || results[i].index !== 0 || !results[i].entry) return;
+      const prev = descs[i - 1];
+      const section = norm(d.signals?.section);
+      if (!SECTION_HEADINGS.exp.test(section)) return;
+      const heading =
+        prev && prev.formIndex === d.formIndex && norm(prev.signals?.section) === section ? questionText(prev) : '';
+      const note = norm([heading, section, helpText(d)].join(' ')).match(UNUSED_JOBS);
+      if (!note || /\b(not|never|don t|avoid|instead of) (?:\w+ ){0,2}(write|enter|type|put) n a\b/.test(note[0]))
+        return;
+      const count = { two: 2, three: 3, four: 4, five: 5 }[note[1]] || +note[1];
+      if (count <= jobs.length) return;
+      let row = -1;
+      const unused = [];
+      const occupied = new Set();
+      for (let j = i; j < results.length; j++) {
+        const r = results[j];
+        const box = descs[j];
+        if (
+          box.formIndex !== d.formIndex ||
+          norm(box.signals?.section) !== section ||
+          !r?.entry ||
+          !r.type?.startsWith('exp.')
+        )
+          break;
+        if (r.type === 'exp.company') {
+          const label = norm(questionText(box)).match(/^(\d+) (?:employer|company)(?: name)?$/);
+          row++;
+          if (!label || +label[1] !== row + 1 || row >= count) return;
+        }
+        if (r.index !== row) return;
+        if (row < jobs.length) continue;
+        const state = workFieldState ? workFieldState(j) : { writable: box.required };
+        if (state.occupied) occupied.add(row);
+        if (
+          state.writable &&
+          ['text', 'textarea'].includes(box.kind) &&
+          (!box.inputType || /^(text|textarea)$/.test(box.inputType)) &&
+          (!box.maxLength || box.maxLength >= 3)
+        )
+          unused.push(r);
+      }
+      if (row + 1 === count) for (const r of unused) if (!occupied.has(r.index)) r.unusedJob = true;
+    });
   }
 
   const DETAILS_OF = {
@@ -1189,6 +1264,11 @@
    * the screening questions) is about your first entry, not a new one.
    */
   function plan(descs, profile, opts) {
+    // A disabled placeholder or a retired copy of each row is not another answer to
+    // the question. Keep original indexes on the caller's descriptors for the actual pick.
+    descs = descs.map((d) =>
+      d.options?.some((o) => o.disabled) ? { ...d, options: d.options.filter((o) => !o.disabled) } : d,
+    );
     const pageOpts = opts || {};
     const pageHost = pageOpts.host || (descs.find((d) => d && d.host) || {}).host || '';
     const pageUrl = pageOpts.url || '';
@@ -1279,6 +1359,37 @@
         }
       }
     }
+
+    // Sesame labels the pair "Name / Surname(s)" as two separate boxes, and its phone picker just "Prefix".
+    // Look at immediate neighbours in the same form, keeping explicit titles intact.
+    results.forEach((r, i) => {
+      const next = results[i + 1];
+      if (!r || !next || descs[i].formIndex !== descs[i + 1].formIndex || scopes[i] !== scopes[i + 1]) return;
+      if (r.type === 'name.full' && next.type === 'name.last' && /^(your )?name$/.test(norm(questionText(descs[i]))))
+        r.type = 'name.first';
+      if (
+        r.type === 'name.prefix' &&
+        r.source !== 'autocomplete' &&
+        LIST_KINDS.includes(descs[i].kind) &&
+        next.type === 'phone' &&
+        norm(questionText(descs[i])) === 'prefix' &&
+        (descs[i].options || []).every((o) => isPlaceholder(norm(o.text)) || /\+?\d{1,4}\b/.test(o.text))
+      )
+        r.type = 'phone.countryCode';
+    });
+
+    // IMC asks for one preferred location followed by other places the applicant would consider.
+    // Link the second field to what the first actually holds, including a choice made by the applicant.
+    results.forEach((r, i) => {
+      if (r?.type !== 'job.locations' || results[i - 1]?.type !== 'job.locations') return;
+      if (descs[i].formIndex !== descs[i - 1].formIndex || scopes[i] !== scopes[i - 1]) return;
+      if (!LIST_KINDS.includes(descs[i - 1].kind) || descs[i - 1].multiple || descs[i - 1].kind === 'checkboxes')
+        return;
+      if (
+        /\b(other|additional|alternative) (\w+ ){0,2}(locations?|cities|offices?)\b/.test(norm(questionText(descs[i])))
+      )
+        Object.assign(r, { follows: i - 1, part: 'otherLocations' });
+    });
 
     // "Title" just before the name boxes is Mr / Ms, not a job title.
     results.forEach((r, i) => {
@@ -1768,6 +1879,8 @@
       prev = g;
     }
 
+    markUnusedJobs(descs, results, profile, pageOpts.workFieldState);
+
     // Split phone pair: either tel-area-code + phone, or an unclassified "Area code" right before a phone box.
     for (let i = 0; i < results.length - 1; i++) {
       const a = results[i];
@@ -1795,7 +1908,9 @@
     if (codeBoxes.length)
       results.forEach((r, i) => {
         if (r && r.type === 'phone' && !r.part)
-          r.part = codeBoxes.some((c) => Math.abs(c - i) <= 2) ? 'national' : 'whole';
+          r.part = codeBoxes.some((c) => Math.abs(c - i) <= 2 && descs[c].formIndex === descs[i].formIndex)
+            ? 'national'
+            : 'whole';
       });
 
     // Per-form signup detection (so dual Login+Signup pages like Hacker News never mark Login as signup, and
@@ -2457,6 +2572,22 @@
   const GRADUATED =
     /\b(not|no longer) (currently )?(enrolled|a (current )?student|in (school|education|university|college)|studying)\b|\b(already )?graduated\b|\balumn/;
 
+  // In a fixed numeric date range, the second date may establish the order for the first.
+  // "01/05/2027 – 30/08/2027" starts on 1 May. Leave an ambiguous "01/05/2027" alone.
+  function numericStart(text) {
+    const iso = text.match(/\b((?:19|20)\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
+    const dates = [...text.matchAll(/\b(\d{1,2})[./-](\d{1,2})[./-]((?:19|20)\d{2})\b/g)];
+    if (!iso && !dates.length) return null;
+    const dmy = dates.some((m) => +m[1] > 12);
+    const mdy = dates.some((m) => +m[2] > 12);
+    const [, a, b, c] = iso || dates[0];
+    if (!iso && dmy === mdy && +a !== +b) return [];
+    const [year, month, day] = iso ? [+a, +b, +c] : [+c, +(dmy ? b : a), +(dmy ? a : b)];
+    if (month < 1 || month > 12 || day < 1 || day > new Date(year, month, 0).getDate()) return [];
+    const at = year * 12 + month - 1;
+    return Object.assign([at, at], { day });
+  }
+
   /**
    * The option whose term or period best covers date value `v`, or -1. Null when no option is a date. For the
    * earliest date you can start (`v.earliest`), an option that starts before it can't be made, to the day when both
@@ -2469,10 +2600,13 @@
     let best = null;
     let dated = 0;
     for (const o of opts) {
-      const span = optionSpan(o.text);
+      const span = (v.earliest && numericStart(o.text)) || optionSpan(o.text);
       if (!span) continue;
       dated++;
-      const tooEarly = span[1] < target[0] || (span[0] === target[0] && span.day && d.day && span.day < d.day);
+      if (!span.length) continue;
+      // A dated placement has a fixed first day. An undated term can still contain the start date.
+      const tooEarly =
+        (span.day ? span[0] : span[1]) < target[0] || (span[0] === target[0] && span.day && d.day && span.day < d.day);
       if (v.earliest && d.month && tooEarly) continue;
       const width = Math.min(span[1] - span[0] + 1, 240);
       const overlap = Math.min(target[1], span[1]) - Math.max(target[0], span[0]) + 1;
@@ -2775,9 +2909,27 @@
     return best && best.score >= 60 ? best.i : -1;
   }
 
+  // "C", "C++" and "C#" all become "c" under ordinary label normalisation. A partial match can
+  // also turn JavaScript into Java. Require the whole skill, preserving meaningful punctuation.
+  function skillPicks(options, v) {
+    const key = (s) => norm(s.replace(/\+\+/g, ' plus plus ').replace(/#/g, ' sharp ')).replace(/ /g, '');
+    const offered = new Map();
+    for (const o of optionList(options)) {
+      const k = key(o.text);
+      if (k && !offered.has(k)) offered.set(k, o.i);
+    }
+    return [...new Set(v.items.map((item) => offered.get(key(item))).filter((i) => i != null))];
+  }
+
   function matchAll(options, v) {
     if (!v) return [];
+    if (v.skillList) return skillPicks(options, v);
     if (JUDGED.has(v.kind)) return judgedPicks(optionList(options), v, true);
+    // These are single answers even on a checklist. Splitting on commas loses the guards on the value.
+    if (v.kind === 'relocation' || v.kind === 'school' || v.genericOther || v.about || v.earliest) {
+      const i = matchOption(options, v);
+      return i >= 0 ? [i] : [];
+    }
     const items =
       v.items ||
       String(v.text)
@@ -2787,6 +2939,7 @@
     for (const item of items) {
       const idx = matchOptionAs(options, typeof item === 'string' ? F().val(item) : item);
       if (idx >= 0 && !picks.includes(idx)) picks.push(idx);
+      if (v.maxChoices && picks.length >= v.maxChoices) break;
     }
     // None of them listed: the value's fallback ("None" for languages the list doesn't have).
     const none = !picks.length && v.fallback && v.fallback.length ? fallbackOption(options, v) : -1;
@@ -2916,6 +3069,17 @@
     const asIs = v.fallback.map(norm);
     // Numbered or lettered lists count: "6) Other (please explain)".
     const just = (o) => norm(o.text).replace(/^(\d{1,2}|[a-h]) /, '');
+    // Cloudflare lists “Other conferences or events” before “Other (none of the above)”. A school may
+    // have “Other (non-UK university)”. Neither is the catch-all for an unlisted UK school or a job board.
+    if (v.genericOther) {
+      const generic = optionList(options).filter((o) =>
+        /^(other(s)?|something else)( (please )?(specify|state|explain|describe|provide details|enter|indicate)( .*)?| none of the above| (school |university |institution )?not listed)?$/.test(
+          just(o),
+        ),
+      );
+      const exact = generic.find((o) => asIs.includes(just(o)));
+      return exact ? exact.i : generic.length === 1 ? generic[0].i : -1;
+    }
     const plain = options.map((o) => (asIs.some((f) => just(o).startsWith(f)) ? o : { text: '', value: '' }));
     return matchOptionAs(
       plain,
@@ -2923,8 +3087,22 @@
     );
   }
 
+  // A move at your own cost or by a deadline requires more than willingness to relocate. Called
+  // for both questions and individual choices, including menus revealed only after a click.
+  function relocationCommitment(text) {
+    const t = norm(text);
+    return (
+      /\b(within|in (the )?next) (\w+ ){1,4}(days?|weeks?|months?)\b|\b(immediately|asap)\b/.test(t) ||
+      /\b(relocat\w*|move)\b.{0,60}\b(by|before|prior to|no later than)\b/.test(t) ||
+      /\b(own (costs?|expense|relocation|move)|self fund\w*|out of pocket|pay for (my |your )?(own )?(relocation|move)|cover (my |your )?(own )?(relocation|moving) costs?|without (\w+ ){0,4}(assistance|support|reimbursement))\b/.test(
+        t,
+      )
+    );
+  }
+
   function matchOptionAs(options, v) {
     if (!v || !options || !options.length) return -1;
+    if (v.skillList) return skillPicks(options, v)[0] ?? -1;
     // A list ("London, New York") answers a single choice with its first item that is offered.
     if (v.kind === 'list') {
       for (const item of v.items) {
@@ -2937,6 +3115,21 @@
     if (!opts.length) return -1;
 
     if (v.kind === 'phoneCode') return bestPhoneCode(opts, v);
+    // Addepar: “Yes, I already live in or near Edinburgh” alongside a promise to arrange your own move.
+    // A willingness to relocate says nothing about paying for a move or doing it within a fixed time.
+    if (v.kind === 'relocation' && v.canonical === 'yes') {
+      const positive = opts.filter((o) => canonicalOf(o.text) === 'yes');
+      const plain = positive.find((o) => o.n === 'yes');
+      if (plain) return plain.i;
+      const local = positive.filter((o) =>
+        /\bi (already |currently )?(live|reside|am (located|based)|m|am) (in|near|within)\b/.test(o.n),
+      );
+      if (positive.length > 1 || local.length)
+        return v.local === true && v.onsite === 'yes' && local.length === 1 && !relocationCommitment(local[0].text)
+          ? local[0].i
+          : -1;
+      if (positive.some((o) => relocationCommitment(o.text))) return -1;
+    }
     // Sanctions statements and interview slots: each option judged on its own; one choice takes the first (earliest).
     if (JUDGED.has(v.kind)) {
       const picks = judgedPicks(opts, v, false);
@@ -3087,7 +3280,7 @@
 
     // "Yes, will require sponsorship" / "No, already authorized": the options say whether you need a sponsor.
     let pool = opts;
-    if (v.sponsor && opts.some((o) => /\bsponsor/.test(o.n))) {
+    if ((v.sponsor || v.about === 'authorized') && opts.some((o) => /\bsponsor/.test(o.n))) {
       const needs = (n) => {
         if (!/\bsponsor/.test(n)) return false;
         // "No - I do not have the permanent right to work and will require sponsorship" needs it; "No, I will
@@ -3100,10 +3293,22 @@
       };
       // "Are you authorized to work in the United States? Yes, but I will need visa sponsorship in the future" is a
       // Yes to being authorized: never the answer when you aren't.
-      const claims = (n) => v.about === 'authorized' && v.authorized === 'no' && /^(yes|y)\b/.test(n);
-      const kept = opts.filter((o) => needs(o.n) === (v.sponsor === 'yes') && !claims(o.n));
-      if (kept.length === 1) return kept[0].i;
-      if (kept.length) pool = kept;
+      const aligned = opts.filter((o) => {
+        const n = o.n;
+        const describesStatus =
+          /^no ((i )?already (has|have) (permanent )?work authori[sz]ation|(visa |employer )?sponsorship\b)/.test(n);
+        if (v.about === 'authorized' && !describesStatus && /^(yes|no|y|n)\b/.test(n) && canonicalOf(n) !== v.canonical)
+          return false;
+        if (v.authorized === 'yes' && NOT_AUTHORIZED.test(n)) return false;
+        // A plain Yes or No answers the question. It says nothing extra about sponsorship.
+        if (!/\bsponsor/.test(n)) return true;
+        return !!v.sponsor && needs(n) === (v.sponsor === 'yes');
+      });
+      // Falling back to the original list here can assert the opposite of the applicant's answer.
+      if (!aligned.length) return -1;
+      const kept = aligned.filter((o) => needs(o.n) === (v.sponsor === 'yes'));
+      if (kept.length === 1 && (/\bsponsor/.test(kept[0].n) || /^(yes|no)\b/.test(kept[0].n))) return kept[0].i;
+      pool = kept.length ? kept : aligned;
     }
 
     // Status lists ("I am not currently authorized to work in the U.S." / "German Citizen" / "European Citizen" /
@@ -3453,6 +3658,7 @@
     questionText,
     helpText,
     canonicalOf,
+    relocationCommitment,
     fold,
     matchOption,
     matchAll,

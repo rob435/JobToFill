@@ -41,6 +41,33 @@ test('every settings section renders', async () => {
   await settings.close();
 });
 
+test('Your voice previews a preset locally and saves changes for this profile', async () => {
+  const settings = await h.extPage('options/options.html#letters');
+  await until(settings.call, () => !!document.querySelector('.voice-preview'));
+  const guide = await settings.call(() => {
+    const sample = document.querySelector('[name="kit.voice.sample"]');
+    sample.value = 'I fixed the bug. People got their work done quicker. That mattered to me.';
+    sample.dispatchEvent(new Event('input'));
+    Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent === 'Use warm and direct')
+      .click();
+    return document.querySelector('.voice-preview').textContent;
+  });
+  assert.match(guide, /warm, direct/);
+  assert.match(guide, /second benefit/);
+  assert.match(guide, /short, with one thought/);
+  assert.doesNotMatch(guide, /bug|quicker/);
+  const voice = await until(h.bg, async () => {
+    const { store } = globalThis.JTF;
+    const { profile } = await store.getActive();
+    const { voice } = await store.getKit(profile.id);
+    return voice.focus === 'people' && voice;
+  });
+  assert.equal(voice.tone, 'warm');
+  assert.match(voice.sample, /quicker/);
+  await settings.close();
+});
+
 test('month/year pickers save YYYY-MM', async () => {
   const settings = await h.extPage('options/options.html#experience');
   await until(settings.call, () => document.querySelector('select[name="startDate-month"]'));

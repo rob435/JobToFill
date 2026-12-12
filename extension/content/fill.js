@@ -339,6 +339,8 @@
     el.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
   }
 
+  const contactAddress = (s) => /^(?:[^\s@]+@[^\s@]+|https?:\/\/\S+)$/i.test(String(s || '').trim());
+
   // Letters and digits only: what a mask's spaces, brackets and dashes don't change.
   const bare = (s) =>
     String(s || '')
@@ -352,6 +354,9 @@
   function textTook(el, want, strict) {
     const have = textIn(el);
     if (have === want) return true;
+    // Punctuation, a missing suffix and a duplicated paste change a contact address. The loose mask
+    // comparison below would accept both ada@example.c and adaexample.com as ada@example.com.
+    if (contactAddress(want)) return have.trim().toLowerCase() === want.trim().toLowerCase();
     if (strict) {
       // Every digit, or all but a dialling code the widget moved into its own country picker; never just the first.
       const a = have.replace(/\D/g, '');
@@ -550,16 +555,16 @@
    * yield one microtask after the primary click so React 18/19 controlled state commits before any fallback runs.
    */
   async function setChecked(el, checked) {
-    if (isChecked(el) === checked) return;
+    if (!enabledRow(el) || isChecked(el) === checked) return;
     if (el.localName !== 'input') {
       pointerClick(el);
       await Promise.resolve();
-      if (isChecked(el) !== checked) key(el, ' ');
+      if (enabledRow(el) && isChecked(el) !== checked) key(el, ' ');
       return;
     }
     el.click();
     await Promise.resolve();
-    if (el.checked !== checked) {
+    if (enabledRow(el) && el.checked !== checked) {
       el.checked = checked;
       fire(el, 'input');
       fire(el, 'change');
@@ -875,8 +880,21 @@
   const SEARCH_WAIT = 2500;
   // Escalating microtask-first check schedule: 0ms microtask check for synchronous/React updates, then 15->30->50ms.
   const FAST_WAIT = [0, 15, 30, 50, 50, 50, 50];
-  const nextFrame = () =>
-    typeof requestAnimationFrame === 'function' ? new Promise((r) => requestAnimationFrame(r)) : sleep(16);
+  // Animation frames stop in background tabs. A menu that opened before the user switched tabs
+  // must still reach its timeout and release the fill queue.
+  const nextFrame = () => {
+    if (typeof requestAnimationFrame !== 'function') return sleep(16);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        cancelAnimationFrame(frame);
+        resolve();
+      }, 120);
+      const frame = requestAnimationFrame(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  };
 
   const LISTBOX_LIKE =
     '[role="listbox"], ul[class*="listbox" i], ul[class*="result" i], ul[class*="option" i], ul[class*="dropdown" i], ul[class*="suggest" i], ul[class*="autocomplete" i], ul.iti__country-list, [class*="listbox-results" i], [class*="listbox-drop" i], [class*="dropdown-menu" i], [class*="dropdown-results" i], [class*="select-menu" i], [class*="cx-select" i][class*="list" i], [class*="select__menu" i]';
@@ -973,6 +991,11 @@
   }
 
   function listboxFor(el) {
+    const select = dom().searchSelect(el);
+    if (select) {
+      const menu = select.querySelector('[data-testid="dropdown-content"]');
+      return menu && dom().isVisible(menu) ? menu : null;
+    }
     // A value list's rows show once its box is clicked (see dom.valueList).
     const vl = dom().valueList(el);
     if (vl) return dom().isVisible(vl.list) ? vl.list : null;
@@ -1078,7 +1101,7 @@
         const t = (dom().textOf(o) || o.getAttribute('aria-label') || '').trim();
         return t && !NO_RESULTS.test(t) && !o.matches('[role="alert"], [role="status"], [aria-live]');
       });
-    for (const sel of [OPTION_ROLES, MENUITEM_ROLES]) {
+    for (const sel of [OPTION_ROLES, MENUITEM_ROLES, '[data-testid^="searchSelect-option-"]']) {
       const found = Array.from(lb.querySelectorAll(sel));
       // Rows kept for screen readers only, none of them on screen (Ant Design's 0×0 role="listbox" naming the
       // highlighted row and its neighbours): the rows people see and click are the other ones, whatever they carry.
@@ -1107,9 +1130,11 @@
     return [...shown, ...rows.filter((r) => !values.has(dom().rowValue(r)) && !r.classList.contains('hidden'))];
   }
 
+  const enabledRow = (o) => !!o?.isConnected && !o.closest('[disabled], [aria-disabled="true"], [inert]');
+
   function currentOptions(el) {
     const lb = listboxFor(el);
-    if (lb && dom().valueList(el)) return valueRows(lb);
+    if (lb && dom().valueList(el)) return valueRows(lb).filter(enabledRow);
     let opts = lb ? optionsIn(lb) : [];
     if (!opts.length) {
       // react-select without ARIA roles: its ids share a prefix ("react-select-3-input", "-listbox",
@@ -1120,7 +1145,7 @@
         (el.id || '').match(/^(.*)-input$/);
       if (m) opts = Array.from(el.ownerDocument.querySelectorAll(`[id^="${CSS.escape(m[1])}-option-"]`));
     }
-    return opts.filter((o) => o.getAttribute('aria-disabled') !== 'true' && dom().isVisible(o));
+    return opts.filter((o) => enabledRow(o) && dom().isVisible(o));
   }
 
   const LOADING_SEL = '[aria-busy="true"], [role="progressbar"], [class*="loading" i], [class*="spinner" i], .ant-spin';
@@ -1260,6 +1285,7 @@
           if (done && done()) return [];
           const again = currentOptions(el);
           if (again.length && optionsKey(again) === key && !isLoading(el)) return again;
+          if (Date.now() - start >= loadingCap) return [];
           continue;
         }
 
@@ -1324,6 +1350,7 @@
   const typeable = (el) =>
     el.localName === 'input' &&
     !buttonInput(el) &&
+    !dom().searchSelect(el) &&
     !el.readOnly &&
     el.getAttribute('aria-readonly') !== 'true' &&
     el.getAttribute('inputmode') !== 'none';
@@ -1358,8 +1385,9 @@
     let opts = currentOptions(el);
     if (opts.length) return opts;
     // Already marked open with a visible listbox: wait briefly instead of double-triggering (avoids React #185 loops).
-    if (el.getAttribute('aria-expanded') === 'true' && listboxFor(el)) return waitForOptions(el, OPEN_FIRST_WAIT);
-    const isInput = el.localName === 'input' && !buttonInput(el);
+    if (el.getAttribute('aria-expanded') === 'true' && listboxFor(el))
+      return waitForOptions(el, searchable ? OPEN_FIRST_WAIT : 900, undefined, undefined, undefined, 900);
+    const isInput = el.localName === 'input' && !buttonInput(el) && !dom().searchSelect(el);
     const kindKey = isInput ? (searchable ? 'input-search' : 'input-ro') : 'button';
     const doc = el.ownerDocument;
     const hint = getOpenerHint(doc, kindKey);
@@ -1369,6 +1397,13 @@
     opts = await tryOpen(el, order[0], OPEN_FIRST_WAIT);
     if (opts.length) {
       setOpenerHint(doc, kindKey, order[0]);
+      return opts;
+    }
+    // A non-searchable control can expose an empty list before it draws the first row.
+    // A second click at this point would close it. Give the existing menu time to render.
+    if (!searchable && el.getAttribute('aria-expanded') === 'true') {
+      opts = await waitForOptions(el, 750, undefined, undefined, undefined, 750);
+      if (opts.length) setOpenerHint(doc, kindKey, order[0]);
       return opts;
     }
     // Search-only inputs only list matches after typing: skip second click wait unless we specifically want unfiltered
@@ -1556,7 +1591,9 @@
   }
 
   async function choose(el, option) {
+    if (!option || !enabledRow(option)) return null;
     const text = dom().textOf(option);
+    const snapshot = describeOptions([option])[0];
     const want = JTF.util.normalize(text);
     const typed = el.localName === 'input' ? el.value : '';
     if (option.scrollIntoView) option.scrollIntoView({ block: 'nearest' });
@@ -1571,6 +1608,9 @@
     const box = boxText(el);
     const native = dom().standsFor(el);
     const held = native ? nativePicks(native).map((t) => JTF.util.normalize(t)) : [];
+    // Virtualised menus can recycle the node as scrolling or hovering it changes the window.
+    const now = describeOptions([option])[0];
+    if (!enabledRow(option) || now.text !== snapshot.text || now.value !== snapshot.value) return null;
     pointerClick(spot);
     // Registered once the value shows, or the menu closes behind the click (zero-delay microtask check first, then
     // escalating backoff 15ms -> 30ms -> 50ms). A category opening sub-options (Workday's "Social Media") says drilled.
@@ -1634,6 +1674,7 @@
     if (vl) return dom().containsAcross(vl.root, box) ? box : null;
     const lb = listboxFor(el);
     if (!lb) return null;
+    if (lb.contains(box)) return box;
     if (lb.id && (box.getAttribute('aria-controls') || '').split(/\s+/).includes(lb.id)) return box;
     for (let a = dom().parentOf(lb), i = 0; a && i < 4; a = dom().parentOf(a), i++)
       if (dom().containsAcross(a, box)) return dom().containsAcross(a, el) ? null : box;
@@ -2104,20 +2145,18 @@
     }
     const pick = async (opt) => {
       if (closed || !opt) return false;
-      let target = opt.nodeType === 1 && opt.isConnected ? opt : opt.el && opt.el.isConnected ? opt.el : null;
-      if (!target) {
-        const want = JTF.util.normalize(typeof opt === 'string' ? opt : opt.text || opt.value || '');
-        const now = currentOptions(el);
-        target = now.find((o) => JTF.util.normalize(dom().textOf(o) || o.getAttribute('aria-label') || '') === want);
-        if (!target && box) {
-          const r = await findInVirtualList(
-            el,
-            box,
-            { text: typeof opt === 'string' ? opt : opt.text, candidates: [] },
-            [],
-          );
-          target = r.idx >= 0 ? r.opts[r.idx] : null;
-        }
+      const descriptor = opt.nodeType === 1 ? options.find((o) => o.el === opt) : opt;
+      if (!descriptor) return false;
+      const want = typeof descriptor === 'string' ? { text: descriptor } : descriptor;
+      const same = (row) => {
+        const item = describeOptions([row])[0];
+        return enabledRow(row) && item.text === want.text && (want.value == null || item.value === want.value);
+      };
+      const matches = currentOptions(el).filter(same);
+      let target = matches.length === 1 ? matches[0] : null;
+      if (!matches.length && box) {
+        const r = await findInVirtualList(el, box, { text: want.text, candidates: [] }, []);
+        target = r.idx >= 0 && same(r.opts[r.idx]) ? r.opts[r.idx] : null;
       }
       if (!target) return false;
       const picked = await choose(el, target);
@@ -2166,7 +2205,7 @@
   /* ------------------------------------------------------------ popups */
 
   const POPUP =
-    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .flatpickr-calendar.open, .ant-picker-dropdown, .ui-datepicker, .air-datepicker, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
+    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .vc-date-picker-content, .flatpickr-calendar.open, .ant-picker-dropdown, .ui-datepicker, .air-datepicker, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
 
   /**
    * The popups on the page: `shown` (visible), and `present` (laid out, however transparent). A picker fading in
@@ -2236,7 +2275,8 @@
   const isCalendarBox = (el) =>
     !!el &&
     el.localName === 'input' &&
-    (!!dom().closestAcross(el, CALENDAR_INPUT) ||
+    (!!dom().vCalendar(el) ||
+      !!dom().closestAcross(el, CALENDAR_INPUT) ||
       CALENDAR_INPUT_CLASS.test(String(el.className || '')) ||
       el.hasAttribute('data-datepicker') ||
       el.hasAttribute('data-flatpickr') ||
@@ -2245,6 +2285,8 @@
 
   /** The calendar a box opened: the one beside it (react-datepicker / flatpickr), else a newly opened popup. */
   function calendarOf(el, before) {
+    const vc = dom().vCalendar(el);
+    if (vc) return vc.querySelector('.vc-container.vc-monthly');
     const wrapper = dom().closestAcross(el, CALENDAR_INPUT);
     const parent = wrapper && dom().parentOf(wrapper);
     const beside = parent && parent.querySelector(CALENDAR);
@@ -2264,6 +2306,10 @@
 
   /** The year and month a calendar shows: supports react-datepicker, Flatpickr, Ant Design, MUI X, Air/Bootstrap. */
   function shownPeriod(cal) {
+    // VCalendar gives each day its ISO date. Works even when the month heading isn't in English.
+    const vc = cal.querySelector('.vc-day.in-month');
+    const iso = vc && /\bid-(\d{4})-(\d{2})-/.exec(vc.className);
+    if (iso) return { year: +iso[1], month: +iso[2] };
     const month = cal.querySelector('.react-datepicker__month');
     const m = month && /(\d{4})-(\d{2})/.exec(month.getAttribute('aria-label') || '');
     if (m) return { year: +m[1], month: +m[2] };
@@ -2334,14 +2380,22 @@
           const cls = String(b.className || '');
           const lbl = b.getAttribute('aria-label') || b.getAttribute('title') || '';
           return back
-            ? /navigation--previous|prev-month|header-prev-btn|ui-datepicker-prev|nav--action.*prev/i.test(cls) ||
-                /^previous\b|^prev\b/i.test(lbl)
-            : /navigation--next|next-month|header-next-btn|ui-datepicker-next|nav--action.*next/i.test(cls) ||
+            ? /navigation--previous|vc-prev|prev-month|header-prev-btn|ui-datepicker-prev|nav--action.*prev/i.test(
+                cls,
+              ) || /^previous\b|^prev\b/i.test(lbl)
+            : /navigation--next|vc-next|next-month|header-next-btn|ui-datepicker-next|nav--action.*next/i.test(cls) ||
                 /^next\b/i.test(lbl);
         },
       );
       if (!arrow || arrow.disabled || !pointerClick(arrow)) return;
-      await sleep(i % 12 === 11 ? 20 : 0);
+      // VCalendar slides the month out and replaces the grid after the animation.
+      if (arrow.classList.contains('vc-arrow')) {
+        for (let n = 0; n < 20; n++) {
+          await sleep(25);
+          const p = cal() && shownPeriod(cal());
+          if (p && p.year * 12 + p.month !== at) break;
+        }
+      } else await sleep(i % 12 === 11 ? 20 : 0);
       const now = cal() && shownPeriod(cal());
       if (!now || (step === 'year' ? now.year : now.year * 12 + now.month) === at) return;
     }
@@ -2387,6 +2441,7 @@
     } else if (now) {
       const iso = `${want.year}-${String(want.month).padStart(2, '0')}-${String(want.day).padStart(2, '0')}`;
       cell =
+        now.querySelector(`.vc-day.in-month.id-${iso} .vc-day-content`) ||
         now.querySelector(`td.ant-picker-cell-in-view[title="${iso}"]`) ||
         Array.from(now.querySelectorAll('.react-datepicker__day')).find(
           (c) => !/--outside-month/.test(c.className) && +c.textContent.trim() === want.day,
@@ -2746,18 +2801,35 @@
     );
   }
 
-  /** Locate an option in `<select>` by intended value or normalized text (never trusting stale indices after shifts). */
-  function findOptionIndex(el, want) {
-    const opts = Array.from(el.options);
-    if (want.value !== undefined && want.value !== '') {
-      const byVal = opts.findIndex((o) => o.value === want.value);
-      if (byVal >= 0) return byVal;
+  // An index is only valid for one version of the list. A cascade can reuse that index or value for
+  // a different answer. Retain the label and group too, including groups whose labels repeat "Other".
+  function optionKey(o) {
+    return {
+      value: o.value,
+      text: JTF.util.normalize(o.text),
+      group: o.parentElement?.localName === 'optgroup' ? o.parentElement.label : '',
+    };
+  }
+  function selectBefore(el) {
+    return { el, kind: 'select', prev: el.selectedIndex, selected: Array.from(el.selectedOptions, optionKey) };
+  }
+
+  function findOptionIndex(el, want, restoring = false) {
+    const opts = dom().selectOptions(el);
+    const candidates = [];
+    const text = JTF.util.normalize(want.text);
+    for (let i = 0; i < opts.length; i++) {
+      const o = opts[i];
+      if (!restoring && o.disabled) continue;
+      if (want.group != null && want.group !== o.group) continue;
+      if (text && JTF.util.normalize(o.text) !== text) continue;
+      if (want.value != null && o.value === want.value) return i;
+      if (want.text) candidates.push(i);
     }
-    if (want.text) {
-      const byText = opts.findIndex((o) => JTF.util.normalize(o.text) === want.text);
-      if (byText >= 0) return byText;
-    }
-    return want.idx != null && opts[want.idx] ? want.idx : -1;
+    // Only a unique label may recover a changed internal code. Never choose the old position if a named
+    // option has gone. The legacy index-only check is valid only when no identity was supplied at all.
+    if (want.text) return candidates.length === 1 ? candidates[0] : -1;
+    return want.value == null && opts[want.idx] && !opts[want.idx].disabled ? want.idx : -1;
   }
 
   /** Fill a tag/chip input (Paylocity's react-tagsinput) once per item without duplicating existing chips. */
@@ -2813,6 +2885,8 @@
       switch (kind) {
         case 'select': {
           // A list that takes several (<select multiple>) gets every one of your answers it offers.
+          // A previous answer may already have replaced or reordered this menu since the scan.
+          desc.options = dom().selectOptions(el);
           let picked = JTF.decide.picks(desc, v);
           // Lazy <select> (Shopify phone_country_select): 0 options in DOM until focus/mousedown populates them.
           if (!picked.length && el.options.length <= 1) {
@@ -2822,53 +2896,32 @@
             el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true }));
             for (let waited = 0; waited < 250 && el.options.length <= 1; waited += 25) await sleep(25);
             if (el.options.length > 1) {
-              desc.options = Array.from(el.options).map((o) => ({
-                text: o.text,
-                value: o.value,
-                disabled: o.disabled,
-                group: o.parentElement && o.parentElement.localName === 'optgroup' ? o.parentElement.label : '',
-              }));
+              desc.options = dom().selectOptions(el);
               picked = JTF.decide.picks(desc, v);
             }
           }
-          if (!picked.length) return { status: 'nomatch' };
-          if (el.multiple && (v.kind === 'list' || v.many)) {
-            const picks = picked;
-            const pickValues = picks.map((i) => ({
-              idx: i,
-              value: el.options[i] ? el.options[i].value : '',
-              text: el.options[i] ? JTF.util.normalize(el.options[i].text) : '',
-            }));
-            history.push({ el, kind, prev: el.selectedIndex, prevMany: Array.from(el.options, (o) => o.selected) });
-            focusIn(el);
-            picks.forEach((i) => (el.options[i].selected = true));
-            fire(el, 'input');
-            fire(el, 'change');
-            focusOut(el);
-            return { status: 'filled', check: { idx: el.selectedIndex, picks, pickValues } };
-          }
-          const idx = picked[0];
-          const opt = el.options[idx];
-          const wantVal = opt ? opt.value : '';
-          const wantText = opt ? JTF.util.normalize(opt.text) : '';
-          history.push({
-            el,
-            kind,
-            prev: el.selectedIndex,
-            prevVal: el.options[el.selectedIndex] ? el.options[el.selectedIndex].value : '',
-          });
-          // Picked as a person does, focused and left: a form that checks on blur (Formik, react-hook-form's
-          // "onBlur") then drops its "Select your degree".
+          if (!picked.length || picked.some((i) => !el.options[i] || desc.options[i].disabled))
+            return { status: 'nomatch' };
+          const many = el.multiple && (v.kind === 'list' || v.many);
+          const targets = (many ? picked : picked.slice(0, 1)).map((i) => optionKey(el.options[i]));
+          const previous = selectBefore(el);
           focusIn(el);
-          el.selectedIndex = idx;
+          const indices = targets.map((o) => findOptionIndex(el, o));
+          if (indices.includes(-1)) {
+            focusOut(el);
+            return { status: 'nomatch' };
+          }
+          history.push(previous);
+          if (many) indices.forEach((i) => (el.options[i].selected = true));
+          else el.selectedIndex = indices[0];
           fire(el, 'input');
           fire(el, 'change');
           focusOut(el);
-          return { status: 'filled', check: { idx, value: wantVal, text: wantText } };
+          return { status: 'filled', check: many ? { pickValues: targets } : targets[0] };
         }
         case 'radio': {
           const [idx] = JTF.decide.picks(desc, v);
-          if (idx == null) return { status: 'nomatch' };
+          if (idx == null || !enabledRow(members[idx])) return { status: 'nomatch' };
           // Already your answer (a page that writes the checked attribute makes every choice look like its default).
           if (isChecked(members[idx])) return { status: 'skipped', reason: 'has value' };
           members.forEach(pageDefault);
@@ -2881,13 +2934,14 @@
           // acknowledgement ticks each statement you agree to ("…you consent to our privacy statement").
           // Sanctions statements and interview slots tick each one that is true of you (or "None of the above").
           const picks = JTF.decide.picks(desc, v);
-          if (!picks.length) return { status: 'nomatch' };
+          if (!picks.length || picks.some((i) => !enabledRow(members[i]))) return { status: 'nomatch' };
           history.push({ el, kind, members, prev: members.map(isChecked) });
           for (const i of picks) await setChecked(members[i], true);
           return { status: 'filled', target: members[picks[0]], check: { targets: picks.map((i) => members[i]) } };
         }
         case 'checkbox': {
           // One option of a checklist ("London" under "Which offices…?"), or a yes/no box.
+          if (!enabledRow(el)) return { status: 'nomatch' };
           if (!JTF.decide.picks(desc, v).length) return { status: 'skipped', reason: 'not one of your answers' };
           history.push({ el, kind, prev: isChecked(el) });
           await setChecked(el, true);
@@ -2937,6 +2991,12 @@
         }
         default: {
           let text = M().formatForText(v, desc);
+          if (desc.maxLength > 0 && v.text?.length > desc.maxLength && contactAddress(v.text)) {
+            // formatForText clips prose to a limit. For a link only a complete alternative can be used.
+            const variants = M().textVariants(v, { ...desc, maxLength: 0 });
+            text = variants.find((t) => t.length <= desc.maxLength && fits(el, t));
+            if (!text) return { status: 'nomatch', reason: 'the complete address does not fit' };
+          }
           // The box already shows a dial code: type the whole international number, so the widget's own
           // country picker follows it ("+33" -> "+44 7700 900123").
           if (v.kind === 'phone' && v.international && /^\+\d{1,4}$/.test((el.value || '').trim()))
@@ -2951,6 +3011,8 @@
                 status: 'filled',
                 check: { text: textIn(el), ways: [textIn(el)], way: -1, said, calendar: true },
               };
+            // A disabled date cannot be typed past this widget. Leave the real value untouched.
+            if (dom().vCalendar(el)) return { status: 'nomatch' };
           }
           // Tag/chip input (Paylocity's react-tagsinput): commit each tag cleanly once so recheck never duplicates chips.
           if (isTagInput(el)) {
@@ -2968,8 +3030,8 @@
           const variants = [
             text,
             ...M()
-              .textVariants(v, desc)
-              .filter((s) => s !== text),
+              .textVariants(v, contactAddress(v.text) ? { ...desc, maxLength: 0 } : desc)
+              .filter((s) => s !== text && (!(desc.maxLength > 0) || s.length <= desc.maxLength)),
           ].slice(0, 12);
           const ways = [...variants.filter((s) => fits(el, s)), ...variants.filter((s) => !fits(el, s))];
           // A phone number must keep every digit: a mask that cut "+1 415 555 0100" to "(141) 555-5010" didn't take it.
@@ -3034,17 +3096,8 @@
         }
         if (check.picks)
           return check.picks.every((i) => el.options[i] && el.options[i].selected) ? { ok: true } : { lost: true };
-        // Match by intended value or normalized text (Shopify removes the placeholder <option> after selection,
-        // shifting indices down by 1: comparing only selectedIndex === check.idx would corrupt CA -> Colorado!).
-        const cur = el.options[el.selectedIndex];
-        if (!cur) return { lost: true };
-        if (check.value !== undefined && check.value !== '') {
-          if (cur.value === check.value) return { ok: true };
-          if (check.text && JTF.util.normalize(cur.text) === check.text) return { ok: true };
-          return { lost: true };
-        }
-        if (check.text) return JTF.util.normalize(cur.text) === check.text ? { ok: true } : { lost: true };
-        return el.selectedIndex === check.idx ? { ok: true } : { lost: true };
+        const idx = findOptionIndex(el, check);
+        return idx >= 0 && el.selectedIndex === idx ? { ok: true } : { lost: true };
       }
       case 'radio':
       case 'checkbox':
@@ -3096,7 +3149,7 @@
       },
     ];
     for (const attempt of tries) {
-      if (isChecked(el)) return;
+      if (!enabledRow(el) || isChecked(el)) return;
       attempt();
       await sleep(60);
     }
@@ -3114,15 +3167,15 @@
     if (first.ok || first.gone) return first;
     if (kind === 'select') {
       if (check.pickValues) {
-        for (const p of check.pickValues) {
-          const idx = findOptionIndex(el, p);
-          if (idx >= 0) el.options[idx].selected = true;
-        }
+        const indices = check.pickValues.map((p) => findOptionIndex(el, p));
+        if (indices.includes(-1)) return first;
+        for (const idx of indices) el.options[idx].selected = true;
       } else if (check.picks) {
         check.picks.forEach((i) => el.options[i] && (el.options[i].selected = true));
       } else {
         const idx = findOptionIndex(el, check);
-        if (idx >= 0) el.selectedIndex = idx;
+        if (idx < 0) return first;
+        el.selectedIndex = idx;
       }
       fire(el, 'input');
       fire(el, 'change');
@@ -3205,7 +3258,7 @@
   function heldNow(h) {
     const ticked = ticks(h);
     if (ticked) return ticked.join();
-    if (h.kind === 'select') return Array.from(h.el.options, (o) => o.selected).join();
+    if (h.kind === 'select') return JSON.stringify(Array.from(h.el.selectedOptions, optionKey));
     if (h.kind === 'file') return Array.from(h.el.files || [], (f) => f.name).join('\n');
     if (h.picked) return boxText(h.el) + h.el.value;
     if (h.menu) return comboText(h.el);
@@ -3254,11 +3307,22 @@
       try {
         if (!h.el.isConnected) continue;
         const was = heldNow(h);
+        if (h.after !== undefined && h.after !== was) continue;
         const before = ticks(h);
         if (h.menu) {
           if (!(await unpick(h.el, h.prev))) continue;
         } else if (h.kind === 'select') {
-          if (h.prevMany) h.prevMany.forEach((on, i) => h.el.options[i] && (h.el.options[i].selected = on));
+          if (h.selected) {
+            const indices = h.selected.map((p) => findOptionIndex(h.el, p, true));
+            if (
+              indices.includes(-1) &&
+              h.selected.some((p, i) => indices[i] < 0 && p.value && !M().isPlaceholder(p.text))
+            )
+              continue;
+            h.el.selectedIndex = -1;
+            for (const i of indices) if (i >= 0) h.el.options[i].selected = true;
+            fire(h.el, 'input');
+          } else if (h.prevMany) h.prevMany.forEach((on, i) => h.el.options[i] && (h.el.options[i].selected = on));
           else {
             const idx = h.prevVal ? findOptionIndex(h.el, { value: h.prevVal, idx: h.prev }) : h.prev;
             if (idx >= 0) h.el.selectedIndex = idx;
@@ -3294,14 +3358,7 @@
   /** Capture a field's current state so `restore()` can revert it (Contract 2). */
   function snapshot(field) {
     const { el, kind, members } = field;
-    if (kind === 'select')
-      return {
-        el,
-        kind,
-        prev: el.selectedIndex,
-        prevVal: el.options[el.selectedIndex] ? el.options[el.selectedIndex].value : '',
-        prevMany: el.multiple ? Array.from(el.options, (o) => o.selected) : null,
-      };
+    if (kind === 'select') return selectBefore(el);
     if (kind === 'radio' || kind === 'checkboxes') return { el, kind, members, prev: members.map(isChecked) };
     if (kind === 'checkbox') return { el, kind, prev: isChecked(el) };
     if (kind === 'file') return { el, kind, prev: el.files };
@@ -3478,6 +3535,7 @@
   JTF.fill = {
     apply: noting(apply),
     verify,
+    heldNow,
     repair: noting(repair),
     rewrite: noting(rewrite),
     wrote: (el) => wrote.get(el),

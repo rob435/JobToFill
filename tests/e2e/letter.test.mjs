@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { PROFILE, SF_HOST, launch, until } from './harness.mjs';
+import { TAILORED_CV as CV } from './mock-ai.mjs';
 
 const CV_LINES = [
   'Ada Lovelace',
@@ -29,26 +30,6 @@ const LETTER = (number) => ({
   ],
   closing: 'Yours sincerely,',
 });
-
-const CV = {
-  name: 'Ada Lovelace',
-  contact: [],
-  sections: [
-    {
-      title: 'Experience',
-      entries: [
-        {
-          heading: 'Analytical Engines Inc',
-          right: '2020 – present',
-          subheading: 'Senior Engineer',
-          bullets: ['Built a trade reconciliation tool in Python that checks 40,000 trades a night'],
-        },
-      ],
-    },
-    { title: 'Skills', lines: [{ label: 'Skills', text: 'Python, SQL, Mathematics' }] },
-  ],
-  changes: ['Experience: “reconciliation tool” → “trade reconciliation tool” to match “reconcile trades”'],
-};
 
 /** An OpenAI-compatible endpoint that answers by prompt type and records every request. */
 function mockAi() {
@@ -258,8 +239,23 @@ test('studio: finds the job, writes a checked letter, attaches it and a tailored
   await apply.close();
 });
 
+// Closing and reopening have to be reproducible in isolation too. If the first test
+// wasn't selected, create the draft through the same Studio workflow with the local provider.
+async function ensureDraft(apply) {
+  const present = async () =>
+    (await globalThis.JTF.store.getLetters()).some((x) => x.pdf && x.text && (x.jobIds || []).includes('R-1234'));
+  if (await h.bg(present)) return;
+  const studio = await h.extPage(`studio/studio.html?tab=${await h.tabId(apply)}`);
+  try {
+    await until(h.bg, present, null, 30000);
+  } finally {
+    await studio.close();
+  }
+}
+
 test('studio: reopening the same application offers the letter already written', async () => {
   const apply = await h.open('letters/apply.html?job=R-1234');
+  await ensureDraft(apply);
   const studio = await h.extPage(`studio/studio.html?tab=${await h.tabId(apply)}`);
   const before = ai.calls.filter((c) => /write job application cover letters/.test(c.json.messages[0].content)).length;
   await until(studio.call, () => !!document.querySelector('#previous'), null, 30000);
@@ -281,6 +277,7 @@ test('studio: reopening the same application offers the letter already written',
 
 test('studio: an edit made just before the studio is closed is kept, and its PDF laid out again next time', async () => {
   const apply = await h.open('letters/apply.html?job=R-1234');
+  await ensureDraft(apply);
   const tabId = await h.tabId(apply);
   const open = async () => {
     const studio = await h.extPage(`studio/studio.html?tab=${tabId}`);
@@ -673,5 +670,51 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
       await api.storage.local.set({ aiKeys: b.keys });
       await store.saveSettings({ ai: b.settings });
     }, before);
+  }
+});
+
+test('studio: an edit made during a slow rewrite wins in both the editor and the saved letter', async () => {
+  const page = await h.open('letters/apply.html?job=R-1234&rewrite=1');
+  const studio = await h.extPage(`studio/studio.html?tab=${await h.tabId(page)}`);
+  const call = studio.call;
+  let release;
+  try {
+    await until(
+      call,
+      () => !!document.querySelector('#previous') || !document.querySelector('#editor').hidden,
+      null,
+      30000,
+    );
+    await call(() =>
+      [...document.querySelectorAll('#previous button')].find((b) => b.textContent === 'Open it')?.click(),
+    );
+    await until(call, () => !document.querySelector('#editor').hidden, null, 30000);
+    const count = () =>
+      ai.calls.filter((c) => /write job application cover letters/.test(c.json.messages?.[0]?.content)).length;
+    const before = count();
+    ai.gate.letter = new Promise((resolve) => (release = resolve));
+    await call(() => document.querySelector('#rewrite').click());
+    await until(async () => count() > before, null, null, 10000);
+    const edit = 'I would like to explain this in person.';
+    await call((text) => {
+      const box = document.querySelector('#body');
+      box.value += '\n\n' + text;
+      box.dispatchEvent(new Event('input'));
+    }, edit);
+    release();
+    await until(call, () => document.querySelector('#stop').hidden, null, 10000);
+    assert.ok((await call(() => document.querySelector('#body').value)).endsWith(edit));
+    await until(
+      h.bg,
+      async (text) =>
+        (await globalThis.JTF.store.getLetters()).some((l) => l.letter.paragraphs.at(-1) === text && !l.pdfStale),
+      edit,
+      10000,
+    );
+  } finally {
+    if (release) release();
+    ai.gate.letter = null;
+    await studio.close();
+    await page.close();
   }
 });

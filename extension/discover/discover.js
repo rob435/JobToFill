@@ -9,6 +9,9 @@
  * Hunter with their key), and with Nylas connected it saves the email to their drafts or sends it, CV attached, only
  * when they press that button for that email.
  */
+import { createDirectoryReader } from './directories.js';
+import { searchFirms, nicheOfTag } from './search.js';
+import { readQuery, rememberSearch, setupSearch, readAvailable } from './search-form.js';
 import {
   $,
   api,
@@ -25,7 +28,6 @@ import {
 const {
   store,
   ai,
-  util,
   letter: L,
   doctext,
   discover: D,
@@ -39,14 +41,16 @@ const {
 
 const PAGE = 25;
 const CHECK_AGE = 12 * 3600e3; // a careers check is reused for half a day
-const LIST_AGE = 24 * 3600e3; // Trackr's and Simplify's lists
-const HN_AGE = 12 * 3600e3;
 const SHOWN_CONTACTS = 3;
 const NO_AI = 'Add an AI key under Settings › Cover letters & AI first.';
 
 const state = {
   firms: [],
   built: '',
+  ycChecks: new Map(), // jobs pages checked on their own, separate from a full careers and contacts check
+  checkingYc: false,
+  portfolioNote: '',
+  listNote: '', // incomplete or stale exclusions mustn't be presented as exhaustive
   listed: null, // Trackr's and Simplify's names and domains together (S.listedSet), for D.onList
   sources: [], // which of the two lists answered: ['Trackr', 'Simplify']
   results: [], // [{ firm, score, reasons, flags, why? }]
@@ -108,118 +112,6 @@ async function loadRegistry() {
   names.replaceChildren(...state.firms.map((f) => el('option', { value: f.name })));
 }
 
-/** One cached list: the stored copy while it is fresh, else fetched again (a failure keeps the old copy, if any). */
-async function cachedList(key, stored, fetchList, maxAge, force) {
-  if (!force && stored && Date.now() - stored.at < maxAge) return stored;
-  const list = await Promise.resolve()
-    .then(fetchList)
-    .catch(() => null);
-  if (list && list.answered) {
-    await store.setDiscoverCache({ [key]: list });
-    return list;
-  }
-  return stored || null;
-}
-
-/**
- * Trackr's and Simplify's company lists (each cached for a day), to leave out the firms every student already
- * applies to. Either one failing just leaves it out. Simplify's lists are tech (its finance names are Trackr's too)
- * and some 25 MB between them, so they are only fetched for a search that takes in tech firms; any other search
- * uses the copy kept, however old.
- */
-async function loadLists(force, { tech = true } = {}) {
-  const cache = await store.getDiscoverCache();
-  const [trackr, simplify] = await Promise.all([
-    cachedList('trackr', cache.trackr, () => D.trackrCompanies({ fetch: fetchFn }), LIST_AGE, force),
-    tech
-      ? cachedList(
-          'listed',
-          cache.listed,
-          () => S.simplifyListings({ fetch: fetchFn, now: Date.now() }),
-          LIST_AGE,
-          force,
-        )
-      : cache.listed,
-  ]);
-  const lists = [trackr, simplify].filter(Boolean);
-  state.sources = [trackr && 'Trackr', simplify && 'Simplify'].filter(Boolean);
-  state.listed = lists.length ? S.listedSet(...lists) : null;
-}
-
-/** This month's Hacker News "Who is hiring" posts (cached for 12 hours). */
-async function loadHn() {
-  const cache = (await store.getDiscoverCache()).hn;
-  if (cache && Date.now() - cache.at < HN_AGE) return cache;
-  const hn = await S.hnHiring({ fetch: fetchFn, now: Date.now(), cache });
-  if (hn && hn.answered) await store.setDiscoverCache({ hn });
-  return hn && hn.answered ? hn : cache || hn;
-}
-
-/* ---------------------------------------------------------------- search */
-
-function readQuery() {
-  const niches = [...document.querySelectorAll('#niches input:checked')].map((i) => i.value);
-  const seedNames = $('#seeds')
-    .value.split(/[,;\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return {
-    niches,
-    place: $('#place').value,
-    size: $('#size').value,
-    text: $('#text').value.trim(),
-    hideTrackr: $('#hide-trackr').checked,
-    hn: $('#use-hn').checked,
-    seedNames,
-    seeds: seedNames.map((n) => D.lookup(state.firms, n)).filter(Boolean),
-  };
-}
-
-const LAST_SEARCH = 'jobtofill-discover-search';
-
-/** The search form as it was last searched, kept in this browser so the page opens on the same firms. */
-function rememberSearch() {
-  const q = {
-    niches: [...document.querySelectorAll('#niches input:checked')].map((i) => i.value),
-    place: $('#place').value,
-    size: $('#size').value,
-    seeds: $('#seeds').value,
-    text: $('#text').value,
-    hideTrackr: $('#hide-trackr').checked,
-    hn: $('#use-hn').checked,
-  };
-  try {
-    localStorage.setItem(LAST_SEARCH, JSON.stringify(q));
-  } catch (err) {
-    // Storage off: the page just opens on the defaults next time.
-  }
-}
-
-/** The last search put back in the form; true when there was one. */
-function restoreSearch() {
-  let q;
-  try {
-    q = JSON.parse(localStorage.getItem(LAST_SEARCH) || 'null');
-  } catch (err) {
-    return false;
-  }
-  if (!q || typeof q !== 'object') return false;
-  if (Array.isArray(q.niches))
-    for (const box of document.querySelectorAll('#niches input')) box.checked = q.niches.includes(box.value);
-  const set = (sel, v) => {
-    const box = $(sel);
-    if (typeof v === 'string' && (box.tagName !== 'SELECT' || [...box.options].some((o) => o.value === v)))
-      box.value = v;
-  };
-  set('#place', q.place);
-  set('#size', q.size);
-  set('#seeds', q.seeds);
-  set('#text', q.text);
-  if (typeof q.hideTrackr === 'boolean') $('#hide-trackr').checked = q.hideTrackr;
-  if (typeof q.hn === 'boolean') $('#use-hn').checked = q.hn;
-  return true;
-}
-
 function status(text, error) {
   $('#status').textContent = text;
   $('#status').classList.toggle('error', !!error);
@@ -227,192 +119,54 @@ function status(text, error) {
 
 /** "Trackr and Simplify list 1,234 names; those are left out." */
 function listedNote(q) {
+  if (state.listNote) return ` Coverage may be incomplete (${state.listNote}).`;
   if (!state.listed || !q.hideTrackr || !state.sources.length) return '';
   const who = state.sources.join(' and ');
   const n = (state.listed.names || []).length.toLocaleString('en-GB');
   return ` ${who} ${state.sources.length > 1 ? 'list' : 'lists'} ${n} ${n === '1' ? 'name' : 'names'}; those are left out.`;
 }
 
+const readDirectories = createDirectoryReader({ store, fetch: fetchFn });
+
 async function search(event, { quiet = false } = {}) {
   if (event) event.preventDefault();
-  // The search the page opens on (the last one) never asks the AI: that takes a press.
+  if ($('#search').disabled) return;
+  // Firefox consent has to come directly from the click. Restoring a previous search never asks the AI.
   const useAi = !quiet && $('#use-ai').checked && !$('#use-ai').disabled;
-  if (!quiet) rememberSearch();
-  // Firefox asks before page text goes to the AI provider; the request must come straight from the click.
   const consent = useAi ? requestAiConsent() : Promise.resolve(true);
-  const q = readQuery();
-  // No kind of firm chosen takes in tech firms too.
-  const tech = !q.niches.length || D.wantsTech(q.niches);
-  $('#search').disabled = true;
+  if (!quiet) rememberSearch();
+  const q = readQuery(state.firms);
+  $('#search').disabled = $('#explore-tech').disabled = true;
   try {
-    status('Checking which firms Trackr and Simplify list…');
-    await loadLists(false, { tech }).catch(() => null);
-    const results = D.search(state.firms, q, { trackr: state.listed });
-    // Firms sharing Wikipedia categories with the ones you named ("Tiger Cub firms").
-    const seedTitles = q.seeds.map((s) => s.wiki).filter(Boolean);
-    if (seedTitles.length || q.seedNames.length) {
-      status('Looking for similar firms on Wikipedia…');
-      for (const name of q.seedNames.filter((n) => !D.lookup(state.firms, n) || !D.lookup(state.firms, n).wiki)) {
-        const w = await D.wikiFind(name, { fetch: fetchFn }).catch(() => null);
-        if (w) seedTitles.push(w.title);
-      }
-      const similar = await D.wikiSimilar(seedTitles, { fetch: fetchFn }).catch(() => []);
-      mergeWiki(results, similar, q);
-    }
-    state.results = results;
-    state.leftOut = q.hideTrackr;
-    state.shown = PAGE;
-    let hnNote = '';
-    // A finance-only search shows no posts (hnFits), so they aren't fetched for one.
-    if (q.hn && !tech) hnNote = ' Hacker News posts are tech: tick a Tech kind of firm to see them.';
-    else if (q.hn) {
-      status('Reading Hacker News’ “Who is hiring”…');
-      try {
-        const hn = await addHn(q);
-        hnNote = !hn.answered
-          ? ' Hacker News didn’t answer.'
-          : hn.count
-            ? ` ${plural(hn.count, 'Hacker News post')} among them.`
-            : ' No Hacker News post fits this search.';
-      } catch (err) {
-        hnNote = ` Hacker News didn’t answer (${errorText(err)}).`;
-      }
-    }
+    status('Checking public lists…');
+    const directories = await readAvailable(readDirectories, q);
+    const { portfolio, sources, listed, listNote } = directories;
+    const { results, note } = searchFirms(state.firms, q, directories);
+    // Keep the old cards and their actions consistent until every selected source has answered or been skipped.
+    Object.assign(state, { sources, listed, listNote, results, leftOut: q.hideTrackr, shown: PAGE });
+    state.picked.clear();
+    renderRejected([]);
+    $('#portfolio-tools').hidden = !portfolio;
+    $('#portfolio-filter').value = '';
+    state.portfolioNote = portfolio
+      ? [
+          plural(results.filter((r) => outsideRegistry(r.firm)).length, 'firm') + ' beyond the registry.',
+          portfolio.note,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : '';
     renderResults();
-    const count = state.results.length;
-    status(`${count ? `${plural(count, 'firm')} match.` : 'No firms match.'}${hnNote}${listedNote(q)}`);
+    const count = results.length;
+    status((count ? plural(count, 'firm') + ' match.' : 'No firms match.') + note + listedNote(q));
     topUp();
     renderHome();
     if (useAi) await askAi(q, await consent);
   } catch (err) {
     status(errorText(err), true);
   } finally {
-    $('#search').disabled = false;
+    $('#search').disabled = $('#explore-tech').disabled = false;
   }
-}
-
-/** Wikipedia neighbours: registry firms get a reason and a boost; others join as Wikipedia-only firms. */
-function mergeWiki(results, similar, q) {
-  const byId = new Map(results.map((r) => [r.firm.id, r]));
-  for (const s of similar) {
-    if (s.shared.length < 1) continue;
-    // Only neighbours in a category of the kind of firm asked for ("Hedge fund firms in…" for hedge funds).
-    const kinds = q.niches.map((n) => D.NICHES[n] && D.NICHES[n].wiki).filter(Boolean);
-    if (kinds.length && !s.shared.some((c) => kinds.some((re) => re.test(c)))) continue;
-    const reason = `Shares ${s.shared.length > 1 ? `${s.shared.length} Wikipedia categories` : `“${s.shared[0]}”`} with the firms you named`;
-    const known =
-      state.firms.find((f) => f.wiki === s.title.replace(/ /g, '_') || f.wiki === s.title) ||
-      D.lookup(state.firms, s.title);
-    if (known) {
-      const r = byId.get(known.id);
-      if (r) {
-        r.score += 0.15 * s.shared.length;
-        r.reasons.unshift(reason);
-      }
-      continue;
-    }
-    const firm = {
-      id: s.qid ? 'wd:' + s.qid : 'w:' + s.title,
-      name: s.title.replace(/\s*\([^)]*\)$/, ''),
-      aliases: [],
-      domain: '',
-      site: '',
-      cities: [],
-      country: '',
-      employees: null,
-      aum: null,
-      funds: null,
-      crd: null,
-      wiki: s.title,
-      qid: s.qid,
-      tags: [],
-      source: 'wikipedia',
-    };
-    const st = D.standing(firm, { trackr: state.listed });
-    if (q.hideTrackr && st.onTrackr) continue;
-    const r = {
-      firm,
-      score: 0.3 + 0.1 * s.shared.length,
-      reasons: [reason, ...st.reasons],
-      flags: { onTrackr: st.onTrackr, similar: true },
-    };
-    results.push(r);
-    byId.set(firm.id, r);
-  }
-  results.sort((a, b) => b.score - a.score);
-}
-
-/** Put extra results among the others, one every `every` places from the top, so both kinds show on the first page. */
-function interleave(results, extra, every = 3) {
-  extra.forEach((r, i) => results.splice(Math.min(i * every, results.length), 0, r));
-}
-
-const isTech = (niche) => !!D.NICHES[niche] && D.NICHES[niche].group === 'tech';
-/** The kind of firm a registry tag stands for ("hedge" → Hedge funds, "yc" → Backed startups), or null. */
-const nicheOfTag = (tag) => Object.values(D.NICHES).find((n) => (n.tags || []).includes(tag)) || null;
-
-/** Is the firm in the place asked for? D.placeMatch where the registry's fields are, by its words otherwise. */
-function placeFits(firm, place) {
-  if (!place || place === 'any') return true;
-  const located = (firm.cities || []).length > 0 || !!firm.country;
-  // A post that says nothing about where is worth a look from anywhere; "Remote" ones too.
-  if (place === 'remote') return !!firm.remote || !located;
-  if (!located) return false;
-  const p = D.PLACES[place] || {};
-  const cities = (firm.cities || []).map((c) => util.normalize(c));
-  // A post's country is its first location's ("NY, SF, London, UK & Toronto" → US), so a city named is enough.
-  if (firm.source === 'hn' && p.cities && cities.some((c) => p.cities.includes(c))) return true;
-  if (D.placeMatch) return D.placeMatch({ cities: [], country: '', ...firm }, place);
-  if (p.cities) return cities.some((c) => p.cities.includes(c));
-  if (p.countries) return p.countries.includes(firm.country);
-  return !p.country || firm.country === p.country;
-}
-
-/**
- * Does a Hacker News post's firm fit the search? Only for tech kinds of firm (or none chosen): a finance-only search
- * shows no posts. A post tagged with what it does must share a tag with the tech kinds chosen; an untagged one fits.
- */
-function hnFits(firm, q) {
-  const tech = q.niches.filter(isTech);
-  if (q.niches.length && !tech.length) return false;
-  // A post says only "tech" (S.hnFirm); one tagged with a kind of its own must be a kind asked for.
-  const tags = new Set(tech.flatMap((n) => D.NICHES[n].tags || [n]));
-  const own = (firm.tags || []).filter(nicheOfTag);
-  if (tags.size && own.length && !own.some((t) => tags.has(t))) return false;
-  if (q.text && !D.normName(firm.name).includes(D.normName(q.text))) return false;
-  return placeFits(firm, q.place);
-}
-
-/**
- * The Hacker News posts that fit the search, as result cards among the registry's (a firm in both gets the post).
- * → { count: the cards with a post, answered: whether Hacker News (or the copy kept) answered at all }
- */
-async function addHn(q) {
-  const hn = await loadHn();
-  const byDomain = new Map(state.results.filter((r) => r.firm.domain).map((r) => [r.firm.domain, r]));
-  const byName = new Map(state.results.map((r) => [D.normName(r.firm.name), r]));
-  const extra = [];
-  const seen = new Set();
-  for (const post of (hn && hn.posts) || []) {
-    const firm = S.hnFirm(post);
-    if (!firm || !firm.name || seen.has(firm.id) || !hnFits(firm, q)) continue;
-    seen.add(firm.id);
-    const known = (firm.domain && byDomain.get(firm.domain)) || byName.get(D.normName(firm.name));
-    if (known) {
-      // The registry's firm, with what the post adds (its boards, the address to write to).
-      const { id, name, aliases, crd, wiki, qid, aum, employees } = known.firm;
-      known.firm = { ...firm, ...known.firm, id, name, aliases, crd, wiki, qid, aum, employees, hn: firm.hn };
-      for (const k of ['boards', 'pages']) known.firm[k] = [...(known.firm[k] || []), ...(firm[k] || [])];
-      known.flags = { ...known.flags, hn: true };
-      continue;
-    }
-    const st = D.standing(firm, { trackr: state.listed });
-    if (q.hideTrackr && st.onTrackr) continue;
-    extra.push({ firm, score: 0.9, reasons: st.reasons, flags: { onTrackr: st.onTrackr, hn: true } });
-  }
-  interleave(state.results, extra, 2);
-  // hnHiring() never throws: a failure is a result with nothing answered.
-  return { count: state.results.filter((r) => r.flags && r.flags.hn).length, answered: !!(hn && hn.answered) };
 }
 
 /** The angles a thorough search asks the AI from, each a round of ideas of its own. */
@@ -516,10 +270,26 @@ function nowAt(firm) {
 }
 
 /** The firm's careers pages and job boards, then who to email there; both kept for half a day. */
-async function checkFirm(firm, { force } = {}) {
+const pendingChecks = new Map();
+async function checkFirm(firm, options = {}) {
+  // Watch and Check can be clicked together. A watch needs the same boards and baseline as the running check.
+  const pending = pendingChecks.get(firm.id);
+  if (pending) {
+    const result = await pending;
+    if (checkedFor(firm)) return result;
+  }
+  const task = readFirm(firm, options);
+  pendingChecks.set(firm.id, task);
+  try {
+    return await task;
+  } finally {
+    if (pendingChecks.get(firm.id) === task) pendingChecks.delete(firm.id);
+  }
+}
+
+async function readFirm(firm, { force } = {}) {
   const cached = state.checks[firm.id];
-  if (!force && cached && !cached.bundled && Date.now() - cached.at < CHECK_AGE && state.contacts[firm.id])
-    return cached.result;
+  if (!force && checkedFor(firm) && Date.now() - cached.at < CHECK_AGE && state.contacts[firm.id]) return cached.result;
   if (state.running.has(firm.id)) return null;
   state.running.add(firm.id);
   rerender(firm.id);
@@ -542,14 +312,17 @@ async function checkFirm(firm, { force } = {}) {
       status: 'unreachable',
     }));
     state.contacts[firm.id] = { at, result: contacts };
-    await store.setDiscoverCache({
-      careers: { [firm.id]: state.checks[firm.id] },
-      contacts: { [firm.id]: state.contacts[firm.id] },
-    });
+    await store
+      .setDiscoverCache({
+        careers: { [firm.id]: state.checks[firm.id] },
+        contacts: { [firm.id]: state.contacts[firm.id] },
+      })
+      .catch(() => null);
     return result;
   } finally {
     state.running.delete(firm.id);
     rerender(firm.id);
+    if (firm.ycJobs) boardSummary();
   }
 }
 
@@ -614,6 +387,11 @@ function adoptPre() {
 /** Has the firm been checked on this computer (not only ahead of time, in data/checks.json)? */
 const checkedHere = (id) => !!state.checks[id] && !state.checks[id].bundled;
 
+/** A check made before the portfolio search may have missed the firm's YC board. */
+const checkedFor = (firm) =>
+  checkedHere(firm.id) &&
+  (!firm.ycJobs || state.checks[firm.id].result.boards?.some((b) => b.ats === 'yc' && b.url === firm.ycJobs));
+
 /** A thorough search reads a careers page the rules made nothing of, once the check is done (consent from the click). */
 async function checkAndRead(firm, options, consent) {
   const result = await checkFirm(firm, options);
@@ -629,7 +407,7 @@ const THOROUGH_READ =
 async function checkTop() {
   const list = visible()
     .slice(0, 10)
-    .filter((r) => !checkedHere(r.firm.id));
+    .filter((r) => !checkedFor(r.firm));
   const read = thorough();
   const consent = read ? requestAiConsent() : null;
   const button = $('#check-top');
@@ -1269,19 +1047,107 @@ function outreachPill(rec) {
 
 /* ------------------------------------------------------------ rendering */
 
+// A full check includes the YC page and takes precedence over a previous quick look.
+function ycCheck(firm) {
+  if (!firm.ycJobs) return null;
+  const cached = state.ycChecks.get(firm.ycJobs);
+  const full = state.checks[firm.id];
+  if (checkedFor(firm) && full.at >= (cached?.checkedAt || 0) && Date.now() - full.at < CHECK_AGE) {
+    if (full.result.ycUnavailable || full.result.status === 'unread') {
+      if (cached?.roles.length && Date.now() - cached.checkedAt < CHECK_AGE) return cached;
+      return { full: true, roles: [], status: 'unread' };
+    }
+    return { full: true, roles: full.result.roles.filter((job) => job.ats === 'yc'), status: full.result.status };
+  }
+  if (!cached || Date.now() - cached.checkedAt >= CHECK_AGE) return null;
+  return cached;
+}
+
+/** One batch checks only known YC links. It asks neither a search engine nor the AI for anything. */
+async function checkYcBoards() {
+  if (state.checkingYc) return;
+  const firms = boardCandidates()
+    .filter((f) => !ycCheck(f))
+    .slice(0, 10);
+  if (!firms.length) return;
+  const button = $('#check-yc');
+  state.checkingYc = button.disabled = true;
+  let done = 0;
+  button.textContent = `Checking 0 of ${firms.length}…`;
+  try {
+    await D.pool(firms, 2, async (firm) => {
+      const boards = firm.boards.filter((b) => b.ats === 'yc' && b.url === firm.ycJobs);
+      if (!boards.length) return;
+      const result = await D.check({ firm, boards }, { fetch: fetchFn });
+      state.ycChecks.set(firm.ycJobs, result);
+      button.textContent = `Checking ${++done} of ${firms.length}…`;
+    });
+  } finally {
+    state.checkingYc = false;
+    renderResults();
+  }
+}
+
+function boardCandidates() {
+  return visible({ forYc: true })
+    .map((r) => r.firm)
+    .filter((f) => f.ycJobs);
+}
+
+/** Report ready roles and failures separately from investor listings. */
+function boardSummary() {
+  if ($('#portfolio-tools').hidden || state.checkingYc) return;
+  const button = $('#check-yc');
+  const candidates = boardCandidates();
+  const results = candidates.map(ycCheck).filter(Boolean);
+  const pending = candidates.length - results.length;
+  const hits = results.reduce((n, r) => n + r.roles.length, 0);
+  const missed = results.filter((r) => ['unreachable', 'unread'].includes(r.status)).length;
+  button.hidden = !pending;
+  button.disabled = false;
+  button.textContent = `Check ${results.length ? 'next ' : ''}${plural(Math.min(pending, 10), 'YC board')}`;
+  $('#portfolio-note').textContent = [
+    state.portfolioNote,
+    results.length && `${plural(hits, 'student or graduate role')} across ${plural(results.length, 'YC board')}.`,
+    missed && `${missed} couldn’t be read.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+const outsideRegistry = (firm) => firm.source === 'yc' || firm.source === 'seedcamp';
+const priority = (firm) => firm.tags.filter((t) => ['ai', 'fintech', 'defence'].includes(t)).length;
+
+/** These choices narrow the same list used for watching, writing and exporting. */
+function portfolioMatch(firm, filter) {
+  if (filter === 'new') return outsideRegistry(firm);
+  if (filter === 'yc') return !!firm.ycJobs;
+  if (filter === 'roles') return !!ycCheck(firm)?.roles.length;
+  if (filter === 'seedcamp') return !!firm.seedcamp;
+  if (filter === 'small') return !!(firm.ycJobs || firm.seedcamp) && firm.employees > 0 && firm.employees < 15;
+  return true;
+}
+
 /** The results as shown: only those with something open when asked, best way in first when asked. */
-function visible() {
+function visible({ forYc = false } = {}) {
   const written = writtenIndex();
   const hide = $('#hide-written').checked;
   let list = state.results;
   if (hide) list = list.filter((r) => !writtenTo(r.firm, written));
-  state.hidden = state.results.length - list.length;
-  if ($('#only-open').checked) list = list.filter((r) => hasOpen((state.checks[r.firm.id] || {}).result));
+  if (!forYc) state.hidden = state.results.length - list.length;
+  const portfolio = $('#portfolio-filter').value;
+  if (portfolio && !(forYc && portfolio === 'roles')) list = list.filter((r) => portfolioMatch(r.firm, portfolio));
+  if (!forYc && $('#only-open').checked)
+    list = list.filter((r) => hasOpen((state.checks[r.firm.id] || {}).result) || ycCheck(r.firm)?.roles.length);
   if ($('#only-contact').checked) list = list.filter((r) => reachable(r.firm).length);
   // A firm whose site showed nothing (no careers page, no board, no address) goes after the rest, in the search's
   // order: it's still a real firm (the web search may find someone), just not the first to write to.
   const empty = (r) => wayOf(r.firm) === WAYS.length - 1;
-  list = [...list.filter((r) => !empty(r)), ...list.filter(empty)];
+  const useful = [];
+  const quiet = [];
+  for (const r of list) (empty(r) ? quiet : useful).push(r);
+  list = [...useful, ...quiet];
+  if ($('#sort-tech').checked) list.sort((a, b) => priority(b.firm) - priority(a.firm));
   if (!$('#sort-way').checked) return list;
   // Checked firms by their way in (the search's order within each), unchecked ones after.
   return list
@@ -1309,7 +1175,11 @@ const link = (href, text, props) => el('a', { href, target: '_blank', rel: 'noop
 /** What kind of firm it is, then what vouches for it, as one quiet line under its name. */
 function badges(firm, flags) {
   // Not the kind a badge of its own says ("Backed startups (Y Combinator)" beside "Y Combinator W25").
-  const out = [...new Set((firm.tags || []).filter((t) => !(firm.yc && t === 'yc')).map(nicheOfTag))]
+  const out = [
+    ...new Set(
+      (firm.tags || []).filter((t) => !(firm.yc && t === 'yc') && !(firm.seedcamp && t === 'seedcamp')).map(nicheOfTag),
+    ),
+  ]
     .filter(Boolean)
     .slice(0, 3)
     .map((niche) => el('span', { className: 'pill', textContent: niche.label }));
@@ -1319,6 +1189,20 @@ function badges(firm, flags) {
     out.push(
       link(`https://en.wikipedia.org/wiki/${encodeURIComponent(firm.wiki.replace(/ /g, '_'))}`, 'Wikipedia', {
         className: 'pill',
+      }),
+    );
+  if (firm.ycJobs && aiReady())
+    out.push(
+      link(firm.ycJobs, 'Jobs on YC ↗', {
+        className: 'pill ok',
+        title: 'On the YC hiring list. Check the roles and locations on the board.',
+      }),
+    );
+  if (firm.seedcamp)
+    out.push(
+      link(S.SEEDCAMP + '#:~:text=' + encodeURIComponent(firm.name), 'Seedcamp ' + firm.seedcamp + ' ↗', {
+        className: 'pill',
+        title: 'Year of investment, as listed by Seedcamp',
       }),
     );
   if (firm.hn && firm.hn.url)
@@ -1335,7 +1219,12 @@ function badges(firm, flags) {
   const lists = state.sources.join(' or ') || 'Trackr or Simplify';
   if (flags && flags.onTrackr) out.push(el('span', { className: 'pill warn', textContent: `On ${lists}` }));
   else if (state.listed && !state.leftOut)
-    out.push(el('span', { className: 'pill ok', textContent: `Not on ${lists}` }));
+    out.push(
+      el('span', {
+        className: 'pill ok',
+        textContent: state.listNote ? 'No match in available lists' : `Not on ${lists}`,
+      }),
+    );
   return el('div', { className: 'badges' }, out);
 }
 
@@ -1380,6 +1269,7 @@ const STATUS_TEXT = {
   // Many small funds have no careers page at all and hire from speculative CVs.
   none: ['warn', 'No careers page: try a speculative application'],
   blocked: ['warn', 'The site turns robots away: open it yourself'],
+  unread: ['warn', 'Couldn’t read the YC jobs page. Open it to check.'],
   unreachable: ['bad', 'Site didn’t load'],
 };
 
@@ -1389,17 +1279,21 @@ function rolesList(roles, freshKeys) {
   return el(
     'ul',
     { className: 'roles' },
-    roles
-      .slice(0, 12)
-      .map((r) =>
-        el(
-          'li',
-          { className: freshKeys && freshKeys.has(D.itemKey(r)) ? 'new' : '' },
-          el('span', { className: 'pill ok', textContent: KIND[r.kind] || 'Role' }),
-          link(r.url, r.title),
-          r.location ? el('span', { className: 'where', textContent: r.location }) : null,
-        ),
+    roles.slice(0, 12).map((r) =>
+      el(
+        'li',
+        { className: freshKeys && freshKeys.has(D.itemKey(r)) ? 'new' : '' },
+        el('span', {
+          className: 'pill ok',
+          textContent:
+            r.ats === 'yc' && r.kind === 'graduate' && r.type === 'Any (new grads ok)'
+              ? 'New grads welcome'
+              : KIND[r.kind] || 'Role',
+        }),
+        link(r.url, r.title),
+        r.location ? el('span', { className: 'where', textContent: r.location }) : null,
       ),
+    ),
     roles.length > 12 ? el('li', { className: 'muted small', textContent: `…and ${roles.length - 12} more` }) : null,
   );
 }
@@ -2590,6 +2484,7 @@ function shortUrl(u) {
 
 /** A firm card's one big button: put it in the review queue, or say where it is. */
 function writeButton(firm) {
+  if (firm.ycJobs && !aiReady()) return link(firm.ycJobs, 'Jobs on YC ↗', { className: 'button primary' });
   const item = review.items.find((i) => i.id === firm.id);
   const rec = state.outreach[firm.id];
   const written = (rec && (rec.status !== 'drafted' || !!rec.sending)) || writtenTo(firm);
@@ -2613,6 +2508,19 @@ function writeButton(firm) {
 /** A row's middle column: the best way in and the first person to write to, from whatever check there is. */
 function glanceView(firm) {
   const way = wayOf(firm);
+  const yc = ycCheck(firm);
+  if (yc && !yc.full) {
+    const note = yc.roles.length
+      ? plural(yc.roles.length, 'student or graduate role') + ' on YC'
+      : yc.status === 'unreachable'
+        ? 'Couldn’t read YC. Open the board to check.'
+        : 'No student roles found on YC';
+    return el(
+      'div',
+      { className: 'glance' },
+      el('span', { className: yc.roles.length ? 'pill ok' : 'muted', textContent: note }),
+    );
+  }
   if (way == null) return el('div', { className: 'glance none', textContent: 'Not checked yet' });
   const first = reachable(firm)[0];
   return el(
@@ -2680,6 +2588,7 @@ const SAID_ALREADY =
 function firmCard(r) {
   const { firm } = r;
   const check = state.checks[firm.id];
+  const yc = ycCheck(firm);
   const running = state.running.has(firm.id);
   const researching = state.researching.has(firm.id);
   const watched = state.watch.some((w) => w.id === firm.id);
@@ -2692,7 +2601,7 @@ function firmCard(r) {
     'li',
     {
       className: 'firm' + (picked ? ' picked' : ''),
-      dataset: { id: firm.id, open: String(hasOpen(check && check.result)) },
+      dataset: { id: firm.id, open: String(!!yc?.roles.length || hasOpen(check && check.result)) },
     },
     el('input', {
       type: 'checkbox',
@@ -2716,6 +2625,7 @@ function firmCard(r) {
     el('div', { className: 'firm-way' }, glanceView(firm)),
     el('div', { className: 'firm-cta' }, writeButton(firm), outreachPill(state.outreach[firm.id])),
     firm.hn ? hnView(firm.hn) : null,
+    yc && !yc.full && yc.roles.length ? el('div', { className: 'yc-post' }, rolesList(yc.roles)) : null,
     el(
       'div',
       { className: 'firm-actions' },
@@ -2807,6 +2717,7 @@ function firmCard(r) {
 function renderResults() {
   const list = visible();
   $('#results-card').hidden = false;
+  boardSummary();
   $('#results-empty').hidden = true;
   $('#results-title').textContent = plural(list.length, 'firm');
   const ready = list.filter((r) => reachable(r.firm).length).length;
@@ -2822,9 +2733,13 @@ function renderResults() {
     ? 'No firm checked so far has anything open. Check more firms (“Check careers & contacts”, “Check the top 10”), or untick “Only firms with something open”.'
     : $('#only-contact').checked
       ? 'No firm here has an address yet. Untick “Only firms with someone to write to”, or press Write to them: your AI looks for people.'
-      : state.hidden && !list.length
-        ? 'You’ve written to every firm that matches. Untick “Hide firms I’ve written to” to see them.'
-        : 'No firms match. Try “Anywhere”, any size, more kinds of firm, or fewer words in “Name contains”.';
+      : $('#portfolio-filter').value === 'roles'
+        ? 'No YC roles found yet. Check more boards or choose “All matching firms”.'
+        : $('#portfolio-filter').value
+          ? 'No matching firms here. Choose “All matching firms” or try “Anywhere” for firms without a listed city.'
+          : state.hidden && !list.length
+            ? 'You’ve written to every firm that matches. Untick “Hide firms I’ve written to” to see them.'
+            : 'No firms match. Try “Anywhere”, any size, more kinds of firm, or fewer words in “Name contains”.';
   $('#results').replaceChildren(
     ...(list.length ? list.slice(0, state.shown).map(firmCard) : [el('li', { className: 'muted', textContent: none })]),
   );
@@ -2884,6 +2799,10 @@ function exportResults() {
       'Guessed',
       'Outreach',
       'Source',
+      'YC jobs',
+      'YC roles for students and graduates',
+      'Seedcamp investment year',
+      'What they do',
     ],
   ];
   for (const r of visible()) {
@@ -2901,6 +2820,10 @@ function exportResults() {
       p.address ? (p.guessed ? 'yes' : 'no') : '',
       rec ? OUTREACH_TEXT[rec.status] : '',
       r.flags && r.flags.hn ? 'Hacker News' : r.flags && r.flags.ai ? 'AI idea' : r.firm.source || 'Registry',
+      r.firm.ycJobs || '',
+      (ycCheck(r.firm)?.roles || []).map((j) => j.title + ' ' + j.url).join(' | '),
+      r.firm.seedcamp || '',
+      r.firm.about || '',
     ]);
   }
   saveCsv(rows, 'firms');
@@ -3550,7 +3473,7 @@ function outreachTimer(list) {
 async function watchFirm(firm) {
   // Its roles as its site lists them today are the baseline: one checked only ahead of time lists none, so every role
   // open now would come up as new.
-  const result = checkedHere(firm.id) ? state.checks[firm.id].result : await checkFirm(firm);
+  const result = pendingChecks.has(firm.id) || !checkedFor(firm) ? await checkFirm(firm) : state.checks[firm.id].result;
   const entry = {
     id: firm.id,
     firm,
@@ -6399,7 +6322,7 @@ async function loadReview(alerts) {
       keep: !!a.keep,
       at: 0,
     }));
-  if (cache.queue) {
+  if (Array.isArray(cache.queue?.items)) {
     // Nothing runs when the page opens, whatever the queue was saved as (one saved by an older version too).
     review.items = cache.queue.items.filter((i) => i && i.id && i.firm).map(kept);
     review.at = Math.max(0, Math.min(cache.queue.at || 0, review.items.length));
@@ -7197,79 +7120,20 @@ function buildFinderBox() {
 
 /* ------------------------------------------------------------------ init */
 
-function buildForm() {
-  const groups = D.NICHE_GROUPS || { finance: 'Finance' };
-  const byGroup = new Map(Object.keys(groups).map((g) => [g, []]));
-  for (const [id, n] of Object.entries(D.NICHES)) {
-    const g = n.group || 'finance';
-    if (!byGroup.has(g)) byGroup.set(g, []);
-    byGroup
-      .get(g)
-      .push(
-        el(
-          'label',
-          { className: 'chip' },
-          el('input', { type: 'checkbox', value: id, checked: id === 'hedge' }),
-          n.label,
-        ),
-      );
-  }
-  // Each group's kinds ticked or unticked at once ("All" the finance kinds, "None" of the tech ones).
-  const setAll = (root, on) => {
-    for (const box of root.querySelectorAll('input[type="checkbox"]')) box.checked = on;
-  };
-  $('#niches').replaceChildren(
-    ...[...byGroup]
-      .filter(([, chips]) => chips.length)
-      .map(([g, chips]) => {
-        const group = el(
-          'div',
-          { className: 'niche-group', dataset: { group: g }, attrs: { role: 'group', 'aria-label': groups[g] || g } },
-          el(
-            'div',
-            { className: 'niche-title' },
-            el('span', { className: 'niche-head', textContent: groups[g] || g }),
-            el('button', {
-              className: 'link small niche-all',
-              type: 'button',
-              textContent: 'All',
-              attrs: { 'aria-label': `All ${groups[g] || g} kinds` },
-              onclick: () => setAll(group, true),
-            }),
-            el('button', {
-              className: 'link small niche-none',
-              type: 'button',
-              textContent: 'None',
-              attrs: { 'aria-label': `No ${groups[g] || g} kinds` },
-              onclick: () => setAll(group, false),
-            }),
-          ),
-          el('div', { className: 'chips' }, chips),
-        );
-        return group;
-      }),
-  );
-  $('#niche-all').onclick = () => setAll($('#niches'), true);
-  $('#niche-none').onclick = () => setAll($('#niches'), false);
-  $('#place').replaceChildren(
-    ...Object.entries(D.PLACES).map(([id, p]) => el('option', { value: id, textContent: p.label })),
-  );
-  $('#place').value = 'london';
-  $('#size').replaceChildren(
-    ...Object.entries(D.SIZES).map(([id, s]) => el('option', { value: id, textContent: s.label })),
-  );
-  $('#size').value = 'small';
-}
-
 async function start() {
-  buildForm();
   // The sticky search form and queue sit just under the bar, which wraps to two lines on a narrower window.
   const bar = $('.topbar');
   const fit = () => document.documentElement.style.setProperty('--bar', `${bar.offsetHeight}px`);
   if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(bar);
   fit();
-  const searched = restoreSearch();
-  $('#query').addEventListener('submit', search);
+  const searched = setupSearch(search);
+  $('#check-yc').addEventListener('click', checkYcBoards);
+  $('#portfolio-filter').addEventListener('change', () => {
+    state.picked.clear();
+    state.shown = PAGE;
+    renderResults();
+  });
+  $('#sort-tech').addEventListener('change', renderResults);
   $('#more').addEventListener('click', () => ((state.shown += PAGE), renderResults()));
   $('#only-open').addEventListener('change', renderResults);
   $('#only-contact').addEventListener('change', renderResults);

@@ -454,46 +454,84 @@
     });
   }
 
-  /**
-   * "What year of study are you in?", worked out from the course you are on (the first education
-   * entry that hasn't ended, else the first one): "3rd year", plus the words lists use for it
-   * ("Final year", "Penultimate year", "Junior"). Null before the course starts.
-   */
-  function studyYear(p, today) {
+  // Compare courses by month. For entries with years only, assume a September start and June finish.
+  function entryPeriod(e, today, startMonth, endMonth) {
     const now = today || new Date();
     const nowM = now.getFullYear() * 12 + now.getMonth();
     const month = (d, typical) => (d ? d.year * 12 + (d.month || typical) - 1 : null);
-    const list = (p.education || []).map((e) => ({
-      start: month(U.parseDate(e.startDate), 9),
-      end: month(U.parseDate(e.endDate), 6),
-    }));
-    const e = list.find((x) => x.end != null && x.end >= nowM) || list[0];
-    if (!e || e.start == null || e.end == null || nowM < e.start) return null;
-    if (nowM > e.end)
+    const start = month(U.parseDate(e.startDate), startMonth);
+    const end = month(U.parseDate(e.endDate), endMonth);
+    return { start, end, nowM, active: start != null && start <= nowM && end != null && end >= nowM };
+  }
+  const studyPeriod = (entry, today) => entryPeriod(entry, today, 9, 6);
+  // Employment dates do not follow academic terms. An unspecified month cannot prove a job has ended during this year.
+  const jobPeriod = (entry, today) => entryPeriod(entry, today, 12, 12);
+
+  function degreeCourses(p, ctx) {
+    return (p.education || [])
+      .filter((entry) => entryLevels(entry).some((level) => ['bachelor', 'master', 'doctorate'].includes(level)))
+      .map((entry) => ({ entry, ...studyPeriod(entry, ctx.today) }));
+  }
+
+  function studyStatus(p, ctx) {
+    const courses = degreeCourses(p, ctx);
+    const status = courses.some((x) => x.active)
+      ? /^i am currently undertaking higher education( i e university)?$/
+      : courses.length && courses.every((x) => x.end != null && x.end < x.nowM)
+        ? /^i have graduated from higher education$/
+        : null;
+    const option = status && (ctx.options || []).find((o) => !o.disabled && status.test(U.normalize(o.text)));
+    return option ? val(option.text, { canonical: null }) : null;
+  }
+
+  /** Year of study from the active course, plus the words lists use for it ("Final year", "Junior"). */
+  function studyYear(p, today) {
+    const list = (p.education || []).map((e) => ({ degree: e.degree, ...studyPeriod(e, today) }));
+    const e = list.find((x) => x.active) || list[0];
+    if (!e || e.start == null || e.end == null || e.nowM < e.start) return null;
+    if (e.nowM > e.end)
       return val('Graduated', { candidates: ['Graduated', 'I have graduated', 'Already graduated', 'Alumni'] });
     const total = Math.max(1, Math.round((e.end - e.start) / 12));
-    const year = Math.min(total, Math.floor((nowM - e.start) / 12) + 1);
+    const year = Math.min(total, Math.floor((e.nowM - e.start) / 12) + 1);
     const n = `${year}${SUFFIX(year)}`;
     const word = ORDINALS[year - 1] || n;
     const extra = [];
-    const deg = JTF.matcher ? JTF.matcher.degreeGroup(U.normalize(((p.education || [])[0] || {}).degree || '')) : null;
+    const deg = JTF.matcher ? JTF.matcher.degreeGroup(U.normalize(e.degree)) : null;
     if (deg === 'master' || deg === 'doctorate') extra.push('Graduate', 'Postgraduate');
     if (year === total) extra.push('Final year', 'Final', 'Senior');
     else if (year === total - 1) extra.push('Penultimate year', 'Penultimate');
     if (year === 1) extra.push('Freshman');
     else if (year === 2 && year !== total) extra.push('Sophomore');
     else if (year === 3 && year !== total) extra.push('Junior');
-    return val(`${n} year`, { candidates: [`${n} year`, `Year ${year}`, `${word} year`, ...extra, n, String(year)] });
+    return val(`${n} year`, {
+      candidates: [`${n} year`, `Year ${year}`, `${word} year`, ...extra, n, String(year)],
+      year,
+      total,
+      degree: e.degree,
+    });
   }
 
   // "Are you a final year student?", "Are you in your penultimate year?": yes or no from your year of study.
   const YEAR_ASKED =
-    /^(are|is) you\b.*?\b(first|second|third|fourth|fifth|final|penultimate|pre ?final|1st|2nd|3rd|4th|5th) year\b/;
+    /^(are|is) you\b.*?\b(first|second|third|fourth|fifth|final|penultimate|pre ?final|1st|2nd|3rd|4th|5th) year\b|^are you (currently )?(a )?(freshman|sophomore|junior|senior)( or (a )?(freshman|sophomore|junior|senior))?( student| in an? undergraduate (program(me)?|degree))$/;
 
   function yearAnswer(p, ctx) {
     const m = (ctx.question || '').match(YEAR_ASKED);
     const y = studyYear(p, ctx.today);
     if (!y) return null;
+    // Base Power's “Freshman or Sophomore” refers to a current undergraduate, not a first-year master's.
+    if (!m[2]) {
+      if (!y.degree || !entryLevels(y).length) return null;
+      const names = ctx.question.match(/\b(freshman|sophomore|junior|senior)\b/g);
+      const eligible = entryLevels(y).includes('bachelor') && y.candidates.some((c) => names.includes(U.normalize(c)));
+      return val(eligible ? 'Yes' : 'No');
+    }
+    // Maven asks two alternatives. The year of study and the course length must both match the same one.
+    const alternatives = [...ctx.question.matchAll(/\b(\d)(?:st|nd|rd|th) year of (?:a |your )?(\d) year\b/g)];
+    if (alternatives.length) {
+      if (alternatives.length > 1 && !/\bor\b/.test(ctx.question)) return null;
+      return val(alternatives.some(([, year, total]) => y.year === +year && y.total === +total) ? 'Yes' : 'No');
+    }
     const want = m[2].replace(/^pre ?final$/, 'penultimate');
     return val(y.candidates.some((c) => [want, want + ' year'].includes(U.normalize(c))) ? 'Yes' : 'No');
   }
@@ -503,14 +541,14 @@
    * are on (an education entry that hasn't ended), else no. Null without dated education.
    */
   function enrolment(p, today, question) {
-    const now = today || new Date();
-    const nowM = now.getFullYear() * 12 + now.getMonth();
-    const dated = (p.education || []).filter((e) => U.parseDate(e.endDate));
+    const dated = (p.education || [])
+      .map((entry) => ({ entry, ...studyPeriod(entry, today) }))
+      .filter((e) => e.end != null);
     if (!dated.length) return null;
-    const current = dated.find((e) => {
-      const d = U.parseDate(e.endDate);
-      return d.year * 12 + (d.month || 6) - 1 >= nowM;
-    });
+    const ongoing = dated.filter((e) => e.end >= e.nowM);
+    // Prefer an active course to a future offer. A future start alone cannot confirm current enrolment.
+    const current = (ongoing.find((e) => e.active) || ongoing.find((e) => e.start == null))?.entry;
+    if (!current && ongoing.length) return null;
     if (!current)
       return val('No', {
         candidates: ['No', 'Not currently enrolled', 'Not enrolled', 'Graduated', 'None of the above'],
@@ -769,8 +807,11 @@
    */
   function studiedIn(p, ctx) {
     const named = [...new Set(JTF.geo.placesNamed(ctx.question || '').map((pl) => pl.country))];
-    const e = (p.education || [])[0];
-    const here = e && entryCountry(e, p);
+    // Marshall Wace's “Are you currently studying in the USA?” specifically asks about a current course.
+    const entries = /^are you (currently )?studying in\b/.test(ctx.question || '')
+      ? (p.education || []).filter((e) => studyPeriod(e, ctx.today).active)
+      : (p.education || []).slice(0, 1);
+    const here = entries.length === 1 && entryCountry(entries[0], p);
     if (named.length !== 1 || !here || !here.iso2) return null;
     return val(here.iso2 === named[0] ? 'Yes' : 'No');
   }
@@ -790,20 +831,15 @@
     if (level) return { e: entryOfLevel(p.education || [], level) || null, level };
     const items = p[list] || [];
     if (list === 'education' && !ctx.entry && /\b(current|currently|most recent|latest)\b/.test(ctx.question || '')) {
-      const now = ctx.today || new Date();
-      const nowM = now.getFullYear() * 12 + now.getMonth();
-      const active = items.find((ed) => {
-        const d = U.parseDate(ed.endDate);
-        return (
-          d &&
-          d.year * 12 + (d.month || 6) - 1 >= nowM &&
-          (!JTF.matcher || JTF.matcher.degreeGroup(U.normalize(ed.degree || '')) !== 'highschool')
-        );
+      const eligible = items.filter((ed) => {
+        const { start, nowM } = studyPeriod(ed, ctx.today);
+        return start == null || start <= nowM;
       });
-      const uni = items.find(
+      const universities = eligible.filter(
         (ed) => !JTF.matcher || JTF.matcher.degreeGroup(U.normalize(ed.degree || '')) !== 'highschool',
       );
-      return { e: active || uni || items[0] || null, level };
+      const active = universities.find((ed) => studyPeriod(ed, ctx.today).active);
+      return { e: active || universities[0] || eligible[0] || null, level };
     }
     const e = items[ctx.index || 0];
     return { e: e || null, level };
@@ -856,7 +892,8 @@
     if (entries && (p[entries] || []).length && (ctx.index || 0) >= p[entries].length) return true;
     // A job you still have ends nowhere: its "To" is no gap in your profile (Workday's goes once "I currently work here"
     // is ticked, after the page was read).
-    const job = type === 'exp.end' && (p.experience || [])[(ctx && ctx.index) || 0];
+    const job =
+      (type === 'exp.end' || type === 'exp.reasonForLeaving') && (p.experience || [])[(ctx && ctx.index) || 0];
     if (job && job.current) return true;
     // So is a language entry past the languages you list (one Workday read from your CV).
     const languages = ctx && ctx.entry && /^lang\./.test(type) ? P.languageEntries(p).length : 0;
@@ -978,6 +1015,11 @@
         // No studies at the level asked: "…graduate (Master) GPA? Please indicate N/A if you do not have one.", and
         // Eastdil's required "Postgraduate University (if applicable)" for someone with no postgraduate degree.
         if (!e) return level ? otherwiseVal(ctx) || notApplicable(ctx) : null;
+        // Never substitute the applicant's phone for the employer's or explain leaving a current job.
+        if (list === 'experience' && (key === 'employerPhone' || key === 'reasonForLeaving')) {
+          if (!ctx.entry || !e.company || (key === 'reasonForLeaving' && e.current)) return null;
+          return val(e[key]);
+        }
         if (
           level === 'highschool' &&
           ['gpa', 'class', 'subject'].includes(kind) &&
@@ -986,6 +1028,15 @@
           return null;
         if (kind === 'date') {
           if (key === 'endDate' && e.current) return null;
+          // D.A. Davidson asks for “Present” in place of a future end date, explicitly for an ongoing course.
+          if (
+            list === 'education' &&
+            key === 'endDate' &&
+            LONG_TEXT.includes(ctx.kind) &&
+            /\bpresent if (still |currently )?(enrol+ed|studying)\b/.test(ctx.question || '') &&
+            studyPeriod(e, ctx.today).active
+          )
+            return val('Present');
           // Capgemini's "If you selected predicted Status, which month will you complete this degree qualification?"
           // [N/A | January…]: N/A once it's finished.
           if (
@@ -1083,7 +1134,14 @@
           if (v && CHOICE.includes(ctx.kind)) v.fallback = CLASS_ELSE;
           return v;
         }
-        if (kind === 'school') return val(e[key], { kind: 'school' });
+        if (kind === 'school')
+          return val(e[key], {
+            kind: 'school',
+            // A static list of schools may offer a plain “Other”. A search menu could still be loading matches.
+            ...(ctx.kind === 'select' || ctx.kind === 'checkboxes' || ctx.kind === 'radio'
+              ? { fallback: ['Other'], genericOther: true }
+              : {}),
+          });
         if (kind === 'subject') return subjectVal(e[key]);
         if (kind === 'scale') return gpaScale(e, ctx, p);
         if (kind === 'country') return entryCountry(e, p);
@@ -1109,8 +1167,65 @@
   const TITLE_AND_COMPANY =
     /\b(title|role|position)\b.*\b(and|&) (the )?(company|employer|organi[sz]ation|firm)\b|\b(company|employer|organi[sz]ation|firm)\b.*\b(and|&) (job |role )?(title|position)\b/;
 
+  // Restrict factual screening answers to named roles. No matching history is not evidence for a No.
+  const LEADER =
+    /^(?:co |vice |deputy )?(?:president|chair(?:man|woman|person)?|treasurer|captain|team leader|team lead|committee chair)(?: of .*)?$/;
+  function startedRoles(p, ctx) {
+    return (p.experience || []).filter((e) => {
+      const { start, nowM } = jobPeriod(e, ctx.today);
+      return e.company && e.title && (start == null ? e.current : start <= nowM);
+    });
+  }
+
+  function priorInternships(p, ctx) {
+    const prior = startedRoles(p, ctx).filter((e) => /\b(intern|internship)\b/.test(U.normalize(e.title)));
+    if (
+      !prior.length ||
+      prior.some((e) => {
+        const { end, nowM } = jobPeriod(e, ctx.today);
+        return e.current || end == null || end >= nowM;
+      })
+    )
+      return null;
+    const unique = new Set(prior.map((e) => [U.normalize(e.company), e.startDate, e.endDate].join('|')));
+    return numberVal(String(unique.size));
+  }
+
+  function studentMembership(p, ctx) {
+    const schools = (p.education || [])
+      .filter((e) => e.school && studyPeriod(e, ctx.today).active)
+      .flatMap((e) => {
+        const school = U.normalize(e.school);
+        const acronym = school
+          .split(' ')
+          .map((word) => word[0])
+          .join('');
+        return acronym.length >= 3 ? [school, acronym] : [school];
+      });
+    const member = startedRoles(p, ctx).some((e) => {
+      const title = U.normalize(e.title);
+      const organisation = U.normalize(e.company);
+      const { end, nowM } = jobPeriod(e, ctx.today);
+      return (
+        e.current &&
+        (end == null || end >= nowM) &&
+        (LEADER.test(title) || /^(committee |club |society )?member$/.test(title)) &&
+        /\b(club|society|student association|students union)\b/.test(organisation) &&
+        schools.some((school) => (' ' + organisation + ' ').includes(' ' + school + ' '))
+      );
+    });
+    return member ? val('Yes') : null;
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
+    'job.internships': { label: 'Prior internships', get: priorInternships, derived: true },
+    'job.leadership': {
+      label: 'Held a leadership role',
+      get: (p, ctx) => (startedRoles(p, ctx).some((e) => LEADER.test(U.normalize(e.title))) ? val('Yes') : null),
+      derived: true,
+    },
+    'job.studentMembership': { label: 'Current university club membership', get: studentMembership, derived: true },
     'job.currentCompany': {
       label: 'Current company',
       get: (p) => {
@@ -1162,6 +1277,17 @@
       },
     },
     'edu.enrolled': { label: 'Currently enrolled', get: (p, ctx) => enrolment(p, ctx.today, ctx.question) },
+    'edu.studyStatus': { label: 'Higher education status', get: studyStatus, derived: true },
+    'edu.awardsAtGraduation': {
+      label: 'Degrees by graduation',
+      derived: true,
+      get(p, ctx) {
+        const courses = degreeCourses(p, ctx).filter((x) => x.active || (x.end != null && x.end < x.nowM));
+        return val(
+          [...new Set(courses.map(({ entry }) => [entry.degree, entry.field].filter(Boolean).join(' in ')))].join(', '),
+        );
+      },
+    },
     // "Can you confirm you have completed your studies?", "Have you graduated?": the other way round from enrolled.
     'edu.completed': {
       label: 'Studies completed',
@@ -1191,6 +1317,8 @@
     'edu.equivalent': { label: 'Equivalent school qualification', get: equivalentQualification, derived: true },
 
     'exp.company': entry('Company', 'experience', 'company'),
+    'exp.employerPhone': entry('Employer phone number', 'experience', 'employerPhone'),
+    'exp.reasonForLeaving': entry('Reason for leaving', 'experience', 'reasonForLeaving'),
     'exp.title': entry('Job title', 'experience', 'title'),
     'exp.location': entry('Job location', 'experience', 'location'),
     'exp.country': Object.assign(entry('Country of employer', 'experience', 'location', 'country'), { derived: true }),

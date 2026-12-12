@@ -35,7 +35,7 @@
   // Google Forms' focusable dropdown triggers (role="listbox" tabindex="0"), never tabindex="-1" open menus;
   // intl-tel-input's phone country picker buttons (Workable, Teamtailor).
   const EXTRA_COMBO =
-    '[role="listbox"][tabindex="0"], button.iti__selected-country, .iti__selected-country[role="combobox"], .iti__selected-flag[role="combobox"]';
+    '[start-opened][arrow-class] > div > div.form-select, [role="listbox"][tabindex="0"], button.iti__selected-country, .iti__selected-country[role="combobox"], .iti__selected-flag[role="combobox"]';
   const CONTROL_SELECTOR = `input, select, textarea, [role="combobox"], [aria-haspopup="listbox"], ${EXTRA_COMBO}, ${ARIA_CHOICE}, ${SEGMENT}, ${EDITOR}`;
   const COUNTED_SELECTOR = `input:not([type="hidden"]), select, textarea, [role="combobox"], [aria-haspopup="listbox"], ${EXTRA_COMBO}, ${ARIA_CHOICE}, ${SEGMENT}, ${EDITOR}`;
   const INTERACTIVE_SELECTOR =
@@ -804,7 +804,9 @@
     const el = field.el;
     const members = field.members || [el];
     if (members.some((m) => m.required || m.getAttribute('aria-required') === 'true')) return true;
-    if (closestAcross(el, '[aria-required="true"]')) return true;
+    if (closestAcross(el, '[aria-required="true"], .input-validation.required')) return true;
+    const caption = widgetLabel(el);
+    if (caption && REQUIRED_TEXT.test(caption.textContent)) return true;
     const group = closestAcross(el, 'fieldset, [role="radiogroup"], [role="group"], [role="list"]');
     // A radio's or checkbox's own label is an option ("A*"), not its question.
     const labels = field.kind === 'radio' || field.kind === 'checkboxes' ? [] : [...labelsOf(el)];
@@ -1651,11 +1653,28 @@
   const isItiCountryButton = (el) =>
     !!el && el.matches && el.matches('button.iti__selected-country, .iti__selected-country, .iti__selected-flag');
 
+  // Sesame's search-select has no ARIA. The prefix looks like a text box but search happens inside its menu.
+  const searchSelect = (el) => el.classList.contains('form-select') && el.closest('[start-opened][arrow-class]');
+  const vCalendar = (el) => el.closest('[data-popover]')?.querySelector('.vc-popover-content-wrapper');
+
+  /** The control's own caption, outside its nested wrappers, never the character counter or a validation message. */
+  function widgetLabel(el) {
+    const parent = searchSelect(el) || (el.readOnly && vCalendar(el) && el.closest('[data-popover]'));
+    if (parent) return parent.previousElementSibling;
+    if (el.matches('.hr-input, .hr-textarea'))
+      return el.parentElement?.previousElementSibling?.matches('.hr-input-label, .hr-textarea-label')
+        ? el.parentElement.previousElementSibling
+        : null;
+    if (el.matches('input[type="file"][data-testid="renderless-input-file"]'))
+      return el.parentElement.querySelector('span:last-child');
+    return null;
+  }
+
   function kindOf(el) {
     const tag = el.localName;
     // One date in parts: the scan makes one field of all its parts (collect).
     if (el.matches(SEGMENT)) return dateSegments(el) ? 'date' : null;
-    if (isItiCountryButton(el)) return 'combo';
+    if (isItiCountryButton(el) || searchSelect(el)) return 'combo';
     if (el.getAttribute('role') === 'listbox') return isListboxTrigger(el) ? 'combo' : null;
     if (isAriaChoice(el)) {
       // A wrapper around a real input is handled through the input, and empty icon shims beside radios (Jobvite) are skipped.
@@ -1748,16 +1767,26 @@
   const READONLY_WIDGET_CLASS = /\b(flatpickr-input|hasDatepicker|datepicker|date-picker|air-datepicker)\b/i;
 
   function isReadonlyWidget(el, kind) {
-    if (kind === 'date' || kind === 'month') return true;
+    if (kind === 'date' || kind === 'month' || vCalendar(el)) return true;
     if (el.hasAttribute('aria-haspopup') || el.hasAttribute('data-datepicker') || el.hasAttribute('data-flatpickr'))
       return true;
     if (READONLY_WIDGET_CLASS.test(String(el.className || ''))) return true;
     return !!closestAcross(el, READONLY_WIDGET_ANCESTOR);
   }
 
+  /** Also read the group. A disabled optgroup disables its options even when option.disabled is false. */
+  function selectOptions(list) {
+    return Array.from(list.options, (o) => ({
+      text: o.text,
+      value: o.value,
+      disabled: o.matches(':disabled, [aria-disabled="true"]') || !!o.closest('optgroup[aria-disabled="true"]'),
+      group: o.parentElement?.localName === 'optgroup' ? o.parentElement.label : '',
+    }));
+  }
+
   function isUsable(el, kind) {
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
-    if (closestAcross(el, 'fieldset[disabled]')) return false;
+    if (closestAcross(el, 'fieldset[disabled], [inert]')) return false;
     if (closestAcross(el, '[data-jtf-ui]')) return false;
     // A CAPTCHA (its "I'm not a robot" box, an image CAPTCHA's answer) is never filled.
     if (JTF.flow && JTF.flow.inCaptcha(el)) return false;
@@ -2071,7 +2100,10 @@
       const held = kind === 'combo' ? menuSelectOf(el) : null;
       // A dropdown widget is labelled by the <label> of the <select> it stands in for (select2, chosen, Choices), or
       // of the one it sets (BambooHR).
-      s.label = explicitLabel(el, combo) || (native || held ? explicitLabel(native || held) : '');
+      s.label =
+        explicitLabel(el, combo) ||
+        cleanLabel(widgetLabel(el)?.textContent) ||
+        (native || held ? explicitLabel(native || held) : '');
       s.aria = el.getAttribute('aria-label') || '';
       // Web component host aria-label when this control is the sole control inside an open shadow root.
       if (!s.aria && !s.label && el.getRootNode) {
@@ -2161,14 +2193,7 @@
         desc.multiple = vl.multiple;
         desc.options = vl.rows.map((r) => ({ text: cleanLabel(textOf(r), 200) || rowValue(r), value: rowValue(r) }));
       }
-      if (list)
-        desc.options = Array.from(list.options).map((o) => ({
-          text: o.text,
-          value: o.value,
-          disabled: o.disabled,
-          // <optgroup label="Asian or Asian British"><option>Other</option>: which "Other" this is.
-          group: o.parentElement && o.parentElement.localName === 'optgroup' ? o.parentElement.label : '',
-        }));
+      if (list) desc.options = selectOptions(list);
     }
     // The heading over a "Select one" is its question, not its section: that is the one over the list of questions.
     const inSection = asked ? parentOf(asked.block) : el;
@@ -2241,7 +2266,7 @@
       if (owner && el.closest('[class*="search" i]') && owner.root.contains(el.closest('[class*="search" i]')))
         continue;
       // So is the search box of a dropdown's open menu (iCIMS's).
-      if (menuSearchOf(el)) continue;
+      if (menuSearchOf(el) || el.matches('[data-testid="dropdown-content"] .search-select-input')) continue;
       // The tick drawn in a row of a list of options (Workday's Skills results, left open after a pick: each
       // role="option" a checkbox and "Bash (Scripting Language)") is that option's own, never a question to answer.
       if (
@@ -2287,6 +2312,8 @@
   JTF.dom = {
     collect,
     describe,
+    selectOptions,
+    isUsable,
     kindOf,
     isVisible,
     ariaHidden,
@@ -2296,6 +2323,8 @@
     visibleText,
     deepActiveElement,
     standsFor,
+    searchSelect,
+    vCalendar,
     menuSearchOf,
     suggestsBeside,
     isRequired,

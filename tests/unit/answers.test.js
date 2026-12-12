@@ -1450,3 +1450,75 @@ test('general forms: checkout and account are hard-blocked; questionnaires requi
   assert.equal(jobMock.calls.length, 1);
   assert.equal(sha(jobMock.calls[0].system), '24d8df20b5265058e42902ae3f7abc687d35af7c59edaddc9d5fd79c8a605f1f');
 });
+
+test('AI answers: willingness to relocate is not a promise to pay or move by a deadline', async () => {
+  const move = {
+    id: 'm',
+    kind: 'radio',
+    question: 'Are you local or ready to relocate?',
+    options: ['Yes, I already live here', 'Yes, I can relocate within 30 days', 'No'],
+  };
+  const cost = {
+    id: 'p',
+    kind: 'checkboxes',
+    question: 'Can you work in our office?',
+    options: ['Yes, I already live here', 'Yes, I will arrange my own relocation', 'No'],
+  };
+  const { chat, calls } = fakeChat({ answer: (q) => ({ id: q.id, answer: move.options[1] }) });
+  const blocked = await A.answer(
+    chat,
+    { profile: profile(), guidance: 'I am open to relocation. I can interview immediately.' },
+    [move, cost],
+  );
+  assert.equal(calls.length, 0);
+  assert.deepEqual(
+    blocked.skipped.map((s) => s.withheld),
+    ['relocation', 'relocation'],
+  );
+  const guided = await A.answer(chat, { profile: profile(), guidance: 'I can relocate within 30 days.' }, [move]);
+  assert.equal(guided.answers[0].value, move.options[1]);
+  assert.match(calls[0].system, /who pays and the timing/);
+  assert.equal(A.withheld({ question: 'Can you start within 30 days?' }), null);
+  assert.equal(A.withheld({ question: 'Are you willing to relocate?', options: ['Yes', 'No'] }), null);
+});
+
+test('a request for a human answer survives long labels, settings, earlier AI answers and follow-ups', async () => {
+  const long =
+    'Explain your approach. ' + 'Describe your reasoning. '.repeat(20) + 'Please don’t use AI for your explanation.';
+  const item = JTF.decide.aiItem({ kind: 'textarea', signals: { label: JTF.util.cleanLabel(long) } });
+  item.id = 'one';
+  assert.match(item.question, /don’t use AI/);
+  assert.equal(A.withheld(item, 'Always answer.', { consent: true }), 'human');
+  const hit = { key: A.questionKey(item), value: 'A cached answer' };
+  assert.deepEqual(A.reuse([item], [hit]).reused, []);
+  assert.deepEqual(
+    A.questionJson({ question: 'Why?', follows: { question: long, answer: 'Private.' } }).follows,
+    undefined,
+  );
+  const blocked = await A.answer(async () => assert.fail('no AI call'), { profile: profile() }, [item]);
+  assert.equal(blocked.calls, 0);
+  assert.equal(blocked.skipped[0].withheld, 'human');
+  for (const instruction of [
+    'Please do not use ChatGPT',
+    'No AI-generated responses',
+    'Use of generative AI is not permitted.',
+    'Answer without the use of AI.',
+    'Applicants are not permitted to use AI for this answer.',
+  ]) {
+    assert.equal(A.withheld({ question: 'Tell us why?', help: instruction }), 'human', instruction);
+  }
+  for (const allowed of [
+    'Which AI tools do you use?',
+    'We do not use AI in our application process.',
+    'No AI experience required.',
+    'Describe a time you worked without AI.',
+  ]) {
+    assert.equal(A.withheld({ question: allowed }), null, allowed);
+  }
+  assert.ok(
+    JTF.util.applicationDisallowsAi('We ask that you refrain from using AI assistants during the application process.'),
+  );
+  assert.ok(JTF.util.applicationDisallowsAi('We ask candidates not to use AI in their applications.'));
+  assert.ok(!JTF.util.applicationDisallowsAi('Please do not use AI for this question on your application.'));
+  assert.ok(!JTF.util.applicationDisallowsAi('Application process. Why this company? Please don’t use AI.'));
+});

@@ -43,7 +43,10 @@ function mockAi() {
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
-    req.on('end', () => setTimeout(() => respond(body), state.delay));
+    req.on('end', async () => {
+      if (state.gate) await state.gate;
+      setTimeout(() => respond(body), state.delay);
+    });
     function respond(body) {
       if (res.destroyed) return;
       const json = JSON.parse(body || '{}');
@@ -560,5 +563,80 @@ test('a tab closed while the AI is writing stops the run: no more calls on the p
     assert.equal(ai.calls.length, before, 'the request in flight was dropped, and nothing was asked after it');
   } finally {
     ai.state.delay = 0;
+  }
+});
+
+test('an instruction on one question leaves it for the applicant and other questions still get answers', async () => {
+  const page = await h.open('ai-questions.html?single=1');
+  try {
+    await page.$eval('label[for="why"]', (label) => {
+      label.textContent =
+        'Why does this role interest you? ' +
+        'Give a clear reason. '.repeat(25) +
+        'Please don’t use AI for your explanation.';
+    });
+    const before = ai.calls.length;
+    const r = await fillAndWait(page);
+    assert.equal(await value(page, '#why'), '');
+    assert.ok(
+      r.ai.skipped.some((s) => s.withheld === 'human'),
+      JSON.stringify(r.ai),
+    );
+    assert.equal(await checked(page, 'input[value="rates"]'), true);
+    assert.doesNotMatch(JSON.stringify(ai.calls.slice(before)), /Give a clear reason/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a page asking for an entirely human application uses profile facts and makes no AI calls', async () => {
+  const page = await h.open('ai-questions.html?policy=1');
+  try {
+    await page.$eval('form', (form) => {
+      const note = document.createElement('p');
+      note.textContent = 'Please do not use generative AI in any part of your application.';
+      form.prepend(note);
+    });
+    const before = ai.calls.length;
+    const r = await fillAndWait(page);
+    assert.equal(await value(page, '#first_name'), 'Ada');
+    assert.equal(await value(page, '#why'), '');
+    assert.equal(r.ai.filled, 0);
+    assert.match(r.ai.skipped[0].reason, /application without AI/);
+    assert.equal(ai.calls.length, before);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a delayed answer displaced by the user cannot enter application memory', async () => {
+  const page = await h.open('ai-questions.html?delayed=1');
+  const question = 'Why are you considering our office in London today?';
+  await page.$eval('label[for=why]', (el, q) => (el.textContent = q), question);
+  let release;
+  ai.state.gate = new Promise((resolve) => (release = resolve));
+  try {
+    const tabId = await h.tabId(page);
+    const done = fillAndWait(page);
+    await until(
+      h.bg,
+      (id) => globalThis.JTFBackground.handlers['jtf:ai-status']({ tabId: id }).run?.stage === 'asking',
+      tabId,
+      10000,
+    );
+    await page.$eval('#why', (el) => {
+      el.value = 'My own answer.';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    release();
+    const result = await done;
+    assert.equal(await value(page, '#why'), 'My own answer.');
+    assert.ok(result.ai.items.some((i) => i.question === question && !i.filled));
+    const saved = await h.bg(() => globalThis.JTF.store.getAnswers());
+    assert.ok(!saved.some((s) => s.items.some((i) => i.question === question)));
+  } finally {
+    release();
+    ai.state.gate = null;
+    await page.close();
   }
 });

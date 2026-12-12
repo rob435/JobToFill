@@ -41,6 +41,10 @@
     'katakana', 'cyrillic',
   ].join('|'));
 
+  // An explanation of a code sample can mention languages and frameworks without asking which you know.
+  const CODE_EXERCISE =
+    /\b(code samples?|samples? of (your )?code|coding (exercise|assignment)|write a (program|function|script))\b/;
+
   const R = (type, re, opts) => Object.assign({ type, re }, opts || {});
 
   // Lloyds' "…By submitting this application form, you declare that the information in this form is… true and correct…
@@ -48,7 +52,7 @@
   const CONSENT =
     /acknowledg|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
   const OPT_IN =
-    /marketing|newsletter|promotion|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?)|other (roles|positions|opportunities|openings)|keep (me|my)|contact me|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (personal )?(data|information|details) with (\w+ ){0,2}(third|other|partner)/;
+    /marketing|newsletter|promotion|\bmailing lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (personal )?(data|information|details) with (\w+ ){0,2}(third|other|partner)/;
 
   const NEGATED = /\b(not|don t|do not|does not|decline|disagree|refuse|withdraw|object)\b/;
 
@@ -282,10 +286,7 @@
       /\b(do|does|have|are) you (currently )?(hold|have|possess|been granted)\b.*\bclearance\b|\bclearance (level|status|held)\b|\b(current|active|existing) (security )?clearance\b|\bwhat (level of |type of )?(security )?clearance\b|^(security )?clearance$|\bnational security vetting\b/,
       { not: /\b(eligib|willing|prepared|obtain|undergo)/ },
     ),
-    R(
-      'job.authorized',
-      /without (the )?(need (for|of) |requiring |needing |requirement (of|for) |any )?(an? |any )?((employer|visa|company|immigration|work) (or |and )?)*sponsor|^(please )?(confirm|is it (true|correct|the case)) (that )?you (do not|don t|will not|won t|never) (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor|^(do|will) you not (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor/,
-    ),
+    R('job.authorized', P.WITHOUT_SPONSOR),
     R(
       'job.sponsorship',
       /sponsor|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,
@@ -308,10 +309,17 @@
         not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category) of (your )?(right to work|work authori[sz]ation|immigration status)\b/,
       },
     ),
+    // Cloudflare's "Are you able to work in our London office 3–5 days a week?" needs both a place you can
+    // work in and your willingness to work on site. A named office alone says nothing about work permits.
+    R('job.workIn', /\b(able|available) to work (in|at) (our |the )?([a-z]+ ){1,4}office\b/, {
+      kinds: CHOICE,
+      not: /\b(commut\w*|relocat\w*|remotely|legally|shifts?|weekends?|overtime)\b/,
+      test: (desc, text) => JTF.geo.placesNamed(text).some((place) => place.type === 'metro'),
+    }),
     // "Are you able to work in the UK?" is about permission; "able to work on-site 5 days a week" is not.
     // Nor "…you will be able to work as of 22 February 2027 on a full-time basis…", which asks when you can start.
     R('job.authorized', /\bable to (lawfully |legally )?work\b/, {
-      not: /\bon ?site\b|in (the |our )?office|in person|days (a|per) week|\bcommute|\bhybrid\b|\bshifts?\b|weekends?|overtime|consecutive|full ?time for|\bable to work (as of|from|starting|by|on) /,
+      not: /\bon ?site\b|in (the |our )?office|\boffices?\b|in person|days (a|per) week|\bcommute|\bhybrid\b|\bshifts?\b|weekends?|overtime|consecutive|full ?time for|\bable to work (as of|from|starting|by|on) /,
     }),
     // "Do you hold a valid UK visa?" (never "a visa that allows you to work…", which asks for your right to work).
     // IK Partners' "What type of right to work in the UK do you hold?" [Citizenship/Nationality/… | … Visa | …].
@@ -345,7 +353,7 @@
     // "Are you located in London?", "Are you based in the UK?", "Are you currently living in the UK?"
     R(
       'location.in',
-      /^(are|is) you (currently |presently |now )?(located|based|living|residing|resident|situated) (in|within|near|around|close to) |^do you (currently |presently )?(live|reside) (in|within|near|close to) /,
+      /^(are|is) you (currently |presently |now )?(located|based|living|residing|resident|situated) (in|within|near|around|close to) |^are you (currently |presently )?based out of |^do you (currently |presently )?(live|reside) (in|within|near|close to) /,
       {
         kinds: CHOICE.concat(['text']),
         not: /relocat|commut|willing/,
@@ -354,6 +362,11 @@
     ),
     // "Willing to work in London?", "Would you be willing to be based in our London office?", and "…onsite at our
     // Chicago office 5 days a week?" (job.onsite leaves offices somewhere in particular to this).
+    R(
+      'job.workIn',
+      /^are you able to work at the (designated|specified|listed) office location and follow the required (hybrid |in office |hybrid in office )schedule$/,
+      { kinds: CHOICE },
+    ),
     R(
       'job.workIn',
       /\b(willing|happy|open|prepared)( and able)? to (work|working|be based|be located|live|be)\b.*\b(in|at|from|out of|near)\b/,
@@ -365,7 +378,7 @@
     ),
     R(
       'job.locations',
-      /\b(first|second|top|1st|2nd) (choice|preference) (of )?(office|location|city)|\b(first|top) choice (office )?locations?\b|\blocations?\b.*\b(interested|prefer|willing|open to|relocat|consider|like to (work|apply)|want to (work|apply)|wish to (work|apply))|\b(preferred|desired|target|ideal) (work |office |job |internship |role )?(locations?|offices?|cities)|\boffice(?: ?s)? to relocat\w*|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?|hubs?|sites?)\b|\bwhich\b.{0,30}\b(applying to work (from|at|in)|work (from|out of)|relocat\w* to)\b|\bwhich location are you applying (for|to)\b|\b(office|location|city) preferences?\b|where would you (like|prefer|want) to (work|be based)|\brelocat\w* (where|which (cities|locations|offices))\b|^where\b.*\brelocat/,
+      /\b(first|second|third|fourth|top|1st|2nd|3rd|4th) (choice|preference) (of )?(office|location|city)|\b(first|top) choice (office )?locations?\b|\blocations?\b.*\b(interested|prefer|willing|open to|relocat|consider|like to (work|apply)|want to (work|apply)|wish to (work|apply))|\b(preferred|desired|target|ideal) (work |office |job |internship |role )?(locations?|offices?|cities)|\boffice(?: ?s)? to relocat\w*|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?|hubs?|sites?)\b|\bwhich\b.{0,30}\b(applying to work (from|at|in)|work (from|out of)|relocat\w* to)\b|\b(which|what) (office |job )?(locations?|cities|city|offices?) are you applying (for|to)\b|\b(office|location|city) preferences?\b|where would you (like|prefer|want) to (work|be based)|\brelocat\w* (where|which (cities|locations|offices))\b|^where\b.*\brelocat/,
       // "…willing to relocate to one of the following locations New York… Please confirm" [Yes / No] is about relocating;
       // Netcraft's "Please confirm the length of role you're looking for and your preferred location" asks more.
       {
@@ -377,6 +390,7 @@
       not: /adjustments?\b|accommodat|\boffice(?: ?s)? to relocat|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?)\b/,
       test: (desc) =>
         hasYesNoOptions(desc) ||
+        (desc.options || []).every((o) => /^(yes|no)\b/.test(U.normalize(o.text))) ||
         !(
           desc.options &&
           desc.options.length >= 2 &&
@@ -387,9 +401,15 @@
       'job.over18',
       /\b(18|eighteen)\b.*\b(years|older|age)\b|\b(at least|over|above|older than) (the age of )?(18|eighteen)\b|legal (working )?age|age of majority/,
     ),
+    // A list of events where the applicant heard of the job is distinct from events attended.
+    R(
+      'job.referralEvent',
+      /^did you (first )?hear about (us|this (job|role|position)) (from|at) (one|any) of (the following|these) (events|fairs)$/,
+      { kinds: CHOICE },
+    ),
     R(
       'job.referralSource',
-      /how did you (first )?(hear|find|learn|come across|discover|get to know|connect with)|where did you (first )?(hear|find|learn|see|discover|come across)|hear(d)? about (us|this|the)|learn(ed)? about (us|this|the)|source of (application|referral|hire|candidate)|referral source|^source$|how were you referred|found (us|this|the job)|\b(become|became) aware of (us|this|the)\b/,
+      /how did you (first )?(hear|find|learn|come across|discover|get to know|connect with)|where did you (first )?(hear|find|learn|discover|come across)|where did you (first )?see ((this|the|our|this job) )?(job|role|opportunity|posting|position|advert|vacancy|listing|opening|us advertised)|hear(d)? about (us|this|the)|learn(ed)? about (us|this|the)|source of (application|referral|hire|candidate)|referral source|^source$|how were you referred|found (us|this|the job)|\b(become|became) aware of (us|this|the)\b/,
     ),
     R(
       'job.referralEvent',
@@ -483,6 +503,11 @@
     // "Approximately when do you expect to begin full time employment?" (Jane Street, of a student).
     R(
       'job.fullTimeStart',
+      /\b(?:completed|finished|done) with (?:your )?(?:schooling|studies|degree) and (?:wanting|ready|available) to (?:begin|start) (?:an? )?(ft|full ?time) (position|job|role)\b/,
+      { kinds: LONG_TEXT },
+    ),
+    R(
+      'job.fullTimeStart',
       /\b(expect|plan|intend|anticipate|hope|looking|likely) to (begin|start|commence|enter|seek)\b.{0,30}\b(full ?time|permanent|graduate) (employment|work|job|role|position)s?\b|\b(begin|start|commence)\w* (full ?time|permanent) (employment|work)\b/,
       { kinds: CHOICE.concat(TEXTISH), test: (desc) => !hasYesNoOptions(desc) },
     ),
@@ -494,7 +519,7 @@
     ),
     R(
       'job.startDate',
-      /when (can|could|would) you (like to |be able to )?(start|begin|join)|when (are|will) you (be )?(able|available) to (start|begin|join)|available (start|to start|to begin|from)|\bavailability\b|earliest (possible )?(start|date)|date (you are )?available|(desired|preferred|target|anticipated) start|expected start|join(ing)? date|how soon|start (date|dates) (for|of) (the|this|your) (internship|placement|programme|program|role|position|job)|\bdate (that )?you (could|can|would|will) (start|begin|join)\b|\b(ready|available) for (full ?time )?(employment|work)\b|\beintritt\w*|\bdisponibilit[ea]\b|\bdate de debut\b|\b(will|would|could|can) (you )?be (able|available) to (start|begin|commence|join)\b|\b(what|which) date\b.*\bavailab|\bwhen (are|will|would) you (be )?available\b|\b(best|ideal|preferred|desired|earliest|possible|likely|proposed|target|anticipated) start (date|time)\b|\b(free|ready|able) to (start|begin|commence|join)\b|\bwhen (are|do|would|will) you (aiming|planning|hoping|looking|intending|expecting|want|like) to (start|begin|join)\b|\bable to work (as of|from|starting( on| from)?|by) |\bable to work on (the )?\d/,
+      /\bwhich terms?( s)? are you available to intern\b|when (can|could|would) you (like to |be able to )?(start|begin|join)|when (are|will) you (be )?(able|available) to (start|begin|join)|available (start|to start|to begin|from|since)|\bavailability\b|earliest (possible )?(start|date)|date (you are )?available|(desired|preferred|target|anticipated) start|expected start|join(ing)? date|how soon|start (date|dates) (for|of) (the|this|your) (internship|placement|programme|program|role|position|job)|\bdate (that )?you (could|can|would|will) (start|begin|join)\b|\b(ready|available) for (full ?time )?(employment|work)\b|\beintritt\w*|\bdisponibilit[ea]\b|\bdate de debut\b|\b(will|would|could|can) (you )?be (able|available) to (start|begin|commence|join)\b|\b(what|which) date\b.*\bavailab|\bwhen (are|will|would) you (be )?available\b|\b(best|ideal|preferred|desired|earliest|possible|likely|proposed|target|anticipated) start (date|time)\b|\b(free|ready|able) to (start|begin|commence|join)\b|\bwhen (are|do|would|will) you (aiming|planning|hoping|looking|intending|expecting|want|like) to (start|begin|join)\b|\bable to work (as of|from|starting( on| from)?|by) |\bable to work on (the )?\d/,
       {
         not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`),
         // Binary Yes/No questions only match when availableAnswer() can actually evaluate a concrete start date
@@ -520,11 +545,27 @@
       not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`),
       test: (desc, text) => DAY_MONTH.test(text) || /\b(19|20)\d{2}\b/.test(text),
     }),
+    R('job.internships', /^how many (prior |previous )?internships have you (had|completed|done)$/, {
+      kinds: CHOICE.concat(['text', 'number']),
+    }),
+    R(
+      'job.leadership',
+      /^have you (ever )?held (or do you currently hold )?(any )?leadership (roles?|positions?)( through employment volunteer work or university organi[sz]ations( such as clubs or societies)?)?$/,
+      { kinds: CHOICE },
+    ),
+    R(
+      'job.studentMembership',
+      /^are you (currently )?a member of (any )?(university|college|student) (organi[sz]ations?|clubs?|societies)( such as clubs or societies)?$/,
+      { kinds: CHOICE },
+    ),
+    // "How many years have you lived here?" and "…with Python?" cannot use your total years of work.
     R(
       'job.yearsExperience',
-      /years (of )?(relevant |professional |total |work |industry )?experience|how many years|experience in years|total experience|\byrs\b/,
+      /\b(years?|yrs) (of )?((relevant|professional|total|work|industry|full time) )*experience\b|\bexperience in (years|yrs)\b|^total experience$|^how many years have you (been working|worked) (in total|professionally)$/,
       {
-        not: /^(do|have|are) you (have|possess)\b.*\b(minimum|at least)\b/,
+        notAny:
+          /\bexperience (in (?!years?\b|total\b)|with |using |as |at |working )|\b(do you have|have you had|have you worked) (in (?!total\b)|with |using |as |at |on |working )/,
+        not: /^(do|have|are) you (have|possess)\b/,
         test: (desc) => !hasYesNoOptions(desc),
       },
     ),
@@ -574,13 +615,16 @@
     R('exp.supervisor', /^(supervisor|line manager|manager|reporting manager)( s)?( name| full name)?$/, {
       kinds: TEXTISH,
     }),
-    R('edu.minor', /^minor( subject| field| area| concentration)?( of study)?$|^(your )?minor (subject|field|area)\b/),
+    R(
+      'edu.minor',
+      /^(school |college |university )?minor( subject| field| area| concentration)?( of study)?$|^(your )?minor (subject|field|area)\b/,
+    ),
     // Opt-ins ("Yes, Arma Partners can add me to the talent pool…", "Would you like to receive job alerts from us?",
     // "Sms Consent", "Do you agree to be contacted via WhatsApp?", Ashby SMS/WhatsApp radios): recognised, and left for you.
     R('optIn', OPT_IN, {
       kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'],
       test: (desc, text) =>
-        /\b(agree|consent|allow(ing)?|permit|can|may|happy|receive|opt in|sign (me )?up|subscribe|add me|contact(ed)? me|retain|like to (be|join|hear))\b/.test(
+        /\b(agree|consent|allow(ing)?|permit|can|may|happy|receive|opt in|future consideration|be contacted for|be included in|sign (me )?up|subscribe|add me|contact(ed)? me|retain|like to (be|join|hear))\b/.test(
           text,
         ) ||
         (desc.options || []).some((o) =>
@@ -816,11 +860,16 @@
       'links.website',
       /web ?site|web ?page|personal (site|page|url|link|blog)|home ?page|\bblog\b|\burls?\b|\blinks?\b|online (profile|presence)|other (website|link|url|profile)/,
       {
-        not: /linked ?in|git ?hub|twitter|company|employer|referr/,
+        not: /linked ?in|git ?hub|twitter|company|employer|referr|\blink (below|above|provided|here)\b/,
       },
     ),
 
     // Education
+    R(
+      'edu.awardsAtGraduation',
+      /^(what|which) degrees?( s)? (have you or will you|will you|do you expect to) (obtain|earn|receive) (by|upon|at) (your )?graduation( date)?$/,
+      { kinds: LONG_TEXT },
+    ),
     // iCIMS's "Highest Degree (Completed or Not Completed)" in each of its Education entries: that entry's degree,
     // finished or not (never "Some College" for a degree under way).
     R(
@@ -835,9 +884,14 @@
         not: /fields? of study|\bsubjects?\b|\bmajors?\b|\bdisciplines?\b|\bparents?\b|guardian|mother|father|\bqualifications\b.*\b(including|with)\b.*\b(grades?|results?|dates?)\b|\bcompleted or not\b|\bor not (yet )?completed\b/,
       },
     ),
+    // Cambridge Consultants and Aprio ask which university you graduated from. “Graduated” alone otherwise
+    // wins the tie with edu.school, sending a date to the list of universities.
+    R('edu.school', /\b(what|which) (college|university|school|institution)\b.*\bgraduat(e|ed|ing) from\b/, {
+      not: /\b(course|major|field|subject|year|month|date|country|city|gpa|grade|class|location)\b/,
+    }),
     R(
       'edu.end',
-      /\bgraduat(ion|ed|e|ing)\b|expected graduation|completion (date|year)|year of (graduation|completion|passing)|class of|passing year|(?<!\b(school|academic|study|class) )year (graduated|completed)|\b(course|degree|studies|programme|program) (finish|end|complete)s?\b|\b(finish|finishing|complete|completing|end|ending) (your |my |the |this )?(most recent |latest |current )?(university |college |undergraduate |current |academic )?(course|degree|studies|programme|program|qualification)\b|\bend (date |year )?of (your |the )?(course|degree|studies)\b|\bleav(e|ing) (academia|university|full time education)\b|\b(finish|finished|complete|completed|leave|left) (high school|secondary school|secondary education|sixth form|(your )?a levels?)\b|^date (received|awarded|conferred|obtained|earned)\b|\bdate expected to (receive|be awarded|graduate)\b/,
+      /\bgraduat(ion|ed|e|ing)\b|expected graduation|completion (date|year)|year of (graduation|completion|passing)|class of|passing year|(?<!\b(school|academic|study|class) )year (graduated|completed)|\b(course|degree|studies|programme|program) (finish|end|complete)s?\b|\b(finish|finishing|complete|completing|end|ending) (your |my |the |this )?(most recent |latest |current )?(university |college |undergraduate |current |academic )?(course|degree|studies|programme|program|qualification)\b|\bend (date |year )?of (your |the )?(course|degree|studies)\b|\bleav(e|ing) (academia|university|full time education)\b|\b(finish|finished|complete|completed|leave|left) (high school|secondary school|secondary education|sixth form|(your )?a levels?)\b|^date (received|awarded|conferred|obtained|earned)\b|\bdate expected to (receive|be awarded|graduate)\b|\bwhen (do|will|did) you (complete|finish) (your |a )?(ph ?d|doctorate|masters?|bachelors?)\b/,
       {
         // iCIMS's "Date Received / Date Expected to Receive (Month / Day / Year)": the degree's.
         // "undergraduate" no longer matches (\b), so "graduation year (undergraduate degrees…)" is still a date.
@@ -851,7 +905,7 @@
     // "What year did you begin your undergraduate (e.g. Bachelor's) degree?", "When did you start your studies?".
     R(
       'edu.start',
-      /\b(year|date|when)\b.*\b(did|do|will) you (begin|start|commence|enrol+|enter)\b.*\b(degree|studies|course|program(me)?|universit\w*|college|undergrad\w*|bachelor\w*|master\w*|ph ?d|doctora\w*)\b|\b(began|started|commenced) (your )?(\w+ )?(degree|studies|course|program(me)?)\b/,
+      /\b(year|date|when)\b.*\b(did|do|will) you (begin|start|commence|enrol+|enter)\b.*\b(degree|studies|course|program(me)?|universit\w*|college|undergrad\w*|bachelor\w*|master\w*|ph ?d|doctora\w*)\b|\b(began|started|commenced) (your )?(\w+ )?(degree|studies|course|program(me)?)\b|\bstart (date|month|year) (at|of|for) (your )?(current |most recent )?(school|college|university|degree|studies)\b/,
       { not: /\b(job|employment|work|internship|placement|role|position)\b/ },
     ),
     // DN Capital's "Please state your higher educational qualifications, including (current) grade and starting and
@@ -913,6 +967,10 @@
       /^(are|were|did|have) you\b.*\b(studying|studied|study|completed|complete|obtained|obtaining)\b.{0,50}\b(degree|studies|course|qualification)\b.{0,15}\bin (the )?[a-z]/,
       { kinds: CHOICE, test: (desc, text) => JTF.geo.placesNamed(text).some((pl) => pl.type !== 'metro') },
     ),
+    R('edu.inCountry', /^are you (currently )?studying in /, {
+      kinds: CHOICE,
+      test: (desc, text) => !!JTF.geo.findCountry(text.replace(/^are you (currently )?studying in (the )?/, '')),
+    }),
     // AAB's "Secondary/Academy School Dates Attended", "University Dates Attended": the entry's dates in one box. Not
     // the two boxes of a range picker under the same label (Ant Design's "Start date" and "End date").
     R(
@@ -941,10 +999,10 @@
         kinds: CHOICE.concat(['textarea']),
         // "Are you currently an undergraduate student?" is about your level; "…expected graduation" is a date.
         // Shopify's "If you're currently enrolled in an educational program, which educational institution..." asks the school.
-        not: /(?<!\bpost )\bgraduat(?!e students?\b)|\byear\b|\bdegree subject\b|\bmajor\b|\b(which|what|name of (the|your))\b.{0,25}\b(university|school|college|institution)\b/,
+        not: /\b(return(ing)? to|will return|remain enrolled)\b|(?<!\bpost )\bgraduat(?!e students?\b)|\byear\b|\bdegree subject\b|\bmajor\b|\b(which|what|name of (the|your))\b.{0,25}\b(university|school|college|institution)\b/,
       },
     ),
-    R('edu.year', YEAR_ASKED, { kinds: CHOICE, not: /graduat|\b(19|20)\d{2}\b|\bnext\b|\bwill be\b/ }),
+    R('edu.year', YEAR_ASKED, { kinds: CHOICE, not: /\bgraduat|\b(19|20)\d{2}\b|\bnext\b|\bwill be\b/ }),
     R(
       'edu.year',
       /\bdegree status\b|\bstatus of (your )?degree\b|\b(school|academic|study|class) year (you will have )?(completed|finished) by\b|\b(current |academic )?year of (study|studies|university|uni|college|degree|course|your (degree|course|studies|programme|program))\b|\b(what|which) year (of (your )?(study|studies|university|uni|degree|course|programme|program) )?are you (currently )?in\b|\bwhat year of study\b|\bstudy year\b|\bcurrent (school|academic) year\b|\bcurrent year\b.*\b(study|studies|university|degree|course)\b|\byear in (school|university|college)\b|\bgrade level\b|\b(what|which) (is your )?(current )?(academic|school|class) (year|standing|level)\b|\bclass standing\b|\bacademic standing\b/,
@@ -969,6 +1027,14 @@
       /\bschool\b|universit|college|institut(e|ion)|alma mater|academy|hochschule|\becole\b|universidad/,
       {
         not: /high school (diploma|graduate|completion)|degree|major|minor|gpa|\byear\b|\bdates?\b|\bstart|\bend\b|(?<!\b(under|post ?))graduat|\blocation\b|\bcity\b|(?<!\b(please|kindly) )\bstate\b|country|^(did|have|has|are|do|does|were|was|will|would|can|is) you\b|e ?mail|address|transcript|meals|type of school|school type|kind of school|fee paying|state school|grammar school|grading|\bscale\b|\bcourses?\b|\bevents?\b|\bfairs?\b|\bsociet(y|ies)\b|tech(nical|nology)? stack|work school|programming|frameworks?|child s|son s|daughter s|dependent|emergency/,
+      },
+    ),
+    // D.A. Davidson's "Location of Institution (City, State, Country)" wants the location as written.
+    R(
+      'edu.location',
+      /\b(school|university|college|institution|campus)\b.*\b(city|town) (state |province |region )?(and )?country\b/,
+      {
+        kinds: LONG_TEXT,
       },
     ),
     // "State/City/Region of School", "School Location", "City of university": where that school is.
@@ -1028,7 +1094,7 @@
       /\bcategor(y|ies)\b.*\b(degree|course|studies|subject)\b|fields? of study|\bmajors?\b|\bdisciplines?\b|concentration|area of study|speciali[sz]ation|course of study|program(me)? of study|\b(degree|course|academic|main|study|school|university|college|a ?level|gcse|higher|undergrad\w*|post ?grad\w*) subjects?\b|\bsubjects? (area|studied|of study|taken)\b|study (field|area)|^(your |main |academic )?field$|\bfield (studied|of expertise)\b|course name|\b(your|which|what) (academic )?faculty\b(?! (members?|staff|advis\w*|supervisors?|sponsors?|contacts?|referees?))|^faculty$/,
       {
         // "Undergraduate subject grade" (Lloyds) asks for the grade.
-        not: /minor|\b(secondary|second|additional|double|joint|other) (major|field|subject|discipline)|\bdid\b|field (sales|service|work|engineer|marketing|operations)|form ?field|field ?(set|label|wrapper|group|container|row|section|input)|\bsubjects? to\b|export control|\b(subject|course|degree|major|discipline) (grades?|results?|marks?|classification|outcome)\b/,
+        not: /minor|\b(preferred|desired) (department or )?discipline\b|\b(secondary|second|additional|double|joint|other) (major|field|subject|discipline)|\bdid\b|field (sales|service|work|engineer|marketing|operations)|form ?field|field ?(set|label|wrapper|group|container|row|section|input)|\bsubjects? to\b|export control|\b(subject|course|degree|major|discipline) (grades?|results?|marks?|classification|outcome)\b/,
       },
     ),
     // Bare "Subject" / "Subjects": only in education context (section/heading/options) so contact-form "Subject" never
@@ -1127,6 +1193,8 @@
     R('name.middle', /\bmiddle ?(name|initial)s?\b|\bmname\b|^mi$|\bmiddle$|second (given )?name|segundo nombre/, {
       not: /last|family/,
     }),
+    // Teza's single "Name / Surname" box. A separate "Last name / Surname" still takes the surname.
+    R('name.full', /^(your )?name (and )?sur ?name$/),
     R(
       'name.last',
       /\blast ?name|\bsur ?names?\b|\bfamily ?names?\b|\blname\b|\blast$|^last\b(?! (time|day|week|month|year|job|employer|position|company))|\bnachname|\bapellidos?\b|\bnom de famille|\bcognome\b|^nom$/,
@@ -1333,6 +1401,13 @@
 
     // Work experience (gen.* become edu.* / exp.* from the surrounding section)
     R(
+      'exp.reasonForLeaving',
+      /^(\d+ )?(reason (for leaving|for departure|for termination|you left)|why did you leave (this|that|your previous) (job|role|position|employer|company))$/,
+      {
+        kinds: LONG_TEXT,
+      },
+    ),
+    R(
       'exp.current',
       /currently (work|employed|working)|current(ly)? (job|role|position|employer)|i (currently )?work here|\bpresent\b|still (work|employed)|\bongoing\b|current$/,
       { kinds: ['checkbox'] },
@@ -1416,13 +1491,20 @@
         kinds: LONG_TEXT,
       },
     ),
+    // IMC offers a checklist of libraries. Only match options named in the applicant's own skills.
+    R('skills', /\bwhich (of the following )?(machine learning |software |programming )?libraries\b/, {
+      kinds: CHOICE,
+      not: /\b(favou?rite|preferred|most|best|strongest|primary|interested|learn|rate|rank)\b/,
+    }),
     R(
       'skills',
       /\b(programming|coding|scripting|computer|software) languages?\b|\b(languages?|technologies|tools|frameworks) (and|or|&) (frameworks|tools|technologies|libraries)\b|\bwhich (of the following )?(technologies|tools|frameworks|programming)|\b(programming|coding) (experience|skills|knowledge) (with|in) (any of )?the following\b/,
       // "Which languages do you use?" wants the list; "your favourite language" wants one answer.
       {
         kinds: ['text', 'textarea', 'select', 'radio', 'checkboxes', 'combo', 'combobox'],
-        not: /\brate your|\brank your\b|years|favou?rite|\bbest\b|primary|\bmain\b|strongest|\bmost\b|preferred|\blevel\b|how (proficient|experienced|comfortable|much|long)/,
+        // Ellipsis Labs asks for a code sample in any programming language.
+        notAny: CODE_EXERCISE,
+        not: /\brate your|\brank your\b|years|favou?rite|\bbest\b|primary|\bmain\b|strongest|\bmost\b|\bprefer\w*|\blevel\b|how (proficient|experienced|comfortable|much|long)/,
       },
     ),
     // Not "Please disclose whether AI tools were used…" or "…which teams may be the best fit based on your skill set
@@ -1433,6 +1515,7 @@
     // tech stack are you most interested in", or Wikipedia's nav checkbox "Tools".
     R('skills', /\bskills?\b|technologies|tech(nical|nology)? stack|competenc|expertise|\btools\b|proficienc(y|ies)/, {
       kinds: ['text', 'textarea', 'select', 'radio', 'checkboxes', 'combo', 'combobox'],
+      notAny: CODE_EXERCISE,
       not: /\bwhy\b|\bgood fit\b|\bhope to (develop|gain|learn|build)\b|\bwords? (minimum|maximum|limit|max)\b|language|\bdo you\b|have you|rate your|\brank your\b|\bfrom 1\b|\bscale of\b|\bmost interested\b|\bwhich part\b|years|\blevel\b|how (proficient|experienced|comfortable|much|long)|\bwhether\b|\bdisclose\b|\bai tools\b|\banything else\b|\bfeel free\b|\bbest fit\b|^(describe|tell (us|me)|explain|share|walk us through|give (us )?an example)\b|\bwould you bring\b|\bunique\b|\byou (built|developed|created|designed|made)\b|\b(ai|ml|machine learning|cloud|web|mobile|front ?end|back ?end|devops|security)( specific)? (technologies|tools|skills)\b/,
     }),
     // One entry of a form's languages (Workday's "Languages 1", one per "Add"): its "Language", its "I am fluent in this

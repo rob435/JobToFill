@@ -162,12 +162,28 @@
   /** The kind of question it is, as sensitivity() says: 'secret', 'optin', one of SENSITIVE, or null. */
   const category = (item) => sensitivity(item).kind;
 
+  /** Some employers explicitly require a personal answer. A help note can change without the label changing. */
+  const humanOnly = (item) =>
+    item.humanOnly ||
+    [item.question, item.help, item.context, item.section, item.placeholder, item.pageError].some(U.noAiInstruction);
+
+  // “Willing to relocate” alone cannot settle the timing or cost of a move hidden in a choice.
+  const move = /\b(?:relocat\w*|mov(?:e|ing) (?:to|within|by|at|costs?))\b/i;
+  function relocationTerms(item) {
+    const parts = [item.question, item.help, ...(item.options || [])].filter(Boolean);
+    return (
+      (item.guess?.type === 'job.relocate' || parts.some((s) => move.test(s))) &&
+      parts.some((s) => M().relocationCommitment(s) && M().canonicalOf(s) !== 'no')
+    );
+  }
+
   /**
    * Why a question isn't sent to the model, or null when it can be: 'secret' and 'optin' always; 'eeo', 'consent' and
    * 'identity' unless `allow` (settings.aiSensitive) lets the AI answer that kind; 'guidance' for legal and health
    * questions without answer guidance to go on, unless `allow` lets the AI answer every kind the question is.
    */
   function withheld(item, guidance, allow) {
+    if (humanOnly(item)) return 'human';
     // Accept both withheld(item, guidance, allow) and withheld(item, allow) safely so an allow object never counts as guidance.
     if (allow === undefined && guidance && typeof guidance === 'object') {
       allow = guidance;
@@ -176,6 +192,13 @@
     const may = allowed(allow);
     const s = sensitivity(item);
     if (s.kind === 'secret' || s.kind === 'optin') return s.kind;
+    if (
+      relocationTerms(item) &&
+      !String(guidance || '')
+        .split(/[\n.!?]+/)
+        .some((s) => move.test(s) && M().relocationCommitment(s))
+    )
+      return 'relocation';
     if (['identity', 'eeo', 'consent'].includes(s.kind)) return may[s.kind] ? null : s.kind;
     if (!s.guided || String(guidance || '').trim()) return null;
     return (s.legal && !may.legal) || (s.health && !may.health) ? 'guidance' : null;
@@ -480,14 +503,27 @@
       '- Preferences (which team, desk, office, path, programme or language): pick what fits the candidate’s studies, experience and stated interests, and what the posting is for. For "Which internship/role are you applying for?" pick the one this posting is.',
       '- "How did you hear about us": map where they found the job to the closest option ("Trackr" or another job site → a job board or website option; else "Other").',
       '- Willingness to work on site, in the office, or relocate: use the application facts.',
+      ...(o.relocation
+        ? [
+            '- Relocation choices can make additional promises. Only select an option when the candidate explicitly supports each of its terms, including current residence, who pays and the timing. Otherwise skip the question.',
+          ]
+        : []),
       '- Rank or rate yourself questions: only from evidence in the material; skip when there is none.',
       '- A "Not applicable", "N/A", "None" or "Did not take" option is right when the material shows the question doesn’t apply (no SAT score in a UK student’s material: "Did not take").',
       '',
       'Written answers:',
       '- First person, as the candidate. Plain, specific and confident: short declarative sentences, concrete detail from the material (what they did, how, the result), no flattery, no filler. Match the voice of the PREVIOUS ANSWERS when there are any.',
       ...(o.voice ? VOICE_ANSWERS : []),
+      ...(o.guide
+        ? [
+            `- For personal essays only, give these voice preferences priority over older samples. ${o.guide}`,
+            '- Answer the question in the first sentence. Bring in one concrete decision or result from the material and explain why it matters here. Use different examples across answers where possible. Let the available facts and the word limit decide how much to say.',
+          ]
+        : []),
       '- Keep to each question’s "limit". Never exceed a word, sentence or character limit.',
-      '- "Why us / why this role / what excites you" answers: connect two or three specific things the posting says about the work, team or programme to specific things the candidate has done or studied. Name the employer.',
+      o.guide
+        ? '- For motivation, name the employer and connect a specific part of the work to something the candidate has done or studied. State their own reason where given. Cut any praise that could apply unchanged to a different firm.'
+        : '- "Why us / why this role / what excites you" answers: connect two or three specific things the posting says about the work, team or programme to specific things the candidate has done or studied. Name the employer.',
       ...(o.story ? STORY_ANSWERS : []),
       '- Follow-up boxes ("If yes, please give details", "If other, please specify", "If not, write N/A"): look at "follows" (the question before and its answer, or the id of a question in this list, whose answer is yours). Answer only when it applies, with the detail it asks for; write "N/A" only when the question itself says to; otherwise skip.',
       '- Short factual boxes (hometown, current university, strongest programming language, preferred name pronunciation): a few words.',
@@ -547,7 +583,7 @@
     const said = item.follows && item.follows.answer;
     const hidden = said && withheld({ question: item.follows.question }, guidance, may);
     if (before) q.follows = { id: before.id };
-    else if (item.follows && item.follows.question)
+    else if (item.follows && item.follows.question && !humanOnly(item.follows))
       q.follows = {
         question: U.cleanLabel(item.follows.question, 200),
         answer: hidden ? '(withheld)' : said ? U.cleanLabel(said, 200) : '(not answered)',
@@ -736,10 +772,16 @@
 
   /** The option an answer names: exact first, then the matcher's fuzzy match. -1 when it isn't one. */
   function optionIndex(options, answer) {
+    const plain = (s) => String(s).trim().toLowerCase();
+    const literal = options.findIndex((o) => plain(o) === plain(answer));
+    if (literal >= 0) return literal;
     const a = norm(answer);
     if (!a) return -1;
-    const exact = options.findIndex((o) => norm(o) === a);
-    if (exact >= 0) return exact;
+    // Normalisation collapses C, C# and C++. A bare Yes also cannot decide between two qualified answers.
+    const exact = options.filter((o) => norm(o) === a);
+    if (exact.length > 1 || /[+#]/.test(answer) || exact.some((o) => /[+#]/.test(o))) return -1;
+    if (exact.length) return options.indexOf(exact[0]);
+    if (/^(yes|no)$/.test(a) && options.filter((o) => M().canonicalOf(o) === a).length > 1) return -1;
     const idx = M().matchOption(
       options.map((o) => ({ text: o, value: o })),
       JTF.fields.val(String(answer)),
@@ -925,6 +967,10 @@
         wrong(`“${other}” is another employer; this answer is for ${ctx.company || 'a different employer'}.`);
 
     if (kind === 'essay') {
+      const percent = L().percentageIssue(text, [ctx.facts, item.question, item.help].join('\n'));
+      if (percent) wrong(percent);
+      const issue = L().voiceIssue(text, ctx.voice);
+      if (issue) errors.push(issue);
       const lower = text.toLowerCase();
       const cliches = L().CLICHES.filter((c) =>
         new RegExp(`(^|[^\\p{L}])${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'iu').test(lower),
@@ -969,6 +1015,12 @@
       return { id: item.id, skip: true, reason: String((raw && raw.reason) || 'no answer').slice(0, 120) };
     const kind = answerKind(item);
     const basis = ['material', 'guidance', 'posting', 'inferred'].includes(raw.basis) ? raw.basis : 'material';
+    const parts = Array.isArray(raw.answer) ? raw.answer : [raw.answer];
+    if (
+      (kind !== 'multi' && parts.length !== 1) ||
+      parts.some((v) => !['string', 'number', 'boolean'].includes(typeof v))
+    )
+      return { id: item.id, skip: true, reason: 'the AI returned an ambiguous answer' };
     const options = item.options || [];
     const say = (v) => String(v == null ? '' : v).trim();
     const sort = category(item);
@@ -1031,9 +1083,11 @@
     ].join('\n');
   }
 
+  const needsAudit = (a) => !a.skip && a.kind === 'essay' && (a.recheck || L().words(a.value) >= 25);
+
   /** A second read of the written answers: claims about the candidate their material doesn't support. */
   async function audit(chat, answers, candidate, { signal, general } = {}) {
-    const essays = answers.filter((a) => !a.skip && a.kind === 'essay' && L().words(a.value) >= 25);
+    const essays = answers.filter(needsAudit);
     if (!essays.length) return [];
     const system = general
       ? [
@@ -1062,21 +1116,31 @@
       ],
       { json: true, temperature: 0, maxTokens: 2000, signal },
     );
-    const list = (r.json && Array.isArray(r.json.unsupported) && r.json.unsupported) || [];
-    return list
+    const list = r.json && r.json.unsupported;
+    if (!Array.isArray(list)) throw new Error('The fact check returned no verdict.');
+    const claims = list
       .map((c) => ({
         id: String((c && c.id) || ''),
         quote: String((c && c.quote) || '').trim(),
         problem: String((c && c.problem) || 'not in the material').trim(),
       }))
       .filter((c) => c.quote && essays.some((a) => a.id === c.id && a.value.includes(c.quote.slice(0, 40))));
+    if (claims.length !== list.length) throw new Error('The fact check did not match the answer.');
+    return claims;
   }
 
   /** The reply's answers, keyed by id, however the model shaped them. */
   function replyAnswers(json) {
     const list = Array.isArray(json) ? json : json && Array.isArray(json.answers) ? json.answers : null;
     const out = new Map();
-    if (list) for (const a of list) if (a && a.id != null) out.set(String(a.id), a);
+    if (list)
+      for (const a of list) {
+        if (!a || typeof a.id !== 'string') continue;
+        const before = out.get(a.id);
+        if (before && (before.skip !== a.skip || JSON.stringify(before.answer) !== JSON.stringify(a.answer)))
+          out.set(a.id, { skip: true, reason: 'the AI returned conflicting answers' });
+        else out.set(a.id, a);
+      }
     if (!list && json && typeof json === 'object')
       for (const [id, a] of Object.entries(json.answers || json))
         out.set(String(id), a && typeof a === 'object' && !Array.isArray(a) ? a : { answer: a });
@@ -1088,6 +1152,8 @@
   // Where a question that is never sent is left, and where the person can let the AI answer it instead.
   const SETTING = 'Settings › Cover letters & AI';
   const WITHHELD_REASONS = {
+    human: 'the form asks you to write this yourself without AI',
+    relocation: 'confirm the timing or cost of moving yourself, or add those details to your answer guidance',
     guidance: `add how to answer this to your answer guidance, or let the AI answer these in ${SETTING}`,
     eeo: `diversity question: yours, or let the AI answer these in ${SETTING}`,
     consent: `a declaration for you to confirm, or let the AI confirm these in ${SETTING}`,
@@ -1113,6 +1179,7 @@
    * Returns { answers: [{ id, value, kind, basis, warnings }], skipped: [{ id, reason, withheld }], calls, blocked? }.
    */
   async function answer(chat, input, items, { signal, onProgress = () => {} } = {}) {
+    signal?.throwIfAborted();
     const inp = input || {};
     const list = items || [];
     const formKind = inp.formKind || 'job';
@@ -1207,6 +1274,7 @@
           own: candidate,
           company: job.company,
           role: job.title,
+          voice: formKind === 'job' && inp.kit && inp.kit.voice,
           // Other employers an answer mustn't name: those of the earlier answers and of the example letters it may sound like.
           others: [
             ...new Set([
@@ -1223,7 +1291,7 @@
         };
     // The example letters go with a batch that has a written answer to sound like the candidate (voiceSamples), and
     // the system prompt says how to use them only then: without letters, every prompt is the one the eval measured.
-    const systemFor = (voice) =>
+    const systemFor = (voice, batch) =>
       general
         ? generalSystemPrompt({
             name: L().fullName(inp.profile),
@@ -1237,6 +1305,8 @@
             fixing: ask.some((it) => !!it.pageError),
             story: L().hasStory(inp.profile),
             voice: voice.length > 0,
+            relocation: batch.some(relocationTerms),
+            guide: ctx.voice && batch.some((item) => answerKind(item) === 'essay') && L().voiceGuide(ctx.voice),
           });
     let calls = 0;
 
@@ -1259,7 +1329,7 @@
           ? generalUserPrompt({ ...inp, candidate, savedAnswers, guidance, eeo, allow: may }, batch)
           : userPrompt({ ...inp, candidate, guidance, eeo, allow: may, voice }, batch, previous);
         const messages = [
-          { role: 'system', content: systemFor(voice) },
+          { role: 'system', content: systemFor(voice, batch) },
           { role: 'user', content: user },
         ];
         const budget = batch.reduce(
@@ -1274,6 +1344,7 @@
     );
     const lost = settled.filter((s) => s.status === 'rejected');
     if (lost.length && ((signal && signal.aborted) || lost.length === settled.length)) throw lost[0].reason;
+    signal?.throwIfAborted();
     settled.forEach((s, i) => {
       if (s.status !== 'rejected') return;
       const why = String((s.reason && s.reason.message) || s.reason || 'no reply').slice(0, 80);
@@ -1283,36 +1354,45 @@
 
     // The written answers get a second, independent read for claims the material doesn't back.
     onProgress('checking', {});
-    const all = results.flatMap((r) => r.answers);
-    let doubts = [];
-    try {
-      calls++;
-      doubts = await audit(
-        chat,
-        all,
-        (general ? [candidate, savedAnswers, ...extra].filter(Boolean) : [candidate, ...extra]).join('\n\n'),
-        { signal, general },
-      );
-    } catch (err) {
-      if (signal && signal.aborted) throw err;
-    }
     // A legal or health question the candidate lets the AI answer takes "nothing to declare" where their material
     // says nothing: never a claim to take back.
     const declares = (id) => {
       const s = sensitivity(asked.find((it) => it.id === id) || {});
       return (s.legal && may.legal) || (s.health && may.health);
     };
-    for (const d of doubts) {
-      const a = all.find((x) => x.id === d.id);
-      if (!a) continue;
-      if (declares(d.id) && NOTHING_TO_DECLARE.test(norm(d.quote))) continue;
-      a.severe++;
-      a.errors.push(
-        `Not backed by the candidate’s material: “${d.quote}” (${d.problem}). Rewrite it with real facts only, or skip it.`,
-      );
-      a.unsupported = [...(a.unsupported || []), d];
-    }
-
+    const review = async (answers) => {
+      const all = answers.filter(needsAudit);
+      if (!all.length) return;
+      let doubts;
+      try {
+        calls++;
+        doubts = await audit(
+          chat,
+          all,
+          (general ? [candidate, savedAnswers, ...extra].filter(Boolean) : [candidate, ...extra]).join('\n\n'),
+          { signal, general },
+        );
+      } catch (err) {
+        if (signal && signal.aborted) throw err;
+        for (const a of all) Object.assign(a, { skip: true, reason: 'the fact check couldn’t verify this draft' });
+        return;
+      }
+      signal?.throwIfAborted();
+      for (const d of doubts) {
+        const a = all.find((x) => x.id === d.id);
+        if (!a) continue;
+        if (declares(d.id) && NOTHING_TO_DECLARE.test(norm(d.quote))) continue;
+        a.severe++;
+        a.errors.push(
+          `Not backed by the candidate’s material: “${d.quote}” (${d.problem}). Rewrite it with real facts only, or skip it.`,
+        );
+        a.unsupported = [...(a.unsupported || []), d];
+      }
+    };
+    // A draft that fails a local factual check already needs a rewrite. Audit its replacement instead.
+    await review(results.flatMap((r) => r.answers).filter((a) => !a.severe));
+    signal?.throwIfAborted();
+    const rewrites = [];
     // One round of fixes for whatever failed a check.
     await Promise.all(
       results.map(async (res) => {
@@ -1336,15 +1416,26 @@
               next.unsupported = f.unsupported.filter((d) => next.value.includes(d.quote.slice(0, 40)));
               next.severe += next.unsupported.length;
             }
-            const i = res.answers.indexOf(f);
-            if (next && (next.skip || (next.severe || 0) < f.severe || next.errors.length < f.errors.length))
-              res.answers[i] = next;
+            if (next) rewrites.push({ res, f, next });
           }
         } catch (err) {
           if (signal && signal.aborted) throw err;
         }
       }),
     );
+
+    signal?.throwIfAborted();
+    // A new sentence in a smoother rewrite can add a claim. Check changed essays together before choosing.
+    const changed = rewrites.filter(
+      ({ next, f }) => !next.skip && !next.severe && next.kind === 'essay' && next.value !== f.value,
+    );
+    for (const { next, f } of changed) next.recheck = needsAudit(f);
+    await review(changed.map(({ next }) => next));
+    signal?.throwIfAborted();
+    for (const { res, f, next } of rewrites) {
+      if (next.skip || next.severe < f.severe || (next.severe === f.severe && next.errors.length < f.errors.length))
+        res.answers[res.answers.indexOf(f)] = next;
+    }
 
     const answers = [];
     for (const res of results)
@@ -1373,6 +1464,8 @@
         }
         for (const d of a.unsupported || [])
           if (value.includes(d.quote.slice(0, 40))) warnings.push(`check this is true: “${d.quote}”`);
+        const issue = a.kind === 'essay' && L().voiceIssue(value, ctx.voice);
+        if (issue) warnings.push(issue);
         answers.push({ id: real(a.id), value, kind: a.kind, basis: a.basis, warnings });
       }
     return { answers, skipped, calls };
@@ -1417,13 +1510,13 @@
     const rest = [];
     for (const item of items) {
       const hit = count.get(questionKey(item)) === 1 ? byKey.get(questionKey(item)) : null;
-      if (hit)
+      if (hit && !humanOnly(item) && !(hit.warnings || []).some((w) => /^check this is true/i.test(w)))
         reused.push({
           id: item.id,
           value: hit.value,
           kind: hit.kind,
           basis: hit.basis || 'material',
-          warnings: [],
+          warnings: hit.warnings || [],
           reused: true,
         });
       else rest.push(item);

@@ -1,0 +1,420 @@
+/* JobToFill — find and shortlist opportunities. No network request until Load listings or Refresh. */
+import { $, $$, api, el, plural } from '../ui/common.js';
+const { jobs: J, store, discover: D } = globalThis.JTF;
+const size = 30;
+let profile,
+  key,
+  history = [],
+  jobs = [],
+  ranked = [],
+  saved = new Map(),
+  showingSaved = false,
+  loaded = false,
+  limit = size;
+const date = (iso) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const number = (n) => n.toLocaleString('en-GB');
+const option = (value, textContent = value) => el('option', { value, textContent });
+const interests = () => $$('#interests input:checked').map((e) => e.value);
+const scope = () => ({
+  group: $('#group').value,
+  season: Number($('#season').value),
+  events: $('#events').checked,
+  extras: $('#extras').checked,
+  includeSimplify: $('#simplify').checked,
+});
+const warning = (text) => {
+  $('#notice').textContent = text;
+};
+
+function readSaved(items) {
+  return new Map(J.merge(J.restore(items)).map((r) => [r.key, r]));
+}
+const withLock = (name, write) => (navigator.locks ? navigator.locks.request(name, write) : write());
+function syncSaved(items) {
+  saved = readSaved(items);
+  updateCounts();
+  if (showingSaved) rerank();
+  else for (const button of $$('#roles .save')) paintSaved(button, button.roleInfo);
+}
+
+/** Store public records only, never the skill matches, score or user's typed search. */
+async function toggleSave(r, button) {
+  button.disabled = true;
+  const adding = !saved.has(r.key);
+  const item = jobs.find((j) => j.key === r.key);
+  const write = async () => {
+    const current = readSaved((await api.storage.local.get(key))[key]);
+    if (adding && item) current.set(r.key, item);
+    else if (!adding) current.delete(r.key);
+    await api.storage.local.set({ [key]: [...current.values()] });
+  };
+  try {
+    // Serialise read-modify-write across independent Find jobs tabs.
+    await withLock(key, write);
+  } catch {
+    warning('Couldn’t change the shortlist. Please try again.');
+  } finally {
+    button.disabled = false;
+  }
+}
+function updateCounts() {
+  $('#saved').textContent = 'Shortlist (' + number(saved.size) + ')';
+}
+function paintSaved(button, r) {
+  const yes = saved.has(r.key);
+  button.setAttribute('aria-pressed', String(yes));
+  button.setAttribute('aria-label', (yes ? 'Remove from shortlist' : 'Save') + ' · ' + r.title + ' at ' + r.company);
+  button.textContent = yes ? 'Saved ✓' : 'Save';
+}
+
+/** One explicit board check. Results belong to this profile and page only, never to the public list cache. */
+const checks = new Map();
+const expanded = new Set();
+function checkButton(r, info) {
+  if (!J.lookup(r.url)) return null;
+  const panel = el('div', { className: 'evidence small', hidden: true, attrs: { 'aria-live': 'polite' } });
+  info.append(panel);
+  const button = el('button', {
+    type: 'button',
+    className: 'link small',
+    textContent: 'Check advert',
+    attrs: { 'aria-expanded': 'false' },
+  });
+  button.onclick = async () => {
+    panel.hidden = !panel.hidden;
+    button.setAttribute('aria-expanded', String(!panel.hidden));
+    button.textContent = panel.hidden ? 'Check advert' : 'Hide check';
+    if (panel.hidden) {
+      expanded.delete(r.key);
+      return;
+    }
+    expanded.add(r.key);
+    panel.textContent = 'Reading the job board…';
+    const prev = checks.get(r.key);
+    if (!prev || Date.now() - prev.at > 600000)
+      checks.set(r.key, {
+        at: Date.now(),
+        pending: J.check(r, profile, (url, opts) => fetch(url, opts)).catch(() => ({ status: 'unknown' })),
+      });
+    const check = checks.get(r.key);
+    const result = await check.pending;
+    if (checks.get(r.key) !== check || !panel.isConnected) return;
+    if (result.status !== 'found') {
+      expanded.delete(r.key);
+      checks.delete(r.key);
+      panel.textContent =
+        result.status === 'missing'
+          ? 'The board couldn’t find this advert. It may have closed.'
+          : result.status === 'different'
+            ? 'The board returned a different role or employer. Check the link before applying.'
+            : 'Couldn’t confirm the advert. Open the employer’s link to check.';
+      return;
+    }
+    panel.replaceChildren(
+      el('strong', { textContent: [result.title, result.location].filter(Boolean).join(' · ') }),
+      el('p', {
+        textContent: result.skills.length
+          ? 'Your skills mentioned in the advert include ' + result.skills.join(', ') + '.'
+          : 'No direct matches to your saved skills in the text.',
+      }),
+    );
+    if (result.noAi) panel.append(el('p', { className: 'urgent', textContent: globalThis.JTF.util.NO_AI_REASON }));
+    if (result.example)
+      panel.append(
+        el(
+          'p',
+          {},
+          el('strong', { textContent: 'From ' + result.example.source + ' · ' }),
+          el('span', { textContent: result.example.text }),
+        ),
+      );
+    if (result.requirements.length)
+      panel.append(
+        el(
+          'ul',
+          {},
+          result.requirements.map((textContent) => el('li', { textContent })),
+        ),
+      );
+  };
+  if (expanded.has(r.key) && Date.now() - checks.get(r.key)?.at < 600000) button.onclick();
+  return button;
+}
+
+function row(r) {
+  const title = el('a', {
+    className: 'title',
+    textContent: r.title,
+    href: r.url,
+    target: '_blank',
+    rel: 'noreferrer noopener',
+  });
+  const save = el('button', { type: 'button', className: 'save', onclick: () => toggleSave(r, save) });
+  save.roleInfo = r;
+  paintSaved(save, r);
+  const line = (textContent, className = 'muted small') => el('p', { textContent, className });
+  const badges = [];
+  const chip = (textContent, tone = '') => badges.push(el('span', { className: 'pill ' + tone, textContent }));
+  if (r.inLog) chip('In applications');
+  if (r.state !== 'Listed') chip(r.state, 'warn');
+  if (r.board) chip('Search page');
+  if (r.rolling) chip('Rolling');
+  if (r.conflict) chip('Dates differ', 'warn');
+  for (const m of r.materials) chip(m);
+  const timing =
+    r.state === 'Upcoming'
+      ? 'Opens ' + date(r.opens)
+      : r.closes
+        ? (r.state === 'Closed' ? 'Closed ' : r.due === 0 ? 'Due today · ' : r.due === 1 ? 'Due tomorrow · ' : 'Due ') +
+          date(r.closes)
+        : 'No deadline listed';
+  const places = J.displayLocations(r.locations);
+  const location = places.slice(0, 3).join(' · ') + (places.length > 3 ? ' +' + (places.length - 3) : '');
+  const info = el(
+    'div',
+    { className: 'info' },
+    line([r.company, location].filter(Boolean).join('  ·  '), 'employer'),
+    title,
+    line([r.kind, r.sources.join(' + '), new URL(r.url).hostname].join('  ·  ')),
+    badges.length ? el('div', { className: 'badges' }, badges) : null,
+    r.reasons.length ? line('Matches ' + r.reasons.join(' · '), 'match small') : null,
+  );
+  return el(
+    'li',
+    { className: 'posting' },
+    info,
+    el(
+      'div',
+      { className: 'timing' },
+      line(timing, r.due != null && r.due >= 0 && r.due <= 7 ? 'urgent' : ''),
+      r.state !== 'Upcoming' && (r.posted || r.opens)
+        ? line((r.posted ? 'Posted ' : 'Opened ') + date(r.posted || r.opens))
+        : null,
+      save,
+      checkButton(r, info),
+    ),
+  );
+}
+
+/** Render just the first page of cards. Filters never refetch the lists. */
+function render(reset = true) {
+  if (reset) limit = size;
+  const query = J.queryTerms($('#query').value);
+  const kind = $('#kind').value,
+    order = $('#order').value,
+    soon = $('#soon').checked;
+  const hide = !showingSaved && $('#hide').checked,
+    upcoming = showingSaved || $('#upcoming').checked;
+  const list = ranked.filter(
+    (r) =>
+      (showingSaved || r.state !== 'Closed') &&
+      (upcoming || r.state !== 'Upcoming') &&
+      (!hide || !r.inLog) &&
+      (!kind || r.kind === kind) &&
+      (!soon || (r.due != null && r.due >= 0 && r.due <= 7)) &&
+      J.matchesQuery(r, query),
+  );
+  if (order === 'deadline') list.sort((a, b) => (a.closes || 'z').localeCompare(b.closes || 'z'));
+  if (order === 'new') list.sort((a, b) => (b.posted || b.opens).localeCompare(a.posted || a.opens));
+  const first = !showingSaved && !loaded;
+  $('#empty').hidden = !first;
+  $('#count').textContent = first
+    ? ''
+    : list.length
+      ? number(list.length) +
+        ' ' +
+        (list.length === 1 ? 'role' : 'roles') +
+        ' · Check availability on the employer’s page.'
+      : showingSaved && !saved.size
+        ? 'Save a role to keep it here.'
+        : 'No matches. Try clearing a filter or adding another source.';
+  $('#roles').replaceChildren(...list.slice(0, limit).map(row));
+  $('#more').hidden = list.length <= limit;
+}
+function rerank() {
+  const available = new Map(jobs.map((j) => [j.key, j]));
+  const rows = showingSaved ? [...saved.values()].map((r) => available.get(r.key) || r) : jobs;
+  ranked = J.rank(rows, { profile, history, interests: interests() });
+  const kind = $('#kind').value;
+  const kinds = [...new Set(ranked.map((r) => r.kind))].sort();
+  $('#kind').replaceChildren(option('', 'All role types'), ...kinds.map((k) => option(k)));
+  if (kinds.includes(kind)) $('#kind').value = kind;
+  render();
+}
+function view(savedOnly) {
+  showingSaved = savedOnly;
+  $('#results').setAttribute('aria-pressed', String(!savedOnly));
+  $('#saved').setAttribute('aria-pressed', String(savedOnly));
+  $('#hide').disabled = $('#upcoming').disabled = savedOnly;
+  $('#query').value = '';
+  $('#kind').value = '';
+  $('#soon').checked = false;
+  rerank();
+}
+async function load(refresh) {
+  if ($('#feed-options').disabled) return;
+  $('#feed-options').disabled = $('#refresh').disabled = true;
+  const controller = new AbortController();
+  const stop = $('#stop');
+  stop.hidden = false;
+  stop.onclick = () => controller.abort();
+  warning('');
+  $('#issues').hidden = true;
+  const progress = $('#progress');
+  progress.textContent = 'Reading public lists…';
+  if (showingSaved) view(false);
+  let last = 0;
+  try {
+    const { jobsCache } = await api.storage.local.get('jobsCache').catch(() => ({}));
+    const result = await J.load(scope(), {
+      cache: jobsCache,
+      refresh,
+      signal: controller.signal,
+      fetch: (url, opts) => fetch(url, opts),
+      progress: (n, total, snapshot) => {
+        progress.textContent = 'Read ' + n + ' of ' + total + ' lists…';
+        // Offer early results on a cold start, without reordering cards under a reader's pointer.
+        if (
+          !n ||
+          n === total ||
+          showingSaved ||
+          refresh ||
+          (loaded && (!last || n - last < 8)) ||
+          $('#roles').matches(':hover, :focus-within') ||
+          expanded.size
+        )
+          return;
+        const batch = snapshot();
+        if (batch.length) {
+          last = n;
+          jobs = batch;
+          loaded = true;
+          rerank();
+        }
+      },
+    });
+    jobs = result.jobs;
+    loaded = true;
+    stop.hidden = true;
+    const { failures, total, stale, reused, limited, stopped } = result;
+    progress.textContent =
+      total -
+      failures.length +
+      ' of ' +
+      total +
+      ' lists available' +
+      (reused ? ' · ' + reused + ' from the last 12 hours' : '') +
+      '.';
+    if (failures.length) {
+      warning(
+        (stopped ? 'Stopped early. ' : limited ? 'Trackr reached its request limit. ' : '') +
+          plural(failures.length, 'list') +
+          ' unavailable.' +
+          (stale ? ' Showing earlier results for ' + stale + ' of them.' : ''),
+      );
+      $('#issues p').textContent = failures.join(' · ');
+      $('#issues').hidden = false;
+    }
+    $('#refresh').hidden = false;
+    rerank();
+    // Only update a saved advert after all requested lists answered. A partial selection must
+    // not discard another source's closing date. Re-read under the same lock as Save and Remove.
+    if (saved.size && !failures.length && !reused) {
+      await withLock(key, async () => {
+        const current = readSaved((await api.storage.local.get(key))[key]);
+        const byKey = new Map(jobs.map((j) => [j.key, j]));
+        let changed = false;
+        for (const [id, old] of current) {
+          const item = byKey.get(id);
+          if (!item || !old.sources.every((source) => item.sources.includes(source))) continue;
+          if (JSON.stringify(item) === JSON.stringify(old)) continue;
+          current.set(id, item);
+          changed = true;
+        }
+        if (changed) await api.storage.local.set({ [key]: [...current.values()] });
+      }).catch(() => warning('Couldn’t update the offline shortlist. Your previous saved roles are still available.'));
+    }
+    // A cache-only visit shouldn't read, copy and rewrite several megabytes again.
+    if (reused === total) return;
+    await withLock('jobsCache', async () => {
+      const latest = await api.storage.local.get('jobsCache');
+      await api.storage.local.set({ jobsCache: J.combineCache(latest.jobsCache, result.cache) });
+    }).catch(() => {
+      progress.textContent += ' Couldn’t keep a local copy.';
+    });
+  } catch {
+    progress.textContent = '';
+    warning('Couldn’t load these lists. Check your connection and try again.');
+  } finally {
+    stop.hidden = true;
+    stop.onclick = null;
+    $('#feed-options').disabled = $('#refresh').disabled = false;
+  }
+}
+
+function sourcesChanged() {
+  const trackr = $('#group').value !== 'none';
+  $('#season').disabled = $('#events').disabled = !trackr;
+  $('#load').disabled = !trackr && !$('#extras').checked && !$('#simplify').checked;
+  $('#refresh').hidden = true;
+  if (loaded) $('#progress').textContent = 'Showing the last search. Load listings to use the new sources.';
+}
+
+async function init() {
+  ({ profile } = await store.getActive());
+  key = 'shortlist:' + profile.id;
+  const prefs = 'jobInterests:' + profile.id;
+  $('#profile').textContent = profile.name;
+  const [data, log] = await Promise.all([api.storage.local.get([key, prefs]), store.getHistory()]);
+  history = log;
+  saved = readSaved(data[key]);
+  updateCounts();
+  if (Array.isArray(data[prefs])) for (const e of $$('#interests input')) e.checked = data[prefs].includes(e.value);
+  const groups = new Set(D.trackrBoards().map((b) => b.region + ' ' + b.industry));
+  for (const name of groups) $('#group').append(option(name));
+  const year = D.intake();
+  for (const y of [year - 1, year, year + 1])
+    $('#season').append(option(String(y), String(y) + ' · US finance also ' + (y + 1)));
+  $('#season').value = String(year);
+  $('#sources').addEventListener('submit', (e) => {
+    e.preventDefault();
+    load(false);
+  });
+  $('#sources').addEventListener('change', sourcesChanged);
+  $('#refresh').onclick = () => load(true);
+  $('#results').onclick = () => view(false);
+  $('#saved').onclick = () => view(true);
+  $('#more').onclick = () => {
+    limit += size;
+    render(false);
+  };
+  for (const n of $$('.filters input, .filters select')) n.addEventListener('input', () => render());
+  $('#interests').addEventListener('change', () => {
+    rerank();
+    api.storage.local.set({ [prefs]: interests() }).catch(() => warning('Couldn’t keep your interests.'));
+  });
+  api.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes[key]) syncSaved(changes[key].newValue);
+    if (changes.settings?.newValue?.activeProfileId && changes.settings.newValue.activeProfileId !== profile.id) {
+      location.reload();
+      return;
+    }
+    const updated = changes[prefs]?.newValue;
+    const otherTab = Array.isArray(updated) && interests().join() !== updated.join();
+    if (changes.history || changes.profiles || otherTab) {
+      if (otherTab) for (const e of $$('#interests input')) e.checked = updated.includes(e.value);
+      if (changes.profiles?.newValue?.[profile.id]) {
+        profile = changes.profiles.newValue[profile.id];
+        checks.clear();
+        expanded.clear();
+        $('#profile').textContent = profile.name;
+      }
+      if (changes.history) history = changes.history.newValue || [];
+      rerank();
+    }
+  });
+  sourcesChanged();
+}
+init().catch(() => warning('Couldn’t read your profile. Reopen Find jobs to try again.'));

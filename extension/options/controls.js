@@ -5,7 +5,7 @@ const { util } = globalThis.JTF;
 
 /**
  * A labelled control bound to a value.
- * spec: { path, label, type?, options?, placeholder?, hint?, wide?, list?, rows?, autocomplete? }
+ * spec: { path, label, type?, options?, placeholder?, hint?, wide?, list?, rows?, maxLength?, autocomplete? }
  * type: text (default) | email | tel | url | date | time | select | textarea | checkbox | month | days
  */
 export function control(spec, value, onChange) {
@@ -47,6 +47,7 @@ export function control(spec, value, onChange) {
     input.addEventListener('input', () => onChange(input.value));
   }
   if (spec.placeholder) input.placeholder = spec.placeholder;
+  if (spec.maxLength) input.maxLength = spec.maxLength;
   input.autocomplete = spec.autocomplete || 'off';
   return field(spec, input);
 }

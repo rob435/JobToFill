@@ -520,10 +520,18 @@ const LISTS = {
       f('title', 'Job title'),
       f('company', 'Company'),
       f('location', 'Location', { placeholder: 'City, State' }),
+      f('employerPhone', 'Employer phone number', {
+        type: 'tel',
+        hint: 'Optional. Only for this employer’s phone field in work history.',
+      }),
       f('startDate', 'Start', { type: 'month' }),
       f('endDate', 'End', { type: 'month' }),
       f('current', 'I currently work here', { type: 'checkbox' }),
       f('description', 'Description', { type: 'textarea', rows: 4, wide: true }),
+      f('reasonForLeaving', 'Reason for leaving', {
+        wide: true,
+        hint: 'Optional. Used only for this job after you have left.',
+      }),
     ],
   },
 };
@@ -666,13 +674,18 @@ function renderList(key, { state, scheduleSave }) {
           scheduleSave();
         }),
       );
-      return el('div', { className: 'entry' }, el('div', { className: 'entry-head' }, title, tools), grid(inputs));
+      return el(
+        'div',
+        { className: 'entry', dataset: { rowId: item.id } },
+        el('div', { className: 'entry-head' }, title, tools),
+        grid(inputs),
+      );
     });
 
     const add = el('button', {
       type: 'button',
       textContent: '+ ' + spec.add,
-      onclick: () => (list.push(spec.blank()), changed()),
+      onclick: () => (list.push({ ...spec.blank(), id: util.uid() }), changed()),
     });
     wrap.replaceChildren(...entries, add);
   };

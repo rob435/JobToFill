@@ -577,6 +577,17 @@ a.button.big {
   flex-direction: column;
   gap: 14px;
 }
+#portfolio-filter {
+  width: auto;
+  max-width: 100%;
+  font-size: 13px;
+}
+#portfolio-note {
+  flex: 1 1 200px;
+}
+.health .button {
+  white-space: nowrap;
+}
 /* How the list is narrowed and ordered: switches that show as filled when on. */
 .results-tools,
 .filter-chips {
@@ -775,7 +786,7 @@ a.button.big {
   align-items: flex-end;
   gap: 6px;
 }
-#results .firm > :is(.firm-actions, .reads, .found, .research, .drawer, .hn-post) {
+#results .firm > :is(.firm-actions, .reads, .found, .research, .drawer, .hn-post, .yc-post) {
   grid-column: 2 / -1;
 }
 .firm.picked {

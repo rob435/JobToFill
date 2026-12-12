@@ -198,6 +198,22 @@ test('letter: when every draft fails, the least wrong one is returned with what 
   const result = await L.write(chat, { profile, kit, cvText: '', posting, analysis, today: Date.parse('2025-10-01') });
   assert.equal(result.check.errors.length, 0);
   assert.match(result.check.warnings.join(), /Check this is true: “I also deployed software daily”/);
+  assert.deepEqual(result.check.unsupported, doubt.unsupported, 'the studio can still show the flagged words');
+});
+
+test('letter: the shorter version gets its own fact check and an invalid verdict stays visible', async () => {
+  const embellished = structuredClone(good);
+  embellished.paragraphs[2] = 'I also deployed software daily as part of an Agile team.';
+  const doubt = { unsupported: [{ quote: 'I also deployed software daily', problem: 'not in the material' }] };
+  const { chat } = scripted([good, { unsupported: [] }, embellished, doubt, embellished, {}]);
+  const analysis = L.cleanAnalysis({ company: 'Acme Capital' }, posting, {});
+  const input = { profile, kit, cvText: '', posting, analysis, today: Date.parse('2025-10-01') };
+  const original = await L.write(chat, input);
+  const shorter = await L.shorten(chat, input, original, 60);
+  assert.deepEqual(shorter.check.unsupported, doubt.unsupported);
+  assert.deepEqual(original.check.unsupported, []);
+  const unchecked = await L.shorten(chat, input, original, 60);
+  assert.match(unchecked.check.auditFailure, /second fact check couldn’t run/);
 });
 
 test('letter: tailor() rejects invented facts in a CV', async () => {

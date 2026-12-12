@@ -28,6 +28,7 @@
         </button>
       </nav>
       <div id="health" class="health">
+        <a class="button small" href="../tracker/jobs.html" target="_blank" rel="noopener">Find jobs</a>
         <details id="ai-box" class="menu">
           <summary id="ai-summary" class="pill" title="The AI model this page uses">AI</summary>
           <div class="menu-panel ai-body">
@@ -131,6 +132,10 @@
               <span id="registry-info" class="muted small"></span>
             </div>
             <div class="filters-body">
+              <div class="field">
+                <button id="explore-tech" type="button">Explore tech firms</button>
+                <small>Search worldwide, including YC and Seedcamp. Put AI, fintech and defence first.</small>
+              </div>
               <div class="pair">
                 <label class="field"
                   ><span>Where</span>
@@ -180,6 +185,13 @@
                   ><input id="use-hn" type="checkbox" />
                   <span>Hacker News ‘Who is hiring’ <span class="muted small">(small tech firms posting this month)</span></span></label
                 >
+                <label class="check">
+                  <input id="use-portfolios" type="checkbox" />
+                  <span
+                    >YC hiring list and Seedcamp portfolio
+                    <span class="muted small">For tech searches. Pick Anywhere to include firms without a listed city.</span>
+                  </span>
+                </label>
                 <label class="check" id="ai-wrap"
                   ><input id="use-ai" type="checkbox" />
                   <span
@@ -192,6 +204,8 @@
             <div class="search-row">
               <button id="search" class="primary" type="submit">Search</button>
               <span id="status" class="muted small" aria-live="polite"></span>
+              <button id="show-available" type="button" hidden>Use available lists now</button>
+              <span id="lists-ready" class="muted small" aria-live="polite" hidden></span>
             </div>
           </form>
 
@@ -199,8 +213,9 @@
             <section id="results-empty" class="empty-state">
               <h2>Pick what you want, then Search</h2>
               <p class="muted">
-                Firms come from the SEC’s adviser register, Wikipedia, Wikidata and Y Combinator’s directory. Every firm was checked ahead
-                of time for its careers page and who to write to, so results say straight away how to get in.
+                The registry includes firms from the SEC, Wikipedia, Wikidata and Y Combinator. Explore tech firms also looks for small
+                teams hiring on YC and startups backed by Seedcamp. Open the source on a firm’s card or check its careers page for roles
+                that welcome students.
               </p>
             </section>
             <section id="results-card" class="results" hidden>
@@ -233,6 +248,26 @@
                 <label class="toggle"><input id="only-open" type="checkbox" /> Only firms with something open</label>
                 <label class="toggle"><input id="only-contact" type="checkbox" /> Only firms with someone to write to</label>
                 <label class="toggle"><input id="sort-way" type="checkbox" /> Best way in first</label>
+                <label class="toggle"><input id="sort-tech" type="checkbox" /> AI, fintech and defence first</label>
+              </div>
+              <div class="row" id="portfolio-tools" hidden>
+                <select id="portfolio-filter" aria-label="Portfolio firms">
+                  <option value="">All matching firms</option>
+                  <option value="new">Outside the registry</option>
+                  <option value="small">Portfolio teams under 15</option>
+                  <option value="yc">YC hiring list</option>
+                  <option value="roles">YC roles for students or graduates</option>
+                  <option value="seedcamp">Seedcamp portfolio</option>
+                </select>
+                <button
+                  id="check-yc"
+                  type="button"
+                  class="small"
+                  title="Check matching firms’ public YC jobs, without a full careers and contacts check"
+                >
+                  Check YC boards
+                </button>
+                <span id="portfolio-note" class="muted small" role="status"></span>
               </div>
               <div class="list-card">
                 <div class="pick-bar">
@@ -347,8 +382,8 @@
       </div>
 
       <p class="muted small footnote">
-        Firms come from the SEC’s register of investment advisers (Form ADV), Wikipedia, Wikidata and Y Combinator’s directory. Roles and
-        contacts are read live from each firm’s own pages and job boards; nothing is sent anywhere else unless you ask the AI.
+        The registry draws on the SEC, Wikipedia, Wikidata and Y Combinator. Optional public sources include Hacker News, Seedcamp and YC’s
+        hiring list via YC OSS. A portfolio entry shows backing. Check the jobs page for current openings and eligibility.
       </p>
     </div>
 
@@ -366,6 +401,7 @@
     <script src="../lib/fields-rules.js"></script>
     <script src="../lib/fields.js"></script>
     <script src="../lib/matcher.js"></script>
+    <script src="../lib/application.js"></script>
     <script src="../lib/store.js"></script>
     <script src="../lib/ai.js"></script>
     <script src="../lib/jobpage.js"></script>

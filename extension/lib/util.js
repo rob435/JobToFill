@@ -36,6 +36,55 @@
       .trim();
   }
 
+  // An employer's explicit instruction, distinct from “What AI tools do you use?” and hiring disclosures.
+  const AI_TOOL = '(?:(?:generative |gen[ -]?)?ai|artificial intelligence|chat\\s?gpt|llms?|large language models?)';
+  const NO_AI = new RegExp(
+    [
+      '(?:^|[,:;.!?…(]|\\b(?:please|and|you|applicants|candidates) )\\s*(?:don[’\\x27]?t|do not|must not|should not|may not|never) (?:use|rely on) (?:any )?' +
+        AI_TOOL,
+      '\\b(?:you|applicants|candidates) (?:not to|are not (?:allowed|permitted) to) (?:use|rely on) (?:any )?' +
+        AI_TOOL,
+      '\\b(?:avoid|refrain from) using (?:any )?' + AI_TOOL,
+      '\\b(?:answer|respond|write|written|complete|submit|explain|your own words)\\b[^.!?]{0,70}\\bwithout (?:using |(?:the )?(?:use|help|assistance) of |any help from )?(?:any )?' +
+        AI_TOOL,
+      '\\bno ' +
+        AI_TOOL +
+        '(?:[ -]generated (?:answers?|responses?|text|content)| (?:assistance|tools?|use|please)(?! (?:is |are )?(?:needed|required))|(?=\\s*[.!?),]|$))',
+      '\\b' +
+        AI_TOOL +
+        '(?:[ -]generated (?:answers?|responses?|text|content)| (?:tools?|use|assistance))? (?:is |are |will be )?(?:strictly )?(?:not (?:allowed|permitted|accepted)|prohibited|forbidden|disqualified|rejected)',
+    ]
+      .map((s) => s + '\\b')
+      .join('|'),
+    'i',
+  );
+
+  /** Keep this instruction even at the end of a long application question. */
+  function noAiInstruction(text) {
+    const match = text && String(text).replace(/\s+/g, ' ').match(NO_AI);
+    return match ? match[0].trim() : '';
+  }
+
+  // A ban on one answer applies only there. Require explicit application-wide scope in the same sentence.
+  const APPLICATION_SCOPE =
+    /\b(?:(?:during|throughout|in|for|on|with) (?:any (?:part|stage) of )?(?:the |this |your |their |our )?(?:job )?application(?:s| process)?|(?:complete|completing|write|writing|prepare|preparing) (?:the |this |your |their )?application|(?:any|all) (?:application )?(?:questions|answers|responses))\b/i;
+
+  function applicationDisallowsAi(text) {
+    return (
+      !!text &&
+      String(text)
+        .split(/[\r\n.!?]+/)
+        .some(
+          (s) =>
+            APPLICATION_SCOPE.test(s) &&
+            !/\b(?:this|one|specific) (?:question|answer|response|explanation|essay)\b/i.test(s) &&
+            noAiInstruction(s.trim()),
+        )
+    );
+  }
+
+  const NO_AI_REASON = 'The employer asks you to complete this application without AI.';
+
   /**
    * Human-readable label: collapsed whitespace, no required markers. One longer than `max` is cut short, keeping what
    * it asks when the cut would lose it (its last question, else its last "Please …"): Accenture's "Accenture is
@@ -52,6 +101,9 @@
       .replace(/(^|[\s,(/])([AD]\*{1,2})[\s:]*$|[\s*:]+$/, (m, pre, grade) => (grade ? pre + grade : ''))
       .replace(/^\*+\s*/, '');
     if (s.length <= max) return s;
+    const instruction = noAiInstruction(s);
+    if (instruction && instruction.length < max - 2 && !noAiInstruction(s.slice(0, max)))
+      return s.slice(0, max - instruction.length - 2).trim() + '… ' + instruction;
     // "(e.g. Masters, PhD)" ends no sentence.
     const sentences = s.split(
       /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)\s+(?=["“'(]?[A-Z])/,
@@ -162,6 +214,9 @@
     MONTHS,
     normalize,
     cleanLabel,
+    noAiInstruction,
+    applicationDisallowsAi,
+    NO_AI_REASON,
     tokens,
     pad2,
     parseDate,

@@ -6,12 +6,13 @@ A browser extension for Chrome, Edge, Brave and Firefox that fills in job applic
 
 ## What it does
 
+- **Finds jobs** across Trackr, Simplify, internradar, Intervyo and simplytk. Compare deadlines, check an advert against your skills and keep a shortlist. [See how the lists work](docs/jobs-research.md).
 - **Fills the form** from your profile: contact details, education, work history, your CV and the usual questions (right to work, start date, “How did you hear about us?”). It works on Workday, Greenhouse, Lever, Ashby and most other job sites.
-- **Answers the rest with AI**, if you add your own API key: “Why do you want to join us?” and anything else it doesn’t know. AI answers are outlined in orange so you can check them.
+- **Drafts answers with AI**, if you add your own API key: “Why do you want to join us?” and other questions your material can answer. AI answers are outlined in orange so you can check them.
 - **Writes cover letters and tailors your CV** to the job, from your CV and what you tell it under _Your story_: projects, results, why you want the work.
 - **Goes through the whole application** with _Apply for me_: every step, the AI’s answers, your letter and CV. When the site turns a step down, it reads what it says, fixes those fields and tries again, then stops at the step that submits.
 - **Signs you in to job portals**, makes a strong password for each one, and types in the codes they email you.
-- **Finds firms that don’t advertise**: small hedge funds, boutique advisers and low-profile tech companies, who to email there, and a draft of the email.
+- **Finds smaller firms** including boutique advisers and early tech teams. [Explore tech firms](docs/discovery-research.md) adds YC and Seedcamp companies and helps you check for student and graduate roles.
 - **Fills everyday forms too**: sign-ups and checkouts, with your saved passwords and cards.
 - **Never submits.** You always press Submit yourself.
 - **Private.** No account, no server, no tracking. Your details stay in your browser, apart from what you send to your own AI provider.
@@ -49,7 +50,8 @@ Firefox updates JobToFill by itself. In Chrome, unzip a newer release over the s
 | Write a cover letter                  | JobToFill button › _Write cover letter_                     |
 | Remember answers you typed            | JobToFill button › _Learn from this page_                   |
 | Put one detail into a box             | Right-click the box › _Insert from profile_                 |
-| Find firms that don’t advertise       | JobToFill button › _Discover internships_                   |
+| Compare openings and save a shortlist | JobToFill button › _Find jobs_ › _Load listings_            |
+| Look beyond the main job boards       | JobToFill button › _Discover internships_                   |
 | See how far each application got      | JobToFill button › _Applications_                           |
 
 More: [docs/using.md](docs/using.md).
@@ -61,12 +63,14 @@ JobToFill works without AI. With your own API key it also answers the questions 
 1. Get a key from [OpenRouter](https://openrouter.ai/settings/keys), [Anthropic (Claude)](https://console.anthropic.com/settings/keys) or [DeepSeek](https://platform.deepseek.com/api_keys).
 2. Paste it into Settings › _Cover letters & AI_ and click **Test connection**.
 
+Under _Your voice_, press **Use warm and direct** for a conversational style that leads with what you did and who it helped. You can also add a sample in your own words.
+
 By default the AI isn’t given diversity, legal, health or ID questions. You can let it answer them under Settings › _Cover letters & AI_ › _Questions the AI may also answer_.
 
 ## Privacy
 
 - Your profile is kept in your browser, with a backup file in your Downloads folder.
-- Your details are sent nowhere except to the AI provider you choose (only when you use AI) and to Nylas (only if you connect your inbox for emailed codes).
+- Public listings are fetched without your search or profile. Your details are sent only to the AI provider you choose (only when you use AI) and to Nylas (only if you connect your inbox for emailed codes).
 - Passwords and card numbers are never sent to the AI. They are only filled in on secure (`https`) pages, when you start a fill, and a saved password only on its own site.
 
 Full details: [docs/privacy.md](docs/privacy.md).

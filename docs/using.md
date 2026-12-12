@@ -25,6 +25,15 @@ The buttons and shortcuts, a typical application from start to finish, and setti
 
 To change the shortcut, open `chrome://extensions/shortcuts` in Chromium browsers, or in Firefox go to `about:addons`, click ⚙, then **Manage Extension Shortcuts**. The settings page links there too.
 
+## Find a role
+
+1. Open _Find jobs_ and press _Load listings_. Choose sources on the left. Try searching for “C++ London” or “AI UK”. A location in your profile moves matches up the list.
+2. Check deadlines, locations and the employer’s domain. On supported boards, _Check advert_ shows the skills in common and an example from your profile where available. A line about sponsorship may describe a restriction. Read the wording.
+3. Press _Save_ to add a role to your shortlist. Open the job title for the employer’s instructions. If you previously filled a form, untick _Hide logged roles_ to see it again.
+4. For smaller companies, use _Discover internships_ › _Find firms_ › _Explore tech firms_. Choose _Outside the registry_ and press _Check 10 YC boards_. The [directory guide](discovery-research.md) explains what a match means.
+
+In Find jobs, _Stop and show available roles_ keeps the sources that have already loaded. In Discover, _Use available lists now_ lets you read the current results. Discover flags incomplete coverage. Once the new lists arrive, search again to use them. A company missing from the lists may still advertise elsewhere.
+
 ## A typical application
 
 1. **Start from the job’s posting** and click its _Apply_ button. JobToFill remembers the posting, so the cover letter and the AI answers are written for the real job.
@@ -37,6 +46,14 @@ To change the shortcut, open `chrome://extensions/shortcuts` in Chromium browser
 
 6. **Submit it yourself**, once you’ve read every answer.
 7. **Teach it.** If you typed answers JobToFill didn’t know, Toolbar → _Learn from this page_ saves them for next time.
+
+If the form changes while an answer is being written, check the current question and press _Fill_ again. _Undo_ cancels pending answers for the page. It keeps ordinary text and selections you corrected after filling. If a field was flagged because a site shortened an address or link, check the full value before continuing.
+
+### When an application changes
+
+If you switch jobs or profiles, edit your profile or revoke an AI permission during drafting, an answer can be left out. Check the intended profile and application, then press _Fill_ again. Your saved Studio drafts are still available. When you explicitly choose a different destination for a letter, the confirmation covers only that page.
+
+On forms with more work history boxes than you have jobs, the extension checks the employer’s instructions. It can write “N/A” in required text fields for unused numbered jobs if the employer explicitly requests that answer. A partly completed row is left alone. Check the order and dates before submitting.
 
 ## Setting up AI (optional)
 
@@ -55,6 +72,8 @@ Without an AI key, JobToFill fills from your profile alone. With one, it also an
 4. That’s it. “Answer new questions with AI when I fill a page” is on by default, so your next fill answers what the rules leave empty, and _Write cover letter_ in the popup works.
 
 **What the AI is used for.** Answers to the questions a fill leaves empty, cover letters, tailored CVs, a second look when JobToFill isn’t sure it found the right job, and, in Discover, _Ask the AI for more ideas_, _Ask the AI to read the page_ and _Draft an email_ (Discover can use a model of its own: _AI model for this page_). What each of these sends is listed under [Privacy and security](privacy.md).
+
+**Make it sound like you.** In _Cover letters & AI_ › _Your voice_, choose _Use warm and direct_. Add a short explanation of something you built as you would tell a friend. Check the style preview before writing.
 
 **Give it more to write about.** Your CV is one page. Settings › _Your story_ takes the rest: projects with their numbers, achievements, why you want this kind of work, two or three moments that show how you work, and life outside work. Letters, tailored CVs, Discover emails and answers all draw on it.
 

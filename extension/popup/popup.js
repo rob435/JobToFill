@@ -1068,6 +1068,7 @@ async function init() {
   $('#inspect').addEventListener('click', inspect);
   $('#learn').addEventListener('click', learn);
   $('#snapshot').addEventListener('click', snapshot);
+  $('#jobs').addEventListener('click', () => openPage('tracker/jobs.html'));
   $('#discover').addEventListener('click', () => openDiscover());
   $('#applications').addEventListener('click', () => openPage('tracker/tracker.html'));
   $('#pagemap').addEventListener('click', openPageMap);

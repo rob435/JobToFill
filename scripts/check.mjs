@@ -76,6 +76,8 @@ for (const html of files.filter((x) => x.endsWith('.html'))) {
   );
 }
 for (const [where, list] of Object.entries(loads)) {
+  if (list.includes('lib/store.js') && !list.slice(0, list.indexOf('lib/store.js')).includes('lib/application.js'))
+    problems.push(`${where} must load lib/application.js before lib/store.js`);
   const at = list.indexOf('lib/fields.js');
   if (at >= 0 && JSON.stringify(list.slice(at - parts.length, at)) !== JSON.stringify(parts))
     problems.push(`${where} must load ${parts.join(', ')} just before lib/fields.js`);

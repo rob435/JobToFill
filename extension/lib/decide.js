@@ -26,6 +26,8 @@
     /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary$|compliance\.sanctions$|job\.availability$)/;
   // Boxes the AI never writes in.
   const NO_AI_KINDS = new Set(['file', 'password', 'email', 'tel', 'url']);
+  // Local work-history notes never become model input, including as the answer before another question.
+  const PRIVATE_JOB_DETAIL = /^exp\.(employerPhone|reasonForLeaving)$/;
   // "If other, please specify" after a diversity or password question belongs to it.
   const FOLLOW_ON = /^(if|please (specify|explain|state|give|provide)|other\b|specify)\b/;
   const PRIVATE_BEFORE = /^(eeo\.|account\.|cc\.)/;
@@ -160,7 +162,7 @@
           .filter(Boolean)
           .join(' ')
           .toLowerCase(),
-        options: desc.options,
+        options: desc.options?.filter((o) => !o.disabled) ?? desc.options,
         // How the page writes "03/11" (interview slots).
         dateOrder: M().dateOrder(desc),
       },
@@ -203,10 +205,22 @@
         ? Object.assign({}, opts.ctx, { mirrorValue: opts.mirrored })
         : opts.ctx;
     const ctx = contextOf(desc, r, context, extraCtx);
+    if (r.type === 'job.locations' && r.part === 'otherLocations') {
+      if (!opts.followed) return { action: 'skip' };
+      ctx.previousLocation = opts.followed;
+    }
+    // Even an opted-in acknowledgement of an AI restriction belongs to the candidate.
+    if (
+      ((def && def.consent) || desc.kind === 'textarea' || r.type === 'coverLetter' || r.type === 'custom') &&
+      humanOnly(desc)
+    )
+      return { action: 'leave' };
     if (def && def.file) return { action: F().uploadApplies(r.type, profile, ctx.question) ? 'upload' : 'skip' };
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     // An opt-in is yours to decide.
     if (def && def.leave) return { action: 'leave' };
+    if (r.unusedJob && r.entry && r.index >= (profile.experience || []).length)
+      return { action: 'fill', value: F().resolve('na', profile, ctx) };
     // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.
     if (r.mirrorOf != null && opts.mirrored !== undefined && r.type === 'account.passwordConfirm' && !opts.mirrored)
       return { action: 'skip' };
@@ -226,6 +240,7 @@
     // the question takes several.
     if (v && r.type === 'custom' && takesSeveral(desc)) v = listAnswer(v, desc) || v;
     if (!v) {
+      if (r.type === 'job.locations' && r.part === 'otherLocations') return { action: 'skip' };
       const meant = (def && def.secret) || F().leftEmpty(r.type, profile, ctx);
       return { action: meant ? 'leave' : 'missing', unresolved: true };
     }
@@ -248,7 +263,8 @@
         return one(M().matchOption(options, v));
       case 'checkboxes': {
         let out = many ? M().matchAll(options, v) : [];
-        if (v.consent) out = options.map((o, i) => (F().isAcknowledgement(o.text) ? i : -1)).filter((i) => i >= 0);
+        if (v.consent)
+          out = options.map((o, i) => (!o.disabled && F().isAcknowledgement(o.text) ? i : -1)).filter((i) => i >= 0);
         if (!out.length && !v.many) {
           const i = M().matchOption(options, v);
           out = i >= 0 ? [i] : M().matchAll(options, v);
@@ -303,6 +319,7 @@
    */
   function hidesAnswer(type, allow) {
     if (!type) return false;
+    if (PRIVATE_JOB_DETAIL.test(type)) return true;
     const def = F().DEFS[type];
     if (def && def.secret) return true;
     if (/^eeo\./.test(type) && allows(allow, type)) return false;
@@ -319,6 +336,7 @@
    */
   function forAi(desc, r, profile, context, prevType, before = null, allow = null, tried = null) {
     if (NO_AI_KINDS.has(desc.kind)) return null;
+    if (r && (r.unusedJob || PRIVATE_JOB_DETAIL.test(r.type))) return null;
     if (tried && OUTCOMES[tried] && !OUTCOMES[tried].ai) return null;
     // A box the plan set aside as someone else's address (iCIMS's "Address" and "Postal Code" in a job entry: the
     // employer's) is nobody's to guess.
@@ -343,6 +361,8 @@
       // the AI never turns a 2:1 into a GPA. Nor does it answer a box left empty on purpose.
       if (F().gradeHeld(r.type, profile, ctx) || (!allowed && F().leftEmpty(r.type, profile, ctx))) return null;
       const v = F().resolve(r.type, profile, ctx);
+      // A rejected fixed date or contradictory eligibility statement cannot be made true by rewording it.
+      if (tried === 'nomatch' && (v?.earliest || v?.about === 'authorized' || v?.about === 'sponsorship')) return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;
       // A sanctions answer the rules couldn't settle ("It depends") is no answer to pass on. Nor is a yes or no read
       // only from what stands around the field (a fieldset's legend, a wrapper's id): the question itself may ask the
@@ -355,6 +375,22 @@
     const ownBefore = allows(allow, 'eeo.') ? /^(account\.|cc\.)/ : PRIVATE_BEFORE;
     if (prevType && ownBefore.test(prevType) && FOLLOW_ON.test(q)) return null;
     return { guess };
+  }
+
+  /** Explicit “please don’t use AI”, including in section notes and at the end of a long label. */
+  function humanOnly(desc) {
+    const s = desc.signals || {};
+    return [
+      s.question,
+      s.label,
+      s.aria,
+      s.nearby,
+      s.describedby,
+      s.preamble,
+      s.section,
+      s.sectionHelp,
+      desc.placeholderRaw,
+    ].some(U.noAiInstruction);
   }
 
   /**
@@ -373,6 +409,7 @@
         : null;
     return {
       question: U.cleanLabel(M().questionText(desc), 600),
+      ...(humanOnly(desc) ? { humanOnly: true } : {}),
       help: U.cleanLabel(s.describedby || '', 300),
       // The rest of a long question read line by line: the paragraphs before what it asks, the notes after.
       context: U.cleanLabel(s.preamble || '', 900),
@@ -480,6 +517,7 @@
     picks,
     forAi,
     aiItem,
+    humanOnly,
     asks,
     forJob,
     hidesAnswer,

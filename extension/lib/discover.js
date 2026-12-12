@@ -52,10 +52,11 @@
     software: { label: 'Software and SaaS', group: 'tech', tags: ['software'], wiki: /software|saas|cloud computing|internet compan/i },
     ai: { label: 'AI and machine learning', group: 'tech', tags: ['ai'], wiki: /artificial intelligence|machine learning/i },
     fintech: { label: 'Fintech and crypto', group: 'tech', tags: ['fintech'], wiki: /financial technology|fintech|cryptocurrency|payment/i },
+    defence: { label: 'Defence technology', group: 'tech', tags: ['defence'], wiki: /defen[cs]e (companies|technology|industry)/i },
     deeptech: { label: 'Deep tech: chips, robotics, space', group: 'tech', tags: ['deeptech'], wiki: /semiconductor|robotics|spaceflight|quantum|hardware|photonics|electronics/i },
     cyber: { label: 'Cyber security', group: 'tech', tags: ['cyber'], wiki: /computer security|cybersecurity|information security/i },
     games: { label: 'Games', group: 'tech', tags: ['games'], wiki: /video game/i },
-    startups: { label: 'Backed startups (Y Combinator)', group: 'tech', tags: ['yc'], wiki: /y combinator/i },
+    startups: { label: 'Backed startups', group: 'tech', tags: ['yc', 'seedcamp'], wiki: /y combinator|seedcamp/i },
   };
 
   /** Does the query ask for any tech niche (where firms have no SEC record to check them by)? */
@@ -317,6 +318,9 @@
       rep += 0.2;
       reasons.push('Y Combinator-backed');
     }
+    // An investor's listing is evidence of backing. Only an actual job page can tell us who can apply.
+    if (firm.seedcamp) rep += 0.2;
+    if (firm.ycJobs) rep += 0.15;
     if (firm.source === 'hn') {
       rep += 0.15;
       reasons.push('Hiring on Hacker News this month');
@@ -360,6 +364,8 @@
     if (!p || place === 'any') return true;
     // Only a source that says so (a "REMOTE" Hacker News post) makes a firm remote.
     if (p.remote) return firm.remote === true;
+    // YC lists each office separately. A Cambridge, MA office and a London office don't imply one in Cambridge, UK.
+    if (firm.offices?.length) return firm.offices.some((office) => placeMatch(office, place));
     const cities = (firm.cities || []).map((c) => U.normalize(c));
     if (p.cities) return firm.country === p.country && cities.some((c) => p.cities.includes(c));
     if (p.countries) return p.countries.includes(firm.country);
@@ -436,7 +442,38 @@
   const UNSAFE =
     /logout|log-out|signout|sign-out|unsubscribe|delete|remove|withdraw|cancel|confirm|verify|activate|reset|token=|password/i;
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** A cancelled queue shouldn't have to wait out the next rate-limit window. */
+  function sleep(ms, signal) {
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(done, ms);
+      function done() {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      }
+      signal?.addEventListener('abort', done);
+    });
+  }
+
+  /** Bound both connection and body reads, even if a fetch adapter ignores the abort signal. */
+  async function readResponse(fetchFn, url, options, timeout, signal) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const timer = setTimeout(cancel, timeout);
+    const aborted = new Promise((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+    });
+    signal?.addEventListener('abort', cancel);
+    try {
+      const res = await Promise.race([fetchFn(url, { ...options, signal: controller.signal }), aborted]);
+      const text = await Promise.race([res.text(), aborted]);
+      return { res, text };
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      clearTimeout(timer);
+    }
+  }
   // A bot check served as an ordinary page (often with a 200): Imperva's "Pardon Our Interruption" on fico.com,
   // Cloudflare's "Just a moment...", Akamai's "Access Denied", DataDome and PerimeterX challenges. A browser gets
   // through; a check that reads one has been turned away, not shown an empty site.
@@ -447,30 +484,37 @@
    * One request with a timeout and a retry on 429/5xx. Returns { ok, status, url, text, json, blocked } and
    * never throws (failures come back as { ok: false, error }). A tiny 202 page is a bot check, not content.
    */
-  async function get(fetchFn, url, { method = 'GET', headers, body, timeout = TIMEOUT, retries = 1, json } = {}) {
+  async function get(
+    fetchFn,
+    url,
+    { method = 'GET', headers, body, timeout = TIMEOUT, retries = 1, json, signal } = {},
+  ) {
     // Never open an address that might do something (sign out, unsubscribe…); job board APIs are fine.
     if (UNSAFE.test(url) && !json) return { ok: false, status: 0, url, text: '', error: 'skipped' };
     let last = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
-      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeout) : null;
+      if (signal?.aborted) return { ok: false, status: 0, url, text: '', error: 'cancelled' };
       try {
-        const res = await fetchFn(url, {
-          method,
-          headers: headers || (json ? JSON_HEADERS : { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
-          body: body == null ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-          credentials: 'omit',
-          redirect: 'follow',
-          signal: ctrl ? ctrl.signal : undefined,
-        });
-        const text = await res.text();
+        const { res, text } = await readResponse(
+          fetchFn,
+          url,
+          {
+            method,
+            headers: headers || (json ? JSON_HEADERS : { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }),
+            body: body == null ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+            credentials: 'omit',
+            redirect: 'follow',
+          },
+          timeout,
+          signal,
+        );
         last = { ok: res.ok, status: res.status, url: res.url || url, text };
         if (res.status === 202 && text.length < 2000) last.blocked = true;
         if (!json && text.length < 60000 && BOT_WALL.test(text.slice(0, 20000))) last.blocked = true;
         // Radware's check is a redirect to its own host (Shva's home page lands on validate.perfdrive.com).
         if (/^https?:\/\/[^/]*\bperfdrive\.com\//i.test(last.url)) last.blocked = true;
         if (/^(429|5\d\d)$/.test(String(res.status)) && attempt < retries) {
-          await sleep(2000 * 2 ** attempt);
+          await sleep(2000 * 2 ** attempt, signal);
           continue;
         }
         if (json && res.ok) {
@@ -488,11 +532,11 @@
           status: 0,
           url,
           text: '',
-          error: (err && err.name === 'AbortError' && 'timed out') || String((err && err.message) || err),
+          error: signal?.aborted
+            ? 'cancelled'
+            : (err && err.name === 'AbortError' && 'timed out') || String((err && err.message) || err),
         };
-        if (attempt < retries) await sleep(1000);
-      } finally {
-        if (timer) clearTimeout(timer);
+        if (attempt < retries) await sleep(1000, signal);
       }
     }
     return last;
@@ -519,38 +563,86 @@
   /* --------------------------------------------------------------- Trackr */
 
   const TRACKR_API = 'https://api.the-trackr.com/programmes';
-  const TRACKR_TYPES = ['summer-internships', 'off-cycle-internships', 'spring-weeks', 'graduate-programmes'];
-  const TRACKR_REGIONS = ['UK', 'US', 'EU', 'Hong Kong'];
+  // Trackr's public menu and sitemap. A cross product both misses the names used on some boards and burns through
+  // the daily allowance on empty lists. US Finance advertises two intakes at once, with insights on the later one.
+  const SUMMER = 'summer-internships';
+  const OFF_CYCLE = 'off-cycle-internships';
+  const GRAD = 'graduate-programmes';
+  const YEAR_OUT = 'industrial-placements';
+  const FULL_TIME = 'full-time-programmes';
+  const FINANCE = [SUMMER, OFF_CYCLE, GRAD];
+  const TRACKERS = [
+    ['UK', 'Finance', [...FINANCE, YEAR_OUT, 'spring-weeks', 'pre-university', 'events']],
+    ['UK', 'Tech', [SUMMER, YEAR_OUT, GRAD, 'spring-weeks', 'pre-university', 'events']],
+    ['UK', 'Law', ['training-contracts', 'vacation-schemes', 'non-law-internships', 'first-year-schemes']],
+    ['UK', 'Engineering', [GRAD, YEAR_OUT, SUMMER, 'apprenticeships']],
+    ['US', 'Finance', [SUMMER, FULL_TIME]],
+    ['US', 'Finance', [SUMMER, FULL_TIME, 'insight-programs'], 1],
+    ['US', 'Tech', [SUMMER, FULL_TIME, OFF_CYCLE]],
+    ['France', 'Finance', FINANCE],
+    ['Germany', 'Finance', FINANCE],
+    ['Hong Kong', 'Finance', [SUMMER, OFF_CYCLE]],
+    ['Italy', 'Finance', FINANCE],
+  ];
 
-  /**
-   * Every company Trackr's finance and tech trackers list this season and next (normalised names and website
-   * domains), so Discover can leave them out. Failures just make the list shorter.
-   */
-  async function trackrCompanies({
-    fetch: fetchFn,
-    now = Date.now(),
-    regions = TRACKR_REGIONS,
-    base = TRACKR_API,
-  } = {}) {
-    const year = new Date(now).getFullYear();
-    const requests = [];
-    for (const region of regions)
-      for (const industry of ['Finance', 'Tech'])
-        for (const season of [year, year + 1])
-          for (const type of TRACKR_TYPES)
-            requests.push(
-              `${base}?region=${encodeURIComponent(region)}&industry=${industry}&season=${season}&type=${type}`,
-            );
+  /** Default to the coming intake from July onwards. The search page lets people override it at the changeover. */
+  function intake(now = Date.now()) {
+    const d = new Date(now);
+    return d.getUTCFullYear() + Number(d.getUTCMonth() >= 6);
+  }
+
+  /** One record per real list, retaining the public name, intake and category even when a list is empty. */
+  function trackrBoards({ season = intake(), regions, industries, events = false, base = TRACKR_API } = {}) {
+    const boards = [];
+    for (const [region, industry, types, ahead = 0] of TRACKERS) {
+      if ((regions && !regions.includes(region)) || (industries && !industries.includes(industry))) continue;
+      for (const type of types) {
+        if (!events && type === 'events') continue;
+        const year = Number(season) + ahead;
+        const url = `${base}?region=${encodeURIComponent(region)}&industry=${industry}&season=${year}&type=${type}`;
+        boards.push({ region, industry, type, season: year, url });
+      }
+    }
+    return boards;
+  }
+
+  /** Leave room for a separate posting lookup under Trackr's short-window limit. Stop the queue on a 429. */
+  async function readTrackr(boards, fetchFn, onList, signal) {
+    let limited = false;
+    for (let i = 0; i < boards.length && !limited && !signal?.aborted; i += 8) {
+      let lastStart = Date.now();
+      await pool(boards.slice(i, i + 8), 4, async (board) => {
+        if (limited || signal?.aborted) return;
+        lastStart = Date.now();
+        const r = await get(fetchFn, board.url, { json: true, timeout: 20000, retries: 0, signal });
+        if (r.status === 429) limited = true;
+        const rows = r.json?.programmes;
+        const valid =
+          Array.isArray(rows) &&
+          (!rows.length || rows.some((row) => typeof row?.company?.name === 'string' && row.company.name.trim()));
+        const list = r.ok && !r.blocked && valid ? rows : null;
+        onList(board, list, r.status);
+      });
+      const wait = lastStart + 5200 - Date.now();
+      if (!limited && i + 8 < boards.length && wait > 0) await sleep(wait, signal);
+    }
+    return { limited };
+  }
+
+  /** Firms on the finance and tech lists, including off-cycle programmes still running from this year's intake. */
+  async function trackrCompanies({ fetch: fetchFn, now = Date.now(), regions, base = TRACKR_API } = {}) {
+    const season = intake(now);
+    const params = { regions, industries: ['Finance', 'Tech'], base };
+    const requests = trackrBoards({ ...params, season });
+    if (season !== new Date(now).getUTCFullYear())
+      requests.push(...trackrBoards({ ...params, season: season - 1 }).filter((b) => b.type === OFF_CYCLE));
     const names = new Set();
     const domains = new Set();
     let answered = 0;
-    // 64 small requests (4 regions × 2 industries × 2 seasons × 4 types): a dozen at a time keeps the first search of
-    // the day under half a minute.
-    await pool(requests, 12, async (url) => {
-      const r = await get(fetchFn, url, { json: true, timeout: 15000 });
-      if (!r.ok || !r.json || !Array.isArray(r.json.programmes)) return;
+    await readTrackr(requests, fetchFn, (board, list) => {
+      if (!list) return;
       answered++;
-      for (const p of r.json.programmes) {
+      for (const p of list) {
         const c = p && p.company;
         const name = (c && c.name) || '';
         if (name) {
@@ -995,6 +1087,10 @@
         return { url: `https://jobs.jobvite.com/${slug}/jobs`, json: false };
       case 'applied':
         return { url: `https://${slug}.beapplied.com/`, json: false };
+      case 'yc':
+        return /^[\w-]+$/.test(b.slug)
+          ? { url: 'https://www.ycombinator.com/companies/' + slug + '/jobs', json: false }
+          : null;
       case 'greenhouse':
         return { url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`, json: true };
       case 'lever':
@@ -1058,7 +1154,72 @@
     return '';
   }
 
-  /** A board's jobs as roles (every job, student or not; the caller filters). */
+  /** Only this company's jobs on YC. The page also carries related jobs at other companies and sign-in links. */
+  function ycPostings(b, res) {
+    const data = String(res?.text || '').match(/\sdata-page="([^"]+)"/);
+    if (!data || res.blocked) return null;
+    try {
+      const { props } = JSON.parse(decode(data[1]));
+      if (props?.company?.slug !== b.slug || !Array.isArray(props.jobPostings)) return null;
+      // A company can change names or move. Don't use a reassigned slug for a watched firm.
+      if (b.site && domainOf(props.company.website) !== b.site) return null;
+      const base = '/companies/' + b.slug + '/jobs/';
+      return props.jobPostings.filter(
+        (j) =>
+          !j?.isIncomplete &&
+          typeof j?.title === 'string' &&
+          typeof j.url === 'string' &&
+          j.url.startsWith(base) &&
+          /^[\w-]+$/.test(j.url.slice(base.length)),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /** An unreadable company page mustn't look like a successful check with no vacancies. */
+  async function readBoard(b, request, fetchFn) {
+    const options = b.ats === 'yc' ? { ...request, timeout: 12000, retries: 0 } : request;
+    const r = await get(fetchFn, request.url, options);
+    if (r.blocked) return { ok: false, error: 'board unavailable' };
+    if (r.ok && b.ats === 'yc') {
+      r.postings = ycPostings(b, r);
+      if (!r.postings) return { ok: false, error: 'couldn’t read the YC jobs page' };
+    } else if (r.ok && request.json && !Array.isArray(boardRows(b.ats, r.json))) {
+      return { ok: false, error: 'unrecognised board response' };
+    }
+    return r;
+  }
+
+  /** JSON board APIs each have one list. A maintenance message is different from an empty list. */
+  function boardRows(ats, json) {
+    switch (ats) {
+      case 'greenhouse':
+      case 'ashby':
+      case 'workable':
+        return json?.jobs;
+      case 'lever':
+      case 'breezy':
+        return json;
+      case 'rippling':
+        return Array.isArray(json) ? json : json?.items;
+      case 'smartrecruiters':
+        return json?.content;
+      case 'recruitee':
+        return json?.offers;
+      case 'workday':
+        return json?.jobPostings;
+      case 'bamboohr':
+        return json?.result;
+      case 'pinpoint':
+        return json?.data;
+      default:
+        return [];
+    }
+  }
+
+  const records = (items) => (Array.isArray(items) ? items.filter((item) => item && typeof item === 'object') : []);
+
   /** A Greenhouse job's own type from its custom fields ("Employment Type": "Summer Internship"), or ''. */
   function boardType(metadata) {
     for (const m of Array.isArray(metadata) ? metadata : []) {
@@ -1070,10 +1231,10 @@
   }
 
   function parseBoard(b, res) {
-    const json = res && res.json;
+    const rows = records(boardRows(b.ats, res?.json));
     const jobs = [];
     const add = (title, url, location, posted, type) => {
-      if (!title || !url) return;
+      if (typeof title !== 'string' || !title.trim() || typeof url !== 'string' || !url.trim()) return;
       jobs.push({
         title: String(title).replace(/\s+/g, ' ').trim().slice(0, 200),
         ...(type ? { type: String(type).replace(/\s+/g, ' ').trim().slice(0, 80) } : {}),
@@ -1087,8 +1248,25 @@
       });
     };
     switch (b.ats) {
+      case 'yc':
+        for (const j of res?.postings || ycPostings(b, res) || []) {
+          // Even "General Application" can say "Any (new grads ok)". Keep the board link, count only roles.
+          if (
+            /\b((general|open|unsolicited|speculative) applications?|talent (pool|network)|expression of interest)\b/i.test(
+              j.title,
+            )
+          )
+            continue;
+          const type = /^intern(ship)?$/i.test(j.type)
+            ? 'Internship'
+            : /^Any \(new grads ok\)$/i.test(j.minExperience)
+              ? 'Any (new grads ok)'
+              : '';
+          add(j.title, 'https://www.ycombinator.com' + j.url, j.location, null, type);
+        }
+        break;
       case 'greenhouse':
-        for (const j of (json && json.jobs) || [])
+        for (const j of rows)
           add(
             j.title,
             j.absolute_url,
@@ -1098,21 +1276,23 @@
           );
         break;
       case 'lever':
-        for (const j of Array.isArray(json) ? json : [])
+        for (const j of rows)
           add(
             j.text,
             j.hostedUrl,
             j.categories && j.categories.location,
-            j.createdAt ? new Date(j.createdAt).toISOString() : null,
+            j.createdAt && Number.isFinite(new Date(j.createdAt).getTime())
+              ? new Date(j.createdAt).toISOString()
+              : null,
             j.categories && j.categories.commitment,
           );
         break;
       case 'ashby':
-        for (const j of (json && json.jobs) || [])
+        for (const j of rows)
           if (j.isListed !== false) add(j.title, j.jobUrl, j.location, j.publishedAt, j.employmentType);
         break;
       case 'workable':
-        for (const j of (json && json.jobs) || [])
+        for (const j of rows)
           add(
             j.title,
             j.url || j.shortlink || (j.shortcode && `https://apply.workable.com/${b.slug}/j/${j.shortcode}/`),
@@ -1121,19 +1301,19 @@
           );
         break;
       case 'smartrecruiters':
-        for (const j of (json && json.content) || [])
+        for (const j of rows)
           add(
             j.name,
-            `https://jobs.smartrecruiters.com/${b.slug}/${j.id}`,
+            j.id && `https://jobs.smartrecruiters.com/${b.slug}/${j.id}`,
             j.location && [j.location.city, j.location.country].filter(Boolean).join(', '),
             j.releasedDate,
           );
         break;
       case 'recruitee':
-        for (const j of (json && json.offers) || []) add(j.title, j.careers_url, j.location, j.published_at);
+        for (const j of rows) add(j.title, j.careers_url, j.location, j.published_at);
         break;
       case 'workday':
-        for (const j of (json && json.jobPostings) || [])
+        for (const j of rows)
           add(
             j.title,
             j.externalPath
@@ -1148,7 +1328,7 @@
         const list =
           (ddo && ddo.eagerLoadRefineSearch && ddo.eagerLoadRefineSearch.data && ddo.eagerLoadRefineSearch.data.jobs) ||
           [];
-        for (const j of list) {
+        for (const j of records(list)) {
           const url = j.applyUrl || (j.jobSeqNo && `https://${b.host}${b.locale || ''}/job/${j.jobSeqNo}`);
           add(j.title, url, [j.city, j.country].filter(Boolean).join(', '), j.postedDate);
         }
@@ -1171,7 +1351,7 @@
         break;
       }
       case 'bamboohr':
-        for (const j of (json && json.result) || []) {
+        for (const j of rows) {
           const loc = j.location || j.atsLocation || {};
           add(
             j.jobOpeningName,
@@ -1182,18 +1362,16 @@
         }
         break;
       case 'pinpoint':
-        for (const j of (json && json.data) || []) {
+        for (const j of rows) {
           const u = j.url && parseUrl(j.url, `https://${b.slug}.pinpointhq.com/`);
           add(j.title, u && u.href, j.location && j.location.name, j.created_at);
         }
         break;
       case 'breezy':
-        for (const j of Array.isArray(json) ? json : [])
-          add(j.name, j.url, j.location && j.location.name, j.published_date);
+        for (const j of rows) add(j.name, j.url, j.location && j.location.name, j.published_date);
         break;
       case 'rippling':
-        for (const j of Array.isArray(json) ? json : (json && json.items) || [])
-          add(j.name, j.url, j.workLocation && j.workLocation.label, null);
+        for (const j of rows) add(j.name, j.url, j.workLocation && j.workLocation.label, null);
         break;
       case 'teamtailor':
         for (const l of boardLinks(res, /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?jobs\/\d+-[\w-]+\/?$/i))
@@ -1888,6 +2066,7 @@
     }
     // List each board that has an API.
     let jobs = [];
+    let unreadYc = false;
     for (const b of boards) {
       const req = boardRequest(b);
       if (!req) continue;
@@ -1895,11 +2074,12 @@
       if (b.cached) responses.push(b.cached);
       else
         for (const one of boardRequests(req)) {
-          const r = await get(fetchFn, one.url, { ...one, retries: 1 });
+          const r = await readBoard(b, one, fetchFn);
           if (r.ok) responses.push(r);
           else if (!req.searches) log.push({ url: req.url, outcome: `board failed: ${r.status || r.error}` });
         }
       delete b.cached;
+      if (b.ats === 'yc' && !responses.length) unreadYc = true;
       b.jobs = 0;
       for (const r of responses) {
         const list = parseBoard(b, r);
@@ -1929,9 +2109,11 @@
     }));
     // Undated: the programmes the pages describe ("we annually offer a range of internship programmes").
     result.mentions = mentionsFromText(pageTexts.join(' \n '), now);
+    if (unreadYc) result.ycUnavailable = true;
     if (result.roles.length) result.status = 'roles';
     else if (result.programmes.length) result.status = 'programme';
     else if (result.mentions.length) result.status = 'described';
+    else if (unreadYc) result.status = 'unread';
     else if (boards.length) result.status = 'board';
     else if (result.pages.length) result.status = 'page';
     else if (turnedAway.length && result.status === 'none') result.status = 'blocked';
@@ -2005,7 +2187,7 @@
       res = { status: 'none', roles: [], programmes: [], mentions: [], log: [] };
       for (const b of known) {
         for (const one of boardRequests(boardRequest(b))) {
-          const r = await get(fetchFn, one.url, { ...one, retries: 1 });
+          const r = await readBoard(b, one, fetchFn);
           res.log.push({ url: one.url, outcome: r.ok ? 'ok' : `failed: ${r.status || r.error}` });
           if (r.ok)
             res.roles.push(
@@ -2223,6 +2405,9 @@
     similarTo,
     get,
     pool,
+    intake,
+    trackrBoards,
+    readTrackr,
     trackrCompanies,
     wikiSimilar,
     wikiFind,

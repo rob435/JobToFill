@@ -1,8 +1,8 @@
 /*
- * JobToFill — Discover's live sources beyond the registry, both public and key-free: Hacker News's monthly
+ * JobToFill — Discover's live sources beyond the registry, public and key-free: Hacker News's monthly
  * "Ask HN: Who is hiring?" threads (small tech companies, and who to email there) through Algolia's HN API, and
  * SimplifyJobs' internship and new-grad listings on GitHub (more companies the big trackers already show, to leave
- * out alongside Trackr's). Requests carry nothing personal. Fetches go through an injected fetch and
+ * out alongside Trackr's), plus the YC hiring directory and Seedcamp. Requests carry nothing personal. Fetches go through an injected fetch and
  * JTF.discover.get, so nothing here throws and it all runs in Node tests. Uses JTF.util and JTF.discover.
  *
  *   hnThreads({ fetch, now })         → [{ id, title, month, createdAt }]  this month's and last month's threads
@@ -33,9 +33,10 @@
   // Algolia's largest page, and also the most hits it returns for one query (later pages come back empty).
   const PAGE = 1000;
 
-  /** One counted request: stats.asked always, stats.answered when JSON came back. */
-  async function ask(fetchFn, url, stats, opts = REQUEST) {
+  /** Only count a usable response. A maintenance page can also return JSON and HTTP 200. */
+  async function ask(fetchFn, url, stats, opts = REQUEST, valid = (json) => Array.isArray(json?.hits)) {
     const r = await D.get(fetchFn, url, opts);
+    if (r.blocked || !valid(r.json)) r.ok = false;
     if (stats) {
       stats.asked++;
       if (r.ok && r.json != null) stats.answered++;
@@ -807,11 +808,185 @@
     };
   }
 
+  /* ----------------------------------------------- public startup portfolios */
+
+  const YC_HIRING = 'https://yc-oss.github.io/api/companies/hiring.json';
+  const SEEDCAMP = 'https://seedcamp.com/our-companies/';
+
+  // Match investor classifications, never infer an industry from a firm's name or an unverified guess.
+  const SECTORS = {
+    fintech:
+      /^(fintech|payments|banking( and exchange| as a service)?|neobank|crypto( \/ web3)?|consumer finance|finance( and accounting)?|credit and lending|investing|trading|asset management)$/i,
+    ai: /^(ai|artificial intelligence|machine learning|generative ai|deep learning|computer vision|conversational ai|nlp|ai assistant|aiops|reinforcement learning)$/i,
+    defence: /^defen[cs]e(-resilience)?$/i,
+    deeptech:
+      /^(hardware|hard tech|industrials|robotics|manufacturing and robotics|aerospace|aviation and space|semiconductors|quantum computing|space exploration|robotics-hardware)$/i,
+    cyber: /^(security|cybersecurity)$/i,
+    games: /^gaming$/i,
+    software:
+      /^(b2b|software|saas|enterprise software|developer[- ]tools|infrastructure|productivity|analytics|open source|api|data engineering|engineering, product and design|enterprise|infra-dev-tools)$/i,
+  };
+
+  /** A public listing must point at the firm's website, not a social profile, board, private host or investor. */
+  function portfolioFirm(source, name, website, labels, about) {
+    if (typeof name !== 'string' || !name.trim() || name.length > 120 || !/^https?:\/\//i.test(website)) return null;
+    let url;
+    try {
+      url = new URL(website);
+    } catch {
+      return null;
+    }
+    if (url.username || url.password || url.port || notOwn(url.href)) return null;
+    const site = D.siteOf(url.href);
+    const domain = D.domainOf(site);
+    if (
+      !/^[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}$/i.test(domain) ||
+      /(^|\.)(local|localhost|internal|lan|home|arpa|onion|seedcamp\.com)$/i.test(domain)
+    )
+      return null;
+    const t = Object.keys(SECTORS).filter((k) => labels.some((label) => SECTORS[k].test(label)));
+    const firm = D.firmFrom({
+      n: name.trim(),
+      d: domain,
+      s: site,
+      o: typeof about === 'string' ? about : '',
+      t: [...t, source],
+    });
+    return { ...firm, source };
+  }
+
+  /** YC's hiring directory includes very small teams. The hiring flag alone doesn't promise a student role. */
+  function ycFirms(list) {
+    const firms = [];
+    for (const row of Array.isArray(list) ? list : []) {
+      if (
+        !row ||
+        row.isHiring !== true ||
+        !/^(Active|Public)$/.test(row.status) ||
+        typeof row.slug !== 'string' ||
+        !/^[\w-]{1,120}$/.test(row.slug)
+      )
+        continue;
+      const labels = [row.industry, row.tags, row.industries].flat().filter((s) => typeof s === 'string');
+      const firm = portfolioFirm('yc', row.name, row.website, labels, row.one_liner);
+      if (!firm) continue;
+      const batch = /^(Winter|Summer|Fall|Spring) 20(\d\d)$/.exec(row.batch);
+      if (batch) firm.yc = { Winter: 'W', Summer: 'S', Fall: 'F', Spring: 'X' }[batch[1]] + batch[2];
+      if (Number.isInteger(row.team_size) && row.team_size > 0) firm.employees = row.team_size;
+      const locations = String(row.all_locations || '')
+        .split(/\s*;\s*/)
+        .filter(Boolean);
+      firm.remote = locations.some((s) => /^remote$/i.test(s));
+      firm.offices = locations
+        .filter((s) => !REGION.test(s))
+        .map((s) => {
+          const parts = s.split(/\s*,\s*/);
+          const city = parts.length > 1 && !/^[A-Z]{2}$/.test(parts[0]) ? parts[0] : '';
+          const country = countryOf([parts.at(-1)]);
+          return { cities: city ? [CITY_ALIAS[city.toLowerCase()] || city] : [], country };
+        });
+      firm.cities = [...new Set(firm.offices.flatMap((o) => o.cities))];
+      firm.country = firm.offices[0]?.country || '';
+      const board = { ats: 'yc', slug: row.slug, site: firm.domain };
+      firm.ycJobs = D.boardRequest(board).url;
+      firm.boards = [{ ...board, url: firm.ycJobs, found: 'directory' }];
+      firms.push(firm);
+    }
+    return firms;
+  }
+
+  /** Bound each match to one portfolio card. Seedcamp gives an investment year, never a founding date or office. */
+  function seedcampFirms(html) {
+    const firms = [];
+    for (const block of String(html || '')
+      .split(/<div\b[^>]*\bclass=["']company__item\s+mix\b/i)
+      .slice(1)) {
+      const labels = block.split(/["']/, 1)[0].trim().split(/\s+/);
+      const anchor = block.match(/<a\b[^>]*\bcompany__item__link\b[^>]*>/i)?.[0];
+      const website = anchor?.match(/\bhref=["']([^"']+)["']/i)?.[1];
+      const name = block.match(/\bcompany__item__name\b[^>]*>([\s\S]*?)<\/span>/i)?.[1];
+      const year = block.match(/\bcompany__item__year\b[^>]*>\s*(20\d\d)\s*</i)?.[1];
+      const about = block.match(/\bcompany__item__description__content\b[^>]*>([\s\S]*?)<\/div>/i)?.[1];
+      if (!name || !year || !website) continue;
+      const firm = portfolioFirm('seedcamp', plain(name), unescape(website), labels, plain(about));
+      if (firm) firms.push({ ...firm, seedcamp: year });
+    }
+    return firms;
+  }
+
+  /** Read the directories independently so a slow page doesn't hide the other one's results. */
+  async function portfolio(key, { fetch: fetchFn, now = Date.now(), cache = {} } = {}) {
+    if (key !== 'yc' && key !== 'seedcamp') throw new Error('Unknown portfolio');
+    const json = key === 'yc';
+    const name = json ? 'YC' : 'Seedcamp';
+    const prior = cache[key];
+    if (prior && prior.at <= now && now - prior.at < CACHE_FOR) return prior;
+    const r = await D.get(fetchFn, json ? YC_HIRING : SEEDCAMP, { ...REQUEST, json });
+    const firms = !r.ok || r.blocked ? [] : json ? ycFirms(r.json) : seedcampFirms(r.text);
+    if (firms.length) return (cache[key] = { firms, at: now });
+    return {
+      firms: prior?.firms || [],
+      note: prior ? name + ' couldn’t refresh. Showing earlier results.' : name + ' couldn’t be read.',
+    };
+  }
+
+  /** Combined public directory for callers that need both sets of firms. */
+  async function portfolios(options = {}) {
+    const lists = await Promise.all([portfolio('yc', options), portfolio('seedcamp', options)]);
+    return {
+      firms: lists.flatMap((l) => l.firms),
+      note: lists
+        .map((l) => l.note)
+        .filter(Boolean)
+        .join(' '),
+    };
+  }
+
+  /** Keep registry ids, checks and outreach. Only join a listing when both the domain and the name agree. */
+  function withPortfolios(registry, additions) {
+    const firms = [...registry];
+    const byDomain = new Map(firms.map((f, i) => [f.domain, i]));
+    for (const added of additions) {
+      const i = byDomain.get(added.domain);
+      if (i == null) {
+        byDomain.set(added.domain, firms.length);
+        firms.push(added);
+        continue;
+      }
+      const old = firms[i];
+      if (![old.name, ...old.aliases].some((s) => s === added.name || D.sameFirm(s, added.name))) continue;
+      firms[i] = {
+        ...old,
+        tags: [...new Set([...old.tags, ...added.tags])],
+        about: added.about || old.about,
+        ...(added.seedcamp ? { seedcamp: added.seedcamp } : {}),
+        ...(added.ycJobs
+          ? {
+              ycJobs: added.ycJobs,
+              yc: added.yc || old.yc,
+              boards: [...(old.boards || []).filter((b) => b.ats !== 'yc'), ...added.boards],
+              employees: added.employees || old.employees,
+              remote: added.remote,
+              ...(added.offices.length ? { offices: added.offices, cities: added.cities, country: added.country } : {}),
+            }
+          : {}),
+      };
+    }
+    return firms;
+  }
+
   /* ------------------------------------------------------------- Simplify */
 
   const SIMPLIFY_REPOS = { intern: 'SimplifyJobs/Summer{YEAR}-Internships', grad: 'SimplifyJobs/New-Grad-Positions' };
   const SIMPLIFY_FILE = 'dev/.github/scripts/listings.json';
   const rawUrl = (repo) => `https://raw.githubusercontent.com/${repo}/${SIMPLIFY_FILE}`;
+
+  function isSimplifyList(data) {
+    return (
+      Array.isArray(data) &&
+      (!data.length || data.some((row) => typeof row?.company_name === 'string' && row.company_name.trim()))
+    );
+  }
 
   /**
    * Simplify's listings to try: next summer's internships, then this summer's (a season's repository appears the
@@ -826,7 +1001,9 @@
 
   /** A Simplify listing's posting date (unix seconds) as YYYY-MM-DD, or null. */
   function postedOn(seconds) {
-    return Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000).toISOString().slice(0, 10) : null;
+    return Number.isFinite(seconds) && seconds > 0 && seconds < 4102444800
+      ? new Date(seconds * 1000).toISOString().slice(0, 10)
+      : null;
   }
 
   /**
@@ -839,14 +1016,14 @@
     const gradUrl = urls.pop();
     const interns = async () => {
       for (const url of urls) {
-        const r = await ask(fetchFn, url, stats, BIG_REQUEST);
-        if (r.ok && Array.isArray(r.json)) return r.json;
+        const r = await ask(fetchFn, url, stats, BIG_REQUEST, isSimplifyList);
+        if (r.ok) return r.json;
       }
       return [];
     };
     const grads = async () => {
-      const r = await ask(fetchFn, gradUrl, stats, BIG_REQUEST);
-      return r.ok && Array.isArray(r.json) ? r.json : [];
+      const r = await ask(fetchFn, gradUrl, stats, BIG_REQUEST, isSimplifyList);
+      return r.ok ? r.json : [];
     };
     const [intern, grad] = await Promise.all([interns(), grads()]);
     const names = new Set();
@@ -898,8 +1075,8 @@
     let at = null;
     for (const l of lists) {
       if (!l) continue;
-      for (const n of l.names || []) if (n) names.add(n);
-      for (const d of l.domains || []) if (d) domains.add(d);
+      for (const n of Array.isArray(l.names) ? l.names : []) if (typeof n === 'string' && n) names.add(n);
+      for (const d of Array.isArray(l.domains) ? l.domains : []) if (typeof d === 'string' && d) domains.add(d);
       if (Number.isFinite(l.at) && (at == null || l.at > at)) at = l.at;
     }
     return { names: [...names], domains: [...domains], at };
@@ -912,7 +1089,13 @@
     parsePost,
     hnHiring,
     hnFirm,
+    YC_HIRING,
+    SEEDCAMP,
+    portfolio,
+    portfolios,
+    withPortfolios,
     SIMPLIFY_REPOS,
+    isSimplifyList,
     simplifyUrls,
     simplifyListings,
     listedSet,

@@ -394,6 +394,92 @@ function cvGroup(kit, saveKit, profile) {
   );
 }
 
+/** A local preview of the style instructions the AI receives. Never use the sample as evidence. */
+function voiceGroup(kit, saveKit) {
+  const voice = { ...kit.voice };
+  if (typeof voice.sample !== 'string') voice.sample = '';
+  const preview = el('p', { className: 'voice-preview', attrs: { 'aria-live': 'polite' } });
+  const status = el('small', { className: 'muted', attrs: { role: 'status' } });
+  const show = () => {
+    const waiting = voice.sample.trim() && !L.rhythm(voice.sample);
+    const guide = L.voiceGuide(voice);
+    preview.textContent =
+      [guide, waiting ? 'Add at least three sentences and twelve words to pick up your rhythm.' : '']
+        .filter(Boolean)
+        .join(' ') || 'Using the usual style. Choose a tone or add a sample to see the guidance here.';
+  };
+  let edit = 0;
+  const change = async (patch) => {
+    Object.assign(voice, patch);
+    show();
+    const n = ++edit;
+    try {
+      await saveKit({ voice: patch });
+      if (n === edit) status.textContent = 'Saved for this profile.';
+    } catch {
+      if (n === edit) status.textContent = 'Couldn’t save these preferences. Please try again.';
+    }
+  };
+  const field = (key, spec) => control({ path: 'kit.voice.' + key, ...spec }, voice[key], (v) => change({ [key]: v }));
+  const tone = field('tone', {
+    label: 'How should it sound?',
+    type: 'select',
+    options: [
+      ['', 'Usual style'],
+      ['warm', 'Warm and direct'],
+      ['bold', 'Bold and conversational'],
+      ['quiet', 'Concise and understated'],
+    ],
+  });
+  const focus = field('focus', {
+    label: 'What should stand out?',
+    type: 'select',
+    options: [
+      ['', 'Best match for the job'],
+      ['people', 'What changed for people'],
+      ['result', 'The result'],
+      ['craft', 'How I solved the problem'],
+      ['ownership', 'My part in the work'],
+    ],
+  });
+  const preset = () => {
+    tone.querySelector('select').value = 'warm';
+    focus.querySelector('select').value = 'people';
+    change({ tone: 'warm', focus: 'people' });
+  };
+  show();
+  return group(
+    'Your voice',
+    'Set how you want to sound in written job answers, cover letters and Discover emails. The sample stays in your browser and backup. Your AI gets the style guidance below. Add facts you want it to use under Your story.',
+    el(
+      'div',
+      { className: 'row' },
+      el('button', { type: 'button', textContent: 'Use warm and direct', onclick: preset }),
+      status,
+    ),
+    grid(
+      tone,
+      focus,
+      field('sample', {
+        label: 'How would you tell a friend about something you did?',
+        type: 'textarea',
+        rows: 3,
+        wide: true,
+        maxLength: 2000,
+        placeholder: 'Write a few sentences as you’d say them. What did you change? Who did it help?',
+      }),
+      field('avoid', {
+        label: 'Words and phrases you wouldn’t use',
+        wide: true,
+        maxLength: 500,
+        placeholder: 'e.g. fast learner, outside the box, dream job',
+        hint: 'Separate phrases with commas. If a draft uses one, the AI gets a chance to rephrase it.',
+      }),
+    ),
+    preview,
+  );
+}
+
 function samplesGroup(kit, saveKit, refresh) {
   const message = el('small', { className: 'error' });
   const picker = el('input', { type: 'file', hidden: true, multiple: true, accept: '.pdf,.docx,.odt,.txt,.md' });
@@ -456,7 +542,7 @@ function samplesGroup(kit, saveKit, refresh) {
   );
   return group(
     'Your example letters',
-    'Letters you wrote before. New letters copy their voice, structure and length, and may reuse what they say about you; the companies they were written for are checked so they never leak into a new letter. Up to 5.',
+    'Choose up to five letters you wrote. Your AI can read them for style and reuse facts about you. Check that those facts still hold. To share only style guidance, use the sample under Your voice.',
     rows.length
       ? table(['File', 'Length', 'Written for', ''], rows)
       : el('p', { className: 'empty', textContent: 'None yet.' }),
@@ -676,7 +762,7 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
   );
   return group(
     'Answers to new questions',
-    'After each fill, questions JobToFill has no saved answer for (“Why Figma?”, “Which desk interests you most?”, “Do you have practical Python experience?”) are answered by the same AI model from your CV, notes and the job’s description, then checked like letters: choices must be one of the options, and written answers keep to the word limit and use only facts from your material. Diversity questions, declarations and ID numbers are only sent if you switch them on below, and legal and health questions only with answer guidance or switched on; passwords, card details and marketing opt-ins never are. Answers are outlined in dashed orange for you to read before submitting.',
+    'Your AI can draft answers to questions left blank after a fill, using your CV, notes and the job description. JobToFill checks choices, lengths and claims. Review the answers outlined in dashed orange before submitting. Check the employer’s rules too. When JobToFill detects a request to write without AI, it leaves that question or application to you. Diversity questions, declarations and ID numbers require your permission below. Legal and health questions need guidance or permission. Passwords, card details and marketing opt-ins stay out of AI answers.',
     el(
       'div',
       { className: 'stack' },
@@ -870,9 +956,10 @@ export async function renderLetters({ state, refresh }) {
   return [
     sectionHead(
       'Cover letters & AI answers',
-      'On any job application, “Write cover letter” in the popup finds the job description, writes a letter in your style from your CV, checks every fact, and attaches the PDF to the form. It can tailor your CV to the job too. The same model answers the questions a fill leaves empty.',
+      'Choose “Write cover letter” in the popup to draft a letter from your CV and the job description. Review the wording and any flagged claims before attaching the PDF. The same model can tailor your CV and draft answers to questions left blank after a fill.',
     ),
     await aiGroup(),
+    voiceGroup(kit, saveKit),
     cvGroup(kit, saveKit, profile),
     aboutGroup(),
     await answersGroup(kit, saveKit, settings, profile, refresh),

@@ -196,6 +196,14 @@ main {
   color: var(--muted);
   font-size: 13px;
 }
+.voice-preview {
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--primary);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+}
 
 .grid {
   display: grid;

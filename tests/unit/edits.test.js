@@ -1,15 +1,10 @@
 'use strict';
-// The settings page saves only its own edits, onto the profile as stored now (extension/options/edits.js, an ES module).
+// The settings page saves only its own edits, onto the profile as stored now (extension/lib/profile-edits.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { load } = require('./helpers');
-
 const { fields } = load();
-// Imported from its source, as a data: URL is always an ES module (the file's own URL would make Node guess).
-const source = fs.readFileSync(path.join(__dirname, '../../extension/options/edits.js'), 'utf8');
-const edits = () => import('data:text/javascript,' + encodeURIComponent(source));
+const { mergeEdits, same } = require('../../extension/lib/profile-edits.js');
 
 /** A profile with two education entries and two custom answers, as the settings page read it. */
 function stored() {
@@ -24,11 +19,10 @@ function stored() {
     { id: 'a1', question: 'clearance', answer: 'No' },
     { id: 'a2', question: 'weekends', answer: 'Yes' },
   ];
-  return p;
+  return fields.upgradeProfile(p);
 }
 
-test('a value edited here goes onto what was saved elsewhere meanwhile, which stays', async () => {
-  const { mergeEdits } = await edits();
+test('a value edited here goes onto what was saved elsewhere meanwhile, which stays', () => {
   const base = stored();
   // Settings: a middle name. Popup › Learn from this page, meanwhile: skills and a new custom answer.
   const mine = structuredClone(base);
@@ -49,8 +43,7 @@ test('a value edited here goes onto what was saved elsewhere meanwhile, which st
   assert.equal(mergeEdits(base, mine, structuredClone(base)), mine);
 });
 
-test('a value both changed is this page’s, the one the person sees', async () => {
-  const { mergeEdits } = await edits();
+test('a value both changed is this page’s, the one the person sees', () => {
   const base = stored();
   const mine = structuredClone(base);
   mine.skills = 'Python, SQL';
@@ -62,8 +55,7 @@ test('a value both changed is this page’s, the one the person sees', async () 
   assert.equal(out.personal.lastName, 'Lovelace');
 });
 
-test('custom answers go by id: removed, edited and added on either side', async () => {
-  const { mergeEdits } = await edits();
+test('custom answers go by id: removed, edited and added on either side', () => {
   const base = stored();
   // Here: "clearance" removed, "weekends" reworded, one added.
   const mine = structuredClone(base);
@@ -77,7 +69,7 @@ test('custom answers go by id: removed, edited and added on either side', async 
   theirs.customAnswers.push({ id: 'theirs', question: 'relocate', answer: 'Yes' });
   const out = mergeEdits(base, mine, theirs);
   assert.deepEqual(out.customAnswers, [
-    { id: 'a2', question: 'weekends | saturdays', answer: 'Yes, most weekends' },
+    { ...base.customAnswers[1], question: 'weekends | saturdays', answer: 'Yes, most weekends' },
     { id: 'mine', question: 'notice', answer: 'Two weeks' },
     { id: 'theirs', question: 'relocate', answer: 'Yes' },
   ]);
@@ -92,20 +84,15 @@ test('custom answers go by id: removed, edited and added on either side', async 
   );
 });
 
-test('education entries moved here keep what was filled in elsewhere, by where each one came from', async () => {
-  const { mergeEdits } = await edits();
+test('education entries moved here keep what was filled in elsewhere, by where each one came from', () => {
   const base = stored();
   // Here: the two entries swapped (↑ on the second). The page knows where each entry object came from.
   const mine = structuredClone(base);
-  const from = new Map([
-    [mine.education[0], 0],
-    [mine.education[1], 1],
-  ]);
   mine.education.reverse();
   // Elsewhere (Learn from this page): Cambridge's empty location filled in.
   const theirs = structuredClone(base);
   theirs.education[0].location = 'Cambridge, UK';
-  const out = mergeEdits(base, mine, theirs, (entry) => from.get(entry));
+  const out = mergeEdits(base, mine, theirs);
   assert.deepEqual(
     out.education.map((e) => [e.school, e.location]),
     [
@@ -115,14 +102,14 @@ test('education entries moved here keep what was filled in elsewhere, by where e
   );
   // An entry added here is kept as it is, beside an edit made elsewhere to one already there.
   const added = structuredClone(base);
-  added.education.push({ ...fields.blankEducation(), school: 'Open University' });
+  added.education.push({ ...fields.blankEducation(), id: 'new-row', school: 'Open University' });
   const out2 = mergeEdits(base, added, theirs);
   assert.deepEqual(
     out2.education.map((e) => e.school),
     ['University of Cambridge', 'Imperial College London', 'Open University'],
   );
-  assert.equal(out2.education[0].location, '', 'without where each entry came from, the page’s list as it is');
-  // Edited in place here, by place: both edits land.
+  assert.equal(out2.education[0].location, 'Cambridge, UK', 'a new school keeps a simultaneous edit to the original');
+  // Edited in place here, both edits land.
   const inPlace = structuredClone(base);
   inPlace.education[1].gpa = 'Distinction';
   const out3 = mergeEdits(base, inPlace, theirs);
@@ -135,8 +122,7 @@ test('education entries moved here keep what was filled in elsewhere, by where e
   );
 });
 
-test('same() compares stored values, not object identity or key order', async () => {
-  const { same } = await edits();
+test('same() compares stored values, not object identity or key order', () => {
   assert.ok(same({ a: 1, b: [1, { c: 2 }] }, { b: [1, { c: 2 }], a: 1 }));
   assert.ok(same({ a: 1, gone: undefined }, { a: 1 }));
   assert.ok(!same({ a: 1 }, { a: '1' }));
@@ -144,8 +130,7 @@ test('same() compares stored values, not object identity or key order', async ()
   assert.ok(!same(null, {}));
 });
 
-test('everyday identity, delivery instructions and billing fields merge cleanly across concurrent edits', async () => {
-  const { mergeEdits } = await edits();
+test('everyday identity, delivery instructions and billing fields merge cleanly across concurrent edits', () => {
   // Legacy profile where `billing` was absent in `base`: concurrent additions on both sides combine cleanly.
   const base = stored();
   delete base.billing;
@@ -182,8 +167,7 @@ test('everyday identity, delivery instructions and billing fields merge cleanly 
   });
 });
 
-test('saved answers metadata (scope, host, matchMode, source, updatedAt) merges by id without clobbering', async () => {
-  const { mergeEdits } = await edits();
+test('saved answers metadata (scope, host, matchMode, source, updatedAt) merges by id without clobbering', () => {
   const base = stored();
   base.customAnswers[0] = {
     id: 'a1',
@@ -227,4 +211,49 @@ test('saved answers metadata (scope, host, matchMode, source, updatedAt) merges 
   });
   assert.equal(out.customAnswers.at(-1).id, 'learned-tz');
   assert.equal(out.customAnswers.at(-1).source, 'learned');
+});
+
+test('two settings tabs upgrade the same rows identically, even with missing or duplicate identifiers', () => {
+  const raw = {
+    id: 'old',
+    name: 'Old',
+    education: [{ school: 'Alpha' }, { school: 'Beta', id: 'legacy-education-0' }],
+    experience: [
+      { id: 'same', company: 'First' },
+      { id: 'same', company: 'Second' },
+    ],
+    customAnswers: [
+      { question: 'Where?', answer: 'London' },
+      { question: 'When?', answer: 'Tomorrow' },
+    ],
+  };
+  const first = fields.upgradeProfile(structuredClone(raw));
+  const second = fields.upgradeProfile(structuredClone(raw));
+  assert.deepEqual(first, second);
+  for (const key of ['education', 'experience', 'customAnswers']) {
+    assert.equal(new Set(first[key].map((row) => row.id)).size, 2);
+    assert.ok(first[key].every((row) => row.id));
+  }
+  assert.deepEqual(fields.upgradeProfile(structuredClone(first)), first);
+});
+test('a simultaneous insertion and removal cannot redirect a pending employer phone number', () => {
+  const base = fields.upgradeProfile({
+    id: 'p',
+    experience: [{ company: 'Alpha' }, { company: 'Beta' }, { company: 'Gamma' }],
+  });
+  const here = structuredClone(base),
+    elsewhere = structuredClone(base);
+  here.experience[1].employerPhone = '020 7946 0123';
+  elsewhere.experience.shift();
+  elsewhere.experience.reverse();
+  elsewhere.experience.push({ ...fields.blankExperience(), id: 'new', company: 'Delta' });
+  const saved = mergeEdits(base, here, elsewhere);
+  assert.deepEqual(
+    saved.experience.map((e) => [e.company, e.employerPhone]),
+    [
+      ['Gamma', ''],
+      ['Beta', '020 7946 0123'],
+      ['Delta', ''],
+    ],
+  );
 });

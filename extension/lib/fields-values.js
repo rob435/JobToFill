@@ -247,6 +247,25 @@
     const at = start.year * 12 + start.month - 1;
     // The first date mentioned, up to its year: "6th September 2027", "21st June" (year from later on), "Summer 2027".
     const year = q.match(/\b(?:19|20)\d{2}\b/);
+    // Normalisation removes the separators of ISO dates and of "1 June – 28 August 2027".
+    // Compare against the first day, before the range gets reduced to the whole year or the final month.
+    const iso = q.match(/\b((?:19|20)\d{2}) (\d{2}) (\d{2})\b/);
+    if (iso && iso.index === year.index) {
+      const [, y, m, d] = iso.map(Number);
+      if (m < 1 || m > 12 || d < 1 || d > new Date(y, m, 0).getDate()) return null;
+      const from = y * 12 + m - 1;
+      return val(at < from || (at === from && (!start.day || start.day <= d)) ? 'Yes' : 'No');
+    }
+    if (year) {
+      const head = q.slice(0, year.index);
+      const first = head.match(DAY_MONTH);
+      if (first && DAY_MONTH.test(head.slice(first.index + first[0].length))) {
+        const day = +(first[1] || first[4]);
+        const month = U.MONTHS.findIndex((m) => m.startsWith((first[2] || first[3]).slice(0, 3)));
+        const from = +year[0] * 12 + month;
+        return val(at < from || (at === from && (!start.day || start.day <= day)) ? 'Yes' : 'No');
+      }
+    }
     if (!year) {
       const dm = q.match(DAY_MONTH);
       if (!dm) return null;
@@ -283,7 +302,11 @@
     const name = U.normalize(String(text || '').replace(/\([^)]*\)/g, ' '));
     const short = (String(text || '').match(/\(([A-Z][A-Za-z0-9]{2,})\)/) || [])[1];
     if (!name || (JTF.matcher && (JTF.matcher.NONE_OPTION.test(name) || JTF.matcher.canonicalOf(name)))) return false;
-    const entries = [...(p.experience || []), ...(p.education || [])].flatMap((e) => Object.values(e || {}));
+    // A former employer's phone and the reason for leaving belong only in their own work-history fields.
+    const entries = [
+      ...(p.experience || []).flatMap((e) => [e.company, e.title, e.location, e.description]),
+      ...(p.education || []).flatMap((e) => Object.values(e || {})),
+    ];
     const said =
       ' ' + U.normalize([p.summary, p.skills, ...entries].filter((x) => typeof x === 'string').join(' . ')) + ' ';
     return said.includes(' ' + name + ' ') || (!!short && said.includes(' ' + U.normalize(short) + ' '));

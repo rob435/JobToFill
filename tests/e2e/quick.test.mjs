@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { PROFILE, launch, until } from './harness.mjs';
+import { TAILORED_CV as CV } from './mock-ai.mjs';
 
 const CV_LINES = [
   'Ada Lovelace',
@@ -29,26 +30,6 @@ const LETTER = (number) => ({
   ],
   closing: 'Yours sincerely,',
 });
-
-const CV = {
-  name: 'Ada Lovelace',
-  contact: [],
-  sections: [
-    {
-      title: 'Experience',
-      entries: [
-        {
-          heading: 'Analytical Engines Inc',
-          right: '2020 – present',
-          subheading: 'Senior Engineer',
-          bullets: ['Built a trade reconciliation tool in Python that checks 40,000 trades a night'],
-        },
-      ],
-    },
-    { title: 'Skills', lines: [{ label: 'Skills', text: 'Python, SQL, Mathematics' }] },
-  ],
-  changes: ['Experience: “reconciliation tool” → “trade reconciliation tool” to match “reconcile trades”'],
-};
 
 /** An OpenAI-compatible endpoint that answers by prompt type and records every request. */
 function mockAi() {
@@ -81,11 +62,16 @@ function mockAi() {
       else if (/write job application cover letters/.test(system)) {
         if (gate.letter) await gate.letter;
         reply = LETTER('40,000');
-      } else if (/strict fact-checker/.test(system)) reply = { unsupported: [] };
-      else if (/compare an application page/.test(system))
+      } else if (/strict fact-checker/.test(system)) {
+        reply = { unsupported: fail.audit ? [{ quote: 'I built a reconciliation tool', problem: 'unverified' }] : [] };
+        if (fail.invalidAudit) reply = { unsupported: [null] };
+      } else if (/compare an application page/.test(system))
         reply = { same: true, confidence: 0.9, reason: 'same title' };
-      else if (/tailor a candidate’s CV/.test(system)) reply = CV;
-      else reply = { ok: true };
+      else if (/tailor a candidate’s CV/.test(system)) {
+        reply = structuredClone(CV);
+        if (fail.cv) reply.sections[0].entries[0].bullets.push('Used VBA to build a dashboard for 8765 users');
+        if (fail.swapped) reply.sections[0].entries[1].bullets = ['Validated 40,000 trades a night in Python.'];
+      } else reply = { ok: true };
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -312,6 +298,80 @@ test('quick apply: the tailored CV takes the place of the usual one a Fill attac
   await page.close();
 });
 
+test('quick apply: an invented claim that survives every CV revision keeps the usual CV in place', async () => {
+  ai.fail.cv = true;
+  const page = await h.open('letters/apply.html?job=R-1234&invented=1');
+  try {
+    const done = await quickApply(page);
+    assert.equal(done.state, 'done', done.message);
+    assert.match(done.message, /Tailored CV withheld/);
+    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
+    assert.equal(record.cv, null);
+    assert.match(record.note, /8765/);
+  } finally {
+    ai.fail.cv = false;
+    await page.close();
+  }
+});
+
+test('quick apply: a valid figure attributed to a different employer keeps the original CV attached', async () => {
+  ai.fail.swapped = true;
+  const page = await h.open('letters/apply.html?job=R-1234&wrong-job-claim=1');
+  try {
+    const done = await quickApply(page);
+    assert.equal(done.state, 'done', done.message);
+    assert.match(done.message, /Tailored CV withheld.*Babbage Labs/);
+    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
+    assert.equal(record.cv, null);
+    assert.match(record.letter.text, /40,000/);
+  } finally {
+    ai.fail.swapped = false;
+    await page.close();
+  }
+});
+
+test('quick apply: a draft with unresolved factual doubts is never attached', async () => {
+  ai.fail.audit = true;
+  const page = await h.open('letters/apply-full.html?job=R-1234&audit=1');
+  try {
+    const done = await quickApply(page);
+    assert.equal(done.state, 'error');
+    assert.match(done.message, /fact check/);
+    await until(page.evaluate.bind(page), () => !!document.querySelector('#resume').files.length);
+    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    assert.equal(await fileName(page, '#cover'), '');
+    assert.doesNotMatch(await page.$eval('#cover-text', (el) => el.value), /reconciliation tool/);
+  } finally {
+    ai.fail.audit = false;
+    await closeStudios();
+    await page.close();
+  }
+});
+
+test('quick apply: an explicit application-wide ban stops AI writing and keeps the normal profile fill', async () => {
+  const page = await h.open('letters/apply-full.html?job=R-1234&policy=1');
+  await page.$eval('form', (form) => {
+    const note = document.createElement('p');
+    note.textContent = 'We ask that you refrain from using AI assistants during the application process.';
+    form.prepend(note);
+  });
+  const calls = ai.calls.length;
+  try {
+    const done = await quickApply(page);
+    assert.equal(done.state, 'error');
+    assert.match(done.message, /complete this application without AI/);
+    await until(page.evaluate.bind(page), () => !!document.querySelector('#resume').files.length);
+    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    assert.equal(await page.$eval('#first', (el) => el.value), 'Ada');
+    assert.equal(ai.calls.length, calls);
+  } finally {
+    await closeStudios();
+    await page.close();
+  }
+});
+
 test('quick apply: when the AI fails, the form still gets your details and your usual CV', async () => {
   ai.fail.status = 401;
   const page = await h.open('letters/apply-full.html?job=R-1234&fails=1');
@@ -328,3 +388,78 @@ test('quick apply: when the AI fails, the form still gets your details and your 
     await page.close();
   }
 });
+
+test('quick apply: malformed audit findings cannot pass as a clean letter', async () => {
+  const page = await h.open('letters/apply-full.html?job=R-1234&invalid-audit=1');
+  ai.fail.invalidAudit = true;
+  try {
+    const done = await quickApply(page);
+    assert.equal(done.state, 'error');
+    assert.match(done.message, /fact check/);
+    await until(page.evaluate.bind(page), () => !!document.querySelector('#resume').files.length);
+    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    assert.equal(await fileName(page, '#cover'), '');
+    assert.equal(await page.$eval('#cover-text', (el) => el.value), '');
+    assert.equal(await h.bg(() => globalThis.JTF.store.getQuickApply()), null);
+  } finally {
+    ai.fail.invalidAudit = false;
+    await closeStudios();
+    await page.close();
+  }
+});
+
+for (const when of ['during', 'after']) {
+  test(`quick apply: an applicant’s edits ${when} the initial fill win over a late generated letter`, async () => {
+    const page = await h.open('letters/apply-full.html?job=R-1234&user-edit=' + when);
+    let release;
+    ai.gate.letter = new Promise((resolve) => (release = resolve));
+    const start = ai.calls.length;
+    try {
+      await quickStart(page);
+      await until(
+        async () =>
+          ai.calls.slice(start).some((c) => /write job application cover letters/.test(c.json.messages[0].content)),
+        null,
+        null,
+        20000,
+      );
+      const mine = 'I prefer to explain my experience in my own words.';
+      if (when === 'during') {
+        await until(page.evaluate.bind(page), () => document.querySelector('#first').value === 'Ada');
+        await page.$eval(
+          '#cover-text',
+          (el, text) => {
+            el.value = text;
+            for (const name of ['input', 'change']) el.dispatchEvent(new Event(name, { bubbles: true }));
+          },
+          mine,
+        );
+      } else {
+        // The first fill has finished and released the page. The model is still waiting on its gate.
+        await until(
+          h.bg,
+          async (id) => {
+            const { storage } = globalThis.JTF.api;
+            const key = 'quickFirst:' + id;
+            return !!(await (storage.session || storage.local).get(key))[key];
+          },
+          await h.tabId(page),
+          15000,
+        );
+        await page.focus('#cover-text');
+        await page.keyboard.type(mine);
+        await page.keyboard.press('Tab');
+      }
+      assert.equal(await page.$eval('#cover-text', (el) => el.value), mine);
+      release();
+      const result = await quickDone();
+      assert.equal(result.state, 'done', result.message);
+      assert.equal(await page.$eval('#cover-text', (el) => el.value), mine);
+    } finally {
+      release();
+      ai.gate.letter = null;
+      await closeStudios();
+      await page.close();
+    }
+  });
+}

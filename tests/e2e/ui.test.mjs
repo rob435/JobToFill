@@ -1615,6 +1615,10 @@ test('Discover: Review prepares a firm’s email by itself, shows it with big bu
       const { store } = globalThis.JTF;
       await store.removeOutreach(i);
       await store.setDiscoverCache({
+        // The simulated Saturday predates the machine clock. Re-date both list fixtures too,
+        // otherwise future caches are rejected and a supposedly offline test contacts real boards.
+        trackr: { names: [], domains: [], at, answered: 1 },
+        listed: { names: [], domains: [], at, answered: 2, asked: 2 },
         queue: { items: [], at: 0, savedAt: Date.now() },
         careers: { [i]: { at, result: f.result } },
         contacts: { [i]: { at, result: f.contacts } },

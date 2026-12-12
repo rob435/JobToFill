@@ -23,7 +23,17 @@
   }
 
   function blankExperience() {
-    return { company: '', title: '', location: '', startDate: '', endDate: '', current: false, description: '' };
+    return {
+      company: '',
+      title: '',
+      location: '',
+      employerPhone: '',
+      startDate: '',
+      endDate: '',
+      current: false,
+      description: '',
+      reasonForLeaving: '',
+    };
   }
 
   function blankCustomAnswer() {
@@ -162,6 +172,23 @@
     };
   }
 
+  // Settings may be open in two tabs before either writes an upgraded profile. Both need
+  // the same IDs for the existing rows. New entries get a fresh ID when the user adds them.
+  function upgradeRows(rows, blank, kind) {
+    if (!Array.isArray(rows)) return [];
+    const reserved = new Set(rows.map((row) => row?.id));
+    const used = new Set();
+    return rows.map((row, i) => {
+      let id = row?.id;
+      if (typeof id !== 'string' || !id.trim() || used.has(id)) {
+        id = `legacy-${kind}-${i}`;
+        while (reserved.has(id) || used.has(id)) id += '-';
+      }
+      used.add(id);
+      return { ...U.mergeDefaults(row, blank()), id };
+    });
+  }
+
   /** Bring a stored profile up to the current schema without touching user data. */
   function upgradeProfile(profile) {
     const template = createProfile();
@@ -170,11 +197,9 @@
     const p = U.mergeDefaults(profile || {}, template);
     if (!p.id) p.id = U.uid();
     if (!p.name) p.name = 'My profile';
-    p.education = (Array.isArray(p.education) ? p.education : []).map((e) => U.mergeDefaults(e, blankEducation()));
-    p.experience = (Array.isArray(p.experience) ? p.experience : []).map((e) => U.mergeDefaults(e, blankExperience()));
-    p.customAnswers = (Array.isArray(p.customAnswers) ? p.customAnswers : []).map((a) =>
-      U.mergeDefaults(a, blankCustomAnswer()),
-    );
+    p.education = upgradeRows(p.education, blankEducation, 'education');
+    p.experience = upgradeRows(p.experience, blankExperience, 'experience');
+    p.customAnswers = upgradeRows(p.customAnswers, blankCustomAnswer, 'answer');
     return p;
   }
 

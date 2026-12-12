@@ -9,13 +9,14 @@
  *   history       the application log, newest first: [{ id, date (first filled), updatedAt, url, host, title, filled,
  *                 profile, company, role, location, jobUrl, ats, jobId, and what the tracker read of it (tracker.js):
  *                 events, manual, stage, reached, stageAt, notes }]
+ *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups
  *   tracker       the application tracker's own state: { checkedAt (mail read up to), seen: [message id], unsorted:
  *                 [{ messageId, at, from, subject, quote, kind, detail, apps: [id], why }], lastRun }; never in a backup
  *   passwords     saved logins, your default password and payment cards, plain JSON (passwords.js); in backups
  *   vault         the encrypted vault of older versions, until it is moved into passwords or discarded (passwords.js)
  *   backupInfo    { at, path, error, paused, previous, dismissed }  the automatic backup file (background.js)
  *   kit:<id>      cover letter material per profile: { notes, samples: [{ id, name, text }], contact, closing,
- *                 spelling, paper, cv: { updatedAt, text } (text read from the resume file),
+ *                 spelling, paper, voice: { tone, focus, sample, avoid }, cv: { updatedAt, text } (resume file),
  *                 cvTex (the user's CV as LaTeX, as pasted) and cvMaster (cvtex.parse() of it: the model tailoring edits) }
  *   aiKeys        the AI providers' API keys ({ anthropic, openrouter, deepseek, custom }); in backups unless off
  *   letters       generated letters, newest first (see saveLetter)
@@ -116,6 +117,7 @@
   const DEFAULT_KIT = {
     notes: '',
     samples: [],
+    voice: { tone: '', focus: '', sample: '', avoid: '' },
     contact: '',
     closing: '',
     spelling: 'auto',
@@ -137,11 +139,15 @@
   const OUTREACH_STATUSES = ['drafted', 'sent', 'replied', 'closed'];
   const area = () => JTF.api.storage.local;
 
-  // Read-modify-write operations run one at a time within a context so they don't drop each other's changes.
+  // The queue orders calls in this context. The Web Lock also covers the background and other
+  // extension tabs, each of which has its own copy of this script and the same storage area.
   let queue = Promise.resolve();
   function exclusive(fn) {
     return (...args) => {
-      const run = queue.then(() => fn(...args));
+      const run = queue.then(() => {
+        const locks = root.navigator?.locks;
+        return locks?.request ? locks.request('jobtofill:storage', () => fn(...args)) : fn(...args);
+      });
       queue = run.catch(() => {});
       return run;
     };
@@ -185,10 +191,17 @@
     return settings;
   }
 
+  const record = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+  const profileKey = (id) => typeof id === 'string' && id.trim() && !id.includes(':') && !(id in Object.prototype);
+  function orderedIds(profiles, order) {
+    const ids = [...(Array.isArray(order) ? order : []), ...Object.keys(profiles)];
+    return [...new Set(ids.filter((id) => profileKey(id) && Object.hasOwn(profiles, id) && record(profiles[id])))];
+  }
+
   async function loadAll() {
     const data = await area().get(['profiles', 'profileOrder', 'settings']);
-    let profiles = data.profiles || {};
-    let order = (data.profileOrder || Object.keys(profiles)).filter((id) => profiles[id]);
+    let profiles = record(data.profiles) ? data.profiles : {};
+    let order = orderedIds(profiles, data.profileOrder);
     const settings = withDefaults(data.settings);
     let dirty = false;
     if (data.settings && !(data.settings.revision >= 2)) {
@@ -204,8 +217,8 @@
       order = [p.id];
       dirty = true;
     }
-    for (const id of order) profiles[id] = JTF.fields.upgradeProfile(profiles[id]);
-    if (!profiles[settings.activeProfileId]) {
+    for (const id of order) profiles[id] = JTF.fields.upgradeProfile({ ...profiles[id], id });
+    if (!order.includes(settings.activeProfileId)) {
       settings.activeProfileId = order[0];
       dirty = true;
     }
@@ -235,8 +248,13 @@
     return settings;
   });
 
-  async function putProfile(profile) {
+  async function putProfile(profile, merge) {
     const { profiles, order } = await loadAll();
+    if (merge) {
+      // A pending autosave is allowed to update an existing profile only. Rebase under the lock.
+      if (!order.includes(profile.id)) return null;
+      profile = merge(profiles[profile.id]);
+    }
     profiles[profile.id] = profile;
     if (!order.includes(profile.id)) order.push(profile.id);
     await area().set({ profiles, profileOrder: order });
@@ -259,7 +277,7 @@
     const nextOrder = order.filter((x) => x !== id);
     if (settings.activeProfileId === id) settings.activeProfileId = nextOrder[0];
     await area().set({ profiles, profileOrder: nextOrder, settings });
-    await area().remove([...DOC_TYPES.map((w) => docKey(id, w)), kitKey(id)]);
+    await area().remove([...DOC_TYPES.map((w) => docKey(id, w)), kitKey(id), `shortlist:${id}`, `jobInterests:${id}`]);
   });
 
   async function setActive(id) {
@@ -419,7 +437,9 @@
   }
 
   const saveKit = exclusive(async function saveKit(profileId, patch) {
-    const kit = Object.assign(await getKit(profileId), patch);
+    const kit = await getKit(profileId);
+    if (patch.voice) patch = { ...patch, voice: { ...kit.voice, ...patch.voice } };
+    Object.assign(kit, patch);
     await area().set({ [kitKey(profileId)]: kit });
     return kit;
   });
@@ -586,6 +606,16 @@
 
   const otpSettings = (settings) => Object.assign({}, DEFAULT_SETTINGS.otp, (settings && settings.otp) || {});
 
+  // Chromium can drop a closing tab's runtime message. Its session storage still accepts
+  // a write. Firefox reliably delivers the message and may drop the write instead.
+  const EDIT_PREFIX = 'pending-edit:';
+  function keepOnClose(change) {
+    const send = () => JTF.api.runtime.sendMessage({ type: 'jtf:keep', ...change }).catch(() => {});
+    if (!JTF.util.isFirefox() && JTF.api.storage.session)
+      JTF.api.storage.session.set({ [EDIT_PREFIX + JTF.util.uid()]: change }).catch(send);
+    else send();
+  }
+
   async function getLetters() {
     return (await area().get('letters')).letters || [];
   }
@@ -594,20 +624,39 @@
    * Save (or update, by id) a generated letter: { id, profileId, createdAt, url, host, tabId, jobIds, posting,
    * letter, header, text, pdf: { name, type, size, dataUrl }, cv, useCv, attachedAt }.
    */
-  const saveLetter = exclusive(async function saveLetter(entry) {
+  const saveLetter = exclusive(async function saveLetter(entry, { existingOnly = false, expectedText } = {}) {
     const letters = await getLetters();
     const i = letters.findIndex((l) => l.id === entry.id);
+    // A late close or PDF render is an update only. Never revive a deleted draft or
+    // mark a stale layout current after another tab has edited the letter.
+    if ((existingOnly && i < 0) || (expectedText !== undefined && letters[i]?.text !== expectedText)) return null;
     if (i >= 0) letters[i] = Object.assign(letters[i], entry);
     else letters.unshift(Object.assign({ id: JTF.util.uid(), createdAt: Date.now() }, entry));
     await area().set({ letters: letters.slice(0, LETTER_LIMIT) });
     return i >= 0 ? letters[i] : letters[0];
   });
 
+  // Re-read both the stored draft and its destination inside the write lock. Updating a
+  // missing letter by saveLetter(id) would silently create a new, empty draft.
+  const attachLetter = exclusive(async function attachLetter(id, tabId, destination, confirmedUrl) {
+    const [letters, settings] = await Promise.all([getLetters(), getSettings()]);
+    const letter = letters.find((entry) => entry.id === id);
+    if (!letter) return { error: 'That letter no longer exists.' };
+    if (letter.profileId !== settings.activeProfileId)
+      return { error: 'The active profile changed while the letter was being written. No document was attached.' };
+    const { url, trail } = await destination();
+    if (!url) return { error: 'The application tab was closed.' };
+    if (url !== confirmedUrl && !JTF.application.canAttach(letter, url, trail))
+      return { error: 'The tab moved to a different job. No document was attached.' };
+    const anchor = url === confirmedUrl ? url : JTF.application.anchor(letter.url, url);
+    Object.assign(letter, { tabId, attachedAt: Date.now(), url: anchor });
+    await area().set({ letters });
+    return { letter };
+  });
+
   const removeLetter = exclusive(async function removeLetter(id) {
     await area().set({ letters: (await getLetters()).filter((l) => l.id !== id) });
   });
-
-  const LETTER_TTL = 3 * 86400000;
 
   /* ------------------------------------------------------------ quick apply */
 
@@ -674,132 +723,45 @@
     await removeQuickLetters();
   }
 
-  /**
-   * The letter chosen for the application open in this tab: the same page, a page of the same job (its id is
-   * in the address), or the next step of the same application (same tab and site, a few hours on).
-   * Some sites send every applicant to one address (apply.careers.hsbc.com/), so an address that doesn't
-   * name the job only counts in the same tab, and not once the tab has moved on to another job's page
-   * (`trail`: the job pages the tab showed, with when).
-   */
-  async function letterFor({ tabId, url, trail }) {
-    if (!url) return null;
-    let u;
-    try {
-      u = new URL(url);
-    } catch (err) {
-      return null;
-    }
-    const now = Date.now();
-    const path = (x) => x.replace(/[?#].*$/, '').replace(/\/+$/, '');
-    const parse = (x) => {
-      try {
-        return new URL(x);
-      } catch (err) {
-        return null;
-      }
-    };
-    const ID = /\d{5,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/gi;
-    const named = (l) => {
-      const p = (parse(l.url) || {}).pathname || '';
-      const last = p.split('/').filter(Boolean).pop() || '';
-      return (
-        /\d{4,}|[0-9a-f]{8}-[0-9a-f]{4}/i.test(p) ||
-        (l.jobIds || []).some((id) => id && id.length >= 4 && p.includes(id)) ||
-        last.split(/[-_]+/).length >= 3
-      );
-    };
-    // A job page with another job's id, opened in this tab after the letter was chosen.
-    const movedOn = (l) =>
-      (trail || []).some((t) => {
-        if (!t || !t.url || t.at <= l.attachedAt || path(t.url) === path(l.url)) return false;
-        const p = (parse(t.url) || {}).pathname || '';
-        if (!/\/(jobs?|postings?|vacanc\w*|positions?|opportunit\w*|requisitions?|roles?)\b/i.test(p)) return false;
-        const known = [...(l.jobIds || []), (l.posting && l.posting.url) || ''].join(' ');
-        return (p.match(ID) || []).some((id) => !known.includes(id));
-      });
-    for (const l of await getLetters()) {
-      if (!l.attachedAt || now - l.attachedAt > LETTER_TTL) continue;
-      if (((parse(l.url) || {}).hostname || null) !== u.hostname) continue;
-      if (path(l.url) === path(url) && named(l)) return l;
-      if ((l.jobIds || []).some((id) => id && id.length >= 4 && url.includes(id))) return l;
-      if (l.tabId === tabId && now - l.attachedAt < 6 * 3600000 && !movedOn(l)) return l;
-    }
-    return null;
+  async function letterFor(where) {
+    return JTF.application.chooseLetter(await getLetters(), where);
   }
 
   /* ------------------------------------------------------------ AI answers */
 
   const ANSWERS_LIMIT = 80;
-  const ANSWERS_TAB_TTL = 6 * 3600000;
 
   async function getAnswers() {
     return (await area().get('answers')).answers || [];
   }
 
-  const pathOf = (url) => {
-    try {
-      const u = new URL(url);
-      return u.hostname + u.pathname.replace(/\/(apply|application)\/?$/, '').replace(/\/+$/, '');
-    } catch (err) {
-      return '';
-    }
-  };
-
-  // Job ids in an address: long numbers and UUIDs (Greenhouse 4988792101, Lever and Ashby UUIDs, Workday R-12345).
-  const JOB_ID = /\d{5,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-  const jobIdsIn = (url) => [
-    ...new Set(
-      (
-        String(url || '')
-          .replace(/[?#].*$/, '')
-          .match(JOB_ID) || []
-      ).map((x) => x.toLowerCase()),
-    ),
-  ];
-
-  /** Do two addresses name different jobs (each has job ids, and they share none)? */
-  function otherJob(a, b) {
-    const x = jobIdsIn(a);
-    const y = jobIdsIn(b);
-    return x.length > 0 && y.length > 0 && !x.some((id) => y.includes(id));
-  }
-
-  /**
-   * Is saved entry `e` the application at `url`: the same page, or the next step of it in the same tab (never a
-   * page whose address names another job, as when one tab moves from one Greenhouse job to the next)?
-   */
-  function sameApplication(e, { profileId, tabId, url }, now) {
-    if (profileId && e.profileId !== profileId) return false;
-    if (!url || !e.url) return false;
-    let u;
-    try {
-      u = new URL(url);
-    } catch (err) {
-      return false;
-    }
-    if (e.host !== u.hostname) return false;
-    if (pathOf(e.url) === pathOf(url)) return true;
-    if (otherJob(e.url, url)) return false;
-    return tabId != null && e.tabId === tabId && now - (e.at || 0) < ANSWERS_TAB_TTL;
-  }
-
   /** The answers the AI already wrote for the application open in a tab: [{ key, question, kind, value, … }]. */
   async function answersFor(where) {
     const now = Date.now();
-    return (await getAnswers()).filter((e) => sameApplication(e, where, now)).flatMap((e) => e.items || []);
+    // The answer library is newest first. A backup may contain duplicates from before
+    // two addresses were recognised as the same job. Keep the newest version of each answer.
+    const items = new Map();
+    for (const entry of await getAnswers()) {
+      if (!JTF.application.matches(entry, where, now) || !Array.isArray(entry.items)) continue;
+      for (const item of entry.items) if (item?.key && !items.has(item.key)) items.set(item.key, item);
+    }
+    return [...items.values()];
   }
 
   /**
    * Remember answers written for an application: { profileId, url, host, tabId, company, role, items: [{ key,
    * question, kind, value, basis, warnings }] }. A later save for the same application adds to it.
    */
-  const saveAnswers = exclusive(async function saveAnswers(entry) {
+  const saveAnswers = exclusive(async function saveAnswers(entry, trail = []) {
     const list = await getAnswers();
     const now = Date.now();
-    const old = list.find((e) => sameApplication(e, entry, now));
+    const old = list.find((e) => JTF.application.matches(e, { ...entry, trail }, now));
     if (old) {
       const keys = new Set(entry.items.map((i) => i.key));
+      // An anonymous review page must not erase the original posting ID.
+      const url = JTF.application.anchor(old.url, entry.url);
       Object.assign(old, entry, {
+        url,
         at: now,
         items: [...entry.items, ...(old.items || []).filter((i) => !keys.has(i.key))],
       });
@@ -820,7 +782,12 @@
       .filter((e) => !profileId || e.profileId === profileId)
       .flatMap((e) =>
         (e.items || [])
-          .filter((i) => i.kind === 'essay' && typeof i.value === 'string')
+          .filter(
+            (i) =>
+              i.kind === 'essay' &&
+              typeof i.value === 'string' &&
+              !(i.warnings || []).some((w) => /^check this is true/i.test(w)),
+          )
           .map((i) => ({ question: i.question, answer: i.value, company: e.company || '', at: e.at })),
       );
   }
@@ -849,7 +816,8 @@
   async function setTabJob(tabId, entry) {
     const s = sessionArea();
     if (!s || tabId == null) return;
-    await s.set({ [tabJobKey(tabId)]: { ...entry, at: Date.now() } }).catch(() => {});
+    const profileId = entry.profileId || (await getSettings()).activeProfileId;
+    await s.set({ [tabJobKey(tabId)]: { ...entry, profileId, at: Date.now() } }).catch(() => {});
   }
 
   /** The tab was closed: its job goes with it. */
@@ -1252,11 +1220,50 @@
     return out;
   }
 
+  // Validate before the first write. A damaged file mustn't silently replace the user's data
+  // with the blank profile that a new installation would otherwise create on its next read.
+  function checkBackup(data) {
+    if (!data || data.app !== 'JobToFill' || !record(data.profiles))
+      throw new Error('This is not a JobToFill backup file.');
+    if (data.format !== undefined && data.format !== 1) throw new Error('This backup version is not supported.');
+    const invalid = (part) => {
+      throw new Error('The backup has incomplete or invalid ' + part + '. Nothing was restored.');
+    };
+    if (!Object.keys(data.profiles).length) invalid('profiles');
+    if (
+      data.profileOrder !== undefined &&
+      (!Array.isArray(data.profileOrder) ||
+        data.profileOrder.some((id) => !profileKey(id) || !Object.hasOwn(data.profiles, id)))
+    )
+      invalid('profile order');
+    const rows = (list) => Array.isArray(list) && list.every(record);
+    const schema = JTF.fields.createProfile();
+    for (const [id, p] of Object.entries(data.profiles)) {
+      if (
+        !profileKey(id) ||
+        !record(p) ||
+        !Object.keys(p).some((key) => key !== 'id' && Object.hasOwn(schema, key)) ||
+        (p.id !== undefined && p.id !== id)
+      )
+        invalid('profiles');
+      for (const [key, value] of Object.entries(schema)) {
+        if (!Object.hasOwn(p, key)) continue;
+        if (Array.isArray(value) && !rows(p[key])) invalid(key);
+        if (record(value) && !record(p[key])) invalid(key);
+        if (typeof value === 'string' && typeof p[key] !== 'string') invalid(key);
+      }
+    }
+    for (const key of ['settings', 'documents', 'kits'])
+      if (data[key] !== undefined && !record(data[key])) invalid(key);
+    for (const key of ['history', 'answers', 'watchlist'])
+      if (data[key] !== undefined && !rows(data[key])) invalid(key);
+  }
+
   const importData = exclusive(async function importData(data) {
-    if (!data || data.app !== 'JobToFill' || !data.profiles) throw new Error('This is not a JobToFill backup file.');
-    const order = (data.profileOrder || Object.keys(data.profiles)).filter((id) => data.profiles[id]);
+    checkBackup(data);
+    const order = orderedIds(data.profiles, data.profileOrder);
     const profiles = {};
-    for (const id of order) profiles[id] = JTF.fields.upgradeProfile(data.profiles[id]);
+    for (const id of order) profiles[id] = JTF.fields.upgradeProfile({ ...data.profiles[id], id });
     const set = { profiles, profileOrder: order, settings: withDefaults(data.settings) };
     if (data.history) set.history = data.history;
     if (Array.isArray(data.answers)) set.answers = data.answers;
@@ -1330,7 +1337,10 @@
     otpSettings,
     aiSensitiveSettings,
     getLetters,
+    EDIT_PREFIX,
+    keepOnClose,
     saveLetter,
+    attachLetter,
     removeLetter,
     letterFor,
     getAnswers,
@@ -1341,7 +1351,7 @@
     getTabJob,
     setTabJob,
     removeTabJob,
-    otherJob,
+    otherJob: JTF.application.otherJob,
     getQuickApply,
     saveQuickApply,
     getQuickStatus,

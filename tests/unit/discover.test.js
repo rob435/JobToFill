@@ -1240,8 +1240,8 @@ test('discover: niches come in groups, tech among them', () => {
   for (const [key, n] of Object.entries(D.NICHES)) assert.ok(D.NICHE_GROUPS[n.group], key);
   const of = (g) => Object.keys(D.NICHES).filter((k) => D.NICHES[k].group === g);
   assert.deepEqual(of('finance'), ['hedge', 'quant', 'trading', 'asset', 'credit', 'pe', 'ib', 'family', 'vc']);
-  assert.deepEqual(of('tech'), ['software', 'ai', 'fintech', 'deeptech', 'cyber', 'games', 'startups']);
-  assert.deepEqual(D.NICHES.startups.tags, ['yc']);
+  assert.deepEqual(of('tech'), ['software', 'ai', 'fintech', 'defence', 'deeptech', 'cyber', 'games', 'startups']);
+  assert.deepEqual(D.NICHES.startups.tags, ['yc', 'seedcamp']);
   assert.ok(D.NICHES.games.wiki.test('British video game developer'));
   assert.equal(D.wantsTech(['hedge', 'pe']), false);
   assert.equal(D.wantsTech(['hedge', 'ai']), true);

@@ -26,6 +26,8 @@ if (typeof importScripts === 'function') {
     'lib/account.js',
     'lib/redact.js',
     'lib/passwords.js',
+    'lib/application.js',
+    'lib/profile-edits.js',
     'lib/store.js',
     'lib/ai.js',
     'lib/letter.js',
@@ -37,18 +39,21 @@ if (typeof importScripts === 'function') {
     'lib/otp.js',
     'lib/nylas.js',
     'lib/tracker.js',
+    'lib/tab-jobs.js',
+    'lib/answer-session.js',
     'lib/discover.js',
   );
 }
 
 const {
   store,
+  application,
+  profileEdits,
   passwords,
   util,
   fields,
   answers,
   jobpage,
-  doctext,
   otp,
   nylas,
   pagemap,
@@ -107,9 +112,17 @@ const menuLabelFor = (type) => (fields.DEFS[type] ? fields.labelOf(type) : INSER
 // tabId -> { count, expires, email, names, letter }. Secrets and documents are only served while a fill runs.
 const activeFills = new Map();
 
-function beginFill(tabId, email, letter, names) {
+function beginFill(tabId, email, letter, names, profileId, sourceUrl) {
   const current = activeFills.get(tabId) || { count: 0 };
-  activeFills.set(tabId, { count: current.count + 1, expires: Date.now() + 120000, email, letter, names: names || [] });
+  activeFills.set(tabId, {
+    count: current.count + 1,
+    expires: Date.now() + 120000,
+    email,
+    letter,
+    names: names || [],
+    profileId,
+    sourceUrl,
+  });
 }
 
 function endFill(tabId) {
@@ -142,7 +155,7 @@ async function ensureInjected(tabId, frameIds, opts) {
   const allFrames = !opts || opts.allFrames !== false || !!frameIds;
   const probe = await execute(tabId, frameIds, {
     func: (forceAll) => {
-      if (globalThis.__jtf && globalThis.__jtf.version === 1) return { ready: true, needsInject: false };
+      if (globalThis.__jtf?.version === 1 && globalThis.__jtf.ready) return { ready: true, needsInject: false };
       let isTop;
       try {
         isTop = window.self === window.top;
@@ -180,7 +193,7 @@ async function callFrames(tabId, method, args, frameIds, opts) {
   const allFrames = !!(opts && opts.allFrames) || !!frameIds;
   const results = await execute(tabId, frameIds, {
     func: async (name, params, forceAll) => {
-      if (globalThis.__jtf && globalThis.__jtf.version === 1) {
+      if (globalThis.__jtf?.version === 1 && globalThis.__jtf.ready) {
         try {
           return { ready: true, value: await globalThis.__jtf[name](...params) };
         } catch (err) {
@@ -225,21 +238,32 @@ async function callFrames(tabId, method, args, frameIds, opts) {
   }
   if (coldIds.length) {
     await execute(tabId, coldIds, { files: CONTENT_FILES });
-    const ran = await execute(tabId, coldIds, {
+    const dispatch = {
       func: async (name, params) => {
+        if (!globalThis.__jtf?.ready) return { incompleteLoad: true };
         try {
-          return globalThis.__jtf && (await globalThis.__jtf[name](...params));
+          return await globalThis.__jtf[name](...params);
         } catch (err) {
           return { error: String((err && err.message) || err) };
         }
       },
       args: [method, args || []],
-    });
+    };
+    const ran = await execute(tabId, coldIds, dispatch);
+    // Retry an incomplete installation once, only in frames where the method never ran.
+    // Replaying a fill or a click after dispatch could repeat a real action.
+    const partial = ran.filter((r) => r.result?.incompleteLoad).map((r) => r.frameId);
+    if (partial.length) {
+      await execute(tabId, partial, { files: CONTENT_FILES });
+      ran.push(...(await execute(tabId, partial, dispatch)));
+    }
     for (const r of ran) {
       merged.set(r.frameId, {
         frameId: r.frameId,
         ...(r.error ? { error: String(r.error.message || r.error) } : {}),
-        ...(r.result || {}),
+        ...(r.result?.incompleteLoad
+          ? { error: 'The form tools could not finish loading. Reload this page and try again.' }
+          : r.result || {}),
       });
     }
   }
@@ -267,6 +291,9 @@ async function explainError(err, tabId) {
 
 const docMeta = (d) => (d ? { name: d.name, size: d.size, type: d.type, updatedAt: d.updatedAt } : null);
 
+/** A separate declaration can rule out AI throughout the form, even in an embedded application. */
+const humanApplication = async (tabId) => (await callFrames(tabId, 'writingPolicy')).some((f) => f.humanApplication);
+
 /**
  * What a fill puts on the page: the active profile, plus the cover letter (and tailored CV) written
  * for the application open in this tab, which take the place of the stored ones.
@@ -274,7 +301,14 @@ const docMeta = (d) => (d ? { name: d.name, size: d.size, type: d.type, updatedA
 async function fillPayload(tabId) {
   const { profile, settings } = await store.getActive();
   const tab = await api.tabs.get(tabId).catch(() => null);
-  const letter = await store.letterFor({ tabId, url: tab && tab.url, trail: await readTrail(tabId) });
+  const trail = await readTrail(tabId);
+  const saved = await store.letterFor({
+    profileId: profile.id,
+    tabId,
+    url: tab && tab.url,
+    trail,
+  });
+  const letter = saved && !(await humanApplication(tabId)) ? saved : null;
   const docs = await store.docInfo(profile.id);
   let filled = profile;
   if (letter && letter.profileId === profile.id) {
@@ -285,12 +319,12 @@ async function fillPayload(tabId) {
   const mine = letter && letter.profileId === profile.id ? letter : null;
   // Where the job is ("…authorized to work in the country where this role is based?"), from what this tab already
   // knows: the job found for it (Quick apply, AI answers) or its letter. Never a new request; else the page says.
-  const known = await knownTabJob(tabId, tab && tab.url);
+  const known = await knownTabJob(tabId, tab && tab.url, profile.id, trail);
   const written = letter
     ? (letter.analysis && letter.analysis.location) || (letter.posting && letter.posting.location)
     : '';
   const jobLocation = (known && known.location) || written || '';
-  return { payload: { profile: filled, settings, docs, jobLocation }, letter: mine, tab };
+  return { payload: { profile: filled, settings, docs, jobLocation }, letter: mine, tab, sourceProfile: profile };
 }
 
 /**
@@ -375,7 +409,9 @@ function fillTab(tabId, options) {
 
 /** One fill of a tab (fillTab runs them one at a time). */
 async function fillOnce(tabId, opts) {
-  const { payload, letter, tab } = await fillPayload(tabId);
+  const { payload, letter, tab, sourceProfile } = await fillPayload(tabId);
+  if (opts.expectedLetter && letter?.id !== opts.expectedLetter)
+    return { error: 'The application or selected document changed. No document was attached.' };
   if (opts.consents) payload.settings = { ...payload.settings, consents: true };
   // A fill JobToFill makes itself, after your press (the check's, Apply for me's later ones): never over what you typed
   // since, whatever Overwrite says.
@@ -413,7 +449,7 @@ async function fillOnce(tabId, opts) {
 
   if (payload.accountFlow) flowEnter(tabId);
   try {
-    return await fillFrames(tabId, opts, payload, letter, aiReady);
+    return await fillFrames(tabId, { ...opts, sourceUrl: tab?.url, sourceProfile }, payload, letter, aiReady);
   } finally {
     if (payload.accountFlow) flowLeave(tabId);
   }
@@ -456,10 +492,19 @@ async function revealedChildFrames(tabId, priorFrames) {
 /** fillOnce, once its payload is ready: the frames' fills, the AI's turn, the account flow's or the steps' next move. */
 async function fillFrames(tabId, opts, payload, letter, aiReady) {
   const { profile, settings } = payload;
+  if (letter || opts.reloaded) {
+    const [current, active] = await Promise.all([api.tabs.get(tabId).catch(() => null), store.getSettings()]);
+    if (
+      active.activeProfileId !== profile.id ||
+      !current ||
+      application.pageUrl(current.url) !== application.pageUrl(opts.sourceUrl)
+    )
+      return { error: 'The application or profile changed. Fill again on the new page.' };
+  }
   const fillStartedAt = Date.now();
   let frames;
   const names = [profile.personal.firstName, profile.personal.lastName, profile.personal.preferredName];
-  beginFill(tabId, profile.contact.email, letter && letter.id, names);
+  beginFill(tabId, profile.contact.email, letter && letter.id, names, profile.id, opts.sourceUrl);
   pageReloads.delete(tabId);
   try {
     frames = await orReload(tabId, callFrames(tabId, 'fill', [payload]));
@@ -527,7 +572,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     top &&
     top.url
   )
-    logApplication(tabId, top, summary.filled, profile.name).catch(() => {});
+    logApplication(tabId, top, summary.filled, profile.name, profile.id).catch(() => {});
   // What the rules left empty goes to the AI, in the background: the fill doesn't wait for it.
   // Gated by formKind: allowed on 'job' when aiAnswers is on, on 'questionnaire'/'general' only when aiQuestionnaires
   // (or aiAnyForm for open questions) is explicitly opted in, and never on 'checkout' or 'account'.
@@ -543,6 +588,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
       summary.ai = { status: 'running', stage: summary.formKind === 'job' ? 'job' : 'writing', asked: pending.length };
       const aiToast = opts.aiToast != null ? opts.aiToast : opts.toast;
       run = answerWithAi(tabId, pending, {
+        source: { url: opts.sourceUrl, profile: opts.sourceProfile, settings },
         toast: aiToast && settings.toast !== false,
         again: payload.again,
         formKind: summary.formKind,
@@ -596,8 +642,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     });
   summary.notes.push(...lines);
   // Fill this page: once the AI's answers are in, the page is checked and what it still wants put right (checkAfter).
-  const application = frames.some((f) => f.jobContext);
-  if (opts.check && !summary.error && !flowLines.length && !stepLines.length && summary.detected && application)
+  const isApplication = frames.some((f) => f.jobContext);
+  if (opts.check && !summary.error && !flowLines.length && !stepLines.length && summary.detected && isApplication)
     summary.checking = !!checkAfter(tabId, opts.quick ? 'quick' : 'fill', {
       settle,
       hosts: stepHosts(payload, frames),
@@ -1163,7 +1209,11 @@ async function freshLetterPdf(letter) {
     size: out.bytes.length,
     dataUrl: util.dataUrl(out.bytes, 'application/pdf'),
   };
-  await store.saveLetter({ id: letter.id, pdf, pdfStale: false });
+  const saved = await store.saveLetter(
+    { id: letter.id, pdf, pdfStale: false },
+    { existingOnly: true, expectedText: letter.text },
+  );
+  if (!saved) throw new Error('The letter changed while its PDF was being prepared. Try again.');
   return pdf;
 }
 
@@ -1178,20 +1228,27 @@ async function letterPdf(msg) {
 async function documentFor(msg, sender) {
   const fill = fillInProgress(sender);
   if (!fill) return { error: 'No fill in progress.' };
+  const { profile } = await store.getActive();
+  if (
+    profile.id !== fill.profileId ||
+    (sender.tab.url && application.pageUrl(sender.tab.url) !== application.pageUrl(fill.sourceUrl))
+  )
+    return { error: 'The application or active profile changed. Fill again to attach the right document.' };
   if (fill.letter) {
     // The letter written for this application, and its tailored CV for the CV upload only (never a transcript's).
     const letter = (await store.getLetters()).find((l) => l.id === fill.letter);
-    const doc =
-      letter &&
-      (msg.which === 'coverLetter'
-        ? await freshLetterPdf(letter).catch(() => letter.pdf)
-        : msg.which === 'resume' && letter.useCv
-          ? letter.cv
-          : null);
+    if (!letter || letter.profileId !== fill.profileId) return { error: 'The selected letter is no longer available.' };
+    let doc;
+    if (msg.which === 'coverLetter') {
+      try {
+        doc = await freshLetterPdf(letter);
+      } catch {
+        return { error: 'The letter changed or its PDF could not be prepared. Check the draft and fill again.' };
+      }
+    } else if (msg.which === 'resume' && letter.useCv) doc = letter.cv;
     if (doc) return { name: doc.name, type: doc.type, dataUrl: doc.dataUrl };
   }
-  const { profile } = await store.getActive();
-  const doc = await store.getDoc(profile.id, msg.which);
+  const doc = await store.getDoc(fill.profileId, msg.which);
   return doc ? { name: doc.name, type: doc.type, dataUrl: doc.dataUrl } : { error: 'No document' };
 }
 
@@ -1627,103 +1684,15 @@ async function readJobPages(tabId, frameIds) {
   return callFrames(tabId, 'jobContext', [], frameIds, { allFrames: true });
 }
 
-/*
- * The job pages each tab showed before, newest first. Many application sites drop the job from
- * their address (SuccessFactors sends everyone to apply.careers.hsbc.com/), so the job page the user
- * clicked "Apply" on is often the only way back to the posting, and this works without the history
- * permission. Only pages that look job related are kept, at most a dozen for a few hours, in session
- * storage: in memory only, gone when the browser closes, never sent anywhere.
- */
-const TRAIL_MAX = 12;
-const TRAIL_AGE = 3 * 3600e3;
-const JOBBY =
-  /job|career|vacanc|position|opening|role|intern|graduate|placement|apply|recruit|talent|hiring|posting|requisition|stellen|emploi|empleo|lavoro|vagas|greenhouse|lever\.co|ashby|workday|myworkday|icims|smartrecruiters|successfactors|taleo|oraclecloud|workable|teamtailor|recruitee|jobvite|bamboohr|breezy|pinpoint|eightfold|avature|phenom/i;
-const trailKey = (tabId) => `trail:${tabId}`;
-const trailArea = () => (api.storage && api.storage.session) || null;
-const trailQueue = new Map();
-
-async function readTrail(tabId) {
-  const area = trailArea();
-  if (!area || tabId == null) return [];
-  const got = await area.get(trailKey(tabId)).catch(() => ({}));
-  const now = Date.now();
-  return (got[trailKey(tabId)] || []).filter((t) => t && t.url && now - t.at < TRAIL_AGE);
-}
-
-/** Changes to one tab's trail run one after another (a navigation fires several updates at once). */
-function editTrail(tabId, change) {
-  const area = trailArea();
-  if (!area) return Promise.resolve();
-  const run = () =>
-    readTrail(tabId)
-      .then((list) => {
-        const next = change(list);
-        return next && area.set({ [trailKey(tabId)]: next.slice(0, TRAIL_MAX) });
-      })
-      .catch(() => {});
-  const done = (trailQueue.get(tabId) || Promise.resolve()).then(run);
-  trailQueue.set(tabId, done);
-  done.then(() => trailQueue.get(tabId) === done && trailQueue.delete(tabId));
-  return done;
-}
-
-function noteVisit(tab, withTitle) {
-  if (!tab || tab.incognito || !/^https?:\/\//.test(tab.url || '')) return;
-  const url = tab.url.split('#')[0];
-  const title = withTitle && tab.title && tab.title !== tab.url ? String(tab.title).slice(0, 200) : '';
-  if (!JOBBY.test(url) && !JOBBY.test(title)) return;
-  editTrail(tab.id, (list) => {
-    const old = list.find((t) => t.url === url);
-    if (old && old.title === (title || old.title) && Date.now() - old.at < 60e3 && list[0] === old) return null;
-    const entry = { url, title: title || (old && old.title) || '', at: Date.now() };
-    return [entry, ...list.filter((t) => t.url !== url)];
-  });
-}
-
-api.tabs.onUpdated.addListener((tabId, info, tab) => {
-  if (info.url) noteVisit(tab, false);
-  else if (info.title || info.status === 'complete') noteVisit(tab, true);
+// A tab's navigation trail, job lookup and cache share one boundary. Register listeners synchronously
+// on worker startup, including when a browser event woke the worker.
+const { readTrail, jobContext, knownTabJob, jobFor } = globalThis.JTF.tabJobs.create({
+  api,
+  store,
+  readJobPages,
+  findPosting,
+  cantRun: CANT_RUN,
 });
-// "Apply" often opens the form in a new tab: it starts with the trail of the tab it came from.
-// (Chromium leaves openerTabId out of onCreated for some new tabs, so it's looked up again.)
-api.tabs.onCreated.addListener(async (tab) => {
-  if (tab.incognito) return;
-  const opener = tab.openerTabId != null ? tab.openerTabId : (await api.tabs.get(tab.id).catch(() => ({}))).openerTabId;
-  if (opener == null) return;
-  const from = await readTrail(opener);
-  if (from.length) editTrail(tab.id, (list) => [...list, ...from.filter((t) => !list.some((x) => x.url === t.url))]);
-});
-api.tabs.onRemoved.addListener((tabId) => {
-  const area = trailArea();
-  if (area) area.remove(trailKey(tabId)).catch(() => {});
-  store.removeTabJob(tabId).catch(() => {});
-});
-
-/**
- * What the application open in a tab says about the job. The top frame describes the page; a frame
- * (iCIMS, embedded Greenhouse boards) may hold the actual posting.
- */
-async function jobContext(tabId) {
-  const frames = await readJobPages(tabId);
-  const top = frames.find((f) => f.frameId === 0 && f.url) || frames.find((f) => f.url);
-  if (!top) throw new Error(CANT_RUN);
-  const context = { ...top };
-  const best = (f) => (f.posting && f.posting.description ? f.posting.description.length : 0);
-  const framed = frames.filter((f) => f !== top && best(f) > best(top)).sort((a, b) => best(b) - best(a))[0];
-  if (framed && best(framed) > 400) {
-    context.posting = framed.posting;
-    context.framePosting = framed.url;
-  }
-  for (const f of frames) if (f !== top && f.title && !context.title) context.title = f.title;
-  context.frames = frames.map((f) => f.url).filter(Boolean);
-  const here = (context.url || '').split('#')[0];
-  // The tab that opened this one too, in case it opened before that tab's trail was copied.
-  const tab = await api.tabs.get(tabId).catch(() => ({}));
-  const own = await readTrail(tabId);
-  const opened = tab.openerTabId != null ? await readTrail(tab.openerTabId) : [];
-  context.trail = [...own, ...opened.filter((t) => !own.some((x) => x.url === t.url))].filter((t) => t.url !== here);
-  return context;
-}
 
 function waitForTab(tabId, timeout) {
   return new Promise((resolve) => {
@@ -1761,28 +1730,71 @@ async function scrapeInTab(url) {
   }
 }
 
+// Studio can confirm a different URL for one manual attachment. Quick apply has no override.
+function selectLetter(tabId, letterId, confirmedUrl) {
+  return store.attachLetter(
+    letterId,
+    tabId,
+    async () => {
+      const trail = await readTrail(tabId);
+      const tab = await api.tabs.get(tabId).catch(() => null);
+      return { url: tab?.url, trail };
+    },
+    confirmedUrl,
+  );
+}
+
 /** "Use for this application": remember the letter for this tab and put it into the form now. */
-async function attachLetter(tabId, letterId) {
-  const tab = await api.tabs.get(tabId).catch(() => null);
-  const letter = (await store.getLetters()).find((l) => l.id === letterId);
-  if (!letter) return { error: 'That letter no longer exists.' };
-  await store.saveLetter({ id: letterId, tabId, attachedAt: Date.now(), url: (tab && tab.url) || letter.url });
-  if (!tab) return { saved: true, filled: 0 };
+async function attachLetter(tabId, letterId, confirmedUrl) {
+  const { letter, error } = await selectLetter(tabId, letterId, confirmedUrl);
+  if (error) return { error };
   const only = ['file.coverLetter', 'coverLetter', ...(letter.useCv && letter.cv ? ['file.resume'] : [])];
-  const summary = await fillTab(tabId, { only });
+  const summary = await fillTab(tabId, { only, expectedLetter: letterId });
   if (summary.error) return { saved: true, error: summary.error };
   return { saved: true, filled: summary.filled, detected: summary.detected };
 }
 
+// A closing Chromium tab hands its last edit to the worker through a one-use
+// in-memory record. Never overwrite the whole profiles dictionary from a page snapshot.
+const savingEdits = new Set();
+async function finishEdit(key) {
+  if (savingEdits.has(key)) return;
+  savingEdits.add(key);
+  try {
+    const change = (await api.storage.session.get(key))[key];
+    if (!change) return;
+    await keepEdits(change);
+    await api.storage.session.remove(key);
+  } finally {
+    savingEdits.delete(key);
+  }
+}
+
+api.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'session') return;
+  for (const [key, change] of Object.entries(changes))
+    if (key.startsWith(store.EDIT_PREFIX) && change.newValue) finishEdit(key).catch(() => {});
+});
+// Resume a handoff interrupted by the browser suspending the worker.
+api.storage.session
+  ?.getKeys?.()
+  .then((keys) => {
+    for (const key of keys) if (key.startsWith(store.EDIT_PREFIX)) finishEdit(key).catch(() => {});
+  })
+  .catch(() => {});
+
 /**
  * What the settings page or the letter studio hadn't saved yet as its tab closed, sent as it closes: Firefox drops
- * a closing page's own write of an object (a message gets here). `profile`: the page's copy, its edits on the profile
+ * a closing page's own write of an object (a message gets here). `edit`: the page's copy, its edits on the profile
  * as it last saw it stored; `letter`: { id, letter, text, pdfStale, pdf }; `logins`: what was typed into saved logins
  * ({ id, username, password }) and `defaultPassword`. Nothing that no longer exists is made again.
  */
 async function keepEdits(msg) {
-  if (msg.profile && (await store.loadAll()).profiles[msg.profile.id]) await store.saveProfile(msg.profile);
-  if (msg.letter && (await store.getLetters()).some((l) => l.id === msg.letter.id)) await store.saveLetter(msg.letter);
+  if (msg.edit?.profile?.id && msg.edit.base?.id === msg.edit.profile.id)
+    await store.saveProfile(msg.edit.profile, (latest) =>
+      profileEdits.mergeEdits(msg.edit.base, msg.edit.profile, latest),
+    );
+  if (msg.letter) await store.saveLetter(msg.letter, { existingOnly: true });
   if (msg.logins || typeof msg.defaultPassword === 'string')
     await passwords.update((d) => {
       if (typeof msg.defaultPassword === 'string') d.defaultPassword = msg.defaultPassword;
@@ -1973,130 +1985,16 @@ const hostOf = (url) => {
   }
 };
 
-/** The job found for this tab before, unless the tab has moved on to another job (another job id in the address). */
-async function knownTabJob(tabId, url) {
-  const cached = await store.getTabJob(tabId);
-  return cached && cached.host === hostOf(url || '') && cached.job && !store.otherJob(cached.url, url || '')
-    ? cached.job
-    : null;
-}
-
-/**
- * What the AI needs to know about the job behind the application in a tab: { company, title, location, url,
- * description, summary, companyNotes }. From the job found for this tab before, the letter written for this
- * application, the page itself, or the job site's listing (proved to be the same job).
- */
-async function jobFor(tabId) {
-  const tab = await api.tabs.get(tabId).catch(() => null);
-  const url = (tab && tab.url) || '';
-  const host = hostOf(url);
-  const cached = await knownTabJob(tabId, url);
-  if (cached) return cached;
-
-  let job;
-  const letter = await store.letterFor({ tabId, url, trail: await readTrail(tabId) });
-  if (letter && letter.analysis) {
-    const a = letter.analysis;
-    const p = letter.posting || {};
-    const list = (label, xs) => (xs && xs.length ? `${label}: ${xs.join('; ')}` : '');
-    job = {
-      company: a.company || p.company || '',
-      title: a.role || p.title || '',
-      location: a.location || p.location || '',
-      url: p.url || url,
-      summary: [
-        a.summary,
-        a.team && `Team: ${a.team}`,
-        list('Responsibilities', a.responsibilities),
-        list('Requirements', a.requirements),
-        list('Values', a.values),
-        a.asks && `The employer asks applicants to cover: ${a.asks}`,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    };
-  } else {
-    const context = await jobContext(tabId);
-    const sameCompany = (p) =>
-      !!p &&
-      !!p.company &&
-      !!context.company &&
-      util.normalize(p.company).split(' ')[0] === util.normalize(context.company).split(' ')[0];
-    const fits = (f) =>
-      !!f &&
-      !!f.posting &&
-      (['same', 'likely'].includes(f.verdict) || (f.verdict === 'unsure' && sameCompany(f.posting)));
-    let found = await findPosting(context).catch(() => null);
-    // A recruiter's follow-up names the employer but no job (Greenhouse's "Addepar Internship Questionnaire"): when
-    // nothing else is found, the application it follows, from the log, does, and its job page is read as if you had
-    // given its address. Never ahead of what the page itself leads to (a second role at the same firm).
-    const followed = !fits(found) ? await followedApplication(context).catch(() => null) : null;
-    if (followed) {
-      Object.assign(context, {
-        pasted: followed.jobUrl || followed.url,
-        company: followed.company || context.company,
-        title: followed.role || context.title,
-        location: followed.location || context.location,
-      });
-      found = (await findPosting(context).catch(() => null)) || found;
-    }
-    const ok = fits(found);
-    // (Not an application step's text, which the finder has weighed already: Greencore's "Question Summary".)
-    const onPage =
-      context.posting &&
-      !(context.ats && context.ats.stage === 'application') &&
-      String(context.posting.description || '').split(/\s+/).length > 120
-        ? context.posting
-        : null;
-    const posting = (ok && found.posting) || onPage;
-    const hint = (found && found.hint) || null;
-    // A posting that says little comes with the employer's own pages and its postings for other offices (find()).
-    const more = ok && posting === found.posting && Array.isArray(found.extra) ? found.extra : [];
-    job = {
-      company: (posting && posting.company) || context.company || (hint && hint.company) || '',
-      title: (posting && posting.title) || (hint && hint.programme) || context.title || '',
-      location: (posting && posting.location) || context.location || ((hint && hint.locations) || []).join(', '),
-      url: (posting && posting.url) || url,
-      description: [
-        (posting && posting.description) || '',
-        ...more.map((x) => `More about the job (${x.reason}: ${x.title}):\n${x.text}`),
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
-      companyNotes: (hint && hint.about) || '',
-    };
-  }
-  await store.setTabJob(tabId, { host, url, job });
-  return job;
-}
-
-/**
- * The application in the log a page follows up, when the page is about no job of its own (no posting, no job id: a
- * recruiter's questionnaire): the one whose employer its heading or words name, as an email of theirs would be put on
- * it (tracker.match: the role decides between two at one firm). Null when none is, or it can't tell which.
- */
-async function followedApplication(context) {
-  if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId)) return null;
-  const apps = (await store.getHistory()).filter((h) => h.url !== context.url && (h.company || h.title));
-  const page = { subject: context.title || '', text: String(context.pageText || '').slice(0, 4000), at: Date.now() };
-  const hit = globalThis.JTF.tracker.match(page, apps);
-  return (hit && hit.id && apps.find((a) => a.id === hit.id)) || null;
-}
-
-/** The text of the profile's CV, read once per file and kept with the cover letter material. */
-async function cvTextFor(profile, kit) {
-  const doc = await store.getDoc(profile.id, 'resume');
-  if (!doc) return '';
-  if (kit.cv && kit.cv.updatedAt === doc.updatedAt && kit.cv.name === doc.name) return kit.cv.text || '';
-  try {
-    const out = await doctext.fromDataUrl(doc.dataUrl, { type: doc.type, name: doc.name });
-    await store.saveKit(profile.id, { cv: { name: doc.name, updatedAt: doc.updatedAt, text: out.text } });
-    return out.text;
-  } catch (err) {
-    await store.saveKit(profile.id, { cv: { name: doc.name, updatedAt: doc.updatedAt, text: '', error: err.message } });
-    return '';
-  }
-}
+const { answerRound, validateRun, forgetDeclines } = globalThis.JTF.answerSession.create({
+  api,
+  callFrames,
+  readTrail,
+  jobFor,
+  hostOf,
+  humanApplication,
+  aiAllowedForKind,
+  aiConsent,
+});
 
 function aiSummaryText(run) {
   if (run.status === 'error') return `AI answers: ${run.error}`;
@@ -2107,166 +2005,9 @@ function aiSummaryText(run) {
   else if (run.answered) lines.push('The AI’s answers couldn’t be put into the form.');
   const left = run.asked - run.filled;
   if (left > 0) lines.push(`${plural(left, 'question')} left for you.`);
+  const policy = (run.skipped || []).find((s) => s.withheld === 'human');
+  if (policy) lines.push(policy.reason);
   return lines.join('\n');
-}
-
-/**
- * One round of AI answers: reuse what this application already has, write the rest, put them into the form,
- * save the new ones. `pending`: the frames' reports, each with its frameId. Returns what was answered.
- */
-// tabId -> { url, keys: Map(question key -> why) }: the questions the model declined on this page, so a fill JobToFill
-// makes itself there (Quick apply's second) doesn't ask them all again on your key.
-const declined = new Map();
-
-/** The questions declined before on the page a tab shows now (none once it has moved on). */
-function declinedOn(tabId, url) {
-  const kept = declined.get(tabId);
-  if (kept && kept.url === url) return kept.keys;
-  const keys = new Map();
-  declined.set(tabId, { url, keys });
-  return keys;
-}
-
-async function answerRound(tabId, pending, ctx) {
-  const { profile, settings, config, controller, report, tab } = ctx;
-  const formKind = ctx.formKind || 'job';
-  // Ids are per frame: the model gets them unique.
-  const items = pending.map((p) => ({ ...p, id: `${p.frameId}:${p.id}` }));
-  if (!aiAllowedForKind(formKind, settings, ctx.anyForm).ok)
-    return { keys: items.map((it) => answers.questionKey(it)), answered: 0, filled: 0, items: [], skipped: [] };
-  const byId = new Map(items.map((it) => [it.id, it]));
-  const kit = await store.getKit(profile.id);
-  // The candidate's own rules for answers: the answer guidance in settings and the profile's extra details.
-  const guidance = [kit.answerNotes, profile.extraDetails]
-    .map((x) => String(x || '').trim())
-    .filter(Boolean)
-    .join('\n\n');
-  // The kinds of sensitive question the person lets the AI answer too (Settings › Cover letters & AI): none unless
-  // switched on.
-  const allow = store.aiSensitiveSettings(settings);
-  const saved = await store.answersFor({ profileId: profile.id, tabId, url: tab.url });
-  // An answer saved for this application stands in only for a question the AI may still be asked: never for a
-  // declaration or a legal question it is kept from now (a setting switched off since, guidance taken out).
-  // A question the page turned an answer down for is asked afresh, never answered again from memory.
-  const fresh = items.filter((it) => !it.pageError && !it.overwrite);
-  const reused = answers.reuse(fresh, saved).reused.filter((a) => !answers.withheld(byId.get(a.id), guidance, allow));
-  const taken = new Set(reused.map((a) => a.id));
-  // What the model declined a moment ago on this page it would decline again: a fill JobToFill makes itself doesn't
-  // ask a second time (one the person presses, or "Answer with AI", does).
-  const before = declinedOn(tabId, tab.url);
-  const again = ctx.again ? items.filter((it) => !taken.has(it.id) && before.has(answers.questionKey(it))) : [];
-  for (const it of again) taken.add(it.id);
-  const rest = items.filter((it) => !taken.has(it.id));
-  let written = { answers: [], skipped: [], calls: 0 };
-  if (rest.length) {
-    if (!ctx.job) {
-      if (formKind === 'job') {
-        report({ stage: 'job' });
-        ctx.job = (await jobFor(tabId).catch(() => null)) || {};
-      } else {
-        ctx.job = { company: '', title: (tab && tab.title) || '', url: (tab && tab.url) || '' };
-      }
-    }
-    report({ stage: 'writing', company: ctx.job.company || '' });
-    const [cvText, bank] = await Promise.all([cvTextFor(profile, kit), store.answerBank(profile.id)]);
-    const chat = async (messages, options) => {
-      const r = await llm.chat(config, { messages, ...options, signal: controller.signal });
-      if (r.usage && typeof r.usage.cost === 'number') ctx.cost = (ctx.cost || 0) + r.usage.cost;
-      return r;
-    };
-    const runAnswers = typeof answers.answerBatch === 'function' ? answers.answerBatch : answers.answer;
-    written = await runAnswers(
-      chat,
-      {
-        profile,
-        kit,
-        cvText,
-        job: ctx.job,
-        bank,
-        guidance,
-        allow,
-        today: Date.now(),
-        formKind,
-        anyForm: !!ctx.anyForm,
-        settings,
-        host: hostOf(tab && tab.url),
-        page: { url: (tab && tab.url) || '', title: (tab && tab.title) || '' },
-      },
-      rest,
-      {
-        signal: controller.signal,
-        onProgress: (stage) => report({ stage }),
-      },
-    );
-  }
-  if (controller.signal.aborted) throw Object.assign(new Error('Stopped.'), { name: 'AbortError' });
-
-  report({ stage: 'filling' });
-  const all = [...reused, ...written.answers];
-  const frameOf = (id) => id.split(':')[0];
-  const localId = (id) => id.split(':').slice(1).join(':');
-  const status = new Map();
-  let filled = 0;
-  for (const frameId of [...new Set(all.map((a) => frameOf(a.id)))]) {
-    const list = all
-      .filter((a) => frameOf(a.id) === frameId)
-      .map((a) => {
-        const it = byId.get(a.id);
-        const out = { ...a, id: localId(a.id), question: it.question };
-        // A fix: it may take the place of the answer JobToFill put there, and the field then waits for the page.
-        if (it.said != null) Object.assign(out, { overwrite: !!it.overwrite, said: it.said, pageError: it.pageError });
-        return out;
-      });
-    const out = await callFrames(tabId, 'applyAnswers', [list, { settings }], [Number(frameId)]).catch(() => []);
-    for (const f of out) {
-      filled += f.filled || 0;
-      for (const r of f.results || []) status.set(`${frameId}:${r.id}`, r.status);
-    }
-  }
-  // An answer that fitted none of its list's options is not kept: reused, it would fail the same way every time.
-  const kept = written.answers.filter((a) => !/^(nomatch|error)$/.test(status.get(a.id) || ''));
-  if (kept.length)
-    await store.saveAnswers({
-      profileId: profile.id,
-      url: tab.url,
-      host: hostOf(tab.url),
-      tabId,
-      company: ctx.job.company || '',
-      role: ctx.job.title || '',
-      items: kept.map((a) => {
-        const it = byId.get(a.id);
-        return {
-          key: answers.questionKey(it),
-          question: it.question,
-          kind: a.kind,
-          value: a.value,
-          basis: a.basis,
-          warnings: a.warnings,
-        };
-      }),
-    });
-  return {
-    keys: items.map((it) => answers.questionKey(it)),
-    answered: all.length,
-    filled,
-    items: all.map((a) => ({
-      question: byId.get(a.id).question,
-      value: a.value,
-      basis: a.basis,
-      warnings: a.warnings || [],
-      reused: !!a.reused,
-      filled: status.get(a.id) === 'filled',
-    })),
-    skipped: [
-      ...written.skipped.map((x) => {
-        const it = byId.get(x.id);
-        // Kept back by a setting is no answer of the model's: asked again as soon as the setting allows.
-        if (it && !x.withheld) before.set(answers.questionKey(it), x.reason);
-        return { question: (it || {}).question || '', reason: x.reason, withheld: x.withheld || null };
-      }),
-      ...again.map((it) => ({ question: it.question, reason: before.get(answers.questionKey(it)), withheld: null })),
-    ],
-  };
 }
 
 /**
@@ -2321,11 +2062,14 @@ async function answerWithAi(tabId, pending, opts = {}) {
       formKind: opts.formKind || 'job',
       anyForm: !!opts.anyForm,
     };
+    if (opts.source) await validateRun(tabId, ctx, opts.source);
     const first = await answerRound(tabId, pending, ctx);
     const total = { ...first };
     if (first.filled) {
       // Give the page a moment to show what the answers revealed, then answer only questions not asked before.
       await new Promise((resolve) => setTimeout(resolve, 700));
+      // The delayed rules pass writes profile facts too. A stopped run must never touch a new page.
+      await validateRun(tabId, ctx);
       // What the answers revealed is the rules' first ("Full degree title" once the degree type is chosen).
       const frames = await callFrames(tabId, 'pending', [
         { profile, settings, ai: true, rules: true, anyForm: !!opts.noJob },
@@ -2371,6 +2115,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
 /** "Answer with AI" from the popup: the questions on the page now, respecting formKind safety gates. */
 async function answerPage(tabId, opts = {}) {
   const { profile, settings } = await store.getActive();
+  const sourceTab = await api.tabs.get(tabId);
   const ready = await aiAvailable(settings, { force: true });
   if (!ready.ok) return { status: ready.reason };
   const frames = await callFrames(tabId, 'pending', [{ profile, settings, ai: true }]);
@@ -2381,6 +2126,7 @@ async function answerPage(tabId, opts = {}) {
   const pending = frames.flatMap((f) => (f.items || []).map((item) => ({ ...item, frameId: f.frameId })));
   if (!pending.length) return { status: 'done', asked: 0, answered: 0, filled: 0, items: [], skipped: [] };
   const run = answerWithAi(tabId, pending, {
+    source: { url: sourceTab.url, profile, settings },
     toast: !!opts.toast,
     formKind,
     noJob: formKind !== 'job',
@@ -2506,11 +2252,8 @@ async function takeQuickFirst(tabId) {
  * there, say); everything else is only filled where it is still empty. Says what happened on the page.
  */
 async function quickFill(tabId, letterId, options) {
-  const tab = await api.tabs.get(tabId).catch(() => null);
-  if (!tab) return { error: 'The application tab was closed.' };
-  const letter = (await store.getLetters()).find((l) => l.id === letterId);
-  if (!letter) return { error: 'The letter could not be found.' };
-  await store.saveLetter({ id: letterId, tabId, attachedAt: Date.now(), url: tab.url });
+  const { error } = await selectLetter(tabId, letterId);
+  if (error) return { error };
   // Apply for me is going through the application: it puts them in, on the step that has their uploads.
   const pilot = pilots.get(tabId);
   if (pilot) {
@@ -2522,7 +2265,7 @@ async function quickFill(tabId, letterId, options) {
   const ended = await takePilotEnded(tabId);
   if (ended) {
     const docs = ['file.coverLetter', 'coverLetter', ...(options && options.cv ? ['file.resume'] : [])];
-    const put = await fillTab(tabId, { quick: true, only: docs, force: true });
+    const put = await fillTab(tabId, { quick: true, only: docs, force: true, expectedLetter: letterId });
     const docsIn = (put && put.docs) || {};
     const cvIn = docsIn['file.resume'] === 'filled';
     const letterIn = docsIn['file.coverLetter'] === 'filled' || docsIn.coverLetter === 'filled';
@@ -2554,6 +2297,7 @@ async function quickFill(tabId, letterId, options) {
   };
   const summary = await fillTab(tabId, {
     quick: true,
+    expectedLetter: letterId,
     consents: true,
     replace,
     ai: !busy,
@@ -2813,6 +2557,7 @@ const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field'
  */
 async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused = false, fill = null } = {}) {
   const { profile, settings } = await store.getActive();
+  const sourceTab = ai && (await api.tabs.get(tabId).catch(() => null));
   const s = { ...settings, consents: true };
   const since = run ? run.startedAt : 0;
   const signal = run ? run.controller.signal : null;
@@ -2870,7 +2615,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
       const out = await answerWithAi(
         tabId,
         toAi.map((it) => ({ ...it.ai, frameId: it.frameId })),
-        { fix: true },
+        { fix: true, source: { url: sourceTab?.url, profile, settings } },
       );
       noteSkipped(out);
       noteUnsure(out);
@@ -4158,7 +3903,7 @@ api.tabs.onRemoved.addListener((tabId) => {
   endFlow(tabId);
   lastSecrets.delete(tabId);
   advancing.delete(tabId);
-  declined.delete(tabId);
+  forgetDeclines(tabId);
   // A run still asking the model for a closed tab would spend the person's credit on answers with nowhere to go.
   const run = aiRuns.get(tabId);
   if (run && run.status === 'running') run.controller.abort();
@@ -4286,12 +4031,12 @@ async function updateBadge() {
  * the tab, else as the page itself names it (JTF.jobpage.applicationContext in the top frame; nothing is fetched).
  * A later step of the same application updates its entry (store.addHistory).
  */
-async function logApplication(tabId, top, filled, profileName) {
-  const known = await knownTabJob(tabId, top.url).catch(() => null);
+async function logApplication(tabId, top, filled, profileName, profileId) {
+  const known = await knownTabJob(tabId, top.url, profileId).catch(() => null);
   let page = null;
   if (!known || !known.company || !known.title) {
     const [frame] = await readJobPages(tabId, [0]).catch(() => []);
-    page = frame && !frame.error ? frame : null;
+    page = frame && !frame.error && application.pageUrl(top.url) === application.pageUrl(frame.url) ? frame : null;
   }
   const k = known || {};
   const p = page || {};
@@ -4303,6 +4048,7 @@ async function logApplication(tabId, top, filled, profileName) {
     title: top.title,
     filled,
     profile: profileName,
+    profileId,
     company: String(k.company || p.company || '').slice(0, 120),
     role: String(k.title || p.title || '').slice(0, 160),
     location: String(k.location || p.location || '').slice(0, 120),
@@ -4714,7 +4460,7 @@ const HANDLERS = {
   'jtf:pagemap-reveal': (msg) => pageMapReveal(msg.tabId, msg.frameId, msg.ref),
   'jtf:job-context': (msg) => jobContext(msg.tabId),
   'jtf:scrape': (msg) => scrapeInTab(msg.url),
-  'jtf:attach': (msg) => attachLetter(msg.tabId, msg.letterId),
+  'jtf:attach': (msg) => attachLetter(msg.tabId, msg.letterId, msg.confirmedUrl),
   'jtf:keep': keepEdits,
   'jtf:letter-pdf': letterPdf,
   'jtf:ai-status': (msg) => {

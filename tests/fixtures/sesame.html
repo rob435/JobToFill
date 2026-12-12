@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<title>Sesame - Application personal details</title>
+<style>
+.input-validation.required .hr-input-label::after { content:' *' }
+.form-select {border:1px solid; min-height:25px; width: 260px}
+[data-testid=dropdown-content] {background:white}
+.vc-day {display:inline-block; padding: 4px}
+</style>
+<h1>Apply here</h1>
+<form>
+  <div class="input-validation required"><div><div class="hr-input-label">Name</div><div><input class="hr-input"></div></div></div>
+  <div class="input-validation required"><div><div class="hr-input-label">Surname/s</div><div><input class="hr-input"></div></div></div>
+  <div><span>Prefix <span>*</span></span>
+    <div start-opened="false" arrow-class="border-white"><div><div mode="lazy"><div class="input-validation required"><div autocomplete="off">
+      <label><span><input type="text" class="form-select"></span></label>
+    </div></div></div></div></div>
+  </div>
+  <div class="input-validation required"><div><div class="hr-input-label">Phone</div><div><input type="number" class="hr-input"></div></div></div>
+  <div><div>Available since <span>*</span></div><div data-popover="[object Object]"><div><input readonly class="form-select" placeholder="Select date"></div><div class="vc-popover-content-wrapper"></div></div></div>
+  <div class="input-validation required"><div class="hr-input-label">How did you hear about us? *</div>
+    <div start-opened="false" arrow-class="border-white"><div><div class="form-select"><p>Select</p></div></div></div>
+  </div>
+  <div class="input-validation required"><div><div class="hr-textarea-label">Tell us a little bit about yourself</div><div><textarea maxlength="500" class="hr-textarea"></textarea></div><p>0 / 500</p></div></div>
+  <div><input type="file" data-testid="renderless-input-file"><span></span><span>Attach your CV/resume. <span>*</span></span></div>
+  <label><input type="checkbox">I want to be included in the company's database and be contacted for other opportunities</label>
+  <button type="submit">Send request</button>
+</form>
+<output id="state"></output>
+<script>
+const state = document.querySelector('#state');
+document.querySelector('form').onsubmit = e => { e.preventDefault(); state.dataset.submitted = 'yes' };
+for (const trigger of document.querySelectorAll('[start-opened] .form-select')) {
+  const dial = trigger.localName === 'input';
+  trigger.onclick = () => {
+    const root = trigger.closest('[start-opened]');
+    const shown = root.querySelector('[data-testid=dropdown-content]');
+    if (shown) return shown.remove();
+    const menu = document.createElement('div');
+    menu.dataset.testid = 'dropdown-content';
+    root.append(menu);
+    const list = document.createElement('div');
+    const draw = rows => {
+      list.replaceChildren();
+      rows.forEach((text,i) => {
+        const item = document.createElement('div');
+        item.dataset.testid = 'searchSelect-option-' + i;
+        item.textContent = text;
+        item.onclick = () => {
+          if (dial) state.dataset.dial = trigger.value = text.split(' ').pop();
+          else state.dataset.source = trigger.textContent = text;
+          menu.remove();
+        };
+        list.append(item);
+      });
+    };
+    if (dial) {
+      const box = document.createElement('input');
+      box.className = 'search-select-input';
+      box.placeholder = 'Search';
+      menu.append(box);
+      box.focus();
+      box.oninput = () => draw(/44|United Kingdom/i.test(box.value) ? ['United Kingdom +44'] : []);
+    }
+    menu.append(list);
+    draw(dial ? ['Afghanistan +93','Albania +355'] : ['Social media','LinkedIn','Other']);
+  };
+}
+const date = document.querySelector('[readonly]');
+const wrap = document.querySelector('.vc-popover-content-wrapper');
+date.onclick = () => {
+  function draw(month) {
+    wrap.innerHTML = '<div class="vc-date-picker-content"><div class="vc-container vc-monthly"><button type="button" class="vc-arrow vc-next">→</button><div class="vc-day in-month id-2027-'+month+'-02"><div class="vc-day-content" role="button">2</div></div></div></div>';
+    wrap.querySelector('.vc-next').onclick = () => setTimeout(() => draw('06'), 50);
+    const day = wrap.querySelector('.vc-day-content');
+    if (location.search) day.setAttribute('aria-disabled','true');
+    day.onclick = () => {
+      state.dataset.date = date.value = '2027-'+month+'-02';
+      wrap.replaceChildren();
+    };
+  }
+  draw('05');
+};
+document.addEventListener('keydown',e=>{if(e.key==='Escape')wrap.replaceChildren()});
+</script>
+</html>
