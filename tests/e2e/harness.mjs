@@ -234,6 +234,17 @@ export async function launch() {
   try {
     driver = isFirefox ? await firefoxDriver() : await chromiumDriver();
     await backgroundReady(driver);
+    // A fresh Chromium profile opens Settings after the install-time backup check.
+    // Chrome can reuse the first blank tab we create and interrupt its navigation.
+    // Watch Playwright's pages because Chromium can reuse an existing tab or create one.
+    if (!isFirefox) {
+      const options = driver.extUrl('options/options.html');
+      const deadline = Date.now() + 15000;
+      while (!driver.context.pages().some((page) => page.url().split('#')[0] === options)) {
+        if (Date.now() > deadline) throw new Error('Settings did not open on first install');
+        await sleep(50);
+      }
+    }
     await driver.bg(() => globalThis.JTF.store.loadAll());
     // Tests that want the automatic backup file, or acknowledgement boxes ticked, switch them on themselves.
     await driver.bg(() => globalThis.JTF.store.saveSettings({ autoBackup: false, consents: false }));
