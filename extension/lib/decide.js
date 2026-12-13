@@ -4,6 +4,7 @@
  * benchmark scores what the extension does:
  *   field(desc, r, profile, context, opts)   fill, upload, leave, skip, consent or missing, with the value
  *   picks(desc, v)                           the options a value picks in a list the page offers
+ *   preview(profile, context, opts)          read-only status for each field in scan order
  *   outcome(r, d, res)                       what the rules' turn left a field as (OUTCOMES): the fill records it
  *   forAi(desc, r, profile, context, prev, before, allow, tried)  whether a field left empty goes to the AI, and the
  *                                            rules' guess
@@ -19,6 +20,9 @@
 
   // "If you said yes above, please tell us more": only worth filling when the answer was yes.
   const FOLLOW_UP = /^if (yes|so|you (said|answered|selected|chose|checked|ticked) yes)\b/;
+  // Agreeing to instructions cannot establish a candidate's study plans during a placement.
+  const STUDY_PROMISE =
+    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations and interview slots too: left for you when your profile can't tell.
@@ -153,7 +157,7 @@
         hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,
         answer: r.answer,
-        question: U.normalize(M().questionText(desc)),
+        question: r.focus || U.normalize(M().questionText(desc)),
         // As written, for what normalising loses ("AAB or A*AA").
         asked: M().questionText(desc),
         help: U.normalize(M().helpText(desc)),
@@ -217,6 +221,20 @@
       return { action: 'leave' };
     if (def && def.file) return { action: F().uploadApplies(r.type, profile, ctx.question) ? 'upload' : 'skip' };
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
+    if (def?.consent) {
+      const options = (desc.options || []).filter((o) => !o.disabled);
+      if (STUDY_PROMISE.test(ctx.question) || options.some((o) => STUDY_PROMISE.test(U.normalize(o.text))))
+        return { action: 'leave' };
+      // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
+      // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
+      if (desc.kind === 'checkbox' && ['no', 'decline'].includes(M().canonicalOf(options[0]?.text || '')))
+        return { action: 'leave' };
+      if (
+        options.some((o) => F().isOptIn(o.text)) &&
+        !(desc.kind === 'checkboxes' && options.some((o) => F().isAcknowledgement(o.text)))
+      )
+        return { action: 'leave' };
+    }
     // An opt-in is yours to decide.
     if (def && def.leave) return { action: 'leave' };
     if (r.unusedJob && r.entry && r.index >= (profile.experience || []).length)
@@ -226,6 +244,7 @@
       return { action: 'skip' };
     // "Please specify" after a list is for the answer the list didn't have: only once "Other" is its choice. "…or
     // write N/A if you selected another answer" (r.type 'na') is N/A until then, and yours to write after.
+    if (r.type === 'na' && r.ifNo && U.normalize(opts.followed) !== 'no') return { action: 'skip' };
     if ((r.part === 'specify' || r.type === 'na') && opts.followed != null) {
       const other = OTHER_CHOSEN.test(U.normalize(opts.followed));
       if (r.type === 'na' ? other || !opts.followed : !other) return { action: 'skip' };
@@ -272,6 +291,7 @@
         return out;
       }
       case 'checkbox':
+        if (options[0]?.disabled) return [];
         return (many ? M().matchAll(options, v).length > 0 : v.canonical === 'yes') ? [0] : [];
       default:
         return options.length ? one(M().matchOption(options, v)) : null;
@@ -445,6 +465,37 @@
   }
 
   /**
+   * Shared by Show detected fields and Page map. Keep projected choices local for the boxes that follow them.
+   * Never open a menu to look for options, and never resolve a secret or put answers in the returned status.
+   */
+  function preview(profile, context, { docs, settings } = {}) {
+    const choices = new Map();
+    return (desc, r, i) => {
+      if (!r?.type) return 'unknown';
+      const def = F().DEFS[r.type];
+      if (!def && r.type !== 'custom') return 'unknown';
+      if (def?.secret) return 'secret';
+      if (def?.file && !docs) return 'file';
+      if (def?.leave || (def?.consent && !settings?.consents)) return 'consent';
+      if (!profile) return 'unknown';
+      if (desc.options?.length) choices.set(i, '');
+      const d = field(desc, r, profile, context, {
+        ctx: { consents: !!settings?.consents },
+        followed: choices.get(r.follows),
+      });
+      if (d.action === 'upload') return docs[def.file] ? 'ok' : 'empty';
+      if (d.action === 'skip' || (d.action === 'leave' && !d.unresolved)) return 'consent';
+      if (d.action !== 'fill') return 'empty';
+      if (desc.options?.length || ['select', 'radio', 'checkboxes'].includes(desc.kind)) {
+        const choice = shown(desc, d.value);
+        choices.set(i, choice.text);
+        if (!choice.picked.length) return desc.kind === 'checkbox' ? 'consent' : 'nomatch';
+      }
+      return 'ok';
+    };
+  }
+
+  /**
    * Every field of a page as a fill would leave it, without the page: what the profile puts in each (and which of a
    * list's options), what is left for you or missing, and what goes to the AI. One entry per descriptor:
    * { type, index, part, action, text, picked, ai, guess, withheld }, the action as field() says, or 'nomatch' (a list
@@ -464,6 +515,7 @@
     descs.forEach((desc, i) => {
       const r = results[i];
       const entry = { type: (r && r.type) || null, index: (r && r.index) || 0, part: (r && r.part) || null };
+      if (!entry.type && r?.dropped) entry.dropped = r.dropped;
       let d = null;
       if (!r || !r.type) entry.action = 'none';
       else {
@@ -515,6 +567,7 @@
     outcome,
     field,
     picks,
+    preview,
     forAi,
     aiItem,
     humanOnly,

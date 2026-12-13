@@ -90,6 +90,73 @@ test('Ashby: the job’s details beside the Application tab are neither a field�
   await page.close();
 });
 
+test('dry run recognises each question once, predicts unavailable choices and leaves the form untouched', async () => {
+  const page = await h.open('field-recognition.html');
+  const state = () =>
+    page.$eval('form', (form) => ({
+      typed: Array.from(form.querySelectorAll('input:not([type])'), (el) => el.value),
+      chosen: form.querySelector('[role="combobox"]').dataset.chosen || '',
+      open: !form.querySelector('[role="listbox"]').hidden,
+      ticks: Array.from(form.querySelectorAll('input:checked'), (el) => el.value),
+      country: form.querySelector('select').value,
+      submitted: !!form.dataset.submitted,
+    }));
+  const initial = await state();
+  const { map, text } = await pageMap(page);
+  assert.deepEqual(await state(), initial);
+  assert.deepEqual(
+    map.fields.map((f) => [f.kind, f.rules.type, f.rules.status]),
+    [
+      ['text', 'name.first', 'ok'],
+      ['text', 'name.last', 'ok'],
+      ['text', 'email', 'ok'],
+      ['text', 'links.linkedin', 'ok'],
+      ['combobox', 'location', 'ok'],
+      ['checkboxes', 'job.authorized', 'ok'],
+      ['checkboxes', 'job.sponsorship', 'ok'],
+      ['radio', 'job.relocate', 'ok'],
+      ['radio', 'job.over18', 'ok'],
+      ['checkboxes', 'job.referralSource', 'ok'],
+      ['select', 'address.country', 'nomatch'],
+      ['checkbox', 'optIn', 'consent'],
+    ],
+  );
+  assert.match(text, /address.country ✗ no match/);
+  assert.equal(map.fields.filter((f) => f.required).length, 1);
+  assert.ok(map.fields[5].required);
+  for (const i of [6, 7]) {
+    assert.equal(map.fields[i].options.length, 2);
+    assert.equal(map.fields[i].options[0].disabled, true);
+  }
+  assert.ok(!map.fields.some((f) => f.forAi));
+  assert.doesNotMatch(text, /Lovelace|ada@example|San Francisco/);
+
+  const overlay = await h.handler('jtf:inspect', page);
+  assert.equal(overlay.detected, map.fields.length);
+  assert.deepEqual(await state(), initial);
+  assert.equal((await h.handler('jtf:inspect', page)).on, false);
+
+  await h.fill(page);
+  assert.deepEqual(await state(), {
+    typed: ['Ada', 'Lovelace', 'ada@example.com', PROFILE.links.linkedin],
+    chosen: 'San Francisco',
+    open: false,
+    ticks: ['LDN', 'a-yes', 'b-no', 'c-yes', 'd-yes', 'e-li'],
+    country: '',
+    submitted: false,
+  });
+  await page.close();
+});
+
+test('dry run keeps employer address boxes out of AI suggestions', async () => {
+  const page = await h.open('icims-candidate.html');
+  const { map } = await pageMap(page);
+  const employer = map.fields.filter((f) => !f.rules.type && ['Address', 'Postal Code'].includes(f.question));
+  assert.equal(employer.length, 2);
+  assert.ok(employer.every((f) => !f.forAi));
+  await page.close();
+});
+
 test('Greenhouse-style form: every field once with its ref, its section, options, rules and the submit', async () => {
   const page = await h.open('greenhouse.html');
   const { map, text } = await pageMap(page);

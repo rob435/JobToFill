@@ -402,6 +402,14 @@
         [s.section, s.group].some((t) => REFEREE_SECTION.test(norm(t))))
     )
       return { type: 'referee', part: null, score: 1, source: 'section' };
+    // A clearance or residency preamble can name a different country. A direct final citizenship question
+    // with Yes/No options stands on its own, including when the page uses a checklist for those two answers.
+    if (yesNoOptions(desc) && LIST_KINDS.includes(desc.kind) && /\b(citizen|national)\b/i.test(asked)) {
+      const last = norm(U.cleanLabel(asked, 2000).split(SENTENCE_END).at(-1));
+      const direct = last.match(/^are you an? (.{2,40}) (citizen|national)$/);
+      if (direct && JTF.geo.findCountry(direct[1]))
+        return { type: 'citizen', part: null, score: 1, source: 'rule', focus: last };
+    }
     for (const rule of F().RULES) {
       if (!kindAllowed(rule, desc)) continue;
       // A strong signal naming something else ("cover letter" on an "Attach" button) rules this type out, unless what
@@ -609,15 +617,45 @@
     return opts.length >= 2 && opts.filter((o) => isClass(norm(o.text))).length / opts.length >= 0.5;
   }
 
+  // Required application instructions, legal notices and visa process notices with a separate receipt caption.
+  const APPLICATION_NOTICE =
+    /\b(applications? (will be|are) reviewed|important please read|it is unlawful|under (\w+ ){1,3}law|may be a need to (apply for and )?obtain a work visa)\b/;
+
   /**
    * A control no wording identified, recognised by what it offers: a single "I acknowledge"
    * (an acknowledgement), "Male / Female / …" (gender), "First / 2:1 / 2:2" (degree class).
    */
   function fromOptions(desc) {
     const opts = (desc.options || []).filter((o) => !isPlaceholder(norm(o.text)));
-    if (!opts.length || desc.kind === 'checkbox') return null;
+    if (!opts.length) return null;
     const make = (type) => ({ type, part: null, score: 0.5, source: 'options' });
-    if (opts.length === 1 && canonicalOf(opts[0].text) === 'yes') return make('consent');
+    // Lever supplies the notice as the question and "I have read this" as a separate checkbox caption.
+    // A bare Yes, an optional choice or a declaration about the applicant is not a receipt of a notice.
+    if (desc.kind === 'checkbox') {
+      if (
+        !desc.required ||
+        opts.length !== 1 ||
+        !/^(acknowledged|i (understand|have read this|acknowledge))$/.test(norm(opts[0].text))
+      )
+        return null;
+      const prompt = questionText(desc);
+      const notice = norm(prompt);
+      if (
+        prompt.includes('?') ||
+        !APPLICATION_NOTICE.test(notice) ||
+        /\b(i|my|applicants? only|residents? only|you (must|agree|confirm|certify|attest|have|will))\b/.test(notice) ||
+        Object.values(desc.signals || {}).some((s) => F().isOptIn(s))
+      )
+        return null;
+      return make('consent');
+    }
+    // After filtering out a disabled No, a bare Yes is still an answer to a question.
+    if (opts.length === 1 && canonicalOf(opts[0].text) === 'yes') {
+      const text = norm(opts[0].text);
+      if (F().isOptIn(text)) return make('optIn');
+      if (F().isAcknowledgement(text) || /^(agreed?|accept(ed)?|confirm(ed)?|understood)$/.test(text))
+        return make('consent');
+    }
     const canon = opts.map((o) => canonicalOf(o.text));
     if (canon.includes('male') && canon.includes('female')) return make('eeo.gender');
     // "United Kingdom (+44)", "United States (+1)"…: a dial code (Jane Street's picker beside the number has no label).
@@ -720,7 +758,7 @@
       CHOICE_ACK_KINDS.has(desc.kind) &&
       offered.length === 1 &&
       F().isAcknowledgement(offered[0]) &&
-      !['edu.end', 'job.startDate'].includes(r.type) &&
+      !['edu.end', 'job.startDate', 'optIn'].includes(r.type) &&
       !/^(compliance\.|eeo\.)/.test(r.type)
     )
       Object.assign(r, { type: 'consent', part: null });
@@ -1516,8 +1554,19 @@
     // answer" after a list: "N/A" unless that list is on "Other" (content/main.js checks), when it is left for you.
     results.forEach((r, i) => {
       if ((r && r.type) || !['text', 'textarea'].includes(descs[i].kind)) return;
-      if (!NA_UNLESS_OTHER.test(norm(questionText(descs[i])))) return;
-      const before = [i - 1, i - 2].find((j) => j >= 0 && LIST_KINDS.includes(descs[j].kind));
+      const q = norm(questionText(descs[i]));
+      // "If yes, what was your last year of employment? Type N/A if not applicable" needs an actual No.
+      const ifNo =
+        (!descs[i].maxLength || descs[i].maxLength >= 3) &&
+        /^if (yes|so)\b.*\b(type|enter|write|put) n a if not applicable$/.test(q);
+      if (!ifNo && !NA_UNLESS_OTHER.test(q)) return;
+      const before = (ifNo ? [i - 1] : [i - 1, i - 2]).find(
+        (j) =>
+          j >= 0 &&
+          LIST_KINDS.includes(descs[j].kind) &&
+          descs[j].formIndex === descs[i].formIndex &&
+          (!ifNo || (yesNoOptions(descs[j]) && norm(descs[j].signals?.section) === norm(descs[i].signals?.section))),
+      );
       if (before != null)
         results[i] = {
           type: 'na',
@@ -1525,6 +1574,7 @@
           score: 1,
           source: 'follow-up',
           follows: before,
+          ifNo,
           sectionScope: scopes[i],
         };
     });

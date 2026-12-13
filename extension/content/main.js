@@ -404,7 +404,15 @@
       boxShadow: '0 1px 3px rgba(0, 0, 0, 0.3)',
     },
   };
-  const TAG_COLORS = { ok: '#16a34a', empty: '#d97706', secret: '#7c3aed', unknown: '#6b7280' };
+  const TAG_COLORS = {
+    ok: '#16a34a',
+    empty: '#d97706',
+    nomatch: '#d97706',
+    consent: '#6b7280',
+    file: '#0891b2',
+    secret: '#7c3aed',
+    unknown: '#6b7280',
+  };
 
   function make(tag, style, text) {
     const node = document.createElement(tag);
@@ -3061,6 +3069,7 @@
     const { profile } = payload;
     const { fields, results, context } = scan(profile);
     context.jobLocation = jobLocation(payload);
+    const statusOf = JTF.decide.preview(profile, context, payload);
     const { layer } = ui();
     state.overlay = [];
     let detected = 0;
@@ -3071,33 +3080,10 @@
       const def = r && r.type ? JTF.fields.DEFS[r.type] : null;
       let status = 'unknown';
       let text = '?  ' + (U.cleanLabel(JTF.matcher.questionText(field.desc), 28) || field.kind);
-      if (def) {
+      if (def || r?.type === 'custom') {
         detected++;
         text = labelFor(field, r) + (r.index ? ` #${r.index + 1}` : '') + (r.part ? ` (${r.part})` : '');
-        const question = U.normalize(JTF.matcher.questionText(field.desc));
-        if (def.file)
-          status =
-            payload.docs && payload.docs[def.file] && JTF.fields.uploadApplies(r.type, profile, question)
-              ? 'ok'
-              : 'empty';
-        else if (def.secret) status = 'secret';
-        else if (def.consent) status = payload.settings && payload.settings.consents ? 'ok' : 'unknown';
-        else {
-          const ctx = Object.assign({}, context, {
-            index: r.index || 0,
-            part: r.part,
-            kind: field.kind,
-            answer: r.answer,
-            question,
-            help: U.normalize(JTF.matcher.helpText(field.desc)),
-            options: field.desc.options,
-          });
-          status = JTF.fields.resolve(r.type, profile, ctx) ? 'ok' : 'empty';
-        }
-      } else if (r && r.type === 'custom') {
-        detected++;
-        text = labelFor(field, r);
-        status = 'ok';
+        status = statusOf(field.desc, r, i);
       }
       const target = field.kind === 'radio' || field.kind === 'checkboxes' ? field.members[0] : field.el;
       const anchor = JTF.dom.isVisible(target, { ignoreOpacity: true }) ? target : target.parentElement || target;

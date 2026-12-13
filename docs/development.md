@@ -147,7 +147,7 @@ Adding support for a new kind of field usually means adding a rule to `RULES` (`
 
 The [reliability checks](reliability.md) explain the failure cases covered by CI and how to replay a saved form survey with altered option lists.
 
-`tests/live/` measures JobToFill against the forms people actually apply through. It reads the programmes that are open now from Trackr's public tracker lists, then reads each form's questions through its job board's public API: Greenhouse, Ashby, and Lever's server-rendered form. No browser is needed, and nothing is ever submitted. Every question goes through the same classification, value resolution and option matching as a real fill, and the questions left unanswered are printed, most common first.
+`tests/live/` measures JobToFill against the forms people actually apply through. It reads the programmes that are open now from Trackr's public tracker lists, then reads each form's questions through its job board's public API: Greenhouse, Ashby, and Lever's server-rendered form. No browser is needed, and nothing is ever submitted. The survey runs each form through `decide.page` so later questions see the earlier choices. It checks disabled options and the rules for leaving a question to the applicant. It reports upload slots separately and lists unanswered questions in order of frequency.
 
 ```bash
 node tests/live/survey-api.mjs --limit 150                 # fetch and report (writes tests/live/survey-api-report.json)
@@ -208,7 +208,7 @@ FIELDS 24 (4 required, 23 filled, 0 invalid)  ACTIONS 1
   b1 submit "Submit Application" (submit)
 ```
 
-`→ name.first ✓` says what the rules take the field for and that your profile has the answer; `✗ no value` that it hasn't, and `(none: for AI)` that no rule knows the question, so it goes to the AI. A long page is cut to a budget (24,000 characters unless you say otherwise): page text far from the form goes first, then the tail of long option lists, then navigation links. Fields and buttons are never left out, and the last line says what was.
+`→ name.first ✓` identifies a first name with a profile answer. `✗ no value` means the answer is missing. `✗ no match` means none of the available options match the answer. `(none: for AI)` marks a possible question for the AI. The map and _Show detected fields_ use `decide.preview` and never open menus to discover their options. A long page is cut to a budget (24,000 characters unless you say otherwise): page text far from the form goes first, then the tail of long option lists, then navigation links. Fields and buttons are never left out, and the last line says what was.
 
 ```bash
 node scripts/pagemap.mjs greenhouse.html                   # a demo form from tests/fixtures, by its name

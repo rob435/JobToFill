@@ -41,6 +41,14 @@
     'katakana', 'cyrillic',
   ].join('|'));
 
+  // Normalisation turns "First & Last Name" into "first last name" and "Forename(s)" into "forename s".
+  // Match a whole caption so "First and last day worked" and "Partner’s first and last name" stay out.
+  const COMBINED_NAME =
+    /^(what (is|s) |(please )?(enter|provide|type) )?(your |applicant |candidate )?((full )?(legal )?name )?((first|given)( names?)?|forenames?) (s )?(and )?((last|family)( names?)?|sur ?names?)( s)?( as (it appears |shown |written )?on (your )?(passport|id))?( required| optional)?$/;
+  // A generic "name" id or "First & Last Name" placeholder doesn't override whose name the label asks for.
+  const OTHER_NAME =
+    /\b(referr\w*|referees?|references?|managers?|supervisors?|emergency|recruiters?|colleagues?|friends?|parents?|mother|father|guardians?|spouse|partner|relatives?|recommenders?|signature|company|employer|e ?mails?)\b/;
+
   // An explanation of a code sample can mention languages and frameworks without asking which you know.
   const CODE_EXERCISE =
     /\b(code samples?|samples? of (your )?code|coding (exercise|assignment)|write a (program|function|script))\b/;
@@ -52,7 +60,7 @@
   const CONSENT =
     /acknowledg|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
   const OPT_IN =
-    /marketing|newsletter|promotion|\bmailing lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (personal )?(data|information|details) with (\w+ ){0,2}(third|other|partner)/;
+    /marketing|newsletter|promotion|\b(mailing|e ?mail) lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (personal )?(data|information|details) with (\w+ ){0,2}(third|other|partner)/;
 
   const NEGATED = /\b(not|don t|do not|does not|decline|disagree|refuse|withdraw|object)\b/;
 
@@ -624,6 +632,9 @@
     R('optIn', OPT_IN, {
       kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'],
       test: (desc, text) =>
+        /^(please )?(job alerts?$|join (our |the |a )?talent (pool|community|network)\b|(keep me (updated|informed|up to date)|notify me|send me|e ?mail me)\b)/.test(
+          text,
+        ) ||
         /\b(agree|consent|allow(ing)?|permit|can|may|happy|receive|opt in|future consideration|be contacted for|be included in|sign (me )?up|subscribe|add me|contact(ed)? me|retain|like to (be|join|hear))\b/.test(
           text,
         ) ||
@@ -1193,23 +1204,24 @@
     R('name.middle', /\bmiddle ?(name|initial)s?\b|\bmname\b|^mi$|\bmiddle$|second (given )?name|segundo nombre/, {
       not: /last|family/,
     }),
+    // One "First & Last Name" caption can also sit above two boxes with separate placeholders.
+    R('name.full', COMBINED_NAME, { notAny: OTHER_NAME, yieldsTo: ['name.first', 'name.last'] }),
     // Teza's single "Name / Surname" box. A separate "Last name / Surname" still takes the surname.
-    R('name.full', /^(your )?name (and )?sur ?name$/),
+    R('name.full', /^(your )?name (and )?sur ?name$/, { notAny: OTHER_NAME }),
     R(
       'name.last',
       /\blast ?name|\bsur ?names?\b|\bfamily ?names?\b|\blname\b|\blast$|^last\b(?! (time|day|week|month|year|job|employer|position|company))|\bnachname|\bapellidos?\b|\bnom de famille|\bcognome\b|^nom$/,
       {
-        not: /first|company|school|card|preferred|employer|father|mother|spouse|emergency|reference|referr|manager|maiden|previous|former|other|\bvor(name)? (und|&) nachname|\bnombre y apellido|\bprenom (et|&) nom\b|\bnom (et|&) prenom|\bnome (e|&) cognome/,
+        not: /first|\b(given|forenames?)\b.*\b(last|family|sur ?name)|company|school|card|preferred|employer|father|mother|spouse|emergency|reference|referr|manager|maiden|previous|former|other|\bvor(name)? (und|&) nachname|\bnombre y apellido|\bprenom (et|&) nom\b|\bnom (et|&) prenom|\bnome (e|&) cognome/,
       },
     ),
-    R('name.full', /\b(first|given) (name )?(and|&|\/) (last|sur|family) ?names?\b|\bfull legal name\b/),
     R(
       'name.full',
       /\bfull ?name|\byour name\b|\blegal name\b|\bname\b|\bnom complet|\bnombre completo|\bvoller name|\bvor(name)? (und|&) nachname|\bnombre y apellido|\bprenom (et|&) nom\b|\bnom (et|&) prenom|\bnome (e|&) cognome/,
       {
         not: NAME_NOT,
         // Teamtailor's "Email address without domain" (placeholder "name") is an address, not a name.
-        notAny: /\be ?mails?\b/,
+        notAny: OTHER_NAME,
         yieldsTo: ['name.first', 'name.last', 'name.middle', 'name.preferred', 'name.display'],
       },
     ),

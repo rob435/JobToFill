@@ -58,6 +58,11 @@ test('talent pools and future marketing remain manual even with consent filling 
   for (const label of [
     "I want to be included in the company's database and be contacted for other opportunities",
     'Future Consideration',
+    'Keep me updated about future opportunities at Acme Capital',
+    'Send me job alerts and marketing emails',
+    'Notify me about future openings',
+    'Job alerts',
+    'Join our talent pool',
   ]) {
     const r = ask(profile(), label, 'checkbox');
     assert.equal(r.type, 'optIn');
@@ -104,6 +109,27 @@ test('school dates, degree-specific completions and location use the correct edu
   assert.equal(ask(p, 'When do you complete your PhD?').text, undefined);
   p.education[0].degree = 'PhD';
   assert.match(ask(p, 'When do you complete your PhD?').text, /2025/);
+});
+
+test('a location text box can ask for the country instead of, or alongside, the state', () => {
+  const p = profile();
+  p.address.state = 'Greater London';
+  const q =
+    'Please confirm (in English) your current City / State and Country in English, in the following format : London, England / New York, USA / Boston, USA / Paris, France / Zurich, Switzerland etc.';
+  assert.equal(ask(p, q).text, 'London, England');
+  assert.equal(ask(p, 'Location (City, Country)').text, 'London, United Kingdom');
+  assert.equal(ask(p, 'Current city and country of residence', 'textarea').text, 'London, United Kingdom');
+  assert.equal(ask(p, 'City, State and Country').text, 'London, Greater London, United Kingdom');
+  assert.equal(ask(p, 'Location').text, 'London, Greater London');
+  assert.equal(ask(p, 'Current city').text, 'London');
+  assert.equal(ask(p, 'Location (City, State)').text, 'London, Greater London');
+  assert.equal(ask(p, 'Location (City, Country)', 'combobox').text, 'London, Greater London');
+  assert.equal(ask(p, 'Location (City, Country)', 'select', opts('London, Canada', 'London, UK')).text, 'London, UK');
+  Object.assign(p.address, { city: 'Glasgow', state: 'Glasgow City' });
+  assert.equal(ask(p, q).text, 'Glasgow, Scotland');
+  Object.assign(p.address, { city: 'Boston', state: 'MA', country: 'United States' });
+  assert.equal(ask(p, q).text, 'Boston, USA');
+  assert.equal(ask(p, 'Location (City, State, Country)').text, 'Boston, MA, United States');
 });
 
 test('a future degree cannot determine where you currently study or promise a return to study', () => {
@@ -255,4 +281,106 @@ test('an exercise, preference or specific experience question cannot use an unre
   assert.notEqual(ask(p, 'How many years of experience do you have with SQL?').type, 'job.yearsExperience');
   assert.notEqual(ask(p, 'How many years have you lived in the UK?').type, 'job.yearsExperience');
   assert.equal(ask(p, 'How many years of professional experience do you have?').text, '3');
+});
+
+test('a clearance preamble does not answer a direct citizenship question', () => {
+  const p = profile();
+  const preamble =
+    'This role requires a UK security clearance and background checks. These include holding British Citizenship and 5 years continuous UK residency.';
+  const q = preamble + ' Are you a British Citizen?';
+  for (const kind of ['radio', 'select', 'checkboxes']) {
+    for (const [nationality, clearanceEligible, expected] of [
+      ['British', 'No', 'Yes'],
+      ['French', 'Yes', 'No'],
+      ['', 'Yes', undefined],
+    ]) {
+      p.personal.nationality = nationality;
+      p.job.clearanceEligible = clearanceEligible;
+      const r = ask(p, q, kind, opts('Select...', 'No', 'Yes'));
+      assert.equal(r.type, 'citizen');
+      assert.equal(r.text, expected);
+    }
+  }
+  p.personal.nationality = 'British';
+  assert.equal(yesNo(p, preamble + ' Are you a French citizen?').text, 'No');
+  p.job.clearanceEligible = 'Yes';
+  assert.equal(yesNo(p, preamble + ' Are you a French citizen? (required)').text, 'No');
+  assert.equal(yesNo(p, preamble).type, 'job.clearanceEligible');
+  assert.notEqual(yesNo(p, 'Are you a dual citizen?').type, 'citizen');
+});
+
+test('acknowledgement settings cannot promise that someone will not be taking classes', () => {
+  const p = profile();
+  const q =
+    'I acknowledge the full-time commitment, and I confirm that I will not be enrolled in academic courses during the internship period.';
+  for (const kind of ['checkbox', 'checkboxes', 'select']) {
+    const r = ask(p, q, kind, opts('Acknowledgement'));
+    assert.equal(r.action, 'leave');
+    assert.ok(!r.ai);
+  }
+  assert.equal(ask(p, 'I acknowledge the privacy notice', 'checkbox').action, 'fill');
+});
+
+test('a conditional N/A needs a preceding No in the same form and section', () => {
+  const p = profile();
+  const previous = desc('Have you ever been employed by D.A. Davidson Companies?', {
+    kind: 'radio',
+    options: opts('Yes', 'No'),
+  });
+  const year = desc('If yes, what was your last year of employment with the company? Type N/A if not applicable');
+  for (const value of ['Yes', '', 'No']) {
+    p.compliance.previouslyEmployed = value;
+    const [, r] = page(p, previous, year);
+    assert.equal(r.text, value === 'No' ? 'N/A' : undefined);
+  }
+  assert.equal(page(p, year)[0].text, undefined);
+  assert.equal(page(p, previous, { ...year, formIndex: 2 })[1].text, undefined);
+  assert.equal(page(p, previous, { ...year, signals: { ...year.signals, section: 'Education' } })[1].text, undefined);
+  assert.equal(page(p, previous, desc('If yes, what was your last year of employment?'))[1].text, undefined);
+});
+
+test('standalone notice captions respect the acknowledgement setting and exclude personal declarations', () => {
+  const p = profile();
+  const box = (label, caption, required = true) => desc(label, { kind: 'checkbox', required, options: opts(caption) });
+  const notice = 'Your application will be reviewed for one position at a time.';
+  for (const caption of ['I Understand', 'Acknowledged', 'I have read this']) {
+    const d = box(notice, caption);
+    const [off] = decide.page([d], p);
+    assert.equal(off.type, 'consent');
+    assert.equal(off.action, 'consent');
+    assert.ok(!off.ai);
+    assert.deepEqual(page(p, d)[0].picked, [0]);
+  }
+  for (const d of [
+    box(notice, 'Yes'),
+    box('You have never been convicted of an offence.', 'Acknowledged'),
+    box('You will not be enrolled in any academic courses during this internship.', 'Acknowledged'),
+    box('Tick this box to join our email list.', 'Acknowledged'),
+    box(notice, 'Acknowledged', false),
+    box('Maryland applicants only. Employers may request additional documentation.', 'Acknowledged'),
+    box('I will attend the induction in person.', 'I Understand'),
+    box('Send me job alerts and marketing emails', 'I Understand'),
+    box('Are you able to commute to this office?', 'I Understand'),
+    desc('Join our talent pool', { kind: 'select', options: opts('I acknowledge') }),
+  ])
+    assert.notEqual(page(p, d)[0].action, 'fill', d.signals.label);
+});
+
+test('an acknowledgement cannot select marketing, a negative answer or a bare Yes beside a disabled No', () => {
+  const p = profile();
+  const prompt = 'I consent to the following';
+  const marketing = 'I agree to receive job alerts';
+  for (const kind of ['checkbox', 'checkboxes', 'radio', 'select']) {
+    const r = ask(p, prompt, kind, opts(marketing));
+    assert.notEqual(r.action, 'fill', kind);
+    assert.ok(!r.ai);
+    const options = opts('No', 'Yes');
+    options[0].disabled = true;
+    assert.notEqual(ask(p, 'Do you own a car?', kind, options).action, 'fill', kind);
+  }
+  for (const caption of ['No', 'I do not agree', 'I decline']) {
+    assert.notEqual(ask(p, prompt, 'checkbox', opts(caption)).action, 'fill', caption);
+  }
+  const mixed = ask(p, prompt, 'checkboxes', opts(marketing, 'I have read the privacy notice'));
+  assert.deepEqual(mixed.picked, [1]);
 });

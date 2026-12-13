@@ -48,13 +48,13 @@ For the same 99 applications, the replay counted what the full page rules would 
 | Measure                                                            |                 Result |
 | ------------------------------------------------------------------ | ---------------------: |
 | All fields in readable forms                                       |                  1,982 |
-| Text and choices answered by rules                                 |                  1,428 |
+| Text and choices answered by rules                                 |                  1,436 |
 | Proposed CV uploads                                                |                     99 |
-| Required fields covered, including proposed uploads                | 1,183 of 1,429 (82.8%) |
-| Required fields left for review or a draft                         |                    246 |
-| Fields eligible for a draft across required and optional questions |                    254 |
+| Required fields covered, including proposed uploads                | 1,191 of 1,429 (83.3%) |
+| Required fields left for review or a draft                         |                    238 |
+| Fields eligible for a draft across required and optional questions |                    246 |
 
-The [work history and screening audit](form-research.md#work-history-and-screening-audit) added 37 required answers. One employer’s instructions for unused jobs account for 24 of them. Across the 99 forms, 174 remaining required questions were eligible for drafting and 72 were left for the applicant. The latter include requests for files the fictional profile lacks, incompatible grade scales, salary questions and references.
+The [work history and screening audit](form-research.md#work-history-and-screening-audit) added 37 required answers. One employer’s instructions for unused jobs account for 24 of them. The [field recognition replay](form-research.md#field-recognition-and-dry-runs) added eight more with acknowledgements enabled. Across the 99 forms, 166 remaining required questions were eligible for drafting and 72 were left for the applicant. The latter include requests for files the fictional profile lacks, incompatible grade scales, salary questions and references.
 
 ### Forms with all required questions covered
 
@@ -64,12 +64,12 @@ A form counts as covered only if every recorded required field has an answer or 
 | ---------- | ----: | ----------------------: | ----------: | ---------------: | -----------: |
 | Greenhouse |    69 |              857 of 993 |          16 |               23 |           30 |
 | Ashby      |    17 |              143 of 180 |           4 |                7 |            6 |
-| Lever      |    13 |              183 of 256 |           1 |                8 |            4 |
-| Total      |    99 |          1,183 of 1,429 |          21 |               38 |           40 |
+| Lever      |    13 |              191 of 256 |           1 |                8 |            4 |
+| Total      |    99 |          1,191 of 1,429 |          21 |               38 |           40 |
 
-Running the same measurement on the source from before this audit also gave 21 forms with all required fields covered. The extra 37 fills reduced the work left on partly filled applications. They included seven more fields on Greenhouse, one on Ashby and 29 on Lever.
+Both audits reduced the work left on partly filled applications. The number of forms with all required fields covered stayed at 21.
 
-The [simpler survey](form-research.md) reports a different count. It treats all files and acknowledgements separately and resolves questions without all the preceding selections. Before this work history audit that survey returned 1,346 filled fields, down from 1,349 after the first pass. The three differences were the incompatible summer start and the two follow-up office lists described in the survey. Neither method measures employer acceptance, form completion or interview outcomes.
+The [survey report](form-research.md) now uses the same page decisions, including the answers to earlier questions. Its default run counts file slots separately and leaves acknowledgements for review. On the saved sample that gives 1,378 proposed answers, 162 file slots and 59 acknowledgements. These are simulations. Employer acceptance and interview outcomes remain unknown.
 
 ## What can still change
 

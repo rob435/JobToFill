@@ -57,7 +57,6 @@
   const STEP = /\b(?:step|page|stage|part)\s+(\d{1,2})\s*(?:of|\/|out of)\s*(\d{1,2})\b/i;
   const COOKIE_WORDS = /\bcookies?\b|\bconsent\b|\bgdpr\b|\btracking technolog/i;
   const BUTTONISH = /(^|[\s_-])(btn|button)([\s_-]|$)/i;
-  const NOT_FOR_AI = new Set(['file', 'password', 'email', 'tel', 'url']);
   const TYPED = new Set(['text', 'textarea', 'email', 'tel', 'url', 'number', 'date', 'month', 'password']);
   // A document's name ("Ada_Lovelace_CV.pdf Successfully Uploaded!"), in any text the map gives: never on a map.
   const FILE_NAME = /[^\s"'<>]*[\w)\]-]\.(pdf|docx?|rtf|odt|txt|pages)\b/gi;
@@ -679,40 +678,6 @@
     };
   }
 
-  /**
-   * What the rules make of a field, as content/main.js inspect() shows it: ok (the profile has the answer), empty (it
-   * hasn't), secret (a password or card), consent (a box left for you), file (an upload, when the documents aren't
-   * known) or unknown.
-   */
-  function statusOf(w, f, r) {
-    if (r.type === 'custom') return 'ok';
-    const def = JTF.fields.DEFS[r.type];
-    if (!def) return 'unknown';
-    const { profile, docs, settings } = w.opts;
-    const question = U.normalize(JTF.matcher.questionText(f.desc));
-    if (def.file) {
-      if (!docs) return 'file';
-      return docs[def.file] && (!profile || JTF.fields.uploadApplies(r.type, profile, question)) ? 'ok' : 'empty';
-    }
-    if (def.secret) return 'secret';
-    if (def.consent) return settings && settings.consents ? 'ok' : 'consent';
-    if (!profile || late(w)) return 'unknown';
-    const ctx = Object.assign({}, w.context, {
-      index: r.index || 0,
-      part: r.part,
-      kind: f.kind,
-      answer: r.answer,
-      question,
-      help: U.normalize(JTF.matcher.helpText(f.desc)),
-      options: f.desc.options,
-    });
-    try {
-      return JTF.fields.resolve(r.type, profile, ctx) ? 'ok' : 'empty';
-    } catch (err) {
-      return 'unknown';
-    }
-  }
-
   /** One field's entry: never what is typed in it (unless values: 'full'), never a password or a file's name. */
   function fieldEntry(w, f, fi, fills) {
     const { el, desc, kind } = f;
@@ -801,15 +766,25 @@
     Object.assign(out, geometry(w, anchors));
     if (!r || !r.type) {
       out.rules = { type: null, status: 'unknown' };
-      // The questions a fill leaves to the AI (content/main.js pendingQuestions): no rule, nothing in it yet.
+      // A blank can also be someone else's contact details or a prompt that explicitly rules out AI.
       const aiAllowedKind = w.formKind !== 'checkout' && w.formKind !== 'account';
-      if (aiAllowedKind && !NOT_FOR_AI.has(kind) && U.normalize(question).length >= 3 && !hasValue) out.forAi = true;
+      if (
+        aiAllowedKind &&
+        !hasValue &&
+        !JTF.decide.humanOnly(desc) &&
+        JTF.decide.forAi(desc, r, null, null, w.results[fi - 1]?.type)
+      )
+        out.forAi = true;
     } else {
       out.rules = { type: r.type };
       if (r.index) out.rules.index = r.index;
       if (r.part) out.rules.part = r.part;
       if (r.source) out.rules.source = r.source;
-      out.rules.status = statusOf(w, f, r);
+      try {
+        out.rules.status = late(w) ? 'unknown' : w.statusOf(desc, r, fi);
+      } catch (err) {
+        out.rules.status = 'unknown';
+      }
     }
     const api = root.__jtf;
     if (api && api.aiFilled && api.aiFilled(f)) out.aiFilled = true;
@@ -886,14 +861,13 @@
       win,
       values,
       formKind,
-      opts: o,
       t: (s) => (s ? (r ? r.text(s) : s).replace(FILE_NAME, '[file]') : ''),
       ident: r ? (s) => r.ident(s) : (s) => s,
       t0: now(),
       ms: o.timeLimit > 0 ? o.timeLimit : LIMITS.ms,
       fields,
       results: planned.results,
-      context: Object.assign({}, planned.context, { jobLocation: o.jobLocation || '' }),
+      statusOf: JTF.decide.preview(o.profile, { ...planned.context, jobLocation: o.jobLocation || '' }, o),
       controls: new Map(),
       anc: new Map(),
       owned: new Map(),
@@ -1011,7 +985,7 @@
   // Set-of-marks tags: by what the rules make of a field (as the inspect labels), buttons and frames apart.
   // prettier-ignore
   const MARK_COLOURS = {
-    ok: '#16a34a', empty: '#d97706', secret: '#7c3aed', consent: '#0891b2', file: '#0891b2', unknown: '#6b7280',
+    ok: '#16a34a', empty: '#d97706', nomatch: '#d97706', secret: '#7c3aed', consent: '#0891b2', file: '#0891b2', unknown: '#6b7280',
     action: '#2563eb', frame: '#db2777',
   };
   // Styled through the CSSOM, so a page's Content-Security-Policy can't strip them; nothing takes up room.

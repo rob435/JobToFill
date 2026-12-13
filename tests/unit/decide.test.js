@@ -351,3 +351,26 @@ test('forJob: a page whose title or headings say it is part of applying for a jo
   for (const t of ['Join the Coding Society', 'Checkout - Example Store', 'Customer satisfaction survey', ''])
     assert.equal(decide.forJob(t), false, t);
 });
+
+test('preview checks visible choices without opening menus or exposing the projected answer', () => {
+  const p = student();
+  const previous = radios('Do you require sponsorship?', 'Yes', 'No');
+  const follow = desc('If yes, please specify. Type N/A if not applicable');
+  const run = () => {
+    const preview = decide.preview(p, {});
+    return [
+      preview(previous, { type: 'job.sponsorship' }, 0),
+      preview(follow, { type: 'na', follows: 0, ifNo: true }, 1),
+    ];
+  };
+  assert.deepEqual(run(), ['ok', 'ok']);
+  previous.options[1].disabled = true;
+  assert.deepEqual(run(), ['nomatch', 'consent']);
+  p.job.sponsorship = 'Yes';
+  assert.deepEqual(run(), ['ok', 'consent']);
+  const preview = decide.preview(p, {});
+  assert.equal(preview(previous, { type: 'custom', answer: 'No' }, 0), 'nomatch');
+  assert.equal(preview(desc('Country', { kind: 'combobox' }), { type: 'address.country' }, 1), 'ok');
+  assert.equal(preview(desc('Question'), null, 2), 'unknown');
+  assert.equal(preview(desc('Country', { kind: 'select', options: [] }), { type: 'address.country' }, 3), 'nomatch');
+});

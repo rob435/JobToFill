@@ -22,7 +22,8 @@ const PLATFORMS = {
 const HEADER =
   'JobToFill page map: this web page as text, the way the JobToFill extension sees it. f1, f2… are its fields, each ' +
   'with its question, options, what is picked (never what is typed) and → what JobToFill takes it for, then ✓ when ' +
-  'it has the answer, ✗ no value when it hasn’t, or (none: for AI) when no rule knows the question; b1… are buttons ' +
+  'it has the answer, ✗ no value when it hasn’t, ✗ no match when no available option fits, or (none: for AI) ' +
+  'when no rule knows the question. b1… are buttons ' +
   'and i1… frames. Personal details are replaced with placeholders such as [first name].';
 const NEEDS_ACCESS = /access to this site/i;
 
@@ -47,7 +48,7 @@ const KINDS = { f: 'field', b: 'action', i: 'iframe' };
 
 /** What a field still needs: an answer the profile lacks, one for the AI, a fix, or a required one that's empty. */
 const needs = (f) =>
-  !!f && ((f.rules && f.rules.status === 'empty') || !!f.forAi || !!f.invalid || (!!f.required && !f.hasValue));
+  !!f && (['empty', 'nomatch'].includes(f.rules?.status) || !!f.forAi || !!f.invalid || (!!f.required && !f.hasValue));
 
 /**
  * The text map as lines: depth (two spaces a level), kind (meta, heading, landmark, text, field, action, iframe,
@@ -104,7 +105,7 @@ const MARKS = [
   [/→ \(none\)/, 'none'],
   [/→ custom answer|→ \S+/, 'rule'],
   [/✓/, 'ok'],
-  [/✗ no value/, 'missing'],
+  [/✗ no (value|match)/, 'missing'],
   [/\((?:secret|left for you|upload|CAPTCHA, not mapped|not mapped)\)/, 'aside'],
   [/\(answer withheld\)/, 'withheld'],
   [/\(AI answer\)/, 'ai'],
@@ -139,7 +140,7 @@ function marked(text) {
   return out;
 }
 
-const STATUS_CLASS = { ok: 'ok', empty: 'empty', secret: 'secret', consent: 'aside', file: 'aside' };
+const STATUS_CLASS = { ok: 'ok', empty: 'empty', nomatch: 'empty', secret: 'secret', consent: 'aside', file: 'aside' };
 
 /** A ref's badge, coloured as the refs drawn on the page are: by what the rules make of a field, buttons, frames. */
 function badge(line) {

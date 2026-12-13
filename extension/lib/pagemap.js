@@ -279,7 +279,14 @@
 
   // What the rules' status means for the fill: the profile has the answer, hasn't, keeps it secret, it is a box
   // left for you to tick, or an upload.
-  const STATUS = { ok: '✓', empty: '✗ no value', secret: '(secret)', consent: '(left for you)', file: '(upload)' };
+  const STATUS = {
+    ok: '✓',
+    empty: '✗ no value',
+    nomatch: '✗ no match',
+    secret: '(secret)',
+    consent: '(left for you)',
+    file: '(upload)',
+  };
 
   function rulesText(f) {
     const r = f.rules;

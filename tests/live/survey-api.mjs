@@ -28,61 +28,37 @@ export function loadEngine() {
   return JTF;
 }
 
-const FOLLOW_UP = /^if (yes|so|you (said|answered|selected|chose|checked|ticked) yes)\b/;
-const CHOICE = new Set(['select', 'radio', 'combo', 'combobox']);
+// Keep the survey's report vocabulary while letting the same page decisions as a fill handle linked answers,
+// acknowledgements, option availability and what goes to the AI. A file result identifies a slot, never an upload.
+const OUTCOME = {
+  none: 'unknown',
+  skip: 'skipped',
+  leave: 'skipped',
+  consent: 'consent',
+  missing: 'missing',
+  nomatch: 'nomatch',
+};
 
-/**
- * What a fill would do with each question: { outcome, type, answer } where outcome is filled | missing |
- * nomatch | unknown | consent | skipped | file.
- */
 export function simulate(JTF, descs, profile, settings = {}) {
-  const { matcher, fields, util } = JTF;
-  const { results, context } = matcher.plan(descs, profile);
-  return descs.map((d, i) => {
-    const r = results[i];
-    const q = util.normalize(matcher.questionText(d));
-    if (d.kind === 'file') return { outcome: r && r.type ? 'file' : 'unknown', type: r && r.type };
-    if (!r || !r.type) return { outcome: 'unknown', type: null, dropped: r && r.dropped };
-    const def = fields.DEFS[r.type];
-    if (r.type !== 'custom' && def && def.consent && !settings.consents) return { outcome: 'consent', type: r.type };
-    const v = fields.resolve(r.type, profile, {
-      ...context,
-      index: r.index || 0,
-      part: r.part,
-      kind: d.kind,
-      answer: r.answer,
-      question: q,
-      options: d.options,
-      consents: !!settings.consents,
-      today: settings.today,
-      jobLocation: settings.jobLocation,
-    });
-    if (v && r.type !== 'custom' && FOLLOW_UP.test(q) && !fields.followUpAnswer(v, d.kind))
-      return { outcome: 'skipped', type: r.type };
-    if (!v) return { outcome: 'missing', type: r.type };
-    const opts = d.options || [];
-    if (CHOICE.has(d.kind) && opts.length) {
-      const idx = matcher.matchOption(opts, v);
-      return idx < 0
-        ? { outcome: 'nomatch', type: r.type, value: v.text }
-        : { outcome: 'filled', type: r.type, answer: opts[idx].text };
+  const rows = JTF.decide.page(descs, profile, {
+    context: { jobContext: true, today: settings.today, jobLocation: settings.jobLocation },
+    consents: settings.consents,
+    withheld: (item) => JTF.answers.withheld(item, settings.guidance),
+  });
+  return rows.map(({ action, type, text, picked, dropped, ai, guess }, i) => {
+    const d = descs[i];
+    if (d.kind === 'file') return { outcome: type ? 'file' : 'unknown', type };
+    if (action === 'fill') {
+      const answer =
+        d.kind === 'checkbox' ? 'ticked' : picked?.length > 1 ? picked.map((p) => d.options[p].text).join('; ') : text;
+      return { outcome: 'filled', type, answer };
     }
-    if (d.kind === 'checkboxes') {
-      let picks = v.kind === 'list' || v.many ? matcher.matchAll(opts, v) : [];
-      if (!picks.length && !v.many) {
-        const idx = matcher.matchOption(opts, v);
-        picks = idx >= 0 ? [idx] : matcher.matchAll(opts, v);
-      }
-      return picks.length
-        ? { outcome: 'filled', type: r.type, answer: picks.map((p) => opts[p].text).join('; ') }
-        : { outcome: 'nomatch', type: r.type, value: v.text };
-    }
-    if (d.kind === 'checkbox') {
-      const tick = v.kind === 'list' || v.many ? matcher.matchAll(opts, v).length > 0 : v.canonical === 'yes';
-      return tick ? { outcome: 'filled', type: r.type, answer: 'ticked' } : { outcome: 'skipped', type: r.type };
-    }
-    const text = matcher.formatForText(v, d);
-    return text ? { outcome: 'filled', type: r.type, answer: text } : { outcome: 'nomatch', type: r.type };
+    const outcome = action === 'nomatch' && d.kind === 'checkbox' ? 'skipped' : OUTCOME[action];
+    const result = { outcome, type };
+    if (dropped) result.dropped = dropped;
+    if (ai) result.ai = true;
+    if (guess && !privateAnswer(JTF, d, type)) result.value = guess;
+    return result;
   });
 }
 
@@ -119,30 +95,35 @@ export async function fetchForms({ limit = 120, regions, industries, onForm } = 
   return forms;
 }
 
-/** The questions a fill would leave empty, as the content script reports them for AI answers. */
+/** Keep even a custom answer to a sensitive question out of guesses and the following question's context. */
+function privateAnswer(JTF, desc, type) {
+  return (
+    JTF.decide.hidesAnswer(type) ||
+    /^(name\.|address\.|billing\.|links\.|email|phone|job\.salary$)/.test(type) ||
+    JTF.answers.category(JTF.decide.aiItem(desc))
+  );
+}
+
+/** Only the questions the rules and the AI's limits leave for an answer. Never infer eligibility from a blank. */
 export function leftovers(JTF, form) {
   const items = [];
   form.questions.forEach((q, i) => {
     const r = form.results[i];
-    if (!['unknown', 'nomatch', 'missing'].includes(r.outcome) || q.kind === 'file') return;
-    const options = (q.options || [])
-      .map((o) => o.text)
-      .filter((t) => t && !JTF.matcher.isPlaceholder(JTF.util.normalize(t)));
+    if (!r.ai) return;
+    const guess = r.value ? { type: r.type, value: r.value } : null;
     const before = form.questions[i - 1];
+    const prev = form.results[i - 1];
     items.push({
       id: String(i),
-      question: q.signals.label || q.signals.question || '',
-      help: q.signals.describedby || '',
-      kind: q.kind,
-      options: options.length ? options : null,
-      multiple: q.kind === 'checkboxes',
-      maxLength: q.maxLength || 0,
+      ...JTF.decide.aiItem(q, guess),
       required: q.required,
-      section: q.signals.section || '',
-      follows: before
-        ? { question: before.signals.label || before.signals.question || '', answer: form.results[i - 1].answer || '' }
-        : null,
-      guess: r.outcome === 'nomatch' ? { type: r.type, value: r.value } : null,
+      follows:
+        before && !JTF.decide.humanOnly(before)
+          ? {
+              question: JTF.util.cleanLabel(JTF.matcher.questionText(before), 200),
+              answer: privateAnswer(JTF, before, prev.type) ? '' : (prev.answer || '').slice(0, 200),
+            }
+          : null,
     });
   });
   return items;
@@ -160,7 +141,7 @@ async function answerForms(JTF, forms, args) {
     return r;
   };
   const profile = JTF.fields.upgradeProfile(structuredClone(SURVEY_PROFILE));
-  const kit = { notes: '', samples: [], answerNotes: args.guidance && args.guidance !== true ? args.guidance : '' };
+  const kit = { notes: '', samples: [], answerNotes: args.guidance };
   const read = forms.filter((f) => f.results);
   const pick = read.slice(+args.skip || 0, (+args.skip || 0) + (+args.forms || 8));
   const tally = { asked: 0, answered: 0, skipped: 0, ms: 0 };
@@ -217,6 +198,7 @@ async function answerForms(JTF, forms, args) {
 
 async function main() {
   const args = parseArgs();
+  if (typeof args.guidance !== 'string') args.guidance = '';
   const JTF = loadEngine();
   const out = args.out || path.join(here, 'survey-api-report.json');
   const forms = args.from
@@ -233,13 +215,17 @@ async function main() {
   const empty = new Map();
   for (const f of forms) {
     if (!f.questions) continue;
-    const sim = simulate(JTF, f.questions, profile, { today: new Date('2026-10-02'), jobLocation: f.location });
+    const sim = simulate(JTF, f.questions, profile, {
+      today: new Date('2026-10-02'),
+      jobLocation: f.location,
+      guidance: args.guidance,
+    });
     f.results = sim;
     sim.forEach((s, i) => {
       tally[s.outcome] = (tally[s.outcome] || 0) + 1;
       if (!['unknown', 'missing', 'nomatch'].includes(s.outcome)) return;
       const q = f.questions[i];
-      const label = q.signals.label || q.signals.question || '';
+      const label = JTF.matcher.questionText(q);
       const key = `${s.outcome} ${s.type || ''} | ${q.kind} | ${label.slice(0, 120)}`;
       const e = empty.get(key) || {
         n: 0,

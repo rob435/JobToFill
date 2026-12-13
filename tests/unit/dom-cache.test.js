@@ -419,3 +419,211 @@ test('Phase 3 regression: desc.formIndex across multiple forms and Google Forms 
     restore();
   }
 });
+
+test('dry run: generic prompts give way to captions, and ordinary search boxes stay out', () => {
+  const { document, restore } = makeDoc(`
+    <header><input type="search" role="combobox" aria-autocomplete="list" aria-label="City"></header>
+    <div role="search"><input type="search" role="combobox" aria-controls="places"></div>
+    <input type="search" aria-label="Name"><input type="search" role="combobox" aria-label="City">
+    <form>
+      <div><strong>First name</strong><input aria-label="Your answer"></div>
+      <div><strong>Surname</strong><input aria-label="Type here"></div>
+      <div><label for="a">Email</label><input id="a" aria-labelledby="prompt"><span id="prompt">Enter text</span></div>
+      <div><input data-placeholder="LinkedIn URL"></div>
+      <div><span>Phone</span><input aria-label="Preferred first name"></div>
+      <div><label for="b">City</label><input id="b" type="search" role="combobox" aria-controls="places"></div>
+      <ul id="places" role="listbox"></ul>
+    </form>`);
+  try {
+    const ds = dom.collect(document).map((f) => f.desc);
+    assert.deepEqual(ds.map(JTF.matcher.questionText), [
+      'First name',
+      'Surname',
+      'Email',
+      'LinkedIn URL',
+      'Preferred first name',
+      'City',
+    ]);
+    assert.equal(ds.at(-1).kind, 'combobox');
+  } finally {
+    restore();
+  }
+});
+
+test('dry run: shared ARIA questions are separate from option names, including wrapped role radios', () => {
+  const { document, restore } = makeDoc(`
+    <form>
+      <span id="q">Will you require sponsorship? *</span>
+      <div>
+        <input type="radio" name="q1" aria-labelledby="q yes"><span id="yes">Yes</span>
+        <input type="radio" name="q1" aria-labelledby="no q"><span id="no">No</span>
+      </div>
+      <fieldset aria-label="Are you willing to relocate?">
+        <div><button type="button" role="radio" aria-checked="false">No</button></div>
+        <div><button type="button" role="radio" aria-checked="false">Yes</button></div>
+      </fieldset>
+    </form>`);
+  try {
+    const fields = dom.collect(document);
+    assert.deepEqual(
+      fields.map(({ desc }) => [desc.signals.question, ...desc.options.map((o) => o.text)]),
+      [
+        ['Will you require sponsorship?', 'Yes', 'No'],
+        ['Are you willing to relocate?', 'No', 'Yes'],
+      ],
+    );
+    assert.ok(dom.isRequired(fields[0]));
+    const p = JTF.fields.createProfile();
+    Object.assign(p.job, { sponsorship: 'No', relocate: 'Yes' });
+    const plan = JTF.decide.page(
+      fields.map((f) => f.desc),
+      p,
+    );
+    assert.deepEqual(
+      plan.map((row) => row.picked),
+      [[1], [1]],
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('dry run: blank and reused checkbox names stay within their question, including nested groups', () => {
+  const { document, restore } = makeDoc(`
+    <form>
+      <input type="checkbox" name="flags" style="display:none" checked>
+      <fieldset><legend>Screening</legend>
+        <div role="group" aria-label="Work authorisation">
+          <label><input type="checkbox" name="flags">Yes</label>
+          <label><input type="checkbox" name="flags">No</label>
+        </div>
+        <div role="group" aria-label="Sponsorship">
+          <label><input type="checkbox" name="flags">No</label>
+          <label><input type="checkbox" name="flags">Yes</label>
+        </div>
+      </fieldset>
+      <fieldset><legend>Offices</legend>
+        <label><input type="checkbox" name="">London</label>
+        <label><input type="checkbox">Paris</label>
+      </fieldset>
+      <div role="group" aria-label="Preferences">
+        <label><input type="checkbox" name="privacy">I agree to the privacy policy</label>
+        <label><input type="checkbox" name="alerts">Send me job alerts</label>
+      </div>
+      <input type="checkbox" id="custom" style="display:none"><label for="custom">I currently work here</label>
+    </form>`);
+  try {
+    const fields = dom.collect(document);
+    assert.deepEqual(
+      fields.map((f) => f.kind),
+      ['checkboxes', 'checkboxes', 'checkboxes', 'checkbox', 'checkbox', 'checkbox'],
+    );
+    assert.deepEqual(
+      fields.slice(0, 3).map(({ desc }) => [desc.signals.question, ...desc.options.map((o) => o.text)]),
+      [
+        ['Work authorisation', 'Yes', 'No'],
+        ['Sponsorship', 'No', 'Yes'],
+        ['Offices', 'London', 'Paris'],
+      ],
+    );
+    assert.equal(fields.at(-1).el.id, 'custom');
+    const members = fields.flatMap((f) => f.members);
+    assert.equal(members.length, new Set(members).size, 'every control belongs to one field');
+  } finally {
+    restore();
+  }
+});
+
+test('disabled answers stay in their groups without becoming fill targets', () => {
+  const { document, restore } = makeDoc(`
+    <form>
+      <fieldset><legend>Are you authorized to work in the US?</legend>
+        <label><input type="checkbox" disabled>Yes</label>
+        <label><input type="checkbox">No</label>
+      </fieldset>
+      <fieldset aria-label="Will you require sponsorship?">
+        <button role="radio" aria-checked="false" aria-disabled="true">No</button>
+        <button role="radio" aria-checked="false">Yes</button>
+      </fieldset>
+      <label><input type="checkbox" disabled>Inactive</label>
+    </form>`);
+  try {
+    const fields = dom.collect(document);
+    assert.deepEqual(
+      fields.map((f) => f.kind),
+      ['checkboxes', 'radio'],
+    );
+    for (const f of fields) {
+      assert.deepEqual(
+        f.desc.options.map((o) => o.disabled),
+        [true, false],
+      );
+      assert.equal(f.el, f.members[1]);
+    }
+    const p = JTF.fields.createProfile();
+    const run = () =>
+      JTF.decide.page(
+        fields.map((f) => f.desc),
+        p,
+      );
+    Object.assign(p.job, { authorized: 'Yes', sponsorship: 'No' });
+    assert.deepEqual(
+      run().map((r) => r.action),
+      ['nomatch', 'nomatch'],
+    );
+    Object.assign(p.job, { authorized: 'No', sponsorship: 'Yes' });
+    assert.deepEqual(
+      run().map((r) => r.picked),
+      [[1], [1]],
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('separate radio pairs inside a section and a checklist next to a single checkbox stay distinct', () => {
+  const { document, restore } = makeDoc(`
+    <form>
+      <fieldset><legend>Screening</legend>
+        <div><b>Do you require sponsorship?</b><button role="radio" aria-checked="false">No</button><button role="radio" aria-checked="false">Yes</button></div>
+        <div><b>Are you willing to relocate?</b><button role="radio" aria-checked="false">No</button><button role="radio" aria-checked="false">Yes</button></div>
+      </fieldset>
+      <div role="group" aria-label="Office preferences">
+        <label><input type="checkbox" name="offices[]">London</label>
+        <label><input type="checkbox" name="offices[]">Paris</label>
+        <label><input type="checkbox" name="other">Something else</label>
+      </div>
+      <fieldset><legend>Do you own a car?</legend>
+        <input type="checkbox" style="display:none" name="route">
+        <label aria-disabled="true"><input type="checkbox" name="car">No</label>
+        <label><input type="checkbox" name="car">Yes</label>
+      </fieldset>
+    </form>`);
+  try {
+    const fields = dom.collect(document);
+    assert.deepEqual(
+      fields.map((f) => f.members.length),
+      [2, 2, 2, 1, 2],
+    );
+    const members = fields.flatMap((f) => f.members);
+    assert.equal(members.length, new Set(members).size);
+    assert.equal(fields[0].desc.signals.question, 'Do you require sponsorship?');
+    assert.equal(fields[1].desc.signals.question, 'Are you willing to relocate?');
+    assert.equal(fields[4].desc.signals.question, 'Do you own a car?');
+    assert.equal(fields[4].desc.options[0].disabled, true);
+    const p = JTF.fields.createProfile();
+    Object.assign(p.job, { sponsorship: 'No', relocate: 'Yes' });
+    const rows = JTF.decide.page(
+      fields.map((f) => f.desc),
+      p,
+      { consents: true },
+    );
+    assert.deepEqual(
+      rows.slice(0, 2).map((r) => r.picked),
+      [[0], [1]],
+    );
+    assert.notEqual(rows[4].action, 'fill');
+  } finally {
+    restore();
+  }
+});

@@ -628,12 +628,29 @@
         // "Current city", "Which city are you based in?": the city alone.
         const q = (ctx && ctx.question) || '';
         const cityOnly = /\bcity\b/.test(q) && !/\b(state|country|region|province|county|location|address)\b/.test(q);
+        let text = cityOnly && a.city ? a.city : parts.join(', ');
+        const withCountry =
+          LONG_TEXT.includes(ctx?.kind) &&
+          q.match(
+            /\bcity (?:(state|province|region) )?(?:and )?country\b(?! of (birth|origin|citizenship|nationality))/,
+          );
+        if (withCountry && !U.isBlank(a.country)) {
+          // Marshall Wace's “City / State and Country” gives two-part examples, “London, England / Boston, USA”.
+          // “City, State and Country” asks for all three. Keep the original punctuation to distinguish them.
+          const either = /\bcity\s*\/\s*(state|province|region)\s*(and|&)\s*country\b/i.test(ctx.asked || '');
+          let name = a.country;
+          if (country?.[0] === 'GB' && /\b(england|scotland|wales|northern ireland)\b/.test(q))
+            name = JTF.geo.whereIs(a).region || name;
+          if (country?.[0] === 'US' && /\busa\b/.test(q)) name = 'USA';
+          const place = either ? [a.city || a.state] : withCountry[1] ? [a.city, a.state] : [a.city];
+          text = [...place, name].filter((s) => !U.isBlank(s)).join(', ');
+        }
         // Words that tell two same-named cities apart.
         const near = [
           ...(region || [a.state]),
           ...(country ? JTF.geo.countryCandidates(a.country) : [a.country]),
         ].filter((s) => !U.isBlank(s));
-        return val(cityOnly && a.city ? a.city : parts.join(', '), {
+        return val(text, {
           kind: 'location',
           candidates: [...new Set(candidates)],
           near,

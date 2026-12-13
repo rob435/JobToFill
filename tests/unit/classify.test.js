@@ -104,6 +104,42 @@ test('labels on text inputs', () => {
   for (const [label, want] of Object.entries(cases)) assert.equal(typeOf(desc(label)), want, label);
 });
 
+test('combined and split name boxes keep the right parts of the applicant’s name', () => {
+  const p = fields.createProfile();
+  Object.assign(p.personal, { firstName: 'Alex', lastName: 'Quinn' });
+  const dryRun = (...boxes) => {
+    const ds = boxes.map((box) => desc(box));
+    return decide.page(ds, p).map((row) => row.text);
+  };
+  for (const box of [
+    'First & Last Name *',
+    'First name / last name',
+    'Full name (first and last)',
+    'What is your given name and surname?',
+    'Please enter your first and last name as it appears on your passport',
+    'Forename(s) and surname',
+    { aria: 'Given name + family name' },
+    { placeholder: 'First name, Last name' },
+  ])
+    assert.deepEqual(dryRun(box), ['Alex Quinn'], JSON.stringify(box));
+
+  for (const label of ['First & Last Name', 'Given name and family name'])
+    assert.deepEqual(
+      dryRun({ label, placeholder: 'Given name' }, { label, placeholder: 'Family name' }),
+      ['Alex', 'Quinn'],
+      label,
+    );
+  for (const box of [
+    'First and last name of your referee',
+    'Emergency contact first and last name',
+    'Partner’s first & last name',
+    { label: 'Full legal name of your manager', name: 'fullName' },
+    { label: 'Referee name', placeholder: 'First & Last Name' },
+    'First and last day worked',
+  ])
+    assert.deepEqual(dryRun(box), [undefined], JSON.stringify(box));
+});
+
 test('things that are not personal fields are left alone', () => {
   for (const label of [
     'Referrer name',
@@ -223,7 +259,7 @@ test('single checkboxes: yes/no questions, acknowledgements, one option of a che
   );
   assert.equal(box({ label: 'I have read and understood the candidate privacy notice' }), 'consent');
   // …but marketing and talent-pool opt-ins never are: they are opt-ins, left for you.
-  assert.equal(box({ label: 'Email me job alerts' }), null);
+  assert.equal(box({ label: 'Email me job alerts' }), 'optIn');
   assert.equal(box({ label: 'I agree to receive marketing emails' }), 'optIn');
   assert.equal(box({ label: 'I consent to being contacted about future opportunities' }), 'optIn');
   assert.equal(
@@ -234,7 +270,7 @@ test('single checkboxes: yes/no questions, acknowledgements, one option of a che
     'optIn',
     'Redgate’s talent pool on Ashby',
   );
-  assert.equal(box({ label: 'Join our talent community' }), null);
+  assert.equal(box({ label: 'Join our talent community' }), 'optIn');
   // Brevan Howard's job-alert box on Phenom, and Armstrong Watson's third-party sharing: opt-ins, never ticked.
   assert.equal(
     box({ label: 'By checking, you are allowing to receive emails regarding employment opportunities' }),

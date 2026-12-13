@@ -95,9 +95,12 @@
   // Generic placeholder aria-labels (Rippling's "Select", "Select...", "Search", "textbox") that name no question.
   const GENERIC_ARIA =
     /^(please )?(select|choose|pick|search|type to search|start typing|filter|textbox|combobox|listbox|dropdown|input|menu)( (one|an? (option|item|answer|value|response|choice)|options?|from (the )?(list|options)|here))?$/;
+  // Survey builders reuse the same accessible prompt for every text box, under the actual question.
+  const TEXT_PROMPT =
+    /^(required|optional|text (box|field|input)|(your )?(answer|response)|(please )?(enter|type|write) (here|(your )?(answer|response|text)( here)?))$/;
   const isGenericAria = (t) => {
     const n = normalize(t).replace(/ (required|optional)$/, '');
-    return !!n && GENERIC_ARIA.test(n);
+    return !!n && (GENERIC_ARIA.test(n) || TEXT_PROMPT.test(n));
   };
   // A drop zone's instructions ("Click to upload or drag and drop here", "PDF, max 5MB") say nothing about
   // what the upload is for: the label is further out.
@@ -848,6 +851,7 @@
     if (c.localName === 'select') return isStandIn(c);
     if (c.localName !== 'input') return isAriaIconShim(c);
     if (c.getAttribute('aria-hidden') === 'true') return true;
+    if ((c.type === 'checkbox' || c.type === 'radio') && !shown(c) && !visibleChoice(c)) return true;
     if (isCompanionInput(c)) return true;
     const ti = c.getAttribute('tabindex');
     const negTab = ti != null ? parseInt(ti, 10) < 0 : c.tabIndex < 0;
@@ -1009,7 +1013,32 @@
     return !rem || isKeyBadges(rem);
   }
 
-  function groupQuestion(members) {
+  /** aria-labelledby="question yes" and "question no": read the common label once, the others as options. */
+  function sharedQuestion(members) {
+    if (members.length < 2 || !/\S\s+\S/.test(members[0].getAttribute('aria-labelledby'))) return null;
+    const refs = members.map((m) =>
+      (m.getAttribute('aria-labelledby') || '')
+        .split(/\s+/)
+        .map((id) => byId(m, id))
+        .filter((n) => n && n !== m && !isStatus(n) && textOf(n)),
+    );
+    const common = refs[0].filter((n) => refs.every((row) => row.includes(n)));
+    if (common.length !== 1 || common[0].querySelector(CONTROL_SELECTOR)) return null;
+    const question = cleanLabel(textOf(common[0]));
+    if (!question || isGenericAria(question)) return null;
+    const options = refs.map((row) =>
+      cleanLabel(
+        row
+          .filter((n) => n !== common[0])
+          .map((n) => textOf(n))
+          .join(' '),
+      ),
+    );
+    if (options.some((t) => !t) || new Set(options).size !== members.length) return null;
+    return { question, options };
+  }
+
+  function groupQuestion(members, shared) {
     const first = members[0];
     // A list of toggles or Google Forms' role="list" checkboxes names its question via aria-labelledby / aria-label.
     const group = closestAcross(first, '[role="radiogroup"], [role="group"], [role="list"]');
@@ -1035,7 +1064,7 @@
     // A fieldset around just this group; one around a whole page section ("3. Questions") is not the question.
     const fieldset = closestAcross(first, 'fieldset');
     if (fieldset && members.every((m) => containsAcross(fieldset, m)) && foreignControls(fieldset, set) === 0) {
-      const t = fieldsetTitle(fieldset);
+      const t = fieldsetTitle(fieldset) || explicitLabel(fieldset) || fieldset.getAttribute('aria-label');
       if (t) return cleanLabel(t);
     }
     // Matrix table row: all radios/checkboxes sit in cells of one <tr> whose leading <th> is the question.
@@ -1044,6 +1073,7 @@
       const th = tableHeaders(first);
       if (th.row) return th.row;
     }
+    if (shared) return shared.question;
     const start = members.length > 1 ? commonAncestor(members) : first;
     if (!start) return '';
     const memberLabels = memberLabelSet(members);
@@ -1078,7 +1108,7 @@
     return '';
   }
 
-  function optionLabel(el) {
+  function optionLabel(el, ariaOption) {
     const own = el.localName === 'input' ? '' : textOf(el);
     // The visible <label for> ("Yes") over an aria-labelledby that repeats the question ("Do you have… yes").
     const visible = cleanLabel(
@@ -1087,7 +1117,13 @@
         .join(' '),
     );
     const base =
-      visible || explicitLabel(el) || el.getAttribute('aria-label') || own || nextText(el) || wrapperText(el);
+      visible ||
+      ariaOption ||
+      explicitLabel(el) ||
+      el.getAttribute('aria-label') ||
+      own ||
+      nextText(el) ||
+      wrapperText(el);
     if (base) return base;
     // Matrix table cell: the column <th> header names the option ("Never", "Sometimes", "Often").
     const th = tableHeaders(el);
@@ -1690,10 +1726,17 @@
       // form's combobox itself (Ant Design 5's Select on Dayforce), is the box that dropdown is typed into, not a site
       // search: that one sits in the header or a search landmark.
       if (type === 'search' && el.parentElement && el.parentElement.closest('[role="combobox"]')) return 'combobox';
-      if (type === 'search' && el.getAttribute('role') === 'combobox' && popupOf(el) === 'listbox')
-        return closestAcross(el, 'header, nav, [role="banner"], [role="navigation"], [role="search"], search')
-          ? null
-          : 'combobox';
+      if (type === 'search' && el.getAttribute('role') === 'combobox') {
+        // A list popup is implicit on ARIA comboboxes. Require evidence of suggestions for a search input.
+        const popup = popupOf(el);
+        const list = byId(el, el.getAttribute('aria-controls'));
+        if (
+          popup === 'listbox' ||
+          (!popup &&
+            (/^(list|both)$/i.test(el.getAttribute('aria-autocomplete')) || list?.getAttribute('role') === 'listbox'))
+        )
+          return 'combobox'; // isUiChrome excludes site searches and navigation.
+      }
       // A button that opens a list is a dropdown that shows its choice as its value: Revolut's "Select one", whose
       // <input type="button" aria-haspopup="listbox"> opens a list of options on a click.
       if (type === 'button' && popupOf(el) === 'listbox') return 'combo';
@@ -1784,8 +1827,19 @@
     }));
   }
 
-  function isUsable(el, kind) {
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+  const disabledChoice = (el) => !!el.disabled || !!closestAcross(el, '[disabled], [aria-disabled="true"]');
+
+  function visibleChoice(el) {
+    return (
+      isVisible(el, { ignoreOpacity: true }) ||
+      labelsOf(el).some((l) => isVisible(l)) ||
+      ((shown(el) || (el.getAttribute('aria-label') && el.parentElement?.matches('[onclick], [role="button"]'))) &&
+        isVisible(el.parentElement))
+    );
+  }
+
+  function isUsable(el, kind, includeDisabled = false) {
+    if (!includeDisabled && (el.disabled || el.getAttribute('aria-disabled') === 'true')) return false;
     if (closestAcross(el, 'fieldset[disabled], [inert]')) return false;
     if (closestAcross(el, '[data-jtf-ui]')) return false;
     // A CAPTCHA (its "I'm not a robot" box, an image CAPTCHA's answer) is never filled.
@@ -1794,11 +1848,11 @@
     if (kind === 'file') return true;
     if (kind === 'text' && isCompanionInput(el)) return false;
     if (kind === 'radio' || kind === 'checkbox') {
+      if (!includeDisabled && disabledChoice(el)) return false;
       // The hidden input behind an ARIA widget (Radix, Ashby's Yes/No) is a shim: use the widget.
       if (!isAriaChoice(el) && isShim(el) && hasRealAriaChoice(el.parentElement)) return false;
-      return (
-        isVisible(el, { ignoreOpacity: true }) || labelsOf(el).some((l) => isVisible(l)) || isVisible(el.parentElement)
-      );
+      // A visible form alone doesn't make its hidden routing flags (Jane Street's position and city) choices.
+      return visibleChoice(el);
     }
     if (kind === 'combobox') return isVisible(el, { ignoreOpacity: true }) || isVisible(el.parentElement);
     // An empty MUI X date keeps its "MM/DD/YYYY" see-through under the label until the field has focus.
@@ -1885,6 +1939,22 @@
     return out;
   }
 
+  // Wrapped ARIA radios without a radiogroup. Stop at the first set of siblings so that a section
+  // with two separate Yes/No questions does not become a single four-option group.
+  function radioScope(el) {
+    const explicit = closestAcross(el, '[role="radiogroup"]');
+    if (explicit) return explicit;
+    const owner = closestAcross(el, 'fieldset, [role="group"]');
+    if (!owner) return parentOf(el);
+    for (let a = parentOf(el); a; a = parentOf(a)) {
+      const controls = countedIn(a);
+      if (controls.some((c) => c.getAttribute('role') !== 'radio')) break;
+      if (controls.length > 1) return a;
+      if (a === owner) break;
+    }
+    return parentOf(el);
+  }
+
   function ariaMembers(el, kind) {
     let list;
     if (el.matches(TOGGLE)) list = pressedGroup(el);
@@ -1892,10 +1962,7 @@
       const role = el.getAttribute('role');
       // Google Forms groups multi-select [role="checkbox"] options under [role="list"] (never an outer page-wide list
       // that also holds other question controls).
-      let group = closestAcross(
-        el,
-        role === 'radio' ? '[role="radiogroup"]' : '[role="group"], [role="list"], fieldset',
-      );
+      let group = role === 'radio' ? radioScope(el) : closestAcross(el, '[role="group"], [role="list"], fieldset');
       if (group && group.getAttribute('role') === 'list') {
         const all = countedIn(group);
         const same = all.filter((c) => c.getAttribute('role') === role);
@@ -1908,17 +1975,19 @@
       }
       const scope = group || parentOf(el);
       list = scope ? Array.from(scope.querySelectorAll(`[role="${role}"]`)) : [el];
+      if (role === 'radio') list = list.filter((m) => radioScope(m) === scope);
       if (!group && list.length > 12) list = [el];
     }
-    return list.filter((m) => isUsable(m, kind));
+    return list.filter((m) => isUsable(m, kind, true));
   }
 
   /** Radios with no name (Gem's React forms): the group is the smallest wrapper holding several of them. */
   function namelessRadios(el) {
     let a = parentOf(el);
     for (let i = 0; a && i < 5; i++, a = parentOf(a)) {
-      const list = Array.from(a.querySelectorAll('input[type="radio"]:not([name])'));
-      if (list.length > 1) return list.filter((m) => isUsable(m, 'radio'));
+      const list = Array.from(a.querySelectorAll('input[type="radio"]')).filter((m) => !m.name && m.form === el.form);
+      if (list.length > 1) return list.filter((m) => isUsable(m, 'radio', true));
+      if (a.matches('fieldset, form, [role="radiogroup"]')) break;
     }
     return [el];
   }
@@ -1932,21 +2001,27 @@
   function statements(controls) {
     const labels = controls.map((c) => optionLabel(c).trim());
     if (labels.some((t) => /^yes\b/i.test(t)) && labels.some((t) => /^no\b/i.test(t))) return false;
+    if (
+      labels.some((t) =>
+        /^(i (agree|confirm|consent|accept|acknowledge)|keep me|send me|subscribe|join our)\b/i.test(t),
+      )
+    )
+      return true;
     const lengths = labels.map((t) => t.length);
     return lengths.some((n) => n > 120) || lengths.filter((n) => n > 60).length * 2 >= lengths.length;
   }
 
-  /**
-   * Checkboxes each named after their option (Ashby: name="LinkedIn", name="Glassdoor") inside one titled
-   * <fieldset> are one checklist, unless their options read as statements (those stay single).
-   */
-  function fieldsetCheckboxes(el) {
-    const fs = closestAcross(el, 'fieldset');
-    if (!fs || !fieldsetTitle(fs)) return null;
-    const controls = countedIn(fs);
-    if (controls.length < 2 || !controls.every((c) => c.localName === 'input' && c.type === 'checkbox')) return null;
-    if (statements(controls)) return null;
-    return controls.filter((m) => isUsable(m, 'checkbox'));
+  // A name shared by two checklists ("answers[]") belongs to each question separately. Native radios, in
+  // contrast, are mutually exclusive by name across their entire form, including controls linked by form="…".
+  const checkboxScope = (el) =>
+    closestAcross(el, 'fieldset, [role="group"][aria-label], [role="group"][aria-labelledby]');
+
+  /** Only boxes from this question and form can be other options of the same checklist. */
+  function sameChecklist(controls, el) {
+    const scope = checkboxScope(el);
+    return controls.every(
+      (c) => c.localName === 'input' && c.type === 'checkbox' && c.form === el.form && checkboxScope(c) === scope,
+    );
   }
 
   /**
@@ -1960,10 +2035,10 @@
       const controls = countedIn(a);
       if (controls.length < 2) continue;
       if (controls.length > 2) return null;
-      if (!controls.every((c) => c.localName === 'input' && c.type === 'checkbox')) return null;
+      if (!sameChecklist(controls, el)) return null;
       const labels = controls.map((c) => optionLabel(c).trim());
       if (labels.some((t) => /^yes\b/i.test(t)) && labels.some((t) => /^no\b/i.test(t)))
-        return controls.filter((m) => isUsable(m, 'checkbox'));
+        return controls.filter((m) => isUsable(m, 'checkbox', true));
       return null;
     }
     return null;
@@ -1990,47 +2065,52 @@
       !!q &&
       q.length <= 300 &&
       controls.length >= 2 &&
-      controls.every((c) => c.localName === 'input' && c.type === 'checkbox' && !c.hasAttribute('name'))
+      controls.every((c) => c.localName === 'input' && c.type === 'checkbox' && !c.name)
     );
   }
 
   /**
-   * Checkboxes without names in a container a label names (Ant Design's Checkbox.Group: `<label for="apply_offices">`
-   * over `<div id="apply_offices">` of "London", "New York"…) or that is a role="group": one checklist, unless its
-   * options read like statements (as for fieldsetCheckboxes).
+   * A titled fieldset or ARIA group may name each option individually (Ashby). Nameless checkboxes can also
+   * share a heading or a label pointing to their wrapper (Ant Design).
    */
   function labelledCheckboxes(el) {
+    const scope = checkboxScope(el);
     let a = parentOf(el);
     // Gem's sit four wrappers below their question ("If you have held a U.S. security clearance in the past, what
     // clearance level have you held?" over "Confidential", "Secret"…); a wrapper holding other fields ends the search.
     for (let i = 0; a && i < 6; i++, a = parentOf(a)) {
       const controls = countedIn(a);
-      if (!controls.every((c) => c.localName === 'input' && c.type === 'checkbox')) return null;
-      if (a.getAttribute('role') !== 'group' && !containerLabel(a) && !questionFirst(a)) continue;
+      if (!sameChecklist(controls, el)) return null;
+      const titled = a === scope && (fieldsetTitle(a) || explicitLabel(a) || a.getAttribute('aria-label'));
+      if (!titled && (el.name || (a.getAttribute('role') !== 'group' && !containerLabel(a) && !questionFirst(a)))) {
+        if (a === scope || a.localName === 'form') break;
+        continue;
+      }
       if (controls.length < 2 || statements(controls)) return null;
-      return controls.filter((m) => isUsable(m, 'checkbox'));
+      // A repeated name already defines a checklist. A neighbouring single box cannot claim its members again.
+      const names = controls.map((c) => c.name).filter(Boolean);
+      if (new Set(names).size !== names.length) return null;
+      return controls.filter((m) => isUsable(m, 'checkbox', true));
     }
     return null;
   }
 
   function groupMembers(el) {
     if (isAriaChoice(el)) return ariaMembers(el, kindOf(el));
-    if (el.type === 'radio' && !el.hasAttribute('name')) return namelessRadios(el);
-    if (el.type === 'checkbox' && !el.hasAttribute('name'))
-      return labelledCheckboxes(el) || yesNoCheckboxes(el) || [el];
-    const scope = el.form || (el.getRootNode && el.getRootNode()) || el.ownerDocument;
+    if (el.type === 'radio' && !el.name) return namelessRadios(el);
+    if (el.type === 'checkbox' && !el.name) return labelledCheckboxes(el) || yesNoCheckboxes(el) || [el];
+    const scope = (el.getRootNode && el.getRootNode()) || el.ownerDocument;
     const type = el.type;
     const selector = `input[type="${type}"][name="${CSS.escape(el.name)}"]`;
+    const fs = type === 'checkbox' && checkboxScope(el);
     const named = Array.from(scope.querySelectorAll(selector)).filter(
-      (m) => (m.form || null) === (el.form || null) && isUsable(m, type),
+      (m) => m.form === el.form && (type !== 'checkbox' || checkboxScope(m) === fs) && isUsable(m, type, true),
     );
-    if (type === 'checkbox') {
+    if (type === 'checkbox' && named.length <= 1) {
       // Ashby names each box after its option, so the same option under two questions shares a name (Redgate's
       // "Ethnicity" in its equality form and again in its diversity survey, "Prefer not to say" under every question):
       // a name held by one box in its fieldset names an option, and the other boxes are other questions'.
-      const fs = named.length > 1 && closestAcross(el, 'fieldset');
-      const own = fs ? named.filter((m) => containsAcross(fs, m)) : named;
-      if (own.length <= 1) return fieldsetCheckboxes(el) || yesNoCheckboxes(el) || own;
+      return (fs && labelledCheckboxes(el)) || yesNoCheckboxes(el) || named;
     }
     return named;
   }
@@ -2075,10 +2155,12 @@
       autocomplete: acRaw,
       autocompleteTokens: acRaw.trim() ? acRaw.trim().split(/\s+/).filter(Boolean) : [],
       maxLength: el.maxLength > 0 ? el.maxLength : 0,
-      // Editors keep theirs in aria-placeholder or data-placeholder ("Tell us why you'd like to join").
+      // Some forms put their only prompt in aria-placeholder or data-placeholder, even on native text boxes.
       placeholderRaw:
         el.getAttribute('placeholder') ||
-        (editor ? el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || '' : ''),
+        (editor || /^(text|textarea|email|url|tel|number|combobox)$/.test(kind)
+          ? el.getAttribute('aria-placeholder') || el.getAttribute('data-placeholder') || ''
+          : ''),
       // The page's language and site, for formats it doesn't spell out (day or month first).
       lang: (langHolder && langHolder.getAttribute && langHolder.getAttribute('lang')) || '',
       host: safeHostname(el),
@@ -2091,9 +2173,14 @@
     const parts = kind === 'date' && el.localName !== 'input' ? dateSegments(el) : null;
     if (parts) desc.placeholderRaw = partsFormat(parts);
     if (kind === 'radio' || kind === 'checkboxes') {
-      s.question = groupQuestion(members);
+      const shared = sharedQuestion(members);
+      s.question = groupQuestion(members, shared);
       s.name = el.getAttribute('name') || '';
-      desc.options = members.map((m) => ({ text: cleanLabel(optionLabel(m), 200), value: optionValue(m) }));
+      desc.options = members.map((m, i) => ({
+        text: cleanLabel(optionLabel(m, shared?.options[i]), 200),
+        value: optionValue(m),
+        disabled: disabledChoice(m),
+      }));
     } else {
       const combo = kind === 'combo' || kind === 'combobox';
       const native = combo ? standsFor(el) : null;
@@ -2121,6 +2208,7 @@
       s.name = el.getAttribute('name') || '';
       s.id = el.id || '';
       s.title = el.getAttribute('title') || '';
+      if (TEXT_PROMPT.test(normalize(s.label).replace(/ (required|optional)$/, ''))) s.label = '';
       // A dropdown labelled only "Select one" (Revolut's), or empty inside a <fieldset><legend> (Workday LBG f24),
       // or named after what it shows (Workday's " Select One Required" / " No Required"), gets its question from its
       // fieldset legend or the heading before it.
@@ -2285,14 +2373,14 @@
           fields.push({ el: box, kind, members: parts, desc: describe(box, kind, parts) });
         continue;
       }
-      const nameless = kind === 'checkbox' && el.localName === 'input' && !el.hasAttribute('name');
-      if ((kind === 'radio' || kind === 'checkbox') && (el.name || isAriaChoice(el) || kind === 'radio' || nameless)) {
+      if (kind === 'radio' || kind === 'checkbox') {
         const members = groupMembers(el);
         members.forEach((m) => seen.add(m));
         if (kind === 'radio' || members.length > 1) {
           const groupKind = kind === 'radio' ? 'radio' : 'checkboxes';
           const list = members.length ? members : [el];
-          fields.push({ el: list[0], kind: groupKind, members: list, desc: describe(list[0], groupKind, list) });
+          // Disabled choices still name part of a question. Anchor to the first usable control in the group.
+          fields.push({ el, kind: groupKind, members: list, desc: describe(el, groupKind, list) });
           continue;
         }
       }
