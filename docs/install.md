@@ -46,6 +46,10 @@ Each release carries `jobtofill.xpi` (the signed Firefox add-on, which installs 
 
 To ship your latest changes, run the workflow again. A fork signs with its own Mozilla account, so it needs an add-on ID of its own first (`browser_specific_settings.gecko.id` in `extension/manifest.json`): Mozilla ties each ID to the account that signed it first.
 
+If Mozilla denies permission to update the existing add-on, the workflow can still publish Chromium. It checks the previous Firefox package and feed against the GitHub asset digests, extension ID, versions and update URLs before copying both unchanged. The release title, notes and workflow summary show both versions. Select **Stop if Mozilla denies update permission** to require a new Firefox build. Other signing errors or missing files stop publication.
+
+For a submission permission error, check that the Mozilla account behind the repository credentials can manage the existing add-on in the [Developer Hub](https://addons.mozilla.org/developers/). If the account is wrong, replace both [Actions secrets](https://github.com/rob435/JobToFill/settings/secrets/actions) with a matching pair from an authorised account. Keep the extension ID so existing installations can update. Run **Release** again with the stop option selected to verify a new Firefox version.
+
 Leave the workflow’s “Release number” box empty: each release is numbered one past the last (the manifest’s version plus that number, 1.2.0.18 after 1.2.0.17), since Firefox only updates to a higher version. The same release works from your own computer: `WEB_EXT_API_KEY=… WEB_EXT_API_SECRET=… npm run release` leaves `jobtofill.xpi`, `jobtofill-chrome.zip` and `updates.json` in `dist/release/` (add `-- --publish` to create the GitHub release with the `gh` CLI, or `-- --dry-run` to see what it would do without any keys).
 
 **Firefox: temporary install** (for development)

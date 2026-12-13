@@ -13,10 +13,11 @@
 // Output in dist/release/: jobtofill.xpi, jobtofill-chrome.zip, updates.json (which every signed copy checks, at
 // releases/latest/download/updates.json) and notes.md. --publish creates the release with the `gh` CLI, marked latest.
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import webExt from 'web-ext';
+import { previousFirefox, signingPermissionDenied } from './previous-firefox.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
@@ -118,6 +119,7 @@ execFileSync(process.execPath, [path.join(root, 'scripts', 'build.mjs')], {
 
 // 3. Mozilla's signature. Unlisted add-ons are checked automatically, usually within a few minutes.
 let signed = null;
+let previous = null;
 const signedDir = path.join(dist, 'signed');
 if (!dryRun) {
   await rm(signedDir, { recursive: true, force: true });
@@ -136,7 +138,23 @@ if (!dryRun) {
       },
       { shouldExitProgram: false },
     )
-    .catch((err) =>
+    .catch(async (err) => {
+      if (signingPermissionDenied(err)) {
+        const denied =
+          'Mozilla refused this account permission to submit an update. Check that the account behind AMO_API_KEY and AMO_API_SECRET can manage ' +
+          addonId +
+          '.';
+        if (!publish || process.env.ALLOW_PREVIOUS_FIREFOX !== 'true') fail(denied);
+        console.warn('::warning title=Firefox signing denied::' + denied);
+        previous = await previousFirefox({
+          repo,
+          lastTag: last?.tag,
+          addonId,
+          dir: path.join(dist, 'previous-firefox'),
+        });
+        if (compare(previous.version, last.version) > 0) fail('The Firefox update feed is ahead of the latest tag.');
+        return null;
+      }
       fail(
         `Mozilla didn't sign it: ${err.message}` +
           (/decoding signature/i.test(err.message)
@@ -147,9 +165,9 @@ if (!dryRun) {
                 ? `\nMozilla signed ${version} before, in a run that didn't publish it: run again with ` +
                   `RELEASE_NUMBER=${+number + 1} (the workflow's "Release number" box).`
                 : ''),
-      ),
-    );
-  signed = (result.downloadedFiles || []).find((f) => f.endsWith('.xpi'));
+      );
+    });
+  signed = previous?.xpi || (result?.downloadedFiles || []).find((f) => f.endsWith('.xpi'));
   if (!signed) fail('Mozilla did not return a signed file.');
 }
 
@@ -167,11 +185,19 @@ await copyFile(
   path.join(releaseDir, 'jobtofill-chrome.zip'),
 );
 const updates = { addons: { [addonId]: { updates: [{ version, update_link: xpiUrl }] } } };
-await writeFile(path.join(releaseDir, 'updates.json'), JSON.stringify(updates, null, 2) + '\n');
+await writeFile(path.join(releaseDir, 'updates.json'), previous?.feed ?? JSON.stringify(updates, null, 2) + '\n');
+
+const title = previous
+  ? `JobToFill ${version} for Chromium · Firefox stays on ${previous.version}`
+  : `JobToFill ${version}`;
+const status = previous
+  ? `**Chromium ${version}** includes the changes below. **Firefox remains on ${previous.version}.** Mozilla denied the signing request. The previous signed Firefox package and update feed are unchanged.`
+  : `Chromium and Firefox ${version}`;
 
 /** The release notes: how to install from it, then the commits since the last release (their subjects say what changed). */
 function releaseNotes() {
   const notes = [
+    ...(previous ? [status, ''] : []),
     '## How to install',
     '',
     '**Firefox 142 or newer:** download **jobtofill.xpi** below, open `about:addons`, click ⚙ › **Install Add-on ' +
@@ -193,7 +219,7 @@ function releaseNotes() {
 const notes = releaseNotes();
 await writeFile(path.join(releaseDir, 'notes.md'), notes + '\n');
 console.log(
-  `${dryRun ? '✓ Dry run, nothing signed' : `✓ Signed JobToFill ${version}`}: dist/release/ ` +
+  `${dryRun ? '✓ Dry run, nothing signed' : title}: dist/release/ ` +
     `(${signed ? 'jobtofill.xpi, ' : ''}jobtofill-chrome.zip, updates.json, notes.md)`,
 );
 
@@ -206,7 +232,7 @@ const ghArgs = [
   path.join(releaseDir, 'jobtofill-chrome.zip'),
   path.join(releaseDir, 'updates.json'),
   '--title',
-  `JobToFill ${version}`,
+  title,
   '--notes-file',
   path.join(releaseDir, 'notes.md'),
   '--latest',
@@ -215,6 +241,11 @@ const ghArgs = [
 if (publish) {
   execFileSync('gh', ghArgs, { stdio: 'inherit', cwd: root });
   console.log(`✓ Published https://github.com/${repo}/releases/tag/${tag}`);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    await appendFile(
+      process.env.GITHUB_STEP_SUMMARY,
+      `## [${title}](https://github.com/${repo}/releases/tag/${tag})\n\n${status}\n`,
+    );
 } else {
   const shell = (a) => (a.startsWith(root) ? path.relative(root, a) : / /.test(a) ? `'${a}'` : a);
   console.log(`\nRelease ${tag}; --publish would run: gh ${ghArgs.map(shell).join(' ')}\n\n${notes}`);

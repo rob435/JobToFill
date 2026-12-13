@@ -21,6 +21,10 @@ on:
         description: Release number (leave empty for one more than the last release)
         required: false
         type: string
+      require_new_firefox:
+        description: Stop if Mozilla denies update permission (otherwise keep the last signed Firefox build)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -58,10 +62,11 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run test:unit
-      - name: Sign and publish
+      - name: Sign Firefox and publish browser packages
         run: npm run release -- --publish
         env:
           RELEASE_NUMBER: ${{ inputs.release_number }}
+          ALLOW_PREVIOUS_FIREFOX: ${{ !inputs.require_new_firefox }}
           WEB_EXT_API_KEY: ${{ secrets.AMO_API_KEY }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_API_SECRET }}
           GH_TOKEN: ${{ github.token }}
