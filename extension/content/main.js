@@ -120,6 +120,20 @@
     /\b(same as (?:my |the )?(?:shipping|delivery)|use (?:my |the )?(?:shipping|delivery) address as billing|billing (?:and shipping|address is the same as (?:shipping|delivery)))\b/i;
   const SAME_AS_SHIPPING_INV = /\b(different billing address|use a different billing|bill to a different)\b/i;
 
+  // Only read explicitly requested N/A rows. A radio imported with the page can appear empty in hasValue().
+  // Let a second scan recognise the No it set in an unused slot without exposing the contents of the row.
+  function workFieldState(field) {
+    const value = JTF.fill.currentValue(field);
+    const ownChoice =
+      ['radio', 'select'].includes(field.kind) &&
+      value === state.filledValues.get(field.el) &&
+      /^(no|n a|not applicable)$/.test(U.normalize(value));
+    return {
+      writable: JTF.dom.isRequired(field) && !field.el.pattern && !(field.el.minLength > 3),
+      occupied: state.userEdits.has(field.el) || (!!value && value !== 'N/A' && !ownChoice),
+    };
+  }
+
   function scan(profile) {
     const fields = JTF.dom.collect(document);
     // A closed list read before is known by its options from now on, as a <select> is.
@@ -132,16 +146,7 @@
       host: location.hostname,
       url: location.href,
       title: document.title || '',
-      // Evaluated only for explicitly requested N/A rows. Pass flags, never the contents of imported history.
-      workFieldState(i) {
-        const field = fields[i];
-        // A checked radio imported with the page can count as its default in hasValue().
-        const value = JTF.fill.currentValue(field);
-        return {
-          writable: JTF.dom.isRequired(field) && !field.el.pattern && !(field.el.minLength > 3),
-          occupied: state.userEdits.has(field.el) || (!!value && value !== 'N/A'),
-        };
-      },
+      workFieldState: (i) => workFieldState(fields[i]),
     };
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
@@ -3408,6 +3413,7 @@
      * fill has looked at it: for a bug report's snapshot.
      */
     outcome: (field) => (state.outcomes.has(field.el) ? state.outcomes.get(field.el).state : null),
+    workFieldState,
     /** Does this field still hold the answer the AI put there (for the page map)? */
     aiFilled: (field) => state.aiFilled.has(field.el) && state.aiFilled.get(field.el) === JTF.fill.currentValue(field),
     /** Put back what every fill and AI answer changed since the last Undo, once the one under way has finished. */

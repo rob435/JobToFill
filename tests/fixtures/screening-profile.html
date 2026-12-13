@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Graduate Developer application</title>
+<h1>Graduate Developer application</h1>
+<form>
+  <p><label>Alternate Email <input id="alternate" type="email" autocomplete="email"></label></p>
+  <p><label>Where is your hometown? <input id="town" autocomplete="address-level2"></label></p>
+  <p><label>SAT Score <select id="exam"><option value="">Select</option><option>1350 out of 2400</option><option>1350 out of 1600</option><option>Did not take</option></select></label></p>
+  <p><label>How much experience in C++ programming language do you have?
+    <select id="cpp"><option value="">Select</option><option>6–9 months</option><option>10 months +</option><option>Less than 3 months</option></select></label></p>
+  <p><label>How much experience in C# programming language do you have?
+    <select id="csharp"><option value="">Select</option><option>6–9 months</option><option>10 months +</option><option>Less than 3 months</option></select></label></p>
+  <p><label>How much experience in C programming language do you have?
+    <select id="c"><option value="">Select</option><option>6–9 months</option><option>10 months +</option><option>Less than 3 months</option></select></label></p>
+  <fieldset>
+    <legend>Which department are you most interested in?</legend>
+    <label><input type="radio" name="team" value="ops">Operations</label>
+    <label><input type="radio" name="team" value="data">Data</label>
+    <label><input type="radio" name="team" value="research" disabled>Research</label>
+  </fieldset>
+  <p><label>Which type of engineering work are you most excited to do? Select your first choice.
+    <select id="first"><option value="">Select</option><option>Operations</option><option>Data</option><option>Research</option></select></label></p>
+  <p><label>Which type of engineering work are you most excited to do? Select your second choice.
+    <select id="second"><option value="">Select</option><option>Operations</option><option>Data</option></select></label></p>
+  <p><label>What is your strongest coding language? <input id="strong"></label></p>
+  <p><label>Please provide a brief summary of your top two academic or professional achievements.
+    <textarea id="achievements"></textarea></label></p>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  document.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    document.body.dataset.submitted = 'yes';
+  });
+</script>
+</html>

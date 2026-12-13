@@ -240,7 +240,15 @@ test('survey stress replay checks the same question five ways without changing t
     fields: 2,
     lists: 2,
     checks: 10,
-    baseline: { filled: 2, uploads: 0, required: 1, requiredCovered: 1, eligibleForDraft: 0 },
+    baseline: {
+      recognised: 2,
+      filled: 2,
+      uploads: 0,
+      required: 1,
+      requiredRecognised: 1,
+      requiredCovered: 1,
+      eligibleForDraft: 0,
+    },
     byBoard: {
       unknown: {
         forms: 1,
@@ -274,6 +282,8 @@ test('coverage counts empty, partial and fully answered required sets separately
     { ats: 'example', questions: [desc('Last name')] },
     { ats: 'example', questions: [] },
   ]);
+  assert.equal(report.baseline.requiredRecognised, 3);
+  assert.equal(report.baseline.requiredCovered, 2);
   assert.deepEqual(report.byBoard.example, {
     forms: 3,
     withRequirements: 2,

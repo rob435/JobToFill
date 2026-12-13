@@ -123,6 +123,7 @@ const FORMS = {
             placeholder: 'Ada',
             hint: 'Used on everyday forms and accounts; job applications still use your legal name.',
           }),
+          f('personal.hometown', 'Hometown', { hint: 'The town you are from, which can differ from where you live.' }),
           f('personal.organization', 'Organisation', {
             autocomplete: 'organization',
             placeholder: 'e.g. Acme Ltd or University of Leeds',
@@ -134,6 +135,10 @@ const FORMS = {
         title: 'Contact',
         fields: [
           f('contact.email', 'Email', { type: 'email', autocomplete: 'email' }),
+          f('contact.alternateEmail', 'Alternate email', {
+            type: 'email',
+            hint: 'Only for a separate, second email address.',
+          }),
           f('contact.schoolEmail', 'University / school email', {
             type: 'email',
             placeholder: 'e.g. name@ucl.ac.uk',
@@ -305,6 +310,26 @@ const FORMS = {
         ],
       },
       {
+        title: 'Study and work plans',
+        hint: 'Leave any of these blank to answer the question yourself.',
+        fields: [
+          f('job.satScore', 'SAT total', { placeholder: '1460/1600 or Did not take' }),
+          f('job.actScore', 'ACT composite', { placeholder: '32 or Did not take' }),
+          f('job.furtherEducation', 'Further study immediately after graduation?', {
+            type: 'select',
+            options: [NONE, ...same(['No', 'Considering', 'Committed'])],
+          }),
+          f('job.departments', 'Preferred departments and areas of work', {
+            wide: true,
+            placeholder: 'Software Development, Research, Operations',
+            hint: 'List departments and areas of interest in order, separated by commas. A list gets the first matching choice unless it asks for several. A department text box gets your first preference.',
+          }),
+          f('job.placementType', 'Preferred placement type', { placeholder: 'Summer' }),
+          f('job.employmentType', 'Desired employment', { placeholder: 'Full-time or Internship' }),
+          f('job.nightsWeekends', 'Willing and able to work nights and weekends?', { type: 'select', options: YES_NO }),
+        ],
+      },
+      {
         title: 'Interview availability',
         hint: '“Please select ALL dates/times you are available” ticks every interview or assessment slot that fits, and a single choice gets the earliest. A box that asks in words gets “Weekdays, 8am–8pm”. Untick every day to answer these yourself.',
         fields: [
@@ -392,6 +417,26 @@ const FORMS = {
         ],
       },
       {
+        title: 'Technical experience',
+        fields: [
+          f('job.strongestLanguage', 'Strongest coding language', { placeholder: 'Python' }),
+          f('job.interviewLanguage', 'Preferred coding language for interviews', { placeholder: 'Java' }),
+          f('job.experienceNotes', 'Internship and work experience notes', {
+            type: 'textarea',
+            rows: 3,
+            wide: true,
+            hint: 'Use separate sentences for facts about past work. For example, “I have never interned at a proprietary trading firm.” These notes stay separate from your professional summary.',
+          }),
+          f('job.languageMonths', 'Experience by programming language', {
+            type: 'textarea',
+            rows: 4,
+            wide: true,
+            placeholder: 'Python: 18\nC++: 6\nJava: 0',
+            hint: 'Enter one language and its months of experience per line. Enter 0 only for no experience. Missing languages stay unanswered.',
+          }),
+        ],
+      },
+      {
         title: 'Text',
         fields: [
           f('skills', 'Skills', {
@@ -402,6 +447,12 @@ const FORMS = {
           }),
           f('languages', 'Languages', { wide: true, placeholder: 'English (native), Spanish (professional)' }),
           f('summary', 'Professional summary', { type: 'textarea', rows: 5, wide: true }),
+          f('job.achievements', 'Two academic or professional accomplishments', {
+            type: 'textarea',
+            rows: 5,
+            wide: true,
+            hint: 'Your own answer for forms asking for your top two achievements. JobToFill copies it as written.',
+          }),
           f('coverLetter', 'Cover letter', {
             type: 'textarea',
             rows: 12,
@@ -497,6 +548,7 @@ const LISTS = {
         placeholder: 'e.g. 3.8/4.0, or 68% for an average mark',
         hint: 'A GPA (“3.8/4.0”), or your average mark as a percentage (“68%”). With the classification box empty, a UK or Irish degree’s mark answers class questions: 70% or more is a First, 60–69% a 2:1, 50–59% a 2:2 and 40–49% a Third (a UK master’s: Distinction, Merit, Pass). A GPA never becomes a class, nor a mark a GPA.',
       }),
+      f('accredited', 'Accredited programme?', { type: 'select', options: YES_NO }),
       f('classification', 'Degree classification', {
         list: 'classifications',
         placeholder: 'e.g. 2:1',

@@ -72,7 +72,7 @@ function mockAi() {
               if (/python/i.test(q.question)) return { id: q.id, answer: 'Yes', basis: 'material' };
               if (/product/i.test(q.question)) return { id: q.id, answer: 'Rates and inflation', basis: 'posting' };
               if (/hear about/i.test(q.question)) return { id: q.id, answer: 'Online job board', basis: 'material' };
-              if (/sat/i.test(q.question)) return { id: q.id, answer: 'Did not take', basis: 'inferred' };
+              if (/sat/i.test(q.question)) return { id: q.id, answer: 'Did not take', basis: 'material' };
               if (/internship at a financial firm/i.test(q.question)) return { id: q.id, answer: 'Yes' };
               if (/^if yes, which firm/i.test(q.question))
                 return { id: q.id, answer: 'Analytical Engines Inc, where I built a reconciliation tool in Python.' };
@@ -107,7 +107,8 @@ before(async () => {
       await store.saveSettings({ ai: { provider: 'custom', baseUrl: base, model: 'mock' } });
       await store.setAiKey('test-key');
       await store.saveKit(id, {
-        notes: 'Built a reconciliation tool in Python that checks 40,000 trades a night. Explained breaks to traders.',
+        notes:
+          'Built a reconciliation tool in Python that checks 40,000 trades a night. Explained breaks to traders. I did not take the SAT.',
       });
     },
     [profileId, `http://127.0.0.1:${ai.server.address().port}/v1`],
@@ -156,6 +157,7 @@ test('the questions a fill leaves empty are answered by the AI, checked, filled 
   // The job's description (JSON-LD on the page) went with the questions, and so did where the job was found.
   assert.match(sent, /Rates desk makes markets in government bonds/);
   assert.match(sent, /Where they found this job: Trackr/);
+  assert.match(sent, /I did not take the SAT/);
   const fixes = answerCalls().filter((c) => /^Some answers need fixing/.test(c.last));
   assert.equal(fixes.length, 1);
   assert.match(fixes[0].last, /90000/);

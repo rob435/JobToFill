@@ -194,6 +194,10 @@ test('only unused, required employment rows get the requested N/A, even with a p
       { length: 4 },
       (_, i) => `
     <div><label for="company${i}">${i + 1}. Employer Name</label><input id="company${i}" required value="${i === 2 ? 'Imported Ltd' : ''}"></div>
+    <fieldset><legend>Is this your current employer?</legend>
+      <label><input type="radio" name="current${i}" value="yes" required>Yes</label>
+      <label><input type="radio" name="current${i}" value="no">No</label>
+    </fieldset>
     <div><label for="phone${i}">Employer Phone Number</label><input id="phone${i}" required></div>
     <div><label for="why${i}">Reason for Leaving</label><textarea id="why${i}" required></textarea></div>
     <div><label for="duties${i}">Job duties</label><textarea id="duties${i}"></textarea></div>`,
@@ -203,6 +207,11 @@ test('only unused, required employment rows get the requested N/A, even with a p
     <div><label for="notice">Please provide your employment history below. If you have not had 4 employers, please fill what you can and write "N/A" for the remainder of your answers.</label>
     <input type="checkbox" id="notice"></div>${rows}</section>`;
   });
+  const currentStatuses = async () => {
+    const { map } = await h.handler('jtf:pagemap', page);
+    return map.fields.filter((f) => f.rules.type === 'exp.current').map((f) => f.rules.status);
+  };
+  assert.deepEqual(await currentStatuses(), ['ok', 'ok', 'empty', 'ok']);
   await h.fill(page);
   const values = await page.evaluate(() =>
     Array.from({ length: 4 }, (_, i) =>
@@ -217,4 +226,15 @@ test('only unused, required employment rows get the requested N/A, even with a p
   );
   assert.deepEqual(values[2], ['Imported Ltd', '', '', ''], JSON.stringify(values));
   assert.deepEqual(values[3], ['N/A', 'N/A', 'N/A', ''], JSON.stringify(values));
+  const currents = () =>
+    page.evaluate(() =>
+      Array.from(
+        { length: 4 },
+        (_, i) => document.querySelector('input[name="current' + i + '"]:checked')?.value || '',
+      ),
+    );
+  assert.deepEqual(await currents(), ['yes', 'no', '', 'no']);
+  assert.deepEqual(await currentStatuses(), ['ok', 'ok', 'empty', 'ok']);
+  await h.fill(page);
+  assert.deepEqual(await currents(), ['yes', 'no', '', 'no']);
 });

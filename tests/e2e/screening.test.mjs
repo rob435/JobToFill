@@ -208,6 +208,12 @@ test(
       assert.equal(await page.getAttribute('input[name="job.referralSource"]', 'placeholder'), 'LinkedIn');
       await page.uncheck(day('mon'));
       await page.check(day('sat'));
+      await page.fill('[name="job.departments"]', 'Research, Data');
+      await page.fill('[name="job.satScore"]', '1380/1600');
+      await page.selectOption('[name="job.furtherEducation"]', 'Considering');
+      await page.click('#nav a[href="#writing"]');
+      await page.fill('[name="job.languageMonths"]', 'Java: 0\nJavaScript: 12');
+      await page.click('#nav a[href="#work"]');
       await page.fill('input[name="availability.from"]', '09:30');
       await page.fill('textarea[name="availability.unavailable"]', '12–23 January 2027 (exams)');
       await page.click('#nav a[href="#personal"]');
@@ -222,6 +228,10 @@ test(
         unavailable: '12–23 January 2027 (exams)',
       });
       assert.equal(p.contact.preferredContact, 'Phone');
+      assert.equal(p.job.satScore, '1380/1600');
+      assert.equal(p.job.furtherEducation, 'Considering');
+      assert.equal(p.job.departments, 'Research, Data');
+      assert.equal(p.job.languageMonths, 'Java: 0\nJavaScript: 12');
       assert.deepEqual(errors, []);
     } finally {
       await page.close();
@@ -229,3 +239,69 @@ test(
     }
   },
 );
+
+test('saved screening facts drive both preview and fill, with no guess for an omitted language', async () => {
+  const original = await h.profile();
+  const achievements = 'I built a data catalogue. I also designed an internship programme.';
+  const page = await h.open('screening-profile.html');
+  try {
+    await h.setProfile({
+      personal: { hometown: 'Chester' },
+      contact: { alternateEmail: 'example.other@example.com' },
+      job: {
+        satScore: '1350/1600',
+        languageMonths: 'C++: 7\nC#: 0',
+        strongestLanguage: 'C++',
+        departments: 'Research, Data, Operations',
+        achievements,
+      },
+    });
+    const read = () =>
+      page.$eval('form', (form) =>
+        Array.from(form.querySelectorAll('input:not([type=radio]),select,textarea'), (e) => e.value).concat(
+          form.querySelector('input:checked')?.value || '',
+          document.body.dataset.submitted || '',
+        ),
+      );
+    const before = await read();
+    const { map } = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+    assert.deepEqual(await read(), before);
+    assert.equal(map.fields.length, 11);
+    assert.deepEqual(
+      map.fields.map((f) => f.rules.type),
+      [
+        'email.alternate',
+        'address.hometown',
+        'edu.satScore',
+        'job.languageMonths',
+        'job.languageMonths',
+        'job.languageMonths',
+        'job.departments',
+        'job.departments',
+        'job.departments',
+        'job.strongestLanguage',
+        'job.achievements',
+      ],
+    );
+    assert.equal(map.fields.filter((f) => f.rules.status === 'ok').length, 10);
+    assert.doesNotMatch(JSON.stringify(map), /Chester|example\.other|catalogue/);
+    await h.fill(page);
+    assert.deepEqual(await read(), [
+      'example.other@example.com',
+      'Chester',
+      '1350 out of 1600',
+      '6–9 months',
+      'Less than 3 months',
+      '',
+      'Research',
+      'Data',
+      'C++',
+      achievements,
+      'data',
+      '',
+    ]);
+  } finally {
+    await page.close();
+    await h.setProfile({ personal: original.personal, contact: original.contact, job: original.job });
+  }
+});

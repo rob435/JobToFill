@@ -218,6 +218,40 @@
     /^(python|java|javascript|js|typescript|ts|c|c\+\+|cpp|c#|c sharp|go|golang|rust|scala|kotlin|swift|objective c|ruby|php|perl|r|matlab|julia|haskell|ocaml|f#|sql|t sql|pl sql|bash|shell|powershell|vba|sas|stata|lua|dart|elixir|erlang|clojure|fortran|cobol|assembly|solidity|q|kdb\+?|q kdb|verilog|vhdl|html|css|lisp|scheme|prolog|groovy|zig|nim|crystal)$/;
   const PROGRAMMING_QUESTION = /\b(programming|coding|scripting|computer|software) languages?\b/;
 
+  // Use the original punctuation. Normalising C#, C++ and C yields the same token.
+  function languageKey(text) {
+    return text
+      .toLowerCase()
+      .replace(/\s*\(js\)$/i, '')
+      .replace(/\s+/g, '')
+      .replace(/^js$/, 'javascript');
+  }
+
+  function languageDuration(p, ctx) {
+    const asked = (ctx.asked || '').trim().replace(/[?* ]+$/, '');
+    const m =
+      asked.match(
+        /^(?:how much|how many months(?: of)?)\s*experience (?:in|with|using) (.+?)(?: (?:programming|coding) language)? (?:do you have|have you had)$/i,
+      ) ||
+      asked.match(
+        /^how many months(?: of)? experience (?:do you have|have you had) (?:in|with|using) (.+?)(?: (?:programming|coding) language)?$/i,
+      );
+    if (!m) return null;
+    const key = languageKey(m[1]);
+    const months = [];
+    for (const line of (p.job.languageMonths || '').split(/\n/)) {
+      const entry = line.match(/^\s*([^:]+):\s*(\d{1,3})(?:\s*months?)?\s*$/i);
+      if (entry && languageKey(entry[1]) === key) months.push(Number(entry[2]));
+    }
+    if (!months.length || new Set(months).size !== 1) return null;
+    if (ctx.kind === 'number' && !/\bmonths\b/.test(ctx.question)) return null;
+    const text = ctx.kind === 'number' ? String(months[0]) : months[0] + (months[0] === 1 ? ' month' : ' months');
+    return val(text, { kind: 'languageMonths', months: months[0] });
+  }
+
+  // In particular C++ is never a substitute for C# and JavaScript is never Java.
+  const exactChoice = (text) => val(text, { skillList: true, items: [text] });
+
   // The ways forms spell a contact method ("E-mail", "Text message (SMS)").
   const CONTACT_METHODS = {
     Email: ['Email', 'E-mail', 'Email address', 'By email'],
@@ -395,6 +429,25 @@
           !ACADEMIC_EMAIL.test(email)
         )
           return val(p.contact.schoolEmail);
+        return val(email);
+      },
+    },
+    'address.hometown': {
+      label: 'Hometown',
+      path: 'personal.hometown',
+      get: (p) => val(p.personal.hometown),
+    },
+    'email.alternate': {
+      label: 'Alternate email',
+      path: 'contact.alternateEmail',
+      get(p) {
+        const email = p.contact.alternateEmail?.trim();
+        if (
+          !email ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+          email.toLowerCase() === p.contact.email?.trim().toLowerCase()
+        )
+          return null;
         return val(email);
       },
     },
@@ -714,6 +767,39 @@
         return v;
       },
     },
+
+    'job.languageMonths': { label: 'Programming experience', get: languageDuration },
+    'job.strongestLanguage': simple('Strongest coding language', 'job.strongestLanguage', exactChoice),
+    'job.interviewLanguage': simple('Interview language', 'job.interviewLanguage', exactChoice),
+    'job.achievements': simple('Two accomplishments', 'job.achievements'),
+    'job.employmentType': simple('Desired employment', 'job.employmentType', exactChoice),
+    'job.technicalStrengths': {
+      label: 'Technical strengths',
+      get(p) {
+        const language = p.job.strongestLanguage?.trim();
+        const items = listVal(p.skills)?.items.filter((s) => languageKey(s) !== languageKey(language || ''));
+        if (!language || !items?.length) return null;
+        return val(`My strongest programming language is ${language}. My other skills include ${items.join(', ')}.`);
+      },
+    },
+    'job.departments': {
+      label: 'Preferred department',
+      get(p, ctx) {
+        const list = listVal(p.job.departments);
+        if (!list) return null;
+        // Use the first available choice in profile order. Never match "Research" to "Research Operations".
+        if (LONG_TEXT.includes(ctx.kind)) return val(list.items[0]);
+        if (/\bsecond choice$/.test(ctx.question) && !ctx.previousDepartment) return null;
+        return val(list.items[0], {
+          items: list.items,
+          skillList: true,
+          exclude: ctx.previousDepartment,
+          kind: /\b(select|choose|tick|check) all (that )?apply\b/.test(ctx.question) ? 'list' : 'text',
+        });
+      },
+    },
+    'job.placementType': simple('Placement type', 'job.placementType', exactChoice),
+    'job.nightsWeekends': simple('Night and weekend work', 'job.nightsWeekends', exactChoice),
 
     skills: {
       label: 'Skills',

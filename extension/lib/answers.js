@@ -1000,6 +1000,26 @@
     return !!n && (' ' + norm(text) + ' ').includes(' ' + n + ' ');
   }
 
+  // A missing score (or the applicant's country) does not establish that they skipped an exam.
+  // Only the rules match totals and scales. A draft may repeat an explicit statement from the applicant.
+  function examAnswerSupported(question, answer, own) {
+    const exam = norm(question).match(
+      /^(?:what (?:is|was) your |your )?(sat|act) (?:total |composite )?score(?: out of \d+)?$/,
+    );
+    if (!exam) return true;
+    if (!/^(did not take( do not recall)?|not taken)$/.test(norm(answer))) return false;
+    const stated = new RegExp(
+      '^(?:i (?:did not take|never took|have never taken) (?:the )?' +
+        exam[1] +
+        '|' +
+        exam[1] +
+        ' (?:did not take|not taken))$',
+    );
+    return String(own || '')
+      .split(/[.!?;\n]/)
+      .some((line) => stated.test(norm(line)));
+  }
+
   /**
    * Turn the model's reply for one question into an answer the page can take: { id, value, kind, basis,
    * warnings, errors, severe } or { id, skip: true, reason }.
@@ -1030,6 +1050,8 @@
     // An ID number or date (asked only when the candidate allows it) is one their own material gives, or nothing; an
     // option without a number in it ("Yes", "United Kingdom") is no number to check.
     const own = ctx.own != null ? ctx.own : ctx.mine;
+    if (!examAnswerSupported(item.question, say(parts[0]), own))
+      return { id: item.id, skip: true, reason: 'add your exam result or testing history to your profile' };
     const unknownId = (t) => sort === 'identity' && !inMaterial(t, own);
     const unknownOption = (o) => optIn(o) || (/\d/.test(o) && unknownId(o));
     if (kind === 'choice') {

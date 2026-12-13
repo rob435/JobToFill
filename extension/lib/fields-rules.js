@@ -491,6 +491,21 @@
         not: /essential functions|housing|^if (yes|so)\b|^please (provide|give|tell|state|describe|list)/,
       },
     ),
+    // Some companies put the city after "on-site" or in the explanation before the office-days question.
+    R(
+      'job.workIn',
+      /\b(able|available) to work (full time )?on ?site\b|\bon ?site at\b.*\bable to work (\d|two|three|four|five) days (a|per|each) week at (the|our) office( location)?$/,
+      {
+        kinds: CHOICE,
+        not: /\b(commut\w*|relocat\w*|remote\w*|legally|shifts?|nights?|weekends?|overtime|travel|without assistance|\d+ (consecutive )?(weeks?|months?|years?))\b/,
+        test: (desc, text) => JTF.geo.placesNamed(text).some((place) => place.type === 'metro'),
+      },
+    ),
+    // "Anchor Days" is a requirement to attend one of the listed offices.
+    R('job.workIn', /\bable to commit to working from (one of )?(our|the) offices? on anchor days (each|every) week$/, {
+      kinds: CHOICE,
+      not: /\b(nights?|weekends?|saturdays?|sundays?|relocat\w*|overtime|travel)\b/,
+    }),
     // "Are you willing to work in the office 5 days a week?" (where it is is the AI's to weigh up)
     R(
       'job.onsite',
@@ -612,6 +627,16 @@
       notAny: OPT_IN,
       yieldsTo: ['edu.end', 'job.startDate'],
     }),
+    R('address.hometown', /^(your )?home ?town$|\bwhere is your home ?town$/, { kinds: LONG_TEXT }),
+    R(
+      'email.alternate',
+      /^(your )?(alternate|alternative|secondary|additional|backup|second|other) e ?mail( address)?$/,
+      {
+        kinds: ['text', 'email'],
+        notAny:
+          /\b(reference|referee|recruiter|manager|supervisor|emergency|friend|colleague|parent|guardian|marketing|newsletter|subscribe)\b/,
+      },
+    ),
     // Lloyds asks for them in a sentence, over a text area: "Secondary email address It’s important we are able to
     // contact you… so please include a secondary email address (personal…) if you have one.", "…please include a
     // secondary Phone Number if you have one.", plus LBG's "Phone Extension".
@@ -623,6 +648,57 @@
     R('exp.supervisor', /^(supervisor|line manager|manager|reporting manager)( s)?( name| full name)?$/, {
       kinds: TEXTISH,
     }),
+    // Some forms put the actual question in the help below a two-word heading.
+    R('job.employmentObligations', /^employment obligations$/, {
+      kinds: LONG_TEXT,
+      test: (d) =>
+        /^do you have (an? )?notice period (and or|or|and) (an? )?non ?compete( agreement)?$/.test(
+          U.normalize(d.signals?.describedby),
+        ),
+    }),
+    R(
+      'job.tradingInternship',
+      /^do you have (any )?(relevant |prior )?internship experience (at|with) a (prop|proprietary) trading firm$/,
+      {
+        kinds: CHOICE,
+      },
+    ),
+    R(
+      'job.relatedExperience',
+      /^have you completed (at least one|an?) internship( apprenticeship)?( or comparable work experience)? in the field you are applying for$/,
+      {
+        kinds: CHOICE,
+      },
+    ),
+    // Total scores only. A subject test or a maths subscore is a different question.
+    R('edu.satScore', /^(what (is|was) your |your )?sat (total |composite )?score( out of (1600|2400))?$/),
+    R('edu.actScore', /^(what (is|was) your |your )?act (total |composite )?score( out of 36)?$/),
+    R(
+      'edu.furtherEducation',
+      /^are you considering or committed to pursuing further education immediately after completing your current (academic )?studies$/,
+      { kinds: CHOICE },
+    ),
+    R(
+      'edu.studyRegion',
+      /^(please confirm the |which |what )?region (are )?you (are )?(currently )?(situated|living|based) and studying in$/,
+      { kinds: CHOICE },
+    ),
+    R('edu.degree', /^degree or certification earned$/, { kinds: LONG_TEXT }),
+    R(
+      'edu.enrolled',
+      /^are you (currently )?enrol+ed in an (accredited )?undergraduate or graduate (degree )?program(me)?$/,
+      { kinds: CHOICE },
+    ),
+    R(
+      'edu.enrolmentSummary',
+      /^are you (currently )?enrol+ed in an (accredited )?undergraduate or graduate (degree )?program(me)? what (s|is) the name of (the|your) school (or )?program(me)? what is your expected graduation month and year( for your current degree program(me)?)?$/,
+      { kinds: LONG_TEXT },
+    ),
+    R(
+      'edu.returnToStudy',
+      /^(will you remain enrol+ed in your (academic )?program(me)? for the (full )?duration of (the |this )?internship( or co op)?|will you (be returning|return) to (school|university|college) at the end of (the |this )?internship( to continue academic studies for at least one quarter semester)?|are you (currently )?enrol+ed in a university or program(me)? and will return to the program(me)? upon completion of (the |this )?internship)$/,
+      { kinds: CHOICE },
+    ),
     R(
       'edu.minor',
       /^(school |college |university )?minor( subject| field| area| concentration)?( of study)?$|^(your )?minor (subject|field|area)\b/,
@@ -1485,9 +1561,17 @@
       },
     ),
     R(
+      'job.achievements',
+      /\b(top (two|2)|two most (notable|important)) (exceptional )?(academic (and or |or |and )?)?(professional )?(accomplishments|achievements)\b/,
+      {
+        kinds: LONG_TEXT,
+        not: /\b(not on|outside|beyond|without|excluding|only|words|characters|employer|company|last role|current role|previous role)\b/,
+      },
+    ),
+    R(
       'gen.description',
       /description|responsibilit|\bduties\b|achievement|accomplishment|what did you do|role summary|key (tasks|work)/,
-      { kinds: LONG_TEXT },
+      { kinds: LONG_TEXT, yieldsTo: ['job.achievements'] },
     ),
 
     // Long-form text
@@ -1502,6 +1586,53 @@
         not: /linked ?in|url|link|git|photo|picture|image|\bname\b|role summary|job summary|(not|can t|cannot|won t|isn t|wouldn t) (\w+ ){0,3}(on|in|from) (your |the )?(cv|resume)|\bbeyond (your |the )?(cv|resume)/,
         kinds: LONG_TEXT,
       },
+    ),
+    R(
+      'job.languageMonths',
+      /^how (much|many months( of)?) experience (in|with|using) .+ (do you have|have you had)$|^how many months( of)? experience (do you have|have you had) (in|with|using) .+$/,
+      {
+        kinds: ['select', 'radio', 'combo', 'combobox', 'text', 'number'],
+        test: (desc, text) => /\b(programming language|coding language)\b/.test(text) || /\bmonths\b/.test(text),
+        not: /\b(and|or|total|paid|commercial|professional|full time|years)\b/,
+      },
+    ),
+    R('job.strongestLanguage', /^(what is your |your )?strongest (coding|programming) language$/, {
+      kinds: [...CHOICE, 'text'],
+    }),
+    R(
+      'job.interviewLanguage',
+      /^(what is your |your )?preferred (coding|programming) language (to use )?for (technical )?interviews?( questions)?$/,
+      { kinds: [...CHOICE, 'text'] },
+    ),
+    R('job.technicalStrengths', /^what are your strongest (programming|coding) languages and technical areas\b/, {
+      kinds: LONG_TEXT,
+      not: /\b(why|explain|describe|rate|rank|project|years|example of)\b/,
+    }),
+    R(
+      'job.departments',
+      /^area of interest in (software )?engineering$|^what type of engineering role are you interested in$|^which type of engineering work are you most excited to do( at .+)? select your (first|second) choice$/,
+      { kinds: CHOICE },
+    ),
+    R(
+      'job.departments',
+      /^(which|what|in which) departments?( s)? (are you|would you be) (most )?interested in( at | interning|$)|^(preferred departments?|department preference|if you have a preferred department or discipline please state it here)$/,
+      {
+        kinds: [...CHOICE, ...LONG_TEXT],
+        not: /\b(why|rank|second|third|explain|describe|previous|prior|worked|other|not|besides|excluding)\b/,
+      },
+    ),
+    R('job.placementType', /^what type of placement are you looking for$|^(preferred )?placement type$/, {
+      kinds: CHOICE,
+    }),
+    R(
+      'job.employmentType',
+      /^(desired employment|preferred employment type|what type of employment are you (seeking|looking for))$/,
+      { kinds: CHOICE },
+    ),
+    R(
+      'job.nightsWeekends',
+      /^(are you|would you be) (willing and able|able and willing|available) to work nights and weekends$/,
+      { kinds: CHOICE },
     ),
     // IMC offers a checklist of libraries. Only match options named in the applicant's own skills.
     R('skills', /\bwhich (of the following )?(machine learning |software |programming )?libraries\b/, {

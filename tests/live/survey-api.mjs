@@ -41,6 +41,7 @@ const OUTCOME = {
 
 export function simulate(JTF, descs, profile, settings = {}) {
   const rows = JTF.decide.page(descs, profile, {
+    planOpts: { title: settings.jobTitle },
     context: { jobContext: true, today: settings.today, jobLocation: settings.jobLocation },
     consents: settings.consents,
     withheld: (item) => JTF.answers.withheld(item, settings.guidance),
@@ -218,6 +219,7 @@ async function main() {
     const sim = simulate(JTF, f.questions, profile, {
       today: new Date('2026-10-02'),
       jobLocation: f.location,
+      jobTitle: f.title || f.name,
       guidance: args.guidance,
     });
     f.results = sim;

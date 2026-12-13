@@ -213,10 +213,30 @@
       if (!opts.followed) return { action: 'skip' };
       ctx.previousLocation = opts.followed;
     }
+    if (r.type === 'job.departments' && r.part === 'secondDepartment') {
+      if (!opts.followed) return { action: 'skip' };
+      ctx.previousDepartment = opts.followed;
+    }
     // Even an opted-in acknowledgement of an AI restriction belongs to the candidate.
     if (
       ((def && def.consent) || desc.kind === 'textarea' || r.type === 'coverLetter' || r.type === 'custom') &&
       humanOnly(desc)
+    )
+      return { action: 'leave' };
+    // A target salary cannot speak for current pay. A saved paragraph should never be silently cut short.
+    if (
+      r.type === 'job.salary' &&
+      /\b(current|present|previous|last) (annual |base |total )?(salary|pay|compensation|ctc|remuneration)\b/.test(
+        ctx.question,
+      )
+    )
+      return { action: 'leave' };
+    if (r.type === 'job.achievements' && humanOnly(desc)) return { action: 'leave' };
+    if (
+      r.type === 'job.languageMonths' &&
+      /\b(yrs?|years?|weeks?|days?|hours?)\b/i.test(
+        [ctx.help, desc.placeholderRaw, desc.signals?.placeholder].join(' '),
+      )
     )
       return { action: 'leave' };
     if (def && def.file) return { action: F().uploadApplies(r.type, profile, ctx.question) ? 'upload' : 'skip' };
@@ -238,7 +258,7 @@
     // An opt-in is yours to decide.
     if (def && def.leave) return { action: 'leave' };
     if (r.unusedJob && r.entry && r.index >= (profile.experience || []).length)
-      return { action: 'fill', value: F().resolve('na', profile, ctx) };
+      return { action: 'fill', value: F().val(r.unusedJob, { otherwise: true, canonical: null }) };
     // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.
     if (r.mirrorOf != null && opts.mirrored !== undefined && r.type === 'account.passwordConfirm' && !opts.mirrored)
       return { action: 'skip' };
@@ -253,6 +273,14 @@
     // nothing (it hasn't got it) or its "Other", never beside the one it took.
     if (r.unlisted && opts.followed && !OTHER_CHOSEN.test(U.normalize(opts.followed))) return { action: 'skip' };
     let v = F().resolve(r.type, profile, ctx);
+    if (
+      desc.maxLength > 0 &&
+      v?.text?.length > desc.maxLength &&
+      /^(email\.alternate|address\.hometown|job\.(achievements|languageMonths|technicalStrengths|strongestLanguage|interviewLanguage|departments)|edu\.(satScore|actScore|enrolmentSummary))$/.test(
+        r.type,
+      )
+    )
+      return { action: 'leave' };
     if (v && r.type !== 'custom' && FOLLOW_UP.test(ctx.question) && !F().followUpAnswer(v, desc.kind))
       return { action: 'skip' };
     // A custom answer naming several of the options ("Technology, Quantitative Research") picks each of them where

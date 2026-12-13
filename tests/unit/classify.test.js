@@ -914,7 +914,7 @@ test('round 2 (US tech / EU finance Greenhouse forms): what each question really
   assert.equal(typeOf(desc({ label: 'Attach', question: 'Resume/CV', id: 'resume' }, { kind: 'file' })), 'file.resume');
   assert.equal(typeOf(desc({ label: 'Resume / portfolio' }, { kind: 'file' })), 'file.resume');
   // "How much experience in C programming language do you have?" {Less than 3 months…} is not your skills list.
-  assert.equal(ask('How much experience in C++ programming language do you have?'), null);
+  assert.equal(ask('How much experience in C++ programming language do you have?'), 'job.languageMonths');
   assert.equal(ask('Which programming languages do you know?', 'checkboxes', ['Python', 'C++']), 'skills');
   assert.equal(ask('Please select the month you will be able to start your internship.'), 'job.startDate:month');
   assert.equal(ask('Answer Certification', 'combobox', yn), 'consent');
@@ -1782,7 +1782,7 @@ test('boxes that are not yours to fill from the profile: a name "if different", 
   assert.equal(typeOf(desc('Legal First Name (if different from preferred name)')), null);
   assert.equal(typeOf(desc('Legal Last Name (if different from preferred name)')), null);
   assert.equal(typeOf(desc('Preferred Name')), 'name.preferred');
-  assert.equal(typeOf(desc('Alternate Email')), 'contact.other', 'yours to add, never the AI’s');
+  assert.equal(typeOf(desc('Alternate Email')), 'email.alternate', 'yours to add, never the AI’s');
   assert.equal(typeOf(desc('Confirm email')), 'email.confirm');
   const p = fields.createProfile('Student');
   p.contact.email = 'alex.morgan@gmail.com';

@@ -847,7 +847,13 @@
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
       o.profile || null,
-      { host, url: href, title: doc.title || '', platform: platform || '' },
+      {
+        host,
+        url: href,
+        title: doc.title || '',
+        platform: platform || '',
+        workFieldState: root.__jtf?.workFieldState ? (i) => root.__jtf.workFieldState(fields[i]) : undefined,
+      },
     );
     const formKind =
       (planned.context && planned.context.formKind) ||

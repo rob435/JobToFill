@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { loadEngine } from './survey-api.mjs';
 import { SURVEY_PROFILE } from './profile.mjs';
+import { preparedApplicant } from './prepared-profile.mjs';
 
 const variants = {
   reversed: (options) => options.slice().reverse(),
@@ -32,23 +33,35 @@ function shuffled(seed) {
   };
 }
 
-export function stress(forms, { shuffles = 0 } = {}) {
+export function stress(forms, { shuffles = 0, prepared = false, withFiles = false } = {}) {
   if (!Number.isSafeInteger(shuffles) || shuffles < 0 || shuffles > 1000)
     throw new Error('Use a whole number of shuffles from 0 to 1000.');
   const cases = Object.entries(variants);
   for (let i = 1; i <= shuffles; i++) cases.push(['shuffle-' + i, shuffled(0x51f15e ^ i)]);
   const { fields, decide } = loadEngine();
-  const profile = fields.upgradeProfile(structuredClone(SURVEY_PROFILE));
+  if (withFiles && !prepared) throw new Error('--with-files requires --prepared.');
+  const applicant = prepared
+    ? preparedApplicant({ withFiles })
+    : { profile: structuredClone(SURVEY_PROFILE), docs: { 'file.resume': true } };
+  const profile = fields.upgradeProfile(applicant.profile);
   const stats = {
     forms: 0,
     fields: 0,
     lists: 0,
     checks: 0,
-    baseline: { filled: 0, uploads: 0, required: 0, requiredCovered: 0, eligibleForDraft: 0 },
+    baseline: {
+      recognised: 0,
+      filled: 0,
+      uploads: 0,
+      required: 0,
+      requiredRecognised: 0,
+      requiredCovered: 0,
+      eligibleForDraft: 0,
+    },
     differences: [],
   };
   const boards = new Map();
-  forms.forEach(({ questions, location, ats }, form) => {
+  forms.forEach(({ questions, location, ats, title, name: listing }, form) => {
     if (!Array.isArray(questions) || !questions.length) return;
     stats.forms++;
     stats.fields += questions.length;
@@ -59,7 +72,8 @@ export function stress(forms, { shuffles = 0 } = {}) {
     const run = (qs) =>
       decide.page(qs, profile, {
         consents: true,
-        docs: { 'file.resume': true },
+        docs: applicant.docs,
+        planOpts: { title: title || listing },
         context: { today: new Date(2026, 9, 2), jobContext: true, jobLocation: location },
       });
     const original = run(questions);
@@ -86,10 +100,13 @@ export function stress(forms, { shuffles = 0 } = {}) {
     let remaining = 0;
     let needsManual = false;
     original.forEach((row, i) => {
+      // A known type can still lack the applicant's answer. Count recognition separately.
+      if (row.type) b.recognised++;
       if (row.action === 'fill') b.filled++;
       if (row.action === 'upload') b.uploads++;
       if (row.ai) b.eligibleForDraft++;
       if (questions[i].required) {
+        if (row.type) b.requiredRecognised++;
         required++;
         board.required++;
         if (row.action === 'fill' || row.action === 'upload') {
@@ -132,6 +149,7 @@ export function stress(forms, { shuffles = 0 } = {}) {
       }
     }
   });
+  if (prepared) stats.scenario = withFiles ? 'prepared-with-files' : 'prepared';
   return { ...stats, byBoard: Object.fromEntries(boards) };
 }
 
@@ -140,7 +158,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!path) throw new Error('Pass a saved survey-api report as the first argument.');
   const forms = JSON.parse(await readFile(path, 'utf8'));
   if (!Array.isArray(forms)) throw new Error('Expected the list of forms from survey-api.');
-  const result = stress(forms, { shuffles: Number(process.argv[3] ?? 0) });
+  const args = process.argv.slice(3);
+  const counts = args.filter((a) => !['--prepared', '--with-files'].includes(a));
+  if (counts.length > 1) throw new Error('Pass one shuffle count, optionally followed by --prepared and --with-files.');
+  const result = stress(forms, {
+    shuffles: Number(counts[0] ?? 0),
+    prepared: args.includes('--prepared'),
+    withFiles: args.includes('--with-files'),
+  });
   if (!result.checks) throw new Error('The report contained no option lists to test.');
   console.log(JSON.stringify(result, null, 2));
   if (result.differences.length) process.exitCode = 1;

@@ -95,7 +95,7 @@ test('N/A needs an explicit instruction and complete, numbered, adjacent rows in
       page(p, ds)
         .slice(offset, offset + 5)
         .map((r) => r.text),
-      ['N/A', 'N/A', undefined, 'N/A', 'N/A'],
+      ['N/A', 'N/A', 'No', 'N/A', 'N/A'],
     );
   for (const mutate of [
     (d) => {
@@ -125,7 +125,7 @@ test('N/A needs an explicit instruction and complete, numbered, adjacent rows in
     assert.ok(
       page(p, altered)
         .slice(11)
-        .every((r) => r.text !== 'N/A'),
+        .every((r) => r.text === undefined),
     );
   }
   p.experience = [fields.blankExperience()];
@@ -140,7 +140,7 @@ test('one imported job detail protects its entire row while other unused rows st
     assert.ok(rows.slice(11, 16).every((r) => r.text === undefined));
     assert.equal(rows[16].text, 'N/A');
     assert.equal(rows[17].text, undefined);
-    assert.equal(rows[18].text, undefined);
+    assert.equal(rows[18].text, 'No');
   }
   ds[12].required = false;
   ds[14].kind = 'date';
@@ -149,8 +149,28 @@ test('one imported job detail protects its entire row while other unused rows st
     page(p, ds)
       .slice(11, 16)
       .map((r) => r.text),
-    ['N/A', undefined, undefined, undefined, undefined],
+    ['N/A', undefined, 'No', undefined, undefined],
   );
+});
+
+test('a current-employer choice in an unused numbered slot prefers N/A and rejects ambiguous alternatives', () => {
+  const p = profile();
+  const ds = history();
+  const radio = ds[13];
+  radio.options = opts('No', 'Yes', 'Not applicable');
+  assert.equal(page(p, ds)[13].text, 'Not applicable');
+  radio.options = opts('Select...', 'No', 'Yes');
+  assert.deepEqual(page(p, ds)[13].picked, [1]);
+  radio.options[1].disabled = true;
+  assert.equal(page(p, ds)[13].text, undefined);
+  radio.options = opts('Yes', 'No, this is a former employer');
+  assert.equal(page(p, ds)[13].text, undefined);
+  radio.options = opts('Yes', 'No');
+  radio.required = false;
+  assert.equal(page(p, ds)[13].text, undefined);
+  radio.required = true;
+  radio.signals.label = 'Is this your current employer and can we contact them?';
+  assert.equal(page(p, ds)[13].text, undefined);
 });
 
 test('positive evidence for leadership and current university memberships stays scoped to the organisation', () => {

@@ -76,7 +76,7 @@
   // A bare "Please specify" / "If other, please tell us where": the box for the answer a list above didn't have.
   const SPECIFY =
     /^(please )?(specify|explain|state)\b|^(if )?other\b|\bselected other\b|^(please )?(tell us|let us know) (where|which|more)\b/;
-  const EMAIL_TYPES = new Set(['email', 'email.school', 'email.confirm', 'account.username']);
+  const EMAIL_TYPES = new Set(['email', 'email.school', 'email.alternate', 'email.confirm', 'account.username']);
   // Field types a lone checkbox can answer: "I am authorized to work in the US", "I have read the
   // privacy notice", or one option of a checklist ("London" under "Which offices…?").
   const CHECKBOX_TYPES = new Set([
@@ -360,7 +360,17 @@
       return { type: 'exp.employerPhone', part: null, score: 1, source: 'rule' };
     }
     const ac = fromAutocomplete(desc);
-    if (ac) return refine(ac, desc);
+    // Generic browser hints do not distinguish an alternate email or hometown from current contact details.
+    const specificContact =
+      /\b((alternate|alternative|secondary|additional|backup|second|other) e ?mail|home ?town)\b/.test(said);
+    if (
+      specificContact &&
+      /\b(references?|referees?|emergency|guardian|parent|friend|colleague|supervisor|manager|employer|recruiter|spouse|partner|child|beneficiary)\b/.test(
+        norm([s.section, s.group, s.label, s.aria, s.name, s.id].join(' ')),
+      )
+    )
+      return { type: 'referee', part: null, score: 1, source: 'section' };
+    if (ac && !specificContact) return refine(ac, desc);
 
     const signals = signalTexts(desc);
     // "Citizen or permanent resident of Cuba, Iran, North Korea, or Syria" among the options: a sanctions question,
@@ -393,6 +403,15 @@
     const byType = new Map();
     const ruledOut = new Set();
     let best = null;
+    // A receipt for the reference instructions sits immediately before the referee's own details.
+    // Only the explicit reading caption qualifies, and it still follows the acknowledgement setting.
+    if (
+      ['radio', 'select'].includes(desc.kind) &&
+      /^(please )?(provide|list|enter) (your )?(professional |personal )?references below$/.test(said) &&
+      desc.options?.length === 1 &&
+      norm(desc.options[0].text) === 'i have read this'
+    )
+      return { type: 'consent', part: null, score: 1, source: 'options' };
     // A referee's or another person's details from id/section (Dayforce's "References", "Emergency Contact"):
     // recognised, and left for you (never your own, nor the AI's guess). Field-level other-person scoping runs in plan().
     if (
@@ -1025,6 +1044,21 @@
   const UNUSED_JOBS =
     /\b(?:if you (?:have not had|have had fewer than|have fewer than|have less than)) (\d+|two|three|four|five) (?:employers|jobs)\b.{0,90}\b(?:write|enter|type|put) n a (?:for|in) (?:the )?(?:rest|remainder|remaining|unused)\b/;
 
+  // Only after the numbered block is verified. An unused slot cannot be the current employer.
+  // Prefer an explicit N/A to No, and never answer a different question or a qualified choice.
+  function unusedCurrentAnswer(box) {
+    if (
+      !['radio', 'select'].includes(box.kind) ||
+      !/^is this your current (employer|company|job|role|position)$/.test(norm(questionText(box)))
+    )
+      return null;
+    const choices = (box.options || []).filter((o) => !isPlaceholder(norm(o.text)));
+    const na = choices.find((o) => /^(n a|not applicable)$/.test(norm(o.text)));
+    if (na) return na.text;
+    const labels = choices.map((o) => norm(o.text));
+    return labels.length === 2 && labels.includes('yes') && labels.includes('no') ? 'No' : null;
+  }
+
   function markUnusedJobs(descs, results, profile, workFieldState) {
     const jobs = profile?.experience || [];
     if (!jobs.length || jobs.some((job) => !String(job?.company || '').trim())) return;
@@ -1046,9 +1080,13 @@
       for (let j = i; j < results.length; j++) {
         const r = results[j];
         const box = descs[j];
+        // A radio fieldset may repeat its own legend in place of the surrounding employment heading.
+        const heading = norm(box.signals?.section);
+        const ownLegend =
+          r?.type === 'exp.current' && box.kind === 'radio' && (!heading || heading === norm(questionText(box)));
         if (
           box.formIndex !== d.formIndex ||
-          norm(box.signals?.section) !== section ||
+          (heading !== section && !ownLegend) ||
           !r?.entry ||
           !r.type?.startsWith('exp.')
         )
@@ -1062,15 +1100,18 @@
         if (row < jobs.length) continue;
         const state = workFieldState ? workFieldState(j) : { writable: box.required };
         if (state.occupied) occupied.add(row);
-        if (
-          state.writable &&
+        if (!state.writable) continue;
+        if (r.type === 'exp.current') {
+          const answer = unusedCurrentAnswer(box);
+          if (answer) unused.push([r, answer]);
+        } else if (
           ['text', 'textarea'].includes(box.kind) &&
           (!box.inputType || /^(text|textarea)$/.test(box.inputType)) &&
           (!box.maxLength || box.maxLength >= 3)
         )
-          unused.push(r);
+          unused.push([r, 'N/A']);
       }
-      if (row + 1 === count) for (const r of unused) if (!occupied.has(r.index)) r.unusedJob = true;
+      if (row + 1 === count) for (const [r, answer] of unused) if (!occupied.has(r.index)) r.unusedJob = answer;
     });
   }
 
@@ -1416,13 +1457,22 @@
         r.type = 'phone.countryCode';
     });
 
-    // IMC asks for one preferred location followed by other places the applicant would consider.
-    // Link the second field to what the first actually holds, including a choice made by the applicant.
+    // Link adjacent preferences to what the first field actually holds, including a manual choice.
     results.forEach((r, i) => {
-      if (r?.type !== 'job.locations' || results[i - 1]?.type !== 'job.locations') return;
+      if (!['job.locations', 'job.departments'].includes(r?.type) || results[i - 1]?.type !== r.type) return;
       if (descs[i].formIndex !== descs[i - 1].formIndex || scopes[i] !== scopes[i - 1]) return;
       if (!LIST_KINDS.includes(descs[i - 1].kind) || descs[i - 1].multiple || descs[i - 1].kind === 'checkboxes')
         return;
+      if (r.type === 'job.departments') {
+        const second = norm(questionText(descs[i]));
+        if (
+          /\bsecond choice$/.test(second) &&
+          norm(questionText(descs[i - 1])) === second.replace(/second choice$/, 'first choice') &&
+          norm(descs[i].signals?.section) === norm(descs[i - 1].signals?.section)
+        )
+          Object.assign(r, { follows: i - 1, part: 'secondDepartment' });
+        return;
+      }
       if (
         /\b(other|additional|alternative) (\w+ ){0,2}(locations?|cities|offices?)\b/.test(norm(questionText(descs[i])))
       )
@@ -2122,6 +2172,7 @@
 
     const context = {
       formKind,
+      pageTitle,
       jobContext,
       checkoutContext,
       accountContext,
@@ -2432,14 +2483,17 @@
     if (m) return [+m[1], +m[2]];
     m =
       // "29 years and above" (Lloyds' age bands) too.
-      t.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?)?\s*(?:\+|or (?:more|over|older)|and (?:above|over|up|older)|plus)/) ||
-      t.match(/(?:more than|over|above|at least|greater than)\s*(\d+(?:\.\d+)?)/);
+      t.match(
+        /(\d+(?:\.\d+)?)\s*(?:years?|yrs?)?\s*(?:\+|or (?:more|over|older|higher|above)|and (?:above|over|up|older)|plus)/,
+      ) || t.match(/(?:more than|over|above|at least|greater than)\s*(\d+(?:\.\d+)?)/);
     if (m) return [+m[1], Infinity];
     m = t.match(/(?:>=|≥|=>)\s*(\d+(?:\.\d+)?)/);
     if (m) return [+m[1], Infinity];
     m = t.match(/>\s*(\d+(?:\.\d+)?)/);
     if (m) return [+m[1] + 1e-9, Infinity];
     m = t.match(/(?:<=|≤|=<)\s*(\d+(?:\.\d+)?)/);
+    if (m) return [0, +m[1]];
+    m = t.match(/(\d+(?:\.\d+)?)\s+or (?:below|lower|less)\b/);
     if (m) return [0, +m[1]];
     m = t.match(/(?:less than|under|below|fewer than|<)\s*(\d+(?:\.\d+)?)/);
     if (m) return [0, +m[1] - 1e-9];
@@ -2966,6 +3020,7 @@
     const offered = new Map();
     for (const o of optionList(options)) {
       const k = key(o.text);
+      if (v.exclude && key(v.exclude) === k) continue;
       if (k && !offered.has(k)) offered.set(k, o.i);
     }
     return [...new Set(v.items.map((item) => offered.get(key(item))).filter((i) => i != null))];
@@ -3150,6 +3205,23 @@
     );
   }
 
+  // Month ranges have their own units and strict endpoints. An absent or overlapping band needs review.
+  function experienceBand(opts, months) {
+    const hits = opts.filter((o) => {
+      const t = o.text.toLowerCase().replace(/[–—]/g, '-').replace(/\s+/g, ' ');
+      if (/^(no experience|none)$/.test(t)) return months === 0;
+      let m = t.match(/^(?:less than |under |<\s*)(\d+) months?$/);
+      if (m) return months < +m[1];
+      m = t.match(/^(\d+)\s*(?:-|to)\s*(\d+) months?$/);
+      if (m) return months >= +m[1] && months <= +m[2];
+      m = t.match(/^(\d+)(?:\s*\+ months?| months?\s*(?:\+|or more))$/);
+      if (m) return months >= +m[1];
+      m = t.match(/^(\d+) months?$/);
+      return m && months === +m[1];
+    });
+    return hits.length === 1 ? hits[0].i : -1;
+  }
+
   function matchOptionAs(options, v) {
     if (!v || !options || !options.length) return -1;
     if (v.skillList) return skillPicks(options, v)[0] ?? -1;
@@ -3164,6 +3236,7 @@
     const opts = optionList(options);
     if (!opts.length) return -1;
 
+    if (v.kind === 'languageMonths') return experienceBand(opts, v.months);
     if (v.kind === 'phoneCode') return bestPhoneCode(opts, v);
     // Addepar: “Yes, I already live in or near Edinburgh” alongside a promise to arrange your own move.
     // A willingness to relocate says nothing about paying for a move or doing it within a fixed time.
@@ -3323,8 +3396,19 @@
     }
 
     if (v.kind === 'number' && v.number != null) {
-      // A GPA is never in a band of marks ("Below 50%").
-      const r = bestRange(v.gpa ? opts.filter((o) => !marksOf([o]).length) : opts, v.number);
+      // Match GPA bands numerically. Fuzzy matching "3.8/4.0" against "3.0 - 3.4" shares digits but no grade.
+      if (v.gpa) {
+        const bands = [];
+        for (const o of opts) {
+          if (marksOf([o]).length) continue;
+          const scale = o.text.match(/\s*(?:out of|\/)\s*(\d+(?:\.\d+)?)\s*$/i);
+          if (scale && v.scale && +scale[1] !== v.scale) continue;
+          const text = scale ? o.text.slice(0, scale.index) : o.text;
+          bands.push({ i: o.i, text: text.replace(/^(above|over|more than|greater than)\s*/i, '>') });
+        }
+        return bestRange(bands, v.number);
+      }
+      const r = bestRange(opts, v.number);
       if (r >= 0) return r;
     }
 

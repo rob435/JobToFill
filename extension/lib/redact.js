@@ -194,6 +194,8 @@
       p.compliance && p.compliance.relativesDetails,
       p.compliance && p.compliance.governmentDetails,
       p.job && p.job.adjustments,
+      p.job && p.job.experienceNotes,
+      p.job && p.job.achievements,
       p.job && p.job.otherOffers,
     ]))
       add(literal(s), '[your text]', { long: true });
@@ -202,7 +204,7 @@
       add(literal(s), '[your text]', { long: true });
 
     // Your email and your university's.
-    for (const email of [clean(contact.email), clean(contact.schoolEmail)]) {
+    for (const email of [clean(contact.email), clean(contact.schoolEmail), clean(contact.alternateEmail)]) {
       if (!email.includes('@')) continue;
       add(`(?<![\\p{L}\\p{N}._%+-])${exact(email).replace('@', '(?:@|%40)')}${AFTER}`, '[email]', { strict: true });
       // "Signed in as ada.lovelace90": the part before the @ when it is distinctive enough.
@@ -263,6 +265,7 @@
         add([...new Set([secret, escapeHtml(secret)])].map(exact).join('|'), '[password]', { strict: true });
       }
     }
+    if (clean(personal.hometown).length >= 3) add(literal(clean(personal.hometown)), '[hometown]', { word: true });
     add(phonePattern(contact.phone, contact.phoneCountryCode), '[phone]', { strict: true });
     add(phonePattern(billing.phone, contact.phoneCountryCode), '[phone]', { strict: true });
     add(datePattern(personal.dob), '[date of birth]', { strict: true });

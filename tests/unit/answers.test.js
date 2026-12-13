@@ -8,6 +8,23 @@ const JTF = load();
 for (const f of ['ai', 'letter', 'answers']) require(path.join(__dirname, '..', '..', 'extension', 'lib', f + '.js'));
 const A = JTF.answers;
 
+test('exam choices require the applicant’s own testing history, even if the model infers a confident answer', () => {
+  const item = { id: 'sat', question: 'SAT Score', kind: 'select', options: ['Did not take', '1500 or above'] };
+  const reply = { answer: 'Did not take', basis: 'inferred' };
+  for (const own of [
+    'UK undergraduate.',
+    'I did not take the ACT.',
+    'I did not take the SAT in May.',
+    'My SAT score was 1500.',
+  ]) {
+    assert.ok(A.validate(reply, item, { own, mine: 'I did not take the SAT.' }).skip);
+  }
+  const own = 'I did not take the SAT.';
+  assert.equal(A.validate(reply, item, { own }).value, 'Did not take');
+  assert.ok(A.validate({ answer: '1500 or above' }, item, { own }).skip);
+  assert.ok(A.validate(reply, { ...item, question: 'ACT composite score' }, { own }).skip);
+});
+
 function profile() {
   const p = JTF.fields.createProfile('Test');
   Object.assign(p.personal, { firstName: 'Alex', lastName: 'Morgan', nationality: 'British' });

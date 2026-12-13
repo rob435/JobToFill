@@ -183,7 +183,7 @@ test('real forms: boxes that are yours to fill or leave, never the AI’s', () =
   assert.deepEqual(page.map(typeOf), [
     'contact.other',
     'contact.other',
-    'contact.other',
+    'email.alternate',
     'exp.supervisor',
     'edu.minor',
     'eeo.incomeSupport',

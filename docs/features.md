@@ -73,6 +73,7 @@ The complete feature spec: what JobToFill does on each kind of page, with the re
 
 ## Screening questions
 
+- **Reusable profile answers.** [Enter screening details once](settings.md#reuse-screening-answers-across-applications) to answer recurring questions about study plans, qualifications, work preferences and technical experience. The rules distinguish C, C++ and C#, match months to a single compatible range, and keep an omitted language separate from zero experience. Ranked departments follow your preference order among the choices the form offers.
 - **Work authorisation and sponsorship.** A person can have the right to work today and need sponsorship later. If a question asks about both, the answer must account for both. A missing fact or a choice that adds a promise the profile can’t support can leave the question blank.
 - **Fixed dates and other offices.** A placement starting on 10 May is too early for someone available from 28 June, even when the employer calls it a summer internship. A second list of other offices excludes the first choice and respects a stated maximum.
 - **Optional contact.** A privacy notice combined with joining a mailing list, future job alerts or optional CV retention stays with you. This also applies when automatic acknowledgements are on.

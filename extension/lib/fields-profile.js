@@ -14,6 +14,7 @@
       degree: '',
       field: '',
       gpa: '',
+      accredited: '',
       // UK degree class, expected or achieved: "2:1", "First"; "Distinction" or "Merit" for a master's.
       classification: '',
       location: '',
@@ -58,6 +59,7 @@
         firstName: '',
         middleName: '',
         lastName: '',
+        hometown: '',
         preferredName: '',
         pronouns: '',
         dob: '',
@@ -68,6 +70,7 @@
       },
       contact: {
         email: '',
+        alternateEmail: '',
         // A university or school address, for "Your primary college/university/school email".
         schoolEmail: '',
         phoneCountryCode: '',
@@ -101,6 +104,18 @@
       links: { linkedin: '', github: '', portfolio: '', website: '', twitter: '' },
       job: {
         yearsExperience: '',
+        experienceNotes: '',
+        languageMonths: '',
+        strongestLanguage: '',
+        interviewLanguage: '',
+        achievements: '',
+        placementType: '',
+        departments: '',
+        employmentType: '',
+        nightsWeekends: '',
+        satScore: '',
+        actScore: '',
+        furtherEducation: '',
         authorized: '',
         sponsorship: '',
         relocate: '',

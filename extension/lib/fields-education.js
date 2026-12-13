@@ -169,8 +169,8 @@
    * matches its spellings.
    */
   function gpaVal(text) {
-    const m = String(text || '').match(/^\s*(\d(?:\.\d+)?)\s*(?:\/\s*\d(?:\.\d+)?)?\s*$/);
-    if (m && !/:/.test(text)) return val(text, { kind: 'number', number: parseFloat(m[1]), gpa: true });
+    const m = String(text || '').match(/^\s*(\d(?:\.\d+)?)\s*(?:\/\s*(\d(?:\.\d+)?))?\s*$/);
+    if (m) return val(text, { kind: 'number', number: +m[1], gpa: true, scale: m[2] ? +m[2] : null });
     return classVal(text);
   }
 
@@ -197,6 +197,13 @@
    */
   function gpaFor(e, ctx, p) {
     const v = gpaAnswer(e, ctx, p);
+    // A supplied denominator applies to the score. Never silently use a 5-point GPA on a 4-point form.
+    if (v?.scale) {
+      const asked = (ctx.asked || ctx.question || '').match(
+        /\b(?:out of |on (?:an? )?)(\d+(?:\.\d+)?)\b|\b(\d+(?:\.\d+)?)[ -](?:point|scale)\b/i,
+      );
+      if (asked && +(asked[1] || asked[2]) !== v.scale) return null;
+    }
     // A GPA list for a grade that is no GPA (a 2:1, a 68%): its "My university does not use GPA" or "N/A", never a
     // band; a list that names your grade ("…or degree class") still gets it.
     const graded = !U.isBlank(e.gpa) || !U.isBlank(e.classification);
@@ -215,6 +222,13 @@
   function gpaAnswer(e, ctx, p) {
     const q = ctx.question || '';
     const help = ctx.help || '';
+    if (
+      LONG_TEXT.includes(ctx.kind) &&
+      /\bdegree classifications? (uk|united kingdom)\b/.test(q) &&
+      !U.isBlank(e.classification) &&
+      entryCountry(e, p)?.iso2 === 'GB'
+    )
+      return classFor(e, ctx, p);
     const ownSystem = OWN_SYSTEM.test(q) || OWN_SYSTEM.test(help);
     const scaled = NUMERIC_GPA.test(q) || (/\b(gpa|grade point)\b/.test(help) && NUMERIC_GPA.test(help));
     const numeric = ctx.kind === 'number' || (scaled && !ownSystem);
@@ -471,6 +485,111 @@
     return (p.education || [])
       .filter((entry) => entryLevels(entry).some((level) => ['bachelor', 'master', 'doctorate'].includes(level)))
       .map((entry) => ({ entry, ...studyPeriod(entry, ctx.today) }));
+  }
+
+  function activeCourse(p, ctx) {
+    const courses = degreeCourses(p, ctx).filter((c) => c.active);
+    return courses.length === 1 ? courses[0].entry : null;
+  }
+
+  // A degree name or a university's reputation cannot establish its accreditation.
+  function degreeEnrolment(p, ctx) {
+    if (!/\bundergraduate or graduate (degree )?program(me)?$/.test(ctx.question || ''))
+      return enrolment(p, ctx.today, ctx.question);
+    const course = activeCourse(p, ctx);
+    if (!course) return null;
+    if (!/\baccredited\b/.test(ctx.question)) return val('Yes');
+    return ['Yes', 'No'].includes(course.accredited) ? val(course.accredited) : null;
+  }
+
+  // One question asks for enrolment, course, school and the expected graduation month all together.
+  function enrolmentSummary(p, ctx) {
+    const e = activeCourse(p, ctx);
+    const end = e && U.parseDate(e.endDate);
+    if (!e?.school || !end?.month || (/\baccredited\b/.test(ctx.question) && e.accredited !== 'Yes')) return null;
+    const program = [e.degree, e.field].filter(Boolean).join(' in ');
+    const month = U.monthName(end.month).replace(/^./, (c) => c.toUpperCase());
+    return val(`Yes. ${program} at ${e.school}, expected graduation in ${month} ${end.year}.`, { canonical: null });
+  }
+
+  // A joint location question requires the current course and home to agree.
+  function studyRegion(p, ctx) {
+    const e = activeCourse(p, ctx);
+    const country = e && entryCountry(e, p);
+    const home = JTF.geo.findCountry(p.address?.country);
+    return home && country?.iso2 === home[0] ? country : null;
+  }
+
+  // A current enrolment by itself says nothing about returning after a placement. A course finishing
+  // before the earliest available internship start cannot continue through that internship.
+  function returnToStudy(p, ctx) {
+    const e = activeCourse(p, ctx);
+    const end = e && U.parseDate(e.endDate);
+    const start = U.parseDate(p.job?.startDate);
+    const title = U.normalize(ctx.pageTitle || '');
+    const years = [...new Set(title.match(/\b20\d\d\b/g))];
+    if (
+      !end?.month ||
+      !start?.month ||
+      years.length !== 1 ||
+      +years[0] !== start.year ||
+      !/\bintern(ship)?s?\b/.test(title) ||
+      degreeCourses(p, ctx).some((c) => c.start > c.nowM) ||
+      p.job?.furtherEducation !== 'No'
+    )
+      return null;
+    if (end.year < start.year || (end.year === start.year && end.month < start.month)) return val('No');
+    // Finishing and starting in the same month requires both exact days.
+    if (end.year === start.year && end.month === start.month && end.day && start.day && end.day < start.day)
+      return val('No');
+    return null;
+  }
+
+  function furtherEducation(p) {
+    const plan = p.job?.furtherEducation;
+    const text = {
+      No: 'No',
+      Considering: 'I am considering further education after my current program',
+      Committed: 'I have committed to another degree after my current program',
+    }[plan];
+    return text
+      ? val(text, { candidates: [text, plan, plan === 'No' ? 'No' : 'Yes'], canonical: null, avoid: /.*/ })
+      : null;
+  }
+
+  // SAT totals can occur twice in one list, once on each scale. Never match just their shared digits,
+  // or treat missing marks as evidence that the applicant did not take the exam.
+  function testScore(exam) {
+    return {
+      label: `${exam} score`,
+      get(p, ctx) {
+        const raw = String(p.job?.[exam.toLowerCase() + 'Score'] || '').trim();
+        if (!raw) return null;
+        if (U.normalize(raw) === 'did not take') {
+          if (ctx.kind === 'number') return null;
+          return val('Did not take', {
+            candidates: ['Did not take', 'Did not take/Do not recall', 'Not taken'],
+            canonical: null,
+            avoid: /.*/,
+          });
+        }
+        const score = raw.match(/^(\d{1,4})(?:\s*(?:\/|out of)\s*(\d+))?$/i);
+        if (!score) return null;
+        const n = +score[1];
+        const scale = +score[2] || (exam === 'SAT' ? 1600 : 36);
+        const asked = (ctx.question || '').match(/out of (\d+)$/);
+        if (asked && +asked[1] !== scale) return null;
+        if (
+          exam === 'SAT'
+            ? ![1600, 2400].includes(scale) || n % 10 || n < scale / 4 || n > scale
+            : scale !== 36 || n < 1 || n > 36
+        )
+          return null;
+        // A bare total is safe as an option caption, never as the hidden value of a different scale.
+        const candidates = [`${n} out of ${scale}`, `${n}/${scale}`];
+        return val(String(n), { candidates, named: new RegExp(`^${n}$`), canonical: null, avoid: /.*/ });
+      },
+    };
   }
 
   function studyStatus(p, ctx) {
@@ -867,6 +986,7 @@
    * for a UK class), and the AI never converts one grade into another.
    */
   function gradeHeld(type, p, ctx) {
+    if (type === 'edu.satScore' || type === 'edu.actScore') return !U.isBlank(p?.job?.[type.slice(4)]);
     if (!GRADE_TYPES.has(type) || !p) return false;
     const { e, level } = entryAt(p, 'education', ctx || {});
     if (!e || (U.isBlank(e.gpa) && U.isBlank(e.classification))) return false;
@@ -881,8 +1001,18 @@
   function leftEmpty(type, p, ctx) {
     const q = (ctx && ctx.question) || '';
     if (type === 'edu.equivalent') return qualsOf(q).some((x) => heldQuals(p).includes(x));
+    // A school name cannot establish accreditation and a model cannot make plans for the applicant.
+    if (type === 'edu.returnToStudy' || type === 'edu.furtherEducation') return true;
+    if ((type === 'edu.enrolled' || type === 'edu.enrolmentSummary') && /\baccredited\b/.test(q)) return true;
     // Northern Ireland's community background is yours to give, wherever you are applying.
     if (type === 'eeo.community') return true;
+    // Never substitute the primary email or guess facts and preferences the applicant hasn't given.
+    if (
+      /^(email\.alternate|job\.(languageMonths|strongestLanguage|interviewLanguage|departments|employmentType|placementType|nightsWeekends|tradingInternship|relatedExperience))$/.test(
+        type,
+      )
+    )
+      return true;
     // Delivery instructions / order notes are optional: leave blank without flagging missing when unset.
     if (type === 'address.deliveryInstructions') return true;
     // A block of the form's education or job entries past those your profile lists (the second and third that iCIMS
@@ -1092,6 +1222,11 @@
         if (kind === 'degree') {
           // "What degree course are you studying?" in a text box wants "BSc in Mathematics", not just "BSc".
           const q = ctx.question || '';
+          if (q === 'degree or certification earned') {
+            const period = studyPeriod(e, ctx.today);
+            if (!e.degree || period.end == null || period.start > period.nowM) return null;
+            return val(period.end >= period.nowM ? `${e.degree} (in progress)` : e.degree);
+          }
           const withSubject =
             LONG_TEXT.includes(ctx.kind) &&
             !U.isBlank(e.degree) &&
@@ -1276,7 +1411,13 @@
         return studyYear(p, new Date(Math.floor(m / 12), m % 12, 15));
       },
     },
-    'edu.enrolled': { label: 'Currently enrolled', get: (p, ctx) => enrolment(p, ctx.today, ctx.question) },
+    'edu.enrolled': { label: 'Currently enrolled', get: degreeEnrolment },
+    'edu.enrolmentSummary': { label: 'Current degree and expected graduation', get: enrolmentSummary, derived: true },
+    'edu.studyRegion': { label: 'Region of residence and study', get: studyRegion, derived: true },
+    'edu.returnToStudy': { label: 'Enrolment through the internship', get: returnToStudy, derived: true },
+    'edu.furtherEducation': { label: 'Further education plans', get: furtherEducation },
+    'edu.satScore': testScore('SAT'),
+    'edu.actScore': testScore('ACT'),
     'edu.studyStatus': { label: 'Higher education status', get: studyStatus, derived: true },
     'edu.awardsAtGraduation': {
       label: 'Degrees by graduation',
@@ -1334,6 +1475,7 @@
     eduLevelOf,
     entryLevels,
     gradeHeld,
+    jobPeriod,
     leftEmpty,
     levelsOf,
     qualsOf,

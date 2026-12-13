@@ -4529,7 +4529,7 @@ test('niche-form dry runs: opt-ins left alone, one-box addresses, "Known As", a 
   assert.notEqual(typeOf('Email address without domain', 'text'), 'email');
   for (const q of ['Email address without domain', 'Referrer’s email', 'Manager email', 'Emergency contact email'])
     assert.equal(typeOf(q, 'email'), null, q);
-  assert.equal(typeOf('Alternate email', 'email'), null);
+  assert.equal(typeOf('Alternate email', 'email'), 'email.alternate');
   assert.equal(typeOf('Email address', 'email'), 'email');
   assert.equal(typeOf('E-mail (your hiring manager will contact you here)', 'email'), 'email');
   // Aurora, BBB, FDM, Isio, Capgemini, Appian, Menzies.

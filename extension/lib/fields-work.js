@@ -314,6 +314,8 @@
     if (v?.canonical !== 'yes') return v;
     const q = ctx.question || '';
     if (
+      JTF.matcher.relocationCommitment(q) ||
+      /\b(nights?|weekends?|saturdays?|sundays?|overtime|shifts?|without (an? )?accommodations?)\b/.test(q) ||
       /\b(return(ing)? to (school|college|university|studies|the program)|remain enrolled|go back to school)\b/.test(q)
     )
       return null;
@@ -325,7 +327,7 @@
   }
 
   const ONSITE_DAYS =
-    /\b(\d|two|three|four|five) days (a|per|each) week\b|\bon ?site\b|\bin person\b|\bfull ?time in\b|\b(able|available) to work (in|at)\b.*\boffice\b/;
+    /\b(\d|two|three|four|five) days (a|per|each) week\b|\banchor days\b|\bon ?site\b|\bin person\b|\bfull ?time in\b|\b(able|available) to work (in|at)\b.*\boffice\b/;
 
   /**
    * "Would you be willing to be based in our London office?": yes where you live, else your relocation answer; with
@@ -337,6 +339,7 @@
     const cities = places.filter((place) => place.type === 'metro');
     if (/\b(designated|specified|listed) office location\b/.test(ctx.question || '') && cities.length !== 1)
       return null;
+    if (/\banchor days\b/.test(ctx.question || '') && !cities.length) return null;
     const here = livesIn(p, cities.length ? cities : places);
     const move = canon(p.job.relocate);
     let ok = here === true || move === 'yes' ? 'yes' : here === false && move === 'no' ? 'no' : null;
@@ -345,7 +348,17 @@
       if (onsite === 'no') ok = 'no';
       else if (onsite !== 'yes' && ok === 'yes') ok = null;
     }
-    return ok ? workPattern(p, ctx, ok === 'yes' ? 'Yes' : 'No') : null;
+    const answer = ok ? workPattern(p, ctx, ok === 'yes' ? 'Yes' : 'No') : null;
+    // A nearby office, assisted relocation and remote work are different commitments. Only the first is
+    // established by a matching metro area and willingness to work on site.
+    const options = optionTexts(ctx);
+    const hub = options.findIndex((t) => /^i am located near (an?|the) office hub$/.test(t));
+    if (hub >= 0 || options.some((t) => /\b(relocation with assistance|remote only)\b/.test(t))) {
+      if (hub < 0 || answer?.canonical !== 'yes' || canon(p.job.onsite) !== 'yes' || !cities.length || !here)
+        return null;
+      return val(ctx.options[hub].text || String(ctx.options[hub]), { canonical: null });
+    }
+    return answer;
   }
 
   // A local applicant can meet “based here or willing to relocate?” without moving. Keep that fact separate
@@ -437,6 +450,87 @@
     return source ? REFERRED.test(source) : null;
   }
 
+  // A total internship count cannot answer a question restricted to a type of firm or the field of this opening.
+  // Negative answers require an explicit statement. Leave contradictory or incomplete evidence for review.
+  function roleEvidence(p, ctx, matches, positive, negative) {
+    for (const e of p.experience || []) {
+      if (!matches(U.normalize(e.title))) continue;
+      if (negative) return null;
+      const { start, end, nowM } = P.jobPeriod(e, ctx.today);
+      if (e.company?.trim() && !e.current && start != null && end != null && start <= end && end < nowM)
+        positive = true;
+    }
+    if (positive === negative) return null;
+    // "No, I have never worked" goes beyond "No" to an internship in a particular field.
+    const answer = positive ? 'Yes' : 'No';
+    return optionTexts(ctx).includes(U.normalize(answer)) ? val(answer, { canonical: null }) : null;
+  }
+
+  // Use whole statements only. "I have no experience ... yet, but ..." needs a person to interpret it.
+  const statements = (p) =>
+    [p.job?.experienceNotes, p.summary]
+      .join('\n')
+      .split(/[.!?;\n]/)
+      .map((s) => U.normalize(s));
+
+  function tradingInternship(p, ctx) {
+    const facts = statements(p);
+    const positive = facts.some((s) => /^i ((have|ve) )?interned at a (prop|proprietary) trading firm$/.test(s));
+    const negative = facts.some((s) =>
+      /^i ((have|ve) )?never interned at a (prop|proprietary) trading firm$|^(i have )?no (prop|proprietary) trading internship experience$/.test(
+        s,
+      ),
+    );
+    return roleEvidence(
+      p,
+      ctx,
+      (t) => /^(summer |winter )?(prop|proprietary) trading (summer |winter )?intern(ship)?$/.test(t),
+      positive,
+      negative,
+    );
+  }
+
+  // Only compare an unambiguous role in the posting with the same discipline in a completed role.
+  const DISCIPLINES =
+    /\b(software engineer(?:ing)?|information security|cyber ?security|data scien(?:ce|tist)|quantitative research|equity research|investment banking)\b/g;
+  function discipline(title) {
+    const names = U.normalize(title).match(DISCIPLINES);
+    if (names?.length !== 1) return null;
+    return names[0]
+      .replace(/^software engineer$/, 'software engineering')
+      .replace(/^data scientist$/, 'data science')
+      .replace(/^cyber security$/, 'cybersecurity');
+  }
+
+  function relatedExperience(p, ctx) {
+    const target = discipline(ctx.pageTitle);
+    if (!target || /\b(recruiter|recruitment|sales|marketing)\b/.test(U.normalize(ctx.pageTitle))) return null;
+    const facts = statements(p);
+    const positive = facts.some((s) => {
+      const completed = s.match(/^i ((have|ve) )?completed an? (.+) (internship|apprenticeship)$/);
+      return completed && completed[3] === target && ctx.question.includes(completed[4]);
+    });
+    const negative = facts.some((s) => {
+      const stated = s.match(/^(?:i have )?no (.+?) (?:work |professional )?experience$/);
+      return stated && stated[1].split(/ (?:and|or) /).includes(target);
+    });
+    const comparable = /\bcomparable work experience\b/.test(ctx.question);
+    return roleEvidence(
+      p,
+      ctx,
+      (title) => {
+        if (discipline(title) !== target) return false;
+        const rest = title.replace(DISCIPLINES, '').trim().replace(/\s+/g, ' ');
+        if (/^(summer |winter )?((analyst|engineer|researcher) )?(summer |winter )?intern(ship)?$/.test(rest))
+          return true;
+        if (/\bapprenticeship\b/.test(ctx.question) && /^(\w+ )?apprentice(ship)?$/.test(rest)) return true;
+        return comparable && /^(engineer|analyst|researcher)?$/.test(rest);
+      },
+      positive,
+      negative,
+    );
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
     // "Are you a US citizen (or lawful permanent resident)?": yes from your nationality; no when the
@@ -491,7 +585,18 @@
     'location.commute': {
       label: 'Can commute to the office',
       get(p, ctx) {
-        const near = livesIn(p, placesAsked(ctx), true);
+        // A metro area alone cannot establish an exact travel time or distance.
+        if (/\b(minutes?|mins?|hours?|hrs?|miles?|kilomet(er|re)s?|km)\b/.test(ctx.question || '')) return null;
+        const places = placesAsked(ctx);
+        // In "Houston, Texas" the state qualifies the city. A separate region without a known
+        // city (possibly another office) still leaves the journey uncertain.
+        const cities = places.filter((place) => place.type === 'metro');
+        const destinations = places.filter(
+          (place) =>
+            place.type === 'metro' ||
+            !cities.some((city) => city.country === place.country && (!place.region || city.region === place.region)),
+        );
+        const near = livesIn(p, destinations, true);
         return near == null ? null : val(near ? 'Yes' : 'No');
       },
     },
@@ -505,6 +610,24 @@
     'job.relocate': { label: 'Willing to relocate', path: 'job.relocate', get: relocation },
     'job.over18': simple('Over 18', 'job.over18'),
     'job.salary': simple('Salary expectation', 'job.salary', numberVal),
+    'job.tradingInternship': {
+      label: 'Internship at a proprietary trading firm',
+      get: tradingInternship,
+      derived: true,
+    },
+    'job.relatedExperience': { label: 'Completed experience in the field', get: relatedExperience, derived: true },
+    'job.employmentObligations': {
+      label: 'Notice period and non-compete',
+      derived: true,
+      get(p) {
+        const period = String(p.job.noticePeriod || '').trim();
+        const restriction = String(p.job.nonCompete || '').trim();
+        if (!period || !restriction) return null;
+        if (noticeVal(period)?.weeks === 0 && /^(no|none)$/.test(U.normalize(restriction)))
+          return val('I have no notice period or non-compete agreement.');
+        return val(`Notice period: ${period}. Non-compete: ${restriction}`);
+      },
+    },
     'job.noticePeriod': simple('Notice period', 'job.noticePeriod', noticeVal),
     'job.nonCompete': {
       label: 'Non-compete / notice period',

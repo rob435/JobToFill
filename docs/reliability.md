@@ -35,6 +35,10 @@ Use a JSON report produced by the [public form survey](development.md#surveying-
 node tests/live/stress.mjs /path/to/survey.json
 # Repeat with 50 additional seeded orderings of each list.
 node tests/live/stress.mjs /path/to/survey.json 50
+# Run the same questions for the second fictional applicant with a CV.
+node tests/live/stress.mjs /path/to/survey.json 50 --prepared
+# Also make a cover letter and transcript available to that applicant.
+node tests/live/stress.mjs /path/to/survey.json 50 --prepared --with-files
 ```
 
 The [replay](../tests/live/stress.mjs) uses the fictional survey profile and a fixed date of 2 October 2026. It runs whole pages through the decision engine. It reverses each list, rotates it, inserts a disabled prompt, adds disabled duplicates, and finally disables every option. The first four runs compare the chosen labels and values irrespective of their position. Every run checks for a disabled choice. The command exits unsuccessfully if it finds a difference or has no lists to test. The report gives zero-based form and field positions so you can inspect the original without copying personal answers into logs.
@@ -43,33 +47,38 @@ On 11 December 2026 the [saved sample](form-research.md) had 840 such lists acro
 
 ## How much of a form did the rules handle?
 
-For the same 99 applications, the replay counted what the full page rules would do before changing the lists. The fictional profile had a CV available, acknowledgements switched on and no model. It had no letter or transcript. Uploads here mean a matching file was available. The test never sends a file.
+The [13 December replay](form-research.md#reusing-screening-answers) held all 1,429 required fields on the same 99 readable applications fixed. The 41 links that yielded no questions remain outside the sample. Each run used the posting title and location, the same date and automatic acknowledgements. An answer counts only when the rules propose a value or the applicant has the requested file. No model ran and no file or application was sent.
 
-| Measure                                                            |                 Result |
-| ------------------------------------------------------------------ | ---------------------: |
-| All fields in readable forms                                       |                  1,982 |
-| Text and choices answered by rules                                 |                  1,436 |
-| Proposed CV uploads                                                |                     99 |
-| Required fields covered, including proposed uploads                | 1,191 of 1,429 (83.3%) |
-| Required fields left for review or a draft                         |                    238 |
-| Fields eligible for a draft across required and optional questions |                    246 |
+| Measure                                         | Original profile, CV | Expanded profile, CV | Expanded profile, CV, letter and transcript |
+| ----------------------------------------------- | -------------------: | -------------------: | ------------------------------------------: |
+| Required fields covered                         |       1,201 (84.04%) |       1,287 (90.06%) |                              1,301 (91.04%) |
+| Required fields left                            |                  228 |                  142 |                                         128 |
+| Of those, possible drafts                       |                  112 |                   97 |                                          97 |
+| Of those, manual input                          |                  116 |                   45 |                                          31 |
+| Text and choice answers across all 1,982 fields |                1,446 |                1,533 |                                       1,533 |
+| Proposed uploads across all fields              |                   99 |                   99 |                                         162 |
 
-The [work history and screening audit](form-research.md#work-history-and-screening-audit) added 37 required answers. One employer’s instructions for unused jobs account for 24 of them. The [field recognition replay](form-research.md#field-recognition-and-dry-runs) added eight more with acknowledgements enabled. Across the 99 forms, 166 remaining required questions were eligible for drafting and 72 were left for the applicant. The latter include requests for files the fictional profile lacks, incompatible grade scales, salary questions and references.
+Compared with the [earlier 1,191 required answers](form-research.md#field-recognition-and-dry-runs), the original applicant gained ten from the rules. Switching to the second applicant with more complete information added 86. Making two more documents available covered another 14 required fields. A possible draft can still be withheld, declined or incorrect. It contributes nothing to coverage.
 
 ### Forms with all required questions covered
 
-A form counts as covered only if every recorded required field has an answer or a proposed upload. “Drafts left” means every gap is eligible for a draft. The model could decline or fail to answer it. “Manual input” includes any form with at least one required field that needs the applicant. Unreadable pages and forms without recorded requirements are excluded.
+A form counts as covered only when every recorded required field has an answer or a proposed upload. “Only drafts left” means every remaining required field was eligible for drafting. “Manual input” includes any form with at least one gap that requires the applicant.
 
-| Board      | Forms | Required fields covered | All covered | Only drafts left | Manual input |
-| ---------- | ----: | ----------------------: | ----------: | ---------------: | -----------: |
-| Greenhouse |    69 |              857 of 993 |          16 |               23 |           30 |
-| Ashby      |    17 |              143 of 180 |           4 |                7 |            6 |
-| Lever      |    13 |              191 of 256 |           1 |                8 |            4 |
-| Total      |    99 |          1,191 of 1,429 |          21 |               38 |           40 |
+| Applicant and files                 | Forms | All covered | Only drafts left | Manual input |
+| ----------------------------------- | ----: | ----------: | ---------------: | -----------: |
+| Original, CV                        |    99 |          22 |               18 |           59 |
+| Expanded, CV                        |    99 |          43 |               28 |           28 |
+| Expanded, CV, letter and transcript |    99 |          49 |               32 |           18 |
 
-Both audits reduced the work left on partly filled applications. The number of forms with all required fields covered stayed at 21.
+The gains varied across the three boards. Each cell below counts covered required fields for that board.
 
-The [survey report](form-research.md) now uses the same page decisions, including the answers to earlier questions. Its default run counts file slots separately and leaves acknowledgements for review. On the saved sample that gives 1,378 proposed answers, 162 file slots and 59 acknowledgements. These are simulations. Employer acceptance and interview outcomes remain unknown.
+| Board      | Forms | Required | Original, CV | Expanded, CV | Expanded, all three files |
+| ---------- | ----: | -------: | -----------: | -----------: | ------------------------: |
+| Greenhouse |    69 |      993 |          861 |          929 |                       941 |
+| Ashby      |    17 |      180 |          144 |          153 |                       154 |
+| Lever      |    13 |      256 |          196 |          205 |                       206 |
+
+The [survey report](form-research.md) has a separate default view. It counts file slots separately and leaves acknowledgements for review. For the original applicant this gives 1,387 proposed answers, 162 file slots and 60 acknowledgements.
 
 ## What can still change
 

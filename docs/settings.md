@@ -21,6 +21,14 @@ Settings saves your profile as you type. A temporary write failure gets two auto
 
 A question left on “— don’t fill —” is left for you to answer each time.
 
+### Reuse screening answers across applications
+
+- Under _Personal & contact_, enter a hometown and an alternate email if you want to use them. Each has its own box, separate from your current city and primary email.
+- Under _Education_, record accreditation for the relevant programme. Enter a GPA and its scale only if you have one. There is a separate box for a UK degree classification.
+- Under _Work eligibility & preferences_ › _Study and work plans_, enter exam results, further study plans, preferred departments, placement type, desired employment and availability for nights and weekends. Include the SAT scale, for example `1460/1600` or `2100/2400`. Enter `Did not take` only if true. List departments in preference order, separated by commas.
+- Under _Skills & writing_ › _Technical experience_, give your strongest and preferred interview languages separately. Enter one programming language and a whole number of months per line, such as `Python: 18` or `C++: 0`. An omitted language stays unanswered. Use separate sentences in the experience notes for facts about previous roles.
+- Under _Skills & writing_ › _Text_, save your own answer about two accomplishments if you want the extension to reuse that wording. Check it against any employer-specific instructions before submitting.
+
 ## Settings › _Settings_
 
 | Setting                                       | Default     | What it does                                                                                                                                                                                                                                        |
