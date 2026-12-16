@@ -234,6 +234,40 @@
         });
       document.body.append(consent);
     }
+    // ?privacy: the application's own data-privacy consent over the form (no cookies in it): the person's to answer.
+    if (location.search.includes('privacy')) {
+      const ask = document.createElement('div');
+      ask.innerHTML =
+        '<div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>' +
+        '<div role="dialog" aria-modal="true" aria-label="Data Privacy Consent Statement" style="position:fixed;left:0;right:0;top:30%;background:#fff;padding:16px">' +
+        '<p>Data Privacy Consent Statement. To apply, Arena Investors needs your consent to process your personal data for recruiting purposes. If you decline, you cannot continue with this application.</p>' +
+        '<button type="button" id="privacy-decline">Decline all</button> <button type="button" id="privacy-accept">Accept</button></div>';
+      for (const [id, answer] of [['privacy-decline', 'declined'], ['privacy-accept', 'accepted']])
+        ask.querySelector('#' + id).addEventListener('click', () => {
+          window.privacyAnswer = answer;
+          ask.remove();
+        });
+      document.body.append(ask);
+    }
+    // ?cookieform: a cookie banner drawn inside the application's form, its buttons without a type (so they submit it).
+    if (location.search.includes('cookieform')) {
+      const banner = document.createElement('div');
+      banner.innerHTML =
+        '<div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>' +
+        '<div style="position:fixed;left:0;right:0;bottom:0;background:#fff;padding:16px">We use cookies to improve your experience. ' +
+        '<button id="form-accept">Accept all</button> <button id="form-reject">Reject all</button></div>';
+      form.append(banner);
+    }
+    // ?stickysave: a "Save" bar fixed over the foot of the page that sends the form, with the entry sections moved to
+    // the foot, so each editor's "Update" stands under it.
+    if (location.search.includes('stickysave')) {
+      form.append(document.querySelector('[data-ui="education"]'), document.querySelector('[data-ui="experience"]'));
+      const bar = document.createElement('div');
+      bar.style.cssText = 'position:fixed;left:0;bottom:0;width:420px;height:110px;background:#eee';
+      bar.innerHTML = '<button type="submit" style="width:100%;height:100%">Save</button>';
+      form.append(bar);
+      document.getElementById('state').style.display = 'none';
+    }
     show();
   </script>
 </body>

@@ -415,7 +415,7 @@ test('declinesCookies: only a cookie banner\u2019s own way to turn the cookies d
     'Only essential cookies',
     'Use only necessary cookies',
     'Allow only necessary',
-    'Refuse',
+    'Refuse all',
   ])
     assert.ok(accounts.declinesCookies(t), t);
   for (const t of [
@@ -429,6 +429,10 @@ test('declinesCookies: only a cookie banner\u2019s own way to turn the cookies d
     'Submit application',
     'Decline offer',
     'Continue',
+    'Decline',
+    'Reject',
+    'Refuse',
+    'Deny',
   ])
     assert.ok(!accounts.declinesCookies(t), t);
 });

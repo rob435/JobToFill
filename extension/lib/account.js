@@ -113,9 +113,10 @@
   }
 
   // A cookie banner's own way to turn the cookies down ("Decline all", "Reject all", "Reject optional cookies",
-  // "Necessary cookies only", "Only essential"): never what takes them ("Accept all", "Allow all"), nor anything else.
+  // "Necessary cookies only", "Only essential"): never what takes them ("Accept all", "Allow all"), nor a bare
+  // "Decline" or "Reject", which may answer something else.
   const DECLINE_COOKIES =
-    /^(?:decline|reject|refuse|deny)(?: all)?(?: (?:optional|non ?essential|additional|unnecessary|marketing|analytics|tracking))?(?: cookies)?$|^(?:use |allow )?only (?:strictly )?(?:necessary|essential|required)(?: cookies)?$|^(?:strictly )?(?:necessary|essential|required)(?: cookies)? only$/;
+    /^(?:decline|reject|refuse|deny)(?=(?: all| optional| non ?essential| additional| unnecessary| marketing| analytics| tracking| cookies)+$)(?: all)?(?: (?:optional|non ?essential|additional|unnecessary|marketing|analytics|tracking))?(?: cookies)?$|^(?:use |allow )?only (?:strictly )?(?:necessary|essential|required)(?: cookies)?$|^(?:strictly )?(?:necessary|essential|required)(?: cookies)? only$/;
 
   /** Is this a cookie banner's own "Decline all", pressed only when the banner covers a press the flow makes? */
   const declinesCookies = (text) => DECLINE_COOKIES.test(norm(text).slice(0, 60));

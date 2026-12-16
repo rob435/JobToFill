@@ -672,14 +672,19 @@
     return { ok: true };
   }
 
-  // What a cookie banner says about itself.
-  const COOKIE_WORDS = /\bcookies?\b|\bconsent\b/i;
+  // What a cookie banner says about itself: cookies, never "consent" alone (an application's own data-privacy consent,
+  // SuccessFactors' "Data Privacy Consent Statement", is the person's to answer).
+  const COOKIE_WORDS = /\bcookies?\b/i;
+  // What a cookie banner also offers: a way to take the cookies.
+  const TAKES_COOKIES = /^(accept|allow|agree)\b/;
   // Boxes a cookie banner never holds: the application's own.
   const FORM_BOXES = 'textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])';
 
   /**
    * The "Decline all" ("Reject all", "Necessary cookies only") of a cookie banner showing over the page, a dialog or
-   * a fixed box that talks of cookies and holds none of the form's boxes: { el, text } or null. Never its "Accept".
+   * a fixed box that talks of cookies, offers to take them too and holds none of the form's boxes: { el, text } or
+   * null. Never its "Accept", and never a button that would send a form (a banner drawn inside the application's
+   * form, whose "Reject all" has no type) or runs a postback link.
    */
   function cookieDecline() {
     const fixed = queryAllDeep(document, 'div, section, aside, footer, form').filter((el) => {
@@ -688,7 +693,14 @@
     });
     for (const box of [...shownDialogs(), ...fixed]) {
       if (!COOKIE_WORDS.test(dom().textOf(box).slice(0, 1500)) || queryAllDeep(box, FORM_BOXES).some(shown)) continue;
-      const decline = controls(box).find((c) => A().declinesCookies(c.text));
+      const own = controls(box);
+      if (!own.some((c) => TAKES_COOKIES.test(U.normalize(c.text)))) continue;
+      const decline = own.find(
+        (c) =>
+          A().declinesCookies(c.text) &&
+          !c.el.matches('a[href^="javascript:" i]') &&
+          (c.el.matches(PLAIN_BUTTON) || !closestAcrossShadow(c.el, 'form')),
+      );
       if (decline) return decline;
     }
     return null;
@@ -978,6 +990,8 @@
     return queryAllDeep(root, `${SECTION_HEADING}, ${SECTION_LABEL}`).filter((el) => {
       if (el.textContent.length > 80 || !re.test(unmarked(el.textContent))) return false;
       if (!el.matches(SECTION_HEADING)) {
+        // A saved entry's own words (Workable's card: a job whose Industry is "Education") title nothing.
+        if (closestAcrossShadow(el, `${ENTRY_ITEM}, dl, dd, dt`)) return false;
         const own = el.localName === 'label' ? !el.control && !el.htmlFor : true;
         if (!own || fieldsIn(el).length) return false;
         const up = parentAcrossShadow(el);
@@ -1145,7 +1159,9 @@
       return { refused: 'not an allowed control' };
     if (!filled.length || !filled.every((el) => containsAcrossShadow(editorEl, el)))
       return { refused: 'not the editor that was filled' };
-    const res = press(t.el, sameStepControl);
+    // Only that button itself: one laid over it that says the same (a sticky "Save" bar that sends the form) is never
+    // pressed in its place.
+    const res = press(t.el, () => false);
     return res.ok ? { clicked: t.text } : { refused: res.reason };
   }
 
