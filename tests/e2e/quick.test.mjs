@@ -298,16 +298,17 @@ test('quick apply: the tailored CV takes the place of the usual one a Fill attac
   await page.close();
 });
 
-test('quick apply: an invented claim that survives every CV revision keeps the usual CV in place', async () => {
+test('quick apply: a claim that survives every CV revision still goes in, with what to check said', async () => {
   ai.fail.cv = true;
   const page = await h.open('letters/apply.html?job=R-1234&invented=1');
   try {
     const done = await quickApply(page);
     assert.equal(done.state, 'done', done.message);
-    assert.match(done.message, /Tailored CV withheld/);
-    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    assert.match(done.message, /Read the tailored CV before you send it\. .*8765/);
+    assert.equal(await fileName(page, '#resume'), 'ada_lovelace_cv_acme_capital.pdf');
+    assert.equal(await fileName(page, '#cover'), 'ada_lovelace_cover_letter_acme_capital.pdf');
     const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
-    assert.equal(record.cv, null);
+    assert.match(record.cv.pdf, /^data:application\/pdf;base64,/);
     assert.match(record.note, /8765/);
   } finally {
     ai.fail.cv = false;
@@ -315,16 +316,17 @@ test('quick apply: an invented claim that survives every CV revision keeps the u
   }
 });
 
-test('quick apply: a valid figure attributed to a different employer keeps the original CV attached', async () => {
+test('quick apply: a valid figure attributed to a different employer goes in, said so', async () => {
   ai.fail.swapped = true;
   const page = await h.open('letters/apply.html?job=R-1234&wrong-job-claim=1');
   try {
     const done = await quickApply(page);
     assert.equal(done.state, 'done', done.message);
-    assert.match(done.message, /Tailored CV withheld.*Babbage Labs/);
-    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    assert.match(done.message, /Read the tailored CV before you send it\. .*Babbage Labs/);
+    assert.equal(await fileName(page, '#resume'), 'ada_lovelace_cv_acme_capital.pdf');
     const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
-    assert.equal(record.cv, null);
+    assert.ok(record.cv);
+    assert.match(record.note, /Babbage Labs/);
     assert.match(record.letter.text, /40,000/);
   } finally {
     ai.fail.swapped = false;
@@ -332,17 +334,21 @@ test('quick apply: a valid figure attributed to a different employer keeps the o
   }
 });
 
-test('quick apply: a draft with unresolved factual doubts is never attached', async () => {
+test('quick apply: a letter its fact check still doubts goes in, the doubt said where you will read it', async () => {
   ai.fail.audit = true;
   const page = await h.open('letters/apply-full.html?job=R-1234&audit=1');
   try {
     const done = await quickApply(page);
-    assert.equal(done.state, 'error');
-    assert.match(done.message, /fact check/);
-    await until(page.evaluate.bind(page), () => !!document.querySelector('#resume').files.length);
-    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
-    assert.equal(await fileName(page, '#cover'), '');
-    assert.doesNotMatch(await page.$eval('#cover-text', (el) => el.value), /reconciliation tool/);
+    assert.equal(done.state, 'done', done.message);
+    assert.match(
+      done.message,
+      /Check the letter’s “I built a reconciliation tool”: the fact check couldn’t find it in your material\./,
+    );
+    assert.equal(await fileName(page, '#resume'), 'ada_lovelace_cv_acme_capital.pdf');
+    assert.equal(await fileName(page, '#cover'), 'ada_lovelace_cover_letter_acme_capital.pdf');
+    assert.match(await page.$eval('#cover-text', (el) => el.value), /I built a reconciliation tool/);
+    const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
+    assert.match(record.note, /Check the letter’s “I built a reconciliation tool”/);
   } finally {
     ai.fail.audit = false;
     await closeStudios();
@@ -389,18 +395,17 @@ test('quick apply: when the AI fails, the form still gets your details and your 
   }
 });
 
-test('quick apply: malformed audit findings cannot pass as a clean letter', async () => {
+test('quick apply: malformed audit findings never pass as a clean letter, and never hold it back', async () => {
   const page = await h.open('letters/apply-full.html?job=R-1234&invalid-audit=1');
   ai.fail.invalidAudit = true;
   try {
     const done = await quickApply(page);
-    assert.equal(done.state, 'error');
-    assert.match(done.message, /fact check/);
-    await until(page.evaluate.bind(page), () => !!document.querySelector('#resume').files.length);
-    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
-    assert.equal(await fileName(page, '#cover'), '');
-    assert.equal(await page.$eval('#cover-text', (el) => el.value), '');
-    assert.equal(await h.bg(() => globalThis.JTF.store.getQuickApply()), null);
+    assert.equal(done.state, 'done', done.message);
+    assert.match(done.message, /The letter’s fact check couldn’t run: read every claim about you\./);
+    assert.equal(await fileName(page, '#resume'), 'ada_lovelace_cv_acme_capital.pdf');
+    assert.equal(await fileName(page, '#cover'), 'ada_lovelace_cover_letter_acme_capital.pdf');
+    assert.match(await page.$eval('#cover-text', (el) => el.value), /^Dear Acme Capital Recruitment Team,/);
+    assert.match((await h.bg(() => globalThis.JTF.store.getQuickApply())).note, /fact check couldn’t run/);
   } finally {
     ai.fail.invalidAudit = false;
     await closeStudios();

@@ -367,7 +367,7 @@ test('answer: plain ids for the model, checks, one round of fixes, the page’s 
   assert.equal(calls.filter((c) => /^Some answers need fixing/.test(c.last)).length, 1);
 });
 
-test('answer: what still invents facts after the fix is dropped; doubted claims become warnings', async () => {
+test('answer: a number no check could find in the material goes in, said so; doubted claims become warnings', async () => {
   const items = [
     { id: 'a', question: 'Tell us about a project (80 words max)', kind: 'textarea' },
     { id: 'b', question: 'Why do you want to join Acme Capital? (80 words max)', kind: 'textarea' },
@@ -396,13 +396,54 @@ test('answer: what still invents facts after the fix is dropped; doubted claims 
     { profile: profile(), kit: {}, cvText: '', job: { company: 'Acme Capital' }, today: CTX.today },
     items,
   );
-  assert.deepEqual(
-    out.skipped.map((s) => s.id),
-    ['a'],
-  );
+  assert.deepEqual(out.skipped, []);
+  // The 12 analysts no check could find: in, for the person to check, never a question left empty for it.
+  const a = out.answers.find((x) => x.id === 'a');
+  assert.equal(a.value, 'I led a team of 12 analysts on a model of 40 retailers.');
+  assert.match(a.warnings.join(' '), /check this is true: 12 isn’t in your material/);
   const b = out.answers.find((x) => x.id === 'b');
   assert.ok(b);
   assert.match(b.warnings.join(' '), /check this is true/);
+});
+
+test('answer: a draft that still has a placeholder after its fix is left for the person', async () => {
+  // Another employer's name is left the same way (“prompt: with example letters…” below).
+  const items = [{ id: 'a', question: 'Why do you want to join Acme Capital? (80 words max)', kind: 'textarea' }];
+  const text = 'I want to join [Company] because I built an Excel model of 40 retailers’ margins in Python.';
+  const { chat } = fakeChat({
+    answer: (q) => ({ id: q.id, answer: text }),
+    fix: (last) => ({ answers: [...last.matchAll(/^- (q\d+):/gm)].map((m) => ({ id: m[1], answer: text })) }),
+  });
+  const out = await A.answer(
+    chat,
+    { profile: profile(), kit: {}, cvText: '', job: { company: 'Acme Capital' }, today: CTX.today },
+    items,
+  );
+  assert.deepEqual(out.answers, []);
+  assert.deepEqual(out.skipped, [{ id: 'a', reason: 'couldn’t answer it from your material without inventing facts' }]);
+});
+
+test('answer: a fact check that couldn’t run leaves its drafts in, each said to be unchecked', async () => {
+  const items = [{ id: 'a', question: 'Tell us about a project (80 words max)', kind: 'textarea' }];
+  const essay =
+    'At Finch & Partners I built an Excel model of 40 retailers’ margins in Python and cleaned three years of sales data for the desk, so I know how much careful work goes into a model people rely on.';
+  for (const audit of [
+    () => {
+      throw new Error('The provider is overloaded.');
+    },
+    () => ({}),
+    () => ({ unsupported: [{ id: 'q1', quote: 'words that are not in the draft', problem: 'unverified' }] }),
+  ]) {
+    const { chat } = fakeChat({ answer: (q) => ({ id: q.id, answer: essay }), audit });
+    const out = await A.answer(
+      chat,
+      { profile: profile(), kit: {}, cvText: '', job: { company: 'Acme Capital' }, today: CTX.today },
+      items,
+    );
+    assert.deepEqual(out.skipped, []);
+    assert.equal(out.answers[0].value, essay);
+    assert.deepEqual(out.answers[0].warnings, ['check this is true (the fact check couldn’t run)']);
+  }
 });
 
 test('reuse and the answer bank: same question and options come back; similar essays are offered', () => {

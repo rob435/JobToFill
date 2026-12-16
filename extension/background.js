@@ -743,7 +743,8 @@ async function aiSettled(tabId) {
  */
 const ADVANCE_STEPS = 12;
 const ADVANCE_WAIT = 20e3; // how long the next step may take to show
-// tabId -> { steps, ai }: the steps clicked through since the Fill you pressed, and the answers the AI put in on them
+// tabId -> { steps, ai, unsure }: the steps clicked through since the Fill you pressed, the answers the AI put in on
+// them, and the questions whose answer its fact-check doubted
 const advancing = new Map();
 
 /**
@@ -766,7 +767,7 @@ function aiOnStep(tabId) {
  * answers, before the step is looked at again and left.
  */
 async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = {}) {
-  const so = opts.advance && advancing.has(tabId) ? advancing.get(tabId) : { steps: 0, ai: 0 };
+  const so = opts.advance && advancing.has(tabId) ? advancing.get(tabId) : { steps: 0, ai: 0, unsure: [] };
   const steps = so.steps;
   const look = async () => {
     const states = await callFrames(tabId, 'stepState', [{ profile: payload.profile, applicationHosts: hosts }]).catch(
@@ -788,9 +789,10 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
   const where = p && p.total ? ` (step ${p.step} of ${p.total})` : '';
   // A form of one page offers its submit too: only a form of steps says so. The steps left behind without a look are
   // accounted for: what the AI answered on them is yours to read before you send it.
-  const byAi = so.ai
-    ? ` The AI answered ${plural(so.ai, 'question')} on the way (dashed orange outline on their steps): read them first.`
-    : '';
+  const byAi =
+    (so.ai
+      ? ` The AI answered ${plural(so.ai, 'question')} on the way (dashed orange outline on their steps): read them first.`
+      : '') + (so.unsure.length ? ` ${doubtLine(so.unsure)}` : '');
   if (page.final)
     return end(
       steps || (p && p.total > 1)
@@ -815,15 +817,11 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
     const named = joinList(empty.slice(0, 4).map((b) => `“${b.label}”`)) + (empty.length > 4 ? ' and the rest' : '');
     return end(`Fill in ${named}, ${carry}.`);
   }
-  // A step isn't left on an answer the AI's own check couldn't stand behind.
+  // An answer the AI's own check couldn't stand behind is said at the last step, never a reason to stop here.
   const ai = aiOnStep(tabId);
-  if (ai.unsure.length)
-    return end(
-      `The AI’s answer to “${util.cleanLabel(ai.unsure[0], 80)}” says something your CV doesn’t back up: check it (the popup lists it), ${carry}.`,
-    );
   if (!page.ready) return end('');
   if (steps >= ADVANCE_STEPS) return end(`JobToFill stopped after ${ADVANCE_STEPS} steps: carry on yourself.`);
-  advancing.set(tabId, { steps: steps + 1, ai: so.ai + ai.filled });
+  advancing.set(tabId, { steps: steps + 1, ai: so.ai + ai.filled, unsure: [...so.unsure, ...ai.unsure] });
   return {
     lines: [`Clicking “${page.next}” for the next step${where}…`],
     act: async () => {
@@ -2249,15 +2247,17 @@ async function takeQuickFirst(tabId) {
 /**
  * The studio finished writing: attach its letter (and tailored CV) to this tab and fill the rest of the form.
  * The letter and tailored CV take the place of anything already in their fields (the usual CV a Fill put
- * there, say); everything else is only filled where it is still empty. Says what happened on the page.
+ * there, say); everything else is only filled where it is still empty. Says what happened on the page, with
+ * `options.note`: what the letter's and CV's checks still doubt ("Check the letter’s “…”"), for the person to read.
  */
 async function quickFill(tabId, letterId, options) {
   const { error } = await selectLetter(tabId, letterId);
   if (error) return { error };
   // Apply for me is going through the application: it puts them in, on the step that has their uploads.
   const pilot = pilots.get(tabId);
+  const note = String((options && options.note) || '');
   if (pilot) {
-    Object.assign(pilot, { letters: 'done', cv: !!(options && options.cv) });
+    Object.assign(pilot, { letters: 'done', cv: !!(options && options.cv), note });
     return { filled: 0, detected: 0, letter: true, cv: !!(options && options.cv), deferred: true };
   }
   // Apply for me ended (or was stopped) before they were ready: they go into their uploads, and nothing else is
@@ -2272,7 +2272,12 @@ async function quickFill(tabId, letterId, options) {
     if (cvIn || letterIn)
       await showToast(
         tabId,
-        `Your ${[letterIn && 'cover letter', cvIn && 'tailored CV'].filter(Boolean).join(' and ')} ${cvIn && letterIn ? 'are' : 'is'} in now.`,
+        [
+          `Your ${[letterIn && 'cover letter', cvIn && 'tailored CV'].filter(Boolean).join(' and ')} ${cvIn && letterIn ? 'are' : 'is'} in now.`,
+          note,
+        ]
+          .filter(Boolean)
+          .join('\n'),
         { duration: 15000 },
       );
     return { filled: (put && put.filled) || 0, detected: (put && put.detected) || 0, letter: letterIn, cv: cvIn };
@@ -2285,7 +2290,7 @@ async function quickFill(tabId, letterId, options) {
   const replace = ['file.coverLetter', 'coverLetter', ...(withCv ? ['file.resume'] : [])];
   const doneText = (summary) => {
     const run = summary.ai && summary.ai.status === 'running' ? summary.ai : aiRuns.get(tabId);
-    return quickDoneText(summary, first, { withCv, run: run ? runView(run) : null });
+    return quickDoneText(summary, first, { withCv, run: run ? runView(run) : null, note });
   };
   let done = null;
   // Said before the fill clicks anything: on an application in steps it carries on to the next one from here.
@@ -2318,8 +2323,8 @@ async function quickFill(tabId, letterId, options) {
   };
 }
 
-/** The toast at the end of a Quick apply: what went in, and anything left to do by hand. */
-function quickDoneText(summary, first, { withCv, run }) {
+/** The toast at the end of a Quick apply: what went in, what its checks doubt, and anything left to do by hand. */
+function quickDoneText(summary, first, { withCv, run, note }) {
   const docs = summary.docs || {};
   const letter = docs['file.coverLetter'] === 'filled' || docs.coverLetter === 'filled';
   const cv = docs['file.resume'] === 'filled';
@@ -2333,6 +2338,7 @@ function quickDoneText(summary, first, { withCv, run }) {
   const parts = [letter && 'cover letter', cv && (withCv ? 'tailored CV' : 'CV'), 'your details'].filter(Boolean);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
   lines.push(`Quick apply done: ${list} are in.${withCv ? '' : ' (CV not tailored.)'} Review before submitting.`);
+  if (note) lines.push(note);
   if (withCv && !cv)
     lines.push(
       docs['file.resume']
@@ -2813,18 +2819,27 @@ const unsureOf = (ai) =>
     .filter((it) => it.filled && (it.warnings || []).some((w) => /^check this is true/.test(w)))
     .map((it) => it.question);
 
+/** Those questions as a line to read when a run ends: in, outlined, and yours to check. Never a reason to stop. */
+function doubtLine(questions) {
+  const names = [...new Set(questions.map((q) => `“${util.cleanLabel(q, 80)}”`))];
+  const list = joinList(names.slice(0, 3)) + (names.length > 3 ? ` and ${plural(names.length - 3, 'more')}` : '');
+  return `Check what the AI wrote for ${list}: its fact check couldn’t confirm all of it.`;
+}
+
 /** Apply for me's run: see autopilot(). */
 async function pilotRun(tabId, run) {
   const { profile, settings } = await store.getActive();
   const signal = run.controller.signal;
   const started = Date.now();
-  const pilot = { letters: 'off', cv: false, reason: '' };
+  const pilot = { letters: 'off', cv: false, reason: '', note: '' };
   pilots.set(tabId, pilot);
   const toast = (text, duration) =>
     settings.toast !== false ? showToast(tabId, text, { duration: duration || 12000 }).catch(() => {}) : null;
   const say = (stage, message) => reportRun(tabId, run, { stage, message });
   const where = () => (run.total ? ` (step ${run.step} of ${run.total})` : '');
   const notes = [];
+  // The questions whose written answer the AI's own fact-check doubted: said when the run ends, never a stop.
+  const doubted = [];
   const done = async (state, line) => {
     if (pilot.letters === 'running') {
       const status = await store.getQuickStatus().catch(() => null);
@@ -2840,8 +2855,10 @@ async function pilotRun(tabId, run) {
       notes.push(
         `No cover letter or tailored CV: ${String(pilot.reason || 'Quick apply stopped').replace(/^Quick apply stopped:\s*/, '')}`,
       );
+    if (pilot.letters === 'done' && pilot.note) notes.push(pilot.note);
     const lines = [line.replace(/^./, (c) => c.toUpperCase()), ...notes].filter(Boolean);
     if (run.ai) lines.push(`The AI answered ${plural(run.ai, 'question')} (dashed orange outline): read them first.`);
+    if (doubted.length) lines.push(doubtLine(doubted));
     await toast(`Apply for me: ${lines.join('\n')}`, 30000);
     return finishRun(tabId, run, state, lines.join(' '), { lines });
   };
@@ -2986,6 +3003,7 @@ async function pilotRun(tabId, run) {
       if (signal.aborted) continue;
       refused = false;
       run.fixed += check.fixed;
+      doubted.push(...unsureOf(summary.ai), ...(check.unsure || []));
       reportRun(tabId, run, { left: check.left, problems: check.items });
       const page = await pilotLook(tabId, profile, hosts, run.steps, stale, signal);
       if (page && page.failed) {
@@ -3064,13 +3082,6 @@ async function pilotRun(tabId, run) {
           `fill in ${fieldList(named)}${where()} (${named[0].why}), then press Apply for me again.`,
         );
       }
-      // A step isn't left on an answer the AI's own fact-check couldn't stand behind (as auto-advance does).
-      const unsure = [...unsureOf(summary.ai), ...(check.unsure || [])];
-      if (unsure.length)
-        return done(
-          'stopped',
-          `the AI’s answer to “${util.cleanLabel(unsure[0], 80)}”${where()} says something your CV doesn’t back up: check it (the popup lists it), then press Apply for me again.`,
-        );
       // A banner on the step counts as answered only once something answered it: this step pressed and turned down, or
       // a field put right since.
       const real = page.errors.filter((e) => !stale.includes(e));

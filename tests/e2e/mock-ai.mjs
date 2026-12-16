@@ -259,15 +259,28 @@ export const TAILORED_CV = {
   changes: ['Experience: “reconciliation tool” → “trade reconciliation tool”'],
 };
 
+/** What `letterDoubt` has the letter's fact check doubt, and the tailored CV `cvError` makes. */
+export const LETTER_DOUBT = 'I built a reconciliation tool in Python';
+export const CV_WITH_ERROR = structuredClone(TAILORED_CV);
+CV_WITH_ERROR.sections[0].entries[0].bullets.push('Used VBA to build a dashboard for 8765 users');
+
 /**
  * Start the stand-in provider. Returns { server, url (its /v1 base), calls, count(kind), fail, gate, close() }.
  * `fail.status`: answer every request with that HTTP error. `gate.letter`: a promise that holds the letter's reply.
  * `delay`: milliseconds each reply waits (a slower model). `skipEssays`: the model declines written answers. `doubt`: the
  * fact-check doubts the first written answer's first sentence. `terse`:
  * the model's first written answer is one sentence, however long the question asks for (it writes enough once the
- * form's message says how much).
+ * form's message says how much). `letterDoubt`: the letter's fact check doubts its “I built a reconciliation tool”
+ * every time. `cvError`: every tailored CV adds a figure the CV doesn't have ("8765 users"), so its checks fail.
  */
-export function mockAi({ delay = 0, skipEssays = false, terse = false, doubt = false } = {}) {
+export function mockAi({
+  delay = 0,
+  skipEssays = false,
+  terse = false,
+  doubt = false,
+  letterDoubt = false,
+  cvError = false,
+} = {}) {
   const calls = [];
   const fail = { status: 0 };
   const gate = { letter: null };
@@ -320,10 +333,12 @@ export function mockAi({ delay = 0, skipEssays = false, terse = false, doubt = f
         const m = /\[([^\]]+)\]\n([^\n]+)/.exec(first.split('ANSWERS:')[1] || '');
         const quote = m ? (m[2].match(/^[^.?!]+[.?!]/) || [m[2]])[0] : '';
         reply = { unsupported: m ? [{ id: m[1], quote, problem: 'not in the CV' }] : [] };
-      } else if (kind === 'letter-audit' || kind === 'answers-audit') reply = { unsupported: [] };
+      } else if (kind === 'letter-audit' && letterDoubt)
+        reply = { unsupported: [{ quote: LETTER_DOUBT, problem: 'not in the CV' }] };
+      else if (kind === 'letter-audit' || kind === 'answers-audit') reply = { unsupported: [] };
       else if (kind === 'same-job') reply = { same: true, confidence: 0.9, reason: 'same title' };
       else if (kind === 'eligibility') reply = { issues: [] };
-      else if (kind === 'cv') reply = TAILORED_CV;
+      else if (kind === 'cv') reply = cvError ? CV_WITH_ERROR : TAILORED_CV;
       else if (kind === 'answers') reply = { answers: answerQuestions(first, { skipEssays, terse }) };
       else reply = { ok: true };
       res.writeHead(200, { 'content-type': 'application/json' });

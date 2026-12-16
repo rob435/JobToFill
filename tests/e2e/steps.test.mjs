@@ -331,7 +331,7 @@ test('with it on: what the AI answered on the steps it left is said at the last 
   }
 });
 
-test('with it on: a step isn’t left on an answer the AI’s own check couldn’t back up', async () => {
+test('with it on: an answer the AI’s own check couldn’t back up is said at the last step, never a stop', async () => {
   const ai = await mockAi('I built difference engines');
   await useAi(ai);
   await h.setSettings({ autoAdvance: true });
@@ -344,16 +344,14 @@ test('with it on: a step isn’t left on an answer the AI’s own check couldn�
     const page = await h.open('workday-steps.html?values=1');
     await recordToasts(page);
     await shortcut(page);
-    await reaches(page, 3);
-    const said = await toastSays(page, /doesn’t back up/);
-    assert.match(
-      said,
-      /The AI’s answer to “Which of our five values resonates most with you, and why\?” says something your CV doesn’t back up: check it \(the popup lists it\), then press Fill to carry on\.$/,
+    await reaches(page, 4);
+    assert.equal(
+      await toastSays(page, /That’s the last step/),
+      'That’s the last step (step 4 of 4): check your application and submit it yourself. The AI answered 1 question on the way (dashed orange outline on their steps): read them first. Check what the AI wrote for “Which of our five values resonates most with you, and why?”: its fact check couldn’t confirm all of it.',
     );
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    assert.ok(!(await toasts(page)).some((t) => /press Fill to carry on/.test(t)), JSON.stringify(await toasts(page)));
     const s = await state(page);
-    assert.equal(s.step, 3, 'stopped at Application Questions, its answer in for you to read');
-    assert.match(await value(page, '#values'), /^Integrity resonates most with me/);
+    assert.match(s.values.values, /^Integrity resonates most with me/);
     assert.equal(s.submitted, false);
     await page.close();
   } finally {

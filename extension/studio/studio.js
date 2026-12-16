@@ -520,30 +520,33 @@ function renderJob() {
         return '';
       }
     })();
+    // replaceChildren writes a null as the text "null": only the parts there are go in.
     body.replaceChildren(
-      el('div', {
-        className: 'job-title',
-        textContent: p.title || (state.context && state.context.title) || 'Untitled job',
-      }),
-      el('div', { className: 'job-meta', textContent: [p.company, p.location].filter(Boolean).join(' · ') }),
-      job.reasons && job.reasons.length
-        ? el(
-            'ul',
-            { className: 'reasons' },
-            job.reasons.map((r) => el('li', { textContent: r })),
-          )
-        : null,
-      host
-        ? el(
-            'p',
-            { className: 'small muted' },
-            'From ',
-            el('a', { href: job.source || p.url, target: '_blank', rel: 'noopener', textContent: host }),
-            ` · ${L.words(p.description)} words`,
-          )
-        : null,
-      el('div', { className: 'job-desc', textContent: p.description }),
-      p.thin ? moreAboutJob(job) : null,
+      ...[
+        el('div', {
+          className: 'job-title',
+          textContent: p.title || (state.context && state.context.title) || 'Untitled job',
+        }),
+        el('div', { className: 'job-meta', textContent: [p.company, p.location].filter(Boolean).join(' · ') }),
+        job.reasons && job.reasons.length
+          ? el(
+              'ul',
+              { className: 'reasons' },
+              job.reasons.map((r) => el('li', { textContent: r })),
+            )
+          : null,
+        host
+          ? el(
+              'p',
+              { className: 'small muted' },
+              'From ',
+              el('a', { href: job.source || p.url, target: '_blank', rel: 'noopener', textContent: host }),
+              ` · ${L.words(p.description)} words`,
+            )
+          : null,
+        el('div', { className: 'job-desc', textContent: p.description }),
+        p.thin ? moreAboutJob(job) : null,
+      ].filter(Boolean),
     );
   }
   const tried = (job && job.tried) || [];
@@ -1481,27 +1484,21 @@ async function quickApply() {
       state.result = await L.shorten(chat, input, state.result, 60, { signal });
       pdf = await renderLetterPdf();
     }
-    step('check', 'done');
+    // The best draft goes in whatever its checks still say: what they doubt is for the person to read.
+    const letterNotes = letterDoubts(pdf);
+    step('check', letterNotes.doubt ? 'warn' : 'done', letterNotes.doubt || null);
     step('pdf', pdf.overflow ? 'warn' : 'done');
-    const checked = L.checkLetter(state.result.letter, checkContext());
-    const { unsupported, auditFailure } = state.result.check;
-    if (checked.severe || unsupported?.length || auditFailure)
-      throw new Error(
-        'The letter still needs a fact check. Use “Write cover letter” to review a draft before attaching it.',
-      );
-    const left = checked.errors.length + (pdf.overflow ? 1 : 0);
 
     current = 'tailor';
     let cvNote = '';
     await quickStatus('tailoring your CV…');
     const { built, err: cvErr } = await tailoring;
-    if (built && reviewReason(built.result.check)) {
-      // The studio can show an imperfect draft for review. Quick apply would attach it sight unseen.
-      cvNote = `Tailored CV withheld. ${reviewReason(built.result.check)}`;
-      step('tailor', 'warn', cvNote);
-    } else if (built) {
+    if (built) {
+      // Attached whatever its checks found: what they found is for the person to read before sending it.
       state.cv = { ...built };
-      step('tailor', 'done', `${built.result.cv.changes.length} changes`);
+      const reason = reviewReason(built.result.check);
+      cvNote = reason ? `Read the tailored CV before you send it. ${reason}` : '';
+      step('tailor', reason ? 'warn' : 'done', reason || `${built.result.cv.changes.length} changes`);
     } else {
       if (cvErr.name === 'AbortError') throw cvErr;
       cvNote = /needs your CV/.test(cvErr.message)
@@ -1528,12 +1525,7 @@ async function quickApply() {
             changes: state.cv.result.cv.changes,
           }
         : null,
-      note: [
-        cvNote,
-        left ? `The letter has ${left} unresolved check${left === 1 ? '' : 's'}: read it before sending.` : '',
-      ]
-        .filter(Boolean)
-        .join(' '),
+      note: [letterNotes.note, cvNote].filter(Boolean).join(' '),
     });
 
     current = 'fill';
@@ -1547,13 +1539,15 @@ async function quickApply() {
       throw new Error(
         'The application tab moved to another site, so nothing was filled. Open “Last quick apply” to see the letter and CV.',
       );
-    const r = await send({ type: 'jtf:quick-fill', tabId, letterId: state.entry.id, cv: !!state.cv });
+    // What the checks doubt in what goes in is said on the page too (and by Apply for me when it ends).
+    const doubts = [letterNotes.doubt, state.cv && cvNote].filter(Boolean).join(' ');
+    const r = await send({ type: 'jtf:quick-fill', tabId, letterId: state.entry.id, cv: !!state.cv, note: doubts });
     if (!r || r.error) throw new Error((r && r.error) || 'Filling the form failed.');
     step('fill', 'done', `${r.filled} field${r.filled === 1 ? '' : 's'}`);
     const missed = [state.cv && !r.cv && 'the tailored CV isn’t attached yet: see the note on the page'].filter(
       Boolean,
     );
-    const notes = [cvNote, ...missed].filter(Boolean).join('; ');
+    const notes = [letterNotes.doubt, cvNote, ...missed].filter(Boolean).join('; ');
     await quickStatus(notes ? `done (${notes})` : 'done', 'done');
     const me = await api.tabs.getCurrent();
     if (me) await api.tabs.remove(me.id);
@@ -1568,6 +1562,28 @@ async function quickApply() {
     await releaseQuick(message);
     fail(err, current);
   }
+}
+
+/**
+ * What Quick apply's letter checks still say, for the person: { doubt, note }. `doubt` is what its fact checks
+ * couldn't back (said when it's done and on the page), `note` that and any other check left (Last quick apply). They
+ * never hold the letter back.
+ */
+function letterDoubts(pdf) {
+  const checked = L.checkLetter(state.result.letter, checkContext());
+  const { unsupported = [], auditFailure } = state.result.check;
+  const body = state.result.letter.paragraphs.join(' ');
+  const quotes = unsupported.filter((c) => body.includes(c.quote.slice(0, 40))).map((c) => `“${c.quote}”`);
+  const left = checked.errors.length + (pdf.overflow ? 1 : 0);
+  const open = left ? `The letter has ${left} unresolved check${left === 1 ? '' : 's'}: read it before sending.` : '';
+  const doubts = [
+    quotes.length
+      ? `Check the letter’s ${quotes.join(' and ')}: the fact check couldn’t find ${quotes.length === 1 ? 'it' : 'them'} in your material.`
+      : '',
+    auditFailure ? 'The letter’s fact check couldn’t run: read every claim about you.' : '',
+  ];
+  const join = (xs) => xs.filter(Boolean).join(' ');
+  return { doubt: join([...doubts, checked.severe ? open : '']), note: join([...doubts, open]) };
 }
 
 /** Quick apply won't finish: the application gets what its first fill held back, and is told why. */

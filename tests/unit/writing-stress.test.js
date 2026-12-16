@@ -71,12 +71,15 @@ test('an unparseable fact check cannot silently clear an essay or a letter', asy
               ],
             },
     });
+    // The essay goes in, said to be unchecked: the person reads it rather than finding the question empty.
     const out = await A.answer(chat, input, [essay, choice]);
     assert.deepEqual(
-      out.answers.map((a) => a.id),
-      ['c'],
+      out.answers.map((a) => [a.id, a.warnings]),
+      [
+        ['e', ['check this is true (the fact check couldn’t run)']],
+        ['c', []],
+      ],
     );
-    assert.match(out.skipped[0].reason, /fact check/i);
     assert.match((await L.write(chat, input)).check.auditFailure, /fact check/);
   }
 });

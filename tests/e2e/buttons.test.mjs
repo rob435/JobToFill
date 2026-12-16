@@ -224,8 +224,8 @@ for (const [mode, why] of [
   });
 }
 
-// As auto-advance: a step is never left on an answer the AI's own fact-check couldn't stand behind.
-test('Apply for me: a written answer the fact-check doubts stops the step, and pressing again carries on', async () => {
+// As auto-advance: an answer the AI's own fact-check couldn't stand behind goes in and is said at the end, never a stop.
+test('Apply for me: a written answer the fact-check doubts goes in, the run carries on, and the end says so', async () => {
   const doubting = await mockAi({ doubt: true });
   aiOrigins.add(new URL(doubting.url).origin);
   await forgetAnswers();
@@ -235,15 +235,13 @@ test('Apply for me: a written answer the fact-check doubts stops the step, and p
   const page = await open('workday-validate.html?start=3');
   try {
     const run = await applyForMe(page);
-    assert.equal(run.state, 'stopped', told(run));
-    assert.match(run.message, /says something your CV doesn’t back up: check it/);
-    assert.equal((await state(page)).step, 3, 'the step was not left');
-    assert.equal((await state(page)).presses[3], undefined, 'Save and Continue never pressed');
-    // Checked: pressed again, the answer stands and the run carries on to Review.
-    await use(ai.url);
-    const again = await applyForMe(page);
-    assert.equal(again.state, 'done', told(again));
-    assert.equal((await state(page)).submitted, false);
+    const s = await state(page);
+    assert.equal(run.state, 'done', told(run));
+    assert.equal(run.final, true, told(run));
+    assert.ok(s.presses[3] >= 1, 'the step with the doubted answer was left');
+    assert.match(run.message, /Check what the AI wrote for “[^”]+”: its fact check couldn’t confirm all of it\./);
+    assert.ok(s.values.why, 'the doubted answer is in');
+    assert.equal(s.submitted, false);
     await nothingSent(page);
   } finally {
     await use(ai.url);
@@ -381,6 +379,44 @@ test('Apply for me: the step with the CV upload waits for the tailored CV, then 
     if (release) release();
     await quickIdle();
     await page.close();
+  }
+});
+
+// What the owner saw on Workable: “Your usual CV went in: the cover letter and tailored CV weren’t ready (The letter
+// still needs a fact check…)”, the Cover letter box left empty. Whatever the checks still doubt, both go in and are said.
+test('Apply for me: a letter its fact check doubts and a CV its checks fault still go in, ready to submit', async () => {
+  const doubting = await mockAi({ letterDoubt: true, cvError: true });
+  aiOrigins.add(new URL(doubting.url).origin);
+  const use = (url) =>
+    h.bg((u) => globalThis.JTF.store.saveSettings({ ai: { provider: 'custom', baseUrl: u, model: 'mock' } }), url);
+  await use(doubting.url);
+  await h.bg(() => globalThis.JTF.store.clearQuickApply());
+  const page = await open('letters/apply-workable.html?job=R-1234');
+  try {
+    const run = await applyForMe(page);
+    assert.equal(run.state, 'done', told(run));
+    assert.equal(run.final, true, told(run));
+    assert.match(run.message, /^Ready to submit/);
+    assert.doesNotMatch(run.message, /usual CV|weren’t ready|No cover letter/);
+    // The doubts are said, as something to read.
+    assert.match(run.message, /Check the letter’s “I built a reconciliation tool in Python”/);
+    assert.match(run.message, /Read the tailored CV before you send it\. .*8765/);
+    // The plain Cover letter box has the letter, the Resume upload the tailored CV.
+    assert.match(await value(page, '#cover_letter'), /^Dear Acme Capital Recruitment Team,/);
+    assert.match(await value(page, '#cover_letter'), /I built a reconciliation tool in Python/);
+    assert.match(await fileName(page, '#resume'), /^ada_lovelace_cv_acme_capital\.pdf$/);
+    assert.equal(await value(page, '#summary'), 'Engineer and mathematician.');
+    assert.equal(await value(page, '#firstname'), 'Ada');
+    const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
+    assert.match(record.cv.pdf, /^data:application\/pdf;base64,/);
+    assert.match(record.note, /reconciliation tool in Python.*8765/);
+    assert.equal(await page.$eval('html', (el) => el.dataset.submitted || ''), '', 'never submitted');
+    await nothingSent(page);
+  } finally {
+    await use(ai.url);
+    await quickIdle();
+    await page.close();
+    await doubting.close();
   }
 });
 
@@ -887,6 +923,9 @@ test(
       await popup.textContent('#run .run-msg'),
       /Ready to submit: every field the page asks for is filled in/,
     );
+    // Nothing left for you: no list under the message, and no stray “null” where it would be.
+    assert.equal(await popup.$eval('#run', (el) => el.children.length), 2);
+    assert.doesNotMatch(await popup.textContent('#run'), /null/);
     assert.equal(await popup.isVisible('#run button'), false, 'no Stop once it has ended');
     assert.equal(await popup.isDisabled('#autopilot'), false);
     await quickIdle();

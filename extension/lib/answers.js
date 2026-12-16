@@ -908,20 +908,27 @@
 
   /**
    * Check one written answer. ctx: { facts (all allowed text), mine (candidate text), company, role, others
-   * (employers it must not name), today }. Returns { errors, warnings, severe }.
+   * (employers it must not name), today }. Returns { errors, warnings, severe, unverified }: `unverified` the severe
+   * ones that are claims the material doesn't back ("check this is true: 40 isn’t in your material"), which the person
+   * checks; the rest of `severe` is text no one would send (a placeholder, another employer's name).
    */
   function checkText(text, item, ctx) {
     const errors = [];
     const warnings = [];
+    const unverified = [];
     let severe = 0;
     const wrong = (m) => {
       severe++;
       errors.push(m);
     };
+    const doubt = (m, said) => {
+      wrong(m);
+      unverified.push(`check this is true: ${said}`);
+    };
     const kind = answerKind(item);
     const lim = limits(item);
     const n = L().words(text);
-    if (!text) return { errors: ['The answer was empty.'], warnings, severe: 1 };
+    if (!text) return { errors: ['The answer was empty.'], warnings, severe: 1, unverified };
     const ph = text.match(L().PLACEHOLDER);
     if (ph) wrong(`Remove the placeholder “${ph[0]}”; write the real text or skip the question.`);
     if (lim.maxWords && n > lim.maxWords) errors.push(`Too long: ${n} words; the limit is ${lim.maxWords}.`);
@@ -950,10 +957,17 @@
       (x) => !id && !allowed.has(x) && !allowed.has(x.replace(/\.0+$/, '')),
     );
     if (invented.length)
-      wrong(`These numbers aren’t in the candidate’s material or the posting: ${invented.join(', ')}.`);
+      doubt(
+        `These numbers aren’t in the candidate’s material or the posting: ${invented.join(', ')}.`,
+        `${invented.join(', ')} ${invented.length === 1 ? 'isn’t' : 'aren’t'} in your material`,
+      );
 
     const claimed = L().unbackedSkills(text, ctx.mine, ctx.role);
-    if (claimed.length) wrong(`The candidate’s material doesn’t mention ${claimed.join(', ')}; don’t claim it.`);
+    if (claimed.length)
+      doubt(
+        `The candidate’s material doesn’t mention ${claimed.join(', ')}; don’t claim it.`,
+        `your material doesn’t mention ${claimed.join(', ')}`,
+      );
 
     for (const other of ctx.others || [])
       if (
@@ -968,7 +982,7 @@
 
     if (kind === 'essay') {
       const percent = L().percentageIssue(text, [ctx.facts, item.question, item.help].join('\n'));
-      if (percent) wrong(percent);
+      if (percent) doubt(percent, (percent.match(/“[^”]*”/) || [percent])[0]);
       const issue = L().voiceIssue(text, ctx.voice);
       if (issue) errors.push(issue);
       const lower = text.toLowerCase();
@@ -991,7 +1005,7 @@
       )
         warnings.push(`Doesn’t name ${ctx.company}.`);
     }
-    return { errors, warnings, severe };
+    return { errors, warnings, severe, unverified };
   }
 
   /** Is `name` in `text` as a word (case-insensitive, punctuation-insensitive)? */
@@ -1396,10 +1410,12 @@
         );
       } catch (err) {
         if (signal && signal.aborted) throw err;
-        for (const a of all) Object.assign(a, { skip: true, reason: 'the fact check couldn’t verify this draft' });
+        // A fact check that couldn't run leaves its drafts in, each said to be unchecked: the person reads them.
+        for (const a of all) a.unchecked = true;
         return;
       }
       signal?.throwIfAborted();
+      for (const a of all) a.unchecked = false;
       for (const d of doubts) {
         const a = all.find((x) => x.id === d.id);
         if (!a) continue;
@@ -1433,11 +1449,12 @@
             const item = res.batch.find((it) => String(it.id) === f.id);
             const raw = replies.get(f.id);
             const next = raw ? validate(raw, item, ctx) : null;
-            // A claim the fact-check doubted that survives the rewrite stays doubted.
+            // A claim the fact-check doubted that survives the rewrite stays doubted; one it never checked, unchecked.
             if (next && !next.skip && f.unsupported) {
               next.unsupported = f.unsupported.filter((d) => next.value.includes(d.quote.slice(0, 40)));
               next.severe += next.unsupported.length;
             }
+            if (next && !next.skip && f.unchecked) next.unchecked = true;
             if (next) rewrites.push({ res, f, next });
           }
         } catch (err) {
@@ -1467,8 +1484,9 @@
           continue;
         }
         const item = res.batch.find((it) => String(it.id) === a.id);
-        // Invented facts, another employer's name or a placeholder: better left for the person.
-        if (a.severe && a.severe > (a.unsupported || []).length) {
+        // Another employer's name or a placeholder: text no one would send, left for the person. A claim no check
+        // could back goes in, said so (below): the person checks it.
+        if (a.severe && a.severe > (a.unsupported || []).length + (a.unverified || []).length) {
           skipped.push({ id: real(a.id), reason: 'couldn’t answer it from your material without inventing facts' });
           continue;
         }
@@ -1486,6 +1504,8 @@
         }
         for (const d of a.unsupported || [])
           if (value.includes(d.quote.slice(0, 40))) warnings.push(`check this is true: “${d.quote}”`);
+        warnings.push(...(a.unverified || []));
+        if (a.unchecked) warnings.push('check this is true (the fact check couldn’t run)');
         const issue = a.kind === 'essay' && L().voiceIssue(value, ctx.voice);
         if (issue) warnings.push(issue);
         answers.push({ id: real(a.id), value, kind: a.kind, basis: a.basis, warnings });

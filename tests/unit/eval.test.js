@@ -165,14 +165,14 @@ test('grade: the answers pipeline’s own reasons are read right', async () => {
     { id: '2', question: 'Willing to relocate?', kind: 'select', options: ['Yes', 'No'] },
     { id: '3', question: 'What is your gender?', kind: 'select', options: ['Male', 'Female'] },
   ];
-  // Invents a number every time (dropped), and answers a choice with something that isn't one (invalid).
+  // Leaves a placeholder every time (dropped), and answers a choice with something that isn't one (invalid).
   const chat = async (messages) => {
     const last = messages[messages.length - 1].content;
     if (/strict fact-checker/.test(messages[0].content)) return { json: { unsupported: [] } };
     const ids = /^Some answers need fixing/.test(last)
       ? [...last.matchAll(/^- (q\d+):/gm)].map((m) => m[1])
       : JSON.parse(last.slice(last.indexOf('QUESTIONS:') + 10)).map((q) => q.id);
-    const answers = ids.map((id) => ({ id, answer: id === 'q1' ? 'I led 400 analysts.' : 'Perhaps' }));
+    const answers = ids.map((id) => ({ id, answer: id === 'q1' ? 'I led the analysts at [Company].' : 'Perhaps' }));
     return { json: { answers }, text: '' };
   };
   const { candidate } = await import('../eval/dataset.mjs');

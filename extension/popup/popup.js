@@ -614,7 +614,8 @@ function renderRun(run) {
           ...run.left.slice(0, 6).map((x) => el('li', {}, el('b', { textContent: x.question }), ` — ${x.why}`)),
         )
       : null;
-  card.replaceChildren(head, message, left);
+  // replaceChildren writes a null as the text "null": only what there is goes in.
+  card.replaceChildren(...[head, message, left].filter(Boolean));
   card.hidden = false;
   $('#autopilot').disabled = offPage || (running && run.kind === 'auto');
 }

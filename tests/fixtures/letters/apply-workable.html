@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Operations Analyst - Acme Capital</title>
+  </head>
+  <body>
+    <!-- Workable's application page (apply.workable.com/…/j/…/apply/): the cover letter is a plain optional box, not an
+         upload, beside the Resume upload and the "Submit application" button. -->
+    <header>
+      <span class="company">Acme Capital</span>
+      <h1>Operations Analyst</h1>
+      <p>Job ID R-1234 · London</p>
+      <a href="posting.html?id=R-1234">View job description</a>
+    </header>
+    <form data-ui="application-form" novalidate>
+      <section>
+        <h2>Personal information</h2>
+        <div>
+          <label for="firstname"><span>First name</span><strong>*</strong></label
+          ><input id="firstname" name="firstname" data-ui="firstname" type="text" required />
+        </div>
+        <div>
+          <label for="lastname"><span>Last name</span><strong>*</strong></label
+          ><input id="lastname" name="lastname" data-ui="lastname" type="text" required />
+        </div>
+        <div>
+          <label for="email"><span>Email</span><strong>*</strong></label
+          ><input id="email" name="email" data-ui="email" type="email" required />
+        </div>
+        <div>
+          <label for="phone"><span>Phone</span><strong>*</strong></label
+          ><input id="phone" name="phone" data-ui="phone" type="tel" required />
+        </div>
+      </section>
+      <section>
+        <h2>Profile</h2>
+        <div>
+          <label for="summary"><span>Summary</span> <span>(Optional)</span></label
+          ><textarea id="summary" name="summary" data-ui="summary"></textarea>
+        </div>
+        <div>
+          <label for="resume"><span>Resume</span><strong>*</strong></label
+          ><input id="resume" name="resume" data-ui="resume" type="file" required />
+        </div>
+      </section>
+      <section>
+        <h2>Details</h2>
+        <div>
+          <label for="cover_letter"><span>Cover letter</span> <span>(Optional)</span></label
+          ><textarea id="cover_letter" name="cover_letter" data-ui="cover_letter"></textarea>
+        </div>
+      </section>
+      <button type="submit" data-ui="submit-application">Submit application</button>
+    </form>
+    <script>
+      document.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        document.documentElement.dataset.submitted = 'yes';
+      });
+    </script>
+  </body>
+</html>
