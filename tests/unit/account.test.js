@@ -113,6 +113,44 @@ test('on an application: a step’s own "Next" and a section’s "Add", never an
     assert.equal(accounts.submits(t), false, t);
 });
 
+test('an entry editor’s own "Update" or "Save" keeps the entry, never anything that ends the step or sends it', () => {
+  const step = (t) => accounts.stepIntent(t);
+  // Workable's Education and Experience editors are kept with "Update".
+  for (const t of [
+    'Update',
+    'Save',
+    'Save entry',
+    'Save education',
+    'Save Experience',
+    'Save work experience',
+    'Save and close',
+  ])
+    assert.equal(step(t), 'save-entry', t);
+  for (const t of [
+    'Submit application',
+    'Update and submit',
+    'Save and submit',
+    'Save & Submit',
+    'Done',
+    'Save and Continue',
+    'Save Draft',
+    'Save for later',
+    'Update profile and apply',
+    'Send',
+    'Continue',
+    'Next',
+    'Apply',
+    'Cancel',
+    'Edit University of Cambridge',
+    'Delete University of Cambridge',
+  ])
+    assert.notEqual(step(t), 'save-entry', t);
+  assert.equal(step('Save and Continue'), 'next', 'still a step’s own way on');
+  for (const t of ['Submit application', 'Update and submit', 'Save and submit', 'Done', 'Apply'])
+    assert.equal(step(t), null, t);
+  assert.equal(accounts.submits('Update'), false);
+});
+
 test('checkout, payment and donation submit buttons are always blocked by submits() and denied()', () => {
   const blocked = [
     'Pay now',

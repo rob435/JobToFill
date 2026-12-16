@@ -11,10 +11,11 @@ detail. Keep the README short: only what everyone needs.
 
 - **It never submits an application.** Every click on a page's own buttons goes through `JTF.flow`
   (`content/account.js`), which re-checks the wording against `lib/account.js`: `intent()` for sign-in and sign-up
-  pages, `stepIntent()` on an application (a section's "Add" for another entry; with the opt-in setting, a step's
-  "Next" / "Save and Continue", never anything `submits()` names). Other code only drives a field's own widget
-  (a dropdown, a calendar's arrows, a chip's ×, an upload tile's "From Device", a dialog's Close) and never presses
-  anything that would submit a form (`fill.js`'s submit check).
+  pages, `stepIntent()` on an application (a section's "Add" for another entry, and the "Update" / "Save" of the
+  entry editor it opened, a plain button inside that editor once it holds what the fill put in; with the opt-in
+  setting, a step's "Next" / "Save and Continue", never anything `submits()` names). Other code only drives a
+  field's own widget (a dropdown, a calendar's arrows, a chip's ×, an upload tile's "From Device", a dialog's Close)
+  and never presses anything that would submit a form (`fill.js`'s submit check).
 - **Nothing leaves the browser** except to the AI provider the person chose (with their key) and Nylas for codes.
   `docs/privacy.md` is a promise: a new data flow needs an opt-in and a line there.
 - **What the AI never sees** (`lib/answers.js` `withheld()`): passwords, card and bank details, and marketing /

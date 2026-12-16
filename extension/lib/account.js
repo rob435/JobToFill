@@ -6,8 +6,9 @@
  * Signing in and creating accounts for you (Settings › "Sign in and create job-portal accounts for me") only
  * ever clicks what passes intent() here: a strict allow-list of sign-in / sign-up wording, never anything on
  * the deny-list (apply, submit, send, withdraw, delete, pay, "Sign in with Google"…). On an application, the only
- * clicks are those stepIntent() allows: a section's "Add" for another entry, and (Settings › "Move through
- * multi-step applications for me") a step's own "Next" or "Save and Continue", never anything that sends it.
+ * clicks are those stepIntent() allows: a section's "Add" for another entry, the "Update" or "Save" of the entry
+ * editor that "Add" opened (Workable's), and (Settings › "Move through multi-step applications for me") a step's own
+ * "Next" or "Save and Continue", never anything that sends it.
  * Pure functions: used by the content scripts, the background and the unit tests. Texts are JTF.util.normalize()d
  * first.
  */
@@ -82,6 +83,11 @@
   // iCIMS's "Add More (Education)" and "Add More (Professional Experience)", "Add another language".
   const ADD_ENTRY =
     /^add(?: another| more| new| an?)?(?: (?:professional experience|work experience|work history|employment history|experience|job|position|employment|role|education|school|degree|qualification|language|entry))?$/;
+  // The save of the editor a section's "Add" opened, which keeps the entry in its section: Workable's "Update" under
+  // its Education and Experience editors, "Save", "Save education". Never "Done", "Submit" or "Save and Continue", which
+  // end a step or send it (SENDS and NEXT_STEP come first); the content side presses it only inside that open editor.
+  const SAVE_ENTRY =
+    /^(?:update|save|save (?:entry|education|experience|work experience|employment|job|position|role|school|degree|qualification|language|changes)|save and close)$/;
   // What sends an application ("Submit", "Submit Application", "Send application", "Finish") or a purchase, payment or
   // donation ("Pay now", "Pay $49.99", "Place your order", "Complete purchase", "Buy now", "Confirm & pay",
   // "Authorize payment", "Checkout", "Donate now"): its last step. Not iCIMS's "Finish Later", which keeps the
@@ -91,8 +97,9 @@
 
   /**
    * What clicking a control on an application would do, for the clicks allowed there: 'next' (a step's own "Next",
-   * "Save and Continue"), 'continue' (a bare "Continue" or "Proceed": only on a page that is one step of several) or
-   * 'add' (a section's "Add" for another entry). Null for anything else, and always for what sends it.
+   * "Save and Continue"), 'continue' (a bare "Continue" or "Proceed": only on a page that is one step of several),
+   * 'add' (a section's "Add" for another entry) or 'save-entry' (the "Update" or "Save" of the entry editor an "Add"
+   * opened). Null for anything else, and always for what sends it.
    */
   function stepIntent(text) {
     const t = norm(text).slice(0, 80);
@@ -100,6 +107,7 @@
     if (NEXT_STEP.test(t)) return 'next';
     if (NEXT_PLAIN.test(t)) return 'continue';
     if (ADD_ENTRY.test(t)) return 'add';
+    if (SAVE_ENTRY.test(t)) return 'save-entry';
     return null;
   }
 

@@ -3,9 +3,9 @@
  * of page this is, what still stands between it and its submit or its next step (an empty required box, an "I'm not
  * a robot" check, the terms), and clicks the page's own controls when the background says so: sign-in and
  * create-account controls whose wording passes JTF.accounts.intent(), only on pages with no job-application
- * questions; on an application, only a section's "Add" for another entry and a step's own "Next", whose wording
- * passes JTF.accounts.stepIntent(), never anything that sends it. Never inside a CAPTCHA. Nothing else in the
- * extension clicks a page's buttons.
+ * questions; on an application, only a section's "Add" for another entry, the "Update" of the entry editor that
+ * "Add" opened, and a step's own "Next", whose wording passes JTF.accounts.stepIntent(), never anything that sends
+ * it. Never inside a CAPTCHA. Nothing else in the extension clicks a page's buttons.
  */
 (function (root) {
   'use strict';
@@ -900,40 +900,86 @@
       A().denied(target.text) ||
       A().submits(target.text) ||
       isCheckoutSubmit(target.text) ||
-      !A().stepIntent(target.text)
+      !['next', 'continue'].includes(A().stepIntent(target.text))
     )
       return { refused: 'not an allowed control', state: st };
     const res = press(target.el, sameStepControl);
     return res.ok ? { clicked: target.text, state: st } : { refused: res.reason, state: st };
   }
 
-  // The sections that hold your education, your jobs and your languages, one entry after another, by their headings.
+  // The sections that hold your education, your jobs and your languages, one entry after another, by their titles.
   const ENTRY_SECTIONS = {
     edu: /^(?:education|education history|academic history|academic background|education and qualifications|qualifications)$/,
     exp: /^(?:work experience|experience|employment|employment history|work history|professional experience|previous employment|career history)$/,
     lang: /^(?:languages?|language skills?|language proficienc(?:y|ies))$/,
   };
   const SECTION_HEADING = 'h1, h2, h3, h4, h5, h6, [role="heading"], legend';
+  // A section's own title that is no heading: Workable's <p>Education <small>(Optional)</small></p> beside its "+ Add".
+  const SECTION_LABEL = 'p, label, span';
+  const FIELDS =
+    'input:not([type="hidden"]), textarea, select, [role="checkbox"], [role="combobox"], [contenteditable="true"]';
+  const ENTRY_ITEM = 'li, [role="listitem"]';
+  // A plain button sends no form: the only kind of entry save pressed.
+  const PLAIN_BUTTON = 'button[type="button"], input[type="button"]';
   const DIALOGS = '[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]';
   // Only those showing: a page keeps hidden ones ready (a cookie panel, the dialog an "Add" opens).
   const shownDialogs = () => queryAllDeep(document, DIALOGS).filter(shown);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fieldsIn = (el) => queryAllDeep(el, FIELDS).filter(shown);
+
+  /** A title's words without the form's mark: "Education (Optional)" and "Work Experience *" read "education", … */
+  const unmarked = (s) => U.normalize(s).replace(/\s+(?:optional|required)$/, '');
 
   /**
-   * The section headed "Education", "Work Experience" or "Languages" (`kind` edu / exp / lang) that has its own "Add":
-   * { el } or null.
+   * The titles in `root` that `re` names: its headings, and the short texts that title a section without being a
+   * heading (a <p> or <span>, or a <label> of no field), never a field's own label or a button's words.
+   */
+  function sectionTitles(root, re) {
+    return queryAllDeep(root, `${SECTION_HEADING}, ${SECTION_LABEL}`).filter((el) => {
+      if (el.textContent.length > 80 || !re.test(unmarked(el.textContent))) return false;
+      if (!el.matches(SECTION_HEADING)) {
+        const own = el.localName === 'label' ? !el.control && !el.htmlFor : true;
+        if (!own || fieldsIn(el).length) return false;
+        const up = parentAcrossShadow(el);
+        if (up && closestAcrossShadow(up, `label, ${SECTION_HEADING}, ${CLICKABLE}`)) return false;
+      }
+      return shown(el) && re.test(unmarked(dom().textOf(el)));
+    });
+  }
+
+  /** The controls in `root` that add an entry, the disabled ones too (Workable's "+ Add" while its editor is open). */
+  const addsIn = (root) =>
+    queryAllDeep(root, CLICKABLE).filter(
+      (el) => shown(el) && !closestAcrossShadow(el, '[data-jtf-ui]') && A().stepIntent(controlText(el)) === 'add',
+    );
+
+  /**
+   * The section titled "Education", "Work Experience" or "Languages" (`kind` edu / exp / lang) that has its own "Add":
+   * { el } or null. A title and an "Add" alone in a header (Workable's "Education (Optional)  + Add") head the box
+   * around them, whose list holds the entries.
    */
   function entrySection(kind) {
-    const others = Object.keys(ENTRY_SECTIONS)
-      .filter((k) => k !== kind)
-      .map((k) => ENTRY_SECTIONS[k]);
-    for (const h of queryAllDeep(document, SECTION_HEADING)) {
-      if (!shown(h) || !ENTRY_SECTIONS[kind].test(U.normalize(dom().textOf(h)))) continue;
+    const others = new RegExp(
+      Object.keys(ENTRY_SECTIONS)
+        .filter((k) => k !== kind)
+        .map((k) => ENTRY_SECTIONS[k].source)
+        .join('|'),
+    );
+    // Never as far as the page around this section and another.
+    const holdsOther = (a) => sectionTitles(a, others).length > 0;
+    for (const h of sectionTitles(document, ENTRY_SECTIONS[kind])) {
       for (let a = parentAcrossShadow(h), i = 0; a && a !== document.body && i < 4; a = parentAcrossShadow(a), i++) {
-        // Never as far as the page around this section and another.
-        const heads = queryAllDeep(a, SECTION_HEADING).filter(shown);
-        if (heads.some((x) => others.some((re) => re.test(U.normalize(dom().textOf(x)))))) break;
-        if (controls(a).some((c) => A().stepIntent(c.text) === 'add')) return { el: a };
+        if (holdsOther(a)) break;
+        const adds = addsIn(a);
+        if (!adds.length) continue;
+        const up = parentAcrossShadow(a);
+        const header = !fieldsIn(a).length && !queryAllDeep(a, ENTRY_ITEM).length;
+        // Every field of the box around the header in one of its entries: the section, not the form around it.
+        const listed = (box) =>
+          fieldsIn(box).every((f) => containsAcrossShadow(box, closestAcrossShadow(f, ENTRY_ITEM)));
+        if (header && up && up !== document.body && !holdsOther(up) && addsIn(up).length === adds.length && listed(up))
+          return { el: up };
+        return { el: a };
       }
     }
     return null;
@@ -951,46 +997,202 @@
   }
 
   /**
-   * Make room for each of your education and job entries and each language you list: in a section headed "Education",
-   * "Work Experience" or "Languages" that holds fewer entries than your profile has (Workday's My Experience starts
-   * with none), click its own "Add" ("Add Another") once per missing entry, while each click adds one. A button that
-   * opens a dialog instead is closed again and left alone. `scanner()` reads the page afresh. Returns how many entries
-   * were added.
+   * How many entries a section keeps as cards, each with its own "Edit": Workable's saved "University of Cambridge"
+   * with "Edit University of Cambridge" and "Delete University of Cambridge".
    */
-  async function addEntries(profile, scanner) {
+  const savedIn = (section) => controls(section.el).filter((c) => /^edit\b/.test(U.normalize(c.text))).length;
+
+  /** The saves of an entry's editor in `root` ("Update", stepIntent 'save-entry'), plain buttons only. */
+  const savesIn = (root) =>
+    controls(root).filter((c) => A().stepIntent(c.text) === 'save-entry' && c.el.matches(PLAIN_BUTTON));
+
+  /**
+   * The open editor of one entry in a section, kept by its own save: { el (the box of its fields), save, fields } or
+   * null. One already open counts only while the section's "Add" can't be used (Workable disables it until
+   * "Update"); one an "Add" just opened is the one whose save wasn't there before the click (`before`: the saves there
+   * were). Never the section itself: a "Save" under rows of fields is no entry's editor.
+   */
+  function entryEditor(section, before) {
+    if (!before && controls(section.el).some((c) => A().stepIntent(c.text) === 'add')) return null;
+    for (const save of savesIn(section.el)) {
+      if (before && before.has(save.el)) continue;
+      for (let a = parentAcrossShadow(save.el); a && a !== section.el; a = parentAcrossShadow(a)) {
+        const fields = fieldsIn(a);
+        if (fields.length) return { el: a, save, fields };
+      }
+    }
+    return null;
+  }
+
+  /** Has anything been typed or ticked in this editor (by the person, or by a fill whose save was turned down)? */
+  const typedIn = (editor) =>
+    editor.fields.some((el) => {
+      if (el.getAttribute('role') === 'checkbox') return el.getAttribute('aria-checked') === 'true';
+      if (el.type === 'checkbox' || el.type === 'radio') return el.checked;
+      if (el.localName === 'select') return el.selectedIndex > 0;
+      return !!String(el.localName === 'input' || el.localName === 'textarea' ? el.value : el.textContent).trim();
+    });
+
+  /**
+   * The entry an open editor's fields are for: the next after those its section keeps (Workable's experience editor
+   * under one saved job is for your second job), whatever the page's order makes of them. Sets `index` in a scan's
+   * results (main.js scan()).
+   */
+  function entryIndexes(scan) {
+    // Most pages have no entry editor: looked for only when a plain button says "Update" or "Save".
+    const saves = queryAllDeep(document, PLAIN_BUTTON).filter((el) => A().stepIntent(controlText(el)) === 'save-entry');
+    if (!saves.some(shown)) return;
+    for (const kind of Object.keys(ENTRY_SECTIONS)) {
+      const at = scan.fields
+        .map((f, i) => i)
+        .filter((i) => scan.results[i] && scan.results[i].type && scan.results[i].type.startsWith(kind + '.'));
+      if (!at.length) continue;
+      const section = entrySection(kind);
+      const editor = section && entryEditor(section);
+      if (!editor) continue;
+      const index = savedIn(section);
+      for (const i of at) if (containsAcrossShadow(editor.el, scan.fields[i].el)) scan.results[i].index = index;
+    }
+  }
+
+  /**
+   * Press the save of the entry editor `editorEl` in the section `kind`, checked once more: the editor still stands
+   * in that section, the wording still passes stepIntent() as an entry's save and never as one that sends, it is a
+   * plain button inside the editor, and the editor still holds every field the fill just put in (`filled`). Returns
+   * { clicked } or { refused }.
+   */
+  function saveEntry(kind, editorEl, filled) {
+    const section = entrySection(kind);
+    if (!section || !editorEl.isConnected || !containsAcrossShadow(section.el, editorEl) || editorEl === section.el)
+      return { refused: 'no entry editor open' };
+    const saves = savesIn(editorEl);
+    if (saves.length !== 1) return { refused: 'no single save' };
+    const t = saves[0];
+    if (
+      A().stepIntent(t.text) !== 'save-entry' ||
+      A().denied(t.text) ||
+      A().submits(t.text) ||
+      isCheckoutSubmit(t.text) ||
+      t.el.matches(SUBMIT_TYPE) ||
+      !t.el.matches(PLAIN_BUTTON)
+    )
+      return { refused: 'not an allowed control' };
+    if (!filled.length || !filled.every((el) => containsAcrossShadow(editorEl, el)))
+      return { refused: 'not the editor that was filled' };
+    const res = press(t.el, sameStepControl);
+    return res.ok ? { clicked: t.text } : { refused: res.reason };
+  }
+
+  /** "first", "second"… for the entries a note names. */
+  const ordinal = (n) => ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'][n - 1] || `${n}th`;
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  /** “Job title”, “School”, for a note. */
+  const quoted = (labels) => labels.map((l) => `“${l}”`).join(', ');
+
+  /**
+   * Make room for each of your education and job entries and each language you list, in a section titled "Education",
+   * "Work Experience" or "Languages" that holds fewer entries than your profile has (Workday's My Experience starts
+   * with none): its own "Add" ("Add Another") is clicked once per missing entry, while each click adds one. An "Add"
+   * that opens an editor of its own (Workable's, kept with "Update") has it filled with your next entry by
+   * `fillEntry(editor, kind, index)` (main.js, the rules alone: resolves to { filled, empty, required }, the fields put
+   * in, the required ones left empty and what those ask for) and saved, before the next "Add", which waits for an
+   * entry with what the last editor required; an editor already open and typed in is left. A button that opens a
+   * dialog instead is closed again and left alone. `scanner()` reads the page afresh. Resolves to { added, notes }.
+   */
+  async function addEntries(profile, scanner, fillEntry) {
     const want = {
       edu: (profile.education || []).filter((e) => e && (e.school || e.degree)).length,
       exp: (profile.experience || []).filter((e) => e && (e.company || e.title)).length,
       lang: JTF.fields.languageEntries(profile).length,
     };
+    const nouns = { edu: 'education', exp: 'job', lang: 'language' };
     let added = 0;
+    const notes = [];
+    let covered = false;
     for (const kind of ['edu', 'exp', 'lang']) {
+      // One section's "Add" under a cookie banner means every section's is: said once.
+      if (covered) break;
+      // What this section's editor requires ("exp.title" for Workable's "Title*"), once one has been filled.
+      let required = [];
       for (let i = 0; i < 6; i++) {
-        const section = entrySection(kind);
+        let section = entrySection(kind);
         if (!section) break;
-        const before = entriesIn(section, kind, scanner());
+        let editor = entryEditor(section);
+        // One typed in already (by you, or by a fill whose save was turned down) is yours to finish.
+        if (editor && typedIn(editor)) break;
+        const before = savedIn(section) + (editor ? 0 : entriesIn(section, kind, scanner()));
         if (before >= want[kind]) break;
-        const add = controls(section.el)
-          .filter((c) => A().stepIntent(c.text) === 'add' && !A().denied(c.text))
-          .pop();
-        const dialogs = new Set(shownDialogs());
-        if (!add || !press(add.el, sameStepControl).ok) break;
-        let grew = false;
-        for (let waited = 0; waited < 2500 && !grew; waited += 250) {
+        const what = `your ${ordinal(before + 1)} ${nouns[kind]} entry`;
+        const lacks = required.filter((t) => !JTF.fields.resolve(t, profile, { index: before, jobContext: true }));
+        if (lacks.length) {
+          notes.push(
+            `${cap(what)} wasn’t added: the form needs ${quoted(lacks.map(JTF.fields.labelOf))}, which it hasn’t got.`,
+          );
+          break;
+        }
+        if (!editor) {
+          const add = controls(section.el)
+            .filter((c) => A().stepIntent(c.text) === 'add' && !A().denied(c.text))
+            .pop();
+          const dialogs = new Set(shownDialogs());
+          const saves = new Set(savesIn(section.el).map((c) => c.el));
+          if (!add) break;
+          const pressed = press(add.el, sameStepControl);
+          if (!pressed.ok) {
+            // Workable's cookie banner over the form until it is answered: a click there would land on the banner.
+            covered = pressed.reason === 'covered';
+            if (covered)
+              notes.push(
+                `${cap(what)} wasn’t added: something in front of the form (a cookie banner or a dialog) covers its “${add.text}”. Close it, then fill again.`,
+              );
+            break;
+          }
+          let grew = false;
+          for (let waited = 0; waited < 2500 && !grew && !editor; waited += 250) {
+            await sleep(250);
+            section = entrySection(kind);
+            editor = section && entryEditor(section, saves);
+            grew = !editor && !!section && entriesIn(section, kind, scanner()) > before;
+          }
+          if (grew) {
+            added++;
+            continue;
+          }
+          if (!editor) {
+            // An "Add" that opened a dialog ("Add a job" in a modal) rather than a row: closed again, the entry yours.
+            const opened = shownDialogs().filter((d) => !dialogs.has(d));
+            if (opened.length) await JTF.fill.closeDialogs(document, opened);
+            break;
+          }
+        }
+        // Your entry `before` goes in: those the section keeps already came first.
+        const put = fillEntry ? await fillEntry(editor.el, kind, before) : { filled: [], empty: [], required: [] };
+        required = put.required;
+        if (put.empty.length) {
+          notes.push(`${cap(what)} is open but not saved: the form needs ${quoted(put.empty)}, which it hasn’t got.`);
+          break;
+        }
+        const res = saveEntry(kind, editor.el, put.filled);
+        if (!res.clicked) {
+          notes.push(`${cap(what)} is open but not saved: check it and press its “${editor.save.text}” yourself.`);
+          break;
+        }
+        // Kept once the editor has closed (React may draw the card in the editor's own box) and a card more shows.
+        let kept = false;
+        for (let waited = 0; waited < 2500 && !kept; waited += 250) {
           await sleep(250);
           const now = entrySection(kind);
-          grew = !!now && entriesIn(now, kind, scanner()) > before;
+          kept = (!editor.el.isConnected || !savesIn(editor.el).length) && !!now && savedIn(now) > before;
         }
-        if (!grew) {
-          // An "Add" that opened a dialog ("Add a job" in a modal) rather than a row: closed again, the entry yours.
-          const opened = shownDialogs().filter((d) => !dialogs.has(d));
-          if (opened.length) await JTF.fill.closeDialogs(document, opened);
+        if (!kept) {
+          // Turned down ("This is a required field."): the editor stays open with what was put in, for you to finish.
+          notes.push(`The form didn’t take ${what}: check its boxes and press “${res.clicked}” yourself.`);
           break;
         }
         added++;
       }
     }
-    return added;
+    return { added, notes };
   }
 
   /* ------------------------------------------------------------- waiting */
@@ -1055,6 +1257,7 @@
     stepState,
     advance,
     addEntries,
+    entryIndexes,
     wait,
     stopWait,
     // Whether the page is still watching for what blocks its submit (for the background's tests).
