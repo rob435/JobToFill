@@ -44,18 +44,10 @@ test('one fill adds and saves each school and job in its editor, the rest of the
       end_date: '06/2016',
     },
   ]);
+  // Workable puts each new entry on top: the older job is added first, so the form shows your current job first.
   assert.deepEqual(
     s.experience,
     [
-      {
-        title: 'Senior Engineer',
-        company: 'Analytical Engines Inc',
-        industry: '',
-        summary: 'Leading the engine team.',
-        start_date: '03/2020',
-        end_date: '',
-        current: true,
-      },
       {
         title: 'Engineer',
         company: 'Babbage Labs',
@@ -65,13 +57,26 @@ test('one fill adds and saves each school and job in its editor, the rest of the
         end_date: '02/2020',
         current: false,
       },
+      {
+        title: 'Senior Engineer',
+        company: 'Analytical Engines Inc',
+        industry: '',
+        summary: 'Leading the engine team.',
+        start_date: '03/2020',
+        end_date: '',
+        current: true,
+      },
     ],
-    'each job in profile order, its own description as the editor’s "Summary", "I currently work here" for the current one',
+    'each job with its own description as the editor’s "Summary", "I currently work here" for the current one',
   );
   assert.equal(s.editors, 0, 'every editor is saved and closed');
   assert.equal(s.refused, 0, 'no "Update" was turned down');
   assert.deepEqual(await cards(page, 'education'), ['Edit University of Cambridge']);
-  assert.equal((await cards(page, 'experience')).length, 2);
+  assert.deepEqual(
+    await cards(page, 'experience'),
+    ['Edit Senior Engineer', 'Edit Engineer'],
+    'in your profile’s order',
+  );
   // The profile's own "Summary" (the same id as the experience editor's) is your summary, not a job's.
   assert.equal(await value(page, 'textarea[data-ui="summary"]'), PROFILE.summary);
   assert.equal(await value(page, '#cover_letter'), PROFILE.coverLetter);
@@ -142,10 +147,7 @@ test('the cookie consent over the form is turned down with its own "Decline all"
     JSON.stringify(r.notes),
   );
   const s = await state(page);
-  assert.deepEqual(
-    s.experience.map((e) => e.title),
-    ['Senior Engineer', 'Engineer'],
-  );
+  assert.deepEqual(await cards(page, 'experience'), ['Edit Senior Engineer', 'Edit Engineer']);
   assert.equal(s.education.length, 1);
   assert.equal(await value(page, '#firstname'), 'Ada', 'the rest of the form is filled');
   assert.equal(s.submits, 0);

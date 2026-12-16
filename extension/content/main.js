@@ -167,7 +167,7 @@
     }
     splitBoxes(fields, planned.results);
     // An entry editor's boxes are for the entry after those its section keeps (Workable's second job), not the first.
-    if (JTF.flow && JTF.flow.entryIndexes) JTF.flow.entryIndexes({ fields, results: planned.results });
+    if (JTF.flow && JTF.flow.entryIndexes) JTF.flow.entryIndexes({ fields, results: planned.results }, profile);
     // A follow-up box knows the list it follows; a confirm box knows the primary field it mirrors.
     for (let i = 0; i < planned.results.length; i++) {
       const r = planned.results[i];

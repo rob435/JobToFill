@@ -1042,6 +1042,31 @@
    */
   const savedIn = (section) => controls(section.el).filter((c) => /^edit\b/.test(U.normalize(c.text))).length;
 
+  // What an entry needs before a section that puts each new one on top is given it: Workable's "School*" and "Title*".
+  const KEY_TYPE = { edu: 'edu.school', exp: 'exp.title' };
+
+  /**
+   * Does the section put a new entry above those it keeps? Workable's lists do: its editor opens at the top of the
+   * list, and the saved card stays there.
+   */
+  const topsList = (section) => !!section.el.querySelector('[data-ui="add-section"]');
+
+  /**
+   * Which of your entries the section's next one is, `saved` already kept: the next in your profile's order, or, in a
+   * section that puts each new one on top, the one before the last added (only those with what it needs), so the form
+   * ends up in your order (your current job first, as on your CV). Null when none is left to give it.
+   */
+  function nextEntry(section, kind, profile, saved) {
+    if (!topsList(section)) return saved;
+    const list =
+      kind === 'lang' ? JTF.fields.languageEntries(profile) : kind === 'edu' ? profile.education : profile.experience;
+    const key = KEY_TYPE[kind];
+    const usable = (list || [])
+      .map((_, i) => i)
+      .filter((i) => !key || JTF.fields.resolve(key, profile, { index: i, jobContext: true }));
+    return saved < usable.length ? usable[usable.length - 1 - saved] : null;
+  }
+
   /** The saves of an entry's editor in `root` ("Update", stepIntent 'save-entry'), plain buttons only. */
   const savesIn = (root) =>
     controls(root).filter((c) => A().stepIntent(c.text) === 'save-entry' && c.el.matches(PLAIN_BUTTON));
@@ -1078,7 +1103,7 @@
    * under one saved job is for your second job), whatever the page's order makes of them. Sets `index` in a scan's
    * results (main.js scan()).
    */
-  function entryIndexes(scan) {
+  function entryIndexes(scan, profile) {
     // Most pages have no entry editor: looked for only when a plain button says "Update" or "Save".
     const saves = queryAllDeep(document, PLAIN_BUTTON).filter((el) => A().stepIntent(controlText(el)) === 'save-entry');
     if (!saves.some(shown)) return;
@@ -1090,7 +1115,8 @@
       const section = entrySection(kind);
       const editor = section && entryEditor(section);
       if (!editor) continue;
-      const index = savedIn(section);
+      const index = profile ? nextEntry(section, kind, profile, savedIn(section)) : savedIn(section);
+      if (index == null) continue;
       for (const i of at) if (containsAcrossShadow(editor.el, scan.fields[i].el)) scan.results[i].index = index;
     }
   }
@@ -1163,7 +1189,12 @@
         const before = savedIn(section) + (editor ? 0 : entriesIn(section, kind, scanner()));
         if (before >= want[kind]) break;
         const what = `your ${ordinal(before + 1)} ${nouns[kind]} entry`;
-        const lacks = required.filter((t) => !JTF.fields.resolve(t, profile, { index: before, jobContext: true }));
+        const at = nextEntry(section, kind, profile, before);
+        const lacks =
+          at == null
+            ? [KEY_TYPE[kind]].filter(Boolean)
+            : required.filter((t) => !JTF.fields.resolve(t, profile, { index: at, jobContext: true }));
+        if (at == null && !lacks.length) break;
         if (lacks.length) {
           notes.push(
             `${cap(what)} wasn’t added: the form needs ${quoted(lacks.map(JTF.fields.labelOf))}, which it hasn’t got.`,
@@ -1206,8 +1237,8 @@
             break;
           }
         }
-        // Your entry `before` goes in: those the section keeps already came first.
-        const put = fillEntry ? await fillEntry(editor.el, kind, before) : { filled: [], empty: [], required: [] };
+        // Your entry `at` goes in: the next after those the section keeps, in the order the form will show them.
+        const put = fillEntry ? await fillEntry(editor.el, kind, at) : { filled: [], empty: [], required: [] };
         required = put.required;
         if (put.empty.length) {
           notes.push(`${cap(what)} is open but not saved: the form needs ${quoted(put.empty)}, which it hasn’t got.`);
