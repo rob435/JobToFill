@@ -170,3 +170,60 @@ test('a banner over the form with no way to turn the cookies down is left, and t
   assert.equal(r.notes.filter((n) => /covers its/.test(n)).length, 1, 'said once, not for each section');
   await page.close();
 });
+
+test('the application’s own data-privacy consent over the form is never answered, even with a "Decline all"', async () => {
+  const page = await h.open('workable.html?privacy');
+  const r = await h.fill(page);
+  assert.equal(await page.evaluate(() => window.privacyAnswer), undefined);
+  assert.ok(!r.notes.some((n) => /cookie banner over the form was turned down/.test(n)), JSON.stringify(r.notes));
+  assert.equal((await state(page)).submits, 0);
+  await page.close();
+});
+
+test('a cookie banner inside the form whose "Reject all" would send it is not pressed', async () => {
+  const page = await h.open('workable.html?cookieform');
+  const r = await h.fill(page);
+  const s = await state(page);
+  assert.equal(s.submits, 0, 'the form is never sent');
+  assert.deepEqual(s.adds, { education: 0, experience: 0 });
+  assert.ok(
+    r.notes.some((n) => /covers its/.test(n)),
+    JSON.stringify(r.notes),
+  );
+  await page.close();
+});
+
+test('a "Save" laid over an editor’s "Update" that sends the form is never pressed in its place', async () => {
+  const page = await h.open('workable.html?stickysave');
+  await h.fill(page);
+  assert.equal((await state(page)).submits, 0);
+  await page.close();
+});
+
+test('a saved card that reads like a section title ("Languages") doesn’t lose the section', async () => {
+  await h.setProfile({
+    education: [
+      { ...PROFILE.education[0], field: 'Languages' },
+      {
+        ...PROFILE.education[0],
+        school: 'Imperial College London',
+        field: 'Physics',
+        startDate: '2016-10',
+        endDate: '2017-09',
+      },
+    ],
+  });
+  try {
+    const page = await h.open('workable.html');
+    const r = await h.fill(page);
+    const s = await state(page);
+    assert.deepEqual(s.education.map((e) => e.school).sort(), ['Imperial College London', 'University of Cambridge']);
+    assert.equal(s.editors, 0);
+    assert.ok(!r.notes.some((n) => /education entry/.test(n)), JSON.stringify(r.notes));
+    await h.fill(page);
+    assert.deepEqual((await state(page)).adds.education, 2, 'nothing added on a second fill');
+    await page.close();
+  } finally {
+    await h.setProfile({ education: PROFILE.education });
+  }
+});
