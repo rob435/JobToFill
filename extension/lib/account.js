@@ -8,7 +8,8 @@
  * the deny-list (apply, submit, send, withdraw, delete, pay, "Sign in with Google"…). On an application, the only
  * clicks are those stepIntent() allows: a section's "Add" for another entry, the "Update" or "Save" of the entry
  * editor that "Add" opened (Workable's), and (Settings › "Move through multi-step applications for me") a step's own
- * "Next" or "Save and Continue", never anything that sends it.
+ * "Next" or "Save and Continue", never anything that sends it; and when a cookie banner covers one of those, the
+ * banner's own "Decline all" (declinesCookies()), never its "Accept".
  * Pure functions: used by the content scripts, the background and the unit tests. Texts are JTF.util.normalize()d
  * first.
  */
@@ -111,6 +112,14 @@
     return null;
   }
 
+  // A cookie banner's own way to turn the cookies down ("Decline all", "Reject all", "Reject optional cookies",
+  // "Necessary cookies only", "Only essential"): never what takes them ("Accept all", "Allow all"), nor anything else.
+  const DECLINE_COOKIES =
+    /^(?:decline|reject|refuse|deny)(?: all)?(?: (?:optional|non ?essential|additional|unnecessary|marketing|analytics|tracking))?(?: cookies)?$|^(?:use |allow )?only (?:strictly )?(?:necessary|essential|required)(?: cookies)?$|^(?:strictly )?(?:necessary|essential|required)(?: cookies)? only$/;
+
+  /** Is this a cookie banner's own "Decline all", pressed only when the banner covers a press the flow makes? */
+  const declinesCookies = (text) => DECLINE_COOKIES.test(norm(text).slice(0, 60));
+
   /** Does this control send the application ("Submit", "Send application"): the step that is the person's? */
   const submits = (text) => SUBMITS.test(norm(text).slice(0, 80));
 
@@ -172,7 +181,17 @@
     return '';
   }
 
-  const accounts = { intent, stepIntent, submits, denied, readMessages, isVerifyNotice, isCaptchaFrame, portal };
+  const accounts = {
+    intent,
+    stepIntent,
+    submits,
+    denied,
+    declinesCookies,
+    readMessages,
+    isVerifyNotice,
+    isCaptchaFrame,
+    portal,
+  };
   JTF.accounts = accounts;
   if (typeof module === 'object' && module.exports) module.exports = accounts;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

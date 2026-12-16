@@ -226,8 +226,12 @@
         '<div data-ui="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>' +
         '<div role="dialog" aria-modal="true" aria-label="Cookie Consent" style="position:fixed;left:0;right:0;bottom:0;background:#fff;padding:16px">' +
         '<p>This website uses cookies to improve user’s experience, personalise ads and analyse traffic.</p>' +
-        '<button type="button">Cookies settings</button> <button type="button">Accept all</button> <button type="button" id="decline">Decline all</button></div>';
-      consent.querySelector('#decline').addEventListener('click', () => consent.remove());
+        '<button type="button">Cookies settings</button> <button type="button" id="accept">Accept all</button> <button type="button" id="decline">Decline all</button></div>';
+      for (const [id, answer] of [['decline', 'declined'], ['accept', 'accepted']])
+        consent.querySelector('#' + id).addEventListener('click', () => {
+          window.cookieAnswer = answer;
+          consent.remove();
+        });
       document.body.append(consent);
     }
     show();

@@ -132,12 +132,33 @@ test('an editor you have started typing in is yours: not saved, its words kept, 
   await page.close();
 });
 
-test('with the cookie consent over the form, no "+ Add" is pressed through it, and the note says what to do', async () => {
+test('the cookie consent over the form is turned down with its own "Decline all", never accepted, and the entries go in', async () => {
   const page = await h.open('workable.html?cookies');
   const r = await h.fill(page);
   assert.equal(r.error, undefined);
+  assert.equal(await page.evaluate(() => window.cookieAnswer), 'declined');
+  assert.ok(
+    r.notes.includes('The cookie banner over the form was turned down (“Decline all”).'),
+    JSON.stringify(r.notes),
+  );
+  const s = await state(page);
+  assert.deepEqual(
+    s.experience.map((e) => e.title),
+    ['Senior Engineer', 'Engineer'],
+  );
+  assert.equal(s.education.length, 1);
+  assert.equal(await value(page, '#firstname'), 'Ada', 'the rest of the form is filled');
+  assert.equal(s.submits, 0);
+  await page.close();
+});
+
+test('a banner over the form with no way to turn the cookies down is left, and the note says what to do', async () => {
+  const page = await h.open('workable.html?cookies');
+  await page.$eval('#decline', (el) => el.remove());
+  const r = await h.fill(page);
   const s = await state(page);
   assert.deepEqual(s.adds, { education: 0, experience: 0 });
+  assert.equal(await page.evaluate(() => window.cookieAnswer), undefined, 'nothing in the banner is pressed');
   assert.ok(
     r.notes.includes(
       'Your first education entry wasn’t added: something in front of the form (a cookie banner or a dialog) covers its “+ Add”. Close it, then fill again.',
@@ -145,15 +166,5 @@ test('with the cookie consent over the form, no "+ Add" is pressed through it, a
     JSON.stringify(r.notes),
   );
   assert.equal(r.notes.filter((n) => /covers its/.test(n)).length, 1, 'said once, not for each section');
-  assert.equal(await value(page, '#firstname'), 'Ada', 'the rest of the form is filled');
-  // Answered, a fill adds them.
-  await page.$eval('#decline', (el) => el.click());
-  await h.fill(page);
-  const after = await state(page);
-  assert.deepEqual(
-    after.experience.map((e) => e.title),
-    ['Senior Engineer', 'Engineer'],
-  );
-  assert.equal(after.submits, 0);
   await page.close();
 });

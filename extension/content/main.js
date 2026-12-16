@@ -3404,8 +3404,8 @@
         }),
         { pendingEditsCount: countPendingEdits() },
       ),
-    advance: serial((label, payload) => {
-      const res = JTF.flow.advance(accountScan(payload), label, {
+    advance: serial(async (label, payload) => {
+      const res = await JTF.flow.advance(accountScan(payload), label, {
         applicationHosts: payload && payload.applicationHosts,
         stale: payload && payload.stale,
       });

@@ -672,6 +672,46 @@
     return { ok: true };
   }
 
+  // What a cookie banner says about itself.
+  const COOKIE_WORDS = /\bcookies?\b|\bconsent\b/i;
+  // Boxes a cookie banner never holds: the application's own.
+  const FORM_BOXES = 'textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])';
+
+  /**
+   * The "Decline all" ("Reject all", "Necessary cookies only") of a cookie banner showing over the page, a dialog or
+   * a fixed box that talks of cookies and holds none of the form's boxes: { el, text } or null. Never its "Accept".
+   */
+  function cookieDecline() {
+    const fixed = queryAllDeep(document, 'div, section, aside, footer, form').filter((el) => {
+      const pos = getComputedStyle(el).position;
+      return (pos === 'fixed' || pos === 'sticky') && shown(el);
+    });
+    for (const box of [...shownDialogs(), ...fixed]) {
+      if (!COOKIE_WORDS.test(dom().textOf(box).slice(0, 1500)) || queryAllDeep(box, FORM_BOXES).some(shown)) continue;
+      const decline = controls(box).find((c) => A().declinesCookies(c.text));
+      if (decline) return decline;
+    }
+    return null;
+  }
+
+  /**
+   * press(), and once more after a cookie banner that covered it is turned down with its own "Decline all"
+   * (Workable's consent stands over the whole form on a backdrop until it is answered): { ok, declined } or press()'s
+   * refusal. The banner's button is pressed only when nothing covers it in turn.
+   */
+  async function pressPast(el, same) {
+    const res = press(el, same);
+    if (res.ok || res.reason !== 'covered') return res;
+    const decline = cookieDecline();
+    if (!decline || !press(decline.el, () => false).ok) return res;
+    let again = res;
+    for (let waited = 0; waited < 3000 && again.reason === 'covered'; waited += 250) {
+      await sleep(250);
+      again = press(el, same);
+    }
+    return again.ok ? { ok: true, declined: decline.text } : again;
+  }
+
   /** Does a control laid over an account control say the same (or a plain "Submit" over it, sharing its wrapper)? */
   function sameAccountControl(over, el) {
     const said = A().intent(controlText(over));
@@ -888,7 +928,7 @@
    * Click the step's own "Next" (`label`, as stepState() read it), when the step is still ready: everything on it
    * filled, no error showing, and not the step that submits. { clicked } or { refused }.
    */
-  function advance(scan, label, opts) {
+  async function advance(scan, label, opts) {
     const st = stepState(scan, opts);
     if (st.formKind === 'checkout') return { refused: 'checkout form', state: st };
     if (!st.application) return { refused: 'not an application', state: st };
@@ -903,8 +943,8 @@
       !['next', 'continue'].includes(A().stepIntent(target.text))
     )
       return { refused: 'not an allowed control', state: st };
-    const res = press(target.el, sameStepControl);
-    return res.ok ? { clicked: target.text, state: st } : { refused: res.reason, state: st };
+    const res = await pressPast(target.el, sameStepControl);
+    return res.ok ? { clicked: target.text, declined: res.declined, state: st } : { refused: res.reason, state: st };
   }
 
   // The sections that hold your education, your jobs and your languages, one entry after another, by their titles.
@@ -1137,7 +1177,8 @@
           const dialogs = new Set(shownDialogs());
           const saves = new Set(savesIn(section.el).map((c) => c.el));
           if (!add) break;
-          const pressed = press(add.el, sameStepControl);
+          const pressed = await pressPast(add.el, sameStepControl);
+          if (pressed.declined) notes.push(`The cookie banner over the form was turned down (“${pressed.declined}”).`);
           if (!pressed.ok) {
             // Workable's cookie banner over the form until it is answered: a click there would land on the banner.
             covered = pressed.reason === 'covered';

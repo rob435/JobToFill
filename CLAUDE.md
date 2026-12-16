@@ -13,7 +13,8 @@ detail. Keep the README short: only what everyone needs.
   (`content/account.js`), which re-checks the wording against `lib/account.js`: `intent()` for sign-in and sign-up
   pages, `stepIntent()` on an application (a section's "Add" for another entry, and the "Update" / "Save" of the
   entry editor it opened, a plain button inside that editor once it holds what the fill put in; with the opt-in
-  setting, a step's "Next" / "Save and Continue", never anything `submits()` names). Other code only drives a
+  setting, a step's "Next" / "Save and Continue", never anything `submits()` names); when a cookie banner covers one
+  of those, the banner's own "Decline all" (`declinesCookies()`), never its "Accept". Other code only drives a
   field's own widget (a dropdown, a calendar's arrows, a chip's ×, an upload tile's "From Device", a dialog's Close)
   and never presses anything that would submit a form (`fill.js`'s submit check).
 - **Nothing leaves the browser** except to the AI provider the person chose (with their key) and Nylas for codes.
@@ -27,8 +28,9 @@ detail. Keep the README short: only what everyone needs.
   option, never an inference; legal and health questions are answered, where the material says nothing, as someone
   with nothing to declare; an ID is used only as the material writes it (`inMaterial()`). With nothing switched on
   the prompts are byte for byte the ones the eval measured (`tests/unit/answers.test.js` hashes them). A withheld
-  question's answer never rides along as the question before another (`decide.hidesAnswer`, `questionJson`). Facts
-  the material doesn't give are skipped, never guessed. Grades are never converted between systems (a 2:1 never
+  question's answer never rides along as the question before another (`decide.hidesAnswer`, `questionJson`). A fact
+  the material doesn't give (a number, an ID, a test score asked on its own) is skipped, never guessed; a written
+  answer, letter or tailored CV the fact checks doubt still goes in, the doubt said beside it, never a stop. Grades are never converted between systems (a 2:1 never
   becomes a GPA, nor a GPA a class); the one thing worked out is a UK or Irish university's class from the average
   mark the person gives ("68%" is a 2:1), as those universities award classes by it (`markClass()` in
   `lib/fields-education.js`).

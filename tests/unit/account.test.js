@@ -403,3 +403,32 @@ test('dialling codes', () => {
     'every country has a code',
   );
 });
+
+test('declinesCookies: only a cookie banner\u2019s own way to turn the cookies down', () => {
+  for (const t of [
+    'Decline all',
+    'Reject all',
+    'Reject All Cookies',
+    'Decline optional cookies',
+    'Reject non-essential cookies',
+    'Necessary cookies only',
+    'Only essential cookies',
+    'Use only necessary cookies',
+    'Allow only necessary',
+    'Refuse',
+  ])
+    assert.ok(accounts.declinesCookies(t), t);
+  for (const t of [
+    'Accept all',
+    'Allow all',
+    'Accept',
+    'Cookies settings',
+    'Necessary',
+    'Decline and submit',
+    'Reject application',
+    'Submit application',
+    'Decline offer',
+    'Continue',
+  ])
+    assert.ok(!accounts.declinesCookies(t), t);
+});
