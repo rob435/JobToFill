@@ -166,6 +166,8 @@
       });
     }
     splitBoxes(fields, planned.results);
+    // An entry editor's boxes are for the entry after those its section keeps (Workable's second job), not the first.
+    if (JTF.flow && JTF.flow.entryIndexes) JTF.flow.entryIndexes({ fields, results: planned.results });
     // A follow-up box knows the list it follows; a confirm box knows the primary field it mirrors.
     for (let i = 0; i < planned.results.length; i++) {
       const r = planned.results[i];
@@ -979,6 +981,52 @@
     return { status: 'filled', target: el };
   }
 
+  /**
+   * Fill the open editor of one education or job entry (Workable's, kept with its "Update") from entry `index` of
+   * that list in your profile, by the rules alone, for JTF.flow.addEntries to save. Only the editor's own boxes of
+   * that kind are touched; what each became is recorded as any field's is. Resolves to { filled: the boxes put in,
+   * empty: the labels of required boxes still empty, required: what the required boxes ask for ("exp.title") };
+   * `tally` counts what was found and filled for the report.
+   */
+  async function fillEntry(scope, kind, index, { profile, settings, history, tally }) {
+    const { fields, results, context } = scan(profile);
+    const out = { filled: [], empty: [], required: [] };
+    const inside = fields.map((f, i) => i).filter((i) => JTF.flow.containsAcrossShadow(scope, fields[i].el));
+    for (const i of inside) {
+      const field = fields[i];
+      const own = results[i] && results[i].type && results[i].type.startsWith(kind + '.');
+      const r = own ? Object.assign({}, results[i], { index }) : null;
+      const label = labelFor(field, r);
+      if (!r) {
+        // Workable's "Industry": nothing in a profile says it, and a box the rules took for something else is left.
+        const type = (results[i] && results[i].type) || null;
+        state.outcomes.set(field.el, { state: type ? 'left' : 'unknown', type, label, tried: '' });
+        continue;
+      }
+      tally.detected++;
+      const d = JTF.decide.field(field.desc, r, profile, context, { ctx: { secrets: null, consents: false } });
+      let res = null;
+      if (d.action === 'fill' && d.value) {
+        const started = Date.now();
+        res = await JTF.fill.apply(field, d.value, { comboboxes: settings.comboboxes !== false, history });
+        traceStep(field, r, d.value, res, started, 'entry');
+        if (res.status === 'filled') {
+          tally.filled++;
+          out.filled.push(field.el);
+          if (!isSensitiveControl(field.el))
+            state.filledValues.set(field.el, JTF.fill.currentValue(field) || d.value.text);
+        }
+      }
+      state.outcomes.set(field.el, { state: JTF.decide.outcome(r, d, res), type: r.type, label, tried: '' });
+    }
+    for (const i of inside) {
+      if (!JTF.dom.isRequired(fields[i])) continue;
+      if (results[i] && results[i].type) out.required.push(results[i].type);
+      if (!JTF.fill.hasValue(fields[i])) out.empty.push(labelFor(fields[i], results[i]));
+    }
+    return out;
+  }
+
   async function fillPage(payload, history) {
     const { profile, settings } = payload;
     state.profile = profile;
@@ -1002,10 +1050,17 @@
     let currentScan = await scanWhenDrawn(profile);
     const readyAt = Date.now();
     // Room for each of your education and job entries first: a section's own "Add" (Workday's My Experience starts
-    // with none), then the page is read again.
-    if (!payload.only && currentScan.context.jobContext && (await JTF.flow.addEntries(profile, () => scan(profile)))) {
-      await settle(1500, 300);
-      currentScan = scan(profile);
+    // with none; Workable's opens an editor, filled and saved here), then the page is read again.
+    const entryTally = { detected: 0, filled: 0, notes: [] };
+    if (!payload.only && currentScan.context.jobContext) {
+      const put = (scope, kind, index) =>
+        fillEntry(scope, kind, index, { profile, settings, history, tally: entryTally });
+      const entries = await JTF.flow.addEntries(profile, () => scan(profile), put);
+      entryTally.notes = entries.notes;
+      if (entries.added || entries.notes.length) {
+        await settle(1500, 300);
+        currentScan = scan(profile);
+      }
     }
     const { fields, results, context } = currentScan;
     context.jobLocation = jobLocation(payload);
@@ -1022,7 +1077,7 @@
       password: results.some((r) => r && r.type && r.type.startsWith('account.pass')),
       card: results.some((r) => r && r.type && r.type.startsWith('cc.')),
     };
-    const notes = extraEntries(fields, results, profile);
+    const notes = extraEntries(fields, results, profile).concat(entryTally.notes);
     let secrets = null;
     if (needs.password || needs.card) {
       secrets = await send({
@@ -1050,8 +1105,9 @@
       anyForm: context.asking === 'any',
       cascadeChanged: false,
       hasIframes: document.querySelectorAll('iframe').length > 0,
-      detected: 0,
-      filled: 0,
+      // The boxes of the entry editors filled and saved before the rest (addEntries) count too.
+      detected: entryTally.detected,
+      filled: entryTally.filled,
       skipped: 0,
       failed: 0,
       missing: [],
@@ -3299,8 +3355,8 @@
 
   // The background drives signing in, creating accounts and moving through an application's steps (and checks
   // every step); these read the page and click its own controls. Every click goes through JTF.flow (click() on
-  // sign-in and sign-up pages, advance() for a step's "Next", addEntries() for a section's "Add"), which reads the
-  // button's words again and never clicks one that submits.
+  // sign-in and sign-up pages, advance() for a step's "Next", addEntries() for a section's "Add" and the "Update" of
+  // the editor it opened), which reads the button's words again and never clicks one that submits.
   const accountScan = (payload) => scan((payload && payload.profile) || state.profile || null);
 
   // Everything that changes the page (or opens its menus to read them) takes its turn through serial(); reading it

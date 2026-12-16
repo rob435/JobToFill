@@ -676,6 +676,11 @@
 
   function byId(el, id) {
     if (!el || !id) return null;
+    // An id the page repeats (Workable's "start_date_label" in its education and its experience editor, "summary_label"
+    // in the experience editor and over the profile's own "Summary"): the one inside the box's own <label> first.
+    const own = el.closest && el.closest('label');
+    const mine = own && Array.prototype.find.call(own.querySelectorAll('[id]'), (n) => n.id === id);
+    if (mine) return mine;
     for (let r = el.getRootNode && el.getRootNode(); r; r = r.host && r.host.getRootNode && r.host.getRootNode()) {
       const hit = r.getElementById && r.getElementById(id);
       if (hit) return hit;

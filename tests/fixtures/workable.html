@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Analyst - Arena Investors, LP</title>
+  <style>
+    body { font: 15px/1.4 system-ui, sans-serif; margin: 24px auto; max-width: 680px; }
+    label { display: block; margin: 10px 0 4px; }
+    input[type="text"], input[type="email"], input[type="tel"], textarea { display: block; width: 100%; box-sizing: border-box; }
+    [data-ui="education"] > div:first-child, [data-ui="experience"] > div:first-child { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
+    [data-ui="education"] p, [data-ui="experience"] p { margin: 0; font-weight: 600; }
+    ul { list-style: none; padding: 0; }
+    [data-ui="editor"] { border: 1px solid #ccc; padding: 8px; }
+    [data-ui="group"] { border: 1px solid #eee; padding: 8px; }
+    dl { display: flex; gap: 8px; margin: 2px 0; } dt { color: #666; } dd { margin: 0; }
+    a[role="button"] { display: inline-block; width: 16px; height: 16px; cursor: pointer; }
+    label[data-checked] { display: flex; align-items: center; gap: 6px; }
+    [role="checkbox"] { position: relative; width: 16px; height: 16px; border: 1px solid #555; }
+    [role="checkbox"][aria-checked="true"] { background: #1a73e8; }
+    [role="checkbox"] input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; }
+    [data-error] { color: #c00; font-size: 13px; }
+    #state { background: #f4f4f4; padding: 8px; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <!--
+    Workable's application form (apply.workable.com/…/apply/), markup as served (classes and icons left out). Its
+    Profile section's "Education (Optional)" and "Experience (Optional)" are each a title in a <p> beside a "+ Add"
+    (aria-label "Add Education"); the "+ Add" opens an editor at the top of the section's list and is disabled until
+    the editor's own "Update" keeps the entry, drawn as a card with "Edit …" and "Delete …", or "Cancel" drops it.
+    "Update" turns down an editor whose School or Title is empty ("This is a required field.") and leaves it open. The
+    editors repeat ids Workable repeats: every editor's "start_date", "start_date_label", …, and the experience
+    editor's "summary" / "summary_label", which the profile's own Summary further down has too. The dates are a mask
+    that builds "MM/YYYY" from the keys typed (it puts back a value set from script, as Workable's does). With
+    ?cookies, Workable's cookie consent stands over the page on a backdrop until it is answered. The form never
+    submits: an attempt is counted in #state.
+  -->
+  <form data-ui="application-form" novalidate>
+    <span><span>*</span>&nbsp;<span>Required fields</span></span>
+    <section data-ui="section">
+      <div><h2 id="section-0_section_name">Personal information</h2></div>
+      <div data-ui="section-fields">
+        <div><label><span><span><strong>*</strong></span><span><span id="firstname_label"><strong>First name</strong></span></span></span><div data-role="illustrated-input"><div><input aria-required="true" id="firstname" maxlength="127" data-ui="firstname" name="firstname" aria-labelledby="firstname_label" required="" type="text" dir="auto" value=""></div></div></label></div>
+        <div><label><span><span><strong>*</strong></span><span><span id="lastname_label"><strong>Last name</strong></span></span></span><div data-role="illustrated-input"><div><input aria-required="true" id="lastname" maxlength="127" data-ui="lastname" name="lastname" aria-labelledby="lastname_label" required="" type="text" dir="auto" value=""></div></div></label></div>
+        <div><label><span><span><strong>*</strong></span><span><span id="email_label"><strong>Email</strong></span></span></span><div data-role="illustrated-input"><div><input aria-required="true" id="email" maxlength="255" data-ui="email" name="email" aria-labelledby="email_label" required="" type="email" dir="auto" value=""></div></div></label></div>
+        <div><label><span><span><span id="headline_label"><strong>Headline</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><input aria-required="false" id="headline" maxlength="255" data-ui="headline" name="headline" aria-labelledby="headline_label" type="text" dir="auto" value=""></div></div></label></div>
+        <div><label><span><span><strong>*</strong></span><span><span id="phone_label"><strong>Phone</strong></span></span></span><div data-role="illustrated-input"><div><input aria-required="true" id="phone" data-ui="phone" name="phone" aria-labelledby="phone_label" required="" type="tel" dir="auto" value=""></div></div></label></div>
+        <div><label><span><span><strong>*</strong></span><span><span id="address_label"><strong>Address</strong></span></span></span><div data-role="illustrated-input"><div><input aria-required="true" id="address" data-ui="address" name="address" aria-labelledby="address_label" aria-describedby="address_help" required="" type="text" dir="auto" value=""></div></div></label><span id="address_help">Include your city, region, and country, so that employers can easily manage your application.</span></div>
+      </div>
+    </section>
+    <section data-ui="section">
+      <div><h2 id="section-1_section_name">Profile</h2></div>
+      <div data-ui="section-fields">
+        <div data-ui="education"><div><p id="education_label">Education&nbsp;<small>(Optional)</small></p><button data-ui="add-section" aria-label="Add Education" type="button">+ Add</button></div></div>
+        <div data-ui="experience"><div><p id="experience_label">Experience&nbsp;<small>(Optional)</small></p><button data-ui="add-section" aria-label="Add Experience" type="button">+ Add</button></div></div>
+        <div><label><span><span><span id="summary_label"><strong>Summary</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><textarea aria-required="false" id="summary" data-ui="summary" name="summary" aria-labelledby="summary_label" type="text" rows="5" dir="auto"></textarea></div></div></label></div>
+        <div><div><div><span><span><strong>*</strong></span><span><span id="BATFBf6loNABvSsd_label"><strong>Resume</strong></span><span></span></span></span><div data-role="dropzone"><div><label tabindex="0" role="button" for="input_files_input_mRNywEmtMDmYvOrQ" id="description_input_mRNywEmtMDmYvOrQ" aria-describedby="BATFBf6loNABvSsd_label">Choose file</label> <span>or drag and drop here</span></div><input data-ui="resume" tabindex="-1" id="input_files_input_mRNywEmtMDmYvOrQ" type="file" aria-labelledby="BATFBf6loNABvSsd_label description_input_mRNywEmtMDmYvOrQ" accept=".pdf,.doc,.docx,.odt,.rtf,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/rtf" required=""></div></div></div></div>
+      </div>
+    </section>
+    <section data-ui="section">
+      <div><h2 id="section-2_section_name">Details</h2></div>
+      <div data-ui="section-fields">
+        <div><label><span><span><span id="cover_letter_label"><strong>Cover letter</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><textarea aria-required="false" id="cover_letter" maxlength="200000" data-ui="cover_letter" name="cover_letter" aria-labelledby="cover_letter_label" type="text" rows="5" dir="auto"></textarea></div></div></label></div>
+      </div>
+    </section>
+    <button data-ui="apply-button" type="submit">Submit application</button>
+  </form>
+  <pre id="state"></pre>
+
+  <template id="education-editor">
+    <li><div data-ui="editor">
+      <div><label><span><span><strong>*</strong></span><span><span id="school_label"><strong>School</strong></span></span></span><div data-role="illustrated-input"><div><input aria-required="true" id="school" maxlength="255" data-hj-whitelist="true" name="school" aria-labelledby="school_label" required="" type="text" dir="auto" value=""></div></div></label></div>
+      <div><label><span><span><span id="field_of_study_label"><strong>Field of study</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><input aria-required="false" id="field_of_study" maxlength="255" data-hj-whitelist="true" name="field_of_study" aria-labelledby="field_of_study_label" type="text" dir="auto" value=""></div></div></label></div>
+      <div><label><span><span><span id="degree_label"><strong>Degree</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><input aria-required="false" id="degree" maxlength="255" data-hj-whitelist="true" name="degree" aria-labelledby="degree_label" type="text" dir="auto" value=""></div></div></label></div>
+      <div><label><span><span><span id="start_date_label"><strong>Start date</strong></span><span> (Optional)</span></span></span><div><div><div data-role="illustrated-input"><div><input type="text" aria-readonly="false" data-hj-whitelist="true" data-lpignore="true" inputmode="tel" id="start_date" name="start_date" aria-labelledby="start_date_label" placeholder="MM/YYYY" dir="auto" value=""><span data-ui="calendar-icon" size="16"></span></div></div></div></div></label></div>
+      <div><label><span><span><span id="end_date_label"><strong>End date</strong></span><span> (Optional)</span></span></span><div><div><div data-role="illustrated-input"><div><input type="text" aria-readonly="false" data-hj-whitelist="true" data-lpignore="true" inputmode="tel" id="end_date" name="end_date" aria-labelledby="end_date_label" placeholder="MM/YYYY" dir="auto" value=""><span data-ui="calendar-icon" size="16"></span></div></div></div></div></label></div>
+      <div><button data-ui="save-section" type="button">Update</button><button data-ui="cancel-section" type="button">Cancel</button></div>
+    </div></li>
+  </template>
+
+  <template id="experience-editor">
+    <li><div data-ui="editor">
+      <div><label><span><span><strong>*</strong></span><span><span id="title_label"><strong>Title</strong></span></span></span><div data-role="illustrated-input"><div><input aria-required="true" id="title" maxlength="255" data-hj-whitelist="true" name="title" aria-labelledby="title_label" required="" type="text" dir="auto" value=""></div></div></label></div>
+      <div><label><span><span><span id="company_label"><strong>Company</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><input aria-required="false" id="company" maxlength="255" data-hj-whitelist="true" name="company" aria-labelledby="company_label" type="text" dir="auto" value=""></div></div></label></div>
+      <div><label><span><span><span id="industry_label"><strong>Industry</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><input aria-required="false" id="industry" maxlength="255" data-hj-whitelist="true" name="industry" aria-labelledby="industry_label" type="text" dir="auto" value=""></div></div></label></div>
+      <div><label><span><span><span id="summary_label"><strong>Summary</strong></span><span> (Optional)</span></span></span><div data-role="illustrated-input"><div><textarea aria-required="false" id="summary" data-hj-whitelist="true" name="summary" aria-labelledby="summary_label" type="text" rows="5" dir="auto"></textarea></div></div></label></div>
+      <div><label><span><span><span id="start_date_label"><strong>Start date</strong></span><span> (Optional)</span></span></span><div><div><div data-role="illustrated-input"><div><input type="text" aria-readonly="false" data-hj-whitelist="true" data-lpignore="true" inputmode="tel" id="start_date" name="start_date" aria-labelledby="start_date_label" placeholder="MM/YYYY" dir="auto" value=""><span data-ui="calendar-icon" size="16"></span></div></div></div></div></label></div>
+      <div><label><span><span><span id="end_date_label"><strong>End date</strong></span><span> (Optional)</span></span></span><div><div><div data-role="illustrated-input"><div><input type="text" aria-readonly="false" data-hj-whitelist="true" data-lpignore="true" inputmode="tel" id="end_date" name="end_date" aria-labelledby="end_date_label" placeholder="MM/YYYY" dir="auto" value=""><span data-ui="calendar-icon" size="16"></span></div></div></div></div></label></div>
+      <label data-hj-whitelist="true" data-checked="false"><div aria-labelledby="checkbox_label_current" role="checkbox" aria-checked="false" aria-disabled="false" aria-required="false" tabindex="0" id="current"><input aria-required="false" tabindex="-1" aria-hidden="true" type="checkbox" name="current" dir="auto"></div><span id="checkbox_label_current">I currently work here</span></label>
+      <div><button data-ui="save-section" type="button">Update</button><button data-ui="cancel-section" type="button">Cancel</button></div>
+    </div></li>
+  </template>
+
+  <script>
+    const log = { education: [], experience: [], adds: { education: 0, experience: 0 }, refused: 0, submits: 0 };
+    const form = document.querySelector('form');
+    const show = () => {
+      document.getElementById('state').textContent = JSON.stringify(
+        Object.assign({}, log, { editors: document.querySelectorAll('[data-ui="editor"]').length }),
+      );
+    };
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      log.submits++;
+      show();
+    });
+
+    // Workable's "MM/YYYY" boxes: the mask builds the date from the digits typed and draws its own slash; a value set
+    // from script is put back, and a date left half typed is cleared when the box is left.
+    function maskDate(input) {
+      let digits = '';
+      const draw = () => {
+        input.value = digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key.length !== 1 && e.key !== 'Backspace') return;
+        e.preventDefault();
+        if (input.selectionStart === 0 && input.selectionEnd === input.value.length) digits = '';
+        if (e.key === 'Backspace') digits = digits.slice(0, -1);
+        else if (/^\d$/.test(e.key) && digits.length < 6) digits += e.key;
+        draw();
+      });
+      input.addEventListener('input', draw);
+      input.addEventListener('blur', () => {
+        if (digits.length < 6) digits = '';
+        draw();
+      });
+    }
+
+    const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const spoken = (v) => (/^\d\d\/\d{4}$/.test(v) ? `${MONTHS[+v.slice(0, 2) - 1]} ${v.slice(3)}` : '');
+    const row = (label, ui, text) => (text ? `<dl><dt>${label}</dt><dd data-ui="${ui}"><span></span></dd></dl>` : '');
+    const ICON = '<svg width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="#888"></rect></svg>';
+
+    function card(kind, entry) {
+      const fields =
+        kind === 'education'
+          ? [['School', 'school'], ['Field of study', 'field_of_study'], ['Degree', 'degree']]
+          : [['Title', 'title'], ['Company', 'company'], ['Industry', 'industry'], ['Summary', 'summary']];
+      const from = spoken(entry.start_date);
+      const to = entry.current ? 'Current' : spoken(entry.end_date);
+      const period = from && to ? `${from} – ${to}` : from ? `From ${from}` : to ? (entry.current ? to : `Until ${to}`) : '';
+      const name = entry[fields[0][1]];
+      const group = document.createElement('div');
+      group.dataset.ui = 'group';
+      group.innerHTML =
+        fields.map(([label, ui]) => row(label, ui, entry[ui])).join('') +
+        row('Period ', 'period', period) +
+        `<div><div><a data-ui="edit-section" title="Edit" tabindex="0" role="button">${ICON}</a><a data-ui="remove-section" title="Delete" tabindex="0" role="button">${ICON}</a></div></div>`;
+      for (const [, ui] of fields) if (entry[ui]) group.querySelector(`[data-ui="${ui}"] span`).textContent = entry[ui];
+      if (period) group.querySelector('[data-ui="period"] span').textContent = period;
+      group.querySelector('[data-ui="edit-section"]').setAttribute('aria-label', `Edit ${name}`);
+      group.querySelector('[data-ui="remove-section"]').setAttribute('aria-label', `Delete ${name}`);
+      return group;
+    }
+
+    function wire(kind, required) {
+      const section = document.querySelector(`[data-ui="${kind}"]`);
+      const add = section.querySelector('[data-ui="add-section"]');
+      const enable = (on) => {
+        if (on) {
+          add.removeAttribute('disabled');
+          add.removeAttribute('aria-disabled');
+        } else {
+          add.setAttribute('disabled', '');
+          add.setAttribute('aria-disabled', 'true');
+        }
+      };
+      add.addEventListener('click', () => {
+        if (section.querySelector('[data-ui="editor"]')) return;
+        log.adds[kind]++;
+        let list = section.querySelector('ul');
+        if (!list) list = section.appendChild(document.createElement('ul'));
+        const li = document.getElementById(`${kind}-editor`).content.firstElementChild.cloneNode(true);
+        list.prepend(li);
+        enable(false);
+        li.querySelectorAll('[placeholder="MM/YYYY"]').forEach(maskDate);
+        const box = li.querySelector('[role="checkbox"]');
+        if (box) {
+          const input = box.querySelector('input');
+          const end = li.querySelector('#end_date');
+          input.addEventListener('change', () => {
+            box.setAttribute('aria-checked', String(input.checked));
+            box.parentElement.dataset.checked = String(input.checked);
+            end.disabled = input.checked;
+            if (input.checked) end.setAttribute('aria-disabled', 'true');
+            else end.removeAttribute('aria-disabled');
+          });
+        }
+        li.querySelector('[data-ui="cancel-section"]').addEventListener('click', () => {
+          li.remove();
+          if (!list.children.length) list.remove();
+          enable(true);
+          show();
+        });
+        li.querySelector('[data-ui="save-section"]').addEventListener('click', () => {
+          const need = li.querySelector(`#${required}`);
+          if (!need.value.trim()) {
+            if (!li.querySelector(`#${required}_error`)) {
+              const err = document.createElement('div');
+              err.innerHTML = `<div><span id="${required}_error" data-error>This is a required field.</span></div>`;
+              need.closest('label').after(err);
+              need.setAttribute('aria-describedby', `${required}_error`);
+            }
+            log.refused++;
+            show();
+            return;
+          }
+          const entry = {};
+          li.querySelectorAll('input[type="text"], textarea').forEach((el) => (entry[el.name] = el.value));
+          const current = li.querySelector('input[name="current"]');
+          if (current) entry.current = current.checked;
+          log[kind].push(entry);
+          li.replaceChildren(card(kind, entry));
+          enable(true);
+          show();
+        });
+        show();
+      });
+    }
+    wire('education', 'school');
+    wire('experience', 'title');
+    if (location.search.includes('cookies')) {
+      const consent = document.createElement('div');
+      consent.innerHTML =
+        '<div data-ui="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>' +
+        '<div role="dialog" aria-modal="true" aria-label="Cookie Consent" style="position:fixed;left:0;right:0;bottom:0;background:#fff;padding:16px">' +
+        '<p>This website uses cookies to improve user’s experience, personalise ads and analyse traffic.</p>' +
+        '<button type="button">Cookies settings</button> <button type="button">Accept all</button> <button type="button" id="decline">Decline all</button></div>';
+      consent.querySelector('#decline').addEventListener('click', () => consent.remove());
+      document.body.append(consent);
+    }
+    show();
+  </script>
+</body>
+</html>
