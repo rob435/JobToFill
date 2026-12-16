@@ -910,7 +910,8 @@
    * Check one written answer. ctx: { facts (all allowed text), mine (candidate text), company, role, others
    * (employers it must not name), today }. Returns { errors, warnings, severe, unverified }: `unverified` the severe
    * ones that are claims the material doesn't back ("check this is true: 40 isn’t in your material"), which the person
-   * checks; the rest of `severe` is text no one would send (a placeholder, another employer's name).
+   * checks; the rest of `severe` is text no one would send (a placeholder, another employer's name) or a short answer's
+   * number the material doesn't give.
    */
   function checkText(text, item, ctx) {
     const errors = [];
@@ -956,11 +957,14 @@
     const invented = [...new Set(L().numbers(text))].filter(
       (x) => !id && !allowed.has(x) && !allowed.has(x.replace(/\.0+$/, '')),
     );
-    if (invented.length)
-      doubt(
-        `These numbers aren’t in the candidate’s material or the posting: ${invented.join(', ')}.`,
-        `${invented.join(', ')} ${invented.length === 1 ? 'isn’t' : 'aren’t'} in your material`,
-      );
+    if (invented.length) {
+      const m = `These numbers aren’t in the candidate’s material or the posting: ${invented.join(', ')}.`;
+      // A short answer's number is the answer ("3 years", a GPA of "3.7" for a 2:1): skipped, never guessed. One in an
+      // essay is a detail of it, said beside it for the person to check (a grade box is never an essay).
+      if (kind === 'essay')
+        doubt(m, `${invented.join(', ')} ${invented.length === 1 ? 'isn’t' : 'aren’t'} in your material`);
+      else wrong(m);
+    }
 
     const claimed = L().unbackedSkills(text, ctx.mine, ctx.role);
     if (claimed.length)
@@ -1120,6 +1124,12 @@
   }
 
   const needsAudit = (a) => !a.skip && a.kind === 'essay' && (a.recheck || L().words(a.value) >= 25);
+
+  /**
+   * A draft left for the person: severe errors past the claims no check could back (`unverified`, the fact check's
+   * `unsupported`), so text no one would send (a placeholder, another employer's name) or a short answer's guess.
+   */
+  const unsendable = (a) => a.severe > (a.unsupported || []).length + (a.unverified || []).length;
 
   /** A second read of the written answers: claims about the candidate their material doesn't support. */
   async function audit(chat, answers, candidate, { signal, general } = {}) {
@@ -1420,6 +1430,8 @@
         const a = all.find((x) => x.id === d.id);
         if (!a) continue;
         if (declares(d.id) && NOTHING_TO_DECLARE.test(norm(d.quote))) continue;
+        // A claim doubted before the rewrite that carried it (below) is counted once.
+        if ((a.unsupported || []).some((u) => u.quote === d.quote)) continue;
         a.severe++;
         a.errors.push(
           `Not backed by the candidate’s material: “${d.quote}” (${d.problem}). Rewrite it with real facts only, or skip it.`,
@@ -1427,8 +1439,9 @@
         a.unsupported = [...(a.unsupported || []), d];
       }
     };
-    // A draft that fails a local factual check already needs a rewrite. Audit its replacement instead.
-    await review(results.flatMap((r) => r.answers).filter((a) => !a.severe));
+    // A draft with text no one would send already needs a rewrite: its replacement is audited instead. One whose only
+    // doubts are claims no local check could back may go in as it is, so the fact check reads it now.
+    await review(results.flatMap((r) => r.answers).filter((a) => !unsendable(a)));
     signal?.throwIfAborted();
     const rewrites = [];
     // One round of fixes for whatever failed a check.
@@ -1464,9 +1477,10 @@
     );
 
     signal?.throwIfAborted();
-    // A new sentence in a smoother rewrite can add a claim. Check changed essays together before choosing.
+    // A new sentence in a smoother rewrite can add a claim. Check changed essays that may go in together before
+    // choosing: what goes in has been read by the fact check, or is said to be unchecked.
     const changed = rewrites.filter(
-      ({ next, f }) => !next.skip && !next.severe && next.kind === 'essay' && next.value !== f.value,
+      ({ next, f }) => !next.skip && !unsendable(next) && next.kind === 'essay' && next.value !== f.value,
     );
     for (const { next, f } of changed) next.recheck = needsAudit(f);
     await review(changed.map(({ next }) => next));
@@ -1484,9 +1498,9 @@
           continue;
         }
         const item = res.batch.find((it) => String(it.id) === a.id);
-        // Another employer's name or a placeholder: text no one would send, left for the person. A claim no check
-        // could back goes in, said so (below): the person checks it.
-        if (a.severe && a.severe > (a.unsupported || []).length + (a.unverified || []).length) {
+        // Another employer's name, a placeholder or a short answer's guessed number: left for the person. A claim in an
+        // essay no check could back goes in, said so (below): the person checks it.
+        if (unsendable(a)) {
           skipped.push({ id: real(a.id), reason: 'couldn’t answer it from your material without inventing facts' });
           continue;
         }

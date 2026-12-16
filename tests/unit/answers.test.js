@@ -406,6 +406,114 @@ test('answer: a number no check could find in the material goes in, said so; dou
   assert.match(b.warnings.join(' '), /check this is true/);
 });
 
+test('answer: a number asked on its own, or a grade, that the material doesn’t give is skipped, never guessed', async () => {
+  const items = [
+    { id: 'g', question: 'Overall Result (GPA)', help: 'Enter your GPA on a 0-4.0 scale.', kind: 'text' },
+    { id: 'y', question: 'How many years of experience do you have with Python?', kind: 'text' },
+    { id: 'i', question: 'IELTS overall score', kind: 'text' },
+    { id: 'e', question: 'Tell us about a project (80 words max)', kind: 'textarea' },
+  ];
+  const replies = {
+    'Overall Result (GPA)': '3.7',
+    'How many years of experience do you have with Python?': '4 years',
+    'IELTS overall score': '7.5',
+    'Tell us about a project (80 words max)': 'I led a team of 12 analysts on a model of 40 retailers.',
+  };
+  // The model gives the same answers when told what's wrong with them.
+  const sent = {};
+  const { chat } = fakeChat({
+    answer: (q) => ({ id: q.id, answer: (sent[q.id] = replies[q.question]) }),
+    fix: (last) => ({ answers: [...last.matchAll(/^- (q\d+):/gm)].map((m) => ({ id: m[1], answer: sent[m[1]] })) }),
+  });
+  const out = await A.answer(
+    chat,
+    { profile: profile(), kit: {}, cvText: '', job: { company: 'Acme Capital' }, today: CTX.today },
+    items,
+  );
+  // A GPA made from a 2:1, years and a test score no material gives: the answer itself would be the guess.
+  assert.deepEqual(
+    out.skipped.map((s) => [s.id, s.reason]).sort(),
+    ['g', 'i', 'y'].map((id) => [id, 'couldn’t answer it from your material without inventing facts']),
+  );
+  // A figure inside an essay is a detail of it: in, said beside it.
+  assert.deepEqual(
+    out.answers.map((a) => [a.id, a.warnings]),
+    [['e', ['check this is true: 12 isn’t in your material']]],
+  );
+});
+
+test('answer: an essay whose only local doubt is a number is still fact-checked, and so is its rewrite', async () => {
+  const items = [{ id: 'a', question: 'Tell us about a project (120 words max)', kind: 'textarea' }];
+  const input = { profile: profile(), kit: {}, cvText: '', job: { company: 'Acme Capital' }, today: CTX.today };
+  const essay =
+    'At Finch & Partners I built an Excel model of 40 retailers’ margins in Python and presented it to 12 managing directors, who made me lead of the London analytics team and gave me the firm’s annual award.';
+  const doubted = (...quotes) => ({
+    unsupported: quotes.map((quote) => ({ id: 'q1', quote, problem: 'not in the CV' })),
+  });
+  const audits = (calls) => calls.filter((c) => /strict fact-checker/.test(c.system)).length;
+  const failing = () => {
+    throw new Error('Rate limited.');
+  };
+
+  // The fix round fails: the draft goes in as it was, with what the fact check doubted in it, not just the 12.
+  let { chat, calls } = fakeChat({
+    answer: (q) => ({ id: q.id, answer: essay }),
+    fix: failing,
+    audit: () => doubted('made me lead of the London analytics team', 'gave me the firm’s annual award'),
+  });
+  let out = await A.answer(chat, input, items);
+  assert.equal(audits(calls), 1);
+  assert.deepEqual(out.answers[0].warnings, [
+    'check this is true: “made me lead of the London analytics team”',
+    'check this is true: “gave me the firm’s annual award”',
+    'check this is true: 12 isn’t in your material',
+  ]);
+
+  // A rewrite that keeps the 12 and adds a claim of its own is read again before it takes the draft's place.
+  const rewrite =
+    'At Finch & Partners I built an Excel model of 40 retailers’ margins in Python, presented it to 12 managing directors, and now mentor the new analysts on the desk.';
+  ({ chat, calls } = fakeChat({
+    answer: (q) => ({ id: q.id, answer: essay }),
+    fix: () => ({ answers: [{ id: 'q1', answer: rewrite }] }),
+    audit: (last) =>
+      last.includes('mentor')
+        ? doubted('now mentor the new analysts on the desk')
+        : doubted('made me lead of the London analytics team', 'gave me the firm’s annual award'),
+  }));
+  out = await A.answer(chat, input, items);
+  assert.equal(audits(calls), 2);
+  assert.equal(out.answers[0].value, rewrite);
+  assert.deepEqual(out.answers[0].warnings, [
+    'check this is true: “now mentor the new analysts on the desk”',
+    'check this is true: 12 isn’t in your material',
+  ]);
+
+  // A doubted claim the rewrite keeps is said once, however often the fact check finds it.
+  const kept =
+    'At Finch & Partners I built an Excel model of 40 retailers’ margins in Python for 12 managing directors, who made me lead of the London analytics team.';
+  ({ chat, calls } = fakeChat({
+    answer: (q) => ({ id: q.id, answer: essay }),
+    fix: () => ({ answers: [{ id: 'q1', answer: kept }] }),
+    audit: () => doubted('made me lead of the London analytics team'),
+  }));
+  out = await A.answer(chat, input, items);
+  assert.equal(audits(calls), 2);
+  assert.equal(out.answers[0].value, kept);
+  assert.deepEqual(out.answers[0].warnings, [
+    'check this is true: “made me lead of the London analytics team”',
+    'check this is true: 12 isn’t in your material',
+  ]);
+
+  // A fact check that couldn't run says so beside the 12: never taken for one that found nothing.
+  ({ chat, calls } = fakeChat({ answer: (q) => ({ id: q.id, answer: essay }), fix: failing, audit: failing }));
+  out = await A.answer(chat, input, items);
+  assert.equal(audits(calls), 1);
+  assert.deepEqual(out.answers[0].warnings, [
+    'check this is true: 12 isn’t in your material',
+    'check this is true (the fact check couldn’t run)',
+  ]);
+});
+
 test('answer: a draft that still has a placeholder after its fix is left for the person', async () => {
   // Another employer's name is left the same way (“prompt: with example letters…” below).
   const items = [{ id: 'a', question: 'Why do you want to join Acme Capital? (80 words max)', kind: 'textarea' }];

@@ -111,6 +111,31 @@ test('letter: placeholders, markdown, dashes, stock phrases and a missing compan
     assert.match(all, re);
 });
 
+test('letter: each severe error is also said for the person, as the letter writes it, never as the model’s instruction', () => {
+  const bad = {
+    salutation: 'Dear Hiring Team,',
+    paragraphs: [
+      'I am applying for the Operations Summer Analyst role in London.',
+      'At Northwind I cleaned 15,000 records with VBA for 4 years, and cut duplicate invoices by 35%.',
+      'Like my letter to Contoso, I am keen on markets. [Add a sentence on the desk.]',
+      'I would welcome the chance to join you next summer. Thank you for considering my application.',
+    ],
+    closing: 'Yours sincerely,',
+  };
+  const check = L.checkLetter(bad, ctx);
+  assert.deepEqual(check.faults, [
+    'has a placeholder, “[Add a sentence on the desk.]”',
+    'doesn’t name Acme Capital',
+    'names “Contoso”, the company from your example letter',
+    'says “35%”, which isn’t how your material puts it',
+    'gives 15,000, 4 and 35, which aren’t in your material',
+    'claims VBA, which your material doesn’t mention',
+  ]);
+  assert.equal(check.faults.length, check.severe);
+  assert.deepEqual(L.checkLetter(good, ctx).faults, []);
+  assert.deepEqual(L.checkLetter({ paragraphs: [] }, ctx).faults, ['is empty']);
+});
+
 test('letter: describing the job advert instead of the candidate is flagged', () => {
   const meta = structuredClone(good);
   meta.paragraphs[1] =

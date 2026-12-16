@@ -360,3 +360,39 @@ test('with it on: an answer the AI’s own check couldn’t back up is said at t
     ai.close();
   }
 });
+
+test('with it on: an answer the AI’s own check doubted on a step left behind is said wherever the run stops', async () => {
+  const ai = await mockAi('I built difference engines');
+  await useAi(ai);
+  await h.setSettings({ autoAdvance: true });
+  try {
+    await h.bg(async () => {
+      const { store } = globalThis.JTF;
+      for (const saved of await store.getAnswers()) await store.removeAnswers(saved.id);
+    });
+    // Application Questions is left with its doubted essay in; Voluntary Disclosures stops at the terms to tick.
+    const page = await h.open('workday-steps.html?values=1&terms=1');
+    await recordToasts(page);
+    await shortcut(page);
+    await reaches(page, 4);
+    assert.match(
+      await toastSays(page, /then press Fill to carry on/),
+      /\nTick “I have read and consent to the terms and conditions” yourself, then press Fill to carry on\. Check what the AI wrote for “Which of our five values resonates most with you, and why\?”: its fact check couldn’t confirm all of it\.$/,
+    );
+    assert.match((await state(page)).values.values, /^Integrity resonates most with me/);
+    // Ticked and filled again: a new run, which reaches Review without saying the doubt a second time.
+    await page.click('#terms');
+    await shortcut(page);
+    await reaches(page, 5);
+    assert.equal(
+      await toastSays(page, /That’s the last step/),
+      'That’s the last step (step 5 of 5): check your application and submit it yourself.',
+    );
+    assert.equal((await state(page)).submitted, false);
+    await page.close();
+  } finally {
+    await h.setSettings({ autoAdvance: false });
+    await useAi(null);
+    ai.close();
+  }
+});

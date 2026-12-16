@@ -61,7 +61,8 @@ function mockAi() {
         };
       else if (/write job application cover letters/.test(system)) {
         if (gate.letter) await gate.letter;
-        reply = LETTER('40,000');
+        // `fail.number`: every draft gives a figure the CV doesn't have, so it fails its own checks.
+        reply = LETTER(fail.number ? '55,000' : '40,000');
       } else if (/strict fact-checker/.test(system)) {
         reply = { unsupported: fail.audit ? [{ quote: 'I built a reconciliation tool', problem: 'unverified' }] : [] };
         if (fail.invalidAudit) reply = { unsupported: [null] };
@@ -351,6 +352,35 @@ test('quick apply: a letter its fact check still doubts goes in, the doubt said 
     assert.match(record.note, /Check the letter’s “I built a reconciliation tool”/);
   } finally {
     ai.fail.audit = false;
+    await closeStudios();
+    await page.close();
+  }
+});
+
+test('quick apply: a letter that still fails a check of its own goes in, what is wrong and unread said plainly', async () => {
+  ai.fail.number = true;
+  const page = await h.open('letters/apply-full.html?job=R-1234&number=1');
+  const audits = () =>
+    ai.calls.filter((c) => /fact-checker for cover letters/.test(c.json.messages?.[0]?.content || '')).length;
+  const before = audits();
+  try {
+    const done = await quickApply(page);
+    assert.equal(done.state, 'done', done.message);
+    const said =
+      'The letter gives 55,000, which isn’t in your material: put that right before you send it. Its fact check didn’t read it: read every claim about you.';
+    assert.ok(done.message.includes(said), done.message);
+    assert.doesNotMatch(
+      done.message,
+      /don’t use them|unresolved check/,
+      'never the model’s instructions, nor a bare count',
+    );
+    assert.equal(audits(), before, 'no draft was clean enough for the fact check');
+    assert.equal(await fileName(page, '#cover'), 'ada_lovelace_cover_letter_acme_capital.pdf');
+    assert.match(await page.$eval('#cover-text', (el) => el.value), /checks 55,000 trades a night/);
+    const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
+    assert.ok(record.note.includes(said), record.note);
+  } finally {
+    ai.fail.number = false;
     await closeStudios();
     await page.close();
   }

@@ -1565,9 +1565,9 @@ async function quickApply() {
 }
 
 /**
- * What Quick apply's letter checks still say, for the person: { doubt, note }. `doubt` is what its fact checks
- * couldn't back (said when it's done and on the page), `note` that and any other check left (Last quick apply). They
- * never hold the letter back.
+ * What Quick apply's letter checks still say, for the person: { doubt, note }. `doubt` is what its checks found wrong
+ * or couldn't back (said when it's done and on the page), `note` that and any other check left (Last quick apply).
+ * They never hold the letter back.
  */
 function letterDoubts(pdf) {
   const checked = L.checkLetter(state.result.letter, checkContext());
@@ -1576,14 +1576,23 @@ function letterDoubts(pdf) {
   const quotes = unsupported.filter((c) => body.includes(c.quote.slice(0, 40))).map((c) => `“${c.quote}”`);
   const left = checked.errors.length + (pdf.overflow ? 1 : 0);
   const open = left ? `The letter has ${left} unresolved check${left === 1 ? '' : 's'}: read it before sending.` : '';
+  const { faults } = checked;
   const doubts = [
+    // A draft that still fails a check of its own ("names “Contoso”, the company from your example letter") never
+    // went to the second fact check (reviewDraft stops first): both said, as what is wrong and what wasn't read.
+    faults.length
+      ? `The letter ${faults.join('; ')}: put ${faults.length === 1 ? 'that' : 'those'} right before you send it.`
+      : '',
+    faults.length && !auditFailure && !unsupported.length
+      ? 'Its fact check didn’t read it: read every claim about you.'
+      : '',
     quotes.length
       ? `Check the letter’s ${quotes.join(' and ')}: the fact check couldn’t find ${quotes.length === 1 ? 'it' : 'them'} in your material.`
       : '',
     auditFailure ? 'The letter’s fact check couldn’t run: read every claim about you.' : '',
   ];
   const join = (xs) => xs.filter(Boolean).join(' ');
-  return { doubt: join([...doubts, checked.severe ? open : '']), note: join([...doubts, open]) };
+  return { doubt: join(doubts), note: join([...doubts, open]) };
 }
 
 /** Quick apply won't finish: the application gets what its first fill held back, and is told why. */

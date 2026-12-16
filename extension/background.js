@@ -779,9 +779,13 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
     const step = (s) => s.application || (steps > 0 && !s.fields);
     return states.find((s) => s.application && s.next) || states.find((s) => step(s) && (s.final || s.progress));
   };
+  // The questions whose answer the AI's own check doubted, on the steps left behind and, once its AI is in, this one:
+  // said however the run ends, never a reason to stop.
+  let unsure = so.unsure;
   const end = (line) => {
     advancing.delete(tabId);
-    return line ? { lines: [line] } : null;
+    const said = withDoubts(line, unsure);
+    return said ? { lines: [said] } : null;
   };
   let page = await look();
   if (!page) return end('');
@@ -789,10 +793,9 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
   const where = p && p.total ? ` (step ${p.step} of ${p.total})` : '';
   // A form of one page offers its submit too: only a form of steps says so. The steps left behind without a look are
   // accounted for: what the AI answered on them is yours to read before you send it.
-  const byAi =
-    (so.ai
-      ? ` The AI answered ${plural(so.ai, 'question')} on the way (dashed orange outline on their steps): read them first.`
-      : '') + (so.unsure.length ? ` ${doubtLine(so.unsure)}` : '');
+  const byAi = so.ai
+    ? ` The AI answered ${plural(so.ai, 'question')} on the way (dashed orange outline on their steps): read them first.`
+    : '';
   if (page.final)
     return end(
       steps || (p && p.total > 1)
@@ -807,6 +810,8 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
     page = await look();
     if (!page || page.final || !page.next) return advanceStep(tabId, payload, opts);
   }
+  const ai = aiOnStep(tabId);
+  unsure = [...so.unsure, ...ai.unsure];
   const carry = 'then press Fill to carry on';
   if (page.errors.length) return end(`The page says “${page.errors[0]}”: fix that, ${carry}.`);
   if (page.blockers.some((b) => b.kind === 'captcha')) return end(`Complete the “I’m not a robot” check, ${carry}.`);
@@ -817,11 +822,9 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
     const named = joinList(empty.slice(0, 4).map((b) => `“${b.label}”`)) + (empty.length > 4 ? ' and the rest' : '');
     return end(`Fill in ${named}, ${carry}.`);
   }
-  // An answer the AI's own check couldn't stand behind is said at the last step, never a reason to stop here.
-  const ai = aiOnStep(tabId);
   if (!page.ready) return end('');
   if (steps >= ADVANCE_STEPS) return end(`JobToFill stopped after ${ADVANCE_STEPS} steps: carry on yourself.`);
-  advancing.set(tabId, { steps: steps + 1, ai: so.ai + ai.filled, unsure: [...so.unsure, ...ai.unsure] });
+  advancing.set(tabId, { steps: steps + 1, ai: so.ai + ai.filled, unsure });
   return {
     lines: [`Clicking “${page.next}” for the next step${where}…`],
     act: async () => {
@@ -833,7 +836,9 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
       );
       const stop = (line) => {
         advancing.delete(tabId);
-        return payload.settings.toast !== false ? showToast(tabId, line, { duration: 15000 }) : null;
+        return payload.settings.toast !== false
+          ? showToast(tabId, withDoubts(line, unsure), { duration: 15000 })
+          : null;
       };
       if (!res || !res.clicked) return stop(`JobToFill couldn’t click “${page.next}”: carry on yourself.`);
       if (!(await nextStepShown(tabId, page, payload.profile, hosts)))
@@ -2824,6 +2829,11 @@ function doubtLine(questions) {
   const names = [...new Set(questions.map((q) => `“${util.cleanLabel(q, 80)}”`))];
   const list = joinList(names.slice(0, 3)) + (names.length > 3 ? ` and ${plural(names.length - 3, 'more')}` : '');
   return `Check what the AI wrote for ${list}: its fact check couldn’t confirm all of it.`;
+}
+
+/** The line a run of steps ends on (or none), then the doubtLine for `questions`, if any. */
+function withDoubts(line, questions) {
+  return [line, questions.length ? doubtLine(questions) : ''].filter(Boolean).join(' ');
 }
 
 /** Apply for me's run: see autopilot(). */

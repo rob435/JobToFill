@@ -486,6 +486,9 @@
   const PROGRAMME = /\b(programme|program|scheme|apprenticeship|training contract|qualification|sponsor\w*|exams?)\b/i;
   const QUALIFICATION = new Set(['cfa', 'acca', 'aca', 'cima', 'frm', 'series 7']);
 
+  /** "a, b and c": a list as the person reads it. */
+  const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0] || '');
+
   /**
    * Tools, languages and qualifications `text` claims for the candidate that their own material (`mine`) never
    * mentions. Wanting to learn one, the programme's own qualification and the job's title ("applying for the
@@ -509,16 +512,20 @@
 
   /**
    * Check a draft. `ctx`: { company, role, sources (candidate text), posting (text), samples, today, minWords,
-   * maxWords }. Errors must be fixed; warnings are shown to the person.
+   * maxWords }. Errors must be fixed; warnings are shown to the person. `faults`: each severe error in the person's
+   * words, as what the letter does ("names “Contoso”, the company from your example letter"), for Quick apply to say
+   * beside a letter it attaches all the same.
    */
   function checkLetter(letter, ctx) {
     const errors = [];
     const warnings = [];
+    const faults = [];
     // Wrong facts and the wrong company are worse than style slips: they decide which draft wins.
     let severe = 0;
-    const wrong = (msg) => {
+    const wrong = (msg, fault) => {
       severe++;
       errors.push(msg);
+      faults.push(fault);
     };
     const paragraphs = (letter && Array.isArray(letter.paragraphs) ? letter.paragraphs : []).map(String);
     const body = paragraphs.join('\n\n');
@@ -528,7 +535,7 @@
     const max = ctx.maxWords || 430;
 
     if (!letter || !paragraphs.length)
-      return { errors: ['The reply had no letter in it.'], warnings, words: 0, severe: 1 };
+      return { errors: ['The reply had no letter in it.'], warnings, words: 0, severe: 1, faults: ['is empty'] };
     if (!/^dear\b/i.test(String(letter.salutation || '').trim()))
       errors.push('Start with a greeting such as “Dear … Recruitment Team,”.');
     if (paragraphs.length < 3) errors.push(`Use 4 or 5 paragraphs (there are ${paragraphs.length}).`);
@@ -546,7 +553,11 @@
       errors.push('Keep the greeting and the sign-off out of the paragraphs.');
 
     const ph = all.match(PLACEHOLDER);
-    if (ph) wrong(`Remove the placeholder “${ph[0]}”; write the real text or leave the idea out.`);
+    if (ph)
+      wrong(
+        `Remove the placeholder “${ph[0]}”; write the real text or leave the idea out.`,
+        `has a placeholder, “${ph[0]}”`,
+      );
     if (/^\s*([-*•]|\d+\.)\s/m.test(body) || /\*\*|__|^#/m.test(body))
       errors.push('No lists, headings or markdown: plain paragraphs only.');
     if (/[—]|\s–\s/.test(body)) errors.push('Don’t use dashes (— or –) as punctuation; use commas or full stops.');
@@ -589,13 +600,14 @@
     // "Goldman" alone still names Goldman Sachs.
     const first = (aliases[aliases.length - 1] || '').split(/\s+/)[0];
     if (aliases.length && !aliases.some((a) => mentions(all, a)) && !(first.length >= 5 && mentions(all, first)))
-      wrong(`Mention ${ctx.company} by name.`);
+      wrong(`Mention ${ctx.company} by name.`, `doesn’t name ${ctx.company}`);
     const known = [ctx.sources, ctx.posting].join('\n');
     for (const other of sampleCompanies(ctx.samples)) {
       if (aliases.some((a) => mentions(other, a) || mentions(a, other))) continue;
       if (mentions(all, other) && !mentions(known, other))
         wrong(
           `“${other}” is the company from an example letter; this letter is for ${ctx.company || 'a different company'}.`,
+          `names “${other}”, the company from your example letter`,
         );
     }
 
@@ -603,21 +615,32 @@
     const facts = [ctx.sources, ctx.posting, (ctx.samples || []).map((s) => s.text || s).join('\n')].join('\n');
     const allowed = new Set(numbers(facts));
     const percent = percentageIssue(body, facts);
-    if (percent) wrong(percent);
+    if (percent) wrong(percent, `says ${percent.match(/“[^”]*”/)[0]}, which isn’t how your material puts it`);
     const year = new Date(ctx.today || Date.now()).getFullYear();
     for (let y = year - 1; y <= year + 3; y++) allowed.add(String(y));
     const invented = [...new Set(numbers(body))].filter((n) => !allowed.has(n) && !allowed.has(n.replace(/\.0+$/, '')));
-    if (invented.length)
+    if (invented.length) {
+      // As the letter writes them ("15,000"), for the person to find.
+      const written = [...new Set(body.match(/\d+(?:[.,:]\d+)*/g))].filter((n) => invented.includes(numbers(n)[0]));
       wrong(
         `These numbers aren’t in the candidate’s material or the posting, so don’t use them: ${invented.join(', ')}.`,
+        `gives ${andList(written)}, which ${written.length === 1 ? 'isn’t' : 'aren’t'} in your material`,
       );
+    }
 
     const mine = [ctx.sources, (ctx.samples || []).map((s) => s.text || s).join('\n')].join('\n');
     const claimed = unbackedSkills(body, mine, ctx.role);
-    if (claimed.length)
+    if (claimed.length) {
+      // As the letter writes them ("VBA", not the list's "vba").
+      const written = claimed.map((name) => {
+        const m = body.match(SKILL_RES.find(([n]) => n === name)[1]);
+        return m ? m[0].slice(m[1].length) : name;
+      });
       wrong(
         `The candidate’s material doesn’t mention ${claimed.join(', ')}; don’t claim it (you may say they want to learn it, once).`,
+        `claims ${andList(written)}, which your material doesn’t mention`,
       );
+    }
 
     const factWords = new Set(U.normalize(facts).split(' '));
     const unknown = new Set();
@@ -641,7 +664,7 @@
       if (roleWords.length && hit / roleWords.length < 0.5)
         warnings.push('The first paragraph doesn’t name the role you’re applying for.');
     }
-    return { errors, warnings, words: count, severe };
+    return { errors, warnings, words: count, severe, faults };
   }
 
   /* --------------------------------------------------------------- prompts */

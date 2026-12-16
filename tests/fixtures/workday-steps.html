@@ -23,7 +23,8 @@
     Questions, Review. The footer's "Save and Continue" lies under Workday's click filter, a transparent box with the
     same label that takes the click; it checks the step's required fields and stays put with "Errors Found" when one
     is empty. On the Review step the same button says "Submit": pressing it would send the application
-    (state.submitted). ?values=1 adds a required essay to Application Questions that no profile answers.
+    (state.submitted). ?values=1 adds a required essay to Application Questions that no profile answers; ?terms=1 a
+    Voluntary Disclosures step before Review, its required terms box only the person ticks.
   -->
   <h1>Summer Analyst Internship 2027</h1>
   <ol data-automation-id="progressBar"></ol>
@@ -38,9 +39,10 @@
   </div>
   <pre id="state"></pre>
   <script>
-    const STEPS = ['My Information', 'My Experience', 'Application Questions', 'Review'];
-    const hard = new URLSearchParams(location.search).has('values');
-    const state = { step: Number(new URLSearchParams(location.search).get('start') || 1), submitted: false, values: {}, experience: 0, education: 0 };
+    const query = new URLSearchParams(location.search);
+    const STEPS = ['My Information', 'My Experience', 'Application Questions', ...(query.has('terms') ? ['Voluntary Disclosures'] : []), 'Review'];
+    const hard = query.has('values');
+    const state = { step: Number(query.get('start') || 1), submitted: false, values: {}, experience: 0, education: 0 };
     const show = () => (document.getElementById('state').textContent = JSON.stringify(state, null, 1));
     const form = document.getElementById('step');
     const field = (id, label, required, input) =>
@@ -68,21 +70,26 @@
       const next = state.step === STEPS.length ? 'Submit' : 'Save and Continue';
       document.getElementById('next').textContent = next;
       document.getElementById('filter').setAttribute('aria-label', next);
-      if (state.step === 1)
+      const name = STEPS[state.step - 1];
+      if (name === 'My Information')
         form.innerHTML = '<h2>My Information</h2>' + field('first', 'First Name', true) + field('last', 'Last Name', true) +
           field('email', 'Email Address', true) + field('phone', 'Phone Number', true) +
           field('source', 'How Did You Hear About Us?', true, select('source', ['LinkedIn', 'Job Board', 'Referral', 'Other'], true));
-      else if (state.step === 2) {
+      else if (name === 'My Experience') {
         form.innerHTML = '<h2>My Experience</h2>' +
           '<div role="group" aria-labelledby="we-h" data-automation-id="workExperienceSection"><h3 id="we-h">Work Experience</h3><div class="entries"></div><button type="button" data-automation-id="Add" data-kind="experience">Add</button></div>' +
           '<div role="group" aria-labelledby="ed-h" data-automation-id="educationSection"><h3 id="ed-h">Education</h3><div class="entries"></div><button type="button" data-automation-id="Add" data-kind="education">Add</button></div>' +
           field('linkedin', 'LinkedIn', false) + field('resume', 'Resume/CV', false, '<input type="file" id="resume">');
         for (const kind of ['experience', 'education']) for (let n = 1; n <= state[kind]; n++) addBlock(kind, n);
-      } else if (state.step === 3)
+      } else if (name === 'Application Questions')
         form.innerHTML = '<h2>Application Questions</h2>' +
           field('auth', 'Are you legally authorized to work in the United States?', true, select('auth', ['Yes', 'No'], true)) +
           field('spons', 'Will you now or in the future require sponsorship for employment visa status?', true, select('spons', ['Yes', 'No'], true)) +
           (hard ? field('values', 'Which of our five values resonates most with you, and why?', true, '<textarea id="values" aria-required="true"></textarea>') : '');
+      else if (name === 'Voluntary Disclosures')
+        form.innerHTML = '<h2>Voluntary Disclosures</h2>' +
+          field('gender', 'Gender', true, select('gender', ['Male', 'Female', 'I do not wish to answer'], true)) +
+          field('terms', 'I have read and consent to the terms and conditions', true, '<input type="checkbox" id="terms" aria-required="true">');
       else form.innerHTML = '<h2>Review</h2><p>Check your application, then submit it.</p>';
       show();
     }
@@ -103,7 +110,7 @@
     });
 
     function save() {
-      for (const el of form.querySelectorAll('input, select, textarea')) if (el.id && el.type !== 'file') state.values[el.id] = el.value;
+      for (const el of form.querySelectorAll('input, select, textarea')) if (el.id && el.type !== 'file') state.values[el.id] = el.type === 'checkbox' ? el.checked : el.value;
     }
 
     function next() {
@@ -112,7 +119,7 @@
         show();
         return;
       }
-      const empty = Array.from(form.querySelectorAll('[aria-required="true"]')).filter((el) => !el.value.trim());
+      const empty = Array.from(form.querySelectorAll('[aria-required="true"]')).filter((el) => (el.type === 'checkbox' ? !el.checked : !el.value.trim()));
       if (empty.length) {
         document.getElementById('errors').innerHTML = `<div role="alert">Errors Found: ${empty.length} required field(s) are empty</div>`;
         return;
