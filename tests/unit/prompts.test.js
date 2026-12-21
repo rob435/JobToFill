@@ -4,7 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const JTF = require('./helpers').load();
 require('../../extension/lib/letter.js');
+require('../../extension/lib/cvtex.js');
 const { letter: L } = JTF;
+const profile = JTF.fields.upgradeProfile({ personal: { firstName: 'Ada', lastName: 'Lovelace' }, skills: 'Python' });
 
 /* ---------------------------------------------------------------- quotes */
 
@@ -78,4 +80,86 @@ test('sections: text from a page can’t open or close one, or hide words nobody
   assert.doesNotMatch(out, /[\u200B\u202E]|\u{E0041}/u);
   assert.match(out, /<b>bold<\/b>/, 'other markup stays: a question may be about it');
   assert.equal(L.section('cv', '  \n'), '');
+});
+
+/* -------------------------------------------------------------------- CV */
+
+const master = {
+  name: 'Ada Lovelace',
+  contact: ['ada@example.com'],
+  sections: [
+    {
+      title: 'Experience',
+      entries: [
+        {
+          heading: 'Northwind',
+          subheading: 'Data intern',
+          right: 'Jun 2025 – Aug 2025',
+          bullets: [
+            'Cleaned 12,000 customer records in Python and SQL.',
+            'Wrote a daily report the finance team still uses.',
+            'Cut duplicate invoices by about 30%.',
+          ],
+        },
+      ],
+      lines: [],
+    },
+    { title: 'Skills', entries: [], lines: [{ label: 'Tools', text: 'Python, SQL, Excel' }] },
+  ],
+};
+const reply = (bullets) => ({
+  sections: [
+    { title: 'Experience', entries: [{ ...master.sections[0].entries[0], bullets }], lines: [] },
+    master.sections[1],
+  ],
+});
+
+/** Tailor the CV with a model that sends these bullets for its one job, a list for each attempt. */
+async function tailored(...attempts) {
+  const asked = [];
+  const chat = async (messages) => {
+    asked.push(messages.at(-1).content);
+    return { json: reply(attempts[Math.min(asked.length, attempts.length) - 1]) };
+  };
+  const analysis = { company: 'Acme', role: 'Analyst', keywords: ['reconcile'] };
+  return { asked, out: await L.tailor(chat, { profile, kit: {}, cvText: '', master, analysis }) };
+}
+
+test('CV: one unsupported bullet goes back to what it was, the rest of the entry’s edits stay', async () => {
+  const { asked, out } = await tailored([
+    'Reconciled duplicate invoices, cutting them by about 30%.',
+    'Cleaned 12,000 customer records in Python and SQL.',
+    'Automated a daily report in Rust that saved the finance team 9 hours.',
+  ]);
+  assert.deepEqual(out.cv.sections[0].entries[0].bullets, [
+    'Reconciled duplicate invoices, cutting them by about 30%.',
+    'Cleaned 12,000 customer records in Python and SQL.',
+    'Wrote a daily report the finance team still uses.',
+  ]);
+  assert.ok(
+    out.cv.changes.includes(
+      'Northwind: “Cut duplicate invoices by about 30%.” → “Reconciled duplicate invoices, cutting them by about 30%.”',
+    ),
+    out.cv.changes.join('\n'),
+  );
+  assert.doesNotMatch(out.cv.changes.join('\n'), /Rust|9 hours/);
+  // The next attempt is told what the entry does say.
+  assert.match(asked[1], /your “Automated a daily report in Rust that saved the finance team 9 hours\.” claims/);
+  assert.match(asked[1], /All it says is: .*“Wrote a daily report the finance team still uses\.”/);
+  assert.ok(
+    out.check.errors.some((e) => /^Kept “Wrote a daily report/.test(e)),
+    out.check.errors.join('\n'),
+  );
+});
+
+test('CV: feedback that says what is there lets the next attempt pass, and an untouched CV says nothing changed', async () => {
+  const [cleaned, report, invoices] = master.sections[0].entries[0].bullets;
+  const { asked, out } = await tailored(
+    ['Cut duplicate invoices by 45%.', cleaned, report],
+    [invoices, cleaned, report],
+  );
+  assert.equal(asked.length, 2);
+  assert.deepEqual(out.check.errors, []);
+  assert.match(out.cv.changes.join('\n'), /“Cut duplicate invoices by about 30%\.” now comes first/);
+  assert.deepEqual((await tailored([cleaned, report, invoices])).out.cv.changes, []);
 });

@@ -1090,10 +1090,10 @@
 
   const score = (check) => (check.severe || 0) * 100 + check.errors.length * 10 + check.warnings.length;
 
-  function feedback(check) {
+  function feedback(check, what = 'letter') {
     return [
-      'Fix these problems and reply with the whole corrected letter as JSON in the same format:',
-      ...check.errors.map((e) => `- ${e}`),
+      `Fix these problems and reply with the whole corrected ${what} as JSON in the same format. Keep what isn’t named here as it is:`,
+      ...(check.fixes || check.errors).map((e) => `- ${e}`),
     ].join('\n');
   }
 
@@ -1934,15 +1934,121 @@
     return '';
   }
 
-  /** Apply the allowed edits and separately report discarded changes and claims that need another attempt. */
+  /** How alike two bullets are: the share of the shorter one's words that the other has too. */
+  function alike(a, b) {
+    const x = new Set(U.tokens(a));
+    const y = new Set(U.tokens(b));
+    return [...x].filter((t) => y.has(t)).length / Math.max(1, Math.min(x.size, y.size));
+  }
+
+  /** The original each bullet of a reply rewrites, the most alike first: Map(its place in `after` → in `before`). */
+  function pairBullets(before, after) {
+    const pairs = new Map();
+    const used = new Set();
+    const pair = (i, j) => {
+      if (pairs.has(i) || used.has(j)) return;
+      pairs.set(i, j);
+      used.add(j);
+    };
+    after
+      .flatMap((b, i) => before.map((a, j) => ({ i, j, score: a === b ? 2 : alike(a, b) })))
+      .filter((p) => p.score >= 0.4)
+      .sort((p, q) => q.score - p.score)
+      .forEach((p) => pair(p.i, p.j));
+    // One left on each side: that one was rewritten in other words.
+    const news = after.map((b, i) => i).filter((i) => !pairs.has(i));
+    const olds = before.map((b, j) => j).filter((j) => !used.has(j));
+    if (news.length === 1 && olds.length === 1) pair(news[0], olds[0]);
+    return pairs;
+  }
+
+  /**
+   * An edited entry without the claims its own evidence doesn't back: each such bullet (or tagline) is the original
+   * again, or gone when it rewrote none. → { entry, problems: [{ text, issue, kept }] }
+   */
+  function backedEntry(me, merged, evidence) {
+    const problems = [];
+    const out = { ...merged };
+    if (merged.tagline !== me.tagline) {
+      const issue = workIssue(merged.tagline || '', evidence);
+      if (issue) {
+        problems.push({ text: merged.tagline, issue, kept: me.tagline });
+        out.tagline = me.tagline;
+      }
+    }
+    if (merged.bullets) {
+      const before = me.bullets || [];
+      const pairs = pairBullets(before, merged.bullets);
+      out.bullets = merged.bullets
+        .map((b, i) => {
+          const issue = !before.includes(b) && workIssue(b, evidence);
+          if (!issue) return b;
+          const kept = pairs.has(i) ? before[pairs.get(i)] : '';
+          problems.push({ text: b, issue, kept });
+          return kept;
+        })
+        .filter((b, i, all) => b && all.indexOf(b) === i);
+      if (before.length && !out.bullets.length) out.bullets = before;
+    }
+    return { entry: out, problems };
+  }
+
+  /** What changed in one entry, bullet by bullet, for the person to review: [{ where, before, after }]. */
+  function entryChanges(me, entry) {
+    const where = me.heading || me.subheading || 'Entry';
+    const out = [];
+    for (const k of ['right', 'tagline'])
+      if ((me[k] || '') !== (entry[k] || '')) out.push({ where, before: me[k], after: entry[k] });
+    const before = me.bullets || [];
+    const after = entry.bullets || [];
+    const pairs = pairBullets(before, after);
+    after.forEach((b, i) => {
+      const old = pairs.has(i) ? before[pairs.get(i)] : '';
+      if (old !== b) out.push({ where, before: old, after: b });
+    });
+    const used = new Set(pairs.values());
+    before.forEach((b, j) => !used.has(j) && out.push({ where, before: b, after: '' }));
+    if (after.length > 1 && pairs.has(0) && pairs.get(0) !== 0 && used.has(0)) out.push({ where, first: after[0] });
+    return out;
+  }
+
+  /** One change as the person reads it: “Alpha Labs: “Reviewed 12 accounts.” → “Used SQL to review 12 accounts.” (SQL)”. */
+  function changeLine(c) {
+    const text = c.order
+      ? `${c.where} → ${c.order}`
+      : c.first
+        ? `${c.where}: “${c.first}” now comes first`
+        : c.before && c.after
+          ? `${c.where}: “${c.before}” → “${c.after}”`
+          : c.after
+            ? `${c.where}: added “${c.after}”`
+            : `${c.where}: left out “${c.before}”`;
+    return c.why ? `${text} (${c.why})` : text;
+  }
+
+  /** The reason the reply gives for a change it really made (`said`: saidChanges()), or ''. */
+  function reasonFor(change, said) {
+    const place = keywordText(change.where);
+    const here = said.filter((s) => s.why && s.where && (namesEntry(s.where, place) || namesEntry(place, s.where)));
+    const about = change.after || change.before || change.first || change.order;
+    const best = here.map((s) => ({ s, score: alike(s.what, about) })).sort((a, b) => b.score - a.score)[0];
+    return best && best.score >= 0.4 ? best.s.why.replace(/[.\s]+$/, '') : '';
+  }
+
+  /**
+   * Apply the allowed edits and separately report discarded changes and claims that need another attempt: `errors` in
+   * the person's words, `fixes` the same for the model, with what the entry really says to write from.
+   */
   function enforceCv(master, reply, { story = '', profile } = {}) {
     const m = JTF.cvtex.normalize(master);
     const r = JTF.cvtex.normalize(reply);
     const restored = [];
     const errors = [];
+    const fixes = [];
     const added = [];
     const dropped = [];
     const changes = [];
+    const said = reply && Array.isArray(reply.said) ? reply.said : [];
     const note = (what, mine, theirs) => {
       if (theirs && mine !== theirs) restored.push(`${what}: “${theirs}” → “${mine || ''}”`);
     };
@@ -1953,7 +2059,7 @@
     // Report what survived the merge, even if the model described changes that were rejected.
     const finalOrder = [...matched.map((x) => x.ms), ...pool];
     if (finalOrder.some((s, i) => s !== m.sections[i]))
-      changes.push('Section order → ' + finalOrder.map((s) => s.title).join(', '));
+      changes.push({ where: 'Section order', order: finalOrder.map((s) => s.title).join(', ') });
     const sections = matched.map(({ ms, rs }) => {
       if (ACHIEVEMENTS.test(ms.title)) return ms;
       const projects = projectsOnly(ms.title);
@@ -1963,24 +2069,26 @@
         const me = matches.get(re);
         if (me) {
           const merged = mergeEntry(me, re, note, projects);
-          const original = workText(me);
-          const rewritten = workText(merged);
           const evidence = [
-            original,
+            workText(me),
             projects && looksLikeTech(me.right) ? me.right : '',
             extraEvidence(me, profile, story),
           ].join('\n');
-          const issue = original !== rewritten && workIssue(rewritten, evidence);
-          if (issue) {
-            errors.push(`Kept “${me.heading}”. Its original entry doesn’t support ${issue}.`);
-            entries.push(me);
-          } else {
-            entries.push(merged);
-            for (const field of ['right', 'tagline', 'bullets']) {
-              const value = (e) => (Array.isArray(e[field]) ? e[field].join(' • ') : e[field]);
-              if (value(me) !== value(merged)) changes.push(`${me.heading}: “${value(me)}” → “${value(merged)}”`);
-            }
+          const { entry, problems } = backedEntry(me, merged, evidence);
+          for (const p of problems) {
+            errors.push(
+              `${p.kept ? `Kept “${clip(p.kept, 80)}” as it was` : `Left out “${clip(p.text, 80)}”`} in “${me.heading}”: its original entry doesn’t support ${p.issue}.`,
+            );
+            fixes.push(
+              `“${me.heading}”: your “${p.text}” claims ${p.issue}, which this entry doesn’t say. All it says is: ${evidence
+                .split('\n')
+                .filter(Boolean)
+                .map((x) => `“${x.trim()}”`)
+                .join(' ')} Write the line again from that alone, or send the original back.`,
+            );
           }
+          entries.push(entry);
+          changes.push(...entryChanges(me, entry));
           continue;
         }
         const fresh =
@@ -1995,15 +2103,19 @@
           );
           continue;
         }
-        const issue = workIssue([workText(fresh), fresh.right].join('\n'), extraEvidence(fresh, null, story));
+        const told = extraEvidence(fresh, null, story);
+        const issue = workIssue([workText(fresh), fresh.right].join('\n'), told);
         if (issue) {
           errors.push(`Left out “${fresh.heading}”. Its project in Your story doesn’t support ${issue}.`);
+          fixes.push(
+            `“${fresh.heading}” claims ${issue}, which the candidate’s own words about that project don’t say. All they say is: “${told.trim()}” Write its entry again from that alone, or leave the project out and keep the ones on the CV.`,
+          );
           continue;
         }
         added.push(fresh.heading);
         const gone = left.pop();
         dropped.push(gone.heading || gone.subheading || '');
-        changes.push(`${ms.title}: “${gone.heading}” → “${fresh.heading}”`);
+        changes.push({ where: ms.title, before: gone.heading, after: fresh.heading });
         entries.push(fresh);
       }
       entries.push(...left);
@@ -2012,15 +2124,20 @@
           .map((e) => e.heading || e.subheading)
           .filter(Boolean)
           .join(', ');
-      if (order(ms.entries) !== order(entries)) changes.push(ms.title + ' → ' + order(entries));
+      if (order(ms.entries) !== order(entries)) changes.push({ where: ms.title, order: order(entries) });
       return { ...ms, entries, lines: mergeRows(ms, rs, note, changes) };
     });
+    for (const c of changes) {
+      const why = reasonFor(c, said);
+      if (why) c.why = why;
+    }
     return {
       cv: { ...m, sections: [...sections, ...pool] },
       restored,
       added,
       dropped,
       errors,
+      fixes,
       changes,
       matched: matched.length,
     };
@@ -2064,7 +2181,7 @@
       const ml = take(rows, (l) => sameLabel(l) && sameItems(l.text, rl.text)) || take(rows, sameLabel);
       if (ml) {
         const merged = mergeRow(ml, rl, note, ms.title);
-        if (ml.text !== merged.text) changes.push(`${ml.label || ms.title}: “${ml.text}” → “${merged.text}”`);
+        if (ml.text !== merged.text) changes.push({ where: ml.label || ms.title, before: ml.text, after: merged.text });
         lines.push(merged);
       }
     }
@@ -2133,8 +2250,9 @@
    * Tailor the CV. input: { profile, kit, cvText, master, analysis, instructions }. With a master CV
    * (input.master or kit.cvMaster, the parsed LaTeX) the model edits that and the frozen parts are
    * restored from it; without one it rebuilds the CV from the text of the uploaded file.
-   * Returns { cv, check, before, after, restored, fromStory } where before/after are keyword coverage and fromStory
-   * { added, dropped } the projects brought in from Your story and those of the CV they replaced.
+   * Returns { cv, check, before, after, restored, fromStory, changes }: before/after are keyword coverage, fromStory
+   * { added, dropped } the projects brought in from Your story and those of the CV they replaced, changes what really
+   * changed ([{ where, before?, after?, order?, why? }]; cv.changes says the same in words).
    */
   async function tailor(chat, input, { onProgress = () => {}, signal } = {}) {
     const { profile, kit, analysis } = input;
@@ -2173,25 +2291,27 @@
       signal?.throwIfAborted();
       const draft = cleanCv(r.json, header);
       const changes = useMaster ? enforceCv(master, draft, { story: projects, profile }) : null;
-      const cv = changes ? { ...changes.cv, changes: changes.changes } : tidyCvLayout(draft);
+      const cv = changes ? { ...changes.cv, changes: changes.changes.map(changeLine) } : tidyCvLayout(draft);
       const {
         added,
         dropped = [],
         restored = [],
         errors,
+        fixes,
       } = changes || checkRebuiltCv(cv, sourceText, profile, projects);
       // Restoring a completely unrelated or empty response to the master would look like successful tailoring.
       const usable = useMaster ? changes.matched > 0 : cv.sections.length > 0;
       const check = usable
         ? checkCv(cv, { ...ctx, orgs: orgs.filter((o) => !dropped.includes(o)) })
         : { errors: ['No usable CV sections were returned. Keep the original section names and entries.'] };
+      check.fixes = [...check.errors, ...fixes];
       check.errors.push(...errors);
       if (usable && (!best || score(check) < score(best.check)))
-        best = { cv, check, restored, fromStory: { added, dropped } };
+        best = { cv, check, restored, fromStory: { added, dropped }, changes: changes ? changes.changes : [] };
       if (!check.errors.length) break;
       messages.push(
         { role: 'assistant', content: JSON.stringify(r.json) },
-        { role: 'user', content: feedback(check).replace('letter', 'CV') },
+        { role: 'user', content: feedback(check, 'CV') },
       );
     }
     if (!best) throw new Error('The model returned no usable CV. Your original CV is unchanged.');
@@ -2230,6 +2350,11 @@
   /** Text-file CVs have no frozen structure, so check the reconstructed headings, positions and project attributions. */
   function checkRebuiltCv(cv, text, profile, story) {
     const errors = [];
+    const fixes = [];
+    const wrong = (error, fix = error) => {
+      errors.push(error);
+      fixes.push(fix);
+    };
     const added = [];
     const byName = fileEvidence(cv, text);
     const skills = [text, profile.skills].join('\n');
@@ -2240,7 +2365,7 @@
           .split(/[,;·|]/)
           .map((t) => t.trim())
           .filter((t) => t && !namesEntry(skills, t));
-        if (missing.length) errors.push('The skills list adds unsupported terms: ' + missing.join(', ') + '.');
+        if (missing.length) wrong('The skills list adds unsupported terms: ' + missing.join(', ') + '.');
       }
     }
     for (const s of cv.sections)
@@ -2252,12 +2377,12 @@
         const fromFile = namesEntry(text, e.heading);
         const fromStory = project && !fromFile && namesEntry(story, e.heading);
         if (!fromFile && !fromStory) {
-          errors.push(`“${e.heading}” isn’t an entry in the original CV. Keep the original names.`);
+          wrong(`“${e.heading}” isn’t an entry in the original CV. Keep the original names.`);
           continue;
         }
         if (fromStory) {
           if (added.length >= 2 || added.some((h) => keywordText(h) === keywordText(e.heading)) || !e.bullets?.length) {
-            errors.push('Keep at most two distinct projects from Your story, each with its own supporting details.');
+            wrong('Keep at most two distinct projects from Your story, each with its own supporting details.');
             continue;
           }
           added.push(e.heading);
@@ -2268,7 +2393,7 @@
           const origin = source || text;
           const changed = [e.subheading, e.right, e.subright].find((detail) => detail && !namesEntry(origin, detail));
           if (changed)
-            errors.push(`Keep the original title, dates, grades and location for “${e.heading}”. Check “${changed}”.`);
+            wrong(`Keep the original title, dates, grades and location for “${e.heading}”. Check “${changed}”.`);
         }
         if (fromStory || source) {
           // Keep dates on the role header available to the title check only.
@@ -2279,10 +2404,14 @@
             : source;
           const evidence = [work, extraEvidence(e, profile, story)].join('\n');
           const issue = workIssue(workText(e), evidence);
-          if (issue) errors.push(`“${e.heading}” doesn’t support ${issue}. Use that entry’s own evidence.`);
+          if (issue)
+            wrong(
+              `“${e.heading}” doesn’t support ${issue}. Use that entry’s own evidence.`,
+              `“${e.heading}” claims ${issue}, which that entry doesn’t say. All it says is: “${clip(evidence.replace(/\s*\n\s*/g, ' '), 900)}” Write its lines again from that alone.`,
+            );
         }
       }
-    return { errors, added };
+    return { errors, fixes, added };
   }
 
   // Common short words per language: enough to tell an English posting from a German or French one.
