@@ -422,6 +422,47 @@ test('ai: a streamed reply says what it’s doing: thinking, then writing, and h
   quick();
 });
 
+test('ai: one line says what every call a card waits on is doing', async () => {
+  const opus = claude('claude-opus-5-6');
+  assert.equal(ai.doing(opus, []), '');
+  assert.equal(ai.doing(opus, {}), 'Waiting for Claude Opus 5.6’s reply…');
+  assert.equal(ai.doing(own('llama-4'), {}), 'Waiting for llama-4’s reply…');
+  assert.equal(ai.doing(opus, { stage: 'thinking', chars: 0 }), 'Claude Opus 5.6 is thinking…');
+  assert.equal(
+    ai.doing(router(''), { stage: 'waiting', chars: 0, seconds: 12 }),
+    'OpenRouter asked for a pause: carrying on within 12 seconds',
+  );
+  const looking = (more) => ai.doing(opus, { stage: 'searching', chars: 0, ...more });
+  assert.equal(looking({ query: 'HBK careers' }), 'Searching the web for “HBK careers”');
+  assert.equal(looking({ url: 'https://www.hbk.com/careers/' }), 'Reading hbk.com/careers');
+
+  const said = [];
+  const watched = ai.watch(router(''), (words) => said.push(words));
+  const call = (steps) => watched(async (onProgress) => steps(onProgress));
+  let finishFirst;
+  const first = call(async (tell) => {
+    tell({ stage: 'writing', chars: 1000 });
+    await new Promise((resolve) => (finishFirst = resolve));
+  });
+  const second = call(async (tell) => {
+    tell({ stage: 'thinking', chars: 0 });
+    tell({ stage: 'writing', chars: 200 });
+    finishFirst();
+    await first;
+    tell({ stage: 'writing', chars: 300 });
+    throw new Error('stopped');
+  });
+  await assert.rejects(second, /stopped/);
+  const writing = (n) => `DeepSeek V4.1 Flash is writing: ${n} characters so far`;
+  assert.deepEqual(said, [
+    'Waiting for DeepSeek V4.1 Flash’s reply…',
+    writing('1,000'),
+    writing('1,200'),
+    writing('1,300'),
+    '',
+  ]);
+});
+
 test('ai: OpenRouter’s stream: its keep-alive comments, its usage at the end, its errors half-way', async () => {
   const usage = {
     prompt_tokens: 1000,

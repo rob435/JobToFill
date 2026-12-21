@@ -333,6 +333,10 @@ async function answerWithAi() {
 /** The AI step's card: progress while it runs, then what it answered and what it left for you. */
 function renderAi(run) {
   const box = $('#ai');
+  // Several times a second while the model writes: only its own line changes then, and Stop stays under the pointer.
+  const now = run && run.status === 'running' ? [run.asked, run.stage, run.company].join('|') : '';
+  if (now && box.dataset.run === now) return void ($('.ai-doing', box).textContent = run.doing || '');
+  box.dataset.run = now;
   if (run && run.status === 'done' && !run.asked) {
     box.hidden = false;
     box.replaceChildren(el('p', { className: 'result-list', textContent: 'No empty questions left on this page.' }));
@@ -358,6 +362,7 @@ function renderAi(run) {
         className: 'result-list',
         textContent: (STAGES[run.stage] || 'Working…') + (run.company ? ` (${run.company})` : ''),
       }),
+      el('p', { className: 'result-list ai-doing', textContent: run.doing || '' }),
     );
   } else if (run.status === 'setup' || run.status === 'off' || run.status === 'consent') {
     head.append(el('h2', { textContent: `${plural(run.asked, 'question')} still empty` }));
@@ -403,6 +408,13 @@ function renderAi(run) {
           textContent:
             'Outlined in dashed orange on the page. Read each one before you submit.' +
             (run.cost ? ` (AI cost: $${run.cost.toFixed(4)})` : ''),
+        }),
+      );
+    if (filled && run.fallback)
+      body.push(
+        el('p', {
+          className: 'result-list',
+          textContent: `${run.fallback.to} stood in: ${run.fallback.reason.replace(/\.$/, '')}.`,
         }),
       );
     const items = (run.items || []).filter((i) => i.filled);

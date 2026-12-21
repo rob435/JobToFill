@@ -126,14 +126,20 @@
         report({ stage: 'writing', company: ctx.job.company || '' });
         if (formKind === 'job' && util.applicationDisallowsAi(ctx.job.description)) return personal();
         const [cvText, bank] = await Promise.all([cvTextFor(profile, kit), store.answerBank(profile.id)]);
+        // The batches run side by side: the card gets one line for what they are all doing (`run.doing`).
+        const watched = llm.watch(config, (doing) => report({ doing }));
         const chat = async (messages, options) => {
           // Check the current page before every provider call, including repairs and factual audits.
           await validateRun(tabId, ctx);
           if (!(await aiConsent())) throw new Error('AI permission was withdrawn.');
           if (formKind === 'job' && (await humanApplication(tabId))) throw new Error(util.NO_AI_REASON);
           controller.signal.throwIfAborted();
-          const r = await llm.chat(config, { messages, ...options, signal: controller.signal });
+          const r = await watched((onProgress) =>
+            llm.chat(config, { messages, ...options, signal: controller.signal, onProgress }),
+          );
           if (r.usage && typeof r.usage.cost === 'number') ctx.cost = (ctx.cost || 0) + r.usage.cost;
+          // Another model or provider answered instead: the card says which, and why.
+          if (r.fallback) report({ fallback: r.fallback });
           return r;
         };
         const runAnswers = typeof answers.answerBatch === 'function' ? answers.answerBatch : answers.answer;

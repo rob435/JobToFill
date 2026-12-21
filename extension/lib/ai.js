@@ -877,6 +877,75 @@
     return h;
   }
 
+  /* ----------------------------------------------- what it's doing, in words */
+
+  /** A config's model as the person chose it: "DeepSeek V4.1 Flash", "Claude Opus 5.6", or its id. */
+  function nameOf(config) {
+    const c = resolve(config);
+    const known = suggestions(c.provider).find((m) => m.id === c.model);
+    return known ? known.name : modelName(c.model) || c.label;
+  }
+
+  /**
+   * What calls in progress are doing, in words for a card: "Claude Opus 5.6 is writing: 1,200 characters so far".
+   * `progress`: what onProgress was last told of one call, or a list of them (nothing told yet is {}), '' for none.
+   */
+  function doing(config, progress) {
+    const calls = [].concat(progress || []);
+    const at = (stage) => calls.filter((p) => p.stage === stage);
+    const name = nameOf(config);
+    const writing = at('writing').reduce((n, p) => n + p.chars, 0);
+    if (writing) return `${name} is writing: ${writing.toLocaleString('en-GB')} characters so far`;
+    const [looking] = at('searching').filter((p) => p.query || p.url);
+    if (looking)
+      return looking.query
+        ? `Searching the web for “${looking.query}”`
+        : `Reading ${plainUrl(looking.url).slice(0, 80)}`;
+    if (at('thinking').length) return `${name} is thinking…`;
+    const [waiting] = at('waiting');
+    if (waiting) return `${resolve(config).label} asked for a pause: carrying on within ${waiting.seconds} seconds`;
+    return calls.length ? `Waiting for ${name}’s reply…` : '';
+  }
+
+  /**
+   * One line for all the calls a card is waiting on, which may run side by side: `show(words)` is told when it changes,
+   * '' once none is left. → watched(call), which runs call(onProgress) and keeps the line up to date with it.
+   */
+  function watch(config, show) {
+    const calls = new Set();
+    let words = '';
+    let at = 0;
+    let finished = 0;
+    const say = () => {
+      const all = [...calls];
+      // What finished calls wrote counts too while another is writing, so the number never goes down.
+      if (all.some((p) => p.stage === 'writing')) all.push({ stage: 'writing', chars: finished });
+      const now = doing(config, all);
+      const same = now.replace(/[\d,]+/g, '') === words.replace(/[\d,]+/g, '');
+      if (now === words || (same && Date.now() - at < TIMING.tell)) return;
+      words = now;
+      at = Date.now();
+      show(words);
+    };
+    return async (call) => {
+      if (!calls.size) finished = 0;
+      let now = {};
+      calls.add(now);
+      say();
+      try {
+        return await call((p) => {
+          calls.delete(now);
+          calls.add((now = p));
+          say();
+        });
+      } finally {
+        calls.delete(now);
+        if (now.stage === 'writing') finished += now.chars;
+        say();
+      }
+    };
+  }
+
   /* ------------------------------------------------- one request, sent and read */
 
   /**
@@ -1451,6 +1520,8 @@
     suggestions,
     describe,
     hasFastMode,
+    doing,
+    watch,
   };
   JTF.ai = ai;
   if (typeof module === 'object' && module.exports) module.exports = ai;

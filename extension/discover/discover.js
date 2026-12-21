@@ -89,6 +89,14 @@ const fetchFn = (url, init) => fetch(url, init);
 const aiReady = () => !!state.config && !ai.problem(state.config);
 /** The AI call every pipeline here gets, with the model chosen for this page. */
 const aiChat = () => (messages, options) => ai.chat(state.config, { messages, ...options });
+/** The AI's web search for a firm's card, which says what's being looked up right now (researchView). */
+function searchFor(firm) {
+  const watched = ai.watch(state.config, (words) => {
+    for (const line of document.querySelectorAll('.searching'))
+      if (line.dataset.firm === firm.id && words) line.textContent = words;
+  });
+  return (messages, options) => watched((onProgress) => ai.search(state.config, { messages, ...options, onProgress }));
+}
 const errorText = (err) => String((err && err.message) || err);
 
 /* --------------------------------------------------------------- loading */
@@ -1560,7 +1568,7 @@ async function researchFirm(firm, consent) {
     let web = null;
     if (useAi) {
       state.config = await store.discoverAiConfig();
-      web = await R.research((messages, options) => ai.search(state.config, { messages, ...options }), {
+      web = await R.research(searchFor(firm), {
         firm: { ...firm, site: (state.moved[firm.id] || {}).url || firm.site || check.site || '' },
         found: check,
         contacts: (state.contacts[firm.id] || {}).result || {},
@@ -1613,7 +1621,7 @@ async function searchAlumni(firm) {
   const own = await universities();
   if (!own.length || !canSearch()) return null;
   state.config = await store.discoverAiConfig();
-  const r = await H().alumni((messages, options) => ai.search(state.config, { messages, ...options }), {
+  const r = await H().alumni(searchFor(firm), {
     firm: nowAt(firm),
     institutions: own,
     fetch: fetchFn,
@@ -1704,7 +1712,13 @@ function researchView(firm) {
   return el(
     'div',
     { className: 'research small' },
-    running ? el('p', { className: 'muted', textContent: 'Searching the web for who to write to…' }) : null,
+    running
+      ? el('p', {
+          className: 'muted searching',
+          dataset: { firm: firm.id },
+          textContent: 'Searching the web for who to write to…',
+        })
+      : null,
     entry && entry.error ? el('p', { className: 'error', textContent: entry.error }) : null,
     r && r.website && r.website.confirmed
       ? el(
@@ -4267,7 +4281,7 @@ async function reasonsFor(firm, contact, people) {
   let cached = state.hooks[firm.id];
   if (!cached || Date.now() - cached.at > HOOK_AGE || cached.common !== common) {
     const { profile } = await store.getActive();
-    const result = await H().find((messages, options) => ai.search(state.config, { messages, ...options }), {
+    const result = await H().find(searchFor(firm), {
       firm: nowAt(firm),
       contact: to,
       people: named
