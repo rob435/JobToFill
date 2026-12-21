@@ -229,8 +229,11 @@ export function aggregateCost(rows) {
     tokens: {
       input: sum(calls, (c) => c.tokens && c.tokens.input),
       cacheRead: sum(calls, (c) => c.tokens && c.tokens.cacheRead),
+      cacheWrite: sum(calls, (c) => c.tokens && c.tokens.cacheWrite),
       output: sum(calls, (c) => c.tokens && c.tokens.output),
+      thinking: sum(calls, (c) => c.tokens && c.tokens.thinking),
     },
+    efforts: calls.reduce((o, c) => ({ ...o, [c.effort || 'low']: (o[c.effort || 'low'] || 0) + 1 }), {}),
     meanMs: mean(ms),
     maxMs: ms.length ? Math.max(...ms) : null,
     models: [...new Set(calls.map((c) => c.model).filter(Boolean))],

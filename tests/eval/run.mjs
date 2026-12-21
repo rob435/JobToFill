@@ -3,8 +3,8 @@
 // with config.json, cassette.jsonl (the calls), results.json (per case and question) and summary.json.
 //
 //   node tests/eval/run.mjs --suite answers|letters|all --provider anthropic|openrouter|deepseek|custom --model <id>
-//        [--base-url https://…] [--fast] [--split train|test|all] [--cases N] [--reps N] [--concurrency 4]
-//        [--label name] [--judge] [--out dir]
+//        [--base-url https://…] [--effort low|medium|high] [--fast] [--split train|test|all] [--cases N] [--reps N]
+//        [--concurrency 4] [--label name] [--judge] [--out dir]
 //   node tests/eval/run.mjs --replay <runDir> [--replay-loose] [--judge]   the recorded replies, no provider
 //   node tests/eval/run.mjs --provider fake --model oracle|null            scripted replies: a harness check
 //
@@ -32,6 +32,7 @@ export const KEYS = {
   custom: 'AI_API_KEY',
 };
 const SUITES = ['answers', 'letters'];
+const EFFORTS = ['low', 'medium', 'high'];
 // ai.js's error codes every later case would hit too: a rejected key, no credit, an unknown model, no address.
 const FATAL = new Set(['key', 'credit', 'model', 'setup']);
 
@@ -57,7 +58,7 @@ export function providerConfig(JTF, { provider, model, baseUrl, fast }, env = pr
   if (bad) throw new Error(`${label}: ${bad}${provider === 'custom' ? ' (--base-url, --model)' : ''}`);
   // The extension leaves fast mode out for a model without one; a run asked to measure it shouldn't.
   if (fast && !JTF.ai.hasFastMode(provider, model))
-    throw new Error('--fast is Claude Opus’s fast mode: --provider anthropic --model claude-opus-5-5.');
+    throw new Error('--fast is Claude’s fast mode: --provider anthropic --model claude-opus-5-5 or claude-fable-5-2.');
   if (fast) config.fast = true;
   return config;
 }
@@ -129,9 +130,13 @@ async function runLetter(JTF, p, chat, signal) {
 function callSummary(call, model) {
   const served = (call.reply && call.reply.model) || model;
   const c = call.reply ? callCost(call.reply.usage, served) : { cost: null };
+  const asked = call.options || {};
   return {
     i: call.i,
     model: served,
+    // How hard it was asked to think, and the form it was held to, for each kind of call.
+    effort: asked.effort || asked.reasoning || 'low',
+    ...(asked.schema ? { schema: asked.schema.name } : {}),
     ms: call.ms,
     cost: c.cost,
     tokens: call.reply && call.reply.usage ? tokens(call.reply.usage) : null,
@@ -164,9 +169,9 @@ export function summarise(rows) {
 }
 
 /**
- * Run the suites. Options: suite, split, cases (per suite), reps, concurrency, label, provider, model, baseUrl, fast,
- * replay (a run directory), loose, judge, out (runs directory), chat (a stand-in model, for tests), judgeClient,
- * env, signal, log. Returns { dir, results, summary }.
+ * Run the suites. Options: suite, split, cases (per suite), reps, concurrency, label, provider, model, baseUrl, effort
+ * (for every call, in place of each pipeline's own), fast, replay (a run directory), loose, judge, out (runs
+ * directory), chat (a stand-in model, for tests), judgeClient, env, signal, log. Returns { dir, results, summary }.
  */
 export async function runEval(opts = {}) {
   const log = opts.log || console.log;
@@ -207,9 +212,11 @@ export async function runEval(opts = {}) {
   const tape = source ? await readCassette(opts.replay) : null;
 
   const fast = source ? !!source.fast : !!o.fast;
+  const effort = (source ? source.effort : o.effort) || null;
+  if (effort && !EFFORTS.includes(effort)) throw new Error(`--effort is low, medium or high, not “${effort}”.`);
   const name = opts.replay
     ? `replay-${slug(source.label || source.model)}`
-    : slug(o.label || `${model}${fast ? '-fast' : ''}`);
+    : slug(o.label || [model, effort, fast && 'fast'].filter(Boolean).join('-'));
   const dir = path.join(o.out || RUNS, `${new Date().toISOString().replace(/[:.]/g, '-')}-${name}`);
   await mkdir(dir, { recursive: true });
   const config = {
@@ -220,6 +227,7 @@ export async function runEval(opts = {}) {
     concurrency: +o.concurrency || 4,
     provider: source ? source.provider : o.provider || (opts.chat ? 'stand-in' : 'openrouter'),
     model,
+    effort,
     fast,
     baseUrl: source ? source.baseUrl : baseUrl,
     label: o.label || null,
@@ -255,11 +263,15 @@ export async function runEval(opts = {}) {
       ? replaying(tape, t.key, { loose: o.loose, makeError: (e) => new JTF.ai.AIError(e.message, e) })
       : base;
     const rec = recording(chat, t.key, record);
+    // Set for the whole run, the effort is part of what's recorded: a replay asks the same way.
+    const ask = effort
+      ? (messages, options) => rec.chat(messages, { ...options, reasoning: undefined, effort })
+      : rec.chat;
     const started = performance.now();
     const row = { suite: t.suite, id: t.id, rep: t.rep, split: t.split, company: t.data.company, title: t.data.title };
     try {
       const run = t.suite === 'answers' ? runAnswers : runLetter;
-      Object.assign(row, await run(JTF, t.data, rec.chat, opts.signal));
+      Object.assign(row, await run(JTF, t.data, ask, opts.signal));
       row.error = null;
     } catch (err) {
       row.error = `${err.name || 'Error'}: ${err.message || err}`;
@@ -299,12 +311,14 @@ export async function runEval(opts = {}) {
   const partial = rows.length < tasks.length || !!(opts.signal && opts.signal.aborted);
 
   let judgeGrades = [];
+  let judgeModel = null;
   if (o.judge && partial) log('Judge skipped: the run stopped before every case was done.');
   if (o.judge && !partial) {
     const client = opts.judgeClient || (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN ? await anthropic() : null);
     if (!client) log('Judge skipped: set ANTHROPIC_API_KEY to grade written answers and letters with Claude.');
     else {
       const J = await import('./judge.mjs');
+      judgeModel = J.JUDGE_MODEL;
       const cache = new Map();
       if (opts.replay)
         for (const line of (await readFile(path.join(opts.replay, 'judge.jsonl'), 'utf8').catch(() => '')).split('\n'))
@@ -340,7 +354,7 @@ export async function runEval(opts = {}) {
     // Apart from the runs' own cost: what grading them cost, and how much of the rubric came from the cache.
     judge: judgeGrades.length
       ? {
-          model: 'claude-opus-5-5',
+          model: judgeModel,
           grades: judgeGrades.length,
           calls: paid.length,
           cost: sum((g) => g.cost),
@@ -380,6 +394,7 @@ async function main() {
     replay: args.replay && args.replay !== true ? args.replay : undefined,
     loose: args['replay-loose'] ? true : undefined,
     judge: args.judge ? true : undefined,
+    effort: args.effort,
     fast: args.fast ? true : undefined,
     out: args.out,
     signal: controller.signal,

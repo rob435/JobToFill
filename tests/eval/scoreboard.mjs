@@ -9,6 +9,8 @@ const RUNS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'runs');
 
 const pct = (x) => (x == null ? '-' : `${Math.round(x * 100)}%`);
 const num = (x) => (x == null ? '-' : String(x));
+/** What part of a run's prompts came from the cache, and what part of its replies was thinking. */
+const share = (part, whole) => (whole ? pct(part / whole) : '-');
 const money = (x, unpriced) => (x == null ? '?' : `$${x < 0.1 ? x.toFixed(4) : x.toFixed(2)}${unpriced ? '+?' : ''}`);
 
 function judgeText(j) {
@@ -24,12 +26,14 @@ export function scoreboardRows(runs, { split } = {}) {
   const rows = [];
   for (const { summary } of runs) {
     const run = summary.run || {};
-    const name = `${run.label || run.model}${run.fast && !run.label ? ' (fast)' : ''}`;
+    const how = run.label ? '' : [run.effort, run.fast && 'fast'].filter(Boolean).join(', ');
+    const name = `${run.label || run.model}${how ? ` (${how})` : ''}`;
     for (const [suite, all] of Object.entries(summary.suites || {})) {
       const s = split && split !== run.split ? all.bySplit && all.bySplit[split] : all;
       if (!s) continue;
       const answers = suite === 'answers';
       const cost = s.cost || {};
+      const { input = 0, cacheRead = 0, cacheWrite = 0, output = 0, thinking = 0 } = cost.tokens || {};
       rows.push({
         run: `${name}${run.replayOf ? ' (replay)' : ''}${summary.partial ? ' (partial)' : ''}`,
         suite,
@@ -43,6 +47,8 @@ export function scoreboardRows(runs, { split } = {}) {
         dropped: answers ? num(s.dropped) : '-',
         pass: answers ? '-' : pct(s.passRate),
         judge: judgeText(s.judge),
+        cached: share(cacheRead, input + cacheRead + cacheWrite),
+        thinking: share(thinking, output),
         cost: money(cost.cost, cost.unpriced),
         perCase: money(cost.costPerCase, cost.unpriced),
         latency: cost.meanMs == null ? '-' : `${(cost.meanMs / 1000).toFixed(1)}s`,
@@ -64,6 +70,8 @@ const COLUMNS = [
   ['dropped', 'drop'],
   ['pass', 'letters'],
   ['judge', 'judge sup q/spec/voice[/struct/fit]'],
+  ['cached', 'cached'],
+  ['thinking', 'think'],
   ['cost', 'cost'],
   ['perCase', '$/case'],
   ['latency', 'mean'],
