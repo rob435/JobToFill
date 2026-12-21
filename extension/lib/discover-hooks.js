@@ -943,7 +943,7 @@
     '- At most 6 reasons, the strongest first. If you find nothing true, give an empty list.',
     '',
     'Reply with JSON only:',
-    '{"hooks":[{"kind":"common|work|show","about":"<person’s name or the firm’s>","shared":"<the institution, for common>","summary":"<20 words at most>","date":"YYYY-MM or YYYY-MM-DD or \'\'","url":"…","quote":"<exact words from the result or page>"}]}',
+    '{"hooks":[{"kind":"common|work|show","url":"…","quote":"<exact words from the result or page>","about":"<person’s name or the firm’s>","shared":"<the institution, for common>","date":"YYYY-MM or YYYY-MM-DD or \'\'","summary":"<what the quote says, 20 words at most>"}]}',
   ].join('\n');
 
   /** "Jane Smith, Head of Campus Recruiting", or '' for a mailbox ("Recruiting Team"). */
@@ -1175,7 +1175,7 @@
     '- If you find no one, give an empty list.',
     '',
     'Reply with JSON only:',
-    '{"people":[{"name":"","title":"","university":"<as the list writes it>","graduated":"YYYY or \'\'","url":"…","quote":"<exact words from the result or page>"}]}',
+    '{"people":[{"url":"…","quote":"<exact words from the result or page>","name":"","title":"","university":"<as the list writes it>","graduated":"YYYY or \'\'"}]}',
   ].join('\n');
 
   /** What the alumni search is told: the firm, the candidate's universities by name only, and today's year. */

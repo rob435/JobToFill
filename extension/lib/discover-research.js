@@ -415,7 +415,7 @@
     '- If you find nothing for a part, leave its list empty.',
     '',
     'Reply with JSON only:',
-    '{"website": "https://…", "website_note": "", "careers": [{"url": "", "title": ""}], "programmes": [{"name": "", "url": "", "quote": ""}], "people": [{"name": "", "title": "", "group": "recruiting|technology|research|trading|leadership|junior|other", "url": "", "quote": ""}], "emails": [{"address": "", "url": "", "quote": ""}], "format": {"pattern": "", "example": "", "url": "", "quote": ""}, "staff": {"count": "", "url": "", "quote": ""}}',
+    '{"website": "https://…", "website_note": "", "careers": [{"url": "", "title": ""}], "programmes": [{"url": "", "quote": "", "name": ""}], "people": [{"url": "", "quote": "", "name": "", "title": "", "group": "recruiting|technology|research|trading|leadership|junior|other"}], "emails": [{"url": "", "quote": "", "address": ""}], "format": {"url": "", "quote": "", "pattern": "", "example": ""}, "staff": {"url": "", "quote": "", "count": ""}}',
   ].join('\n');
 
   /** What the model is told about the firm: its names, place, size, site and what the rules found there. */
