@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- The upload boxes that keep a list of what was put in: a drop zone that takes several files and adds each new one to
+     its list (react-dropzone, Workday's "Successfully Uploaded!"), and one that takes the file and puts its name with a
+     Remove button where the box was (Greenhouse's). A CV put in later has to take the first one's place in both. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apply: Operations Analyst – Acme Capital</title>
+  </head>
+  <body>
+    <header>
+      <span class="company">Acme Capital</span>
+      <h1>Operations Analyst</h1>
+      <p>Job ID R-1234 · London</p>
+      <a href="posting.html?id=R-1234">View job description</a>
+    </header>
+    <form>
+      <div><label for="first">First name</label><input id="first" name="first_name" /></div>
+      <div><label for="last">Last name</label><input id="last" name="last_name" /></div>
+      <div><label for="email">Email</label><input id="email" type="email" name="email" /></div>
+      <div id="resume-field"></div>
+      <div id="letter-field"></div>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      const single = new URLSearchParams(location.search).get('box') === 'single';
+      window.submitted = 0;
+      document.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.submitted++;
+      });
+      // What the page itself would send: its own list, never the file input's.
+      window.held = { resume: [], letter: [] };
+      const named = { resume: 'Resume/CV', letter: 'Cover letter' };
+      function box(key) {
+        const root = document.querySelector(`#${key}-field`);
+        const draw = () => {
+          const files = window.held[key];
+          root.innerHTML = '';
+          const label = document.createElement('label');
+          label.textContent = named[key];
+          label.htmlFor = key;
+          root.append(label);
+          if (!single || !files.length) {
+            const zone = document.createElement('div');
+            zone.innerHTML = `<p>Drop your files here</p><input type="file" id="${key}" name="${key}" ${single ? '' : 'multiple'}>`;
+            zone.querySelector('input').addEventListener('change', (e) => {
+              files.push(...Array.from(e.target.files).map((f) => f.name));
+              draw();
+            });
+            root.append(zone);
+          }
+          for (const name of files) {
+            const row = document.createElement('div');
+            row.className = 'uploaded';
+            row.innerHTML = `<span class="name"></span> <button type="button" aria-label="Remove file">×</button>`;
+            row.querySelector('.name').textContent = name;
+            row.querySelector('button').addEventListener('click', () => {
+              setTimeout(() => {
+                files.splice(files.indexOf(name), 1);
+                draw();
+              }, 150);
+            });
+            root.append(row);
+          }
+        };
+        draw();
+      }
+      box('resume');
+      box('letter');
+    </script>
+  </body>
+</html>

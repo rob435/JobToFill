@@ -1,8 +1,8 @@
 // Surveys how well JobToFill finds the job description behind live job pages and the application pages their
 // Apply opens: the open programmes listed on Trackr (one or two per site, across every kind of job board and
 // employer's own site) and the boards Discover finds for its firms. In the real extension in Chromium, each page is
-// read as the letter studio reads it (the page's own text, the job board's data, a background tab for pages built by
-// scripts), and the description found is graded against what Trackr says the programme is. Nothing is filled or
+// read as the extension's one posting finder reads it ('jtf:find-job': the page's own text, the job board's data, other
+// tabs, a background tab for pages built by scripts), and the description found is graded against what Trackr says the programme is. Nothing is filled or
 // submitted: Apply is pressed only on "Apply"-like links and buttons outside a form.
 //
 //   node tests/live/survey-descriptions.mjs [--limit 60] [--per 1] [--out report.json] [--shard 0/3]
@@ -23,12 +23,6 @@ import { SURVEY_PROFILE } from './profile.mjs';
 import { trackrTargets } from './trackr.mjs';
 
 const require = createRequire(import.meta.url);
-const { parseHTML } = require('linkedom');
-globalThis.DOMParser = class {
-  parseFromString(html) {
-    return parseHTML(String(html)).document;
-  }
-};
 require('../../extension/lib/util.js');
 const jp = require('../../extension/lib/jobpage.js');
 
@@ -93,6 +87,22 @@ async function targets() {
 
 /* -------------------------------------------------------------- the page */
 
+/** Is a POST only a read? A board's posting by GraphQL query (Ashby's), Phenom's widgets. */
+function readPost(req) {
+  const { pathname } = new URL(req.url());
+  const body = req.postData() || '';
+  if (/graphql/i.test(pathname)) return /"query"\s*:\s*"\s*(query\b|\{)/.test(body) && !/\bmutation\b/.test(body);
+  return /^\/widgets\/?$/.test(pathname);
+}
+
+/** Pages read what they show and send nothing else: every request but a read is stopped. */
+const readOnly = (context) =>
+  context.route('**/*', (route) => {
+    const req = route.request();
+    const read = /^(GET|HEAD|OPTIONS)$/.test(req.method()) || !/^https?:/.test(req.url()) || readPost(req);
+    return (read ? route.continue() : route.abort('blockedbyclient')).catch(() => {});
+  });
+
 function tabIdOf(h, page) {
   return h.bg(async (u) => {
     const tabs = await globalThis.JTF.api.tabs.query({});
@@ -136,60 +146,12 @@ async function clickApply(page) {
   return null;
 }
 
-/** The background's own fetch (the extension's headers and network), with the HTML parsed here. */
-const extensionFetch =
-  (h) =>
-  async (url, init = {}) => {
-    const { signal, ...rest } = init;
-    void signal;
-    const r = await h.bg(
-      async ([u, i]) => {
-        try {
-          const res = await fetch(u, { credentials: 'omit', redirect: 'follow', ...i });
-          return {
-            ok: res.ok,
-            status: res.status,
-            url: res.url,
-            type: res.headers.get('content-type'),
-            text: await res.text(),
-          };
-        } catch (err) {
-          return { error: String((err && err.message) || err) };
-        }
-      },
-      [url, rest],
-    );
-    if (r.error) throw new Error(r.error);
-    return { ok: r.ok, status: r.status, url: r.url, headers: { get: () => r.type }, text: async () => r.text };
-  };
-
-/** The job behind this tab, found as the letter studio finds it (without history or the AI's second opinion). */
+/** The job behind this tab, found as everything in the extension finds it, afresh each time (no cached one). */
 async function findJob(h, page) {
-  const context = await h.handler('jtf:job-context', page);
-  if (!context || context.error) return { error: (context && context.error) || 'no context' };
   const started = Date.now();
-  const found = await jp.find(context, { fetch: extensionFetch(h), now: Date.now() });
-  const onlyThisPage = found.verdict === 'likely' && found.source === context.url;
-  if (!found.posting || found.verdict === 'different' || onlyThisPage) {
-    const shells = (found.tried || [])
-      .filter((t) => /empty|no posting|shell|script|HTTP (400|401|403|429|5\d\d)|timed out|failed:/i.test(t.outcome))
-      .filter((t) => /^https?:/.test(t.url) && !/\/api\/|\/wday\/cxs\/|graphql|\.json(\?|$)/i.test(t.url))
-      .filter((t, i, list) => list.findIndex((x) => x.url === t.url) === i)
-      .slice(0, 2);
-    for (const t of shells) {
-      const got = await timed(h.handler('jtf:scrape', null, { url: t.url }), 60000, 'background tab').catch(() => null);
-      const v = got && got.posting && got.posting.description && jp.compare(context, got.posting);
-      found.tried.push({ url: t.url, outcome: `read in a background tab: ${v ? v.verdict : 'nothing'}` });
-      if (v && (onlyThisPage ? v.verdict === 'same' : v.verdict !== 'different')) {
-        Object.assign(found, { posting: got.posting, verdict: v.verdict, reasons: v.reasons, source: t.url });
-        break;
-      }
-    }
-  }
-  // As the studio: the application page itself, when it has a long enough text and isn't an application step.
-  const step = !!(context.ats && context.ats.stage === 'application');
-  if (!found.posting && !step && context.posting && jp.words(context.posting.description) > 120)
-    Object.assign(found, { posting: context.posting, verdict: 'same', source: context.url, reasons: ['the page'] });
+  const got = await h.handler('jtf:find-job', page, { again: true });
+  if (!got || got.error) return { error: (got && got.error) || 'no answer' };
+  const { context, found } = got;
   const p = found.posting;
   return {
     url: context.url,
@@ -199,6 +161,7 @@ async function findJob(h, page) {
     verdict: found.verdict,
     reasons: found.reasons,
     source: found.source,
+    quality: found.quality,
     ms: Date.now() - started,
     posting: p && {
       title: p.title,
@@ -322,6 +285,7 @@ async function main() {
   const mine = list.filter((_, i) => i % n === k).slice(0, +args.limit || 60);
   console.log(`${list.length} open programmes on distinct sites; surveying ${mine.length}`);
   const h = await launch();
+  await readOnly(h.context);
   await h.setProfile(SURVEY_PROFILE);
   await h.setSettings({ consents: false, logApplications: false, aiAnswers: false });
   const report = [];

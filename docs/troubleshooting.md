@@ -45,8 +45,14 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 ## The cover letter can’t find the job
 
 - Open the application from the job’s own page (its _Apply_ button), not from a bookmark or an email link: JobToFill remembers the posting you came from.
-- Switch on Settings › _Cover letters & AI_ › _Also look in my browsing history_, so it can find the posting you read earlier.
-- Or click _Wrong job? Paste it_ on the cover letter page and paste the job’s address or its description.
+- Switch on Settings › _Cover letters & AI_ › _Also look in my browsing history_, so it can find the posting you read earlier. Or keep the posting open in another tab: it is read there.
+- Or click _Wrong job? Paste it_ on the cover letter page, or _Paste the description_ where Quick apply stopped for it, and paste the job’s address or its description.
+
+## My CV wasn’t attached
+
+- You asked for a tailored CV (_Fill + letter & CV_, _Apply for me_) and it couldn’t be written: the page and the popup say why. _Try again_ writes it; _Attach my usual CV_ puts your own in, on the application’s later steps too. JobToFill never puts your usual CV there without saying so.
+- “Next in the queue”: three applications are written for at a time. It goes in when its turn comes.
+- “This page doesn’t say whether it is still that one”: press _Use the tailored CV here_ if it is.
 
 ## Known limitations
 

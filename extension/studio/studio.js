@@ -21,8 +21,11 @@ const { store, ai, letter: L, jobpage, doctext, pdfdoc, cvtex, cvcheck, util } =
 
 const params = new URLSearchParams(location.search);
 const tabId = params.has('tab') ? Number(params.get('tab')) : null;
-// Quick apply: background.js opens this page unfocused with ?quick=1 and the whole chain runs without stopping.
+// Quick apply: background.js opens this page unfocused with ?quick=1 and the whole chain runs without stopping. Its
+// progress goes on the application's record (store.getQuickStatus(deskId)), as long as that is still this run's.
 let quick = params.get('quick') === '1' && tabId != null;
+const deskId = params.has('desk') ? Number(params.get('desk')) : tabId;
+const runId = params.get('run');
 
 const state = {
   profile: null,
@@ -30,7 +33,7 @@ const state = {
   kit: null,
   config: null,
   context: null, // the application page
-  job: null, // { posting, verdict, reasons, source, tried }
+  job: null, // { posting, verdict, reasons, source, tried, quality } (lib/tab-jobs.js findJob)
   cvText: '',
   analysis: null,
   result: null, // JTF.letter.write() result, kept in sync with the editor
@@ -40,6 +43,7 @@ const state = {
   showing: 'letter',
   controller: null, // the letter's run (Stop, Rewrite)
   cvController: null, // the CV's tailoring, which can run beside the letter
+  pasted: null, // Quick apply waiting for the description to be pasted: what to call with it
   cost: 0,
   tokens: 0,
   fast: false,
@@ -69,14 +73,16 @@ function fileName(kind, ext = 'pdf') {
  * CV's own, when it is tailored beside the letter), else by the letter's.
  */
 async function chat(messages, options = {}) {
-  if (state.context?.humanApplication || util.applicationDisallowsAi(state.job?.posting?.description))
-    throw new Error(util.NO_AI_REASON);
+  if (state.context?.humanApplication || util.applicationDisallowsAi(state.job?.posting?.description)) throw ownWords();
   const signal = options.signal || (state.controller && state.controller.signal);
   signal?.throwIfAborted();
   const r = await ai.chat(state.config, { ...options, messages, signal });
   signal?.throwIfAborted();
   return counted(r);
 }
+
+/** The employer asks for applicants' own words (`usual`: so the usual CV is the one to send). */
+const ownWords = () => Object.assign(new Error(util.NO_AI_REASON), { usual: true });
 
 /** The AI's web search (ai.search), for a job that can't be found or says little, counted like chat(). */
 async function search(messages, options = {}) {
@@ -250,154 +256,30 @@ function renderSetup(onDone) {
 
 /* ------------------------------------------------------------------ job */
 
-// Never fetch addresses that might do something when opened.
-const UNSAFE =
-  /logout|log-out|signout|sign-out|unsubscribe|delete|remove|withdraw|cancel|confirm|verify|activate|reset|token=|password/i;
-
-// Job board data addresses: worth fetching, but there is no page to open in a tab.
-const DATA_URL = /\/api\/|\/wday\/cxs\/|graphql|\.json(\?|$)|[?&]format=json/i;
-
-/** fetch for the job finder: GET only, nothing that looks like an action, no cookies. */
-async function safeFetch(url, init) {
-  const method = ((init && init.method) || 'GET').toUpperCase();
-  const isApi = !!(init && init.headers && /json/i.test(JSON.stringify(init.headers)));
-  if (UNSAFE.test(url) && !isApi) throw new Error('skipped: looks like an action link');
-  if (method !== 'GET' && !(method === 'POST' && isApi)) throw new Error('skipped: not a page load');
-  return fetch(url, { credentials: 'omit', redirect: 'follow', ...init });
-}
-
-async function historyAllowed() {
-  try {
-    return await api.permissions.contains({ permissions: ['history'] });
-  } catch (err) {
-    return false;
-  }
-}
-
-async function findJob() {
-  const context = await send({ type: 'jtf:job-context', tabId });
-  if (!context || context.error) throw new Error((context && context.error) || 'JobToFill couldn’t read this page.');
+/**
+ * The job behind the application, from the one finder the whole extension uses (lib/tab-jobs.js findJob: this tab's
+ * earlier pages, other tabs, the board's data, the employer's site, history when you allowed it). `ask`: { pasted } an
+ * address you gave, { again } a fresh look.
+ */
+async function findJob(ask = {}) {
+  const r = await send({ type: 'jtf:find-job', tabId, ...ask });
+  if (!r || r.error) throw new Error((r && r.error) || 'JobToFill couldn’t read this page.');
+  const { context, found } = r;
   state.context = context;
-  if (context.humanApplication) throw new Error(util.NO_AI_REASON);
-
-  const useHistory = state.settings.searchHistory && (await historyAllowed());
-  const visited = [];
-  const found = await jobpage.find(context, {
-    fetch: safeFetch,
-    historySearch: useHistory ? (q) => api.history.search(q) : null,
-    onHistory: (items) => visited.push(...items),
-    now: Date.now(),
-    // The pages read beside a posting that says little come last, once the posting itself is settled (below).
-    related: false,
-  });
-
-  // Pages built entirely by scripts come back empty when fetched, and some sites block or throttle
-  // plain fetches (403, 429, 503; Meta Careers answers 400 to a fetch it doesn't take for a browser's): read those
-  // pages in a background tab, as the user would see them. So too when all there was is the text on an application
-  // step ("the job’s own page didn’t confirm it"): the job's page may only show itself to a browser.
-  const onlyThisPage = found.verdict === 'likely' && found.source === context.url;
-  if (!found.posting || found.verdict === 'different' || onlyThisPage) {
-    const blocked = /HTTP (400|401|403|429|5\d\d)|timed out|failed:/i;
-    const shells = (found.tried || [])
-      .filter((t) => /empty|no posting|shell|script/i.test(t.outcome || '') || blocked.test(t.outcome || ''))
-      .filter((t) => /^https?:/.test(t.url || '') && !DATA_URL.test(t.url))
-      .filter((t, i, all) => all.findIndex((x) => x.url === t.url) === i)
-      .slice(0, 2);
-    for (const t of shells) {
-      const page = await send({ type: 'jtf:scrape', url: t.url }).catch(() => null);
-      if (page && page.posting && page.posting.description) {
-        const verdict = jobpage.compare(context, page.posting);
-        (found.tried || []).push({ url: t.url, outcome: `read in a background tab: ${verdict.verdict}` });
-        if (onlyThisPage ? verdict.verdict === 'same' : verdict.verdict !== 'different') {
-          Object.assign(found, {
-            posting: page.posting,
-            verdict: verdict.verdict,
-            reasons: verdict.reasons,
-            source: t.url,
-          });
-          break;
-        }
-      }
-    }
-  }
-
-  // The application page itself may be all there is (many put the description above the form); not on an application
-  // step, whose text the finder has weighed already (Greencore's "Question Summary").
-  const step = !!(context.ats && context.ats.stage === 'application');
-  if (!found.posting && !step && context.posting && L.words(context.posting.description) > 120) {
-    Object.assign(found, {
-      posting: context.posting,
-      verdict: 'same',
-      reasons: ['the description is on the application page'],
-      source: context.url,
-    });
-  }
-
-  // Still nothing: the AI's web search, when it is switched on (else the job card offers it as a button).
-  if ((!found.posting || found.verdict === 'different') && state.settings.jobWebSearch && ai.canSearch(state.config))
+  if (context.humanApplication || found.noAi) throw ownWords();
+  if (found.usage) counted({ usage: found.usage });
+  // Nothing found, or a posting that says little and nothing more about the job: the AI's web search, when it is
+  // switched on (else the job card offers it as a button).
+  if (!ask.pasted && wanting(found) && !found.searched && state.settings.jobWebSearch && ai.canSearch(state.config))
     await searchOnline(found).catch((err) =>
       found.tried.push({ url: 'web search', outcome: `failed: ${err.message}` }),
     );
-
-  // Unsure? A quick second opinion from the model before writing a letter for the wrong job.
-  if (util.applicationDisallowsAi(found.posting?.description)) throw new Error(util.NO_AI_REASON);
-  if (found.posting && found.verdict === 'unsure') {
-    try {
-      const second = await L.sameJob(chat, context, found.posting);
-      found.reasons = [
-        ...(found.reasons || []),
-        `AI check: ${second.reason || (second.same ? 'same job' : 'different job')}`,
-      ];
-      if (second.same && second.confidence >= 0.7) found.verdict = 'likely';
-      else if (!second.same && second.confidence >= 0.7) found.verdict = 'different';
-    } catch (err) {
-      /* keep "unsure" */
-    }
-  }
-  // A posting that says little about the work (3i's "Please register your interest… by clicking Apply"): the same
-  // programme's postings for other offices and the employer's own pages are read beside it.
-  if (found.posting && found.verdict !== 'different' && jobpage.thin(found.posting.description)) {
-    const site = await firmSite(found.posting.company || context.company);
-    const more = await jobpage
-      .related(context, found.posting, { fetch: safeFetch, items: visited, site })
-      .catch(() => ({ extra: [], tried: [] }));
-    found.tried.push(...more.tried);
-    found.extra = more.extra;
-    found.posting = { ...found.posting, thin: true, related: more.extra };
-    if (!more.extra.length && state.settings.jobWebSearch && ai.canSearch(state.config))
-      await searchOnline(found).catch((err) =>
-        found.tried.push({ url: 'web search', outcome: `failed: ${err.message}` }),
-      );
-  }
   state.job = found;
   return found;
 }
 
-let firms = null;
-
-/** The employer's website, from Discover's registry ("3i" → https://www.3i.com), or ''. */
-async function firmSite(company) {
-  const key = (s) =>
-    util
-      .normalize(s)
-      .replace(/\b(the|plc|ltd|limited|llp|llc|lp|inc|group|holdings?|co|company|corp|corporation|gmbh|ag|sa)\b/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  const want = key(company);
-  if (!want) return '';
-  try {
-    if (!firms)
-      firms = fetch(api.runtime.getURL('data/firms.json'))
-        .then((r) => r.json())
-        .then((j) => (j && j.firms) || []);
-    const list = await firms;
-    const hit = list.find((f) => key(f.n) === want) || list.find((f) => (f.a || []).some((a) => key(a) === want));
-    return hit ? hit.s || (hit.d ? `https://${hit.d}` : '') : '';
-  } catch (err) {
-    firms = null;
-    return '';
-  }
-}
+const wanting = (job) =>
+  !job || !job.posting || job.verdict === 'different' || (!!job.posting.thin && !(job.extra || []).length);
 
 /**
  * The AI's web search for the job (letter.findOnline): with no posting, a page it found that is this job; with a
@@ -407,6 +289,7 @@ async function firmSite(company) {
 async function searchOnline(found) {
   const context = state.context || {};
   const thinPosting = !!found.posting && found.verdict !== 'different';
+  const before = found.posting;
   const r = await L.findOnline(search, { context, posting: thinPosting ? found.posting : null });
   found.searched = true;
   if (!r.pages.length) found.tried.push({ url: 'web search', outcome: 'the web search found nothing about this job' });
@@ -418,7 +301,7 @@ async function searchOnline(found) {
     );
   };
   for (const page of r.pages) {
-    const got = await jobpage.readPage(page.url, context, { fetch: safeFetch }).catch(() => null);
+    const got = await jobpage.readPage(page.url, context, { fetch: jobpage.safeFetch }).catch(() => null);
     const note = (outcome) => found.tried.push({ url: page.url, outcome: `found by a web search: ${outcome}` });
     if (!found.posting || found.verdict === 'different') {
       // A page that is this job (or, read only by the search, one whose text is a real advert under its title).
@@ -468,6 +351,16 @@ async function searchOnline(found) {
     found.extra = extra;
     found.posting = { ...found.posting, thin: true, related: extra };
   }
+  if (found.posting === before) return;
+  if (util.applicationDisallowsAi(found.posting.description)) throw ownWords();
+  // A page the search found is checked as any other before anything is written for it.
+  if (found.verdict === 'unsure') {
+    const second = await L.sameJob(chat, context, found.posting).catch(() => null);
+    if (second && second.confidence >= 0.7) found.verdict = second.same ? 'likely' : 'different';
+    if (second) found.reasons.push(`AI check: ${second.reason || (second.same ? 'same job' : 'different job')}`);
+  }
+  found.quality = jobpage.completeness(found.posting.description);
+  found.fits = ['same', 'likely'].includes(found.verdict);
 }
 
 /** A job the AI may call "not a posting" but that is one: the job board's own data for this job, or the person's paste. */
@@ -491,11 +384,10 @@ function renderJob() {
   const verdict = $('#job-verdict');
   // History and the AI's web search, offered for a job not found or one whose posting says little (and nothing more
   // was found): history may hold the job's page, or the employer's own page about the programme.
-  const wanting =
-    !job || !job.posting || job.verdict === 'different' || (job.posting.thin && !(job.extra || []).length);
-  $('#job-history').hidden = !wanting || !!state.settings.searchHistory;
+  const more = wanting(job);
+  $('#job-history').hidden = !more || !!state.settings.searchHistory;
   $('#job-change').hidden = !job || !job.posting;
-  $('#job-web').hidden = tabId == null || !wanting || !!(job && job.searched) || !ai.canSearch(state.config || {});
+  $('#job-web').hidden = tabId == null || !more || !!(job && job.searched) || !ai.canSearch(state.config || {});
   if (!job || !job.posting) {
     verdict.hidden = true;
     body.replaceChildren(
@@ -541,7 +433,7 @@ function renderJob() {
               { className: 'small muted' },
               'From ',
               el('a', { href: job.source || p.url, target: '_blank', rel: 'noopener', textContent: host }),
-              ` · ${L.words(p.description)} words`,
+              ` · ${L.words(p.description)} words · ${wholeness(job)}`,
             )
           : null,
         el('div', { className: 'job-desc', textContent: p.description }),
@@ -553,6 +445,12 @@ function renderJob() {
   $('#job-tried').hidden = !tried.length;
   $('#job-tried-list').replaceChildren(...tried.map((t) => el('li', { textContent: `${t.url} — ${t.outcome}` })));
 }
+
+/** How whole the description is, in words ("the whole description"). */
+const wholeness = (job) =>
+  ({ full: 'the whole description', partial: 'part of the description', thin: 'says little about the work' })[
+    job.quality || jobpage.completeness(job.posting.description)
+  ] || 'not a description';
 
 /** For a posting that says little about the work: what else was read about the job, or that nothing was. */
 function moreAboutJob(job) {
@@ -604,22 +502,15 @@ async function useManual() {
   manualError('');
   if (!text) return manualError('Paste the job’s web address or its description first.');
   const context = state.context || { url: '', title: '', company: '' };
+  let job;
   if (/^https?:\/\/\S+$/.test(text)) {
-    const found = await jobpage.find(
-      { ...context, links: [{ url: text, text: 'pasted' }], pasted: text },
-      { fetch: safeFetch, now: Date.now() },
-    );
-    if (!found.posting) {
-      const page = await send({ type: 'jtf:scrape', url: text }).catch(() => null);
-      if (page && page.posting) Object.assign(found, { posting: page.posting, source: text });
-    }
-    if (!found.posting)
+    job = tabId == null ? await readAddress(context, text) : await findJob({ pasted: text });
+    if (!job.posting)
       return manualError('JobToFill couldn’t read a job description from that address. Paste the description instead.');
-    state.job = { ...found, verdict: 'pasted', reasons: ['you chose this page'], source: text };
   } else {
     if (L.words(text) < 60)
       return manualError('That’s too short to be a job description (under 60 words). Paste the whole thing.');
-    state.job = {
+    job = {
       posting: {
         url: context.url,
         title: context.title,
@@ -631,11 +522,25 @@ async function useManual() {
       verdict: 'pasted',
       reasons: ['pasted by you'],
       tried: [],
+      quality: jobpage.completeness(text),
+      fits: true,
     };
   }
+  state.job = job;
   $('#job-manual').hidden = true;
   renderJob();
+  // (Quick apply goes on with it by itself.)
+  if (state.pasted) return state.pasted(true);
   run('cv');
+}
+
+/** The job at an address you gave, for a letter with no application tab. */
+async function readAddress(context, url) {
+  const found = await jobpage.find(
+    { ...context, links: [{ url, text: 'pasted' }], pasted: url },
+    { fetch: jobpage.safeFetch, now: Date.now() },
+  );
+  return found.posting ? { ...found, verdict: 'pasted', reasons: ['you chose this page'], source: url } : found;
 }
 
 /* -------------------------------------------------------------------- CV */
@@ -837,6 +742,18 @@ function saveEntry(extra) {
   return saving;
 }
 
+/** The job as a saved letter keeps it: whose it is, and where its description was read. */
+function jobSaved() {
+  const { posting, source, quality } = state.job;
+  return {
+    url: posting.url,
+    title: posting.title,
+    company: state.analysis.company || posting.company,
+    location: posting.location,
+    source: { url: source || posting.url, title: posting.title, words: L.words(posting.description), quality },
+  };
+}
+
 /**
  * The entry for the letter as it is now (a copy: an edit made while it is saved isn't half in it). `pdfStale`: the
  * PDF laid out last was of an earlier text (an edit still waiting for its layout), or there is none.
@@ -851,12 +768,7 @@ function entryNow(extra) {
     url: (state.context && state.context.url) || posting.url,
     host: state.context && state.context.host,
     jobIds: [...new Set([...((state.context && state.context.jobIds) || []), ...(posting.jobIds || [])])],
-    posting: {
-      url: posting.url,
-      title: posting.title,
-      company: state.analysis.company || posting.company,
-      location: posting.location,
-    },
+    posting: jobSaved(),
     letter: structuredClone(state.result.letter),
     header: state.result.header,
     options: state.result.options,
@@ -1196,6 +1108,7 @@ function shareJob() {
       profileId: state.profile.id,
       host,
       url: state.context.url,
+      found: state.job,
       job: {
         company: a.company || p.company || '',
         title: a.role || p.title || '',
@@ -1203,6 +1116,9 @@ function shareJob() {
         url: p.url || state.context.url,
         description: p.description || '',
         summary: a.summary || '',
+        source: { ...jobSaved().source, verdict: state.job.verdict },
+        // What the job wants, as the letter was written for it (letter.analyse()).
+        brief: state.analysis || null,
       },
     })
     .catch(() => {});
@@ -1210,7 +1126,7 @@ function shareJob() {
 
 /* ------------------------------------------------------------- pipeline */
 
-async function run(from = 'job') {
+async function run(from = 'job', again = false) {
   if (state.controller) state.controller.abort();
   state.controller = new AbortController();
   const signal = state.controller.signal;
@@ -1224,7 +1140,7 @@ async function run(from = 'job') {
     if (at('job')) {
       current = 'job';
       step('job', 'active');
-      const found = await findJob();
+      const found = await findJob({ again });
       renderJob();
       if (!found.posting || found.verdict === 'different') {
         step('job', 'warn', found.posting ? 'that page looks like a different job' : 'not found');
@@ -1357,8 +1273,14 @@ async function run(from = 'job') {
 
 let studioTabId = null;
 
-async function quickStatus(message, stateName = 'running') {
-  await store.setQuickStatus({ state: stateName, message, tabId, studioTabId }).catch(() => {});
+/**
+ * Quick apply's progress, on the application's record. When that record is another run's by now (tried again, or its
+ * tab closed), nobody is waiting for this one: it stops, and nothing more is paid for.
+ */
+async function quickStatus(message, patch) {
+  const mine = await store.patchQuickStatus(deskId, runId, { message, studioTabId, ...patch }).catch(() => undefined);
+  if (mine === null) state.controller.abort();
+  state.controller.signal.throwIfAborted();
 }
 
 /** Show a step as running here and in the popup's status line. */
@@ -1367,43 +1289,152 @@ function phase(id, message) {
   return quickStatus(message);
 }
 
-/** The application page's own text, when the real posting can't be found: better than stopping to ask. */
-function useApplicationPage(tried) {
-  const context = state.context || {};
-  const text = (context.posting && context.posting.description) || context.pageText || '';
-  if (L.words(text) < 60) return false;
-  state.job = {
-    posting: {
-      url: context.url,
-      title: context.title,
-      company: context.company,
-      location: context.location,
-      description: text.slice(0, 15000),
-      source: 'page-text',
-    },
-    verdict: 'pasted',
-    reasons: ['Quick apply used the text of the application page itself'],
-    tried: tried || [],
-  };
-  return true;
+/** Quick apply can't go on without the job: said before anything is written, with what the person can do. */
+const noJob = (message) => Object.assign(new Error(message), { paste: true });
+
+/**
+ * The job for Quick apply, or an error that says what is missing: nothing is written from a page nobody could match to
+ * this job, nor from one that says next to nothing about it. `desk.paste`: the person said they'd paste it.
+ */
+async function quickJob(desk) {
+  if (desk.paste) {
+    const context = await send({ type: 'jtf:job-context', tabId });
+    if (!context || context.error) throw new Error((context && context.error) || 'JobToFill couldn’t read this page.');
+    state.context = context;
+    if (context.humanApplication) throw ownWords();
+    await quickStatus('waiting for the job’s description: paste it in the JobToFill tab');
+    $('#job-manual').hidden = false;
+    $('#job-manual-text').focus();
+    await new Promise((resolve, reject) => {
+      state.pasted = (given) => (given ? resolve() : reject(noJob('no description was pasted')));
+    }).finally(() => (state.pasted = null));
+    return state.job;
+  }
+  const job = await findJob();
+  const page = job.posting && job.verdict !== 'different';
+  if (!page) throw noJob('it couldn’t find this job’s description, so it wrote nothing rather than guess at the job');
+  if (!job.fits)
+    throw noJob(
+      `the closest description it found (“${job.posting.title || job.source}”) may be for another job, so it wrote nothing from it`,
+    );
+  if (job.quality === 'none') throw noJob('what it found isn’t a description of the job, so it wrote nothing from it');
+  return job;
+}
+
+/** What to say of a description that gives only part of the job: written from all the same, as nothing more was found. */
+function jobDoubt(job) {
+  const from = job.source === (state.context || {}).url ? 'the application page' : 'the posting';
+  if (job.quality !== 'thin' || (job.extra || []).length) return '';
+  return `Written from little: ${from} says only ${L.words(job.posting.description)} words about the job, and JobToFill found nothing more.`;
 }
 
 /**
- * Quick apply: find the job (falling back to the application page), read the CV, write and fit the letter while
- * the CV is tailored beside it, save both for this application, then have the background fill the whole form. No
- * confirmations. Keeps one temporary result for the "Last quick apply" page and closes this tab when done.
+ * Could the same work a second time? Not without a key, credit or a CV, nor when the model declines; a busy or lost
+ * service, or a reply that couldn't be used, may.
+ */
+const worthAnother = (err) =>
+  err.name !== 'AbortError' &&
+  !err.usual &&
+  !/^(setup|key|credit|model|refusal)$/.test(err.code || '') &&
+  ![400, 401, 402, 403, 404].includes(err.status) &&
+  !/needs your CV|read enough text from your CV/.test(err.message);
+
+/** Its outcome, never thrown: { made } or { err }. Tried once more when that may work, after a breath if it was the service. */
+async function twice(make) {
+  for (let again = false; ; again = true) {
+    try {
+      return { made: await make(again) };
+    } catch (err) {
+      if (again || !worthAnother(err)) return { err };
+      if (err.retry) await new Promise((resolve) => setTimeout(resolve, 4000));
+      if (state.controller.signal.aborted) return { err };
+    }
+  }
+}
+
+/** The letter written, checked and laid out on one page. */
+async function quickLetter() {
+  const { signal } = state.controller;
+  const input = {
+    profile: state.profile,
+    kit: state.kit,
+    cvText: state.cvText,
+    posting: state.job.posting,
+    analysis: state.analysis,
+    context: state.context,
+    instructions: '',
+  };
+  step('write', 'active');
+  state.result = await L.write(chat, input, {
+    signal,
+    onProgress: (stage) => {
+      if (stage === 'auditing' || stage === 'checking') quickStatus('checking the letter…').catch(() => {});
+    },
+  });
+  step('write', 'done', `${state.result.check.words} words`);
+  let pdf = await renderLetterPdf();
+  if (pdf.overflow) {
+    await quickStatus('shortening the letter…');
+    state.result = await L.shorten(chat, input, state.result, 60, { signal });
+    pdf = await renderLetterPdf();
+  }
+  // The best draft goes in whatever its checks still say: what they doubt is for the person to read.
+  const notes = letterDoubts(pdf);
+  step('check', notes.doubt ? 'warn' : 'done', notes.doubt || null);
+  step('pdf', pdf.overflow ? 'warn' : 'done');
+  return notes;
+}
+
+/**
+ * Save what was written for this application, in one entry: beside what it had already when only one of the two was
+ * asked for (`before`), and with the letter or the CV alone when the other couldn't be written.
+ */
+async function saveQuick(id, before) {
+  const posting = state.job && state.job.posting;
+  const own = state.result
+    ? entryNow()
+    : before
+      ? {}
+      : {
+          profileId: state.profile.id,
+          url: (state.context && state.context.url) || posting.url,
+          host: state.context && state.context.host,
+          jobIds: [...new Set([...((state.context && state.context.jobIds) || []), ...(posting.jobIds || [])])],
+          posting: jobSaved(),
+          analysis: state.analysis,
+          letter: null,
+          text: '',
+          pdf: null,
+        };
+  delete own.source;
+  const entry = { ...own, id, ...(before ? {} : { quick: true }), ...(state.cv ? cvExtra(true) : {}) };
+  const saved = await store.saveLetter(entry, { existingOnly: !!before });
+  if (!saved) throw new Error('The letter this CV goes with was deleted meanwhile');
+  state.entry = saved;
+  const kept = (await store.getQuickResults()).find((r) => r.letterId === id);
+  return { saved, tex: state.cv ? state.cv.tex : kept && kept.cv ? kept.cv.tex : '' };
+}
+
+/**
+ * Quick apply: find the job, read the CV, write and fit the letter while the CV is tailored beside it, save both for this
+ * application, then have the background fill the whole form. No confirmations. Each document has its own outcome: a
+ * letter that fails doesn't take the CV with it. Keeps a temporary result for the "Last quick apply" page and closes
+ * this tab when done.
  */
 async function quickApply() {
   state.controller = new AbortController();
   const signal = state.controller.signal;
+  const desk = (await store.getQuickStatus(deskId)) || {};
+  if (desk.id !== runId) return closeSelf();
+  const wants = { letter: desk.only !== 'cv', cv: desk.only !== 'letter' };
+  const before = desk.letterId ? (await store.getLetters()).find((l) => l.id === desk.letterId) : null;
+  const letterId = before ? before.id : util.uid();
   resetSteps();
-  $('#progress-title').textContent = 'Quick apply';
+  $('#progress-title').textContent = wants.letter ? 'Quick apply' : 'Tailoring your CV';
   $('#stop').hidden = true;
   const list = $('#steps');
-  for (const [id, label] of [
-    ['tailor', 'Tailor your CV'],
-    ['fill', 'Fill the form'],
-  ])
+  if (!wants.letter) for (const id of ['write', 'check', 'pdf']) list.querySelector(`[data-step="${id}"]`).remove();
+  for (const [id, label] of [...(wants.cv ? [['tailor', 'Tailor your CV']] : []), ['fill', 'Fill the form']])
     list.append(
       el(
         'li',
@@ -1415,19 +1446,18 @@ async function quickApply() {
   let current = 'job';
   try {
     await phase('job', 'finding the job…');
-    const found = await findJob();
-    let note = '';
-    if (!found.posting || found.verdict === 'different') {
-      if (!useApplicationPage(found.tried))
-        throw new Error(
-          'Quick apply couldn’t find this job’s description, and the application page doesn’t contain one. Use “Write cover letter” and paste it.',
-        );
-      note = 'used the application page';
-    }
-    step('job', 'done', note || (VERDICTS[state.job.verdict] || [])[1] || '');
+    const job = await quickJob(desk);
+    renderJob();
+    const words = L.words(job.posting.description);
+    step('job', job.quality === 'thin' ? 'warn' : 'done', `${(VERDICTS[job.verdict] || [])[1] || ''}, ${words} words`);
+    // What the popup says of it, and whose job this record is on the application's next pages.
+    const { title, company, location, url } = job.posting;
+    const at = { url: job.source || url, title: title || '', words, quality: job.quality, verdict: job.verdict };
+    const jobIds = [...new Set([...(state.context.jobIds || []), ...(job.posting.jobIds || [])])];
+    await quickStatus('reading your CV…', { found: at, posting: { title, company, location, url }, jobIds });
 
     current = 'cv';
-    await phase('cv', 'reading your CV…');
+    step('cv', 'active');
     state.kit = await store.getKit(state.profile.id);
     const cv = await readCv();
     state.cvText = cv.text;
@@ -1441,127 +1471,112 @@ async function quickApply() {
 
     current = 'analyse';
     await phase('analyse', 'reading the job…');
-    state.analysis = await L.analyse(chat, state.job.posting, state.context, { signal });
-    if (!state.analysis.isPosting && trustedPosting(state.job)) state.analysis.isPosting = true;
-    if (!state.analysis.isPosting && state.job.posting.source !== 'page-text' && useApplicationPage(state.job.tried))
-      state.analysis = await L.analyse(chat, state.job.posting, state.context, { signal });
+    const analysed = await twice(() => L.analyse(chat, job.posting, state.context, { signal }));
+    if (analysed.err) throw analysed.err;
+    state.analysis = analysed.made;
+    if (!state.analysis.isPosting && trustedPosting(job)) state.analysis.isPosting = true;
     if (!state.analysis.isPosting)
-      throw new Error(
-        'The text Quick apply found doesn’t read like a job description. Use “Write cover letter” and paste it.',
-      );
+      throw noJob('what it found doesn’t read like a job description, so it wrote nothing from it');
     step('analyse', 'done', [state.analysis.role, state.analysis.company].filter(Boolean).join(' at '));
+    shareJob();
 
-    // The CV needs only the analysis: it is tailored while the letter is written, not after it. Its outcome is
-    // kept (never thrown) until the letter is done; a letter that fails stops it (see the catch below).
+    // The CV needs only the analysis: it is tailored while the letter is written, not after it.
+    current = wants.letter ? 'write' : 'tailor';
     state.cv = null;
-    step('tailor', 'active');
-    const tailoring = buildTailoredCv({ signal }).then(
-      (built) => ({ built }),
-      (err) => ({ err }),
-    );
-
-    current = 'write';
-    await phase('write', 'writing the letter…');
-    const input = {
-      profile: state.profile,
-      kit: state.kit,
-      cvText: state.cvText,
-      posting: state.job.posting,
-      analysis: state.analysis,
-      context: state.context,
-      instructions: '',
-    };
-    state.result = await L.write(chat, input, {
-      signal,
-      onProgress: (stage) => {
-        if (stage === 'auditing' || stage === 'checking') quickStatus('checking the letter…');
-      },
-    });
-    step('write', 'done', `${state.result.check.words} words`);
-    let pdf = await renderLetterPdf();
-    if (pdf.overflow) {
-      await quickStatus('shortening the letter…');
-      state.result = await L.shorten(chat, input, state.result, 60, { signal });
-      pdf = await renderLetterPdf();
-    }
-    // The best draft goes in whatever its checks still say: what they doubt is for the person to read.
-    const letterNotes = letterDoubts(pdf);
-    step('check', letterNotes.doubt ? 'warn' : 'done', letterNotes.doubt || null);
-    step('pdf', pdf.overflow ? 'warn' : 'done');
-
-    current = 'tailor';
-    let cvNote = '';
-    await quickStatus('tailoring your CV…');
-    const { built, err: cvErr } = await tailoring;
-    if (built) {
+    if (wants.cv) step('tailor', 'active');
+    await quickStatus(wants.letter ? 'writing the letter…' : 'tailoring your CV…');
+    const [cvOut, letterOut] = await Promise.all([
+      wants.cv ? twice(() => buildTailoredCv({ signal })) : null,
+      wants.letter
+        ? twice(quickLetter).then(async (out) => {
+            if (out.err) step('write', 'fail', out.err.message);
+            if (wants.cv) await quickStatus('tailoring your CV…').catch(() => {});
+            return out;
+          })
+        : null,
+    ]);
+    signal.throwIfAborted();
+    const { note: letterNote = '', doubt: letterDoubt = '' } = (letterOut && letterOut.made) || {};
+    const made = cvOut && cvOut.made;
+    const noCv = !!(cvOut && cvOut.err) && /needs your CV/.test(cvOut.err.message);
+    let cvNote = noCv ? 'No CV to tailor (add one in Settings).' : '';
+    if (made) {
       // Attached whatever its checks found: what they found is for the person to read before sending it.
-      state.cv = { ...built };
-      const reason = reviewReason(built.result.check);
+      state.cv = { ...made };
+      const reason = reviewReason(made.result.check);
       cvNote = reason ? `Read the tailored CV before you send it. ${reason}` : '';
-      step('tailor', reason ? 'warn' : 'done', reason || `${built.result.cv.changes.length} changes`);
-    } else {
-      if (cvErr.name === 'AbortError') throw cvErr;
-      cvNote = /needs your CV/.test(cvErr.message)
-        ? 'No CV to tailor (add one in Settings).'
-        : `CV not tailored: ${cvErr.message}`;
-      step('tailor', 'warn', cvNote);
-    }
+      step('tailor', reason ? 'warn' : 'done', reason || `${made.result.cv.changes.length} changes`);
+    } else if (cvOut) step('tailor', 'warn', noCv ? cvNote : `CV not tailored: ${cvOut.err.message}`);
+    const errors = [letterOut, noCv ? null : cvOut].map((o) => o && o.err).filter(Boolean);
+    if (errors.length && !made && !(letterOut && letterOut.made)) throw errors[errors.length - 1];
 
-    // The letter (with the CV, if there is one) is saved for this application so the form fill attaches them.
+    // What there is is saved for this application, so the form fill attaches it.
     if ((await store.getActive()).profile.id !== state.profile.id)
       throw new Error('The active profile changed. Start again with the new profile.');
-    await saveEntry({ quick: true, ...cvExtra(true) });
-    const letterText = L.asText(state.result);
+    const { saved, tex } = await saveQuick(letterId, before);
+    const reason = errors.length ? String(errors[0].message) : '';
+    await quickStatus('filling the form…', {
+      letterId,
+      ...(wants.letter ? { letter: letterOut.err ? 'failed' : 'ready' } : {}),
+      ...(wants.cv ? { cv: made ? 'ready' : noCv ? 'none' : 'failed' } : {}),
+      reason,
+    });
+    const about = jobDoubt(job);
+    const failure = reason && `${letterOut && letterOut.err ? 'No cover letter' : 'CV not tailored'}: ${reason}`;
     await store.saveQuickApply({
+      tabId: deskId,
+      letterId,
       tabUrl: (state.context && state.context.url) || '',
       company: state.analysis.company || '',
       role: state.analysis.role || '',
-      letter: { text: letterText, pdf: state.entry.pdf.dataUrl, name: state.entry.pdf.name },
-      cv: state.cv
-        ? {
-            pdf: state.entry.cv.dataUrl,
-            name: state.entry.cv.name,
-            tex: state.cv.tex,
-            changes: state.cv.result.cv.changes,
-          }
-        : null,
-      note: [letterNotes.note, cvNote].filter(Boolean).join(' '),
+      found: at,
+      letter: saved.text && saved.pdf ? { text: saved.text, pdf: saved.pdf.dataUrl, name: saved.pdf.name } : null,
+      cv:
+        saved.useCv && saved.cv ? { pdf: saved.cv.dataUrl, name: saved.cv.name, tex, changes: saved.cvChanges } : null,
+      note: [about, letterNote, cvNote, failure].filter(Boolean).join(' '),
     });
 
     current = 'fill';
-    await phase('fill', 'filling the form…');
-    const tab = await api.tabs.get(tabId).catch(() => null);
-    if (!tab)
-      throw new Error(
-        'The application tab was closed, so nothing was filled. Open “Last quick apply” to see the letter and CV.',
-      );
-    if (!(await stillSameJob(tab.url)))
-      throw new Error(
-        'The application tab moved to another site, so nothing was filled. Open “Last quick apply” to see the letter and CV.',
-      );
+    step('fill', 'active');
     // What the checks doubt in what goes in is said on the page too (and by Apply for me when it ends).
-    const doubts = [letterNotes.doubt, state.cv && cvNote].filter(Boolean).join(' ');
-    const r = await send({ type: 'jtf:quick-fill', tabId, letterId: state.entry.id, cv: !!state.cv, note: doubts });
+    const doubts = [about, letterDoubt, state.cv && cvNote].filter(Boolean).join(' ');
+    const r = await send({
+      type: 'jtf:quick-fill',
+      tabId: deskId,
+      letterId,
+      letter: !!(letterOut && letterOut.made),
+      cv: !!state.cv,
+      note: doubts,
+    });
     if (!r || r.error) throw new Error((r && r.error) || 'Filling the form failed.');
     step('fill', 'done', `${r.filled} field${r.filled === 1 ? '' : 's'}`);
-    const missed = [state.cv && !r.cv && 'the tailored CV isn’t attached yet: see the note on the page'].filter(
-      Boolean,
-    );
-    const notes = [letterNotes.doubt, cvNote, ...missed].filter(Boolean).join('; ');
-    await quickStatus(notes ? `done (${notes})` : 'done', 'done');
-    const me = await api.tabs.getCurrent();
-    if (me) await api.tabs.remove(me.id);
+    const missed = r.elsewhere
+      ? 'its tab shows another page now: they go in when you press Fill on the application'
+      : state.cv && !r.cv && !r.deferred && 'the tailored CV isn’t attached yet: see the note on the page';
+    const notes = [about, letterDoubt, cvNote, failure, missed].filter(Boolean).join('; ');
+    await quickStatus(notes ? `done (${notes})` : 'done', { state: 'done' });
+    await closeSelf();
   } catch (err) {
-    if (err && err.name === 'AbortError') return;
-    // Nothing more to pay for: stop the CV if it is still being tailored beside a letter that failed.
+    if (signal.aborted || (err && err.name === 'AbortError')) return closeSelf();
     state.controller.abort();
     const message = String((err && err.message) || err);
-    await quickStatus(message, 'error');
-    // Say so on the application page too, since the person isn't looking at this tab, and put in the usual
-    // CV the first fill held back for the tailored one (unless the tab has gone to another site).
-    await releaseQuick(message);
+    // Said on the application's page, since the person isn't looking at this tab, with what they can do about it.
+    await send({
+      type: 'jtf:quick-fail',
+      tabId: deskId,
+      run: runId,
+      message,
+      usual: !!err.usual,
+      paste: !!err.paste,
+    }).catch(() => {});
     fail(err, current);
   }
+}
+
+/** Close this tab: what it was opened for is done, or is another's now. */
+async function closeSelf() {
+  const me = await api.tabs.getCurrent();
+  if (me) await api.tabs.remove(me.id);
 }
 
 /**
@@ -1595,24 +1610,13 @@ function letterDoubts(pdf) {
   return { doubt: join(doubts), note: join([...doubts, open]) };
 }
 
-/** Quick apply won't finish: the application gets what its first fill held back, and is told why. */
-async function releaseQuick(message) {
-  const tab = await api.tabs.get(tabId).catch(() => null);
-  const same = tab && (await stillSameJob(tab.url).catch(() => false));
-  if (same) await send({ type: 'jtf:quick-release', tabId, message }).catch(() => {});
-  else if (tab) await send({ type: 'jtf:toast', tabId, message: `Quick apply stopped: ${message}` }).catch(() => {});
-}
-
 /** A prerequisite is missing (site access, AI consent, an AI key): carry on as the normal page, in front. */
 function leaveQuick() {
   if (!quick) return;
   quick = false;
   api.tabs.getCurrent().then((t) => t && api.tabs.update(t.id, { active: true }));
-  const message = 'Quick apply needs one more step first: finish it in the JobToFill tab.';
-  store
-    .setQuickStatus({ state: 'error', message, tabId, studioTabId })
-    .then(() => send({ type: 'jtf:quick-release', tabId }))
-    .catch(() => {});
+  const message = 'it needs one more step first: finish it in the JobToFill tab';
+  send({ type: 'jtf:quick-fail', tabId: deskId, run: runId, message }).catch(() => {});
 }
 
 /* ----------------------------------------------------------------- boot */
@@ -1629,7 +1633,7 @@ async function boot() {
   if (quick) studioTabId = ((await api.tabs.getCurrent()) || {}).id ?? null;
 
   $('#open-settings').onclick = () => openSettings('letters');
-  $('#retry').onclick = () => run(!state.job || !state.job.posting ? 'job' : state.analysis ? 'write' : 'cv');
+  $('#retry').onclick = () => run(!state.job || !state.job.posting ? 'job' : state.analysis ? 'write' : 'cv', true);
   $('#stop').onclick = () => {
     if (state.controller) state.controller.abort();
     for (const li of document.querySelectorAll('#steps [data-state="active"]'))
@@ -1644,6 +1648,7 @@ async function boot() {
   $('#job-manual-cancel').onclick = () => {
     $('#job-manual').hidden = true;
     manualError('');
+    if (state.pasted) state.pasted(false);
   };
   $('#job-manual-use').onclick = () => useManual().catch((err) => manualError(err.message));
   $('#job-web').onclick = async () => {
@@ -1660,11 +1665,6 @@ async function boot() {
       button.disabled = false;
       button.textContent = 'Search the web for it';
     }
-    // A job found now is checked as any other; a posting with more read beside it is written for again.
-    if (!before && state.job.posting && state.job.verdict === 'unsure') {
-      const second = await L.sameJob(chat, state.context, state.job.posting).catch(() => null);
-      if (second && second.confidence >= 0.7) state.job.verdict = second.same ? 'likely' : 'different';
-    }
     renderJob();
     if (state.job.posting && state.job.verdict !== 'different' && (!before || (state.job.extra || []).length)) {
       $('#job-manual').hidden = true;
@@ -1676,7 +1676,7 @@ async function boot() {
     const granted = await api.permissions.request({ permissions: ['history'] }).catch(() => false);
     if (!granted) return;
     state.settings = await store.saveSettings({ searchHistory: true });
-    run('job');
+    run('job', true);
   };
   for (const id of ['#salutation', '#body', '#closing']) $(id).addEventListener('input', onEdit);
   document.addEventListener('visibilitychange', onHidden);

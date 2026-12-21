@@ -2,8 +2,13 @@
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
-  function create({ api, store, readJobPages, findPosting, cantRun }) {
-    const { util, application } = JTF;
+  /**
+   * `findPosting(context, opts)` and `moreAbout(context, posting, opts)`: jobpage.find and jobpage.related, where a
+   * DOMParser is; `scrape(url)`: a page read in a background tab; `judge(context, posting)`: the AI's opinion on whether
+   * a posting is this job ({ same, confidence, reason, usage }), or null when there is none to ask.
+   */
+  function create({ api, store, readJobPages, findPosting, moreAbout, scrape, judge, firmSite, cantRun }) {
+    const { util, application, jobpage } = JTF;
     const lookups = new Map();
 
     /*
@@ -18,6 +23,7 @@
     const JOBBY =
       /job|career|vacanc|position|opening|role|intern|graduate|placement|apply|recruit|talent|hiring|posting|requisition|stellen|emploi|empleo|lavoro|vagas|greenhouse|lever\.co|ashby|workday|myworkday|icims|smartrecruiters|successfactors|taleo|oraclecloud|workable|teamtailor|recruitee|jobvite|bamboohr|breezy|pinpoint|eightfold|avature|phenom/i;
     const trailKey = (tabId) => `trail:${tabId}`;
+    const openersKey = (tabId) => `openers:${tabId}`;
     const trailArea = () => (api.storage && api.storage.session) || null;
     const trailQueue = new Map();
 
@@ -34,6 +40,22 @@
     async function readTrail(tabId) {
       await trailQueue.get(tabId);
       return storedTrail(tabId);
+    }
+
+    /**
+     * The tabs this one was opened from, nearest first: "Apply" often opens the form in a new tab, and what was written
+     * for the job in the first is for the form in the second.
+     */
+    async function readOpeners(tabId) {
+      await trailQueue.get(tabId);
+      return storedOpeners(tabId);
+    }
+
+    async function storedOpeners(tabId) {
+      const area = trailArea();
+      if (!area || tabId == null) return [];
+      const got = (await area.get(openersKey(tabId)).catch(() => ({})))[openersKey(tabId)];
+      return Array.isArray(got) ? got : [];
     }
 
     function enqueue(tabId, operation) {
@@ -82,6 +104,8 @@
       editTrail(tab.id, async (list) => {
         const opener = tab.openerTabId ?? (await api.tabs.get(tab.id).catch(() => ({}))).openerTabId;
         if (opener == null || opener === tab.id) return null;
+        const openers = [opener, ...(await readOpeners(opener))].slice(0, 5);
+        await trailArea().set({ [openersKey(tab.id)]: openers });
         const from = await readTrail(opener);
         return from.length ? [...list, ...from.filter((t) => !list.some((x) => x.url === t.url))] : null;
       });
@@ -89,7 +113,7 @@
     api.tabs.onRemoved.addListener((tabId) => {
       lookups.delete(tabId);
       enqueue(tabId, async () => {
-        await trailArea()?.remove(trailKey(tabId));
+        await trailArea()?.remove([trailKey(tabId), openersKey(tabId)]);
         await store.removeTabJob(tabId);
       });
     });
@@ -130,56 +154,272 @@
 
     // Cache eligibility is the same decision as reusing a saved answer. Even the location
     // of an earlier job can change the answer to a work authorisation question.
-    async function knownTabJob(tabId, url, profileId, trail) {
-      const cached = await store.getTabJob(tabId);
-      if (!cached?.job || !cached.profileId) return null;
+    async function cachedFor(tabId, url, profileId, trail) {
+      const openers = await readOpeners(tabId);
       const where = {
         tabId,
+        openers,
         url,
         profileId: profileId || (await store.getSettings()).activeProfileId,
         trail: trail || (await readTrail(tabId)),
       };
-      return application.matches({ ...cached, tabId }, where) ? cached.job : null;
+      for (const id of [tabId, ...openers]) {
+        const cached = await store.getTabJob(id);
+        if (cached?.job && cached.profileId && application.matches({ ...cached, tabId: id }, where)) return cached;
+      }
+      return null;
     }
 
-    // Duplicate requests for one page share the same lookup, including the external posting reader.
-    // An older request must never repopulate the cache after another job supersedes it.
-    async function jobFor(tabId) {
+    const knownTabJob = async (tabId, url, profileId, trail) =>
+      ((await cachedFor(tabId, url, profileId, trail)) || {}).job || null;
+
+    /** The page a tab shows and whose application it is: what a search for its job must still hold when it is done. */
+    async function whereNow(tabId) {
       const [tab, settings] = await Promise.all([api.tabs.get(tabId).catch(() => null), store.getSettings()]);
-      const route = application.pageUrl(tab?.url);
-      if (!route) return null;
-      const profileId = settings.activeProfileId;
+      return { tab, route: application.pageUrl(tab?.url), profileId: settings.activeProfileId, settings };
+    }
+
+    // Duplicate requests for one page share the same search, whoever asks (the AI's answers while the studio looks too).
+    // An older request must never repopulate the cache after another job supersedes it.
+    async function shared(tabId, here, again, look) {
+      const { route, profileId } = here;
       const pending = lookups.get(tabId);
-      if (pending?.route === route && pending.profileId === profileId) return pending.done;
+      if (!again && pending?.route === route && pending.profileId === profileId) return pending.done;
       const request = { route, profileId };
       lookups.set(tabId, request);
       try {
-        request.done = resolveJob(tabId, tab.url, request);
+        request.done = look(() => lookups.get(tabId) === request);
         return await request.done;
       } finally {
         if (lookups.get(tabId) === request) lookups.delete(tabId);
       }
     }
 
-    async function resolveJob(tabId, url, request) {
-      const { profileId, route } = request;
-      const trail = await readTrail(tabId);
-      const cached = await knownTabJob(tabId, url, profileId, trail);
-      if (cached) return lookups.get(tabId) === request ? cached : null;
-      const letter = await store.letterFor({ profileId, tabId, url, trail });
-      if (lookups.get(tabId) !== request) return null;
-      const job = letter?.analysis ? jobFromLetter(letter, url) : await jobFromPage(tabId, profileId, url);
-      const [tab, settings] = await Promise.all([api.tabs.get(tabId).catch(() => null), store.getSettings()]);
-      if (
-        !job ||
-        lookups.get(tabId) !== request ||
-        application.pageUrl(tab?.url) !== route ||
-        settings.activeProfileId !== profileId
-      )
-        return null;
-      await store.setTabJob(tabId, { host: new URL(url).hostname, url, profileId, job });
-      return job;
+    /** What the AI's answers are told about the job: the one found for this application, or its letter's. */
+    async function jobFor(tabId) {
+      const here = await whereNow(tabId);
+      if (!here.route) return null;
+      const { profileId } = here;
+      const out = await shared(tabId, here, false, async (current) => {
+        const url = here.tab.url;
+        const trail = await readTrail(tabId);
+        const cached = await cachedFor(tabId, url, profileId, trail);
+        if (cached) return current() ? cached : null;
+        const letter = await store.letterFor({ profileId, tabId, openers: await readOpeners(tabId), url, trail });
+        if (!letter?.analysis) return current() ? search(tabId, here, current) : null;
+        return keep(tabId, here, current, { job: jobFromLetter(letter, url) });
+      });
+      return (out && out.job) || null;
     }
+
+    /**
+     * The job behind the application in a tab, with where its description came from and how whole it is:
+     * { context, found, job }, or { error }. Read once per application: `again` looks afresh, `pasted` reads the address
+     * the person gave instead.
+     */
+    async function findJob(tabId, { pasted = '', again = false } = {}) {
+      const here = await whereNow(tabId);
+      if (!here.route) return { error: cantRun };
+      if (!pasted && !again) {
+        const cached = await cachedFor(tabId, here.tab.url, here.profileId);
+        if (cached?.found?.posting && !lookups.has(tabId))
+          return { context: await jobContext(tabId), found: cached.found, job: cached.job };
+      }
+      const out = await shared(tabId, here, !!pasted || again, (current) => search(tabId, here, current, pasted));
+      if (!out) return { error: 'The application tab moved to another page while JobToFill looked for the job.' };
+      // The answers' own look can have ended at a letter: the page is still wanted here.
+      return out.context
+        ? out
+        : { ...out, context: await jobContext(tabId), found: out.found || { posting: null, tried: [] } };
+    }
+
+    /** Keep what a look found for the tab, unless the tab moved on (or another look took over) meanwhile. */
+    async function keep(tabId, here, current, out) {
+      const now = await whereNow(tabId);
+      if (!current() || now.route !== here.route || now.profileId !== here.profileId) return null;
+      const url = here.tab.url;
+      const { job, found = null } = out;
+      if (job)
+        await store.setTabJob(tabId, { host: new URL(url).hostname, url, profileId: here.profileId, job, found });
+      return out;
+    }
+
+    /** Pages this browser visited that may be the job's, once “Also look in my browsing history” is switched on. */
+    async function visited(context, settings, tab) {
+      if (!settings.searchHistory || tab.incognito) return [];
+      const allowed = await api.permissions.contains({ permissions: ['history'] }).catch(() => false);
+      if (!allowed || !api.history) return [];
+      const lists = await Promise.all(
+        jobpage.historyQuery(context, Date.now()).map((q) => api.history.search(q).catch(() => [])),
+      );
+      return lists.flat().map(({ url, title, lastVisitTime }) => ({ url, title, lastVisitTime }));
+    }
+
+    /** This job's page where it is open in another tab, read as it stands there: no request, and signed in if you are. */
+    async function openElsewhere(tab, context) {
+      const others = (await api.tabs.query({}).catch(() => [])).filter(
+        (t) => t.id !== tab.id && !!t.incognito === !!tab.incognito && !t.discarded && t.status === 'complete',
+      );
+      const read = await Promise.all(
+        jobpage.openTabCandidates(context, others).map(async (c) => {
+          const wait = new Promise((resolve) => setTimeout(resolve, 5000, []));
+          const [page] = await Promise.race([readJobPages(c.id, [0]).catch(() => []), wait]);
+          const posting = page && page.posting;
+          return posting && posting.description
+            ? {
+                url: page.url || c.url,
+                reason: c.reason,
+                weight: Math.min(c.weight, 0.95),
+                posting: { url: page.url || c.url, ...posting },
+              }
+            : null;
+        }),
+      );
+      return read.filter(Boolean);
+    }
+
+    const sameCompany = (context, p) =>
+      !!p &&
+      !!p.company &&
+      !!context.company &&
+      util.normalize(p.company).split(' ')[0] === util.normalize(context.company).split(' ')[0];
+    const fits = (context, f) =>
+      !!f &&
+      !!f.posting &&
+      (['same', 'likely', 'pasted'].includes(f.verdict) || (f.verdict === 'unsure' && sameCompany(context, f.posting)));
+
+    /**
+     * Pages built entirely by scripts come back empty when fetched, and some sites block or throttle plain fetches (403,
+     * 429, 503; Meta Careers answers 400 to a fetch it doesn't take for a browser's): read those in a background tab, as
+     * the person would see them. So too when all there was is the text on an application step ("the job's own page didn't
+     * confirm it"): the job's page may only show itself to a browser.
+     */
+    async function throughTabs(context, found) {
+      const onlyThisPage = found.verdict === 'likely' && found.source === context.url;
+      if (found.posting && found.verdict !== 'different' && !onlyThisPage) return;
+      const blocked = /HTTP (400|401|403|429|5\d\d)|timed out|failed:/i;
+      // Job board data addresses: worth fetching, but there is no page to open in a tab.
+      const data = /\/api\/|\/wday\/cxs\/|graphql|\.json(\?|$)|[?&]format=json/i;
+      const shells = (found.tried || [])
+        .filter((t) => /empty|no posting|shell|script/i.test(t.outcome || '') || blocked.test(t.outcome || ''))
+        .filter((t) => /^https?:/.test(t.url || '') && !data.test(t.url))
+        .filter((t, i, all) => all.findIndex((x) => x.url === t.url) === i)
+        .slice(0, 2);
+      for (const t of shells) {
+        const page = await scrape(t.url).catch(() => null);
+        if (!page || !page.posting || !page.posting.description) continue;
+        const cmp = jobpage.compare(context, page.posting);
+        const chosen = !!context.pasted;
+        found.tried.push({ url: t.url, outcome: `read in a background tab: ${cmp.verdict}` });
+        if (!chosen && (onlyThisPage ? cmp.verdict !== 'same' : cmp.verdict === 'different')) continue;
+        Object.assign(found, { posting: page.posting, verdict: cmp.verdict, reasons: cmp.reasons, source: t.url });
+        return;
+      }
+    }
+
+    /**
+     * The application page's own text as the job, when nothing better was found (many put the description above the form):
+     * only one that reads as a description, never a form, a privacy notice or a teaser; nor, unless it is whole, an
+     * application step's text (Greencore's "Question Summary").
+     */
+    function ownText(context) {
+      const step = !!(context.ats && context.ats.stage === 'application');
+      const own = !step && context.posting;
+      if (own && jobpage.words(own.description) > 120 && jobpage.completeness(own.description) !== 'none') return own;
+      const text = String(context.pageText || '');
+      if (jobpage.words(text) < 150 || jobpage.completeness(text) !== 'full') return null;
+      const { url, title, company, location } = context;
+      return { url, title, company, location, description: text.slice(0, 15000), jobIds: [], source: 'page-text' };
+    }
+
+    /** One search for the job behind an application: see findJob. */
+    async function search(tabId, here, current, pasted = '') {
+      const { settings, profileId, tab } = here;
+      let context = await jobContext(tabId);
+      if (context.humanApplication) return { context, found: { posting: null, tried: [], noAi: true }, job: null };
+      if (pasted) context = { ...context, pasted, links: [{ url: pasted, text: 'pasted' }] };
+      const [items, read] = pasted
+        ? [[], []]
+        : await Promise.all([visited(context, settings, tab), openElsewhere(tab, context)]);
+      const look = async (ctx) => {
+        const f = await findPosting(ctx, { items, read, related: false }).catch((err) => ({
+          posting: null,
+          verdict: null,
+          reasons: [],
+          tried: [{ url: ctx.url, outcome: `failed: ${String((err && err.message) || err)}` }],
+        }));
+        f.tried = f.tried || [];
+        await throughTabs(ctx, f);
+        return f;
+      };
+      let found = await look(context);
+      // A recruiter's follow-up names the employer but no job (Greenhouse's "Addepar Internship Questionnaire"): when
+      // nothing else is found, the application it follows, from the log, does, and its job page is read as if you had
+      // given its address. Never ahead of what the page itself leads to (a second role at the same firm).
+      const followed =
+        !pasted && !fits(context, found) ? await followedApplication(context, profileId).catch(() => null) : null;
+      if (followed) {
+        const at = {
+          ...context,
+          pasted: followed.jobUrl || followed.url,
+          company: followed.company || context.company,
+          title: followed.role || context.title,
+          location: followed.location || context.location,
+        };
+        const other = await look(at);
+        if (other.posting) found = { ...other, tried: [...found.tried, ...other.tried] };
+        context = { ...at, pasted: undefined };
+      }
+      if (!fits(context, found) || found.verdict === 'different') {
+        const own = pasted ? null : ownText(context);
+        if (own)
+          Object.assign(found, {
+            posting: own,
+            verdict: 'likely',
+            reasons: ['the text of the application page itself: nothing confirmed it elsewhere'],
+            source: context.url,
+          });
+      }
+      // The posting asks for applicants' own words: said by whoever asked, and nothing of it goes to a model.
+      const noAi = !!found.posting && util.applicationDisallowsAi(found.posting.description);
+      // Not sure? A quick second opinion from the model, before anything is written for the wrong job.
+      if (found.posting && found.verdict === 'unsure' && !pasted && !noAi) {
+        const second = await judge(context, found.posting).catch(() => null);
+        if (second) {
+          found.usage = second.usage;
+          const say = second.reason || (second.same ? 'same job' : 'different job');
+          found.reasons = [...(found.reasons || []), `AI check: ${say}`];
+          if (second.confidence >= 0.7) found.verdict = second.same ? 'likely' : 'different';
+        }
+      }
+      if (pasted && found.posting)
+        Object.assign(found, { verdict: 'pasted', reasons: ['you chose this page'], source: pasted });
+      // A posting that says little about the work (3i's "Please register your interest… by clicking Apply"): the same
+      // programme's postings for other offices and the employer's own pages are read beside it.
+      if (found.posting && found.verdict !== 'different' && jobpage.thin(found.posting.description)) {
+        const site = await firmSite(found.posting.company || context.company).catch(() => '');
+        const more = await moreAbout(context, found.posting, { items, site }).catch(() => null);
+        found.tried.push(...((more && more.tried) || []));
+        found.extra = (more && more.extra) || [];
+        found.posting = { ...found.posting, thin: true, related: found.extra };
+      }
+      found.quality = found.posting ? jobpage.completeness(found.posting.description) : 'none';
+      found.fits = fits(context, found);
+      if (noAi) Object.assign(found, { noAi, fits: true });
+      return keep(tabId, here, current, { context, found, job: jobOf(context, found, here.tab.url) });
+    }
+
+    /** Where a description came from and how whole it is, for the popup and the page: { url, title, words, quality }. */
+    const sourceOf = (found) =>
+      found && found.posting
+        ? {
+            url: found.source || found.posting.url || '',
+            title: found.posting.title || '',
+            words: jobpage.words(found.posting.description),
+            quality: found.quality,
+            verdict: found.verdict,
+          }
+        : { quality: 'none' };
 
     function jobFromLetter(letter, url) {
       const a = letter.analysis;
@@ -190,6 +430,8 @@
         title: a.role || p.title || '',
         location: a.location || p.location || '',
         url: p.url || url,
+        source: p.source || { url: p.url || '', title: p.title || '' },
+        brief: a,
         summary: [
           a.summary,
           a.team && `Team: ${a.team}`,
@@ -203,43 +445,12 @@
       };
     }
 
-    async function jobFromPage(tabId, profileId, url) {
-      const context = await jobContext(tabId);
-      const sameCompany = (p) =>
-        !!p &&
-        !!p.company &&
-        !!context.company &&
-        util.normalize(p.company).split(' ')[0] === util.normalize(context.company).split(' ')[0];
-      const fits = (f) =>
-        !!f &&
-        !!f.posting &&
-        (['same', 'likely'].includes(f.verdict) || (f.verdict === 'unsure' && sameCompany(f.posting)));
-      let found = await findPosting(context).catch(() => null);
-      // A recruiter's follow-up names the employer but no job (Greenhouse's "Addepar Internship Questionnaire"): when
-      // nothing else is found, the application it follows, from the log, does, and its job page is read as if you had
-      // given its address. Never ahead of what the page itself leads to (a second role at the same firm).
-      const followed = !fits(found) ? await followedApplication(context, profileId).catch(() => null) : null;
-      if (followed) {
-        Object.assign(context, {
-          pasted: followed.jobUrl || followed.url,
-          company: followed.company || context.company,
-          title: followed.role || context.title,
-          location: followed.location || context.location,
-        });
-        found = (await findPosting(context).catch(() => null)) || found;
-      }
-      const ok = fits(found);
-      // (Not an application step's text, which the finder has weighed already: Greencore's "Question Summary".)
-      const onPage =
-        context.posting &&
-        !(context.ats && context.ats.stage === 'application') &&
-        String(context.posting.description || '').split(/\s+/).length > 120
-          ? context.posting
-          : null;
-      const posting = (ok && found.posting) || onPage;
-      const hint = (found && found.hint) || null;
-      // A posting that says little comes with the employer's own pages and its postings for other offices (find()).
-      const more = ok && posting === found.posting && Array.isArray(found.extra) ? found.extra : [];
+    /** What the AI's answers are told of a job found: only a posting that is this one's, else what the page says. */
+    function jobOf(context, found, url) {
+      const posting = found.fits ? found.posting : null;
+      const hint = found.hint || null;
+      // A posting that says little comes with the employer's own pages and its postings for other offices.
+      const more = posting && Array.isArray(found.extra) ? found.extra : [];
       return {
         company: (posting && posting.company) || context.company || (hint && hint.company) || '',
         title: (posting && posting.title) || (hint && hint.programme) || context.title || '',
@@ -252,6 +463,7 @@
           .filter(Boolean)
           .join('\n\n'),
         companyNotes: (hint && hint.about) || '',
+        source: sourceOf(posting ? found : null),
       };
     }
 
@@ -275,7 +487,7 @@
       return (hit && hit.id && apps.find((a) => a.id === hit.id)) || null;
     }
 
-    return { readTrail, jobContext, knownTabJob, jobFor };
+    return { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob, sourceOf };
   }
   JTF.tabJobs = { create };
   if (typeof module === 'object' && module.exports) module.exports = JTF.tabJobs;

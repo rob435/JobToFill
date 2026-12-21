@@ -12,6 +12,7 @@
     <header class="topbar">
       <img src="../icons/icon32.png" alt="" width="24" height="24" />
       <h1>Last quick apply</h1>
+      <select id="which" class="small" aria-label="Which application" hidden></select>
       <span id="when" class="muted small"></span>
       <span class="grow"></span>
       <button id="clear" class="small" type="button" title="Forget this letter and CV now" hidden>Clear</button>
@@ -22,7 +23,8 @@
         <h2>Nothing stored</h2>
         <p class="muted">
           There is no quick apply to show. To make one, open a job application, click the JobToFill button in the toolbar, then
-          <strong>Quick apply</strong>. Its letter and CV appear here until you run another one, clear them, or close the browser.
+          <strong>Quick apply</strong>. Its letter and CV appear here until you clear them or close the browser (the last five applications’
+          are kept).
         </p>
       </section>
 
@@ -31,6 +33,7 @@
           <div>
             <h2 id="job" class="job-title"></h2>
             <div id="site" class="muted small"></div>
+            <div id="read" class="muted small" hidden></div>
           </div>
           <p id="note" class="note small" hidden></p>
         </div>
@@ -44,7 +47,7 @@
           <button id="download-tex" class="small" type="button" hidden>Download .tex</button>
         </div>
         <iframe id="preview" title="PDF preview"></iframe>
-        <div id="no-cv" class="preview-empty muted" hidden>No tailored CV was made for this application.</div>
+        <div id="none" class="preview-empty muted" hidden></div>
         <div id="changes" class="card" hidden>
           <h2>What changed in the CV</h2>
           <ul id="changes-list"></ul>

@@ -27,7 +27,8 @@ extension/
     passwords.js       saved logins and cards, password generator and page password rules
     redact.js          your details taken out of text, for bug-report snapshots and redacted page maps
     application.js     shared application identity, job aliases, attachment and answer eligibility
-    tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
+    tab-jobs.js        the one posting finder: a tab's trail and openers, other tabs, history, what was found (read once)
+    desk.js            whether an application's CV and letter uploads wait, what is said of them, and the queue
     profile-edits.js   merge profile edits by field and persistent row ID
     store.js           profiles, settings, documents, history, backups, cover letter material and letters
     util.js            text normalization, dates, and JTF.api (browser.* in Firefox, chrome.* elsewhere)
@@ -90,7 +91,8 @@ extension/
 tests/
   unit/                node:test, no browser
   e2e/                 the real extension in Chromium (Playwright) or Firefox (Puppeteer + remote debugging);
-                       mock-ai.mjs stands in for the AI provider (every prompt the extension sends, answered as a model would)
+                       mock-ai.mjs stands in for the AI provider (every prompt the extension sends, answered as a model would);
+                       ai-gate.mjs holds or fails its replies one kind at a time
   live/                surveys of live application forms listed on Trackr (not run by npm test, see below)
   bench/               the detection benchmark: real forms (a private corpus) scored field by field (see below);
                        styles.mjs saves each form's stylesheets for reading its page again

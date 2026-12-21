@@ -275,11 +275,11 @@ export async function press(h, button, tabId, started) {
     let quick = null;
     let said = '';
     while (Date.now() < deadline) {
-      quick = await h.bg(() => globalThis.JTF.store.getQuickStatus()).catch(() => null);
+      quick = await h.bg((id) => globalThis.JTF.store.getQuickStatus(id), tabId).catch(() => null);
       if (quick && quick.message !== said)
         console.log(`    quick ${quick.state}: ${String(quick.message).slice(0, 150)}`);
       said = quick && quick.message;
-      if (quick && quick.state !== 'running') break;
+      if (quick && !/^(queued|running)$/.test(quick.state)) break;
       await sleep(1500);
     }
     // The check starts with the fill the letter's arrival makes; a Quick apply that failed may never start one.

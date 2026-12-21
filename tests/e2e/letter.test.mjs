@@ -441,9 +441,11 @@ test('studio: the CV can be tailored while the letter is still being written, an
     release();
     await until(call, () => !document.querySelector('#editor').hidden, null, 30000);
     assert.equal(await call(() => document.querySelector('#error').hidden), true);
-    // The letter's save took the CV made while it was written.
-    const saved = await h.bg(async () => (await globalThis.JTF.store.getLetters())[0]);
-    assert.match(saved.url, /cv=meanwhile/);
+    // The letter's save, just after it is shown, took the CV made while it was written.
+    const saved = await until(h.bg, async () => {
+      const latest = (await globalThis.JTF.store.getLetters())[0];
+      return latest && /cv=meanwhile/.test(latest.url) ? latest : null;
+    });
     assert.ok(saved.cv && saved.cv.name === 'ada_lovelace_cv_acme_capital.pdf', JSON.stringify(saved.cv));
     assert.equal(saved.useCv, false, 'uploaded only once you choose it');
   } finally {

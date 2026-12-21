@@ -22,8 +22,8 @@
  *   letters       generated letters, newest first (see saveLetter)
  *   answers       answers the AI wrote, per application, newest first (see saveAnswers)
  *   (session) tabjob:<tabId>  the job found for the application open in a tab (see setTabJob)
- *   quickApply    the one result of the last "Quick apply" (see saveQuickApply), and quickStatus, its progress.
- *                 In storage.session where there is one (memory only), else storage.local; never in a backup.
+ *   quickApply    what the last few Quick applies wrote (see getQuickResults), and quickStatus, each application tab's
+ *                 progress (see getQuickStatuses). In storage.session where there is one (memory only), else storage.local; never in a backup.
  *   nylas         the Nylas connection for verification codes: { apiKey, region, grantId, email }; in backups
  *   finderKeys    the email finder's key for Discover ({ hunter }); in backups with the AI keys, unless that's off
  *                 with the AI keys
@@ -644,12 +644,14 @@
     if (!letter) return { error: 'That letter no longer exists.' };
     if (letter.profileId !== settings.activeProfileId)
       return { error: 'The active profile changed while the letter was being written. No document was attached.' };
-    const { url, trail } = await destination();
+    // `same`: the caller has made sure the page is this letter's application, where its address alone can't say.
+    const { url, trail, same } = await destination(letter);
     if (!url) return { error: 'The application tab was closed.' };
-    if (url !== confirmedUrl && !JTF.application.canAttach(letter, url, trail))
+    if (url !== confirmedUrl && !same && !JTF.application.canAttach(letter, url, trail))
       return { error: 'The tab moved to a different job. No document was attached.' };
-    const anchor = url === confirmedUrl ? url : JTF.application.anchor(letter.url, url);
-    Object.assign(letter, { tabId, attachedAt: Date.now(), url: anchor });
+    const also = same && JTF.application.carriedOn(letter, url);
+    const anchor = also ? letter.url : url === confirmedUrl ? url : JTF.application.anchor(letter.url, url);
+    Object.assign(letter, { tabId, attachedAt: Date.now(), url: anchor, ...(also ? { also } : {}) });
     await area().set({ letters });
     return { letter };
   });
@@ -661,66 +663,134 @@
   /* ------------------------------------------------------------ quick apply */
 
   const QUICK_KEYS = ['quickApply', 'quickStatus'];
+  // The letters and CVs kept for “Last quick apply”: a few, as people apply in several tabs at once.
+  const QUICK_RESULTS = 5;
   const quickAreas = () => {
     const s = JTF.api.storage;
     return s.session ? [s.session, s.local] : [s.local];
   };
 
   /**
-   * The result of the last Quick apply: { createdAt, tabUrl, company, role, letter: { text, pdf, name },
-   * cv: { pdf, name, tex, changes } | null, note } (pdf: data URL). There is only ever one: saving replaces it.
-   * It lives in memory-only session storage where the browser has it, so it is gone when the browser closes.
+   * What Quick apply wrote, newest first: [{ id, createdAt, tabId, letterId, tabUrl, company, role, letter: { text, pdf,
+   * name } | null, cv: { pdf, name, tex, changes } | null, note }] (pdf: data URL), one per application. They live in
+   * memory-only session storage where the browser has it, so they are gone when the browser closes.
    */
-  async function getQuickApply() {
+  async function getQuickResults() {
     for (const a of quickAreas()) {
       const got = (await a.get('quickApply').catch(() => ({}))).quickApply;
-      if (got) return got;
+      if (Array.isArray(got) && got.length) return got;
     }
-    return null;
+    return [];
+  }
+
+  const getQuickApply = async () => (await getQuickResults())[0] || null;
+
+  async function setQuickResults(list) {
+    const [first, ...rest] = quickAreas();
+    for (const a of rest) await a.remove('quickApply').catch(() => {});
+    if (!list.length) return first.remove('quickApply');
+    try {
+      await first.set({ quickApply: list });
+    } catch (err) {
+      // Session storage is small; local storage has room for the PDFs.
+      await first.remove('quickApply').catch(() => {});
+      for (const a of rest) await a.set({ quickApply: list });
+      if (!rest.length) throw err;
+    }
   }
 
   const saveQuickApply = exclusive(async function saveQuickApply(record) {
-    const [first, ...rest] = quickAreas();
-    const entry = Object.assign({ createdAt: Date.now() }, record);
-    for (const a of rest) await a.remove('quickApply').catch(() => {});
-    try {
-      await first.set({ quickApply: entry });
-    } catch (err) {
-      // Session storage is small; local storage has room for two PDFs.
-      for (const a of rest) await a.set({ quickApply: entry });
-      if (!rest.length) throw err;
-    }
+    const entry = Object.assign({ id: JTF.util.uid(), createdAt: Date.now() }, record);
+    // One written again for the same application takes the place of the one before.
+    const again = (r) =>
+      (entry.letterId && r.letterId === entry.letterId) || (entry.tabId != null && r.tabId === entry.tabId);
+    await setQuickResults([entry, ...(await getQuickResults()).filter((r) => !again(r))].slice(0, QUICK_RESULTS));
     return entry;
   });
 
-  /** Quick apply's progress: { state: 'running' | 'done' | 'error', message, tabId, studioTabId, at }. */
-  async function getQuickStatus() {
-    return (
+  /**
+   * Quick apply's progress, one record per application tab: { id, tabId, studioTabId, url, state: 'wanted' | 'queued' |
+   * 'running' | 'done' | 'error', message, at, … } (see lib/desk.js for the rest). Without a tab, the latest of any.
+   */
+  async function getQuickStatuses() {
+    const got = (
+      await quickAreas()[0]
+        .get('quickStatus')
+        .catch(() => ({}))
+    ).quickStatus;
+    return Object.values(got || {}).filter((s) => s && typeof s === 'object');
+  }
+
+  async function getQuickStatus(tabId) {
+    const all = await getQuickStatuses();
+    if (tabId !== undefined) return all.find((s) => s.tabId === tabId) || null;
+    return all.sort((a, b) => b.at - a.at)[0] || null;
+  }
+
+  /** Change the records under the write lock: `change({ [tabId]: status })` edits them in place and returns the answer. */
+  const editQuickStatus = exclusive(async function editQuickStatus(change) {
+    const all =
       (
         await quickAreas()[0]
           .get('quickStatus')
           .catch(() => ({}))
-      ).quickStatus || null
-    );
-  }
+      ).quickStatus || {};
+    const out = change(all);
+    await quickAreas()[0].set({ quickStatus: all });
+    return out;
+  });
 
-  async function setQuickStatus(status) {
-    const next = Object.assign({}, status, { at: Date.now() });
-    await quickAreas()[0].set({ quickStatus: next });
-    return next;
-  }
+  /** A tab's record, in place of the one it had. */
+  const setQuickStatus = (status) =>
+    editQuickStatus((all) => (all[status.tabId] = Object.assign({}, status, { at: Date.now() })));
 
-  /** Letters saved by Quick apply (flagged `quick`): they exist only so the form fill can attach them. */
-  const removeQuickLetters = exclusive(async function removeQuickLetters() {
-    const letters = await getLetters();
-    const keep = letters.filter((l) => !l.quick);
+  /** Add to a tab's record, when it is still the same run (`id`): a late word from one replaced since says nothing. */
+  const patchQuickStatus = (tabId, id, patch) =>
+    editQuickStatus((all) => {
+      const old = all[tabId];
+      return old && old.id === id ? Object.assign(old, patch, { at: Date.now() }) : null;
+    });
+
+  const removeQuickStatus = (tabId) => editQuickStatus((all) => delete all[tabId]);
+
+  /** Quick apply's letters (flagged `quick`) that no result and no application still at work needs. */
+  const sweepQuickLetters = exclusive(async function sweepQuickLetters() {
+    const [letters, results, statuses] = await Promise.all([getLetters(), getQuickResults(), getQuickStatuses()]);
+    const needed = new Set([...results, ...statuses].map((x) => x.letterId).filter(Boolean));
+    const keep = letters.filter((l) => !l.quick || needed.has(l.id));
     if (keep.length !== letters.length) await area().set({ letters: keep });
   });
 
-  /** Forget the last Quick apply: its record, its progress and the letter kept for the form. */
+  /**
+   * Forget one of Quick apply's results (or, without an id, them all) and the letter kept for its form. An application
+   * still being written for keeps its place: its uploads must go on waiting.
+   */
+  const forget = exclusive(async function forget(id) {
+    const gone = (await getQuickResults()).filter((r) => !id || r.id === id);
+    await setQuickResults(
+      (await getQuickResults()).filter((r) => !gone.includes(r) && !gone.some((g) => g.id === r.id)),
+    );
+    const letters = new Set(gone.map((r) => r.letterId).filter(Boolean));
+    const all =
+      (
+        await quickAreas()[0]
+          .get('quickStatus')
+          .catch(() => ({}))
+      ).quickStatus || {};
+    for (const [key, s] of Object.entries(all))
+      if (/^(done|error)$/.test(s.state) && (!id || letters.has(s.letterId))) delete all[key];
+    await quickAreas()[0].set({ quickStatus: all });
+  });
+
+  async function forgetQuickResults(id) {
+    await forget(id);
+    await sweepQuickLetters();
+  }
+
+  /** Forget Quick apply altogether (the browser started afresh): its results, its progress and its letters. */
   async function clearQuickApply() {
     for (const a of quickAreas()) await a.remove(QUICK_KEYS).catch(() => {});
-    await removeQuickLetters();
+    await sweepQuickLetters();
   }
 
   async function letterFor(where) {
@@ -1353,9 +1423,15 @@
     removeTabJob,
     otherJob: JTF.application.otherJob,
     getQuickApply,
+    getQuickResults,
     saveQuickApply,
     getQuickStatus,
+    getQuickStatuses,
     setQuickStatus,
+    patchQuickStatus,
+    removeQuickStatus,
+    sweepQuickLetters,
+    forgetQuickResults,
     clearQuickApply,
     getHistory,
     addHistory,

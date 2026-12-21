@@ -123,7 +123,8 @@
             ctx.job = { company: '', title: (tab && tab.title) || '', url: (tab && tab.url) || '' };
           }
         }
-        report({ stage: 'writing', company: ctx.job.company || '' });
+        const read = formKind === 'job' && !ctx.anyForm ? { job: ctx.job.source || { quality: 'none' } } : {};
+        report({ stage: 'writing', company: ctx.job.company || '', ...read });
         if (formKind === 'job' && util.applicationDisallowsAi(ctx.job.description)) return personal();
         const [cvText, bank] = await Promise.all([cvTextFor(profile, kit), store.answerBank(profile.id)]);
         const chat = async (messages, options) => {
