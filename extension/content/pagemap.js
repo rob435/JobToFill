@@ -1,11 +1,11 @@
 /*
  * JobToFill — the page map of one frame (lib/pagemap.js merges the frames' maps and writes them out as text): what a
- * person sees here, in reading order and through open shadow roots. Landmarks, headings and text; every field the
- * fill scans (one entry per JTF.dom.collect() field, in its order) with its question, options, state, what the rules
- * take it for and what the last fill did; the buttons that act on the form; and the frames. Injected only when a map
- * is asked for, never with a fill, and a map only reads the page: no clicks, focus, scrolling or menus opened. marks()
- * draws the refs on the page for a screenshot; reveal() scrolls one to the middle and outlines it for a moment, when
- * the person clicks its line in the page map viewer (map/).
+ * person sees here, in reading order and through shadow roots. Landmarks, headings and text; every field the fill
+ * scans (one entry per JTF.dom.collect() field, in its order) with its question, options, state, what the rules take
+ * it for and what the last fill did; every other control and why the fill leaves it (content/census.js); the buttons
+ * that act on the form; and the frames. Injected only when a map is asked for, never with a fill, and a map only reads
+ * the page: no clicks, focus, scrolling or menus opened. marks() draws the refs on the page for a screenshot; reveal()
+ * scrolls one to the middle and outlines it for a moment, when the person clicks its line in the page map viewer (map/).
  */
 (function (root) {
   'use strict';
@@ -21,8 +21,8 @@
   const snap = () => JTF.snapshot;
 
   // What a hostile or huge page may cost: elements visited, text blocks kept, characters per block, options kept per
-  // field, alerts, and milliseconds for the walk.
-  const LIMITS = { elements: 20000, texts: 300, text: 240, options: 500, alerts: 20, ms: 2500 };
+  // field, alerts, controls that are no field, names of values the page keeps, and milliseconds for the walk.
+  const LIMITS = { elements: 20000, texts: 300, text: 240, options: 500, alerts: 20, others: 400, kept: 60, ms: 2500 };
   const VALUE_MODES = new Set(['state', 'redacted', 'full']);
 
   // Never read: what doesn't show as text (scripts, styles, templates, SVG, media) and a list's options.
@@ -117,9 +117,10 @@
   /** One step up the tree as it is shown: a slotted node's slot, an element's parent, a shadow root's host. */
   const up = (n) => n.assignedSlot || n.parentElement || (n.parentNode && n.parentNode.host) || null;
 
-  /** What a node shows in its place: its open shadow tree, a slot's assigned nodes (else its fallback), its children. */
+  /** What a node shows in its place: its shadow tree, a slot's assigned nodes (else its fallback), its children. */
   function childrenOf(node) {
-    if (node.shadowRoot) return node.shadowRoot.childNodes;
+    const shadow = dom().shadowOf(node);
+    if (shadow) return shadow.childNodes;
     if (node.localName === 'slot' && node.assignedNodes) {
       const assigned = node.assignedNodes();
       if (assigned.length) return assigned;
@@ -270,7 +271,7 @@
     if (clips || style.position === 'absolute' || style.position === 'fixed') {
       const rect = el.getBoundingClientRect();
       if (clips && (rect.width < 2 || rect.height < 2)) return null;
-      if (rect.right + w.win.scrollX < 0 || rect.bottom + w.win.scrollY < 0) return null;
+      if (rect.right + w.win.scrollX < 0 || rect.bottom + w.win.scrollY < 0 || dom().parked(el)) return null;
     }
     return style;
   }
@@ -310,6 +311,8 @@
       return hidden(w, el, ctx);
     const style = shown(w, el);
     if (!style) return hidden(w, el, ctx);
+    const other = w.outside.get(el);
+    if (other) return placeOther(w, other);
     if (CONTROLS.has(tag)) {
       if (tag === 'input' && BUTTON_INPUTS.has((el.getAttribute('type') || '').toLowerCase())) action(w, el, ctx);
       return;
@@ -334,7 +337,9 @@
       if (el.matches(ALERT)) return alert(w, el, ctx);
       if (/^h[1-6]$/.test(tag) || tag === 'legend' || el.getAttribute('role') === 'heading') {
         heading(w, el, tag);
-        if (w.anc.has(el)) walk(w, el, Object.assign({}, ctx, { mute: true }));
+        // An accordion's heading holds the button that opens it.
+        if (w.anc.has(el) || el.querySelector('button, [role="button"]'))
+          walk(w, el, Object.assign({}, ctx, { mute: true }));
         return;
       }
     }
@@ -359,6 +364,14 @@
     flush(w);
     w.placed.add(fi);
     top(w).push({ t: 'field', ref: `f${fi + 1}` });
+  }
+
+  /** Put a control the fill leaves alone on the map where it shows; one that doesn't is listed after the outline. */
+  function placeOther(w, ref) {
+    if (w.placed.has(ref)) return;
+    flush(w);
+    w.placed.add(ref);
+    top(w).push({ t: 'other', ref });
   }
 
   /** The text read since the last block ended, as one text block: unless a field already says it, or it was said. */
@@ -468,7 +481,10 @@
     if (!type) return false;
     // Inside a field's own box (a dropdown's "Open", a date picker's calendar button): part of the field, except an
     // upload's "Attach".
-    if (ctx.owner != null && w.fields[ctx.owner].kind !== 'file') return true;
+    if (ctx.owner != null && w.fields[ctx.owner].kind !== 'file') {
+      w.toggles.set(el, ctx.owner);
+      return true;
+    }
     const text = nameOf(el);
     const intent = PM.intentOf(text, { cookie: ctx.overlay === 'cookie' });
     if (type === 'link' && intent === 'other') {
@@ -573,7 +589,7 @@
     );
   }
 
-  /** Navigation or a footer with no fields: one line, how many links and the first few ("nav: 14 links"). */
+  /** Navigation or a footer with no fields: one line, how many links and the first few ("nav: 14 links"), its buttons under it. */
   function collapsed(w, el, role) {
     const links = Array.from(el.querySelectorAll('a[href]')).filter(
       (a) =>
@@ -593,6 +609,14 @@
     const name = landmarkName(el, role);
     if (name) node.name = w.t(name);
     top(w).push(node);
+    // Its buttons ("Cookie settings") act on the page, so they are on the map as any other's.
+    const buttons = [...el.querySelectorAll('button, [role="button"]')].filter((b) => shown(w, b)).slice(0, 20);
+    if (buttons.length) {
+      node.children = [];
+      w.stack.push(node.children);
+      for (const b of buttons) action(w, b, {});
+      w.stack.pop();
+    }
     return true;
   }
 
@@ -762,6 +786,9 @@
     if (desc.multiple) out.multiple = true;
     if (desc.autocomplete) out.autocomplete = desc.autocomplete;
 
+    if (desc.reveals)
+      out.reveals = desc.reveals.map((x) => (x.answer ? { answer: t(U.cleanLabel(x.answer, 80)), count: x.count } : x));
+
     const anchors = anchorOf(f);
     Object.assign(out, geometry(w, anchors));
     if (!r || !r.type) {
@@ -797,6 +824,36 @@
     out.path = w.ident(path);
     // The control too: a field with nothing showing is still there (hidden), not gone, when it is revealed.
     w.refs.set(out.ref, { anchor: anchors[0] || null, anchors, el, status: out.rules.status });
+    return out;
+  }
+
+  /**
+   * A control the fill leaves alone, and why (content/census.js): { ref, as, why, how, by, kind, question, options }.
+   * `by` says what shows a hidden one: a field's ref and the answer, or a button's own words. Never what it holds.
+   */
+  function otherEntry(w, x, ref) {
+    const out = { ref, as: x.as, kind: x.kind, question: '', shows: w.placed.has(ref) };
+    for (const key of ['why', 'how']) if (x[key]) out[key] = x[key];
+    if (x.desc) {
+      const text = w.t(U.cleanLabel(JTF.matcher.questionText(x.desc) || x.desc.placeholderRaw || '', 200));
+      if (text) out.question = text;
+      else if (x.el.name || x.el.id) out.name = w.t(w.ident((x.el.name || x.el.id).slice(0, 80)));
+      const options = x.kind === 'checkbox' && x.members.length < 2 ? [] : x.desc.options || [];
+      if (options.length) {
+        out.optionCount = options.length;
+        out.options = options.slice(0, 60).map((o) => ({ text: w.t(U.cleanLabel(o.text, 120)) }));
+      }
+      out.required = snap().isRequired({ el: x.el, kind: x.kind, members: x.members, desc: x.desc });
+    }
+    if (x.by) {
+      const fi = x.by.field ? w.fields.indexOf(x.by.field) : -1;
+      out.by = fi >= 0 ? { ref: `f${fi + 1}` } : { text: w.t(U.cleanLabel(nameOf(x.by.el), 80)) };
+      if (fi >= 0 && x.by.answer) out.by.answer = w.t(U.cleanLabel(x.by.answer, 80));
+      else if (fi < 0 && w.byEl.get(x.by.el)) out.by.ref = w.byEl.get(x.by.el);
+    }
+    const seen = x.members.filter((m) => dom().inSight(m));
+    Object.assign(out, geometry(w, seen));
+    w.refs.set(ref, { anchor: seen[0] || null, anchors: seen, el: x.el, status: 'other' });
     return out;
   }
 
@@ -843,7 +900,7 @@
     const href = (win.location && win.location.href) || doc.URL || '';
     const host = (win.location && win.location.hostname) || '';
     const platform = platformIn(doc);
-    const fields = dom().collect(doc);
+    const { fields, others, kept } = JTF.census.take(doc);
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
       o.profile || null,
@@ -880,6 +937,7 @@
       errors: new Map(),
       errorText: [],
       placed: new Set(),
+      outside: new Map(),
       stack: [[]],
       names: [''],
       buf: [],
@@ -890,6 +948,7 @@
       actions: [],
       iframes: [],
       byEl: new Map(),
+      toggles: new Map(),
       refs: new Map(),
       alerts: [],
       overlays: [],
@@ -919,6 +978,12 @@
       attach(w.errorText[fi]);
       for (const opt of f.desc.options || []) attach(opt.text);
     }
+    // The other controls (a widget's own parts aside): each on its line too.
+    const outside = others.filter((x) => x.as !== 'part');
+    outside.slice(0, LIMITS.others).forEach((x, i) => {
+      for (const el of x.members) w.outside.set(el, `x${i + 1}`);
+      if (x.desc) attach(JTF.matcher.questionText(x.desc));
+    });
     if (doc.body) walk(w, doc.body, { hidden: false, mute: false, owner: null, overlay: null });
     flush(w);
     // A field the walk didn't reach (it stopped early, or the field shows outside the body): at the end.
@@ -936,6 +1001,7 @@
       w.refs.set(x.ref, { anchor: el, status: 'frame' });
       return Object.assign(x, geometry(w, [el]));
     });
+    const left = outside.slice(0, LIMITS.others).map((x, i) => otherEntry(w, x, `x${i + 1}`));
     const active = dom().deepActiveElement(doc);
     const focusField = active ? w.controls.get(active) : undefined;
     const scroller = doc.scrollingElement || doc.documentElement;
@@ -953,7 +1019,8 @@
       progress: w.progress.step || w.progress.text || w.progress.bar || null,
       alerts: w.alerts,
       overlays: w.overlays,
-      focus: focusField != null ? `f${focusField + 1}` : (active && w.byEl.get(active)) || null,
+      focus:
+        focusField != null ? `f${focusField + 1}` : (active && (w.byEl.get(active) || w.outside.get(active))) || null,
       viewport: {
         width: win.innerWidth,
         height: win.innerHeight,
@@ -972,16 +1039,23 @@
         textChars: w.counts.textChars,
         textElided: w.counts.textElided,
         elements: w.visited,
+        others: outside.length,
+        parts: others.length - outside.length,
+        kept: kept.length,
       },
       outline: w.stack[0],
       fields: entries,
+      others: left,
       actions,
       iframes,
+      kept: [...new Set(kept.map((el) => el.name || el.id).filter(Boolean))]
+        .slice(0, LIMITS.kept)
+        .map((name) => w.t(w.ident(name.slice(0, 80)))),
     };
     if (w.stop) out.truncated = w.stop;
     if (out.progress && out.progress.label) out.progress.label = w.t(out.progress.label);
     if (out.progress && out.progress.text) out.progress.text = w.t(out.progress.text);
-    state.last = { doc, refs: w.refs };
+    state.last = { doc, w, entries, others, left, kept };
     return out;
   }
 
@@ -992,7 +1066,7 @@
   // prettier-ignore
   const MARK_COLOURS = {
     ok: '#16a34a', empty: '#d97706', nomatch: '#d97706', secret: '#7c3aed', consent: '#0891b2', file: '#0891b2', unknown: '#6b7280',
-    action: '#2563eb', frame: '#db2777',
+    action: '#2563eb', frame: '#db2777', other: '#57534e',
   };
   // Styled through the CSSOM, so a page's Content-Security-Policy can't strip them; nothing takes up room.
   const HOST = {
@@ -1027,11 +1101,11 @@
       state.marks = null;
     }
     if (!on || !state.last) return { on: false, marks: 0 };
-    const doc = state.last.doc;
+    const { doc, w } = state.last;
     const win = doc.defaultView;
     // Every box read first, then everything drawn: one layout.
     const boxes = [];
-    for (const [ref, item] of state.last.refs) {
+    for (const [ref, item] of w.refs) {
       const el = item.anchor;
       if (!el || !el.isConnected) continue;
       const rect = el.getBoundingClientRect();
@@ -1136,7 +1210,7 @@
    * the map) or 'hidden' (there, but nothing of it shows: a closed section, a later step). opts.dry: only look.
    */
   function reveal(ref, opts) {
-    const item = state.last && state.last.refs.get(ref);
+    const item = state.last && state.last.w.refs.get(ref);
     const target = item && (item.el || item.anchor);
     if (!target || !target.isConnected) return { ok: false, reason: 'gone' };
     const shows = (el) => {
@@ -1167,6 +1241,36 @@
     }
   }
 
+  /**
+   * How this frame's last map accounts for an element, for scripts/coverage.mjs, which counts a page's controls from
+   * outside: { as, ref, … }: 'field' (with its question, required mark and option), 'part' of one, 'action', or what
+   * the census says of it; null when the map says nothing of it at all.
+   */
+  function account(el) {
+    if (JTF.accounts && JTF.accounts.isCaptchaFrame(location.href)) return { as: 'captcha' };
+    if (!state.last) return null;
+    const { w, entries, others, left, kept } = state.last;
+    const fi = w.controls.get(el);
+    if (fi != null) {
+      const { kind, members, desc } = w.fields[fi];
+      const e = entries[fi];
+      const said = ['question', 'label', 'aria', 'placeholder', 'group', 'help', 'section'].map((k) => e[k]);
+      const option = (kind === 'radio' || kind === 'checkboxes') && (desc.options[members.indexOf(el)] || {}).text;
+      const { ref, question, required, visible } = e;
+      return { as: 'field', ref, question, said: said.filter(Boolean), required, visible, option: option || null };
+    }
+    const other = others.find((x) => x.members.includes(el));
+    if (other && other.as === 'part') return { as: 'part', ref: `f${w.fields.indexOf(other.of) + 1}` };
+    if (other) return { ...left[others.filter((x) => x.as !== 'part').indexOf(other)], as: other.as };
+    if (kept.includes(el)) return { as: 'kept' };
+    if (w.byEl.has(el)) return { as: 'action', ref: w.byEl.get(el) };
+    for (let a = el; a; a = dom().parentOf(a)) {
+      const of = w.controls.has(a) ? w.controls.get(a) : w.toggles.has(a) ? w.toggles.get(a) : w.owned.get(a);
+      if (of != null) return { as: 'part', ref: `f${of + 1}` };
+    }
+    return null;
+  }
+
   /** Give the in-page API (content/main.js) the page map. */
   function register() {
     const api = root.__jtf;
@@ -1174,6 +1278,7 @@
     api.pageMap = pageMap;
     api.pageMapMarks = marks;
     api.pageMapReveal = reveal;
+    api.pageMapAccount = account;
   }
 
   Object.assign(PM, { capture, marks, reveal, register });

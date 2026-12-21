@@ -7,7 +7,7 @@ const { load } = require('./helpers');
 load();
 require('../../extension/lib/jobpage.js');
 const pagemap = require('../../extension/lib/pagemap.js');
-const { merge, render, labels, intentOf } = pagemap;
+const { merge, render, labels, tally, intentOf } = pagemap;
 
 const FRAME_URL = 'https://boards.greenhouse.io/embed/job_app';
 
@@ -411,4 +411,99 @@ test('intentOf: what a button does, from its words', () => {
   assert.equal(intentOf('Reject all', { cookie: true }), 'reject-cookies');
   assert.equal(intentOf('Necessary cookies only'), 'reject-cookies');
   assert.equal(intentOf('Reject all', {}), 'other');
+});
+
+/** A frame with one field and the other controls given. */
+const withOthers = (others, extra) =>
+  Object.assign(
+    {
+      frameId: 0,
+      isTop: true,
+      url: 'https://careers.acme.test/apply',
+      title: 'Apply',
+      outline: [{ t: 'field', ref: 'f1' }, ...others.filter((x) => x.shows).map((x) => ({ t: 'other', ref: x.ref }))],
+      fields: [field('f1', { kind: 'radio', question: 'Do you need a visa?', reveals: [{ answer: 'Yes', count: 1 }] })],
+      others,
+      actions: [],
+      iframes: [],
+      kept: ['token'],
+      counts: { fields: 1, others: others.length, parts: 3, kept: 1 },
+    },
+    extra,
+  );
+const other = (n, as, extra) => Object.assign({ ref: `x${n}`, as, kind: 'text', question: `Other ${n}` }, extra);
+
+test('tally: every control in one line, by what a fill makes of it', () => {
+  const map = merge([
+    withOthers([
+      other(1, 'hidden', { how: 'answer', by: { ref: 'f1', answer: 'Yes' } }),
+      other(2, 'hidden', { how: 'answer', by: { ref: 'f1' } }),
+      other(3, 'decoy'),
+      other(4, 'own', { why: 'search', kind: 'search', shows: true }),
+    ]),
+  ]);
+  assert.equal(map.tally, '5 controls: 1 field, 2 hidden until you answer something, 1 decoy, 1 the page’s own search');
+  assert.equal(tally(merge([withOthers([])])), '1 control: 1 field');
+  assert.equal(tally(merge([])), 'No controls');
+  // Past what a frame lists one by one, the rest are still counted.
+  const many = withOthers([other(1, 'decoy')]);
+  many.counts.others = 31;
+  assert.equal(merge([many]).tally, '32 controls: 1 field, 1 decoy, 30 more not listed');
+});
+
+test('render: a control left alone where it shows, else apart after the outline, each with why', () => {
+  const lines = render(
+    merge([
+      withOthers([
+        other(1, 'hidden', { how: 'answer', by: { ref: 'f1', answer: 'Yes' }, required: true }),
+        other(2, 'hidden', { how: 'section', by: { text: 'More about you', ref: 'b9' } }),
+        other(3, 'decoy', { question: '', name: 'hp_7f2b' }),
+        other(4, 'left', { kind: 'time', question: 'Best time to call', shows: true }),
+        other(5, 'locked', { why: 'readonly' }),
+      ]),
+    ]),
+  ).split('\n');
+  assert.deepEqual(lines.slice(2), [
+    'CONTROLS 6: 1 field, 1 hidden until you answer something, 1 in a closed section, 1 decoy, ' +
+      '1 greyed out or read-only, 1 only you can fill; 3 more inside those controls’ own widgets; ' +
+      '1 value the page keeps for itself (token)',
+    'f1 radio "Do you need a visa?" none chosen shows 1 more on "Yes" → (none)',
+    'x4 time "Best time to call" (only you can fill it)',
+    'HIDDEN 2',
+    '  x1 text* "Other 1" (hidden until f1 is "Yes")',
+    '  x2 text "Other 2" (hidden: in the closed section "More about you" b9)',
+    'LEFT ALONE 2',
+    '  x3 text (no question) name "hp_7f2b" (decoy: there to catch robots, never filled)',
+    '  x5 text "Other 5" (read-only)',
+  ]);
+});
+
+test('merge: a frame’s other controls are numbered with the page’s, and point at its fields by the page’s refs', () => {
+  const inner = withOthers([other(1, 'hidden', { how: 'answer', by: { ref: 'f1', answer: 'Yes' } })], {
+    frameId: 3,
+    isTop: false,
+    url: 'https://forms.acme.test/',
+  });
+  const map = merge([withOthers([other(1, 'decoy')]), inner]);
+  assert.deepEqual(
+    map.others.map((x) => [x.ref, x.local, x.frame, x.by && x.by.ref]),
+    [
+      ['x1', 'x1', 0, undefined],
+      ['x2', 'x1', 1, 'f2'],
+    ],
+  );
+  assert.deepEqual(labels(map, 1), { f1: 'f2', x1: 'x2' });
+  assert.deepEqual(map.kept, ['token'], 'named once');
+});
+
+test('render: over budget, the site’s own controls go before the rest, and the note says how many', () => {
+  const others = Array.from({ length: 60 }, (_, i) =>
+    other(i + 1, i % 2 ? 'own' : 'hidden', { why: 'cookies', question: `Control number ${i + 1}` }),
+  );
+  const text = render(merge([withOthers(others)]), { maxChars: 3400 });
+  assert.ok(text.length <= 3600);
+  assert.match(text, /^CONTROLS 61: 1 field, 30 hidden .*, 30 the page’s own cookie settings/m, 'all in the tally');
+  const cut = +text.match(/(\d+) controls left alone not listed/)[1];
+  assert.equal((text.match(/^ {2}x\d+ /gm) || []).length, 60 - cut);
+  assert.equal((text.match(/\(hidden\)/g) || []).length, 30, 'what is hidden stays');
 });

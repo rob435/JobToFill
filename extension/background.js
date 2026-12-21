@@ -1543,7 +1543,7 @@ async function snapshotTab(tabId, opts = {}) {
 // scans with its ref, question, state and classification, the buttons and the frames; for the AI, bug-report
 // snapshots, the page map viewer (map/, from the popup) and developers (scripts/pagemap.mjs). Its walker goes into a
 // page only when a map is asked for, never with a fill, and only reads it (the viewer's reveal scrolls, on a click).
-const PAGEMAP_FILES = ['lib/pagemap.js', 'content/pagemap.js'];
+const PAGEMAP_FILES = ['lib/pagemap.js', 'content/census.js', 'content/pagemap.js'];
 const PAGEMAP_VALUES = new Set(['state', 'redacted', 'full']);
 
 /** Put the page map's walker into each frame (after the content scripts it builds on), once. */

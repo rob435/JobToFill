@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en-GB">
+<!-- Everything a page can ask with and everything it can hide, in one application: closed web components, follow-ups
+     already in the page (GOV.UK's data-aria-controls, data-show-if, "If yes, …"), folded sections, tabs, later steps,
+     honeypots of every make, and the site's own controls. tests/e2e/controls.test.mjs says what each is. -->
+<head>
+  <meta charset="utf-8" />
+  <title>Trading internship · Halden Partners</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 20px; }
+    label { display: block; margin-top: 14px; font-weight: 600; }
+    label.inline { display: inline; font-weight: 400; margin: 0 12px 0 0; }
+    input[type='text'], input[type='email'], textarea, select { width: 320px; padding: 6px; }
+    .panel { overflow: hidden; max-height: 0; }
+    .panel.open { max-height: none; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+    .field-extra { position: absolute; left: -9999px; }
+    .field-right { position: absolute; left: 9999px; top: 0; }
+    .field-clear { opacity: 0; height: 0; overflow: hidden; position: absolute; }
+    .cookie-settings { border: 1px solid #ccc; padding: 10px; position: fixed; right: 10px; bottom: 10px; width: 260px; background: #fff; }
+    dialog { width: 400px; }
+  </style>
+</head>
+<body>
+  <header>
+    <form role="search" action="/search"><input type="search" name="q" placeholder="Search jobs" aria-label="Search jobs" /></form>
+    <button type="button" role="switch" aria-checked="false" aria-label="Dark mode">Dark mode</button>
+  </header>
+  <main>
+    <h1>Trading internship</h1>
+    <form id="application" action="/apply" method="post">
+      <input type="hidden" name="authenticity_token" value="secret-token-123" />
+      <input type="hidden" name="job_id" value="4711" />
+
+      <h2>About you</h2>
+      <label for="first">First name *</label>
+      <input type="text" id="first" name="first_name" required />
+      <label for="email">Email *</label>
+      <input type="email" id="email" name="email" required />
+
+      <!-- A design system's text box, sealed: nothing on the page can read its shadow root. -->
+      <sealed-input label="LinkedIn profile"></sealed-input>
+      <!-- A sealed box inside another component's open one. -->
+      <open-card></open-card>
+      <!-- A form-associated element that draws itself: no input anywhere in it. -->
+      <label for="rating">How keen are you on markets?</label>
+      <star-rating id="rating" name="keen" tabindex="0"></star-rating>
+
+      <h2>Right to work</h2>
+      <fieldset>
+        <legend>Do you need a visa to work in the UK?</legend>
+        <input type="radio" id="visa-yes" name="visa" value="yes" data-aria-controls="visa-more" /><label class="inline" for="visa-yes">Yes</label>
+        <input type="radio" id="visa-no" name="visa" value="no" /><label class="inline" for="visa-no">No</label>
+      </fieldset>
+      <div id="visa-more" style="display: none">
+        <label for="visa-type">Which visa do you hold?</label>
+        <input type="text" id="visa-type" name="visa_type" />
+        <label for="visa-end">When does it end?</label>
+        <input type="text" id="visa-end" name="visa_end" />
+      </div>
+
+      <label for="notice">Notice period</label>
+      <select id="notice" name="notice">
+        <option value="">Please select</option>
+        <option value="none">None</option>
+        <option value="other">Something else</option>
+      </select>
+      <div class="q" data-show-if="notice=other" hidden>
+        <label for="notice-other">Your notice period</label>
+        <input type="text" id="notice-other" name="notice_other" />
+      </div>
+
+      <fieldset>
+        <legend>Have you worked in trading before?</legend>
+        <input type="radio" id="tr-yes" name="traded" value="1" /><label class="inline" for="tr-yes">Yes</label>
+        <input type="radio" id="tr-no" name="traded" value="0" /><label class="inline" for="tr-no">No</label>
+      </fieldset>
+      <div style="display: none">
+        <label for="tr-more">If yes, please give details</label>
+        <textarea id="tr-more" name="traded_more"></textarea>
+      </div>
+
+      <h2>Sections</h2>
+      <details>
+        <summary>Previous addresses</summary>
+        <label for="old-street">Previous street</label>
+        <input type="text" id="old-street" name="old_street" />
+      </details>
+      <h3><button type="button" aria-expanded="false" id="refs-head">References</button></h3>
+      <div class="panel">
+        <label for="ref-name">Referee’s name</label>
+        <input type="text" id="ref-name" name="ref_name" />
+        <input type="checkbox" id="ref-ok" name="ref_ok" /><label class="inline" for="ref-ok">You may contact them now</label>
+      </div>
+      <div role="tablist">
+        <button type="button" role="tab" id="tab-paste" aria-selected="true" aria-controls="pane-paste">Paste your CV</button>
+        <button type="button" role="tab" id="tab-link" aria-selected="false" aria-controls="pane-link">Link to your CV</button>
+      </div>
+      <div role="tabpanel" id="pane-paste" aria-labelledby="tab-paste">
+        <label for="cv-text">CV text</label>
+        <textarea id="cv-text" name="cv_text"></textarea>
+      </div>
+      <div role="tabpanel" id="pane-link" aria-labelledby="tab-link" hidden>
+        <label for="cv-link">CV address</label>
+        <input type="text" id="cv-link" name="cv_link" />
+      </div>
+      <div class="form-step step-2" style="display: none">
+        <label for="why">Why Halden Partners?</label>
+        <textarea id="why" name="why"></textarea>
+      </div>
+      <div style="display: none">
+        <label for="loose">Internal reference</label>
+        <input type="text" id="loose" name="loose" disabled />
+      </div>
+      <dialog>
+        <label for="friend">Your friend’s email</label>
+        <input type="email" id="friend" name="friend_email" />
+      </dialog>
+
+      <h2>Only you</h2>
+      <label for="call-time">Best time to call</label>
+      <input type="time" id="call-time" name="call_time" required />
+      <label for="sure">How sure are you?</label>
+      <input type="range" id="sure" name="sure" min="0" max="10" />
+      <span id="risk-label">Risk appetite</span>
+      <div role="slider" tabindex="0" aria-labelledby="risk-label" aria-valuemin="0" aria-valuemax="10" aria-valuenow="3" style="width: 200px; height: 20px; background: #ddd"></div>
+      <label for="staff">Staff number</label>
+      <input type="text" id="staff" name="staff" disabled />
+      <label for="job-link">Link to this job</label>
+      <input type="text" id="job-link" value="https://halden.example/jobs/4711" readonly />
+      <div inert>
+        <label for="behind">Coupon</label>
+        <input type="text" id="behind" name="coupon" />
+      </div>
+
+      <!-- Traps. Each is how a real form catches robots; filling one throws the application away. -->
+      <div class="field-extra" aria-hidden="true"><label for="hp1">Website</label><input type="text" id="hp1" name="website_url" tabindex="-1" autocomplete="off" /></div>
+      <div class="field-right"><label for="hp2">Phone</label><input type="text" id="hp2" name="phone" autocomplete="nope" /></div>
+      <div class="sr"><label for="hp3">City</label><input type="text" id="hp3" name="city" /></div>
+      <div class="field-clear"><label for="hp4">Last name</label><input type="text" id="hp4" name="surname" tabindex="-1" /></div>
+      <!-- Breezy's -->
+      <div style="display: none"><input type="text" id="hp_7f2b" name="hp_7f2b" /></div>
+      <!-- Netlify's: it can even be in sight -->
+      <p><label for="bot-field">Don’t fill this out if you’re human:</label><input type="text" id="bot-field" name="bot-field" /></p>
+      <!-- Gravity Forms' -->
+      <p><label for="input_9">Comments</label><input type="text" id="input_9" name="input_9" aria-label="This field is for validation purposes and should be left unchanged." /></p>
+      <div class="field-extra"><input type="checkbox" id="fax" name="contact_me_by_fax_only" value="1" tabindex="-1" /><label for="fax">Contact me by fax only</label></div>
+
+      <p><button type="submit">Submit application</button></p>
+    </form>
+  </main>
+  <!-- Cookie preferences left open: ticking "Marketing" is no answer to the application. -->
+  <div class="cookie-settings" role="dialog" aria-label="Cookie preferences">
+    <p>We use cookies to run this site.</p>
+    <input type="checkbox" id="ck-need" checked disabled /><label class="inline" for="ck-need">Strictly necessary</label>
+    <input type="checkbox" id="ck-ads" /><label class="inline" for="ck-ads">Marketing</label>
+    <button type="button">Save choices</button>
+  </div>
+  <footer><a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <button type="button">Cookie settings</button></footer>
+  <script>
+    customElements.define('sealed-input', class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: 'closed' });
+        root.innerHTML = `<label for="box">${this.getAttribute('label')}</label><input type="text" id="box" name="linkedin">`;
+        const box = root.querySelector('input');
+        box.addEventListener('input', () => (window.__sealed = box.value));
+      }
+    });
+    customElements.define('open-card', class extends HTMLElement {
+      connectedCallback() {
+        this.attachShadow({ mode: 'open' }).innerHTML = '<div><sealed-input label="GitHub profile"></sealed-input></div>';
+      }
+    });
+    customElements.define('star-rating', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() {
+        super();
+        this.internals = this.attachInternals();
+        this.attachShadow({ mode: 'open' }).innerHTML = '<span style="font-size: 24px">☆☆☆☆☆</span>';
+      }
+      get name() { return this.getAttribute('name'); }
+    });
+    document.getElementById('visa-yes').addEventListener('change', () => (document.getElementById('visa-more').style.display = 'block'));
+    document.getElementById('visa-no').addEventListener('change', () => (document.getElementById('visa-more').style.display = 'none'));
+    document.getElementById('notice').addEventListener('change', (e) => (document.querySelector('[data-show-if]').hidden = e.target.value !== 'other'));
+  </script>
+</body>
+</html>

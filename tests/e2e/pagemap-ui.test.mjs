@@ -238,7 +238,7 @@ test('refs drawn on the page from the viewer, and taken off again', async () => 
   await click(view, '#marks');
   await until(view.call, () => document.querySelector('#marks').getAttribute('aria-pressed') === 'true');
   assert.equal(await textOf(view, '#marks'), 'Hide refs');
-  assert.equal(await textOf(view, '#status'), '9 refs drawn on the page.', '3 fields and 6 buttons');
+  assert.equal(await textOf(view, '#status'), '10 refs drawn on the page.', '3 fields, 6 buttons, a trap');
   assert.equal(await marks(), 1);
   await click(view, '#marks');
   await until(view.call, () => document.querySelector('#marks').getAttribute('aria-pressed') === 'false');

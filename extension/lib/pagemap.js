@@ -1,9 +1,10 @@
 /*
  * JobToFill — page maps: a page as the extension sees it, for the AI and for developers. Each frame maps itself
  * (content/pagemap.js: landmarks, headings, text, every field the fill scans with its question, options, state and
- * what the rules take it for, the buttons that act on the form, and its frames). merge() makes one page of the
- * frames' maps, each frame under the <iframe> that shows it and refs numbered across the page (f1, b1, i1);
- * render() writes it as a compact outline for a prompt, cut to a budget without ever dropping a field or a button.
+ * what the rules take it for, every other control and why the fill leaves it, the buttons that act on the form, and
+ * its frames). merge() makes one page of the frames' maps, each frame under the <iframe> that shows it and refs
+ * numbered across the page (f1, b1, i1, and x1 for a control that is no field); render() writes it as a compact
+ * outline for a prompt, cut to a budget without ever dropping a field or a button; tally() counts every control.
  * Pure: the background and the Node unit tests use it too.
  */
 (function (root) {
@@ -11,13 +12,15 @@
   const JTF = (root.JTF = root.JTF || {});
   const pagemap = (JTF.pagemap = JTF.pagemap || {});
 
-  const VERSION = 1;
+  const VERSION = 2;
   // The text outline's budget in characters (about 6,000 tokens).
   const MAX_CHARS = 24000;
   // Options listed on a field's line: all of a short list, the first ones of a long one (fewer once over budget).
   const OPTIONS_SHOWN = 40;
   const OPTIONS_SHORT = 12;
   const ALERTS_SHOWN = 10;
+  // Names listed of the values the page keeps for itself.
+  const KEPT_SHOWN = 12;
   // Kinds whose answer is one or more of the options shown.
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkboxes', 'combo', 'combobox']);
   const TYPED_KINDS = new Set(['text', 'textarea', 'email', 'tel', 'url', 'number']);
@@ -110,7 +113,19 @@
     });
   }
 
-  const COUNT_KEYS = ['fields', 'required', 'filled', 'invalid', 'actions', 'textBlocks', 'textChars', 'textElided'];
+  const COUNT_KEYS = [
+    'fields',
+    'required',
+    'filled',
+    'invalid',
+    'actions',
+    'textBlocks',
+    'textChars',
+    'textElided',
+    'others',
+    'parts',
+    'kept',
+  ];
   const FORM_KIND_RANK = { job: 5, checkout: 4, account: 3, questionnaire: 2, general: 1 };
   // Chromium hands a frame's map over with its keys sorted: the ones a reader looks for first go first again.
   // prettier-ignore
@@ -118,14 +133,16 @@
     'ref', 'frame', 'local', 'kind', 'inputType', 'type', 'text', 'intent', 'question', 'label', 'aria', 'placeholder',
     'group', 'help', 'section', 'required', 'hasValue', 'chosen', 'withheld', 'checked', 'value', 'optionCount',
     'options', 'rules', 'forAi', 'aiFilled', 'fill', 'invalid', 'error', 'validity', 'validationMessage', 'disabled',
-    'readOnly', 'src', 'name', 'title', 'child', 'captcha', 'visible', 'inViewport', 'rect',
+    'readOnly', 'reveals', 'as', 'why', 'how', 'by', 'shows', 'src', 'name', 'title', 'child', 'captcha', 'visible',
+    'inViewport', 'rect',
   ];
   const ordered = (x) => Object.assign(Object.fromEntries(KEYS.filter((k) => k in x).map((k) => [k, x[k]])), x);
 
   /**
    * The frames' own maps ([{ frameId, …capture }], any order) as one page map: the top frame first, then each frame
    * where its <iframe> is met (matched by address), then the frames no <iframe> was found for. Refs are numbered
-   * across the page (f1, f2… in that order); each field, button and frame keeps its frame's own ref as `local`.
+   * across the page (f1, f2… in that order); each field, button, frame and other control keeps its frame's own ref as
+   * `local`.
    */
   function merge(list) {
     const frames = (list || [])
@@ -149,11 +166,11 @@
     if (top) place(top);
     while (waiting.length) place(waiting.shift());
 
-    const counter = { f: 0, b: 0, i: 0 };
+    const counter = { f: 0, b: 0, i: 0, x: 0 };
     const refsOf = new Map(
       order.map((f) => {
         const refs = {};
-        for (const key of ['fields', 'actions', 'iframes'])
+        for (const key of ['fields', 'actions', 'iframes', 'others'])
           for (const x of f[key] || []) refs[x.ref] = x.ref[0] + ++counter[x.ref[0]];
         return [f, refs];
       }),
@@ -177,6 +194,8 @@
       fields: [],
       actions: [],
       iframes: [],
+      others: [],
+      kept: [],
     };
     const head = top || order[0] || {};
     Object.assign(out, { url: head.url || '', title: head.title || '', lang: head.lang || '', host: head.host || '' });
@@ -206,6 +225,11 @@
       out.fields.push(...(f.fields || []).map(local));
       out.actions.push(...(f.actions || []).map(local));
       out.iframes.push(...(f.iframes || []).map(local));
+      for (const x of f.others || []) {
+        const by = x.by && x.by.ref ? { by: Object.assign({}, x.by, { ref: refs[x.by.ref] || x.by.ref }) } : {};
+        out.others.push(local(Object.assign({}, x, by)));
+      }
+      for (const name of f.kept || []) if (!out.kept.includes(name)) out.kept.push(name);
       if (!out.platform) out.platform = f.platform || platformOf(f.url);
       if (f.formKind && (FORM_KIND_RANK[f.formKind] || 0) > (FORM_KIND_RANK[out.formKind] || 0))
         out.formKind = f.formKind;
@@ -233,13 +257,70 @@
       Object.entries(widgets).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
     );
     out.counts.frames = out.frames.length;
+    out.counts.controls = out.fields.length + out.counts.others;
+    out.tally = tally(out);
     return out;
+  }
+
+  /* ----------------------------------------------------------------- tally */
+
+  // The site's own controls, by what they are for.
+  const OWN = {
+    search: 'search',
+    cookies: 'cookie settings',
+    chat: 'chat',
+    password: '“Show password”',
+    theme: 'theme switch',
+    menu: 'menu',
+    navigation: 'navigation',
+  };
+  // Why a control is on the page and not in the fill's fields, in the order the tally says it: a key for each, and its
+  // words for one and for several.
+  // prettier-ignore
+  const SAID = {
+    answer: ['hidden until you answer something'],
+    tab: ['under another tab'],
+    section: ['in a closed section'],
+    step: ['on another step'],
+    dialog: ['in a closed dialog'],
+    entry: ['kept for another entry'],
+    hidden: ['hidden (the page doesn’t say what shows it)', 'hidden (the page doesn’t say what shows them)'],
+    decoy: ['decoy', 'decoys'],
+    ...Object.fromEntries(Object.entries(OWN).map(([k, v]) => ['own ' + k, [`the page’s own ${v}`]])),
+    captcha: ['CAPTCHA', 'CAPTCHAs'],
+    locked: ['greyed out or read-only'],
+    left: ['only you can fill'],
+  };
+
+  const keyOf = (x) => (x.as === 'hidden' ? x.how || 'hidden' : x.as === 'own' ? `own ${x.why}` : x.as);
+
+  /**
+   * Every control of the page in one line, by what the fill makes of it: "42 controls: 38 fields, 2 hidden until you
+   * answer something, 1 decoy, 1 the page’s own search". A widget's own boxes are counted with their field.
+   */
+  function tally(map) {
+    const n = map.fields.length;
+    const by = new Map();
+    for (const x of map.others || []) by.set(keyOf(x), (by.get(keyOf(x)) || 0) + 1);
+    const parts = n ? [`${n} field${n === 1 ? '' : 's'}`] : [];
+    let named = n;
+    for (const [key, words] of Object.entries(SAID)) {
+      const count = by.get(key);
+      if (!count) continue;
+      named += count;
+      parts.push(`${count} ${count > 1 && words[1] ? words[1] : words[0]}`);
+    }
+    // Past what a map lists one by one.
+    const total = Math.max(named, n + ((map.counts && map.counts.others) || 0));
+    if (total > named) parts.push(`${total - named} more not listed`);
+    return total ? `${total} control${total === 1 ? '' : 's'}: ${parts.join(', ')}` : 'No controls';
   }
 
   /** A frame's refs as the page numbers them ({ f1: 'f12', b1: 'b3' }), for drawing them in that frame. */
   function labels(map, index) {
     const out = {};
-    for (const x of [...map.fields, ...map.actions, ...map.iframes]) if (x.frame === index) out[x.local] = x.ref;
+    for (const x of [...map.fields, ...map.actions, ...map.iframes, ...(map.others || [])])
+      if (x.frame === index) out[x.local] = x.ref;
     return out;
   }
 
@@ -311,6 +392,7 @@
     if (f.disabled) parts.push('disabled');
     if (f.readOnly) parts.push('readonly');
     if (f.visible === false) parts.push('hidden');
+    for (const r of f.reveals || []) parts.push(`shows ${r.count} more${r.answer ? ` on ${q(r.answer)}` : ''}`);
     parts.push(rulesText(f));
     if (f.aiFilled) parts.push('(AI answer)');
     if (f.fill && f.fill.status) parts.push(`fill=${f.fill.status}${f.fill.reason ? ` ${q(f.fill.reason)}` : ''}`);
@@ -323,6 +405,34 @@
   function actionLine(a) {
     const name = a.text ? q(a.text) : '(no label)';
     return `${a.ref} ${a.type || 'button'} ${name} (${a.intent || 'other'})${a.disabled ? ' disabled' : ''}`;
+  }
+
+  /** Why the fill leaves a control alone, in the page map's words. */
+  function whyText(x) {
+    const by = x.by || {};
+    if (x.as === 'hidden') {
+      if (x.how === 'answer') return `hidden until ${by.ref} is ${by.answer ? q(by.answer) : 'answered'}`;
+      if (x.how === 'entry') return `hidden: ${by.ref} again, for another entry`;
+      const where = { tab: 'under the tab', section: 'in the closed section' }[x.how];
+      if (where) return `hidden: ${where} ${by.text ? q(by.text) : ''}${by.ref ? ` ${by.ref}` : ''}`.trim();
+      return `hidden${{ step: ': on another step', dialog: ': in a closed dialog' }[x.how] || ''}`;
+    }
+    if (x.as === 'decoy') return 'decoy: there to catch robots, never filled';
+    if (x.as === 'own') return `the page’s own ${OWN[x.why] || 'control'}`;
+    if (x.as === 'captcha') return 'CAPTCHA: yours to solve';
+    if (x.as === 'locked')
+      return { readonly: 'read-only', inert: 'behind an open dialog' }[x.why] || 'greyed out until the page opens it';
+    return 'only you can fill it';
+  }
+
+  /** One control the fill leaves alone, with why. */
+  function otherLine(x) {
+    const parts = [x.ref, x.kind + (x.required ? '*' : ''), x.question ? q(clip(x.question, 200)) : '(no question)'];
+    if (!x.question && x.name) parts.push(`name ${q(x.name)}`);
+    const options = optionsText(x, OPTIONS_SHORT);
+    if (options) parts.push(options);
+    parts.push(`(${whyText(x)})`);
+    return parts.join(' ');
   }
 
   function iframeLine(x) {
@@ -343,14 +453,16 @@
   /**
    * The page map as an indented outline, one line per node, within opts.maxChars (24,000 by default). Over budget
    * it leaves out, in turn: page text farthest from any field or button, the tail of long option lists, the links
-   * listed for navigation and footers, headings, and help text; never a field, a button or a frame. Same map, same
-   * text. Also takes one frame's own map.
+   * listed for navigation and footers, the controls the fill leaves alone (the site's own first; all are in the
+   * tally), headings, and help text; never a field, a button or a frame. Same map, same text. Also takes one frame's
+   * own map.
    */
   function render(input, opts) {
     if (!input) return '';
     const map = input.frames ? input : merge([input]);
     const max = opts && opts.maxChars > 0 ? opts.maxChars : MAX_CHARS;
-    const byRef = new Map([...map.fields, ...map.actions, ...map.iframes].map((x) => [x.ref, x]));
+    const others = map.others || [];
+    const byRef = new Map([...map.fields, ...map.actions, ...map.iframes, ...others].map((x) => [x.ref, x]));
     const items = [];
     let emptyFrames = 0;
 
@@ -359,6 +471,7 @@
     const headings = new Set();
     const push = (kind, depth, variants, frame, extra) =>
       items.push(Object.assign({ kind, depth, variants, v: 0, frame, index: items.length }, extra));
+    const pushOther = (x, depth, frame) => push('other', depth, [otherLine(x)], frame, { own: x.as === 'own' ? 1 : 0 });
     const walk = (nodes, depth, frame) => {
       for (const n of nodes || []) {
         if (n.t === 'landmark') {
@@ -382,6 +495,8 @@
             [0, 1, 2].map((level) => fieldLine(f, map, extra, level)),
             frame,
           );
+        } else if (n.t === 'other' && byRef.has(n.ref)) {
+          pushOther(byRef.get(n.ref), depth, frame);
         } else if (n.t === 'action' && byRef.has(n.ref)) {
           push('action', depth, [actionLine(byRef.get(n.ref))], frame);
         } else if (n.t === 'frame' && byRef.has(n.ref)) {
@@ -389,11 +504,24 @@
         }
       }
     };
+    // After the frame's outline, the controls that don't show in it: what is waiting to, then what never will.
+    const aside = (frame, depth) => {
+      const mine = others.filter((x) => x.frame === frame.index && !x.shows);
+      for (const [title, list] of [
+        ['HIDDEN', mine.filter((x) => x.as === 'hidden')],
+        ['LEFT ALONE', mine.filter((x) => x.as !== 'hidden')],
+      ]) {
+        if (!list.length) continue;
+        push('aside', depth, [`${title} ${list.length}`], frame.index);
+        for (const x of list) pushOther(x, depth + 1, frame.index);
+      }
+    };
     for (const frame of map.frames) {
-      const empty = !frame.outline || !frame.outline.length;
+      const empty = (!frame.outline || !frame.outline.length) && !others.some((x) => x.frame === frame.index);
       if (frame.isTop) {
         if (frame.problem) push('frame', 0, [`(this page couldn’t be mapped: ${clip(frame.problem, 200)})`], 0);
         walk(frame.outline, 0, frame.index);
+        aside(frame, 0);
         continue;
       }
       if (empty && !frame.placed && !frame.problem) {
@@ -405,6 +533,7 @@
       const title = frame.title ? ` ${q(frame.title)}` : '';
       push('frame', 0, [`FRAME ${frame.index} ${frame.url || '(no address)'} ${where}${title}${state}`], frame.index);
       walk(frame.outline, 1, frame.index);
+      aside(frame, 1);
     }
 
     // How far each text and heading is from the nearest field or button of its frame, in lines.
@@ -422,7 +551,7 @@
     const head = headLines(map);
     const width = (it) => (it.drop ? 0 : it.depth * 2 + it.variants[it.v].length + 1);
     let total = head.reduce((n, l) => n + l.length + 1, 0) + items.reduce((n, it) => n + width(it), 0);
-    const cut = { text: 0, blocks: 0, options: 0, links: 0, headings: 0, help: 0 };
+    const cut = { text: 0, blocks: 0, options: 0, links: 0, others: 0, headings: 0, help: 0 };
     const farthest = (a, b) => b.dist - a.dist || b.variants[0].length - a.variants[0].length || b.index - a.index;
     const drop = (list, key, chars) => {
       for (const it of list) {
@@ -456,6 +585,11 @@
         'links',
         1,
       );
+      drop(
+        items.filter((it) => it.kind === 'other').sort((a, b) => b.own - a.own || b.index - a.index),
+        'others',
+        false,
+      );
       drop(items.filter((it) => it.kind === 'heading').sort(farthest), 'headings', false);
       shorten(fields, 'help', 2);
       // A landmark all of whose contents went goes too (inner ones first).
@@ -473,6 +607,7 @@
     if (cut.blocks) notes.push(`${thousands(cut.text)} chars of page text elided (${cut.blocks} blocks)`);
     if (cut.options) notes.push(`${cut.options} option list${cut.options === 1 ? '' : 's'} cut short`);
     if (cut.links) notes.push(`${cut.links} link list${cut.links === 1 ? '' : 's'} left out`);
+    if (cut.others) notes.push(`${cut.others} control${cut.others === 1 ? '' : 's'} left alone not listed`);
     if (cut.headings) notes.push(`${cut.headings} heading${cut.headings === 1 ? '' : 's'} elided`);
     if (cut.help) notes.push(`help text cut on ${cut.help} field${cut.help === 1 ? '' : 's'}`);
     const counts = map.counts || {};
@@ -513,6 +648,17 @@
         .filter(Boolean)
         .join('  '),
     );
+    if ((map.others || []).length || c.parts || c.kept) {
+      const kept = map.kept || [];
+      const names = `${kept.slice(0, KEPT_SHOWN).join(', ')}${kept.length > KEPT_SHOWN ? ', …' : ''}`;
+      const also = [
+        c.parts ? `${c.parts} more inside those controls’ own widgets` : '',
+        c.kept
+          ? `${c.kept} value${c.kept === 1 ? '' : 's'} the page keeps for itself${names ? ` (${names})` : ''}`
+          : '',
+      ].filter(Boolean);
+      out.push([`CONTROLS ${tally(map).replace(/^(\d+) controls?/, '$1')}`, ...also].join('; '));
+    }
     const p = map.progress;
     if (p) {
       const where = p.step && p.total ? `step ${p.step} of ${p.total}` : p.text || '';
@@ -526,6 +672,6 @@
     return out;
   }
 
-  Object.assign(pagemap, { MAX_CHARS, merge, render, labels, intentOf });
+  Object.assign(pagemap, { MAX_CHARS, merge, render, labels, tally, intentOf });
   if (typeof module === 'object' && module.exports) module.exports = pagemap;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
