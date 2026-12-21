@@ -80,4 +80,7 @@ function desc(signals, extra) {
 
 const opts = (...texts) => texts.map((t) => (Array.isArray(t) ? { text: t[0], value: t[1] } : { text: t, value: t }));
 
-module.exports = { load, installChrome, desc, opts };
+/** A conversation with every message as one string, however the pipeline sent it (a string, or parts to be cached). */
+const flat = (messages) => messages.map((m) => ({ ...m, content: globalThis.JTF.util.textOf(m.content) }));
+
+module.exports = { load, installChrome, desc, opts, flat };

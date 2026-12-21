@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const JTF = require('./helpers').load();
+const { load, flat } = require('./helpers');
+const JTF = load();
 const L = require('../../extension/lib/letter.js');
 const A = require('../../extension/lib/answers.js');
 require('../../extension/lib/discover.js');
@@ -67,6 +68,7 @@ test('personal phrase checks are whole words and tolerate typographic punctuatio
 test('a written answer is rephrased, with the same facts and no disclosure of the voice sample', async () => {
   const calls = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     calls.push(structuredClone(messages));
     return { json: { answers: [{ id: 'q1', answer: calls.length === 1 ? 'It’s my dream job.' : clean }] } };
   };
@@ -82,6 +84,7 @@ test('a written answer is rephrased, with the same facts and no disclosure of th
 test('a smoother rewrite cannot trade two style problems for a fabricated fact', async () => {
   const calls = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     calls.push(structuredClone(messages));
     const answer = calls.length === 1 ? 'I am thrilled about this dream job.' : 'I used Java.';
     return { json: { answers: [{ id: 'q1', answer }] } };
@@ -95,6 +98,7 @@ test('a smoother rewrite cannot trade two style problems for a fabricated fact',
 test('choice-only batches and everyday forms omit application voice preferences', async () => {
   const calls = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     calls.push(structuredClone(messages));
     return { json: { answers: [{ id: 'q1', skip: true }] } };
   };
@@ -113,6 +117,7 @@ test('letters, speculative emails and follow-ups share voice guidance and keep s
   };
   const calls = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     calls.push(structuredClone(messages));
     if (messages[0].content.includes('fact-checker')) return { json: { unsupported: [] } };
     if (messages[0].content.includes('cover letters')) return { json: letter };
@@ -121,7 +126,7 @@ test('letters, speculative emails and follow-ups share voice guidance and keep s
   const out = await L.write(chat, { profile, kit, posting: job, analysis: { company: 'Acme', role: 'Analyst' } });
   assert.equal(out.attempts, 1);
   assert.match(calls[0][0].content, /second benefit/);
-  assert.doesNotMatch(calls[0][1].content, /STYLE EXAMPLE/);
+  assert.match(calls[0][0].content, /in their own settings/);
   assert.doesNotMatch(calls[1][0].content, /second benefit/);
   const issue = L.checkLetter({ ...letter, paragraphs: ['My dream job at Acme.', ...letter.paragraphs] }, { voice });
   assert.match(issue.errors.join(' '), /Rephrase “dream job”/);

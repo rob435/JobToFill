@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load } = require('./helpers');
+const { load, flat } = require('./helpers');
 
 const JTF = load();
 require('../../extension/lib/ai.js');
@@ -176,6 +176,7 @@ test('letter: contact line, date and companies from example letters', () => {
 function scripted(replies) {
   const calls = [];
   const chat = async (messages, opts) => {
+    messages = flat(messages);
     calls.push({ messages: structuredClone(messages), opts });
     const next = replies.shift();
     if (!next) throw new Error('unexpected call');
@@ -651,6 +652,7 @@ test('letter: the candidate’s own instructions count as facts; a failed audit 
   told.paragraphs[2] = 'I am also fluent in French, which I used for 2 years as a volunteer translator.';
   let calls = 0;
   const chat = async (messages) => {
+    messages = flat(messages);
     calls++;
     if (/strict fact-checker/.test(messages[0].content)) throw new Error('provider down');
     return { json: told };
@@ -950,7 +952,7 @@ test('letter: tailor() edits the master CV, keeps frozen fields byte-identical a
   );
   assert.equal(calls.length, 2, 'the first reply invented facts and was sent back');
   assert.match(calls[0].messages[1].content, /"heading":"Barclays"/, 'the model sees the master as JSON');
-  assert.match(calls[0].messages[1].content, /Extra details from the candidate:\nMaintains an open-source CLI/);
+  assert.match(calls[0].messages[0].content, /Extra details from the candidate:\nMaintains an open-source CLI/);
   assert.doesNotMatch(calls[0].messages[1].content, /Barclays Capital/);
   assert.deepEqual(result.check.errors, []);
   assert.deepEqual(L.frozenDiffs(MASTER, result.cv), []);
@@ -964,7 +966,7 @@ test('letter: tailor() edits the master CV, keeps frozen fields byte-identical a
   assert.deepEqual(cvtex.parse(cvtex.render(result.cv)).cv, cvtex.normalize(result.cv));
 });
 
-test('letter: with Your story the writer is its advocate and mines it; without one the prompt is as it was', async () => {
+test('letter: with Your story the writer looks there first; without one the prompt has nothing about it', async () => {
   const analysis = L.cleanAnalysis({ company: 'Acme Capital', role: 'Operations Summer Analyst' }, posting, {});
   const run = async (p) => {
     const { chat, calls } = scripted([good, { unsupported: [] }]);
@@ -974,15 +976,14 @@ test('letter: with Your story the writer is its advocate and mines it; without o
   const plain = await run(profile);
   const moments = 'Found the bug in our group project’s import a week before the deadline.';
   const told = await run({ ...profile, story: { ...profile.story, moments } });
-  assert.doesNotMatch(plain[0].content, /Your aim/);
+  const LINE =
+    /\n- The material ends with a part headed “About the candidate, in their own words”[^\n]*use what isn’t on the CV[^\n]*/;
+  assert.doesNotMatch(plain[0].content, LINE);
+  assert.match(told[0].content, LINE);
+  const rules = (m) => m[0].content.split('</candidate_material>')[1];
+  assert.equal(rules(told).replace(LINE, ''), rules(plain), 'nothing else changes');
   assert.match(
     told[0].content,
-    /\n\nYour aim is to get the candidate an interview for this job\. Read all of CANDIDATE MATERIAL, above all the part of the candidate’s material headed “About the candidate, in their own words”/,
-  );
-  assert.match(told[0].content, /even when it isn’t on the CV/);
-  assert.equal(told[0].content.replace(/\n\nYour aim[\s\S]*?pleading\./, ''), plain[0].content, 'nothing else changes');
-  assert.match(
-    told[1].content,
     /About the candidate, in their own words:\nMoments that show how they work:\nFound the bug/,
   );
 });
@@ -1026,7 +1027,7 @@ test('letter: tailor() brings a project from Your story onto the master CV in pl
   assert.deepEqual(result.fromStory, { added: ['Trading engine'], dropped: ['eBaySpy'] });
   assert.deepEqual(result.check.errors, [], 'its numbers and tools are from Your story, and eBaySpy only made room');
   assert.match(calls[0].messages[0].content, /You may also bring in up to two projects from it/);
-  assert.match(calls[0].messages[1].content, /About the candidate, in their own words:\nProjects:\nTrading engine/);
+  assert.match(calls[0].messages[0].content, /About the candidate, in their own words:\nProjects:\nTrading engine/);
   // Every other frozen part of the CV is the master's.
   for (const title of ['Education', 'Experience', 'Achievements', 'Skills'])
     assert.deepEqual(
@@ -1091,18 +1092,19 @@ test('letter: a CV rebuilt from its file may take a project from Your story too,
   assert.deepEqual(result.fromStory, { added: ['Trading engine'], dropped: [] });
 });
 
-test('letter: the CV writer reads all of Your story, not the 6,000 characters the rest of the material gets', async () => {
+test('letter: the CV writer reads the material every other call about the candidate starts with, Your story to its end', async () => {
   const long = { ...profile.story, ...STORY, moments: 'Fixed the import before the deadline. '.repeat(120) };
   const { chat, calls } = scripted([swapped()]);
   const p = { ...profile, story: long };
   await L.tailor(chat, { profile: p, kit: { ...kit, cvMaster: MASTER }, cvText: '', analysis: engineerJob });
-  const user = calls[0].messages[1].content;
+  const { content } = calls[0].messages[0];
   assert.match(
-    user,
+    content,
     /\nWhy this kind of work:\nI like work where the answer can be checked\./,
     'the last box still arrives',
   );
-  assert.match(user, /Name: Ada Lovelace/);
+  assert.match(content, /Name: Ada Lovelace/);
+  assert.ok(content.includes(L.materials(p, { ...kit, cvMaster: MASTER }, '')), 'the same words as the letter gets');
 });
 
 test('letter: tailor() without a master still rebuilds the CV from the file text', async () => {
@@ -1112,7 +1114,8 @@ test('letter: tailor() without a master still rebuilds the CV from the file text
   ]);
   const result = await L.tailor(chat, { profile, kit, cvText, analysis: { keywords: ['Python'], requirements: [] } });
   assert.equal(result.cv.name, 'Ada Lovelace');
-  assert.match(calls[0].messages[1].content, /text extracted from their file/);
+  assert.match(calls[0].messages[0].content, /headed “CV:”, the text extracted from their file/);
+  assert.match(calls[0].messages[0].content, /\nCV:\nAda Lovelace\nSkills: Python, SQL, Excel/);
 });
 
 test('letter: a CV rebuilt from text has no tech list under a project’s name, and label rows, whatever the model sent', () => {
@@ -1295,6 +1298,7 @@ test('letter: a posting that says little is read with the pages found about it, 
   ];
   const asked = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     asked.push(messages);
     return { json: { isPosting: true, company: '3i', role: 'Internship' } };
   };
@@ -1308,13 +1312,17 @@ test('letter: a posting that says little is read with the pages found about it, 
     /MORE ABOUT THE JOB[^\n]*\n--- Intern, Frankfurt · Frankfurt, Germany \(https:\/\/3i\.wd103/,
   );
   assert.match(more[1].content, /Support in preparing investment proposals/);
-  assert.ok(more[1].content.indexOf('Posting:') < more[1].content.indexOf('MORE ABOUT THE JOB'), 'the posting first');
+  assert.ok(
+    more[1].content.indexOf('<job_posting>') < more[1].content.indexOf('MORE ABOUT THE JOB'),
+    'the posting first',
+  );
   assert.equal(L.relatedBlock(short), '');
 
   // The letter's prompt carries them too, and its rule on employer facts says so.
   const analysis = L.cleanAnalysis({ company: '3i', role: 'Internship' }, short, {});
   const letters = [];
   const write = async (messages, opts) => {
+    messages = flat(messages);
     if (/write job application cover letters/.test(messages[0].content)) letters.push(messages);
     return { json: opts && opts.json && /fact-checker/.test(messages[0].content) ? { unsupported: [] } : good };
   };
@@ -1326,16 +1334,17 @@ test('letter: a posting that says little is read with the pages found about it, 
     analysis,
     today: Date.parse('2025-10-01'),
   });
-  assert.match(letters[0][0].content, /use only what the JOB POSTING and MORE ABOUT THE JOB say/);
-  assert.match(letters[0][1].content, /JOB POSTING:\n[\s\S]*MORE ABOUT THE JOB[\s\S]*CANDIDATE MATERIAL:/);
+  assert.match(letters[0][0].content, /use only what <job_posting> and <more_about_the_job> say/);
+  assert.match(letters[0][1].content, /<job_posting>\n[\s\S]*<more_about_the_job>\n[\s\S]*MORE ABOUT THE JOB/);
   await L.write(write, { profile, kit, cvText: '', posting: short, analysis, today: Date.parse('2025-10-01') });
-  assert.match(letters.at(-1)[0].content, /About the employer, use only what the JOB POSTING says\./);
+  assert.match(letters.at(-1)[0].content, /About the employer and the job, use only what <job_posting> says,/);
   assert.doesNotMatch(letters.at(-1)[1].content, /MORE ABOUT THE JOB/);
 });
 
 test('letter: the web search for a job keeps only pages the search itself returned, never anything about you', async () => {
   let sent = null;
   const search = async (messages, opts) => {
+    messages = flat(messages);
     sent = { messages, opts };
     return {
       json: {

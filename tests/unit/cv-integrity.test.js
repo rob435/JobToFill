@@ -2,7 +2,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const JTF = require('./helpers').load();
+const { load, flat } = require('./helpers');
+const JTF = load();
 const T = require('../../extension/lib/cvtex');
 const L = require('../../extension/lib/letter');
 const profile = JTF.fields.upgradeProfile({
@@ -206,6 +207,7 @@ test('a corrected attempt can cite evidence for this employer and returns only a
   const prompts = [];
   const result = await L.tailor(
     async (msgs) => {
+      msgs = flat(msgs);
       prompts.push(msgs.at(-1).content);
       return { json: prompts.length === 1 ? bad : fixed };
     },
