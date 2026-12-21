@@ -213,4 +213,124 @@ test('Undo ends it: nothing is put back in a form you took back', only, async ()
   await page.close();
 });
 
-void steady;
+/* ---------------------------------------------------- one pass, sure of itself */
+
+const ICIMS = 'jobs/93127/summer-2027-software-engineer-intern/candidate';
+// What each form asks the AI: lists opened once to read what they offer, and once for its answer. `min`: how many
+// controls the run fills, so a run that does nothing isn't steady for it.
+const FORMS = {
+  fill: [
+    ['greenhouse.html', { min: 12 }],
+    ['ashby.html', { min: 12 }],
+    ['lever.html', { min: 6 }],
+    ['greenhouse-remix.html', { min: 10, asked: [/^question_100[78]$/, /^offices$/], turns: 9 }],
+    ['workday-experience.html', { min: 10 }],
+    ['workday-prompts.html', { min: 10, asked: [/^language-/], turns: 5 }],
+    // The site puts in what it read from the CV, wrong, and your answers go over it once.
+    [ICIMS, { min: 8, host: 'globalcampus-acme.icims.com', except: [/\.AddressCountry$/, /\.Major$/] }],
+    ['lib-mui.html', { min: 12, asked: [/^locations$/, /^teams$/] }],
+    ['lib-antd.html', { min: 12, asked: [/^apply_offices$/] }],
+    ['lib-headless.html', { min: 4, asked: [/^headlessui-/] }],
+    ['cv-parse.html', { min: 4 }],
+  ],
+  quick: [
+    ['greenhouse.html', { min: 12 }],
+    ['ashby.html', { min: 12 }],
+    ['workday-experience.html', { min: 10 }],
+    ['lib-mui.html', { min: 12, asked: [/^locations$/, /^teams$/] }],
+  ],
+  auto: [
+    ['greenhouse.html', { min: 12 }],
+    ['ashby.html', { min: 12 }],
+    ['workday-experience.html', { min: 10 }],
+  ],
+};
+
+for (const [mode, forms] of Object.entries(FORMS))
+  for (const [file, { host, min, ...allowed }] of forms)
+    test(`${mode} ${host || file}: every box is answered once, every list opened once`, only, async () => {
+      const { page } = await done(file, mode, host);
+      const churn = await churnOf(page);
+      steady(churn, allowed);
+      const filled = Object.values(churn.controls).filter((c) => c.shown.length || c.opens || c.outlines).length;
+      assert.ok(filled >= min, `${filled} controls filled`);
+      await page.close();
+    });
+
+for (const [format, typed] of [
+  ['MM/dd/yyyy', '11/02/2026'],
+  ['dd/MM/yyyy', '02/11/2026'],
+])
+  test(
+    `a date in a calendar that reads ${format} is the right day, and typed once where the order is yours`,
+    only,
+    async () => {
+      const { page } = await done(`start-date.html?format=${format}`, 'fill');
+      assert.match(await page.textContent('#state'), /2026-11-02/);
+      const { controls } = await churnOf(page);
+      const shown = Object.entries(controls)
+        .find(([name]) => /^start/.test(name))[1]
+        .shown.map((x) => x.value);
+      assert.deepEqual(shown, format === 'MM/dd/yyyy' ? [typed] : ['11/02/2026', typed]);
+      await page.close();
+    },
+  );
+
+test('the page is back where you had it, and stays where you put it meanwhile', only, async () => {
+  const { page } = await done('greenhouse-remix.html', 'fill');
+  await page.waitForFunction(() => globalThis.scrollY === 0, null, { timeout: 3000 });
+  await page.close();
+});
+
+/* ---------------------------------------------------- questions drawn only once they are in view */
+
+const sweep = async (page) =>
+  h.bg(
+    async (tabId) => {
+      await globalThis.JTFBackground.ensureInjected(tabId);
+      const [r] = await globalThis.JTF.api.scripting.executeScript({
+        target: { tabId },
+        func: () => globalThis.__jtf.sweep(),
+      });
+      return r.result;
+    },
+    await h.tabId(page),
+  );
+
+test('questions a page draws as you reach them are drawn without scrolling it', only, async () => {
+  const page = await h.newPage();
+  await page.goto(h.url('lazy-form.html'));
+  assert.equal(await page.$$eval('input', (all) => all.length), 2);
+  assert.deepEqual(await sweep(page), { grew: 4 });
+  assert.deepEqual(await page.$$eval('input', (all) => all.map((el) => el.id)), [
+    'first',
+    'last',
+    'email',
+    'phone',
+    'linkedin',
+    'city',
+  ]);
+  assert.equal(await page.evaluate(() => globalThis.scrolled), 0, 'nothing moved');
+  assert.equal(await page.$$eval('[style*="translate"], [style*="hidden"]', (all) => all.length), 0);
+  await page.close();
+});
+
+test('a placeholder that waits for scrolling is scrolled to, and the page put back', only, async () => {
+  const page = await h.newPage();
+  await page.goto(h.url('lazy-form.html?scroll=1'));
+  await page.evaluate(() => scrollTo(0, 200));
+  assert.deepEqual(await sweep(page), { grew: 5 });
+  assert.ok(await page.$('#postcode'));
+  assert.equal(await page.evaluate(() => scrollY), 200);
+  await page.close();
+});
+
+test('a form that is all there is left alone', only, async () => {
+  const page = await h.newPage();
+  await page.goto(h.url('greenhouse.html'));
+  await sweep(page);
+  const started = Date.now();
+  assert.deepEqual(await sweep(page), { grew: 0 });
+  assert.ok(Date.now() - started < 1000, `${Date.now() - started} ms`);
+  await page.close();
+});

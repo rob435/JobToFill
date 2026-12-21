@@ -1889,8 +1889,8 @@
     let opts = straight ? [] : await openMenu(el, searchable, isDecline);
     // The menu offered options when it opened, though a search may find none later.
     const offered = opts.length > 0;
-    // What it listed then, whole: a list that isn't typed into, with every row in the page (see `listed` below).
-    const whole = !searchable && !virtualScroller(listboxFor(el), opts, el) ? offeredTexts(describeOptions(opts)) : [];
+    // What it listed then, before anything was typed, with every row in the page (see `listed` below).
+    const whole = !virtualScroller(listboxFor(el), opts, el) ? offeredTexts(describeOptions(opts)) : [];
     const multi = isMulti(el);
     // A dropdown button whose menu has a search box of its own (select2, Choices): typing goes there.
     const box = searchable ? el : menuSearchBox(el);
@@ -1920,6 +1920,7 @@
       const { full, narrow } = searchQueries(v);
       const queryMinWait = asyncSuggest ? 900 : 0;
       let sawAny = false;
+      let unheard = 0;
       for (const query of narrow ? [...full, narrow] : full) {
         // A single word is a last resort: when the full spelling already listed options, they were all
         // judged above, and a vaguer query would only invite the wrong pick.
@@ -1958,7 +1959,8 @@
         if (opts.length) sawAny = true;
         idx = pick(yours);
         if (idx >= 0) break;
-        if (!opts.length && !listboxFor(el) && !asyncSuggest) break; // no suggestions at all: not a dropdown
+        // No suggestions at all: not a dropdown (one that asks a server for them gets a second search to show some).
+        if (!opts.length && !listboxFor(el) && (!asyncSuggest || ++unheard > 1)) break;
       }
       // Searchable EEO comboboxes (Rippling, Pinpoint): typing "Decline to answer" filters out "Prefer not to say" /
       // "I do not wish to disclose". Clear the filter and match against unfiltered options (or decline stems).
@@ -2075,7 +2077,7 @@
       if (r.listed && r.listed.length) listed = r.listed;
       if (r.opts.length || r.offered || listboxFor(el)) sawOptions = true;
       if (r.chosen) chosen.push(r.chosen);
-      else if (isInput && !buttonInput(el)) {
+      else if (isInput && !buttonInput(el) && (sawOptions || !searchable || v.many || searchesOnEnter(el))) {
         clearQuery(el);
         // Emptied, a filtering menu lists every option again on its next render, the first one highlighted (Downshift
         // picks that one when the box loses focus): let it render, so it is closed below rather than blurred.
@@ -2766,6 +2768,24 @@
     const gb = inOrder(v, 'en-GB');
     if (us === gb || (text !== us && text !== gb)) return text;
     const [mine, other] = text === us ? ['en-US', 'en-GB'] : ['en-GB', 'en-US'];
+    // A box whose calendar opens with it shows how it reads a date: the real one, typed once, settles it ("11/02/2026"
+    // brings Ashby's to November 2026), with no other date shown on the way.
+    if (isCalendarBox(el)) {
+      const before = openPopups(el.ownerDocument);
+      const shows = () => {
+        const calendar = calendarOf(el, before);
+        return calendar && shownPeriod(calendar);
+      };
+      el.focus({ preventScroll: true });
+      for (let waited = 0; waited < 60 && !shows(); waited += 20) await sleep(20);
+      if (shows()) {
+        typeValue(el, text);
+        await sleep(60);
+        const at = shows();
+        if (at && at.year === v.date.year && at.month === v.date.month) return text;
+        if (at && at.year === v.date.year && at.month === v.date.day) return inOrder(v, other);
+      }
+    }
     const thirteenth = Object.assign({}, v, { date: Object.assign({}, v.date, { day: 13 }) });
     const said = complaint(el);
     const refused = async (order) => {
@@ -3375,6 +3395,18 @@
   /* --------------------------------------------------------- highlight */
 
   const highlighted = [];
+  // How many of the frame's turns (a fill, the AI's answers, a check) are driving the page's fields right now.
+  let driving = 0;
+
+  /** Run `fn`, which goes from field to field: what it focuses on the way keeps its outline (see applyHighlightNow). */
+  async function whileDriving(fn) {
+    driving++;
+    try {
+      return await fn();
+    } finally {
+      driving--;
+    }
+  }
 
   function highlightTarget(el) {
     if (!el) return null;
@@ -3396,9 +3428,15 @@
     target.setAttribute('data-jtf-hl', '1');
     target.style.outline = `2px ${ai ? 'dashed' : 'solid'} ${how === 'check' ? CHECK_HIGHLIGHT : ai ? AI_HIGHLIGHT : HIGHLIGHT}`;
     target.style.outlineOffset = '1px';
-    const clear = () => clearOne(target);
-    target.addEventListener('focus', clear, { once: true });
-    target.addEventListener('mousedown', clear, { once: true });
+    // Gone once the person goes into the box: never for a fill going back to it, which would only draw it again.
+    const clear = (e) => {
+      if (!e.isTrusted || (e.type === 'focus' && driving)) return;
+      target.removeEventListener('focus', clear);
+      target.removeEventListener('mousedown', clear);
+      clearOne(target);
+    };
+    target.addEventListener('focus', clear);
+    target.addEventListener('mousedown', clear);
   }
 
   /** Outline a filled field: solid purple, dashed orange for the AI's answers (`how`: true or 'ai'), red to check. */
@@ -3547,6 +3585,7 @@
     currentValue,
     highlight,
     highlightBatch,
+    whileDriving,
     clearHighlights,
     scrollAndFlash,
     typeValue,

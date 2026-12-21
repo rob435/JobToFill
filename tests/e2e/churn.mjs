@@ -28,7 +28,11 @@ function record() {
     if (el.type === 'radio' || el.type === 'checkbox') return el.checked ? 'ticked' : '';
     if (el.type === 'file') return Array.from(el.files || [], (f) => f.name).join(', ');
     if (el.type === 'password') return el.value ? '•'.repeat(el.value.length) : '';
-    if (el.localName === 'select') return el.selectedOptions[0] ? el.selectedOptions[0].text.trim() : '';
+    if (el.localName === 'select') {
+      const text = el.selectedOptions[0] ? el.selectedOptions[0].text.trim() : '';
+      // "-- Loading --" giving way to "Please select" is a list with no answer yet, not an answer rewritten.
+      return el.value && !/^\W*(please )?(select|choose|pick|loading)\b/i.test(text) ? text : '';
+    }
     if (el.localName === 'button' || el.isContentEditable) return el.textContent.trim();
     return el.value == null ? '' : el.value;
   };
@@ -58,7 +62,7 @@ function record() {
   const entry = (el) => {
     let e = seen.get(el);
     if (!e) {
-      e = { name: nameOf(el), first: shownBy(el), last: shownBy(el), shown: [], opens: 0, focuses: 0, outlines: 0 };
+      e = { name: nameOf(el), first: shownBy(el), last: shownBy(el), shown: [], opened: [], focuses: 0, outlines: 0 };
       e.open = el.getAttribute('aria-expanded') === 'true';
       e.lit = el.hasAttribute('data-jtf-hl');
       e.beside = searches(el) ? [{ at: 0, text: widgetText(el) }] : null;
@@ -84,12 +88,12 @@ function record() {
           e.shown.push({ at: at(), value: now.slice(0, 80) });
           e.last = now;
         }
-        if (e.beside && (e.shown.length || e.opens)) {
+        if (e.beside && (e.shown.length || e.opened.length)) {
           const text = widgetText(el);
           if (text !== e.beside[e.beside.length - 1].text) e.beside.push({ at: at(), text });
         }
         const open = el.getAttribute('aria-expanded') === 'true';
-        if (open && !e.open) e.opens++;
+        if (open && !e.open) e.opened.push(at());
         e.open = open;
       }
       // Outlines go round what the person sees: the control, a tick box's words, an upload's row.
@@ -106,13 +110,21 @@ function record() {
     const el = ev.composedPath()[0];
     if (el && el.matches && el.matches(CONTROLS)) entry(el).focuses++;
   });
-  // The page itself, or a pane of the form, moving: not a menu's own list.
+  // The page itself, or a pane of the form, moving: not a menu's own list. `turns`: times it went back the way it came.
   let scrolls = 0;
+  let turns = 0;
+  let tops = new Map();
   document.addEventListener(
     'scroll',
     (ev) => {
       const el = ev.target;
-      if (el === document || (el.querySelectorAll && el.querySelectorAll(CONTROLS).length > 1)) scrolls++;
+      if (el !== document && !(el.querySelectorAll && el.querySelectorAll(CONTROLS).length > 1)) return;
+      scrolls++;
+      const top = Math.round(el === document ? globalThis.scrollY : el.scrollTop);
+      const was = tops.get(el) || { top: 0, way: 0 };
+      const way = Math.sign(top - was.top);
+      if (way && was.way && way !== was.way) turns++;
+      tops.set(el, { top, way: way || was.way });
     },
     true,
   );
@@ -122,9 +134,14 @@ function record() {
   globalThis.__churn = {
     reset() {
       seen.clear();
-      scrolls = 0;
+      scrolls = turns = 0;
+      tops = new Map();
     },
-    read: () => ({ scrolls, controls: Array.from(seen.values(), ({ open, lit, ...e }) => ({ ...e, open, lit })) }),
+    read: () => ({
+      scrolls,
+      turns,
+      controls: Array.from(seen.values(), ({ open, lit, ...e }) => ({ ...e, open, lit })),
+    }),
   };
 }
 
@@ -172,35 +189,55 @@ function rewritesOf(c) {
 /**
  * What the recorder saw. Each control that changed: `shown` (every value it showed, in order), `rewrites` (times a
  * finished answer was changed or emptied, not counting letters typed on the way to one, or a search's words giving way
- * to its pick), `opens`, `focuses` and `outlines` (times its outline was drawn or taken away; one is a fill). Totals
+ * to its pick), `opens` (when: `opened`), `focuses` and `outlines` (times its outline was drawn or taken away; one is a fill). Totals
  * beside them.
  */
 export async function churnOf(page) {
-  const { scrolls, controls } = await page.evaluate(() => globalThis.__churn.read());
-  const out = { scrolls, rewrites: 0, reopens: 0, refocuses: 0, flicker: 0, controls: {} };
+  // The form may be in a frame of its own (iCIMS): what every frame saw, together.
+  const seen = await Promise.all(
+    page.frames().map((f) => f.evaluate(() => globalThis.__churn && globalThis.__churn.read()).catch(() => null)),
+  );
+  const frames = seen.filter(Boolean);
+  const [scrolls, turns] = ['scrolls', 'turns'].map((k) => frames.reduce((n, f) => n + f[k], 0));
+  const controls = frames.flatMap((f) => f.controls);
+  const out = { scrolls, turns, rewrites: 0, reopens: 0, refocuses: 0, flicker: 0, controls: {} };
   for (const c of controls) {
-    if (!c.shown.length && !c.opens && !c.outlines && c.focuses < 2) continue;
+    const opens = c.opened.length;
+    if (!c.shown.length && !opens && !c.outlines && c.focuses < 2) continue;
     const rewrites = rewritesOf(c);
     const name = out.controls[c.name] ? `${c.name} (${Object.keys(out.controls).length})` : c.name;
-    out.controls[name] = { shown: c.shown, rewrites, opens: c.opens, focuses: c.focuses, outlines: c.outlines };
+    out.controls[name] = {
+      shown: c.shown,
+      rewrites,
+      opens,
+      opened: c.opened,
+      focuses: c.focuses,
+      outlines: c.outlines,
+    };
     out.rewrites += rewrites;
-    out.reopens += Math.max(0, c.opens - 1);
+    out.reopens += Math.max(0, opens - 1);
     out.refocuses += Math.max(0, c.focuses - 1);
     out.flicker += Math.max(0, c.outlines - 1);
   }
   return out;
 }
 
-/** Nothing the fill did was done again: no answer rewritten, no list opened twice, no outline redrawn. */
-export function steady(churn, { except = [], scrolls = 0 } = {}) {
+/**
+ * Nothing the run did was done again: no answer rewritten, no list opened twice, no outline redrawn. A list the AI
+ * answers (`asked`) is opened once to read what it offers and once for the answer that comes back. The page goes down
+ * the form and back to where it was, for the fill and again for the AI's answers (3 `turns`; more on a form a menu near
+ * its end makes longer while it is open, which jumps back as it closes).
+ */
+export function steady(churn, { except = [], asked = [], turns = 3 } = {}) {
+  const is = (res, name) => res.some((re) => re.test(name));
   const busy = Object.entries(churn.controls)
-    .filter(([name]) => !except.some((re) => re.test(name)))
-    .filter(([, c]) => c.rewrites || c.opens > 1 || c.outlines > 1)
+    .filter(([name]) => !is(except, name))
+    .filter(([name, c]) => c.rewrites || c.opens > (is(asked, name) ? 2 : 1) || c.outlines > 1)
     .map(
       ([name, c]) =>
-        `${name}: ${c.rewrites} rewrites, ${c.opens} opens, ${c.outlines} outline changes ` +
+        `${name}: ${c.rewrites} rewrites, opened at ${c.opened.join(', ') || 'no time'}, ${c.outlines} outline changes ` +
         c.shown.map((s) => `${s.at}ms “${s.value.slice(0, 24)}”`).join(' → '),
     );
   assert.deepEqual(busy, [], 'every field is answered once and left alone');
-  assert.ok(churn.scrolls <= scrolls, `the page scrolled ${churn.scrolls} times`);
+  assert.ok(churn.turns <= turns, `the page scrolled back and forth: it turned ${churn.turns} times`);
 }

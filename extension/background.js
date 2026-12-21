@@ -2311,6 +2311,8 @@ async function quickFill(tabId, letterId, options) {
     expectedLetter: letterId,
     consents: true,
     replace,
+    // Everything else only where it is still empty, whatever Overwrite says: the first fill has written it.
+    keep: true,
     ai: !busy,
     aiToast: true,
     announce,
@@ -2553,6 +2555,7 @@ const LEFT_WHY = {
   waiting: 'JobToFill wrote it the way the page asks, but the page still says so: check it',
   optin: 'an opt-in (talent pool, keeping your data, marketing): always yours',
   grade: 'grades are never converted from one system to another: write it as the form asks',
+  nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
   emptied: 'JobToFill filled it, and the page keeps emptying it: type it in yourself',
   noai: 'yours to answer: no AI answers questions here (Settings › Cover letters & AI)',
@@ -2597,6 +2600,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
   };
   noteSkipped(aiRuns.get(tabId));
   let fixed = 0;
+  let stands = null;
   for (let round = 0; round < CHECK_ROUNDS; round++) {
     if (run && run.controller.signal.aborted) break;
     const frames = await look(true, refused && round === 0);
@@ -2611,7 +2615,11 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
     const key = (it) => `${it.frameId}|${it.question}|${it.message}|${it.value}`;
     const toAi = ai ? items.filter((it) => it.fix === 'ai' && it.ai && !asked.has(key(it))) : [];
     const filling = fills.length && fill && round === 0;
-    if (!filling && !toAi.length && !rewrote) break;
+    if (!filling && !toAi.length && !rewrote) {
+      // Nothing was done about it, so there is nothing to look at again: this is how the page stands.
+      stands = frames;
+      break;
+    }
     if (filling) {
       if (run) reportRun(tabId, run, { stage: 'fixing', message: 'putting in what your profile answers…' });
       const r = await fill().catch(() => null);
@@ -2636,7 +2644,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
       if (run) run.ai += (out && out.filled) || 0;
     }
   }
-  const frames = await look(false, false);
+  const frames = stands || (await look(false, false));
   const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
   const errors = [...new Set(frames.flatMap((f) => f.errors || []))];
   const said = (it) => reasons.get(keyOf(it.question || '')) || reasons.get(keyOf((it.ai && it.ai.question) || ''));

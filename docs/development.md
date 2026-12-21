@@ -65,6 +65,7 @@ extension/
     dom.js             finds controls (incl. shadow DOM), labels, radio groups
     fill.js            sets values the way frameworks notice, custom dropdowns, files and upload tiles, undo
     account.js         sign-in / sign-up / code pages: what blocks the submit, CAPTCHAs, the allowed clicks
+    keep.js            what a fill put in, watched for a while and put back when the page empties it
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     snapshot.js        "Save a snapshot for a bug report": the frame's form with your details taken out, and a trace
@@ -220,3 +221,15 @@ node scripts/pagemap.mjs <page> --max-chars 8000 --wait 3000 --headed
 ```
 
 It runs the real extension in Chromium, as the end-to-end tests do, with their test profile, and never clicks or submits anything (`--fill` fills the way the Fill button does). A map says what is picked in a field, never what is typed in it, and not which answer an equal-opportunity question has; `--values redacted` also turns your details into placeholders everywhere, as snapshots do, and `--values full` shows what is typed too (for test profiles). Passwords, file names and hidden inputs' values are never on a map. Bug-report snapshots carry the redacted map as `pageMap` in their `jtf-trace` JSON. The popup’s _Page map_ shows the same map in `map/map.html?tab=<id>` (made with `values: 'state'`, budget 60,000 characters). Clicking a line sends `jtf:pagemap-reveal` (`{ tabId, frameId, ref }`), which brings the tab forward and calls `__jtf.pageMapReveal(localRef)` in that frame to scroll the element to the middle and outline it for two seconds. _Copy for an AI chat_ and _Save as text_ use `values: 'redacted'`, whose text the background also clears of the site’s saved logins. The page map's walker (`content/pagemap.js`) goes into a page only when a map is asked for (the background's `jtf:pagemap` message), never with a fill.
+
+### Watching a fill for fidgeting
+
+`scripts/churn.mjs` presses one of the popup's three buttons on a fixture (or a live page) with a recorder in the page, and prints what a person watching would have seen: each answer rewritten, each list opened again, each time the focus came back and an outline was redrawn, how often the page scrolled and turned back, and how long it took. Nought is the aim; a list the AI answers is opened twice, once to read what it offers and once for the answer.
+
+```bash
+node scripts/churn.mjs greenhouse.html ashby.html          # Fill this page
+node scripts/churn.mjs quick workday-prompts.html          # Fill + letter & CV
+node scripts/churn.mjs auto workday-steps.html --json      # Apply for me, every change with its time
+```
+
+`tests/e2e/steady.test.mjs` holds a spread of fixtures to it (`steady()` in `tests/e2e/churn.mjs`), and tests that what went in stays in with `late-parser.html`, a site that reads the CV long after the fill (`?late=6000`), once or again and again (`&wipes=9`).

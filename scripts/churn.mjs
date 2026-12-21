@@ -81,7 +81,8 @@ try {
     const [, host, at] = /^([\w-]+(?:\.[\w-]+)*\.[a-z]{2,3})\/(.+)$/.exec(file) || [];
     const page = host ? await openRecorded(h, at, host) : await openRecorded(h, file);
     await new Promise((r) => setTimeout(r, 400));
-    await page.evaluate(() => globalThis.__churn.reset());
+    for (const f of page.frames())
+      await f.evaluate(() => globalThis.__churn && globalThis.__churn.reset()).catch(() => {});
     const started = Date.now();
     const said = await run(h, page);
     const ms = Date.now() - started;
@@ -90,10 +91,10 @@ try {
     const churn = await churnOf(page);
     if (json) console.log(JSON.stringify({ mode, file, ms, ...churn }));
     else {
-      const { rewrites, reopens, refocuses, flicker, scrolls } = churn;
+      const { rewrites, reopens, refocuses, flicker, scrolls, turns } = churn;
       console.log(`\n${mode} ${file}: ${ms} ms, ${said ? `${said.state}: ${said.message}` : 'never finished'}`);
       console.log(
-        `  rewrites ${rewrites}, reopens ${reopens}, refocuses ${refocuses}, outlines ${flicker}, scrolls ${scrolls}`,
+        `  rewrites ${rewrites}, reopens ${reopens}, refocuses ${refocuses}, outlines ${flicker}, scrolls ${scrolls} (${turns} back)`,
       );
       for (const [name, c] of Object.entries(churn.controls))
         if (c.rewrites || c.opens > 1 || c.outlines > 1 || c.focuses > 1)
