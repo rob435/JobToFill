@@ -214,13 +214,31 @@ test('grade: letters, judge means, and cost from either usage shape', async () =
     { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, prompt_tokens_details: { cached_tokens: 500_000 } },
     'deepseek/deepseek-v4.1-flash',
   );
-  assert.equal(flash.cost.toFixed(4), (0.15 + 0.003 + 1.2).toFixed(4));
+  assert.equal(flash.cost.toFixed(4), (0.065 + 0.001 + 0.59).toFixed(4));
   const opus = P.callCost(
-    { input_tokens: 1000, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 0, output_tokens: 2000 },
-    'claude-opus-5-5',
+    { input_tokens: 1000, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 400, output_tokens: 2000 },
+    'claude-opus-5-6',
   );
-  assert.equal(opus.cost.toFixed(6), ((1000 * 4 + 10_000 * 0.2 + 2000 * 20) / 1e6).toFixed(6));
-  assert.equal(P.callCost({ prompt_tokens: 10 }, 'deepseek-chat').cost, null, 'no price: unknown, not zero');
+  assert.equal(opus.cost.toFixed(6), ((1000 * 4 + 10_000 * 0.2 + 400 * 5 + 2000 * 20) / 1e6).toFixed(6));
+  const long = P.callCost({ input_tokens: 200_000, output_tokens: 1000 }, 'claude-haiku-5-5');
+  assert.equal(long.cost.toFixed(6), ((200_000 * 0.5 + 1000 * 2.5) / 1e6).toFixed(6), 'Haiku’s dearer long prompts');
+  assert.equal(P.callCost({ prompt_tokens: 10 }, 'some-model').cost, null, 'no price: unknown, not zero');
+  for (const model of ['claude-sonnet-5-6', 'anthropic/claude-fable-5.2', 'deepseek-flash', 'deepseek-v4-pro'])
+    assert.ok(P.priceOf(model), `${model} has a price`);
+  // Thinking and cached tokens, from ai.js's own shape, OpenAI's and Anthropic's.
+  assert.deepEqual(
+    P.tokens({
+      prompt_tokens: 1000,
+      cached_tokens: 600,
+      written_tokens: 100,
+      completion_tokens: 50,
+      thinking_tokens: 20,
+    }),
+    { input: 300, cacheRead: 600, cacheWrite: 100, output: 50, thinking: 20 },
+  );
+  const openai = { prompt_tokens: 9, completion_tokens: 8, completion_tokens_details: { reasoning_tokens: 5 } };
+  assert.equal(P.tokens(openai).thinking, 5);
+  assert.equal(P.tokens({ output_tokens: 8, output_tokens_details: { thinking_tokens: 6 } }).thinking, 6);
   const cost = G.aggregateCost([
     { calls: [{ cost: 0.5 }, { cost: null }], ms: 1000 },
     { calls: [{ cost: 0.25 }], ms: 3000 },
@@ -229,6 +247,44 @@ test('grade: letters, judge means, and cost from either usage shape', async () =
 });
 
 /* ------------------------------------------------------------- the runner */
+
+test('runner: --effort asks every call to think that hard, and what each thought and cached is kept', async () => {
+  const { runEval } = await import('../eval/run.mjs');
+  const { fakeChat } = await import('../eval/fake.mjs');
+  const { formatScoreboard, scoreboardRows } = await import('../eval/scoreboard.mjs');
+  const out = tmp();
+  const oracle = fakeChat('oracle', { forms: answersData.forms });
+  const asked = [];
+  const usage = {
+    prompt_tokens: 1000,
+    cached_tokens: 750,
+    written_tokens: 0,
+    completion_tokens: 200,
+    thinking_tokens: 50,
+  };
+  const chat = async (messages, options) => {
+    asked.push(options);
+    if (options.onProgress) options.onProgress({ stage: 'thinking', chars: 0 });
+    return { ...(await oracle(messages, options)), usage };
+  };
+  const o = { suite: 'answers', cases: 1, chat, model: 'claude-sonnet-5-6', out, log: quiet };
+  await assert.rejects(runEval({ ...o, effort: 'hard' }), /--effort is low, medium or high/);
+  const own = await runEval(o);
+  assert.equal(own.summary.run.effort, null);
+  asked.length = 0;
+  const run = await runEval({ ...o, effort: 'high' });
+  assert.ok(asked.length && asked.every((x) => x.effort === 'high' && x.reasoning === undefined));
+  assert.match(run.dir, /claude-sonnet-5-6-high$/);
+  const { cost } = run.summary.suites.answers;
+  assert.deepEqual(cost.efforts, { high: asked.length });
+  assert.deepEqual([cost.tokens.cacheRead, cost.tokens.thinking], [750 * asked.length, 50 * asked.length]);
+  assert.equal(run.results.cases[0].calls[0].effort, 'high');
+  assert.match(formatScoreboard(scoreboardRows([run])), /claude-sonnet-5-6 \(high\).* 75% +25% /);
+  // Replayed, it asks the same way.
+  const again = await runEval({ replay: run.dir, out, log: quiet });
+  assert.deepEqual(again.summary.suites, run.summary.suites);
+  assert.equal(again.summary.run.effort, 'high');
+});
 
 test('runner: two forms and a letter recorded with a scripted model, then replayed to the same results', async () => {
   const { runEval } = await import('../eval/run.mjs');
@@ -327,14 +383,14 @@ test('runner: a missing key fails fast and names the variable', async () => {
   assert.throws(() => providerConfig(JTF, { provider: 'acme' }, {}), /Unknown provider/);
   const c = providerConfig(
     JTF,
-    { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' },
+    { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.6' },
     { OPENROUTER_API_KEY: 'sk-or-1' },
   );
-  assert.deepEqual(c, { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', baseUrl: '', apiKey: 'sk-or-1' });
-  // --fast measures Claude Opus's fast mode, so it refuses a model without one rather than quietly run without it.
+  assert.deepEqual(c, { provider: 'openrouter', model: 'anthropic/claude-sonnet-5.6', baseUrl: '', apiKey: 'sk-or-1' });
+  // --fast measures Claude's fast mode, so it refuses a model without one rather than quietly run without it.
   const env = { ANTHROPIC_API_KEY: 'sk-ant-1' };
   assert.throws(
-    () => providerConfig(JTF, { provider: 'anthropic', model: 'claude-sonnet-5-5', fast: true }, env),
+    () => providerConfig(JTF, { provider: 'anthropic', model: 'claude-opus-5-6', fast: true }, env),
     /--fast/,
   );
   assert.equal(providerConfig(JTF, { provider: 'anthropic', model: 'claude-opus-5-5', fast: true }, env).fast, true);
@@ -395,6 +451,8 @@ test('judge: cached rubric and posting, structured output, refusals and cut-off 
     },
     { stop_reason: 'refusal', stop_details: { type: 'refusal', category: null }, content: [] },
     { stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"supp' }] },
+    // Never fitted the schema: asked once more.
+    { stop_reason: 'schema_enforcement_failed', content: [{ type: 'text', text: '{"supported": "yes"' }] },
     { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"supported": true}' }] },
   ];
   const client = {
@@ -402,7 +460,7 @@ test('judge: cached rubric and posting, structured output, refusals and cut-off 
       create: async (req) => {
         sent.push(req);
         return {
-          model: 'claude-opus-5-5',
+          model: 'claude-opus-5-6',
           usage: {
             input_tokens: 300,
             cache_read_input_tokens: 2000,
@@ -439,15 +497,16 @@ test('judge: cached rubric and posting, structured output, refusals and cut-off 
     jobs: () => job,
     concurrency: 1,
   });
-  assert.equal(sent.length, 4, 'two essays, one letter, one more essay; “London” is too short to judge');
+  assert.equal(sent.length, 5, 'two essays, one letter, one more essay (twice); “London” is too short to judge');
+  assert.ok(Math.abs(grades[3].cost - 2 * grades[0].cost) < 1e-12, 'both tries are paid for');
   const req = sent[0];
-  assert.equal(req.model, 'claude-opus-5-5');
+  assert.equal(req.model, 'claude-opus-5-6');
   assert.deepEqual(req.thinking, { type: 'adaptive' });
   assert.equal(req.output_config.effort, 'high');
   assert.equal(req.output_config.format.type, 'json_schema');
   assert.equal(req.output_config.format.schema.additionalProperties, false);
   assert.ok(!('temperature' in req));
-  assert.equal(req.max_tokens, 16000);
+  assert.equal(req.max_tokens, 20000);
   assert.deepEqual(req.system[0].cache_control, { type: 'ephemeral' });
   assert.match(req.system[0].text, /CANDIDATE MATERIAL:\nName: Alex Morgan/);
   assert.deepEqual(req.messages[0].content[0].cache_control, { type: 'ephemeral' }, 'the posting is cached');
@@ -489,7 +548,7 @@ test('judge: a run judged through the runner keeps the grades and their cost apa
   const client = {
     messages: {
       create: async (req) => ({
-        model: 'claude-opus-5-5',
+        model: 'claude-opus-5-6',
         stop_reason: 'end_turn',
         usage: { input_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 100 },
         content: [

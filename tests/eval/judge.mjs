@@ -3,13 +3,15 @@
 // call, so they sit in the system prompt behind a cache breakpoint; the posting comes next (cached across one
 // form's answers, which are judged one after another); the piece being graded comes last.
 //
-// Needs ANTHROPIC_API_KEY (the SDK reads it). Grades a refusal, a cut-off reply or an unreadable one as unavailable.
+// Needs ANTHROPIC_API_KEY (the SDK reads it), of an organisation that lets Anthropic keep data for 30 days, as Opus 5.6
+// requires. A refusal, a cut-off reply or one that never fitted the schema is unavailable, not a grade.
 import Anthropic from '@anthropic-ai/sdk';
 import { createHash } from 'node:crypto';
 import { callCost } from './prices.mjs';
 
-export const JUDGE_MODEL = 'claude-opus-5-5';
-const MAX_TOKENS = 16000;
+export const JUDGE_MODEL = 'claude-opus-5-6';
+// For the thinking and the grade; over about 21,000 the SDK wants a stream.
+const MAX_TOKENS = 20000;
 const POSTING_MAX = 9000;
 // Written answers shorter than this are facts ("London", "Python"), not writing to judge.
 const MIN_WORDS = 8;
@@ -116,21 +118,29 @@ function valid(parsed, schema) {
   });
 }
 
-/** One judge call. Returns { status: ok | refusal | max_tokens | invalid, scores…, usage, cost, ms }. */
+/** One grade. Returns { status: ok | refusal | max_tokens | invalid, scores…, usage, cost, ms }. */
 export async function judgeOne(client, request) {
   const started = performance.now();
-  const msg = await client.messages.create(request);
+  let msg = await client.messages.create(request);
+  let cost = callCost(msg.usage, JUDGE_MODEL).cost;
+  // The reply never fitted the schema, which the next one usually does.
+  if (msg.stop_reason === 'schema_enforcement_failed') {
+    msg = await client.messages.create(request);
+    cost += callCost(msg.usage, JUDGE_MODEL).cost;
+  }
   const base = {
     model: msg.model,
     stopReason: msg.stop_reason,
     usage: msg.usage,
-    cost: callCost(msg.usage, JUDGE_MODEL).cost,
+    cost,
     ms: Math.round(performance.now() - started),
   };
   if (msg.stop_reason === 'refusal')
     return { ...base, status: 'refusal', category: (msg.stop_details && msg.stop_details.category) || null };
   if (msg.stop_reason === 'max_tokens') return { ...base, status: 'max_tokens' };
-  const block = (msg.content || []).find((b) => b.type === 'text');
+  if (msg.stop_reason === 'schema_enforcement_failed') return { ...base, status: 'invalid' };
+  // The JSON is the last text: what comes before it is said on the way.
+  const block = (msg.content || []).filter((b) => b.type === 'text').pop();
   let parsed = null;
   try {
     parsed = JSON.parse(block ? block.text : '');

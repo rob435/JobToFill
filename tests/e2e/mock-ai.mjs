@@ -12,6 +12,46 @@ const norm = (s) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
+/** A message's text: a string, or parts that join with nothing between. */
+const textOf = (content) =>
+  Array.isArray(content)
+    ? content.map((p) => (typeof p === 'string' ? p : p.text || '')).join('')
+    : String(content || '');
+
+/** The questions an answers prompt ends with. */
+function questionsIn(prompt) {
+  try {
+    return JSON.parse((String(prompt).split('QUESTIONS:\n')[1] || '[]').trim());
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A reply in the shape its schema asks for, as a provider that holds the model to one returns it: every key there (null,
+ * [] or '' where the model has nothing), none besides, and a bare string as the `text` of an object that has one.
+ */
+export function shaped(value, schema) {
+  if (!schema) return value;
+  if (schema.anyOf) {
+    const type = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    const fits = schema.anyOf.find((s) => s.type === type) || schema.anyOf.find((s) => s.type !== 'null');
+    return value == null && schema.anyOf.some((s) => s.type === 'null') ? null : shaped(value, fits);
+  }
+  const types = [].concat(schema.type);
+  if (value == null && types.includes('null')) return null;
+  if (types.includes('object')) {
+    const from = typeof value === 'string' && schema.properties.text ? { text: value } : value || {};
+    return Object.fromEntries(Object.entries(schema.properties).map(([k, s]) => [k, shaped(from[k], s)]));
+  }
+  if (types.includes('array')) return (Array.isArray(value) ? value : []).map((v) => shaped(v, schema.items));
+  if (schema.enum) return schema.enum.includes(value) ? value : schema.enum[0];
+  if (types.includes('string')) return value == null ? '' : String(value);
+  if (types.includes('boolean')) return !!value;
+  if (types.includes('number') || types.includes('integer')) return Number(value) || 0;
+  return value;
+}
+
 /** The kind of request, by its system prompt. */
 export function kindOf(system) {
   if (/answer job application form questions/.test(system)) return 'answers';
@@ -30,7 +70,10 @@ const PLACEHOLDER = /^(select|choose|please select|pick|--|—|-$|none selected|
 
 /** The candidate the material describes: what the answers draw on. */
 function candidateOf(prompt) {
-  const material = (String(prompt).split('CANDIDATE MATERIAL:')[1] || '').split(/\n[A-Z][A-Z ()’'-]{6,}:\n/)[0];
+  const marked = /<candidate_material>\n([\s\S]*?)\n<\/candidate_material>/.exec(prompt);
+  const material = marked
+    ? marked[1]
+    : (String(prompt).split('CANDIDATE MATERIAL:')[1] || '').split(/\n[A-Z][A-Z ()’'-]{6,}:\n/)[0];
   const skills = (material.match(/Skills?:\s*([^\n]+)/i) || [])[1] || 'Python, SQL';
   const email = (material.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [])[0] || 'ada@example.com';
   const phone = (material.match(/\+?\d[\d ()-]{7,}\d/) || [])[0] || '+1 415 555 0100';
@@ -167,18 +210,11 @@ function shortText(q, cand) {
   return 'Yes';
 }
 
-/** The answers to one batch of questions, as the model would reply. */
-export function answerQuestions(prompt, { skipEssays = false, terse = false } = {}) {
-  const json = (String(prompt).split('QUESTIONS:\n')[1] || '[]').trim();
-  let questions;
-  try {
-    questions = JSON.parse(json);
-  } catch {
-    questions = [];
-  }
+/** The answers to one batch of questions, as the model would reply; `system`: the system prompt, with the material. */
+export function answerQuestions(prompt, { skipEssays = false, terse = false, system = '' } = {}) {
   const employer = field(prompt, 'Employer');
-  const cand = candidateOf(prompt);
-  return questions.map((q) => {
+  const cand = candidateOf(`${system}\n${prompt}`);
+  return questionsIn(prompt).map((q) => {
     const fixing = q.pageError || '';
     if (q.type === 'choice' || (q.options && q.type !== 'multi')) {
       const pick = pickOption(q.question, q.options, q.profileValue);
@@ -209,6 +245,33 @@ export function answerQuestions(prompt, { skipEssays = false, terse = false } = 
     }
     return { id: q.id, answer: fit(shortText(q, cand), q.limit), basis: 'material' };
   });
+}
+
+/**
+ * Sends a reply as the provider would: in the schema's shape when it was given one, streamed when it was asked to be,
+ * with a stop half-way until `half` settles.
+ */
+export async function send(res, asked, reply, { half } = {}) {
+  const { json_schema: held } = asked.response_format || {};
+  // A question left alone: a schema has one place for whether and why, `skip`.
+  if (held && reply.answers)
+    reply = { answers: reply.answers.map((a) => (a.skip ? { id: a.id, answer: null, skip: a.reason } : a)) };
+  const content = JSON.stringify(held ? shaped(reply, held.schema) : reply);
+  const usage = { prompt_tokens: 10, completion_tokens: 10, cost: 0.0001 };
+  if (!asked.stream) {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    const choices = [{ message: { content }, finish_reason: 'stop' }];
+    return res.end(JSON.stringify({ model: 'mock', choices, usage }));
+  }
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  const chunk = (data) => res.write(`data: ${JSON.stringify({ model: 'mock', ...data })}\n\n`);
+  const pieces = content.match(/[\s\S]{1,40}/g) || [];
+  for (const [i, text] of pieces.entries()) {
+    if (half && i === Math.ceil(pieces.length / 2)) await half;
+    chunk({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] });
+  }
+  chunk({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage });
+  res.end('data: [DONE]\n\n');
 }
 
 const firstLine = (text, name) => field(text, name).trim();
@@ -296,8 +359,8 @@ export function mockAi({
         json = {};
       }
       const messages = json.messages || [];
-      const system = (messages[0] && messages[0].content) || '';
-      const users = messages.filter((m) => m.role === 'user').map((m) => String(m.content || ''));
+      const system = textOf(messages[0] && messages[0].content);
+      const users = messages.filter((m) => m.role === 'user').map((m) => textOf(m.content));
       const kind = kindOf(system);
       calls.push({ path: req.url, kind, json });
       if (req.url.endsWith('/models')) {
@@ -339,16 +402,9 @@ export function mockAi({
       else if (kind === 'same-job') reply = { same: true, confidence: 0.9, reason: 'same title' };
       else if (kind === 'eligibility') reply = { issues: [] };
       else if (kind === 'cv') reply = cvError ? CV_WITH_ERROR : TAILORED_CV;
-      else if (kind === 'answers') reply = { answers: answerQuestions(first, { skipEssays, terse }) };
+      else if (kind === 'answers') reply = { answers: answerQuestions(first, { skipEssays, terse, system }) };
       else reply = { ok: true };
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          model: 'mock',
-          choices: [{ message: { content: JSON.stringify(reply) }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.0001 },
-        }),
-      );
+      send(res, json, reply);
     });
   });
   return new Promise((resolve) =>
@@ -365,14 +421,7 @@ export function mockAi({
         asked: () =>
           calls
             .filter((c) => c.kind === 'answers')
-            .flatMap((c) => {
-              const user = (c.json.messages || []).find((m) => m.role === 'user');
-              try {
-                return JSON.parse(String(user.content).split('QUESTIONS:\n')[1]);
-              } catch {
-                return [];
-              }
-            }),
+            .flatMap((c) => questionsIn(textOf((c.json.messages || []).find((m) => m.role === 'user')?.content))),
         // The browser keeps its connections open: they are dropped, or close() would wait for them for ever.
         close: () =>
           new Promise((r) => {

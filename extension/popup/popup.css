@@ -488,6 +488,10 @@ footer {
     animation: none;
   }
 }
+.ai-doing {
+  min-height: 1.5em;
+  font-variant-numeric: tabular-nums;
+}
 .ai-list {
   list-style: none;
   margin: 0;

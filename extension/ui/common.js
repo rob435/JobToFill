@@ -29,7 +29,7 @@ const ANOTHER = '\u0000another';
 
 /**
  * The model chooser of the AI settings and the letter studio: the provider's suggested models in a list, with a line
- * on what the chosen one is good for ("Claude Haiku 5.5: fast and the cheapest…"), and "Another model…" for any id
+ * on what the chosen one is good for ("Fast and the cheapest, …"), and "Another model…" for any id
  * the provider offers, typed with the provider's own list (`list(provider)` → ids, fetched when the box is first
  * used). A provider without suggestions ("Other") just gets the box. `onChange(id)` follows every choice.
  * Returns { parts (the elements, for a .field), set(provider, model), value }.

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { PROFILE, SF_HOST, launch, until } from './harness.mjs';
-import { TAILORED_CV as CV } from './mock-ai.mjs';
+import { TAILORED_CV as CV, send } from './mock-ai.mjs';
 
 const CV_LINES = [
   'Ada Lovelace',
@@ -36,8 +36,8 @@ function mockAi() {
   const calls = [];
   // Set `fail.status` to answer every request with that HTTP error instead.
   const fail = { status: 0 };
-  // Set `gate.letter` to a promise to hold the cover letter's reply until it settles.
-  const gate = { letter: null };
+  // Set `gate.letter` to a promise to hold the cover letter's reply until it settles, or `gate.half` to hold it half-way.
+  const gate = { letter: null, half: null };
   // Set `judge.posting` to false to have the model call the posting no job description.
   const judge = { posting: true };
   let drafts = 0;
@@ -71,14 +71,7 @@ function mockAi() {
         reply = { same: true, confidence: 0.9, reason: 'same title' };
       else if (/tailor a candidate’s CV/.test(system)) reply = CV;
       else reply = { ok: true };
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          model: 'mock',
-          choices: [{ message: { content: JSON.stringify(reply) }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.0001 },
-        }),
-      );
+      send(res, json, reply, { half: /write job application cover letters/.test(system) && gate.half });
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, calls, fail, gate, judge })));
@@ -418,6 +411,38 @@ test('studio: a rejected key is explained, and Try again carries on once it work
   await apply.close();
 });
 
+test('studio: while the letter is written, a line says what the model is doing and how far it is', async () => {
+  let release;
+  ai.gate.half = new Promise((resolve) => (release = resolve));
+  // Streamed, as OpenRouter's replies are: the client knows it by its address.
+  const at = `http://127.0.0.1:${ai.server.address().port}`;
+  const use = (baseUrl) => h.bg((url) => globalThis.JTF.store.saveAiSettings({ baseUrl: url }), baseUrl);
+  await use(`${at}/openrouter.ai`);
+  const apply = await h.open('letters/apply.html?doing=now');
+  const studio = await h.extPage(`studio/studio.html?tab=${await h.tabId(apply)}`);
+  const line = () => studio.call(() => document.querySelector('#doing').textContent);
+  try {
+    await until(studio.call, () => !!document.querySelector('#previous'), null, 30000);
+    await studio.call(() =>
+      [...document.querySelectorAll('#previous button')].find((b) => b.textContent === 'Write a new one').click(),
+    );
+    await until(async () => /^mock is writing: [\d,]+ characters so far$/.test(await line()), null, null, 30000);
+    assert.equal(await studio.call(() => document.querySelector('#editor').hidden), true, 'half a letter is no letter');
+    release();
+    await until(studio.call, () => !document.querySelector('#editor').hidden, null, 30000);
+    assert.match(await studio.call(() => document.querySelector('#body').value), /40,000 trades/);
+    await until(async () => (await line()) === '', null, null, 5000);
+    const asked = ai.calls.filter((c) => /^\/openrouter/.test(c.path));
+    assert.ok(asked.length && asked.every((c) => c.json.stream), 'streamed');
+  } finally {
+    ai.gate.half = null;
+    release();
+    await use(`${at}/v1`);
+    await studio.close();
+    await apply.close();
+  }
+});
+
 test('studio: the CV can be tailored while the letter is still being written, and is saved with it', async () => {
   let release;
   ai.gate.letter = new Promise((resolve) => (release = resolve));
@@ -569,7 +594,7 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
           choices: Array.from(choice.options, (o) => o.textContent),
           typed: box.hidden ? null : box.value,
           note: box.closest('label').querySelector('.model-note').textContent,
-          saved: document.querySelector('[name=ai-key]').closest('label').querySelector('small.muted').textContent,
+          saved: document.querySelector('[name=ai-key]').closest('label').querySelector('#ai-keys-saved').textContent,
           backup: document.querySelector('[name=ai-backup-keys]').checked,
           fallback: document.querySelector('[name=ai-fallback]').checked,
           fast: [document.querySelector('[name=ai-fast]')].map((f) => ({
@@ -586,54 +611,61 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
     let now = await read();
     assert.deepEqual(now.choices, [
       'DeepSeek V4.1 Flash (default)',
+      'Claude Sonnet 5.6',
+      'Claude Opus 5.6',
       'Claude Haiku 5.5',
-      'Claude Sonnet 5.5',
-      'Claude Opus 5.5',
+      'Claude Fable 5.2',
       'Another model…',
     ]);
-    await type('ai-model-choice', 'anthropic/claude-sonnet-5.5');
+    await type('ai-model-choice', 'anthropic/claude-sonnet-5.6');
     now = await read();
     assert.equal(now.typed, null, 'no box to type in for a model from the list');
-    assert.match(now.note, /^The best letters and answers for the money: about 5¢ a letter\.$/);
+    assert.match(now.note, /^Recommended: the best letters and answers for the money, about 8¢ a letter\.$/);
     assert.equal(now.fast.shown, false, 'fast mode is Claude’s own');
 
     await type('ai-provider', 'deepseek');
     await until(async () => (await read()).key === '', null, null, 5000);
-    assert.equal((await read()).choice, 'deepseek-chat', 'DeepSeek starts with its own default model');
+    assert.equal((await read()).choice, 'deepseek-flash', 'DeepSeek starts with its own default model');
     await type('ai-key', 'sk-ds-e2e');
 
     await type('ai-provider', 'anthropic');
     await until(async () => (await read()).key === '', null, null, 5000);
     now = await read();
-    assert.equal(now.choice, 'claude-sonnet-5-5');
-    assert.match(now.note, /all|best/);
+    assert.equal(now.choice, 'claude-sonnet-5-6');
+    assert.match(now.note, /Recommended/);
     assert.deepEqual([now.fast.shown, now.fast.enabled], [true, false], 'Sonnet has no fast mode');
-    assert.match(now.fast.note, /Only Claude Opus has a fast mode/);
+    assert.match(now.fast.note, /Only Claude Opus 5\.5 and Claude Fable 5\.2 have a fast mode/);
+    await type('ai-model-choice', 'claude-opus-5-6');
+    now = await read();
+    assert.match(now.note, /Anthropic keeps what it’s sent for 30 days/);
+    assert.equal(now.fast.enabled, false, 'nor has Opus 5.6');
+    await type('ai-model-choice', 'claude-fable-5-2');
+    assert.equal((await read()).fast.enabled, true, 'Fable has one');
     await type('ai-key', 'sk-ant-e2e');
     // A model that isn't on the list: "Another model…" opens a box for its id.
     await type('ai-model-choice', '\u0000another');
     now = await read();
     assert.equal(now.typed, '', 'the box opens empty');
     assert.match(now.note, /Any model id/);
-    await type('ai-model', 'claude-opus-5');
+    await type('ai-model', 'claude-opus-5-5');
     now = await read();
-    assert.deepEqual([now.fast.shown, now.fast.enabled], [true, true], 'Opus 5 has one');
-    assert.match(now.fast.note, /research preview/);
+    assert.deepEqual([now.fast.shown, now.fast.enabled], [true, true], 'Opus 5.5 has one');
+    assert.match(now.fast.note, /Test connection says so/);
     await settings.call(() => document.querySelector('[name=ai-fast]').click());
     await until(() => h.bg(async () => (await globalThis.JTF.store.getSettings()).ai.fast === true), null, null, 5000);
     // Back to Sonnet: the switch shows off, but the choice is kept for Opus.
-    await type('ai-model-choice', 'claude-sonnet-5-5');
+    await type('ai-model-choice', 'claude-sonnet-5-6');
     now = await read();
     assert.deepEqual([now.fast.enabled, now.fast.checked], [false, false]);
     assert.equal(await h.bg(async () => (await globalThis.JTF.store.getSettings()).ai.fast), true);
     await type('ai-model-choice', '\u0000another');
-    await type('ai-model', 'claude-opus-5');
+    await type('ai-model', 'claude-opus-5-5');
     assert.deepEqual([(await read()).fast.enabled, (await read()).fast.checked], [true, true]);
     await until(async () => /Claude \(Anthropic\), OpenRouter, DeepSeek/.test((await read()).saved), null, null, 5000);
 
     await type('ai-provider', 'openrouter');
     await until(async () => (await read()).key === 'sk-or-e2e', null, null, 5000);
-    assert.equal((await read()).choice, 'anthropic/claude-sonnet-5.5');
+    assert.equal((await read()).choice, 'anthropic/claude-sonnet-5.6');
     assert.equal((await read()).backup, true, 'keys are backed up unless switched off');
     assert.equal((await read()).fallback, true);
 
@@ -644,7 +676,7 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
     assert.equal(await again.call(() => document.querySelector('[name=ai-key]').value), 'sk-or-e2e');
     assert.equal(
       await again.call(() => document.querySelector('[name=ai-model-choice]').value),
-      'anthropic/claude-sonnet-5.5',
+      'anthropic/claude-sonnet-5.6',
     );
     await again.close();
     const state = await h.bg(async () => {
@@ -652,10 +684,10 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
       return { config: await store.aiConfig(), backup: (await store.exportData()).aiKeys };
     });
     assert.equal(state.config.provider, 'openrouter');
-    assert.equal(state.config.model, 'anthropic/claude-sonnet-5.5');
+    assert.equal(state.config.model, 'anthropic/claude-sonnet-5.6');
     assert.equal(state.config.apiKey, 'sk-or-e2e');
     assert.equal(state.config.fallback.provider, 'anthropic', 'Claude stands in first');
-    assert.equal(state.config.fallback.model, 'claude-opus-5');
+    assert.equal(state.config.fallback.model, 'claude-opus-5-5');
     assert.equal(state.config.fallback.apiKey, 'sk-ant-e2e');
     assert.equal(state.config.fallback.fast, true, 'standing in, Claude Opus keeps its fast mode');
     assert.deepEqual(state.backup, {
@@ -665,6 +697,97 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
       deepseek: 'sk-ds-e2e',
     });
   } finally {
+    await h.bg(async (b) => {
+      const { store, api } = globalThis.JTF;
+      await api.storage.local.set({ aiKeys: b.keys });
+      await store.saveSettings({ ai: b.settings });
+    }, before);
+  }
+});
+
+test('settings: a key in the wrong box, a connection that works or doesn’t, and a model that was replaced', async () => {
+  const before = await h.bg(async () => {
+    const { store } = globalThis.JTF;
+    return { settings: (await store.getSettings()).ai, keys: await store.getAiKeys() };
+  });
+  const url = `http://127.0.0.1:${ai.server.address().port}/v1`;
+  try {
+    // As the version before left them: Sonnet 5.5 chosen for Claude, Opus 5.5 for OpenRouter without a key.
+    await h.bg(async () => {
+      const { store, api } = globalThis.JTF;
+      const models = { anthropic: 'claude-sonnet-5-5', openrouter: 'anthropic/claude-opus-5.5' };
+      const saved = { provider: 'anthropic', model: models.anthropic, baseUrl: '', models };
+      await api.storage.local.set({ aiKeys: { anthropic: 'sk-ant-e2e' } });
+      const { settings } = await api.storage.local.get('settings');
+      await api.storage.local.set({ settings: { ...settings, ai: saved } });
+      return (await store.getSettings()).ai;
+    });
+    let tab = await h.extPage('options/options.html#letters');
+    const call = (...args) => tab.call(...args);
+    await until(call, () => !!document.querySelector('select[name=ai-provider]'));
+    const read = () =>
+      call(() => ({
+        provider: document.querySelector('[name=ai-provider]').value,
+        model: document.querySelector('[name=ai-model-choice]').value,
+        typed: document.querySelector('[name=ai-model]').value,
+        key: document.querySelector('[name=ai-key]').value,
+        status: document.querySelector('#ai-status').textContent,
+        note: document.querySelector('#ai-key-note').textContent,
+        moved: Array.from(document.querySelectorAll('#ai-moved p'), (p) => p.textContent.replace(/\s+/g, ' ').trim()),
+        shown: !document.querySelector('#ai-moved').hidden,
+      }));
+    const press = (text) =>
+      call((t) => [...document.querySelectorAll('.group button')].find((b) => b.textContent === t).click(), text);
+    const settled = (test) => until(async () => test(await read()), null, null, 10000);
+
+    let now = await read();
+    assert.equal(now.model, 'claude-sonnet-5-6');
+    assert.deepEqual(now.moved, [
+      'With Claude (Anthropic) you now use Claude Sonnet 5.6, which took Claude Sonnet 5.5’s place at the same price. Go back to Claude Sonnet 5.5 · OK',
+    ]);
+    await press('Go back to Claude Sonnet 5.5');
+    await settled((x) => !x.shown);
+    now = await read();
+    assert.deepEqual([now.model, now.typed], ['\u0000another', 'claude-sonnet-5-5']);
+    assert.equal(await h.bg(async () => (await globalThis.JTF.store.aiConfig()).model), 'claude-sonnet-5-5');
+
+    // OpenRouter's key pasted, quotes and all, in Claude's box: said at once, and one press puts it right.
+    const paste = async (value) => {
+      await call(() => document.querySelector('[name=ai-key]').focus());
+      await call((v) => {
+        const box = document.querySelector('[name=ai-key]');
+        box.value = v;
+        box.dispatchEvent(new Event('change'));
+      }, value);
+    };
+    await paste(' "sk-or-v1-e2e"\n');
+    await settled((x) => /That’s an OpenRouter key/.test(x.note));
+    const keys = () => h.bg(() => globalThis.JTF.store.getAiKeys());
+    assert.deepEqual(await keys(), { anthropic: 'sk-ant-e2e' }, 'not kept as Claude’s');
+    await press('Use it with OpenRouter');
+    await settled((x) => x.provider === 'openrouter' && x.status === 'Saved.' && !x.note);
+    assert.equal((await read()).key, 'sk-or-v1-e2e');
+    assert.deepEqual(await keys(), { anthropic: 'sk-ant-e2e', openrouter: 'sk-or-v1-e2e' });
+
+    // Test connection: a provider that works, one that turns the key down, and one that isn't there.
+    await h.bg(async (base) => {
+      const { store } = globalThis.JTF;
+      await store.saveAiSettings({ provider: 'custom', baseUrl: base, model: 'mock' });
+      await store.setAiKey('test-key', 'custom');
+    }, url);
+    await tab.close();
+    tab = await h.extPage('options/options.html#letters');
+    await until(call, () => !!document.querySelector('select[name=ai-provider]'));
+    await press('Test connection');
+    await settled((x) => /^Works: mock answered in \d+\.\d s\.$/.test(x.status));
+    const sent = ai.calls[ai.calls.length - 1].json;
+    assert.equal(sent.response_format.json_schema.strict, true, 'asked the way letters and answers are');
+    ai.fail.status = 401;
+    await press('Test connection');
+    await settled((x) => /rejected the API key/.test(x.status));
+    await tab.close();
+  } finally {
+    ai.fail.status = 0;
     await h.bg(async (b) => {
       const { store, api } = globalThis.JTF;
       await api.storage.local.set({ aiKeys: b.keys });

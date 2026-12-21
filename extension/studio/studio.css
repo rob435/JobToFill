@@ -243,6 +243,12 @@ details ul {
 .steps .detail:empty {
   display: none;
 }
+/* What the model is doing now, under the steps; its line stays when there is nothing to say, so nothing jumps. */
+.doing {
+  min-height: 1.5em;
+  margin: 8px 0 0 21px;
+  font-variant-numeric: tabular-nums;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);

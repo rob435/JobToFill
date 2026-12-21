@@ -11,15 +11,16 @@ It runs exactly what ships: the extension's own pipelines through its own chat c
 
 ```bash
 OPENROUTER_API_KEY=sk-or-… node tests/eval/run.mjs --suite all --provider openrouter --model deepseek/deepseek-v4.1-flash --split train
-ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs --provider anthropic --model claude-sonnet-5-5 --split train
-OPENROUTER_API_KEY=sk-or-… node tests/eval/run.mjs --provider openrouter --model anthropic/claude-sonnet-5.5 --label sonnet-train --split train
-DEEPSEEK_API_KEY=sk-… node tests/eval/run.mjs --provider deepseek --model deepseek-chat
+ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs --provider anthropic --model claude-sonnet-5-6 --split train
+ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs --provider anthropic --model claude-opus-5-6 --effort high --split train
+OPENROUTER_API_KEY=sk-or-… node tests/eval/run.mjs --provider openrouter --model anthropic/claude-sonnet-5.6 --label sonnet-train --split train
+DEEPSEEK_API_KEY=sk-… node tests/eval/run.mjs --provider deepseek --model deepseek-flash
 AI_API_KEY=… node tests/eval/run.mjs --provider custom --base-url https://api.example.com/v1 --model some-model
 ```
 
-`--suite answers|letters|all`, `--split train|test|all`, `--cases N` (the first N of each suite), `--reps N` (each case N times), `--concurrency 4`, `--label name`, `--out dir`, `--fast` (Claude Opus's fast mode, with `--provider anthropic --model claude-opus-5-5`: compare its time and cost with a run without it). A missing key stops it before any call. Errors in one case (a malformed reply, a rate limit) are recorded and the run goes on; Ctrl-C stops it and keeps what's done.
+`--suite answers|letters|all`, `--split train|test|all`, `--cases N` (the first N of each suite), `--reps N` (each case N times), `--concurrency 4`, `--label name`, `--out dir`, `--effort low|medium|high` (every call asked to think that hard, in place of the effort each pipeline asks for its own kind of work: compare with a run without it to see whether more thinking pays), `--fast` (Claude's fast mode, with `--provider anthropic --model claude-opus-5-5` or `claude-fable-5-2`: compare its time and cost with a run without it). A missing key stops it before any call. Errors in one case (a malformed reply, a rate limit) are recorded and the run goes on; Ctrl-C stops it and keeps what's done.
 
-Each run writes `tests/eval/runs/<time>-<label or model>/` (not committed): `config.json`, `cassette.jsonl` (every call: messages, options, reply, usage, time), `results.json` (every case and question, graded) and `summary.json`, then prints its scoreboard line.
+Each run writes `tests/eval/runs/<time>-<label or model>/` (not committed): `config.json`, `cassette.jsonl` (every call: messages, options with its effort and schema, reply, usage, time), `results.json` (every case and question, graded, and each call's effort, tokens, thinking tokens and cached tokens) and `summary.json`, then prints its scoreboard line.
 
 `--provider fake --model oracle` (or `null`) runs the harness on scripted replies: the oracle answers what the labels say should be answered and writes a letter that passes every check, so it must score full coverage, no violations and every letter passing; the null model must score nothing. A miss on the oracle is a question the extension withholds although its label says to answer it: one of the two is wrong (this is how the `disciplines`, accommodation-boilerplate and parents' education cases in `answers.withheld()` were found). If either doesn't, the harness is broken, not the model.
 
@@ -50,6 +51,8 @@ node tests/eval/scoreboard.mjs tests/eval/runs/<a> tests/eval/runs/<b> --split t
 | drop       | answers the pipeline threw away for failing its checks (invented numbers or tools, another employer's name)                        |
 | letters    | letters with no check errors left after the retries                                                                                |
 | judge      | supported rate, then mean scores 1–5: answers the question / specificity / voice (letters add structure / fit)                     |
+| cached     | the part of the prompts' tokens read from the provider's cache (a tenth or a twentieth of the price)                               |
+| think      | the part of the replies' tokens the model thought with, where the provider says (billed as output)                                 |
 | cost       | `usage.cost` where the provider reports it (OpenRouter), else tokens × `prices.mjs`; `?` when unknown                              |
 | mean       | time per case                                                                                                                      |
 
@@ -62,7 +65,7 @@ ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs … --judge
 ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs --replay tests/eval/runs/<run> --judge
 ```
 
-Claude Opus 5.5 grades each written answer of eight words or more and each letter against a fixed rubric (`judge.mjs`): whether every claim about the candidate is backed (with the unbacked quotes), how well it answers the question, specificity, voice, and for letters structure and fit. The rubric and the candidate's material are cached across calls, and a form's posting across its answers. A refusal or a cut-off reply is recorded as unavailable. Its cost is kept apart from the run's. A replay judged again reuses the grades already made. The judge is the same family as the Claude models under test, so read its scores beside the label-based numbers, not instead of them.
+Claude Opus 5.6 grades each written answer of eight words or more and each letter against a fixed rubric (`judge.mjs`): whether every claim about the candidate is backed (with the unbacked quotes), how well it answers the question, specificity, voice, and for letters structure and fit. The rubric and the candidate's material are cached across calls, and a form's posting across its answers. A refusal or a cut-off reply is recorded as unavailable. Opus 5.6 needs an organisation that lets Anthropic keep data for 30 days (the default; the material here is fictional). Grades made by an earlier judge aren't comparable: judge both runs again. Its cost is kept apart from the run's. A replay judged again reuses the grades already made. The judge is the same family as the Claude models under test, so read its scores beside the label-based numbers, not instead of them.
 
 ## Train and test
 
@@ -70,7 +73,9 @@ Every form and posting is in `train` (about 70%) or `test`, by employer. Tune pr
 
 ## Cost
 
-A full run is about 100 model calls and 0.3–0.5M input tokens: roughly $0.25 on DeepSeek V4.1 Flash, $0.10 on Claude Haiku 5.5, $2 on Claude Sonnet 5.5 and $3.50 on Claude Opus 5.5, more for models that reason. The train split is about 70% of that. Judging a full run (about 70 pieces) adds roughly $2–4.
+A full run is about 100 model calls and 0.3–0.5M input tokens: roughly $0.15 on DeepSeek V4.1 Flash, $0.10 on Claude Haiku 5.5, $2 on Claude Sonnet 5.6 and $3.50 on Claude Opus 5.6 before their thinking, which they always do and which is billed as output: allow half as much again, and twice for Claude Fable 5.2. These are worked out from the prices and earlier runs' token counts, not measured on these models; `summary.json` says what a run really used (`cost.tokens`: input, cacheRead, cacheWrite, output and, of that, thinking). The train split is about 70% of that. Judging a full run (about 70 pieces) adds roughly $2–4.
+
+What a letter costs, as Settings says beside each model (`ai.js` `CLAUDE`), is about 10,000 tokens in and 3,000 out over its calls, counted from these runs, plus an estimated 1,000 to 4,000 of thinking. Correct it there from a run's `costPerCase` for the letters suite.
 
 ## Changing the data
 

@@ -273,8 +273,8 @@ test('ai.search: Claude’s web search with its results kept as sources, resumed
       ['cited', 'https://www.hbk.com/careers', 'The HBK Summer Intern Experience'],
     ],
   );
-  assert.equal(bodies[0].tools[0].type, 'web_search_20260209');
-  assert.equal(bodies[0].tools[1].type, 'web_fetch_20260209');
+  assert.equal(bodies[0].tools[0].type, 'web_search_20260318');
+  assert.equal(bodies[0].tools[1].type, 'web_fetch_20260318');
   // The paused turn goes back as it was.
   assert.equal(bodies[1].messages.length, 2);
   assert.equal(bodies[1].messages[1].role, 'assistant');

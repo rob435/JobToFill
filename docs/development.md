@@ -45,9 +45,10 @@ extension/
     discover-hooks.js     a reason to write (common ground, their work, a way to show it) and the people at a firm from your
                           university, each held to a source
     discover-finder.js    address checks: MX through DNS over HTTPS, and Hunter.io with your key (domain search, finder, mailbox check)
-    ai.js              chat client: Claude (Anthropic's Messages API, cached) and OpenAI-compatible (OpenRouter,
-                       DeepSeek, custom); the providers' suggested models, JSON, retries, fallback, errors; a reply
-                       that searches the web first (Claude's web search, OpenRouter's web plugin), with its sources
+    ai.js              chat client: Claude (Anthropic's Messages API) and OpenAI-compatible (OpenRouter, DeepSeek,
+                       custom); what each model takes (a new Claude model needs a line in CLAUDES only where it differs
+                       from the newest), schemas, effort, prompt caching, streamed replies and progress, retries and rate
+                       limits, errors in words, fallback; a reply that searches the web first, with its sources
     letter.js          cover letter and CV prompts, and the checks every draft must pass
     cvtex.js           your CV as LaTeX: read into a model the tailoring edits, and written back as .tex
     answers.js         AI answers to the questions a fill leaves empty: what may be sent, limits, prompt, checks

@@ -549,6 +549,48 @@ test('pressed again while the AI is still writing: the new run keeps the page aw
   }
 });
 
+test('the popup says what the AI is doing now, and its Stop button stays put while that changes', async () => {
+  await h.bg(() => globalThis.JTF.api.storage.local.set({ answers: [] }));
+  ai.state.delay = 2000;
+  const page = await h.open('ai-questions.html');
+  const tabId = await h.tabId(page);
+  const popup = await h.extPage(`popup/popup.html?tab=${tabId}`);
+  try {
+    await until(popup.call, () => document.querySelector('#version').textContent);
+    await popup.call(() => document.querySelector('#fill').click());
+    const said = await until(
+      popup.call,
+      () => {
+        const line = document.querySelector('#ai .ai-doing');
+        if (!line || !line.textContent) return null;
+        window.__stop = [...document.querySelectorAll('#ai button')].find((b) => b.textContent === 'Stop');
+        return line.textContent;
+      },
+      null,
+      20000,
+    );
+    assert.equal(said, 'Waiting for mock’s reply…');
+    // The same line told again (as it is several times a second while a reply streams) leaves the card as it was.
+    await h.bg(async (id) => {
+      const { run } = globalThis.JTFBackground.handlers['jtf:ai-status']({ tabId: id });
+      const { runtime } = globalThis.JTF.api;
+      await runtime.sendMessage({
+        type: 'jtf:ai-progress',
+        tabId: id,
+        run: { ...run, doing: 'mock is writing: 120 characters so far' },
+      });
+    }, tabId);
+    await until(popup.call, () => /120 characters/.test(document.querySelector('#ai .ai-doing').textContent));
+    assert.equal(await popup.call(() => window.__stop.isConnected), true);
+    await popup.call(() => window.__stop.click());
+    await until(popup.call, () => !document.querySelector('#ai .ai-doing'), null, 10000);
+  } finally {
+    ai.state.delay = 0;
+    await popup.close();
+    await page.close();
+  }
+});
+
 test('a tab closed while the AI is writing stops the run: no more calls on the person’s key', async () => {
   ai.state.delay = 3000;
   try {

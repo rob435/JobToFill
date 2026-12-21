@@ -73,15 +73,24 @@ async function chat(messages, options = {}) {
     throw new Error(util.NO_AI_REASON);
   const signal = options.signal || (state.controller && state.controller.signal);
   signal?.throwIfAborted();
-  const r = await ai.chat(state.config, { ...options, messages, signal });
+  const r = await watched((onProgress) => ai.chat(state.config, { ...options, messages, signal, onProgress }));
   signal?.throwIfAborted();
   return counted(r);
+}
+
+/** Runs a call to the AI with what it's doing now shown under the steps (the letter's and the CV's as one line). */
+function watched(call) {
+  if (state.watching?.config !== state.config) {
+    const show = (words) => ($('#doing').textContent = words);
+    state.watching = { config: state.config, run: ai.watch(state.config, show) };
+  }
+  return state.watching.run(call);
 }
 
 /** The AI's web search (ai.search), for a job that can't be found or says little, counted like chat(). */
 async function search(messages, options = {}) {
   const signal = options.signal || (state.controller && state.controller.signal);
-  return counted(await ai.search(state.config, { ...options, messages, signal }));
+  return counted(await watched((onProgress) => ai.search(state.config, { ...options, messages, signal, onProgress })));
 }
 
 /** A reply's cost added to the running total in the top bar. */

@@ -89,6 +89,14 @@ const fetchFn = (url, init) => fetch(url, init);
 const aiReady = () => !!state.config && !ai.problem(state.config);
 /** The AI call every pipeline here gets, with the model chosen for this page. */
 const aiChat = () => (messages, options) => ai.chat(state.config, { messages, ...options });
+/** The AI's web search for a firm's card, which says what's being looked up right now (researchView). */
+function searchFor(firm) {
+  const watched = ai.watch(state.config, (words) => {
+    for (const line of document.querySelectorAll('.searching'))
+      if (line.dataset.firm === firm.id && words) line.textContent = words;
+  });
+  return (messages, options) => watched((onProgress) => ai.search(state.config, { messages, ...options, onProgress }));
+}
 const errorText = (err) => String((err && err.message) || err);
 
 /* --------------------------------------------------------------- loading */
@@ -963,7 +971,7 @@ async function draftEmail(firm, consent) {
   }
 }
 
-/** "Claude Sonnet 5.5 · 1.2k tokens · $0.004", as the studio counts it. */
+/** "Claude Sonnet 5.6 · 1.2k tokens · $0.004", as the studio counts it. */
 function usageLine(config, usage) {
   const list = [].concat(usage || []).filter((u) => u && typeof u === 'object');
   const sum = (k) => list.reduce((n, u) => n + (Number(u[k]) || 0), 0);
@@ -981,7 +989,7 @@ function usageLine(config, usage) {
   return parts.join(' · ');
 }
 
-/** The model a config calls, by its name where the provider suggests it ("Claude Sonnet 5.5"). */
+/** The model a config calls, by its name where the provider suggests it ("Claude Sonnet 5.6"). */
 function modelLabel(config) {
   if (!config) return '';
   const r = ai.resolve(config);
@@ -1560,7 +1568,7 @@ async function researchFirm(firm, consent) {
     let web = null;
     if (useAi) {
       state.config = await store.discoverAiConfig();
-      web = await R.research((messages, options) => ai.search(state.config, { messages, ...options }), {
+      web = await R.research(searchFor(firm), {
         firm: { ...firm, site: (state.moved[firm.id] || {}).url || firm.site || check.site || '' },
         found: check,
         contacts: (state.contacts[firm.id] || {}).result || {},
@@ -1613,7 +1621,7 @@ async function searchAlumni(firm) {
   const own = await universities();
   if (!own.length || !canSearch()) return null;
   state.config = await store.discoverAiConfig();
-  const r = await H().alumni((messages, options) => ai.search(state.config, { messages, ...options }), {
+  const r = await H().alumni(searchFor(firm), {
     firm: nowAt(firm),
     institutions: own,
     fetch: fetchFn,
@@ -1704,7 +1712,13 @@ function researchView(firm) {
   return el(
     'div',
     { className: 'research small' },
-    running ? el('p', { className: 'muted', textContent: 'Searching the web for who to write to…' }) : null,
+    running
+      ? el('p', {
+          className: 'muted searching',
+          dataset: { firm: firm.id },
+          textContent: 'Searching the web for who to write to…',
+        })
+      : null,
     entry && entry.error ? el('p', { className: 'error', textContent: entry.error }) : null,
     r && r.website && r.website.confirmed
       ? el(
@@ -4267,7 +4281,7 @@ async function reasonsFor(firm, contact, people) {
   let cached = state.hooks[firm.id];
   if (!cached || Date.now() - cached.at > HOOK_AGE || cached.common !== common) {
     const { profile } = await store.getActive();
-    const result = await H().find((messages, options) => ai.search(state.config, { messages, ...options }), {
+    const result = await H().find(searchFor(firm), {
       firm: nowAt(firm),
       contact: to,
       people: named
@@ -6927,7 +6941,7 @@ function topUp() {
 
 /**
  * The bar's two pills on how things stand. The AI's is the summary of “AI model for this page”, which opens under it:
- * "AI: Claude Sonnet 5.5 · thorough", or "No AI key". The inbox's opens Settings › Email codes until one is connected.
+ * "AI: Claude Sonnet 5.6 · thorough", or "No AI key". The inbox's opens Settings › Email codes until one is connected.
  */
 function renderHealth() {
   const c = state.config;
@@ -7039,7 +7053,7 @@ async function buildAiBox() {
   const keyed = Object.keys(ai.PROVIDERS).filter((id) => state.keys[id]);
   const label = (id) => (ai.PROVIDERS[id] || ai.PROVIDERS.custom).label;
   $('#discover-provider').replaceChildren(
-    // "Same as Settings (Claude Sonnet 5.5)": the model those calls would use.
+    // "Same as Settings (Claude Sonnet 5.6)": the model those calls would use.
     el('option', {
       value: '',
       textContent: `Same as Settings (${settingsConfig.apiKey ? modelLabel(settingsConfig) : 'no key yet'})`,

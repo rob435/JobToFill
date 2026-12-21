@@ -3,83 +3,114 @@
  * Speaks Anthropic's Messages API (Claude) and the OpenAI-compatible chat completions API that OpenRouter,
  * DeepSeek and most other providers offer. Calls are made from the extension's own pages and background, with the
  * person's own API key; nothing goes anywhere else.
+ *
+ * chat(config, { messages, ...options }) is what the pipelines get. messages: [{ role, content }], content a string or
+ * parts [{ text, cache }] that join with nothing between (`cache` marks the end of a prefix other calls repeat byte for
+ * byte, three at most). Options: json; schema: { name, schema }; effort: 'low'|'medium'|'high' (`reasoning` is its old
+ * name); maxTokens, for the visible reply alone; temperature; signal; onProgress({ stage, chars }).
+ *
+ * In order below: the providers, and what each model takes; what goes wrong, in words; one request sent and its reply
+ * read, streamed or whole; asking until it's answered; web search; the connection test.
  */
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
+  const textOf = (content) => JTF.util.textOf(content);
 
-  // What a letter costs, roughly: about 10k tokens in and 3k out over the analysis, the draft and the fact check
-  // (tests/eval measures it). Shown beside each model so the choice is plain.
+  // What a letter costs, roughly, for the choice to be plain: about 10k tokens in and 3k out over the analysis, the
+  // draft and the fact check (tests/eval's count), plus 1k to 4k of thinking, billed as output, on a model that always
+  // thinks. The thinking is an estimate: an eval run now records it (summary.json), so put the measured cost here.
   const CLAUDE = {
-    haiku: ['Claude Haiku 5.5', 'fast and the cheapest: well under 1¢ a letter'],
-    sonnet: ['Claude Sonnet 5.5', 'the best letters and answers for the money: about 5¢ a letter'],
-    opus: ['Claude Opus 5.5', 'the most capable, a little slower: about 10¢ a letter'],
+    sonnet: ['Claude Sonnet 5.6', 'recommended: the best letters and answers for the money, about 8¢ a letter'],
+    opus: [
+      'Claude Opus 5.6',
+      'more careful and a little slower, about 15¢ a letter; Anthropic keeps what it’s sent for 30 days',
+    ],
+    haiku: ['Claude Haiku 5.5', 'fast and the cheapest, well under 1¢ a letter'],
+    fable: [
+      'Claude Fable 5.2',
+      'the most capable and the slowest, about 30¢ a letter; Anthropic keeps what it’s sent for 30 days',
+    ],
   };
+  const suggest = (id, [name, note]) => ({ id, name, note });
 
   const PROVIDERS = {
     anthropic: {
       label: 'Claude (Anthropic)',
       api: 'anthropic',
       base: 'https://api.anthropic.com/v1',
-      model: 'claude-sonnet-5-5',
-      keyUrl: 'https://console.anthropic.com/settings/keys',
+      model: 'claude-sonnet-5-6',
+      keyUrl: 'https://platform.claude.com/settings/keys',
+      creditUrl: 'https://platform.claude.com/settings/billing',
       keyHint: 'sk-ant-…',
       suggest: [
-        { id: 'claude-sonnet-5-5', name: CLAUDE.sonnet[0], note: CLAUDE.sonnet[1] },
-        { id: 'claude-haiku-5-5', name: CLAUDE.haiku[0], note: CLAUDE.haiku[1] },
-        { id: 'claude-opus-5-5', name: CLAUDE.opus[0], note: CLAUDE.opus[1] },
+        suggest('claude-sonnet-5-6', CLAUDE.sonnet),
+        suggest('claude-opus-5-6', CLAUDE.opus),
+        suggest('claude-haiku-5-5', CLAUDE.haiku),
+        suggest('claude-fable-5-2', CLAUDE.fable),
       ],
-      // US dollars per million tokens: input, output, cache read (a cache write is 1.25× input).
-      prices: {
-        'claude-haiku-5-5': [0.1, 0.5, 0.01],
-        'claude-sonnet-5-5': [2, 10, 0.2],
-        'claude-opus-5-5': [4, 20, 0.2],
-      },
-      // Fast mode, a research preview: the same Opus writing up to 2.5× as fast, every token at twice the price.
-      fast: { models: ['claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8'], beta: 'fast-mode-2026-02-01', price: 2 },
-      maxTokens: 32000,
+      // Longest reply asked for, thinking included (every current model takes 128,000; only what's written is billed).
+      maxTokens: 64000,
     },
     openrouter: {
       label: 'OpenRouter',
       base: 'https://openrouter.ai/api/v1',
       model: 'deepseek/deepseek-v4.1-flash',
       keyUrl: 'https://openrouter.ai/settings/keys',
+      creditUrl: 'https://openrouter.ai/settings/credits',
       keyHint: 'sk-or-…',
       suggest: [
-        { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', note: 'cheap and quick: under 1¢ a letter' },
-        { id: 'anthropic/claude-haiku-5.5', name: CLAUDE.haiku[0], note: CLAUDE.haiku[1] },
-        { id: 'anthropic/claude-sonnet-5.5', name: CLAUDE.sonnet[0], note: CLAUDE.sonnet[1] },
-        { id: 'anthropic/claude-opus-5.5', name: CLAUDE.opus[0], note: CLAUDE.opus[1] },
+        suggest('deepseek/deepseek-v4.1-flash', ['DeepSeek V4.1 Flash', 'cheap and quick, under 1¢ a letter']),
+        suggest('anthropic/claude-sonnet-5.6', CLAUDE.sonnet),
+        suggest('anthropic/claude-opus-5.6', CLAUDE.opus),
+        suggest('anthropic/claude-haiku-5.5', CLAUDE.haiku),
+        suggest('anthropic/claude-fable-5.2', CLAUDE.fable),
       ],
+      maxTokens: 32000,
     },
     deepseek: {
       label: 'DeepSeek',
       base: 'https://api.deepseek.com',
-      model: 'deepseek-chat',
+      model: 'deepseek-flash',
       keyUrl: 'https://platform.deepseek.com/api_keys',
+      creditUrl: 'https://platform.deepseek.com/top_up',
       keyHint: 'sk-…',
       suggest: [
-        { id: 'deepseek-chat', name: 'DeepSeek Chat', note: 'answers straight away' },
-        { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', note: 'thinks first: slower and dearer' },
+        suggest('deepseek-flash', ['DeepSeek V4.1 Flash', 'cheap and quick, under 1¢ a letter']),
+        suggest('deepseek-v4-pro', ['DeepSeek V4 Pro', 'more careful, slower and dearer, 1¢ to 3¢ a letter']),
       ],
-      // Longest reply the API accepts.
-      maxTokens: 8192,
+      maxTokens: 32000,
     },
     custom: {
       label: 'Other (OpenAI-compatible)',
       base: '',
       model: '',
       keyUrl: '',
+      creditUrl: '',
       keyHint: '',
+      maxTokens: 16000,
     },
   };
 
   const DEFAULT_CONFIG = { provider: 'openrouter', model: '', baseUrl: '' };
-  const TIMEOUT = 120000;
-  const RETRY_DELAYS = [1500, 4000];
+
+  // Milliseconds. A streamed reply says something at least every 30 seconds while it's alive (Anthropic's pings are
+  // that far apart while a model holds its reply to a schema), so silence is the sign of trouble, not the time taken.
+  const TIMING = {
+    first: 120e3, // for a streamed reply to begin
+    idle: 75e3, // between two pieces of it
+    limit: 600e3, // for the whole of it
+    plain: 300e3, // for a reply that comes in one piece
+    delay: 1500, // before the first retry, doubled each time
+    patience: 60e3, // the longest wait a provider may ask for before the person is told instead
+    spacing: 1000, // between calls that waited out the same rate limit
+    warm: 6000, // for the first of several calls to put their shared prompt in the cache
+    tell: 250, // between two reports of the same progress
+  };
 
   class AIError extends Error {
-    constructor(message, { status, retry, code, detail } = {}) {
+    /** code: 'setup', 'key', 'credit', 'model', 'rate', 'overloaded', 'timeout', 'network', 'json' or 'refusal'. */
+    constructor(message, { status, retry, code, detail, url } = {}) {
       super(message);
       this.name = 'AIError';
       this.status = status;
@@ -87,6 +118,8 @@
       this.code = code || null;
       // The provider's own words ("`temperature` is not supported for this model"), for deciding what to retry.
       this.detail = detail || '';
+      // Where it's put right (the provider's keys or billing page), for a link beside the message.
+      this.url = url || '';
     }
   }
 
@@ -107,12 +140,54 @@
         label = 'your AI provider';
       }
     }
-    return { ...c, base, model: String(c.model || p.model || '').trim(), label };
+    return { ...c, base, model: String(c.model || p.model || '').trim(), apiKey: cleanKey(c.apiKey), label };
+  }
+
+  /** A pasted key as the provider gave it: without the spaces, line breaks, quotes, "Bearer" or "NAME=" around it. */
+  function cleanKey(key) {
+    return String(key || '')
+      .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+      .trim()
+      .replace(/^(?:export\s+)?[A-Z][A-Z0-9_]*KEY\s*[=:]\s*/i, '')
+      .replace(/^["'“”‘’`]+/, '')
+      .replace(/^(?:authorization\s*:\s*)?bearer\s+|^(?:authorization|x-api-key)\s*:\s*/i, '')
+      .replace(/["'“”‘’`,;]+$/, '')
+      .replace(/\s+/g, '');
+  }
+
+  // Keys that say whose they are. A key in another provider's box is only ever refused there, as if it were wrong.
+  const KEY_OWNERS = [
+    [/^sk-ant-/, 'anthropic', 'an Anthropic key'],
+    [/^sk-or-/, 'openrouter', 'an OpenRouter key'],
+    [/^sk-(?:proj|svcacct|None)-/, 'custom', 'an OpenAI key'],
+  ];
+
+  /**
+   * What's plainly wrong with a key before it's ever sent: { message, provider? }, `provider` the one it belongs to,
+   * or null. A shape it doesn't know is left for the provider to judge.
+   */
+  function keyTrouble(provider, key) {
+    const k = cleanKey(key);
+    const owner = KEY_OWNERS.find(([re]) => re.test(k));
+    if (owner && provider !== 'custom' && owner[1] !== provider) {
+      const to =
+        owner[1] === 'custom'
+          ? `${PROVIDERS.custom.label}, with the address https://api.openai.com/v1,`
+          : PROVIDERS[owner[1]].label;
+      return { message: `That’s ${owner[2]}: choose ${to} as the provider to use it.`, provider: owner[1] };
+    }
+    if (provider === 'anthropic' && /^sk-ant-admin/.test(k))
+      return { message: 'That’s an Anthropic admin key, which can’t write anything. Make an API key instead.' };
+    if (provider === 'anthropic' && /^sk-ant-(?:oat|ort|sid)/.test(k))
+      return { message: 'That’s a sign-in token for Claude, not an API key. Make an API key instead.' };
+    return null;
   }
 
   function problem(config) {
     const c = resolve(config);
-    if (!c.apiKey || !String(c.apiKey).trim()) return 'Add your API key first.';
+    if (!c.apiKey) return 'Add your API key first.';
+    const trouble = keyTrouble(c.provider, c.apiKey);
+    if (trouble) return trouble.message;
     if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(c.base))
       return 'Set the provider’s API address (https://…).';
     if (!c.model) return 'Choose a model.';
@@ -122,181 +197,339 @@
   /** The model ids a provider suggests, each with its name and what it's good for (the settings' model list). */
   const suggestions = (provider) => (PROVIDERS[provider] && PROVIDERS[provider].suggest) || [];
 
-  /** What a suggested model is good for, as a sentence ("Fast and the cheapest: …"), or '' for any other id. */
+  /** What a suggested model is good for, as a sentence ("Fast and the cheapest, …"), or '' for any other id. */
   function describe(provider, model) {
     const s = suggestions(provider).find((m) => m.id === String(model || '').trim());
     return s ? s.note.charAt(0).toUpperCase() + s.note.slice(1) + '.' : '';
   }
 
-  /** Does this provider's model have a fast mode (Claude Opus 5.5 does; Sonnet and Haiku don't)? */
-  function hasFastMode(provider, model) {
-    const p = PROVIDERS[provider];
-    return !!(p && p.fast) && p.fast.models.includes(String(model || '').trim() || p.model);
+  /* ----------------------------------------------- what each model takes */
+
+  // How each Claude model is spoken to; the first line that matches its id. So every one is asked rightly the first
+  // time, not after a 400 at the start of every session.
+  //   off        what switches its thinking off, for work that needs none (low effort); without it, it always thinks
+  //   asks       it thinks only when asked to
+  //   thinks     false: it thinks in a way of its own that isn't used here
+  //   effort, schema   it takes output_config's effort, and its format
+  //   fallbacks  Anthropic may hand a request it declines to another model
+  //   fast       fast mode: what it multiplies the price by, and its beta header where it still has one
+  //   stand      who answers where the organisation doesn't let Anthropic keep data, which this model requires
+  //   old        from before 4.6: the first versions of the web tools
+  //   cap        the longest reply it writes, where that's short
+  const CLAUDES = [
+    [/^claude-opus-5-6$/, { fallbacks: true, stand: 'claude-opus-5-5' }],
+    [/^claude-sonnet-5-6$/, { fallbacks: true }],
+    [/^claude-(?:fable|mythos)-5-2$/, { fallbacks: true, fast: { price: 2 }, stand: 'claude-opus-5-5' }],
+    [/^claude-fable-5(?:-1)?$/, { fallbacks: true, stand: 'claude-opus-5-5' }],
+    [/^claude-opus-5-5$/, { fallbacks: true, fast: { price: 2 } }],
+    [/^claude-sonnet-5-5$/, { off: 'between_tools', fallbacks: true }],
+    [/^claude-haiku-5-5$/, { off: 'disabled' }],
+    [/^claude-opus-5$/, { off: 'disabled', fallbacks: true, fast: { price: 2, beta: 'fast-mode-2026-02-01' } }],
+    [/^claude-sonnet-5$/, { off: 'disabled' }],
+    [/^claude-(?:opus-4-[678]|sonnet-4-6)$/, { off: 'disabled', asks: true }],
+    [/^claude-opus-4-5$/, { thinks: false, old: true }],
+    [/^claude-(?:sonnet|haiku)-4-5$/, { thinks: false, effort: false, old: true }],
+    [
+      /^claude-(?:(?:opus|sonnet)-4(?:-[01])?|\d.*|instant.*)$/,
+      { thinks: false, effort: false, schema: false, old: true, cap: 8000 },
+    ],
+  ];
+  // One it doesn't know is newer than this list: it takes what the newest take, less what only some do.
+  const NEWEST = { thinks: true, effort: true, schema: true };
+
+  /** A model's id as Anthropic writes it: "anthropic/claude-opus-5.6" and "claude-opus-5-6-20261001" are claude-opus-5-6. */
+  const claudeId = (model) =>
+    String(model || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^~?anthropic\//, '')
+      .replace(/:.*$/, '')
+      .replace(/-\d{8}$/, '')
+      .replace(/(\d)\.(\d)/g, '$1-$2');
+
+  /** What a Claude model takes (CLAUDES), or null for a model that isn't Claude. */
+  function claudeTakes(model) {
+    const id = claudeId(model);
+    if (!/^claude-/.test(id)) return null;
+    const line = CLAUDES.find(([re]) => re.test(id));
+    return { ...NEWEST, ...(line && line[1]) };
   }
 
-  const apiOf = (c) => (PROVIDERS[c.provider] && PROVIDERS[c.provider].api) || 'openai';
+  /** A model as people say it: "Claude Opus 5.6" for claude-opus-5-6; any other by its id. */
+  function modelName(model) {
+    const m = claudeId(model).match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?$/);
+    return m ? `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}` : String(model || '');
+  }
 
-  function headers(c, body) {
-    const key = String(c.apiKey).trim();
-    // Anthropic's API answers an extension page only when it says it calls from a browser on purpose.
-    if (apiOf(c) === 'anthropic') {
-      const h = {
-        'Content-Type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      };
-      // Fast mode is a beta: its header goes with the requests that ask for it, and only those.
-      if (body && body.speed) h['anthropic-beta'] = PROVIDERS[c.provider].fast.beta;
-      return h;
+  // US dollars per million tokens through Anthropic's own API: input, output, cache read (a cache write is 1.25× input).
+  // Haiku charges five times as much for a prompt over 100,000 tokens. OpenRouter says what each call cost.
+  const PRICES = {
+    'claude-sonnet-5-6': [2, 10, 0.1],
+    'claude-opus-5-6': [4, 20, 0.2],
+    'claude-haiku-5-5': [0.1, 0.5, 0.01, { over: 100000, times: 5 }],
+    'claude-fable-5-2': [8, 40, 0.2],
+    'claude-fable-5-1': [10, 50, 0.25],
+    'claude-opus-5-5': [4, 20, 0.2],
+    'claude-sonnet-5-5': [2, 10, 0.1],
+    'claude-opus-5': [5, 25, 0.5],
+    'claude-sonnet-5': [2, 10, 0.2],
+    'claude-opus-4-8': [5, 25, 0.5],
+    'claude-opus-4-7': [5, 25, 0.5],
+    'claude-opus-4-6': [5, 25, 0.5],
+    'claude-sonnet-4-6': [3, 15, 0.3],
+    'claude-haiku-4-5': [1, 5, 0.1],
+  };
+
+  /** What Claude's token counts cost in dollars at Anthropic's prices, or undefined for a model not listed. */
+  function costOf(model, u) {
+    // A request one model declined and another answered lists what each used, and both are billed.
+    const tries = u.iterations || [];
+    if (tries.some((t) => t.type === 'fallback_message')) {
+      const each = tries.map((t) => costOf(t.model || model, { ...t, iterations: null, speed: u.speed }));
+      return each.every((x) => x !== undefined) ? each.reduce((a, b) => a + b, 0) : undefined;
     }
-    const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
-    // OpenRouter's optional app attribution.
-    if (/openrouter\.ai/.test(c.base))
-      Object.assign(h, { 'HTTP-Referer': 'https://github.com/rob435/JobToFill', 'X-Title': 'JobToFill' });
-    return h;
-  }
-
-  /** A call's cost in US dollars from the provider's price list (Claude, fast mode at its premium), or undefined. */
-  function costOf(c, u) {
-    const provider = PROVIDERS[c.provider];
-    const p = provider && provider.prices && provider.prices[c.model];
+    const p = PRICES[claudeId(model)];
     if (!p) return undefined;
-    const [input, output, read] = p;
-    const premium = u.speed === 'fast' && provider.fast ? provider.fast.price : 1;
+    const [input, output, read, long] = p;
+    const wrote = u.cache_creation_input_tokens || 0;
+    const cached = u.cache_read_input_tokens || 0;
+    const plain = u.input_tokens || 0;
+    const takes = claudeTakes(model);
+    const premium = u.speed === 'fast' && takes.fast ? takes.fast.price : 1;
+    const times = long && plain + wrote + cached > long.over ? long.times : 1;
     return (
-      (premium *
-        ((u.input_tokens || 0) * input +
-          (u.cache_creation_input_tokens || 0) * input * 1.25 +
-          (u.cache_read_input_tokens || 0) * read +
-          (u.output_tokens || 0) * output)) /
-      1e6
+      (premium * times * (plain * input + wrote * input * 1.25 + cached * read + (u.output_tokens || 0) * output)) / 1e6
     );
   }
 
-  // How much thinking a request asks for, as Claude's effort: extraction needs little, writing can take more.
-  const EFFORT = { none: 'low', low: 'low', medium: 'medium', high: 'high' };
-  // Room for Claude's thinking on top of the reply the caller budgets for.
-  const THINKING_ROOM = 4000;
-
-  /**
-   * Thinking switched off, as each Claude model spells it, for requests that ask for no reasoning (extraction,
-   * fact checks, the letter itself): thinking first only makes them slower, as on OpenRouter, where the same
-   * models get `reasoning: { enabled: false }`. Sonnet 5.5 calls it "between_tools" (there are no tools here, so
-   * it doesn't think at all); Opus 5.5, Fable and Mythos always think, so low effort is the least they do; other
-   * models take "disabled". A model that spells it another way refuses it once and is asked without it after.
-   */
-  function thinkingOff(model) {
-    if (/^claude-sonnet-5-5\b/.test(model)) return { type: 'between_tools' };
-    if (/^claude-(opus-5-5|fable|mythos)\b/.test(model)) return null;
-    return { type: 'disabled' };
+  /** Does this provider's model have a fast mode (Claude Opus 5.5 and Fable 5.2 do; Opus 5.6, Sonnet and Haiku don't)? */
+  function hasFastMode(provider, model) {
+    const p = PROVIDERS[provider];
+    const takes = p && p.api === 'anthropic' && claudeTakes(String(model || '').trim() || p.model);
+    return !!(takes && takes.fast);
   }
 
-  /**
-   * How each API is spoken: where a chat goes, the request body, and the reply as { text, length (cut off by the
-   * token limit), usage, model }. OpenAI-compatible APIs and Anthropic's Messages API.
-   */
-  const WIRES = {
-    openai: {
-      path: '/chat/completions',
-      request(c, { messages, json, temperature, maxTokens, reasoning, cap }) {
-        const body = { model: c.model, messages, temperature, max_tokens: Math.min(maxTokens, cap) };
-        if (json) body.response_format = { type: 'json_object' };
-        // Reasoning models think before answering. Extraction needs none (it only costs time); writing
-        // can ask for a little. Only OpenRouter takes this setting; other providers pick by model.
-        if (/openrouter\.ai/.test(c.base))
-          body.reasoning =
-            !reasoning || reasoning === 'none' ? { enabled: false } : { effort: reasoning, exclude: true };
-        return body;
-      },
-      reply(data, c) {
-        const choice = (data && data.choices && data.choices[0]) || {};
-        return {
-          text: (choice.message && choice.message.content) || '',
-          length: choice.finish_reason === 'length',
-          usage: data && data.usage,
-          model: (data && data.model) || c.model,
-        };
-      },
-    },
-    anthropic: {
-      path: '/messages',
-      // System messages become the system prompt, cached with the start of the conversation: the answers' batches,
-      // fix rounds and a letter's drafts share it. Claude sets its own sampling, so there is no temperature, and
-      // thinking is asked for as effort (or switched off). JSON is what every prompt here asks for in words.
-      request(c, { messages, maxTokens, reasoning, cap }) {
-        const system = messages
-          .filter((m) => m.role === 'system')
-          .map((m) => String(m.content))
-          .join('\n\n');
-        const body = {
-          model: c.model,
-          max_tokens: Math.min(maxTokens + THINKING_ROOM, cap),
-          output_config: { effort: EFFORT[reasoning] || 'low' },
-          cache_control: { type: 'ephemeral' },
-          messages: messages
-            .filter((m) => m.role !== 'system')
-            .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content) })),
-        };
-        const off = !reasoning || reasoning === 'none' ? thinkingOff(c.model) : null;
-        if (off) body.thinking = off;
-        if (c.fast && hasFastMode(c.provider, c.model)) body.speed = 'fast';
-        if (system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
-        return body;
-      },
-      reply(data, c) {
-        if (data && data.stop_reason === 'refusal')
-          throw new AIError(`${c.label} declined to write this. Edit the request or try another model.`, {
-            code: 'refusal',
-          });
-        const u = (data && data.usage) || {};
-        const read = u.cache_read_input_tokens || 0;
-        return {
-          text: ((data && data.content) || [])
-            .filter((b) => b.type === 'text')
-            .map((b) => b.text)
-            .join(''),
-          length: !!data && data.stop_reason === 'max_tokens',
-          usage: {
-            prompt_tokens: (u.input_tokens || 0) + read + (u.cache_creation_input_tokens || 0),
-            completion_tokens: u.output_tokens || 0,
-            cached_tokens: read,
-            cost: costOf(c, u),
-            // "fast" when fast mode wrote it; "standard" when it was asked for but the key can't use it yet.
-            ...(u.speed ? { speed: u.speed } : {}),
-          },
-          model: (data && data.model) || c.model,
-        };
-      },
-    },
-  };
+  const isOpenRouter = (c) => /(?:^|[/.])openrouter\.ai(?:[/:]|$)/.test(c.base);
+  const isDeepSeek = (c) => /(?:^|[/.])deepseek\.com(?:[/:]|$)/.test(c.base);
+  const apiOf = (c) => (PROVIDERS[c.provider] && PROVIDERS[c.provider].api) || 'openai';
+  const capOf = (c) => (PROVIDERS[c.provider] || PROVIDERS.custom).maxTokens;
+
+  // What each model has refused with a 400, so later calls leave it out instead of paying for the same 400 again. Kept
+  // in the browser's session storage too: Chromium stops the background after half a minute without work, and what it
+  // learned went with it. "address model" → what it won't take (REFUSALS), read once and added to.
+  const learned = new Map();
+  const LEARNED_KEY = 'aiLearned';
+  const sessionArea = () => (JTF.api && JTF.api.storage && JTF.api.storage.session) || null;
+  const learnedId = (c) => `${c.base} ${c.model}`;
+  let recalled = null;
+
+  /** What earlier runs of this browser session learned, read once. */
+  function recall() {
+    recalled =
+      recalled ||
+      (async () => {
+        const area = sessionArea();
+        const kept = area ? await area.get(LEARNED_KEY).catch(() => ({})) : {};
+        for (const [id, facts] of Object.entries((kept && kept[LEARNED_KEY]) || {}))
+          learned.set(id, new Set([...facts, ...(learned.get(id) || [])]));
+      })();
+    return recalled;
+  }
+
+  /** Keeps what's been learned for the rest of the browser session. */
+  function keepLearned() {
+    const area = sessionArea();
+    if (area)
+      area
+        .set({ [LEARNED_KEY]: Object.fromEntries([...learned].map(([id, facts]) => [id, [...facts]])) })
+        .catch(() => {});
+  }
+
+  /** What may be asked of this model: what its family or provider takes, less what it has refused. */
+  function takesNow(c) {
+    const claude = claudeTakes(c.model);
+    const direct = apiOf(c) === 'anthropic';
+    const takes = {
+      ...(claude || { thinks: isOpenRouter(c) || isDeepSeek(c), off: 'disabled', schema: !isDeepSeek(c) }),
+      claude: !!claude,
+      stream: direct || isOpenRouter(c) || isDeepSeek(c),
+      // The settings of OpenRouter and DeepSeek that say whether to think; other providers pick by model.
+      reasoning: isOpenRouter(c) || isDeepSeek(c),
+      json: true,
+      // Claude has set its own since 4.7.
+      temperature: !claude,
+      caches: !!claude && (direct || isOpenRouter(c)),
+      fetch: true,
+      maxTokens: 'max_tokens',
+    };
+    if (!direct) Object.assign(takes, { fallbacks: false, fast: null, stand: null });
+    const no = learned.get(learnedId(c)) || new Set();
+    for (const k of no) if (k in takes && k !== 'maxTokens') takes[k] = false;
+    if (no.has('maxTokens')) takes.maxTokens = 'max_completion_tokens';
+    takes.refuses = (what) => no.has(what);
+    return takes;
+  }
+
+  /** Does the model think before it writes, asked with this effort? Low effort is none at all where it can be. */
+  const thinksAt = (takes, effort) => !!takes.thinks && (effort !== 'low' || !takes.off);
+
+  const EFFORTS = ['low', 'medium', 'high'];
+  /** How hard to think, from `effort` or its old name `reasoning` ('none', or nothing asked, is low). */
+  const effortOf = (o) => [o.effort, o.reasoning].find((e) => EFFORTS.includes(e)) || 'low';
+  // Room for thinking on top of the reply the caller budgets for: it counts towards the same limit.
+  const THINKING_ROOM = { low: 4000, medium: 12000, high: 24000 };
+
+  /** The longest reply to ask for: the caller's budget, room for thinking, and more after one that was cut off. */
+  function roomFor(c, o, takes) {
+    const thinks = thinksAt(takes, o.effort) || apiOf(c) === 'anthropic';
+    // A model held to a schema counts what it wrote and threw away: Anthropic says to leave about twice the reply.
+    const reply = o.maxTokens * (takes.claude && o.schema && takes.schema ? 2 : 1);
+    return Math.min(
+      (reply + (thinks ? THINKING_ROOM[o.effort] : 0)) * o.room,
+      takes.cap || capOf(c),
+      o.afford || Infinity,
+    );
+  }
+
+  /* ------------------------------------------------ what goes wrong, in words */
+
+  const SETTINGS = 'Settings › Cover letters & AI';
+  const RETENTION_URL = 'https://platform.claude.com/data-controls/retention';
+  /** An address as people read it: "platform.claude.com/settings/keys". */
+  const plainUrl = (url) =>
+    String(url || '')
+      .replace(/^https?:\/\/(?:www\.)?/, '')
+      .replace(/\/$/, '');
+
+  // A 400 about a setting ("`temperature` is not supported for this model") isn't about a missing model.
+  const SETTING =
+    /temperature|top_p|response_format|json_schema|output_config|schema|reasoning|max_tokens|max_completion_tokens|thinking|effort|speed|fallbacks|cache_control|stream|header/i;
+
+  // "The model `x` does not exist", "x is not a valid model ID", "Model Not Exist"; not "This model does not support…".
+  const NO_MODEL =
+    /(?:invalid|unknown|unsupported|no such) model|not a valid model|model\b[^.]{0,80}\b(?:not found|(?:does )?not exist|doesn[’']t exist|not available|unavailable|not supported|retired|deprecated)/i;
+
+  /** The kind of error a provider's status, type, code and words come to: one of AIError's codes, or null. */
+  function kindOfError(status, said) {
+    if (status === 401) return 'key';
+    // Anthropic says it in a 400 ("Your credit balance is too low to access the Anthropic API"), or in a 429 for a
+    // spending limit ("enforced_spend_limit_reached"); OpenRouter in a 403 for a key's own limit ("Key limit exceeded").
+    if (
+      status === 402 ||
+      ([400, 403, 429].includes(status) &&
+        /credit balance|insufficient[_ ](?:quota|balance|credits)|spend[_ ]limit|usage limits|billing_error/i.test(
+          said,
+        )) ||
+      (status === 403 && /limit exceeded|key limit|budget/i.test(said))
+    )
+      return 'credit';
+    if (status === 403) return /moderat|flagged|content_policy|refus|guardrail/i.test(said) ? 'refusal' : 'key';
+    if (status === 404 || (status === 400 && !SETTING.test(said) && NO_MODEL.test(said))) return 'model';
+    if (status === 429) return 'rate';
+    if (status === 504 || status === 408) return 'timeout';
+    return status >= 500 ? 'overloaded' : null;
+  }
 
   /** What went wrong, in words a person can act on (with the provider's own words kept as `detail`). */
   function explain(status, body, c) {
-    const detail = String((body && body.error && (body.error.message || body.error)) || body || '').slice(0, 300);
-    const err = (message, o = {}) => new AIError(message, { status, detail, ...o });
-    if (status === 401 || status === 403)
-      return err(`${c.label} rejected the API key. Check it in Settings › Cover letters & AI.`, { code: 'key' });
-    // Anthropic says so in a 400: "Your credit balance is too low to access the Anthropic API."
-    if (status === 402 || (status === 400 && /credit balance/i.test(detail)))
-      return err(`Your ${c.label} account is out of credit. Top it up, then try again.`, { code: 'credit' });
-    // A setting the model won't take ("`temperature` is not supported for this model") isn't a missing model.
-    const setting = /temperature|top_p|response_format|reasoning|max_tokens|thinking|effort|speed/i.test(detail);
-    if (
-      status === 404 ||
-      (status === 400 && !setting && /model/i.test(detail) && /not|invalid|exist|support/i.test(detail))
-    )
+    const e = (body && typeof body === 'object' && body.error) || body || {};
+    const meta = (typeof e === 'object' && e.metadata) || {};
+    const words = String((typeof e === 'object' ? e.message : e) || '');
+    // OpenRouter's message is "Provider returned error": what the provider said is in its metadata.
+    const raw = typeof meta.raw === 'string' ? meta.raw : meta.raw ? JSON.stringify(meta.raw) : '';
+    const detail = [words, raw].filter(Boolean).join(' ').slice(0, 600);
+    const type = [e.type, meta.error_type, e.details && e.details.error_code, e.code]
+      .filter((x) => typeof x === 'string')
+      .join(' ');
+    const p = PROVIDERS[c.provider] || PROVIDERS.custom;
+    const code = kindOfError(status, `${type} ${detail}`);
+    const err = (message, o = {}) => new AIError(message, { status, detail: `${type} ${detail}`.trim(), code, ...o });
+    if (/data retention/i.test(detail) && claudeTakes(c.model)?.stand)
       return err(
-        `${c.label} doesn’t offer the model “${c.model}”. Pick another one in Settings › Cover letters & AI.`,
-        { code: 'model' },
+        `${modelName(c.model)} needs your Anthropic organisation to keep data for 30 days, and it doesn’t. Turn that on in the Claude Console, or pick another model in ${SETTINGS}.`,
+        { code: 'model', url: RETENTION_URL },
       );
-    if (status === 429)
-      return err(`${c.label} is rate-limiting requests. Try again in a minute.`, { retry: true, code: 'rate' });
-    if (status >= 500) return err(`${c.label} had a problem (${status}). Try again shortly.`, { retry: true });
-    return err(`${c.label} returned an error (${status})${detail ? ': ' + detail : ''}`);
+    if (code === 'key') {
+      if (status === 403 && /region|countr|territor|location/i.test(detail))
+        return err(`${c.label} doesn’t answer from where you are (a VPN can cause this too).`);
+      if (
+        status === 403 &&
+        /permission|allow|access|organi[sz]ation|workspace/i.test(detail) &&
+        !/api key/i.test(detail)
+      )
+        return err(
+          `This API key isn’t allowed to use ${modelName(c.model)}. Allow it at ${plainUrl(p.keyUrl) || c.label}, or pick another model in ${SETTINGS}.`,
+          { url: p.keyUrl },
+        );
+      return err(
+        `${c.label} rejected the API key. ${p.keyUrl ? `Copy it again, or make a new one, at ${plainUrl(p.keyUrl)}, and paste it in` : 'Check it in'} ${SETTINGS}.`,
+        { url: p.keyUrl },
+      );
+    }
+    if (code === 'credit')
+      return err(
+        /limit/i.test(`${type} ${detail}`) && !/balance/i.test(detail)
+          ? `Your ${c.label} account or key has reached its spending limit. Raise it${p.creditUrl ? ` at ${plainUrl(p.creditUrl)}` : ''}, or wait for it to reset.`
+          : `Your ${c.label} account is out of credit. Top it up${p.creditUrl ? ` at ${plainUrl(p.creditUrl)}` : ''}, then try again.`,
+        { url: p.creditUrl },
+      );
+    if (code === 'refusal') return err(`${c.label} declined this request. Edit it or try another model.`);
+    // A typed address without its "/v1" finds a page that isn't there; a model that isn't is named.
+    if (code === 'model' && !PROVIDERS[c.provider]?.base && !/model/i.test(detail))
+      return err(
+        `There’s nothing at ${plainUrl(c.base)}${WIRES.openai.path}. Check the API address in ${SETTINGS}: most end in /v1.`,
+        { code: 'setup' },
+      );
+    if (code === 'model')
+      return err(`${c.label} doesn’t offer the model “${c.model}”. Pick another one in ${SETTINGS}.`);
+    if (code === 'rate') return err(`${c.label} is rate-limiting requests. Try again in a minute.`, { retry: true });
+    if (code === 'timeout') return err(`${c.label} took too long to answer. Try again shortly.`, { retry: true });
+    if (code === 'overloaded')
+      return err(
+        status === 529 || status === 503
+          ? `${c.label} is overloaded right now. Try again in a minute.`
+          : `${c.label} had a problem (${status}). Try again shortly.`,
+        { retry: true },
+      );
+    if (status === 413 || /too long|context.length|maximum context|too many tokens/i.test(detail))
+      return err(`This was too long for ${modelName(c.model)}. Shorten the material, or pick another model.`);
+    return err(
+      `${c.label} returned an error (${status})${words ? ': ' + (words + (raw ? ` ${raw}` : '')).slice(0, 300) : ''}`,
+    );
   }
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** A request that never got through: offline, or something on the way to the provider's address blocking it. */
+  function unreachable(c, err) {
+    const offline = root.navigator && root.navigator.onLine === false;
+    let host = c.base;
+    try {
+      host = new URL(c.base).hostname;
+    } catch (e) {
+      /* as typed */
+    }
+    return new AIError(
+      offline
+        ? 'You’re offline. Connect to the internet, then try again.'
+        : `Couldn’t reach ${c.label} (${(err && err.message) || err}). Check your connection, and that a firewall, VPN or ad blocker isn’t blocking ${host}.`,
+      { retry: !offline, code: 'network' },
+    );
+  }
+
+  /** Waits, unless the signal stops it first. */
+  function sleep(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) return reject(signal.reason);
+      const stop = () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', stop);
+        resolve();
+      }, ms);
+      if (signal) signal.addEventListener('abort', stop, { once: true });
+    });
+  }
 
   /** Small, safe repairs for JSON that is almost right: trailing commas, curly quotes around keys. */
   function repairJson(s) {
@@ -311,7 +544,7 @@
    * thinking (<think>…</think>) or chatter, or carry a trailing comma.
    */
   function parseJson(text) {
-    if (text == null) throw new AIError('The model returned nothing.', { retry: true });
+    if (text == null) throw new AIError('The model returned nothing.', { retry: true, code: 'json' });
     const s = String(text)
       .replace(/<think>[\s\S]*?<\/think>/gi, '')
       .trim()
@@ -331,145 +564,747 @@
     throw new AIError('The model’s reply was not valid JSON.', { retry: true, code: 'json' });
   }
 
-  async function post(c, body, signal, fetchImpl) {
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(new AIError('The model took too long to answer.', { retry: true, code: 'timeout' })),
-      TIMEOUT,
+  /* ------------------------------------------- how each API is spoken and read */
+
+  const CACHED = { type: 'ephemeral' };
+
+  /** The system messages as one prompt. */
+  const systemOf = (messages) =>
+    messages
+      .filter((m) => m.role === 'system')
+      .map((m) => textOf(m.content))
+      .join('\n\n');
+
+  /** A message's text as blocks, a cache mark on each part that ends a shared prefix; a string when there is none. */
+  function blocksOf(content, marks) {
+    const parts = Array.isArray(content) ? content.map((p) => (typeof p === 'string' ? { text: p } : p)) : [];
+    if (!parts.some((p) => marks.has(p))) return textOf(content);
+    return parts
+      .filter((p) => p.text)
+      .map((p) => ({ type: 'text', text: p.text, ...(marks.has(p) ? { cache_control: CACHED } : {}) }));
+  }
+
+  /** The parts that get a cache mark: the last three asked for (an API takes four, and the system prompt has one). */
+  const marksIn = (messages) =>
+    new Set(
+      messages
+        .filter((m) => m.role !== 'system' && Array.isArray(m.content))
+        .flatMap((m) => m.content.filter((p) => p && p.cache && p.text))
+        .slice(-3),
     );
+
+  /** An object without the keys it gives as null. */
+  const known = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v != null));
+
+  /** A piece of a stream's data as JSON; one that isn't whole is a connection that broke in the middle of it. */
+  function readData(text) {
+    try {
+      return JSON.parse(text);
+    } catch (err) {
+      throw broken();
+    }
+  }
+
+  const broken = () =>
+    new AIError('The connection dropped before the reply was finished. Try again.', { retry: true, code: 'network' });
+
+  /** The events of a reply streamed as server-sent events, each one's data as JSON ('done' for "[DONE]"). */
+  async function* events(chunks) {
+    let buffer = '';
+    const read = (block) => {
+      const data = block
+        .split(/\r\n|\n|\r/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+        .join('\n');
+      return !data.trim() ? null : data.trim() === '[DONE]' ? 'done' : readData(data);
+    };
+    for await (const chunk of chunks) {
+      buffer += chunk;
+      for (let end; (end = /\r\n\r\n|\n\n|\r\r/.exec(buffer));) {
+        const event = read(buffer.slice(0, end.index));
+        buffer = buffer.slice(end.index + end[0].length);
+        if (event) yield event;
+      }
+    }
+    // The last one, from a server that ends without the blank line after it. Half of one is a broken connection.
+    const last = read(buffer);
+    if (last) yield last;
+  }
+
+  /** The pieces of a response's body as text, `beat` called as each arrives. */
+  async function* bodyText(res, beat) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        beat();
+        yield decoder.decode(value, { stream: true });
+      }
+      yield decoder.decode();
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+  }
+
+  // The HTTP status an error inside a stream would have had: the stream began with a 200.
+  const STATUS_OF = {
+    overloaded_error: 529,
+    rate_limit_error: 429,
+    timeout_error: 504,
+    api_error: 500,
+    authentication_error: 401,
+    billing_error: 402,
+    permission_error: 403,
+    not_found_error: 404,
+    invalid_request_error: 400,
+  };
+
+  /**
+   * How each API is spoken: where a chat goes, the request's body, a streamed reply put back together as the API
+   * returns it whole (`collect`), and that reply as { text, tail, cut (by the token limit), usage, model, refused }.
+   */
+  const WIRES = {
+    openai: {
+      path: '/chat/completions',
+      request(c, o, takes) {
+        const marks = takes.caches ? marksIn(o.messages) : new Set();
+        const messages = o.messages.map((m) => ({
+          role: m.role,
+          content:
+            m.role === 'system' && takes.caches && textOf(m.content)
+              ? [{ type: 'text', text: textOf(m.content), cache_control: CACHED }]
+              : blocksOf(m.content, marks),
+        }));
+        const body = { model: c.model, messages, [takes.maxTokens]: roomFor(c, o, takes) };
+        if (takes.temperature) body.temperature = o.temperature;
+        if (o.schema && takes.schema && !takes.refuses(`schema:${o.schema.name}`))
+          body.response_format = {
+            type: 'json_schema',
+            json_schema: { name: o.schema.name, strict: true, schema: o.schema.schema },
+          };
+        else if (o.json && takes.json) body.response_format = { type: 'json_object' };
+        const thinks = thinksAt(takes, o.effort);
+        if (takes.reasoning && isDeepSeek(c)) {
+          body.thinking = { type: thinks ? 'enabled' : 'disabled' };
+          if (thinks) body.reasoning_effort = o.effort;
+        } else if (takes.reasoning) body.reasoning = thinks ? { effort: o.effort, exclude: true } : { enabled: false };
+        if (takes.stream) body.stream = true;
+        if (takes.stream && isDeepSeek(c)) body.stream_options = { include_usage: true };
+        return body;
+      },
+      async collect(stream, tell, c) {
+        const message = { content: '', refusal: '', annotations: [] };
+        let finish = null;
+        let usage = null;
+        let model = '';
+        for await (const e of stream) {
+          if (e === 'done') {
+            finish = finish || 'stop';
+            continue;
+          }
+          if (e.error) throw explain(+e.error.code || STATUS_OF[e.error.type] || 502, e, c);
+          model = e.model || model;
+          usage = e.usage || usage;
+          const choice = (e.choices || [])[0];
+          if (!choice) continue;
+          const d = choice.delta || choice.message || {};
+          if (d.content) {
+            message.content += d.content;
+            tell('writing', message.content.length);
+          } else if (d.reasoning || d.reasoning_content) tell('thinking');
+          if (d.refusal) message.refusal += d.refusal;
+          if (d.annotations) message.annotations.push(...d.annotations);
+          finish = choice.finish_reason || finish;
+        }
+        if (!finish || finish === 'error') throw broken();
+        return { model, usage, choices: [{ message, finish_reason: finish }] };
+      },
+      reply(data, c) {
+        const choice = (data && data.choices && data.choices[0]) || {};
+        const message = choice.message || {};
+        const text = Array.isArray(message.content)
+          ? textOf(message.content.filter((p) => p.text))
+          : message.content || '';
+        const u = data && data.usage;
+        const prompt = (u && u.prompt_tokens_details) || {};
+        const written = (u && u.completion_tokens_details) || {};
+        return {
+          text,
+          tail: text,
+          cut: choice.finish_reason === 'length',
+          refused: choice.finish_reason === 'content_filter' || (!!message.refusal && !text),
+          usage: u && {
+            ...u,
+            cached_tokens: prompt.cached_tokens || u.prompt_cache_hit_tokens || 0,
+            thinking_tokens: written.reasoning_tokens || 0,
+          },
+          model: (data && data.model) || c.model,
+        };
+      },
+    },
+    anthropic: {
+      path: '/messages',
+      // System messages become the system prompt, cached: the answers' batches, their fixes and a letter's drafts share
+      // it. The rest of the conversation is cached where the pipeline marks a prefix other calls repeat, and nowhere
+      // else: writing a cache nobody reads costs a quarter more than not. JSON without a schema is asked for in words.
+      request(c, o, takes) {
+        const system = systemOf(o.messages);
+        const marks = takes.caches ? marksIn(o.messages) : new Set();
+        const body = {
+          model: c.model,
+          max_tokens: roomFor(c, o, takes),
+          messages: o.messages
+            .filter((m) => m.role !== 'system')
+            .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: blocksOf(m.content, marks) })),
+        };
+        const output = {};
+        if (takes.effort) output.effort = o.effort;
+        if (o.schema && takes.schema && !takes.refuses(`schema:${o.schema.name}`))
+          output.format = { type: 'json_schema', schema: o.schema.schema };
+        if (Object.keys(output).length) body.output_config = output;
+        const thinks = thinksAt(takes, o.effort);
+        if (takes.thinks && !thinks) body.thinking = { type: takes.off };
+        else if (thinks && takes.asks) body.thinking = { type: 'adaptive' };
+        if (takes.fallbacks) body.fallbacks = 'default';
+        if (c.fast && takes.fast && !o.slow) body.speed = 'fast';
+        if (takes.stream) body.stream = true;
+        if (system) body.system = [{ type: 'text', text: system, ...(takes.caches ? { cache_control: CACHED } : {}) }];
+        return body;
+      },
+      async collect(stream, tell, c) {
+        let message = null;
+        let whole = false;
+        let chars = 0;
+        for await (const e of stream) {
+          if (e.type === 'error') throw explain(STATUS_OF[(e.error || {}).type] || 500, e, c);
+          if (e.type === 'message_start') message = { ...e.message, content: [] };
+          if (e.type === 'message_stop') whole = true;
+          if (!message) continue;
+          const block = message.content[e.index];
+          if (e.type === 'content_block_start') {
+            message.content[e.index] = { ...e.content_block };
+            if (/thinking$/.test(e.content_block.type)) tell('thinking');
+          } else if (e.type === 'content_block_delta' && block) {
+            const d = e.delta || {};
+            if (d.type === 'text_delta') {
+              block.text = (block.text || '') + d.text;
+              tell('writing', (chars += d.text.length));
+            } else if (d.type === 'thinking_delta') {
+              block.thinking = (block.thinking || '') + (d.thinking || '');
+              tell('thinking');
+            } else if (d.type === 'signature_delta') block.signature = d.signature;
+            else if (d.type === 'citations_delta') (block.citations = block.citations || []).push(d.citation);
+            else if (d.type === 'input_json_delta') block.partial = (block.partial || '') + d.partial_json;
+          } else if (e.type === 'content_block_stop' && block) {
+            if (block.partial) block.input = readData(block.partial);
+            delete block.partial;
+            if (block.type === 'server_tool_use') tell('searching', 0, block.input);
+          } else if (e.type === 'message_delta') {
+            Object.assign(message, e.delta);
+            message.usage = { ...message.usage, ...known(e.usage) };
+          }
+        }
+        if (!message || !whole) throw broken();
+        message.content = message.content.filter(Boolean);
+        return message;
+      },
+      reply(data, c, o) {
+        const content = (data && data.content) || [];
+        const u = (data && data.usage) || {};
+        const read = u.cache_read_input_tokens || 0;
+        const wrote = u.cache_creation_input_tokens || 0;
+        const texts = content.filter((b) => b.type === 'text').map((b) => b.text || '');
+        // Another model answered what this one declined: the last hand-over names it.
+        const to = content.filter((b) => b.type === 'fallback' && b.to).pop();
+        const served = (to && to.to.model) || (data && data.model) || c.model;
+        const passed = to || (u.iterations || []).some((t) => t.type === 'fallback_message');
+        const lastTool = content.findLastIndex
+          ? content.findLastIndex((b) => /_tool_(?:use|result)$/.test(b.type))
+          : -1;
+        return {
+          // Held to a schema, the JSON is the last text; what comes before it is said around it.
+          text: o.schema && texts.length ? texts[texts.length - 1] : texts.join(''),
+          tail: content
+            .slice(lastTool + 1)
+            .filter((b) => b.type === 'text')
+            .map((b) => b.text)
+            .join(''),
+          cut: !!data && data.stop_reason === 'max_tokens',
+          missed: !!data && data.stop_reason === 'schema_enforcement_failed',
+          refused: !!data && data.stop_reason === 'refusal',
+          usage: {
+            prompt_tokens: (u.input_tokens || 0) + read + wrote,
+            completion_tokens: u.output_tokens || 0,
+            cached_tokens: read,
+            written_tokens: wrote,
+            thinking_tokens: (u.output_tokens_details && u.output_tokens_details.thinking_tokens) || 0,
+            cost: costOf(served, u),
+            // "fast" when fast mode wrote it; "standard" when it was asked for but the key can't use it yet.
+            ...(u.speed ? { speed: u.speed } : {}),
+          },
+          model: served,
+          ...(passed && served !== c.model
+            ? {
+                fallback: {
+                  from: modelName(c.model),
+                  to: modelName(served),
+                  reason: `${modelName(c.model)} declined this one`,
+                },
+              }
+            : {}),
+        };
+      },
+    },
+  };
+
+  function headers(c, body) {
+    // Anthropic's API answers an extension page only when it says it calls from a browser on purpose.
+    if (apiOf(c) === 'anthropic') {
+      const h = {
+        'Content-Type': 'application/json',
+        'x-api-key': c.apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      };
+      // Each beta's header goes with the requests that use it, and only those.
+      const betas = [
+        body && body.fallbacks && 'server-side-fallback-2026-07-01',
+        body && body.speed && (claudeTakes(body.model).fast || {}).beta,
+      ].filter(Boolean);
+      if (betas.length) h['anthropic-beta'] = betas.join(',');
+      return h;
+    }
+    const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${c.apiKey}` };
+    // OpenRouter's optional app attribution.
+    if (isOpenRouter(c))
+      Object.assign(h, { 'HTTP-Referer': 'https://github.com/rob435/JobToFill', 'X-Title': 'JobToFill' });
+    return h;
+  }
+
+  /* ----------------------------------------------- what it's doing, in words */
+
+  /** A config's model as the person chose it: "DeepSeek V4.1 Flash", "Claude Opus 5.6", or its id. */
+  function nameOf(config) {
+    const c = resolve(config);
+    const known = suggestions(c.provider).find((m) => m.id === c.model);
+    return known ? known.name : modelName(c.model) || c.label;
+  }
+
+  /**
+   * What calls in progress are doing, in words for a card: "Claude Opus 5.6 is writing: 1,200 characters so far".
+   * `progress`: what onProgress was last told of one call, or a list of them (nothing told yet is {}), '' for none.
+   */
+  function doing(config, progress) {
+    const calls = [].concat(progress || []);
+    const at = (stage) => calls.filter((p) => p.stage === stage);
+    const name = nameOf(config);
+    const writing = at('writing').reduce((n, p) => n + p.chars, 0);
+    if (writing) return `${name} is writing: ${writing.toLocaleString('en-GB')} characters so far`;
+    const [looking] = at('searching').filter((p) => p.query || p.url);
+    if (looking)
+      return looking.query
+        ? `Searching the web for “${looking.query}”`
+        : `Reading ${plainUrl(looking.url).slice(0, 80)}`;
+    if (at('thinking').length) return `${name} is thinking…`;
+    const [waiting] = at('waiting');
+    if (waiting) return `${resolve(config).label} asked for a pause: carrying on within ${waiting.seconds} seconds`;
+    return calls.length ? `Waiting for ${name}’s reply…` : '';
+  }
+
+  /**
+   * One line for all the calls a card is waiting on, which may run side by side: `show(words)` is told when it changes,
+   * '' once none is left. → watched(call), which runs call(onProgress) and keeps the line up to date with it.
+   */
+  function watch(config, show) {
+    const calls = new Set();
+    let words = '';
+    let at = 0;
+    let finished = 0;
+    const say = () => {
+      const all = [...calls];
+      // What finished calls wrote counts too while another is writing, so the number never goes down.
+      if (all.some((p) => p.stage === 'writing')) all.push({ stage: 'writing', chars: finished });
+      const now = doing(config, all);
+      const same = now.replace(/[\d,]+/g, '') === words.replace(/[\d,]+/g, '');
+      if (now === words || (same && Date.now() - at < TIMING.tell)) return;
+      words = now;
+      at = Date.now();
+      show(words);
+    };
+    return async (call) => {
+      if (!calls.size) finished = 0;
+      let now = {};
+      calls.add(now);
+      say();
+      try {
+        return await call((p) => {
+          calls.delete(now);
+          calls.add((now = p));
+          say();
+        });
+      } finally {
+        calls.delete(now);
+        if (now.stage === 'writing') finished += now.chars;
+        say();
+      }
+    };
+  }
+
+  /* ------------------------------------------------- one request, sent and read */
+
+  /**
+   * One request, and its reply as the API returns it whole. A streamed reply is timed by its silences, not its length;
+   * a provider or proxy that answers a streamed request in one piece is read just the same. `begun` is called when a
+   * reply starts to arrive.
+   */
+  async function post(c, body, { signal, fetch: fetchImpl, tell, begun = () => {} }) {
+    const wire = WIRES[apiOf(c)];
+    const controller = new AbortController();
+    const slow = () =>
+      controller.abort(new AIError('The model took too long to answer.', { retry: true, code: 'timeout' }));
+    const limit = setTimeout(slow, body.stream ? TIMING.limit : TIMING.plain);
+    let idle;
+    const beat = (ms = TIMING.idle) => {
+      clearTimeout(idle);
+      idle = setTimeout(slow, ms);
+    };
+    if (body.stream) beat(TIMING.first);
     const onAbort = () => controller.abort(signal.reason);
     if (signal) {
-      if (signal.aborted) controller.abort(signal.reason);
+      if (signal.aborted) onAbort();
       else signal.addEventListener('abort', onAbort, { once: true });
     }
-    try {
-      let res;
+    // Whatever a stopped or silent connection throws, the reason it was stopped for is what went wrong.
+    const reach = async (work, otherwise) => {
       try {
-        res = await fetchImpl(`${c.base}${WIRES[apiOf(c)].path}`, {
-          method: 'POST',
-          headers: headers(c, body),
-          body: JSON.stringify(body),
-          signal: controller.signal,
-          credentials: 'omit',
-        });
+        return await work();
       } catch (err) {
-        if (signal && signal.aborted) throw signal.reason || err;
-        if (controller.signal.aborted && controller.signal.reason instanceof AIError) throw controller.signal.reason;
-        throw new AIError(`Couldn’t reach ${c.label} (${err.message || err}).`, { retry: true, code: 'network' });
+        if (controller.signal.aborted) throw controller.signal.reason;
+        throw err instanceof AIError ? err : otherwise(err);
       }
-      const raw = await res.text();
+    };
+    try {
+      const res = await reach(
+        () =>
+          fetchImpl(`${c.base}${wire.path}`, {
+            method: 'POST',
+            headers: headers(c, body),
+            body: JSON.stringify(body),
+            signal: controller.signal,
+            credentials: 'omit',
+          }),
+        (err) => unreachable(c, err),
+      );
+      const header = (name) => (res.headers && typeof res.headers.get === 'function' && res.headers.get(name)) || '';
+      if (res.ok && res.body && /event-stream/i.test(header('content-type'))) {
+        begun();
+        return await reach(() => wire.collect(events(bodyText(res, beat)), tell, c), broken);
+      }
+      clearTimeout(idle);
+      const raw = await reach(() => res.text(), broken);
+      begun();
+      // A stream whose type a proxy left out.
+      if (res.ok && body.stream && /^\s*(?:event|data|id|retry)?:/.test(raw))
+        return await wire.collect(events([raw]), tell, c);
       let data = null;
       try {
         data = raw ? JSON.parse(raw) : null;
       } catch (err) {
         data = raw;
       }
-      if (!res.ok) {
-        const err = explain(res.status, data, c);
-        // Honour the provider's Retry-After (seconds), within reason.
-        const after = res.headers && typeof res.headers.get === 'function' && Number(res.headers.get('retry-after'));
-        if (after > 0) err.waitMs = Math.min(after * 1000, 20000);
-        throw err;
-      }
+      const wait = Number(header('retry-after')) * 1000 || 0;
+      // OpenRouter answers 402 with a Retry-After when the credit is only held by calls still running.
+      if (!res.ok)
+        throw Object.assign(explain(res.status === 402 && wait ? 429 : res.status, data, c), { waitMs: wait });
       // OpenRouter reports upstream failures inside a 200 response.
-      if (data && data.error) throw explain(data.error.code || 502, data, c);
+      if (data && data.error) throw explain(+data.error.code || 502, data, c);
       return data;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(limit);
+      clearTimeout(idle);
       if (signal) signal.removeEventListener('abort', onAbort);
     }
   }
 
-  // Settings a model may refuse, each with what its 400 says ("`temperature` is not supported for this model",
-  // "thinking.type.disabled is not supported for this model", no JSON mode, no effort on Haiku 4.5, no fast mode
-  // for this key yet): it is asked again without that one. Thinking comes before effort, since its refusal names both.
-  const OPTIONAL = [
-    ['response_format', /response_format|json/i],
-    ['reasoning', /reasoning/i],
-    ['temperature', /temperature/i],
-    ['thinking', /thinking/i],
-    ['output_config', /effort|output_config/i],
-    ['speed', /speed|fast/i],
+  // What a 400 says a model won't take, and the setting of takesNow() it switches off: each with whether the request
+  // had it. The way thinking is switched off comes before effort, since its refusal names both.
+  const REFUSALS = [
+    ['stand', /data retention/i, (b, takes) => !!takes.stand],
+    [
+      'off',
+      /thinking|reasoning/i,
+      (b) => /disabled|between/.test((b.thinking || {}).type) || (b.reasoning || {}).enabled === false,
+    ],
+    ['asks', /thinking/i, (b) => (b.thinking || {}).type === 'adaptive'],
+    ['schema', /schema|output_config\.format|response_format|structured|grammar/i, (b) => !!schemaIn(b)],
+    ['json', /response_format|json/i, (b) => (b.response_format || {}).type === 'json_object'],
+    ['effort', /effort|output_config/i, (b) => !!(b.output_config || {}).effort],
+    ['reasoning', /reasoning|thinking/i, (b) => !!(b.reasoning || b.reasoning_effort || b.thinking)],
+    ['temperature', /temperature/i, (b) => 'temperature' in b],
+    ['fast', /speed|fast/i, (b) => !!b.speed],
+    ['fallbacks', /fallback/i, (b) => !!b.fallbacks],
+    ['maxTokens', /max_completion_tokens/i, (b) => 'max_tokens' in b],
+    ['caches', /cache_control/i, (b) => /"cache_control"/.test(JSON.stringify([b.system, b.messages]))],
+    ['fetch', /web_fetch/i, (b) => (b.tools || []).some((t) => t.name === 'web_fetch')],
+    ['tools', /web_search|allowed_callers/i, (b) => (b.tools || []).some((t) => t.type === WEB_TOOLS.search[0])],
+    ['stream', /stream/i, (b) => !!b.stream],
   ];
-  // What each model refused this session, so later calls leave it out instead of paying for the same 400 again.
-  const refused = new Map();
+  const schemaIn = (b) =>
+    (b.output_config && b.output_config.format) || (b.response_format && b.response_format.json_schema) || null;
 
-  /** The setting a 400 (or, for fast mode, a 403) says the model won't take, if the request has it. */
-  function refusedSetting(err, body) {
-    if (!(err instanceof AIError) || (err.status !== 400 && err.status !== 403)) return null;
-    const hit = OPTIONAL.find(([k, re]) => k in body && re.test(err.detail || err.message));
-    return hit && (err.status === 400 || hit[0] === 'speed') ? hit[0] : null;
+  /**
+   * What a refused request shows the model won't take, noted for the session: true when asking again without it could
+   * help. A schema is noted by its name, since one it can't hold says nothing of the others.
+   */
+  function learn(c, err, body, o, takes) {
+    const badRequest = err.status === 400 || err.status === 422;
+    // OpenRouter's 404 when no host of the model takes a setting: "No endpoints found that can handle the requested…".
+    const noHost = err.status === 404 && /no endpoints found/i.test(err.detail);
+    if (!badRequest && !noHost && err.status !== 403) return false;
+    const had = REFUSALS.filter(([, , used]) => used(body, takes));
+    const hit =
+      had.find(([k, re]) => re.test(err.detail) && (err.status !== 403 || k === 'fast')) ||
+      // Not every server says what it didn't like: a schema is what an OpenAI-compatible one is likeliest not to know.
+      ((noHost || (badRequest && !err.code && !takes.claude)) && had.find(([k]) => k === 'schema' || k === 'json'));
+    if (!hit) return false;
+    const what = hit[0] === 'schema' ? `schema:${o.schema.name}` : hit[0];
+    if (takes.refuses(what)) return false;
+    learned.set(learnedId(c), new Set(learned.get(learnedId(c))).add(what));
+    keepLearned();
+    return true;
+  }
+
+  // Which key a provider told to slow down: until when to leave it alone, and the next free turn after that. Ten calls
+  // refused together then go one after another, not all at once again.
+  const queues = new Map();
+  const queueId = (c) => `${c.base} ${c.apiKey}`;
+  const jitter = (ms) => ms * (0.75 + Math.random() / 2);
+
+  /** Leaves a provider alone for a while: it said it's getting too many requests. */
+  function holdOff(c, ms) {
+    const q = queues.get(queueId(c)) || { until: 0, next: 0 };
+    q.until = Math.max(q.until, Date.now() + ms);
+    q.next = Math.max(q.next, q.until + Math.random() * TIMING.spacing);
+    queues.set(queueId(c), q);
+  }
+
+  /** Waits for this call's turn when the provider has said to slow down; straight on otherwise. */
+  async function myTurn(c, signal, tell) {
+    for (;;) {
+      const q = queues.get(queueId(c));
+      const now = Date.now();
+      if (!q || q.next <= now) return void queues.delete(queueId(c));
+      const at = q.next;
+      q.next += jitter(TIMING.spacing);
+      tell('waiting', 0, { seconds: Math.ceil((at - now) / 1000) });
+      await sleep(at - now, signal);
+      // Another call was refused meanwhile: wait again.
+      if (q.until <= Date.now()) return;
+    }
+  }
+
+  // Calls sent together that share a marked prompt: only a reply that has begun leaves it in the cache, so the first
+  // goes ahead and the others wait for that moment. Ten batches then pay for it once, not ten times over.
+  // prompt → { ready: a promise, at }
+  const warming = new Map();
+  const WARM_FOR = 240e3; // Anthropic keeps a cache for five minutes after its last use
+
+  /** What other calls may share of a request: all up to its first cache mark, or its system prompt; '' if too short to cache. */
+  function sharedPrompt(c, body) {
+    const system = body.system || body.messages.filter((m) => m.role === 'system');
+    const blocks = body.messages.filter((m) => m.role !== 'system').flatMap((m) => [].concat(m.content));
+    const shared = blocks.slice(0, blocks.findIndex((b) => b && b.cache_control) + 1);
+    const text = JSON.stringify([system, shared]);
+    return /"cache_control"/.test(text) && text.length > 2000
+      ? JSON.stringify([c.apiKey, c.model, body.speed, body.output_config, body.thinking]) + text
+      : '';
+  }
+
+  /** Lets the first call with a shared prompt go ahead; → what to call once its reply begins (or fails). */
+  async function shareCache(c, body, signal) {
+    const prompt = sharedPrompt(c, body);
+    if (!prompt) return () => {};
+    const now = Date.now();
+    for (const [k, w] of warming) if (now - w.at > WARM_FOR) warming.delete(k);
+    const first = warming.get(prompt);
+    if (first) {
+      await Promise.race([first.ready, sleep(TIMING.warm, signal)]);
+      return () => {};
+    }
+    let ready;
+    warming.set(prompt, { at: now, ready: new Promise((resolve) => (ready = resolve)) });
+    return (failed) => {
+      if (failed) warming.delete(prompt);
+      ready();
+    };
+  }
+
+  /** onProgress as the client uses it: told at once when the stage changes, and a few times a second within one. */
+  function teller(onProgress) {
+    let stage = '';
+    let at = 0;
+    return (now, chars = 0, more = null) => {
+      if (!onProgress || (now === stage && Date.now() - at < TIMING.tell)) return;
+      stage = now;
+      at = Date.now();
+      onProgress({ stage: now, chars, ...more });
+    };
+  }
+
+  // How often each kind of trouble is worth trying again.
+  const RETRIES = { timeout: 1, rate: 4, overloaded: 4 };
+
+  /**
+   * Asks until it's answered: `build(c, o, takes)` makes the request, `read(data, c, o)` its reply, or throws for one
+   * to ask for again. A setting the model won't take is left out from then on; a rate limit or an overloaded provider is
+   * waited out in turn; a dropped connection is tried again.
+   */
+  async function ask(config, o, build, read) {
+    await recall();
+    let failures = 0;
+    for (;;) {
+      if (o.signal) o.signal.throwIfAborted();
+      let c = config;
+      let takes = takesNow(c);
+      // The model needs data kept that this organisation doesn't keep: the one before it, which doesn't, answers.
+      const standIn = takes.refuses('stand') && claudeTakes(c.model).stand;
+      if (standIn) {
+        c = { ...c, model: standIn };
+        takes = takesNow(c);
+      }
+      const body = build(c, o, takes);
+      let begun = () => {};
+      try {
+        await myTurn(c, o.signal, o.tell);
+        begun = await shareCache(c, body, o.signal);
+        const result = read(await post(c, body, { ...o, begun }), c, o, body);
+        if (standIn)
+          result.fallback = {
+            from: modelName(config.model),
+            to: modelName(standIn),
+            reason: `${modelName(config.model)} needs data kept for 30 days, which your Anthropic organisation doesn’t allow`,
+            url: RETENTION_URL,
+          };
+        return result;
+      } catch (err) {
+        begun(true);
+        if (o.signal && o.signal.aborted) throw err;
+        if (!(err instanceof AIError)) throw err;
+        if (learn(c, err, body, o, takes)) continue;
+        // Compiling the schema ran into a limit of its own: this once, the prompt's words will do.
+        if (/schema_compilation/i.test(err.detail) && o.schema) {
+          o = { ...o, schema: null, json: true };
+          continue;
+        }
+        const busy = err.code === 'rate' || err.code === 'overloaded';
+        // Fast mode has a rate limit of its own: when it runs out, carry on at the usual speed rather than wait.
+        if (busy && body.speed) {
+          o = { ...o, slow: true };
+          continue;
+        }
+        // OpenRouter won't start a reply longer than the credit left could pay for, though most are far shorter.
+        const afford = +((err.detail.match(/can only afford (\d+)/i) || [])[1] || 0);
+        if (err.code === 'credit' && afford >= o.maxTokens && !o.afford) {
+          o = { ...o, afford };
+          continue;
+        }
+        if (err.again) o = { ...o, ...err.again };
+        // With another provider ready to stand in, a long wait helps nobody.
+        const patience = config.fallback ? 5000 : TIMING.patience;
+        const tries = config.fallback ? 2 : (RETRIES[err.code] ?? 2);
+        if (err.waitMs > patience) throw waitLonger(err, c);
+        if (!err.retry || ++failures > tries) throw err;
+        const wait = jitter(TIMING.delay * 2 ** (failures - 1));
+        if (busy) holdOff(c, err.waitMs || wait);
+        else if (!err.again) await sleep(wait, o.signal);
+      }
+    }
+  }
+
+  /** A rate limit that says to wait longer than is worth waiting, in words. */
+  function waitLonger(err, c) {
+    const minutes = Math.ceil(err.waitMs / 60000);
+    const when = minutes < 90 ? `${minutes} minute${minutes === 1 ? '' : 's'}` : `${Math.round(minutes / 60)} hours`;
+    err.message = `${c.label} is rate-limiting requests: it says to try again in about ${when}.`;
+    return err;
+  }
+
+  /* ------------------------------------------------------------------ chat */
+
+  /** The options every request is built from, their defaults filled in. */
+  function optionsOf(options, defaults) {
+    const o = { messages: [], temperature: 0.4, maxTokens: 4000, ...defaults, ...known(options) };
+    return {
+      ...o,
+      json: !!(o.json || o.schema),
+      effort: effortOf(o),
+      fetch: o.fetch || root.fetch.bind(root),
+      tell: teller(o.onProgress),
+      room: 1,
+      misses: 0,
+    };
+  }
+
+  /** A reply that can't be used, and what to ask for differently next time. */
+  const askAgain = (message, again, code = 'json') =>
+    Object.assign(new AIError(message, { retry: true, code }), { again });
+
+  /** A chat's reply as the pipelines get it: { text, json?, usage, model }, or an error to ask again after. */
+  function readChat(data, c, o, body) {
+    const { text, cut, missed, refused, usage, model, fallback } = WIRES[apiOf(c)].reply(data, c, o);
+    if (refused)
+      throw new AIError(`${c.label} declined to write this. Edit the request or try another model.`, {
+        code: 'refusal',
+      });
+    // The model never matched the schema: once more as it is, then with the shape asked for in words alone.
+    if (missed) {
+      const misses = o.misses + 1;
+      throw askAgain('The model’s reply didn’t fit the form asked for.', {
+        misses,
+        ...(misses > 1 ? { schema: null, json: true } : {}),
+      });
+    }
+    const more = cut && (body.max_tokens || body.max_completion_tokens) < capOf(c) ? { room: o.room * 2 } : {};
+    // Thinking used up the whole reply: more room, and ask again.
+    if (!text.trim()) throw askAgain('The model returned an empty reply.', more, null);
+    const rest = { usage, model, ...(fallback ? { fallback } : {}) };
+    if (!o.json) {
+      if (cut && more.room && o.room < 4) throw askAgain('The model’s reply was cut short.', more, null);
+      return { text: text.trim(), ...rest };
+    }
+    try {
+      return { text, json: parseJson(text), ...rest };
+    } catch (err) {
+      throw askAgain(cut ? 'The model’s reply was cut short.' : err.message, more);
+    }
   }
 
   /** One chat completion from one provider (see chat()). */
-  async function chatWith(
-    config,
-    { messages, json = false, temperature = 0.4, maxTokens = 4000, reasoning, signal, fetch: fetchImpl },
-  ) {
+  async function chatWith(config, options) {
     const c = resolve(config);
     const bad = problem(c);
     if (bad) throw new AIError(bad, { code: 'setup' });
-    const doFetch = fetchImpl || root.fetch.bind(root);
-    const cap = (PROVIDERS[c.provider] && PROVIDERS[c.provider].maxTokens) || 16000;
-    const wire = WIRES[apiOf(c)];
-    const body = wire.request(c, { messages, json, temperature, maxTokens, reasoning, cap });
-    const id = `${c.base} ${c.model}`;
-    for (const k of refused.get(id) || []) delete body[k];
-
-    let lastErr;
-    for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
-      try {
-        const { text, length, usage, model } = wire.reply(await post(c, body, signal, doFetch), c);
-        if (!text.trim()) {
-          // Thinking used up the token budget: give it more room and ask again.
-          if (length) body.max_tokens = Math.min(body.max_tokens * 2, cap);
-          throw new AIError('The model returned an empty reply.', { retry: true });
-        }
-        if (!json) return { text: text.trim(), usage, model };
-        try {
-          return { text, json: parseJson(text), usage, model };
-        } catch (err) {
-          if (length) body.max_tokens = Math.min(body.max_tokens * 2, cap);
-          throw err;
-        }
-      } catch (err) {
-        lastErr = err;
-        if (signal && signal.aborted) throw err;
-        const setting = refusedSetting(err, body);
-        if (setting) {
-          delete body[setting];
-          refused.set(id, new Set(refused.get(id)).add(setting));
-          attempt--;
-          continue;
-        }
-        // Fast mode has a rate limit of its own: when it runs out, carry on at the usual speed rather than wait.
-        if (err.code === 'rate' && body.speed) {
-          delete body.speed;
-          attempt--;
-          continue;
-        }
-        if (!(err instanceof AIError) || !err.retry || attempt === RETRY_DELAYS.length) throw err;
-        await sleep(err.waitMs || RETRY_DELAYS[attempt]);
-      }
-    }
-    throw lastErr;
+    return ask(c, optionsOf(options), (to, o, takes) => WIRES[apiOf(to)].request(to, o, takes), readChat);
   }
 
   // Problems another provider doesn't share: out of credit, rate-limited, down, unreachable, too slow.
-  const PROVIDER_TROUBLE = new Set(['credit', 'rate', 'network', 'timeout']);
+  const PROVIDER_TROUBLE = new Set(['credit', 'rate', 'overloaded', 'network', 'timeout']);
 
   /**
-   * One chat completion. With `json: true` the reply is parsed (and asked for again once if it isn't
-   * valid JSON). Returns { text, json, usage, model }. When the provider has trouble of its own and
-   * `config.fallback` names another provider with a key, that one answers instead, and the result says
-   * so in `fallback: { from, to, reason }`.
+   * One chat completion (its messages and options: see the top of this file). Returns { text, json, usage, model },
+   * usage { prompt_tokens, completion_tokens, cached_tokens, thinking_tokens, cost } as far as the provider says. When
+   * the provider has trouble of its own and `config.fallback` names another provider with a key, that one answers
+   * instead, and the result says so in `fallback: { from, to, reason }`, as it does when another model stood in.
    */
   async function chat(config, options) {
     try {
       return await chatWith(config, options);
     } catch (err) {
       const backup = config && config.fallback;
-      const trouble = err instanceof AIError && (PROVIDER_TROUBLE.has(err.code) || err.status >= 500);
+      const trouble = err instanceof AIError && PROVIDER_TROUBLE.has(err.code);
       if (!backup || !trouble || (options && options.signal && options.signal.aborted)) throw err;
       const r = await chatWith(backup, options);
       return { ...r, fallback: { from: resolve(config).label, to: resolve(backup).label, reason: err.message } };
@@ -481,15 +1316,19 @@
   // Claude's web search runs on Anthropic's servers at $10 per 1,000 searches, on top of the tokens; OpenRouter's web
   // plugin costs about $4 per 1,000 results. Both are billed to the person's own key.
   const SEARCH_PRICE = { anthropic: 0.01, openrouter: 0.004 };
-  // The newest tool versions (they filter results before the model reads them) need Sonnet 4.6, Opus 4.6 or later.
-  const NEWER_TOOLS = /^claude-(sonnet-(4-6|5)|opus-(4-[6-9]|5)|fable|mythos)/;
+  // The web tools' newest version (it filters results before the model reads them), for Claude 4.6 and later, and the
+  // first, for the models before it and for one that won't take the newest.
+  const WEB_TOOLS = {
+    search: ['web_search_20260318', 'web_search_20250305'],
+    fetch: ['web_fetch_20260318', 'web_fetch_20250910'],
+  };
   // Rounds a search may pause and be resumed for, when it runs long on Anthropic's side ("pause_turn").
   const RESUMES = 3;
 
   /** Can this provider search the web for a reply: Claude through Anthropic's API, or any model on OpenRouter? */
   function canSearch(config) {
     const c = resolve(config);
-    return apiOf(c) === 'anthropic' || /openrouter\.ai/.test(c.base);
+    return apiOf(c) === 'anthropic' || isOpenRouter(c);
   }
 
   /**
@@ -520,14 +1359,12 @@
   }
 
   /** Claude's web search and web fetch tools, in the versions this model takes. */
-  function searchTools(model, maxSearches, maxFetches) {
-    const newer = NEWER_TOOLS.test(model);
-    const tools = [
-      { type: newer ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: maxSearches },
-    ];
-    if (maxFetches > 0)
+  function searchTools(takes, maxSearches, maxFetches) {
+    const version = takes.old || takes.refuses('tools') ? 1 : 0;
+    const tools = [{ type: WEB_TOOLS.search[version], name: 'web_search', max_uses: maxSearches }];
+    if (maxFetches > 0 && takes.fetch)
       tools.push({
-        type: newer ? 'web_fetch_20260209' : 'web_fetch_20250910',
+        type: WEB_TOOLS.fetch[version],
         name: 'web_fetch',
         max_uses: maxFetches,
         max_content_tokens: 6000,
@@ -537,14 +1374,12 @@
 
   /**
    * A reply that may search the web first, for Discover's research: Claude with Anthropic's web search and fetch
-   * tools, or any model on OpenRouter with its web plugin. → { text, json (with `json: true`), sources (sourcesIn()),
-   * searches, usage: { prompt_tokens, completion_tokens, cost }, model }. A provider that can't search throws an
-   * AIError with code 'nosearch'.
+   * tools, or any model on OpenRouter with its web plugin. Takes chat()'s options less `schema` (a reply held to one
+   * carries no citations, and those are the evidence), with maxSearches and maxFetches; onProgress is also told
+   * 'searching', with the `query` or the `url`. → { text, json (with `json: true`), sources (sourcesIn()), searches,
+   * usage, model }. A provider that can't search throws an AIError with code 'nosearch'.
    */
-  async function search(
-    config,
-    { messages, json = true, maxTokens = 6000, maxSearches = 5, maxFetches = 3, signal, fetch: fetchImpl },
-  ) {
+  async function search(config, { maxSearches = 5, maxFetches = 3, ...options }) {
     const c = resolve(config);
     const bad = problem(c);
     if (bad) throw new AIError(bad, { code: 'setup' });
@@ -552,126 +1387,122 @@
       throw new AIError(`${c.label} can’t search the web: choose Claude or OpenRouter for this page.`, {
         code: 'nosearch',
       });
-    const doFetch = fetchImpl || root.fetch.bind(root);
-    const cap = (PROVIDERS[c.provider] && PROVIDERS[c.provider].maxTokens) || 16000;
-    let text = '';
+    const o = optionsOf({ ...options, schema: null }, { json: true, maxTokens: 6000, effort: 'medium' });
+    const direct = apiOf(c) === 'anthropic';
+    const said = [];
+    let turn = [];
+    const build = (to, opts, takes) => {
+      const body = WIRES[apiOf(to)].request(to, opts, takes);
+      if (!direct)
+        return { ...body, plugins: [{ id: 'web', max_results: Math.max(3, Math.min(10, maxSearches * 2)) }] };
+      if (turn.length) body.messages.push({ role: 'assistant', content: turn });
+      return { ...body, tools: searchTools(takes, maxSearches, maxFetches) };
+    };
+    const read = (data, to, opts) => {
+      const r = WIRES[apiOf(to)].reply(data, to, opts);
+      if (r.refused) throw new AIError(`${c.label} declined this search.`, { code: 'refusal' });
+      return { ...r, data };
+    };
     const sources = [];
     let searches = 0;
-    let model = c.model;
-    const usage = { prompt_tokens: 0, completion_tokens: 0, cost: 0 };
-    const withRetry = async (body) => {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await post(c, body, signal, doFetch);
-        } catch (err) {
-          if (signal && signal.aborted) throw err;
-          if (!(err instanceof AIError) || !err.retry || attempt >= RETRY_DELAYS.length) throw err;
-          await sleep(err.waitMs || RETRY_DELAYS[attempt]);
-        }
+    let last;
+    const usage = { prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0, thinking_tokens: 0, cost: 0 };
+    for (let round = 0; round <= RESUMES; round++) {
+      last = await ask(c, o, build, read);
+      const { data, usage: u = {} } = last;
+      const n = direct ? ((data.usage || {}).server_tool_use || {}).web_search_requests || 0 : 1;
+      searches += n;
+      for (const k of Object.keys(usage)) usage[k] += u[k] || 0;
+      if (direct) usage.cost += n * SEARCH_PRICE.anthropic;
+      else usage.cost = typeof u.cost === 'number' ? u.cost : undefined;
+      said.push(last.text);
+      const message = direct ? data : ((data.choices || [])[0] || {}).message || {};
+      sources.push(...sourcesIn(message.content));
+      for (const a of (!direct && message.annotations) || []) {
+        const cited = a && (a.url_citation || a);
+        if (cited && cited.url)
+          sources.push({ url: cited.url, title: cited.title || '', text: cited.content || '', kind: 'cited' });
       }
-    };
-    if (apiOf(c) === 'anthropic') {
-      const system = messages
-        .filter((m) => m.role === 'system')
-        .map((m) => String(m.content))
-        .join('\n\n');
-      const convo = messages
-        .filter((m) => m.role !== 'system')
-        .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content) }));
-      const body = {
-        model: c.model,
-        max_tokens: Math.min(maxTokens + THINKING_ROOM, cap),
-        output_config: { effort: 'medium' },
-        tools: searchTools(c.model, maxSearches, maxFetches),
-        messages: convo,
-      };
-      if (system) body.system = system;
-      // A tool version or the fetch tool the key or model won't take: asked again without it (or with the older one).
-      const fallback = async () => {
-        try {
-          return await withRetry(body);
-        } catch (err) {
-          const said = (err && (err.detail || err.message)) || '';
-          if (!(err instanceof AIError) || err.status !== 400 || !/web_(fetch|search)/i.test(said)) throw err;
-          if (/web_fetch/i.test(said) && body.tools.length > 1) body.tools = body.tools.slice(0, 1);
-          else if (/2026/.test(body.tools[0].type)) body.tools = searchTools('', maxSearches, 0);
-          else throw err;
-          return fallback();
-        }
-      };
-      for (let round = 0; round <= RESUMES; round++) {
-        const data = await fallback();
-        if (data && data.stop_reason === 'refusal')
-          throw new AIError(`${c.label} declined this search.`, { code: 'refusal' });
-        const content = (data && data.content) || [];
-        sources.push(...sourcesIn(content));
-        text += content
-          .filter((b) => b.type === 'text')
-          .map((b) => b.text)
-          .join('');
-        const u = (data && data.usage) || {};
-        const n = (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
-        searches += n;
-        usage.prompt_tokens +=
-          (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-        usage.completion_tokens += u.output_tokens || 0;
-        usage.cost += (costOf(c, u) || 0) + n * SEARCH_PRICE.anthropic;
-        model = (data && data.model) || model;
-        // A long search pauses: the turn so far goes back as it was, and Claude carries on from there.
-        if (!data || data.stop_reason !== 'pause_turn') break;
-        body.messages = [...convo, { role: 'assistant', content }];
-      }
-    } else {
-      const body = {
-        model: c.model,
-        messages,
-        max_tokens: Math.min(maxTokens, cap),
-        plugins: [{ id: 'web', max_results: Math.max(3, Math.min(10, maxSearches * 2)) }],
-      };
-      if (json) body.response_format = { type: 'json_object' };
-      const data = await withRetry(body);
-      if (data && data.error) throw explain(data.error.code || 502, data, c);
-      const msg = (((data && data.choices) || [])[0] || {}).message || {};
-      text = msg.content || '';
-      for (const a of msg.annotations || []) {
-        const u = a && (a.url_citation || a);
-        if (u && u.url) sources.push({ url: u.url, title: u.title || '', text: u.content || '', kind: 'cited' });
-      }
-      searches = 1;
-      const u = (data && data.usage) || {};
-      usage.prompt_tokens = u.prompt_tokens || 0;
-      usage.completion_tokens = u.completion_tokens || 0;
-      usage.cost = typeof u.cost === 'number' ? u.cost : undefined;
-      model = (data && data.model) || model;
+      // A long search pauses: the turn so far goes back as it was, and Claude carries on from there.
+      if (!direct || data.stop_reason !== 'pause_turn') break;
+      turn = [...turn, ...data.content];
     }
-    if (!text.trim()) throw new AIError('The model returned nothing.', { retry: true });
-    return { text: text.trim(), json: json ? parseJson(text) : null, sources, searches, usage, model };
+    const text = said.join('').trim();
+    if (!text) throw new AIError('The model returned nothing.', { retry: true });
+    return { text, json: o.json ? jsonIn(last.tail, text) : null, sources, searches, usage, model: last.model };
   }
 
-  /** A tiny request that proves the key, address and model all work. */
+  /** The JSON of a reply that talked on its way there: what it said after its last search, else all of it. */
+  function jsonIn(tail, text) {
+    try {
+      return parseJson(tail);
+    } catch (err) {
+      return parseJson(text);
+    }
+  }
+
+  /* ------------------------------------------------------------ the settings page */
+
+  const TEST_SCHEMA = {
+    name: 'connection_test',
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ok'],
+      properties: { ok: { type: 'boolean' } },
+    },
+  };
+
+  /**
+   * Proves the key, the address and the model with a tiny request made just as the real ones are: a system prompt to
+   * cache, a schema to hold the reply to, an effort, streamed. What the model refused before is asked afresh (fast mode
+   * may be open to this key by now). → { ok, model, ms, fast?, fallback? }, or the AIError that says what to put right.
+   */
   async function test(config, options) {
+    const c = resolve(config);
+    await recall();
+    if (learned.delete(learnedId(c))) keepLearned();
     const started = Date.now();
     const r = await chat(config, {
       ...options,
-      messages: [{ role: 'user', content: 'Reply with this JSON and nothing else: {"ok": true}' }],
-      json: true,
+      messages: [
+        { role: 'system', content: 'You check that a connection works. Reply with JSON and nothing else.' },
+        { role: 'user', content: 'Reply with this JSON: {"ok": true}' },
+      ],
+      schema: TEST_SCHEMA,
+      effort: 'low',
       maxTokens: 400,
       temperature: 0,
     });
-    if (!r.json || r.json.ok !== true) throw new AIError('The model answered, but not as expected.');
+    if (!r.json || r.json.ok !== true)
+      throw new AIError(
+        `${modelName(c.model)} answered, but not what it was asked for. Try again, or pick another model: small ones can’t always follow a form.`,
+        { code: 'json' },
+      );
     // Whether fast mode wrote it: false when it was asked for but this key can't use it yet.
-    const fast = !r.fallback && !!config.fast && hasFastMode(config.provider, resolve(config).model);
-    return { ok: true, model: r.model, ms: Date.now() - started, ...(fast ? { fast: r.usage.speed === 'fast' } : {}) };
+    const fast = !r.fallback && !!config.fast && hasFastMode(config.provider, c.model);
+    return {
+      ok: true,
+      model: r.model,
+      ms: Date.now() - started,
+      ...(fast ? { fast: r.usage.speed === 'fast' } : {}),
+      ...(r.fallback ? { fallback: r.fallback } : {}),
+    };
   }
 
   /** Model ids the provider offers (OpenRouter lists them without a key; Anthropic needs one). */
   async function models(config, { fetch: fetchImpl } = {}) {
     const c = resolve(config);
     const doFetch = fetchImpl || root.fetch.bind(root);
-    const res = await doFetch(`${c.base}/models${apiOf(c) === 'anthropic' ? '?limit=100' : ''}`, {
-      headers: c.apiKey ? headers(c) : {},
-      credentials: 'omit',
-    });
+    let res;
+    try {
+      res = await doFetch(`${c.base}/models${apiOf(c) === 'anthropic' ? '?limit=100' : ''}`, {
+        headers: c.apiKey ? headers(c) : {},
+        credentials: 'omit',
+      });
+    } catch (err) {
+      throw unreachable(c, err);
+    }
     if (!res.ok) throw explain(res.status, await res.text().catch(() => ''), c);
     const data = await res.json();
     return (data.data || data.models || []).map((m) => m.id || m.name).filter(Boolean);
@@ -679,12 +1510,17 @@
 
   const ai = {
     PROVIDERS,
+    PRICES,
+    TIMING,
     AIError,
     resolve,
     problem,
+    cleanKey,
+    keyTrouble,
     chat,
     test,
     models,
+    modelName,
     parseJson,
     search,
     canSearch,
@@ -692,6 +1528,8 @@
     suggestions,
     describe,
     hasFastMode,
+    doing,
+    watch,
   };
   JTF.ai = ai;
   if (typeof module === 'object' && module.exports) module.exports = ai;
