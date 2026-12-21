@@ -86,6 +86,7 @@ const CONTENT_FILES = [
   'content/fill.js',
   'content/snapshot.js',
   'content/account.js',
+  'content/keep.js',
   'content/main.js',
 ];
 
@@ -2553,6 +2554,7 @@ const LEFT_WHY = {
   optin: 'an opt-in (talent pool, keeping your data, marketing): always yours',
   grade: 'grades are never converted from one system to another: write it as the form asks',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
+  emptied: 'JobToFill filled it, and the page keeps emptying it: type it in yourself',
   noai: 'yours to answer: no AI answers questions here (Settings › Cover letters & AI)',
 };
 
@@ -2711,6 +2713,45 @@ function checkAfter(tabId, kind, { settle, hosts, ai }) {
     });
   })().catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
   return run;
+}
+
+/**
+ * Boxes a page went on emptying after JobToFill had put their answers back (content/keep.js), named by what they ask.
+ * A run still going says so itself, at its last look; one that ended is put right, so its card never says a box is in
+ * that isn't.
+ */
+async function pageEmptied(tabId, questions) {
+  const left = []
+    .concat(questions || [])
+    .slice(0, 10)
+    .map((q) => ({
+      question: util.cleanLabel(String(q), 80),
+      message: 'emptied',
+      why: LEFT_WHY.emptied,
+    }));
+  const view = left.length ? await runStatus(tabId) : null;
+  if (!left.length || (view && view.state === 'running')) return { ok: true };
+  if (view) {
+    const run = runs.get(tabId) || view;
+    if (!runs.has(tabId)) runs.set(tabId, run);
+    const all = [...(run.left || []).filter((x) => !left.some((l) => l.question === x.question)), ...left];
+    const auto = run.kind === 'auto';
+    const lines = checkLines({ left: all }).join(' ');
+    reportRun(tabId, run, {
+      left: all,
+      state: auto ? run.state : 'stopped',
+      message: auto ? `${run.message} ${lines}` : lines,
+      ...(auto ? { lines: [...(run.lines || []), lines] } : {}),
+    });
+  }
+  const { settings } = await store.getActive();
+  if (settings.toast !== false)
+    await showToast(
+      tabId,
+      `The page keeps emptying ${fieldList(left)}: JobToFill put ${left.length > 1 ? 'them' : 'it'} back twice, and now leaves ${left.length > 1 ? 'them' : 'it'} to you.`,
+      { duration: 15000 },
+    ).catch(() => {});
+  return { ok: true };
 }
 
 /** "Apply for me" from the popup: { ok } once it has started (it runs on in the background), or { error }. */
@@ -4550,6 +4591,8 @@ const HANDLERS = {
   'jtf:otp-claim': otpClaim,
   'jtf:otp-filled': otpFilled,
   'jtf:flow-ready': flowReady,
+  // The page went on emptying boxes a fill had filled, and they were given up (content/keep.js).
+  'jtf:emptied': (msg, sender) => pageEmptied(sender.tab.id, msg.fields),
   // An upload sent the page away to be read, during a fill (see refill).
   'jtf:reloading': (msg, sender) => {
     if (!fillInProgress(sender)) return { ok: false };
@@ -4575,6 +4618,7 @@ const ACTION_TYPES = {
 // prettier-ignore
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
+  'jtf:emptied',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);

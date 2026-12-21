@@ -849,15 +849,17 @@
   /** Fill the page; what it changed joins what Undo takes back, even when it stops part-way with an error. */
   async function fill(payload) {
     const history = [];
+    const did = { uploaded: false };
     state.filling = true;
     try {
-      return await fillPage(payload, history);
+      return await fillPage(payload, history, did);
     } finally {
       state.filling = false;
       remember(history);
       if (state.leave) state.leave();
       state.leave = null;
       attachEditTracker();
+      keeper.watch(did.uploaded);
     }
   }
 
@@ -1027,9 +1029,9 @@
     return out;
   }
 
-  async function fillPage(payload, history) {
+  async function fillPage(payload, history, did) {
     const { profile, settings } = payload;
-    state.profile = profile;
+    Object.assign(state, { profile, settings });
     // A CAPTCHA's own frame (reCAPTCHA's "I'm not a robot" box): nothing in it is ever touched.
     if (JTF.accounts.isCaptchaFrame(location.href))
       return { url: location.href, frame: 'captcha', filled: 0, detected: 0 };
@@ -1063,6 +1065,7 @@
       }
     }
     const { fields, results, context } = currentScan;
+    if (!payload.only) keeper.renew(currentScan);
     context.jobLocation = jobLocation(payload);
     const hosts = { applicationHosts: payload.applicationHosts };
     const page = JTF.flow.analyze({ fields, results, context }, hosts);
@@ -1153,8 +1156,6 @@
     const placedValues = new WeakMap();
     const primarySkipped = new WeakSet();
     const countedConsents = new WeakSet();
-    const filledKeys = new Set();
-    const keptKeys = new Set();
     const written = [];
     const waiting = [];
     const enqueueWaiting = (field, r, label, opts = {}) => {
@@ -1241,6 +1242,7 @@
             continue;
           }
           const started = Date.now();
+          beforeUpload();
           const res = await JTF.fill.attachVia(tile, v.document, { history });
           traceStep({ el: tile.el, kind: 'file', desc: tile.desc }, r, v, res, started, 'upload menu');
           report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
@@ -1300,6 +1302,7 @@
           keep: keep ? { except: put.map((t) => before[t]).filter(Boolean) } : null,
         };
         const started = Date.now();
+        beforeUpload();
         const res = await JTF.fill.apply(field, v, {
           overwrite: true,
           comboboxes: settings.comboboxes !== false,
@@ -1336,6 +1339,22 @@
        */
       // The fields this fill's rules filled, for what each holds once the page has settled (state.leftBy).
       const filledNow = [];
+      let noted = false;
+      /** Before a document goes in: what the boxes hold, your own answers too, is kept from the page's reading of it. */
+      const beforeUpload = () => {
+        did.uploaded = true;
+        if (noted) return;
+        noted = true;
+        const kept = currentScan.fields.map((field, i) => [field, currentScan.results[i]]);
+        keepIn(
+          kept
+            .filter(([f]) => f.kind !== 'editor' && !keeper.has(f.el) && JTF.fill.hasValue(f))
+            .map(([f, r]) => {
+              const text = JTF.fill.currentValue(f);
+              return keepsake(f, JTF.fields.val(text, { candidates: [text] }), r, { own: true });
+            }),
+        );
+      };
       const mark = (field, r, d, res, label, tried) => {
         const was = JTF.decide.outcome(r, d, res);
         if (was === 'filled') filledNow.push(field);
@@ -1404,7 +1423,8 @@
           mark(field, r, { action: 'leave' }, null, label);
           return null;
         }
-        if (uploaded && !settled && field.kind !== 'file') {
+        // The page may be reading the CV just put in: the first box to be written after it waits for that.
+        if (uploaded && !settled && field.kind !== 'file' && (settings.overwrite || !JTF.fill.hasValue(field))) {
           await watcher.settle(2500, 400, { force: true });
           settled = true;
           if (leave.gone()) return null;
@@ -1528,6 +1548,7 @@
         } else if (r.type === 'billing.sameAsShipping' && field.kind === 'checkbox') {
           res = setCheckboxState(field, v.canonical === 'yes', history, overwrite);
         } else {
+          if (field.kind === 'file') beforeUpload();
           res = await JTF.fill.apply(field, v, {
             overwrite,
             correct: forceCorrect || CORRECTED.has(r.type),
@@ -1546,18 +1567,17 @@
             uploaded = true;
             attached.add(r.type);
           } else {
-            filledKeys.add(keyOf(r, question));
             const placed = JTF.fill.currentValue(field) || v.text;
             placedValues.set(field.el, placed);
             if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
             state.userEdits.delete(field.el);
+            keepIn([keepsake(field, v, r)]);
           }
           if (res.check) written.push({ field, v, check: res.check, label, key: keyOf(r, question) });
           noteFilledHighlight(res.target || field.el);
         } else if (res.status === 'skipped') {
           report.skipped++;
           if (field.kind !== 'file' && res.reason === 'has value') {
-            keptKeys.add(keyOf(r, question));
             const cur = JTF.fill.currentValue(field);
             if (cur) placedValues.set(field.el, cur);
           } else if (r.type === 'account.password') {
@@ -1680,11 +1700,10 @@
                         dropFrom(report.missing, was.label);
                         if (was.type !== r.type) dropFrom(report.missingTypes, was.type);
                       }
-                      const q = U.normalize(JTF.matcher.questionText(descWithOpts));
-                      filledKeys.add(keyOf(r, q));
                       const placed = JTF.fill.currentValue(field) || rawOpts[matchIdx].text;
                       placedValues.set(field.el, placed);
                       if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
+                      keepIn([keepsake(field, d.value, r)]);
                       noteFilledHighlight(field.el);
                       added++;
                     }
@@ -1852,34 +1871,14 @@
       }
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
-      // A late CV parse can still clear or re-render fields after they were filled: restore those.
-      if (uploaded && (filledKeys.size || keptKeys.size)) {
-        await watcher.settle(2500, 400, { force: true });
+      // A CV parse can empty or draw again boxes that were full, now or in a fill before this one (Quick apply's first):
+      // those are put back, and watched for a while after (keeper).
+      if (uploaded) await watcher.settle(2500, 400);
+      const restored = await keeper.restore();
+      if (restored) {
+        report.restored = restored;
         currentScan = scan(profile);
         watcher.watchFields(currentScan.fields);
-        for (let i = 0; i < currentScan.fields.length; i++) {
-          const field = currentScan.fields[i];
-          const r = currentScan.results[i];
-          if (!r || !r.type || field.kind === 'file' || JTF.fill.hasValue(field)) continue;
-          if (hold && hold.has(r.type)) continue;
-          const question = U.normalize(JTF.matcher.questionText(field.desc));
-          const key = keyOf(r, question);
-          if (!filledKeys.has(key) && !keptKeys.has(key)) continue;
-          const def = JTF.fields.DEFS[r.type];
-          if (def && def.consent && !settings.consents) continue;
-          let v = await valueFor(field, r, def);
-          if (v && /^links\./.test(r.type)) v = linkOnce(field, v, question);
-          if (!v) continue;
-          const res = await JTF.fill.apply(field, v, {
-            overwrite: false,
-            comboboxes: settings.comboboxes !== false,
-            history,
-          });
-          if (res.status === 'filled') {
-            report.restored = (report.restored || 0) + 1;
-            noteFilledHighlight(res.target || field.el);
-          }
-        }
       }
 
       // Single-open secondLook on Round 0 (0 scans when 0 unpeeked candidates exist).
@@ -2064,6 +2063,8 @@
       // What each field the rules filled holds now, read back once the page has had its say (see putInByUs).
       for (const f of filledNow) if (f.el.isConnected) state.leftBy.set(f.el, JTF.fill.currentValue(f));
       report.check = checked.check;
+      // Said to be in only if it still is: a box the page emptied again since doesn't count.
+      report.filled -= filledNow.filter((f) => keeper.has(f.el) && !JTF.fill.hasValue(f)).length;
       if (checked.repaired) report.repaired = checked.repaired;
       if (checked.restored) report.restored = (report.restored || 0) + checked.restored;
       if (checked.scanned) currentScan = checked.scanned;
@@ -2311,6 +2312,8 @@
 
   /** What a field asks, as the AI was given it (decide.aiItem), to tell one question from another. */
   const askedOf = (field) => U.normalize(U.cleanLabel(JTF.matcher.questionText(field.desc), 600));
+  /** The same, as it is said to the person. */
+  const askingOf = (field) => U.cleanLabel(JTF.matcher.questionText(field.desc), 200);
 
   // Keep the original instructions, not just a normalised label ("C#" and "C++" would compare equal).
   // Compare like with like: the transient options read by opening a custom menu aren't part of its DOM.
@@ -2486,6 +2489,7 @@
           state.leftBy.set(field.el, JTF.fill.currentValue(field));
           if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
           state.userEdits.delete(field.el);
+          keepIn([keepsake(field, d.value, r)]);
           applyHighlights([res.target || field.el], false, settings);
         }
       }
@@ -2560,6 +2564,7 @@
     } finally {
       state.filling = false;
       remember(history);
+      keeper.watch(false);
     }
   }
 
@@ -2609,6 +2614,7 @@
           filled++;
           state.aiFilled.set(field.el, JTF.fill.currentValue(field));
           state.userEdits.delete(field.el);
+          keepIn([keepsake(field, v, null, { ai: true })]);
           if (a.said != null && (a.pageError || a.overwrite || a.said))
             answered.set(field.el, { message: a.said, value: JTF.fill.currentValue(field) });
           applyHighlights([res.target || field.el], true, settings);
@@ -2665,19 +2671,233 @@
     return true;
   }
 
+  /* ------------------------------------------------- what went in stays in */
+
+  // The boxes the person has gone into since (a press on one, a key pressed in it), and when they last did something
+  // that has the page empty others: chose from a list (a new country clears its states), or pressed "Clear", "Remove"…
+  let visits = [];
+  let cleared = -Infinity;
+  const CLEARS = /\b(clear|reset|remove|delete|discard|start (again|over|afresh))\b/i;
+  const MOVES_ON =
+    /^\W*(submit|send|next|continue|save|apply|finish|complete|review|proceed|confirm|back|previous|sign|log|create|register|join|place|pay)\b/i;
+  const CLEARED_AFTER = 1500;
+
+  /** The one control a press landed on: its label, its ×, the face of a dropdown; null for a press on the page at large. */
+  function controlPressed(target) {
+    const label = target.closest && target.closest('label');
+    if (label && label.control) return label.control;
+    for (let a = target, n = 0; a && a !== document.body && n < 6; a = a.parentElement, n++) {
+      if (a.matches && a.matches(ONE_CONTROL)) return a;
+      const inside = a.querySelectorAll ? a.querySelectorAll(ONE_CONTROL) : [];
+      if (inside.length) return inside.length === 1 ? inside[0] : null;
+    }
+    return null;
+  }
+  const ONE_CONTROL =
+    'input:not([type="hidden"]), select, textarea, button[aria-haspopup], [role="combobox"], [role="textbox"], [role="radio"], [role="checkbox"], [role="switch"], [contenteditable="true"]';
+
+  function visit(el, at) {
+    if (el) visits = [...visits.slice(-40), { el, at }];
+  }
+
+  /** Follow what the person does while a fill's boxes are watched (keeper), so what they empty is never put back. */
+  function followPerson() {
+    const on = (type, fn) =>
+      document.addEventListener(
+        type,
+        (e) => {
+          const target = targetOf(e);
+          if (e.isTrusted && keeper.watching() && target && target.nodeType === 1 && !isOwnUiNode(target))
+            fn(e, target);
+        },
+        true,
+      );
+    on('pointerdown', (e, target) => visit(controlPressed(target), e.timeStamp));
+    on('keydown', (e, target) => {
+      visit(target, e.timeStamp);
+      // The box a Tab goes on to.
+      if (e.key === 'Tab') setTimeout(() => visit(document.activeElement, e.timeStamp));
+    });
+    on('click', (e, target) => {
+      if (target.closest('[role="option"], [role^="menuitem"], [role="treeitem"]')) cleared = e.timeStamp;
+      const button = target.closest('button, [role="button"], input[type="submit"], input[type="button"], a[href]');
+      if (!button) return;
+      const words = button.value || button.getAttribute('aria-label') || button.textContent || '';
+      if (CLEARS.test(words.slice(0, 60))) cleared = e.timeStamp;
+      else if (MOVES_ON.test(words)) keeper.rest();
+    });
+    on('change', (e, target) => {
+      if (target.type === 'file') keeper.watch(true);
+      else if (/^(select-one|select-multiple|radio|checkbox)$/.test(target.type)) cleared = e.timeStamp;
+    });
+    on('reset', (e) => (cleared = e.timeStamp));
+    // The form sent, however (a click, Enter, the account flow's own press): a page that then empties it is done with it.
+    document.addEventListener('submit', () => keeper.rest(), true);
+  }
+
+  /** Whose a box a fill filled is now: '' the fill's, else why it is the person's (see keep.js). */
+  function yoursNow(e) {
+    const els = [e.field.el, ...(e.field.members || [])];
+    const changed = (el) =>
+      (touchedAt.get(el) || 0) > e.at && (e.held == null ? typedByYou(el) : touched.get(el) !== e.held);
+    if (els.some(changed)) return 'edited';
+    if (performance.now() - cleared < CLEARED_AFTER) return 'swept';
+    const went = ({ el, at }) => at > e.at && els.some((x) => x === el || x.contains(el) || el.contains(x));
+    return visits.some(went) ? 'in it' : '';
+  }
+
+  const TICKS = new Set(['radio', 'checkbox', 'checkboxes']);
+  const membersOf = (field) => (field.members && field.members.length ? field.members : [field.el]);
+  /** The words of each choice of a group (or the one box), to tell the ones ticked again in a group drawn anew. */
+  const choicesOf = (field) => membersOf(field).map((m, i) => ((field.desc.options || [])[i] || {}).text || String(i));
+
+  /**
+   * What the keeper is told of a box holding an answer: `v` its value, `r` what the rules make of it, `ai` for the
+   * AI's. `own`: the person's own answer, there before the fill, kept from a CV parse as it stands.
+   */
+  function keepsake(field, v, r, { ai = false, own = false } = {}) {
+    const key = r && r.type && !ai ? keyOf(r, U.normalize(JTF.matcher.questionText(field.desc))) : null;
+    const asks = askedOf(field);
+    const ticked = TICKS.has(field.kind) ? choicesOf(field).filter((_, i) => isTicked(membersOf(field)[i])) : null;
+    return {
+      field,
+      v,
+      ai,
+      own,
+      ticked,
+      type: (r && r.type) || null,
+      held: own ? JTF.fill.valueIn(field.el) : null,
+      label: labelFor(field, r),
+      is: (f, fr) =>
+        f.kind === field.kind &&
+        (key
+          ? !!(fr && fr.type) && keyOf(fr, U.normalize(JTF.matcher.questionText(f.desc))) === key
+          : askedOf(f) === asks),
+    };
+  }
+
+  const isTicked = (el) =>
+    el.localName === 'input'
+      ? el.checked
+      : ['aria-checked', 'aria-pressed', 'aria-selected'].some((a) => el.getAttribute(a) === 'true');
+
+  /** Tell the keeper what went into these boxes: never a password's, a card's or an upload's. */
+  function keepIn(list) {
+    keeper.note(
+      list.filter(({ field, type, v }) => {
+        const def = type ? JTF.fields.DEFS[type] : null;
+        const secret = isSensitiveControl(field.el) || (def && (def.secret || def.file)) || (v && v.sensitive);
+        return !secret && field.kind !== 'file' && JTF.fill.hasValue(field);
+      }),
+    );
+  }
+
+  /** Put an answer the page emptied back into its box (keeper): true once it is in. Undo takes it back with the fill. */
+  async function putBack(e) {
+    const { field, v } = e;
+    const settings = state.settings || {};
+    const was = state.filling;
+    const history = [];
+    const opts = { overwrite: false, comboboxes: settings.comboboxes !== false, history };
+    state.filling = true;
+    const started = Date.now();
+    let res = { status: 'failed' };
+    try {
+      if (e.ticked) {
+        const words = choicesOf(field);
+        const targets = membersOf(field).filter((_, i) => e.ticked.includes(words[i]));
+        history.push(JTF.fill.snapshot(field));
+        if (targets.length && (await JTF.fill.repair(field, v, { targets }, opts)).ok)
+          res = { status: 'filled', target: targets[0] };
+      } else {
+        res = await JTF.fill.apply(field, v, opts);
+        // Read back once: a page that undoes what a script sets gets it typed the next way.
+        if (res.status === 'filled' && res.check) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          await JTF.fill.repair(field, v, res.check, opts);
+        }
+      }
+    } catch (err) {
+      /* the box went away meanwhile: the next look finds it again */
+    } finally {
+      state.filling = was;
+    }
+    const ok = JTF.fill.hasValue(field);
+    traceStep(
+      field,
+      { type: e.type },
+      v,
+      { status: ok ? 'restored' : res.status, reason: res.reason },
+      started,
+      'put back',
+    );
+    if (!ok) return false;
+    if (e.own) return true;
+    remember(history);
+    const holds = JTF.fill.currentValue(field);
+    state.filledValues.set(field.el, holds);
+    state.userEdits.delete(field.el);
+    if (e.ai) state.aiFilled.set(field.el, holds);
+    else state.leftBy.set(field.el, holds);
+    state.outcomes.set(field.el, { ...state.outcomes.get(field.el), state: 'filled', type: e.type, label: e.label });
+    applyHighlights([res.target || field.el], e.ai, settings);
+    return true;
+  }
+
+  /** The boxes the page keeps emptying: outlined in red, and said (the background knows whether a run's card is up). */
+  function givenUp(list) {
+    for (const e of list) state.outcomes.set(e.field.el, { state: 'failed', type: e.type, label: e.label, tried: '' });
+    applyHighlights(
+      list.map((e) => e.field.el),
+      'check',
+      state.settings,
+    );
+    send({ type: 'jtf:emptied', fields: list.map((e) => askingOf(e.field)) });
+  }
+
+  // The form's own changes, followed only while its boxes are watched.
+  let formWatch = null;
+  const keeper = JTF.keep.create({
+    scan: () => scan(state.profile),
+    holds: (field) => JTF.fill.hasValue(field),
+    open: ({ el, kind }) => JTF.dom.isUsable(el, kind === 'checkboxes' ? 'checkbox' : kind),
+    yours: yoursNow,
+    place: () => location.pathname,
+    now: () => performance.now(),
+    busy: () => state.filling,
+    turn: (fn) => serial(fn)(),
+    quiet: () => settle(2500, 400),
+    moved() {
+      if (!formWatch) formWatch = createStructuralWatcher([]);
+      else if (!formWatch.isDirty()) return false;
+      formWatch.reset();
+      return true;
+    },
+    rest() {
+      if (formWatch) formWatch.disconnect();
+      formWatch = null;
+    },
+    put: putBack,
+    left: givenUp,
+  });
+  followPerson();
+
   /* ------------------------------------------------------- check and fix */
 
   // What the person typed or picked themselves (a trusted input or change event), with what it left there: a fix never
   // writes over it. JobToFill's own typing is trusted too; a box still as JobToFill last left it is its own.
   const touched = new WeakMap();
+  const touchedAt = new WeakMap();
   const lastEdit = new WeakMap();
+  const targetOf = (e) => (e.composedPath ? e.composedPath()[0] : e.target);
   for (const type of ['input', 'change'])
     document.addEventListener(
       type,
       (e) => {
-        const target = e.composedPath ? e.composedPath()[0] : e.target;
+        const target = targetOf(e);
         if (e.isTrusted && target && target.nodeType === 1) {
           touched.set(target, JTF.fill.valueIn(target));
+          touchedAt.set(target, e.timeStamp);
           if (!state.filling) lastEdit.set(target, e.timeStamp);
         }
       },
@@ -2736,6 +2956,8 @@
     if (payload.since && state.undoneAt > payload.since) return { items: [], errors: [], rewrote: 0, undone: true };
     // The step was sent and turned down again: every message the page shows now is its verdict on what is there.
     if (payload.refused) answered = new WeakMap();
+    // What the page emptied since goes back in first: what is said below is what the form holds.
+    await keeper.restore();
     const { fields, results, context } = scan(profile);
     context.jobLocation = jobLocation(payload);
     // Only a job application's questions go to the AI (never a checkout's or a sign-up page's), as with a fill's.
@@ -2752,7 +2974,9 @@
         const empty = !JTF.fill.hasValue(field);
         const required = JTF.dom.isRequired(field);
         const said = complaintOf(field);
-        if (!said && !(required && empty)) continue;
+        // A box that was filled and that the page won't keep filled is said, though the page may not require it.
+        const lost = empty && keeper.lost(field.el);
+        if (!said && !(required && empty) && !lost) continue;
         const type = (r && r.type) || null;
         const def = type ? JTF.fields.DEFS[type] : null;
         // Never a password's, a card's or a bank detail's: nothing below needs it.
@@ -2760,17 +2984,21 @@
         const message = said && said !== 'marked invalid' ? said : '';
         const item = {
           label: labelFor(field, r),
-          question: U.cleanLabel(JTF.matcher.questionText(field.desc), 200),
+          question: askingOf(field),
           kind: field.kind,
           type,
           required,
           empty,
-          message: message || (empty ? 'required' : 'turned down'),
+          message: message || (lost ? 'emptied' : empty ? 'required' : 'turned down'),
           value,
           mine: !empty && putInByUs(field),
           fix: 'yours',
-          why: '',
+          why: lost ? 'emptied' : '',
         };
+        if (lost) {
+          items.push(item);
+          continue;
+        }
         const done = answered.get(field.el);
         // What the rules' turn left it as: a list none of whose options was your answer is the AI's to try, not theirs
         // again ("Source" over Phenom's options, none of them "Trackr").
@@ -3381,6 +3609,7 @@
         applicationHosts: payload && payload.applicationHosts,
       }),
     accountClick: serial((which, payload) => {
+      keeper.rest();
       const res = JTF.flow.click(which, accountScan(payload), {
         ignore: payload && payload.ignore,
         applicationHosts: payload && payload.applicationHosts,
@@ -3405,6 +3634,7 @@
         { pendingEditsCount: countPendingEdits() },
       ),
     advance: serial(async (label, payload) => {
+      keeper.rest();
       const res = await JTF.flow.advance(accountScan(payload), label, {
         applicationHosts: payload && payload.applicationHosts,
         stale: payload && payload.stale,
@@ -3475,6 +3705,7 @@
     /** Put back what every fill and AI answer changed since the last Undo, once the one under way has finished. */
     undo: serial(async () => {
       state.filling = true;
+      keeper.clear();
       try {
         const n = await JTF.fill.undo(state.history);
         state.pending.clear();
