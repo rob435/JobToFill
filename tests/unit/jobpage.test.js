@@ -3089,3 +3089,91 @@ test('prose under a widget’s class name is still the page’s text; a real fil
   assert.doesNotMatch(p.description, /Filter by office|London\s+Paris/);
   assert.equal(p.company, '');
 });
+
+/* ------------------------------------------------ how whole a description is */
+
+const WORK =
+  'Responsibilities: you will reconcile trades across three desks, investigate breaks, write Python that checks the data, and explain what you found to traders each morning. ';
+const WANTS = 'Requirements: a degree in a numerate subject, experience of SQL or Python, and careful, clear writing. ';
+const TEASER =
+  'Acme Capital is a global investment firm with offices in London, New York and Hong Kong. We were founded in 1999 and manage money for pension funds and charities. Join us and make your mark. Our people are curious, kind and driven, and our culture is one of a kind. Click Apply to register your interest and we will be in touch. ';
+
+test('completeness: a whole description has what you’d do and what they ask, however it is worded', () => {
+  assert.equal(jp.completeness((WORK + WANTS).repeat(4)), 'full');
+  assert.equal(jp.completeness(WORK.repeat(6)), 'partial', 'duties alone');
+  assert.equal(jp.completeness(TEASER.repeat(2)), 'thin');
+  assert.equal(jp.completeness('Operations Analyst, London. Apply now.'), 'none');
+  assert.equal(jp.completeness(''), 'none');
+  const notice =
+    'We collect and process your personal data in line with our privacy policy and data protection law. You may withdraw your consent, and ask us to correct or erase your personal data. Cookies are used under our cookie policy. ';
+  assert.equal(jp.completeness(notice.repeat(6)), 'none', 'a privacy notice is no description');
+  // Real pages: an employer's own vacancy, one that lists duties and wants in 92 words, and a list's three lines.
+  const of = (name) => jp.completeness(jp.fromHtml(html(name), 'https://example.com/jobs/1').description);
+  assert.equal(of('pageup-job.html'), 'full');
+  assert.equal(of('ashby-application.html'), 'partial');
+  assert.equal(of('list-annonce.html'), 'thin');
+});
+
+test('openTabCandidates: the job’s own page among the browser’s tabs, never an email about it, a search or another job', () => {
+  const context = {
+    url: 'https://job-boards.greenhouse.io/acme/jobs/123456/apply',
+    title: 'Operations Analyst',
+    company: 'Acme',
+    jobIds: ['123456'],
+  };
+  const tabs = [
+    { id: 1, url: context.url, title: 'Apply' },
+    { id: 2, url: 'https://www.acme.com/careers/jobs/operations-analyst-123456', title: 'Operations Analyst | Acme' },
+    { id: 3, url: 'https://www.google.com/search?q=acme+operations+analyst', title: 'acme operations analyst' },
+    { id: 4, url: 'https://www.globex.com/careers/jobs/plumber-998877', title: 'Plumber | Globex' },
+    { id: 5, url: 'https://news.example/politics', title: 'News' },
+    {
+      id: 6,
+      url: 'https://mail.google.com/mail/u/0/#inbox/FMfc',
+      title: 'Operations Analyst (123456) at Acme - Gmail',
+    },
+  ];
+  assert.deepEqual(
+    jp.openTabCandidates(context, tabs).map((c) => c.id),
+    [2],
+  );
+  assert.deepEqual(jp.openTabCandidates(context, null), []);
+});
+
+test('find: a teaser that is surely the job gives way to the whole description elsewhere', async () => {
+  const ctx = {
+    url: 'https://careers.acme.example/apply/77',
+    title: 'Operations Analyst',
+    company: 'Acme',
+    location: 'London',
+    jobIds: ['R-1234'],
+    links: [
+      { url: 'https://careers.acme.example/jobs/r-1234', text: 'View job' },
+      { url: 'https://www.acme.example/careers/jobs/operations-analyst', text: 'Full job description' },
+    ],
+  };
+  const page = (text) =>
+    `<html><head><title>Operations Analyst | Acme</title></head><body><h1>Operations Analyst</h1><p>Acme · London · R-1234</p><div class="job-description"><p>${text}</p></div></body></html>`;
+  const routes = {
+    'https://careers.acme.example/jobs/r-1234': page(TEASER.repeat(2)),
+    'https://www.acme.example/careers/jobs/operations-analyst': page((WORK + WANTS).repeat(4)),
+  };
+  const parse = (html) => parseHTML(html).document;
+  const r = await jp.find(ctx, { fetch: mockFetch(routes), parse, related: false });
+  assert.equal(r.source, 'https://www.acme.example/careers/jobs/operations-analyst');
+  assert.equal(jp.completeness(r.posting.description), 'full');
+});
+
+test('find: what other tabs and the browser’s history hold is compared like any other page', async () => {
+  const ctx = { url: 'https://acme.example/apply', title: 'Operations Analyst', company: 'Acme', links: [] };
+  const posting = { title: 'Operations Analyst', company: 'Acme', description: (WORK + WANTS).repeat(4) };
+  const read = [{ url: 'https://acme.example/jobs/7', reason: 'open in another tab', weight: 0.9, posting }];
+  const parse = (html) => parseHTML(html).document;
+  const none = mockFetch({});
+  const r = await jp.find(ctx, { fetch: none, parse, read, related: false });
+  assert.equal(r.source, 'https://acme.example/jobs/7');
+  assert.match(r.tried[0].outcome, /open in another tab/);
+  const other = [{ ...read[0], posting: { ...posting, title: 'Plumber', company: 'Globex' } }];
+  const s = await jp.find(ctx, { fetch: none, parse, read: other, related: false });
+  assert.ok(!s.posting || s.verdict === 'different');
+});

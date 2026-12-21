@@ -58,6 +58,7 @@
       "lib/nylas.js",
       "lib/tracker.js",
       "lib/tab-jobs.js",
+      "lib/desk.js",
       "lib/answer-session.js",
       "lib/discover.js",
       "lib/jobs.js",

@@ -175,52 +175,11 @@ async function clickApply(page) {
 
 /* ------------------------------------------------------------- the job */
 
-/** The background's own fetch (the extension's headers and network), with the HTML parsed here. */
-const extensionFetch =
-  (h) =>
-  async (url, init = {}) => {
-    const { signal, ...rest } = init;
-    void signal;
-    const r = await h.bg(
-      async ([u, i]) => {
-        try {
-          const res = await fetch(u, { credentials: 'omit', redirect: 'follow', ...i });
-          return {
-            ok: res.ok,
-            status: res.status,
-            url: res.url,
-            type: res.headers.get('content-type'),
-            text: await res.text(),
-          };
-        } catch (err) {
-          return { error: String((err && err.message) || err) };
-        }
-      },
-      [url, rest],
-    );
-    if (r.error) throw new Error(r.error);
-    return { ok: r.ok, status: r.status, url: r.url, headers: { get: () => r.type }, text: async () => r.text };
-  };
-
-/** The job behind this tab, found as the letter studio finds it (without history or the AI's second opinion). */
+/** The job behind this tab, found as everything in the extension finds it. */
 async function findJob(h, page) {
-  const context = await h.handler('jtf:job-context', page);
-  if (!context || context.error) return { error: (context && context.error) || 'no context' };
-  const found = await jp.find(context, { fetch: extensionFetch(h), now: Date.now() });
-  if (!found.posting || found.verdict === 'different') {
-    const shells = (found.tried || [])
-      .filter((t) => /empty|no posting|shell|script|HTTP (400|401|403|429|5\d\d)|timed out|failed:/i.test(t.outcome))
-      .filter((t) => /^https?:/.test(t.url) && !/\/api\/|graphql|\.json(\?|$)/i.test(t.url))
-      .slice(0, 2);
-    for (const t of shells) {
-      const got = await timed(h.handler('jtf:scrape', null, { url: t.url }), 60000, 'background tab').catch(() => null);
-      const v = got && got.posting && jp.compare(context, got.posting);
-      if (v && v.verdict !== 'different') {
-        Object.assign(found, { posting: got.posting, verdict: v.verdict, reasons: v.reasons, source: t.url });
-        break;
-      }
-    }
-  }
+  const got = await h.handler('jtf:find-job', page, { again: true });
+  if (!got || got.error) return { error: (got && got.error) || 'no answer' };
+  const { context, found } = got;
   const p = found.posting;
   return {
     title: context.title,

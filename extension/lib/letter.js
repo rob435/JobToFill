@@ -1504,7 +1504,8 @@
       signal?.throwIfAborted();
       const letter = cleanLetter(r.json, options, find);
       // The posting asks for no AI, in words util.applicationDisallowsAi() didn't know: no letter, and why.
-      if (r.json && r.json.stop && !letter.paragraphs.length) throw new Error(U.NO_AI_REASON);
+      if (r.json && r.json.stop && !letter.paragraphs.length)
+        throw Object.assign(new Error(U.NO_AI_REASON), { usual: true });
       // Every draft gets the fact audit (a second, cheap call), so the winner is chosen on facts too.
       const check = await reviewDraft(chat, letter, ctx, signal, () => onProgress('auditing', attempts));
       if (!best || score(check) < score(best.check)) best = { letter, check };

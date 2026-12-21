@@ -212,9 +212,13 @@ test('with it on: a step whose CV Quick apply is still tailoring waits for it, t
       });
     });
     await h.bg(
-      (id) =>
-        globalThis.JTF.store.setQuickStatus({ state: 'running', message: 'writing', tabId: id, studioTabId: null }),
-      tabId,
+      async ([tabId, url]) => {
+        const { store } = globalThis.JTF;
+        const profileId = (await store.getActive()).profile.id;
+        const run = { id: 'steps', tabId, url, profileId, startedAt: Date.now(), studioTabId: null };
+        await store.setQuickStatus({ ...run, state: 'running', message: 'writing' });
+      },
+      [tabId, page.url()],
     );
     // Fill pressed while Quick apply writes: the step is filled, its CV upload left for Quick apply, and not left.
     const r = await shortcut(page);
@@ -242,7 +246,7 @@ test('with it on: a step whose CV Quick apply is still tailoring waits for it, t
           cv: doc('Ada_Lovelace_CV_tailored.pdf'),
           useCv: true,
         });
-        await store.setQuickStatus({ state: 'done', message: 'done', tabId: id });
+        await store.patchQuickStatus(id, 'steps', { letterId: 'quick-steps', letter: 'ready', cv: 'ready' });
       },
       [tabId, page.url(), RESUME_PDF],
     );

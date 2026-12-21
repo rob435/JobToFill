@@ -1,6 +1,7 @@
 // Quick apply end to end, with a scripted stand-in for the AI provider: one request from the popup's
-// button writes the letter, tailors the CV, fills the whole form in the application tab, keeps one
-// temporary result for the "Last quick apply" page, and closes its working tab.
+// button writes the letter, tailors the CV, fills the whole form in the application tab, keeps a temporary
+// result for the "Last quick apply" page, and closes its working tab. (Several at once, and what happens when a document
+// can't be written: documents.test.mjs.)
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -158,7 +159,7 @@ async function closeStudios() {
   });
 }
 
-test('quick apply: letter, tailored CV and the form are done in one go, and kept only until the next one', async () => {
+test('quick apply: letter, tailored CV and the form are done in one go, and kept only until they are cleared', async () => {
   const apply = await h.open('letters/apply.html?job=R-1234');
   const done = await quickApply(apply);
   assert.equal(done.state, 'done', done.message);
@@ -200,25 +201,30 @@ test('quick apply: letter, tailored CV and the form are done in one go, and kept
   assert.equal(await view.call(() => document.querySelector('#tab-cv').getAttribute('aria-selected')), 'true');
   assert.ok(await view.call(() => document.querySelector('#changes-list').children.length > 0));
 
-  // A second quick apply replaces the first: still one record and one kept letter.
+  // A second one, in another tab, is kept beside it: the page shows the newest, and either can be chosen.
   const apply2 = await h.open('letters/apply.html?job=R-1234&again=1');
   assert.equal((await quickApply(apply2)).state, 'done');
-  const again = await h.bg(async () => ({
-    record: await globalThis.JTF.store.getQuickApply(),
-    kept: (await globalThis.JTF.store.getLetters()).filter((l) => l.quick).length,
-  }));
-  assert.ok(again.record.createdAt > record.createdAt);
-  assert.equal(again.kept, 1);
-  await until(view.call, () => !document.querySelector('#result').hidden);
+  const kept = () =>
+    h.bg(async () => ({
+      results: (await globalThis.JTF.store.getQuickResults()).map((r) => r.id),
+      letters: (await globalThis.JTF.store.getLetters()).filter((l) => l.quick).length,
+    }));
+  const again = await kept();
+  assert.deepEqual([again.results.length, again.results[1], again.letters], [2, record.id, 2]);
+  await until(view.call, () => document.querySelector('#which').options.length === 2);
+  assert.equal(await view.call(() => document.querySelector('#which').selectedIndex), 0);
+  assert.match(await view.call(() => document.querySelector('#read').textContent), /The job was read from localhost/);
 
+  // Clear forgets the one shown, and the letter kept for its form.
+  await view.call(() => document.querySelector('#clear').click());
+  await until(view.call, () => document.querySelector('#which').hidden);
+  await until(async () => (await kept()).letters === 1);
+  assert.deepEqual((await kept()).results, [record.id]);
   await view.call(() => document.querySelector('#clear').click());
   await until(view.call, () => !document.querySelector('#empty').hidden);
   assert.match(await view.call(() => document.querySelector('#empty').textContent), /Nothing stored/);
-  const cleared = await h.bg(async () => ({
-    record: await globalThis.JTF.store.getQuickApply(),
-    kept: (await globalThis.JTF.store.getLetters()).filter((l) => l.quick).length,
-  }));
-  assert.deepEqual(cleared, { record: null, kept: 0 });
+  await until(async () => (await kept()).letters === 0);
+  assert.deepEqual((await kept()).results, []);
   await view.close();
   await apply.close();
   await apply2.close();
@@ -408,16 +414,16 @@ test('quick apply: an explicit application-wide ban stops AI writing and keeps t
   }
 });
 
-test('quick apply: when the AI fails, the form still gets your details and your usual CV', async () => {
+test('quick apply: when the AI fails, the form still gets your details, and the CV box is left to you', async () => {
   ai.fail.status = 401;
   const page = await h.open('letters/apply-full.html?job=R-1234&fails=1');
   try {
     const done = await quickApply(page);
     assert.equal(done.state, 'error');
-    await until(page.evaluate.bind(page), () => !!document.querySelector('#resume').files.length);
-    assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+    assert.match(done.message, /rejected the API key/);
     assert.equal(await page.$eval('#first', (el) => el.value), 'Ada');
     assert.equal(await page.$eval('#privacy', (el) => el.checked), true);
+    assert.equal(await fileName(page, '#resume'), '', 'never the usual CV in the tailored one’s place, unsaid');
   } finally {
     ai.fail.status = 0;
     await closeStudios();
@@ -473,11 +479,7 @@ for (const when of ['during', 'after']) {
         // The first fill has finished and released the page. The model is still waiting on its gate.
         await until(
           h.bg,
-          async (id) => {
-            const { storage } = globalThis.JTF.api;
-            const key = 'quickFirst:' + id;
-            return !!(await (storage.session || storage.local).get(key))[key];
-          },
+          async (id) => !!((await globalThis.JTF.store.getQuickStatus(id)) || {}).first,
           await h.tabId(page),
           15000,
         );

@@ -246,6 +246,8 @@ function renderResult(r) {
           onclick: () => openOptions(sectionFor(r.missingTypes[0])),
         })
       : null,
+    // What a fill asks about the CV and letter: “Tailor it for this job”, “Try again”, “Attach my usual CV”.
+    ...cardButtons(r.actions),
   );
   const emptyReq = Number(r.emptyRequiredCount) || 0;
   const jumpButton = emptyReq
@@ -281,7 +283,7 @@ function renderResult(r) {
           className: 'result-list',
           textContent: `Used the cover letter you wrote for ${r.letter.company || 'this job'}.`,
         })
-      : r.wantsLetter && !r.quickHeld
+      : r.wantsLetter && !r.held
         ? el(
             'p',
             { className: 'result-list' },
@@ -337,6 +339,20 @@ const yours = (evidence) =>
     .slice(0, 2)
     .map((e) => `“${e.quote.length > 110 ? `${e.quote.slice(0, 109).trimEnd()}…` : e.quote}”`)
     .join(' · ');
+
+/** What the AI's answers knew of the job: the page its description was read from, or that none was found. */
+const jobLine = (found) =>
+  found.url && found.quality !== 'none'
+    ? sourceLine(found)
+    : [
+        'JobToFill found no description of this job, so the answers draw on your material and the form alone. ',
+        el('button', {
+          className: 'link',
+          type: 'button',
+          textContent: 'Give it the description',
+          onclick: writeLetter,
+        }),
+      ];
 
 /** The AI step's card: progress while it runs, then what it answered and what it left for you. */
 function renderAi(run) {
@@ -425,6 +441,7 @@ function renderAi(run) {
           textContent: `${run.fallback.to} stood in: ${run.fallback.reason.replace(/\.$/, '')}.`,
         }),
       );
+    if (run.job) body.push(el('p', { className: 'result-list small' }, ...jobLine(run.job)));
     const items = (run.items || []).filter((i) => i.filled);
     if (items.length)
       body.push(
@@ -540,27 +557,87 @@ function writeLetter() {
 
 /* ---------------------------------------------------------- quick apply */
 
-const QUICK_STALE = 15 * 60e3;
-
-/** The status line under the buttons, and the small "Last quick apply" tab when a result is kept. */
+/**
+ * How the letter and CV of this tab's application stand (the background knows whose page it is), what the job was read
+ * from, and the small "Last quick apply" tab when a result is kept.
+ */
 async function renderQuick() {
-  const [status, record] = await Promise.all([store.getQuickStatus(), store.getQuickApply()]);
+  const [view, record] = await Promise.all([
+    tab && !offPage ? send({ type: 'jtf:desk' }).catch(() => null) : null,
+    store.getQuickApply(),
+  ]);
   $('#quick-last').hidden = !record;
+  const desk = view && view.desk;
   const line = $('#quick-status');
-  const mine = status && tab && status.tabId === tab.id && Date.now() - status.at < QUICK_STALE;
-  line.hidden = !mine;
-  line.classList.toggle('error', !!mine && status.state === 'error');
-  if (mine)
+  line.hidden = !desk;
+  line.classList.toggle('error', !!desk && desk.state === 'error');
+  if (desk)
     line.textContent =
-      status.state === 'running'
-        ? `Quick apply: ${status.message}`
-        : status.state === 'done'
-          ? `Quick apply ${status.message}. Review before submitting.`
-          : status.message;
+      view.text ||
+      { running: `Quick apply: ${desk.message}`, done: `Quick apply ${desk.message}. Review before submitting.` }[
+        desk.state
+      ] ||
+      desk.message;
+  const buttons = cardButtons(view && view.actions);
+  $('#quick-actions').hidden = !buttons.length;
+  $('#quick-actions').replaceChildren(...buttons);
+  renderFound(desk && desk.found);
   // Never back on for a page JobToFill can't run on (init turned it off).
-  quickRunning = !!mine && status.state === 'running';
+  quickRunning = !!desk && /^(queued|running)$/.test(desk.state);
   $('#quick-apply').disabled = offPage || quickRunning;
   renderContext();
+}
+
+/** The page a job's description was read from, how much of the job it gives, and a way to give another. */
+function renderFound(found) {
+  const line = $('#quick-job');
+  line.hidden = !found || !found.url;
+  if (!line.hidden)
+    line.replaceChildren(
+      ...sourceLine(found),
+      ' ',
+      el('button', {
+        className: 'link',
+        type: 'button',
+        textContent: 'Wrong job? Paste it',
+        onclick: () => pressCard('paste'),
+      }),
+    );
+}
+
+const WHOLE = {
+  full: 'the whole description',
+  partial: 'part of the description',
+  thin: 'it says little about the work',
+};
+
+/** “Job description: careers.acme.com (412 words, the whole description)”, the address a link. */
+function sourceLine(found) {
+  let host = found.url;
+  try {
+    host = new URL(found.url).hostname.replace(/^www\./, '');
+  } catch (err) {
+    /* not an address: said as it is */
+  }
+  const how = [found.words ? plural(found.words, 'word') : '', WHOLE[found.quality] || ''].filter(Boolean).join(', ');
+  return [
+    'Job description: ',
+    el('a', { href: found.url, target: '_blank', rel: 'noopener', textContent: host, title: found.title || '' }),
+    how ? ` (${how}).` : '.',
+  ];
+}
+
+const cardButtons = (actions) =>
+  (actions || []).map(({ id, label }) =>
+    el('button', { className: 'small', type: 'button', textContent: label, onclick: () => pressCard(id) }),
+  );
+
+/** A button of the card: the background does it (the AI's permission, in Firefox, asked straight from the click). */
+async function pressCard(press) {
+  if (/^(retry|tailor|paste)$/.test(press) && !(await requestAiConsent())) return;
+  const r = await send({ type: 'jtf:card', press }).catch((err) => ({ error: err.message }));
+  if (r && r.error) return showQuickError(new Error(r.error));
+  await renderQuick();
 }
 
 /**
@@ -638,7 +715,9 @@ function renderRun(run) {
         )
       : null;
   // replaceChildren writes a null as the text "null": only what there is goes in.
-  card.replaceChildren(...[head, message, left].filter(Boolean));
+  const buttons = running ? [] : cardButtons(run.card && run.card.actions);
+  const actions = buttons.length ? el('div', { className: 'result-actions' }, ...buttons) : null;
+  card.replaceChildren(...[head, message, left, actions].filter(Boolean));
   card.hidden = false;
   $('#autopilot').disabled = offPage || (running && run.kind === 'auto');
 }

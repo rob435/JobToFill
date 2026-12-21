@@ -449,6 +449,7 @@
     },
     dot: { flex: 'none', width: '10px', height: '10px', marginTop: '4px', borderRadius: '50%', background: '#8b74ff' },
     message: { flex: '1', minWidth: '0', whiteSpace: 'pre-line' },
+    actions: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', paddingLeft: '20px' },
     button: {
       all: 'unset',
       flex: 'none',
@@ -550,6 +551,20 @@
       );
     // It can sit over the page's own buttons (Workday's "Next" bar), or stay up for minutes while the AI works.
     box.append(toastButton(STYLES.close, '×', 'Dismiss', close));
+    // What the person can say about it ([{ id, label }]: “Try again”, “Attach my usual CV”): the background does it.
+    const actions = (opts && opts.actions) || [];
+    if (actions.length) {
+      const row = make('div', STYLES.actions);
+      for (const { id, label } of actions)
+        row.append(
+          toastButton(STYLES.button, label, null, () => {
+            JTF.api.runtime.sendMessage({ type: 'jtf:card-action', press: id }).catch(() => {});
+            close();
+          }),
+        );
+      box.style.flexWrap = 'wrap';
+      box.append(row);
+    }
     view.shadow.append(box);
     view.toast = box;
     requestAnimationFrame(() => Object.assign(box.style, { opacity: '1', transform: 'none' }));
@@ -606,6 +621,55 @@
   function shows(text, doc) {
     const name = U.normalize(String(doc.name || '').replace(/\.[a-z0-9]+$/i, ''));
     return !!name && U.normalize(text).includes(name);
+  }
+
+  // Names of the files you chose for a page's uploads yourself: never taken out of them.
+  const yourFiles = new Set();
+
+  /** Is this document asked for anew, in place of what its box holds (Quick apply's letter and CV, one you attach)? */
+  const putAnew = (payload, t) =>
+    !!((payload.force && payload.only && payload.only.includes(t)) || (payload.replace && payload.replace.includes(t)));
+
+  /**
+   * The names of the documents that make way for this fill's own of type `t`: any JobToFill made or attached when it is
+   * asked for anew, else just your usual one, for the one written for this job.
+   */
+  function stepsAside(payload, t) {
+    const names = putAnew(payload, t) ? (payload.ours || {})[t] : [(payload.usual || {})[t]];
+    return (names || []).filter((n) => n && !yourFiles.has(n));
+  }
+
+  /** Does an upload's box list one of these files, beside what its file input holds itself? */
+  const lists = (el, names) =>
+    names.some(
+      (n) =>
+        !Array.from(el.files || []).some((f) => f.name === n) && shows(uploadBox(el).textContent || '', { name: n }),
+    );
+
+  /** Does a file box hold your usual document, put there by a fill before the one for this job was written? */
+  const givesWay = (el, t, payload) =>
+    !lastEdit.has(el) && stepsAside(payload, t).some((n) => Array.from(el.files || []).some((f) => f.name === n));
+
+  /**
+   * Take out the document another is about to take the place of (the tailored CV, your usual one's), with its upload's own
+   * Remove: a drop zone adds to its list, and Greenhouse's box is gone while it holds a file. Never one you chose, nor
+   * before its successor is to hand. The types room was made for.
+   */
+  async function makeRoom(payload, docCache) {
+    const room = new Set();
+    for (const t of ['file.resume', 'file.coverLetter']) {
+      const names = stepsAside(payload, t);
+      if (!names.length || (payload.only && !payload.only.includes(t))) continue;
+      if ((payload.hold || []).includes(t) || (payload.attached || []).includes(t)) continue;
+      const taken = JTF.fill.takenFiles(document, names);
+      if (!taken.length || !(await documentValue(t, payload, docCache))) continue;
+      for (let n = 0, [file] = taken; file && n < 4; n++) {
+        if (!(await JTF.fill.takeOut(file))) break;
+        room.add(t);
+        [file] = JTF.fill.takenFiles(document, names);
+      }
+    }
+    return room;
   }
 
   // Form/control elements and alert containers whose DOM or visibility changes matter to convergence.
@@ -1127,6 +1191,12 @@
     if (!payload.only) Object.assign(state, { outcomes: new WeakMap(), ruled: true });
     if (!payload.only && !payload.again) Object.assign(state, { looked: new WeakMap(), missed: new WeakSet() });
     let currentScan = await scanWhenDrawn(profile);
+    const docCache = {};
+    const room = await makeRoom(payload, docCache);
+    if (room.size) {
+      await settle(1500, 300);
+      currentScan = scan(profile);
+    }
     const readyAt = Date.now();
     // Room for each of your education and job entries first: a section's own "Add" (Workday's My Experience starts
     // with none; Workable's opens an editor, filled and saved here), then the page is read again.
@@ -1216,12 +1286,11 @@
     const only = payload.only ? new Set(payload.only) : null;
     const hold = payload.hold ? new Set(payload.hold) : null;
     const replace = payload.replace ? new Set(payload.replace) : null;
-    const askedAnew = (t) => !!((payload.force && only && only.has(t)) || (replace && replace.has(t)));
+    const askedAnew = (t) => putAnew(payload, t);
     const attachedBefore = new Set(payload.attached || []);
     const attached = new Set();
     const portalAttached = new Set();
     const leave = leaveWatch(attached);
-    const docCache = {};
     const extra = { secrets, consents: !!settings.consents || accountTerms };
     const valueFor = async (field, r, def) => {
       if (def && def.file) return documentValue(r.type, payload, docCache);
@@ -1597,6 +1666,16 @@
           return 'skipped';
         }
 
+        // A box that adds to its list, still listing the document this one takes the place of: a second beside it
+        // would send both. It is yours to swap.
+        if (field.kind === 'file' && v.document && field.el.multiple && lists(field.el, stepsAside(payload, r.type))) {
+          report.docs[r.type] = report.docs[r.type] || 'failed';
+          report.failed++;
+          report.unmatched.push(label);
+          mark(field, r, d, { status: 'nomatch', reason: 'the file before is still there' }, label, v.text);
+          return 'nomatch';
+        }
+
         // Per-element oscillation cap (max 2 attempts unless options changed or value text differs).
         const curOptKey = optionsKey(field);
         const prevTry = attempts.get(field.el);
@@ -1616,7 +1695,12 @@
 
         const started = Date.now();
         const same = lookedFor(field, v);
-        const overwrite = !!(settings.overwrite || payload.force || (replace && replace.has(r.type)));
+        const overwrite = !!(
+          settings.overwrite ||
+          payload.force ||
+          (replace && replace.has(r.type)) ||
+          (field.kind === 'file' && givesWay(field.el, r.type, payload))
+        );
         let res;
         if (same) {
           res = { status: 'nomatch', reason: 'as before' };
@@ -2212,6 +2296,8 @@
         if (matching.length !== 1) continue;
         const i = matching[0];
         if (JTF.fill.hasValue(fresh.fields[i]) || corrected(fresh.fields[i])) continue;
+        // A drop zone draws its box again with the file in its list: it has it, and would add a second.
+        if (w.v.document && JTF.fill.fileShowsUploaded(fresh.fields[i].el, [w.v.document.name])) continue;
         field = fresh.fields[i];
         const again = await JTF.fill.apply(field, w.v, Object.assign({ overwrite: false }, opts));
         if (again.status !== 'filled') continue;
@@ -2897,10 +2983,18 @@
           touched.set(target, JTF.fill.valueIn(target));
           touchedAt.set(target, e.timeStamp);
           if (!state.filling) lastEdit.set(target, e.timeStamp);
+          if (target.type === 'file') for (const f of target.files || []) yourFiles.add(f.name);
         }
       },
       true,
     );
+  document.addEventListener(
+    'drop',
+    (e) => {
+      if (e.isTrusted) for (const f of (e.dataTransfer && e.dataTransfer.files) || []) yourFiles.add(f.name);
+    },
+    true,
+  );
   const typedByYou = (el) => touched.has(el) && touched.get(el) !== JTF.fill.wrote(el);
   // A trusted edit can land while we are filling a later field. The changed value belongs
   // to the applicant, even if they cleared the box. A site resetting it fires no such edit.

@@ -104,3 +104,47 @@ test('a profile rename keeps its log matches while an identically named differen
   assert.equal(J.rank([r], { profile: { name: 'Main', id: 'b' }, history })[0].inLog, false);
   assert.equal(J.rank([r], { profile: { name: 'Renamed', id: 'a' }, history })[0].inLog, true);
 });
+
+const application = require('../../extension/lib/application.js');
+/** A Quick apply's record for Acme's Operations Analyst, and the page it was made on. */
+const desk = {
+  url: 'https://careers.acme.example/jobs/operations-analyst-R-1234/apply',
+  posting: { title: 'Operations Analyst', company: 'Acme Capital', url: 'https://careers.acme.example/jobs/r-1234' },
+  jobIds: ['R-1234'],
+};
+const portal = 'https://acme.apply-portal.example/candidate/documents';
+const since = 1000;
+const where = (url, page, trail = []) => ({ url, trail, page });
+const on = (title, more) => ({ url: portal, title, company: 'Acme Capital', referrer: '', links: [], ...more });
+
+test('an application that carries on at the employer’s portal is the same one, when nothing says it is another', () => {
+  const rel = (w) => application.relation(desk, w, since);
+  assert.equal(rel(where(desk.url)), 'same');
+  assert.equal(rel(where('https://careers.acme.example/jobs/trader-R-9876/apply')), 'other');
+  // Its address says nothing: the page is asked.
+  assert.equal(rel(where(portal)), 'unknown');
+  assert.equal(rel(where(portal, on('Operations Analyst'))), 'same');
+  assert.equal(rel(where(portal, on('Your documents', { referrer: desk.url }))), 'same');
+  assert.equal(rel(where(portal, on('Your documents', { referrer: 'https://jobs.globex.example/' }))), 'unknown');
+  // Its number is in the address.
+  assert.equal(rel(where('https://acme.apply-portal.example/apply?jobId=R-1234')), 'same');
+  // The number of another job, on the page.
+  assert.equal(rel(where(portal, on('Trader', { jobIds: ['R-9876'] }))), 'other');
+});
+
+test('another job opened in the tab since leaves a page that names none in doubt', () => {
+  const trail = [{ url: 'https://jobs.globex.example/jobs/quant-trader-5512', title: 'Quant Trader', at: since + 1 }];
+  const page = on('Your documents');
+  assert.equal(application.relation(desk, where(portal, page, trail), since), 'unknown');
+  // Its own posting, read again, is no other job.
+  const again = [{ url: desk.posting.url, title: 'Operations Analyst', at: since + 1 }];
+  assert.equal(application.relation(desk, where(portal, page, again), since), 'same');
+});
+
+test('where an application carried on is remembered by its host, once', () => {
+  assert.equal(application.carriedOn(desk, desk.url + '?step=2'), null, 'the same host');
+  assert.deepEqual(application.carriedOn(desk, portal), [portal]);
+  const known = { ...desk, also: [portal] };
+  assert.equal(application.carriedOn(known, portal + '?page=3'), null);
+  assert.equal(application.relation(known, where(portal), since), 'same');
+});

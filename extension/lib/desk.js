@@ -1,0 +1,161 @@
+/*
+ * JobToFill — the documents an application waits for. When someone asks for a tailored CV (Quick apply, Apply for me, a
+ * fill's “Tailor it for this job”), the untailored one never goes in on its own: these rules say, from the application's
+ * record (store.getQuickStatus), which uploads a fill leaves alone, what it says about them, and whose turn it is.
+ *
+ * A record: { id, tabId, url, also (where it carried on), profileId, state, message, at, startedAt, studioTabId,
+ *   only ('cv' or 'letter': just that one), pilot (Apply for me asked for it), letterId, cv and letter (each document's
+ *   own outcome: 'ready' | 'failed' | 'none'), reason (why one failed), usual (they chose their usual CV), inPlace (it
+ *   was in its box when they asked for the tailored one), first (what the first fill did), posting ({ title, company,
+ *   url, location }) and jobIds, found (where the description came from) }
+ *   state: 'wanted' (Apply for me is on its way to the uploads), 'queued', 'running', 'done' or 'error'.
+ *
+ * Shared by the background, the popup and the tests. No browser or storage access.
+ */
+(function (root) {
+  'use strict';
+  const JTF = (root.JTF = root.JTF || {});
+
+  // The CV and letter uploads and the pasted letter.
+  const LETTER = ['file.coverLetter', 'coverLetter'];
+  const DOCS = ['file.resume', ...LETTER];
+  const LIMIT = 3; // applications written for side by side: more would only slow each other (and the AI's rate limit)
+  const STALE = 15 * 60e3; // no word from the writing tab for this long: it has stopped
+
+  const working = (desk) => !!desk && /^(wanted|queued|running)$/.test(desk.state);
+
+  /** Has the writing gone quiet for good (its tab hung)? A place in the queue can wait as long as it takes. */
+  const stale = (desk, now = Date.now()) => !!desk && desk.state === 'running' && now - desk.at > STALE;
+
+  /**
+   * The uploads a fill leaves alone for this application: those being written, and one that couldn't be written until
+   * the person says what goes there. `letter`: the one on its way in, whose CV fills the CV's place.
+   */
+  function holds(desk, letter) {
+    if (!desk || desk.usual) return [];
+    // Written already, or by hand in the studio since: there is something of this job's to put in.
+    const has = (what) => !working(desk) && !!what;
+    const waits = (outcome) => outcome === 'failed' || (!outcome && working(desk));
+    return [
+      ...(desk.only !== 'letter' && waits(desk.cv) && !has(letter && letter.useCv && letter.cv) ? ['file.resume'] : []),
+      ...(desk.only !== 'cv' && waits(desk.letter) && !has(letter && letter.text) ? LETTER : []),
+    ];
+  }
+
+  /** The record of a run that stopped: what it hadn't written by then failed. */
+  const failed = (desk, reason) => ({
+    state: 'error',
+    reason,
+    message: `Quick apply stopped: ${reason}`,
+    ...(desk.only !== 'letter' && !desk.cv ? { cv: 'failed' } : {}),
+    ...(desk.only !== 'cv' && !desk.letter ? { letter: 'failed' } : {}),
+  });
+
+  /** “Operations Analyst at Acme Capital”, or '' before the job is known. */
+  function jobName(desk) {
+    const p = (desk && desk.posting) || {};
+    return [p.title, p.company].filter(Boolean).join(' at ');
+  }
+
+  /** What was asked for, as it's said: "your tailored CV", "your cover letter and tailored CV". */
+  const wanted = (desk) =>
+    ({ cv: 'your tailored CV', letter: 'your cover letter' })[desk && desk.only] || 'your cover letter and tailored CV';
+
+  /**
+   * What a fill says of the uploads it left (`unsure`: it couldn't tell whether this page is still that application), with
+   * what to press: { text, actions: ['retry' | 'usual' | 'here'] }.
+   */
+  function heldNote(desk, unsure) {
+    if (unsure) {
+      const job = jobName(desk);
+      return {
+        text: `JobToFill tailored your CV for ${job ? `“${job}”` : 'an application'} in this tab, but this page doesn’t say whether it is still that one. The CV box is left for you: choose which goes in.`,
+        actions: ['here', 'usual'],
+      };
+    }
+    const one = !!desk.only;
+    const go = one ? 'it goes in when it’s ready' : 'they go in when they’re ready';
+    if (desk.state === 'queued')
+      return {
+        text: `${capital(wanted(desk))} ${one ? 'is' : 'are'} next in the queue (JobToFill writes for ${LIMIT} applications at a time): ${go}.`,
+        actions: [],
+      };
+    if (working(desk))
+      return {
+        text: one
+          ? `Quick apply is still working on ${wanted(desk)}: ${go}.`
+          : 'Quick apply is still writing your cover letter and tailoring your CV: it puts them in when they’re ready.',
+        actions: [],
+      };
+    return failedNote(desk);
+  }
+
+  const capital = (s) => String(s).replace(/^./, (c) => c.toUpperCase());
+
+  /**
+   * What to say when a document couldn't be written: which, why, and that its box is yours until you choose. `boxes`:
+   * the page has the uploads (a job's own posting has none, nor a first step).
+   */
+  function failedNote(desk, boxes = true) {
+    const why = String(desk.reason || desk.message || '')
+      .replace(/^Quick apply stopped:\s*/, '')
+      .replace(/[.\s]+$/, '')
+      .replace(/^(There|The|This|It|Add|Your) /, (word) => word.toLowerCase());
+    const cv = desk.cv === 'failed';
+    const letter = desk.letter === 'failed';
+    if (!cv && !letter)
+      return { text: `Quick apply stopped: ${why}. What it wrote is ready: press Fill to put it in.`, actions: [] };
+    const what =
+      cv && letter ? 'write your cover letter or tailor your CV' : cv ? 'tailor your CV' : 'write your cover letter';
+    return {
+      text: `JobToFill couldn’t ${what}${why ? `: ${why}` : ''}. ${leftText(desk, cv, boxes)}`,
+      actions: ['retry', ...(cv && !desk.inPlace ? ['usual'] : [])],
+    };
+  }
+
+  /** What stands in the box of a document that couldn't be written (`inPlace`: a fill had put your usual CV in it). */
+  function leftText(desk, cv, boxes) {
+    if (!cv) return 'The cover letter’s box is left for you: try again, or write one yourself.';
+    if (desk.inPlace) return 'Your usual CV is still in its box.';
+    return boxes
+      ? 'The CV box is left for you, not filled with your usual CV: try again, attach the usual one, or put one in yourself.'
+      : 'Your usual CV won’t go into this application unless you say so.';
+  }
+
+  /** The words on the card's buttons. */
+  const ACTIONS = {
+    retry: 'Try again',
+    usual: 'Attach my usual CV',
+    here: 'Use the tailored CV here',
+    tailor: 'Tailor it for this job',
+    paste: 'Paste the description',
+  };
+
+  /** Whose turn it is: the records to start now, the oldest asked first. */
+  function nextUp(all, now = Date.now()) {
+    const busy = all.filter((d) => d.state === 'running' && !stale(d, now)).length;
+    return all
+      .filter((d) => d.state === 'queued')
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .slice(0, Math.max(0, LIMIT - busy));
+  }
+
+  const desk = {
+    DOCS,
+    LETTER,
+    LIMIT,
+    STALE,
+    ACTIONS,
+    working,
+    stale,
+    holds,
+    failed,
+    heldNote,
+    failedNote,
+    jobName,
+    wanted,
+    nextUp,
+  };
+  JTF.desk = desk;
+  if (typeof module === 'object' && module.exports) module.exports = desk;
+})(globalThis);

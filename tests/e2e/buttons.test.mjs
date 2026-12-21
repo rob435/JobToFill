@@ -465,9 +465,18 @@ test('Apply for me: a step its essay doesn’t pass is pressed again once the AI
   }
 });
 
-test('Apply for me: a Workday application whose essay no profile answers reaches Review with the AI’s', async () => {
+test('Apply for me: a Workday application that says nothing of its job stops at the CV, then reaches Review with yours', async () => {
   const page = await open('workday-steps.html?values=1');
-  const run = await applyForMe(page);
+  const stop = await applyForMe(page);
+  assert.equal(stop.state, 'stopped', told(stop));
+  assert.match(
+    stop.message,
+    /^Stopped at the CV .*couldn’t find this job’s description.*not filled with your usual CV/,
+  );
+  assert.equal((await state(page)).step, 2);
+  // “Attach my usual CV”: said once, and the application is carried on with, its essay the AI's.
+  assert.deepEqual(await h.handler('jtf:card', page, { press: 'usual' }), { ok: true });
+  const run = await runEnds(page, 'auto');
   const s = await state(page);
   assert.equal(run.state, 'done', told(run));
   assert.equal(run.final, true);
@@ -612,8 +621,10 @@ test(
   },
 );
 
-test('Apply for me on one-page forms: filled, letter and tailored CV in, and left for you to submit', async () => {
+test('Apply for me on one-page forms: filled, and left for you to submit, never with the usual CV unsaid', async () => {
+  // (The first three say nothing of their job but its title: their CV is yours to choose.)
   for (const file of ['greenhouse.html', 'lever.html', 'ashby.html', 'letters/apply.html?job=R-1234']) {
+    const described = /apply/.test(file);
     const from = ai.calls.length;
     const page = await open(file);
     const run = await applyForMe(page);
@@ -631,20 +642,25 @@ test('Apply for me on one-page forms: filled, letter and tailored CV in, and lef
     assert.ok(run.filled > 3, `${file}: filled ${run.filled}`);
     // Each upload with a file has the tailored CV or the letter: never the usual CV in the tailored one's place.
     const files = await page.$$eval('input[type="file"]', (els) => els.map((el) => (el.files[0] || {}).name || ''));
-    assert.ok(
+    assert.equal(
       files.some((n) => /^ada_lovelace_cv/.test(n)),
+      described,
       `${file}: ${files}`,
     );
+    assert.equal(run.state, described ? 'done' : 'stopped', `${file}: ${told(run)}`);
     assert.ok(!files.includes('ada_cv.pdf'), `${file}: ${files}`);
     rulesOnly(askedSince(from));
     await nothingSent(page);
     await quickIdle();
     await page.close();
   }
-  // Greenhouse's form is taken for the last step: ready to submit.
+  // Greenhouse's form is taken for the last step: with the CV chosen, ready to submit.
   const page = await open('greenhouse.html?again=1');
-  const run = await applyForMe(page);
+  await applyForMe(page);
+  await h.handler('jtf:card', page, { press: 'usual' });
+  const run = await runEnds(page, 'auto');
   assert.equal(run.final, true, told(run));
+  assert.equal(await page.$eval('#resume', (el) => el.files[0].name), 'ada_cv.pdf');
   await quickIdle();
   await page.close();
 });
@@ -917,6 +933,16 @@ test(
     await popup.click('#autopilot');
     await popup.waitForSelector('#run:not([hidden])');
     await popup.waitForSelector('#run .pill', { timeout: 120000 });
+    // The page says nothing of the job but its title: no CV was tailored for it, and yours goes in on your word.
+    assert.equal((await popup.textContent('#run .pill')).trim(), 'Needs you');
+    assert.match(await popup.textContent('#run .run-msg'), /^Stopped at the CV\..*not filled with your usual CV/);
+    assert.deepEqual(await popup.$$eval('#run .result-actions button', (els) => els.map((b) => b.textContent)), [
+      'Paste the description',
+      'Try again',
+      'Attach my usual CV',
+    ]);
+    await popup.click('#run .result-actions button:has-text("Attach my usual CV")');
+    await popup.waitForSelector('#run .pill.ok', { timeout: 120000 });
     assert.equal((await popup.textContent('#run .pill')).trim(), 'Ready to submit');
     assert.match(await popup.textContent('#run .run-head'), /^Apply for me/);
     assert.match(
