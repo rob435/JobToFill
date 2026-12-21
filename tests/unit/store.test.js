@@ -561,18 +561,28 @@ test('store: a model Settings used to suggest moves to the one that took its pla
   assert.deepEqual(ai.moved, {});
 });
 
-test('store: moving models leaves alone what the person typed, fast mode’s Opus, and new installs', async () => {
-  // Typed, or never replaced.
-  for (const model of ['claude-opus-5', 'claude-haiku-5-5', 'claude-sonnet-5-5-20260901', 'claude-sonnet-5-6']) {
+test('store: every older Claude moves to the current one of its kind, and what is current, dated or chosen since stays', async () => {
+  for (const [from, to] of [
+    ['claude-opus-5', 'claude-opus-5-6'],
+    ['claude-opus-4-8', 'claude-opus-5-6'],
+    ['claude-sonnet-4-6', 'claude-sonnet-5-6'],
+    ['claude-haiku-4-5', 'claude-haiku-5-5'],
+    ['claude-fable-5-1', 'claude-fable-5-2'],
+  ]) {
+    const ai = await upgraded({ provider: 'anthropic', model: from, models: { anthropic: from } });
+    assert.deepEqual([ai.model, ai.moved.anthropic.from], [to, from]);
+  }
+  // Current already, or a dated id, typed to stay put.
+  for (const model of ['claude-haiku-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5-20260901', 'claude-sonnet-5-6']) {
     const ai = await upgraded({ provider: 'anthropic', model, models: { anthropic: model } });
     assert.deepEqual([ai.model, ai.moved], [model, {}]);
   }
   // Their own server may call a model anything.
   const own = await upgraded({ provider: 'custom', model: 'deepseek-chat', models: { custom: 'deepseek-chat' } });
   assert.deepEqual([own.model, own.moved], ['deepseek-chat', {}]);
-  // Opus 5.6 has no fast mode.
+  // Opus 5.6 has no fast mode, and takes 5.5's place all the same.
   const opus = { provider: 'anthropic', model: 'claude-opus-5-5', models: { anthropic: 'claude-opus-5-5' } };
-  assert.equal((await upgraded({ ...opus, fast: true })).model, 'claude-opus-5-5');
+  assert.equal((await upgraded({ ...opus, fast: true })).model, 'claude-opus-5-6');
   assert.equal((await upgraded({ ...opus, fast: false })).model, 'claude-opus-5-6');
   // Chosen since the move: the note goes with the next choice.
   await store.saveAiSettings({ fallback: false, provider: 'anthropic', model: 'claude-opus-5-6' });

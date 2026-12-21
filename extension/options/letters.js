@@ -103,7 +103,7 @@ async function aiGroup() {
     fast.checked = able && wantFast;
     fastNote.textContent = able
       ? 'If your key can’t use it yet, Claude writes at its usual speed and Test connection says so.'
-      : 'Only Claude Opus 5.5 and Claude Fable 5.2 have a fast mode. For Opus 5.5, choose Another model… and type claude-opus-5-5.';
+      : 'Of the current Claude models, only Fable 5.2 has a fast mode.';
   };
   const sync = () => {
     const p = ai.PROVIDERS[provider.value];
@@ -190,7 +190,7 @@ async function aiGroup() {
           {},
           m.gone
             ? `${ai.PROVIDERS[m.provider].label} has switched ${was} off. ${place} ${now}. `
-            : `${place} ${now}, which took ${was}’s place at the same price.${
+            : `${place} ${now}, which took ${was}’s place${/5[.-]5$/.test(m.from) ? ' at the same price' : ''}.${
                 // Opus 5.6 and Fable: what's sent isn't kept at all for the others.
                 /30 days/.test(ai.describe(m.provider, m.to)) ? ' Anthropic keeps what it’s sent for 30 days.' : ''
               } `,

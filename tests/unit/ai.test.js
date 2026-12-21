@@ -824,25 +824,25 @@ test('ai: what a model refused is remembered when the background restarts, until
   assert.equal((await restarted(failing).chat(config, { messages: ask, fetch })).text, 'ok');
 });
 
-test('ai: a model that needs data kept, for an organisation that keeps none: the one before it answers, and says so', async () => {
+test('ai: a model that needs data kept, for an organisation that keeps none: Sonnet answers, and says so', async () => {
   const config = claude('claude-opus-5-6');
   const api = claudeApi(undefined, { retention: false });
   const r = await ai.chat(config, { messages: ask, json: true, fetch: api });
-  assert.equal(r.model, 'claude-opus-5-5');
-  assert.deepEqual([r.fallback.from, r.fallback.to], ['Claude Opus 5.6', 'Claude Opus 5.5']);
+  assert.equal(r.model, 'claude-sonnet-5-6');
+  assert.deepEqual([r.fallback.from, r.fallback.to], ['Claude Opus 5.6', 'Claude Sonnet 5.6']);
   assert.match(r.fallback.reason, /data kept for 30 days/);
-  assert.equal(r.usage.cost, (1000 * 4 + 2000 * 0.2 + 500 * 20) / 1e6);
+  assert.equal(r.usage.cost, (1000 * 2 + 2000 * 0.1 + 500 * 10) / 1e6);
   assert.equal(api.refused.length, 1);
   const next = await ai.chat(config, { messages: ask, json: true, fetch: api });
   assert.equal(api.refused.length, 1, 'asked straight away from then on');
-  assert.equal(next.fallback.to, 'Claude Opus 5.5');
+  assert.equal(next.fallback.to, 'Claude Sonnet 5.6');
   // Turned on since: Test connection finds out.
   const on = claudeApi();
   const t = await ai.test(config, { fetch: on });
   assert.equal(t.model, 'claude-opus-5-6');
   assert.equal('fallback' in t, false);
   const off = await ai.test(config, { fetch: claudeApi(undefined, { retention: false }) });
-  assert.equal(off.fallback.to, 'Claude Opus 5.5');
+  assert.equal(off.fallback.to, 'Claude Sonnet 5.6');
   await ai.test(config, { fetch: on });
 });
 

@@ -85,6 +85,6 @@ Without an AI key, JobToFill fills from your profile alone. With one, it also an
 
 **What a letter costs** is an estimate: about 10,000 tokens read and 3,000 written over its steps, plus what the model thinks before it writes, which is billed too. JobToFill keeps its instructions and your material in Claude’s prompt cache between the steps of a letter or a page of answers, so the repeated part costs a tenth as much or less. The letter studio and the popup show what each run really cost, where the provider says.
 
-**Fast mode.** Opus 5.5 and Fable 5.2 have a **fast mode** (Settings › _Cover letters & AI_ › _Fast mode_, on Anthropic’s own API): up to 2.5× as fast for twice the price; if your key can’t use it yet, Claude writes at its usual speed and _Test connection_ says so.
+**Fast mode.** Fable 5.2 has a **fast mode** (Settings › _Cover letters & AI_ › _Fast mode_, on Anthropic’s own API): up to 2.5× as fast for twice the price; if your key can’t use it yet, Claude writes at its usual speed and _Test connection_ says so.
 
 **How long Anthropic keeps it.** Opus 5.6 and Fable 5.2 are only offered to accounts that let Anthropic keep what they’re sent for 30 days; it keeps nothing of what the other models are sent by default (see [Privacy and security](privacy.md)).

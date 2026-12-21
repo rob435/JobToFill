@@ -217,10 +217,10 @@
   //   old        from before 4.6: the first versions of the web tools
   //   cap        the longest reply it writes, where that's short
   const CLAUDES = [
-    [/^claude-opus-5-6$/, { fallbacks: true, stand: 'claude-opus-5-5' }],
+    [/^claude-opus-5-6$/, { fallbacks: true, stand: 'claude-sonnet-5-6' }],
     [/^claude-sonnet-5-6$/, { fallbacks: true }],
-    [/^claude-(?:fable|mythos)-5-2$/, { fallbacks: true, fast: { price: 2 }, stand: 'claude-opus-5-5' }],
-    [/^claude-fable-5(?:-1)?$/, { fallbacks: true, stand: 'claude-opus-5-5' }],
+    [/^claude-(?:fable|mythos)-5-2$/, { fallbacks: true, fast: { price: 2 }, stand: 'claude-sonnet-5-6' }],
+    [/^claude-fable-5(?:-1)?$/, { fallbacks: true, stand: 'claude-sonnet-5-6' }],
     [/^claude-opus-5-5$/, { fallbacks: true, fast: { price: 2 } }],
     [/^claude-sonnet-5-5$/, { off: 'between_tools', fallbacks: true }],
     [/^claude-haiku-5-5$/, { off: 'disabled' }],
@@ -302,7 +302,7 @@
     );
   }
 
-  /** Does this provider's model have a fast mode (Claude Opus 5.5 and Fable 5.2 do; Opus 5.6, Sonnet and Haiku don't)? */
+  /** Does this provider's model have a fast mode (Claude Fable 5.2 does; Opus 5.6, Sonnet 5.6 and Haiku 5.5 don't)? */
   function hasFastMode(provider, model) {
     const p = PROVIDERS[provider];
     const takes = p && p.api === 'anthropic' && claudeTakes(String(model || '').trim() || p.model);
@@ -1169,7 +1169,7 @@
       if (o.signal) o.signal.throwIfAborted();
       let c = config;
       let takes = takesNow(c);
-      // The model needs data kept that this organisation doesn't keep: the one before it, which doesn't, answers.
+      // The model needs data kept that this organisation doesn't keep: Sonnet 5.6, which needs none kept, answers.
       const standIn = takes.refuses('stand') && claudeTakes(c.model).stand;
       if (standIn) {
         c = { ...c, model: standIn };

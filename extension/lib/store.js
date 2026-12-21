@@ -493,17 +493,23 @@
   const FALLBACK_ORDER = ['anthropic', 'openrouter', 'deepseek'];
   const aiSettings = (settings) => Object.assign({}, DEFAULT_SETTINGS.ai, (settings && settings.ai) || {});
 
-  // The models Settings suggested before the present ones: what each is now, at the same price (`gone`: its provider
-  // switched it off, so there is no going back). And each provider's default then, which a choice left alone meant.
+  // The Claude models a newer one of the same kind took the place of, none of them cheaper than what replaced it.
+  const CLAUDE_NEXT = {
+    'sonnet-5.6': ['sonnet-5.5', 'sonnet-5', 'sonnet-4.6', 'sonnet-4.5'],
+    'opus-5.6': ['opus-5.5', 'opus-5', 'opus-4.8', 'opus-4.7', 'opus-4.6', 'opus-4.5'],
+    'haiku-5.5': ['haiku-4.5'],
+    'fable-5.2': ['fable-5.1', 'fable-5'],
+  };
+  /** CLAUDE_NEXT with the ids as one provider writes them: { 'claude-sonnet-5-5': { to: 'claude-sonnet-5-6' }, … }. */
+  const claudeNext = (id) =>
+    Object.fromEntries(
+      Object.entries(CLAUDE_NEXT).flatMap(([to, olds]) => olds.map((old) => [id(old), { to: id(to) }])),
+    );
+  // Every replaced model and what it is now (`gone`: its provider switched it off, so there is no going back). And each
+  // provider's default before, which a choice left alone meant.
   const NEXT_MODELS = {
-    anthropic: {
-      'claude-sonnet-5-5': { to: 'claude-sonnet-5-6' },
-      'claude-opus-5-5': { to: 'claude-opus-5-6' },
-    },
-    openrouter: {
-      'anthropic/claude-sonnet-5.5': { to: 'anthropic/claude-sonnet-5.6' },
-      'anthropic/claude-opus-5.5': { to: 'anthropic/claude-opus-5.6' },
-    },
+    anthropic: claudeNext((m) => `claude-${m.replace('.', '-')}`),
+    openrouter: claudeNext((m) => `anthropic/claude-${m}`),
     deepseek: {
       'deepseek-chat': { to: 'deepseek-flash', gone: true },
       'deepseek-reasoner': { to: 'deepseek-flash', gone: true },
@@ -512,9 +518,10 @@
   const LAST_DEFAULTS = { anthropic: 'claude-sonnet-5-5', deepseek: 'deepseek-chat' };
 
   /**
-   * Moves each saved model that Settings used to suggest to the one that took its place, once: `saved`, the settings as
-   * stored, changed in `settings`; true when it did anything. A model the person typed is never among them, nor is
-   * Claude Opus 5.5 with fast mode on, which Opus 5.6 hasn't got. What moved is noted in ai.moved, for the way back.
+   * Moves each saved model that a newer one took the place of to that one, once: `saved`, the settings as stored,
+   * changed in `settings`; true when it did anything. Every older Claude goes to the current one of its kind, however it
+   * was chosen; a dated id ("claude-sonnet-5-5-20260901") was typed to stay put. What moved is noted in ai.moved, for the
+   * way back.
    */
   function moveModels(saved, settings) {
     if (!saved || !saved.ai || saved.ai.moved) return false;
@@ -523,8 +530,7 @@
     if (models[ai.provider] == null) models[ai.provider] = ai.model || '';
     const discover = settings.discoverAi;
     const moved = {};
-    const next = (provider, model) =>
-      provider === 'anthropic' && model === 'claude-opus-5-5' && ai.fast ? null : NEXT_MODELS[provider]?.[model];
+    const next = (provider, model) => NEXT_MODELS[provider]?.[model];
     for (const [provider, model] of Object.entries(models)) {
       const from = model || LAST_DEFAULTS[provider];
       const to = next(provider, from);
