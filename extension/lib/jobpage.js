@@ -14,10 +14,15 @@
  *   historyQuery(context, now?)   → [{ text, startTime, maxResults }] for chrome.history.search
  *   rankHistory(context, items)   → candidates from history items { url, title, lastVisitTime, visitCount }
  *   compare(context, posting)     → { score: 0..1, verdict: 'same'|'different'|'unsure', reasons: [] }
- *   find(context, { fetch, historySearch, now, budget, timeout, trackrTimeout, related, site, onHistory })
+ *   openTabCandidates(context, tabs) → [{ id, url, reason, weight }] the browser's other tabs that may show the job
+ *   completeness(text)            → 'full' | 'partial' | 'thin' | 'none': how much of the job a description gives
+ *   safeFetch(url, init)          → fetch for reading job pages: no cookies, nothing that looks like an action
+ *   find(context, { fetch, historySearch, items, read, now, budget, timeout, trackrTimeout, related, site, onHistory })
  *                                 → Promise<{ posting, verdict, reasons, source, tried: [{ url, outcome }], hint? }>
  *                                   hint: { source: 'Trackr', company, programme, deadline, … } when the user came
- *                                   from Trackr (a hint for matching, never the description)
+ *                                   from Trackr (a hint for matching, never the description). items: history read
+ *                                   already; read: postings read in other tabs, [{ url, reason, weight, posting }].
+ *                                   It looks past a teaser for the whole description (MORE_LOOKS pages at most)
  *   trackrHint(context, items)    → { region, industry, season, type, links } | null  (referrer, trail, history)
  *   thin(text)                    → does a posting say little about the work (3i's "register your interest…")?
  *   related(context, posting, { fetch, items, site, timeout })
@@ -1141,6 +1146,21 @@
       (notice >= 6 && notice > 2 * job)
     );
   }
+
+  /**
+   * How much of the job a description gives: 'full' (what you'd do and what they ask of you, or a long text about the
+   * work without those headings), 'partial' (one of the two, or little of both), 'thin' (says little about the work:
+   * see thin()), or 'none' (no description: a line or two, a privacy notice, a cookie notice).
+   */
+  function completeness(text) {
+    const s = String(text || '').slice(0, 30000);
+    const n = words(s);
+    if (n < 40 || isLegalText(s)) return 'none';
+    if (thin(s)) return 'thin';
+    if (n >= 120 && JOB_SECTIONS[0].test(s) && JOB_SECTIONS[1].test(s)) return 'full';
+    return n >= 350 && (s.match(WORK_CUES) || []).length >= 8 ? 'full' : 'partial';
+  }
+  const FULLNESS = { full: 3, partial: 2, thin: 1, none: 0 };
 
   /** Does this look like a job description rather than a form, a list or legal small print? */
   function isRealDescription(text, strict) {
@@ -2746,6 +2766,9 @@
     return (ctx.jobIds || []).length > 0 || a.stage !== 'unknown';
   }
 
+  /** Does the page's own title name a job ("Operations Analyst"), not a step of a form ("Your documents")? */
+  const namesJob = (ctx) => !!ctx && JOBBY_TITLE.test(ctx.title || '');
+
   /** The links on a list of jobs that each go to one job: [{ url, text }], at most 80. */
   function listedJobs(doc, url) {
     const here = parseUrl(url);
@@ -3218,6 +3241,34 @@
     return out.sort((x, y) => y.weight - x.weight).slice(0, 6);
   }
 
+  /**
+   * The browser's other open tabs ([{ id, url, title }]) that may show this job's page, best first: one with its number
+   * or its title, or a job page on the same site or by the same employer. They are read as they stand (a page that needs
+   * scripts or signing in is already there), so only these are.
+   */
+  function openTabCandidates(context, tabs) {
+    const ctx = context || {};
+    const out = [];
+    for (const tab of tabs || []) {
+      const u = tab && parseUrl(tab.url);
+      if (!u || !/^https?:$/.test(u.protocol) || urlKey(u.href) === urlKey(ctx.url)) continue;
+      if (searchEngine(u) || isTrackr(u.href) || LIST_PAGE.test(u.pathname + u.search) || LOGIN_PAGE.test(u.pathname))
+        continue;
+      if (ats(u.href).stage === 'application') continue;
+      const sig = visitSignals(ctx, u.href, tab.title);
+      const near = sig.jobPage && (sig.sameSite || sig.companyHit);
+      // Its address says it is a job's page, or the employer's own (acme.com/careers/summer-analyst): never an email
+      // about it ("Operations Analyst - Gmail").
+      const employer = compact(ctx.company);
+      const own = sig.sameSite || (employer.length >= 3 && compact(u.hostname).includes(employer));
+      const says = sig.idHit || (sig.ts != null && sig.ts >= 0.5);
+      if (!near && !(says && (sig.jobPage || own))) continue;
+      const weight = (sig.idHit ? 0.9 : 0.4) + (sig.ts != null && sig.ts >= 0.5 ? 0.3 * sig.ts : 0) + (near ? 0.1 : 0);
+      out.push({ id: tab.id, url: u.href, reason: 'open in another tab', weight });
+    }
+    return out.sort((x, y) => y.weight - x.weight).slice(0, 3);
+  }
+
   /* --------------------------------------------------------------- Trackr */
 
   // app.the-trackr.com trackers live at /{region}-{industry}[-{season}][/{type}]; their outbound links carry
@@ -3644,6 +3695,22 @@
 
   /* ----------------------------------------------------------------- find */
 
+  // Never fetch addresses that might do something when opened.
+  const UNSAFE =
+    /logout|log-out|signout|sign-out|unsubscribe|delete|remove|withdraw|cancel|confirm|verify|activate|reset|token=|password/i;
+
+  /** fetch for reading job pages: GET only (or a JSON API's POST), nothing that looks like an action, no cookies. */
+  function safeFetch(url, init) {
+    const method = ((init && init.method) || 'GET').toUpperCase();
+    const isApi = !!(init && init.headers && /json/i.test(JSON.stringify(init.headers)));
+    if (UNSAFE.test(url) && !isApi) return Promise.reject(new Error('skipped: looks like an action link'));
+    if (method !== 'GET' && !(method === 'POST' && isApi)) return Promise.reject(new Error('skipped: not a page load'));
+    return root.fetch(url, { credentials: 'omit', redirect: 'follow', ...init });
+  }
+
+  // How many more pages are read once the job is found but its description isn't whole.
+  const MORE_LOOKS = 3;
+
   function looksLikeShell(html) {
     const body = String(html || '').replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, ' ');
     const text = htmlToText(body);
@@ -3687,6 +3754,8 @@
    */
   function thin(text) {
     const n = words(text);
+    // One that lists what you'd do and what they look for says it, however shortly.
+    if (n >= 80 && JOB_SECTIONS.slice(0, 2).every((re) => re.test(text))) return false;
     if (n < 90) return true;
     const cues = (
       String(text || '')
@@ -4264,23 +4333,41 @@
     const deferred = (advert && askBoard) || plainPage ? here : null;
     if (advert && !askBoard) {
       const cmp = compare(ctx, here);
-      if (cmp.verdict !== 'different')
-        return {
+      if (cmp.verdict !== 'different') {
+        tried.push({
+          url: ctx.url || '',
+          outcome: `same: the description is on this page (${ctx.posting.title || 'untitled'})`,
+        });
+        const own = {
           posting: ctx.posting,
           verdict: 'same',
           reasons: ['the description is on this page'],
           source: ctx.url,
-          tried: [
-            {
-              url: ctx.url || '',
-              outcome: `same: the description is on this page (${ctx.posting.title || 'untitled'})`,
-            },
-          ],
         };
+        // One that gives only part of the job (two lines above the form, and "see the full description on our site") is
+        // kept, and the rest is looked for; the job's own page on its board has all the board has, unless it says little.
+        const whole = completeness(here.description);
+        if (whole === 'full' || (whole === 'partial' && ctxAts0.stage === 'description')) return { ...own, tried };
+        results.push({
+          c: { url: ctx.url, weight: 1, reason: own.reasons[0] },
+          posting: here,
+          cmp: { score: 1, verdict: 'same', reasons: own.reasons },
+        });
+      }
+    }
+    // Pages of this job read already, where they were open (another tab): compared like the rest.
+    for (const r of opts.read || []) {
+      const cmp = compare(ctx, r.posting);
+      results.push({ c: { url: r.url, weight: r.weight || 0.8, reason: r.reason }, posting: r.posting, cmp });
+      tried.push({
+        url: r.url,
+        outcome: `${r.reason}: ${cmp.verdict} (${cmp.score.toFixed(2)}): ${r.posting.title || 'untitled'}`,
+      });
     }
 
     let list = candidates(ctx, opts.now);
-    const items = [];
+    const items = [...(opts.items || [])];
+    if (items.length && !ctx.pasted) list = list.concat(rankHistory(ctx, items, opts.now));
     if (opts.historySearch && !ctx.pasted) {
       try {
         for (const query of historyQuery(ctx, opts.now)) {
@@ -4312,7 +4399,7 @@
     const tracker = !ctx.pasted ? trackrHint(ctx, items) : null;
     const hintLookup = tracker && trackrRequests(tracker).length ? lookupTrackr(tracker) : null;
     // Nothing to look up: say why, so the studio can tell the user (and never report an empty search).
-    if (!list.length && !hintLookup && !deferred) {
+    if (!list.length && !hintLookup && !deferred && !results.length) {
       const why = ctx.gone
         ? 'the job board says this job is closed or no longer available'
         : 'nothing to look up: this page has no job address, job ID or link to the job';
@@ -4371,7 +4458,14 @@
       return { found: null, log };
     }
 
-    const isDone = () => results.some((r) => r.cmp.verdict === 'same' && r.cmp.score >= 0.9);
+    // Settled by this job's own whole description. One that is this job's but gives only part of it is kept while a few
+    // more places are tried: the board's own text may be a teaser for the employer's page.
+    const sure = () => results.filter((r) => r.cmp.verdict === 'same' && r.cmp.score >= 0.9);
+    let more = MORE_LOOKS;
+    const isDone = () => {
+      const have = sure();
+      return have.some((r) => completeness(r.posting.description) === 'full') || (have.length > 0 && more-- <= 0);
+    };
     const closed = [];
     const controllers = new Set();
 
@@ -4571,7 +4665,27 @@
       else r.verdict = r.cmp.verdict;
     }
     const rank = { same: 3, likely: 2, unsure: 1, different: 0 };
-    results.sort((x, y) => rank[y.verdict] - rank[x.verdict] || y.cmp.score - x.cmp.score || y.c.weight - x.c.weight);
+    const full = (r) => FULLNESS[completeness(r.posting.description)];
+    results.sort(
+      (x, y) =>
+        rank[y.verdict] - rank[x.verdict] ||
+        (x.verdict === 'same' ? full(y) - full(x) : 0) ||
+        Math.round(10 * y.cmp.score) - Math.round(10 * x.cmp.score) ||
+        full(y) - full(x) ||
+        y.cmp.score - x.cmp.score ||
+        y.c.weight - x.c.weight,
+    );
+    // The whole description on a page that names this very job, over a teaser of it that is only surer to be it.
+    if (results[0] && results[0].verdict === 'same' && full(results[0]) < FULLNESS.partial) {
+      const whole = results.findIndex(
+        (r) =>
+          r.verdict === 'likely' &&
+          full(r) === FULLNESS.full &&
+          r.cmp.reasons.includes('title matches') &&
+          !r.cmp.reasons.some((x) => /differs/.test(x)),
+      );
+      if (whole > 0) results.unshift(...results.splice(whole, 1));
+    }
     const best = results[0];
     // The board didn't answer for the job on this page: the page's own text, without its confirmation.
     if (deferred && (!best || rank[best.verdict] < rank.likely) && compare(ctx, deferred).verdict !== 'different') {
@@ -4641,9 +4755,14 @@
     candidates,
     historyQuery,
     rankHistory,
+    openTabCandidates,
+    looksLikeJobPage,
+    namesJob,
     compare,
     find,
+    safeFetch,
     thin,
+    completeness,
     related,
     readPage,
     siblingRequest,

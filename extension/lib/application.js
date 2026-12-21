@@ -124,14 +124,22 @@
     return true;
   }
 
+  /**
+   * Every address an entry's application is known by: where it was made, and where it carried on (`also`: the employer's
+   * portal, on a host of its own).
+   */
+  const addressesOf = (entry) => [entry.url, ...(Array.isArray(entry.also) ? entry.also : [])].filter(Boolean);
+
   function movedOn(entry, trail, at) {
     const original = jobIdentity(entry.url);
     const ids = idsFor(entry);
     if (original.id) ids.add(original.id);
+    const known = addressesOf(entry).map(jobIdentity);
     return (Array.isArray(trail) ? trail : []).some((visit) => {
       if (!visit?.url || !(visit.at > at)) return false;
       const next = jobIdentity(visit.url);
       if (!next.host) return false;
+      if (known.some((k) => k.host === next.host && k.id === next.id && k.slug === next.slug)) return false;
       if (conflict(original, next)) return true;
       if (next.id && ids.has(next.id)) return false;
       if (next.host !== original.host || (!next.id && !next.slug)) return false;
@@ -144,6 +152,10 @@
   // no intervening visit to another posting. Never share an anonymous application across tabs.
   function matches(entry, where, now = Date.now(), letter = false) {
     if (!entry || !where || (where.profileId && entry.profileId !== where.profileId)) return false;
+    return addressesOf(entry).some((url) => matchesAt({ ...entry, url }, where, now, letter));
+  }
+
+  function matchesAt(entry, where, now, letter) {
     const { url, tabId, trail } = where;
     const at = letter ? entry.attachedAt : entry.at;
     if (letter && (!at || now - at > LETTER_TTL)) return false;
@@ -170,8 +182,80 @@
       !movedOn(entry, trail, at)
     )
       return true;
-    if (tabId == null || entry.tabId !== tabId || !(now - at < TAB_TTL)) return false;
+    // (Or a tab it opened: "Apply" in a new tab.)
+    if (tabId == null || ![tabId, ...(where.openers || [])].includes(entry.tabId) || !(now - at < TAB_TTL))
+      return false;
     return !movedOn(entry, trail, at);
+  }
+
+  const hostOf = (url) => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return '';
+    }
+  };
+
+  /** Was another job's page opened in this tab since? (Not this job's own, by its address, its number or its title.) */
+  function openedAnother(entry, trail, since, url) {
+    const J = JTF.jobpage;
+    if (!J) return false;
+    const job = entry.posting || entry.job || {};
+    const ids = idsFor(entry);
+    const own = new Set([...addressesOf(entry), job.url, url].map(pageUrl));
+    return (Array.isArray(trail) ? trail : []).some((visit) => {
+      if (!visit?.url || !(visit.at > since) || own.has(pageUrl(visit.url)) || !J.looksLikeJobPage(visit.url))
+        return false;
+      if (ids.has(jobIdentity(visit.url).id)) return false;
+      return !(J.titleSimilarity(job.title, visit.title || '', { company: job.company }) >= 0.85);
+    });
+  }
+
+  /**
+   * Is the page a tab shows still the application `entry` (a letter, a Quick apply, the job found) was made for? 'same',
+   * 'other', or 'unknown' when its address can't say: an application carries on at another host ("careers.acme.com" to
+   * acme.wd3.myworkdayjobs.com), under another number, or at an address that names no job. `page`, the page's own
+   * applicationContext, then decides: the job it names, or, when it names none ("Your documents"), whether it was
+   * reached from the application with no other job opened in between.
+   */
+  function relation(entry, { url, trail, page }, since) {
+    const now = jobIdentity(url);
+    if (!now.host) return 'unknown';
+    const moved = movedOn(entry, trail, since);
+    let other = false;
+    for (const from of addressesOf(entry)) {
+      const then = jobIdentity(from);
+      const near = then.host === now.host;
+      if (near && conflict(then, now)) other = true;
+      else if (near && compatible({ ...entry, url: from }, url, then, now)) {
+        if (!moved || (then.id && then.id === now.id) || (then.slug && then.slug === now.slug)) return 'same';
+      } else if (!near && then.board && then.board === now.board && conflict(then, now)) other = true;
+    }
+    if (now.id && idsFor(entry).has(now.id)) return 'same';
+    if (other) return 'other';
+    if (!page || !JTF.jobpage) return 'unknown';
+    const job = entry.posting || entry.job || {};
+    const cmp = JTF.jobpage.compare(page, { ...job, jobIds: [...idsFor(entry)] });
+    const names = JTF.jobpage.namesJob(page);
+    if (cmp.verdict === 'same') return 'same';
+    if (
+      cmp.verdict === 'different' &&
+      (names || cmp.reasons.some((r) => /^(different job ID|another employer|company differs)/.test(r)))
+    )
+      return 'other';
+    if (names)
+      return cmp.reasons.includes('title matches') && !cmp.reasons.includes('company differs') ? 'same' : 'unknown';
+    const from = hostOf(page.referrer);
+    const known = [...addressesOf(entry), job.url, url].map(hostOf);
+    return !moved && (!from || known.includes(from)) && !openedAnother(entry, trail, since, url) ? 'same' : 'unknown';
+  }
+
+  /** `entry`'s other addresses with `url` among them, when it is on a host the application wasn't known at; else null. */
+  function carriedOn(entry, url) {
+    const at = pageUrl(url);
+    const known = addressesOf(entry);
+    if (!at || known.some((k) => hostOf(k) === hostOf(at))) return null;
+    return [...known.slice(1), at].slice(-6);
   }
 
   function chooseLetter(letters, where, now = Date.now()) {
@@ -189,7 +273,18 @@
     return !!(dest.id || dest.slug) || !movedOn(entry, trail, entry.createdAt);
   }
 
-  const application = { canAttach, pageUrl, jobIdentity, otherJob, anchor, compatible, matches, chooseLetter };
+  const application = {
+    canAttach,
+    pageUrl,
+    jobIdentity,
+    otherJob,
+    anchor,
+    compatible,
+    matches,
+    relation,
+    carriedOn,
+    chooseLetter,
+  };
   JTF.application = application;
   if (typeof module === 'object' && module.exports) module.exports = application;
 })(globalThis);
