@@ -126,8 +126,7 @@ test(
     const card = a.locator('.posting').first();
     assert.match(await card.textContent(), /Leaves your shortlist on \d+ \w+/);
     await card.locator('.marks .link').click();
-    await card.locator('textarea').fill('Ask Grace');
-    await a.keyboard.press('Tab');
+    await card.locator('textarea').fill('Ask Grace'); // kept as it is typed, without leaving the box
     await a.waitForFunction(() => /Stays on your shortlist/.test(document.querySelector('.posting').textContent));
     await card.locator('.save').click();
     await b.waitForFunction(() => document.querySelector('#saved').textContent === 'Shortlist (1)');

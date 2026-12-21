@@ -3943,7 +3943,7 @@ api.tabs.onRemoved.addListener((tabId) => {
   runs.delete(tabId);
   pilots.delete(tabId);
   sessionArea()
-    .remove([runKey(tabId), pilotEndedKey(tabId)])
+    .remove([runKey(tabId), pilotEndedKey(tabId), quickFirstKey(tabId)])
     .catch(() => {});
 });
 

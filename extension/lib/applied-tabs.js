@@ -129,31 +129,19 @@
       const tabId = sender.tab.id;
       const url = String(sender.url || msg.url || '');
       const now = Date.now();
-      const hit = await change(tabId, (rec) => {
-        const app = whichSent(rec, { url, how: msg.how, now });
-        const known = !!app && app.sent;
-        if (app) app.sent = true;
-        return app && { id: app.id, known };
-      });
-      if (!hit) return { ok: false };
-      if (hit.known) return { ok: true };
-      const { tracker } = JTF;
       const quote = String(msg.quote || '').slice(0, 200);
-      await store.updateHistory((list) =>
-        list.map((a) =>
-          a.id === hit.id
-            ? tracker.advance(a, {
-                kind: 'sent',
-                at: now,
-                subject: quote || 'The confirmation page',
-                quote,
-                from: hostOf(url),
-                messageId: `page:${hit.id}`,
-              })
-            : a,
-        ),
-      );
-      return { ok: true };
+      const event = { kind: 'sent', at: now, subject: quote || 'The confirmation page', quote, from: hostOf(url) };
+      return change(tabId, async (rec) => {
+        const app = whichSent(rec, { url, how: msg.how, now });
+        if (!app) return { ok: false };
+        // The log first: the page is asked again if that failed, and an application is sent once however often.
+        if (!app.sent)
+          await store.updateHistory((list) =>
+            list.map((a) => (a.id === app.id ? JTF.tracker.advance(a, { ...event, messageId: `page:${app.id}` }) : a)),
+          );
+        app.sent = true;
+        return { ok: true };
+      });
     }
 
     /**

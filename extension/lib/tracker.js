@@ -967,7 +967,7 @@
     if (f.silent)
       out.push({
         tone: 'info',
-        text: `${f.silent} ${f.silent === 1 ? 'application has' : 'applications have'} had no reply for ${SILENT_DAYS} days or more: likely silent rejections, not counted above.`,
+        text: `${f.silent} ${f.silent === 1 ? 'application has' : 'applications have'} had no reply for ${SILENT_DAYS} days or more: likely ${f.silent === 1 ? 'a silent rejection' : 'silent rejections'}, not counted above.`,
       });
     return out;
   }

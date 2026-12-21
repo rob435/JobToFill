@@ -497,7 +497,13 @@ test('store: a full disk lets go of what a page fetches again, never of anything
   const kept = real._dump();
   assert.deepEqual([kept.letters[0].text, kept.jobsCache], ['Dear Acme', undefined]);
   assert.deepEqual(kept.discoverCache, { queue: { items: ['draft'] }, typed: { x: 1 } });
-  // Nothing left to let go of: the failure is said, as before.
+  await real.set({ jobsCache: { a: 1 } });
+  // Still no room: the failure is said, and the review queue and the addresses typed by hand are as they were.
+  room = false;
+  chrome.storage.local.remove = async (keys) => real.remove(keys);
+  await assert.rejects(store.saveLetter({ firm: 'Umbrella', text: 'x' }), /QUOTA/);
+  assert.deepEqual(real._dump().discoverCache, { queue: { items: ['draft'] }, typed: { x: 1 } });
+  // Nothing left to let go of: the same.
   room = false;
   await real.remove(['jobsCache', 'discoverCache']);
   await assert.rejects(store.saveLetter({ firm: 'Initech', text: 'x' }), /QUOTA/);

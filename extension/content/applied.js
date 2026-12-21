@@ -53,7 +53,7 @@
     const r = await tell({ type: 'jtf:sent-seen', url: location.href, ...hit });
     state.asking = false;
     if (r && r.ok) stop();
-    else if (r) state.told = said;
+    else if (r && !r.error) state.told = said; // the log couldn't be written: asked again
   }
 
   function soon() {

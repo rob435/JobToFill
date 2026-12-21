@@ -156,11 +156,13 @@
       const { jobsCache, discoverCache } = await local()
         .get(['jobsCache', 'discoverCache'])
         .catch(() => ({}));
-      const spare = [jobsCache && 'jobsCache', discoverCache && 'discoverCache'].filter((k) => k && !(k in items));
-      if (!spare.length || !JTF.housekeeping) throw err;
-      await local().remove(spare);
-      const mine = spare.includes('discoverCache') && JTF.housekeeping.rebuildable(discoverCache);
-      await local().set(mine ? { discoverCache: mine, ...items } : items);
+      const lists = jobsCache && !('jobsCache' in items);
+      const mine = !('discoverCache' in items) && JTF.housekeeping && JTF.housekeeping.rebuildable(discoverCache);
+      if (!lists && !mine) throw err;
+      if (lists) await local().remove('jobsCache');
+      // Written over the whole one, never after removing it: its queue and typed addresses are the person's.
+      if (mine) await local().set({ discoverCache: mine });
+      await local().set(items);
     }
   }
   const area = () => ({
@@ -680,13 +682,14 @@
   };
 
   /** A list within its limit, and its shelf with what that pushed out on top: { [key]: list, [shelf]: … } to store. */
-  async function shelved(key, list, now = Date.now()) {
+  async function shelved(key, list, shelf) {
     const s = SHELVES[key];
-    if (list.length <= s.limit || !JTF.housekeeping) return { [key]: list.slice(0, s.limit) };
-    const { list: kept, over } = JTF.housekeeping.shelve(list, s.limit, now);
+    const same = shelf ? { [s.shelf]: shelf } : {};
+    if (list.length <= s.limit || !JTF.housekeeping) return { [key]: list.slice(0, s.limit), ...same };
+    const { list: kept, over } = JTF.housekeeping.shelve(list, s.limit, Date.now());
     const put = over.filter(s.fits).map(s.slim);
-    if (!put.length) return { [key]: kept };
-    const before = await getShelf(s.shelf);
+    if (!put.length) return { [key]: kept, ...same };
+    const before = shelf || (await getShelf(s.shelf));
     const ids = new Set(put.map((x) => x.id));
     return { [key]: kept, [s.shelf]: [...put, ...before.filter((x) => !ids.has(x.id))].slice(0, s.keep) };
   }
@@ -707,9 +710,14 @@
     const back = { ...found };
     delete back.old;
     const list = [back, ...((await area().get(key))[key] || [])];
-    // Off the shelf first: what the list now pushes out in its turn goes on it.
-    await area().set({ [shelf]: old.filter((x) => x.id !== id) });
-    await area().set(await shelved(key, list));
+    // One write: off the shelf and on the list, and what the list now pushes out in its turn on the shelf.
+    await area().set(
+      await shelved(
+        key,
+        list,
+        old.filter((x) => x.id !== id),
+      ),
+    );
     return back;
   });
 

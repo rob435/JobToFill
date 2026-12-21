@@ -125,13 +125,23 @@ function marksOf(r) {
     attrs: { 'aria-label': 'Star · ' + about },
     onclick: async () => (await mark(r, { star: !r.star })) && paint(),
   });
+  let timer = null;
+  const keep = async () => {
+    clearTimeout(timer);
+    if (box.value.trim() !== (r.note || '') && (await mark(r, { note: box.value.trim() }))) paint();
+  };
   const box = el('textarea', {
     rows: 2,
     hidden: true,
     value: r.note || '',
     placeholder: 'Who to ask, what to mention…',
     attrs: { 'aria-label': 'Note on ' + about },
-    onchange: async () => (await mark(r, { note: box.value.trim() })) && paint(),
+    onchange: keep,
+    // As it is typed: a tab closed on it never says "change".
+    oninput: () => {
+      clearTimeout(timer);
+      timer = setTimeout(keep, 500);
+    },
   });
   const text = el('p', { className: 'own-note' });
   const add = el('button', {
