@@ -18,7 +18,7 @@
         <a href="tracker.html">Applications</a>
       </nav>
     </header>
-    <main>
+    <main id="page" hidden>
       <div class="heading">
         <div>
           <h1>Find jobs</h1>
@@ -83,7 +83,7 @@
             </select>
             <div class="checks">
               <label class="check"><input id="soon" type="checkbox" /> Due within 7 days</label>
-              <label class="check"><input id="hide" type="checkbox" checked /> Hide logged roles</label>
+              <label class="check"><input id="hide" type="checkbox" checked /> Hide roles in Applications</label>
               <label class="check"><input id="upcoming" type="checkbox" /> Include upcoming</label>
             </div>
           </div>
@@ -104,8 +104,22 @@
             </p>
             <a href="../discover/discover.html">Find smaller firms off the main trackers →</a>
           </div>
+          <div id="empty-saved" class="panel" hidden>
+            <h2>Nothing saved yet</h2>
+            <p class="muted">
+              Press <strong>Save</strong> on a role to keep it here, nearest deadline first. The list works offline, and shows which roles
+              you have applied to.
+            </p>
+          </div>
           <ol id="roles"></ol>
           <button id="more" type="button" hidden>Show more</button>
+          <details id="closed" hidden>
+            <summary id="closed-title">Closed</summary>
+            <p class="muted small">
+              A closed role leaves your shortlist after 30 days here, unless you star it, put a note on it or applied to it.
+            </p>
+            <ol id="closed-roles"></ol>
+          </details>
         </section>
       </div>
     </main>
@@ -123,7 +137,9 @@
     <script src="../lib/fields-rules.js"></script>
     <script src="../lib/fields.js"></script>
     <script src="../lib/application.js"></script>
+    <script src="../lib/housekeeping.js"></script>
     <script src="../lib/store.js"></script>
+    <script src="../lib/tracker.js"></script>
     <script src="../lib/jobpage.js"></script>
     <script src="../lib/discover.js"></script>
     <script src="../lib/discover-sources.js"></script>

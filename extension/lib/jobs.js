@@ -127,7 +127,23 @@
     };
   }
 
-  /** Shortlists survive upgrades. Reconstruct the key from the actual URL and keep only public fields.
+  // What the person put on a saved role, and what housekeeping noted of it: apart from the listing itself, which each
+  // reading of the lists replaces.
+  const MARKS = {
+    savedAt: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
+    closedAt: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
+    star: (v) => v === true,
+    note: (v) => (typeof v === 'string' ? v.slice(0, 2000) : ''),
+  };
+  /** A saved role's marks: { savedAt, closedAt, star, note }, those it has. */
+  const marksOf = (item) =>
+    Object.fromEntries(
+      Object.entries(MARKS)
+        .map(([k, read]) => [k, read(item && item[k])])
+        .filter(([, v]) => v),
+    );
+
+  /** Shortlists survive upgrades. Reconstruct the key from the actual URL and keep only public fields and the marks.
    * One obsolete or malformed item must not disable the whole page or poison the other saved roles. */
   function restore(items) {
     const out = [];
@@ -139,7 +155,7 @@
       role.sources = sources;
       if (item.conflict === true) role.conflict = true;
       if ((item.opens && !role.opens) || (item.closes && !role.closes)) role.check = true;
-      out.push(role);
+      out.push(Object.assign(role, marksOf(item)));
     }
     return out;
   }
@@ -308,24 +324,55 @@
       old.posted = old.posted || r.posted;
       old.check = old.check && r.check;
       old.rolling = old.rolling || r.rolling;
+      Object.assign(old, { ...marksOf(r), ...marksOf(old) });
     }
     return Array.from(map.values());
   }
 
-  /** Index the log once for the whole result set. Never join by employer alone, or call a fill a submission. */
-  function logged(history) {
-    const seen = new Set();
-    for (const a of history)
-      for (const url of [a.jobUrl, a.url]) {
-        const id = identity(url);
-        if (!id) continue;
-        seen.add(
-          id.startsWith('[') || JTF.jobpage.urlJobIds(url).length
-            ? id
-            : JSON.stringify([id, norm(a.company), norm(a.role)]),
-        );
+  /** The keys a listing of an application's job would have, from its posting's and its form's addresses. */
+  function keysOf(a) {
+    return [a.jobUrl, a.url].flatMap((url) => {
+      const id = identity(url);
+      if (!id) return [];
+      const own = id.startsWith('[') || JTF.jobpage.urlJobIds(url).length;
+      return [own ? id : JSON.stringify([id, norm(a.company), norm(a.role)])];
+    });
+  }
+
+  /** The deadlines the saved roles give applications in the log: { [application id]: '2027-01-15' }. */
+  function deadlines(apps, roles) {
+    const closes = new Map((roles || []).filter((r) => r.closes && !r.conflict).map((r) => [r.key, r.closes]));
+    const of = (a) =>
+      keysOf(a)
+        .map((k) => closes.get(k))
+        .find(Boolean);
+    return Object.fromEntries((apps || []).map((a) => [a.id, of(a)]).filter(([, day]) => day));
+  }
+
+  /**
+   * The roles in a profile's application log, by the key a listing has: { sent (the page, an email or the person says
+   * it was), at (when it was sent, or filled last) }. Old attempts are no part of it: a role filled months ago and
+   * never sent is one to look at again. Never joined by employer alone.
+   */
+  function applications(history, profile = {}) {
+    const T = JTF.tracker;
+    const out = new Map();
+    for (const a of history || []) {
+      if (!a || a.old) continue;
+      const theirs =
+        a.profileId && profile.id
+          ? a.profileId === profile.id
+          : !a.profile || !profile.name || a.profile === profile.name;
+      if (!theirs) continue;
+      const at = T ? T.sentAt(a) : 0;
+      const entry = { sent: !!at, at: at || a.updatedAt || a.date || 0 };
+      for (const key of keysOf(a)) {
+        const known = out.get(key);
+        if (!known || (entry.sent && !known.sent) || (entry.sent === known.sent && entry.at > known.at))
+          out.set(key, entry);
       }
-    return seen;
+    }
+    return out;
   }
 
   function status(r, now = Date.now()) {
@@ -516,15 +563,7 @@
   function rank(rows, { profile = {}, history = [], interests = [], now = Date.now() } = {}) {
     const skills = profileSkills(profile);
     const places = parts(profile.job?.locations).map((p) => aliases(norm(p)));
-    const seen = logged(
-      history.filter(
-        (h) =>
-          h &&
-          (h.profileId && profile.id
-            ? h.profileId === profile.id
-            : !h.profile || !profile.name || h.profile === profile.name),
-      ),
-    );
+    const mine = applications(history, profile);
     return rows
       .map((r) => {
         const reasons = [];
@@ -551,11 +590,11 @@
         if (r.rolling) score++;
         if ((r.opens || r.posted) && now - Date.parse(r.opens || r.posted) < 7 * DAY) score++;
         if (state !== 'Listed') score -= 8;
-        const inLog = seen.has(r.key);
-        if (inLog) score -= 12;
+        const app = mine.get(r.key) || null;
+        if (app) score -= 12;
         const search =
           ' ' + aliases(skillText([what, where, r.company, r.kind, ...r.interests, ...r.sources].join(' '))) + ' ';
-        return { ...r, inLog, score, reasons: unique(reasons), state, due, search };
+        return { ...r, inLog: !!app, app, score, reasons: unique(reasons), state, due, search };
       })
       .sort(
         (a, b) =>
@@ -700,6 +739,9 @@
     displayLocations,
     identity,
     restore,
+    marksOf,
+    applications,
+    deadlines,
     combineCache,
     trackr,
     simplify,

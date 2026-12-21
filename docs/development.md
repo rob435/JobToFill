@@ -3,6 +3,7 @@
 How the code is laid out, how to run it and its tests, and how to measure a change against real application forms. Start with [CLAUDE.md](../CLAUDE.md) for the rules every change keeps (it never submits an application, nothing leaves the browser except to the AI provider and Nylas, what the AI never sees, deterministic fills) and [CONTRIBUTING.md](../CONTRIBUTING.md) for how to send a change. The [feature spec](features.md) says what each behaviour is meant to do; read its section before changing one.
 
 - [The code](#the-code)
+- [What is kept, and for how long](#what-is-kept-and-for-how-long)
 - [Running it](#running-it)
 - [Surveying live application forms](#surveying-live-application-forms)
 - [Measuring detection](#measuring-detection)
@@ -27,6 +28,10 @@ extension/
     passwords.js       saved logins and cards, password generator and page password rules
     redact.js          your details taken out of text, for bug-report snapshots and redacted page maps
     application.js     shared application identity, job aliases, attachment and answer eligibility
+    applied.js         was the application sent: the recruiting systems' confirmation addresses and boxes, the words, and the
+                       same words that mean something else
+    applied-tabs.js    which tab holds which application of the log, and what its page reported checked again
+    housekeeping.js    what is put away and later removed by itself (see "What is kept, and for how long")
     tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
     profile-edits.js   merge profile edits by field and persistent row ID
     store.js           profiles, settings, documents, history, backups, cover letter material and letters
@@ -55,7 +60,8 @@ extension/
     nylas.js           your email through Nylas: reads codes; saves or sends an outreach email when you press it; lists
                        messages a page at a time and reads one in full, for the application tracker
     tracker.js         the application tracker: an employer's email sorted (received, test, interview, offer, rejected),
-                       put on its application, the stages, the funnel and where you're being cut
+                       put on its application, the stages, what each needs next, the funnel and where you're being cut;
+                       whether two entries are one application, and any sign that one is real
     pdfdoc.js          PDF writer: TeX-style line breaking, embedded fonts, the letter and CV layouts
     cvcheck.js         the CV check: what a reader trips on, from the CV's own layout (lines ending on one word, the free
                        space) and words (grades, years, bullets without a number), no AI
@@ -68,14 +74,15 @@ extension/
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     snapshot.js        "Save a snapshot for a bug report": the frame's form with your details taken out, and a trace
+    applied.js         after a fill, in that tab: your press of the button that sends it, and the page's word that it went
     otp.js             the code-box watcher, injected on its own into secure pages once Nylas is connected
   ui/                  shared styles and helpers for the popup and settings page (ES modules); cvcheck.js draws the CV
                        check (its findings and the page's thumbnail) for the settings page and the studio
   popup/               toolbar popup
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
   tracker/jobs.*       Find jobs, public list controls, search and the local shortlist
-  tracker/             the Applications page: every application and how far it got, the funnel, where you're being cut,
-                       the emails to sort, stages set by hand and notes
+  tracker/             the Applications page: every application, what it needs next and how far it got, the funnel, where
+                       you're being cut, the emails to sort, the old attempts, stages set by hand and notes
   studio/              the cover letter page: find the job, write, check, preview, attach, tailor the CV
   discover/            Discover internships page: the Overview, search, careers and contact checks, email
                        drafts, the Review queue, outreach with replies sorted, watchlist
@@ -116,11 +123,43 @@ tests/
                        "Select One Required", its options there while its menu is open; dayforce-upload.html: two uploads
                        sharing an id; discover-home.html, discover-team.html and discover-careers.html: a small
                        firm's site, for Discover's contact and careers checks);
+                       sent/ the pages recruiting systems show once an application is sent, near misses, and an
+                       application whose last button does what its address says;
                        docs/ CVs in many PDF/Word flavours (make.mjs rebuilds them), jobs/ trimmed
                        real job pages and ATS API replies, letters/ an application and its job posting
 scripts/               build, release (signing for Firefox, the GitHub release), static checks, icons, the firms registry,
                        page maps
 ```
+
+## What is kept, and for how long
+
+Everything is in the extension's own storage. `store.tidyUp()` puts away and removes what is due, by the rules in `lib/housekeeping.js` (pure, over an injected clock: `tests/unit/housekeeping.test.js`): on the daily `jtf-tidy` alarm, at start-up and after an update, at most once in 20 hours, writing only what changed. Nothing the person did or wrote goes without a stay where it is shown and can be taken back, and the clocks of what was already there start at the update (`tidy.since`), or when a backup is restored. A new key gets a line here, with a limit and a lifetime.
+
+Sizes are of the JSON, measured in December 2026 (on records like the tests’, and on the live lists for `jobsCache`); “about” is an estimate.
+
+| Key (`storage.local`)                                       | Holds                                                                      | Size                                       | Limit                                                                                                           | Lifetime                                                                                                                                |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `profiles`, `profileOrder`, `settings`, `jobInterests:<id>` | Your details and choices                                                   | A few KB a profile                         | None: typed by hand                                                                                             | Until deleted; `jobInterests` goes with its profile                                                                                     |
+| `doc:<id>:<which>`                                          | CV, cover letter and transcript files                                      | The file and a third                       | 3 a profile, 10 MB each                                                                                         | Until replaced or the profile is deleted                                                                                                |
+| `kit:<id>`                                                  | Notes, example letters, layout, the CV's text                              | About 50 KB                                | 5 MB an example file                                                                                            | Until deleted                                                                                                                           |
+| `passwords`, `aiKeys`, `finderKeys`, `nylas`                | Logins, cards and keys                                                     | Under 0.2 KB each                          | None: one a site                                                                                                | Until deleted                                                                                                                           |
+| `history`                                                   | The application log                                                        | 0.3 KB an attempt, 1.8 KB with five emails | 2,000: old attempts go first, then attempts, then ended applications, oldest first; one still going is the last | An attempt never sent: old after 7, 14 or 30 days (2 for a box or two, or this machine), deleted 60 days later. The rest: until removed |
+| `shortlist:<id>`                                            | Saved roles, stars and notes                                               | 0.4 KB a role                              | 1,000 a profile, then _Save_ says it is full                                                                    | Closed (or no deadline and saved 180 days ago): 30 more days, unless starred, noted or applied to                                       |
+| `letters`                                                   | Letters and tailored CVs with their PDFs                                   | 10 KB, and 65 KB a PDF                     | 25, then `oldLetters`                                                                                           | Until 25 newer ones                                                                                                                     |
+| `oldLetters`                                                | What `letters` pushed out, a letter's PDF left to be laid out again        | 10 KB a letter                             | 100                                                                                                             | 180 days on the shelf                                                                                                                   |
+| `answers`                                                   | The AI's answers, by application                                           | 7 KB an application                        | 80, then `oldAnswers`                                                                                           | Until 80 newer ones                                                                                                                     |
+| `oldAnswers`                                                | What `answers` pushed out                                                  | 7 KB                                       | 300                                                                                                             | 180 days on the shelf                                                                                                                   |
+| `tracker`                                                   | The inbox tracker's place: message ids seen, emails to sort                | 0.1 MB when full                           | 5,000 ids, 200 emails                                                                                           | Emails to sort: 60 days                                                                                                                 |
+| `outreach`                                                  | Emails to firms                                                            | About 2 KB a firm                          | 2,000, drafts going first                                                                                       | Until removed                                                                                                                           |
+| `watchlist`, `watch:<id>`                                   | Firms watched, and the jobs seen at each                                   | About 5 KB a firm                          | 200 firms, 1,000 jobs each                                                                                      | Until unwatched; a `watch:` left behind goes                                                                                            |
+| `jobsCache`                                                 | Find jobs' public lists                                                    | 6.9 MB with all sources (12,572 roles)     | One copy a list                                                                                                 | Reused for 12 hours, shown for 3 days if a source fails, then dropped                                                                   |
+| `discoverCache`                                             | Discover's lists, checks a firm, the review queue, addresses typed by hand | About 2 MB                                 | 300 firms a kind                                                                                                | Lists 30 days, checks 90. The queue and typed addresses: until removed                                                                  |
+| `quickApply`, `quickStatus`                                 | Quick apply's one result, where there is no session storage                | Under 0.2 MB                               | 1                                                                                                               | Until the browser next starts                                                                                                           |
+| `tidy`                                                      | When housekeeping last ran                                                 | Bytes                                      | 1                                                                                                               |                                                                                                                                         |
+
+In `storage.session` (memory only, gone when the browser closes): `trail:`, `tabjob:`, `sent:`, `run:`, `pilotEnded:`, `quickFirst:`, `flow:`, `secrets:` with the tab's number, each removed as the tab closes; `otpUsed` (100 ids) and `otpClaims` (5 minutes each).
+
+**When storage is full.** The extension has `unlimitedStorage`, so the browser's 10 MB doesn't apply and only a full disk stops a write. `store.js` then lets go of what a page fetches again when asked (`jobsCache`, and `discoverCache` but its queue and typed addresses) and tries once more. If that fails too, the page that was saving says so and keeps what was typed, as before.
 
 ## Running it
 

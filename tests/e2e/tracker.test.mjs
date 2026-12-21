@@ -114,7 +114,7 @@ test('the log keeps the employer and role, and the tracker puts Jane Street’s 
   const page = await openExt('tracker/tracker.html');
   await page.waitForSelector('#apps tr[data-id="app-js"] .pill.bad');
   assert.equal(await page.textContent('#apps tr[data-id="app-js"] .pill'), 'Rejected at the CV screen');
-  assert.equal(await page.textContent('#apps tr[data-id="app-other"] .pill'), 'Filled');
+  assert.equal(await page.textContent('#apps tr[data-id="app-other"] .pill'), 'Not sent yet');
   assert.match(
     await page.textContent('#status-text'),
     /3 new emails, 1 read in full · 1 update \(1 put on applications\)/,
@@ -164,5 +164,104 @@ test('with the tracker off, the page explains it and asks; Settings › Applicat
   await settings.check('input[name="trackApplications"]');
   await until(h.bg, async () => (await globalThis.JTF.store.getSettings()).trackApplications === true);
   await settings.close();
+  assert.deepEqual(errors, []);
+});
+
+test('what needs doing comes first; unsent ones are said to be, and old attempts restored, deleted and put back', async () => {
+  const entry = (id, days, over = {}) => ({
+    id,
+    date: Date.now() - days * DAY,
+    updatedAt: Date.now() - days * DAY,
+    url: `https://${id}.example.com/apply`,
+    host: `${id}.example.com`,
+    company: `${id[0].toUpperCase()}${id.slice(1)}`,
+    role: 'Analyst',
+    filled: 12,
+    stage: 'filled',
+    ...over,
+  });
+  const invited = { kind: 'interview', at: Date.now() - DAY, messageId: 'm', subject: 'Interview', from: 'x' };
+  const received = { kind: 'received', at: Date.now() - 40 * DAY, messageId: 'r', subject: 'Thank you', from: 'x' };
+  await h.setProfile({});
+  await h.bg(
+    async ({ history, closes, since }) => {
+      const { store, api, jobs } = globalThis.JTF;
+      const { profile } = await store.getActive();
+      const [board] = globalThis.JTF.discover.trackrBoards();
+      const role = {
+        name: 'Analyst',
+        company: { name: 'Borealis' },
+        url: 'https://borealis.example.com/apply',
+        closingDate: closes,
+      };
+      await api.storage.local.set({
+        history,
+        tidy: { since, ranAt: Date.now() },
+        ['shortlist:' + profile.id]: jobs.trackr([role], board),
+      });
+    },
+    {
+      history: [
+        entry('waiting', 1, { events: [{ ...received, at: Date.now() - DAY }] }),
+        entry('plain', 2),
+        entry('borealis', 5),
+        entry('quiet', 41, { events: [received] }),
+        entry('meeting', 20, { events: [invited] }),
+        entry('older', 60, { old: { at: Date.now() - DAY } }),
+        entry('oldest', 70, { old: { at: Date.now() - DAY } }),
+      ],
+      closes: new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10),
+      since: Date.now() - 3 * DAY,
+    },
+  );
+  const page = await openExt('tracker/tracker.html');
+  const order = () => page.$$eval('#apps tr.app', (rows) => rows.map((r) => r.dataset.id));
+  await page.waitForSelector('#apps tr.app');
+  assert.deepEqual(await order(), ['meeting', 'borealis', 'plain', 'quiet', 'waiting']);
+  const next = (id) => page.textContent(`#apps tr[data-id="${id}"] .latest`);
+  assert.match(await next('borealis'), /^Send it: closes in 2 days|^Send it: closes tomorrow/);
+  assert.match(await next('quiet'), /^No reply for 40 days: worth a follow-up/);
+  assert.equal(await page.textContent('#funnel .stage-filled .count'), '2');
+  assert.equal(await page.textContent('#old-title'), 'Old attempts (2)');
+  assert.equal(await page.isVisible('#old-list'), false);
+
+  // One from before JobToFill looked for the confirmation: only you know, and you say so with the keyboard.
+  assert.match(await page.textContent('#earlier-text'), /can’t tell whether the application you filled before/);
+  await page.focus('#apps tr[data-id="borealis"] .more button');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#apps tr[data-id="borealis"] .pill.sent');
+  assert.equal(await page.isHidden('#earlier'), true);
+  assert.equal(
+    await page.evaluate(() => document.activeElement.dataset.key),
+    'more:borealis',
+    'the keyboard keeps its row',
+  );
+  assert.match(await page.textContent('#note'), /Borealis is marked as applied/);
+  await page.click('#note button');
+  await page.waitForSelector('#apps tr[data-id="borealis"] .pill.unsent');
+
+  // The old attempts: one restored, the rest deleted, and taken back.
+  await page.click('#old-title');
+  await page.click('#old-list li[data-id="older"] button:has-text("Restore")');
+  await page.waitForSelector('#apps tr[data-id="older"]');
+  const kept = await h.bg(() => globalThis.JTFBackground.tidyUp({ force: true, now: Date.now() + 30 * 86400000 }));
+  assert.equal((await h.bg(() => globalThis.JTF.store.getHistory())).find((a) => a.id === 'older').old, undefined);
+  assert.ok(kept.old >= 1, 'the others left when their time came');
+  page.on('dialog', (d) => d.accept());
+  await page.waitForFunction(() => /Old attempts \([3-9]\)/.test(document.querySelector('#old-title').textContent));
+  const before = await h.bg(async () => (await globalThis.JTF.store.getHistory()).length);
+  await page.click('#old-delete');
+  await page.waitForFunction(() => document.querySelector('#old').hidden);
+  await page.click('#note button');
+  await page.waitForFunction(() => !document.querySelector('#old').hidden);
+  assert.equal(await h.bg(async () => (await globalThis.JTF.store.getHistory()).length), before);
+
+  // Settings › Application log: how long, and Never.
+  const settings = await openExt('options/options.html#history');
+  await settings.selectOption('select[name="tidyAttempts"]', '0');
+  await until(h.bg, async () => (await globalThis.JTF.store.getSettings()).tidyAttempts === 0);
+  await page.waitForFunction(() => /stay until you delete them/.test(document.querySelector('#old-text').textContent));
+  await settings.close();
+  await page.close();
   assert.deepEqual(errors, []);
 });

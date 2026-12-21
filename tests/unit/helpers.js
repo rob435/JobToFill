@@ -56,6 +56,7 @@ function load() {
     'account',
     'passwords',
     'application',
+    'housekeeping',
     'store',
   ])
     require(path.join(LIB, f + '.js'));

@@ -409,3 +409,112 @@ test('store: mergeLearned updates safe profile paths, ignores invalid/secret pat
 
   await assert.rejects(store.mergeLearned('does-not-exist', { profilePatches: { skills: 'C' } }), /Profile not found/);
 });
+
+test('store: a letter or an application’s answers a full list pushes out can be put back', async () => {
+  for (let i = 1; i <= 27; i++)
+    await store.saveLetter({
+      firm: `Firm ${i}`,
+      letter: { paragraphs: [`Letter ${i}`] },
+      header: { name: 'Ada' },
+      text: `Letter ${i}`,
+      pdf: { name: 'x.pdf', size: 9, dataUrl: 'data:application/pdf;base64,AAAA' },
+    });
+  assert.equal((await store.getLetters()).length, 25);
+  const old = await store.getOldLetters();
+  assert.deepEqual(
+    old.map((l) => [l.firm, l.text, l.pdf, l.pdfStale]),
+    [
+      ['Firm 2', 'Letter 2', null, true],
+      ['Firm 1', 'Letter 1', null, true],
+    ],
+    'its PDF is laid out again from its text',
+  );
+  await store.unshelve('letters', old[1].id);
+  const [top] = await store.getLetters();
+  assert.deepEqual([top.firm, top.old], ['Firm 1', undefined]);
+  assert.deepEqual(
+    (await store.getOldLetters()).map((l) => l.firm),
+    ['Firm 3', 'Firm 2'],
+  );
+  await store.dropShelved('letters', old[0].id);
+  await store.dropShelved('letters', null);
+  assert.deepEqual(await store.getOldLetters(), []);
+  // One of Quick apply's own lasts only as long as its result.
+  await chrome.storage.local.set({ letters: Array.from({ length: 25 }, (_, i) => ({ id: `q${i}`, quick: true })) });
+  await store.saveLetter({ firm: 'New', text: 'x' });
+  assert.deepEqual(await store.getOldLetters(), []);
+});
+
+test('store: older answers travel in a backup and come back to their shelf', async () => {
+  const saved = (i) => ({
+    id: `a${i}`,
+    at: i,
+    url: `https://x.example/${i}`,
+    entries: [{ question: 'Why?', answer: 'x' }],
+  });
+  await chrome.storage.local.set({ answers: Array.from({ length: 80 }, (_, i) => saved(i + 1)) });
+  await store.saveAnswers({
+    url: 'https://y.example',
+    profileId: 'p',
+    entries: [{ question: 'Why us?', answer: 'y' }],
+  });
+  assert.deepEqual(
+    (await store.getOldAnswers()).map((e) => e.id),
+    ['a80'],
+  );
+  await store.saveProfile({ id: 'p1', name: 'Ada' });
+  const backup = await store.exportData({ history: true });
+  assert.equal(backup.answers.length, 81);
+  installChrome();
+  await store.importData(structuredClone(backup));
+  assert.equal((await store.getAnswers()).length, 80);
+  assert.deepEqual(
+    (await store.getOldAnswers()).map((e) => e.id),
+    ['a80'],
+  );
+  assert.ok((await store.getTidy()).since > 0, 'and its time starts again');
+});
+
+test('store: a full disk lets go of what a page fetches again, never of anything written', async () => {
+  const real = chrome.storage.local;
+  let room = false;
+  chrome.storage.local = {
+    ...real,
+    set: async (items) => {
+      if (!room && !('jobsCache' in items && Object.keys(items).length === 1)) throw new Error('QUOTA_BYTES exceeded');
+      return real.set(items);
+    },
+    remove: async (keys) => {
+      room = true;
+      return real.remove(keys);
+    },
+  };
+  await real.set({
+    jobsCache: { a: 1 },
+    discoverCache: { trackr: { at: 1 }, queue: { items: ['draft'] }, typed: { x: 1 } },
+  });
+  await store.saveLetter({ firm: 'Acme', text: 'Dear Acme' });
+  const kept = real._dump();
+  assert.deepEqual([kept.letters[0].text, kept.jobsCache], ['Dear Acme', undefined]);
+  assert.deepEqual(kept.discoverCache, { queue: { items: ['draft'] }, typed: { x: 1 } });
+  await real.set({ jobsCache: { a: 1 } });
+  // Still no room: the failure is said, and the review queue and the addresses typed by hand are as they were.
+  room = false;
+  chrome.storage.local.remove = async (keys) => real.remove(keys);
+  await assert.rejects(store.saveLetter({ firm: 'Umbrella', text: 'x' }), /QUOTA/);
+  assert.deepEqual(real._dump().discoverCache, { queue: { items: ['draft'] }, typed: { x: 1 } });
+  // Nothing left to let go of: the same.
+  room = false;
+  await real.remove(['jobsCache', 'discoverCache']);
+  await assert.rejects(store.saveLetter({ firm: 'Initech', text: 'x' }), /QUOTA/);
+});
+
+test('store: the shortlist is changed under one lock, and never past its limit', async () => {
+  const add = (n) => store.updateShortlist('p1', (list) => [...list, { url: `https://x.example/${n}` }]);
+  await Promise.all([add(1), add(2), add(3)]);
+  assert.equal((await store.getShortlist('p1')).length, 3);
+  assert.equal((await store.updateShortlist('p1', () => null)).length, 3);
+  await chrome.storage.local.set({ 'shortlist:p1': Array.from({ length: 1000 }, () => ({})) });
+  await assert.rejects(add(4), /shortlist is full \(1,000 roles\)/);
+  assert.equal((await store.updateShortlist('p1', (l) => l.slice(1))).length, 999);
+});

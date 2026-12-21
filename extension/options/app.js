@@ -9,10 +9,10 @@ import {
   plural,
   toolbarPinned,
 } from '../ui/common.js';
-import { group, sectionHead, table } from './controls.js';
+import { grid, group, sectionHead, table } from './controls.js';
 import { setupComplete, setupSteps } from './setup.js';
 
-const { store, tracker } = globalThis.JTF;
+const { store, tracker, housekeeping } = globalThis.JTF;
 
 /* ------------------------------------------------------------ history */
 
@@ -21,12 +21,11 @@ function toCsv(history) {
   const header = ['Date', 'Employer', 'Role', 'Stage', 'Title', 'URL', 'Site', 'Fields filled', 'Profile'];
   const rows = history.map((h) => {
     const e = tracker.employerOf(h);
-    const stage = tracker.settle({ ...h }).stage;
     return [
       new Date(h.date).toISOString(),
       e.company,
       e.role,
-      tracker.LABELS[stage],
+      tracker.stageWords(tracker.settle({ ...h })),
       h.title,
       h.url,
       h.host,
@@ -81,7 +80,7 @@ async function followGroup(settings) {
     ),
     inbox
       ? null
-      : el('p', { className: 'hint', textContent: 'Needs your inbox connected first: Settings › Email codes.' }),
+      : el('p', { className: 'muted', textContent: 'Needs your inbox connected first: Settings › Email codes.' }),
     el(
       'div',
       { className: 'row' },
@@ -95,12 +94,41 @@ async function followGroup(settings) {
   );
 }
 
+/** Settings › Application log › "Tidy away applications I never sent after": how long an attempt stays in the list. */
+function tidyGroup(settings, old) {
+  const words = { 7: '1 week', 14: '2 weeks', 30: '1 month', 0: 'Never' };
+  const pick = el(
+    'select',
+    {
+      name: 'tidyAttempts',
+      onchange: () => store.saveSettings({ tidyAttempts: Number(pick.value) }),
+    },
+    housekeeping.TIDY_DAYS.map((n) => el('option', { value: String(n), textContent: words[n] })),
+  );
+  pick.value = String(housekeeping.tidyDays(settings));
+  return group(
+    'Old attempts',
+    `An application you filled and never sent moves out of your list into “Old attempts” on the Applications page, where you can restore it for ${housekeeping.OLD_DAYS} days before it is deleted. One that was sent, had an email about it, or has a note or a stage you set always stays.`,
+    grid(
+      el(
+        'label',
+        { className: 'field' },
+        el('span', { textContent: 'Tidy away applications I never sent after' }),
+        pick,
+      ),
+    ),
+    old
+      ? el('p', { className: 'muted', textContent: `${plural(old, 'old attempt')} on the Applications page now.` })
+      : null,
+  );
+}
+
 export async function renderHistory({ refresh }) {
-  const history = await store.getHistory();
+  const all = await store.getHistory();
+  const history = all.filter((h) => !h.old);
   const settings = await store.getSettings();
   const rows = history.map((h) => {
     const e = tracker.employerOf(h);
-    const stage = tracker.settle({ ...h }).stage;
     return el(
       'tr',
       {},
@@ -113,23 +141,24 @@ export async function renderHistory({ refresh }) {
           ? el('a', { href: h.url, target: '_blank', rel: 'noopener', textContent: e.role || h.title || h.url })
           : e.role || h.title || '',
       ),
-      el('td', { textContent: tracker.LABELS[stage] || '' }),
+      el('td', { textContent: tracker.stageWords(tracker.settle({ ...h })) }),
       el('td', { className: 'mono', textContent: h.host }),
       el('td', { textContent: String(h.filled) }),
       el('td', { textContent: h.profile || '' }),
     );
   });
   const clear = async () => {
-    if (!confirm('Clear the application log?')) return;
+    if (!confirm('Clear the application log, old attempts included?')) return;
     await store.clearHistory();
     refresh();
   };
   return [
     sectionHead(
       'Application log',
-      'Every job application you filled, so you can keep track of where you applied, and with the tracker how far each got. Stored only in this browser.',
+      'Every job application you filled, when it was sent, and with the tracker how far each got. Stored only in this browser.',
     ),
     await followGroup(settings),
+    tidyGroup(settings, all.length - history.length),
     group(
       plural(history.length, 'application'),
       null,
@@ -149,7 +178,7 @@ export async function renderHistory({ refresh }) {
           type: 'button',
           className: 'danger',
           textContent: 'Clear log',
-          disabled: !rows.length,
+          disabled: !all.length,
           onclick: clear,
         }),
       ),
@@ -177,7 +206,11 @@ const TOGGLES = [
     'Tick acknowledgement boxes',
     'Privacy-notice, “I confirm” and “I agree with the terms and conditions” checkboxes. Marketing and talent-pool opt-ins are never ticked. Off: they are left for you.',
   ],
-  ['logApplications', 'Keep an application log', 'Remember each job application page you filled.'],
+  [
+    'logApplications',
+    'Keep an application log',
+    'Remember each job application you filled, and note when its page says it was sent. Read on your device; nothing is sent anywhere.',
+  ],
   [
     'accountFlow',
     'Sign in and create job-portal accounts for me',

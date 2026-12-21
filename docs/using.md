@@ -29,7 +29,7 @@ To change the shortcut, open `chrome://extensions/shortcuts` in Chromium browser
 
 1. Open _Find jobs_ and press _Load listings_. Choose sources on the left. Try searching for “C++ London” or “AI UK”. A location in your profile moves matches up the list.
 2. Check deadlines, locations and the employer’s domain. On supported boards, _Check advert_ shows the skills in common and an example from your profile where available. A line about sponsorship may describe a restriction. Read the wording.
-3. Press _Save_ to add a role to your shortlist. Open the job title for the employer’s instructions. If you previously filled a form, untick _Hide logged roles_ to see it again.
+3. Press _Save_ to add a role to your shortlist. Open the job title for the employer’s instructions. The page opens on your shortlist next time, nearest deadline first. If you already filled a role’s form, untick _Hide roles in Applications_ to see it among the results again.
 4. For smaller companies, use _Discover internships_ › _Find firms_ › _Explore tech firms_. Choose _Outside the registry_ and press _Check 10 YC boards_. The [directory guide](discovery-research.md) explains what a match means.
 
 In Find jobs, _Stop and show available roles_ keeps the sources that have already loaded. In Discover, _Use available lists now_ lets you read the current results. Discover flags incomplete coverage. Once the new lists arrive, search again to use them. A company missing from the lists may still advertise elsewhere.
@@ -44,7 +44,7 @@ In Find jobs, _Stop and show available roles_ keeps the sources that have alread
 
    **Or let it do the whole application:** Toolbar → _Apply for me_. It writes the cover letter and tailors your CV, fills each step (scrolling through it first, so questions drawn only once you reach them are there), has the AI answer what’s left, and presses the step’s own _Next_. When the site turns the step down, it reads what the site says beside each field, puts those fields right (your phone number as digits only, a date as MM/YYYY, a longer answer) and presses again, up to three times a step. It stops at the step that submits (“Ready to submit (step 5 of 5)…”) and never presses _Submit_. It also stops, and says why, at anything that’s yours: a CAPTCHA, a question it doesn’t answer for you, something you typed yourself that the site turned down. A fact check never stops it: the letter and tailored CV always go in, and what the checks doubt is listed at the end for you to read. The popup shows where it is, with _Stop_.
 
-6. **Submit it yourself**, once you’ve read every answer.
+6. **Submit it yourself**, once you’ve read every answer. When the page says it was sent, _Applications_ marks it _Applied_. If it couldn’t tell, press _I sent it_ there: one never sent moves to _Old attempts_ after two weeks.
 7. **Teach it.** If you typed answers JobToFill didn’t know, Toolbar → _Learn from this page_ saves them for next time.
 
 If the form changes while an answer is being written, check the current question and press _Fill_ again. _Undo_ cancels pending answers for the page. It keeps ordinary text and selections you corrected after filling. If a field was flagged because a site shortened an address or link, check the full value before continuing.

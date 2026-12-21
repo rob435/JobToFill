@@ -3485,6 +3485,8 @@
         state.userEdits.clear();
         state.filledValues = new WeakMap();
         JTF.fill.clearHighlights();
+        // An application only this fill logged is none any more (background.js, lib/applied-tabs.js undone).
+        if (n) send({ type: 'jtf:undone' });
         return { undone: n };
       } finally {
         state.filling = false;

@@ -8,8 +8,10 @@
  *   doc:<id>:<which>  { name, type, size, dataUrl, updatedAt }   (resume / coverLetter / transcript files)
  *   history       the application log, newest first: [{ id, date (first filled), updatedAt, url, host, title, filled,
  *                 profile, company, role, location, jobUrl, ats, jobId, and what the tracker read of it (tracker.js):
- *                 events, manual, stage, reached, stageAt, notes }]
- *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups
+ *                 events, manual, stage, reached, stageAt, notes, old, kept }]
+ *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups, each
+ *                 with what the person put on it: { savedAt, star, note } and when it was first seen closed (closedAt)
+ *   tidy          housekeeping (tidyUp): { since (what was there before starts its clocks then), ranAt }
  *   tracker       the application tracker's own state: { checkedAt (mail read up to), seen: [message id], unsorted:
  *                 [{ messageId, at, from, subject, quote, kind, detail, apps: [id], why }], lastRun }; never in a backup
  *   passwords     saved logins, your default password and payment cards, plain JSON (passwords.js); in backups
@@ -19,8 +21,8 @@
  *                 spelling, paper, voice: { tone, focus, sample, avoid }, cv: { updatedAt, text } (resume file),
  *                 cvTex (the user's CV as LaTeX, as pasted) and cvMaster (cvtex.parse() of it: the model tailoring edits) }
  *   aiKeys        the AI providers' API keys ({ anthropic, openrouter, deepseek, custom }); in backups unless off
- *   letters       generated letters, newest first (see saveLetter)
- *   answers       answers the AI wrote, per application, newest first (see saveAnswers)
+ *   letters       generated letters, newest first (see saveLetter), and oldLetters, those a full list pushed out
+ *   answers       answers the AI wrote, per application, newest first (see saveAnswers), and oldAnswers, likewise
  *   (session) tabjob:<tabId>  the job found for the application open in a tab (see setTabJob)
  *   quickApply    the one result of the last "Quick apply" (see saveQuickApply), and quickStatus, its progress.
  *                 In storage.session where there is one (memory only), else storage.local; never in a backup.
@@ -63,6 +65,9 @@
     autoBackup: true,
     passwordStrategy: 'generate',
     logApplications: true,
+    // Applications filled and never sent are put with the old attempts after this many days (7, 14, 30; 0 never):
+    // housekeeping.js applications().
+    tidyAttempts: 14,
     // The application tracker reads employers' emails in the connected inbox (Nylas) to follow each application
     // (background.js runTracker). Off unless switched on.
     trackApplications: false,
@@ -129,15 +134,42 @@
   };
 
   const DOC_TYPES = ['resume', 'coverLetter', 'transcript'];
-  const HISTORY_LIMIT = 500;
+  const HISTORY_LIMIT = 2000;
   const TRACKER_SEEN_LIMIT = 5000;
+  // Every fill reads the letters and the answers whole, so the lists stay short; what they push out goes on a shelf of
+  // its own, shown in Settings, where it can be put back (housekeeping.js shelve).
   const LETTER_LIMIT = 25;
+  const OLD_LETTER_LIMIT = 100;
+  const OLD_ANSWERS_LIMIT = 300;
+  const SHORTLIST_LIMIT = 1000;
   const WATCH_LIMIT = 200;
   const SEEN_LIMIT = 1000;
   const CAREERS_CACHE_LIMIT = 300;
   const OUTREACH_LIMIT = 2000;
   const OUTREACH_STATUSES = ['drafted', 'sent', 'replied', 'closed'];
-  const area = () => JTF.api.storage.local;
+  const local = () => JTF.api.storage.local;
+  // Caches a page fetches again when asked, let go when the disk (or, without unlimitedStorage, the quota) is full.
+  async function setOrMakeRoom(items) {
+    try {
+      await local().set(items);
+    } catch (err) {
+      const { jobsCache, discoverCache } = await local()
+        .get(['jobsCache', 'discoverCache'])
+        .catch(() => ({}));
+      const lists = jobsCache && !('jobsCache' in items);
+      const mine = !('discoverCache' in items) && JTF.housekeeping && JTF.housekeeping.rebuildable(discoverCache);
+      if (!lists && !mine) throw err;
+      if (lists) await local().remove('jobsCache');
+      // Written over the whole one, never after removing it: its queue and typed addresses are the person's.
+      if (mine) await local().set({ discoverCache: mine });
+      await local().set(items);
+    }
+  }
+  const area = () => ({
+    get: (keys) => local().get(keys),
+    set: setOrMakeRoom,
+    remove: (keys) => local().remove(keys),
+  });
 
   // The queue orders calls in this context. The Web Lock also covers the background and other
   // extension tabs, each of which has its own copy of this script and the same storage area.
@@ -632,8 +664,66 @@
     if ((existingOnly && i < 0) || (expectedText !== undefined && letters[i]?.text !== expectedText)) return null;
     if (i >= 0) letters[i] = Object.assign(letters[i], entry);
     else letters.unshift(Object.assign({ id: JTF.util.uid(), createdAt: Date.now() }, entry));
-    await area().set({ letters: letters.slice(0, LETTER_LIMIT) });
+    await area().set(await shelved('letters', letters));
     return i >= 0 ? letters[i] : letters[0];
+  });
+
+  // What each list's shelf is called, holds and keeps of an entry: a letter's PDF is laid out again from its text when
+  // it is asked for (background.js freshLetterPdf), a tailored CV's can't be; Quick apply's own letters never go on it.
+  const SHELVES = {
+    letters: {
+      shelf: 'oldLetters',
+      limit: LETTER_LIMIT,
+      keep: OLD_LETTER_LIMIT,
+      fits: (l) => !l.quick,
+      slim: (l) => (l.letter && l.header ? { ...l, pdf: null, pdfStale: true } : l),
+    },
+    answers: { shelf: 'oldAnswers', limit: 80, keep: OLD_ANSWERS_LIMIT, fits: () => true, slim: (e) => e },
+  };
+
+  /** A list within its limit, and its shelf with what that pushed out on top: { [key]: list, [shelf]: … } to store. */
+  async function shelved(key, list, shelf) {
+    const s = SHELVES[key];
+    const same = shelf ? { [s.shelf]: shelf } : {};
+    if (list.length <= s.limit || !JTF.housekeeping) return { [key]: list.slice(0, s.limit), ...same };
+    const { list: kept, over } = JTF.housekeeping.shelve(list, s.limit, Date.now());
+    const put = over.filter(s.fits).map(s.slim);
+    if (!put.length) return { [key]: kept, ...same };
+    const before = shelf || (await getShelf(s.shelf));
+    const ids = new Set(put.map((x) => x.id));
+    return { [key]: kept, [s.shelf]: [...put, ...before.filter((x) => !ids.has(x.id))].slice(0, s.keep) };
+  }
+
+  async function getShelf(shelf) {
+    const list = (await area().get(shelf))[shelf];
+    return Array.isArray(list) ? list.filter(record) : [];
+  }
+  const getOldLetters = () => getShelf('oldLetters');
+  const getOldAnswers = () => getShelf('oldAnswers');
+
+  /** Put an older letter or an application's older answers back at the top of its list (key: 'letters' | 'answers'). */
+  const unshelve = exclusive(async function unshelve(key, id) {
+    const { shelf } = SHELVES[key];
+    const old = await getShelf(shelf);
+    const found = old.find((x) => x.id === id);
+    if (!found) return null;
+    const back = { ...found };
+    delete back.old;
+    const list = [back, ...((await area().get(key))[key] || [])];
+    // One write: off the shelf and on the list, and what the list now pushes out in its turn on the shelf.
+    await area().set(
+      await shelved(
+        key,
+        list,
+        old.filter((x) => x.id !== id),
+      ),
+    );
+    return back;
+  });
+
+  const dropShelved = exclusive(async function dropShelved(key, id) {
+    const { shelf } = SHELVES[key];
+    await area().set({ [shelf]: id == null ? [] : (await getShelf(shelf)).filter((x) => x.id !== id) });
   });
 
   // Re-read both the stored draft and its destination inside the write lock. Updating a
@@ -729,8 +819,6 @@
 
   /* ------------------------------------------------------------ AI answers */
 
-  const ANSWERS_LIMIT = 80;
-
   async function getAnswers() {
     return (await area().get('answers')).answers || [];
   }
@@ -768,7 +856,7 @@
       list.splice(list.indexOf(old), 1);
       list.unshift(old);
     } else list.unshift({ id: JTF.util.uid(), at: now, ...entry });
-    await area().set({ answers: list.slice(0, ANSWERS_LIMIT) });
+    await area().set(await shelved('answers', list));
     return old || list[0];
   });
 
@@ -840,35 +928,41 @@
     return list.filter((h) => h && typeof h === 'object').map((h) => (h.id ? h : { ...h, id: legacyId(h) }));
   }
 
-  // What the first step found of the job stays: a later step's heading ("My Information") is no better a role. A later
-  // step only fills in what is still missing.
+  // Without the tracker's rules (a page that only reads the log): what the first step found of the job stays.
   const STICKY = ['company', 'role', 'location', 'jobUrl', 'ats', 'jobId', 'atsCompany', 'title'];
+  const withinLimit = (list) =>
+    JTF.housekeeping && JTF.tracker ? JTF.housekeeping.trim(list, HISTORY_LIMIT) : list.slice(0, HISTORY_LIMIT);
 
   /**
-   * Log an application. A later step of the same one (the same page within the hour, the same job id on the same site,
-   * or the same employer and role within 14 days: JTF.tracker.sameApplication) updates its entry, keeping the date it
-   * was first filled. → the entry.
+   * Log an application. A fill of one already in the log (another step, a refill, the form opened again, the posting's
+   * address and the form's: JTF.tracker.sameApplication) updates its entry with the richest of both, keeping the date
+   * it was first filled. `sameTab`: the id of the application the tab was already filling. → the entry.
    */
-  const addHistory = exclusive(async function addHistory(entry) {
+  const addHistory = exclusive(async function addHistory(entry, { sameTab = '' } = {}) {
     const history = await getHistory();
     const now = Date.now();
-    const same = JTF.tracker
-      ? (h) => JTF.tracker.sameApplication(h, entry, now)
+    const T = JTF.tracker;
+    const same = T
+      ? (h) => T.sameApplication(h, entry, now, { sameTab: !!sameTab && h.id === sameTab })
       : (h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000;
-    const recent = history.find(same);
-    if (recent) {
-      const filled = Math.max(recent.filled || 0, entry.filled || 0);
-      for (const [k, v] of Object.entries(entry)) if (!(STICKY.includes(k) && recent[k])) recent[k] = v;
-      Object.assign(recent, { updatedAt: now, filled });
-    } else history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
-    await area().set({ history: history.slice(0, HISTORY_LIMIT) });
-    return recent || history[0];
+    let i = sameTab ? history.findIndex((h) => h.id === sameTab && same(h)) : -1;
+    if (i < 0) i = history.findIndex(same);
+    if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
+    else if (T) history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
+    else {
+      const filled = Math.max(history[i].filled || 0, entry.filled || 0);
+      for (const [k, v] of Object.entries(entry)) if (!(STICKY.includes(k) && history[i][k])) history[i][k] = v;
+      Object.assign(history[i], { updatedAt: now, filled });
+    }
+    const out = history[Math.max(i, 0)];
+    await area().set({ history: withinLimit(history) });
+    return out;
   });
 
   /** Change the log: `fn(history)` returns it as it should be (read fresh and written at once). */
   const updateHistory = exclusive(async function updateHistory(fn) {
     const next = (await fn(await getHistory())) || [];
-    await area().set({ history: next.slice(0, HISTORY_LIMIT) });
+    await area().set({ history: withinLimit(next) });
     return next;
   });
 
@@ -890,6 +984,89 @@
     next.unsorted = (next.unsorted || []).slice(0, 200);
     await area().set({ tracker: next });
     return next;
+  });
+
+  /* -------------------------------------------------------------- shortlist */
+
+  const shortlistKey = (profileId) => `shortlist:${profileId}`;
+
+  async function getShortlist(profileId) {
+    const key = shortlistKey(profileId);
+    const list = (await area().get(key))[key];
+    return Array.isArray(list) ? list : [];
+  }
+
+  /**
+   * Change a profile's shortlist: `fn(list)` returns it as it should be, read fresh under the same lock as every other
+   * write (two Find jobs tabs, housekeeping). Null from `fn`, or a list over SHORTLIST_LIMIT, changes nothing.
+   */
+  const updateShortlist = exclusive(async function updateShortlist(profileId, fn) {
+    const before = await getShortlist(profileId);
+    const next = await fn(before);
+    if (!next) return before;
+    if (next.length > SHORTLIST_LIMIT && next.length > before.length)
+      throw new Error(`Your shortlist is full (${SHORTLIST_LIMIT.toLocaleString('en-GB')} roles): remove some first.`);
+    await area().set({ [shortlistKey(profileId)]: next });
+    return next;
+  });
+
+  /* ----------------------------------------------------------- housekeeping */
+
+  async function getTidy() {
+    const t = (await area().get('tidy')).tidy;
+    return record(t) ? t : { since: 0, ranAt: 0 };
+  }
+
+  const TIDY_EVERY = 20 * 3600000;
+
+  /**
+   * Put away and remove what is due (the rules and their days: housekeeping.js): the log's duplicates and attempts
+   * never sent, closed roles on the shortlists, older letters and answers, emails left to sort, stale caches, and what
+   * a firm no longer watched left behind. Once a day whoever asks (`force` runs it now); only what changed is written.
+   * → { old, removed, merged, roles } or null when it isn't time.
+   */
+  const tidyUp = exclusive(async function tidyUp({ now = Date.now(), force = false } = {}) {
+    const H = JTF.housekeeping;
+    const tidy = await getTidy();
+    // (A clock put back must not stop it for good.)
+    if (!force && tidy.ranAt && now >= tidy.ranAt && now - tidy.ranAt < TIDY_EVERY) return null;
+    const since = tidy.since || now;
+    const settings = await getSettings();
+    const keys = local().getKeys ? await local().getKeys() : Object.keys(await local().get(null));
+    const set = {};
+    const history = await getHistory();
+    const apps = H.applications(history, { now, since, days: H.tidyDays(settings) });
+    if (apps.list !== history) set.history = withinLimit(apps.list);
+    if (keys.includes('tracker')) {
+      const t = await getTracker();
+      const unsorted = H.unsorted(t.unsorted, { now, moved: apps.moved });
+      if (unsorted !== t.unsorted) set.tracker = { ...t, unsorted };
+    }
+    let roles = 0;
+    const live = apps.list.filter((a) => !a.old);
+    for (const key of JTF.jobs ? keys.filter((k) => k.startsWith('shortlist:')) : []) {
+      const id = key.slice('shortlist:'.length);
+      const list = JTF.jobs.restore((await area().get(key))[key]);
+      const applied = JTF.jobs.applications(live, { id });
+      const next = H.shortlist(list, { now, applied: (r) => (applied.get(r.key) || {}).sent });
+      if (next === list) continue;
+      roles += list.length - next.length;
+      set[key] = next;
+    }
+    for (const { shelf, keep } of Object.values(SHELVES)) {
+      if (!keys.includes(shelf)) continue;
+      const list = await getShelf(shelf);
+      const next = H.shelf(list, { now, since, limit: keep });
+      if (next !== list) set[shelf] = next;
+    }
+    const cached = await area().get(['jobsCache', 'discoverCache']);
+    const fresh = H.caches(cached, now);
+    for (const k of ['jobsCache', 'discoverCache']) if (fresh[k] !== cached[k]) set[k] = fresh[k];
+    const watched = new Set((await getWatchlist()).map((w) => `watch:${w.id}`));
+    const orphans = keys.filter((k) => k.startsWith('watch:') && !watched.has(k));
+    if (orphans.length) await area().remove(orphans);
+    await area().set({ ...set, tidy: { since, ranAt: now } });
+    return { old: apps.old, removed: apps.removed, merged: Object.keys(apps.moved).length, roles };
   });
 
   /* ---------------------------------------------------------------- backups */
@@ -1201,7 +1378,8 @@
       if (vault) out.vault = vault;
     }
     if (opts.history) out.history = await getHistory();
-    const answers = await getAnswers();
+    // Older answers go with the rest, marked as they are on their shelf.
+    const answers = [...(await getAnswers()), ...(await getOldAnswers())];
     if (answers.length) out.answers = answers;
     const watchlist = await getWatchlist();
     if (watchlist.length) out.watchlist = watchlist;
@@ -1266,7 +1444,12 @@
     for (const id of order) profiles[id] = JTF.fields.upgradeProfile({ ...data.profiles[id], id });
     const set = { profiles, profileOrder: order, settings: withDefaults(data.settings) };
     if (data.history) set.history = data.history;
-    if (Array.isArray(data.answers)) set.answers = data.answers;
+    if (Array.isArray(data.answers)) {
+      set.answers = data.answers.filter((e) => !e.old);
+      set.oldAnswers = data.answers.filter((e) => e.old);
+    }
+    // What a backup brings back is given its full time again before any of it is put away or removed.
+    set.tidy = { since: Date.now(), ranAt: 0 };
     if (Array.isArray(data.watchlist)) set.watchlist = data.watchlist.filter((w) => w && w.id && w.firm);
     if (data.outreach && typeof data.outreach === 'object') set.outreach = outreachOf(data.outreach);
     if (data.passwords && typeof data.passwords === 'object') set.passwords = data.passwords;
@@ -1339,6 +1522,10 @@
     getLetters,
     EDIT_PREFIX,
     keepOnClose,
+    getOldLetters,
+    getOldAnswers,
+    unshelve,
+    dropShelved,
     saveLetter,
     attachLetter,
     removeLetter,
@@ -1361,6 +1548,10 @@
     addHistory,
     updateHistory,
     clearHistory,
+    getShortlist,
+    updateShortlist,
+    getTidy,
+    tidyUp,
     getTracker,
     setTracker,
     getWatchlist,
