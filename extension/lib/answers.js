@@ -1498,7 +1498,14 @@
           own,
           voice,
         );
-    const how = { json: true, schema: general ? GENERAL_SCHEMA() : ANSWERS_SCHEMA(), effort: 'medium', signal };
+    // A little thinking, not none: measured against medium it answered as many questions as well, sooner and for less.
+    const how = {
+      json: true,
+      schema: general ? GENERAL_SCHEMA() : ANSWERS_SCHEMA(),
+      effort: 'low',
+      think: true,
+      signal,
+    };
     let calls = 0;
 
     // The model sees plain ids (q1, q2, …): the page's own ("0:12", frame and field) are easy to garble.

@@ -113,8 +113,12 @@ test('ai: how each Claude model is told to think, or not to', async () => {
     'claude-haiku-4-5-20251001': [undefined, undefined, undefined, undefined],
     'claude-sonnet-6': [undefined, 'low', undefined, 'medium'],
   };
-  for (const [model, want] of Object.entries(cases))
+  for (const [model, want] of Object.entries(cases)) {
     assert.deepEqual([...(await sent(model)), ...(await sent(model, { effort: 'medium' }))], want, model || 'default');
+    // A little thinking, asked for: low effort never switches it off.
+    const [thinking, effort] = await sent(model, { effort: 'low', think: true });
+    assert.deepEqual([thinking, effort], [want[2], want[3] && 'low'], `${model || 'default'}, with a little thinking`);
+  }
   // `reasoning` is the old name; none of it is low effort.
   assert.deepEqual(await sent('claude-haiku-5-5', { reasoning: 'none' }), ['disabled', 'low']);
   assert.deepEqual(await sent('claude-haiku-5-5', { reasoning: 'high' }), [undefined, 'high']);

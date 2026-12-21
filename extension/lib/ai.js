@@ -7,7 +7,8 @@
  * chat(config, { messages, ...options }) is what the pipelines get. messages: [{ role, content }], content a string or
  * parts [{ text, cache }] that join with nothing between (`cache` marks the end of a prefix other calls repeat byte for
  * byte, three at most). Options: json; schema: { name, schema }; effort: 'low'|'medium'|'high' (`reasoning` is its old
- * name); maxTokens, for the visible reply alone; temperature; signal; onProgress({ stage, chars }).
+ * name), and `think` for a little thinking even at low, where a model can do without; maxTokens, for the visible reply
+ * alone; temperature; signal; onProgress({ stage, chars }).
  *
  * In order below: the providers, and what each model takes; what goes wrong, in words; one request sent and its reply
  * read, streamed or whole; asking until it's answered; web search; the connection test.
@@ -370,8 +371,11 @@
     return takes;
   }
 
-  /** Does the model think before it writes, asked with this effort? Low effort is none at all where it can be. */
-  const thinksAt = (takes, effort) => !!takes.thinks && (effort !== 'low' || !takes.off);
+  /**
+   * Does the model think before it writes, asked this way? Low effort is none at all where it can be, unless the caller
+   * wants a little (`think`).
+   */
+  const thinksAt = (takes, o) => !!takes.thinks && (o.effort !== 'low' || !!o.think || !takes.off);
 
   const EFFORTS = ['low', 'medium', 'high'];
   /** How hard to think, from `effort` or its old name `reasoning` ('none', or nothing asked, is low). */
@@ -381,7 +385,7 @@
 
   /** The longest reply to ask for: the caller's budget, room for thinking, and more after one that was cut off. */
   function roomFor(c, o, takes) {
-    const thinks = thinksAt(takes, o.effort) || apiOf(c) === 'anthropic';
+    const thinks = thinksAt(takes, o) || apiOf(c) === 'anthropic';
     // A model held to a schema counts what it wrote and threw away: Anthropic says to leave about twice the reply.
     const reply = o.maxTokens * (takes.claude && o.schema && takes.schema ? 2 : 1);
     return Math.min(
@@ -686,7 +690,7 @@
             json_schema: { name: o.schema.name, strict: true, schema: o.schema.schema },
           };
         else if (o.json && takes.json) body.response_format = { type: 'json_object' };
-        const thinks = thinksAt(takes, o.effort);
+        const thinks = thinksAt(takes, o);
         if (takes.reasoning && isDeepSeek(c)) {
           body.thinking = { type: thinks ? 'enabled' : 'disabled' };
           if (thinks) body.reasoning_effort = o.effort;
@@ -765,7 +769,7 @@
         if (o.schema && takes.schema && !takes.refuses(`schema:${o.schema.name}`))
           output.format = { type: 'json_schema', schema: o.schema.schema };
         if (Object.keys(output).length) body.output_config = output;
-        const thinks = thinksAt(takes, o.effort);
+        const thinks = thinksAt(takes, o);
         if (takes.thinks && !thinks) body.thinking = { type: takes.off };
         else if (thinks && takes.asks) body.thinking = { type: 'adaptive' };
         if (takes.fallbacks) body.fallbacks = 'default';

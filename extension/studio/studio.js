@@ -1053,7 +1053,7 @@ async function reopen(previous) {
   state.result = {
     letter: previous.letter,
     header: previous.header,
-    options: previous.options || { minWords: 320, maxWords: 420 },
+    options: previous.options || { minWords: 280, maxWords: 400 },
     check: { errors: [], warnings: [], unsupported: previous.unsupported || [], auditFailure: previous.auditFailure },
   };
   state.kit = await store.getKit(state.profile.id);
