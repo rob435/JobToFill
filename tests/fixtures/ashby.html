@@ -96,6 +96,11 @@
       <div class="entry">
         <label for="q-start">When can you start a new role?</label>
         <div class="react-datepicker-wrapper"><input id="start" type="text" placeholder="Pick date..." /></div>
+        <div class="react-datepicker-popper" id="start-calendar" hidden>
+          <div class="react-datepicker">
+            <div class="react-datepicker__month" role="listbox" aria-label="month 2026-06"><div role="option" class="react-datepicker__day">1</div></div>
+          </div>
+        </div>
       </div>
       <div class="entry" data-q="auth">
         <label for="q-auth">Are you authorized to work in the country where the job is located?</label>
@@ -215,6 +220,16 @@
           render();
         });
       }
+      // react-datepicker: its calendar opens with the box and goes to the month it reads in what is typed (MM/dd/yyyy).
+      const start = document.getElementById('start');
+      const calendar = document.getElementById('start-calendar');
+      start.addEventListener('focus', () => (calendar.hidden = false));
+      start.addEventListener('keydown', (e) => e.key === 'Escape' && (calendar.hidden = true));
+      start.addEventListener('input', () => {
+        const [, month, day, year] = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(start.value) || [];
+        if (month && month <= 12 && day <= 31) calendar.querySelector('[role="listbox"]').setAttribute('aria-label', `month ${year}-${month}`);
+      });
+      document.addEventListener('mousedown', (e) => calendar.contains(e.target) || e.target === start || (calendar.hidden = true));
       render();
     </script>
   </body>

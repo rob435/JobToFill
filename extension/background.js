@@ -90,6 +90,7 @@ const CONTENT_FILES = [
   'content/fill.js',
   'content/snapshot.js',
   'content/account.js',
+  'content/keep.js',
   'content/main.js',
 ];
 
@@ -2323,6 +2324,8 @@ async function quickFill(tabId, letterId, options) {
     expectedLetter: letterId,
     consents: true,
     replace,
+    // Everything else only where it is still empty, whatever Overwrite says: the first fill has written it.
+    keep: true,
     ai: !busy,
     aiToast: true,
     announce,
@@ -2565,7 +2568,9 @@ const LEFT_WHY = {
   waiting: 'JobToFill wrote it the way the page asks, but the page still says so: check it',
   optin: 'an opt-in (talent pool, keeping your data, marketing): always yours',
   grade: 'grades are never converted from one system to another: write it as the form asks',
+  nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
+  emptied: 'JobToFill filled it, and the page keeps emptying it: type it in yourself',
   noai: 'yours to answer: no AI answers questions here (Settings › Cover letters & AI)',
 };
 
@@ -2608,6 +2613,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
   };
   noteSkipped(aiRuns.get(tabId));
   let fixed = 0;
+  let stands = null;
   for (let round = 0; round < CHECK_ROUNDS; round++) {
     if (run && run.controller.signal.aborted) break;
     const frames = await look(true, refused && round === 0);
@@ -2622,7 +2628,11 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
     const key = (it) => `${it.frameId}|${it.question}|${it.message}|${it.value}`;
     const toAi = ai ? items.filter((it) => it.fix === 'ai' && it.ai && !asked.has(key(it))) : [];
     const filling = fills.length && fill && round === 0;
-    if (!filling && !toAi.length && !rewrote) break;
+    if (!filling && !toAi.length && !rewrote) {
+      // Nothing was done about it, so there is nothing to look at again: this is how the page stands.
+      stands = frames;
+      break;
+    }
     if (filling) {
       if (run) reportRun(tabId, run, { stage: 'fixing', message: 'putting in what your profile answers…' });
       const r = await fill().catch(() => null);
@@ -2647,7 +2657,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
       if (run) run.ai += (out && out.filled) || 0;
     }
   }
-  const frames = await look(false, false);
+  const frames = stands || (await look(false, false));
   const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
   const errors = [...new Set(frames.flatMap((f) => f.errors || []))];
   const said = (it) => reasons.get(keyOf(it.question || '')) || reasons.get(keyOf((it.ai && it.ai.question) || ''));
@@ -2724,6 +2734,45 @@ function checkAfter(tabId, kind, { settle, hosts, ai }) {
     });
   })().catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
   return run;
+}
+
+/**
+ * Boxes a page went on emptying after JobToFill had put their answers back (content/keep.js), named by what they ask.
+ * A run still going says so itself, at its last look; one that ended is put right, so its card never says a box is in
+ * that isn't.
+ */
+async function pageEmptied(tabId, questions) {
+  const left = []
+    .concat(questions || [])
+    .slice(0, 10)
+    .map((q) => ({
+      question: util.cleanLabel(String(q), 80),
+      message: 'emptied',
+      why: LEFT_WHY.emptied,
+    }));
+  const view = left.length ? await runStatus(tabId) : null;
+  if (!left.length || (view && view.state === 'running')) return { ok: true };
+  if (view) {
+    const run = runs.get(tabId) || view;
+    if (!runs.has(tabId)) runs.set(tabId, run);
+    const all = [...(run.left || []).filter((x) => !left.some((l) => l.question === x.question)), ...left];
+    const auto = run.kind === 'auto';
+    const lines = checkLines({ left: all }).join(' ');
+    reportRun(tabId, run, {
+      left: all,
+      state: auto ? run.state : 'stopped',
+      message: auto ? `${run.message} ${lines}` : lines,
+      ...(auto ? { lines: [...(run.lines || []), lines] } : {}),
+    });
+  }
+  const { settings } = await store.getActive();
+  if (settings.toast !== false)
+    await showToast(
+      tabId,
+      `The page keeps emptying ${fieldList(left)}: JobToFill put ${left.length > 1 ? 'them' : 'it'} back twice, and now leaves ${left.length > 1 ? 'them' : 'it'} to you.`,
+      { duration: 15000 },
+    ).catch(() => {});
+  return { ok: true };
 }
 
 /** "Apply for me" from the popup: { ok } once it has started (it runs on in the background), or { error }. */
@@ -4607,6 +4656,8 @@ const HANDLERS = {
   },
   // What the fills put in was taken back, from the popup or the page's own toast.
   'jtf:undone': async (msg, sender) => ({ ok: await appliedTabs.undone(sender.tab.id) }),
+  // The page went on emptying boxes a fill had filled, and they were given up (content/keep.js).
+  'jtf:emptied': (msg, sender) => pageEmptied(sender.tab.id, msg.fields),
   // An upload sent the page away to be read, during a fill (see refill).
   'jtf:reloading': (msg, sender) => {
     if (!fillInProgress(sender)) return { ok: false };
@@ -4633,6 +4684,7 @@ const ACTION_TYPES = {
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
   'jtf:sent-press', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
+  'jtf:emptied',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);

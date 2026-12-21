@@ -22,22 +22,50 @@ function record() {
       return el.type === 'radio' || el.type === 'checkbox' ? `${own}=${el.value}` : own;
     const label =
       (el.labels && el.labels[0]) || el.closest('label, fieldset, [data-automation-id^="formField"], .field');
-    return `${el.localName}:${((label && label.textContent) || '').trim().slice(0, 40)}`;
+    return `${el.localName}:${((label && label.textContent) || el.textContent || '').trim().slice(0, 40)}`;
   };
   const shownBy = (el) => {
     if (el.type === 'radio' || el.type === 'checkbox') return el.checked ? 'ticked' : '';
     if (el.type === 'file') return Array.from(el.files || [], (f) => f.name).join(', ');
     if (el.type === 'password') return el.value ? '•'.repeat(el.value.length) : '';
-    if (el.localName === 'select') return el.selectedOptions[0] ? el.selectedOptions[0].text.trim() : '';
+    if (el.localName === 'select') {
+      const text = el.selectedOptions[0] ? el.selectedOptions[0].text.trim() : '';
+      // "-- Loading --" giving way to "Please select" is a list with no answer yet, not an answer rewritten.
+      return el.value && !/^\W*(please )?(select|choose|pick|loading)\b/i.test(text) ? text : '';
+    }
     if (el.localName === 'button' || el.isContentEditable) return el.textContent.trim();
     return el.value == null ? '' : el.value;
+  };
+  // A box that is typed into to search a list keeps its answer beside it (a chip, a line of text): the words its widget
+  // shows, but for its menu's, tell a search that ended in a pick from one that found nothing.
+  const searches = (el) =>
+    el.localName === 'input' &&
+    (el.getAttribute('role') === 'combobox' ||
+      el.hasAttribute('aria-autocomplete') ||
+      /^searchBox$/.test(el.getAttribute('data-automation-id') || '') ||
+      el.type === 'search');
+  const LIST =
+    '[role="listbox"]:not([data-automation-id*="selected"]), [role="menu"], [role="dialog"], [aria-live], [role="alert"], script, style';
+  const widgetText = (el) => {
+    let box = el.parentElement;
+    for (let a = box; a && a.parentElement && a.parentElement.querySelectorAll(CONTROLS).length === 1;)
+      box = a = a.parentElement;
+    if (!box) return '';
+    let text = '';
+    const walk = (n) => {
+      if (n.nodeType === 3) text += ` ${n.data}`;
+      else if (n.nodeType === 1 && !n.matches(LIST)) n.childNodes.forEach(walk);
+    };
+    walk(box);
+    return text.replace(/\s+/g, ' ').trim();
   };
   const entry = (el) => {
     let e = seen.get(el);
     if (!e) {
-      e = { name: nameOf(el), first: shownBy(el), last: shownBy(el), shown: [], opens: 0, focuses: 0, outlines: 0 };
+      e = { name: nameOf(el), first: shownBy(el), last: shownBy(el), shown: [], opened: [], focuses: 0, outlines: 0 };
       e.open = el.getAttribute('aria-expanded') === 'true';
       e.lit = el.hasAttribute('data-jtf-hl');
+      e.beside = searches(el) ? [{ at: 0, text: widgetText(el) }] : null;
       seen.set(el, e);
     }
     return e;
@@ -52,7 +80,7 @@ function record() {
   let frame = 0;
   const look = () => {
     if (frame++ % 30 === 0) walk();
-    for (const root of roots)
+    for (const root of roots) {
       for (const el of root.querySelectorAll(CONTROLS)) {
         const e = entry(el);
         const now = shownBy(el);
@@ -60,30 +88,65 @@ function record() {
           e.shown.push({ at: at(), value: now.slice(0, 80) });
           e.last = now;
         }
+        if (e.beside && (e.shown.length || e.opened.length)) {
+          const text = widgetText(el);
+          if (text !== e.beside[e.beside.length - 1].text) e.beside.push({ at: at(), text });
+        }
         const open = el.getAttribute('aria-expanded') === 'true';
-        if (open && !e.open) e.opens++;
+        if (open && !e.open) e.opened.push(at());
         e.open = open;
-        const lit = el.hasAttribute('data-jtf-hl');
-        if (lit !== e.lit) e.outlines++;
-        e.lit = lit;
       }
+      // Outlines go round what the person sees: the control, a tick box's words, an upload's row.
+      for (const el of root.querySelectorAll('[data-jtf-hl]')) if (!seen.has(el)) entry(el).lit = false;
+    }
+    for (const [el, e] of seen) {
+      const lit = el.hasAttribute('data-jtf-hl');
+      if (lit !== e.lit) e.outlines++;
+      e.lit = lit;
+    }
     requestAnimationFrame(look);
   };
+  // The focus arriving, and the event a fill sends besides for a widget that listens for it, are one visit.
+  let focused = null;
   document.addEventListener('focusin', (ev) => {
     const el = ev.composedPath()[0];
+    if (el === focused) return;
+    focused = el;
     if (el && el.matches && el.matches(CONTROLS)) entry(el).focuses++;
   });
+  document.addEventListener('focusout', () => (focused = null));
+  // The page itself, or a pane of the form, moving: not a menu's own list. `turns`: times it went back the way it came.
   let scrolls = 0;
-  document.addEventListener('scroll', () => scrolls++, true);
+  let turns = 0;
+  let tops = new Map();
+  document.addEventListener(
+    'scroll',
+    (ev) => {
+      const el = ev.target;
+      if (el !== document && !(el.querySelectorAll && el.querySelectorAll(CONTROLS).length > 1)) return;
+      scrolls++;
+      const top = Math.round(el === document ? globalThis.scrollY : el.scrollTop);
+      const was = tops.get(el) || { top: 0, way: 0 };
+      const way = Math.sign(top - was.top);
+      if (way && was.way && way !== was.way) turns++;
+      tops.set(el, { top, way: way || was.way });
+    },
+    true,
+  );
   const start = () => requestAnimationFrame(look);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
   globalThis.__churn = {
     reset() {
       seen.clear();
-      scrolls = 0;
+      scrolls = turns = 0;
+      tops = new Map();
     },
-    read: () => ({ scrolls, controls: Array.from(seen.values(), ({ open, lit, ...e }) => ({ ...e, open, lit })) }),
+    read: () => ({
+      scrolls,
+      turns,
+      controls: Array.from(seen.values(), ({ open, lit, ...e }) => ({ ...e, open, lit })),
+    }),
   };
 }
 
@@ -98,38 +161,88 @@ export async function openRecorded(h, file, host) {
 /** Is `value` one a control only passes through on its way to `to`: typed letter by letter, a search for it? */
 const onTheWay = (value, to) => !!value && to.toLowerCase().startsWith(value.toLowerCase());
 
+// A date being typed part by part: letters of its pattern still showing, or a part padded with noughts until its last
+// digit is in ("10/MM/YYYY", "01" on the way to 12, "0019" to 1990).
+const HALF_TYPED = /[MDY]{2,4}|\b0{1,3}\d{0,3}$|^0\d?$|\b0\d{3}\b/;
+
+/** Did a search box's widget show something new beside it from `from` to `until` (the pick: a chip, a line of text)? */
+function picked(beside, from, until) {
+  for (let i = 1; i < beside.length; i++)
+    if (beside[i].at >= from - 50 && beside[i].at <= until && beside[i].text.length > beside[i - 1].text.length)
+      return true;
+  return false;
+}
+
+/** Times a control's finished answer was changed or emptied, or a list that hadn't got it searched for it again. */
+function rewritesOf(c) {
+  let n = 0;
+  let missed = 0; // searches that ended without a pick
+  c.shown.forEach(({ at, value: v }, i) => {
+    const was = i ? c.shown[i - 1].value : c.first;
+    if (!was || onTheWay(was, v) || (/^[\dMDY/. -]+$/.test(was) && HALF_TYPED.test(was))) return;
+    if (c.beside) {
+      if (!i) return;
+      if (picked(c.beside, c.shown[i - 1].at, at + 400)) return;
+      // One search that finds nothing is how a list says it hasn't got it. Any more is asking it again.
+      if (!missed++) return;
+    } else if (!i) return;
+    n++;
+  });
+  return n;
+}
+
 /**
  * What the recorder saw. Each control that changed: `shown` (every value it showed, in order), `rewrites` (times a
- * finished answer was changed or emptied, not counting letters typed on the way to one), `opens`, `focuses` and
- * `outlines` (times its outline was drawn or taken away; one is a fill). Totals beside them.
+ * finished answer was changed or emptied, not counting letters typed on the way to one, or a search's words giving way
+ * to its pick), `opens` (when: `opened`), `focuses` and `outlines` (times its outline was drawn or taken away; one is a fill). Totals
+ * beside them.
  */
 export async function churnOf(page) {
-  const { scrolls, controls } = await page.evaluate(() => globalThis.__churn.read());
-  const out = { scrolls, rewrites: 0, reopens: 0, refocuses: 0, flicker: 0, controls: {} };
+  // The form may be in a frame of its own (iCIMS): what every frame saw, together.
+  const seen = await Promise.all(
+    page.frames().map((f) => f.evaluate(() => globalThis.__churn && globalThis.__churn.read()).catch(() => null)),
+  );
+  const frames = seen.filter(Boolean);
+  const [scrolls, turns] = ['scrolls', 'turns'].map((k) => frames.reduce((n, f) => n + f[k], 0));
+  const controls = frames.flatMap((f) => f.controls);
+  const out = { scrolls, turns, rewrites: 0, reopens: 0, refocuses: 0, flicker: 0, controls: {} };
   for (const c of controls) {
-    if (!c.shown.length && !c.opens && !c.outlines && c.focuses < 2) continue;
-    const values = c.shown.map((s) => s.value);
-    let rewrites = 0;
-    values.forEach((v, i) => {
-      const was = i ? values[i - 1] : c.first;
-      if (!i || !was || onTheWay(was, v)) return;
-      rewrites++;
-    });
+    const opens = c.opened.length;
+    if (!c.shown.length && !opens && !c.outlines && c.focuses < 2) continue;
+    const rewrites = rewritesOf(c);
     const name = out.controls[c.name] ? `${c.name} (${Object.keys(out.controls).length})` : c.name;
-    out.controls[name] = { shown: c.shown, rewrites, opens: c.opens, focuses: c.focuses, outlines: c.outlines };
+    out.controls[name] = {
+      shown: c.shown,
+      rewrites,
+      opens,
+      opened: c.opened,
+      focuses: c.focuses,
+      outlines: c.outlines,
+    };
     out.rewrites += rewrites;
-    out.reopens += Math.max(0, c.opens - 1);
+    out.reopens += Math.max(0, opens - 1);
     out.refocuses += Math.max(0, c.focuses - 1);
     out.flicker += Math.max(0, c.outlines - 1);
   }
   return out;
 }
 
-/** Nothing the fill did was done again: no answer rewritten, no list opened twice, no outline redrawn. */
-export function steady(churn, { except = [] } = {}) {
+/**
+ * Nothing the run did was done again: no answer rewritten, no list opened twice, no outline redrawn. A list the AI
+ * answers (`asked`) is opened once to read what it offers and once for the answer that comes back. The page goes down
+ * the form and back to where it was, for the fill and again for the AI's answers (3 `turns`; more on a form a menu near
+ * its end makes longer while it is open, which jumps back as it closes).
+ */
+export function steady(churn, { except = [], asked = [], turns = 3 } = {}) {
+  const is = (res, name) => res.some((re) => re.test(name));
   const busy = Object.entries(churn.controls)
-    .filter(([name]) => !except.some((re) => re.test(name)))
-    .filter(([, c]) => c.rewrites || c.opens > 1 || c.outlines > 1)
-    .map(([name, c]) => `${name}: ${c.rewrites} rewrites, ${c.opens} opens, ${c.outlines} outline changes`);
+    .filter(([name]) => !is(except, name))
+    .filter(([name, c]) => c.rewrites || c.opens > (is(asked, name) ? 2 : 1) || c.outlines > 1)
+    .map(
+      ([name, c]) =>
+        `${name}: ${c.rewrites} rewrites, opened at ${c.opened.join(', ') || 'no time'}, ${c.outlines} outline changes ` +
+        c.shown.map((s) => `${s.at}ms “${s.value.slice(0, 24)}”`).join(' → '),
+    );
   assert.deepEqual(busy, [], 'every field is answered once and left alone');
+  assert.ok(churn.turns <= turns, `the page scrolled back and forth: it turned ${churn.turns} times`);
 }

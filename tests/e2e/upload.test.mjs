@@ -31,6 +31,18 @@ test('a CV parse that wipes the form afterwards does not lose the answers', asyn
   await page.close();
 });
 
+test('a CV read seconds after the fill is over empties the boxes, and they are filled again', async () => {
+  const page = await h.open('late-parser.html?late=3000');
+  await h.fill(page);
+  assert.equal(await value(page, '#first'), 'Ada');
+  assert.equal(await page.evaluate(() => globalThis.parsed), 0, 'the CV was read after the fill');
+  await page.waitForFunction(() => globalThis.parsed > 0);
+  await page.waitForFunction(() => document.getElementById('first').value && document.getElementById('city').value);
+  assert.equal(await value(page, '#first'), 'Ada');
+  assert.equal(await value(page, '#city'), 'San Francisco');
+  await page.close();
+});
+
 test('Eploy: an "Upload CV" that opens a dialog with its own Upload File button is closed again, the form filled', async () => {
   const page = await h.open('eploy.html');
   const summary = await h.fill(page);

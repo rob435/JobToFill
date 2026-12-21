@@ -2,6 +2,7 @@
 // answer was rewritten, its list reopened, the focus taken and its outline redrawn. Nought everywhere is the aim.
 //   node scripts/churn.mjs [fill|quick|auto] <fixture.html|url> […more]
 //   node scripts/churn.mjs quick workday-prompts.html --json
+//   node scripts/churn.mjs fill globalcampus-acme.icims.com/jobs/93127/…/candidate   (a fixture at its site's address)
 import { launch, PROFILE, until } from '../tests/e2e/harness.mjs';
 import { mockAi } from '../tests/e2e/mock-ai.mjs';
 import { openRecorded, churnOf } from '../tests/e2e/churn.mjs';
@@ -47,7 +48,10 @@ async function run(h, page) {
     h.bg,
     async ([tabId, kind]) => {
       const r = await globalThis.JTFBackground.runStatus(tabId);
-      return r && r.state !== 'running' && r.kind === kind ? r : null;
+      if (r && r.state !== 'running' && r.kind === kind) return r;
+      // Quick apply that stopped before it wrote anything has no check to report: its own card says why.
+      const q = kind === 'quick' ? await globalThis.JTF.store.getQuickStatus() : null;
+      return q && q.state === 'error' && q.tabId === tabId ? { state: 'stopped', message: q.message } : null;
     },
     [tab, mode],
     90000,
@@ -74,9 +78,11 @@ try {
     [id, await cvPdf(), ai.url],
   );
   for (const file of rest) {
-    const page = await openRecorded(h, file);
+    const [, host, at] = /^([\w-]+(?:\.[\w-]+)*\.[a-z]{2,3})\/(.+)$/.exec(file) || [];
+    const page = host ? await openRecorded(h, at, host) : await openRecorded(h, file);
     await new Promise((r) => setTimeout(r, 400));
-    await page.evaluate(() => globalThis.__churn.reset());
+    for (const f of page.frames())
+      await f.evaluate(() => globalThis.__churn && globalThis.__churn.reset()).catch(() => {});
     const started = Date.now();
     const said = await run(h, page);
     const ms = Date.now() - started;
@@ -85,10 +91,10 @@ try {
     const churn = await churnOf(page);
     if (json) console.log(JSON.stringify({ mode, file, ms, ...churn }));
     else {
-      const { rewrites, reopens, refocuses, flicker, scrolls } = churn;
+      const { rewrites, reopens, refocuses, flicker, scrolls, turns } = churn;
       console.log(`\n${mode} ${file}: ${ms} ms, ${said ? `${said.state}: ${said.message}` : 'never finished'}`);
       console.log(
-        `  rewrites ${rewrites}, reopens ${reopens}, refocuses ${refocuses}, outlines ${flicker}, scrolls ${scrolls}`,
+        `  rewrites ${rewrites}, reopens ${reopens}, refocuses ${refocuses}, outlines ${flicker}, scrolls ${scrolls} (${turns} back)`,
       );
       for (const [name, c] of Object.entries(churn.controls))
         if (c.rewrites || c.opens > 1 || c.outlines > 1 || c.focuses > 1)

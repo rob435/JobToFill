@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Software Engineer - Application @ Acme</title>
+    <!--
+    A form that draws its questions as you get to them: an empty marker watched by an IntersectionObserver
+    (react-intersection-observer), drawn again after each batch while there is more; the same in a panel that scrolls on
+    its own; and, with ?scroll=1, a placeholder with a height that listens for scrolling instead (react-lazyload).
+    ?plain=1 draws it all at once. globalThis.scrolled counts the page's scroll events.
+    -->
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 720px; margin: 24px auto; }
+      .field { margin: 16px 0; display: grid; gap: 4px; }
+      .notice { height: 1400px; }
+      .panel { height: 300px; overflow-y: auto; border: 1px solid #ccc; padding: 0 12px; }
+      .panel .notice { height: 900px; }
+      .placeholder { height: 160px; background: #eee; }
+    </style>
+  </head>
+  <body>
+    <h1>Software Engineer</h1>
+    <form id="application">
+      <div class="field"><label for="first">First name</label><input id="first" required /><div class="error"></div></div>
+      <div class="field"><label for="last">Last name</label><input id="last" required /><div class="error" role="alert"></div></div>
+      <div class="notice">Please read our candidate privacy notice before you carry on.</div>
+      <div id="questions"></div>
+      <div class="panel"><div class="notice">About you</div><div id="about"></div></div>
+      <div id="late"></div>
+    </form>
+    <script>
+      const params = new URLSearchParams(location.search);
+      globalThis.scrolled = 0;
+      document.addEventListener('scroll', () => globalThis.scrolled++, true);
+      const field = (id, label, type = 'text') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" required /></div>`;
+      // Batches drawn into `el`, the next one each time its marker comes into view.
+      function feed(el, batches) {
+        const next = () => {
+          if (!batches.length) return;
+          if (params.has('plain')) return el.insertAdjacentHTML('beforeend', batches.splice(0).join(''));
+          const marker = document.createElement('div');
+          el.append(marker);
+          new IntersectionObserver((entries, seen) => {
+            if (!entries.some((e) => e.isIntersecting)) return;
+            seen.disconnect();
+            setTimeout(() => { marker.remove(); el.insertAdjacentHTML('beforeend', batches.shift()); next(); }, 60);
+          }).observe(marker);
+        };
+        next();
+      }
+      feed(document.getElementById('questions'), [
+        field('email', 'Email', 'email') + '<div class="notice">Equal opportunities</div>',
+        field('phone', 'Phone', 'tel'),
+        field('linkedin', 'LinkedIn profile'),
+      ]);
+      feed(document.getElementById('about'), [field('city', 'City')]);
+      if (params.has('scroll')) {
+        const late = document.getElementById('late');
+        late.innerHTML = '<div class="placeholder"></div>';
+        const look = () => {
+          if (late.getBoundingClientRect().top > innerHeight) return;
+          removeEventListener('scroll', look);
+          late.innerHTML = field('postcode', 'ZIP code');
+        };
+        addEventListener('scroll', look);
+      }
+    </script>
+  </body>
+</html>

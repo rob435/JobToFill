@@ -17,11 +17,12 @@
   // attached: upload -> the file names a fill put there, by type (a new letter takes the place of the one before).
   // outcomes: field -> what the rules' turn left it as, { state (decide.OUTCOMES), type, label }: every later stage
   // reads this rather than working out again from the page what happened (fillPage's mark, pendingQuestions);
-  // prior: the fill before's, for a fill JobToFill makes itself on the same page (see fillPage);
+  // looked: list -> the answers looked for in it and not found, so no later round opens it to look for them again;
+  // missed: the lists that hadn't got the AI's answer either;
   // ruled: a fill has had its turn here, so fields without an outcome are ones it never saw.
   // options: closed list -> the options it offered when it was last opened (a menu drawn only while open is read
-  // once, for the rules' second look and the AI); several: those that take more than one; peeked: the lists opened
-  // just to read them.
+  // once, for the rules' second look and the AI), and readAs how it looked then; several: those that take more than
+  // one; peeked: the lists opened just to read them.
   const state = {
     history: [],
     overlay: null,
@@ -32,9 +33,11 @@
     aiFilled: new WeakMap(),
     attached: new WeakMap(),
     outcomes: new WeakMap(),
-    prior: new WeakMap(),
+    looked: new WeakMap(),
+    missed: new WeakSet(),
     ruled: false,
     options: new WeakMap(),
+    readAs: new WeakMap(),
     several: new WeakSet(),
     peeked: new WeakSet(),
     // Post-fill manual edits tracked in memory only (zero silent writes to storage).
@@ -90,9 +93,44 @@
           clearTimeout(timer);
           resolve();
         });
-      }).then(() => fn(...args));
+      }).then(() => JTF.fill.whileDriving(() => fn(...args)));
       turn = run.catch(() => {});
       return run;
+    };
+  }
+
+  // Where you had the page before a turn of ours moved it, while that has still to be put back: { top, turns, yours }.
+  let place = null;
+
+  /**
+   * `fn`, with the page back where you had it afterwards: a dropdown brings itself into view as it opens, and some
+   * scroll the page smoothly for it (react-select's menu). Left where it is once you scroll, click or type yourself. A
+   * turn that starts before it has come to rest (the AI's answers after a fill) goes on from the same place.
+   */
+  function inPlace(fn) {
+    return async (...args) => {
+      const page = document.scrollingElement || document.documentElement;
+      const held = place || { top: page.scrollTop, turns: 0, yours: false };
+      place = held;
+      held.turns++;
+      const yours = (e) => (held.yours = held.yours || e.isTrusted);
+      const signs = ['wheel', 'touchmove', 'keydown', 'pointerdown'];
+      for (const t of signs) addEventListener(t, yours, { capture: true, passive: true });
+      const goBack = async () => {
+        for (let top = held.top, n = 0; n < 12 && page.scrollTop !== top; n++) {
+          top = page.scrollTop;
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        }
+        for (const t of signs) removeEventListener(t, yours, { capture: true });
+        if (--held.turns) return;
+        place = null;
+        if (!held.yours && page.scrollTop !== held.top) page.scrollTo({ top: held.top, behavior: 'instant' });
+      };
+      try {
+        return await fn(...args);
+      } finally {
+        goBack();
+      }
     };
   }
 
@@ -103,16 +141,46 @@
   // Dropdowns whose options may exist only while their menu is open.
   const LIST_KINDS = new Set(['combo', 'combobox']);
 
+  /** How a closed list looks, to tell when the page has changed it: greyed out or not, and what it shows. */
+  const looks = (el) => [el.disabled, el.getAttribute('aria-disabled'), el.value, el.textContent].join('|');
+
+  /** Note that a closed list is opened to be read, and how it looks before it is. */
+  function peekAt(el) {
+    state.peeked.add(el);
+    state.readAs.set(el, looks(el));
+  }
+
   /** Keep what a closed list offered when it was opened (texts, and whether it takes several), for every later read. */
   function rememberOptions(el, texts, multi) {
     if (multi) state.several.add(el);
     const list = (texts || []).filter(Boolean);
+    if (!state.readAs.has(el)) state.readAs.set(el, looks(el));
     // A long list (countries, universities) is searched by typing the answer, never read through.
-    if (list.length && list.length <= 150)
-      state.options.set(
-        el,
-        list.map((text) => ({ text, value: text })),
-      );
+    if (!list.length || list.length > 150) return;
+    state.options.set(
+      el,
+      list.map((text) => ({ text, value: text })),
+    );
+  }
+
+  /** Was this answer looked for in this list already, and not found ("University of Cambridge." as without its stop)? */
+  const lookedFor = (field, v) =>
+    LIST_KINDS.has(field.kind) &&
+    !!v &&
+    (state.looked.get(field.el) || new Set()).has(U.normalize(v.text)) &&
+    !JTF.fill.hasValue(field);
+
+  /** Note how a look for an answer in a list went (`res`, fill.apply's). */
+  function noteLook(field, v, res) {
+    if (res.status !== 'nomatch' || !LIST_KINDS.has(field.kind)) return;
+    const seen = state.looked.get(field.el) || new Set();
+    state.looked.set(field.el, seen.add(U.normalize(v.text)));
+  }
+
+  /** The page has given this list other options: what it hadn't got before, it may have now. */
+  function changedList(el) {
+    state.looked.delete(el);
+    state.missed.delete(el);
   }
 
   // Defensive fallback for "Same as shipping" toggle when running before W1 rules merge.
@@ -137,8 +205,11 @@
   /** What a field holds, as text: which language a form's language entry is about (matcher's nameLanguages). */
   const heldText = (field) => (JTF.fill.hasValue(field) ? JTF.fill.currentValue(field) : '');
 
-  function scan(profile) {
-    const fields = JTF.dom.collect(document);
+  /** Every field on the page, and what the rules make of each. */
+  const scan = (profile) => planFields(JTF.dom.collect(document), profile);
+
+  /** What the rules make of these fields, with what each list offered when it was opened. */
+  function planFields(fields, profile) {
     // A closed list read before is known by its options from now on, as a <select> is.
     for (const f of fields) {
       if (!LIST_KINDS.has(f.kind)) continue;
@@ -853,15 +924,17 @@
   /** Fill the page; what it changed joins what Undo takes back, even when it stops part-way with an error. */
   async function fill(payload) {
     const history = [];
+    const did = { uploaded: false };
     state.filling = true;
     try {
-      return await fillPage(payload, history);
+      return await fillPage(payload, history, did);
     } finally {
       state.filling = false;
       remember(history);
       if (state.leave) state.leave();
       state.leave = null;
       attachEditTracker();
+      keeper.watch(did.uploaded);
     }
   }
 
@@ -892,12 +965,15 @@
   /**
    * Clear stale cached options, peek marks, oscillation counts and unsettled outcomes on fields that depend on a
    * cascade trigger that just changed (e.g. Country changing US -> UK invalidates State/City/Phone Code comboboxes).
+   * What a list no rule knows was read to offer still stands while it looks as it did then ("Which teams interest you?"
+   * after the degree above it): opening every one again, for one that may follow the answer, is most of what flickers.
    */
   function invalidateDependents(changedField, changedResult, allFields, allResults, attempts, done) {
     const type = (changedResult && changedResult.type) || null;
     const scope = (changedResult && changedResult.sectionScope) || 'default';
     const form = (changedField && changedField.el && changedField.el.form) || null;
     const invalidated = [];
+    const stands = (el) => state.readAs.has(el) && state.readAs.get(el) === looks(el);
     for (let i = 0; i < allFields.length; i++) {
       const f = allFields[i];
       if (!f || f.el === changedField.el) continue;
@@ -940,9 +1016,12 @@
           (LIST_KINDS.has(f.kind) || f.kind === 'select') &&
           !JTF.fill.hasValue(f);
       }
-      if (!dep) continue;
+      if (!dep || (!dt && stands(f.el))) continue;
+      if (f.desc.options && f.desc.options === state.options.get(f.el)) delete f.desc.options;
       state.options.delete(f.el);
+      state.readAs.delete(f.el);
       state.peeked.delete(f.el);
+      changedList(f.el);
       if (attempts) attempts.delete(f.el);
       const o = state.outcomes.get(f.el);
       if (o && (!/^(filled|kept|consent|left)$/.test(o.state) || !JTF.fill.hasValue(f))) {
@@ -1004,7 +1083,7 @@
       if (!r) {
         // Workable's "Industry": nothing in a profile says it, and a box the rules took for something else is left.
         const type = (results[i] && results[i].type) || null;
-        state.outcomes.set(field.el, { state: type ? 'left' : 'unknown', type, label, tried: '' });
+        state.outcomes.set(field.el, { state: type ? 'left' : 'unknown', type, label });
         continue;
       }
       tally.detected++;
@@ -1021,7 +1100,7 @@
             state.filledValues.set(field.el, JTF.fill.currentValue(field) || d.value.text);
         }
       }
-      state.outcomes.set(field.el, { state: JTF.decide.outcome(r, d, res), type: r.type, label, tried: '' });
+      state.outcomes.set(field.el, { state: JTF.decide.outcome(r, d, res), type: r.type, label });
     }
     for (const i of inside) {
       if (!JTF.dom.isRequired(fields[i])) continue;
@@ -1031,9 +1110,9 @@
     return out;
   }
 
-  async function fillPage(payload, history) {
+  async function fillPage(payload, history, did) {
     const { profile, settings } = payload;
-    state.profile = profile;
+    Object.assign(state, { profile, settings });
     // A CAPTCHA's own frame (reCAPTCHA's "I'm not a robot" box): nothing in it is ever touched.
     if (JTF.accounts.isCaptchaFrame(location.href))
       return { url: location.href, frame: 'captcha', filled: 0, detected: 0 };
@@ -1041,16 +1120,12 @@
     // its form: it is filled once it has gone quiet.
     if (payload.settleFirst) await settle(4000, 800);
     // Each fill is the rules' turn anew (a fill of just your letter leaves the form's other fields as they were).
-    // What the one before it made of a field stays to hand: a fill JobToFill makes itself on a page it has been
-    // through (Quick apply's second, with the letter and CV; the one after a sign-in) doesn't search again a list none
-    // of whose options was your answer. The options a closed list offered are kept whoever fills: its menu need not
-    // be opened to be read a second time.
-    if (!payload.only)
-      Object.assign(state, {
-        prior: payload.again ? state.outcomes : new WeakMap(),
-        outcomes: new WeakMap(),
-        ruled: true,
-      });
+    // A fill JobToFill makes itself on a page it has been through (Quick apply's second, with the letter and CV; the
+    // check's; the one after a sign-in) doesn't search again a list none of whose options was your answer: one you
+    // press does. The options a closed list offered are kept whoever fills: its menu need not be opened to be read a
+    // second time.
+    if (!payload.only) Object.assign(state, { outcomes: new WeakMap(), ruled: true });
+    if (!payload.only && !payload.again) Object.assign(state, { looked: new WeakMap(), missed: new WeakSet() });
     let currentScan = await scanWhenDrawn(profile);
     const readyAt = Date.now();
     // Room for each of your education and job entries first: a section's own "Add" (Workday's My Experience starts
@@ -1067,6 +1142,7 @@
       }
     }
     const { fields, results, context } = currentScan;
+    if (!payload.only) keeper.renew(currentScan);
     context.jobLocation = jobLocation(payload);
     const hosts = { applicationHosts: payload.applicationHosts };
     const page = JTF.flow.analyze({ fields, results, context }, hosts);
@@ -1157,8 +1233,6 @@
     const placedValues = new WeakMap();
     const primarySkipped = new WeakSet();
     const countedConsents = new WeakSet();
-    const filledKeys = new Set();
-    const keptKeys = new Set();
     const written = [];
     const waiting = [];
     const enqueueWaiting = (field, r, label, opts = {}) => {
@@ -1245,6 +1319,7 @@
             continue;
           }
           const started = Date.now();
+          beforeUpload();
           const res = await JTF.fill.attachVia(tile, v.document, { history });
           traceStep({ el: tile.el, kind: 'file', desc: tile.desc }, r, v, res, started, 'upload menu');
           report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
@@ -1304,6 +1379,7 @@
           keep: keep ? { except: put.map((t) => before[t]).filter(Boolean) } : null,
         };
         const started = Date.now();
+        beforeUpload();
         const res = await JTF.fill.apply(field, v, {
           overwrite: true,
           comboboxes: settings.comboboxes !== false,
@@ -1340,7 +1416,29 @@
        */
       // The fields this fill's rules filled, for what each holds once the page has settled (state.leftBy).
       const filledNow = [];
-      const mark = (field, r, d, res, label, tried) => {
+      // What the page drew while it was waited for after an upload, with no scan of it since (a second box for a link):
+      // the next round's to look at.
+      let unseen = false;
+      const pageSettled = async (how) => {
+        unseen = (await watcher.settle(2500, 400, how)) || unseen;
+      };
+      let noted = false;
+      /** Before a document goes in: what the boxes hold, your own answers too, is kept from the page's reading of it. */
+      const beforeUpload = () => {
+        did.uploaded = true;
+        if (noted) return;
+        noted = true;
+        const kept = currentScan.fields.map((field, i) => [field, currentScan.results[i]]);
+        keepIn(
+          kept
+            .filter(([f]) => f.kind !== 'editor' && !keeper.has(f.el) && JTF.fill.hasValue(f))
+            .map(([f, r]) => {
+              const text = JTF.fill.currentValue(f);
+              return keepsake(f, JTF.fields.val(text, { candidates: [text] }), r, { own: true });
+            }),
+        );
+      };
+      const mark = (field, r, d, res, label) => {
         const was = JTF.decide.outcome(r, d, res);
         if (was === 'filled') filledNow.push(field);
         const held = was === 'unknown' && JTF.fill.hasValue(field);
@@ -1348,7 +1446,6 @@
           state: held ? 'kept' : was,
           type: (r && r.type) || null,
           label: label || '',
-          tried: was === 'nomatch' ? tried || '' : '',
         });
         if (res && res.options) noteOptions(field.el, res.options, res.multi);
       };
@@ -1408,8 +1505,9 @@
           mark(field, r, { action: 'leave' }, null, label);
           return null;
         }
-        if (uploaded && !settled && field.kind !== 'file') {
-          await watcher.settle(2500, 400, { force: true });
+        // The page may be reading the CV just put in: the first box to be written after it waits for that.
+        if (uploaded && !settled && field.kind !== 'file' && (settings.overwrite || !JTF.fill.hasValue(field))) {
+          await pageSettled({ force: true });
           settled = true;
           if (leave.gone()) return null;
         }
@@ -1517,14 +1615,7 @@
         });
 
         const started = Date.now();
-        const before = state.prior.get(field.el);
-        const same =
-          !!before &&
-          before.state === 'nomatch' &&
-          before.type === r.type &&
-          before.tried === v.text &&
-          LIST_KINDS.has(field.kind) &&
-          !JTF.fill.hasValue(field);
+        const same = lookedFor(field, v);
         const overwrite = !!(settings.overwrite || payload.force || (replace && replace.has(r.type)));
         let res;
         if (same) {
@@ -1532,6 +1623,7 @@
         } else if (r.type === 'billing.sameAsShipping' && field.kind === 'checkbox') {
           res = setCheckboxState(field, v.canonical === 'yes', history, overwrite);
         } else {
+          if (field.kind === 'file') beforeUpload();
           res = await JTF.fill.apply(field, v, {
             overwrite,
             correct: forceCorrect || CORRECTED.has(r.type),
@@ -1540,7 +1632,8 @@
           });
         }
         traceStep(field, r, v, res, same ? 0 : started, 'fill');
-        mark(field, r, d, res, label, v.text);
+        noteLook(field, v, res);
+        mark(field, r, d, res, label);
         if ((def && def.file) || r.type === 'coverLetter')
           report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
         if (res.status === 'filled') {
@@ -1550,18 +1643,17 @@
             uploaded = true;
             attached.add(r.type);
           } else {
-            filledKeys.add(keyOf(r, question));
             const placed = JTF.fill.currentValue(field) || v.text;
             placedValues.set(field.el, placed);
             if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
             state.userEdits.delete(field.el);
+            keepIn([keepsake(field, v, r)]);
           }
           if (res.check) written.push({ field, v, check: res.check, label, key: keyOf(r, question) });
           noteFilledHighlight(res.target || field.el);
         } else if (res.status === 'skipped') {
           report.skipped++;
           if (field.kind !== 'file' && res.reason === 'has value') {
-            keptKeys.add(keyOf(r, question));
             const cur = JTF.fill.currentValue(field);
             if (cur) placedValues.set(field.el, cur);
           } else if (r.type === 'account.password') {
@@ -1572,7 +1664,7 @@
           report.failed++;
           report.unmatched.push(label);
           if (res.status === 'nomatch' && !retry) {
-            const seenOpts = res && res.options ? res.options.join('|') : optionsKey(field);
+            const seenOpts = res.options && res.options.length ? res.options.join('|') : optionsKey(field);
             enqueueWaiting(field, r, label, { wasFailed: true, options: seenOpts });
           }
         }
@@ -1584,8 +1676,7 @@
         if (idx >= 0) list.splice(idx, 1);
       };
 
-      // A closed list the rules couldn't settle by its words is opened and read once; when JTF.fill.openAndRead is
-      // available, a resolved option is picked in-place while the menu is already open (zero double-open, zero extra scan).
+      // A list the rules couldn't settle by its words, and that hasn't had its second look yet.
       const unsettled = (field) => {
         const o = state.outcomes.get(field.el);
         return !!o && !o.again && JTF.decide.OUTCOMES[o.state].reread && !JTF.fill.hasValue(field);
@@ -1603,153 +1694,66 @@
         const wi = waiting.findIndex((w) => w.el === el);
         if (wi >= 0) waiting.splice(wi, 1);
       };
-      const secondLook = async (scanned) => {
-        if (only || settings.comboboxes === false) return { added: 0, scanned };
-        const candidates = [];
-        for (let i = 0; i < scanned.fields.length; i++) {
-          const field = scanned.fields[i];
-          if (
-            LIST_KINDS.has(field.kind) &&
-            !field.desc.options &&
-            !state.options.has(field.el) &&
-            unsettled(field) &&
-            !state.peeked.has(field.el) &&
-            !isExtraEntry(scanned.results[i]) &&
-            !isChromeControl(field.el)
-          )
-            candidates.push({ field, i });
-        }
-        if (!candidates.length) return { added: 0, scanned };
-        let added = 0;
-        const needReplan = new Set();
-        const hasOpenAndRead = typeof JTF.fill.openAndRead === 'function';
-        const descs = hasOpenAndRead ? scanned.fields.map((f) => f.desc) : null;
-        const planOpts = {
-          host: location.hostname,
-          url: location.href,
-          title: document.title || '',
-          holds: (k) => heldText(scanned.fields[k]),
-        };
-        for (const { field, i } of candidates) {
-          if (leave.gone() || rereadTotal >= MAX_REREAD) break;
-          rereadTotal++;
-          state.peeked.add(field.el);
-          if (hasOpenAndRead) {
-            const menu = await JTF.fill.openAndRead(field).catch(() => null);
-            if (!menu || !menu.open) continue;
-            const rawOpts = (menu.options || []).map((o) => ({
+      /**
+       * The second look at a closed list the rules left empty, straight after the first: opened once and read, the
+       * question is asked again with its options, and answered while it is still open when they settle it. True once
+       * that filled it.
+       */
+      const lookAgain = async (field) => {
+        if (only || settings.comboboxes === false || leave.gone() || !LIST_KINDS.has(field.kind)) return false;
+        const i = currentScan.fields.indexOf(field);
+        // Its options were there to be read already: nothing new to learn from opening it.
+        if (i < 0 || field.desc.options || !unsettled(field)) return false;
+        if (isExtraEntry(currentScan.results[i]) || isChromeControl(field.el)) return false;
+        const was = state.outcomes.get(field.el);
+        const plain = field.desc;
+        // The first look has read them on the way, when it opened the list for an answer it hasn't got.
+        let options = state.options.get(field.el);
+        let menu = null;
+        try {
+          if (!options) {
+            if (state.peeked.has(field.el) || rereadTotal >= MAX_REREAD) return false;
+            rereadTotal++;
+            peekAt(field.el);
+            menu = await JTF.fill.openAndRead(field).catch(() => null);
+            if (!menu || !menu.open) return false;
+            options = menu.options.map((o) => ({
               text: o.text || '',
               value: o.value != null ? o.value : o.text || '',
             }));
-            const texts = rawOpts.map((o) => o.text);
+            const texts = options.map((o) => o.text);
             noteOptions(field.el, texts, menu.multi);
-            let pickedInPlace = false;
-            let r = null;
-            const was = state.outcomes.get(field.el);
-            if (rawOpts.length) {
-              const descWithOpts = Object.assign({}, field.desc, {
-                options: rawOpts,
-                multiple: field.desc.multiple || !!menu.multi,
-              });
-              descs[i] = descWithOpts;
-              // Re-run full matcher.plan() in memory (0 DOM queries) so entry index, sectionScope and follows survive.
-              r = JTF.matcher.plan(descs, profile, planOpts).results[i];
-              if (
-                r &&
-                r.type &&
-                !(hold && hold.has(r.type)) &&
-                !isExtraEntry(r) &&
-                !(was && was.state === 'nomatch' && was.type === r.type)
-              ) {
-                const followed =
-                  r.follows != null && scanned.fields[r.follows]
-                    ? JTF.fill.currentValue(scanned.fields[r.follows])
-                    : null;
-                const d = JTF.decide.field(descWithOpts, r, profile, context, { ctx: extra, followed });
-                const multiValue = d.value && (d.value.kind === 'list' || d.value.many);
-                if (d.action === 'fill' && d.value && !(menu.multi && multiValue)) {
-                  const matchIdx = JTF.matcher.matchOption(rawOpts, d.value);
-                  if (matchIdx >= 0 && menu.options[matchIdx]) {
-                    const ok = await menu.pick(menu.options[matchIdx]).catch(() => false);
-                    if (ok) {
-                      pickedInPlace = true;
-                      const label = labelFor(field, r);
-                      mark(field, r, d, { status: 'filled', options: texts, multi: menu.multi }, label, d.value.text);
-                      const now = state.outcomes.get(field.el);
-                      if (now) now.again = true;
-                      dropWaiting(field.el);
-                      report.filled++;
-                      if (was && was.state === 'unknown') {
-                        report.detected++;
-                        if (was.counted) report.unknown = Math.max(0, report.unknown - 1);
-                      } else if (was && was.state === 'nomatch') {
-                        report.failed = Math.max(0, report.failed - 1);
-                        dropFrom(report.unmatched, was.label);
-                      } else if (was && was.state === 'missing') {
-                        dropFrom(report.missing, was.label);
-                        if (was.type !== r.type) dropFrom(report.missingTypes, was.type);
-                      }
-                      const q = U.normalize(JTF.matcher.questionText(descWithOpts));
-                      filledKeys.add(keyOf(r, q));
-                      const placed = JTF.fill.currentValue(field) || rawOpts[matchIdx].text;
-                      placedValues.set(field.el, placed);
-                      if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
-                      noteFilledHighlight(field.el);
-                      added++;
-                    }
-                  }
-                }
-              }
-            }
-            if (!pickedInPlace) {
-              await menu.close().catch(() => {});
-              if (!rawOpts.length) {
-                enqueueWaiting(field, null, labelFor(field, null), false);
-              } else if (!r || !r.type || (was && was.state === 'nomatch' && was.type === r.type)) {
-                if (was) was.again = true;
-              } else if (isExtraEntry(r)) {
-                mark(field, r, { action: 'leave', unresolved: true }, null, labelFor(field, r));
-                const now = state.outcomes.get(field.el);
-                if (now) now.again = true;
-                if (was && was.state === 'unknown' && was.counted) report.unknown = Math.max(0, report.unknown - 1);
-              } else {
-                needReplan.add(field.el);
-              }
-            }
-          } else {
-            const menu = await JTF.fill.peekOptions(field).catch(() => null);
-            if (menu) {
-              noteOptions(field.el, menu.options, menu.multi);
-              if (menu.options && menu.options.length) needReplan.add(field.el);
-              else enqueueWaiting(field, null, labelFor(field, null), false);
+            if (!options.length) {
+              enqueueWaiting(field, null, labelFor(field, null), false);
+              return false;
             }
           }
-        }
-        if (!needReplan.size) return { added, scanned };
-        const next = scan(profile);
-        watcher.watchFields(next.fields);
-        for (let i = 0; i < next.fields.length; i++) {
-          const field = next.fields[i];
-          const r = next.results[i];
-          if (!needReplan.has(field.el) || !state.options.has(field.el) || !unsettled(field)) continue;
-          const was = state.outcomes.get(field.el);
           was.again = true;
-          if (!r || !r.type || (was.state === 'nomatch' && was.type === r.type)) continue;
+          field.desc = Object.assign({}, plain, {
+            options,
+            multiple: plain.multiple || state.several.has(field.el),
+          });
+          const r = planFields(currentScan.fields, profile).results[i];
+          if (!r || !r.type || (was.state === 'nomatch' && was.type === r.type)) return false;
+          currentScan.results[i] = r;
+          if (was.state === 'unknown' && was.counted) report.unknown = Math.max(0, report.unknown - 1);
+          if (isExtraEntry(r)) {
+            mark(field, r, { action: 'leave', unresolved: true }, null, labelFor(field, r));
+            state.outcomes.get(field.el).again = true;
+            return false;
+          }
           const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
           const status = await fillOne(field, r, { count: false });
-          const now = state.outcomes.get(field.el);
-          if (now) now.again = true;
+          state.outcomes.get(field.el).again = true;
           if (was.state !== 'unknown') report.detected = before.detected;
-          else if (was.counted) report.unknown = Math.max(0, report.unknown - 1);
           if (status !== 'filled') {
             if (was.state === 'nomatch') {
               report.failed = before.failed;
               report.unmatched.length = before.unmatched;
             }
-            continue;
+            return false;
           }
           dropWaiting(field.el);
-          added++;
           if (was.state === 'nomatch') {
             report.failed = Math.max(0, before.failed - 1);
             dropFrom(report.unmatched, was.label);
@@ -1757,8 +1761,11 @@
             dropFrom(report.missing, was.label);
             if (was.type !== r.type) dropFrom(report.missingTypes, was.type);
           }
+          return true;
+        } finally {
+          if (!state.options.has(field.el)) field.desc = plain;
+          if (menu) await menu.close().catch(() => {});
         }
-        return { added, scanned: next };
       };
 
       // Snapshot native <select> option lists before Pass 0 so slow XHR cascades (e.g. OpenCart shipping_zone_id
@@ -1843,62 +1850,43 @@
       // Convergence Round 0 — main fill pass on currentScan.
       let roundTriggers = [];
       let roundChoices = 0;
-      for (const [field, r] of todo) {
-        if (done.has(field.el)) continue;
-        done.add(field.el);
+      /** The rules' turn at one field, second look and all: true once it's filled. What it moved is the next round's. */
+      const takeTurn = async (field, r, opts) => {
         const beforeDirty = watcher.isDirty();
-        const status = await fillOne(field, r);
-        if (status === 'filled') {
-          const isChoice = /^(select|radio|checkbox|combo|combobox)$/.test(field.kind);
-          if (isChoice) roundChoices++;
-          const isCascade = r && CASCADE_TYPES.has(r.type);
-          const causedMutation = !beforeDirty && watcher.isDirty();
-          if (isCascade || (causedMutation && isChoice && (!r || !/^(eeo|compliance)\./.test(r.type)))) {
-            anyCascadeChanged = true;
-            roundTriggers.push([field, r]);
-          }
+        if ((await fillOne(field, r, opts)) !== 'filled') {
+          if (!(await lookAgain(field))) return false;
+          r = currentScan.results[currentScan.fields.indexOf(field)];
         }
+        const isChoice = /^(select|radio|checkbox|combo|combobox)$/.test(field.kind);
+        if (isChoice) roundChoices++;
+        const isCascade = r && CASCADE_TYPES.has(r.type);
+        const causedMutation = !beforeDirty && watcher.isDirty();
+        if (isCascade || (causedMutation && isChoice && (!r || !/^(eeo|compliance)\./.test(r.type)))) {
+          anyCascadeChanged = true;
+          roundTriggers.push([field, r]);
+        }
+        return true;
+      };
+      for (const [field, r] of todo) {
+        if (done.has(field.el)) {
+          // The country's turn came first (Pass 0): a list that hadn't got yours is read in its place.
+          if (await lookAgain(field)) roundChoices++;
+          continue;
+        }
+        done.add(field.el);
+        await takeTurn(field, r);
       }
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
-      // A late CV parse can still clear or re-render fields after they were filled: restore those.
-      if (uploaded && (filledKeys.size || keptKeys.size)) {
-        await watcher.settle(2500, 400, { force: true });
+      // A CV parse can empty or draw again boxes that were full, now or in a fill before this one (Quick apply's first):
+      // those are put back, and watched for a while after (keeper).
+      if (uploaded) await pageSettled();
+      const restored = await keeper.restore();
+      if (restored) {
+        report.restored = restored;
         currentScan = scan(profile);
         watcher.watchFields(currentScan.fields);
-        for (let i = 0; i < currentScan.fields.length; i++) {
-          const field = currentScan.fields[i];
-          const r = currentScan.results[i];
-          if (!r || !r.type || field.kind === 'file' || JTF.fill.hasValue(field)) continue;
-          if (hold && hold.has(r.type)) continue;
-          const question = U.normalize(JTF.matcher.questionText(field.desc));
-          const key = keyOf(r, question);
-          if (!filledKeys.has(key) && !keptKeys.has(key)) continue;
-          const def = JTF.fields.DEFS[r.type];
-          if (def && def.consent && !settings.consents) continue;
-          let v = await valueFor(field, r, def);
-          if (v && /^links\./.test(r.type)) v = linkOnce(field, v, question);
-          if (!v) continue;
-          const res = await JTF.fill.apply(field, v, {
-            overwrite: false,
-            comboboxes: settings.comboboxes !== false,
-            history,
-          });
-          if (res.status === 'filled') {
-            report.restored = (report.restored || 0) + 1;
-            noteFilledHighlight(res.target || field.el);
-          }
-        }
       }
-
-      // Single-open secondLook on Round 0 (0 scans when 0 unpeeked candidates exist).
-      const looked = await secondLook(currentScan);
-      currentScan = looked.scanned;
-      if (looked.added) {
-        report.reread = looked.added;
-        roundChoices += looked.added;
-      }
-      if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
       // Convergence Rounds 1 .. MAX_ROUNDS - 1 (budget-guarded at 4500ms for follow-up rounds only, 0ms fast exit
       // when clean). Only wait on `waiting` entries that can plausibly change (<select>s awaiting XHR/cascade
@@ -1907,7 +1895,7 @@
       for (let round = 1; round < MAX_ROUNDS && Date.now() - convergenceStart < CONVERGENCE_BUDGET_MS; round++) {
         const waitingSelects = waiting.some((w) => w.field && w.field.kind === 'select');
         const awaitingCascade = waiting.some((w) => w.awaitingCascade);
-        const needsWait = watcher.isDirty() || waitingSelects || roundTriggers.length > 0 || roundChoices > 0;
+        const needsWait = unseen || watcher.isDirty() || waitingSelects || roundTriggers.length > 0 || roundChoices > 0;
         if (!needsWait) break;
         const initialWait = awaitingCascade
           ? 600
@@ -1917,7 +1905,8 @@
               ? 220
               : 0;
         const minWait = round === 1 && roundChoices > 0 ? 220 : 0;
-        const mutated = await watcher.settle(900, 80, { initialWait, minWait });
+        const mutated = (await watcher.settle(900, 80, { initialWait, minWait })) || unseen;
+        unseen = false;
         roundChoices = 0;
         if (!mutated && !waitingSelects && !roundTriggers.length) break;
         const next = scan(profile);
@@ -1945,19 +1934,7 @@
         let added = 0;
         for (const [field, r] of fresh) {
           done.add(field.el);
-          const beforeDirty = watcher.isDirty();
-          const status = await fillOne(field, r, { count: false });
-          if (status === 'filled') {
-            added++;
-            const isChoice = /^(select|radio|checkbox|combo|combobox)$/.test(field.kind);
-            if (isChoice) roundChoices++;
-            const isCascade = r && CASCADE_TYPES.has(r.type);
-            const causedMutation = !beforeDirty && watcher.isDirty();
-            if (isCascade || (causedMutation && isChoice && (!r || !/^(eeo|compliance)\./.test(r.type)))) {
-              anyCascadeChanged = true;
-              roundTriggers.push([field, r]);
-            }
-          }
+          if (await takeTurn(field, r, { count: false })) added++;
         }
 
         // Retry waiting lists: <select>s whose options changed (or awaiting an XHR cascade), and combo/combobox
@@ -2032,7 +2009,9 @@
             w.probes++;
             w.options = curOpts;
             state.options.delete(field.el);
+            state.readAs.delete(field.el);
             state.peeked.delete(field.el);
+            changedList(field.el);
             attempts.delete(field.el);
             const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
             const status = freshR && freshR.type ? await fillOne(field, freshR, { count: false, retry: true }) : null;
@@ -2054,11 +2033,6 @@
           }
         }
 
-        if (fresh.length) {
-          const sl = await secondLook(currentScan);
-          currentScan = sl.scanned;
-          added += sl.added;
-        }
         report.revealed = (report.revealed || 0) + added;
         if (
           !added &&
@@ -2073,6 +2047,8 @@
       // What each field the rules filled holds now, read back once the page has had its say (see putInByUs).
       for (const f of filledNow) if (f.el.isConnected) state.leftBy.set(f.el, JTF.fill.currentValue(f));
       report.check = checked.check;
+      // Said to be in only if it still is: a box the page emptied again since doesn't count.
+      report.filled -= filledNow.filter((f) => keeper.has(f.el) && !JTF.fill.hasValue(f)).length;
       if (checked.repaired) report.repaired = checked.repaired;
       if (checked.restored) report.restored = (report.restored || 0) + checked.restored;
       if (checked.scanned) currentScan = checked.scanned;
@@ -2148,6 +2124,12 @@
   /** A field's options, to tell when they change. */
   const optionsKey = (field) => (field.desc.options || []).map((o) => o.text).join('|');
 
+  /** Does this page only hold another, its form in a frame of its own (an iCIMS portal's outer page)? */
+  const holdsAnother = () =>
+    Array.from(document.querySelectorAll('iframe')).some(
+      (f) => f.offsetHeight > 200 && f.offsetWidth > 300 && JTF.dom.isVisible(f),
+    );
+
   /** Does the page look like it is still drawing itself: loading, a spinner or skeleton showing, next to no text? */
   function stillDrawing() {
     if (document.readyState !== 'complete') return true;
@@ -2155,7 +2137,7 @@
       '[aria-busy="true"], [role="progressbar"], [class*="spinner" i], [class*="skeleton" i], [class*="loading" i], [class*="loader" i]',
     );
     if (busy && JTF.dom.isVisible(busy)) return true;
-    return !document.body || document.body.innerText.trim().length < 200;
+    return !document.body || (document.body.innerText.trim().length < 200 && !holdsAnother());
   }
 
   /**
@@ -2320,6 +2302,8 @@
 
   /** What a field asks, as the AI was given it (decide.aiItem), to tell one question from another. */
   const askedOf = (field) => U.normalize(U.cleanLabel(JTF.matcher.questionText(field.desc), 600));
+  /** The same, as it is said to the person. */
+  const askingOf = (field) => U.cleanLabel(JTF.matcher.questionText(field.desc), 200);
 
   // Keep the original instructions, not just a normalised label ("C#" and "C++" would compare equal).
   // Compare like with like: the transient options read by opening a custom menu aren't part of its DOM.
@@ -2402,7 +2386,10 @@
       // What the rules' turn left it as, while that still holds: read the same way, and empty as they left it.
       const o = state.outcomes.get(field.el);
       const tried = o && o.type === ((r && r.type) || null) && !/^(kept|filled)$/.test(o.state) ? o.state : null;
-      const asked = JTF.decide.forAi(field.desc, r, profile, context, prevType, before, allow, tried);
+      // A list that hadn't got the AI's answer either isn't asked about again: it would say the same.
+      const asked =
+        !state.missed.has(field.el) &&
+        JTF.decide.forAi(field.desc, r, profile, context, prevType, before, allow, tried);
       if (!asked) continue;
       // On a form that isn't a job's, only its open questions when triggered via aiAnyForm (not aiQuestionnaires).
       if (
@@ -2415,7 +2402,7 @@
       const item = JTF.decide.aiItem(field.desc, asked.guess, r && r.language);
       // A closed list not read yet (the fill's second look reads those it leaves) is opened now.
       if (!field.desc.options && peek && LIST_KINDS.has(field.kind) && !state.peeked.has(field.el)) {
-        state.peeked.add(field.el);
+        peekAt(field.el);
         const seen = await JTF.fill.peekOptions(field).catch(() => null);
         // A long list (countries, universities) is searched by typing the answer.
         if (seen && seen.options.length && seen.options.length <= 150) item.options = seen.options;
@@ -2495,6 +2482,7 @@
           state.leftBy.set(field.el, JTF.fill.currentValue(field));
           if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
           state.userEdits.delete(field.el);
+          keepIn([keepsake(field, d.value, r)]);
           applyHighlights([res.target || field.el], false, settings);
         }
       }
@@ -2569,6 +2557,7 @@
     } finally {
       state.filling = false;
       remember(history);
+      keeper.watch(false);
     }
   }
 
@@ -2608,16 +2597,22 @@
         }
         const v = answerValue(a);
         const started = Date.now();
-        const res = await JTF.fill.apply(field, v, {
-          overwrite: again,
-          comboboxes: settings.comboboxes !== false,
-          history,
-        });
+        // The list was searched for this very answer already (the rules', or the AI's before it): it hasn't got it.
+        const res = lookedFor(field, v)
+          ? { status: 'nomatch', reason: 'as before' }
+          : await JTF.fill.apply(field, v, {
+              overwrite: again,
+              comboboxes: settings.comboboxes !== false,
+              history,
+            });
         traceStep(field, { type: 'ai' }, v, res, started, 'AI answer');
+        noteLook(field, v, res);
+        if (res.status === 'nomatch' && LIST_KINDS.has(field.kind)) state.missed.add(field.el);
         if (res.status === 'filled') {
           filled++;
           state.aiFilled.set(field.el, JTF.fill.currentValue(field));
           state.userEdits.delete(field.el);
+          keepIn([keepsake(field, v, null, { ai: true })]);
           if (a.said != null && (a.pageError || a.overwrite || a.said))
             answered.set(field.el, { message: a.said, value: JTF.fill.currentValue(field) });
           applyHighlights([res.target || field.el], true, settings);
@@ -2674,19 +2669,233 @@
     return true;
   }
 
+  /* ------------------------------------------------- what went in stays in */
+
+  // The boxes the person has gone into since (a press on one, a key pressed in it), and when they last did something
+  // that has the page empty others: chose from a list (a new country clears its states), or pressed "Clear", "Remove"…
+  let visits = [];
+  let cleared = -Infinity;
+  const CLEARS = /\b(clear|reset|remove|delete|discard|start (again|over|afresh))\b/i;
+  const MOVES_ON =
+    /^\W*(submit|send|next|continue|save|apply|finish|complete|review|proceed|confirm|back|previous|sign|log|create|register|join|place|pay)\b/i;
+  const CLEARED_AFTER = 1500;
+
+  /** The one control a press landed on: its label, its ×, the face of a dropdown; null for a press on the page at large. */
+  function controlPressed(target) {
+    const label = target.closest && target.closest('label');
+    if (label && label.control) return label.control;
+    for (let a = target, n = 0; a && a !== document.body && n < 6; a = a.parentElement, n++) {
+      if (a.matches && a.matches(ONE_CONTROL)) return a;
+      const inside = a.querySelectorAll ? a.querySelectorAll(ONE_CONTROL) : [];
+      if (inside.length) return inside.length === 1 ? inside[0] : null;
+    }
+    return null;
+  }
+  const ONE_CONTROL =
+    'input:not([type="hidden"]), select, textarea, button[aria-haspopup], [role="combobox"], [role="textbox"], [role="radio"], [role="checkbox"], [role="switch"], [contenteditable="true"]';
+
+  function visit(el, at) {
+    if (el) visits = [...visits.slice(-40), { el, at }];
+  }
+
+  /** Follow what the person does while a fill's boxes are watched (keeper), so what they empty is never put back. */
+  function followPerson() {
+    const on = (type, fn) =>
+      document.addEventListener(
+        type,
+        (e) => {
+          const target = targetOf(e);
+          if (e.isTrusted && keeper.watching() && target && target.nodeType === 1 && !isOwnUiNode(target))
+            fn(e, target);
+        },
+        true,
+      );
+    on('pointerdown', (e, target) => visit(controlPressed(target), e.timeStamp));
+    on('keydown', (e, target) => {
+      visit(target, e.timeStamp);
+      // The box a Tab goes on to.
+      if (e.key === 'Tab') setTimeout(() => visit(document.activeElement, e.timeStamp));
+    });
+    on('click', (e, target) => {
+      if (target.closest('[role="option"], [role^="menuitem"], [role="treeitem"]')) cleared = e.timeStamp;
+      const button = target.closest('button, [role="button"], input[type="submit"], input[type="button"], a[href]');
+      if (!button) return;
+      const words = button.value || button.getAttribute('aria-label') || button.textContent || '';
+      if (CLEARS.test(words.slice(0, 60))) cleared = e.timeStamp;
+      else if (MOVES_ON.test(words)) keeper.rest();
+    });
+    on('change', (e, target) => {
+      if (target.type === 'file') keeper.watch(true);
+      else if (/^(select-one|select-multiple|radio|checkbox)$/.test(target.type)) cleared = e.timeStamp;
+    });
+    on('reset', (e) => (cleared = e.timeStamp));
+    // The form sent, however (a click, Enter, the account flow's own press): a page that then empties it is done with it.
+    document.addEventListener('submit', () => keeper.rest(), true);
+  }
+
+  /** Whose a box a fill filled is now: '' the fill's, else why it is the person's (see keep.js). */
+  function yoursNow(e) {
+    const els = [e.field.el, ...(e.field.members || [])];
+    const changed = (el) =>
+      (touchedAt.get(el) || 0) > e.at && (e.held == null ? typedByYou(el) : touched.get(el) !== e.held);
+    if (els.some(changed)) return 'edited';
+    if (performance.now() - cleared < CLEARED_AFTER) return 'swept';
+    const went = ({ el, at }) => at > e.at && els.some((x) => x === el || x.contains(el) || el.contains(x));
+    return visits.some(went) ? 'in it' : '';
+  }
+
+  const TICKS = new Set(['radio', 'checkbox', 'checkboxes']);
+  const membersOf = (field) => (field.members && field.members.length ? field.members : [field.el]);
+  /** The words of each choice of a group (or the one box), to tell the ones ticked again in a group drawn anew. */
+  const choicesOf = (field) => membersOf(field).map((m, i) => ((field.desc.options || [])[i] || {}).text || String(i));
+
+  /**
+   * What the keeper is told of a box holding an answer: `v` its value, `r` what the rules make of it, `ai` for the
+   * AI's. `own`: the person's own answer, there before the fill, kept from a CV parse as it stands.
+   */
+  function keepsake(field, v, r, { ai = false, own = false } = {}) {
+    const key = r && r.type && !ai ? keyOf(r, U.normalize(JTF.matcher.questionText(field.desc))) : null;
+    const asks = askedOf(field);
+    const ticked = TICKS.has(field.kind) ? choicesOf(field).filter((_, i) => isTicked(membersOf(field)[i])) : null;
+    return {
+      field,
+      v,
+      ai,
+      own,
+      ticked,
+      type: (r && r.type) || null,
+      held: own ? JTF.fill.valueIn(field.el) : null,
+      label: labelFor(field, r),
+      is: (f, fr) =>
+        f.kind === field.kind &&
+        (key
+          ? !!(fr && fr.type) && keyOf(fr, U.normalize(JTF.matcher.questionText(f.desc))) === key
+          : askedOf(f) === asks),
+    };
+  }
+
+  const isTicked = (el) =>
+    el.localName === 'input'
+      ? el.checked
+      : ['aria-checked', 'aria-pressed', 'aria-selected'].some((a) => el.getAttribute(a) === 'true');
+
+  /** Tell the keeper what went into these boxes: never a password's, a card's or an upload's. */
+  function keepIn(list) {
+    keeper.note(
+      list.filter(({ field, type, v }) => {
+        const def = type ? JTF.fields.DEFS[type] : null;
+        const secret = isSensitiveControl(field.el) || (def && (def.secret || def.file)) || (v && v.sensitive);
+        return !secret && field.kind !== 'file' && JTF.fill.hasValue(field);
+      }),
+    );
+  }
+
+  /** Put an answer the page emptied back into its box (keeper): true once it is in. Undo takes it back with the fill. */
+  async function putBack(e) {
+    const { field, v } = e;
+    const settings = state.settings || {};
+    const was = state.filling;
+    const history = [];
+    const opts = { overwrite: false, comboboxes: settings.comboboxes !== false, history };
+    state.filling = true;
+    const started = Date.now();
+    let res = { status: 'failed' };
+    try {
+      if (e.ticked) {
+        const words = choicesOf(field);
+        const targets = membersOf(field).filter((_, i) => e.ticked.includes(words[i]));
+        history.push(JTF.fill.snapshot(field));
+        if (targets.length && (await JTF.fill.repair(field, v, { targets }, opts)).ok)
+          res = { status: 'filled', target: targets[0] };
+      } else {
+        res = await JTF.fill.apply(field, v, opts);
+        // Read back once: a page that undoes what a script sets gets it typed the next way.
+        if (res.status === 'filled' && res.check) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          await JTF.fill.repair(field, v, res.check, opts);
+        }
+      }
+    } catch (err) {
+      /* the box went away meanwhile: the next look finds it again */
+    } finally {
+      state.filling = was;
+    }
+    const ok = JTF.fill.hasValue(field);
+    traceStep(
+      field,
+      { type: e.type },
+      v,
+      { status: ok ? 'restored' : res.status, reason: res.reason },
+      started,
+      'put back',
+    );
+    if (!ok) return false;
+    if (e.own) return true;
+    remember(history);
+    const holds = JTF.fill.currentValue(field);
+    state.filledValues.set(field.el, holds);
+    state.userEdits.delete(field.el);
+    if (e.ai) state.aiFilled.set(field.el, holds);
+    else state.leftBy.set(field.el, holds);
+    state.outcomes.set(field.el, { ...state.outcomes.get(field.el), state: 'filled', type: e.type, label: e.label });
+    applyHighlights([res.target || field.el], e.ai, settings);
+    return true;
+  }
+
+  /** The boxes the page keeps emptying: outlined in red, and said (the background knows whether a run's card is up). */
+  function givenUp(list) {
+    for (const e of list) state.outcomes.set(e.field.el, { state: 'failed', type: e.type, label: e.label });
+    applyHighlights(
+      list.map((e) => e.field.el),
+      'check',
+      state.settings,
+    );
+    send({ type: 'jtf:emptied', fields: list.map((e) => askingOf(e.field)) });
+  }
+
+  // The form's own changes, followed only while its boxes are watched.
+  let formWatch = null;
+  const keeper = JTF.keep.create({
+    scan: () => scan(state.profile),
+    holds: (field) => JTF.fill.hasValue(field),
+    open: ({ el, kind }) => JTF.dom.isUsable(el, kind === 'checkboxes' ? 'checkbox' : kind),
+    yours: yoursNow,
+    place: () => location.pathname,
+    now: () => performance.now(),
+    busy: () => state.filling,
+    turn: (fn) => serial(fn)(),
+    quiet: () => settle(2500, 400),
+    moved() {
+      if (!formWatch) formWatch = createStructuralWatcher([]);
+      else if (!formWatch.isDirty()) return false;
+      formWatch.reset();
+      return true;
+    },
+    rest() {
+      if (formWatch) formWatch.disconnect();
+      formWatch = null;
+    },
+    put: putBack,
+    left: givenUp,
+  });
+  followPerson();
+
   /* ------------------------------------------------------- check and fix */
 
   // What the person typed or picked themselves (a trusted input or change event), with what it left there: a fix never
   // writes over it. JobToFill's own typing is trusted too; a box still as JobToFill last left it is its own.
   const touched = new WeakMap();
+  const touchedAt = new WeakMap();
   const lastEdit = new WeakMap();
+  const targetOf = (e) => (e.composedPath ? e.composedPath()[0] : e.target);
   for (const type of ['input', 'change'])
     document.addEventListener(
       type,
       (e) => {
-        const target = e.composedPath ? e.composedPath()[0] : e.target;
+        const target = targetOf(e);
         if (e.isTrusted && target && target.nodeType === 1) {
           touched.set(target, JTF.fill.valueIn(target));
+          touchedAt.set(target, e.timeStamp);
           if (!state.filling) lastEdit.set(target, e.timeStamp);
         }
       },
@@ -2745,6 +2954,8 @@
     if (payload.since && state.undoneAt > payload.since) return { items: [], errors: [], rewrote: 0, undone: true };
     // The step was sent and turned down again: every message the page shows now is its verdict on what is there.
     if (payload.refused) answered = new WeakMap();
+    // What the page emptied since goes back in first: what is said below is what the form holds.
+    await keeper.restore();
     const { fields, results, context } = scan(profile);
     context.jobLocation = jobLocation(payload);
     // Only a job application's questions go to the AI (never a checkout's or a sign-up page's), as with a fill's.
@@ -2758,10 +2969,15 @@
         const field = fields[i];
         const r = results[i];
         if (JTF.flow.inCaptcha(field.el) || !JTF.dom.isVisible(field.el)) continue;
-        const empty = !JTF.fill.hasValue(field);
+        // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
+        const empty =
+          !JTF.fill.hasValue(field) &&
+          !(field.kind === 'file' && FILE_NAME.test(uploadBox(field.el).textContent || ''));
         const required = JTF.dom.isRequired(field);
         const said = complaintOf(field);
-        if (!said && !(required && empty)) continue;
+        // A box that was filled and that the page won't keep filled is said, though the page may not require it.
+        const lost = empty && keeper.lost(field.el);
+        if (!said && !(required && empty) && !lost) continue;
         const type = (r && r.type) || null;
         const def = type ? JTF.fields.DEFS[type] : null;
         // Never a password's, a card's or a bank detail's: nothing below needs it.
@@ -2771,17 +2987,21 @@
         const item = {
           label,
           // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”.
-          question: r && r.language ? label : U.cleanLabel(JTF.matcher.questionText(field.desc), 200),
+          question: r && r.language ? label : askingOf(field),
           kind: field.kind,
           type,
           required,
           empty,
-          message: message || (empty ? 'required' : 'turned down'),
+          message: message || (lost ? 'emptied' : empty ? 'required' : 'turned down'),
           value,
           mine: !empty && putInByUs(field),
           fix: 'yours',
-          why: '',
+          why: lost ? 'emptied' : '',
         };
+        if (lost) {
+          items.push(item);
+          continue;
+        }
         const done = answered.get(field.el);
         // What the rules' turn left it as: a list none of whose options was your answer is the AI's to try, not theirs
         // again ("Source" over Phenom's options, none of them "Trackr").
@@ -2838,6 +3058,7 @@
                 answered.set(field.el, { message: said, value: JTF.fill.currentValue(field) });
                 state.leftBy.set(field.el, JTF.fill.currentValue(field));
                 state.outcomes.set(field.el, { state: 'filled', type, label: item.label });
+                keepIn([keepsake(field, JTF.fields.val(text), r)]);
                 if (settings && settings.highlight !== false) JTF.fill.highlight(field.el);
                 item.fix = 'waiting';
               }
@@ -2847,16 +3068,18 @@
           if (item.fix === 'yours') {
             // The AI is asked about an empty box, or about its own answer the page turned down: never about a value
             // the rules put in from your profile (your legal answers, a contact detail), which stays the rules' own.
+            const missed = empty && state.missed.has(field.el);
             const ownAnswer = forJob && state.aiFilled.has(field.el) && item.mine;
             const asked =
               forJob &&
               (empty || ownAnswer) &&
+              !missed &&
               JTF.decide.forAi(field.desc, r, profile, context, prevType, null, allow, tried);
             if (asked || ownAnswer) {
               item.fix = 'ai';
               item.ai = aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required });
             } else if (!empty && v && TEXT_LIKE.has(field.kind)) item.why = 'rules';
-            else item.why = whyLeft(type, def);
+            else item.why = missed ? 'nomatch' : whyLeft(type, def);
           }
         }
         items.push(item);
@@ -2939,36 +3162,79 @@
   }
 
   /**
-   * Scroll through the page once, top to bottom a screen at a time, so what it draws only on the way (a question shown
-   * once it is in view, a list that loads more as you go) is there to be read; then back to where it was. Also a form
-   * panel that scrolls on its own. { grew }: how many more fields there are after it.
+   * The empty boxes out of sight, where a page draws its next part once they are seen (a question behind a marker, a
+   * placeholder, a list that loads more as you go): the outermost of each, with what would bring it into view, itself
+   * and any panel around it that scrolls on its own, each by so many pixels up or down.
+   */
+  function undrawn() {
+    const bare = (el) =>
+      !el.textContent.trim() &&
+      !el.querySelector('input, select, textarea, button, a, img, svg, iframe, video, canvas');
+    const out = new Map();
+    for (const leaf of document.querySelectorAll('div, section, article, li, ul, ol, p')) {
+      if (leaf.childElementCount || !bare(leaf)) continue;
+      let el = leaf;
+      while (el.parentElement && el.parentElement !== document.body && bare(el.parentElement)) el = el.parentElement;
+      // A field's empty error line (role="alert") waits for something to say, not to be seen.
+      if (out.has(el) || isFormRelevant(el) || !el.getClientRects().length) continue;
+      const moves = [];
+      for (let at = el, n = el.parentElement; at; n = n && n.parentElement) {
+        const page = !n || n === document.body;
+        if (!page && (n.scrollHeight <= n.clientHeight || !/(auto|scroll)/.test(getComputedStyle(n).overflowY)))
+          continue;
+        const box = at.getBoundingClientRect();
+        const { top, bottom } = page ? { top: 0, bottom: innerHeight } : n.getBoundingClientRect();
+        if (box.top >= bottom || box.bottom <= top) moves.push([at, (top + bottom - box.top - box.bottom) / 2]);
+        at = page ? null : n;
+      }
+      if (moves.length) out.set(el, moves);
+    }
+    return out;
+  }
+
+  /**
+   * Have the page draw what it only draws once it is scrolled to, with nothing to see: each empty box out of sight
+   * (undrawn) is moved into view for a moment, itself unseen, and the page left where it is. No such box, no wait; one
+   * with a placeholder's height that stays empty is scrolled to, for a page that listens for the scrolling, then all is
+   * back where it was. A frame the browser loads only once it is near is loaded now. { grew }: how many more fields
+   * there are after it.
    */
   async function sweep() {
-    const before = JTF.dom.collect(document).length;
-    const page = document.scrollingElement || document.documentElement;
-    const panes = [page];
-    for (const el of Array.from(document.querySelectorAll('main, form, section, div, [role="main"]')).slice(0, 4000)) {
-      if (panes.length >= 4) break;
-      if (
-        el.scrollHeight > el.clientHeight + 80 &&
-        el.clientHeight > 150 &&
-        /(auto|scroll)/.test(getComputedStyle(el).overflowY)
-      )
-        panes.push(el);
-    }
-    for (const pane of panes) {
-      const start = pane.scrollTop;
-      const step = Math.max(240, Math.round((pane === page ? innerHeight : pane.clientHeight) * 0.8));
-      for (let y = 0, n = 0; y < pane.scrollHeight && n < 40; y += step, n++) {
-        pane.scrollTop = y;
-        await new Promise((resolve) => setTimeout(resolve, 90));
+    const count = () => JTF.dom.collect(document).length;
+    const before = count();
+    let drew = false;
+    const unread = (f) => f.src && f.contentDocument && f.contentDocument.URL === 'about:blank' && JTF.dom.isVisible(f);
+    const later = Array.from(document.querySelectorAll('iframe[loading="lazy"]')).filter(unread);
+    const loaded = later.map((f) => new Promise((resolve) => f.addEventListener('load', resolve, { once: true })));
+    for (const f of later) f.loading = 'eager';
+    const watcher = createStructuralWatcher([]);
+    try {
+      for (let n = 0; n < 30; n++) {
+        const moves = new Map([...undrawn().values()].flat());
+        if (!moves.size) break;
+        const styles = Array.from(moves, ([el, by]) => {
+          const { opacity, transition, translate, pointerEvents } = el.style;
+          Object.assign(el.style, { opacity: 0, transition: 'none', translate: `0 ${by}px`, pointerEvents: 'none' });
+          return [el, { opacity, transition, translate, pointerEvents }];
+        });
+        const seen = await watcher.settle(3000, 200, { initialWait: 150 });
+        for (const [el, was] of styles) Object.assign(el.style, was);
+        if (!seen) break;
+        drew = true;
       }
-      pane.scrollTop = pane.scrollHeight;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      pane.scrollTop = start;
+      const waiting = Array.from(undrawn().keys()).filter((el) => el.offsetHeight >= 80 && el.offsetWidth >= 200);
+      for (const el of waiting.slice(0, 6)) {
+        const at = [];
+        for (let n = el.parentElement; n; n = n.parentElement) at.push([n, n.scrollTop]);
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+        drew = (await watcher.settle(1500, 150, { initialWait: 150 })) || drew;
+        for (const [n, top] of at) if (n.scrollTop !== top) n.scrollTo({ top, behavior: 'instant' });
+      }
+      if (later.length) await Promise.race([Promise.all(loaded), new Promise((resolve) => setTimeout(resolve, 2000))]);
+    } finally {
+      watcher.disconnect();
     }
-    await settle(1500, 300);
-    return { grew: JTF.dom.collect(document).length - before };
+    return { grew: drew ? count() - before : 0 };
   }
 
   /* ---------------------------------------------------------------- learn */
@@ -3187,6 +3453,7 @@
 
   /** Scroll to and flash the next unfilled visible required field in this frame, cycling through them. */
   function jumpNextRequired(payload) {
+    if (place) place.yours = true;
     const scanned = scan((payload && payload.profile) || state.profile || null);
     const missing = scanned.fields.filter(
       (f) => JTF.dom.isRequired(f) && !JTF.flow.inCaptcha(f.el) && !JTF.fill.hasValue(f),
@@ -3384,14 +3651,15 @@
         JTF.flow
       );
     },
-    fill: serial(fill),
-    applyAnswers: serial(applyAnswers),
+    fill: serial(inPlace(fill)),
+    applyAnswers: serial(inPlace(applyAnswers)),
     accountState: (payload) =>
       JTF.flow.analyze(accountScan(payload), {
         ignore: payload && payload.ignore,
         applicationHosts: payload && payload.applicationHosts,
       }),
     accountClick: serial((which, payload) => {
+      keeper.rest();
       const res = JTF.flow.click(which, accountScan(payload), {
         ignore: payload && payload.ignore,
         applicationHosts: payload && payload.applicationHosts,
@@ -3416,35 +3684,38 @@
         { pendingEditsCount: countPendingEdits() },
       ),
     advance: serial(async (label, payload) => {
+      keeper.rest();
       const res = await JTF.flow.advance(accountScan(payload), label, {
         applicationHosts: payload && payload.applicationHosts,
         stale: payload && payload.stale,
       });
       return { clicked: res.clicked || '', refused: res.refused || '' };
     }),
-    pending: serial(async (payload) => {
-      // The questions an AI answer revealed are the rules' first (the AI's second round asks with `rules`).
-      if (payload.rules) await rulesFirst(payload);
-      const scanned = scan(payload.profile);
-      const { context } = scanned;
-      context.jobLocation = jobLocation(payload);
-      // The AI's second round on a form that isn't a job's asks what the fill did: its open questions alone (aiScope).
-      if (payload.anyForm) context.asking = 'any';
-      const page = JTF.flow.analyze(scanned, { applicationHosts: payload.applicationHosts });
-      if (!payload.anyForm) aiScope(scanned, page, payload.settings);
-      const formKind = context.formKind || (context.jobContext ? 'job' : 'general');
-      return {
-        formKind,
-        anyForm: context.asking === 'any',
-        items: await pendingQuestions(
-          payload.profile,
-          context,
-          { peek: !!payload.ai, settings: payload.settings },
-          scanned,
-        ),
-      };
-    }),
-    problems: serial(problems),
+    pending: serial(
+      inPlace(async (payload) => {
+        // The questions an AI answer revealed are the rules' first (the AI's second round asks with `rules`).
+        if (payload.rules) await rulesFirst(payload);
+        const scanned = scan(payload.profile);
+        const { context } = scanned;
+        context.jobLocation = jobLocation(payload);
+        // The AI's second round on a form that isn't a job's asks what the fill did: its open questions alone (aiScope).
+        if (payload.anyForm) context.asking = 'any';
+        const page = JTF.flow.analyze(scanned, { applicationHosts: payload.applicationHosts });
+        if (!payload.anyForm) aiScope(scanned, page, payload.settings);
+        const formKind = context.formKind || (context.jobContext ? 'job' : 'general');
+        return {
+          formKind,
+          anyForm: context.asking === 'any',
+          items: await pendingQuestions(
+            payload.profile,
+            context,
+            { peek: !!payload.ai, settings: payload.settings },
+            scanned,
+          ),
+        };
+      }),
+    ),
+    problems: serial(inPlace(problems)),
     sweep: serial(sweep),
     hold,
     release() {
@@ -3486,6 +3757,7 @@
     /** Put back what every fill and AI answer changed since the last Undo, once the one under way has finished. */
     undo: serial(async () => {
       state.filling = true;
+      keeper.clear();
       try {
         const n = await JTF.fill.undo(state.history);
         state.pending.clear();
