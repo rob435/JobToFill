@@ -11,6 +11,9 @@ import { GREENHOUSE_FORM_HOST, PROFILE, checked, launch, selectedText, until, va
 const ESSAY = (n) =>
   `I want to join Acme Capital’s Rates desk because the work is building pricing and risk tools in Python that traders use every day. I built a reconciliation tool in Python that checks ${n} trades a night, and explaining breaks to traders is how I learnt that a tool is only useful when people trust it.`;
 
+// The candidate's own words (their notes) the essay rests on, quoted as the prompt asks.
+const TOLD = 'Built a reconciliation tool in Python that checks 40,000 trades a night';
+
 /** An answer to an open question of a follow-up form, from the candidate's notes (the first few words of it kept). */
 const FOLLOW_UP = (question) =>
   `${question.split(' ').slice(0, 3).join(' ')}: I built a reconciliation tool in Python that checks 40,000 trades a night, and explaining breaks to traders taught me to trace each mismatch to its source.`;
@@ -58,7 +61,7 @@ function mockAi() {
       else if (/answer job application form questions/.test(system)) {
         if (/^Some answers need fixing/.test(last)) {
           const id = last.match(/^- ([^:]+):/m)[1];
-          reply = { answers: [{ id, answer: ESSAY('40,000'), basis: 'material' }] };
+          reply = { answers: [{ id, evidence: [TOLD], answer: ESSAY('40,000'), basis: 'material' }] };
         } else {
           const questions = JSON.parse(last.slice(last.indexOf('QUESTIONS:') + 'QUESTIONS:'.length));
           reply = {
@@ -68,7 +71,8 @@ function mockAi() {
               // Addepar's follow-up questionnaire (its SQL question names Python too), and a society's "Why join?".
               if (/portfolio data|messy|AI tooling|using SQL|join the society/i.test(q.question))
                 return { id: q.id, answer: FOLLOW_UP(q.question), basis: 'material' };
-              if (/^why/i.test(q.question)) return { id: q.id, answer: ESSAY('90,000'), basis: 'material' };
+              if (/^why/i.test(q.question))
+                return { id: q.id, evidence: [TOLD], answer: ESSAY('90,000'), basis: 'material' };
               if (/python/i.test(q.question)) return { id: q.id, answer: 'Yes', basis: 'material' };
               if (/product/i.test(q.question)) return { id: q.id, answer: 'Rates and inflation', basis: 'posting' };
               if (/hear about/i.test(q.question)) return { id: q.id, answer: 'Online job board', basis: 'material' };
@@ -233,6 +237,7 @@ test('the popup shows the AI step as it runs, then what it answered and what it 
   assert.match(text, /AI answered 4 questions/);
   assert.match(text, /Do you have practical Python experience\?/);
   assert.match(text, /Rates and inflation/);
+  assert.ok(text.includes(`from your material: “${TOLD}”`), text);
   // The socio-economic question is a profile answer now (from the household earner's job), left blank here.
   assert.match(text, /1 question left for you/);
   assert.match(text, /convicted/);

@@ -330,6 +330,14 @@ async function answerWithAi() {
   else if (r) renderAi(r);
 }
 
+/** The words of the person's own an answer rests on, two at most, so they can see why it says what it says; '' for none. */
+const yours = (evidence) =>
+  (evidence || [])
+    .filter((e) => e.from === 'material')
+    .slice(0, 2)
+    .map((e) => `“${e.quote.length > 110 ? `${e.quote.slice(0, 109).trimEnd()}…` : e.quote}”`)
+    .join(' · ');
+
 /** The AI step's card: progress while it runs, then what it answered and what it left for you. */
 function renderAi(run) {
   const box = $('#ai');
@@ -419,6 +427,9 @@ function renderAi(run) {
               el('div', { className: 'ai-a', textContent: Array.isArray(i.value) ? i.value.join('; ') : i.value }),
               i.warnings && i.warnings.length
                 ? el('div', { className: 'ai-warn', textContent: i.warnings.join(' · ') })
+                : null,
+              yours(i.evidence)
+                ? el('div', { className: 'ai-note', textContent: `from your material: ${yours(i.evidence)}` })
                 : null,
               i.reused
                 ? el('div', { className: 'ai-note', textContent: 'written earlier for this application' })
