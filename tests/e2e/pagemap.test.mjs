@@ -60,7 +60,7 @@ const collected = async (page) =>
 const refsIn = (text, kind) =>
   text
     .split('\n')
-    .map((l) => (l.match(/^\s*([fbi]\d+) /) || [])[1])
+    .map((l) => (l.match(/^\s*([fbix]\d+) /) || [])[1])
     .filter((ref) => ref && ref[0] === kind);
 const line = (text, ref) => text.split('\n').find((l) => l.trim().startsWith(ref + ' '));
 const byQuestion = (map, q) => map.fields.find((f) => f.question === q);
@@ -327,7 +327,7 @@ test('widget libraries are named and counted', async () => {
   await jquery.close();
 });
 
-test('steps, alerts, dialogs and cookie banners; navigation collapsed; nothing hidden on the map', async () => {
+test('steps, alerts, dialogs and cookie banners; navigation collapsed; hidden text left out, hidden boxes apart', async () => {
   const page = await h.open('pagemap.html');
   const { map, text } = await pageMap(page);
   assert.deepEqual(map.progress, { frame: 0, step: 2, total: 4, label: 'Education' });
@@ -368,6 +368,8 @@ test('steps, alerts, dialogs and cookie banners; navigation collapsed; nothing h
     [
       `PAGE "Apply – Northbridge Capital" ${h.url('pagemap.html')}  lang=en-GB`,
       'FIELDS 3 (1 required, 0 filled, 1 invalid)  ACTIONS 6  FOCUS f1',
+      'CONTROLS 5: 3 fields, 1 hidden (the page doesn’t say what shows it), 1 decoy; ' +
+        '1 value the page keeps for itself (token)',
       'PROGRESS step 2 of 4 "Education"',
       'ALERT "Please fix the 1 error below."',
       'OVERLAY cookie banner',
@@ -400,6 +402,10 @@ test('steps, alerts, dialogs and cookie banners; navigation collapsed; nothing h
       '[dialog "Before you continue"]',
       '  "Your answers are saved as you go."',
       '  b6 button "Close" (close)',
+      'HIDDEN 1',
+      '  x1 text "Hidden field" (hidden)',
+      'LEFT ALONE 1',
+      '  x2 text "Leave this empty" (decoy: there to catch robots, never filled)',
     ].join('\n'),
   );
   assert.equal(map.fields.length, await collected(page));
@@ -410,8 +416,6 @@ test('steps, alerts, dialogs and cookie banners; navigation collapsed; nothing h
     'Screen-reader-only',
     'Parked off-screen',
     'Hidden link',
-    'Hidden field',
-    'Leave this empty',
     'tok-123',
     'Lovelace_CV',
   ])

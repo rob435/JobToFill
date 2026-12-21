@@ -246,6 +246,76 @@ test('web components: open shadow roots are kept as declarative shadow DOM, valu
   await Promise.all([view.close(), page.close()]);
 });
 
+test('sealed components and what a page hides: in the copy and on the map, without the person', async () => {
+  const page = await h.open('controls.html?snapshot');
+  await h.fill(page);
+  // What a page keeps out of sight can name the person too: a follow-up, its options, a value it sends by itself.
+  await page.evaluate(() => {
+    document.querySelector('label[for=visa-type]').textContent = 'Which visa does Ada Lovelace hold?';
+    document.querySelector('label[for=notice-other]').textContent = 'Your notice (we have ada@example.com)';
+    document.querySelector('label[for=hp1]').textContent = 'Call (415) 555-0100';
+    document.querySelector('#hp1').value = 'typed 94105';
+    document.querySelector('#visa-type').value = 'I love engines';
+    document.querySelector('label[for=visa-yes]').textContent = 'Yes, Ada';
+    document.querySelector('#refs-head').textContent = 'Referees of Ada Lovelace';
+    document.querySelector('input[name=job_id]').name = 'applicant[ada@example.com]';
+    const list = document.createElement('div');
+    list.hidden = true;
+    list.innerHTML =
+      '<label for="who">Apply as</label><select id="who"><option>Ada Lovelace</option><option>A guest</option></select>';
+    document.querySelector('#application').append(list);
+  });
+  const html = await snapshot(page);
+  assertNoPersonalData(html);
+  assert.equal(html.match(/<!--closed on the page-->/g).length, 2, 'both sealed boxes, one inside another component');
+  const view = await open(html, 'controls.html');
+  assert.deepEqual(
+    await view.$eval('sealed-input', (el) => {
+      const input = el.shadowRoot.querySelector('input');
+      return [el.shadowRoot.querySelector('label').textContent, input.value, input.hasAttribute('data-jtf-had-value')];
+    }),
+    ['LinkedIn profile', '', true],
+  );
+  const t = await trace(view);
+  assert.match(t.pageMap, /\nCONTROLS 39: 8 fields, 4 hidden until you answer something, /);
+  assert.match(
+    t.pageMap,
+    / {2}x\d+ text "Which visa does \[first name\] \[last name\] hold\?" \(hidden until f5 is "Yes, \[first name\]"\)\n/,
+  );
+  assert.match(t.pageMap, /"Your notice \(we have \[email\]\)"/);
+  assert.match(t.pageMap, /in the closed section "Referees of \[first name\] \[last name\]"/);
+  assert.match(t.pageMap, /"Apply as" \[\[first name\] \[last name\] \| A guest\] \(hidden\)/);
+  assert.match(t.pageMap, /"Call \[phone\]" \(decoy/);
+  // The structure as well as the text, in the map this browser shows too: what they hold is on neither.
+  for (const values of ['redacted', 'state']) {
+    const { map, text } = await h.handler('jtf:pagemap', page, { values });
+    assert.ok(!/typed 94105|I love engines|secret-token/.test(JSON.stringify(map) + text), values);
+    if (values === 'redacted') assertNoPersonalData(JSON.stringify(map) + text);
+  }
+  await Promise.all([view.close(), page.close()]);
+});
+
+test('what is typed in an editor’s own frame stays out', async () => {
+  const page = await h.open('editor-frames.html?snapshot');
+  await h.fill(page);
+  await page.evaluate(() => {
+    document.querySelector('#hobbies_ifr').contentDocument.body.innerHTML = '<p>I love engines</p>';
+    document.querySelector('#old_rte').contentDocument.body.innerHTML = '<div>Ada Lovelace, I love engines</div>';
+    document.querySelector('.ck-content').innerHTML = '<p>I love engines</p>';
+  });
+  const html = await snapshot(page);
+  assertNoPersonalData(html);
+  assert.doesNotMatch(html, /I would love to join/);
+  assert.match(html, /What do you do outside work\?/);
+  // The editor's page is the field: what is typed in it is no text of the page, in the map this browser shows either.
+  for (const values of ['redacted', 'state']) {
+    const { map, text } = await h.handler('jtf:pagemap', page, { values });
+    assert.doesNotMatch(JSON.stringify(map) + text, /I would love to join|I love engines/, values);
+    if (values === 'redacted') assertNoPersonalData(JSON.stringify(map) + text);
+  }
+  await page.close();
+});
+
 test('a form in a cross-origin frame comes after the page, in a template named after the frame', async () => {
   const page = await h.open('embed.html');
   await frameWith(page, '127.0.0.1', '#first_name');

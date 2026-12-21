@@ -627,3 +627,111 @@ test('separate radio pairs inside a section and a checklist next to a single che
     restore();
   }
 });
+
+/** What collect() makes of a page: its fields' questions, and every other control's id with why it is none. */
+function scan(html) {
+  const { win, document, restore } = makeDoc(html);
+  // What is inside a hidden box is hidden with it, as in a browser.
+  win.Element.prototype.checkVisibility = function () {
+    return !this.closest('[hidden]');
+  };
+  try {
+    const rest = [];
+    const fields = dom.collect(document, { rest });
+    return { fields, rest, why: Object.fromEntries(rest.map((r) => [r.el.id, r.why])) };
+  } finally {
+    delete win.Element.prototype.checkVisibility;
+    restore();
+  }
+}
+
+test('honeypots: a box whose label is an order to leave it, or named a trap, is never a field, however it shows', () => {
+  const box = (label, name = 'x') => scan(`<form><label for="b">${label}</label><input id="b" name="${name}"></form>`);
+  for (const label of [
+    'Leave this field blank',
+    'Please leave this field blank',
+    'Leave this empty',
+    'If you are human, leave this field blank.',
+    'If you are a real person, please don’t fill this in',
+    'This field is for validation purposes and should be left unchanged.',
+    'Do not fill this in',
+    'Don’t fill this out if you’re human:',
+    'Enter website. This input is for robots only, do not enter if you’re human.',
+    'Please do not fill in this field',
+  ])
+    assert.equal(box(label).why.b, 'trap', label);
+  for (const name of ['honeypot', 'honey-pot', 'bot-field', 'form[bot_trap]', 'spam-field'])
+    assert.equal(box('Website', name).why.b, 'trap', name);
+  // Questions that only sound like one.
+  for (const [label, name] of [
+    ['Middle name (leave blank if you have none)', 'middle'],
+    ['Dates of any leave you have booked', 'leave'],
+    ['Home phone', 'hp_phone'],
+    ['Have you built robots only for fun, or for work too?', 'robots'],
+    ['What would you do if a field were left blank in the data?', 'q1'],
+    ['Are you a human being who loves markets?', 'q2'],
+    ['How many bots have you deployed?', 'bots_built'],
+  ])
+    assert.equal(box(label, name).fields.length, 1, label);
+});
+
+test('hidden follow-ups: the field that shows them says which answer does, as `reveals`', () => {
+  const radios = (extra = '') =>
+    `<fieldset><legend>Do you need a visa?</legend>
+      <input type="radio" id="y" name="visa" value="y" ${extra}><label for="y">Yes</label>
+      <input type="radio" id="n" name="visa" value="n"><label for="n">No</label></fieldset>`;
+  const more = '<label for="m">Which visa?</label><input id="m"><label for="d">Until when?</label><input id="d">';
+  const reveals = (html) => scan(`<form>${html}</form>`).fields[0].desc.reveals;
+  assert.deepEqual(reveals(`${radios('aria-controls="more"')}<div id="more" hidden>${more}</div>`), [
+    { answer: 'Yes', count: 2 },
+  ]);
+  assert.deepEqual(reveals(`${radios('data-target="#more"')}<div id="more" hidden>${more}</div>`), [
+    { answer: 'Yes', count: 2 },
+  ]);
+  assert.deepEqual(
+    reveals(`${radios()}<div hidden data-depends-on="visa" data-depends-value="n">${more}</div>`),
+    [{ answer: 'No', count: 2 }],
+    'by the value the page waits for',
+  );
+  assert.deepEqual(
+    reveals(
+      `${radios()}<div hidden><label for="m">If yes, please give details</label><textarea id="m"></textarea></div>`,
+    ),
+    [{ answer: 'Yes', count: 1 }],
+    'by its own words, straight after the question',
+  );
+  assert.equal(reveals(`${radios()}<div hidden>${more}</div>`), undefined, 'nothing says so: nothing is claimed');
+  // Switched off as well, so the form doesn't send it: it waits on the same answer.
+  assert.deepEqual(
+    reveals(
+      `${radios('aria-controls="more"')}<div id="more" hidden><label for="m">Which?</label><input id="m" disabled></div>`,
+    ),
+    [{ answer: 'Yes', count: 1 }],
+  );
+});
+
+test('a control that is no field says why', () => {
+  const { why, fields } = scan(`
+    <nav><input id="find" name="q" placeholder="Search"></nav>
+    <form>
+      <label for="a">Name</label><input id="a">
+      <label for="off">Staff number</label><input id="off" disabled>
+      <label for="ro">Job reference</label><input id="ro" readonly value="1">
+      <label for="gone">Later</label><input id="gone" hidden>
+      <label for="t">Best time to call</label><input id="t" type="time">
+      <div inert><label for="i">Behind</label><input id="i"></div>
+    </form>`);
+  assert.equal(fields.length, 1);
+  assert.deepEqual(why, { find: 'chrome', off: 'disabled', ro: 'readonly', gone: 'hidden', t: 'none', i: 'inert' });
+});
+
+test('an upload whose own label names the document keeps it, over a numbered section’s legend (Pinpoint)', () => {
+  const upload = (legend, label) =>
+    scan(
+      `<form><fieldset><legend>${legend}</legend><label for="cv">${label}</label><input id="cv" type="file"></fieldset></form>`,
+    ).fields[0].desc;
+  const question = (d) => JTF.matcher.questionText(d);
+  assert.equal(question(upload('2. Profile', 'Attach Résumé / CV')), 'Attach Résumé / CV');
+  assert.equal(question(upload('Cover letter', 'Attach')), 'Cover letter');
+  assert.equal(question(upload('Résumé', 'Attach CV or cover letter')), 'Résumé', 'a legend that names it too');
+});

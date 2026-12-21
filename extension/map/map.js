@@ -1,9 +1,10 @@
 /*
  * JobToFill — the page map viewer: the page in a tab (?tab=<id>) the way JobToFill and the AI see it (lib/pagemap.js),
  * opened from the popup's Page map. Every field with its ref, question, options, state and what the rules take it
- * for; a click on its line shows it on the page. Shown as it is in this browser (values 'state': what is picked, never
- * what is typed); Copy and Save hand over the redacted map (values 'redacted': your details as placeholders), as a
- * snapshot carries it. The page's text is the page's: it only ever goes in as text, never as markup.
+ * for, and every other control with why the fill leaves it; a click on its line shows it on the page. Shown as it is
+ * in this browser (values 'state': what is picked, never what is typed); Copy and Save hand over the redacted map
+ * (values 'redacted': your details as placeholders), as a snapshot carries it. The page's text is the page's: it only
+ * ever goes in as text, never as markup.
  */
 import { $, api, download, el, plural, requestSiteAccess } from '../ui/common.js';
 
@@ -23,8 +24,9 @@ const HEADER =
   'JobToFill page map: this web page as text, the way the JobToFill extension sees it. f1, f2… are its fields, each ' +
   'with its question, options, what is picked (never what is typed) and → what JobToFill takes it for, then ✓ when ' +
   'it has the answer, ✗ no value when it hasn’t, ✗ no match when no available option fits, or (none: for AI) ' +
-  'when no rule knows the question. b1… are buttons ' +
-  'and i1… frames. Personal details are replaced with placeholders such as [first name].';
+  'when no rule knows the question. x1… are the other controls, each with why a fill leaves it alone: hidden for ' +
+  'now, a decoy for robots, the site’s own. b1… are buttons and i1… frames. Personal details are replaced with ' +
+  'placeholders such as [first name].';
 const NEEDS_ACCESS = /access to this site/i;
 
 const state = {
@@ -43,8 +45,11 @@ const send = (message) => api.runtime.sendMessage({ tabId, ...message });
 
 /* ------------------------------------------------------------ the lines */
 
-const HEAD = /^(PAGE|FIELDS|PROGRESS|ALERT|OVERLAY) /;
-const KINDS = { f: 'field', b: 'action', i: 'iframe' };
+const HEAD = /^(PAGE|FIELDS|CONTROLS|PROGRESS|ALERT|OVERLAY) /;
+const KINDS = { f: 'field', b: 'action', i: 'iframe', x: 'other' };
+
+/** Everything on a map with a ref: fields, buttons, frames and the controls a fill leaves alone. */
+const refsOf = (map) => new Map([...map.fields, ...map.actions, ...map.iframes, ...map.others].map((x) => [x.ref, x]));
 
 /** What a field still needs: an answer the profile lacks, one for the AI, a fix, or a required one that's empty. */
 const needs = (f) =>
@@ -52,17 +57,17 @@ const needs = (f) =>
 
 /**
  * The text map as lines: depth (two spaces a level), kind (meta, heading, landmark, text, field, action, iframe,
- * frame, note) and, for a field, button or frame, its ref and its entry in the map.
+ * other, apart (what isn't in sight), frame, note) and, for one with a ref, that and its entry in the map.
  */
 function parse(text, map) {
-  const items = new Map([...map.fields, ...map.actions, ...map.iframes].map((x) => [x.ref, x]));
+  const items = refsOf(map);
   let head = true;
   return String(text || '')
     .split('\n')
     .map((raw, index) => {
       const body = raw.replace(/^ +/, '');
       const depth = Math.floor((raw.length - body.length) / 2);
-      const ref = (body.match(/^([fbi]\d+) /) || [])[1];
+      const ref = (body.match(/^([fbix]\d+) /) || [])[1];
       let kind = 'text';
       if (head && depth === 0 && HEAD.test(body)) kind = body.startsWith('ALERT') ? 'meta alert' : 'meta';
       else {
@@ -71,6 +76,7 @@ function parse(text, map) {
         else if (/^#{1,6} /.test(body)) kind = 'heading';
         else if (body.startsWith('[')) kind = 'landmark';
         else if (/^FRAME \d+ /.test(body)) kind = 'frame';
+        else if (/^(HIDDEN|LEFT ALONE) \d+$/.test(body)) kind = 'apart';
         else if (body.startsWith('… ') || body.startsWith('(this page')) kind = 'note';
       }
       const item = ref && items.has(ref) ? items.get(ref) : null;
@@ -110,6 +116,8 @@ const MARKS = [
   [/\(answer withheld\)/, 'withheld'],
   [/\(AI answer\)/, 'ai'],
   [/INVALID|validity=\S+/, 'bad'],
+  [/\((?:hidden|decoy|the page’s own|CAPTCHA: yours|read-only|behind an open|greyed out|only you)\b[^)]*\)?/, 'why'],
+  [/shows \d+ more/, 'why'],
   [/fill=filled\b/, 'fill'],
   [/fill=.+?(?=\s*$| INVALID| validity=)/, 'fill-warn'],
   [/\[[^\]]*\]|\(\d+ options: .*?\)(?= |$)/, 'opts'],
@@ -142,7 +150,7 @@ function marked(text) {
 
 const STATUS_CLASS = { ok: 'ok', empty: 'empty', nomatch: 'empty', secret: 'secret', consent: 'aside', file: 'aside' };
 
-/** A ref's badge, coloured as the refs drawn on the page are: by what the rules make of a field, buttons, frames. */
+/** A ref's badge, coloured as the refs drawn on the page: by what the rules make of a field; buttons, frames, the rest. */
 function badge(line) {
   const status = line.kind === 'field' ? STATUS_CLASS[(line.item.rules || {}).status] || 'unknown' : line.kind;
   return el('span', { className: `ref ${status}`, textContent: line.ref });
@@ -250,6 +258,7 @@ function renderSummary(map) {
       : null,
   ];
   $('#counts').replaceChildren(...pills.filter(Boolean));
+  $('#tally').textContent = map.tally || '';
   $('#no-fields').hidden = fields > 0;
 }
 
@@ -272,7 +281,7 @@ function show(r, focusRef) {
   state.map = r.map;
   state.at = Date.now();
   state.lines = parse(r.text, r.map);
-  state.byRef = new Map([...r.map.fields, ...r.map.actions, ...r.map.iframes].map((x) => [x.ref, x]));
+  state.byRef = refsOf(r.map);
   for (const id of ['#problem', '#access', '#stale']) $(id).hidden = true;
   for (const id of ['#summary', '#legend', '#outline-card']) $(id).hidden = false;
   document.title = `Page map: ${r.map.title || r.map.host || 'page'} · JobToFill`;
@@ -289,7 +298,7 @@ function contextOf(shown, lines) {
     for (let j = i - 1; j >= 0 && !(heading && depth === 0); j--) {
       const l = lines[j];
       if (l.kind.startsWith('meta')) break;
-      if (!heading && l.kind === 'heading' && l.depth <= depth) {
+      if (!heading && (l.kind === 'heading' || l.kind === 'apart') && l.depth <= depth) {
         out.add(j);
         heading = true;
       }
@@ -428,6 +437,16 @@ async function load(opts = {}) {
   }
 }
 
+/** Why nothing of a control shows, and what would show it. */
+function unseen({ as, how, by = {} }) {
+  if (as === 'decoy') return 'it’s there to catch robots, and is never filled.';
+  if (how === 'answer') return `it opens once ${by.ref} is ${by.answer ? `“${by.answer}”` : 'answered'}.`;
+  if (how === 'again') return `it asks the same as ${by.ref}, for later (one more school, say).`;
+  if (how === 'tab') return `it’s under the tab “${by.text}”.`;
+  if (how === 'section') return `it’s in the closed section “${by.text}”.`;
+  return 'it may be in a closed section, a menu or another step.';
+}
+
 /** Show a line's field, button or frame on the page: its tab comes to the front, the element scrolls into view. */
 async function reveal(ref) {
   const item = state.byRef.get(ref);
@@ -443,11 +462,7 @@ async function reveal(ref) {
     return say(`Showed ${ref} on the page.`, 'ok');
   }
   if (r && r.reason === 'closed') return closed();
-  if (r && r.reason === 'hidden')
-    return say(
-      `${ref} is on the page, but nothing of it shows: it may be in a closed section, a menu or another step.`,
-      'warn',
-    );
+  if (r && r.reason === 'hidden') return say(`${ref} is on the page, but nothing of it shows: ${unseen(item)}`, 'warn');
   if (r && r.error) return say(r.error, 'error');
   say('');
   stale(`${ref} isn’t on the page any more: it has changed since this map was made.`);

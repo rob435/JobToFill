@@ -302,10 +302,12 @@
         out.push(ctx.headStart);
       }
       if (html && VOID.has(name)) return;
-      // An open shadow root, as declarative shadow DOM: the copy shows it when opened, as getHTML() writes it.
-      const shadow = el.shadowRoot;
-      if (shadow && shadow.mode !== 'closed') {
-        out.push('<template shadowrootmode="open">', adoptedStyles(shadow, ctx));
+      // A shadow root, as declarative shadow DOM: the copy shows it when opened, as getHTML() writes it. A closed one is
+      // written open, so the copy can be read, and says so.
+      const shadow = JTF.dom ? JTF.dom.shadowOf(el) : el.shadowRoot;
+      if (shadow) {
+        out.push('<template shadowrootmode="open">', shadow.mode === 'closed' ? '<!--closed on the page-->' : '');
+        out.push(adoptedStyles(shadow, ctx));
         serializeChildren(shadow.childNodes, ctx, out);
         out.push('</template>');
       }

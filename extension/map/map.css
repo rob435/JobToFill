@@ -8,6 +8,7 @@
   --ref-unknown: #4b5563;
   --ref-action: #1d4ed8;
   --ref-frame: #be185d;
+  --ref-other: #57534e;
   --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
@@ -310,6 +311,11 @@ body {
 .line.note {
   font-style: italic;
 }
+.line.apart {
+  margin-top: 6px;
+  font-weight: 700;
+  color: var(--muted);
+}
 .line.frame {
   margin-top: 6px;
   padding-top: 4px;
@@ -354,8 +360,13 @@ body {
   background: var(--ref-frame);
 }
 
+.ref.other {
+  background: var(--ref-other);
+}
+
 .tok-kind,
 .tok-opts,
+.tok-why,
 .tok-fill,
 .tok-intent,
 .tok-aside,

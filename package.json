@@ -26,6 +26,7 @@
     "firms": "node scripts/firms.mjs",
     "checks": "node scripts/firm-checks.mjs",
     "pagemap": "node scripts/pagemap.mjs",
+    "coverage": "node scripts/coverage.mjs",
     "bench": "node tests/bench/run.mjs",
     "eval": "node tests/eval/run.mjs",
     "eval:build": "node tests/eval/build.mjs",
