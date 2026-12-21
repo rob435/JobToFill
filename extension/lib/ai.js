@@ -412,6 +412,8 @@
     const doFetch = fetchImpl || root.fetch.bind(root);
     const cap = (PROVIDERS[c.provider] && PROVIDERS[c.provider].maxTokens) || 16000;
     const wire = WIRES[apiOf(c)];
+    // A message in parts ([{ text, cache }]) goes as one string.
+    messages = messages.map((m) => (Array.isArray(m.content) ? { ...m, content: JTF.util.textOf(m.content) } : m));
     const body = wire.request(c, { messages, json, temperature, maxTokens, reasoning, cap });
     const id = `${c.base} ${c.model}`;
     for (const k of refused.get(id) || []) delete body[k];
