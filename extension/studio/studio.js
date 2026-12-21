@@ -14,6 +14,8 @@ import {
   modelPicker,
   requestAiConsent,
   requestSiteAccess,
+  tell,
+  workspaceBox,
 } from '../ui/common.js';
 import { cvHeadline, cvReport } from '../ui/cvcheck.js';
 
@@ -207,6 +209,13 @@ function renderSetup(onDone) {
   const cfg = state.config;
   provider.value = cfg.provider || 'openrouter';
   $('#setup-base').value = cfg.baseUrl || '';
+  const workspace = workspaceBox({ name: 'setup-workspace', value: state.settings.ai.workspace });
+  $('#setup-workspace-field').replaceWith(workspace.field);
+  const keyNow = () => ai.cleanKey($('#setup-key').value) || (provider.value === cfg.provider ? cfg.apiKey : '');
+  const syncWorkspace = async () => {
+    const wanting = await workspace.sync(provider.value, keyNow());
+    $('#setup-key-note').textContent = wanting ? ai.workspaceNeeded('below') : '';
+  };
   // The provider's suggested models, with what each is good for; any other id it offers can be typed.
   const picker = modelPicker({
     name: 'setup-model',
@@ -214,7 +223,8 @@ function renderSetup(onDone) {
       ai.models({
         provider: id,
         baseUrl: $('#setup-base').value.trim(),
-        apiKey: $('#setup-key').value.trim() || (id === cfg.provider ? cfg.apiKey : ''),
+        apiKey: keyNow(),
+        workspace: workspace.value,
       }),
   });
   $('#setup-model-field').replaceChildren(el('span', { textContent: 'Model' }), ...picker.parts);
@@ -226,6 +236,7 @@ function renderSetup(onDone) {
     const link = $('#setup-key-link');
     link.href = p.keyUrl || '#';
     link.textContent = p.keyUrl ? p.keyUrl.replace(/^https:\/\//, '') : 'your provider';
+    syncWorkspace();
   };
   // Another provider's model and key don't carry over.
   provider.onchange = () => {
@@ -237,25 +248,30 @@ function renderSetup(onDone) {
     // Firefox's consent prompt only opens straight from the click.
     const consent = requestAiConsent();
     const status = $('#setup-status');
+    const say = (words, more) => tell(status, words, more);
+    if (!workspace.field.hidden && !workspace.check()) return workspace.focus();
     const next = {
       provider: provider.value,
       model: picker.value,
       baseUrl: $('#setup-base').value.trim(),
-      apiKey: $('#setup-key').value.trim() || (provider.value === cfg.provider ? cfg.apiKey : ''),
+      workspace: workspace.value,
+      apiKey: keyNow(),
     };
-    if (!(await consent)) {
-      status.textContent = 'JobToFill needs your permission to send this to the AI provider.';
-      return;
-    }
-    status.textContent = 'Testing…';
+    if (!(await consent)) return say('JobToFill needs your permission to send this to the AI provider.');
+    say('Testing…');
     try {
-      await ai.test(next);
+      // A busy provider can keep it waiting: then it says so.
+      await ai.test(next, { onProgress: (p) => p.stage === 'waiting' && say(ai.doing(next, p)) });
     } catch (err) {
-      status.textContent = err.message;
-      return;
+      if (err.code !== 'workspace') return say(err.message, err);
+      await syncWorkspace();
+      say('Not connected yet: see the workspace’s ID above.');
+      if (next.workspace) workspace.say(err.message);
+      return workspace.focus();
     }
-    await store.saveAiSettings({ provider: next.provider, model: next.model, baseUrl: next.baseUrl });
-    await store.setAiKey(next.apiKey, next.provider);
+    const { apiKey, ...chosen } = next;
+    await store.saveAiSettings(chosen);
+    await store.setAiKey(apiKey, next.provider);
     state.config = await store.aiConfig();
     status.textContent = 'Connected.';
     card.hidden = true;

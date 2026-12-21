@@ -75,11 +75,12 @@
     // this one is out of credit or down; backupKeys: keep the API keys in the backup file; fast: Claude's fast mode,
     // on the models that have one (twice the price); moved: { [provider or 'discover']: { provider, from, to, gone } },
     // the models a new generation took the place of (moveModels), for Settings to say so. Settings saved without it
-    // haven't been looked at yet.
+    // haven't been looked at yet. workspace: the ID of the one an Anthropic key for a whole organisation is used in.
     ai: {
       provider: 'openrouter',
       model: '',
       baseUrl: '',
+      workspace: '',
       models: {},
       fallback: true,
       backupKeys: true,
@@ -598,7 +599,10 @@
     await area().remove('aiKey');
   });
 
-  /** Change the AI settings: { provider, model, baseUrl, fallback, backupKeys, fast }; models are kept per provider. */
+  /**
+   * Change the AI settings: { provider, model, baseUrl, workspace, fallback, backupKeys, fast }; models are kept per
+   * provider.
+   */
   const saveAiSettings = exclusive(async function saveAiSettings(patch) {
     const settings = await getSettings();
     const prev = aiSettings(settings);
@@ -623,6 +627,12 @@
     return provider === ai.provider ? ai.model || '' : '';
   }
 
+  /** What goes with every request to a provider: Claude's fast mode (left out by ai.js for others) and workspace. */
+  const withEach = (ai) => (provider) => ({
+    ...(ai.fast === true ? { fast: true } : {}),
+    ...(provider === 'anthropic' && ai.workspace ? { workspace: ai.workspace } : {}),
+  });
+
   /**
    * The AI settings with the key, ready for JTF.ai. With fallback on, another provider you have a key for
    * comes along as `fallback`, for when the chosen one is out of credit, rate-limited or down.
@@ -630,19 +640,24 @@
   async function aiConfig() {
     const [settings, keys] = await Promise.all([getSettings(), getAiKeys()]);
     const ai = aiSettings(settings);
-    // Fast mode is Claude's, on some models: ai.js leaves it out for any other.
-    const fast = ai.fast === true ? { fast: true } : {};
+    const also = withEach(ai);
     const config = {
       provider: ai.provider,
       model: modelFor(ai, ai.provider),
       // The address is only for "Other" providers; Claude, OpenRouter and DeepSeek have their own.
       baseUrl: ai.provider === 'custom' ? ai.baseUrl || '' : '',
       apiKey: keys[ai.provider] || '',
-      ...fast,
+      ...also(ai.provider),
     };
     const other = ai.fallback !== false && FALLBACK_ORDER.find((id) => id !== ai.provider && keys[id]);
     if (other)
-      config.fallback = { provider: other, model: modelFor(ai, other), baseUrl: '', apiKey: keys[other], ...fast };
+      config.fallback = {
+        provider: other,
+        model: modelFor(ai, other),
+        baseUrl: '',
+        apiKey: keys[other],
+        ...also(other),
+      };
     return config;
   }
 
@@ -673,17 +688,23 @@
     const d = discoverAiSettings(settings);
     if (!d.provider || !keys[d.provider]) return { ...(await aiConfig()), source: 'settings', effort: d.effort };
     const ai = aiSettings(settings);
-    const fast = ai.fast === true ? { fast: true } : {};
+    const also = withEach(ai);
     const config = {
       provider: d.provider,
       model: d.model || modelFor(ai, d.provider),
       baseUrl: d.provider === 'custom' ? ai.baseUrl || '' : '',
       apiKey: keys[d.provider],
-      ...fast,
+      ...also(d.provider),
     };
     const other = ai.fallback !== false && FALLBACK_ORDER.find((id) => id !== d.provider && keys[id]);
     if (other)
-      config.fallback = { provider: other, model: modelFor(ai, other), baseUrl: '', apiKey: keys[other], ...fast };
+      config.fallback = {
+        provider: other,
+        model: modelFor(ai, other),
+        baseUrl: '',
+        apiKey: keys[other],
+        ...also(other),
+      };
     return { ...config, source: 'discover', effort: d.effort };
   }
 

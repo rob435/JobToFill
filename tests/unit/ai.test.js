@@ -1002,6 +1002,27 @@ test('ai: each kind of trouble has its code, says what to do, and says whether a
       false,
     ],
     [claude(''), 403, anthropic('forbidden', 'Request not allowed from your region'), 'key', /where you are/, false],
+    // Not the key: an organisation whose data settings turn requests from a browser away, whoever's key it is.
+    [
+      claude(''),
+      401,
+      anthropic(
+        'authentication_error',
+        'CORS requests are not allowed for this Organization because of custom retention settings.',
+      ),
+      'key',
+      /organisation doesn’t take requests from a browser.*another organisation/,
+      false,
+    ],
+    // The role of whoever made it, in the workspace asked for.
+    [
+      claude('', { workspace: 'wrkspc_01AbCdEfGhJkLmNpQrStUvWx' }),
+      403,
+      anthropic('permission_error', 'The account linked to this API key does not have permission for this endpoint.'),
+      'workspace',
+      /isn’t allowed to use the API in the workspace wrkspc_/,
+      false,
+    ],
     [
       claude(''),
       400,
@@ -1017,6 +1038,17 @@ test('ai: each kind of trouble has its code, says what to do, and says whether a
       anthropic('rate_limit_error', 'x', { error_code: 'enforced_spend_limit_reached' }),
       'credit',
       /spending limit/,
+      false,
+    ],
+    [
+      claude(''),
+      400,
+      anthropic(
+        'invalid_request_error',
+        'You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.',
+      ),
+      'credit',
+      /spending limit\. Raise it at platform\.claude\.com\/spending\/spend-limits, or wait until 1 January\./,
       false,
     ],
     [
@@ -1051,7 +1083,7 @@ test('ai: each kind of trouble has its code, says what to do, and says whether a
       403,
       { error: { code: 403, message: 'Key limit exceeded (monthly limit).' } },
       'credit',
-      /spending limit.*openrouter\.ai\/settings\/credits/,
+      /spending limit.*openrouter\.ai\/settings\/keys/,
       false,
     ],
     [
@@ -1201,6 +1233,18 @@ test('ai: another provider stands in when one is out of credit or down, not when
   assert.equal(r.text, 'ok');
   assert.equal(fetch.seen.length, 4);
 
+  // Neither can: each is said by its name, the chosen one's trouble first and its page the one to open.
+  fetch = scripted([
+    { status: 402, body: {} },
+    { status: 401, body: {} },
+  ]);
+  await assert.rejects(ai.chat(both, { messages: ask, fetch }), (err) => {
+    assert.match(err.message, /^Your OpenRouter account is out of credit.*DeepSeek, which stands in for it, couldn’t/);
+    assert.match(err.message, /DeepSeek rejected the API key/);
+    assert.equal(err.url, 'https://openrouter.ai/settings/credits');
+    return code('credit')(err);
+  });
+
   // A rejected key is the person's to fix: no stand-in hides it.
   fetch = scripted([{ status: 401, body: {} }, reply('ok')]);
   await assert.rejects(ai.chat(both, { messages: ask, fetch }), code('key'));
@@ -1252,6 +1296,81 @@ test('ai: a key is taken as it was pasted, and one in the wrong box is recognise
     ai.resolve({ provider: 'custom', baseUrl: 'https://x.example/v1/chat/completions' }).base,
     'https://x.example/v1',
   );
+});
+
+test('ai: an Anthropic key for a whole organisation: which workspace it’s for goes with every request', async () => {
+  const id = 'wrkspc_01AbCdEfGhJkLmNpQrStUvWx';
+  const org = (workspace) => claude('', { apiKey: 'sk-ant-api03-orgkey', ...(workspace ? { workspace } : {}) });
+  const WORKSPACES = 'https://platform.claude.com/settings/workspaces';
+  const said = async (config, options = { workspace: id }) => {
+    const api = claudeApi(undefined, options);
+    const err = await ai.test(config, { fetch: api }).catch((e) => e);
+    assert.equal(err.name, 'AIError', JSON.stringify(err));
+    assert.equal(err.code, 'workspace', err.message);
+    assert.equal(err.url, WORKSPACES);
+    assert.equal(err.retry, false);
+    assert.equal(api.seen.length, 1, 'asking again would get the same answer');
+    return err.message;
+  };
+  // Without it, today's 400: what's wrong, and the two ways to put it right.
+  assert.equal(
+    await said(org()),
+    'This key belongs to a whole organisation. Paste the workspace’s ID in Settings › Cover letters & AI, or make a key inside a workspace.',
+  );
+  // An ID of a workspace the key can't reach, or one copied wrongly.
+  assert.match(await said(org('wrkspc_01ZzZzZzZzZzZzZzZzZzZzZz')), /can’t use the workspace wrkspc_01Zz.*clear/);
+  assert.match(await said(org('wrkspc_1')), /isn’t a workspace’s ID/);
+  // The right one goes with every kind of request: the test, a letter, a search, the model list.
+  const api = claudeApi(undefined, { workspace: id });
+  assert.equal((await ai.test(org(` "${id}" `), { fetch: api })).ok, true);
+  await ai.chat(org(id), { messages: ask, fetch: api });
+  await ai.search(org(id), { messages: ask, fetch: api });
+  assert.ok((await ai.models(org(id), { fetch: api })).length);
+  assert.deepEqual([...new Set(api.seen.map((r) => r.headers['anthropic-workspace-id']))], [id]);
+  assert.equal(api.seen.length, 4);
+  // Nobody else is told it, and a key made inside a workspace needs none.
+  const inside = claudeApi();
+  await ai.chat(claude(''), { messages: ask, fetch: inside });
+  assert.equal('anthropic-workspace-id' in inside.seen[0].headers, false);
+  const other = scripted([reply('ok')]);
+  await ai.chat(router('', { workspace: id }), { messages: ask, fetch: other });
+  assert.equal('anthropic-workspace-id' in other.seen[0].headers, false);
+});
+
+test('ai: a workspace’s ID is taken as it was pasted, and anything else is caught before it’s sent', async () => {
+  const id = 'wrkspc_01AbCdEfGhJkLmNpQrStUvWx';
+  for (const pasted of [id, ` ${id}\n`, `"${id}"`, `anthropic-workspace-id: ${id}`, `\u200b${id},`])
+    assert.equal(ai.cleanWorkspace(pasted), id, JSON.stringify(pasted));
+  assert.equal(ai.cleanWorkspace(undefined), '');
+  assert.equal(ai.workspaceTrouble(id), '');
+  assert.equal(ai.workspaceTrouble(''), '');
+  assert.match(ai.workspaceTrouble('Default'), /starts with wrkspc_/);
+  assert.match(ai.workspaceTrouble('sk-ant-api03-x'), /starts with wrkspc_/);
+  assert.match(ai.problem(claude('', { workspace: 'Default' })), /starts with wrkspc_/);
+  assert.equal(ai.problem(claude('', { workspace: id })), null);
+  assert.equal(ai.problem(router('', { workspace: 'Default' })), null, 'Anthropic’s alone');
+});
+
+test('ai: Settings knows a key needs its workspace, whichever page found out, until it works', async () => {
+  const kept = {};
+  const area = {
+    get: async (k) => (k in kept ? { [k]: structuredClone(kept[k]) } : {}),
+    set: async (items) => void Object.assign(kept, structuredClone(items)),
+  };
+  const id = 'wrkspc_01AbCdEfGhJkLmNpQrStUvWx';
+  const org = claude('', { apiKey: 'sk-ant-api03-secretsecretWxYz' });
+  const api = claudeApi(undefined, { workspace: id });
+  await restarted(area)
+    .chat(org, { messages: ask, fetch: api })
+    .catch(() => {});
+  assert.doesNotMatch(JSON.stringify(kept), /secret/, 'never the key itself');
+  const settings = restarted(area);
+  assert.equal(await settings.needsWorkspace(org), true);
+  assert.equal(await settings.needsWorkspace({ ...org, apiKey: 'sk-ant-api03-another' }), false, 'that key, no other');
+  await settings.test({ ...org, workspace: id }, { fetch: api });
+  assert.equal(await settings.needsWorkspace(org), true, 'it works because of the ID: the key still needs one');
+  await settings.test(org, { fetch: claudeApi() });
+  assert.equal(await settings.needsWorkspace(org), false);
 });
 
 test('ai: Test connection makes the request the real ones make', async () => {

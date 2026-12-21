@@ -517,6 +517,16 @@ test('store: each AI provider keeps its own key and model; another key stands in
   assert.equal((await store.aiConfig()).fallback.model, 'claude-haiku-5-5', 'switching provider keeps it');
   await store.saveAiSettings({ fast: false });
   assert.equal('fast' in (await store.aiConfig()), false);
+
+  // The workspace an Anthropic key is used in goes with Claude, chosen or standing in, and with no other provider.
+  assert.equal('workspace' in (await store.aiConfig()).fallback, false, 'none unless it was given');
+  await store.saveAiSettings({ workspace: 'wrkspc_01Ab' });
+  config = await store.aiConfig();
+  assert.deepEqual(['workspace' in config, config.fallback.workspace], [false, 'wrkspc_01Ab']);
+  await store.saveDiscoverAi({ provider: 'anthropic' });
+  assert.equal((await store.discoverAiConfig()).workspace, 'wrkspc_01Ab', 'on Discover too');
+  await store.saveAiSettings({ provider: 'anthropic' });
+  assert.equal((await store.aiConfig()).workspace, 'wrkspc_01Ab');
 });
 
 test('store: a chosen letter follows its application across pages, not to other jobs', async () => {
