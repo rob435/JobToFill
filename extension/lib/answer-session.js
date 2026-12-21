@@ -220,6 +220,7 @@
                 value: a.value,
                 basis: a.basis,
                 warnings: a.warnings,
+                ...(a.evidence ? { evidence: a.evidence } : {}),
               };
             }),
           },
@@ -235,6 +236,7 @@
           value: a.value,
           basis: a.basis,
           warnings: a.warnings || [],
+          evidence: a.evidence || [],
           reused: !!a.reused,
           filled: status.get(a.id) === 'filled',
         })),

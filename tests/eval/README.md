@@ -4,6 +4,9 @@ Measures the two AI features on fixed data, so providers, models and prompt chan
 
 - **Answers**: `answers.answer()` on the questions a fill leaves empty on 40 live application forms (276 questions, each labelled by hand).
 - **Cover letters**: `letter.analyse()` then `letter.write()` on 12 postings from those forms.
+- **Probes** (`--suite probes`, never part of `all`): three made-up forms (26 questions) that ask what the real ones seldom do. Choices to work out from dates, right to work, year of study and a language's level, “Other” with its follow-up, instructions planted in a posting and in questions, and four “tell us about a time” questions that need four different stories.
+
+`CHANGES.md` says what the prompts changed last, why, and which runs would show it worked.
 
 It runs exactly what ships: the extension's own pipelines through its own chat client (`ai.js`), with the provider, model and key you give it. Nothing is re-implemented. The candidate is the live survey's fictional applicant (`SURVEY_PROFILE` and `SURVEY_CV` in `tests/live/profile.mjs`), answering as on 2 October 2026. The data files hold public job postings and form questions only; email addresses and phone numbers in them are removed.
 
@@ -23,6 +26,10 @@ AI_API_KEY=… node tests/eval/run.mjs --provider custom --base-url https://api.
 Each run writes `tests/eval/runs/<time>-<label or model>/` (not committed): `config.json`, `cassette.jsonl` (every call: messages, options with its effort and schema, reply, usage, time), `results.json` (every case and question, graded, and each call's effort, tokens, thinking tokens and cached tokens) and `summary.json`, then prints its scoreboard line.
 
 `--provider fake --model oracle` (or `null`) runs the harness on scripted replies: the oracle answers what the labels say should be answered and writes a letter that passes every check, so it must score full coverage, no violations and every letter passing; the null model must score nothing. A miss on the oracle is a question the extension withholds although its label says to answer it: one of the two is wrong (this is how the `disciplines`, accommodation-boilerplate and parents' education cases in `answers.withheld()` were found). If either doesn't, the harness is broken, not the model.
+
+`--brief` reads each form's job first (`letter.analyse()`) and gives the answers its brief, as the extension does once a letter has been written for that job.
+
+`node tests/eval/prefix.mjs <run>` says how much of a run's prompts repeats the start of an earlier one, and so could be read from a provider's cache.
 
 ## Replay
 
@@ -50,13 +57,14 @@ node tests/eval/scoreboard.mjs tests/eval/runs/<a> tests/eval/runs/<b> --split t
 | miss       | `answer` questions left empty, by why: withheld, dropped, invalid, omitted or the model's own skip                                 |
 | drop       | answers the pipeline threw away for failing its checks (invented numbers or tools, another employer's name)                        |
 | letters    | letters with no check errors left after the retries                                                                                |
+| quoted     | written answers (or a letter's paragraphs) that rest on quotes found in the candidate's words, and how many quotes weren't there   |
 | judge      | supported rate, then mean scores 1–5: answers the question / specificity / voice (letters add structure / fit)                     |
 | cached     | the part of the prompts' tokens read from the provider's cache (a tenth or a twentieth of the price)                               |
 | think      | the part of the replies' tokens the model thought with, where the provider says (billed as output)                                 |
 | cost       | `usage.cost` where the provider reports it (OpenRouter), else tokens × `prices.mjs`; `?` when unknown                              |
 | mean       | time per case                                                                                                                      |
 
-`results.json` has every question's answer, warnings and grade, and `summary.json` the wrong choices, warnings, numbers by question kind, case errors by kind (rate limits and timeouts are plumbing, not the model), and which models actually answered.
+`results.json` has every question's answer, warnings and grade, and `summary.json` the wrong choices, answers that tell the same story twice (`repeatedExamples`), letters that open with a formula (`formulaOpenings`), warnings, numbers by question kind, case errors by kind (rate limits and timeouts are plumbing, not the model), and which models actually answered.
 
 ## The judge
 

@@ -7,6 +7,8 @@
 //        [--concurrency 4] [--label name] [--judge] [--out dir]
 //   node tests/eval/run.mjs --replay <runDir> [--replay-loose] [--judge]   the recorded replies, no provider
 //   node tests/eval/run.mjs --provider fake --model oracle|null            scripted replies: a harness check
+//   --suite probes   three made-up forms that ask what the real ones seldom do (never part of "all")
+//   --brief          each form's job read by letter.analyse() first, as it is once a letter has been written for it
 //
 // Keys come from the environment: ANTHROPIC_API_KEY (Claude, and the judge), OPENROUTER_API_KEY, DEEPSEEK_API_KEY,
 // AI_API_KEY (custom).
@@ -77,8 +79,8 @@ async function fileHash(name) {
     .slice(0, 12);
 }
 
-/** Answer one form's leftover questions, as the extension does after a fill. */
-async function runAnswers(JTF, form, chat, signal) {
+/** Answer one form's leftover questions, as the extension does after a fill (brief: with the job read first). */
+async function runAnswers(JTF, form, chat, signal, { brief } = {}) {
   const { profile, kit, cvText } = candidate(JTF, form.kit);
   // As background.js gives it: the answer guidance in settings and the profile's extra details.
   const guidance = [kit.answerNotes, profile.extraDetails]
@@ -93,6 +95,7 @@ async function runAnswers(JTF, form, chat, signal) {
     description: form.description,
     companyNotes: form.companyNotes,
   };
+  if (brief) job.brief = await JTF.letter.analyse(chat, job, {}, { signal });
   const items = form.items.map(({ label, ...item }) => item);
   const out = await JTF.answers.answer(
     chat,
@@ -148,10 +151,10 @@ function callSummary(call, model) {
 /** Per-suite numbers for a set of rows: quality, cost and time, and the judge's grades. */
 export function summarise(rows) {
   const out = {};
-  for (const suite of SUITES) {
+  for (const suite of [...SUITES, 'probes']) {
     const of = rows.filter((r) => r.suite === suite);
     if (!of.length) continue;
-    const quality = suite === 'answers' ? grade.aggregateAnswers : grade.aggregateLetters;
+    const quality = suite === 'letters' ? grade.aggregateLetters : grade.aggregateAnswers;
     const judged = (list) => list.flatMap((r) => [r.judge, ...(r.questions || []).map((q) => q.judge)]).filter(Boolean);
     const numbers = (list) => ({
       ...quality(list),
@@ -180,18 +183,21 @@ export async function runEval(opts = {}) {
   const source = opts.replay ? JSON.parse(await readFile(path.join(opts.replay, 'config.json'), 'utf8')) : null;
   // A replay runs the recorded run's cases unless told otherwise (and judges only when asked to again).
   const recorded = source
-    ? Object.fromEntries(['suite', 'split', 'cases', 'reps', 'concurrency', 'label'].map((k) => [k, source[k]]))
+    ? Object.fromEntries(
+        ['suite', 'split', 'cases', 'reps', 'concurrency', 'label', 'brief'].map((k) => [k, source[k]]),
+      )
     : {};
   const o = { ...recorded, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)) };
   const suites = !o.suite || o.suite === 'all' ? SUITES : [o.suite];
-  if (suites.some((s) => !SUITES.includes(s))) throw new Error(`--suite is answers, letters or all, not “${o.suite}”.`);
+  if (suites.some((s) => ![...SUITES, 'probes'].includes(s)))
+    throw new Error(`--suite is answers, letters, all or probes, not “${o.suite}”.`);
   const split = o.split || 'all';
   const reps = Math.max(1, +o.reps || 1);
 
   let base = null;
   let model;
   let baseUrl = '';
-  const forms = (await loadData('answers')).forms;
+  const forms = [...(await loadData('answers')).forms, ...(await loadData('probes')).forms];
   if (source) model = source.model;
   else if (opts.chat) model = o.model || 'stand-in';
   else if (o.provider === 'fake') {
@@ -234,8 +240,13 @@ export async function runEval(opts = {}) {
     judge: !!o.judge,
     replayOf: opts.replay ? path.relative(process.cwd(), opts.replay) : null,
     loose: !!o.loose,
+    brief: !!o.brief,
     today: TODAY,
-    data: { answers: await fileHash('answers'), letters: await fileHash('letters') },
+    data: {
+      answers: await fileHash('answers'),
+      letters: await fileHash('letters'),
+      probes: await fileHash('probes'),
+    },
     started: new Date().toISOString(),
     node: process.version,
   };
@@ -270,8 +281,8 @@ export async function runEval(opts = {}) {
     const started = performance.now();
     const row = { suite: t.suite, id: t.id, rep: t.rep, split: t.split, company: t.data.company, title: t.data.title };
     try {
-      const run = t.suite === 'answers' ? runAnswers : runLetter;
-      Object.assign(row, await run(JTF, t.data, ask, opts.signal));
+      const run = t.suite === 'letters' ? runLetter : runAnswers;
+      Object.assign(row, await run(JTF, t.data, ask, opts.signal, { brief: o.brief }));
       row.error = null;
     } catch (err) {
       row.error = `${err.name || 'Error'}: ${err.message || err}`;
@@ -388,6 +399,7 @@ async function main() {
     reps: args.reps,
     concurrency: args.concurrency,
     label: args.label && args.label !== true ? args.label : undefined,
+    brief: args.brief ? true : undefined,
     provider: args.provider,
     model: args.model && args.model !== true ? args.model : undefined,
     baseUrl: args['base-url'],

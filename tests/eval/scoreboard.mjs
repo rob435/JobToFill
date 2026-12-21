@@ -13,6 +13,9 @@ const num = (x) => (x == null ? '-' : String(x));
 const share = (part, whole) => (whole ? pct(part / whole) : '-');
 const money = (x, unpriced) => (x == null ? '?' : `$${x < 0.1 ? x.toFixed(4) : x.toFixed(2)}${unpriced ? '+?' : ''}`);
 
+/** How much of the writing rests on quotes from the candidate's material, and how many quotes weren't there. */
+const quotedText = (rate, unfound) => (rate == null ? '-' : `${pct(rate)}${unfound ? ` (${unfound} not found)` : ''}`);
+
 function judgeText(j) {
   if (!j) return '-';
   const scores = [j.answersQuestion, j.specificity, j.voice, j.structure, j.fit]
@@ -31,7 +34,7 @@ export function scoreboardRows(runs, { split } = {}) {
     for (const [suite, all] of Object.entries(summary.suites || {})) {
       const s = split && split !== run.split ? all.bySplit && all.bySplit[split] : all;
       if (!s) continue;
-      const answers = suite === 'answers';
+      const answers = suite !== 'letters';
       const cost = s.cost || {};
       const { input = 0, cacheRead = 0, cacheWrite = 0, output = 0, thinking = 0 } = cost.tokens || {};
       rows.push({
@@ -46,6 +49,7 @@ export function scoreboardRows(runs, { split } = {}) {
         misses: answers ? num(s.misses) : '-',
         dropped: answers ? num(s.dropped) : '-',
         pass: answers ? '-' : pct(s.passRate),
+        quoted: quotedText(answers ? s.evidencedRate : s.meanEvidenced, s.unfoundQuotes),
         judge: judgeText(s.judge),
         cached: share(cacheRead, input + cacheRead + cacheWrite),
         thinking: share(thinking, output),
@@ -69,6 +73,7 @@ const COLUMNS = [
   ['misses', 'miss'],
   ['dropped', 'drop'],
   ['pass', 'letters'],
+  ['quoted', 'quoted'],
   ['judge', 'judge sup q/spec/voice[/struct/fit]'],
   ['cached', 'cached'],
   ['thinking', 'think'],

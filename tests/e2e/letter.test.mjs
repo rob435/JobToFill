@@ -143,9 +143,9 @@ test('studio: finds the job, writes a checked letter, attaches it and a tailored
   assert.equal(letterCalls.length, 2);
   assert.match(letterCalls[1].json.messages.at(-1).content, /90000/);
   assert.equal(ai.calls[0].auth, 'Bearer test-key');
-  const cvSent = letterCalls[0].json.messages[1].content;
-  assert.match(cvSent, /checks 40,000 trades a night/, 'the CV text was read from the PDF and sent');
-  assert.match(cvSent, /Reconcile trades and positions every day/, 'and so was the job description');
+  const [about, asked] = letterCalls[0].json.messages.map((m) => m.content);
+  assert.match(about, /checks 40,000 trades a night/, 'the CV text was read from the PDF and sent');
+  assert.match(asked, /Reconcile trades and positions every day/, 'and so was the job description');
 
   const body = await call(() => document.querySelector('#body').value);
   assert.match(body, /checks 40,000 trades a night/);
@@ -358,7 +358,7 @@ test('studio: a posting that says little is written for anyway, with the employe
       /MORE ABOUT THE JOB[\s\S]*Our internships put students in a deal team/,
     );
     const letter = mine.find((c) => /write job application cover letters/.test(c.json.messages[0].content));
-    assert.match(letter.json.messages[0].content, /use only what the JOB POSTING and MORE ABOUT THE JOB say/);
+    assert.match(letter.json.messages[0].content, /use only what <job_posting> and <more_about_the_job> say/);
     assert.match(letter.json.messages[1].content, /MORE ABOUT THE JOB/);
   } finally {
     ai.judge.posting = true;

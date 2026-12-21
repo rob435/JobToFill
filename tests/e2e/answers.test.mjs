@@ -11,6 +11,9 @@ import { GREENHOUSE_FORM_HOST, PROFILE, checked, launch, selectedText, until, va
 const ESSAY = (n) =>
   `I want to join Acme Capital’s Rates desk because the work is building pricing and risk tools in Python that traders use every day. I built a reconciliation tool in Python that checks ${n} trades a night, and explaining breaks to traders is how I learnt that a tool is only useful when people trust it.`;
 
+// The candidate's own words (their notes) the essay rests on, quoted as the prompt asks.
+const TOLD = 'Built a reconciliation tool in Python that checks 40,000 trades a night';
+
 /** An answer to an open question of a follow-up form, from the candidate's notes (the first few words of it kept). */
 const FOLLOW_UP = (question) =>
   `${question.split(' ').slice(0, 3).join(' ')}: I built a reconciliation tool in Python that checks 40,000 trades a night, and explaining breaks to traders taught me to trace each mismatch to its source.`;
@@ -21,7 +24,7 @@ const FOLLOW_UP = (question) =>
  */
 function sensitive(q, system) {
   const may = (re) => re.test(system);
-  if (/sexual orientation/i.test(q.question) && may(/EQUAL-OPPORTUNITY ANSWERS/))
+  if (/sexual orientation/i.test(q.question) && may(/<equal_opportunity_answers>/))
     return { id: q.id, answer: 'I don’t wish to answer' };
   if (/government official|convicted/i.test(q.question) && may(/nothing to declare/)) return { id: q.id, answer: 'No' };
   if (/adjustments/i.test(q.question) && may(/no adjustments or accommodations needed/))
@@ -58,7 +61,7 @@ function mockAi() {
       else if (/answer job application form questions/.test(system)) {
         if (/^Some answers need fixing/.test(last)) {
           const id = last.match(/^- ([^:]+):/m)[1];
-          reply = { answers: [{ id, answer: ESSAY('40,000'), basis: 'material' }] };
+          reply = { answers: [{ id, evidence: [TOLD], answer: ESSAY('40,000'), basis: 'material' }] };
         } else {
           const questions = JSON.parse(last.slice(last.indexOf('QUESTIONS:') + 'QUESTIONS:'.length));
           reply = {
@@ -68,7 +71,8 @@ function mockAi() {
               // Addepar's follow-up questionnaire (its SQL question names Python too), and a society's "Why join?".
               if (/portfolio data|messy|AI tooling|using SQL|join the society/i.test(q.question))
                 return { id: q.id, answer: FOLLOW_UP(q.question), basis: 'material' };
-              if (/^why/i.test(q.question)) return { id: q.id, answer: ESSAY('90,000'), basis: 'material' };
+              if (/^why/i.test(q.question))
+                return { id: q.id, evidence: [TOLD], answer: ESSAY('90,000'), basis: 'material' };
               if (/python/i.test(q.question)) return { id: q.id, answer: 'Yes', basis: 'material' };
               if (/product/i.test(q.question)) return { id: q.id, answer: 'Rates and inflation', basis: 'posting' };
               if (/hear about/i.test(q.question)) return { id: q.id, answer: 'Online job board', basis: 'material' };
@@ -154,10 +158,11 @@ test('the questions a fill leaves empty are answered by the AI, checked, filled 
   assert.equal(await checked(page, '#privacy'), false);
   const left = r.ai.skipped.map((s) => s.question).join(' | ');
   assert.match(left, /convicted/, 'the legal question is listed as left for you');
-  // The job's description (JSON-LD on the page) went with the questions, and so did where the job was found.
+  // The job's description (JSON-LD on the page) went with the questions; where the job was found and the notes are the
+  // candidate's, and come first, the same for every call.
   assert.match(sent, /Rates desk makes markets in government bonds/);
-  assert.match(sent, /Where they found this job: Trackr/);
-  assert.match(sent, /I did not take the SAT/);
+  assert.match(answerCalls()[0].system, /Where they found this job: Trackr/);
+  assert.match(answerCalls()[0].system, /I did not take the SAT/);
   const fixes = answerCalls().filter((c) => /^Some answers need fixing/.test(c.last));
   assert.equal(fixes.length, 1);
   assert.match(fixes[0].last, /90000/);
@@ -232,6 +237,7 @@ test('the popup shows the AI step as it runs, then what it answered and what it 
   assert.match(text, /AI answered 4 questions/);
   assert.match(text, /Do you have practical Python experience\?/);
   assert.match(text, /Rates and inflation/);
+  assert.ok(text.includes(`from your material: “${TOLD}”`), text);
   // The socio-economic question is a profile answer now (from the household earner's job), left blank here.
   assert.match(text, /1 question left for you/);
   assert.match(text, /convicted/);
@@ -293,7 +299,7 @@ test('a recruiter’s follow-up questionnaire on Greenhouse (nothing on it a pro
   assert.match(sent, /"limit": "at most 150 words"/);
   assert.match(sent, /Employer: Addepar/);
   assert.match(sent, /Role: Data Engineering Intern/);
-  assert.match(sent, /JOB POSTING:[\s\S]*Enterprise Data Integration \(EDI\) team/);
+  assert.match(sent, /<job_posting>[\s\S]*Enterprise Data Integration \(EDI\) team/);
   // Said as what it is, never "No fillable fields found".
   const said = await h.bg((s) => globalThis.JTFBackground.summaryText(s), r);
   assert.doesNotMatch(said, /No fillable fields/);
@@ -327,7 +333,7 @@ test('another form’s open questions go to the AI only with “Answer open ques
       asked.join(' | '),
     );
     assert.ok(!asked.some((q) => /looking for/.test(q)), asked.join(' | '));
-    assert.doesNotMatch(calls.map((c) => c.last).join('\n'), /JOB POSTING/);
+    assert.doesNotMatch(calls.map((c) => c.last).join('\n'), /<job_posting>/);
     assert.equal(await value(page, 'input[name="q"]'), '');
     await page.close();
 
@@ -406,7 +412,7 @@ test('sensitive questions stay back until switched on; then each kind is answere
     assert.ok(!asked.some((q) => /Keep me updated/.test(q)));
     const sent = ai.calls
       .slice(from)
-      .map((c) => c.last)
+      .map((c) => `${c.system}\n${c.last}`)
       .join('\n');
     assert.doesNotMatch(sent, /1990/, 'never the date of birth');
     assert.match(sent, /"question": "Date of birth",\s*"answer": "\(not answered\)"/);
@@ -435,8 +441,8 @@ test('sensitive questions stay back until switched on; then each kind is answere
     asked = askedIn(ai.calls.slice(from));
     assert.ok(!asked.some((q) => /Keep me updated/.test(q)), 'an opt-in is never even asked');
     const calls = ai.calls.slice(from).filter((c) => /answer job application form questions/.test(c.system));
-    assert.match(calls[0].system, /Questions the candidate has asked you to answer too:/);
-    assert.match(calls[0].last, /EQUAL-OPPORTUNITY ANSWERS[^\n]*\nGender: Female/);
+    assert.match(calls[0].system, /\nQuestions the candidate has asked you to answer too\n/);
+    assert.match(calls[0].system, /\n<equal_opportunity_answers>\n[^\n]*\nGender: Female/);
     await page.close();
   } finally {
     await h.setSettings({ aiSensitive: NONE });
