@@ -1089,6 +1089,16 @@ test('ai: each kind of trouble has its code, says what to do, and says whether a
       false,
     ],
     [own('m'), 401, 'Unauthorized', 'key', /ai\.example rejected the API key/, false],
+    // An address without its "/v1", or with one too many: a page that isn't there, not a model that isn't.
+    [
+      own('m'),
+      404,
+      '<html><body>404 Not Found</body></html>',
+      'setup',
+      /nothing at ai\.example\/v1\/chat\/completions.*Check the API address/,
+      false,
+    ],
+    [own('m'), 404, { error: { message: 'The model `m` does not exist' } }, 'model', /doesn’t offer/, false],
   ];
   for (const [config, status, body, want, words, retry] of cases) {
     const why = `${status} ${JSON.stringify(body)}`;

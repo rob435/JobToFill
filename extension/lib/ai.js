@@ -395,7 +395,7 @@
 
   const SETTINGS = 'Settings › Cover letters & AI';
   const RETENTION_URL = 'https://platform.claude.com/data-controls/retention';
-  /** An address as people read it: "console.anthropic.com/settings/keys". */
+  /** An address as people read it: "platform.claude.com/settings/keys". */
   const plainUrl = (url) =>
     String(url || '')
       .replace(/^https?:\/\/(?:www\.)?/, '')
@@ -474,6 +474,12 @@
         { url: p.creditUrl },
       );
     if (code === 'refusal') return err(`${c.label} declined this request. Edit it or try another model.`);
+    // A typed address without its "/v1" finds a page that isn't there; a model that isn't is named.
+    if (code === 'model' && !PROVIDERS[c.provider]?.base && !/model/i.test(detail))
+      return err(
+        `There’s nothing at ${plainUrl(c.base)}${WIRES.openai.path}. Check the API address in ${SETTINGS}: most end in /v1.`,
+        { code: 'setup' },
+      );
     if (code === 'model')
       return err(`${c.label} doesn’t offer the model “${c.model}”. Pick another one in ${SETTINGS}.`);
     if (code === 'rate') return err(`${c.label} is rate-limiting requests. Try again in a minute.`, { retry: true });

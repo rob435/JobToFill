@@ -52,7 +52,7 @@ async function aiGroup() {
   });
   const keyLink = el('a', { target: '_blank', rel: 'noopener' });
   const where = el('span', {}, 'Get one at ', keyLink, '. ');
-  const saved = el('span');
+  const saved = el('span', { id: 'ai-keys-saved' });
   // A key that's plainly someone else's is said under its own box.
   const keyNote = el('small', { id: 'ai-key-note', className: 'error', attrs: { role: 'alert' } });
   const baseField = el('label', { className: 'field wide' }, el('span', { textContent: 'API address' }), base);

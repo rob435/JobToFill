@@ -36,8 +36,8 @@ function mockAi() {
   const calls = [];
   // Set `fail.status` to answer every request with that HTTP error instead.
   const fail = { status: 0 };
-  // Set `gate.letter` to a promise to hold the cover letter's reply until it settles.
-  const gate = { letter: null };
+  // Set `gate.letter` to a promise to hold the cover letter's reply until it settles, or `gate.half` to hold it half-way.
+  const gate = { letter: null, half: null };
   // Set `judge.posting` to false to have the model call the posting no job description.
   const judge = { posting: true };
   let drafts = 0;
@@ -71,7 +71,7 @@ function mockAi() {
         reply = { same: true, confidence: 0.9, reason: 'same title' };
       else if (/tailor a candidate’s CV/.test(system)) reply = CV;
       else reply = { ok: true };
-      send(res, json, reply);
+      send(res, json, reply, { half: /write job application cover letters/.test(system) && gate.half });
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, calls, fail, gate, judge })));
@@ -411,6 +411,38 @@ test('studio: a rejected key is explained, and Try again carries on once it work
   await apply.close();
 });
 
+test('studio: while the letter is written, a line says what the model is doing and how far it is', async () => {
+  let release;
+  ai.gate.half = new Promise((resolve) => (release = resolve));
+  // Streamed, as OpenRouter's replies are: the client knows it by its address.
+  const at = `http://127.0.0.1:${ai.server.address().port}`;
+  const use = (baseUrl) => h.bg((url) => globalThis.JTF.store.saveAiSettings({ baseUrl: url }), baseUrl);
+  await use(`${at}/openrouter.ai`);
+  const apply = await h.open('letters/apply.html?doing=now');
+  const studio = await h.extPage(`studio/studio.html?tab=${await h.tabId(apply)}`);
+  const line = () => studio.call(() => document.querySelector('#doing').textContent);
+  try {
+    await until(studio.call, () => !!document.querySelector('#previous'), null, 30000);
+    await studio.call(() =>
+      [...document.querySelectorAll('#previous button')].find((b) => b.textContent === 'Write a new one').click(),
+    );
+    await until(async () => /^mock is writing: [\d,]+ characters so far$/.test(await line()), null, null, 30000);
+    assert.equal(await studio.call(() => document.querySelector('#editor').hidden), true, 'half a letter is no letter');
+    release();
+    await until(studio.call, () => !document.querySelector('#editor').hidden, null, 30000);
+    assert.match(await studio.call(() => document.querySelector('#body').value), /40,000 trades/);
+    await until(async () => (await line()) === '', null, null, 5000);
+    const asked = ai.calls.filter((c) => /^\/openrouter/.test(c.path));
+    assert.ok(asked.length && asked.every((c) => c.json.stream), 'streamed');
+  } finally {
+    ai.gate.half = null;
+    release();
+    await use(`${at}/v1`);
+    await studio.close();
+    await apply.close();
+  }
+});
+
 test('studio: the CV can be tailored while the letter is still being written, and is saved with it', async () => {
   let release;
   ai.gate.letter = new Promise((resolve) => (release = resolve));
@@ -562,7 +594,7 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
           choices: Array.from(choice.options, (o) => o.textContent),
           typed: box.hidden ? null : box.value,
           note: box.closest('label').querySelector('.model-note').textContent,
-          saved: document.querySelector('[name=ai-key]').closest('label').querySelector('small.muted').textContent,
+          saved: document.querySelector('[name=ai-key]').closest('label').querySelector('#ai-keys-saved').textContent,
           backup: document.querySelector('[name=ai-backup-keys]').checked,
           fallback: document.querySelector('[name=ai-fallback]').checked,
           fast: [document.querySelector('[name=ai-fast]')].map((f) => ({

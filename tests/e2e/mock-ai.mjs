@@ -247,8 +247,11 @@ export function answerQuestions(prompt, { skipEssays = false, terse = false, sys
   });
 }
 
-/** Sends a reply as the provider would: in the schema's shape when it was given one, streamed when it was asked to be. */
-export function send(res, asked, reply) {
+/**
+ * Sends a reply as the provider would: in the schema's shape when it was given one, streamed when it was asked to be,
+ * with a stop half-way until `half` settles.
+ */
+export async function send(res, asked, reply, { half } = {}) {
   const { json_schema: held } = asked.response_format || {};
   // A question left alone: a schema has one place for whether and why, `skip`.
   if (held && reply.answers)
@@ -262,8 +265,11 @@ export function send(res, asked, reply) {
   }
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   const chunk = (data) => res.write(`data: ${JSON.stringify({ model: 'mock', ...data })}\n\n`);
-  for (const text of content.match(/[\s\S]{1,40}/g) || [])
+  const pieces = content.match(/[\s\S]{1,40}/g) || [];
+  for (const [i, text] of pieces.entries()) {
+    if (half && i === Math.ceil(pieces.length / 2)) await half;
     chunk({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] });
+  }
   chunk({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage });
   res.end('data: [DONE]\n\n');
 }
