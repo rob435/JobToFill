@@ -20,10 +20,10 @@
    * One frame's list, over what it needs of the page (main.js; a stand-in in the unit tests):
    * `scan()` its fields now, { fields, results }; `holds(field)` whether one holds something; `open(field)` whether it
    * can be written to; `yours(entry)` '' or why a box is the person's ('edited': they changed it, 'in it': they went
-   * into it, 'swept': something they pressed or chose just now emptied it); `place()` the page's address, `now()` its clock; `busy()` a fill is under way; `turn(fn)` runs it when
-   * none is; `quiet()` waits for the page to stop changing; `moved()` whether its form has changed since it was last
-   * asked; `rest()` nothing is watched any more; `put(entry)` writes the answer again, true when it is in;
-   * `left(entries)` those given up.
+   * into it, 'swept': something they pressed or chose just now emptied it); `place()` the page's address, `now()` its
+   * clock; `busy()` a fill is under way; `turn(fn)` runs it when none is; `quiet()` waits for the page to stop
+   * changing; `moved()` whether its form has changed since it was last asked; `rest()` nothing is watched any more;
+   * `put(entry)` writes the answer again, true when it is in; `left(entries)` those given up.
    */
   function create(page) {
     // element -> { field, v, is(field, r), label, ai, puts, given, at, place }
