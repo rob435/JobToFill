@@ -205,7 +205,6 @@ A page map is a page as JobToFill sees it, written out for a reader who can't se
 ```
 PAGE "Senior Engineer at Acme - Greenhouse-style application" http://localhost:8080/greenhouse.html  lang=en  platform=greenhouse
 FIELDS 24 (4 required, 23 filled, 0 invalid)  ACTIONS 1
-CONTROLS 24: 24 fields
 # Apply for Senior Engineer
 [form]
   f1 text* "First Name" filled → name.first ✓ fill=filled
@@ -217,7 +216,7 @@ CONTROLS 24: 24 fields
 
 `→ name.first ✓` identifies a first name with a profile answer. `✗ no value` means the answer is missing. `✗ no match` means none of the available options match the answer. `(none: for AI)` marks a possible question for the AI. The map and _Show detected fields_ use `decide.preview` and never open menus to discover their options. A long page is cut to a budget (24,000 characters unless you say otherwise): page text far from the form goes first, then the tail of long option lists, then navigation links. Fields and buttons are never left out, and the last line says what was.
 
-**Every control is accounted for.** The `CONTROLS` line counts them all, by what they are. A control in sight that is no field stands where it is in the outline (`x4 time "Best time to call" (only you can fill it)`); the rest come after it, under `HIDDEN` and `LEFT ALONE`:
+**Every control is accounted for.** Where a page has more than its fields, a `CONTROLS` line counts them all, by what they are. A control in sight that is no field stands where it is in the outline (`x4 time "Best time to call" (only you can fill it)`); the rest come after it, under `HIDDEN` and `LEFT ALONE`:
 
 ```
 CONTROLS 38: 8 fields, 4 hidden until you answer something, 1 under another tab, 3 in a closed section, 8 decoys, …; 2 values the page keeps for itself (authenticity_token, job_id)

@@ -930,11 +930,17 @@
       .trim();
   }
 
+  /** …before it, when they are words. */
+  function drawnWords(el) {
+    const text = drawn(el, '::before');
+    return /\p{L}{2}/u.test(text) ? text : '';
+  }
+
   /** What a style sheet writes at the top of the cell or row that holds this control and no other. */
   function drawnOver(el) {
     for (let a = parentOf(el), i = 0; a && i < 3 && countedIn(a).length < 2; a = parentOf(a), i++) {
-      const text = drawn(a, '::before');
-      if (/\p{L}{2}/u.test(text)) return cleanLabel(text);
+      const text = drawnWords(a);
+      if (text) return cleanLabel(text);
     }
     return '';
   }
@@ -955,7 +961,7 @@
     // Weak aria-labelledby ("Select One", "Select") must not shadow a real <label for>.
     if (!fromAria || isGenericAria(fromAria)) {
       const fromLabels = [];
-      for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(textOf(l) || drawn(l, '::before'));
+      for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(textOf(l) || drawnWords(l));
       const joined = cleanLabel(fromLabels.filter(Boolean).join(' '));
       if (joined && (!fromAria || !isGenericAria(joined))) return joined;
     }
@@ -1071,7 +1077,8 @@
         REQUIRED_TEXT.test(l.textContent || '') ||
         /^required$/i.test(l.getAttribute('title') || '') ||
         !!l.querySelector(REQUIRED_MARK) ||
-        [l, ...Array.from(l.children).slice(0, 4)].some((n) => STAR.test(drawn(n, '::after') || drawn(n, '::before'))),
+        STAR.test(drawn(l, '::before')) ||
+        [l, ...Array.from(l.children).slice(0, 3)].some((n) => STAR.test(drawn(n, '::after'))),
     );
   }
 

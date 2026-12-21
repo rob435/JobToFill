@@ -1009,7 +1009,11 @@
       for (const el of x.members) w.outside.set(el, `x${i + 1}`);
       if (x.desc) attach(JTF.matcher.questionText(x.desc));
     });
-    if (doc.body) walk(w, doc.body, { hidden: false, mute: false, owner: null, overlay: null });
+    // An editor's own page (TinyMCE's frame) is the field itself: what is in it was typed, not said by the page.
+    const editor = doc.body && [w.controls.get(doc.body), w.outside.get(doc.body)];
+    if (editor && editor[0] != null) place(w, editor[0]);
+    else if (editor && editor[1]) placeOther(w, editor[1]);
+    else if (doc.body) walk(w, doc.body, { hidden: false, mute: false, owner: null, overlay: null });
     flush(w);
     // A field the walk didn't reach (it stopped early, or the field shows outside the body): at the end.
     w.fields.forEach((f, fi) => place(w, fi));

@@ -307,9 +307,12 @@ test('what is typed in an editor’s own frame stays out', async () => {
   assertNoPersonalData(html);
   assert.doesNotMatch(html, /I would love to join/);
   assert.match(html, /What do you do outside work\?/);
-  const { map, text } = await h.handler('jtf:pagemap', page, { values: 'redacted' });
-  assertNoPersonalData(JSON.stringify(map) + text);
-  assert.doesNotMatch(JSON.stringify(map) + text, /I would love to join/);
+  // The editor's page is the field: what is typed in it is no text of the page, in the map this browser shows either.
+  for (const values of ['redacted', 'state']) {
+    const { map, text } = await h.handler('jtf:pagemap', page, { values });
+    assert.doesNotMatch(JSON.stringify(map) + text, /I would love to join|I love engines/, values);
+    if (values === 'redacted') assertNoPersonalData(JSON.stringify(map) + text);
+  }
   await page.close();
 });
 
