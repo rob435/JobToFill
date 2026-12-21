@@ -126,7 +126,9 @@ const tally = (list, key) =>
  */
 export function aggregateAnswers(rows) {
   const ran = rows.filter((r) => !r.error);
-  const qs = ran.flatMap((r) => r.questions || []);
+  const all = ran.flatMap((r) => r.questions || []);
+  // Not the AI's any more: the rules fill it, or leave it for the person (run.mjs ownedByRules).
+  const qs = all.filter((q) => !q.rules);
   const answered = qs.filter((q) => q.outcome === 'answered');
   const good = answered.filter((q) => q.expect === 'answer');
   const labelAnswer = qs.filter((q) => q.expect === 'answer').length;
@@ -143,6 +145,8 @@ export function aggregateAnswers(rows) {
       (r) => r.errorCode || 'Error',
     ),
     questions: qs.length,
+    byRules: all.length - qs.length,
+    noAi: ran.filter((r) => r.noAi).length,
     labelAnswer,
     labelSkip,
     answered: answered.length,
@@ -219,7 +223,7 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : nu
 
 export function aggregateLetters(rows) {
   const ran = rows.filter((r) => !r.error);
-  const g = ran.map((r) => r.grade);
+  const g = ran.filter((r) => !r.noAi).map((r) => r.grade);
   const written = g.filter((x) => !x.notPosting);
   return {
     cases: rows.length,
@@ -228,6 +232,7 @@ export function aggregateLetters(rows) {
       rows.filter((r) => r.error),
       (r) => r.errorCode || 'Error',
     ),
+    noAi: ran.length - g.length,
     passRate: ratio(g.filter((x) => x.pass).length, g.length),
     notPosting: g.filter((x) => x.notPosting).length,
     meanErrors: mean(written.map((x) => x.errors)),

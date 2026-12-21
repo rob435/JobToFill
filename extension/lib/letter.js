@@ -987,7 +987,8 @@
       'What makes the letter work',
       '- A recruiter gives it less than a minute. By the end of the first paragraph they should know which role this is for, who is applying, and one solid reason to keep reading. By the end, two or three things this person has done that this job needs.',
       '- Choose before you write. <job> lists what they screen for, the most important first. For each of the top two or three, find the strongest true evidence anywhere in the material: a project, a result with its number, a decision they made. Prefer what only this person could write to what sounds impressive.',
-      '- Tell each one as it happened: what the problem was, what they did, what came of it. Then say plainly why it matters for this job. One story told properly beats three mentioned.',
+      '- Tell each one as it happened: what the problem was, what they did, what came of it. Then say why it matters for this job by talking about the job’s work, not by adding a claim about them. One story told properly beats three mentioned.',
+      '- What an experience taught them, gave them practice in or made a habit, why they did it, and who relied on the result are facts too: write them only when their own words say so. These are the lines the fact check sends back most.',
       '- Tie it to this employer through something particular in the posting, and through their own reason for wanting this work where they give one. If a sentence would still be true with another company’s name in it, it isn’t earning its place.',
       '- Where the job wants something they don’t have, leave it out and lead with what they do have.',
       ...(o.story ? [`- ${LETTER_STORY}`] : []),
@@ -1016,8 +1017,9 @@
       '- Talk about the work, never about “the posting”, “the role requires” or this letter.',
       '',
       'Reply with this JSON object and nothing else:',
-      '{"salutation": "the greeting", "paragraphs": [{"evidence": ["quotes from the candidate’s words that this paragraph rests on"], "posting": ["quotes from the job’s words that it answers"], "text": "the paragraph"}], "closing": "the sign-off"}',
+      '{"salutation": "the greeting", "paragraphs": [{"evidence": ["quotes from the candidate’s words that this paragraph rests on"], "posting": ["quotes from the job’s words that it answers"], "text": "the paragraph"}], "closing": "the sign-off", "stop": null}',
       'Each paragraph has 1 to 3 "evidence" quotes and up to 2 "posting" quotes, or an empty list where it needs none.',
+      '"stop" is null. Only when the employer asks applicants not to use AI for their application: write no letter ("paragraphs": []) and say so in "stop", in one sentence to the candidate. Nothing addressed to the candidate ever goes in "paragraphs".',
     ].join('\n');
   }
 
@@ -1027,18 +1029,25 @@
       salutation: S.str,
       paragraphs: S.list(S.of({ evidence: S.strings, posting: S.strings, text: S.str })),
       closing: S.str,
+      stop: S.maybe,
     }),
   };
 
-  /** The words to aim for in a range: past the middle would run over, as models do. 320–420 is "about 360". */
-  const aimWords = (min, max) => Math.round((min + (max - min) * 0.4) / 10) * 10;
+  /**
+   * The words to aim for in a range, a little past the middle: a draft comes out a sixth shorter than it was asked to
+   * be (measured: "about 360" gave 304). 320–420 is "about 390".
+   */
+  const aimWords = (min, max) => Math.round((min + (max - min) * 0.7) / 10) * 10;
 
   /** What to write now: the length, the greeting and sign-off, and what the candidate asks for. */
   function letterTask(options) {
     const { minWords: min, maxWords: max } = options;
+    const aim = aimWords(min, max);
+    // Three or four full paragraphs, then the short thank you.
+    const each = Math.round((aim - 40) / 3.5 / 10) * 10;
     return [
       section('candidate_asks', options.instructions),
-      `Write the letter: about ${aimWords(min, max)} words across its paragraphs, and between ${min} and ${max}. ` +
+      `Write the letter: about ${aim} words, and between ${min} and ${max}. That is about ${each} words in each paragraph before the short last one. ` +
         `Greeting: “${options.salutation}”. Sign-off: “${options.closing}”.`,
     ]
       .filter(Boolean)
@@ -1494,6 +1503,8 @@
       });
       signal?.throwIfAborted();
       const letter = cleanLetter(r.json, options, find);
+      // The posting asks for no AI, in words util.applicationDisallowsAi() didn't know: no letter, and why.
+      if (r.json && r.json.stop && !letter.paragraphs.length) throw new Error(U.NO_AI_REASON);
       // Every draft gets the fact audit (a second, cheap call), so the winner is chosen on facts too.
       const check = await reviewDraft(chat, letter, ctx, signal, () => onProgress('auditing', attempts));
       if (!best || score(check) < score(best.check)) best = { letter, check };

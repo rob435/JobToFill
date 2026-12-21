@@ -1,6 +1,6 @@
 # Prompt changes to measure
 
-What changed in the AI's prompts, why it should help, and the runs that would show it did. Nothing here has been measured on a real model yet: the unit tests and the scripted `--provider fake` runs only show that the pipelines hold together. The prompt hashes in `tests/unit/answers.test.js` and `tests/unit/discover-outreach.test.js` stand for the prompts described here; change one, and this file and a new run go with it.
+What changed in the AI's prompts, why it should help, and the runs that would show it did. The first measurement and what it changed are under _Measured_ at the end. The prompt hashes in `tests/unit/answers.test.js` and `tests/unit/discover-outreach.test.js` stand for the prompts described here; change one, and this file and a new run go with it.
 
 ## What changed, and what each change should do
 
@@ -80,3 +80,14 @@ The old prompts ran at `low` and the new ones write at `medium`. To tell what th
 How much the cache can give, counted in repeated text (characters ÷ 4), not yet seen on a bill: in this eval about 19% of the input through a provider that keeps every prompt's start, and 9% on Claude, since the applicant's CV is short and most forms are one batch. For one application with a two-page CV (reading the job, eligibility, a letter, its check, a CV, three batches of answers, their check and one fix: ten calls) 64% and 39%; it was 40% and 13%. There the input grew from 32,600 tokens to 38,600, and costs 21% less than before where a cached token costs a tenth, 13% less on Claude, before the surcharge for writing to its cache.
 
 With `--brief`, cover and wrong choices should be no worse than without it and specificity higher. If they are worse, the brief is hiding something the posting says.
+
+## Measured
+
+**Round one**, Claude Sonnet 5.6, train split, one repeat: cover fell from 83% to 75% and letters came out at about 304 words where 320 to 420 were asked for, with nothing invented, no wrong choice and no planted instruction followed. What it showed, and what changed:
+
+- All ten “violations” were a GitHub address in a “Website” box, which the extension's rules have kept from the AI since the data was frozen, and Point72's letter was one the extension refuses to write (its posting bans AI). The numbers now leave out what the rules keep (`byRules`) and employers that ban AI (`noAi`); a replay re-scores the runs made before.
+- “Did not take”, “Not used” and “I don't have a score” were skipped: the line said a CV that doesn't mention a test doesn't say they never took it. It now says a CV leaves out what they haven't done, so those options are true, except on criminal, regulatory and health matters.
+- Rating a skill was always left; it is now read from what they did with the tool, never above the middle of the scale.
+- Three letters in eight went back for lines such as “this gave me practice in explaining…” and “colleagues relied on it”: the prompt asked why each story matters and got a claim nobody had made. It now asks for the job's side of it.
+- A letter is asked for a little past the middle of its range, with a length for each paragraph.
+- A posting whose ban on AI the rules miss: the model says so in `stop`, and no letter is written.

@@ -80,7 +80,30 @@ async function fileHash(name) {
 }
 
 /** Answer one form's leftover questions, as the extension does after a fill (brief: with the job read first). */
+/**
+ * The questions of a form that the extension's own rules fill, or leave for the person, today: { id: the field's type }.
+ * The data was frozen when the rules knew less ("Website" was nobody's then), and an answer to a question the AI is no
+ * longer asked says nothing about the prompts. They are still asked here, so that a recorded run replays as it was.
+ */
+export function ownedByRules(JTF, form, profile) {
+  const descs = form.items.map((it) => ({
+    kind: it.kind,
+    options: (it.options || []).map((o) => ({ text: o, value: o })),
+    required: it.required,
+    maxLength: it.maxLength,
+    signals: { label: it.question, question: it.question, help: it.help || '', section: it.section || '' },
+  }));
+  const page = JTF.decide.page(descs, profile);
+  return Object.fromEntries(
+    form.items.flatMap((it, i) => (page[i].type && !page[i].ai ? [[it.id, page[i].type]] : [])),
+  );
+}
+
+/** An employer that wants no AI in its application: the extension writes nothing for it (util.applicationDisallowsAi). */
+const banned = (JTF, form) => JTF.util.applicationDisallowsAi(form.description);
+
 async function runAnswers(JTF, form, chat, signal, { brief } = {}) {
+  if (banned(JTF, form)) return { noAi: true, questions: [] };
   const { profile, kit, cvText } = candidate(JTF, form.kit);
   // As background.js gives it: the answer guidance in settings and the profile's extra details.
   const guidance = [kit.answerNotes, profile.extraDetails]
@@ -103,11 +126,14 @@ async function runAnswers(JTF, form, chat, signal, { brief } = {}) {
     items,
     { signal },
   );
-  return { questions: grade.gradeAnswers(form, out, (it) => JTF.answers.answerKind(it)) };
+  const owned = ownedByRules(JTF, form, profile);
+  const questions = grade.gradeAnswers(form, out, (it) => JTF.answers.answerKind(it));
+  return { questions: questions.map((q) => (owned[q.id] ? { ...q, rules: owned[q.id] } : q)) };
 }
 
 /** Read the posting and write the letter, as the studio does. */
 async function runLetter(JTF, p, chat, signal) {
+  if (banned(JTF, p)) return { noAi: true };
   const L = JTF.letter;
   const { profile, kit, cvText } = candidate(JTF, p.kit);
   const posting = { company: p.company, title: p.title, location: p.location, url: p.url, description: p.description };

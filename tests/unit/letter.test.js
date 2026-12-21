@@ -215,6 +215,15 @@ test('letter: write() sends failed checks back, audits facts and keeps the best 
   assert.match(L.asText(result), /^Dear Acme Capital Recruitment Team,\n\nI am applying/);
 });
 
+test('letter: an employer that asks for no AI, in words only the model caught, gets no letter', async () => {
+  const { chat, calls } = scripted([{ salutation: '', paragraphs: [], closing: '', stop: 'Acme asks for no AI.' }]);
+  const analysis = L.cleanAnalysis({ company: 'Acme Capital', role: 'Operations Summer Analyst' }, posting, {});
+  await assert.rejects(L.write(chat, { profile, kit, cvText: '', posting, analysis }), {
+    message: JTF.util.NO_AI_REASON,
+  });
+  assert.equal(calls.length, 1, 'and is not asked again');
+});
+
 test('letter: when every draft fails, the least wrong one is returned with what is left to check', async () => {
   const embellished = structuredClone(good);
   embellished.paragraphs[2] = 'I also deployed software daily as part of an Agile team.';

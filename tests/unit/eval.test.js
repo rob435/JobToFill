@@ -703,3 +703,25 @@ test('judge: a run judged through the runner keeps the grades and their cost apa
   const kept = (dir) => fs.readFileSync(path.join(dir, 'judge.jsonl'), 'utf8').trim().split('\n').length;
   assert.equal(kept(again.dir), kept(run.dir), 'the replay keeps the grades it reused');
 });
+
+test('questions the rules keep, and employers that want no AI, say nothing about the prompts', async () => {
+  const { ownedByRules } = await import('../eval/run.mjs');
+  const G = await import('../eval/grade.mjs');
+  const { candidate } = await import('../eval/dataset.mjs');
+  const JTF = require('./helpers').load();
+  const items = [
+    { id: '1', kind: 'text', question: 'Website', label: { expect: 'skip' } },
+    { id: '2', kind: 'textarea', question: 'Why do you want to work here?', label: { expect: 'answer' } },
+  ];
+  assert.deepEqual(ownedByRules(JTF, { items }, candidate(JTF, {}).profile), { 1: 'links.website' });
+  const out = { answers: [{ id: '1', value: 'github.com/x' }], skipped: [{ id: '2', reason: 'no reason given' }] };
+  const [site, why] = G.gradeAnswers({ items }, out);
+  const s = G.aggregateAnswers([
+    { suite: 'answers', questions: [{ ...site, rules: 'links.website' }, why] },
+    { suite: 'answers', questions: [], noAi: true },
+  ]);
+  assert.deepEqual([s.questions, s.byRules, s.noAi, s.violations, s.misses], [1, 1, 1, 0, 1]);
+  const pass = { suite: 'letters', grade: { pass: true, errors: 0, warnings: 0 } };
+  const l = G.aggregateLetters([pass, { suite: 'letters', noAi: true }]);
+  assert.deepEqual([l.passRate, l.noAi], [1, 1]);
+});

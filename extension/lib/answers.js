@@ -439,15 +439,19 @@
       '- ID numbers and dates (passport, National Insurance, social security, tax, driving licence, student, candidate or employee number, share code, visa number, date of birth): only a number or date that appears in their material, facts or guidance, written as it appears there and nothing else; otherwise skip. Never make one up.',
   };
 
+  /** The matters the AI never settles from silence, in words ("a criminal, regulatory or health matter"), or ''. */
+  function matterOf(may) {
+    const matters = [!may.legal && 'criminal', !may.legal && 'regulatory', !may.health && 'health'].filter(Boolean);
+    if (!matters.length) return '';
+    return `a ${matters.length > 1 ? `${matters.slice(0, -1).join(', ')} or ${matters.at(-1)}` : matters[0]} matter`;
+  }
+
   /**
    * The facts the model skips when the material doesn't give them, and what it never answers, less what the candidate
    * lets it answer (a relative at the employer, a criminal matter: nothing to declare).
    */
   function limitsOfFacts(may) {
-    const matters = [!may.legal && 'criminal', !may.legal && 'regulatory', !may.health && 'health'].filter(Boolean);
-    const matter = matters.length
-      ? `a ${matters.length > 1 ? `${matters.slice(0, -1).join(', ')} or ${matters.at(-1)}` : matters[0]} matter`
-      : '';
+    const matter = matterOf(may);
     const unknown = [
       'a score',
       'an ID',
@@ -537,7 +541,9 @@
       '- Go through the options against their facts (dates, year of study, degree, location, right to work, skills) and take the one that is true of them, not the one that sounds best. When their facts leave more than one possible, skip it.',
       '- "profileValue" is their own answer in other words: take the option that means the same.',
       '- A preference (which team, desk, office, path, programme or language) is a choice, not a fact: take what fits their studies, experience, interests and preferred locations, within what this posting is for. “Which role are you applying for?” is the one this posting is for.',
-      '- How well they speak a language or use a tool: only the level the material gives, or the option that means the same as it. Listed without a level, it settles whether they know it and not how well, so skip the level. The same for rating or ranking themselves.',
+      '- Whether they want the work this posting is for: yes, they are applying for it.',
+      '- How well they speak a language: only the level the material gives, or the option that means the same as it. Listed without a level, it settles whether they speak it and not how well, so skip the level.',
+      '- Rating their skill with a tool or a programming language: from what the material shows them doing with it. Used in a job or a project, that is the middle of the scale, or the step below it; never higher unless they say so themselves. Skip it when the question is about a side of it the material doesn’t show, and skip how much they enjoy, prefer or feel comfortable with something unless their own words say.',
       '- “How did you hear about us?”: the option closest to where the facts say they found the job (Trackr or another job site is a job board or a website).',
       '- Working on site or in the office, and moving for the job: from the application facts.',
       ...(o.relocation
@@ -546,7 +552,7 @@
           ]
         : []),
       '- “Other” only when no listed option is true and they have said what is. When another question asks what the other is, answer that one too, so that the two agree.',
-      '- “Not applicable”, “None” or “Did not take” only when their words show it. A test score their material doesn’t mention doesn’t say they never took the test.',
+      `- “Not used”, “No experience”, “None”, “Did not take”, “I don’t have a score” or “Not applicable” is the true option when what is asked about (a tool, a kind of work, a competition, a test such as the SAT, a second degree) appears nowhere in their material: a CV leaves out what they haven’t done.${matterOf(may) ? ` Never settle ${matterOf(may)} that way.` : ''}`,
       '',
       'Written answers',
       '- Answer the question in the first sentence. Then prove it with one thing the candidate did, told so that only they could have written it: what the problem was, what they did, what came of it. Then say why it matters here. One example told properly beats three mentioned.',

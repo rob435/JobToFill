@@ -765,9 +765,9 @@ test('prompt: with nothing allowed, every message is byte for byte the one the e
   // The eval's numbers and the provider's prompt cache hold for these prompts: a change to them is a change to measure
   // (tests/eval) before these hashes are updated. These are the prompts tests/eval/CHANGES.md describes, to be measured
   // with the runs it names.
-  const GB = '2374d4012bac7d864ec3f0688a67dd7aec09e8348bffb313da5f5e2d5790511d';
-  const US = 'd3cefadad52fd7b27b874999c4cf75ce06a2c7bedf1aae2ef58e32a38701f499';
-  const RUN = '122fadf9d2e37b22ae6f42aa7c72a5c493268e29e8ddb756e68ba712bfbb19d6';
+  const GB = '409fa535dc2647e4e1c6c18f0672a958ccce7e907715ccffc4f725af7d65b654';
+  const US = '5ed6286c4d3c5e90d25a168fa9390a39703587c5f96dd687eb92d5e58efea8e3';
+  const RUN = '0cc0079d1fdf7173471d016a37faf6bb10138bf93311cb78894ac343a9d8ac4c';
   for (const allow of [undefined, null, {}, NONE]) {
     assert.equal(sha(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB', allow })), GB);
     assert.equal(sha(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-US', allow })), US);
