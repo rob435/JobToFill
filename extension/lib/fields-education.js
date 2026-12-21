@@ -1272,6 +1272,7 @@
         if (kind === 'school')
           return val(e[key], {
             kind: 'school',
+            place: e.location || '', // which campus is yours, in a list of several
             // A static list of schools may offer a plain “Other”. A search menu could still be loading matches.
             ...(ctx.kind === 'select' || ctx.kind === 'checkboxes' || ctx.kind === 'radio'
               ? { fallback: ['Other'], genericOther: true }

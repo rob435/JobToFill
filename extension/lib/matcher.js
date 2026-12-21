@@ -2824,7 +2824,7 @@
     ['University College London', 'UCL'],
     ['London School of Economics and Political Science', 'London School of Economics', 'LSE'],
     ["King's College London", 'KCL'],
-    ['Imperial College London', 'Imperial College', 'Imperial', 'ICL'],
+    ['Imperial College London', 'Imperial College', 'Imperial', 'ICL', 'Imperial College of Science, Technology and Medicine'],
     ['London Business School', 'LBS'],
     ['University of Oxford', 'Oxford University', 'Oxford'],
     ['University of Cambridge', 'Cambridge University', 'Cambridge'],
@@ -2839,54 +2839,176 @@
   ];
   let aliasKeys = null;
 
-  /** The keys (schoolKey) a school also goes by: its row of SCHOOL_ALIASES when only one row has it. */
-  function schoolAliases(key) {
+  /** The row of SCHOOL_ALIASES a school's key (schoolKey) is in, when only one row has it. */
+  function aliasRow(key) {
     if (!aliasKeys) aliasKeys = SCHOOL_ALIASES.map((row) => row.map(schoolKey));
-    const rows = aliasKeys.filter((row) => row.includes(key));
-    return new Set(rows.length === 1 ? rows[0] : [key]);
+    const rows = SCHOOL_ALIASES.filter((_, i) => aliasKeys[i].includes(key));
+    return rows.length === 1 ? rows[0] : null;
+  }
+  const schoolAliases = (key) => (aliasRow(key) || []).map(schoolKey).concat(key);
+
+  // Two schools whose names differ in nothing but the order: the "University of York" is in England, "York University" in
+  // Toronto. Where each one is ("of" for the first form), so that one is never taken for the other.
+  const TWO_SCHOOLS = {
+    york: { of: 'GB', plain: 'CA' },
+    newcastle: { of: 'AU', plain: 'GB' },
+    miami: { of: 'US-FL', plain: 'US-OH' },
+  };
+  const nameOrder = (n) => (/^(the )?(university|univ|uni) of /.test(n) ? 'of' : 'plain');
+
+  // Where universities of other countries keep a campus ("University of Nottingham Malaysia", "Heriot-Watt University
+  // Dubai"): with nothing in the profile saying you were there, not yours.
+  const BRANCH_COUNTRIES = new Set('AE AZ CN EG HK ID IN KZ MO MU MY QA SG UZ VN'.split(' '));
+  // Cities with such a campus that the map of metro areas doesn't have.
+  const BRANCH_TOWNS = /\b(ningbo|suzhou|doha|cyberjaya|iskandar|johor|putrajaya|sharjah|ras al khaimah|tashkent)\b/;
+
+  /** The countries (ISO alpha-2) words beside a school's name put it in: "Dubai" -> AE, "Scotland" -> GB. */
+  function placeCountries(text) {
+    const row = JTF.geo.findCountry(text);
+    if (row) return [row[0]];
+    return [...new Set(JTF.geo.placesNamed(text).map((p) => p.country))];
+  }
+
+  /** Is `text` nothing but the name of a place: a country, a nation, a state or a city ("Glasgow", "NY", "UK")? */
+  function isPlace(text) {
+    const { findCountry, findRegion, placesNamed } = JTF.geo;
+    if (findCountry(text) || findRegion(text)) return true;
+    return placesNamed(text).length > 0 && !INSTITUTION.test(text) && U.tokens(text).length <= 3;
   }
 
   /**
-   * A school from a list of schools. Names that differ only in the words every name shares ("The University of
-   * Glasgow", "Glasgow, University of", "University of Glasgow (UofG)", "Glasgow University") are the same school. A
-   * name with more telling words, or fewer, is another one ("Glasgow Caledonian University", "Glasgow School of Art";
-   * "University of London" for Queen Mary), unless it only adds to the end ("Imperial College" for "Imperial College
-   * London"). A bracket that names an institution is another name for it ("UWE Bristol (University of the West of
-   * England)"); one holding a place or initials is not ("University of Strathclyde (Glasgow)"), except the initials
-   * you wrote ("UCL"), and short names it is known by ("LSE", "UC Berkeley", "UofG": SCHOOL_ALIASES). Returns an
-   * index, -1, or null when your school has no telling words (generic matching).
+   * A school's name in parts: { name, places }, the places said beside it apart ("University of Glasgow, Glasgow, United
+   * Kingdom", "United Kingdom - University of Glasgow", "University of Warwick (Coventry)", "…, Dumfries Campus"), and
+   * the federal university it belongs to left out ("Queen Mary, University of London"; `whole` has it). `wide`: only
+   * countries, nations and states count as places, as in the name you wrote: "University of California, Berkeley" is no
+   * other.
    */
+  function schoolParts(text, wide) {
+    const name = [];
+    const places = [];
+    const parts = String(text || '')
+      .split(/\s*[,;|()[\]]\s*|\s+[-–—/]\s+|\s*:\s+/)
+      .filter((t) => norm(t));
+    const { findCountry, findRegion } = JTF.geo;
+    const broad = (t) => findCountry(t) || (findRegion(t) && !/^new york$/i.test(t));
+    for (const t of parts) {
+      const campus = wide ? null : /^(.+?) campus$/i.exec(t);
+      // A name of one part is the school's ("Oxford", "GU"), whatever place it spells too.
+      const place = parts.length > 1 && (campus || (wide ? broad(t) : isPlace(t)));
+      (place ? places : name).push((campus ? campus[1] : t).trim());
+    }
+    const whole = name.join(', ');
+    return { name: whole.replace(/(?<=\w)[\s,]+(the )?university of london$/i, ''), whole, places };
+  }
+
+  /**
+   * Where your school is: as its name says ("University of Birmingham (Dubai)"), else its entry in the profile ("Glasgow,
+   * Scotland"). { country, town }, '' for unknown.
+   */
+  function schoolHome(v) {
+    const place = schoolParts(v.text).places.join(', ') || v.place || '';
+    const row = F().placeCountry(place);
+    const known = row ? [row[0]] : placeCountries(place);
+    return { country: known.length === 1 ? known[0] : '', town: norm(place.split(/[,;(]/)[0]) };
+  }
+
+  /**
+   * Is a place said beside your school's name where yours is? 1 yes ("Glasgow" beside the University of Glasgow, the
+   * town or the country of its entry), 0 can't be told, -1 no: another country's campus.
+   */
+  function placeFits(text, mine, home) {
+    const t = norm(text);
+    const has = (a, b) => !!b && (' ' + a + ' ').includes(' ' + b + ' ');
+    if (!t || t === 'main' || has(t, home.town) || has(mine, t)) return 1;
+    const there = BRANCH_TOWNS.test(t) ? ['branch'] : placeCountries(text);
+    if (!there.length) return 0;
+    if (home.country) return there.includes(home.country) ? (JTF.geo.findCountry(text) ? 1 : 0) : -1;
+    return there.every((c) => c === 'branch' || BRANCH_COUNTRIES.has(c)) ? -1 : 0;
+  }
+
+  /**
+   * A school from a list of schools, the right one or none. Names that differ only in the words every name shares ("The
+   * University of Glasgow", "Glasgow, University of", "University of Glasgow (UofG)", "Glasgow University") are the same
+   * school, and so is one with where it is said beside it ("University of Glasgow, Glasgow, United Kingdom"), unless
+   * that is somewhere else ("University of Birmingham Dubai"). A name with more telling words, or fewer, is another
+   * school ("Glasgow Caledonian University", "Glasgow School of Art"; "University of London" for Queen Mary), unless it
+   * only adds to the end ("Trinity College" for "Trinity College Dublin"). A bracket that names an institution is
+   * another name for it ("UWE Bristol (University of the West of England)"), as are the initials you wrote ("UCL") and
+   * the short names it is known by ("LSE", "UC Berkeley", "UofG": SCHOOL_ALIASES). Of several campuses none of which is
+   * known to be yours ("University of Michigan - Dearborn", "… - Flint"), none: UNSETTLED, as "Other" is no answer
+   * either. Returns an index, -1, or null when your school has no telling words (generic matching).
+   */
+  const UNSETTLED = -2;
   function bestSchool(opts, v, cands) {
     const mine = norm(v.text.replace(/\([^)]*\)/g, ' '));
     const want = schoolKey(mine);
     if (!want) return null;
     const wanted = want.split(' ');
-    const aliases = schoolAliases(want);
+    const names = new Set([want, schoolKey(schoolParts(v.text, true).name) || want].flatMap(schoolAliases));
+    const known = names.size > 2 || !!aliasRow(want);
+    const home = schoolHome(v);
     const initials = /^[A-Z][A-Za-z&]*[A-Z][A-Za-z]*$/.test(v.text.trim()) ? norm(v.text) : null;
-    const same = [];
-    const open = [];
+    const rated = [];
     for (const o of opts) {
       const main = norm(o.text.replace(/\([^)]*\)/g, ' '));
-      const keys = [schoolKey(main)];
+      const parts = schoolParts(o.text);
+      const bare = norm(parts.name.replace(/\([^)]*\)/g, ' '));
+      const keys = [schoolKey(main), schoolKey(bare)];
       for (const m of o.text.matchAll(/\(([^)]+)\)/g)) {
         if (INSTITUTION.test(m[1])) keys.push(schoolKey(m[1]));
         else if (initials && norm(m[1]) === initials) keys.push(want);
       }
-      if (keys.some((k) => aliases.has(k))) {
-        same.push(o);
+      const add = (rank) => rated.push({ o: Object.assign({}, o, { n: main, nv: '' }), rank, key: schoolKey(main) });
+      const fits = parts.places.map((p) => placeFits(p, mine, home));
+      if (keys.some((k) => names.has(k))) {
+        if (fits.includes(-1)) continue;
+        const two = TWO_SCHOOLS[want];
+        if (two && nameOrder(bare) !== nameOrder(mine) && two[nameOrder(bare)] !== home.country) continue;
+        add(!fits.length || names.has(keys[0]) ? 3 : fits.includes(0) ? 1 : 2);
         continue;
       }
+      // One name inside the other. A school with known short names is only ever one of them: "Oxford" is never Oxford
+      // Brookes; nor is a name with no "University" or "College" in it ("Bath") the start of another's.
       const words = keys[0].split(' ').filter(Boolean);
-      if (!words.length) continue; // "University", "Other": no school in particular
       const shared = words.filter((w) => wanted.includes(w)).length;
-      const nested = shared && (shared === words.length || shared === wanted.length);
-      // A school with known short names is only ever one of them: "Oxford" is never Oxford Brookes.
-      if (nested && (aliases.size > 1 || (!wordPrefix(main, mine) && !wordPrefix(mine, main)))) continue;
-      open.push(Object.assign({}, o, { n: main, nv: '' }));
+      if (!shared || known || !INSTITUTION.test(v.text)) continue;
+      const more = wordPrefix(mine, main) ? main.slice(mine.length).trim() : '';
+      if (more ? placeFits(more, mine, home) < 0 : !wordPrefix(main, mine)) continue;
+      add(more && placeFits(more, mine, home) > 0 ? 2 : 0);
     }
-    if (same.length) return bestText(same, cands, v).i;
-    const best = open.length ? bestText(open, cands, v) : null;
-    return best && best.score >= 45 ? best.i : -1;
+    if (!rated.length) return -1;
+    const top = Math.max(...rated.map((r) => r.rank));
+    const best = rated.filter((r) => r.rank === top);
+    if (top < 2 && new Set(best.map((r) => r.key)).size > 1) return UNSETTLED;
+    const pick = bestText(
+      best.map((r) => (top ? opts.find((o) => o.i === r.o.i) : r.o)),
+      cands,
+      v,
+    );
+    return top || pick.score >= 45 ? pick.i : -1;
+  }
+
+  /**
+   * What to type to find a school in a list that is searched: its full name ("University College London" for "UCL"), then
+   * one shorter search for a list that spells it otherwise: what tells it apart ("Glasgow", "Queen Mary", "West of
+   * England"), or the short name it is known by ("UCL").
+   */
+  function schoolQueries(text) {
+    const plain = String(text)
+      .replace(/\([^)]*\)/g, ' ')
+      .trim();
+    const row = aliasRow(schoolKey(plain));
+    const name = row ? row[0] : schoolParts(plain, true).whole || plain;
+    const short = row && (row.slice(1).find((n) => name.startsWith(n)) || row.find((n) => /^[A-Z]{3,5}$/.test(n)));
+    const told = schoolParts(name, true)
+      .name.split(
+        /[,()]|\b(?:the )?(?:university|univ|uni|college|school|institute|academy|polytechnic|conservatoire)\b/i,
+      )
+      .map((t) => t.trim().replace(/^((of|the|and|at|for|in)\s+)+|(\s+(of|the|and|at|for|in))+$/gi, ''))
+      .filter((t) => t.length >= 3 && !/^(technical|national|state|city|royal|catholic|federal)$/i.test(t));
+    // "University of California, San Diego": the campus says more than the rest.
+    const best = name.includes(',') ? told.pop() : told.sort((a, b) => b.length - a.length)[0];
+    return [...new Set([name, short || best].filter(Boolean))];
   }
 
   // One-word catch-alls in subject lists ("Science", "Engineering", "Other"): only when nothing more telling fits.
@@ -3162,6 +3284,7 @@
    */
   function matchOption(options, v) {
     const i = matchOptionAs(options, v);
+    if (i === UNSETTLED) return -1;
     return i < 0 && v && v.fallback && v.fallback.length ? fallbackOption(options, v) : i;
   }
 
@@ -3177,10 +3300,16 @@
     // Cloudflare lists “Other conferences or events” before “Other (none of the above)”. A school may
     // have “Other (non-UK university)”. Neither is the catch-all for an unlisted UK school or a job board.
     if (v.genericOther) {
-      const generic = optionList(options).filter((o) =>
-        /^(other(s)?|something else)( (please )?(specify|state|explain|describe|provide details|enter|indicate)( .*)?| none of the above| (school |university |institution )?not listed)?$/.test(
-          just(o),
-        ),
+      const generic = optionList(options).filter(
+        (o) =>
+          /^(other(s)?|something else)( (please )?(specify|state|explain|describe|provide details|enter|indicate)( .*)?| none of the above| (school |university |institution )?not listed)?$/.test(
+            just(o),
+          ) ||
+          // "Other University", "School Not Listed", "My university is not listed", "Unlisted".
+          (v.kind === 'school' &&
+            /^(other (schools?|universit(y|ies)|colleges?|institutions?)( (please )?specify)?|((my |your )?(school|university|college|institution|name) )?((is )?not (listed|found|in (the )?list)|unlisted))$/.test(
+              just(o),
+            )),
       );
       const exact = generic.find((o) => asIs.includes(just(o)));
       return exact ? exact.i : generic.length === 1 ? generic[0].i : -1;
@@ -3796,6 +3925,7 @@
     fold,
     matchOption,
     matchAll,
+    schoolQueries,
     optionSpan,
     degreeGroup,
     isIntegratedMasters,

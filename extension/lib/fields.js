@@ -58,6 +58,7 @@
     parseEthnicity,
     parseSlots,
     placeCountry,
+    countryVal,
     sanctionsApplies,
     slotFits,
     upgradeProfile,
@@ -100,7 +101,7 @@
   // A list that says what to pick when yours isn't in it: Revolut's universities, "If not listed, select “Other – not
   // listed”".
   const OTHER_IF_UNLISTED =
-    /\bnot (listed|in (the|this) list|shown|found)\b.*\b(select|choose|pick|tick)\b.*\bother\b|\b(select|choose|pick|tick)\b.*\bother\b.*\bif\b.*\bnot (listed|in (the|this) list|shown|found)\b/;
+    /\bnot (listed|in (the|this) list|shown|found)\b.*\b(select|choose|pick|tick)\b.*\bothers?\b|\b(select|choose|pick|tick)\b.*\bothers?\b.*\bif\b.*\bnot (listed|in (the|this) list|shown|found)\b/;
 
   /** Resolve a field type to a value object (or null when the profile has nothing for it). */
   function resolve(type, profile, ctx) {
@@ -116,7 +117,10 @@
         CHOICE.includes(ctx.kind) &&
         OTHER_IF_UNLISTED.test(`${ctx.question || ''} ${ctx.help || ''}`)
       )
-        v = Object.assign({}, v, { fallback: ['Other', 'Other (please specify)'] });
+        v = Object.assign({}, v, {
+          fallback: ['Other', 'Other (please specify)'],
+          genericOther: v.genericOther || v.kind === 'school',
+        });
       // "If yes, give their name. Otherwise, enter N/A" in a text box, after a No: "N/A".
       const instead = v && v.canonical === 'no' && !v.otherwise ? otherwiseVal(ctx) : null;
       if (instead) return instead;
@@ -159,6 +163,7 @@
     gradeHeld,
     leftEmpty,
     placeCountry,
+    countryVal,
     languageEntries,
     languageLevel,
     languagesNamed,
