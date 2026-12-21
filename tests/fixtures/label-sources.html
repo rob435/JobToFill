@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en-GB">
+<!-- Every place a form keeps a box's question: a <label>, one a style sheet writes, table headings (the column's, the
+     row's, the cell's own on a phone), a grid with no markup to say what goes with what, words before the box, a label
+     outside the web component that holds it, a box outside its form; and stars only a style sheet draws. -->
+<head>
+  <meta charset="utf-8" />
+  <title>Referees and languages · Tamar Partners</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 20px; }
+    label { display: block; margin-top: 10px; }
+    .field-employer::before { content: 'Current employer'; }
+    td[data-label]::before { content: attr(data-label); display: block; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 200px 300px; gap: 8px; margin-top: 10px; }
+    /* Bootstrap 3's own rule for a required row, and Symfony's class on the label itself. */
+    .form-group.required .control-label::after { content: ' *'; color: red; }
+    label.required::after { content: ' (*)'; color: red; }
+    .icon::before { content: '\f007'; font-family: FontAwesome; }
+  </style>
+</head>
+<body>
+  <h1>Referees and languages</h1>
+  <form id="main">
+    <label class="field-employer" for="a"></label><input id="a" />
+    <table>
+      <thead><tr><th>Language</th><th>Level</th></tr></thead>
+      <tbody>
+        <tr><td><input name="l1" /></td><td><select name="v1"><option></option><option>Fluent</option><option>Basic</option></select></td></tr>
+        <tr><td><input name="l2" /></td><td><select name="v2"><option></option><option>Fluent</option><option>Basic</option></select></td></tr>
+      </tbody>
+    </table>
+    <table>
+      <tbody><tr><td data-label="Referee’s name"><input name="r1" /></td><td data-label="Referee’s phone"><input name="r2" /></td></tr></tbody>
+    </table>
+    <table>
+      <tbody>
+        <tr><th scope="row">Postcode</th><td><input name="p1" /></td></tr>
+        <tr><th scope="row">City</th><td><input name="p2" /></td></tr>
+      </tbody>
+    </table>
+    <div class="grid"><span>Middle name</span><input name="g1" /><span>Nickname</span><input name="g2" /></div>
+    <p>Notice period: <input name="n1" /> weeks</p>
+    <span id="home">Home university</span> <far-input></far-input>
+    <div>LinkedIn<br /><input name="li" /></div>
+    <div class="form-group required"><label class="control-label" for="s1">Salary expectation</label><input id="s1" /></div>
+    <label class="required" for="s2">Earliest start date</label><input id="s2" />
+    <label class="icon" for="s3">Your website</label><input id="s3" />
+    <div class="icon"><input name="nothing" /></div>
+  </form>
+  <label for="out">Phone</label> <input id="out" name="phone" form="main" />
+  <script>
+    customElements.define('far-input', class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: 'open' });
+        root.innerHTML = '<input />';
+        root.querySelector('input').ariaLabelledByElements = [document.getElementById('home')];
+      }
+    });
+  </script>
+</body>
+</html>

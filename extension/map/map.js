@@ -441,7 +441,7 @@ async function load(opts = {}) {
 function unseen({ as, how, by = {} }) {
   if (as === 'decoy') return 'it’s there to catch robots, and is never filled.';
   if (how === 'answer') return `it opens once ${by.ref} is ${by.answer ? `“${by.answer}”` : 'answered'}.`;
-  if (how === 'entry') return `it’s ${by.ref} again, for when you add another entry.`;
+  if (how === 'again') return `it asks the same as ${by.ref}, for later (one more school, say).`;
   if (how === 'tab') return `it’s under the tab “${by.text}”.`;
   if (how === 'section') return `it’s in the closed section “${by.text}”.`;
   return 'it may be in a closed section, a menu or another step.';

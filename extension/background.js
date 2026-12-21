@@ -168,12 +168,13 @@ async function ensureInjected(tabId, frameIds, opts) {
         return { ready: false, needsInject: !!dom.hasInteractiveControls(document) };
       const sel =
         'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), select, textarea, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="textbox"], [role="checkbox"], [role="radio"], [role="switch"], form button';
-      if (document.querySelector(sel)) return { ready: false, needsInject: true };
+      if (document.designMode === 'on' || document.querySelector(sel)) return { ready: false, needsInject: true };
       const root = document.documentElement || document;
       if (root && document.createTreeWalker) {
         const walker = document.createTreeWalker(root, 1);
+        // A web component can keep its boxes in a closed shadow root, which only JTF.dom can look into.
         for (let n = walker.nextNode(); n; n = walker.nextNode())
-          if (n.shadowRoot) return { ready: false, needsInject: true };
+          if (n.shadowRoot || n.localName.includes('-')) return { ready: false, needsInject: true };
       }
       return { ready: false, needsInject: false };
     },
@@ -212,12 +213,13 @@ async function callFrames(tabId, method, args, frameIds, opts) {
         return { ready: false, needsInject: !!dom.hasInteractiveControls(document) };
       const sel =
         'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), select, textarea, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="textbox"], [role="checkbox"], [role="radio"], [role="switch"], form button';
-      if (document.querySelector(sel)) return { ready: false, needsInject: true };
+      if (document.designMode === 'on' || document.querySelector(sel)) return { ready: false, needsInject: true };
       const root = document.documentElement || document;
       if (root && document.createTreeWalker) {
         const walker = document.createTreeWalker(root, 1);
+        // A web component can keep its boxes in a closed shadow root, which only JTF.dom can look into.
         for (let n = walker.nextNode(); n; n = walker.nextNode())
-          if (n.shadowRoot) return { ready: false, needsInject: true };
+          if (n.shadowRoot || n.localName.includes('-')) return { ready: false, needsInject: true };
       }
       return { ready: false, needsInject: false };
     },

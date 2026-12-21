@@ -22,6 +22,8 @@
   // Names job boards give the box that catches robots, which mean nothing on a box in sight ("hp" is a home phone):
   // Breezy's "hp_7f2b", BambooHR's "nickname_hpcsaf".
   const TRAP_NAME = /(^|[-_])hp([-_]|[a-z0-9]{3,8}$)/i;
+  // Where a CAPTCHA leaves its answer for the form.
+  const TOKEN = /^(g-recaptcha|h-captcha|cf-turnstile|frc-captcha)-(response|solution)/;
   const CHAT = '[id*="chat" i], [class*="chat-" i], [class*="intercom" i], [id*="zendesk" i], [id*="drift" i]';
   // A step of a form that shows one at a time.
   const STEP = /(^|[\s_-])(step|wizard|page|slide|pane)([\s_-]?\d|[\s_-]|$)/i;
@@ -144,10 +146,14 @@
   function sort(entry, own, hidden) {
     const { el, kind, why } = entry;
     if (why === 'ours' || (why === 'none' && /^(submit|button|reset|image)$/.test(typeOf(el)))) return null;
-    if (why === 'captcha' || (JTF.flow && JTF.flow.inCaptcha(el))) return { as: 'captcha' };
+    if (why === 'captcha' || TOKEN.test(el.name || '') || (JTF.flow && JTF.flow.inCaptcha(el)))
+      return { as: 'captcha' };
     if (why === 'trap') return { as: 'decoy' };
     const visible = dom().inSight(el);
     if (why === 'chrome' || dom().cookieBox(el)) return { as: 'own', why: siteOwn(el, kind) };
+    // The <textarea> an editor in its place copies its text to; one in a frame is that frame's own field.
+    const editor = el.localName === 'textarea' && !visible && dom().editorFor(el);
+    if (editor) return { as: 'part', of: own.by.get(editor) || null };
     const of = part(own, entry, visible) || (!visible && part(hidden, entry, visible));
     if (of) return { as: 'part', of };
     if (dom().closestAcross(el, CHAT)) return { as: 'own', why: 'chat' };
@@ -167,7 +173,7 @@
     return { as: 'left' };
   }
 
-  /** How a hidden control is kept back: 'answer', 'tab', 'section', 'dialog', 'step', 'entry' (see take()), or '' when nothing says. */
+  /** How a hidden control is kept back: 'answer', 'tab', 'section', 'dialog', 'step', 'again' (see take()), or '' when nothing says. */
   function how({ el, box, by }) {
     if (by && by.field) return 'answer';
     if (by) return roleOf(by.el) === 'tab' ? 'tab' : 'section';
@@ -242,9 +248,9 @@
     for (const o of others) {
       if (o.as === 'part' || o.as === 'captcha') continue;
       o.desc = describe(o);
-      // A question the page asks already, hidden: the boxes it keeps for one more job or school (iCIMS's).
+      // What a field asks already, hidden: the boxes iCIMS keeps for one more school, a dialog's second sign-up form.
       const same = o.as === 'hidden' && !o.how && o.desc && asked.get(U.normalize(JTF.matcher.questionText(o.desc)));
-      if (same) Object.assign(o, { how: 'entry', by: { el: same.el, field: same } });
+      if (same) Object.assign(o, { how: 'again', by: { el: same.el, field: same } });
     }
     for (const r of [doc, ...dom().shadowRootsOf(doc)]) kept.push(...r.querySelectorAll('input[type="hidden"]'));
     return { fields, others, kept };

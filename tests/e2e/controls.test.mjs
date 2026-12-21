@@ -142,3 +142,73 @@ test('a line of a hidden control says what would show it, in the viewer too', as
   assert.match(await viewer.$eval('#status', (el) => el.textContent), /it opens once f5 is “Yes”\.$/);
   await viewer.close();
 });
+
+test('rich-text editors asked by a hidden box’s label, in the page or in a frame of their own', async () => {
+  const page = await h.open('editor-frames.html');
+  const { map, text } = await mapOf(page);
+  assert.deepEqual(
+    map.fields.map((f) => [f.frame, f.kind, f.question, f.required]),
+    [
+      [0, 'text', 'First name', false],
+      [0, 'textarea', 'Tell us about a project you are proud of', false],
+      [1, 'textarea', 'Cover letter', true],
+      [2, 'textarea', 'Why do you want to work at Marlow Trust?', false],
+      [3, 'textarea', 'What do you do outside work?', false],
+      [4, 'textarea', 'Anything else we should know?', false],
+    ],
+    'TinyMCE 6 (required, as its textarea is), CKEditor 4, TinyMCE 4, one in designMode; CKEditor 5 in the page',
+  );
+  assert.equal(map.tally, '6 controls: 6 fields', 'the hidden boxes are the editors’ own');
+  assert.match(text, /i1 frame "Rich Text Area" .* → FRAME 1$/m, 'four frames at one address, each in its place');
+  assert.match(text, /^FRAME 4 .* \(under i4\)$/m);
+
+  await h.fill(page);
+  // What each editor heard and copied to the box its form sends.
+  assert.equal(await value(page, '#cover'), PROFILE.coverLetter);
+  assert.equal(await value(page, '#editor1'), 'I love engines.');
+  assert.equal(await value(page, '#hobbies'), '');
+  assert.equal(await page.evaluate(() => window.submitted || 0), 0);
+  const filled = (await mapOf(page)).map.fields.filter((f) => f.hasValue).map((f) => f.question);
+  assert.deepEqual(filled, ['First name', 'Cover letter', 'Why do you want to work at Marlow Trust?']);
+});
+
+test('a frame with nothing to see from outside is still filled: sealed boxes, an editor in designMode', async () => {
+  const page = await h.open('sealed-frame.html');
+  await h.fill(page);
+  const frame = page.frames().find((f) => f.url().endsWith('?form'));
+  assert.deepEqual(await frame.evaluate(() => window.answers), { first_name: 'Ada', email: 'ada@example.com' });
+
+  const old = await h.open('editor-frames.html?old');
+  await old.$eval('label[for=old]', (l) => (l.textContent = 'Why do you want to work here?'));
+  await h.fill(old);
+  assert.equal(await value(old, '#old'), 'I love engines.');
+});
+
+test('a box’s question and its required star, wherever the form keeps them', async () => {
+  const page = await h.open('label-sources.html');
+  const { map } = await mapOf(page);
+  assert.deepEqual(
+    map.fields.map((f) => f.question + (f.required ? '*' : '')),
+    [
+      'Current employer',
+      'Language',
+      'Level',
+      'Language',
+      'Level',
+      'Referee’s name',
+      'Referee’s phone',
+      'Postcode',
+      'City',
+      'Middle name',
+      'Nickname',
+      'Notice period: weeks',
+      'Home university',
+      'LinkedIn',
+      'Salary expectation*',
+      'Earliest start date*',
+      'Your website',
+      '',
+      'Phone',
+    ],
+  );
+});

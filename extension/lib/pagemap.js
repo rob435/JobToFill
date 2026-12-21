@@ -94,10 +94,12 @@
 
   /* ----------------------------------------------------------------- merge */
 
-  /** Which of the frames not placed yet an <iframe> shows: the same address, then the same size. */
+  /** Which of the frames not placed yet an <iframe> shows: the same address, then the same place in the page, or size. */
   function frameFor(node, candidates) {
     const same = candidates.filter((c) => c.url && c.url === node.src);
-    if (same.length < 2 || !node.rect) return same[0] || null;
+    if (same.length < 2) return same[0] || null;
+    const placed = same.find((c) => c.nth >= 0 && c.nth === node.nth);
+    if (placed || !node.rect) return placed || same[0];
     const fits = (c) =>
       c.viewport && Math.abs(c.viewport.width - node.rect.w) <= 4 && Math.abs(c.viewport.height - node.rect.h) <= 4;
     return same.find(fits) || same[0];
@@ -283,7 +285,7 @@
     section: ['in a closed section'],
     step: ['on another step'],
     dialog: ['in a closed dialog'],
-    entry: ['kept for another entry'],
+    again: ['hidden, asking again what a field asks'],
     hidden: ['hidden (the page doesn’t say what shows it)', 'hidden (the page doesn’t say what shows them)'],
     decoy: ['decoy', 'decoys'],
     ...Object.fromEntries(Object.entries(OWN).map(([k, v]) => ['own ' + k, [`the page’s own ${v}`]])),
@@ -412,7 +414,7 @@
     const by = x.by || {};
     if (x.as === 'hidden') {
       if (x.how === 'answer') return `hidden until ${by.ref} is ${by.answer ? q(by.answer) : 'answered'}`;
-      if (x.how === 'entry') return `hidden: ${by.ref} again, for another entry`;
+      if (x.how === 'again') return `hidden: asks the same as ${by.ref}`;
       const where = { tab: 'under the tab', section: 'in the closed section' }[x.how];
       if (where) return `hidden: ${where} ${by.text ? q(by.text) : ''}${by.ref ? ` ${by.ref}` : ''}`.trim();
       return `hidden${{ step: ': on another step', dialog: ': in a closed dialog' }[x.how] || ''}`;

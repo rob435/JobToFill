@@ -11,7 +11,7 @@ The buttons and shortcuts, a typical application from start to finish, and setti
 | Go through every step for you                              | Toolbar → _Apply for me_: letter, CV, every step’s _Next_, fixes; stops before _Submit_             |
 | Open the popup                                             | **Alt+Shift+J**, or click the toolbar button                                                        |
 | See what was detected                                      | Toolbar → _Show detected fields_                                                                    |
-| See the page as JobToFill does                             | Toolbar → _Page map_: every field, what it’s taken for and what’s missing; click a line to go to it |
+| See the page as JobToFill does                             | Toolbar → _Page map_: every field, what it’s taken for, missing or hidden; click a line to go to it |
 | Save answers you typed                                     | Toolbar → _Learn from this page_                                                                    |
 | Insert one value                                           | Right-click a box → _Insert from profile_                                                           |
 | New password on a sign-up form                             | Right-click the password box → _Generate strong password_ (or just fill the page)                   |

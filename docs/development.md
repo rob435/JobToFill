@@ -62,11 +62,13 @@ extension/
   fonts/               Latin Modern (GUST font licence) as TrueType subsets, and English hyphenation patterns
   offscreen/           Chromium only: reads job pages' HTML for the background (its service worker has no DOMParser)
   content/             injected on demand into every frame
-    dom.js             finds controls (incl. shadow DOM), labels, radio groups
+    dom.js             finds controls (incl. shadow DOM, closed roots too), labels, radio groups, what is hidden and what
+                       shows it
     fill.js            sets values the way frameworks notice, custom dropdowns, files and upload tiles, undo
     account.js         sign-in / sign-up / code pages: what blocks the submit, CAPTCHAs, the allowed clicks
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
+    census.js          every other control on the page, for the map: what it is and why a fill leaves it alone
     snapshot.js        "Save a snapshot for a bug report": the frame's form with your details taken out, and a trace
     otp.js             the code-box watcher, injected on its own into secure pages once Nylas is connected
   ui/                  shared styles and helpers for the popup and settings page (ES modules); cvcheck.js draws the CV
@@ -114,12 +116,16 @@ tests/
                        ?lazy=1 draws a question once scrolled to, ?confirm=1 opens a submit confirmation; workday-questions.html: Lloyds'
                        application questions, each a rich-text legend over a Select that calls itself only
                        "Select One Required", its options there while its menu is open; dayforce-upload.html: two uploads
-                       sharing an id; discover-home.html, discover-team.html and discover-careers.html: a small
-                       firm's site, for Discover's contact and careers checks);
+                       sharing an id; controls.html: every kind of control and every way to hide one, sealed web
+                       components, follow-ups, folded sections, honeypots; editor-frames.html: TinyMCE and CKEditor 4 in
+                       frames of their own; sealed-frame.html: a frame whose boxes are all in a closed shadow root;
+                       label-sources.html: every place a form keeps a box's question; discover-home.html,
+                       discover-team.html and discover-careers.html: a small firm's site, for Discover's contact and
+                       careers checks);
                        docs/ CVs in many PDF/Word flavours (make.mjs rebuilds them), jobs/ trimmed
                        real job pages and ATS API replies, letters/ an application and its job posting
 scripts/               build, release (signing for Firefox, the GitHub release), static checks, icons, the firms registry,
-                       page maps
+                       page maps, and the count of controls a page really has (coverage.mjs)
 ```
 
 ## Running it
@@ -194,11 +200,12 @@ npm run eval:scoreboard
 
 ## Page maps
 
-A page map is a page as JobToFill sees it, written out for a reader who can't see the screen: an AI model reading it as text, or you in a terminal. It is an outline in reading order, through shadow DOM and into every frame, of the page's landmarks, headings and text; every field the fill scans, with a ref (`f1`, `f2`…), its question, options, what it holds and what the rules take it for; the buttons that act on the form (`b1`…, with what they do: next, back, submit, upload, accept or reject cookies…); and the frames (`i1`…). Above the outline: the page's title and address, the job site and widget libraries it is built with, the step of a multi-step form, alerts, dialogs and cookie banners.
+A page map is a page as JobToFill sees it, written out for a reader who can't see the screen: an AI model reading it as text, or you in a terminal. It is an outline in reading order, through shadow DOM and into every frame, of the page's landmarks, headings and text; every field the fill scans, with a ref (`f1`, `f2`…), its question, options, what it holds and what the rules take it for; the buttons that act on the form (`b1`…, with what they do: next, back, submit, upload, accept or reject cookies…); every other control and why a fill leaves it alone (`x1`…); and the frames (`i1`…). Above the outline: the page's title and address, the job site and widget libraries it is built with, the step of a multi-step form, alerts, dialogs and cookie banners.
 
 ```
 PAGE "Senior Engineer at Acme - Greenhouse-style application" http://localhost:8080/greenhouse.html  lang=en  platform=greenhouse
 FIELDS 24 (4 required, 23 filled, 0 invalid)  ACTIONS 1
+CONTROLS 24: 24 fields
 # Apply for Senior Engineer
 [form]
   f1 text* "First Name" filled → name.first ✓ fill=filled
@@ -210,6 +217,20 @@ FIELDS 24 (4 required, 23 filled, 0 invalid)  ACTIONS 1
 
 `→ name.first ✓` identifies a first name with a profile answer. `✗ no value` means the answer is missing. `✗ no match` means none of the available options match the answer. `(none: for AI)` marks a possible question for the AI. The map and _Show detected fields_ use `decide.preview` and never open menus to discover their options. A long page is cut to a budget (24,000 characters unless you say otherwise): page text far from the form goes first, then the tail of long option lists, then navigation links. Fields and buttons are never left out, and the last line says what was.
 
+**Every control is accounted for.** The `CONTROLS` line counts them all, by what they are. A control in sight that is no field stands where it is in the outline (`x4 time "Best time to call" (only you can fill it)`); the rest come after it, under `HIDDEN` and `LEFT ALONE`:
+
+```
+CONTROLS 38: 8 fields, 4 hidden until you answer something, 1 under another tab, 3 in a closed section, 8 decoys, …; 2 values the page keeps for itself (authenticity_token, job_id)
+  f5 radio "Do you need a visa to work in the UK?" [Yes | No] none chosen shows 2 more on "Yes" → job.sponsorship ✓
+HIDDEN 11
+  x4 text "Which visa do you hold?" (hidden until f5 is "Yes")
+  x8 text "Previous street" (hidden: in the closed section "Previous addresses")
+LEFT ALONE 16
+  x20 text "Website" (decoy: there to catch robots, never filled)
+```
+
+`content/census.js` sorts them from what `dom.collect(doc, { rest })` says of each control it doesn’t return: `why` is `disabled`, `inert`, `readonly`, `captcha`, `chrome` (the site’s own), `part` (a widget’s own box), `trap`, `hidden` or `none` (a kind the fill can’t answer). What shows a hidden box is only ever what the page itself says: `aria-controls` and GOV.UK’s `data-aria-controls`, Bootstrap’s `data-target`, a closed `<details>`, a tab, an `aria-expanded="false"` heading before it, an attribute naming another control (`data-show-if="visa=Yes"`), or “If yes, …” straight after a Yes/No question. A fill can use it too: such a field’s descriptor carries `reveals: [{ answer: 'Yes', count: 2 }]` (`answer` is `''` when the page doesn’t say which), and a field without it can still draw new ones.
+
 ```bash
 node scripts/pagemap.mjs greenhouse.html                   # a demo form from tests/fixtures, by its name
 node scripts/pagemap.mjs https://job-boards.greenhouse.io/figma/jobs/5458801004
@@ -220,3 +241,16 @@ node scripts/pagemap.mjs <page> --max-chars 8000 --wait 3000 --headed
 ```
 
 It runs the real extension in Chromium, as the end-to-end tests do, with their test profile, and never clicks or submits anything (`--fill` fills the way the Fill button does). A map says what is picked in a field, never what is typed in it, and not which answer an equal-opportunity question has; `--values redacted` also turns your details into placeholders everywhere, as snapshots do, and `--values full` shows what is typed too (for test profiles). Passwords, file names and hidden inputs' values are never on a map. Bug-report snapshots carry the redacted map as `pageMap` in their `jtf-trace` JSON. The popup’s _Page map_ shows the same map in `map/map.html?tab=<id>` (made with `values: 'state'`, budget 60,000 characters). Clicking a line sends `jtf:pagemap-reveal` (`{ tabId, frameId, ref }`), which brings the tab forward and calls `__jtf.pageMapReveal(localRef)` in that frame to scroll the element to the middle and outline it for two seconds. _Copy for an AI chat_ and _Save as text_ use `values: 'redacted'`, whose text the background also clears of the site’s saved logins. The page map's walker (`content/pagemap.js`) goes into a page only when a map is asked for (the background's `jtf:pagemap` message), never with a fill.
+
+### Is every control seen?
+
+`scripts/coverage.mjs` checks the page map against the page itself. It counts a page’s controls from outside the extension, through Chromium’s debugging protocol (the DOM with closed shadow roots and frames, and the accessibility tree’s roles, names and required marks), then looks each one up in the map. One the map can’t account for is _missed_; it also lists controls in sight that are no field, and names, options and required marks the two read differently.
+
+```bash
+npm run coverage -- --all                                 # every page in tests/fixtures
+npm run coverage -- greenhouse.html --verbose             # each control and where the map has it
+npm run coverage -- https://jobs.lever.co/… --apply       # a live posting, through its Apply link to the form
+npm run coverage -- <page> --json out.json --wait 6000
+```
+
+Nothing is filled, clicked or sent, and on a live page every request that isn’t a read is blocked. `tests/e2e/coverage.test.mjs` runs it over every fixture: none may miss a control, and a control in sight that is no field needs a line in that file saying why.

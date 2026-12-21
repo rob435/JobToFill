@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en-GB">
+<!-- Rich-text editors that keep the question's <label> on a hidden <textarea> and the text somewhere else: TinyMCE 6 and
+     CKEditor 4 in a frame of their own (the frame's whole <body> is editable), TinyMCE 4's (its widget before the
+     textarea), an old editor that switches its frame's designMode on, and CKEditor 5 in the page. Markup as each writes
+     it; what they save to the form is what their own script copies on a submit. -->
+<head>
+  <meta charset="utf-8" />
+  <title>Your application · Marlow Trust</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 20px; }
+    label { display: block; margin-top: 14px; font-weight: 600; }
+    iframe { width: 100%; height: 90px; border: 0; }
+    .tox-tinymce, .cke, .mce-tinymce, .ck-editor, .rte { border: 1px solid #bbb; }
+    .ck-content { min-height: 60px; padding: 6px; }
+    .cke_voice_label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  </style>
+</head>
+<body>
+  <h1>Your application</h1>
+  <form id="apply" action="/apply" method="post">
+    <label for="first">First name</label>
+    <input type="text" id="first" name="first_name" />
+
+    <label for="cover">Cover letter <span class="req">*</span></label>
+    <textarea id="cover" name="cover" required style="display: none" aria-hidden="true"></textarea>
+    <div role="application" class="tox tox-tinymce" aria-disabled="false" style="visibility: visible">
+      <div class="tox-editor-container">
+        <div data-alloy-vertical-dir="toptobottom" class="tox-editor-header">
+          <div role="group" class="tox-toolbar-overlord" aria-disabled="false">
+            <div role="toolbar" data-alloy-tabstop="true" tabindex="-1" class="tox-toolbar__group">
+              <button aria-label="Undo" title="Undo" type="button" tabindex="-1" class="tox-tbtn tox-tbtn--disabled" aria-disabled="true">↶</button>
+              <button aria-label="Bold" title="Bold" type="button" tabindex="-1" class="tox-tbtn" aria-disabled="false" aria-pressed="false">B</button>
+              <button aria-label="Italic" title="Italic" type="button" tabindex="-1" class="tox-tbtn" aria-disabled="false" aria-pressed="false">I</button>
+            </div>
+          </div>
+        </div>
+        <div class="tox-sidebar-wrap"><div class="tox-edit-area"><iframe id="cover_ifr" frameborder="0" allowtransparency="true" title="Rich Text Area" class="tox-edit-area__iframe"></iframe></div></div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="editor1">Why do you want to work at Marlow Trust?</label>
+      <textarea id="editor1" name="editor1" style="visibility: hidden; display: none"></textarea>
+      <div id="cke_editor1" class="cke_1 cke cke_reset cke_chrome cke_editor_editor1 cke_ltr" dir="ltr" lang="en-gb" role="application" aria-labelledby="cke_editor1_arialbl">
+        <span id="cke_editor1_arialbl" class="cke_voice_label">Rich Text Editor, editor1</span>
+        <div class="cke_inner cke_reset" role="presentation">
+          <div id="cke_1_contents" class="cke_contents cke_reset" role="presentation"><iframe src="" frameborder="0" class="cke_wysiwyg_frame cke_reset" title="Rich Text Editor, editor1" tabindex="0" allowtransparency="true"></iframe></div>
+        </div>
+      </div>
+    </div>
+
+    <label for="hobbies">What do you do outside work?</label>
+    <div id="mceu_13" class="mce-tinymce mce-container mce-panel" hidefocus="1" tabindex="-1" role="application">
+      <div class="mce-container-body mce-stack-layout"><div class="mce-edit-area mce-container mce-panel" role="group"><iframe id="hobbies_ifr" frameborder="0" allowtransparency="true" title="Rich Text Area. Press ALT-F9 for menu."></iframe></div></div>
+    </div>
+    <textarea id="hobbies" name="hobbies" style="display: none" aria-hidden="true"></textarea>
+
+    <label for="old">Anything else we should know?</label>
+    <textarea id="old" name="old" style="display: none"></textarea>
+    <div class="rte"><iframe id="old_rte"></iframe></div>
+
+    <label for="project">Tell us about a project you are proud of</label>
+    <textarea id="project" name="project" style="display: none"></textarea>
+    <div class="ck ck-reset ck-editor ck-rounded-corners" role="application" dir="ltr" lang="en" aria-labelledby="ck-editor__label_1">
+      <label class="ck ck-label ck-voice-label" id="ck-editor__label_1" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0)">Rich Text Editor</label>
+      <div class="ck ck-editor__main" role="presentation"><div class="ck-blurred ck ck-content ck-editor__editable ck-rounded-corners ck-editor__editable_inline" lang="en" dir="ltr" role="textbox" aria-label="Editor editing area: main. Press Alt+0 for help." contenteditable="true"><p><br data-cke-filler="true" /></p></div></div>
+    </div>
+
+    <p><button type="submit">Send application</button></p>
+  </form>
+  <script>
+    const write = (selector, body) => {
+      const doc = document.querySelector(selector).contentDocument;
+      doc.open();
+      doc.write(`<!DOCTYPE html><html><head><title></title></head>${body}</html>`);
+      doc.close();
+      return doc;
+    };
+    const tiny = (id) => `<body id="tinymce" class="mce-content-body " data-id="${id}" contenteditable="true" spellcheck="false" aria-label="Rich Text Area. Press ALT-0 for help."><p><br data-mce-bogus="1"></p></body>`;
+    const docs = {
+      cover: write('#cover_ifr', tiny('cover')),
+      editor1: write('.cke_wysiwyg_frame', '<body class="cke_editable cke_editable_themed cke_contents_ltr cke_show_borders" contenteditable="true" spellcheck="false"><p><br></p></body>'),
+      hobbies: write('#hobbies_ifr', tiny('hobbies')),
+      old: write('#old_rte', '<body></body>'),
+    };
+    docs.old.designMode = 'on';
+    // What each editor would send: its text, copied to the textarea on a change.
+    for (const [id, doc] of Object.entries(docs))
+      doc.addEventListener('input', () => (document.getElementById(id).value = doc.body.innerText.trim()));
+    document.querySelector('.ck-content').addEventListener('input', (e) => (document.getElementById('project').value = e.currentTarget.innerText.trim()));
+    document.getElementById('apply').addEventListener('submit', (e) => {
+      e.preventDefault();
+      window.submitted = (window.submitted || 0) + 1;
+    });
+  </script>
+</body>
+</html>

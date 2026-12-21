@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en-GB">
+<!-- An application embedded in a frame, every box of it sealed in a closed shadow root: from outside, the frame's
+     document holds no control at all. ?form is the frame. -->
+<head>
+  <meta charset="utf-8" />
+  <title>Careers · Orrery Capital</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 640px; padding: 20px; }
+    iframe { width: 100%; height: 260px; border: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+  <script>
+    class SealedForm extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: 'closed' });
+        root.innerHTML = `<form><p><label for="first">First name</label> <input id="first" name="first_name"></p>
+          <p><label for="mail">Email</label> <input id="mail" name="email" type="email"></p></form>`;
+        root.addEventListener('change', (e) => ((window.answers = window.answers || {})[e.target.name] = e.target.value));
+      }
+    }
+    customElements.define('sealed-form', SealedForm);
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      location.search === '?form' ? '<sealed-form></sealed-form>' : '<h1>Analyst</h1><iframe title="Application" src="?form"></iframe>',
+    );
+  </script>
+</body>
+</html>

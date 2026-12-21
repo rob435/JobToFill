@@ -254,7 +254,8 @@ export async function coverage(h, page, { clickable = true } = {}) {
       n.kind = controlKind(n, a, formAssociated);
       if (!n.kind) continue;
       n.name = (a && a.name) || '';
-      n.required = !!(a && a.required);
+      // …or its name ends on a star, which the accessibility tree reads even when a style sheet draws it.
+      n.required = !!(a && (a.required || (!/radio|checkbox/.test(n.kind) && /[*✱]\s*$/.test(a.name || ''))));
       n.ignored = !a || a.ignored;
       // In a template or a frame of another process nothing resolves: such a node is no control of this document.
       Object.assign(n, (await callOn(cdp, n, seenInPage)) || { seen: false, detached: true });

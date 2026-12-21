@@ -11,7 +11,7 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 
 ## A field is wrong or left empty
 
-- Toolbar → _Show detected fields_ labels every field: green means ready, amber means your profile lacks it, grey means JobToFill doesn’t know the question. Toolbar → _Page map_ lists every field with what it was taken for: “✗ no value” means your profile has no answer, “(none: for AI)” that no rule knows the question.
+- Toolbar → _Show detected fields_ labels every field: green means ready, amber means your profile lacks it, grey means JobToFill doesn’t know the question. Toolbar → _Page map_ lists every field with what it was taken for: “✗ no value” means your profile has no answer, “(none: for AI)” that no rule knows the question. A box JobToFill left alone is on it too, under _Hidden_ or _Left alone_, with why.
 - A field that already had a value is left alone unless _Overwrite fields that already have a value_ is on.
 - A form that reads your CV itself fills boxes before JobToFill does. On iCIMS, where the page reloads to read it, what it read gives way to your profile; extra entries it made (a second and third under _Education_ for one degree) are left for you, and the toast names them: check what they hold, or remove them.
 - Fill the gap once: right-click the box › _Insert from profile_, or type the answer and click _Learn from this page_ to keep it. For a question that differs on every site, add a rule under Settings › _Custom answers_ (“why do you want to work” → your answer).

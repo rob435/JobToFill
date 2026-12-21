@@ -500,12 +500,28 @@
     return true;
   }
 
+  const BLANK = 'about:blank';
+
+  /** Where a frame of this site really is: one its page writes itself (an editor's) has the page's own address. */
+  function addressIn(el) {
+    try {
+      return el.contentDocument ? el.contentDocument.URL : '';
+    } catch (err) {
+      return '';
+    }
+  }
+
+  /** Which of a document's frames one is, so that several at one address aren't taken for each other. */
+  const nthFrame = (el) =>
+    el ? Array.prototype.indexOf.call(el.ownerDocument.querySelectorAll('iframe, frame'), el) : -1;
+
   function frame(w, el) {
     flush(w);
-    const raw = el.hasAttribute('srcdoc') ? 'about:srcdoc' : el.src || el.getAttribute('src') || 'about:blank';
+    const raw = el.hasAttribute('srcdoc') ? 'about:srcdoc' : addressIn(el) || el.src || el.getAttribute('src') || BLANK;
     const ref = `i${w.iframes.length + 1}`;
     w.iframes.push({
       ref,
+      nth: nthFrame(el),
       src: w.t(snap().cleanUrl(raw)),
       name: w.t(U.cleanLabel(el.getAttribute('name') || '', 80)),
       title: w.t(U.cleanLabel(el.getAttribute('title') || el.getAttribute('aria-label') || '', 120)),
@@ -828,6 +844,15 @@
   }
 
   /**
+   * What a control that is no field is called. One with no label of its own takes the words around it, which for a box
+   * a page hides can be the whole panel's (Jane Street's search over its menus): those are no name for it.
+   */
+  function calledOf({ signals: s = {}, placeholderRaw }, asked) {
+    const own = s.label || s.aria || s.question || s.placeholder || s.title;
+    return !own && asked.length > 120 ? '' : asked || placeholderRaw || '';
+  }
+
+  /**
    * A control the fill leaves alone, and why (content/census.js): { ref, as, why, how, by, kind, question, options }.
    * `by` says what shows a hidden one: a field's ref and the answer, or a button's own words. Never what it holds.
    */
@@ -835,7 +860,7 @@
     const out = { ref, as: x.as, kind: x.kind, question: '', shows: w.placed.has(ref) };
     for (const key of ['why', 'how']) if (x[key]) out[key] = x[key];
     if (x.desc) {
-      const text = w.t(U.cleanLabel(JTF.matcher.questionText(x.desc) || x.desc.placeholderRaw || '', 200));
+      const text = w.t(U.cleanLabel(calledOf(x.desc, JTF.matcher.questionText(x.desc)), 200));
       if (text) out.question = text;
       else if (x.el.name || x.el.id) out.name = w.t(w.ident((x.el.name || x.el.id).slice(0, 80)));
       const options = x.kind === 'checkbox' && x.members.length < 2 ? [] : x.desc.options || [];
@@ -1011,6 +1036,7 @@
       title: w.t(U.cleanLabel(doc.title || '', 300)),
       lang: (doc.documentElement && doc.documentElement.getAttribute('lang')) || '',
       isTop: isTop(),
+      nth: nthFrame(dom().frameAround(doc.documentElement)),
       hasFocus: typeof doc.hasFocus === 'function' ? doc.hasFocus() : false,
       values,
       formKind,
@@ -1260,11 +1286,12 @@
       return { as: 'field', ref, question, said: said.filter(Boolean), required, visible, option: option || null };
     }
     const other = others.find((x) => x.members.includes(el));
-    if (other && other.as === 'part') return { as: 'part', ref: `f${w.fields.indexOf(other.of) + 1}` };
+    if (other && other.as === 'part') return { as: 'part', ref: other.of ? `f${w.fields.indexOf(other.of) + 1}` : '' };
     if (other) return { ...left[others.filter((x) => x.as !== 'part').indexOf(other)], as: other.as };
     if (kept.includes(el)) return { as: 'kept' };
-    if (w.byEl.has(el)) return { as: 'action', ref: w.byEl.get(el) };
     for (let a = el; a; a = dom().parentOf(a)) {
+      // Itself, or the link around it (Personio's <a><button>Apply for this job</button></a>).
+      if (w.byEl.has(a)) return { as: 'action', ref: w.byEl.get(a) };
       const of = w.controls.has(a) ? w.controls.get(a) : w.toggles.has(a) ? w.toggles.get(a) : w.owned.get(a);
       if (of != null) return { as: 'part', ref: `f${of + 1}` };
     }

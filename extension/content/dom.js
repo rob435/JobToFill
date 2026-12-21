@@ -134,12 +134,14 @@
   // reading a property): custom elements, and empty boxes.
   const HOSTS = /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/;
   const chromeDom = root.chrome && root.chrome.dom && root.chrome.dom.openOrClosedShadowRoot ? root.chrome.dom : null;
+  // Plain boxes with words of their own, asked once: a component that draws itself has none.
+  const rootless = new WeakSet();
 
   /** An element's shadow root, open or closed (a web component made with `mode: 'closed'`); null for none, or for JobToFill's own. */
   function shadowOf(el) {
     if (el.shadowRoot) return el.shadowRoot;
     const custom = el.localName.includes('-');
-    if (!custom && (el.firstElementChild || !HOSTS.test(el.localName))) return null;
+    if (!custom && (!HOSTS.test(el.localName) || el.firstElementChild || rootless.has(el))) return null;
     let found = null;
     try {
       if (chromeDom) found = chromeDom.openOrClosedShadowRoot(el);
@@ -147,8 +149,25 @@
     } catch (err) {
       /* no HTMLElement, or one torn down */
     }
+    if (!found && !custom && el.firstChild) rootless.add(el);
     return found && !el.hasAttribute('data-jtf-ui') ? found : null;
   }
+
+  /** `work(el)`, worked out once per element in a scan (nothing on the page changes during one). */
+  function once(name, el, work) {
+    if (!scanCache) return work(el);
+    const known = scanCache.once[name] || (scanCache.once[name] = new WeakMap());
+    if (!known.has(el)) known.set(el, work(el));
+    return known.get(el);
+  }
+
+  /** querySelectorAll as an array, kept for the scan: the boxes of one row all look through the same containers. */
+  const within = (node, selector) => once(selector, node, () => Array.from(node.querySelectorAll(selector)));
+
+  /** Is there anything on the page this selector finds (yes, outside a scan): what spares every box a look around it. */
+  const onPage = (doc, selector) =>
+    !scanCache ||
+    once(`any ${selector}`, doc, () => [doc, ...scanCache.shadowRoots].some((r) => !!r.querySelector(selector)));
 
   /** One step up the tree, crossing shadow root boundaries back to the host element. */
   function parentOf(n) {
@@ -177,11 +196,12 @@
 
   /** Does `anc` contain `node`, even when `node` sits inside one or more shadow roots under `anc`? */
   function containsAcross(anc, node) {
-    if (!anc || !node) return false;
-    if (anc.contains && anc.contains(node)) return true;
-    for (let n = node; n; n = parentOf(n)) {
-      if (n === anc) return true;
-      if (anc.contains && n.nodeType === 1 && anc.contains(n)) return true;
+    if (!anc || !anc.contains) return false;
+    // contains() answers for a whole tree at once: only the hosts of the shadow roots around `node` are left to ask.
+    for (let n = node; n;) {
+      if (anc.contains(n)) return true;
+      const rootNode = n.getRootNode && n.getRootNode();
+      n = (rootNode && rootNode.host) || null;
     }
     return false;
   }
@@ -240,7 +260,7 @@
     const d = doc || (typeof document !== 'undefined' ? document : null);
     if (!d || !d.documentElement || typeof d.querySelector !== 'function') return false;
     try {
-      if (d.querySelector(INTERACTIVE_SELECTOR)) return true;
+      if (d.designMode === 'on' || d.querySelector(INTERACTIVE_SELECTOR)) return true;
       const rootEl = d.body || d.documentElement;
       if (rootEl && typeof d.createTreeWalker === 'function') {
         const walker = d.createTreeWalker(rootEl, NodeFilter.SHOW_ELEMENT);
@@ -256,13 +276,61 @@
     return false;
   }
 
+  /**
+   * The <iframe> a document shows in, when the page around it is the same site's. TinyMCE and CKEditor 4 keep what is
+   * typed in a frame of their own, its whole <body> editable, and the question outside it.
+   */
+  function frameAround(el) {
+    try {
+      return el.ownerDocument.defaultView.frameElement;
+    } catch (err) {
+      return null;
+    }
+  }
+
   /** The root of a rich-text editor: editable itself, inside nothing editable (its paragraphs are not fields). */
   function isEditor(el) {
     if (!el.isContentEditable || el.getAttribute('contenteditable') === 'false') return false;
-    if (!el.hasAttribute('contenteditable') || el.localName === 'body' || el.localName === 'html') return false;
+    if (el.localName === 'body') return !!frameAround(el);
+    if (!el.hasAttribute('contenteditable') || el.localName === 'html') return false;
     // The parts of a date typed in parts (MUI X's "MM" "DD" "YYYY") are editable too, but not editors.
     if (el.getAttribute('role') === 'spinbutton') return false;
     return !el.parentElement || !el.parentElement.isContentEditable;
+  }
+
+  // What an editor calls itself, whatever it is asked: TinyMCE's "Rich Text Area. Press ALT-0 for help.", CKEditor's
+  // "Rich Text Editor, main" and "Editor editing area: main. Press Alt+0 for help."
+  const EDITOR_NAME = /^(rich text (area|editor)|(editor )?editing area)\b/;
+
+  /**
+   * The hidden <textarea> an editor copies its text to for the form, right before or after its widget (TinyMCE,
+   * CKEditor, Summernote): the question's <label> is for that one, and so is its required mark. Null when there is none.
+   */
+  function editorSource(el) {
+    const start = el.localName === 'body' ? frameAround(el) : el;
+    for (let a = start, i = 0; a && i < 8 && !/^(body|form|fieldset)$/.test(a.localName); a = a.parentElement, i++) {
+      const beside = [a.previousElementSibling, a.nextElementSibling].filter(
+        (n) => n && n.localName === 'textarea' && !isVisible(n),
+      );
+      if (beside.length) return beside.find((n) => n.id && `${a.id} ${start.id}`.includes(n.id)) || beside[0];
+    }
+    return null;
+  }
+
+  /** The editor that shows in a hidden <textarea>'s place (see editorSource), or null. */
+  function editorFor(textarea) {
+    for (const box of [textarea.nextElementSibling, textarea.previousElementSibling].filter(Boolean)) {
+      const all = [box, ...box.querySelectorAll(`${EDITOR}, iframe`)].map((n) => {
+        try {
+          return n.localName === 'iframe' ? n.contentDocument && n.contentDocument.body : n;
+        } catch (err) {
+          return null;
+        }
+      });
+      const editor = all.find((n) => n && isEditor(n) && editorSource(n) === textarea);
+      if (editor) return editor;
+    }
+    return null;
   }
 
   /* ------------------------------------------------------------ visibility */
@@ -308,7 +376,9 @@
     if (!parent || parent.nodeType !== 1 || /^(html|body)$/.test(parent.localName)) return null;
     if (scanCache && scanCache.clipped.has(parent)) return scanCache.clipped.get(parent);
     let found = null;
-    const rect = getRect(parent);
+    // A box with room inside cuts nothing, and asking for that is quicker than for where it is.
+    const roomy = parent.clientWidth >= 2 && parent.clientHeight >= 2;
+    const rect = roomy ? null : getRect(parent);
     if (rect && (rect.width < 2 || rect.height < 2)) {
       const style = getStyle(parent);
       const cuts = style && (clipsAll(style) || (style.overflow && !/visible/.test(style.overflow)));
@@ -359,7 +429,7 @@
   }
 
   /** Can a person see this control: visible, and neither cut away by a box around it nor parked off the page. */
-  const inSight = (el, opts) => !!el && isVisible(el, opts) && !clippedBy(el) && !parked(el);
+  const inSight = (el, opts) => !!el && isVisible(el, opts) && !once('away', el, (e) => !!clippedBy(e) || parked(e));
 
   // A box put there to catch robots: its whole label is an order to leave it ("Leave this field blank", Gravity Forms'
   // "This field is for validation purposes and should be left unchanged."), it tells people apart from robots ("If you
@@ -371,6 +441,8 @@
     /\bif you (are|re) (a )?(human|real( person)?|person)\b.*\b(leave|don t|do not|ignore|skip)\b|\b(leave|don t|do not|ignore|skip)\b.*\bif you (are|re) (a )?(human|real( person)?|person)\b/,
     /\b(must|should) be left (blank|empty|unchanged)$|\bhoney ?pot\b|\bfor (ro)?bots? only\b/,
   ];
+  // A word every one of them has, to look for first.
+  const TRAP_HINT = /blank|empty|unfilled|unchanged|do ?n.t|do not|never|human|\breal\b|person|honey ?pot|bots? only/i;
   const TRAP_NAME = /honey[-_ ]?pot|(^|[-_[])(bot|spam|robot)[-_]?(field|trap|catcher)\b/i;
 
   /** A box put there to catch robots, never one to fill (see TRAP_WORDS). */
@@ -378,7 +450,9 @@
     if (!/^(input|textarea)$/.test(el.localName) || /^(file|radio|password)$/.test(el.type)) return false;
     if (TRAP_NAME.test(el.name || '') || TRAP_NAME.test(el.id || '')) return true;
     const said = [...labelsOf(el).map((l) => textOf(l)), el.getAttribute('aria-label'), el.getAttribute('placeholder')];
-    return said.some((t) => t && t.length <= 160 && TRAP_WORDS.some((re) => re.test(normalize(t))));
+    return said.some(
+      (t) => t && t.length <= 160 && TRAP_HINT.test(t) && TRAP_WORDS.some((re) => re.test(normalize(t))),
+    );
   }
 
   /**
@@ -459,6 +533,7 @@
     row.getAttribute('data-option-value') ||
     '';
   const valueLists = new WeakMap();
+  let metValueList = false; // …on this page so far: one stays known while its rows are filtered away
 
   /**
    * A dropdown with no <select> and no ARIA, only a hidden input the form submits (Jane Street's "standard-dropdown"):
@@ -497,13 +572,16 @@
         }
       }
     }
-    if (found) [found.hidden, found.face].forEach((n) => valueLists.set(n, found));
-    else if (el.localName === 'input' && el.type === 'hidden') valueLists.set(el, null);
+    if (found) {
+      metValueList = true;
+      [found.hidden, found.face].forEach((n) => valueLists.set(n, found));
+    } else if (el.localName === 'input' && el.type === 'hidden') valueLists.set(el, null);
     return found;
   }
 
   /** The value-list widget (see valueList) `el` sits inside: its search or "please specify" box. */
   function insideValueList(el) {
+    if (!metValueList && !onPage(el.ownerDocument, VALUE_ROW)) return null;
     for (let a = el.parentElement, i = 0; a && i < 5; a = a.parentElement, i++) {
       const hidden = a.querySelector('input[type="hidden"]');
       const vl = hidden ? valueList(hidden) : null;
@@ -522,15 +600,17 @@
    * Choices, Tom Select; iCIMS's, whose box comes right after it): hidden, right before the widget or inside it. It
    * holds what the widget's value really is.
    */
-  function isStandIn(c) {
-    if (c.localName !== 'select' || (c.getAttribute('aria-hidden') !== 'true' && isVisible(c))) return false;
-    const next = c.nextElementSibling;
-    return (
-      !!(c.parentElement && c.parentElement.closest('[role="combobox"]')) ||
-      (!!next && !next.matches(CONTROL_SELECTOR) && !!next.querySelector(CONTROL_SELECTOR)) ||
-      (!!next && next.matches(WIDGET_FACE))
-    );
-  }
+  const isStandIn = (c) =>
+    c.localName === 'select' &&
+    once('standIn', c, () => {
+      if (c.getAttribute('aria-hidden') !== 'true' && isVisible(c)) return false;
+      const next = c.nextElementSibling;
+      return (
+        !!(c.parentElement && c.parentElement.closest('[role="combobox"]')) ||
+        (!!next && !next.matches(CONTROL_SELECTOR) && !!next.querySelector(CONTROL_SELECTOR)) ||
+        (!!next && next.matches(WIDGET_FACE))
+      );
+    });
 
   /**
    * Does the <select> a widget stands in for list the widget's choices? One that searches its server (iCIMS's
@@ -551,7 +631,8 @@
    */
   function menuSearchOf(el) {
     if (el.localName !== 'input') return null;
-    for (let menu = el.parentElement, i = 0; menu && i < 4; menu = menu.parentElement, i++) {
+    const lists = onPage(el.ownerDocument, '[role="listbox"]');
+    for (let menu = el.parentElement, i = 0; lists && menu && i < 4; menu = menu.parentElement, i++) {
       if (!menu.querySelector('[role="listbox"]')) continue;
       const face = menu.previousElementSibling;
       if (face && face.matches(WIDGET_FACE) && !face.contains(el)) return face;
@@ -616,7 +697,7 @@
     for (let node = el, depth = 0; node && node !== body && depth < 6; node = parentOf(node), depth++) {
       // Climbed out of the widget: its container holds other fields.
       if (depth > 0) {
-        const others = Array.from(node.querySelectorAll(COUNTED_SELECTOR)).some(
+        const others = within(node, COUNTED_SELECTOR).some(
           (c) =>
             c !== el &&
             !containsAcross(el, c) &&
@@ -627,7 +708,7 @@
         );
         if (others) break;
       }
-      const inner = Array.from(node.querySelectorAll('select')).find(isStandIn);
+      const inner = within(node, 'select').find(isStandIn);
       if (inner) {
         found = inner;
         break;
@@ -662,7 +743,9 @@
     return rootNode.querySelectorAll ? rootNode.querySelectorAll(`[id="${CSS.escape(id)}"]`).length : 0;
   }
 
-  function labelsOf(el) {
+  const labelsOf = (el) => once('labels', el, findLabels);
+
+  function findLabels(el) {
     let list;
     try {
       list = el.labels ? Array.from(el.labels) : [];
@@ -828,6 +911,34 @@
     );
   }
 
+  /**
+   * The words a style sheet writes before or after an element: the star of Bootstrap's `.required label::after`, a table
+   * cell's heading on a phone (`td::before { content: attr(data-label) }`). An icon font's letters and a picture are none.
+   */
+  function drawn(el, where) {
+    const win = el.ownerDocument && el.ownerDocument.defaultView;
+    const style = win && win.getComputedStyle ? win.getComputedStyle(el, where) : null;
+    const content = (style && style.content) || '';
+    if (!/["(]/.test(content) || style.display === 'none') return '';
+    const parts = content.match(/"(?:[^"\\]|\\.)*"|attr\([\w-]+\)/g) || [];
+    const text = parts.map((p) =>
+      p[0] === '"' ? p.slice(1, -1).replace(/\\(.)/g, '$1') : el.getAttribute(p.slice(5, -1)) || '',
+    );
+    return text
+      .join('')
+      .replace(/\p{Co}/gu, '')
+      .trim();
+  }
+
+  /** What a style sheet writes at the top of the cell or row that holds this control and no other. */
+  function drawnOver(el) {
+    for (let a = parentOf(el), i = 0; a && i < 3 && countedIn(a).length < 2; a = parentOf(a), i++) {
+      const text = drawn(a, '::before');
+      if (/\p{L}{2}/u.test(text)) return cleanLabel(text);
+    }
+    return '';
+  }
+
   /** `outside`: only what lies outside the control: select2's combobox is "labelled" by its own selection ("Italy"). */
   function explicitLabel(el, outside) {
     const parts = [];
@@ -844,7 +955,7 @@
     // Weak aria-labelledby ("Select One", "Select") must not shadow a real <label for>.
     if (!fromAria || isGenericAria(fromAria)) {
       const fromLabels = [];
-      for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(textOf(l));
+      for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(textOf(l) || drawn(l, '::before'));
       const joined = cleanLabel(fromLabels.filter(Boolean).join(' '));
       if (joined && (!fromAria || !isGenericAria(joined))) return joined;
     }
@@ -914,6 +1025,7 @@
   // How a label marks its field required: a "*" or Lever's "✱" at either end, "(required)" (Personio's "* (required)"),
   // a closing "Required" (Teamtailor's screen-reader text).
   const REQUIRED_TEXT = /^\s*[*✱]|[*✱]\s*$|\s[*✱](\s|$)|\(\s*required\s*\)|\brequired\.?\s*$/i;
+  const STAR = /^\(?[*✱]\)?$/;
   const REQUIRED_MARK =
     '.required, [class*="required" i], [aria-label^="required" i], [data-automation-id="requiredStar"], [data-asterisk]';
 
@@ -924,6 +1036,8 @@
   function isRequired(field) {
     const el = field.el;
     const members = field.members || [el];
+    const box = isEditor(el) ? editorSource(el) || (el.localName === 'body' && frameAround(el)) : null;
+    if (box && isRequired({ el: box, kind: field.kind })) return true;
     if (members.some((m) => m.required || m.getAttribute('aria-required') === 'true')) return true;
     if (closestAcross(el, '[aria-required="true"], .input-validation.required')) return true;
     const caption = widgetLabel(el);
@@ -956,7 +1070,8 @@
       (l) =>
         REQUIRED_TEXT.test(l.textContent || '') ||
         /^required$/i.test(l.getAttribute('title') || '') ||
-        !!l.querySelector(REQUIRED_MARK),
+        !!l.querySelector(REQUIRED_MARK) ||
+        [l, ...Array.from(l.children).slice(0, 4)].some((n) => STAR.test(drawn(n, '::after') || drawn(n, '::before'))),
     );
   }
 
@@ -1891,10 +2006,11 @@
 
   /** The cookie banner or preferences panel a control is in: it talks of cookies and holds none of a form's boxes. */
   function cookieBox(el) {
-    const box = closestAcross(el, COOKIE_BOX);
-    if (!box || /^(html|body|form|main)$/.test(box.localName)) return null;
-    if (!/\bcookies?\b/i.test((box.textContent || '').slice(0, 3000)) || box.querySelector(FORM_BOX)) return null;
-    return box;
+    for (let box = closestAcross(el, COOKIE_BOX); box; box = closestAcross(parentOf(box), COOKIE_BOX)) {
+      if (/^(html|body|form|main)$/.test(box.localName) || box.querySelector(FORM_BOX)) return null;
+      if (/\bcookies?\b/i.test((box.textContent || '').slice(0, 3000))) return box;
+    }
+    return null;
   }
 
   function isUiChrome(el, kind) {
@@ -1972,6 +2088,16 @@
     );
   }
 
+  /** What a control is part of that isn't the form: the page behind a dialog, a CAPTCHA, the site's own (see whyNot). */
+  function placeOf(el, kind) {
+    const off = closestAcross(el, 'fieldset[disabled], [inert]');
+    if (off) return off.hasAttribute('inert') ? 'inert' : 'disabled';
+    if (closestAcross(el, '[data-jtf-ui]')) return 'ours';
+    // A CAPTCHA (its "I'm not a robot" box, an image CAPTCHA's answer) is never filled.
+    if (JTF.flow && JTF.flow.inCaptcha(el)) return 'captcha';
+    return isUiChrome(el, kind) ? 'chrome' : null;
+  }
+
   /**
    * Why a control isn't one to fill now, or null when it is: 'disabled', 'inert' (the page behind an open dialog),
    * 'ours' (JobToFill's own card), 'captcha', 'chrome' (the site's search, navigation or theme switch), 'part' (a
@@ -1980,17 +2106,21 @@
    */
   function whyNot(el, kind, includeDisabled = false) {
     if (!includeDisabled && (el.disabled || el.getAttribute('aria-disabled') === 'true')) return 'disabled';
-    const off = closestAcross(el, 'fieldset[disabled], [inert]');
-    if (off) return off.hasAttribute('inert') ? 'inert' : 'disabled';
-    if (closestAcross(el, '[data-jtf-ui]')) return 'ours';
-    // A CAPTCHA (its "I'm not a robot" box, an image CAPTCHA's answer) is never filled.
-    if (JTF.flow && JTF.flow.inCaptcha(el)) return 'captcha';
-    if (isUiChrome(el, kind)) return 'chrome';
+    const why = once(`why ${kind}`, el, () => reasonNot(el, kind));
+    // A choice can be greyed out with the box around it.
+    const choice =
+      !includeDisabled && (kind === 'radio' || kind === 'checkbox') && (!why || /^(part|hidden)$/.test(why));
+    return choice && disabledChoice(el) ? 'disabled' : why;
+  }
+
+  /** whyNot for a control that isn't greyed out. */
+  function reasonNot(el, kind) {
+    const place = placeOf(el, kind);
+    if (place) return place;
     if (kind === 'file') return null;
     if (kind === 'text' && isCompanionInput(el)) return 'part';
     if (isTrap(el)) return 'trap';
     if (kind === 'radio' || kind === 'checkbox') {
-      if (!includeDisabled && disabledChoice(el)) return 'disabled';
       // The hidden input behind an ARIA widget (Radix, Ashby's Yes/No) is a shim: use the widget.
       if (!isAriaChoice(el) && isShim(el) && hasRealAriaChoice(el.parentElement)) return 'part';
       // A visible form alone doesn't make its hidden routing flags (Jane Street's position and city) choices.
@@ -2038,11 +2168,11 @@
     if (!/^(true|menu)$/.test(popupOf(el)) || !el.matches('button, [role="button"]') || !closestAcross(el, 'form'))
       return null;
     for (let a = parentOf(el), i = 0; a && i < 4; a = parentOf(a), i++) {
-      const others = Array.from(a.querySelectorAll(`${COUNTED_SELECTOR}, [aria-haspopup]`)).some(
+      const others = within(a, `${COUNTED_SELECTOR}, [aria-haspopup]`).some(
         (c) => c !== el && c.localName !== 'select' && isVisible(c),
       );
       if (others) return null;
-      const select = Array.from(a.querySelectorAll('select')).find((s) => !isVisible(s));
+      const select = within(a, 'select').find((s) => !isVisible(s));
       if (select) return select;
     }
     return null;
@@ -2171,8 +2301,12 @@
     }
   }
 
+  // What isControl() can say yes to, for the browser to sort through first.
+  const MAYBE_CONTROL = `${CONTROL_SELECTOR}, [aria-haspopup]`;
+
   /** Is this one of the controls the fill works on. */
-  const isControl = (el) => el.matches(CONTROL_SELECTOR) || isChoiceMenu(el) || !!menuSelectOf(el);
+  const isControl = (el) =>
+    el.matches(CONTROL_SELECTOR) || isChoiceMenu(el) || !!menuSelectOf(el) || (el.localName === 'body' && isEditor(el));
 
   function collectControls(rootNode, out, selector) {
     const doc = rootNode.ownerDocument || rootNode;
@@ -2197,7 +2331,7 @@
           }
         }
       }
-      if (n.matches && (isControl(n) || (selector && n.matches(selector)))) out.push(n);
+      if (n.matches && ((n.matches(MAYBE_CONTROL) && isControl(n)) || (selector && n.matches(selector)))) out.push(n);
       const shadow = shadowOf(n);
       if (shadow) {
         if (scanCache) {
@@ -2207,6 +2341,9 @@
         collectControls(shadow, out, selector);
       }
     }
+    // An old editor's frame, editable as a whole without a word in its markup.
+    if (rootNode === doc && doc.designMode === 'on' && doc.body && isEditor(doc.body) && !out.includes(doc.body))
+      out.unshift(doc.body);
     return out;
   }
 
@@ -2407,8 +2544,14 @@
   }
 
   function describe(el, kind, members) {
-    const s = {};
     const editor = isEditor(el);
+    const source = editor ? editorSource(el) : null;
+    if (editor && el.localName === 'body') {
+      // Asked from outside its frame: by its textarea's label, or by what is written around the frame.
+      const box = source || frameAround(el);
+      return Object.assign(describe(box, kind, [box]), { inputType: 'textarea' });
+    }
+    const s = {};
     // The question and note over a dropdown that only says "Select one" (see headingBefore).
     let asked = null;
     const acRaw = (el.getAttribute('autocomplete') || '').toLowerCase();
@@ -2459,6 +2602,7 @@
       // A dropdown widget is labelled by the <label> of the <select> it stands in for (select2, chosen, Choices), or
       // of the one it sets (BambooHR).
       s.label =
+        (source && explicitLabel(source)) ||
         explicitLabel(el, combo) ||
         cleanLabel(widgetLabel(el)?.textContent) ||
         (native || held ? explicitLabel(native || held) : '');
@@ -2479,6 +2623,8 @@
       s.name = el.getAttribute('name') || '';
       s.id = el.id || '';
       s.title = el.getAttribute('title') || '';
+      if (kind === 'textarea')
+        for (const key of ['label', 'aria', 'title']) if (EDITOR_NAME.test(normalize(s[key]))) s[key] = '';
       if (TEXT_PROMPT.test(normalize(s.label).replace(/ (required|optional)$/, ''))) s.label = '';
       // A dropdown labelled only "Select one" (Revolut's), or empty inside a <fieldset><legend> (Workday LBG f24),
       // or named after what it shows (Workday's " Select One Required" / " No Required"), gets its question from its
@@ -2513,7 +2659,7 @@
       // A widget standing in for a <select> (chosen) is read from outside: never its menu's options.
       let around = vl ? vl.root : el;
       if (native) while (around.parentElement && !around.parentElement.contains(native)) around = around.parentElement;
-      if (!s.label && !s.aria && !asked) s.nearby = contextLabel(around, new Set([around]));
+      if (!s.label && !s.aria && !asked) s.nearby = contextLabel(around, new Set([around])) || drawnOver(el);
       const unit = normalize(s.label || s.nearby || '');
       if (/^(day|month|year)\b/.test(unit) && unit.split(' ').length <= 4) {
         const q = datePartsQuestion(el);
@@ -2602,6 +2748,7 @@
       standsFor: new WeakMap(),
       formIndex,
       openers: null,
+      once: {},
       labelMap: new Map(),
       idCounts: new Map(),
       hasShadow: false,
@@ -2708,6 +2855,8 @@
     clippedBy,
     parked,
     cookieBox,
+    frameAround,
+    editorFor,
     menuSelectOf,
     labelsOf,
     shadowOf,
