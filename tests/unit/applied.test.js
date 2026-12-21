@@ -75,6 +75,12 @@ test('applied: what the page already said before the press is no news of it', ()
 
 test('applied: sentences, as employers write them', () => {
   const yes = [
+    'You applied for Software Engineer.', // Workday's "Congratulations! You applied …"
+    'Congratulations, you’ve successfully applied to the 2027 Summer Internship!',
+    'You have applied for this job.',
+    'You applied successfully!',
+    'We received your application.',
+    'Your application is on its way!',
     'Your application has been received.',
     'Your application has now been submitted!',
     'Your online application form was successfully submitted.',
@@ -98,6 +104,12 @@ test('applied: sentences, as employers write them', () => {
   ];
   for (const s of yes) assert.ok(A.claim(s), s);
   const no = [
+    'You applied for this job on 2 Nov',
+    'You applied to 3 jobs this week.',
+    'Jobs you applied for',
+    'If you applied before, sign in.',
+    'You applied skills from your degree to a project.',
+    'This is when we received your application.',
     'Once your application has been submitted, you can’t change it.',
     'You will receive an email when your application has been received.',
     'You’ll get an email confirming your application has been received.',

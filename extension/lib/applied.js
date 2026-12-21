@@ -78,7 +78,7 @@
   // Said as done, about your application.
   const STRONG = [
     /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application(?: form)?(?: (?:for|to) [^.!?]{1,140}?)?(?: has| have| was| is|’s|'s)(?: now| successfully| safely)*(?: been)?(?: now| successfully| safely)* (?:submitted|received|sent|lodged)\b/iu,
-    /\bwe(?:[’']ve| have)(?: now| successfully| safely)* received your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
+    /\bwe(?:[’']ve| have)?(?: now| successfully| safely)* received your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     /\byou(?:[’']ve| have) (?:now )?(?:successfully )?(?:submitted|sent|completed) your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     /\byou(?:[’']ve| have) (?:now )?(?:successfully applied|applied successfully)\b/i,
     /\bthank(?:s| you)[^.!?]{0,20} for submitting your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
@@ -100,7 +100,9 @@
   // the form is gone.
   const THANKS = [
     /\bthank(?:s| you)[^.!?]{0,20} for (?:applying|(?:your|completing your) (?:(?!interest)[\p{L}\p{N}’'-]+ ){0,5}?application(?! (?:process|page|portal))|your submission)\b/iu,
-    /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application is (?:now )?complete\b/iu,
+    /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application is (?:now complete|complete|on its way)\b/iu,
+    // Workday's "Congratulations! You applied for …", by itself: never "Jobs you applied for" or "You applied to 3 jobs".
+    /^(?:congratulations\W+)?you(?:[’']ve| have)?(?: now| successfully)* applied(?: successfully)?(?: (?:for|to) (?!\d)|\W*$)/i,
     /^application completed?[!. ]*$/i,
     /\b(?:vielen )?dank für (?:ihre|deine) bewerbung\b/i,
     /\bmerci (?:pour|de|d[’'])(?: votre candidature|avoir postulé| avoir postulé)/i,
