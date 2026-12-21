@@ -21,8 +21,8 @@
   // missed: the lists that hadn't got the AI's answer either;
   // ruled: a fill has had its turn here, so fields without an outcome are ones it never saw.
   // options: closed list -> the options it offered when it was last opened (a menu drawn only while open is read
-  // once, for the rules' second look and the AI), and readAt when that was; several: those that take more than one;
-  // peeked: the lists opened just to read them.
+  // once, for the rules' second look and the AI), and readAs how it looked then; several: those that take more than
+  // one; peeked: the lists opened just to read them.
   const state = {
     history: [],
     overlay: null,
@@ -37,7 +37,7 @@
     missed: new WeakSet(),
     ruled: false,
     options: new WeakMap(),
-    readAt: new WeakMap(),
+    readAs: new WeakMap(),
     several: new WeakSet(),
     peeked: new WeakSet(),
     // Post-fill manual edits tracked in memory only (zero silent writes to storage).
@@ -141,13 +141,22 @@
   // Dropdowns whose options may exist only while their menu is open.
   const LIST_KINDS = new Set(['combo', 'combobox']);
 
+  /** How a closed list looks, to tell when the page has changed it: greyed out or not, and what it shows. */
+  const looks = (el) => [el.disabled, el.getAttribute('aria-disabled'), el.value, el.textContent].join('|');
+
+  /** Note that a closed list is opened to be read, and how it looks before it is. */
+  function peekAt(el) {
+    state.peeked.add(el);
+    state.readAs.set(el, looks(el));
+  }
+
   /** Keep what a closed list offered when it was opened (texts, and whether it takes several), for every later read. */
   function rememberOptions(el, texts, multi) {
     if (multi) state.several.add(el);
     const list = (texts || []).filter(Boolean);
+    if (!state.readAs.has(el)) state.readAs.set(el, looks(el));
     // A long list (countries, universities) is searched by typing the answer, never read through.
     if (!list.length || list.length > 150) return;
-    state.readAt.set(el, Date.now());
     state.options.set(
       el,
       list.map((text) => ({ text, value: text })),
@@ -951,15 +960,16 @@
 
   /**
    * Clear stale cached options, peek marks, oscillation counts and unsettled outcomes on fields that depend on a
-   * cascade trigger that changed `at` that time (e.g. Country changing US -> UK invalidates State/City/Phone Code
-   * comboboxes). A list no rule knows, read since, offers what it offers now ("Which teams interest you?" after the
-   * degree above it): it is kept.
+   * cascade trigger that just changed (e.g. Country changing US -> UK invalidates State/City/Phone Code comboboxes).
+   * What a list no rule knows was read to offer still stands while it looks as it did then ("Which teams interest you?"
+   * after the degree above it): opening every one again, for one that may follow the answer, is most of what flickers.
    */
-  function invalidateDependents([changedField, changedResult, at], allFields, allResults, attempts, done) {
+  function invalidateDependents(changedField, changedResult, allFields, allResults, attempts, done) {
     const type = (changedResult && changedResult.type) || null;
     const scope = (changedResult && changedResult.sectionScope) || 'default';
     const form = (changedField && changedField.el && changedField.el.form) || null;
     const invalidated = [];
+    const stands = (el) => state.readAs.has(el) && state.readAs.get(el) === looks(el);
     for (let i = 0; i < allFields.length; i++) {
       const f = allFields[i];
       if (!f || f.el === changedField.el) continue;
@@ -1002,8 +1012,10 @@
           (LIST_KINDS.has(f.kind) || f.kind === 'select') &&
           !JTF.fill.hasValue(f);
       }
-      if (!dep || (!dt && state.options.has(f.el) && state.readAt.get(f.el) >= at)) continue;
+      if (!dep || (!dt && stands(f.el))) continue;
+      if (f.desc.options && f.desc.options === state.options.get(f.el)) delete f.desc.options;
       state.options.delete(f.el);
+      state.readAs.delete(f.el);
       state.peeked.delete(f.el);
       changedList(f.el);
       if (attempts) attempts.delete(f.el);
@@ -1400,6 +1412,12 @@
        */
       // The fields this fill's rules filled, for what each holds once the page has settled (state.leftBy).
       const filledNow = [];
+      // What the page drew while it was waited for after an upload, with no scan of it since (a second box for a link):
+      // the next round's to look at.
+      let unseen = false;
+      const pageSettled = async (how) => {
+        unseen = (await watcher.settle(2500, 400, how)) || unseen;
+      };
       let noted = false;
       /** Before a document goes in: what the boxes hold, your own answers too, is kept from the page's reading of it. */
       const beforeUpload = () => {
@@ -1485,7 +1503,7 @@
         }
         // The page may be reading the CV just put in: the first box to be written after it waits for that.
         if (uploaded && !settled && field.kind !== 'file' && (settings.overwrite || !JTF.fill.hasValue(field))) {
-          await watcher.settle(2500, 400, { force: true });
+          await pageSettled({ force: true });
           settled = true;
           if (leave.gone()) return null;
         }
@@ -1692,7 +1710,7 @@
           if (!options) {
             if (state.peeked.has(field.el) || rereadTotal >= MAX_REREAD) return false;
             rereadTotal++;
-            state.peeked.add(field.el);
+            peekAt(field.el);
             menu = await JTF.fill.openAndRead(field).catch(() => null);
             if (!menu || !menu.open) return false;
             options = menu.options.map((o) => ({
@@ -1763,7 +1781,7 @@
         if ((await fillOne(field, r)) === 'filled') {
           moved = true;
           anyCascadeChanged = true;
-          pass0Changed.push([field, r, Date.now()]);
+          pass0Changed.push([field, r]);
         }
       }
       if (moved) {
@@ -1776,9 +1794,8 @@
           again = scan(profile);
         }
         if (again.fields.length < fields.length / 2) await watcher.settle(1500, 300, { force: true });
-        for (const changed of pass0Changed) {
-          const [, cr] = changed;
-          const inv = invalidateDependents(changed, again.fields, again.results, attempts, done);
+        for (const [cf, cr] of pass0Changed) {
+          const inv = invalidateDependents(cf, cr, again.fields, again.results, attempts, done);
           // Any country-dependent <select> (e.g. OpenCart Region/State) whose option list hasn't updated yet from
           // before Pass 0 may still have an XHR in flight: watch it in `waiting` until its options change.
           if (cr && (cr.type === 'address.country' || cr.type === 'billing.country')) {
@@ -1842,7 +1859,7 @@
         const causedMutation = !beforeDirty && watcher.isDirty();
         if (isCascade || (causedMutation && isChoice && (!r || !/^(eeo|compliance)\./.test(r.type)))) {
           anyCascadeChanged = true;
-          roundTriggers.push([field, r, Date.now()]);
+          roundTriggers.push([field, r]);
         }
         return true;
       };
@@ -1859,7 +1876,7 @@
 
       // A CV parse can empty or draw again boxes that were full, now or in a fill before this one (Quick apply's first):
       // those are put back, and watched for a while after (keeper).
-      if (uploaded) await watcher.settle(2500, 400);
+      if (uploaded) await pageSettled();
       const restored = await keeper.restore();
       if (restored) {
         report.restored = restored;
@@ -1874,7 +1891,7 @@
       for (let round = 1; round < MAX_ROUNDS && Date.now() - convergenceStart < CONVERGENCE_BUDGET_MS; round++) {
         const waitingSelects = waiting.some((w) => w.field && w.field.kind === 'select');
         const awaitingCascade = waiting.some((w) => w.awaitingCascade);
-        const needsWait = watcher.isDirty() || waitingSelects || roundTriggers.length > 0 || roundChoices > 0;
+        const needsWait = unseen || watcher.isDirty() || waitingSelects || roundTriggers.length > 0 || roundChoices > 0;
         if (!needsWait) break;
         const initialWait = awaitingCascade
           ? 600
@@ -1884,14 +1901,15 @@
               ? 220
               : 0;
         const minWait = round === 1 && roundChoices > 0 ? 220 : 0;
-        const mutated = await watcher.settle(900, 80, { initialWait, minWait });
+        const mutated = (await watcher.settle(900, 80, { initialWait, minWait })) || unseen;
+        unseen = false;
         roundChoices = 0;
         if (!mutated && !waitingSelects && !roundTriggers.length) break;
         const next = scan(profile);
         watcher.watchFields(next.fields);
         const invalidatedThisRound = new Set();
-        for (const changed of roundTriggers) {
-          for (const dep of invalidateDependents(changed, next.fields, next.results, attempts, done))
+        for (const [tf, tr] of roundTriggers) {
+          for (const dep of invalidateDependents(tf, tr, next.fields, next.results, attempts, done))
             invalidatedThisRound.add(dep.el);
         }
         roundTriggers = [];
@@ -1961,7 +1979,7 @@
               added++;
               if (freshR && CASCADE_TYPES.has(freshR.type)) {
                 anyCascadeChanged = true;
-                roundTriggers.push([field, freshR, Date.now()]);
+                roundTriggers.push([field, freshR]);
               }
             }
           } else if (LIST_KINDS.has(field.kind)) {
@@ -1987,6 +2005,7 @@
             w.probes++;
             w.options = curOpts;
             state.options.delete(field.el);
+            state.readAs.delete(field.el);
             state.peeked.delete(field.el);
             changedList(field.el);
             attempts.delete(field.el);
@@ -2002,7 +2021,7 @@
               added++;
               if (freshR && CASCADE_TYPES.has(freshR.type)) {
                 anyCascadeChanged = true;
-                roundTriggers.push([field, freshR, Date.now()]);
+                roundTriggers.push([field, freshR]);
               }
             } else if (w.probes < 2 && roundTriggers.length) {
               waiting.push(w);
@@ -2379,7 +2398,7 @@
       const item = JTF.decide.aiItem(field.desc, asked.guess);
       // A closed list not read yet (the fill's second look reads those it leaves) is opened now.
       if (!field.desc.options && peek && LIST_KINDS.has(field.kind) && !state.peeked.has(field.el)) {
-        state.peeked.add(field.el);
+        peekAt(field.el);
         const seen = await JTF.fill.peekOptions(field).catch(() => null);
         // A long list (countries, universities) is searched by typing the answer.
         if (seen && seen.options.length && seen.options.length <= 150) item.options = seen.options;
