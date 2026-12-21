@@ -30,7 +30,10 @@ const PLACEHOLDER = /^(select|choose|please select|pick|--|—|-$|none selected|
 
 /** The candidate the material describes: what the answers draw on. */
 function candidateOf(prompt) {
-  const material = (String(prompt).split('CANDIDATE MATERIAL:')[1] || '').split(/\n[A-Z][A-Z ()’'-]{6,}:\n/)[0];
+  const marked = /<candidate_material>\n([\s\S]*?)\n<\/candidate_material>/.exec(prompt);
+  const material = marked
+    ? marked[1]
+    : (String(prompt).split('CANDIDATE MATERIAL:')[1] || '').split(/\n[A-Z][A-Z ()’'-]{6,}:\n/)[0];
   const skills = (material.match(/Skills?:\s*([^\n]+)/i) || [])[1] || 'Python, SQL';
   const email = (material.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [])[0] || 'ada@example.com';
   const phone = (material.match(/\+?\d[\d ()-]{7,}\d/) || [])[0] || '+1 415 555 0100';
@@ -167,8 +170,8 @@ function shortText(q, cand) {
   return 'Yes';
 }
 
-/** The answers to one batch of questions, as the model would reply. */
-export function answerQuestions(prompt, { skipEssays = false, terse = false } = {}) {
+/** The answers to one batch of questions, as the model would reply; `system`: the system prompt, with the material. */
+export function answerQuestions(prompt, { skipEssays = false, terse = false, system = '' } = {}) {
   const json = (String(prompt).split('QUESTIONS:\n')[1] || '[]').trim();
   let questions;
   try {
@@ -177,7 +180,7 @@ export function answerQuestions(prompt, { skipEssays = false, terse = false } = 
     questions = [];
   }
   const employer = field(prompt, 'Employer');
-  const cand = candidateOf(prompt);
+  const cand = candidateOf(`${system}\n${prompt}`);
   return questions.map((q) => {
     const fixing = q.pageError || '';
     if (q.type === 'choice' || (q.options && q.type !== 'multi')) {
@@ -339,7 +342,7 @@ export function mockAi({
       else if (kind === 'same-job') reply = { same: true, confidence: 0.9, reason: 'same title' };
       else if (kind === 'eligibility') reply = { issues: [] };
       else if (kind === 'cv') reply = cvError ? CV_WITH_ERROR : TAILORED_CV;
-      else if (kind === 'answers') reply = { answers: answerQuestions(first, { skipEssays, terse }) };
+      else if (kind === 'answers') reply = { answers: answerQuestions(first, { skipEssays, terse, system }) };
       else reply = { ok: true };
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(

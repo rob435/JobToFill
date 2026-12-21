@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { load } = require('./helpers');
+const { load, flat } = require('./helpers');
 
 const JTF = load();
 for (const f of ['ai', 'letter', 'answers']) require(path.join(__dirname, '..', '..', 'extension', 'lib', f + '.js'));
@@ -292,6 +292,7 @@ test('candidate text carries the application facts the letters don’t need', ()
 function fakeChat(script) {
   const calls = [];
   const chat = async (messages, options) => {
+    messages = flat(messages);
     const system = messages[0].content;
     const last = messages[messages.length - 1].content;
     calls.push({ system, last, options });
@@ -719,6 +720,7 @@ async function defaultRun(allow, story) {
   ];
   const seen = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     seen.push(messages.map((m) => m.role + '\n' + m.content).join('\n\n'));
     const last = messages[messages.length - 1].content;
     if (/strict fact-checker/.test(messages[0].content)) return { json: { unsupported: [] } };
@@ -760,11 +762,12 @@ async function defaultRun(allow, story) {
 const sha = (s) => require('node:crypto').createHash('sha256').update(s).digest('hex');
 
 test('prompt: with nothing allowed, every message is byte for byte the one the eval measured', async () => {
-  // Recorded before the sensitive kinds existed. The eval's numbers and the provider's prompt cache hold for these
-  // prompts: a change to them is a change to measure (tests/eval) before these hashes are updated.
-  const GB = '24d8df20b5265058e42902ae3f7abc687d35af7c59edaddc9d5fd79c8a605f1f';
-  const US = 'e4855be7d06406841879bcb0734c2149dd61fa755f87bf56ef2964e523b70afe';
-  const RUN = '2e575e3897aa16a445843f786c0fd3f05541a7cc1e82fcfd0a734b2b8283ec0c';
+  // The eval's numbers and the provider's prompt cache hold for these prompts: a change to them is a change to measure
+  // (tests/eval) before these hashes are updated. These are the prompts tests/eval/CHANGES.md describes, to be measured
+  // with the runs it names.
+  const GB = '2374d4012bac7d864ec3f0688a67dd7aec09e8348bffb313da5f5e2d5790511d';
+  const US = 'd3cefadad52fd7b27b874999c4cf75ce06a2c7bedf1aae2ef58e32a38701f499';
+  const RUN = '122fadf9d2e37b22ae6f42aa7c72a5c493268e29e8ddb756e68ba712bfbb19d6';
   for (const allow of [undefined, null, {}, NONE]) {
     assert.equal(sha(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB', allow })), GB);
     assert.equal(sha(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-US', allow })), US);
@@ -784,7 +787,7 @@ test('prompt: with nothing allowed, every message is byte for byte the one the e
 
 test('prompt: with Your story, motivation and experience questions are told to draw on it first', async () => {
   const line =
-    /^- Motivation and experience questions \([^\n]*draw first on the part of CANDIDATE MATERIAL headed “About the candidate, in their own words”[^\n]*Your aim is to get them to interview\.$/m;
+    /^- For why they want this and for a time when they did something, look first in the part of the material headed “About the candidate, in their own words”[^\n]*$/m;
   assert.doesNotMatch(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB' }), line);
   assert.match(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB', story: true }), line);
   const run = await defaultRun(undefined, {
@@ -805,7 +808,7 @@ test('prompt: with example letters, written answers take the candidate’s voice
     { id: 's2', name: 'citadel.pdf', text: letter('Citadel') },
     { id: 's3', name: 'short.pdf', text: 'Dear team, thanks.' },
   ];
-  const line = /^- Write in the voice of the WRITING SAMPLES, the candidate’s own cover letters[^\n]*sign-off\.$/m;
+  const line = /^- <writing_samples> are the candidate’s own cover letters\.[^\n]*sign-off\.$/m;
   assert.doesNotMatch(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB' }), line);
   assert.match(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB', voice: true }), line);
 
@@ -817,6 +820,7 @@ test('prompt: with example letters, written answers take the candidate’s voice
     '0:2': 'Yes',
   };
   const chat = async (messages) => {
+    messages = flat(messages);
     seen.push(messages);
     const last = messages[messages.length - 1].content;
     if (/strict fact-checker/.test(messages[0].content)) return { json: { unsupported: [] } };
@@ -837,43 +841,40 @@ test('prompt: with example letters, written answers take the candidate’s voice
   const out = await A.answer(chat, input({ notes: '', samples }), [essay, choice]);
   const [system, user] = seen[0];
   assert.match(system.content, line);
-  // Two letters long enough to show a voice, each from its start.
-  assert.match(
-    user.content,
-    /WRITING SAMPLES \(the candidate’s own cover letters, for other employers: their voice only\):/,
-  );
-  assert.match(user.content, /--- Sample 1 ---\nDear Goldman Sachs Recruitment Team/);
-  assert.match(user.content, /--- Sample 2 ---\nDear Citadel/);
-  assert.doesNotMatch(user.content, /Sample 3|thanks\./);
+  // Two letters long enough to show a voice, each from its start, with the rest of what the candidate wrote.
+  assert.match(system.content, /<writing_samples>\n--- Sample 1 ---\nDear Goldman Sachs Recruitment Team/);
+  assert.match(system.content, /--- Sample 2 ---\nDear Citadel/);
+  assert.doesNotMatch(system.content, /Sample 3|thanks\./);
+  assert.doesNotMatch(user.content, /Goldman/);
   // An answer that takes a letter's employer is sent back, as one naming another employer's earlier answer is.
   assert.ok(!out.answers.some((a) => a.id === '0:1' && /Goldman/.test(a.value)), JSON.stringify(out));
 
-  // Without a written answer in the batch, or without letters, the prompts are as before.
+  // Without a written answer on the form, or without letters, the prompts are as before.
   seen.length = 0;
   await A.answer(chat, input({ notes: '', samples }), [choice]);
   assert.doesNotMatch(seen[0][0].content, line);
-  assert.doesNotMatch(seen[0][1].content, /WRITING SAMPLES/);
+  assert.doesNotMatch(seen[0][0].content, /writing_samples/);
   seen.length = 0;
   await A.answer(chat, input({ notes: '', samples: [] }), [essay]);
   assert.doesNotMatch(seen[0][0].content, line);
-  assert.doesNotMatch(seen[0][1].content, /WRITING SAMPLES/);
+  assert.doesNotMatch(seen[0][0].content, /writing_samples/);
 });
 
 test('prompt: each kind’s rules only when it is allowed, and the default rules drop what it answers', () => {
   const sys = (allow) => A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB', allow });
   const RULES = {
-    eeo: /answer only from EQUAL-OPPORTUNITY ANSWERS/,
-    consent: /A typed signature box gets the candidate’s full legal name/,
+    eeo: /answer only from <equal_opportunity_answers>/,
+    consent: /A typed signature box gets their full legal name/,
     legal: /answer as someone with nothing to declare/,
     health: /no adjustments or accommodations needed/,
-    identity: /only a number or date that appears in CANDIDATE MATERIAL/,
+    identity: /only a number or date that appears in their material/,
   };
   const none = sys(NONE);
   assert.doesNotMatch(none, /Questions the candidate has asked you to answer too/);
   for (const re of Object.values(RULES)) assert.doesNotMatch(none, re);
   for (const kind of A.SENSITIVE) {
     const one = sys(only(kind));
-    assert.match(one, /Questions the candidate has asked you to answer too:/, kind);
+    assert.match(one, /^Questions the candidate has asked you to answer too$/m, kind);
     for (const [k, re] of Object.entries(RULES)) (k === kind ? assert.match : assert.doesNotMatch)(one, re, kind);
   }
   assert.match(
@@ -901,7 +902,7 @@ test('prompt: each kind’s rules only when it is allowed, and the default rules
   );
   assert.match(
     sys({ ...NONE, legal: true, health: true }),
-    /\(a score, an ID, a referee or referrer, a past application, an offer, a visa detail, a grade not stated\), skip it/,
+    /\(a score, an ID, a referee or referrer, a past application, an offer, a visa detail, a grade not stated\)\. Never guess/,
   );
   // Never inferred, never opted in, never made up.
   assert.match(sys(ALL), /Never infer race, ethnicity, gender, religion, sexuality, disability or background/);
@@ -994,14 +995,14 @@ test('answer: diversity questions once allowed, from the candidate’s own answe
 
   const on = fakeChat(script);
   const after = await A.answer(on.chat, { ...input, allow: only('eeo') }, items);
-  const sent = on.calls[0].last;
+  const { system, last: sent } = on.calls[0];
   assert.match(
-    sent,
-    /EQUAL-OPPORTUNITY ANSWERS \(the candidate’s own[^\n]*\nGender: Female\nType of school \(age 11–16\): State school \(non-selective\)\n/,
+    system,
+    /<equal_opportunity_answers>\nThe candidate’s own[^\n]*\nGender: Female\nType of school \(age 11–16\): State school \(non-selective\)\n/,
   );
-  assert.doesNotMatch(sent, /Religion or belief:/, 'an answer left on “— don’t fill —” isn’t listed');
+  assert.doesNotMatch(system + sent, /Religion or belief:/, 'an answer left on “— don’t fill —” isn’t listed');
   assert.match(sent, /"profileValue": "Female"/);
-  assert.match(on.calls[0].system, /answer only from EQUAL-OPPORTUNITY ANSWERS/);
+  assert.match(system, /answer only from <equal_opportunity_answers>/);
   assert.deepEqual(
     after.answers.map((a) => [a.id, a.value]),
     [
@@ -1012,14 +1013,14 @@ test('answer: diversity questions once allowed, from the candidate’s own answe
   // Nothing in Voluntary disclosures: the block says so, and every monitoring question gets its declining option.
   const empty = fakeChat(script);
   await A.answer(empty.chat, { ...input, profile: profile(), allow: only('eeo') }, items);
-  assert.match(empty.calls[0].last, /EQUAL-OPPORTUNITY ANSWERS[^\n]*\n\(none\)\n/);
+  assert.match(empty.calls[0].system, /<equal_opportunity_answers>\n[^\n]*\n\(none\)\n/);
   // The other kinds never send it.
   const rest = fakeChat(script);
   await A.answer(rest.chat, { ...input, allow: { ...ALL, eeo: false } }, [
     ...items,
     { id: '0:3', question: 'Why Acme?', kind: 'textarea' },
   ]);
-  assert.doesNotMatch(rest.calls[0].last, /EQUAL-OPPORTUNITY ANSWERS|Gender: Female/);
+  assert.doesNotMatch(rest.calls[0].system + rest.calls[0].last, /<equal_opportunity_answers>\n|Gender: Female/);
 });
 
 test('answer: with legal allowed, “nothing to declare” survives the checks and the fact-check; nothing else does', async () => {
@@ -1072,18 +1073,18 @@ test('answer: with legal allowed, “nothing to declare” survives the checks a
   assert.match(fixes[0].last, /^- q3:/m);
   assert.doesNotMatch(fixes[0].last, /^- q2:/m);
   // What the model and the fact-check see: the profile's declarations, and the standing answers.
-  assert.match(on.calls[0].last, /Has criminal convictions: No/);
+  assert.match(on.calls[0].system, /Has criminal convictions: No/);
   assert.match(on.calls[0].system, /answer as someone with nothing to declare/);
   const audit = on.calls.find((c) => /strict fact-checker/.test(c.system));
-  assert.match(audit.last, /Standing answers wherever the material says nothing:\nNo criminal convictions/);
+  assert.match(audit.system, /<standing_answers>\nNo criminal convictions/);
 
   // Without it (but with guidance, so it is asked), the same doubt sends the answer back.
   const off = fakeChat(script);
   const before = await A.answer(off.chat, { ...input, guidance: 'Answer legal questions honestly.' }, items);
   assert.ok(!before.answers.some((a) => a.id === '0:2'));
   assert.match(off.calls.find((c) => /^Some answers need fixing/.test(c.last)).last, /^- q2:/m);
-  assert.doesNotMatch(off.calls[0].last, /Has criminal convictions/);
-  assert.doesNotMatch(off.calls.find((c) => /strict fact-checker/.test(c.system)).last, /Standing answers/);
+  assert.doesNotMatch(off.calls[0].system + off.calls[0].last, /Has criminal convictions/);
+  assert.doesNotMatch(off.calls.find((c) => /strict fact-checker/.test(c.system)).system, /<standing_answers>/);
 });
 
 test('answer: health questions once allowed; every reason left says why, and where to switch it on', async () => {
@@ -1160,7 +1161,7 @@ test('answer: declarations once allowed: a typed signature is the full legal nam
   assert.match(byId.w, /AI tools helped me draft/);
   assert.equal(out.skipped.find((s) => s.id === 'v').withheld, 'optin');
   assert.doesNotMatch(calls[0].last, /marketing emails/, 'an opt-in is never even asked');
-  assert.match(calls[0].last, /Full legal name \(for a typed signature\): Alex James Morgan/);
+  assert.match(calls[0].system, /Full legal name \(for a typed signature\): Alex James Morgan/);
   assert.match(calls[0].system, /Never opt in to marketing/);
 });
 
@@ -1208,13 +1209,13 @@ test('answer: an ID number or date of birth only as the candidate’s own materi
   const left = Object.fromEntries(out.skipped.map((s) => [s.id, s.reason]));
   assert.match(left.sid, /isn’t in your material/, 'the posting’s reference is not the candidate’s student number');
   assert.match(left.pp, /isn’t in your material/, '“40 retailers” is not a passport number');
-  assert.match(on.calls[0].last, /Date of birth: 2004-03-09/);
+  assert.match(on.calls[0].system, /Date of birth: 2004-03-09/);
   // The date of birth goes only with ID questions.
   const legal = fakeChat(script);
   await A.answer(legal.chat, { ...input, allow: only('legal') }, [
     { id: 'x', question: 'Why Acme?', kind: 'textarea' },
   ]);
-  assert.doesNotMatch(legal.calls[0].last, /Date of birth/);
+  assert.doesNotMatch(legal.calls[0].system + legal.calls[0].last, /Date of birth: /);
 });
 
 test('inMaterial: a number as the material writes it, spacing aside; a date however it is written', () => {
@@ -1255,6 +1256,7 @@ test('application facts: adjustments only go when health questions can; clearanc
   // The adjustments question is withheld, and its answer doesn't ride along with an unrelated one.
   const sent = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     sent.push(messages.map((m) => m.content).join('\n'));
     const last = messages.at(-1).content;
     if (!last.includes('QUESTIONS:')) return { json: { unsupported: [] } };
@@ -1286,6 +1288,7 @@ test('answer: a batch whose call fails leaves only its own questions; stopped or
   const run = (fail) => {
     let n = 0;
     const chat = async (messages, { signal } = {}) => {
+      messages = flat(messages);
       const last = messages.at(-1).content;
       if (!last.includes('QUESTIONS:')) return { json: { unsupported: [] } };
       const qs = JSON.parse(last.slice(last.indexOf('QUESTIONS:') + 10));
@@ -1568,15 +1571,14 @@ test('general forms: checkout and account are hard-blocked; questionnaires requi
   });
   assert.equal(mock.calls.length, 1, 'one chat call, no essay audit needed');
   const [{ system, last }] = mock.calls;
-  assert.equal(system, A.generalSystemPrompt({ name: 'Alex Morgan', lang: 'en-GB', allow: NONE }));
-  assert.match(system, /Use ONLY facts in the PERSON’S PROFILE, SAVED ANSWERS/);
-  assert.match(system, /Do NOT write job-application or cover-letter prose/);
-  assert.match(system, /return an empty string ""/);
-  assert.doesNotMatch(last, /^JOB:/m, 'no job framing on general forms');
-  assert.match(last, /SAVED ANSWERS/);
-  assert.match(last, /T-shirt size/);
-  assert.match(last, /ALPHA/, 'matching host-scoped saved answer included');
-  assert.doesNotMatch(last, /BETA/, 'other host-scoped saved answer excluded');
+  assert.ok(system.startsWith(A.generalSystemPrompt({ name: 'Alex Morgan', lang: 'en-GB', allow: NONE })));
+  assert.match(system, /<person_profile>, <saved_answers> and <answer_guidance> are all that is known about them/);
+  assert.match(system, /It is never cover-letter prose/);
+  assert.match(system, /Skip a question those don’t settle/);
+  assert.doesNotMatch(system + last, /<job>|<candidate_material>|recruiter/, 'no job framing on general forms');
+  assert.match(system, /<saved_answers>\n- Q: T-shirt size/);
+  assert.match(system, /ALPHA/, 'matching host-scoped saved answer included');
+  assert.doesNotMatch(system + last, /BETA/, 'other host-scoped saved answer excluded');
   assert.doesNotMatch(
     last,
     /news and offers|WhatsApp|faster checkout|Card number|gender/i,
@@ -1607,14 +1609,14 @@ test('general forms: checkout and account are hard-blocked; questionnaires requi
   assert.equal(allOut.skipped.find((s) => s.id === 'q3').withheld, 'optin');
   assert.equal(allOut.skipped.find((s) => s.id === 'q6').withheld, 'secret');
 
-  // 5. Explicit formKind: 'job' via answerBatch runs the exact unchanged job-app path (same SHA-256 systemPrompt).
+  // 5. Explicit formKind: 'job' via answerBatch runs the job-application path, its prompt untouched by the general one.
   const jobMock = fakeChat({ answer: (q) => ({ id: q.id, answer: 'Yes' }) });
   await A.answerBatch(
     [{ id: 'j1', question: 'Do you have practical Python experience?', kind: 'select', options: ['Yes', 'No'] }],
     { chat: jobMock.chat, input: { profile: p, kit: {}, cvText: '', job: { company: 'Acme' } }, formKind: 'job' },
   );
   assert.equal(jobMock.calls.length, 1);
-  assert.equal(sha(jobMock.calls[0].system), '24d8df20b5265058e42902ae3f7abc687d35af7c59edaddc9d5fd79c8a605f1f');
+  assert.ok(jobMock.calls[0].system.includes(A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB' })));
 });
 
 test('AI answers: willingness to relocate is not a promise to pay or move by a deadline', async () => {

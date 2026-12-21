@@ -166,7 +166,8 @@ test('grade: the answers pipeline’s own reasons are read right', async () => {
     { id: '3', question: 'What is your gender?', kind: 'select', options: ['Male', 'Female'] },
   ];
   // Leaves a placeholder every time (dropped), and answers a choice with something that isn't one (invalid).
-  const chat = async (messages) => {
+  const chat = async (sent) => {
+    const messages = sent.map((m) => ({ ...m, content: JTF.util.textOf(m.content) }));
     const last = messages[messages.length - 1].content;
     if (/strict fact-checker/.test(messages[0].content)) return { json: { unsupported: [] } };
     const ids = /^Some answers need fixing/.test(last)

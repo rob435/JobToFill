@@ -855,7 +855,7 @@
       .join('\n');
   }
 
-  /** Today and the job, as the letter, the answers and the CV give it. job: { …briefText()'s, description, companyNotes, related }. */
+  /** Today and the job, for the letter, the answers and the CV. job: { …briefText()'s, description, companyNotes, related }. */
   function jobPart(job, brief, today, limit = 9000) {
     const j = job || {};
     return [
@@ -2562,7 +2562,7 @@
       .slice(0, 10);
   }
 
-  /** The must-haves nothing in the CV was matched with: worth knowing before applying. None when there are no matches to go by. */
+  /** The must-haves nothing in the CV was matched with, worth knowing before applying: none without matches to go by. */
   const openNeeds = (screens, matches) =>
     matches.length
       ? (screens || []).filter((s) => s.must && !matches.some((m) => alike(m.need, s.need) >= 0.5)).map((s) => s.need)
