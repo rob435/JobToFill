@@ -14,6 +14,7 @@
 //   click that lands inside them: menuItem (role="option", aria-selected while highlighted, not when picked) >
 //   promptLeafNode (the click handler; data-automation-checked) > the radio or checkbox and the label (promptOption).
 //   A multi-select prompt (Skills) keeps its list open and ticks the row; a click on a ticked row unticks it.
+//   How a tenant's own can differ (only the radio takes the click, rows drawn anew under the mouse…): see prompt().
 // - Dates (DateField, read from candidate-experience-apply-flow 2026.45.12): a fieldset whose <legend> holds the label
 //   ("From", "To (Actual or Expected)"), and a date box, a role="group" named only by the aria-hidden readout beside it
 //   ("current value is YYYY", id "hiddenDateValueId-…"). In the box, a spin button per part ("YYYY" alone in
@@ -286,14 +287,24 @@ window.WD = (function () {
     const chipList = container.querySelector('ul');
     const picked = new Set(initial);
     let list = null;
-    let rows = [];
+    let hits = []; // what the list offers: { text, group } (a category to open, `group` true)
+    let rows = []; // the rows drawn for them: { row, leaf, box, i }
     let highlighted = -1;
     const popup = {
       owns: (t) => container.contains(t) || (!!list && list.contains(t)),
       hide: () => hide(),
       staysOnEscape: true,
     };
-    const delay = Number(field.dataset.delay) || 200;
+    // How this tenant's prompt differs, by the field's data attributes (workday-schools.html runs through them):
+    // - data-delay: how long the server takes to answer a search; data-quiet: with nothing on the page saying so.
+    // - data-click="control": only the radio or checkbox itself takes the click ("the button to the left").
+    // - data-redraw="hover": the rows are drawn anew as the mouse goes over one; "late": a moment after they show.
+    // - data-virtual: only the rows in view are in the page, drawn anew as the list scrolls.
+    // - data-slowpick: a pick goes to the server, its chip there this many ms later.
+    // - data-self: a search's only match is listed, then picked by the prompt itself.
+    // - options "Category>Name": results under a category to open first.
+    const how = field.dataset;
+    const delay = Number(how.delay) || 200;
     let busy = null;
 
     function drawChips() {
@@ -322,10 +333,13 @@ window.WD = (function () {
     }
     function drawRows() {
       if (!list) return;
-      for (const [i, { row, leaf, box, text }] of rows.entries()) {
+      for (const { row, leaf, box, i } of rows) {
+        const { text, group } = hits[i];
         const on = picked.has(text);
         row.setAttribute('aria-selected', String(i === highlighted));
         row.dataset.automationSelected = String(i === highlighted);
+        if (group) continue;
+        row.setAttribute('aria-label', `${text} ${on ? 'checked' : 'not checked'}`);
         leaf.dataset.automationChecked = on ? 'Checked' : 'Not Checked';
         leaf.dataset.uxiMultiselectlistitemIsselected = String(on);
         box.checked = on;
@@ -333,15 +347,26 @@ window.WD = (function () {
           box.parentElement.dataset.automationcheckboxchecked = String(on);
       }
     }
-    function choose(i) {
-      const { text } = rows[i];
+    async function choose(i) {
+      const { text, group } = hits[i];
+      // For the tests: every time a row was picked or a category opened, a second click on the same one included.
+      field.dataset.picks = String(+(field.dataset.picks || 0) + 1);
       highlighted = i;
+      if (group) {
+        hits = options
+          .filter((o) => o.startsWith(text + '>'))
+          .map((o) => ({ text: o.slice(text.length + 1), group: false }));
+        highlighted = -1;
+        drawList();
+        return;
+      }
+      if (how.slowpick) await later(+how.slowpick);
       if (multi) {
         if (picked.has(text)) picked.delete(text);
         else picked.add(text);
         drawChips();
         drawRows();
-        list.focus();
+        if (list) list.focus();
         return;
       }
       picked.clear();
@@ -350,73 +375,151 @@ window.WD = (function () {
       input.value = '';
       hide();
     }
-    async function results(query) {
-      // The search goes to the server: until it answers, a busy popup and no list.
-      if (busy) busy.remove();
-      busy = document.createElement('div');
-      busy.innerHTML =
-        '<div data-automation-id="responsiveMonikerPrompt" aria-busy="true" style="height: 200px; width: 280px"></div>';
-      place(busy, container);
-      field.dataset.searches = String(+(field.dataset.searches || 0) + 1);
-      await later(delay);
-      if (busy) busy.remove();
-      busy = null;
-      const q = query.trim().toLowerCase();
-      if (q.length < min || input.value.trim().toLowerCase() !== q) return;
-      const hits = options.filter((o) => q.split(/\s+/).every((w) => o.toLowerCase().includes(w)));
-      hide();
-      // Its only match is picked by the prompt itself, and nothing is listed.
-      if (hits.length === 1 && !multi) {
-        picked.clear();
-        picked.add(hits[0]);
-        drawChips();
-        input.value = '';
-        return;
-      }
-      list = document.createElement('div');
-      list.setAttribute('role', 'listbox');
-      list.setAttribute('tabindex', '-1');
-      list.dataset.automationId = 'activeListContainer';
-      list.id = 'prompt-results-' + hex().slice(0, 8);
-      if (!hits.length) list.innerHTML = '<div data-automation-id="multiSelectMessageContainer">No Items.</div>';
-      highlighted = -1;
-      rows = hits.map((text, i) => {
-        const id = hex().slice(0, 12);
-        const row = document.createElement('div');
-        row.id = 'menuItem-' + id;
-        row.dataset.automationId = 'menuItem';
-        row.setAttribute('role', 'option');
-        row.setAttribute('tabindex', '-1');
-        row.setAttribute('aria-posinset', String(i + 1));
-        row.setAttribute('aria-label', text);
-        const leaf = document.createElement('div');
-        leaf.dataset.automationId = 'promptLeafNode';
-        leaf.setAttribute('tabindex', '-1');
-        leaf.dataset.uxiWidgetType = 'multiselectlistitem';
-        leaf.dataset.uxiMultiselectlistitemType = multi ? 'checkbox' : 'radio';
+    const ROW = 40;
+    function makeRow(i) {
+      const { text, group } = hits[i];
+      const id = hex().slice(0, 12);
+      const row = document.createElement('div');
+      row.id = 'menuItem-' + id;
+      row.dataset.automationId = 'menuItem';
+      row.setAttribute('role', 'option');
+      row.setAttribute('tabindex', '-1');
+      row.setAttribute('aria-posinset', String(i + 1));
+      row.setAttribute('aria-setsize', String(hits.length));
+      row.setAttribute('aria-label', text);
+      const leaf = document.createElement('div');
+      leaf.dataset.automationId = 'promptLeafNode';
+      leaf.setAttribute('tabindex', '-1');
+      leaf.dataset.uxiWidgetType = 'multiselectlistitem';
+      leaf.dataset.uxiMultiselectlistitemType = multi ? 'checkbox' : 'radio';
+      leaf.dataset.uxiMultiselectlistitemHassubitems = String(!!group);
+      if (!group)
         leaf.innerHTML = multi
           ? '<div data-automation-id="checkbox"><input type="checkbox" data-automation-id="checkboxPanel" tabindex="-1"></div>'
           : '<div><input type="radio" data-automation-id="radioBtn" tabindex="-1"></div>';
-        const name = document.createElement('div');
-        name.id = 'promptOption-' + id;
-        name.dataset.automationId = 'promptOption';
-        name.dataset.automationLabel = text;
-        name.textContent = text;
-        leaf.appendChild(name);
-        row.appendChild(leaf);
+      const name = document.createElement('div');
+      name.id = 'promptOption-' + id;
+      name.dataset.automationId = 'promptOption';
+      name.dataset.automationLabel = text;
+      name.textContent = text;
+      leaf.appendChild(name);
+      row.appendChild(leaf);
+      const box = leaf.querySelector('input');
+      if (how.click === 'control' && box) {
+        // Only the radio or checkbox is wired up: a click anywhere else in the row does nothing.
+        box.addEventListener('click', (e) => {
+          e.stopPropagation();
+          choose(i);
+        });
+      } else {
         // Only a click inside the row picks it: the row itself only hears the mouse go over it.
         leaf.addEventListener('click', (e) => {
           if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
           choose(i);
         });
-        row.addEventListener('mouseover', () => row.classList.add('hovered'));
-        row.addEventListener('mouseleave', () => row.classList.remove('hovered'));
-        list.appendChild(row);
-        return { row, leaf, box: leaf.querySelector('input'), text };
+      }
+      row.addEventListener('mouseover', () => {
+        // The highlight moves here: a prompt that draws its rows anew for that replaces the one under the mouse.
+        if (how.redraw === 'hover' && highlighted !== i) {
+          highlighted = i;
+          drawList();
+          return;
+        }
+        row.classList.add('hovered');
       });
+      row.addEventListener('mouseleave', () => row.classList.remove('hovered'));
+      return { row, leaf, box, i };
+    }
+    function drawList() {
+      if (!list) return;
+      if (!hits.length) {
+        rows = [];
+        list.innerHTML = '<div data-automation-id="multiSelectMessageContainer">No Items.</div>';
+        return;
+      }
+      if (!('virtual' in how)) {
+        rows = hits.map((_, i) => makeRow(i));
+        list.replaceChildren(...rows.map((r) => r.row));
+        return drawRows();
+      }
+      // Three rows in view, those and no others in the page (ReactVirtualized, as Workday's lists are).
+      let inner = list.firstElementChild;
+      if (!inner || !inner.dataset.inner) {
+        inner = document.createElement('div');
+        inner.dataset.inner = 'true';
+        inner.setAttribute('role', 'presentation');
+        inner.style.position = 'relative';
+        list.replaceChildren(inner);
+        list.style.height = ROW * 3 + 'px';
+        list.style.overflowY = 'auto';
+        list.addEventListener('scroll', () => drawList());
+      }
+      inner.style.height = hits.length * ROW + 'px';
+      const from = Math.floor(list.scrollTop / ROW);
+      rows = hits
+        .map((_, i) => i)
+        .filter((i) => i >= from && i <= from + 3)
+        .map(makeRow);
+      for (const { row, i } of rows)
+        Object.assign(row.style, { position: 'absolute', top: i * ROW + 'px', height: ROW + 'px', width: '100%' });
+      inner.replaceChildren(...rows.map((r) => r.row));
       drawRows();
+    }
+    async function results(query) {
+      // The search goes to the server: until it answers, a busy popup and no list.
+      if (busy) busy.remove();
+      busy = null;
+      if (!('quiet' in how)) {
+        busy = document.createElement('div');
+        busy.innerHTML =
+          '<div data-automation-id="responsiveMonikerPrompt" aria-busy="true" style="height: 200px; width: 280px"></div>';
+        place(busy, container);
+      }
+      field.dataset.searches = String(+(field.dataset.searches || 0) + 1);
+      field.dataset.searched = [...(field.dataset.searched || '').split('|'), query].filter(Boolean).join('|');
+      await later(delay);
+      if (busy) busy.remove();
+      busy = null;
+      const q = query.trim().toLowerCase();
+      if (q.length < min || input.value.trim().toLowerCase() !== q) return;
+      const found = options.filter((o) => q.split(/\s+/).every((w) => o.toLowerCase().includes(w)));
+      hide();
+      // Its only match is picked by the prompt itself, and nothing is listed.
+      if (found.length === 1 && !multi && !found[0].includes('>') && !('self' in how)) {
+        picked.clear();
+        picked.add(found[0]);
+        drawChips();
+        input.value = '';
+        return;
+      }
+      const groups = [...new Set(found.filter((o) => o.includes('>')).map((o) => o.split('>')[0]))];
+      hits = groups.length
+        ? groups.map((text) => ({ text, group: true }))
+        : found.map((text) => ({ text, group: false }));
+      list = document.createElement('div');
+      list.setAttribute('role', 'listbox');
+      list.setAttribute('tabindex', '-1');
+      list.dataset.automationId = 'activeListContainer';
+      list.id = 'prompt-results-' + hex().slice(0, 8);
+      highlighted = -1;
       place(list, container);
       popups.add(popup);
+      drawList();
+      // The rows drawn anew a moment later (the search's second render), as they were.
+      if (how.redraw === 'late') setTimeout(drawList, 25);
+      if ('self' in how && hits.length === 1) {
+        const [{ text }] = hits;
+        await later(120);
+        if (!picked.has(text)) {
+          picked.add(text);
+          drawChips();
+          drawRows();
+        }
+        if (!multi) {
+          input.value = '';
+          hide();
+        }
+      }
     }
     if (search === 'type') input.addEventListener('input', () => results(input.value));
     input.addEventListener('keydown', (e) => {

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <title>My Experience – Summer Internship Programme 2027</title>
+  <!--
+    Workday's "School or University" search (workday-widgets.js), its result shown and still to be chosen, the ways
+    tenants differ, one a page by its address (see prompt() for the keys):
+      ?click=control&options=University of Glasgow|University of Glasgow Dubai
+      ?delay=3500&quiet&multi …
+    `help` puts a note under the label, `cover` a bar over the middle of the page's bottom half (a cookie bar, a chat).
+    The page counts what lands outside the prompts, on #stray: a click on its headings, buttons or other fields.
+  -->
+  <style>
+    body { font: 14px system-ui; max-width: 760px; margin: 24px auto; padding-bottom: 400px; }
+    [data-automation-id^="formField"] { margin: 10px 0; display: grid; gap: 4px; position: relative; }
+    h3 { cursor: pointer; }
+    #cover { position: fixed; left: 0; right: 0; top: 200px; height: 420px; z-index: 50; background: rgba(255, 255, 255, 0.4); }
+  </style>
+</head>
+<body>
+  <h2>My Experience</h2>
+  <div data-automation-id="educationSection">
+    <h3 id="collapse">Education</h3>
+    <div data-automation-id="education-1" role="group" aria-labelledby="edu1-title">
+      <h4 id="edu1-title">Education 1</h4>
+      <div data-automation-id="formField-schoolItem" class="prompt" id="school">
+        <label id="lbl-school" for="education-1--schoolName">School or University<abbr>*</abbr></label>
+      </div>
+      <div data-automation-id="formField-gradeAverage">
+        <label for="education-1--gradeAverage">Overall Result<abbr>*</abbr></label>
+        <input type="text" id="education-1--gradeAverage">
+      </div>
+    </div>
+  </div>
+  <button type="button" data-automation-id="pageFooterNextButton" id="next">Save and Continue</button>
+  <p id="stray"></p>
+
+  <script src="workday-widgets.js"></script>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const field = document.getElementById('school');
+    for (const [k, v] of q) if (!['options', 'help', 'cover', 'multi', 'min', 'search'].includes(k)) field.dataset[k] = v;
+    if (q.has('help')) {
+      const note = document.createElement('div');
+      note.id = 'school-help';
+      note.textContent = q.get('help');
+      field.appendChild(note);
+    }
+    WD.prompt(field, {
+      options: (q.get('options') || 'Glasgow Caledonian University|Glasgow School of Art|University of Glasgow|University of Glasgow Dubai').split('|'),
+      search: q.get('search') || 'enter',
+      min: +(q.get('min') || 1),
+      multi: q.has('multi'),
+    });
+    if (q.has('help')) document.getElementById('education-1--schoolName').setAttribute('aria-describedby', 'school-help');
+    if (q.has('cover')) document.body.insertAdjacentHTML('beforeend', '<div id="cover"></div>');
+    // What lands where nobody meant it to.
+    const stray = document.getElementById('stray');
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('.prompt, [data-automation-id="activeListContainer"], html > body') === document.body && e.target !== document.body)
+        stray.textContent += ` ${e.target.id || e.target.localName}`;
+    }, true);
+  </script>
+</body>
+</html>
