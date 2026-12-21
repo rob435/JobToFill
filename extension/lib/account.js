@@ -151,9 +151,10 @@
     return { exists: EXISTS.test(t), badLogin: BAD_LOGIN.test(t), verifyEmail: VERIFY_EMAIL.test(t) };
   }
 
-  // Frames that belong to CAPTCHA services: nothing is filled or clicked inside them.
+  // Frames that belong to CAPTCHA services: nothing is filled or clicked inside them. hCaptcha also runs from a customer's
+  // own address (Recruitee's captcha-assets.recruiteecdn.com/captcha/v1/…/static/hcaptcha.html).
   const CAPTCHA_FRAME =
-    /^https?:\/\/([^/]+\.)?(google\.com|recaptcha\.net|gstatic\.com)\/recaptcha\/|^https?:\/\/([^/]+\.)?(hcaptcha\.com|newassets\.hcaptcha\.com)\/|^https?:\/\/challenges\.cloudflare\.com\/|^https?:\/\/([^/]+\.)?(arkoselabs\.com|funcaptcha\.com|geetest\.com|friendlycaptcha\.(com|eu)|mtcaptcha\.com)\//i;
+    /^https?:\/\/([^/]+\.)?(google\.com|recaptcha\.net|gstatic\.com)\/recaptcha\/|^https?:\/\/([^/]+\.)?(hcaptcha\.com|newassets\.hcaptcha\.com)\/|^https?:\/\/challenges\.cloudflare\.com\/|^https?:\/\/([^/]+\.)?(arkoselabs\.com|funcaptcha\.com|geetest\.com|friendlycaptcha\.(com|eu)|mtcaptcha\.com)\/|^https?:\/\/[^?#]+\/hcaptcha(-[a-z]+)?\.html/i;
   const isCaptchaFrame = (url) => CAPTCHA_FRAME.test(String(url || ''));
 
   /**

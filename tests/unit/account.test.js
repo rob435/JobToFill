@@ -282,6 +282,11 @@ test('the employer behind a shared portal host, and CAPTCHA frames', () => {
     true,
   );
   assert.equal(accounts.isCaptchaFrame('https://client-api.arkoselabs.com/fc/gc/'), true);
+  // Recruitee's own copy of hCaptcha.
+  assert.equal(
+    accounts.isCaptchaFrame('https://captcha-assets.recruiteecdn.com/captcha/v1/abc/static/hcaptcha-enclave.html'),
+    true,
+  );
   assert.equal(accounts.isCaptchaFrame('https://boards.greenhouse.io/embed/job_app'), false);
 });
 
