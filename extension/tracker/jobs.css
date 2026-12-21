@@ -159,6 +159,7 @@ ol {
   box-shadow: var(--shadow);
 }
 .info {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -251,6 +252,10 @@ ol {
   aside {
     width: 100%;
   }
+  /* The shortlist before where to look for more. */
+  .layout.on-shortlist aside {
+    order: 1;
+  }
   .heading {
     margin: 16px 0;
   }
@@ -299,4 +304,52 @@ ol {
   white-space: nowrap;
   max-width: 45%;
   overflow: hidden;
+}
+
+/* Where a role stands: applied to, filled and not sent. As on Applications. */
+.pill.unsent {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.pill.sent {
+  background: var(--primary-weak);
+  color: var(--primary);
+}
+/* Taken off the shortlist: there until it is left, to put back. */
+.posting.gone .info {
+  opacity: 0.55;
+}
+.marks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.marks .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.star {
+  padding: 3px 10px;
+}
+.own-note {
+  padding-left: 10px;
+  border-left: 3px solid var(--border-strong);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+#closed {
+  margin-top: 24px;
+  color: inherit;
+}
+#closed summary {
+  width: max-content;
+  padding: 4px 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+#closed > p {
+  margin-top: 6px;
 }

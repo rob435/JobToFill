@@ -721,8 +721,10 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
     if (any.checked && !(await requestAiConsent())) any.checked = false;
     await store.saveSettings({ aiAnyForm: any.checked });
   });
-  const entries = (await store.getAnswers()).filter((e) => e.profileId === profile.id);
-  const rows = entries.slice(0, 30).map((e) =>
+  const [entries, older] = (await Promise.all([store.getAnswers(), store.getOldAnswers()])).map((list) =>
+    list.filter((e) => e.profileId === profile.id),
+  );
+  const answersRow = (e, act) =>
     el(
       'tr',
       {},
@@ -745,19 +747,12 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
         ),
       ),
       el('td', { textContent: String((e.items || []).length) }),
-      el(
-        'td',
-        {},
-        el('button', {
-          type: 'button',
-          className: 'small danger',
-          textContent: 'Delete',
-          onclick: async () => {
-            await store.removeAnswers(e.id);
-            refresh();
-          },
-        }),
-      ),
+      el('td', { className: 'row' }, act),
+    );
+  const rows = entries.map((e) =>
+    answersRow(
+      e,
+      deleteButton(() => store.removeAnswers(e.id), refresh),
     ),
   );
   return group(
@@ -835,8 +830,23 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
       ),
     ),
     rows.length
-      ? table(['When', 'Application (click to see the answers)', 'Answers', ''], rows)
+      ? table(['When', 'Application (click to see the answers)', 'Answers', ''], rows.slice(0, 30))
       : el('p', { className: 'empty', textContent: 'No AI answers yet.' }),
+    rows.length > 30
+      ? el(
+          'details',
+          {},
+          el('summary', { textContent: `${plural(rows.length - 30, 'earlier application')}` }),
+          table(['When', 'Application (click to see the answers)', 'Answers', ''], rows.slice(30)),
+        )
+      : null,
+    shelfGroup('answers', older, {
+      title: 'Older answers',
+      hint: 'JobToFill reuses the answers of your last 80 applications. These came before them.',
+      headers: ['When', 'Application (click to see the answers)', 'Answers', ''],
+      row: answersRow,
+      refresh,
+    }),
   );
 }
 
@@ -894,9 +904,53 @@ async function findingGroup(settings) {
   );
 }
 
+const deleteButton = (remove, refresh) =>
+  el('button', {
+    type: 'button',
+    className: 'small danger',
+    textContent: 'Delete',
+    onclick: async () => {
+      await remove();
+      refresh();
+    },
+  });
+
+/**
+ * What a full list pushed out (store.unshelve: 'letters' or 'answers'), shut until asked for: each can be put back, or
+ * deleted, for half a year.
+ */
+function shelfGroup(key, items, { title, hint, headers, row, refresh }) {
+  if (!items.length) return null;
+  const { shelfGone, SHELF_DAYS } = globalThis.JTF.housekeeping;
+  return el(
+    'details',
+    { className: 'shelf', dataset: { shelf: key } },
+    el('summary', { textContent: `${title} (${items.length})` }),
+    el('p', { className: 'hint', textContent: `${hint} Each is deleted ${SHELF_DAYS} days after it came here.` }),
+    table(
+      headers,
+      items.map((x) =>
+        row(x, [
+          el('button', {
+            type: 'button',
+            className: 'small',
+            textContent: 'Put back',
+            title: `Deleted on ${new Date(shelfGone(x)).toLocaleDateString()}`,
+            onclick: async () => {
+              await store.unshelve(key, x.id);
+              refresh();
+            },
+          }),
+          deleteButton(() => store.dropShelved(key, x.id), refresh),
+        ]),
+      ),
+    ),
+  );
+}
+
 async function recentGroup(refresh) {
-  const letters = await store.getLetters();
-  const rows = letters.map((l) =>
+  const [letters, older] = await Promise.all([store.getLetters(), store.getOldLetters()]);
+  const letterRow = (l, act) =>
     el(
       'tr',
       {},
@@ -921,16 +975,13 @@ async function recentGroup(refresh) {
               },
             })
           : null,
-        el('button', {
-          type: 'button',
-          className: 'small danger',
-          textContent: 'Delete',
-          onclick: async () => {
-            await store.removeLetter(l.id);
-            refresh();
-          },
-        }),
+        act,
       ),
+    );
+  const rows = letters.map((l) =>
+    letterRow(
+      l,
+      deleteButton(() => store.removeLetter(l.id), refresh),
     ),
   );
   return group(
@@ -942,6 +993,13 @@ async function recentGroup(refresh) {
           className: 'empty',
           textContent: 'None yet. On a job application, open the JobToFill popup and click “Write cover letter”.',
         }),
+    shelfGroup('letters', older, {
+      title: 'Older letters',
+      hint: 'Letters before your last 25.',
+      headers: ['When', 'Job', '', ''],
+      row: letterRow,
+      refresh,
+    }),
   );
 }
 

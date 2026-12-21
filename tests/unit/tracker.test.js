@@ -692,3 +692,61 @@ test('store: a later step of an application updates its entry, keeping the date 
   await store.setTracker({ unsorted: [{ messageId: 'm' }], seen: ['m'] });
   assert.deepEqual((await store.getTracker()).seen, ['m']);
 });
+
+/* ------------------------------------------------------------- what needs doing */
+
+test('tracker: what an application needs next, and the order that puts a list in', () => {
+  const at = (days, over = {}) => ({
+    id: 'a',
+    date: NOW - days * DAY,
+    updatedAt: NOW - days * DAY,
+    filled: 9,
+    ...over,
+  });
+  const event = (kind, days) => ({ kind, at: NOW - days * DAY, messageId: `${kind}${days}`, subject: '', from: '' });
+  const day = (n) => new Date(NOW + n * DAY).toISOString().slice(0, 10);
+  const next = (a, closes = '') => T.next(a, { now: NOW, closes });
+  const cases = [
+    ['offer', 0, at(40, { events: [event('offer', 3)] })],
+    ['interview', 0, at(40, { events: [event('interview', 3)] })],
+    ['test', 0, at(40, { events: [event('test', 13)] })],
+    ['', 3, at(40, { events: [event('test', 15)] })], // done, or past doing
+    ['send', 1, at(2)],
+    ['chase', 2, at(40, { events: [event('received', 40)] })],
+    ['', 3, at(5, { events: [event('received', 5)] })],
+    ['', 4, at(40, { events: [event('received', 40), event('rejected', 1)] })],
+    ['', 4, at(60, { old: { at: NOW } })],
+  ];
+  for (const [need, group, a] of cases) {
+    const n = next(a);
+    assert.deepEqual([n.need, n.group], [need, group], JSON.stringify(a.events || a));
+  }
+  // The shortlist's deadline: today is day 0, a past one is said, and one within the week comes first.
+  assert.deepEqual(next(at(2), day(0)), { need: 'send', group: 0, due: 0, days: 0 });
+  assert.deepEqual(next(at(2), day(7)), { need: 'send', group: 0, due: 7, days: 7 });
+  assert.deepEqual(next(at(2), day(20)), { need: 'send', group: 1, due: 20, days: 20 });
+  assert.deepEqual(next(at(2), day(-1)), { need: 'late', group: 1, due: 1000, days: -1 });
+  const list = [next(at(2)), next(at(2), day(-3)), next(at(2), day(20)), next(at(2), day(2)), next(cases[1][2])];
+  const order = [...list].sort((x, y) => x.group - y.group || x.due - y.due);
+  assert.deepEqual(
+    order.map((n) => [n.need, n.days]),
+    [
+      ['interview', undefined],
+      ['send', 2],
+      ['send', 20],
+      ['send', undefined],
+      ['late', -3],
+    ],
+  );
+});
+
+test('tracker: a stage in the words people read', () => {
+  const words = (over) => T.stageWords({ stage: 'applied', reached: 'applied', ...over });
+  assert.equal(words({ stage: 'filled' }), 'Not sent yet');
+  assert.equal(T.stageWords({}), 'Not sent yet');
+  assert.equal(words({}), 'Applied');
+  assert.equal(words({ stage: 'filled', old: { at: 1 } }), 'Old attempt');
+  assert.equal(words({ stage: 'rejected' }), 'Rejected at the CV screen');
+  assert.equal(words({ stage: 'rejected', reached: 'test' }), 'Rejected after a test');
+  assert.equal(words({ stage: 'rejected', reached: 'interview' }), 'Rejected after an interview');
+});

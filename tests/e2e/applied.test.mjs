@@ -84,6 +84,22 @@ test('sent: a confirmation with nothing pressed, or in another tab, is not this 
   await wait(1200);
   assert.deepEqual(await stages(), [['Graduate Software Engineer', 'filled']]);
   await other.close();
+  // The page is read on the application's own site only, never on what else is opened in its tab.
+  const reads = async () =>
+    h.bg(
+      async (tabId) =>
+        (
+          await globalThis.JTF.api.scripting.executeScript({
+            target: { tabId },
+            func: () => !!globalThis.__jtfApplied,
+          })
+        )[0].result,
+      await h.tabId(page),
+    );
+  assert.equal(await reads(), true);
+  await page.goto(h.url('sent/workable.html', '127.0.0.1'));
+  await wait(700);
+  assert.equal(await reads(), false);
   await page.close();
 });
 

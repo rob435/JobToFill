@@ -329,6 +329,26 @@
     return Array.from(map.values());
   }
 
+  /** The keys a listing of an application's job would have, from its posting's and its form's addresses. */
+  function keysOf(a) {
+    return [a.jobUrl, a.url].flatMap((url) => {
+      const id = identity(url);
+      if (!id) return [];
+      const own = id.startsWith('[') || JTF.jobpage.urlJobIds(url).length;
+      return [own ? id : JSON.stringify([id, norm(a.company), norm(a.role)])];
+    });
+  }
+
+  /** The deadlines the saved roles give applications in the log: { [application id]: '2027-01-15' }. */
+  function deadlines(apps, roles) {
+    const closes = new Map((roles || []).filter((r) => r.closes && !r.conflict).map((r) => [r.key, r.closes]));
+    const of = (a) =>
+      keysOf(a)
+        .map((k) => closes.get(k))
+        .find(Boolean);
+    return Object.fromEntries((apps || []).map((a) => [a.id, of(a)]).filter(([, day]) => day));
+  }
+
   /**
    * The roles in a profile's application log, by the key a listing has: { sent (the page, an email or the person says
    * it was), at (when it was sent, or filled last) }. Old attempts are no part of it: a role filled months ago and
@@ -346,13 +366,7 @@
       if (!theirs) continue;
       const at = T ? T.sentAt(a) : 0;
       const entry = { sent: !!at, at: at || a.updatedAt || a.date || 0 };
-      for (const url of [a.jobUrl, a.url]) {
-        const id = identity(url);
-        if (!id) continue;
-        const key =
-          id.startsWith('[') || JTF.jobpage.urlJobIds(url).length
-            ? id
-            : JSON.stringify([id, norm(a.company), norm(a.role)]);
+      for (const key of keysOf(a)) {
         const known = out.get(key);
         if (!known || (entry.sent && !known.sent) || (entry.sent === known.sent && entry.at > known.at))
           out.set(key, entry);
@@ -727,6 +741,7 @@
     restore,
     marksOf,
     applications,
+    deadlines,
     combineCache,
     trackr,
     simplify,

@@ -7,6 +7,7 @@
  *   mergeApps(a, b)                 → two entries of one application as one, with the richest of each
  *   mergeDuplicates(apps, now)      → { list, moved: { [id gone]: id kept } } the log with one entry per application
  *   real(app), weak(app)            → any sign it is a real application; a fill that was hardly one
+ *   next(app, { now, closes })      → what it needs from you now: a test to do, one to send, one to chase
  *   sentAt(app)                     → when it was sent, as far as is known (0: no sign it was)
  *   worth(message, apps, { me })    → is a message listed without its body worth reading in full?
  *   plainText(html)                 → an email's body as text, without the thread it quotes
@@ -820,6 +821,44 @@
   /** Applications sent and still open with no news for SILENT_DAYS: likely silent rejections. Never one not sent. */
   const silent = (a, now) => a.stage === 'applied' && now - lastNews(a) >= SILENT_DAYS * DAY;
 
+  /** A stage in the words people read: "Rejected after an interview", "Not sent yet". */
+  function stageWords(a) {
+    if (a.old) return 'Old attempt';
+    if (a.stage === 'rejected')
+      return a.reached === 'interview' || a.reached === 'offer'
+        ? 'Rejected after an interview'
+        : a.reached === 'test'
+          ? 'Rejected after a test'
+          : 'Rejected at the CV screen';
+    return a.stage && a.stage !== 'filled' ? LABELS[a.stage] || '' : 'Not sent yet';
+  }
+
+  const NEWS_DAYS = 14; // an invitation this old was answered, or is past answering
+
+  /**
+   * What an application needs from you now: { need, group, due }. `need`: 'offer', 'interview' or 'test' (one that
+   * came in the last fortnight), 'send' (never sent; `days` to its deadline where the shortlist has one), 'late' (its
+   * deadline passed first), 'chase' (no reply for SILENT_DAYS), or '' (nothing). `group` and `due` put a list in that
+   * order: what has a day to it, what was never sent, what to chase, what is waiting, what is over.
+   */
+  function next(app, { now = Date.now(), closes = '' } = {}) {
+    const a = settle({ ...app });
+    if (a.old || OUTCOMES.includes(a.stage)) return { need: '', group: 4, due: 0 };
+    if (a.stage === 'filled') {
+      if (!closes) return { need: 'send', group: 1, due: 500 };
+      const today = new Date(now);
+      const from = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+      const days = Math.round((Date.parse(closes) - from) / DAY);
+      if (days < 0) return { need: 'late', group: 1, due: 1000, days };
+      return { need: 'send', group: days <= 7 ? 0 : 1, due: days, days };
+    }
+    const order = { offer: 0, interview: 1, test: 2 };
+    if (a.stage in order && now - (a.stageAt || 0) < NEWS_DAYS * DAY)
+      return { need: a.stage, group: 0, due: order[a.stage] };
+    if (silent(a, now)) return { need: 'chase', group: 2, due: 0 };
+    return { need: '', group: 3, due: 0 };
+  }
+
   /**
    * How far applications got: { total, stages: [{ stage, label, count, movedOn, share }], rejected: { screen, test,
    * interview, offer, total }, withdrawn, open, silent, unsent }. Old attempts are no part of it. `count` is those that reached the stage, `movedOn` those of
@@ -945,6 +984,9 @@
     real,
     weak,
     sentAt,
+    next,
+    roleKey,
+    stageWords,
     slugOf,
     fromSystem,
     worth,

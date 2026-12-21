@@ -82,10 +82,17 @@
       await watch(tabId);
     }
 
-    /** Put the watcher into a tab's frames (again after each page), with the press on the page before it. */
+    /**
+     * Put the watcher into a tab's frames (again after each page), with the press on the page before it. Only while the
+     * tab is on the site of an application not sent yet, or on a recruiting system's confirmation: never on whatever
+     * else the person opens in it.
+     */
     async function watch(tabId) {
       const rec = await read(tabId);
-      if (!rec.apps.some((a) => !a.sent)) return;
+      const sites = new Set(rec.apps.filter((a) => !a.sent).flatMap((a) => a.hosts.map(siteOf)));
+      if (!sites.size) return;
+      const { url = '' } = (await api.tabs.get(tabId).catch(() => null)) || {};
+      if (!sites.has(siteOf(hostOf(url))) && !applied.byAddress(url)) return;
       const probe = await execute(tabId, undefined, { func: () => !!globalThis.__jtfApplied });
       const missing = probe.filter((r) => r && r.result === false).map((r) => r.frameId);
       if (missing.length) await execute(tabId, missing, { files: FILES });

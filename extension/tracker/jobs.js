@@ -1,6 +1,6 @@
 /* JobToFill — find and shortlist opportunities. No network request until Load listings or Refresh. */
 import { $, $$, api, el, plural } from '../ui/common.js';
-const { jobs: J, store, discover: D } = globalThis.JTF;
+const { jobs: J, store, discover: D, housekeeping: H } = globalThis.JTF;
 const size = 30;
 let profile,
   key,
@@ -9,10 +9,12 @@ let profile,
   ranked = [],
   saved = new Map(),
   showingSaved = false,
+  sorted = 'match', // the results' order: the shortlist has its own, by deadline
   loaded = false,
   limit = size;
 const date = (iso) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const shortDate = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const number = (n) => n.toLocaleString('en-GB');
 const option = (value, textContent = value) => el('option', { value, textContent });
 const interests = () => $$('#interests input:checked').map((e) => e.value);
@@ -31,32 +33,66 @@ function readSaved(items) {
   return new Map(J.merge(J.restore(items)).map((r) => [r.key, r]));
 }
 const withLock = (name, write) => (navigator.locks ? navigator.locks.request(name, write) : write());
+const plain = (map) => JSON.stringify([...readSaved([...map.values()]).values()]);
 function syncSaved(items) {
-  saved = readSaved(items);
+  const next = readSaved(items);
+  if (plain(next) === plain(saved)) return; // this page's own change, already shown
+  saved = next;
   updateCounts();
   if (showingSaved) rerank();
   else for (const button of $$('#roles .save')) paintSaved(button, button.roleInfo);
 }
 
-/** Store public records only, never the skill matches, score or user's typed search. */
+// Roles taken off the shortlist while it is open stay in their place until it is left: Save puts one back as it was,
+// with its star and note.
+const removed = new Map();
+
+/** Change the shortlist as it is now, whichever tab wrote it last. → was it kept? */
+async function changeSaved(change) {
+  try {
+    const list = await store.updateShortlist(profile.id, (items) => {
+      const current = readSaved(items);
+      change(current);
+      return [...current.values()];
+    });
+    saved = readSaved(list);
+    updateCounts();
+    return true;
+  } catch (err) {
+    warning(/is full/.test(err.message) ? err.message : 'Couldn’t change the shortlist. Please try again.');
+    return false;
+  }
+}
+
+/** Store public records and the person's marks only, never the skill matches, score or user's typed search. */
 async function toggleSave(r, button) {
   button.disabled = true;
   const adding = !saved.has(r.key);
-  const item = jobs.find((j) => j.key === r.key);
-  const write = async () => {
-    const current = readSaved((await api.storage.local.get(key))[key]);
-    if (adding && item) current.set(r.key, item);
-    else if (!adding) current.delete(r.key);
-    await api.storage.local.set({ [key]: [...current.values()] });
-  };
-  try {
-    // Serialise read-modify-write across independent Find jobs tabs.
-    await withLock(key, write);
-  } catch {
-    warning('Couldn’t change the shortlist. Please try again.');
-  } finally {
-    button.disabled = false;
-  }
+  const item = removed.get(r.key) || jobs.find((j) => j.key === r.key);
+  const before = saved.get(r.key);
+  if (before) removed.set(r.key, before); // before the write: its news may be here before its answer
+  await changeSaved((current) => {
+    if (!adding) current.delete(r.key);
+    else if (item) current.set(r.key, { savedAt: Date.now(), ...item });
+  });
+  if (saved.has(r.key)) removed.delete(r.key);
+  button.disabled = false;
+  paintSaved(button, r);
+  const card = button.closest('.posting');
+  card.classList.toggle('gone', showingSaved && !saved.has(r.key));
+  if (document.activeElement === document.body) button.focus({ preventScroll: true });
+}
+
+/** Star a saved role or put a note on it: either keeps it on the shortlist after it closes. */
+async function mark(r, marks) {
+  if (saved.has(r.key)) Object.assign(saved.get(r.key), marks); // shown already, so the write's news draws nothing again
+  const done = await changeSaved((current) => {
+    const role = current.get(r.key);
+    if (role) current.set(r.key, Object.assign(role, marks));
+  });
+  if (done) Object.assign(r, marks);
+  else saved = readSaved(await store.getShortlist(profile.id).catch(() => [...saved.values()]));
+  return done;
 }
 function updateCounts() {
   $('#saved').textContent = 'Shortlist (' + number(saved.size) + ')';
@@ -64,8 +100,53 @@ function updateCounts() {
 function paintSaved(button, r) {
   const yes = saved.has(r.key);
   button.setAttribute('aria-pressed', String(yes));
-  button.setAttribute('aria-label', (yes ? 'Remove from shortlist' : 'Save') + ' · ' + r.title + ' at ' + r.company);
+  button.setAttribute('aria-label', (yes ? 'Saved' : 'Save') + ' · ' + r.title + ' at ' + r.company);
+  button.title = yes ? 'Take it off your shortlist' : '';
   button.textContent = yes ? 'Saved ✓' : 'Save';
+}
+
+/** The star and the note of a saved role, and, once it has closed, how long it stays. */
+function marksOf(r) {
+  const about = r.title + ' at ' + r.company;
+  const until = el('p', { className: 'muted small until' });
+  const paint = () => {
+    star.setAttribute('aria-pressed', String(!!r.star));
+    star.textContent = r.star ? '★ Starred' : '☆ Star';
+    add.textContent = r.note ? 'Edit note' : 'Add a note';
+    text.textContent = r.note || '';
+    text.hidden = !r.note || !box.hidden;
+    if (!r.shut) return;
+    const gone = H.roleGone({ ...r, closedAt: r.closedAt || Date.now() }, () => !!(r.app && r.app.sent));
+    until.textContent = gone ? 'Leaves your shortlist on ' + shortDate(gone) : 'Stays on your shortlist';
+  };
+  const star = el('button', {
+    type: 'button',
+    className: 'small star',
+    attrs: { 'aria-label': 'Star · ' + about },
+    onclick: async () => (await mark(r, { star: !r.star })) && paint(),
+  });
+  const box = el('textarea', {
+    rows: 2,
+    hidden: true,
+    value: r.note || '',
+    placeholder: 'Who to ask, what to mention…',
+    attrs: { 'aria-label': 'Note on ' + about },
+    onchange: async () => (await mark(r, { note: box.value.trim() })) && paint(),
+  });
+  const text = el('p', { className: 'own-note' });
+  const add = el('button', {
+    type: 'button',
+    className: 'link small',
+    attrs: { 'aria-expanded': 'false', 'aria-label': 'Note · ' + about },
+    onclick: () => {
+      box.hidden = !box.hidden;
+      add.setAttribute('aria-expanded', String(!box.hidden));
+      paint();
+      if (!box.hidden) box.focus();
+    },
+  });
+  paint();
+  return el('div', { className: 'marks' }, el('div', { className: 'row' }, star, add, until), text, box);
 }
 
 /** One explicit board check. Results belong to this profile and page only, never to the public list cache. */
@@ -156,8 +237,13 @@ function row(r) {
   const line = (textContent, className = 'muted small') => el('p', { textContent, className });
   const badges = [];
   const chip = (textContent, tone = '') => badges.push(el('span', { className: 'pill ' + tone, textContent }));
-  if (r.inLog) chip('In applications');
-  if (r.state !== 'Listed') chip(r.state, 'warn');
+  if (r.app)
+    chip(
+      r.app.sent ? 'Applied ' + shortDate(r.app.at) : 'Filled ' + shortDate(r.app.at) + ', not sent',
+      r.app.sent ? 'sent' : 'unsent',
+    );
+  if (r.shut) chip('Closed', 'warn');
+  else if (r.state !== 'Listed') chip(r.state, r.state === 'Upcoming' ? '' : 'warn');
   if (r.board) chip('Search page');
   if (r.rolling) chip('Rolling');
   if (r.conflict) chip('Dates differ', 'warn');
@@ -179,10 +265,11 @@ function row(r) {
     line([r.kind, r.sources.join(' + '), new URL(r.url).hostname].join('  ·  ')),
     badges.length ? el('div', { className: 'badges' }, badges) : null,
     r.reasons.length ? line('Matches ' + r.reasons.join(' · '), 'match small') : null,
+    showingSaved ? marksOf(r) : null,
   );
   return el(
     'li',
-    { className: 'posting' },
+    { className: 'posting' + (showingSaved && !saved.has(r.key) ? ' gone' : '') },
     info,
     el(
       'div',
@@ -215,27 +302,41 @@ function render(reset = true) {
       (!soon || (r.due != null && r.due >= 0 && r.due <= 7)) &&
       J.matchesQuery(r, query),
   );
-  if (order === 'deadline') list.sort((a, b) => (a.closes || 'z').localeCompare(b.closes || 'z'));
+  const sent = (r) => (showingSaved && r.app && r.app.sent ? 1 : 0); // done with: after the ones still to send
+  if (order === 'deadline') list.sort((a, b) => sent(a) - sent(b) || (a.closes || 'z').localeCompare(b.closes || 'z'));
   if (order === 'new') list.sort((a, b) => (b.posted || b.opens).localeCompare(a.posted || a.opens));
   const first = !showingSaved && !loaded;
+  const nothing = showingSaved && !saved.size && !removed.size;
+  const open = list.filter((r) => !r.shut);
+  const shut = list.filter((r) => r.shut).sort((a, b) => (b.closes || '').localeCompare(a.closes || ''));
   $('#empty').hidden = !first;
-  $('#count').textContent = first
-    ? ''
-    : list.length
-      ? number(list.length) +
-        ' ' +
-        (list.length === 1 ? 'role' : 'roles') +
-        ' · Check availability on the employer’s page.'
-      : showingSaved && !saved.size
-        ? 'Save a role to keep it here.'
-        : 'No matches. Try clearing a filter or adding another source.';
-  $('#roles').replaceChildren(...list.slice(0, limit).map(row));
-  $('#more').hidden = list.length <= limit;
+  $('#empty-saved').hidden = !nothing;
+  $('#count').textContent =
+    first || nothing
+      ? ''
+      : open.length
+        ? number(open.length) +
+          ' ' +
+          (open.length === 1 ? 'role' : 'roles') +
+          ' · Check availability on the employer’s page.'
+        : shut.length
+          ? 'Nothing open on your shortlist.'
+          : 'No matches. Try clearing a filter or adding another source.';
+  $('#roles').replaceChildren(...open.slice(0, limit).map(row));
+  $('#more').hidden = open.length <= limit;
+  $('#closed').hidden = !shut.length;
+  $('#closed-title').textContent = 'Closed (' + number(shut.length) + ')';
+  $('#closed-roles').replaceChildren(...shut.map(row));
 }
 function rerank() {
   const available = new Map(jobs.map((j) => [j.key, j]));
-  const rows = showingSaved ? [...saved.values()].map((r) => available.get(r.key) || r) : jobs;
+  // What the lists say now, with the person's own marks on it.
+  const mine = new Map([...removed, ...saved]);
+  const rows = showingSaved
+    ? [...mine.values()].map((r) => ({ ...(available.get(r.key) || r), ...J.marksOf(r) }))
+    : jobs;
   ranked = J.rank(rows, { profile, history, interests: interests() });
+  if (showingSaved) for (const r of ranked) r.shut = H.closed(r, Date.now());
   const kind = $('#kind').value;
   const kinds = [...new Set(ranked.map((r) => r.kind))].sort();
   $('#kind').replaceChildren(option('', 'All role types'), ...kinds.map((k) => option(k)));
@@ -243,10 +344,16 @@ function rerank() {
   render();
 }
 function view(savedOnly) {
+  if (savedOnly !== showingSaved) {
+    if (savedOnly) sorted = $('#order').value;
+    $('#order').value = savedOnly ? 'deadline' : sorted;
+  }
   showingSaved = savedOnly;
+  removed.clear();
+  $('.layout').classList.toggle('on-shortlist', savedOnly);
   $('#results').setAttribute('aria-pressed', String(!savedOnly));
   $('#saved').setAttribute('aria-pressed', String(savedOnly));
-  $('#hide').disabled = $('#upcoming').disabled = savedOnly;
+  for (const id of ['#hide', '#upcoming']) $(id).closest('label').hidden = savedOnly;
   $('#query').value = '';
   $('#kind').value = '';
   $('#soon').checked = false;
@@ -321,19 +428,22 @@ async function load(refresh) {
     // Only update a saved advert after all requested lists answered. A partial selection must
     // not discard another source's closing date. Re-read under the same lock as Save and Remove.
     if (saved.size && !failures.length && !reused) {
-      await withLock(key, async () => {
-        const current = readSaved((await api.storage.local.get(key))[key]);
-        const byKey = new Map(jobs.map((j) => [j.key, j]));
-        let changed = false;
-        for (const [id, old] of current) {
-          const item = byKey.get(id);
-          if (!item || !old.sources.every((source) => item.sources.includes(source))) continue;
-          if (JSON.stringify(item) === JSON.stringify(old)) continue;
-          current.set(id, item);
-          changed = true;
-        }
-        if (changed) await api.storage.local.set({ [key]: [...current.values()] });
-      }).catch(() => warning('Couldn’t update the offline shortlist. Your previous saved roles are still available.'));
+      const byKey = new Map(jobs.map((j) => [j.key, j]));
+      await store
+        .updateShortlist(profile.id, (items) => {
+          const current = readSaved(items);
+          let changed = false;
+          for (const [id, old] of current) {
+            const item = byKey.get(id);
+            if (!item || !old.sources.every((source) => item.sources.includes(source))) continue;
+            const next = { ...item, ...J.marksOf(old) };
+            if (JSON.stringify(next) === JSON.stringify(old)) continue;
+            current.set(id, next);
+            changed = true;
+          }
+          return changed ? [...current.values()] : null;
+        })
+        .catch(() => warning('Couldn’t update the offline shortlist. Your previous saved roles are still available.'));
     }
     // A cache-only visit shouldn't read, copy and rewrite several megabytes again.
     if (reused === total) return;
@@ -416,5 +526,9 @@ async function init() {
     }
   });
   sourcesChanged();
+  // Back for the roles saved before: they are what there is to do. A first visit starts with where to look.
+  if (saved.size) view(true);
 }
-init().catch(() => warning('Couldn’t read your profile. Reopen Find jobs to try again.'));
+init()
+  .catch(() => warning('Couldn’t read your profile. Reopen Find jobs to try again.'))
+  .finally(() => ($('#page').hidden = false));

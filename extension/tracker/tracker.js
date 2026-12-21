@@ -1,17 +1,22 @@
 /*
  * JobToFill — the application tracker page: every application you filled (the application log), how far each got,
- * the funnel and where you're being cut (lib/tracker.js), the emails it couldn't place, and the stage, notes and
- * removal you choose. With Settings › Application log › "Follow my applications in my inbox" on, the background reads
- * employers' emails through Nylas (background.js runTracker); every change here goes through the background too, so
- * it never crosses a look at the inbox writing the log.
+ * the funnel and where you're being cut (lib/tracker.js), what each needs next, the emails it couldn't place, the old
+ * attempts (never sent, housekeeping.js), and the stage, notes and removal you choose. With Settings › Application log
+ * › "Follow my applications in my inbox" on, the background reads employers' emails through Nylas (background.js
+ * runTracker); every change here goes through the background too, so it never crosses a look at the inbox writing the
+ * log.
  */
 import { $, api, download, el, plural } from '../ui/common.js';
 
-const { store, tracker: T } = globalThis.JTF;
+const { store, tracker: T, housekeeping: H, jobs: J } = globalThis.JTF;
 const DAY = 24 * 3600 * 1000;
 
 const state = {
-  apps: [],
+  apps: [], // the list, without the old attempts
+  old: [],
+  closes: {}, // deadlines from the shortlist, by application
+  tidy: {},
+  sort: 'next',
   tracker: null,
   settings: null,
   nylas: null,
@@ -27,6 +32,7 @@ const send = (message) => api.runtime.sendMessage(message);
 /* ---------------------------------------------------------------- words */
 
 const KIND_WORDS = {
+  sent: 'Sent',
   received: 'Application received',
   test: 'Test',
   interview: 'Interview',
@@ -39,16 +45,26 @@ const DETAIL_WORDS = {
   game: 'game-based test',
   assessment: 'online test',
 };
-const TONE = { offer: 'ok', interview: 'ok', test: 'warn', rejected: 'bad', withdrawn: '', applied: '', filled: '' };
+const TONE = { offer: 'ok', interview: 'ok', test: 'warn', rejected: 'bad', applied: 'sent', filled: 'unsent' };
+const TARGET_OF = {
+  sent: 'applied',
+  received: 'applied',
+  test: 'test',
+  interview: 'interview',
+  offer: 'offer',
+  rejected: 'rejected',
+};
+/** A coloured word: an application's stage, or an email's news. */
+const pill = (stage, textContent) => el('span', { className: `pill ${TONE[stage] || ''}`.trim(), textContent });
 
-/** "11 Nov", or "11 Nov 2025" when it isn't this year. */
+/** "11 Nov", or "11 Nov 2025" when it is more than half a year away. */
 function dateText(ms) {
   if (!ms) return '';
   const d = new Date(ms);
   const opts = {
     day: 'numeric',
     month: 'short',
-    ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+    ...(Math.abs(Date.now() - ms) > 180 * DAY ? { year: 'numeric' } : {}),
   };
   return d.toLocaleDateString('en-GB', opts);
 }
@@ -63,32 +79,60 @@ function ago(ms) {
 const eventWords = (e) =>
   `${KIND_WORDS[e.kind] || e.kind}${e.detail && DETAIL_WORDS[e.detail] ? ` (${DETAIL_WORDS[e.detail]})` : e.detail ? ` (${e.detail})` : ''}`;
 
-/** A stage as the page says it: "Rejected after an interview", "Rejected at the CV screen", "Test". */
-function stageWords(a) {
-  if (a.stage === 'rejected')
-    return a.reached === 'interview' || a.reached === 'offer'
-      ? 'Rejected after an interview'
-      : a.reached === 'test'
-        ? 'Rejected after a test'
-        : 'Rejected at the CV screen';
-  if (a.stage === 'withdrawn') return 'Withdrawn';
-  return T.LABELS[a.stage] || 'Filled';
+const TEST_WORDS = {
+  video: 'Record the video interview',
+  coding: 'Do the coding test',
+  game: 'Do the game-based test',
+};
+/** What an application needs from you, in words: "Send it: closes tomorrow", "Prepare for the interview". */
+function needWords(a) {
+  const closes = state.closes[a.id];
+  const { need, days, group } = T.next(a, { closes });
+  if (need === 'offer') return 'Reply to the offer';
+  if (need === 'interview') return 'Prepare for the interview';
+  if (need === 'test')
+    return TEST_WORDS[((a.events || []).find((e) => e.kind === 'test') || {}).detail] || 'Do the test';
+  if (need === 'late') return `It closed on ${dateText(Date.parse(closes))}`;
+  if (need === 'send')
+    return days == null
+      ? 'Finish and send it'
+      : days > 7
+        ? `Send it by ${dateText(Date.parse(closes))}`
+        : `Send it: closes ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`}`;
+  if (need === 'chase') return `No reply for ${Math.floor((Date.now() - T.lastNews(a)) / DAY)} days: worth a follow-up`;
+  return group === 3 ? 'Waiting to hear' : '';
 }
 
+/** The day an application was sent, or filled: "Applied 3 Dec". */
+function whenWords(a) {
+  const sent = T.sentAt(a);
+  return sent ? `Applied ${dateText(sent)}` : `Filled ${dateText(a.updatedAt || a.date)}`;
+}
+
+/** The rules' settings for this log (housekeeping.js): when each clock started, and after how many days. */
+const tidying = () => ({ since: state.tidy.since || 0, days: H.tidyDays(state.settings) });
+
+/** "Jane Street", or the site when no employer is known. */
+const firm = (a) => employer(a).company || a.host || 'this application';
 const employer = (a) => T.employerOf(a);
 const newest = (a) => (a.events || []).filter((e) => !e.ignored).sort((x, y) => y.at - x.at)[0] || null;
 
 /* ---------------------------------------------------------------- load */
 
 async function load() {
-  const [apps, tracker, settings, nylas] = await Promise.all([
+  const [apps, tracker, settings, nylas, tidy, { profile }] = await Promise.all([
     store.getHistory(),
     store.getTracker(),
     store.getSettings(),
     store.getNylas(),
+    store.getTidy(),
+    store.getActive(),
   ]);
-  state.apps = apps.map((a) => T.settle({ ...a }));
-  Object.assign(state, { tracker, settings, nylas });
+  const settled = apps.map((a) => T.settle({ ...a }));
+  state.apps = settled.filter((a) => !a.old);
+  state.old = settled.filter((a) => a.old).sort((a, b) => b.old.at - a.old.at || b.date - a.date);
+  state.closes = J.deadlines(state.apps, J.restore(await store.getShortlist(profile.id)));
+  Object.assign(state, { tracker, settings, nylas, tidy });
 }
 
 const following = () => !!(state.settings && state.settings.trackApplications && state.nylas && state.nylas.grantId);
@@ -133,42 +177,46 @@ function renderStatus(text) {
 
 function renderFunnel() {
   const f = T.funnel(state.apps);
-  $('#totals').textContent = f.total
-    ? `${plural(f.total, 'application')}${f.withdrawn ? `, ${f.withdrawn} withdrawn` : ''}`
-    : '';
+  $('#overview').hidden = !f.total;
+  $('#totals').textContent = [plural(f.total, 'application'), f.withdrawn ? `${f.withdrawn} withdrawn` : '']
+    .filter(Boolean)
+    .join(', ');
   const max = Math.max(1, f.total);
   $('#funnel').replaceChildren(
-    ...f.stages.map((s) =>
-      el(
+    ...f.stages.map((s) => {
+      const unsent = s.stage === 'filled';
+      const count = unsent ? f.unsent : s.count;
+      return el(
         'li',
         { className: `stage stage-${s.stage}` },
-        el('span', { className: 'count', textContent: String(s.count) }),
-        el('span', { className: 'label', textContent: s.stage === 'filled' ? 'Filled' : s.label }),
+        el('span', { className: 'count', textContent: String(count) }),
+        el('span', { className: 'label', textContent: unsent ? 'Not sent yet' : s.label }),
         el(
           'span',
           { className: 'bar', attrs: { 'aria-hidden': 'true' } },
-          el('span', { style: `width:${Math.round((s.count / max) * 100)}%` }),
+          el('span', { style: `width:${Math.round((count / max) * 100)}%` }),
         ),
         el('span', {
           className: 'muted small',
-          textContent:
-            s.share == null ? (s.stage === 'offer' ? '' : 'none yet') : `${Math.round(s.share * 100)}% went further`,
+          textContent: unsent
+            ? 'filled, no sign they went'
+            : s.stage === 'offer' || !count
+              ? ' '
+              : `${s.movedOn || 'none'} went further`,
         }),
-      ),
-    ),
+      );
+    }),
   );
   const r = f.rejected;
-  $('#rejections').replaceChildren(
-    ...[
-      r.total
-        ? `Rejected: ${r.screen} at the CV screen · ${r.test} after a test · ${r.interview} after an interview`
-        : 'No rejections yet.',
-      `${plural(f.offers, 'offer')} · ${f.open} still waiting`,
-      f.silent ? `${f.silent} with no reply for ${T.SILENT_DAYS}+ days` : '',
-    ]
-      .filter(Boolean)
-      .flatMap((t, i) => (i ? [el('br'), t] : [t])),
-  );
+  $('#rejections').textContent = [
+    r.total
+      ? `Rejected: ${r.screen} at the CV screen · ${r.test} after a test · ${r.interview} after an interview`
+      : 'No rejections',
+    `${f.open} still waiting`,
+    f.silent ? `${f.silent} with no reply for ${T.SILENT_DAYS}+ days` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   $('#diagnosis-list').replaceChildren(
     ...T.diagnose(state.apps).map((d) => el('li', { className: `finding ${d.tone}`, textContent: d.text })),
   );
@@ -241,7 +289,7 @@ function renderUnsorted() {
         el(
           'div',
           { className: 'row' },
-          el('span', { className: `pill ${TONE[TARGET_OF[u.kind]] || ''}`.trim(), textContent: eventWords(u) }),
+          pill(TARGET_OF[u.kind], eventWords(u)),
           el('strong', { textContent: u.subject || '(no subject)' }),
           el('span', { className: 'muted small', textContent: `${u.from} · ${dateText(u.at)}` }),
         ),
@@ -269,8 +317,8 @@ function renderUnsorted() {
 
 const FILTERS = [
   ['all', 'All', () => true],
-  ['waiting', 'Waiting', (a) => !['rejected', 'withdrawn', 'offer'].includes(a.stage)],
-  ['filled', 'Filled', (a) => a.stage === 'filled'],
+  ['waiting', 'Waiting', (a) => ['applied', 'test', 'interview'].includes(a.stage)],
+  ['filled', 'Not sent yet', (a) => a.stage === 'filled'],
   ['applied', 'Applied', (a) => a.stage === 'applied'],
   ['test', 'Test', (a) => a.stage === 'test'],
   ['interview', 'Interview', (a) => a.stage === 'interview'],
@@ -306,19 +354,36 @@ function renderChips() {
     ([key, , n]) => n || key === 'all' || key === state.filter,
   );
   $('#chips').replaceChildren(
-    ...chips.map(([key, label, n]) => {
-      return el('button', {
+    ...chips.map(([key, label, n]) =>
+      el('button', {
         type: 'button',
         className: 'chip',
         textContent: `${label} ${n}`,
+        dataset: { key: `chip:${key}` },
         attrs: { 'aria-pressed': String(state.filter === key) },
-        onclick: () => {
-          state.filter = key;
-          renderList();
-        },
-      });
-    }),
+        onclick: () => show(key),
+      }),
+    ),
   );
+}
+
+/** Show the applications at one stage. */
+function show(filter) {
+  state.filter = filter;
+  keepingFocus(renderList);
+}
+
+/**
+ * Draw a part of the page again without losing the keyboard's place: the same button (its data-key), or the row's
+ * More when it went ("I sent it").
+ */
+function keepingFocus(draw) {
+  const key = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key;
+  draw();
+  if (!key || document.activeElement !== document.body) return;
+  const at = (k) => document.querySelector(`[data-key="${CSS.escape(k)}"]`);
+  const next = at(key) || at(`more:${key.slice(key.indexOf(':') + 1)}`) || $('#search');
+  next.focus({ preventScroll: true });
 }
 
 /** The stage chooser: the stage the emails give, or one you set (it wins over the emails before it). */
@@ -326,8 +391,8 @@ function stageControl(a) {
   const auto = T.settle({ ...a, manual: null });
   const select = el(
     'select',
-    { attrs: { 'aria-label': `Stage of ${employer(a).company || a.host}` } },
-    el('option', { value: '', textContent: `From emails: ${stageWords(auto)}` }),
+    { attrs: { 'aria-label': `Stage of ${firm(a)}` }, dataset: { key: `stage:${a.id}` } },
+    el('option', { value: '', textContent: `As found: ${T.stageWords(auto)}` }),
     [...T.STAGES, ...T.OUTCOMES].map((s) => el('option', { value: s, textContent: `${T.LABELS[s]} (set by you)` })),
   );
   select.value = a.manual ? a.manual.stage : '';
@@ -341,7 +406,8 @@ function detailRow(a) {
     value: a.notes || '',
     rows: 2,
     placeholder: 'Notes: who you spoke to, the next date…',
-    attrs: { 'aria-label': 'Notes' },
+    attrs: { 'aria-label': `Notes on ${firm(a)}` },
+    dataset: { key: `notes:${a.id}` },
   });
   let timer = null;
   notes.addEventListener('input', () => {
@@ -358,7 +424,7 @@ function detailRow(a) {
   ].filter(Boolean);
   return el(
     'tr',
-    { className: 'detail', dataset: { for: a.id } },
+    { className: 'detail', id: `detail-${a.id}`, dataset: { for: a.id } },
     el(
       'td',
       { colSpan: 6 },
@@ -379,9 +445,12 @@ function detailRow(a) {
                 el(
                   'li',
                   { className: e.ignored ? 'ignored' : '' },
-                  el('span', { className: `pill ${TONE[TARGET_OF[e.kind]] || ''}`.trim(), textContent: eventWords(e) }),
-                  el('span', { className: 'muted small', textContent: `${dateText(e.at)} · ${e.from}` }),
-                  el('strong', { textContent: e.subject || '(no subject)' }),
+                  pill(TARGET_OF[e.kind], eventWords(e)),
+                  el('span', {
+                    className: 'muted small',
+                    textContent: `${dateText(e.at)} · ${e.from === 'you' ? 'you said so' : e.kind === 'sent' ? `the page on ${e.from} said so` : e.from}`,
+                  }),
+                  e.kind === 'sent' ? null : el('strong', { textContent: e.subject || '(no subject)' }),
                   e.quote ? el('blockquote', { textContent: `“${e.quote}”` }) : null,
                 ),
               ),
@@ -395,7 +464,7 @@ function detailRow(a) {
         el(
           'p',
           { className: 'muted small' },
-          `Filled ${dateText(a.date)}${a.filled ? ` (${plural(a.filled, 'field')})` : ''}${a.profile ? ` with the profile ${a.profile}` : ''}${a.location ? ` · ${a.location}` : ''}`,
+          `${a.added ? 'Added' : 'Filled'} ${dateText(a.date)}${a.filled ? ` (${plural(a.filled, 'field')})` : ''}${a.profile ? ` with the profile ${a.profile}` : ''}${a.location ? ` · ${a.location}` : ''}`,
           ...links.flatMap((l) => [' · ', l]),
         ),
         notes,
@@ -406,10 +475,8 @@ function detailRow(a) {
             type: 'button',
             className: 'small danger',
             textContent: 'Remove',
-            onclick: () => {
-              if (confirm(`Remove ${employer(a).company || a.host} from your applications?`))
-                edit({ action: 'remove', id: a.id });
-            },
+            attrs: { 'aria-label': `Remove ${named(a)}` },
+            onclick: () => change({ action: 'remove', id: a.id }, `Removed ${firm(a)}.`, [a]),
           }),
         ),
       ),
@@ -417,65 +484,219 @@ function detailRow(a) {
   );
 }
 
-const TARGET_OF = { received: 'applied', test: 'test', interview: 'interview', offer: 'offer', rejected: 'rejected' };
+/** The role, never a step's heading ("My Information") for one. */
+function roleText(a) {
+  const role = [employer(a).role, a.title].find((r) => r && T.roleKey(r));
+  return el('span', role ? { textContent: role } : { className: 'muted', textContent: 'The page named no role' });
+}
+
+/** An application as a button names it to a screen reader: "Jane Street, Software Engineer Intern". */
+const named = (a) => [firm(a), employer(a).role].filter(Boolean).join(', ');
+
+const SORTS = {
+  next: (a, b) => {
+    const [x, y] = [a, b].map((v) => T.next(v, { closes: state.closes[v.id] }));
+    return x.group - y.group || x.due - y.due || (b.updatedAt || b.date) - (a.updatedAt || a.date);
+  },
+  new: (a, b) => (b.updatedAt || b.date) - (a.updatedAt || a.date),
+  employer: (a, b) => firm(a).localeCompare(firm(b), 'en-GB') || b.date - a.date,
+};
+
+const sentButton = (a) =>
+  el('button', {
+    type: 'button',
+    className: 'small',
+    textContent: 'I sent it',
+    dataset: { key: `sent:${a.id}` },
+    attrs: { 'aria-label': `I sent it: ${named(a)}` },
+    onclick: () => change({ action: 'sent', ids: [a.id] }, `${firm(a)} is marked as applied.`, [a]),
+  });
+
+/** What's next for an application, and under it what that rests on: its last email, or when an unsent one is put away. */
+function nextCell(a) {
+  const last = newest(a);
+  const from = H.oldFrom(a, tidying());
+  const why = last && last.kind !== 'sent' ? `${last.subject || eventWords(last)} · ${dateText(last.at)}` : '';
+  const need = needWords(a);
+  return el(
+    'td',
+    { className: 'latest' },
+    need
+      ? el('div', { className: T.next(a, { closes: state.closes[a.id] }).group < 3 ? 'need' : '', textContent: need })
+      : null,
+    why ? el('div', { className: 'muted small', textContent: why, title: last.quote || '' }) : null,
+    from && from - Date.now() < 7 * DAY
+      ? el('div', { className: 'muted small', textContent: `Goes to Old attempts on ${dateText(from)}` })
+      : null,
+  );
+}
+
+function appRow(a) {
+  const open = state.open.has(a.id);
+  return el(
+    'tr',
+    { dataset: { id: a.id }, className: `app stage-${a.stage}` },
+    el(
+      'td',
+      { className: 'firm' },
+      el('strong', { textContent: firm(a) }),
+      a.location ? el('div', { className: 'muted small', textContent: a.location }) : null,
+    ),
+    el('td', { className: 'role' }, roleText(a)),
+    el(
+      'td',
+      { className: 'stage-cell' },
+      pill(a.stage, T.stageWords(a)),
+      a.manual ? el('div', { className: 'muted small yours', textContent: 'Set by you' }) : null,
+    ),
+    el('td', { className: 'when', textContent: whenWords(a), title: new Date(a.date).toLocaleString('en-GB') }),
+    nextCell(a),
+    el(
+      'td',
+      { className: 'more' },
+      a.stage === 'filled' ? sentButton(a) : null,
+      el('button', {
+        type: 'button',
+        className: 'small ghost',
+        textContent: open ? 'Less' : 'More',
+        dataset: { key: `more:${a.id}` },
+        attrs: {
+          'aria-expanded': String(open),
+          'aria-label': `${open ? 'Less' : 'More'} about ${named(a)}`,
+          ...(open ? { 'aria-controls': `detail-${a.id}` } : {}),
+        },
+        onclick: () => {
+          if (state.open.has(a.id)) state.open.delete(a.id);
+          else state.open.add(a.id);
+          keepingFocus(renderList);
+        },
+      }),
+    ),
+  );
+}
 
 function renderList() {
   renderChips();
+  const none = !state.apps.length;
   const test = (FILTERS.find((f) => f[0] === state.filter) || FILTERS[0])[2];
-  const shown = state.apps.filter(test).filter((a) => !state.query || matches(a, state.query));
-  $('#empty').hidden = state.apps.length > 0;
-  $('#empty').textContent = 'Nothing yet. Fill a job application and it shows up here.';
-  const rows = shown.flatMap((a) => {
-    const e = employer(a);
-    const last = newest(a);
-    const open = state.open.has(a.id);
-    const row = el(
-      'tr',
-      { dataset: { id: a.id }, className: `app stage-${a.stage}` },
-      el(
-        'td',
-        { className: 'firm' },
-        el('strong', { textContent: e.company || a.host || '' }),
-        a.location ? el('div', { className: 'muted small', textContent: a.location }) : null,
-      ),
-      el('td', { className: 'role', textContent: e.role || a.title || '' }),
-      el('td', { className: 'when', textContent: dateText(a.date), title: new Date(a.date).toLocaleString() }),
-      el(
-        'td',
-        { className: 'stage-cell' },
-        el('span', { className: `pill ${TONE[a.stage] || ''}`.trim(), textContent: stageWords(a) }),
-        a.manual ? el('div', { className: 'muted small yours', textContent: 'Set by you' }) : null,
-      ),
-      el(
-        'td',
-        { className: 'latest' },
-        last
-          ? [
-              el('span', { textContent: last.subject || eventWords(last), title: last.quote || '' }),
-              el('div', { className: 'muted small', textContent: `${eventWords(last)} · ${dateText(last.at)}` }),
-            ]
-          : el('span', { className: 'muted small', textContent: `No news · ${ago(a.date)}` }),
-      ),
-      el(
-        'td',
-        { className: 'more' },
-        el('button', {
-          type: 'button',
-          className: 'small ghost',
-          textContent: open ? 'Less' : 'More',
-          attrs: { 'aria-expanded': String(open) },
-          onclick: () => {
-            if (state.open.has(a.id)) state.open.delete(a.id);
-            else state.open.add(a.id);
-            renderList();
-          },
-        }),
-      ),
-    );
-    return open ? [row, detailRow(a)] : [row];
-  });
-  $('#apps tbody').replaceChildren(...rows);
+  const shown = state.apps
+    .filter(test)
+    .filter((a) => !state.query || matches(a, state.query))
+    .sort(SORTS[state.sort]);
+  $('#tools').hidden = $('#filters').hidden = none;
+  $('#apps tbody').replaceChildren(
+    ...shown.flatMap((a) => [appRow(a), state.open.has(a.id) ? detailRow(a) : []].flat()),
+  );
   $('#apps').hidden = !shown.length;
+  $('#empty').hidden = !!shown.length;
+  if (!shown.length) $('#empty').replaceChildren(...emptyWords(none));
+  renderEarlier();
+  renderOld();
+}
+
+/** Why the list is empty, and what to do about it. */
+function emptyWords(none) {
+  if (!none)
+    return [
+      el('p', { textContent: state.query ? `Nothing matches “${state.query}”.` : 'No applications at this stage.' }),
+      el('button', {
+        type: 'button',
+        className: 'small',
+        textContent: 'Show them all',
+        onclick: () => {
+          state.query = $('#search').value = '';
+          show('all');
+        },
+      }),
+    ];
+  if (state.settings.logApplications === false)
+    return [
+      el('h3', { textContent: 'The application log is off' }),
+      el('p', {
+        className: 'muted',
+        textContent: 'Switch on Settings › Application log › “Keep an application log” to see what you fill here.',
+      }),
+    ];
+  return [
+    el('h3', { textContent: state.old.length ? 'Nothing in progress' : 'Nothing here yet' }),
+    el(
+      'p',
+      { className: 'muted' },
+      'Open a job application and press ',
+      el('kbd', { textContent: 'Alt+Shift+F' }),
+      ' to fill it. It shows up here by itself, and is marked Applied when the page says it was sent.',
+    ),
+    el('a', { className: 'button', href: 'jobs.html', textContent: 'Find jobs to apply to' }),
+  ];
+}
+
+/** Applications from before JobToFill looked for the page that says one was sent: only you know. */
+function renderEarlier() {
+  const { since, days } = tidying();
+  const list = state.apps.filter((a) => since && a.date < since && !T.real(a));
+  $('#earlier').hidden = !list.length;
+  if (!list.length) return;
+  const by = Math.max(...list.map((a) => H.oldFrom(a, { since, days }) || 0));
+  $('#earlier-text').textContent =
+    `JobToFill can’t tell whether ${list.length === 1 ? 'the application' : `the ${list.length} applications`} you filled before ${dateText(since)} ${list.length === 1 ? 'was' : 'were'} sent. ` +
+    (by
+      ? `Say which you sent: the rest move to Old attempts by ${dateText(by)}, where you can still restore them for ${H.OLD_DAYS} days.`
+      : 'Say which you sent, so the counts above are right.');
+  $('#earlier-sent').textContent = list.length === 1 ? 'I sent it' : 'I sent all of these';
+  $('#earlier-show').hidden = state.filter === 'filled' || list.length === state.apps.length;
+  $('#earlier-show').onclick = () => show('filled');
+  $('#earlier-sent').onclick = () =>
+    change(
+      { action: 'sent', ids: list.map((a) => a.id) },
+      `${plural(list.length, 'application')} marked as applied.`,
+      list,
+    );
+}
+
+/** The old attempts: filled, never sent as far as is known, and leaving by themselves. */
+function renderOld() {
+  const list = state.old;
+  $('#old').hidden = !list.length;
+  $('#old-title').textContent = `Old attempts (${list.length})`;
+  const { since, days } = tidying();
+  $('#old-text').textContent =
+    'Filled, with no sign you sent them. They aren’t counted above. ' +
+    (days ? `Each is deleted ${H.OLD_DAYS} days after it came here.` : 'They stay until you delete them.');
+  const act = (a, textContent, message, said, className = 'small') =>
+    el('button', {
+      type: 'button',
+      className,
+      textContent,
+      dataset: { key: `${message.action}:${a.id}` },
+      attrs: { 'aria-label': `${textContent}: ${named(a)}` },
+      onclick: () => change({ ids: [a.id], ...message }, said, [a]),
+    });
+  $('#old-list').replaceChildren(
+    ...list.map((a) => {
+      const gone = H.goneFrom(a, { since, days });
+      return el(
+        'li',
+        { dataset: { id: a.id } },
+        el(
+          'div',
+          { className: 'old-what' },
+          el('strong', { textContent: firm(a) }),
+          roleText(a),
+          el('span', {
+            className: 'muted small',
+            textContent: `Filled ${dateText(a.date)}${gone ? ` · deleted on ${dateText(gone)}` : ''}`,
+          }),
+        ),
+        el(
+          'div',
+          { className: 'row' },
+          act(a, 'Restore', { action: 'restore' }, `${firm(a)} is back in your applications.`),
+          act(a, 'I sent it', { action: 'sent' }, `${firm(a)} is marked as applied.`),
+          act(a, 'Delete', { action: 'delete-old' }, `Deleted ${firm(a)}.`, 'small danger'),
+        ),
+      );
+    }),
+  );
 }
 
 /* ------------------------------------------------------------------ CSV */
@@ -483,6 +704,7 @@ function renderList() {
 function toCsv(apps) {
   const cell = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
   const header = [
+    'Date filled',
     'Date applied',
     'Employer',
     'Role',
@@ -505,10 +727,11 @@ function toCsv(apps) {
     const iso = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
     return [
       iso(a.date),
+      iso(T.sentAt(a)),
       e.company,
       e.role,
-      stageWords(a),
-      T.LABELS[a.reached] || '',
+      T.stageWords(a),
+      a.stage === 'filled' ? '' : T.LABELS[a.reached] || '',
       iso(a.stageAt),
       last ? last.subject : '',
       last ? iso(last.at) : '',
@@ -533,6 +756,37 @@ async function edit(message, { quiet = false } = {}) {
   }));
   if (r && r.error) renderStatus(`Couldn’t save that: ${r.error}`);
   if (!quiet) await refresh();
+  return !(r && r.error);
+}
+
+let noteTimer = null;
+/** Say what was just done, with the way back: a line over the page's foot, so nothing moves under the pointer. */
+function note(text, undo) {
+  const line = $('#note');
+  clearTimeout(noteTimer);
+  const lost = document.activeElement === document.body;
+  const button =
+    undo &&
+    el('button', {
+      type: 'button',
+      className: 'small',
+      textContent: 'Undo',
+      onclick: async () => {
+        await undo();
+        line.replaceChildren();
+        $('#search').focus({ preventScroll: true });
+      },
+    });
+  line.replaceChildren(el('span', { textContent: text }), ...(button ? [button] : []));
+  if (button && lost) button.focus({ preventScroll: true });
+  const clear = () =>
+    line.matches(':hover, :focus-within') ? (noteTimer = setTimeout(clear, 4000)) : line.replaceChildren();
+  noteTimer = setTimeout(clear, 12000);
+}
+
+/** A change that can be taken back: `apps` as they were. */
+async function change(message, said, apps) {
+  if (await edit(message)) note(said, () => edit({ action: 'put-back', apps }));
 }
 
 async function check() {
@@ -554,10 +808,13 @@ async function check() {
 /* --------------------------------------------------------------- render */
 
 function render() {
-  renderSetup();
-  renderFunnel();
-  renderUnsorted();
-  renderList();
+  keepingFocus(() => {
+    renderSetup();
+    renderFunnel();
+    renderUnsorted();
+    renderList();
+  });
+  $('#page').hidden = false;
 }
 
 /** Drawn again from storage; not while a box on the page is being typed in (it would lose what's typed), but after. */
@@ -597,6 +854,19 @@ async function boot() {
     state.query = e.target.value.trim();
     renderList();
   });
+  $('#sort').addEventListener('change', (e) => {
+    state.sort = e.target.value;
+    renderList();
+  });
+  $('#old-delete').addEventListener('click', () => {
+    const apps = [...state.old];
+    if (confirm(`Delete ${plural(apps.length, 'old attempt')} for good?`))
+      change(
+        { action: 'delete-old', ids: apps.map((a) => a.id) },
+        `Deleted ${plural(apps.length, 'old attempt')}.`,
+        apps,
+      );
+  });
   $('#export').addEventListener('click', () =>
     download(new Blob([toCsv(state.apps)], { type: 'text/csv' }), 'jobtofill-applications.csv'),
   );
@@ -604,7 +874,7 @@ async function boot() {
   // A fill, a look at the inbox or another page changing the log or the settings: drawn again.
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes.history || changes.tracker || changes.settings || changes.nylas) refresh();
+    if (Object.keys(changes).some((k) => /^(history|tracker|settings|nylas|tidy|shortlist:.*)$/.test(k))) refresh();
   });
   // A look at the inbox as the page opens, unless one ran in the last ten minutes.
   const run = state.tracker && state.tracker.lastRun;

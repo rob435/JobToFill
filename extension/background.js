@@ -4262,9 +4262,9 @@ async function runTracker() {
 
 /**
  * The tracker page's changes, made here so they never cross a look at the inbox writing the log: a stage set by hand
- * (or cleared), notes, an application removed (or put back: `app`, as it was); applications you say you sent (`ids`);
- * an old attempt restored, or all of them deleted; an unsorted email put on an application, added as a new one, or set
- * aside.
+ * (or cleared), notes, an application removed; applications you say you sent (`ids`), old attempts restored or
+ * deleted, and any of these taken back (`apps`, as they were); an unsorted email put on an application, added as a new
+ * one, or set aside.
  */
 async function editApplications(msg) {
   const { tracker } = globalThis.JTF;
@@ -4273,13 +4273,21 @@ async function editApplications(msg) {
     const ids = new Set([].concat(msg.ids || msg.id || []));
     await store.updateHistory((list) => {
       if (msg.action === 'delete-old') return list.filter((a) => !a.old || !ids.has(a.id));
-      if (msg.action === 'put-back')
-        return !msg.app || !msg.app.id || list.some((a) => a.id === msg.app.id)
-          ? list
-          : [...list, msg.app].sort((a, b) => (b.date || 0) - (a.date || 0));
+      if (msg.action === 'put-back') {
+        const back = new Map((msg.apps || []).filter((a) => a && a.id).map((a) => [a.id, a]));
+        return [...list.filter((a) => !back.has(a.id)), ...back.values()].sort((a, b) => (b.date || 0) - (a.date || 0));
+      }
       return list.map((a) => {
         if (!ids.has(a.id)) return a;
-        if (msg.action === 'sent') return tracker.setStage(a, 'applied', now);
+        // Your word that it went, as the page's would be: news in emails from before you said so still counts.
+        if (msg.action === 'sent')
+          return tracker.advance(a.manual && a.manual.stage === 'filled' ? { ...a, manual: null } : a, {
+            kind: 'sent',
+            at: a.updatedAt || a.date || now,
+            subject: 'You said you sent it',
+            from: 'you',
+            messageId: `you:${a.id}`,
+          });
         const back = { ...a, kept: now };
         delete back.old;
         return back;

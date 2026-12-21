@@ -454,3 +454,21 @@ test('a date or description from a different job on the same board is never used
     'unknown',
   );
 });
+
+test('a saved role’s deadline is found for the application of the same job, by its posting or its form', () => {
+  const post = 'https://boards.greenhouse.io/acme/jobs/4412345';
+  const saved = [
+    role({ url: post, name: 'Engineer', closingDate: '2027-01-15' }),
+    role({ url: 'https://boards.greenhouse.io/acme/jobs/777', name: 'Analyst', closingDate: '' }),
+  ];
+  const apps = [
+    { id: 'form', url: 'https://acme.com/apply/thanks', jobUrl: post, company: 'Acme', role: 'Engineer' },
+    { id: 'posting', url: post, company: 'Acme', role: 'Engineer' },
+    { id: 'other', url: 'https://boards.greenhouse.io/acme/jobs/888', company: 'Acme', role: 'Engineer' },
+    { id: 'none', url: 'https://boards.greenhouse.io/acme/jobs/777', company: 'Acme', role: 'Analyst' },
+  ];
+  assert.deepEqual(J.deadlines(apps, saved), { form: '2027-01-15', posting: '2027-01-15' });
+  // Sources that disagree about the date: neither is trusted.
+  assert.deepEqual(J.deadlines(apps, [{ ...saved[0], conflict: true }]), {});
+  assert.deepEqual(J.deadlines([], undefined), {});
+});
