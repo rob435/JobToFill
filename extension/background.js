@@ -2365,6 +2365,7 @@ async function quickStart(tabId, opts = {}) {
     also: old ? [...new Set([old.url, ...(old.also || [])])].slice(0, 6) : [],
   });
   await putDesk(desk);
+  if (opts.again) await closeStudio(old);
   await pumpDesks();
   if (!opts.pilot && !only) quickFirst.set(tabId, quickFirstFill(tabId, desk.id));
   const now = await store.getQuickStatus(tabId);
@@ -2390,11 +2391,19 @@ async function startQueued() {
     const url = `${api.runtime.getURL('studio/studio.html')}?tab=${tab.id}&quick=1&desk=${d.tabId}&run=${d.id}`;
     try {
       const studio = await api.tabs.create({ url, active: !!d.paste, windowId: tab.windowId, index: tab.index + 1 });
-      await store.patchQuickStatus(d.tabId, d.id, { studioTabId: studio.id });
+      // (Closed or started again while that tab opened: nobody waits for it now.)
+      if (!(await store.patchQuickStatus(d.tabId, d.id, { studioTabId: studio.id }))) await api.tabs.remove(studio.id);
     } catch (err) {
       await store.patchQuickStatus(d.tabId, d.id, desks.failed(d, String((err && err.message) || err)));
     }
   }
+}
+
+/** Close the tab a stopped attempt left open with why: the person has said what happens instead. */
+async function closeStudio(desk) {
+  const tab = desk && desk.studioTabId != null && (await api.tabs.get(desk.studioTabId).catch(() => null));
+  // (The browser gives no address for the extension's own pages: one it gives is a page you went to there.)
+  if (tab && (!tab.url || tab.url.includes(`run=${desk.id}`))) await api.tabs.remove(tab.id).catch(() => {});
 }
 
 // One finished, failed or went: the next in the queue takes its place.
@@ -2661,6 +2670,7 @@ async function cardAction(tabId, action) {
   if (action === 'here') return documentsHere(tabId, tab, here);
   if (action !== 'usual') return { error: 'JobToFill doesn’t know that button.' };
   // This application's record says so from now on: its later steps get the usual CV too.
+  await closeStudio(here.desk);
   if (here.desk) await store.patchQuickStatus(here.desk.tabId, here.desk.id, { usual: true });
   else await putDesk(newDesk(tab, profile.id, { state: 'done', message: '', usual: true }));
   if (here.letter && here.letter.useCv)
@@ -3324,12 +3334,6 @@ async function pilotRun(tabId, run) {
             ),
         });
         if (signal.aborted || desks.working(now)) continue;
-        // Nobody can tell whether the tailored CV is this page's, or it couldn't be written: what goes in is yours to say.
-        if (unsure || (now && now.cv === 'failed' && !now.usual)) {
-          const card = unsure ? desks.heldNote(unsure, true) : deskCard(now);
-          reportRun(tabId, run, { left: [{ question: 'CV', why: LEFT_WHY.choice }] });
-          return done('stopped', `stopped at the CV${where()}. ${card.text}`, card);
-        }
         const replace = [
           ...(now && now.letter === 'ready' ? desks.LETTER : []),
           ...(now && now.cv === 'ready' ? ['file.resume'] : []),
@@ -3344,6 +3348,12 @@ async function pilotRun(tabId, run) {
           applicationHosts: hosts,
         });
         run.filled += (put && put.filled) || 0;
+        // Nobody can tell whether the tailored CV is this page's, or it couldn't be written: what goes in is yours to say.
+        if (unsure || (now && now.cv === 'failed' && !now.usual)) {
+          const card = unsure ? desks.heldNote(unsure, true) : deskCard(now);
+          reportRun(tabId, run, { left: [{ question: 'CV', why: LEFT_WHY.choice }] });
+          return done('stopped', `stopped at the CV${where()}. ${card.text}`, card);
+        }
         if (now && now.usual) notes.push(`Your usual CV went in, as this employer asks for your own words.`);
       }
       if (signal.aborted) continue;
@@ -4927,6 +4937,7 @@ const ACTION_TYPES = {
 // prettier-ignore
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
+  'jtf:card-action',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);

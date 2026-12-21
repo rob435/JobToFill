@@ -259,6 +259,9 @@ test('the form "Apply" opened in a new tab knows the job found in the first, and
   assert.equal(await f.knownTabJob(3, second, profile.id), null, 'not for another job opened there');
   f.api.tabs.onRemoved.fire(3);
   assert.deepEqual(await f.readOpeners(3), []);
+  // One you open yourself is about whatever you go to there, though Chromium says it was opened from this one.
+  f.api.tabs.onCreated.fire({ id: 4, openerTabId: 1, url: '', pendingUrl: 'chrome://newtab/' });
+  assert.deepEqual([await f.readOpeners(4), await f.readTrail(4)], [[], []]);
 });
 
 test('a posting open in another tab is read there, never one in a private window', async () => {
@@ -328,6 +331,7 @@ test('a page only a browser can read is read in a background tab', async () => {
       posting: null,
       tried: [
         { url: 'https://careers.acme.example/api/jobs/7', outcome: 'failed: HTTP 403' },
+        { url: first, outcome: 'no posting found on the page' },
         { url: shell, outcome: 'no posting on the page' },
       ],
     }),
@@ -337,7 +341,7 @@ test('a page only a browser can read is read in a background tab', async () => {
     },
   });
   const { found } = await f.findJob(1);
-  assert.deepEqual(scraped, [shell], 'never a data address');
+  assert.deepEqual(scraped, [shell], 'never a data address, nor the application, open already');
   assert.equal(found.source, shell);
   assert.equal(found.fits, true);
 });
@@ -405,4 +409,43 @@ test('a page that asks for applicants’ own words is never sent to a model', as
     judge: async () => assert.fail('nothing of it goes to a model'),
   });
   assert.equal((await f.findJob(1)).found.noAi, true);
+});
+
+test('a questionnaire is about the application it follows in the log; another role at that firm is not', async () => {
+  const posting = 'https://acme.example/careers/operations-analyst';
+  const on = (title, url = first) => ({
+    readJobPages: async () => [
+      { frameId: 0, url, title, company: 'Acme Capital', pageText: 'Thank you, Acme Capital' },
+    ],
+    findPosting: async (context) =>
+      context.pasted
+        ? {
+            verdict: 'same',
+            reasons: [],
+            tried: [],
+            source: context.pasted,
+            posting: { url: context.pasted, title: 'Operations Analyst', company: 'Acme Capital', description: WHOLE },
+          }
+        : { posting: null, tried: [] },
+  });
+  const log = () => store.addHistory({ url: posting, company: 'Acme Capital', role: 'Operations Analyst' });
+  const f = await fixture(on('Acme Capital Internship Questionnaire'));
+  await log();
+  assert.equal((await f.findJob(1)).found.source, posting);
+  const g = await fixture(on('Risk Analyst'));
+  await log();
+  assert.equal((await g.findJob(1)).found.posting, null);
+});
+
+test('the answers don’t wait for a look that takes long, and what it finds is there for the letter', async () => {
+  const f = await fixture({ answersWait: 20 });
+  const job = await f.jobFor(1);
+  assert.deepEqual(
+    [job.title, job.company, job.description, job.source],
+    ['Engineer', 'Acme', '', { quality: 'none' }],
+  );
+  const looked = f.findJob(1);
+  f.release();
+  assert.equal((await looked).found.posting.title, first);
+  assert.deepEqual([(await f.jobFor(1)).title, f.calls.length], [first, 1]);
 });

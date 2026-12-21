@@ -4,10 +4,10 @@
  * record (store.getQuickStatus), which uploads a fill leaves alone, what it says about them, and whose turn it is.
  *
  * A record: { id, tabId, url, also (where it carried on), profileId, state, message, at, startedAt, studioTabId,
- *   only ('cv' or 'letter': just that one), pilot (Apply for me asked for it), letterId, cv and letter (each document's own outcome:
- *   'ready' | 'failed' | 'none'), reason (why one failed), usual (they chose their usual CV), inPlace (it was in its
- *   box when they asked for the tailored one), first (what the first fill
- *   did), posting ({ title, company, url, location }) and jobIds, found (where the description came from) }
+ *   only ('cv' or 'letter': just that one), pilot (Apply for me asked for it), letterId, cv and letter (each document's
+ *   own outcome: 'ready' | 'failed' | 'none'), reason (why one failed), usual (they chose their usual CV), inPlace (it
+ *   was in its box when they asked for the tailored one), first (what the first fill did), posting ({ title, company,
+ *   url, location }) and jobIds, found (where the description came from) }
  *   state: 'wanted' (Apply for me is on its way to the uploads), 'queued', 'running', 'done' or 'error'.
  *
  * Shared by the background, the popup and the tests. No browser or storage access.
@@ -99,7 +99,8 @@
   function failedNote(desk, boxes = true) {
     const why = String(desk.reason || desk.message || '')
       .replace(/^Quick apply stopped:\s*/, '')
-      .replace(/[.\s]+$/, '');
+      .replace(/[.\s]+$/, '')
+      .replace(/^(There|The|This|It|Add|Your) /, (word) => word.toLowerCase());
     const cv = desk.cv === 'failed';
     const letter = desk.letter === 'failed';
     if (!cv && !letter)

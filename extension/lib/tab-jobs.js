@@ -7,8 +7,9 @@
    * DOMParser is; `scrape(url)`: a page read in a background tab; `judge(context, posting)`: the AI's opinion on whether
    * a posting is this job ({ same, confidence, reason, usage }), or null when there is none to ask.
    */
-  function create({ api, store, readJobPages, findPosting, moreAbout, scrape, judge, firmSite, cantRun }) {
+  function create({ api, store, readJobPages, findPosting, moreAbout, scrape, judge, firmSite, cantRun, answersWait }) {
     const { util, application, jobpage } = JTF;
+    const ANSWERS_WAIT = answersWait || 25e3; // how long the AI's answers wait for the job to be found
     const lookups = new Map();
 
     /*
@@ -97,9 +98,11 @@
       } else if (info.title || info.status === 'complete') noteVisit(tab, true);
     });
     // "Apply" often opens the form in a new tab: it starts with the trail of the tab it came from.
-    // (Chromium leaves openerTabId out of onCreated for some new tabs, so it's looked up again.)
+    // (Chromium leaves openerTabId out of onCreated for some new tabs, so it's looked up again. It gives a tab you open
+    // yourself, on its new-tab page, the one you were on: what you type there may be another job altogether.)
+    const NEW_TAB = /^(?:[a-z-]+:\/\/(?:newtab|new-tab-page)|about:(?:newtab|home))\b/i;
     api.tabs.onCreated.addListener((tab) => {
-      if (tab.incognito) return;
+      if (tab.incognito || NEW_TAB.test(tab.pendingUrl || tab.url || '')) return;
       // Queue the copy immediately. An opener predates its child, so reads only wait in one direction.
       editTrail(tab.id, async (list) => {
         const opener = tab.openerTabId ?? (await api.tabs.get(tab.id).catch(() => ({}))).openerTabId;
@@ -195,12 +198,28 @@
       }
     }
 
-    /** What the AI's answers are told about the job: the one found for this application, or its letter's. */
+    /**
+     * What the AI's answers are told about the job: the one found for this application, or its letter's. They wait for a
+     * look that takes long (a job page read in a background tab) only so long: then they go by the form's own words, and
+     * what the look finds is there for the letter and for the answers after.
+     */
     async function jobFor(tabId) {
       const here = await whereNow(tabId);
       if (!here.route) return null;
+      const looked = jobLook(tabId, here).then((out) => (out && out.job) || null);
+      let timer;
+      const late = new Promise((resolve) => (timer = setTimeout(resolve, ANSWERS_WAIT, 'late')));
+      const job = await Promise.race([looked, late]).finally(() => clearTimeout(timer));
+      if (job !== 'late') return job;
+      looked.catch(() => {});
+      const now = await whereNow(tabId);
+      if (now.route !== here.route || now.profileId !== here.profileId) return null;
+      return jobOf(await jobContext(tabId), { posting: null }, here.tab.url);
+    }
+
+    function jobLook(tabId, here) {
       const { profileId } = here;
-      const out = await shared(tabId, here, false, async (current) => {
+      return shared(tabId, here, false, async (current) => {
         const url = here.tab.url;
         const trail = await readTrail(tabId);
         const cached = await cachedFor(tabId, url, profileId, trail);
@@ -209,7 +228,6 @@
         if (!letter?.analysis) return current() ? search(tabId, here, current) : null;
         return keep(tabId, here, current, { job: jobFromLetter(letter, url) });
       });
-      return (out && out.job) || null;
     }
 
     /**
@@ -294,6 +312,7 @@
      * the person would see them. So too when all there was is the text on an application step ("the job's own page didn't
      * confirm it"): the job's page may only show itself to a browser.
      */
+    const samePage = (a, b) => application.pageUrl(a) === application.pageUrl(b);
     async function throughTabs(context, found) {
       const onlyThisPage = found.verdict === 'likely' && found.source === context.url;
       if (found.posting && found.verdict !== 'different' && !onlyThisPage) return;
@@ -302,7 +321,8 @@
       const data = /\/api\/|\/wday\/cxs\/|graphql|\.json(\?|$)|[?&]format=json/i;
       const shells = (found.tried || [])
         .filter((t) => /empty|no posting|shell|script/i.test(t.outcome || '') || blocked.test(t.outcome || ''))
-        .filter((t) => /^https?:/.test(t.url || '') && !data.test(t.url))
+        // (Never the application itself, which was read as it stands in its own tab.)
+        .filter((t) => /^https?:/.test(t.url || '') && !data.test(t.url) && !samePage(t.url, context.url))
         .filter((t, i, all) => all.findIndex((x) => x.url === t.url) === i)
         .slice(0, 2);
       for (const t of shells) {
@@ -467,14 +487,21 @@
       };
     }
 
+    // What a form about an application already made calls itself ("Addepar Internship Questionnaire", "Further
+    // questions", "Your interview").
+    const FOLLOWS =
+      /questionnaire|survey|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
+
     /**
      * The application in the log a page follows up, when the page is about no job of its own (no posting, no job id: a
      * recruiter's questionnaire): the one whose employer its heading or words name, as an email of theirs would be put on
-     * it (tracker.match: the role decides between two at one firm). Null when none is, or it can't tell which.
+     * it (tracker.match: the role decides between two at one firm). Null when none is, it can't tell which, or the page
+     * doesn't say it follows one: “Risk Analyst” at a firm you applied to for “Operations Analyst” is another application.
      */
     async function followedApplication(context, profileId) {
       if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId))
         return null;
+      if (!/\/application_form\//.test(context.url || '') && !FOLLOWS.test(context.title || '')) return null;
       const apps = (await store.getHistory()).filter(
         (h) => (!h.profileId || h.profileId === profileId) && h.url !== context.url && (h.company || h.title),
       );

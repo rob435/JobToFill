@@ -29,6 +29,11 @@ let ai;
 before(async () => {
   h = await launch();
   ai = await gatedAi();
+  await setUp(h);
+});
+
+/** A profile with a CV to tailor, and the stand-in AI, in a browser. */
+async function setUp(h) {
   const doc = await PDFDocument.create();
   const page = doc.addPage([595, 842]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -45,7 +50,7 @@ before(async () => {
     },
     [id, url, USUAL, ai.url],
   );
-});
+}
 
 after(async () => {
   await h.close();
@@ -58,9 +63,9 @@ beforeEach(async () => {
   for (const key of Object.keys(ai.rules)) delete ai.rules[key];
   for (const page of open) await page.close().catch(() => {});
   open = [];
+  for (const page of studios()) await page.close().catch(() => {});
   await h.bg(async () => {
     const { store, api } = globalThis.JTF;
-    for (const t of await api.tabs.query({})) if (/studio\/studio\.html/.test(t.url)) await api.tabs.remove(t.id);
     await store.clearQuickApply();
     await api.storage.local.set({ letters: [] });
   });
@@ -157,10 +162,8 @@ const autopilot = async (page) => {
   );
 };
 const letters = () => h.bg(async () => (await globalThis.JTF.store.getLetters()).length);
-const studios = () =>
-  h.bg(async () =>
-    (await globalThis.JTF.api.tabs.query({})).filter((t) => /studio\.html/.test(t.url)).map((t) => t.id),
-  );
+/** The studio tabs now open: each writes for one application. */
+const studios = () => h.context.pages().filter((p) => /studio\/studio\.html/.test(p.url()));
 /** Follow a page's link to the employer's portal, at another host. */
 async function carryOn(page) {
   await page.$eval('#onward', (el) => el.click());
@@ -181,7 +184,7 @@ test('two applications are written for side by side, each in its own tab with it
   const b = await application('letters/apply-full.html?job=R-1234&tab=b');
   await quick(a);
   await quick(b);
-  assert.equal((await studios()).length, 2);
+  await until(async () => studios().length === 2);
   assert.deepEqual([(await desk(a)).state, (await desk(b)).state], ['running', 'running']);
   assert.match((await h.handler('jtf:quick-start', a)).error, /already running/, 'once per application');
   gate.open();
@@ -200,10 +203,11 @@ test('two applications are written for side by side, each in its own tab with it
 
 test('Apply for me in one tab has its own letter and CV while Quick apply writes in another', async () => {
   const gate = latch();
+  const before = ai.seen('letter');
   ai.rules.letter = { hold: gate.hold, times: 1 };
   const a = await application('letters/apply.html?job=R-1234&tab=a');
   await quick(a);
-  await until(async () => ai.seen('letter') > 0, null, null, 30000);
+  await until(async () => ai.seen('letter') > before, null, null, 30000);
   const b = await application('letters/apply-full.html?job=R-1234&tab=b');
   const run = await autopilot(b);
   assert.equal(run.state, 'done', run.message);
@@ -222,7 +226,7 @@ test('a fourth application waits its turn, says so, and goes when one is done', 
   for (const page of pages.slice(0, 3)) assert.equal((await quick(page)).queued, false);
   const last = pages[3];
   assert.equal((await quick(last)).queued, true);
-  assert.equal((await studios()).length, 3);
+  await until(async () => studios().length === 3);
   await says(last, /next in the queue \(JobToFill writes for 3 applications at a time\)/);
   const view = await h.handler('jtf:desk', last);
   assert.equal(view.desk.state, 'queued');
@@ -241,12 +245,13 @@ test('closing the application’s tab ends its Quick apply; closing the writing 
   ai.rules.letter = { hold: gate.hold };
   const a = await application('letters/apply.html?job=R-1234&tab=a');
   const b = await application('letters/apply.html?job=R-1234&tab=b');
+  const before = ai.seen('letter');
   await quick(a);
   await quick(b);
-  await until(async () => ai.seen('letter') > 1, null, null, 30000);
+  await until(async () => ai.seen('letter') > before + 1, null, null, 30000);
   await a.close();
   await until(h.bg, async () => (await globalThis.JTF.store.getQuickStatuses()).length === 1);
-  await until(async () => (await studios()).length === 1);
+  await until(async () => studios().length === 1);
   const { studioTabId } = await desk(b);
   await h.bg((id) => globalThis.JTF.api.tabs.remove(id), studioTabId);
   const card = await says(b, /couldn’t write your cover letter or tailor your CV: its tab was closed/);
@@ -365,7 +370,7 @@ test('a tab that has gone to another job since is never given this one’s lette
   await page.goto(h.url('letters/apply.html?job=R-9876'));
   await listen(page);
   gate.open();
-  await until(async () => !(await studios()).length, null, null, 60000);
+  await until(async () => !studios().length, null, null, 60000);
   assert.deepEqual(await files(page, '#resume'), []);
   assert.equal(await page.$eval('#cover-text', (el) => el.value), '');
 });
@@ -408,7 +413,7 @@ test('a page with a privacy notice for a job description: nothing is written fro
   const page = await application('letters/privacy-apply.html');
   const asked = ai.calls.length;
   const done = await quickApply(page);
-  assert.equal(done.state, 'error');
+  assert.equal(done.state, 'error', JSON.stringify(done, null, 1));
   assert.equal(ai.calls.length, asked, 'nothing was sent to the AI');
   const card = await says(page, /couldn’t find this job’s description, so it wrote nothing rather than guess/);
   assert.deepEqual(card.actions, ['Paste the description', 'Try again', 'Attach my usual CV']);
@@ -417,7 +422,8 @@ test('a page with a privacy notice for a job description: nothing is written fro
 
   await press(page, 'Paste the description');
   await until(async () => /paste it in the JobToFill tab/.test((await desk(page)).message), null, null, 20000);
-  const studio = h.context.pages().find((p) => /studio\/studio\.html/.test(p.url()));
+  assert.equal(studios().length, 1, 'the one that stopped was closed');
+  const [studio] = studios();
   await typeInto(
     studio,
     '#job-manual-text',
@@ -446,4 +452,74 @@ test('the popup is told where the job was read and how whole it is, and it is re
   const again = await h.handler('jtf:find-job', page);
   assert.equal(again.found.source, found.url);
   assert.ok(again.job.brief || again.job.description);
+});
+
+test('the posting you read before is found in your browsing history once you allow it, and only then', async () => {
+  // (The permission's prompt can't be answered by a test: the browser's history is stood in for.)
+  const searches = () => h.bg(() => globalThis.__searches || 0);
+  await h.bg((url) => {
+    const { api } = globalThis.JTF;
+    const visit = {
+      url,
+      title: 'Operations Analyst (R-1234) | Acme Capital Careers',
+      lastVisitTime: Date.now() - 60e3,
+    };
+    const contains = api.permissions.contains.bind(api.permissions);
+    api.permissions.contains = async (p) => (p.permissions || []).includes('history') || contains(p);
+    const history = { search: async () => ((globalThis.__searches = (globalThis.__searches || 0) + 1), [visit]) };
+    Object.defineProperty(api, 'history', { value: history, configurable: true });
+  }, h.url('letters/posting.html?id=R-1234'));
+  try {
+    const page = await application('letters/no-link.html');
+    const off = await quickApply(page);
+    assert.equal(off.state, 'error', off.message);
+    assert.equal(await searches(), 0);
+    assert.deepEqual(await files(page, '#resume'), []);
+    await h.setSettings({ searchHistory: true });
+    await press(page, 'Try again');
+    await until(async () => (await files(page, '#resume'))[0] === TAILORED, null, null, 60000);
+    assert.ok((await searches()) > 0);
+    assert.match((await desk(page)).found.url, /letters\/posting\.html\?id=R-1234$/);
+    // What the AI was given: the posting's words, never where they were found.
+    const sent = ai.calls.slice(-6).map((c) => JSON.stringify(c.json.messages));
+    assert.ok(sent.some((t) => /reconcile trades across three desks/i.test(t)));
+    assert.ok(!sent.some((t) => /browsing history|lastVisitTime/i.test(t)));
+  } finally {
+    await h.setSettings({ searchHistory: false });
+  }
+});
+
+test('the browser stopping the extension’s worker half-way changes nothing: the letter and CV still go in', async () => {
+  // (In a browser of its own: the others' handle on the worker wouldn't outlive it. Chromium only: Firefox's background
+  // is an event page.)
+  const own = await launch();
+  try {
+    await setUp(own);
+    const popup = await own.extPage('popup/popup.html');
+    const cdp = await own.context.newCDPSession(popup.page);
+    const gate = latch();
+    const written = ai.seen('letter');
+    ai.rules.letter = { hold: gate.hold };
+    const page = await own.open('letters/apply-full.html?job=R-1234');
+    const tabId = await own.tabId(page);
+    const started = await popup.call(
+      (tabId) => globalThis.JTF.api.runtime.sendMessage({ type: 'jtf:quick-start', tabId }),
+      tabId,
+    );
+    assert.equal(started.error, undefined);
+    await until(async () => ai.seen('letter') > written, null, null, 30000);
+    await until(async () => (await page.$eval('#first', (el) => el.value)) === 'Ada', null, null, 30000);
+    const went = [];
+    cdp.on('ServiceWorker.workerVersionUpdated', (e) => went.push(...e.versions.map((v) => v.runningStatus)));
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    gate.open();
+    await until(async () => (await files(page, '#resume'))[0] === TAILORED, null, null, 60000);
+    assert.deepEqual(await files(page, '#cover'), [LETTER]);
+    assert.ok(went.indexOf('running', went.indexOf('stopped')) > 0, `it stopped, and started again: ${went}`);
+    const state = async () => (await popup.call((id) => globalThis.JTF.store.getQuickStatus(id), tabId)).state;
+    await until(async () => (await state()) === 'done', null, null, 30000);
+  } finally {
+    await own.close();
+  }
 });
