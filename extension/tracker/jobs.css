@@ -129,7 +129,8 @@ button[aria-pressed='true'] {
 }
 #progress:not(:empty),
 #count:not(:empty),
-#empty {
+#empty,
+#empty-saved {
   margin-top: 16px;
 }
 #notice,
