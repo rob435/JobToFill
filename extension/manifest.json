@@ -45,6 +45,7 @@
       "lib/passwords.js",
       "lib/application.js",
       "lib/profile-edits.js",
+      "lib/housekeeping.js",
       "lib/store.js",
       "lib/ai.js",
       "lib/letter.js",
@@ -59,6 +60,9 @@
       "lib/tab-jobs.js",
       "lib/answer-session.js",
       "lib/discover.js",
+      "lib/jobs.js",
+      "lib/applied.js",
+      "lib/applied-tabs.js",
       "background.js"
     ]
   },

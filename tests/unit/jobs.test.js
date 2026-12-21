@@ -137,6 +137,26 @@ test('ranking explains skill and location matches, distinguishes languages and m
   assert.equal(logged[0].inLog, false);
 });
 
+test('a role in the log says whether it was sent and when; an old attempt is one to look at again', () => {
+  require('../../extension/lib/tracker.js');
+  const at = Date.parse('2026-12-03T10:00:00Z');
+  const history = (over) => [{ id: 'a', url, date: at, updatedAt: at, stage: 'filled', ...over }];
+  const app = (over) => J.rank([role()], { history: history(over), now })[0].app;
+  assert.deepEqual(app({}), { sent: false, at });
+  const page = [{ kind: 'sent', at: at + 60000, messageId: 'page:a' }];
+  assert.deepEqual(app({ events: page, stage: 'applied' }), { sent: true, at: at + 60000 });
+  assert.equal(app({ old: { at } }), null);
+  assert.equal(J.applications([{ url, profileId: 'p2' }], { id: 'p1' }).size, 0);
+});
+
+test('what a person put on a saved role stays with it, whatever the lists say next', () => {
+  const [saved] = J.restore([{ ...role(), savedAt: 5, star: true, note: 'Ask Grace', closedAt: 'x', odd: 1 }]);
+  assert.deepEqual(J.marksOf(saved), { savedAt: 5, star: true, note: 'Ask Grace' });
+  assert.equal(saved.odd, undefined);
+  const [fresh] = J.merge([role({ closingDate: '2026-12-30' }), saved]);
+  assert.deepEqual(J.marksOf(fresh), J.marksOf(saved));
+});
+
 test('one advert check reads only the public jobs endpoint and highlights matching evidence', async () => {
   const skills = 'C++, C, C#, Java, Python';
   const content =

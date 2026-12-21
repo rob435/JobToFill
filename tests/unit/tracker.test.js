@@ -295,10 +295,10 @@ test('tracker: a later step of the same application is the same entry', () => {
     T.sameApplication(first, { url: 'https://other', host: 'x', company: 'Lloyds', role: 'Graduate' }, NOW),
     true,
   );
-  assert.equal(
-    T.sameApplication(first, { url: 'https://other', host: 'x', company: 'Lloyds', role: 'Graduate' }, NOW + 20 * DAY),
-    false,
-  );
+  // Never sent, it is the same one for as long as it can be seen; sent, a fill three weeks later is next season's.
+  const later = { url: 'https://other', host: 'x', company: 'Lloyds', role: 'Graduate' };
+  assert.equal(T.sameApplication(first, later, NOW + 20 * DAY), true);
+  assert.equal(T.sameApplication(T.setStage(first, 'applied', NOW), later, NOW + 20 * DAY), false);
   assert.equal(
     T.sameApplication(first, { url: 'https://other', host: 'x', company: 'Lloyds', role: 'Summer intern' }, NOW),
     false,
@@ -408,11 +408,182 @@ test('tracker: where you’re being cut, once there are enough outcomes', () => 
   const interviews = T.diagnose(apps(5, ['interview', 30], ['rejected', 20]), NOW);
   assert.match(interviews[0].text, /^5 of 5 interviews ended in a rejection/);
   // No reply for a month is said apart, never as a rejection.
-  const silent = T.diagnose([...apps(5, ['rejected', 40]), ...apps(3)], NOW);
+  const silent = T.diagnose([...apps(5, ['rejected', 40]), ...apps(3, ['received', 59])], NOW);
   assert.match(
     silent[silent.length - 1].text,
     /^3 applications have had no reply for 30 days or more: likely silent rejections/,
   );
+});
+
+/* ------------------------------------------- one application, one entry */
+
+// What names the job in an address: the background always has both.
+load();
+require('../../extension/lib/jobpage.js');
+const GH = 'https://job-boards.greenhouse.io/acme/jobs/4412345';
+const entry = (over = {}) => ({
+  id: 'a',
+  url: GH,
+  host: 'job-boards.greenhouse.io',
+  title: 'Job Application for Data Engineer at Acme',
+  company: 'Acme',
+  role: 'Data Engineer',
+  ats: 'greenhouse',
+  atsCompany: 'acme',
+  jobId: '4412345',
+  filled: 12,
+  stage: 'filled',
+  date: NOW - 2 * DAY,
+  updatedAt: NOW - 2 * DAY,
+  profileId: 'p1',
+  ...over,
+});
+const same = (a, b, opts) => T.sameApplication(entry(a), entry({ id: 'b', ...b }), NOW, opts);
+
+test('tracker: the same application again: a refill, the posting’s address, the form’s, another way of writing it', () => {
+  assert.equal(same({}, { url: `${GH}#app`, title: 'x' }), true);
+  const own = { url: 'https://acme.com/careers/data-engineer?gh_jid=4412345', host: 'acme.com', ats: '', jobId: '' };
+  assert.equal(same({}, { ...own, atsCompany: '' }), true, 'the employer’s page of the same Greenhouse job');
+  const workable = { url: 'https://apply.workable.com/acme/j/AB12CD34EF/apply/', host: 'apply.workable.com' };
+  const elsewhere = { ...workable, ats: 'workable', atsCompany: 'acme', jobId: 'AB12CD34EF' };
+  const bare = { url: 'https://acme.com/jobs/data-engineer', host: 'acme.com', ats: '', atsCompany: '', jobId: '' };
+  assert.equal(same(bare, { ...elsewhere, company: 'Acme Ltd', role: 'Data Engineer (R-10223)' }), true);
+});
+
+test('tracker: another job, employer, profile or season is another entry', () => {
+  const other = { url: GH.replace('4412345', '4412399'), jobId: '4412399' };
+  assert.equal(same({}, other), false, 'the same title in another city');
+  assert.equal(same({}, { ...other, role: 'Data Analyst' }), false);
+  assert.equal(same({}, { profileId: 'p2' }), false);
+  const own = { url: 'https://acme.com/a', host: 'acme.com', ats: '', atsCompany: '', jobId: '' };
+  assert.equal(same(own, { ...own, url: 'https://initech.com/a', host: 'initech.com', company: 'Initech' }), false);
+  // Two employers' Google Forms are both on docs.google.com.
+  const form = (id, title) => ({
+    url: `https://docs.google.com/forms/d/e/${id}/viewform`,
+    host: 'docs.google.com',
+    title,
+    company: '',
+    role: '',
+    ats: '',
+    atsCompany: '',
+    jobId: '',
+  });
+  assert.equal(same(form('1FAx', 'Acme internship'), form('1FAy', 'Initech internship')), false);
+  // Rejected in the spring, and filled again now: a new application.
+  const ended = { events: [{ kind: 'rejected', at: NOW - 40 * DAY, messageId: 'm' }], stage: 'rejected' };
+  assert.equal(same({ ...ended, updatedAt: NOW - 60 * DAY, date: NOW - 60 * DAY }, {}), false);
+});
+
+test('tracker: a step that names no job is the tab’s own application, never another’s', () => {
+  const step = {
+    url: 'https://apply.acme.com/step/2',
+    host: 'apply.acme.com',
+    title: 'My Information',
+    company: '',
+    role: 'My Information',
+    ats: '',
+    atsCompany: '',
+    jobId: '',
+  };
+  const first = { ...step, url: 'https://apply.acme.com/start', title: 'Data Engineer', role: 'Data Engineer' };
+  assert.equal(same(first, step), false, 'nothing ties it');
+  assert.equal(same(first, step, { sameTab: true }), true);
+  assert.equal(same({}, { ...step, role: 'Data Analyst' }, { sameTab: true }), false);
+});
+
+test('tracker: two entries become one with the richest of both', () => {
+  const a = entry({
+    jobUrl: '',
+    location: '',
+    notes: 'Referred by Grace.',
+    events: [{ kind: 'received', at: NOW - 30 * 3600e3, messageId: 'm1' }],
+  });
+  const b = entry({
+    id: 'b',
+    date: NOW - DAY,
+    updatedAt: NOW - DAY,
+    url: 'https://acme.com/apply/step3',
+    host: 'acme.com',
+    role: 'Review and submit',
+    company: '',
+    location: 'London',
+    jobUrl: 'https://acme.com/jobs/data-engineer',
+    jobId: '',
+    ats: '',
+    filled: 4,
+    notes: 'Deadline Friday.',
+    events: [{ kind: 'interview', at: NOW - 3600e3, messageId: 'm2' }],
+  });
+  for (const m of [T.mergeApps(a, b), T.mergeApps(b, a)]) {
+    assert.deepEqual(
+      [m.id, m.date, m.updatedAt, m.filled, m.company, m.role, m.location, m.jobId, m.jobUrl, m.url, m.stage],
+      [
+        'a',
+        a.date,
+        b.updatedAt,
+        12,
+        'Acme',
+        'Data Engineer',
+        'London',
+        '4412345',
+        'https://acme.com/jobs/data-engineer',
+        GH,
+        'interview',
+      ],
+    );
+    assert.deepEqual(m.events.map((e) => e.messageId).sort(), ['m1', 'm2']);
+    assert.match(m.notes, /Referred by Grace\./);
+    assert.match(m.notes, /Deadline Friday\./);
+  }
+  // Filled again, an old attempt is back in the list; two old ones stay old.
+  const old = { ...a, events: [], notes: '', old: { at: NOW - DAY } };
+  assert.equal(T.mergeApps(old, entry({ id: 'b', date: NOW, updatedAt: NOW })).old, undefined);
+  assert.ok(T.mergeApps(old, { ...b, events: [], notes: '', old: { at: NOW } }).old);
+});
+
+test('tracker: a log’s duplicates are merged, each id accounted for, and a second look changes nothing', () => {
+  const log = [
+    entry({ id: 'c', date: NOW, updatedAt: NOW, url: `${GH}?gh_src=x` }),
+    entry({
+      id: 'b',
+      date: NOW - DAY,
+      updatedAt: NOW - DAY,
+      url: GH.replace('4412345', '99'),
+      jobId: '99',
+      role: 'PM',
+    }),
+    entry({ id: 'a' }),
+  ];
+  const { list, moved } = T.mergeDuplicates(log);
+  assert.deepEqual([list.map((a) => a.id), moved], [['b', 'a'], { c: 'a' }]);
+  assert.equal(T.mergeDuplicates(list).list, list);
+});
+
+test('tracker: any sign of an application, and when it was sent', () => {
+  assert.equal(T.real(entry()), false);
+  assert.equal(T.real(entry({ notes: 'x' })), true);
+  assert.equal(T.real(entry({ kept: NOW })), true);
+  assert.equal(T.real(T.setStage(entry(), 'withdrawn', NOW)), true);
+  const put = entry({ events: [{ kind: 'received', at: NOW, messageId: 'm', ignored: true }] });
+  assert.equal(T.real(put), false, 'an email you took off it');
+  assert.equal(T.sentAt(entry()), 0);
+  const sent = T.advance(entry({ old: { at: NOW } }), { kind: 'sent', at: NOW, subject: 'x', messageId: 'page:a' });
+  assert.deepEqual([sent.stage, sent.old, T.sentAt(sent)], ['applied', undefined, NOW]);
+  // Only an email says it: it was sent when it was last filled, before the email.
+  const mail = T.advance(entry(), { kind: 'received', at: NOW, subject: 'x', messageId: 'm' });
+  assert.equal(T.sentAt(mail), NOW - 2 * DAY);
+  assert.equal(T.weak(entry({ filled: 2 })), true);
+  assert.equal(T.weak(entry({ filled: 3 })), false);
+  assert.equal(T.weak(entry({ host: 'localhost' })), true);
+  assert.equal(T.weak(entry({ filled: 1, notes: 'x' })), false);
+});
+
+test('tracker: old attempts are no part of the funnel, and unsent ones are counted apart', () => {
+  const f = T.funnel(
+    [entry(), entry({ id: 'b', old: { at: NOW } }), T.setStage(entry({ id: 'c' }), 'applied', NOW)],
+    NOW,
+  );
+  assert.deepEqual([f.total, f.unsent, f.stages[1].count, f.open, f.silent], [2, 1, 1, 1, 0]);
 });
 
 /* ----------------------------------------------------------------- nylas */

@@ -3,7 +3,11 @@
  * your inbox (Settings › Application log › "Follow my applications in my inbox", off unless switched on).
  *
  *   employerOf(app)                 → { company, role, slug, forms, caps, domains }  who an application is with
- *   sameApplication(a, b, now)      → is a fill another step of the application `a` logged (Workday's steps)?
+ *   sameApplication(a, b, now)      → is `b` (a new fill, or a later entry) the application `a` logged?
+ *   mergeApps(a, b)                 → two entries of one application as one, with the richest of each
+ *   mergeDuplicates(apps, now)      → { list, moved: { [id gone]: id kept } } the log with one entry per application
+ *   real(app), weak(app)            → any sign it is a real application; a fill that was hardly one
+ *   sentAt(app)                     → when it was sent, as far as is known (0: no sign it was)
  *   worth(message, apps, { me })    → is a message listed without its body worth reading in full?
  *   plainText(html)                 → an email's body as text, without the thread it quotes
  *   classify({ from, subject, text })  → { kind: 'received'|'test'|'interview'|'offer'|'rejected'|null, detail, quote }
@@ -16,8 +20,10 @@
  *
  * An application is a log entry (store.addHistory): { id, date (first filled), url, host, title, filled, profile,
  * company, role, location, jobUrl, ats, jobId, events: [{ at, kind, detail, subject, from, quote, messageId }],
- * manual: { stage, at } (set by hand), stage, reached, stageAt, notes }. Stages go filled → applied → test →
- * interview → offer; 'rejected' and 'withdrawn' end one, keeping how far it got in `reached`. Pure: no storage, no
+ * manual: { stage, at } (set by hand), stage, reached, stageAt, notes, old: { at } (put with the old attempts: filled,
+ * and no sign it was ever sent, see housekeeping.js), kept (taken back out of them by hand) }. Stages go filled →
+ * applied → test → interview → offer; 'rejected' and 'withdrawn' end one, keeping how far it got in `reached`. An event
+ * is an employer's email, or 'sent': the page itself said so after the last button was pressed (applied.js). Pure: no storage, no
  * network; runs in the background, extension pages and Node.
  */
 (function (root) {
@@ -35,8 +41,15 @@
     rejected: 'Rejected',
     withdrawn: 'Withdrawn',
   };
-  // What each kind of email moves an application to.
-  const TARGET = { received: 'applied', test: 'test', interview: 'interview', offer: 'offer', rejected: 'rejected' };
+  // What the confirmation page and each kind of email move an application to.
+  const TARGET = {
+    sent: 'applied',
+    received: 'applied',
+    test: 'test',
+    interview: 'interview',
+    offer: 'offer',
+    rejected: 'rejected',
+  };
   const DAY = 24 * 3600 * 1000;
   // No reply this long after applying (and nothing since) is likely a silent rejection, counted apart.
   const SILENT_DAYS = 30;
@@ -182,32 +195,249 @@
   /** "janestreet" → "Janestreet": a slug as a name, when there is nothing better. */
   const titleCase = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 
+  // What a step of an application is headed, no role: "My Information", "Education", "Step 2 of 5", "Review".
+  const STEP =
+    /^(?:my |your |the )*(?:information|experience|personal|profile|contact|details?|education|employment|work|qualifications?|skills|questions?|application|apply|review|summary|submit|documents?|uploads?|cv|resume|cover letter|additional|voluntary|self[- ]identif\w*|equal|diversity|eeo|disclosures?|declarations?|terms|consent|account|sign ?in|log ?in|welcome|step|page|start|confirm\w*)\b(?![^|–—-]*\b(?:intern\w*|placement|analyst|engineer|graduate|scheme|programme|program|trainee|associate|developer|scientist|manager|assistant|consultant|designer)\b)/i;
+
   /**
-   * Is a new fill another step of the application `a` logged? The same page within the hour (as before), the same job
-   * id on the same site (Workday's steps keep it; SuccessFactors' session pages carry it in the form), or the same
-   * employer and role within 14 days.
+   * A role as two pages of one job write it: "Summer Analyst (R-10223)" → "summer analyst". '' for a step's heading.
    */
-  function sameApplication(a, b, now = Date.now()) {
+  function roleKey(role) {
+    const r = flat(role);
+    if (!r || STEP.test(r)) return '';
+    return fold(
+      r.replace(/[([]?\b(?:JR|REQ|R|ID|Ref)?[-_ #.:]*\d{4,}(?!\d)[)\]]?/gi, (m) =>
+        /^\W*(?:19|20)\d\d\W*$/.test(m) ? m : ' ',
+      ),
+    );
+  }
+
+  /**
+   * Who an entry is with, for telling two apart: { names ("Acme Ltd" and "Acme" share one), tenant (the recruiting
+   * system's name for it), site (its own site's: never enough by itself, two employers' forms are both on google.com) }.
+   */
+  function firmOf(a) {
+    const e = employerOf(a);
+    const said = flat(a.company) || flat(fromTitle(a.title).company);
+    return {
+      names: [...new Set([...e.forms, ...e.caps, compact(said)].filter(Boolean))],
+      tenant: slugOf(a.url) || slugOf(a.jobUrl) || compact(str(a.atsCompany)),
+      site: e.domains.length ? e.domains[0].split('.')[0] : '',
+    };
+  }
+
+  /** true, false, or null when one of them names no employer and nothing else ties them. */
+  function sameFirm(x, y) {
+    if (x.names.some((n) => y.names.includes(n)) || (x.tenant && x.tenant === y.tenant)) return true;
+    if (x.names.length && y.names.length) return false;
+    const ids = (f) => [...f.names, f.tenant, f.site].filter(Boolean);
+    return ids(x).some((n) => ids(y).includes(n)) || null;
+  }
+
+  // Boards whose job numbers are their own across every employer: the same number is the same job, whichever address
+  // (acme.com/careers?gh_jid=4412345, job-boards.greenhouse.io/acmeinc/jobs/4412345).
+  const SHARED_IDS = /^(greenhouse|lever|ashby|smartrecruiters)$/;
+
+  /**
+   * The jobs an entry's addresses and recruiting system name: { own: ["greenhouse acmeinc 4412345", "acme.com r-10223"]
+   * (the number where it is used), shared: ["greenhouse 4412345"] (the board's own numbers) }.
+   */
+  function jobKeys(a) {
+    const own = new Set();
+    const shared = new Set();
+    const add = (board, tenant, host, id) => {
+      if (!id) return;
+      own.add(`${board && tenant ? `${board} ${tenant}` : host} ${id}`.toLowerCase());
+      if (SHARED_IDS.test(board || '')) shared.add(`${board} ${id}`.toLowerCase());
+    };
+    for (const url of [a.url, a.jobUrl]) {
+      const j = JTF.application ? JTF.application.jobIdentity(url) : {};
+      add(j.board, j.tenant, j.host, j.id);
+    }
+    add(a.ats, a.atsCompany, a.host, str(a.jobId));
+    if (a.jobId && a.host) own.add(`${a.host} ${a.jobId}`.toLowerCase());
+    return { own: [...own], shared: [...shared] };
+  }
+
+  // What comparing two entries needs of each, read once: a log of hundreds is compared with itself every day.
+  const read = new WeakMap();
+  function facts(a) {
+    if (!read.has(a)) {
+      const e = employerOf(a);
+      const state = settle({ ...a });
+      read.set(a, {
+        jobs: jobKeys(a),
+        firm: firmOf(a),
+        role: roleKey(e.role),
+        page: pageOf(a.url),
+        ended: OUTCOMES.includes(state.stage) ? state.stageAt || 0 : 0,
+      });
+    }
+    return read.get(a);
+  }
+
+  // How long after its last fill a second one at the same firm for the same role is still that application: sent, a
+  // fortnight (a firm's next intake reads the same); never sent, as long as the first can still be seen in the log.
+  const AGAIN_DAYS = 14;
+  const AGAIN_UNSENT_DAYS = 180;
+
+  /**
+   * Is `b` (a new fill, or a later entry) the application `a` logged? One job's address, or its number on the same
+   * recruiting system, says so whenever it is; so do the same page within the hour, the same tab carrying on
+   * (`sameTab`), and within a fortnight (half a year while `a` was never sent) the same employer and role, or the same
+   * page. Another job's number, employer or role never is, nor a new fill after an application ended.
+   */
+  function sameApplication(a, b, now = Date.now(), { sameTab = false } = {}) {
     if (!a || !b) return false;
     if (a.profileId && b.profileId ? a.profileId !== b.profileId : a.profile && b.profile && a.profile !== b.profile)
       return false;
+    const [x, y] = [facts(a), facts(b)];
+    const last = a.updatedAt || a.date || 0;
+    if (x.ended && now - Math.max(x.ended, last) > DAY) return false;
     if (a.host && a.host === b.host) {
       if (a.jobId && b.jobId && String(a.jobId) !== String(b.jobId)) return false;
       if (a.atsCompany && b.atsCompany && fold(a.atsCompany) !== fold(b.atsCompany)) return false;
       if (JTF.application?.otherJob(a.url, b.url)) return false;
     }
-    const last = a.updatedAt || a.date || 0;
+    const firm = sameFirm(x.firm, y.firm);
+    if (y.jobs.own.some((k) => x.jobs.own.includes(k))) return true;
+    if (y.jobs.shared.length && x.jobs.shared.length) {
+      const both = y.jobs.shared.some((k) => x.jobs.shared.includes(k));
+      if (both && firm !== false) return true;
+      // Two numbers on one board are two jobs ("Software Engineer Intern", London and New York).
+      const boards = new Set(x.jobs.shared.map((k) => k.split(' ')[0]));
+      if (!both && y.jobs.shared.some((k) => boards.has(k.split(' ')[0]))) return false;
+    }
     if (a.url && a.url === b.url && now - last < 3600000) return true;
-    if (a.jobId && b.jobId && a.host === b.host && String(a.jobId) === String(b.jobId)) return true;
-    const x = employerOf(a);
-    const y = employerOf(b);
-    return (
-      !!x.company &&
-      !!x.role &&
-      fold(x.company) === fold(y.company) &&
-      fold(x.role) === fold(y.role) &&
-      now - last < 14 * DAY
+    if (x.role && y.role && x.role !== y.role) return false;
+    if (firm === false) return false;
+    if (sameTab) return true;
+    if (now - last >= (real(a) ? AGAIN_DAYS : AGAIN_UNSENT_DAYS) * DAY) return false;
+    if (firm && x.role && y.role) return true;
+    // The same posting by its name ("/jobs/product-designer"), or one page with a title of its own. Never a portal's one
+    // address for every job (apply.careers.hsbc.com), which doesn't say which.
+    return !!JTF.application?.matches(
+      { url: a.url, pageTitle: a.title, at: last },
+      { url: b.url, pageTitle: b.title },
+      now,
     );
+  }
+
+  const pageOf = (url) => (JTF.application && JTF.application.pageUrl(url)) || url;
+
+  /** How much an entry's address says: the job's number, or the employer's posting, before a step of no name. */
+  const richUrl = (a) => {
+    const j = JTF.application ? JTF.application.jobIdentity(a.url) : {};
+    return j.id ? 2 : a.url ? 1 : 0;
+  };
+
+  /**
+   * Two entries of one application as one: the older's id and first date, every email and note, how far either got, and
+   * the richest of what each knew of the job.
+   */
+  function mergeApps(p, q) {
+    const [a, b] = (p.date || 0) <= (q.date || 0) ? [p, q] : [q, p];
+    const [now, before] = (b.updatedAt || b.date || 0) >= (a.updatedAt || a.date || 0) ? [b, a] : [a, b];
+    const out = { ...before, ...Object.fromEntries(Object.entries(now).filter(([, v]) => v != null && v !== '')) };
+    const pick = (score) => (score(a) >= score(b) ? a : b);
+    const named = pick((e) => (roleKey(e.role) ? 4 : 0) + (e.company ? 2 : 0) + (e.location ? 1 : 0));
+    const other = named === a ? b : a;
+    for (const k of ['company', 'role', 'location', 'title']) if (named[k] || other[k]) out[k] = named[k] || other[k];
+    const known = pick((e) => (e.jobId ? 2 : 0) + (e.ats ? 1 : 0));
+    for (const k of ['ats', 'jobId', 'atsCompany']) if (known[k]) out[k] = known[k];
+    const at = richUrl(now) >= richUrl(before) ? now : before;
+    Object.assign(out, { url: at.url || '', host: at.host || '', jobUrl: a.jobUrl || b.jobUrl || '' });
+    const events = new Map();
+    for (const e of [...(a.events || []), ...(b.events || [])]) {
+      const k = e.messageId || `${e.at} ${e.kind}`;
+      // An email put aside on one of them stays put aside.
+      if (!events.has(k) || e.ignored) events.set(k, e);
+    }
+    const notes = [...new Set([a.notes, b.notes].map(str).filter(Boolean))];
+    const manual = [a.manual, b.manual].filter(Boolean).sort((x, y) => y.at - x.at)[0];
+    Object.assign(out, {
+      id: a.id,
+      date: a.date || b.date,
+      updatedAt: Math.max(a.updatedAt || a.date || 0, b.updatedAt || b.date || 0),
+      filled: Math.max(a.filled || 0, b.filled || 0),
+    });
+    if (events.size) out.events = [...events.values()].sort((x, y) => y.at - x.at).slice(0, MAX_EVENTS);
+    if (notes.length) out.notes = notes.join('\n');
+    if (manual) out.manual = manual;
+    if (a.kept || b.kept) out.kept = Math.max(a.kept || 0, b.kept || 0);
+    if (!a.added || !b.added) delete out.added;
+    if (a.old && b.old && !real(out)) out.old = { at: Math.max(a.old.at || 0, b.old.at || 0) };
+    else delete out.old;
+    return settle(out);
+  }
+
+  /**
+   * The log with one entry per application: { list (newest first), moved: { [id gone]: id kept } }. Each entry is asked
+   * of those before it as if it had just been filled, so what a new fill joins and what is merged here are one rule.
+   */
+  function mergeDuplicates(apps) {
+    const out = [];
+    const moved = {};
+    // Where each name, job and page was last seen, so an entry is compared only with those it could be.
+    const seen = new Map();
+    const marks = (a) => {
+      const f = facts(a);
+      return [
+        ...[...f.jobs.own, ...f.jobs.shared].map((k) => `job ${k}`),
+        ...[...f.firm.names, f.firm.tenant, f.firm.site].filter(Boolean).map((k) => `firm ${k}`),
+        `page ${f.page}`,
+      ];
+    };
+    const mark = (a, i) => marks(a).forEach((k) => seen.set(k, (seen.get(k) || new Set()).add(i)));
+    for (const next of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
+      const near = [...new Set(marks(next).flatMap((k) => [...(seen.get(k) || [])]))].sort((x, y) => x - y);
+      const i = near.find((n) => sameApplication(out[n], next, next.date || 0));
+      if (i == null) mark(next, out.push(next) - 1);
+      else {
+        moved[next.id] = out[i].id;
+        out[i] = mergeApps(out[i], next);
+        mark(out[i], i);
+      }
+    }
+    if (!Object.keys(moved).length) return { list: apps || [], moved };
+    return { list: out.sort((x, y) => (y.date || 0) - (x.date || 0)), moved };
+  }
+
+  /* ----------------------------------------------- was it real, was it sent */
+
+  /**
+   * Any sign that an entry is an application, not an attempt: the page or an email said it was sent, a stage or a note
+   * set by hand, news of any kind, put in from an email, or taken back out of the old attempts.
+   */
+  function real(a) {
+    return !!(
+      a &&
+      (a.manual ||
+        str(a.notes) ||
+        a.kept ||
+        a.added ||
+        (a.events || []).some((e) => !e.ignored) ||
+        (a.stage && a.stage !== 'filled'))
+    );
+  }
+
+  /** A fill that was hardly an application: a box or two, or a page on this machine. The first to go. */
+  const weak = (a) =>
+    !real(a) &&
+    ((a.filled || 0) <= 2 || /^(?:localhost|127\.0\.0\.1|\[::1\])$|\.(?:test|localhost|invalid)$/.test(a.host || ''));
+
+  /**
+   * When an application was sent: the page's own word for it, else (an email or you say it was) its last fill before
+   * the first of them. 0 when nothing says so.
+   */
+  function sentAt(app) {
+    const a = settle({ ...app });
+    if (rank(a.reached) < 1 && a.stage !== 'rejected') return 0;
+    const events = (a.events || []).filter((e) => !e.ignored && TARGET[e.kind]);
+    const said = events.filter((e) => e.kind === 'sent').map((e) => e.at);
+    if (said.length) return Math.min(...said);
+    const first = Math.min(...events.map((e) => e.at), (a.manual && a.manual.at) || Infinity);
+    return a.updatedAt && a.updatedAt <= first ? a.updatedAt : a.date || 0;
   }
 
   /* ---------------------------------------------------------------- emails */
@@ -498,6 +728,9 @@
         why: `${where} could be ${firms.length} employers you applied to`,
       };
     if (best.length === 1) return { id: best[0].app.id, why: `${best[0].e.company} named in ${where}` };
+    // One of them only an old attempt that was never sent: the email is about the other.
+    const live = best.filter((s) => !s.app.old);
+    if (live.length === 1) return { id: live[0].app.id, why: `${live[0].e.company} named in ${where}` };
     const roles = best.filter((s) => namesRole(p, s.e.role));
     if (roles.length === 1)
       return { id: roles[0].app.id, why: `${roles[0].e.company} named in ${where}, and the role` };
@@ -562,6 +795,7 @@
     });
     a.events.sort((x, y) => y.at - x.at);
     a.events = a.events.slice(0, MAX_EVENTS);
+    delete a.old; // it was sent after all
     return settle(a);
   }
 
@@ -572,6 +806,7 @@
     else if (STAGES.includes(stage) || OUTCOMES.includes(stage)) {
       const before = settle({ ...app });
       a.manual = { stage, at: now, ...(OUTCOMES.includes(stage) ? { reached: before.reached } : {}) };
+      delete a.old;
     }
     return settle(a);
   }
@@ -582,17 +817,17 @@
   /** The latest news of an application: its newest event's time, or when it was filled. */
   const lastNews = (a) => Math.max(a.date || 0, ...(a.events || []).filter((e) => !e.ignored).map((e) => e.at || 0));
 
-  /** Applications still open with no news for SILENT_DAYS since they were filled: likely silent rejections. */
-  const silent = (a, now) =>
-    isOpen(a) && rank(a.reached || 'filled') <= rank('applied') && now - lastNews(a) >= SILENT_DAYS * DAY;
+  /** Applications sent and still open with no news for SILENT_DAYS: likely silent rejections. Never one not sent. */
+  const silent = (a, now) => a.stage === 'applied' && now - lastNews(a) >= SILENT_DAYS * DAY;
 
   /**
    * How far applications got: { total, stages: [{ stage, label, count, movedOn, share }], rejected: { screen, test,
-   * interview, offer, total }, withdrawn, open, silent }. `count` is those that reached the stage, `movedOn` those of
+   * interview, offer, total }, withdrawn, open, silent, unsent }. Old attempts are no part of it. `count` is those that reached the stage, `movedOn` those of
    * them that went further (a rejection ends one where it got to).
    */
   function funnel(apps, now = Date.now()) {
-    const list = (apps || []).map((a) => settle({ ...a })).filter((a) => a.stage !== 'withdrawn');
+    const all = (apps || []).filter((a) => !a.old).map((a) => settle({ ...a }));
+    const list = all.filter((a) => a.stage !== 'withdrawn');
     const reached = (s) => list.filter((a) => rank(a.reached) >= rank(s)).length;
     const stages = STAGES.map((stage, i) => {
       const count = reached(stage);
@@ -612,8 +847,9 @@
         total: rej.length,
       },
       offers: list.filter((a) => a.stage === 'offer').length,
-      withdrawn: (apps || []).length - list.length,
-      open: list.filter(isOpen).length,
+      withdrawn: all.length - list.length,
+      unsent: list.filter((a) => a.stage === 'filled').length,
+      open: list.filter((a) => isOpen(a) && a.stage !== 'filled').length,
       silent: list.filter((a) => silent(a, now)).length,
     };
   }
@@ -628,7 +864,10 @@
    */
   function diagnose(apps, now = Date.now()) {
     const f = funnel(apps, now);
-    const list = (apps || []).map((a) => settle({ ...a })).filter((a) => a.stage !== 'withdrawn');
+    const list = (apps || [])
+      .filter((a) => !a.old)
+      .map((a) => settle({ ...a }))
+      .filter((a) => a.stage !== 'withdrawn');
     const out = [];
     const reachedTest = list.filter((a) => rank(a.reached) >= rank('test'));
     const decided = list.filter(
@@ -683,7 +922,7 @@
       if (!out.length)
         out.push({
           tone: 'ok',
-          text: `No one stage stands out: of ${f.total} applications, ${f.stages[2].count} reached a test, ${f.stages[3].count} an interview and ${f.offers} an offer.`,
+          text: `No one stage stands out: of ${f.total - f.unsent} applications sent, ${f.stages[2].count} reached a test, ${f.stages[3].count} an interview and ${f.offers} an offer.`,
         });
     }
     if (f.silent)
@@ -701,6 +940,11 @@
     SILENT_DAYS,
     employerOf,
     sameApplication,
+    mergeApps,
+    mergeDuplicates,
+    real,
+    weak,
+    sentAt,
     slugOf,
     fromSystem,
     worth,

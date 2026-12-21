@@ -1,0 +1,177 @@
+'use strict';
+// Was the application sent? The pages recruiting systems show once it went (tests/fixtures/sent, from the live sites where
+// a confirmation can be opened by its address), and pages that use the same words of something else.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { parseHTML } = require('linkedom');
+const { load } = require('./helpers');
+load();
+const A = require('../../extension/lib/applied.js');
+
+const page = (name) =>
+  parseHTML(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'sent', `${name}.html`), 'utf8')).document;
+const html = (body) => parseHTML(`<!doctype html><html><body>${body}</body></html>`).document;
+const UUID = '0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11';
+
+test('applied: a recruiting system’s own confirmation address says it by itself', () => {
+  for (const url of [
+    'https://job-boards.greenhouse.io/acme/jobs/7012001/confirmation',
+    'https://boards.eu.greenhouse.io/acme/jobs/7012001/confirmation?gh_src=x',
+    'https://job-boards.greenhouse.io/embed/job_app/confirmation?for=acme&token=7012001',
+    `https://jobs.lever.co/acme/${UUID}/thanks`,
+    `https://jobs.eu.lever.co/acme/${UUID}/thanks`,
+    'https://acme.wd3.myworkdayjobs.com/en-GB/Careers/jobTasks/completed/application',
+    'https://acme.wd3.myworkdayjobs.com/Careers/login?Job_Application_ID=abc123',
+  ])
+    assert.equal(A.byAddress(url), true, url);
+  for (const url of [
+    'https://job-boards.greenhouse.io/acme/jobs/7012001',
+    'https://job-boards.greenhouse.io/confirmation/jobs/7012001',
+    `https://jobs.lever.co/acme/${UUID}/apply`,
+    'https://jobs.lever.co/thanks',
+    'https://acme.wd3.myworkdayjobs.com/Careers/jobTasks/completed',
+    'https://acme.com/careers/7012001/confirmation', // an employer's own address says nothing by itself
+    'https://greenhouse.io.evil.example/acme/jobs/7012001/confirmation',
+    'not an address',
+  ])
+    assert.equal(A.byAddress(url), false, url);
+  assert.deepEqual(
+    A.confirmation(page('greenhouse'), { url: 'https://job-boards.greenhouse.io/acme/jobs/7012001/confirmation' }),
+    { how: 'address', quote: 'Thank you for applying.' },
+  );
+});
+
+test('applied: the recruiting system’s own box says it by itself, its words need the person’s press', () => {
+  assert.deepEqual(A.confirmation(page('lever'), { url: 'https://careers.acme.com/x' }), {
+    how: 'element',
+    quote: 'Application submitted!',
+  });
+  assert.equal(A.confirmation(page('ashby'), {}).how, 'element');
+  for (const name of ['workday', 'workable', 'successfactors', 'teamtailor', 'german', 'greenhouse']) {
+    assert.equal(A.confirmation(page(name), {}), null, `${name}, nothing pressed`);
+    const hit = A.confirmation(page(name), { pressed: true });
+    assert.equal(hit && hit.how, 'words', `${name}, once pressed`);
+  }
+  assert.equal(
+    A.confirmation(page('workday'), { pressed: true }).quote,
+    'Your application has successfully been submitted.',
+  );
+  assert.match(A.confirmation(page('german'), { pressed: true }).quote, /^Ihre Bewerbung als Werkstudent/);
+});
+
+test('applied: the same words in a posting, a privacy notice, a list of applications or an open form never count', () => {
+  for (const name of ['near-posting', 'near-privacy', 'near-list', 'near-form', 'ashby-failure'])
+    assert.equal(A.confirmation(page(name), { pressed: true }), null, name);
+});
+
+test('applied: what the page already said before the press is no news of it', () => {
+  const doc = page('workable');
+  const before = A.statements(doc).map((s) => A.keyOf(s.quote));
+  assert.ok(before.length);
+  assert.equal(A.confirmation(doc, { pressed: true, before }), null);
+});
+
+test('applied: sentences, as employers write them', () => {
+  const yes = [
+    'Your application has been received.',
+    'Your application has now been submitted!',
+    'Your online application form was successfully submitted.',
+    'Your application for Software Engineer Intern, 2027 has been sent.',
+    'We’ve received your application and will be in touch.',
+    'We can confirm that your application has been received.',
+    'We are pleased to confirm your application has been submitted.',
+    'You’ve successfully submitted your job application.',
+    'You have successfully applied.',
+    'Thank you for submitting your application.',
+    'Thank you very much for applying to Acme.',
+    'Thank you for your application',
+    'Thanks for applying!',
+    'Application received',
+    'Votre candidature a bien été envoyée.',
+    'Merci d’avoir postulé chez Acme.',
+    'Tu solicitud ha sido enviada.',
+    'La tua candidatura è stata inviata con successo.',
+    'Je sollicitatie is succesvol verzonden.',
+    'Vielen Dank für Ihre Bewerbung!',
+  ];
+  for (const s of yes) assert.ok(A.claim(s), s);
+  const no = [
+    'Once your application has been submitted, you can’t change it.',
+    'You will receive an email when your application has been received.',
+    'You’ll get an email confirming your application has been received.',
+    'If your application was submitted before noon, we read it the same day.',
+    'Your application has not been submitted.',
+    'Your application could not be submitted.',
+    'We cannot confirm your application has been received by phone.',
+    'Has your application been received?',
+    'How do I know my application has been received?',
+    'A copy of your application has been sent to your email address.',
+    'A link to your application has been sent to ada@example.com.',
+    'Your application has been saved.',
+    'Your account has been created.',
+    'Your EEO form has been submitted successfully.',
+    'You have already applied for this job.',
+    'You applied for this job on 3 December 2026.',
+    'Applications received after the deadline are not read.',
+    'Thank you for your interest in applying.',
+    'Thank you for your interest in our application process.',
+    'Your payment has been received.',
+    'Sobald Ihre Bewerbung eingegangen ist, melden wir uns.',
+    'Une fois que votre candidature a été envoyée, vous recevrez un e-mail.',
+  ];
+  for (const s of no) assert.equal(A.claim(s), null, s);
+});
+
+test('applied: the press that sends an application, never a step’s, a payment’s or an account’s', () => {
+  for (const t of [
+    'Submit',
+    'Submit application',
+    'Send my application',
+    'Finish',
+    'Apply now',
+    'Confirm and submit',
+    'Jetzt bewerben',
+    'Bewerbung absenden',
+    'Envoyer ma candidature',
+    'Postuler',
+    'Enviar solicitud',
+    'Invia candidatura',
+    'Solliciteer nu',
+  ])
+    assert.equal(A.sends(t), true, t);
+  for (const t of [
+    'Next',
+    'Save and Continue',
+    'Submit later',
+    'Send code',
+    'Send feedback',
+    'Send message',
+    'Submit payment',
+    'Place order',
+    'Sign in',
+    'Create account',
+    'Search',
+    '',
+  ])
+    assert.equal(A.sends(t), false, t);
+  for (const t of ['Next', 'Save and Continue', 'Create account', 'Sign in', 'Search jobs', 'Go back'])
+    assert.equal(A.carriesOn(t), true, t);
+});
+
+test('applied: thanks alone count once the form is gone, a finished sentence beside a survey as well', () => {
+  const survey = '<form><input name="a"><input name="b"><select name="c"></select><textarea></textarea></form>';
+  assert.equal(A.confirmation(html(`<h1>Thank you for applying to Acme</h1>${survey}`), { pressed: true }), null);
+  assert.ok(A.confirmation(html('<h1>Thank you for applying to Acme</h1>'), { pressed: true }));
+  assert.ok(
+    A.confirmation(html(`<h1>Your application has been submitted</h1><p>A voluntary survey:</p>${survey}`), {
+      pressed: true,
+    }),
+  );
+  // Hidden until it is true.
+  assert.equal(
+    A.confirmation(html(`<div hidden><h1>Your application has been submitted</h1></div>`), { pressed: true }),
+    null,
+  );
+});

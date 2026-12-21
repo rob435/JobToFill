@@ -28,6 +28,7 @@ if (typeof importScripts === 'function') {
     'lib/passwords.js',
     'lib/application.js',
     'lib/profile-edits.js',
+    'lib/housekeeping.js',
     'lib/store.js',
     'lib/ai.js',
     'lib/letter.js',
@@ -42,6 +43,9 @@ if (typeof importScripts === 'function') {
     'lib/tab-jobs.js',
     'lib/answer-session.js',
     'lib/discover.js',
+    'lib/jobs.js',
+    'lib/applied.js',
+    'lib/applied-tabs.js',
   );
 }
 
@@ -572,7 +576,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     top &&
     top.url
   )
-    logApplication(tabId, top, summary.filled, profile.name, profile.id).catch(() => {});
+    logApplication(tabId, top, summary.filled, profile.name, profile.id, stepHosts(payload, frames)).catch(() => {});
   // What the rules left empty goes to the AI, in the background: the fill doesn't wait for it.
   // Gated by formKind: allowed on 'job' when aiAnswers is on, on 'questionnaire'/'general' only when aiQuestionnaires
   // (or aiAnyForm for open questions) is explicitly opted in, and never on 'checkout' or 'account'.
@@ -1198,7 +1202,7 @@ function fontsForLetters() {
  * A letter's PDF as its text is now. The studio closed before its layout caught up with an edit (`pdfStale`): it is
  * laid out again here, as the studio would, and saved, so a form never gets a PDF older than the text pasted beside it.
  */
-async function freshLetterPdf(letter) {
+async function freshLetterPdf(letter, { save = true } = {}) {
   if (!letter.pdfStale || !letter.letter || !letter.header) return letter.pdf;
   const kit = await store.getKit(letter.profileId);
   const out = await pdfdoc.coverLetter(letters.pdfInput(letter), {
@@ -1212,6 +1216,7 @@ async function freshLetterPdf(letter) {
     size: out.bytes.length,
     dataUrl: util.dataUrl(out.bytes, 'application/pdf'),
   };
+  if (!save) return pdf;
   const saved = await store.saveLetter(
     { id: letter.id, pdf, pdfStale: false },
     { existingOnly: true, expectedText: letter.text },
@@ -1222,9 +1227,10 @@ async function freshLetterPdf(letter) {
 
 /** A stored letter's PDF for Settings › Letters: the text as it is now (laid out again if the studio didn't). */
 async function letterPdf(msg) {
-  const letter = (await store.getLetters()).find((l) => l.id === msg.id);
+  const recent = (await store.getLetters()).find((l) => l.id === msg.id);
+  const letter = recent || (await store.getOldLetters()).find((l) => l.id === msg.id);
   if (!letter) return { error: 'That letter no longer exists.' };
-  const pdf = await freshLetterPdf(letter);
+  const pdf = await freshLetterPdf(letter, { save: !!recent });
   return pdf ? { name: pdf.name, dataUrl: pdf.dataUrl } : { error: 'This letter has no PDF yet.' };
 }
 
@@ -1696,6 +1702,8 @@ const { readTrail, jobContext, knownTabJob, jobFor } = globalThis.JTF.tabJobs.cr
   findPosting,
   cantRun: CANT_RUN,
 });
+// Which tab holds which application of the log, until its page says it was sent (lib/applied.js).
+const appliedTabs = globalThis.JTF.appliedTabs.create({ api, store, execute, area: () => sessionArea(), siteOf });
 
 function waitForTab(tabId, timeout) {
   return new Promise((resolve) => {
@@ -4050,9 +4058,10 @@ async function updateBadge() {
 /**
  * The application log's entry for a fill: the page, and the job (employer, role, place, posting) as already found for
  * the tab, else as the page itself names it (JTF.jobpage.applicationContext in the top frame; nothing is fetched).
- * A later step of the same application updates its entry (store.addHistory).
+ * A later step of the same application updates its entry (store.addHistory). `hosts`: the application's own frames. The
+ * tab is then watched for the page that says it was sent (lib/applied-tabs.js).
  */
-async function logApplication(tabId, top, filled, profileName, profileId) {
+async function logApplication(tabId, top, filled, profileName, profileId, hosts = []) {
   const known = await knownTabJob(tabId, top.url, profileId).catch(() => null);
   let page = null;
   if (!known || !known.company || !known.title) {
@@ -4063,7 +4072,9 @@ async function logApplication(tabId, top, filled, profileName, profileId) {
   const p = page || {};
   const ats = p.ats && p.ats.name ? p.ats : jobpage.ats(top.url);
   const posting = p.posting && p.posting.url ? p.posting.url : '';
-  return store.addHistory({
+  const trail = await readTrail(tabId).catch(() => []);
+  const sameTab = await appliedTabs.current(tabId, { url: top.url, profileId, trail }).catch(() => '');
+  const fill = {
     url: top.url,
     host: top.host,
     title: top.title,
@@ -4077,7 +4088,11 @@ async function logApplication(tabId, top, filled, profileName, profileId) {
     ats: ats.name || '',
     jobId: String(ats.jobId || (p.jobIds || [])[0] || ''),
     atsCompany: ats.company || '',
-  });
+  };
+  const entry = await store.addHistory(fill, { sameTab });
+  const made = entry.date === entry.updatedAt;
+  await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
+  return entry;
 }
 
 // The inbox is read every few hours while the tracker is on, and when its page opens or asks.
@@ -4247,12 +4262,31 @@ async function runTracker() {
 
 /**
  * The tracker page's changes, made here so they never cross a look at the inbox writing the log: a stage set by hand
- * (or cleared), notes, an application removed; an unsorted email put on an application, added as a new one, or set
+ * (or cleared), notes, an application removed (or put back: `app`, as it was); applications you say you sent (`ids`);
+ * an old attempt restored, or all of them deleted; an unsorted email put on an application, added as a new one, or set
  * aside.
  */
 async function editApplications(msg) {
   const { tracker } = globalThis.JTF;
   const now = Date.now();
+  if (msg.action === 'sent' || msg.action === 'restore' || msg.action === 'delete-old' || msg.action === 'put-back') {
+    const ids = new Set([].concat(msg.ids || msg.id || []));
+    await store.updateHistory((list) => {
+      if (msg.action === 'delete-old') return list.filter((a) => !a.old || !ids.has(a.id));
+      if (msg.action === 'put-back')
+        return !msg.app || !msg.app.id || list.some((a) => a.id === msg.app.id)
+          ? list
+          : [...list, msg.app].sort((a, b) => (b.date || 0) - (a.date || 0));
+      return list.map((a) => {
+        if (!ids.has(a.id)) return a;
+        if (msg.action === 'sent') return tracker.setStage(a, 'applied', now);
+        const back = { ...a, kept: now };
+        delete back.old;
+        return back;
+      });
+    });
+    return { ok: true };
+  }
   if (msg.action === 'stage' || msg.action === 'notes' || msg.action === 'remove') {
     await store.updateHistory((list) =>
       msg.action === 'remove'
@@ -4550,6 +4584,16 @@ const HANDLERS = {
   'jtf:otp-claim': otpClaim,
   'jtf:otp-filled': otpFilled,
   'jtf:flow-ready': flowReady,
+  // The page of an application in the log: the person pressed what sends it, the page says it went, a frame of it
+  // loaded again (lib/applied-tabs.js).
+  'jtf:sent-press': (msg, sender) => appliedTabs.pressed(msg, sender),
+  'jtf:sent-seen': (msg, sender) => appliedTabs.seen(msg, sender),
+  'jtf:sent-frame': async (msg, sender) => {
+    await appliedTabs.watch(sender.tab.id);
+    return { ok: true };
+  },
+  // What the fills put in was taken back, from the popup or the page's own toast.
+  'jtf:undone': async (msg, sender) => ({ ok: await appliedTabs.undone(sender.tab.id) }),
   // An upload sent the page away to be read, during a fill (see refill).
   'jtf:reloading': (msg, sender) => {
     if (!fillInProgress(sender)) return { ok: false };
@@ -4575,6 +4619,7 @@ const ACTION_TYPES = {
 // prettier-ignore
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
+  'jtf:sent-press', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);
@@ -4691,13 +4736,23 @@ async function ensureAlarm() {
     api.alarms.create('jtf-watch', { delayInMinutes: 5, periodInMinutes: WATCH_MINUTES });
   if (!(await api.alarms.get('jtf-track')))
     api.alarms.create('jtf-track', { delayInMinutes: 10, periodInMinutes: TRACK_MINUTES });
+  if (!(await api.alarms.get('jtf-tidy')))
+    api.alarms.create('jtf-tidy', { delayInMinutes: 15, periodInMinutes: 24 * 60 });
 }
+
+/** Housekeeping (store.tidyUp): once a day whichever asks first, the alarm or the browser starting. */
+const tidyUp = (opts) =>
+  store.tidyUp(opts).catch((err) => {
+    console.warn('JobToFill: housekeeping stopped:', err);
+    return null;
+  });
 
 api.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'jtf-backup') await writeBackup();
   else if (alarm.name === 'jtf-watch' && (await store.getWatchlist()).length) await checkWatchlist();
   else if (alarm.name === 'jtf-track' && (await store.getSettings()).trackApplications)
     await checkApplications().catch(() => {});
+  else if (alarm.name === 'jtf-tidy') await tidyUp();
 });
 
 // Passwords and cards kept by older versions in an encrypted vault: moved over by themselves while its key is still
@@ -4710,6 +4765,7 @@ api.runtime.onInstalled.addListener(async (details) => {
   await store.loadAll();
   // The one-minute alarm older versions kept for locking passwords away.
   if (details.reason === 'update') await api.alarms.clear('jtf-autolock').catch(() => {});
+  await tidyUp(); // after an update, the clocks of what is already there start now
   if (details.reason === 'install') {
     await lookForPreviousBackup().catch((err) => console.warn('JobToFill: could not look for a backup:', err));
     api.runtime.openOptionsPage();
@@ -4720,6 +4776,7 @@ api.runtime.onStartup.addListener(async () => {
   await store.clearQuickApply().catch(() => {}); // a quick apply result only lasts until the browser closes
   await createMenus();
   await ensureAlarm();
+  await tidyUp();
 });
 
 // For debugging from the background console, and for the end-to-end tests.
@@ -4758,5 +4815,7 @@ globalThis.JTFBackground = {
   logApplication,
   checkApplications,
   editApplications,
+  appliedTabs,
+  tidyUp,
   handlers: HANDLERS,
 };
