@@ -2746,6 +2746,88 @@
     return { status: 'filled', confirmed: shows() || !!(input.files && input.files.length > 0), target: trigger.box };
   }
 
+  /* ------------------------------------------------- a file already taken */
+
+  // An upload's own way to take back a file it lists: Greenhouse's "Remove file", Workday's "Delete ada_cv.pdf", a bare
+  // "×". Those words alone, never a "Delete my application" that happens to stand near.
+  const TAKE_OUT =
+    /^(remove|delete|clear|discard|entfernen|loschen|supprimer|retirer|eliminar|quitar|borrar|rimuovi|elimina|verwijderen)( (this|the|your|my))?( (uploaded|attached|selected))?( (file|files|attachment|resume|cv|curriculum vitae|cover letter|letter|document|upload|item|icon|button))*$/;
+  const FILE_EXT = /\.(pdf|docx?|rtf|odt|txt|pages)\b/i;
+
+  /** Does a text name this file ("ada_cv.pdf · 92 KB"), and not one that only ends alike ("my_ada_cv.pdf")? */
+  function namesFile(text, name) {
+    const [t, n] = [text.toLowerCase(), name.toLowerCase()];
+    const at = t.indexOf(n);
+    return at >= 0 && !/[\w-]/.test(t[at - 1] || '') && !/\w/.test(t[at + n.length] || '');
+  }
+
+  /** The texts under an element that name a file, one for each place on the page. */
+  function fileTexts(root) {
+    const out = [];
+    const walker = root.ownerDocument.createTreeWalker(root, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (FILE_EXT.test(n.data)) out.push(n.data.trim());
+    return out;
+  }
+
+  /**
+   * The files an upload on the page lists as taken, of those `names`: [{ name, button, root }], `button` the file's own
+   * Remove. The nearest file to it is its own: with two about ("ada_cv.pdf, transcript.pdf · Clear") it is neither's.
+   */
+  function takenFiles(doc, names) {
+    const out = [];
+    for (const button of dom().queryAllDeep(doc, TRIGGERS)) {
+      if (button.disabled || submits(button) || !dom().isVisible(button)) continue;
+      if (button.localName === 'a' && !/^(#|javascript:|$)/i.test((button.getAttribute('href') || '').trim())) continue;
+      const words = [button.getAttribute('aria-label'), button.getAttribute('title'), dom().textOf(button)].filter(
+        Boolean,
+      );
+      const own = names.find((n) => words.some((w) => namesFile(w, n)));
+      const plain = (w) => JTF.util.normalize(own ? w.toLowerCase().replace(own.toLowerCase(), ' ') : w);
+      if (
+        !button.matches('[data-automation-id="delete-file"]') &&
+        !words.some((w) => /^[x×✕✖]$/i.test(w.trim()) || TAKE_OUT.test(plain(w)))
+      )
+        continue;
+      let name = own;
+      for (let row = button, n = 0; !name && row && n < 6; row = dom().parentOf(row), n++) {
+        if (row.querySelector && row.querySelector('input:not([type="hidden"]):not([type="file"]), select, textarea'))
+          break;
+        const texts = row.ownerDocument && row.nodeType === 1 ? new Set(fileTexts(row)) : new Set();
+        if (!texts.size) continue;
+        if (texts.size === 1) name = names.find((n) => namesFile([...texts][0], n));
+        break;
+      }
+      if (name) out.push({ name, button, root: button.getRootNode() });
+    }
+    return out;
+  }
+
+  /**
+   * Take a file back out of its upload with its own Remove (see takenFiles), and wait for the page to have let it go. A
+   * question first ("Remove this file?") is answered with the same words. False when it is still listed.
+   */
+  async function takeOut({ name, button, root }) {
+    const page = button.ownerDocument;
+    const from = root.nodeType === 9 ? root.body : root;
+    const count = () => fileTexts(from).filter((t) => namesFile(t, name)).length;
+    const [listed, shown] = [count(), new Set(shownDialogs(page))];
+    const asks = () => shownDialogs(page).filter((d) => !shown.has(d));
+    if (!pointerClick(button)) return false;
+    let answered = false;
+    for (let waited = 0; waited < 5000; waited += 100) {
+      await sleep(100);
+      if (count() < listed) return true;
+      const sure =
+        !answered &&
+        asks()
+          .flatMap((d) => Array.from(d.querySelectorAll('button, [role="button"]')))
+          .find((b) => TAKE_OUT.test(triggerText(b)));
+      if (sure) answered = pointerClick(sure);
+    }
+    if (asks().length) await closeDialogs(page, asks());
+    return false;
+  }
+
   /* ------------------------------------------------------------- dates */
 
   /**
@@ -3554,6 +3636,9 @@
     openAndRead,
     uploadTriggers,
     attachVia,
+    takenFiles,
+    takeOut,
+    fileShowsUploaded,
     closeDialogs,
     pointerClick,
     submits,
