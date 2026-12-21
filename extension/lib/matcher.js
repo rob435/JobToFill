@@ -743,6 +743,13 @@
     if (F().DATE_TYPES.has(r.type) && !r.part) r.part = detectPart(desc);
     // Each of a language entry's Reading, Speaking, Writing… is a box of its own: another one is no next entry.
     if (r.type === 'lang.level' && !r.part) r.part = norm(questionText(desc));
+    // A question or a section that names its language ("How well do you speak French?", "German" over Reading and
+    // Writing) is about that one, wherever it comes in your list.
+    if (/^lang\./.test(r.type)) {
+      const s = desc.signals || {};
+      const named = [questionText(desc), s.section].map((t) => F().languagesNamed(norm(t))).find((l) => l.length);
+      if (named && named.length === 1) r.language = named[0][0].toUpperCase() + named[0].slice(1);
+    }
     // A "prefix" picker beside the number under "Phone number" (Ant Design's docs name it "prefix") is the dial code,
     // not a title like "Mr".
     // A picker of dial codes beside the number box, under "Phone": the code, not the number.
@@ -1057,6 +1064,29 @@
     if (na) return na.text;
     const labels = choices.map((o) => norm(o.text));
     return labels.length === 2 && labels.includes('yes') && labels.includes('no') ? 'No' : null;
+  }
+
+  /**
+   * Which language each of a form's language entries is about (`r.language`), so that its Reading, Speaking… are that
+   * one's: the language its "Language" box holds already (`holds(i)`: Workday reads some from your CV, in its order),
+   * else the next of yours that no entry holds; '' for an entry past your last.
+   */
+  function nameLanguages(results, profile, holds) {
+    const entries = results.filter((r) => r && /^lang\./.test(r.type || '') && r.language == null);
+    if (!entries.length) return;
+    const held = new Map();
+    results.forEach((r, i) => {
+      const name = holds && entries.includes(r) && r.type === 'lang.name' ? holds(i) : '';
+      if (name) held.set(r.index || 0, name);
+    });
+    const taken = [...held.values()];
+    const free = F()
+      .languageEntries(profile)
+      .map((e) => e.name)
+      .filter((name) => !taken.some((t) => F().sameLanguage(t, name)));
+    for (const index of [...new Set(entries.map((r) => r.index || 0))].sort((a, b) => a - b))
+      if (!held.has(index)) held.set(index, free.shift() || '');
+    for (const r of entries) r.language = held.get(r.index || 0);
   }
 
   function markUnusedJobs(descs, results, profile, workFieldState) {
@@ -1757,6 +1787,13 @@
         prev = null;
         continue;
       }
+      // "How well do you speak French?" is a question of its own, not one of a language entry's boxes.
+      if (r.language && /^lang\./.test(r.type)) {
+        r.index = 0;
+        prev = null;
+        detached = null;
+        continue;
+      }
       // Billing / shipping checkout fields never join an experience/education history block (prevents WooCommerce's
       // billing_company from hijacking billing_country into exp.country).
       if (scopes[i] === 'billing' || scopes[i] === 'shipping') {
@@ -1980,6 +2017,7 @@
     }
 
     markUnusedJobs(descs, results, profile, pageOpts.workFieldState);
+    nameLanguages(results, profile, pageOpts.holds);
 
     // Split phone pair: either tel-area-code + phone, or an unclassified "Area code" right before a phone box.
     for (let i = 0; i < results.length - 1; i++) {
@@ -3079,7 +3117,40 @@
     return scored[0].s > scored[1].s ? scored[0].i : -1;
   }
 
-  /** Every option a list value ("London, New York") picks, in the list's order. */
+  // How far above yours a level may be and still be yours in other words: "Fluent" for a C1 on a list with no C1.
+  const SAME_LEVEL = 5;
+
+  /**
+   * How well a language goes, against any scale a list has ("Beginner / Intermediate / Advanced / Fluent", "1 - Basic …
+   * 5 - Native or bilingual", "A1" to "C2"): the option at that level, else the nearest to it, of two as near the
+   * lower, and never one that says more than your profile. A native speaker is at the top of whatever scale it is. The
+   * numbers between two that are explained, in the list ("1 - Basic", "2", "3 - Fluent") or by the question (`scale`),
+   * are worth what lies between.
+   */
+  function bestLevel(opts, level, scale = []) {
+    const known = opts.map((o) => {
+      const n = /^(?:level )?(\d{1,2})\b/.exec(o.n);
+      const told = n && scale.find((s) => s[0] === +n[1]);
+      return { i: o.i, n: n ? +n[1] : null, levels: F().languageLevels(o.text) || (told ? told[1] : null) };
+    });
+    const said = known.filter((k) => k.levels && k.n != null).sort((a, b) => a.n - b.n);
+    for (const k of known.filter((x) => !x.levels && x.n != null)) {
+      const [lo, hi] = [said.filter((s) => s.n < k.n).pop(), said.find((s) => s.n > k.n)];
+      if (!lo || !hi) continue;
+      const at = lo.levels[1] + ((hi.levels[0] - lo.levels[1]) * (k.n - lo.n)) / (hi.n - lo.n);
+      k.levels = [at, at];
+    }
+    let best = null;
+    for (const { i, levels } of known) {
+      if (!levels || levels[0] - level > SAME_LEVEL) continue;
+      const [low, high] = levels;
+      const off = level < low ? low - level : level > high ? level - high : 0;
+      const better = !best || off < best.off || (off === best.off && (low < best.low || high - low < best.wide));
+      if (better) best = { i, off, low, wide: high - low };
+    }
+    return best ? best.i : -1;
+  }
+
   /** Which country an option spells: "United Kingdom (GB)", "UK - United Kingdom", "United Kingdom +44", "GB". */
   function countryOfOption(text) {
     const geo = JTF.geo;
@@ -3395,16 +3466,7 @@
       return hit ? hit.i : -1;
     }
 
-    // How well a language goes, against "Beginner / Intermediate / Advanced / Fluent" or "1 - Basic … 5 - Native or
-    // bilingual": the option at that level, else the nearest below it, never one that says more than your profile.
-    if (v.kind === 'level' && v.level) {
-      let best = null;
-      for (const o of opts) {
-        const level = F().languageLevel(o.text);
-        if (level && level <= v.level && (!best || level > best.level)) best = { i: o.i, level };
-      }
-      return best ? best.i : -1;
-    }
+    if (v.kind === 'level' && v.level) return bestLevel(opts, v.level, v.scale);
 
     // Notice periods against "< 1 Month" / "1-2 Months" / "4 weeks": compared in weeks (before spellings:
     // "> 3 Months" reads "3 months" once its sign is stripped).

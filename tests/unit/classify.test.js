@@ -551,6 +551,28 @@ test('skills and spoken languages', () => {
   assert.equal(inEntry('Speaking', 'combo'), 'lang.level:speaking');
   assert.equal(inEntry('Overall', 'select'), 'lang.level:overall');
   assert.equal(inEntry('Proficiency Level', 'combo'), 'lang.level:proficiency level');
+  // However a tenant words them: a required "Comprehension", "Reading Proficiency", "Understanding" and the like.
+  for (const asked of [
+    'Comprehension*',
+    'Listening',
+    'Understanding',
+    'Reading Proficiency',
+    'Writing Proficiency',
+    'Overall Proficiency',
+    'Level of proficiency in reading',
+    'Reading / Writing',
+    'Fluency Level',
+    'How well do you speak it?',
+  ])
+    assert.match(inEntry(asked, 'combo'), /^lang\.level:/, asked);
+  for (const tick of ['Native', 'Fluent', 'Mother tongue', 'Is this your native language?'])
+    assert.equal(inEntry(tick, 'checkbox', { inputType: 'checkbox' }), 'lang.native', tick);
+  assert.equal(inEntry('Language Name', 'combo'), 'lang.name', 'not yours');
+  const LEVELS = opts('Beginner', 'Intermediate', 'Advanced', 'Fluent');
+  const own = (label, section) => typeOf(desc({ label, section }, { kind: 'select', options: LEVELS }));
+  assert.match(own('What is your level of French?', 'Questions'), /^lang\.level/);
+  assert.match(own('Reading', 'French'), /^lang\.level/, 'under a heading that names the language');
+  assert.equal(own('What is your level of Python?', 'Questions'), null, 'no spoken language');
   assert.equal(typeOf(desc({ label: 'Language' })), 'languages');
   assert.equal(typeOf(desc({ label: 'Speaking' }, { kind: 'select' })), null, 'no language entry around it');
 });

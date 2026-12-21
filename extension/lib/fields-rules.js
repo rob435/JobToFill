@@ -73,11 +73,29 @@
   /** A marketing, talent-pool, job-alert, SMS or WhatsApp opt-in ("Keep me updated about future opportunities"). */
   const isOptIn = (text) => OPT_IN.test(U.normalize(text));
 
-  /** Under one entry of a section of languages: Workday's "Languages 1" (its section's name, then the entry's number). */
-  const inLanguageEntry = (desc) =>
-    /^(languages?|language skills?|language proficienc(y|ies))( \d+)?$/.test(
-      U.normalize((desc.signals && desc.signals.section) || ''),
-    );
+  /**
+   * Under one entry of a section of languages: Workday's "Languages 1" (its section's name, then the entry's number),
+   * "Foreign language skills", or a section that is a language's own ("German", "French language").
+   */
+  const inLanguageEntry = (desc) => {
+    const section = U.normalize((desc.signals && desc.signals.section) || '');
+    if (
+      /^((foreign|other|additional|spoken|your) )?languages?( (skills?|proficienc(y|ies)|abilit(y|ies)|knowledge))?( \d+)?$/.test(
+        section,
+      )
+    )
+      return true;
+    return P.languagesNamed(section).length === 1 && /^\w+( \w+)?( (language|skills?|proficiency))?$/.test(section);
+  };
+
+  // What a language entry's box for how well asks, in nothing but these words: "Reading Proficiency", "Comprehension",
+  // "Overall", "Listening / Understanding", "Level of proficiency in reading", "How well do you speak it?".
+  const LEVEL_ASKED =
+    /^(?=.*\b(read|writ|speak|listen|understand|comprehen|overall|oral|written|spoken|verbal|proficien|fluency|level|competen|abilit|how well|rating))((reading|read|writing|write|written|speaking|speak|spoken|listening|listen|understanding|understand|comprehension|oral|orally|verbal|conversation|communication|overall|general|skills?|proficiency|proficient|fluency|fluent|abilit(y|ies)|levels?|competenc(e|y)|knowledge|rating|rate|language|how|well|are|do|can|you|your|please|select|choose|indicate|the|this|it|in|of|and|or|to|a|for)( |$))+$/;
+  /** Does a list offer levels of a language ("Beginner … Fluent", "A1 … C2", "1" to "5"), not a yes and a no? */
+  const offersLevels = (desc) =>
+    (desc.options || []).filter((o) => P.languageLevels(o.text) || /^\d{1,2}$/.test(o.text.trim())).length >=
+    Math.max(2, (desc.options || []).length / 2);
 
   /** "US Dollar ($) / Euro (€)" or "Hourly / Monthly / Yearly": the units next to a salary, not the amount. */
   function looksLikeMoneyUnits(options) {
@@ -163,6 +181,30 @@
   // Order matters only for ties: put specific rules (and long questions that
   // mention other keywords, like "authorized to work in the country…") first.
   const RULES = [
+    // One entry of a form's languages (Workday's "Languages 1", one per "Add"): its "Language", its "I am fluent in this
+    // language." and how well each of Reading, Speaking, Writing… goes. First, as "Reading Proficiency" is no list of
+    // skills there and "Language Name" not yours. A lone "Languages" question is the 'languages' rule's.
+    R('lang.native', /\b(fluent|native|first|mother)\b.* this language\b|\bthis language is my\b/, {
+      kinds: ['checkbox'],
+    }),
+    // Its bare "Native", "Fluent" or "Mother tongue" tick box, or the same as a yes or no.
+    R(
+      'lang.native',
+      /^(((is )?this (is )?(your|my)|are you|i am|i m) )?(an? )?(native|fluent|bilingual|mother tongue|(first|native|primary) language)( (speaker|language|tongue|level))?( (in|of) (this|the) language)?$/,
+      { kinds: ['checkbox', 'radio', 'select', 'combo'], test: (desc) => inLanguageEntry(desc) && !offersLevels(desc) },
+    ),
+    R('lang.name', /^((select|choose) )?(an? |the )?language( name| spoken)?$/, { test: inLanguageEntry }),
+    R('lang.level', LEVEL_ASKED, { kinds: CHOICE, test: inLanguageEntry }),
+    // One language's level asked on its own: "What is your level of French?", "German proficiency", "How fluent are you in
+    // Spanish?".
+    R(
+      'lang.level',
+      /\b(levels?|proficien\w+|fluen\w+|how (well|good)|command|knowledge|speak|skills?|abilit(y|ies))\b/,
+      {
+        kinds: CHOICE,
+        test: (desc, hit) => P.languagesNamed(hit).length === 1 && offersLevels(desc),
+      },
+    ),
     // Documents
     // "Please attach your cover letter and resume in a single combined document" takes the CV, and so does an upload
     // that names the CV with other documents ("Resume/CV/Transcripts", "CV and cover letter"): see uploadAlso.
@@ -1661,17 +1703,6 @@
       notAny: CODE_EXERCISE,
       not: /\bwhy\b|\bgood fit\b|\bhope to (develop|gain|learn|build)\b|\bwords? (minimum|maximum|limit|max)\b|language|\bdo you\b|have you|rate your|\brank your\b|\bfrom 1\b|\bscale of\b|\bmost interested\b|\bwhich part\b|years|\blevel\b|how (proficient|experienced|comfortable|much|long)|\bwhether\b|\bdisclose\b|\bai tools\b|\banything else\b|\bfeel free\b|\bbest fit\b|^(describe|tell (us|me)|explain|share|walk us through|give (us )?an example)\b|\bwould you bring\b|\bunique\b|\byou (built|developed|created|designed|made)\b|\b(ai|ml|machine learning|cloud|web|mobile|front ?end|back ?end|devops|security)( specific)? (technologies|tools|skills)\b/,
     }),
-    // One entry of a form's languages (Workday's "Languages 1", one per "Add"): its "Language", its "I am fluent in this
-    // language." and how well each of Reading, Speaking, Writing… goes. A lone "Languages" question is the next rule's.
-    R('lang.native', /\b(fluent|native|first|mother)\b.* this language\b|\bthis language is my\b/, {
-      kinds: ['checkbox'],
-    }),
-    R('lang.name', /^language( name)?$/, { test: inLanguageEntry }),
-    R(
-      'lang.level',
-      /^(reading|writing|speaking|listening|comprehension|understanding|overall|oral|written|spoken|verbal)( (skills?|proficiency|ability|level))?$|^(language )?(proficiency|fluency)( level)?$|^level( of proficiency)?$/,
-      { kinds: CHOICE, test: inLanguageEntry },
-    ),
     R(
       'languages',
       /languages? (spoken|you speak|proficienc|known|fluency)|which languages?\b|spoken languages|^languages?$|language skill|languages do you speak|\blanguages?\b.*\b(fluent|fluency|speak|proficient)\b|\bfluent in\b|\b(additional|other|foreign) languages?\b|\b(do|can) you speak\b|\bspeak (\w+ )?(at a |to a )?(fluent|native|business|professional)\b|\b(able to|can you) (fluently )?speak\b|\bfluently speak\b|\b(first|primary|native|main|mother) (language|tongue)\b/,

@@ -248,7 +248,7 @@
       };
     }
 
-    return { validateRun, answerRound, forgetDeclines: (tabId) => declined.delete(tabId) };
+    return { validateRun, answerRound, cvTextFor, forgetDeclines: (tabId) => declined.delete(tabId) };
   }
   JTF.answerSession = { create };
 })(globalThis);

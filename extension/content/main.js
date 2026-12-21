@@ -134,6 +134,9 @@
     };
   }
 
+  /** What a field holds, as text: which language a form's language entry is about (matcher's nameLanguages). */
+  const heldText = (field) => (JTF.fill.hasValue(field) ? JTF.fill.currentValue(field) : '');
+
   function scan(profile) {
     const fields = JTF.dom.collect(document);
     // A closed list read before is known by its options from now on, as a <select> is.
@@ -147,6 +150,7 @@
       url: location.href,
       title: document.title || '',
       workFieldState: (i) => workFieldState(fields[i]),
+      holds: (i) => heldText(fields[i]),
     };
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
@@ -337,7 +341,7 @@
 
   function labelFor(field, r) {
     if (r && r.type === 'custom') return U.cleanLabel(JTF.matcher.questionText(field.desc), 60);
-    if (r && r.type) return JTF.fields.labelOf(r.type);
+    if (r && r.type) return JTF.fields.labelOf(r.type, r.language);
     return U.cleanLabel(JTF.matcher.questionText(field.desc), 60) || field.kind;
   }
 
@@ -1620,7 +1624,12 @@
         const needReplan = new Set();
         const hasOpenAndRead = typeof JTF.fill.openAndRead === 'function';
         const descs = hasOpenAndRead ? scanned.fields.map((f) => f.desc) : null;
-        const planOpts = { host: location.hostname, url: location.href, title: document.title || '' };
+        const planOpts = {
+          host: location.hostname,
+          url: location.href,
+          title: document.title || '',
+          holds: (k) => heldText(scanned.fields[k]),
+        };
         for (const { field, i } of candidates) {
           if (leave.gone() || rereadTotal >= MAX_REREAD) break;
           rereadTotal++;
@@ -2403,7 +2412,7 @@
         !JTF.flow.asksOpenly(field, r && r.type)
       )
         continue;
-      const item = JTF.decide.aiItem(field.desc, asked.guess);
+      const item = JTF.decide.aiItem(field.desc, asked.guess, r && r.language);
       // A closed list not read yet (the fill's second look reads those it leaves) is opened now.
       if (!field.desc.options && peek && LIST_KINDS.has(field.kind) && !state.peeked.has(field.el)) {
         state.peeked.add(field.el);
@@ -2758,9 +2767,11 @@
         // Never a password's, a card's or a bank detail's: nothing below needs it.
         const value = empty || (def && def.secret) ? '' : U.cleanLabel(JTF.fill.currentValue(field), 300);
         const message = said && said !== 'marked invalid' ? said : '';
+        const label = labelFor(field, r);
         const item = {
-          label: labelFor(field, r),
-          question: U.cleanLabel(JTF.matcher.questionText(field.desc), 200),
+          label,
+          // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”.
+          question: r && r.language ? label : U.cleanLabel(JTF.matcher.questionText(field.desc), 200),
           kind: field.kind,
           type,
           required,
@@ -2900,7 +2911,7 @@
 
   /** A field the page turned down, as a question for the AI: what it asks, what the page said, what it refused. */
   function aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required }) {
-    const item = JTF.decide.aiItem(field.desc, asked ? asked.guess : null);
+    const item = JTF.decide.aiItem(field.desc, asked ? asked.guess : null, r && r.language);
     const id = `${RUN}-${++state.asked}`;
     awaitAnswer(id, field, item);
     for (const key of state.pending.keys()) {

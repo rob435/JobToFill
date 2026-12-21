@@ -49,8 +49,11 @@
     isAcknowledgement,
     isOptIn,
     languageEntries,
-    languageLevel,
+    languageLevels,
+    languageSaid,
     languagesNamed,
+    sameLanguage,
+    cvLanguages,
     leftEmpty,
     linkKey,
     nextLink,
@@ -130,8 +133,10 @@
     }
   }
 
-  function labelOf(type) {
-    return (DEFS[type] && DEFS[type].label) || type;
+  /** What a field type is called; with the language its entry is about: "How well you know French". */
+  function labelOf(type, language) {
+    const def = DEFS[type];
+    return (def && ((language && def.about && def.about(language)) || def.label)) || type;
   }
 
   const fields = {
@@ -165,8 +170,11 @@
     placeCountry,
     countryVal,
     languageEntries,
-    languageLevel,
+    languageLevels,
+    languageSaid,
     languagesNamed,
+    sameLanguage,
+    cvLanguages,
     linkKey,
     nextLink,
     isAcknowledgement,
