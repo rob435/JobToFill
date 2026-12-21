@@ -2,6 +2,7 @@
 // answer was rewritten, its list reopened, the focus taken and its outline redrawn. Nought everywhere is the aim.
 //   node scripts/churn.mjs [fill|quick|auto] <fixture.html|url> […more]
 //   node scripts/churn.mjs quick workday-prompts.html --json
+//   node scripts/churn.mjs fill globalcampus-acme.icims.com/jobs/93127/…/candidate   (a fixture at its site's address)
 import { launch, PROFILE, until } from '../tests/e2e/harness.mjs';
 import { mockAi } from '../tests/e2e/mock-ai.mjs';
 import { openRecorded, churnOf } from '../tests/e2e/churn.mjs';
@@ -47,7 +48,10 @@ async function run(h, page) {
     h.bg,
     async ([tabId, kind]) => {
       const r = await globalThis.JTFBackground.runStatus(tabId);
-      return r && r.state !== 'running' && r.kind === kind ? r : null;
+      if (r && r.state !== 'running' && r.kind === kind) return r;
+      // Quick apply that stopped before it wrote anything has no check to report: its own card says why.
+      const q = kind === 'quick' ? await globalThis.JTF.store.getQuickStatus() : null;
+      return q && q.state === 'error' && q.tabId === tabId ? { state: 'stopped', message: q.message } : null;
     },
     [tab, mode],
     90000,
@@ -74,7 +78,8 @@ try {
     [id, await cvPdf(), ai.url],
   );
   for (const file of rest) {
-    const page = await openRecorded(h, file);
+    const [, host, at] = /^([\w-]+(?:\.[\w-]+)*\.[a-z]{2,3})\/(.+)$/.exec(file) || [];
+    const page = host ? await openRecorded(h, at, host) : await openRecorded(h, file);
     await new Promise((r) => setTimeout(r, 400));
     await page.evaluate(() => globalThis.__churn.reset());
     const started = Date.now();
