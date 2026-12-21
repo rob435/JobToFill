@@ -82,6 +82,6 @@ test('answer session: the card is told what the model is doing, and that it’s 
 
 test('answer session: a model that stood in is named to the card, with why', async () => {
   const { fallback } = (await round(2, { retention: false })).find((r) => r.fallback);
-  assert.equal(fallback.to, 'Claude Opus 5.5');
+  assert.equal(fallback.to, 'Claude Sonnet 5.6');
   assert.match(fallback.reason, /30 days/);
 });
