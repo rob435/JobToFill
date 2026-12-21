@@ -971,7 +971,7 @@ async function draftEmail(firm, consent) {
   }
 }
 
-/** "Claude Sonnet 5.5 · 1.2k tokens · $0.004", as the studio counts it. */
+/** "Claude Sonnet 5.6 · 1.2k tokens · $0.004", as the studio counts it. */
 function usageLine(config, usage) {
   const list = [].concat(usage || []).filter((u) => u && typeof u === 'object');
   const sum = (k) => list.reduce((n, u) => n + (Number(u[k]) || 0), 0);
@@ -989,7 +989,7 @@ function usageLine(config, usage) {
   return parts.join(' · ');
 }
 
-/** The model a config calls, by its name where the provider suggests it ("Claude Sonnet 5.5"). */
+/** The model a config calls, by its name where the provider suggests it ("Claude Sonnet 5.6"). */
 function modelLabel(config) {
   if (!config) return '';
   const r = ai.resolve(config);
@@ -6941,7 +6941,7 @@ function topUp() {
 
 /**
  * The bar's two pills on how things stand. The AI's is the summary of “AI model for this page”, which opens under it:
- * "AI: Claude Sonnet 5.5 · thorough", or "No AI key". The inbox's opens Settings › Email codes until one is connected.
+ * "AI: Claude Sonnet 5.6 · thorough", or "No AI key". The inbox's opens Settings › Email codes until one is connected.
  */
 function renderHealth() {
   const c = state.config;
@@ -7053,7 +7053,7 @@ async function buildAiBox() {
   const keyed = Object.keys(ai.PROVIDERS).filter((id) => state.keys[id]);
   const label = (id) => (ai.PROVIDERS[id] || ai.PROVIDERS.custom).label;
   $('#discover-provider').replaceChildren(
-    // "Same as Settings (Claude Sonnet 5.5)": the model those calls would use.
+    // "Same as Settings (Claude Sonnet 5.6)": the model those calls would use.
     el('option', {
       value: '',
       textContent: `Same as Settings (${settingsConfig.apiKey ? modelLabel(settingsConfig) : 'no key yet'})`,

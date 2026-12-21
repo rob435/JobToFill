@@ -394,6 +394,7 @@
   /* ------------------------------------------------ what goes wrong, in words */
 
   const SETTINGS = 'Settings › Cover letters & AI';
+  const RETENTION_URL = 'https://platform.claude.com/data-controls/retention';
   /** An address as people read it: "console.anthropic.com/settings/keys". */
   const plainUrl = (url) =>
     String(url || '')
@@ -446,7 +447,7 @@
     if (/data retention/i.test(detail) && claudeTakes(c.model)?.stand)
       return err(
         `${modelName(c.model)} needs your Anthropic organisation to keep data for 30 days, and it doesn’t. Turn that on in the Claude Console, or pick another model in ${SETTINGS}.`,
-        { code: 'model', url: 'https://platform.claude.com/data-controls/retention' },
+        { code: 'model', url: RETENTION_URL },
       );
     if (code === 'key') {
       if (status === 403 && /region|countr|territor|location/i.test(detail))
@@ -1179,6 +1180,7 @@
             from: modelName(config.model),
             to: modelName(standIn),
             reason: `${modelName(config.model)} needs data kept for 30 days, which your Anthropic organisation doesn’t allow`,
+            url: RETENTION_URL,
           };
         return result;
       } catch (err) {

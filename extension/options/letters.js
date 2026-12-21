@@ -19,7 +19,16 @@ async function aiGroup() {
   cfg.models = { ...(cfg.models || {}) };
   if (cfg.models[cfg.provider] == null && cfg.model) cfg.models[cfg.provider] = cfg.model;
   const modelOf = (id) => cfg.models[id] || '';
-  const status = el('span', { className: 'muted', attrs: { 'aria-live': 'polite' } });
+  const status = el('span', { id: 'ai-status', className: 'muted', attrs: { 'aria-live': 'polite' } });
+  /** What came of it: words, and where it's put right as a link after them (AIError's `url`), or a button. */
+  const say = (words, { url = '', action, at = status } = {}) =>
+    at.replaceChildren(
+      words,
+      ...(url
+        ? [' ', el('a', { href: url, target: '_blank', rel: 'noopener', textContent: `Open ${new URL(url).hostname}` })]
+        : []),
+      ...(action ? [' ', el('button', { type: 'button', className: 'link', ...action })] : []),
+    );
 
   const provider = el(
     'select',
@@ -42,7 +51,10 @@ async function aiGroup() {
     spellcheck: false,
   });
   const keyLink = el('a', { target: '_blank', rel: 'noopener' });
-  const saved = el('small', { className: 'muted' });
+  const where = el('span', {}, 'Get one at ', keyLink, '. ');
+  const saved = el('span');
+  // A key that's plainly someone else's is said under its own box.
+  const keyNote = el('small', { id: 'ai-key-note', className: 'error', attrs: { role: 'alert' } });
   const baseField = el('label', { className: 'field wide' }, el('span', { textContent: 'API address' }), base);
   const checkbox = (name, checked, text) => {
     const box = el('input', { type: 'checkbox', name, checked });
@@ -61,7 +73,7 @@ async function aiGroup() {
   const [fast, fastRow] = checkbox(
     'ai-fast',
     cfg.fast === true,
-    'Fast mode: Claude Opus writes up to 2.5× as fast, at twice the price (about 20¢ a letter)',
+    'Fast mode: Claude writes up to 2.5× as fast, at twice the price',
   );
   const fastNote = el('small', { className: 'muted' });
   // What the person chose, kept while a model without fast mode shows the switch off.
@@ -77,12 +89,12 @@ async function aiGroup() {
   // The provider's suggested models in a list, with what each is good for; any other id it offers can be typed.
   const picker = modelPicker({
     name: 'ai-model',
-    list: (id) => ai.models({ provider: id, baseUrl: base.value.trim(), apiKey: key.value.trim() }),
+    list: (id) => ai.models({ provider: id, baseUrl: base.value.trim(), apiKey: key.value }),
     onChange: () => (syncFast(), saveSettings()),
   });
   picker.set(cfg.provider, modelOf(cfg.provider));
   const current = () => ({ provider: provider.value, model: picker.value, baseUrl: base.value.trim() });
-  // Fast mode is Claude's, and only Opus has it: the switch says so for any other model.
+  // Fast mode is Claude's, on some models: the switch says so for any other.
   const syncFast = () => {
     const claude = provider.value === 'anthropic';
     const able = ai.hasFastMode(provider.value, picker.value);
@@ -90,13 +102,14 @@ async function aiGroup() {
     fast.disabled = !able;
     fast.checked = able && wantFast;
     fastNote.textContent = able
-      ? 'A research preview from Anthropic. If your key can’t use it yet, Claude writes at its usual speed and Test connection says so.'
-      : 'Only Claude Opus has a fast mode: choose Claude Opus 5.5 to use it.';
+      ? 'If your key can’t use it yet, Claude writes at its usual speed and Test connection says so.'
+      : 'Only Claude Opus 5.5 and Claude Fable 5.2 have a fast mode. For Opus 5.5, choose Another model… and type claude-opus-5-5.';
   };
   const sync = () => {
     const p = ai.PROVIDERS[provider.value];
     key.placeholder = p.keyHint || '';
     baseField.hidden = provider.value !== 'custom';
+    where.hidden = !p.keyUrl;
     keyLink.href = p.keyUrl || '#';
     keyLink.textContent = p.keyUrl ? p.keyUrl.replace(/^https:\/\//, '') : '';
     showSaved();
@@ -107,32 +120,112 @@ async function aiGroup() {
   const saveSettings = async () => {
     const now = current();
     cfg.models = { ...cfg.models, [now.provider]: now.model };
-    await store.saveAiSettings({
+    const kept = await store.saveAiSettings({
       ...now,
       fallback: fallback.checked,
       backupKeys: backupKeys.checked,
       fast: wantFast,
     });
-    status.textContent = 'Saved.';
+    showMoved(kept.moved);
+    say('Saved.');
   };
-  const saveKey = async () => {
-    const id = provider.value;
-    const value = key.value.trim();
+  const keep = async (id, value) => {
     if (value) keys[id] = value;
     else delete keys[id];
     showSaved();
     await store.setAiKey(value, id);
-    status.textContent = 'Saved.';
   };
+  /** Saves the key as its provider gave it; false when it is plainly another provider's, or no API key at all. */
+  const saveKey = async () => {
+    const id = provider.value;
+    const value = (key.value = ai.cleanKey(key.value));
+    const trouble = value && ai.keyTrouble(id, value);
+    keyNote.replaceChildren();
+    if (!trouble) {
+      await keep(id, value);
+      say('Saved.');
+      return true;
+    }
+    const other = trouble.provider;
+    say('');
+    say(trouble.message, {
+      at: keyNote,
+      url: other ? '' : ai.PROVIDERS[id].keyUrl,
+      // In the wrong box: one press puts it in the right one and shows that provider.
+      action: other && {
+        textContent: `Use it with ${ai.PROVIDERS[other].label}`,
+        onclick: async () => {
+          await keep(other, value);
+          if (other === 'custom' && !base.value.trim()) base.value = 'https://api.openai.com/v1';
+          provider.value = other;
+          await switchProvider();
+          if (other === 'custom') await saveSettings();
+        },
+      },
+    });
+    return false;
+  };
+
+  // The models a newer one took the place of (store.moveModels): what each was, and the way back to it.
+  const movedBox = el('div', { id: 'ai-moved', className: 'callout stack' });
+  function showMoved(moved = {}) {
+    const named = (p, id) => (ai.suggestions(p).find((m) => m.id === id) || {}).name || ai.modelName(id);
+    const lines = Object.entries(moved).filter(([, m]) => keys[m.provider]);
+    const settle = async (id, options) => {
+      const kept = await store.settleMovedModel(id, options);
+      if (!options && id !== 'discover') {
+        cfg.models = { ...kept.models };
+        if (provider.value === id) picker.set(id, modelOf(id));
+        syncFast();
+      }
+      showMoved(kept.moved);
+      say('Saved.');
+    };
+    movedBox.replaceChildren(
+      ...lines.map(([id, m]) => {
+        const [was, now] = [named(m.provider, m.from), named(m.provider, m.to)];
+        const place = id === 'discover' ? 'On Discover you now use' : `With ${ai.PROVIDERS[id].label} you now use`;
+        return el(
+          'p',
+          {},
+          m.gone
+            ? `${ai.PROVIDERS[m.provider].label} has switched ${was} off. ${place} ${now}. `
+            : `${place} ${now}, which took ${was}’s place at the same price.${
+                // Opus 5.6 and Fable: what's sent isn't kept at all for the others.
+                /30 days/.test(ai.describe(m.provider, m.to)) ? ' Anthropic keeps what it’s sent for 30 days.' : ''
+              } `,
+          m.gone
+            ? null
+            : el('button', {
+                type: 'button',
+                className: 'link',
+                textContent: `Go back to ${was}`,
+                onclick: () => settle(id),
+              }),
+          m.gone ? null : ' · ',
+          el('button', {
+            type: 'button',
+            className: 'link',
+            textContent: 'OK',
+            attrs: { 'aria-label': `OK, keep ${now}` },
+            onclick: () => settle(id, { keep: true }),
+          }),
+        );
+      }),
+    );
+    movedBox.hidden = !lines.length;
+  }
   // Each provider keeps its own key and model: switching shows the ones saved for it.
-  provider.addEventListener('change', async () => {
+  const switchProvider = async () => {
+    keyNote.replaceChildren();
     key.value = keys[provider.value] || '';
     picker.set(provider.value, modelOf(provider.value));
     sync();
     cfg.provider = provider.value;
     await store.saveAiSettings({ provider: provider.value, baseUrl: base.value.trim() });
-    status.textContent = 'Saved.';
-  });
+    say('Saved.');
+  };
+  provider.addEventListener('change', switchProvider);
   key.addEventListener('change', saveKey);
   for (const input of [base, fallback, backupKeys]) input.addEventListener('change', saveSettings);
   fast.addEventListener('change', () => {
@@ -140,30 +233,33 @@ async function aiGroup() {
     saveSettings();
   });
   sync();
+  showMoved(cfg.moved);
 
   const test = async () => {
     const consent = requestAiConsent(); // straight from the click, as Firefox requires
     await saveSettings();
-    await saveKey();
-    if (!(await consent)) {
-      status.textContent = 'JobToFill needs your permission to send letters’ material to the AI provider.';
-      return;
-    }
-    status.textContent = 'Testing…';
+    if (!(await saveKey())) return key.focus();
+    if (!(await consent)) return say('JobToFill needs your permission to send letters’ material to the AI provider.');
+    say('Testing…');
+    const config = { ...(await store.aiConfig()), fallback: null };
     try {
-      const config = await store.aiConfig();
-      const r = await ai.test({ ...config, fallback: null });
-      status.textContent = `Works: ${r.model} answered in ${(r.ms / 1000).toFixed(1)} s${
-        r.fast === true ? ' in fast mode' : ''
-      }.${r.fast === false ? ' Fast mode wasn’t available to this key, so it answered at the usual speed.' : ''}`;
+      // A busy provider can keep it waiting: then it says so.
+      const r = await ai.test(config, { onProgress: (p) => p.stage === 'waiting' && say(ai.doing(config, p)) });
+      const works = `Works: ${ai.modelName(r.model)} answered in ${(r.ms / 1000).toFixed(1)} s`;
+      // The model chosen didn't answer itself: say why (Opus 5.6 needs data kept for 30 days).
+      if (r.fallback) say(`${works}, standing in: ${r.fallback.reason}.`, { url: r.fallback.url });
+      else if (r.fast === false)
+        say(`${works}. Fast mode wasn’t available to this key, so it answered at the usual speed.`);
+      else say(`${works}${r.fast ? ' in fast mode' : ''}.`);
     } catch (err) {
-      status.textContent = err.message;
+      say(err.message, err);
     }
   };
 
   return group(
     'AI model',
-    'Cover letters, tailored CVs and answers to the questions a fill leaves are written by the model you choose, with your own API key. With Claude, Sonnet 5.5 is the all-rounder (about 5¢ a letter), Haiku 5.5 the quickest and cheapest (well under 1¢) and Opus 5.5 the most capable (about 10¢). OpenRouter offers the same Claude models beside DeepSeek V4.1 Flash, if you’d rather keep one account. Each provider keeps its own key and model. Keys are stored only in this browser and in your own backup file.',
+    'Cover letters, tailored CVs and answers to the questions a fill leaves are written by the model you choose, with your own API key. Under each model is what it’s good for and roughly what a letter costs, thinking included. Claude Sonnet 5.6 is the one to start with; OpenRouter offers the same Claude models beside DeepSeek V4.1 Flash, if you’d rather keep one account. Each provider keeps its own key and model. Keys are stored only in this browser and in your own backup file.',
+    movedBox,
     grid(
       el('label', { className: 'field' }, el('span', { textContent: 'Provider' }), provider),
       el('label', { className: 'field' }, el('span', { textContent: 'Model' }), ...picker.parts),
@@ -173,8 +269,9 @@ async function aiGroup() {
         { className: 'field wide' },
         el('span', { textContent: 'API key' }),
         key,
-        el('small', {}, 'Get one at ', keyLink),
-        saved,
+        keyNote,
+        // One line: a field has four rows of the grid, and the note above takes one when there is something to say.
+        el('small', {}, where, saved),
       ),
     ),
     el('div', { className: 'stack' }, fastRow, fastNote, fallbackRow, backupRow),

@@ -67,9 +67,20 @@
     // (background.js runTracker). Off unless switched on.
     trackApplications: false,
     // models: the model chosen for each provider; fallback: use another provider you have a key for when
-    // this one is out of credit or down; backupKeys: keep the API keys in the backup file; fast: Claude Opus's fast
-    // mode (twice the price).
-    ai: { provider: 'openrouter', model: '', baseUrl: '', models: {}, fallback: true, backupKeys: true, fast: false },
+    // this one is out of credit or down; backupKeys: keep the API keys in the backup file; fast: Claude's fast mode,
+    // on the models that have one (twice the price); moved: { [provider or 'discover']: { provider, from, to, gone } },
+    // the models a new generation took the place of (moveModels), for Settings to say so. Settings saved without it
+    // haven't been looked at yet.
+    ai: {
+      provider: 'openrouter',
+      model: '',
+      baseUrl: '',
+      models: {},
+      fallback: true,
+      backupKeys: true,
+      fast: false,
+      moved: {},
+    },
     searchHistory: false,
     // A job whose description can't be found, or says little about the work, is looked for on the web by the person's
     // AI model (its web search, at their cost) by itself; off, the letter studio offers it as a button.
@@ -209,6 +220,7 @@
       settings.revision = 2;
       dirty = true;
     }
+    if (moveModels(data.settings, settings)) dirty = true;
     if (!order.length) {
       // Fixed id: several contexts (worker, popup, settings tab) may create the first profile at once.
       const p = JTF.fields.createProfile('My profile');
@@ -449,6 +461,73 @@
   const FALLBACK_ORDER = ['anthropic', 'openrouter', 'deepseek'];
   const aiSettings = (settings) => Object.assign({}, DEFAULT_SETTINGS.ai, (settings && settings.ai) || {});
 
+  // The models Settings suggested before the present ones: what each is now, at the same price (`gone`: its provider
+  // switched it off, so there is no going back). And each provider's default then, which a choice left alone meant.
+  const NEXT_MODELS = {
+    anthropic: {
+      'claude-sonnet-5-5': { to: 'claude-sonnet-5-6' },
+      'claude-opus-5-5': { to: 'claude-opus-5-6' },
+    },
+    openrouter: {
+      'anthropic/claude-sonnet-5.5': { to: 'anthropic/claude-sonnet-5.6' },
+      'anthropic/claude-opus-5.5': { to: 'anthropic/claude-opus-5.6' },
+    },
+    deepseek: {
+      'deepseek-chat': { to: 'deepseek-flash', gone: true },
+      'deepseek-reasoner': { to: 'deepseek-flash', gone: true },
+    },
+  };
+  const LAST_DEFAULTS = { anthropic: 'claude-sonnet-5-5', deepseek: 'deepseek-chat' };
+
+  /**
+   * Moves each saved model that Settings used to suggest to the one that took its place, once: `saved`, the settings as
+   * stored, changed in `settings`; true when it did anything. A model the person typed is never among them, nor is
+   * Claude Opus 5.5 with fast mode on, which Opus 5.6 hasn't got. What moved is noted in ai.moved, for the way back.
+   */
+  function moveModels(saved, settings) {
+    if (!saved || !saved.ai || saved.ai.moved) return false;
+    const ai = aiSettings(settings);
+    const models = Object.assign({}, ai.models);
+    if (models[ai.provider] == null) models[ai.provider] = ai.model || '';
+    const discover = settings.discoverAi;
+    const moved = {};
+    const next = (provider, model) =>
+      provider === 'anthropic' && model === 'claude-opus-5-5' && ai.fast ? null : NEXT_MODELS[provider]?.[model];
+    for (const [provider, model] of Object.entries(models)) {
+      const from = model || LAST_DEFAULTS[provider];
+      const to = next(provider, from);
+      if (!to) continue;
+      moved[provider] = { provider, from, ...to };
+      // A choice left to the default follows the default.
+      if (model) models[provider] = to.to;
+    }
+    const to = next(discover.provider, discover.model);
+    if (to) {
+      moved.discover = { provider: discover.provider, from: discover.model, ...to };
+      settings.discoverAi = { ...discover, model: to.to };
+    }
+    settings.ai = { ...ai, models, model: models[ai.provider], moved };
+    return true;
+  }
+
+  /** Settles one of ai.moved: the model it was (moveModels' way back), or with `keep` the one it was moved to. */
+  const settleMovedModel = exclusive(async function settleMovedModel(id, { keep = false } = {}) {
+    const settings = await getSettings();
+    const ai = aiSettings(settings);
+    const { [id]: was, ...moved } = ai.moved;
+    if (!was) return ai;
+    settings.ai = { ...ai, moved };
+    if (!keep && !was.gone && id === 'discover') {
+      const d = settings.discoverAi;
+      if (d.provider === was.provider && d.model === was.to) settings.discoverAi = { ...d, model: was.from };
+    } else if (!keep && !was.gone && ['', was.to].includes(modelFor(ai, id))) {
+      settings.ai.models = { ...ai.models, [id]: was.from };
+      if (ai.provider === id) settings.ai.model = was.from;
+    }
+    await area().set({ settings });
+    return settings.ai;
+  });
+
   /** The API keys, one per provider: { openrouter: 'sk-or-…', deepseek: 'sk-…' }. (Older versions kept one.) */
   async function getAiKeys() {
     const got = await area().get(['aiKeys', 'aiKey']);
@@ -491,6 +570,10 @@
     if (ai.models[prev.provider] == null && prev.model) ai.models[prev.provider] = prev.model;
     if ('model' in patch) ai.models[ai.provider] = String(patch.model || '').trim();
     else ai.model = ai.models[ai.provider] != null ? ai.models[ai.provider] : '';
+    // A model of the person's own choosing since: nothing left to say about the one it was moved to.
+    const was = ai.moved[ai.provider];
+    if (was && ![was.to, ''].includes(ai.models[ai.provider] || ''))
+      ai.moved = Object.fromEntries(Object.entries(ai.moved).filter(([id]) => id !== ai.provider));
     settings.ai = ai;
     await area().set({ settings });
     return ai;
@@ -509,7 +592,7 @@
   async function aiConfig() {
     const [settings, keys] = await Promise.all([getSettings(), getAiKeys()]);
     const ai = aiSettings(settings);
-    // Fast mode is Claude's (Opus only): ai.js leaves it out for any other provider or model.
+    // Fast mode is Claude's, on some models: ai.js leaves it out for any other.
     const fast = ai.fast === true ? { fast: true } : {};
     const config = {
       provider: ai.provider,
@@ -1328,6 +1411,7 @@
     getAiKeys,
     setAiKey,
     saveAiSettings,
+    settleMovedModel,
     aiConfig,
     saveDiscoverAi,
     discoverAiConfig,

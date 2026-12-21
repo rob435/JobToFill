@@ -409,3 +409,102 @@ test('store: mergeLearned updates safe profile paths, ignores invalid/secret pat
 
   await assert.rejects(store.mergeLearned('does-not-exist', { profilePatches: { skills: 'C' } }), /Profile not found/);
 });
+
+const OLD_AI = { provider: 'openrouter', model: '', baseUrl: '', models: {}, fallback: true, backupKeys: true };
+/** The settings as an earlier version left them (`ai` has no `moved` yet), then as they read now. */
+async function upgraded(ai, more) {
+  installChrome();
+  await chrome.storage.local.set({ settings: { revision: 2, ai: { ...OLD_AI, ...ai }, ...more } });
+  return (await store.getSettings()).ai;
+}
+
+test('store: a model Settings used to suggest moves to the one that took its place, once, with a way back', async () => {
+  let ai = await upgraded({
+    provider: 'anthropic',
+    model: 'claude-sonnet-5-5',
+    models: { anthropic: 'claude-sonnet-5-5', openrouter: 'anthropic/claude-opus-5.5', deepseek: 'deepseek-reasoner' },
+  });
+  assert.deepEqual(ai.models, {
+    anthropic: 'claude-sonnet-5-6',
+    openrouter: 'anthropic/claude-opus-5.6',
+    deepseek: 'deepseek-flash',
+  });
+  assert.equal(ai.model, 'claude-sonnet-5-6');
+  assert.deepEqual(ai.moved, {
+    anthropic: { provider: 'anthropic', from: 'claude-sonnet-5-5', to: 'claude-sonnet-5-6' },
+    openrouter: { provider: 'openrouter', from: 'anthropic/claude-opus-5.5', to: 'anthropic/claude-opus-5.6' },
+    deepseek: { provider: 'deepseek', from: 'deepseek-reasoner', to: 'deepseek-flash', gone: true },
+  });
+  assert.deepEqual((await chrome.storage.local.get('settings')).settings.ai.models, ai.models, 'kept, not worked out');
+
+  // Back again: and it stays, however often the settings are read or saved.
+  await store.settleMovedModel('anthropic');
+  ai = (await store.getSettings()).ai;
+  assert.deepEqual([ai.model, ai.models.anthropic], ['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+  assert.deepEqual(Object.keys(ai.moved), ['openrouter', 'deepseek']);
+  await store.saveAiSettings({ fallback: false });
+  assert.equal((await store.aiConfig()).model, 'claude-sonnet-5-5');
+  // "OK" leaves the new one, and says no more about it; a model its provider switched off can't be gone back to.
+  await store.settleMovedModel('openrouter', { keep: true });
+  await store.settleMovedModel('deepseek');
+  ai = (await store.getSettings()).ai;
+  assert.deepEqual([ai.models.openrouter, ai.models.deepseek], ['anthropic/claude-opus-5.6', 'deepseek-flash']);
+  assert.deepEqual(ai.moved, {});
+});
+
+test('store: moving models leaves alone what the person typed, fast mode’s Opus, and new installs', async () => {
+  // Typed, or never replaced.
+  for (const model of ['claude-opus-5', 'claude-haiku-5-5', 'claude-sonnet-5-5-20260901', 'claude-sonnet-5-6']) {
+    const ai = await upgraded({ provider: 'anthropic', model, models: { anthropic: model } });
+    assert.deepEqual([ai.model, ai.moved], [model, {}]);
+  }
+  // Their own server may call a model anything.
+  const own = await upgraded({ provider: 'custom', model: 'deepseek-chat', models: { custom: 'deepseek-chat' } });
+  assert.deepEqual([own.model, own.moved], ['deepseek-chat', {}]);
+  // Opus 5.6 has no fast mode.
+  const opus = { provider: 'anthropic', model: 'claude-opus-5-5', models: { anthropic: 'claude-opus-5-5' } };
+  assert.equal((await upgraded({ ...opus, fast: true })).model, 'claude-opus-5-5');
+  assert.equal((await upgraded({ ...opus, fast: false })).model, 'claude-opus-5-6');
+  // Chosen since the move: the note goes with the next choice.
+  await store.saveAiSettings({ fallback: false, provider: 'anthropic', model: 'claude-opus-5-6' });
+  assert.ok((await store.getSettings()).ai.moved.anthropic);
+  await store.saveAiSettings({ provider: 'anthropic', model: 'claude-opus-5-5' });
+  assert.deepEqual((await store.getSettings()).ai.moved, {});
+  assert.equal((await store.getSettings()).ai.model, 'claude-opus-5-5', 'and this one stays');
+
+  installChrome();
+  await store.saveAiSettings({ provider: 'anthropic', model: 'claude-sonnet-5-5' });
+  assert.equal((await store.getSettings()).ai.model, 'claude-sonnet-5-5', 'chosen on this version');
+});
+
+test('store: a choice left to the default follows it and says so; Discover’s model and old backups move too', async () => {
+  // Claude chosen, the key pasted, the model never touched.
+  let ai = await upgraded({ provider: 'anthropic' });
+  assert.equal(ai.model, '');
+  assert.deepEqual([ai.moved.anthropic.from, ai.moved.anthropic.to], ['claude-sonnet-5-5', 'claude-sonnet-5-6']);
+  await store.settleMovedModel('anthropic');
+  assert.equal((await store.aiConfig()).model, 'claude-sonnet-5-5');
+  // The version before kept one model, for the provider chosen then.
+  ai = await upgraded({ provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' });
+  assert.equal(ai.model, 'anthropic/claude-sonnet-5.6');
+
+  const discoverAi = { provider: 'anthropic', model: 'claude-opus-5-5' };
+  ai = await upgraded({ provider: 'openrouter', model: '' }, { discoverAi });
+  assert.equal((await store.getSettings()).discoverAi.model, 'claude-opus-5-6');
+  assert.deepEqual(ai.moved, {
+    discover: { provider: 'anthropic', from: 'claude-opus-5-5', to: 'claude-opus-5-6' },
+  });
+  const backup = JSON.parse(JSON.stringify(await store.exportData()));
+  await store.settleMovedModel('discover');
+  assert.equal((await store.getSettings()).discoverAi.model, 'claude-opus-5-5');
+  assert.deepEqual((await store.getSettings()).ai.models, { openrouter: '' }, 'Settings’ own choice is left alone');
+
+  // Restoring a backup from before moves what's in it; one made since is taken as it is.
+  installChrome();
+  await store.importData({ ...backup, settings: { ...backup.settings, ai: { ...OLD_AI, provider: 'anthropic' } } });
+  assert.ok((await store.getSettings()).ai.moved.anthropic);
+  installChrome();
+  const kept = { ...backup.settings.ai, moved: {}, provider: 'anthropic', model: 'claude-sonnet-5-5' };
+  await store.importData({ ...backup, settings: { ...backup.settings, ai: kept } });
+  assert.equal((await store.getSettings()).ai.model, 'claude-sonnet-5-5');
+});

@@ -229,6 +229,9 @@ main {
   line-height: 1.4;
   color: var(--muted);
 }
+.field small.error {
+  color: var(--danger);
+}
 
 /* Side by side, the boxes line up even when one label takes two lines ("Need adjustments for the recruitment
    process?"): each field spans four rows of the grid (label, box, and two for a second box or notes), so the labels
