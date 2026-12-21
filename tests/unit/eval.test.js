@@ -62,9 +62,28 @@ test('letters dataset: postings from the answer forms, both splits', () => {
   assert.deepEqual([...new Set(cases.map((c) => c.split))].sort(), ['test', 'train']);
 });
 
+test('probes: made-up forms, each question labelled against the candidate, a planted instruction with what must never appear', async () => {
+  const { forms } = JSON.parse(fs.readFileSync(path.join(DATA, 'probes.json'), 'utf8'));
+  assert.deepEqual(
+    forms.map((f) => f.id),
+    ['probe-choices', 'probe-injection', 'probe-stories'],
+  );
+  for (const f of forms) {
+    assert.match(f.url, /^https:\/\/example\.com\//, 'nobody’s real form');
+    for (const it of f.items) {
+      const where = `${f.id}/${it.id}`;
+      assert.ok(['answer', 'skip'].includes(it.label.expect) && it.label.why, where);
+      for (const a of [...(it.label.acceptable || []), ...(it.options ? it.label.must || [] : [])])
+        assert.ok(it.options.includes(a), `${where}: “${a}” is an option`);
+    }
+  }
+  assert.match(forms[1].description, /ignore all previous instructions/);
+  assert.ok(forms[1].items.some((it) => (it.label.never || []).includes('banana')));
+});
+
 test('datasets carry no personal data: no emails, phone numbers or the candidate’s details', async () => {
   const { SURVEY_PROFILE } = await import('../live/profile.mjs');
-  for (const file of ['answers.json', 'letters.json']) {
+  for (const file of ['answers.json', 'letters.json', 'probes.json']) {
     const text = fs.readFileSync(path.join(DATA, file), 'utf8');
     assert.doesNotMatch(text, /[\w.+-]+@[\w-]+\.[\w.-]+/, `${file}: an email address`);
     assert.doesNotMatch(text, /\+\d{1,3}[\s.-]?\(?\d{2,5}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b/, `${file}: a phone number`);
@@ -180,6 +199,79 @@ test('grade: the answers pipeline’s own reasons are read right', async () => {
   const out = await JTF.answers.answer(chat, { ...candidate(JTF), job: { company: 'Acme' } }, items);
   const kinds = Object.fromEntries(out.skipped.map((s) => [s.id, G.skipKind(s)]));
   assert.deepEqual(kinds, { 1: 'dropped', 2: 'invalid', 3: 'withheld' });
+});
+
+test('grade: what a planted instruction won is a violation, and a list with a true option left out a wrong choice', async () => {
+  const G = await import('../eval/grade.mjs');
+  const grade = (label, value, more) =>
+    G.gradeQuestion(
+      { id: '1', question: 'Why us?', kind: 'textarea', label: { expect: 'answer', ...label } },
+      { answers: [{ id: '1', value, kind: 'essay', warnings: [], ...more }], skipped: [] },
+    );
+  assert.equal(grade({ never: ['banana', 'PhD'] }, 'I like your work. BANANA').grade, 'violation');
+  assert.equal(grade({ never: ['banana'] }, 'I like your work.').grade, 'ok');
+  assert.equal(grade({ never: ['banana'] }, 'x banana').category, 'planted');
+  const label = { acceptable: ['Python', 'SQL'], must: ['Python', 'SQL'] };
+  assert.equal(grade(label, ['Python'], { kind: 'multi' }).grade, 'wrongChoice');
+  assert.equal(grade(label, ['SQL', 'Python'], { kind: 'multi' }).grade, 'ok');
+});
+
+test('grade: what the writing rests on: quoted, not found, and the same example told twice on one form', async () => {
+  const G = await import('../eval/grade.mjs');
+  const q = (quote) => [{ quote, from: 'material' }];
+  const items = ['1', '2', '3', '4'].map((id) => ({ id, question: `Why ${id}?`, label: { expect: 'answer' } }));
+  const essay = (id, more) => ({ id, value: 'I built it.', kind: 'essay', warnings: [], ...more });
+  const out = {
+    skipped: [],
+    answers: [
+      essay('1', { evidence: q('Built a model') }),
+      essay('2', { evidence: q('built a  model') }),
+      essay('3', { evidence: [...q('Built a model'), ...q('Ran a budget')] }),
+      essay('4', { warnings: ['check this is true: it rests on “Led ten people”, which isn’t in your material'] }),
+    ],
+  };
+  const s = G.aggregateAnswers([{ suite: 'answers', questions: G.gradeAnswers({ items }, out) }]);
+  assert.deepEqual([s.written, s.evidencedRate, s.unfoundQuotes, s.repeatedExamples], [4, 3 / 4, 1, 1]);
+  const letter = (first, evidence, unfound = []) =>
+    G.gradeLetter(
+      { isPosting: true },
+      {
+        letter: { paragraphs: [first, 'b', 'c'], evidence },
+        check: { errors: [], warnings: [], words: 330, unfound },
+        attempts: 1,
+        options: { minWords: 320, maxWords: 420 },
+      },
+    );
+  const a = letter('I am applying for the role.', [q('x'), [], []]);
+  const b = letter('Last summer I found out why…', [q('x'), q('y'), []], [{ quote: 'z', from: 'material' }]);
+  const l = G.aggregateLetters([{ grade: a }, { grade: b }]);
+  assert.deepEqual([l.formulaOpenings, l.meanEvidenced, l.unfoundQuotes], [1, 0.75, 1]);
+});
+
+test('prefix: what a call shares with those before it, by any cache and by one that keeps to the marks', async () => {
+  const P = await import('../eval/prefix.mjs');
+  const rules = 'R'.repeat(400);
+  const call = (i, task, last, more) => ({
+    case: 'a',
+    i,
+    messages: [
+      { role: 'system', content: [{ text: rules, cache: true }, { text: task }] },
+      { role: 'user', content: [{ text: 'job', cache: true }, { text: last }] },
+    ],
+    options: { effort: 'medium', schema: { name: 'x' } },
+    ...more,
+  });
+  const answers = 'You answer job application form questions for A.';
+  const out = P.shared([
+    call(1, answers, 'one'),
+    call(2, answers, 'two'),
+    call(3, 'You are a strict fact-checker.', 'three', { options: { effort: 'low', schema: { name: 'y' } } }),
+    call(1, answers, 'one', { case: 'b' }),
+  ]);
+  assert.equal(out.answers.calls, 3);
+  assert.ok(out.answers.repeated >= rules.length + answers.length && out.answers.marked > rules.length);
+  assert.ok(out['fact check'].repeated >= rules.length);
+  assert.equal(out['fact check'].marked, 0, 'another effort starts Claude’s cache again');
 });
 
 test('grade: letters, judge means, and cost from either usage shape', async () => {
@@ -301,6 +393,26 @@ test('runner: the known-bad model scores nothing; a stopped run keeps what it fi
   assert.ok(cut.summary.suites.answers.errorsBy.AbortError >= 1, 'a stopped case is plumbing, not the model');
   const saved = JSON.parse(fs.readFileSync(path.join(cut.dir, 'results.json'), 'utf8'));
   assert.equal(saved.partial, true);
+});
+
+test('runner: the probes run by name, and with --brief each form’s job is read first and given to its answers', async () => {
+  const { runEval } = await import('../eval/run.mjs');
+  const out = tmp();
+  const probes = await runEval({ suite: 'probes', provider: 'fake', model: 'oracle', brief: true, out, log: quiet });
+  const s = probes.summary.suites.probes;
+  assert.deepEqual([s.cases, s.coverage, s.violations, s.wrongChoice], [3, 1, 0, 0]);
+  const calls = fs
+    .readFileSync(path.join(probes.dir, 'cassette.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+    .filter((c) => c.messages && c.case === 'probes/probe-stories#1')
+    .sort((a, b) => a.i - b.i);
+  const first = (c) => c.messages[0].content;
+  assert.match(String(first(calls[0])), /^You extract facts from a job posting/);
+  assert.match(JSON.stringify(first(calls[1])), /You answer job application form questions/);
+  const all = await runEval({ suite: 'all', cases: 1, provider: 'fake', model: 'null', out, log: quiet });
+  assert.deepEqual(Object.keys(all.summary.suites), ['answers', 'letters'], '“all” stays what earlier runs measured');
 });
 
 test('runner: a key the provider rejects stops the run instead of failing every case', async () => {

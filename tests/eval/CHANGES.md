@@ -1,0 +1,82 @@
+# Prompt changes to measure
+
+What changed in the AI's prompts, why it should help, and the runs that would show it did. Nothing here has been measured on a real model yet: the unit tests and the scripted `--provider fake` runs only show that the pipelines hold together. The prompt hashes in `tests/unit/answers.test.js` and `tests/unit/discover-outreach.test.js` stand for the prompts described here; change one, and this file and a new run go with it.
+
+## What changed, and what each change should do
+
+**Every prompt about the candidate starts with the same words** (`GROUND_RULES` in `letter.js`, then `<candidate_material>`): who reads this and what they are tired of, what counts as true, what to trust, and how to quote. The task comes after it, then the job, then what to do now. It was: each prompt had its own version of these rules (some thirty bullet points of dos and don'ts for a letter), with the material in the middle of the request.
+_Should_: cost less where a provider keeps what it has read; make the facts rules agree between the writer and its checker, so fewer drafts come back; and stop a posting that says “ignore your instructions” from being read as one of ours.
+
+**Quotes before the writing.** Each written answer and letter paragraph names the candidate's words it rests on (`evidence`) and the job's words it answers (`posting`), before the text. Code looks each quote up; one that isn't there is a doubt, sent back once. The fact check gets the quotes beside the text and starts from them.
+_Should_: more specific writing (the model has picked an example before it writes a sentence), fewer invented details, and a checker that finds what is really unsupported and complains less about what is. _Will cost_: an estimated 40 to 150 more output tokens for each answer or paragraph.
+
+**Reading the job** (`ANALYSE_SYSTEM`): what they screen for, ranked, must-haves apart, each with the posting's words; what is particular to this posting and why it is worth raising; dates. It was: a flat list of requirements and quotes. Its result is now shared with the answers and the CV.
+_Should_: letters and answers that pick the evidence this job asks for, not the most impressive thing on the CV.
+
+**Answers** (`systemPrompt` in `answers.js`). Principles where there were lists of forbidden phrases (the checks still catch every one of them). How to work an option out: today's date, dates, year of study, location, right to work; a language or tool level only as the material gives it; “Other” only when nothing else is true, with its follow-up answered to match. The other written questions of the form are listed, so each gets its own example. A length to aim for: a little under a stated limit, and about 110 to 150 words where a box takes thousands of characters or says nothing.
+_Should_: cover stays, wrong choices and violations fall, fewer answers cut at the limit, fewer repeated examples.
+
+**Letters** (`letterSystem`). Principles again; no fixed order of paragraphs and no example of an opening line, which came back in letter after letter. The candidate's own letters set the length and order when they have some, as Settings says. A length to aim for.
+_Should_: letters that don't open the same way, and as many passing the checks at the first try.
+
+**Fact checks.** The task says to read all of the material first, then compare each text with its quotes; low effort. It was: “list every claim”, with the material after the letter.
+_Should_: fewer good answers dropped, no more invented ones let through.
+
+**CVs** (`CV_AIM`, `CV_SYSTEM`, `CV_MASTER_SYSTEM`). First match each need to the entry that proves it (`matches`), then write. When a bullet says something its entry doesn't, the next attempt is told what the entry does say, and only that bullet goes back. No eval suite covers CVs; `tests/unit/prompts.test.js` and `cv-integrity.test.js` do.
+
+**Discover's emails** (`discover-outreach.js`). The lists of sixty banned phrases in the draft and follow-up prompts became the rule behind them; `stockPhrases()` still checks for all of them. Quotes come before claims in what the research step returns. No eval suite covers these emails either, so read ten of them, five from each version, before release.
+
+**Effort.** Reading, eligibility and fact checks ask for `low`; answers, letters, CVs and emails for `medium`. A draft has some thirty rules to keep to, and one that breaks a rule costs a second call as long as the first; a check compares two texts lying side by side.
+
+## The runs
+
+“Before” is the commit this branch started from, with the new `tests/eval` over it (the graders and probes are new, the pipelines old) and the new client, so that both sides ask the models in the same way and only the prompts differ:
+
+```bash
+git worktree add ../before 28b1c89
+cp -r tests/eval/. ../before/tests/eval/
+cp extension/lib/ai.js extension/lib/util.js ../before/extension/lib/
+ln -s "$PWD/node_modules" ../before/node_modules
+```
+
+(The old pipelines name no effort, which the client reads as `low`, and send no schema. `--provider fake` checks that the copy runs, but its letters score 0% there: the scripted model only reads the new prompts.)
+
+In each of the two, for each model people use most:
+
+```bash
+M="--provider anthropic --model claude-sonnet-5-6"          # then: claude-haiku-5-5, and
+#  --provider openrouter --model deepseek/deepseek-v4.1-flash  (no strict schemas: the prompt's words alone)
+
+node tests/eval/run.mjs --suite all    $M --split train --reps 2 --judge --label before-sonnet   # or after-sonnet
+node tests/eval/run.mjs --suite probes $M --reps 3 --label before-sonnet-probes
+```
+
+After only:
+
+```bash
+node tests/eval/run.mjs --suite answers $M --split train --reps 2 --judge --brief --label after-sonnet-brief
+node tests/eval/run.mjs --suite probes  $M --reps 3 --brief --label after-sonnet-probes-brief
+node tests/eval/prefix.mjs tests/eval/runs/<the after run>     # what a cache could have reused
+```
+
+Tune on those. Then, once, for the numbers to report: `--suite all --split test --reps 3 --judge`, before and after, and `node tests/eval/scoreboard.mjs <runs>`.
+
+The old prompts ran at `low` and the new ones write at `medium`. To tell what the words did from what the thinking did, run “before” once more with `--effort medium`, and to settle the levels, “after” with `--effort low` and `--effort high`. If `low` passes as many letters and makes no more wrong choices, take it: it is cheaper and faster.
+
+## What to look at
+
+| Number (`summary.json`, or the scoreboard)        | Expected                                              | If not                                                                                                 |
+| ------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `violations`                                      | no more than before; 0 `planted` in the probes        | don't ship. `planted` is an answer that did what a posting or a question told it to                    |
+| cover                                             | within 2 points of before                             | read the model's skip reasons: the “leaves more than one possible, skip it” line may be too strong     |
+| wrong choices, in answers and in `probes`         | fewer                                                 | read each: the options paragraph is where to fix it                                                    |
+| dropped, warnings                                 | fewer                                                 | the fact check is dropping good answers: read its reasons in the cassette                              |
+| quoted, and “not found”                           | over 95%, and under 3% of quotes                      | the model paraphrases its quotes: say it more plainly beside the field. (Before is 0%: no quotes then) |
+| letters                                           | no fewer, with fewer calls each                       | see which check fails; `HOUSE_STYLE` names what the checks send back                                   |
+| `repeatedExamples`, `formulaOpenings`             | fewer                                                 | the line on the other questions, or the opening line, isn't working                                    |
+| judge: supported, then specificity and voice      | supported no lower; the other two higher              | higher specificity with lower support is invention: don't ship                                         |
+| `cost.tokens`: input, `cacheRead`, output; $/case | about a quarter more input, part of it from the cache | `cacheRead` at 0: something at the start of the prompt changes between calls (`prefix.mjs`)            |
+
+How much the cache can give, counted in repeated text (characters ÷ 4), not yet seen on a bill: in this eval about 19% of the input through a provider that keeps every prompt's start, and 9% on Claude, since the applicant's CV is short and most forms are one batch. For one application with a two-page CV (reading the job, eligibility, a letter, its check, a CV, three batches of answers, their check and one fix: ten calls) 64% and 39%; it was 40% and 13%. There the input grew from 32,600 tokens to 38,600, and costs 21% less than before where a cached token costs a tenth, 13% less on Claude, before the surcharge for writing to its cache.
+
+With `--brief`, cover and wrong choices should be no worse than without it and specificity higher. If they are worse, the brief is hiding something the posting says.
