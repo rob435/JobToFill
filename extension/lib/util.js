@@ -211,6 +211,11 @@
   }
 
   const util = {
+    /** A chat message's text, whether its content is a string or parts ([{ text, cache }]). */
+    textOf: (content) =>
+      Array.isArray(content)
+        ? content.map((p) => (typeof p === 'string' ? p : p.text)).join('')
+        : String(content ?? ''),
     MONTHS,
     normalize,
     cleanLabel,
