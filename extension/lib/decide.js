@@ -151,6 +151,8 @@
         // its own about your studies.
         entry: !!r.entry,
         part: r.part,
+        // The language a language entry's box is about (matcher's nameLanguages).
+        language: r.language,
         sectionScope: r.sectionScope || 'default',
         inverted: !!r.inverted,
         fieldSignup: r.signup,
@@ -408,6 +410,14 @@
       // A grade your profile holds is the rules' to give (or to leave, as a class in a GPA box that wants a number):
       // the AI never turns a 2:1 into a GPA. Nor does it answer a box left empty on purpose.
       if (F().gradeHeld(r.type, profile, ctx) || (!allowed && F().leftEmpty(r.type, profile, ctx))) return null;
+      // How well a language is spoken is never worked out from the rest: the AI's only when the profile says something of
+      // it that no scale has ("Mandarin (HSK 4)"), or the list's own scale is one the rules can't read. A "Native" tick
+      // box is right as it is until something says otherwise.
+      if (/^lang\.(level|native)$/.test(r.type) && profile) {
+        const readable = (desc.options || []).filter((o) => F().languageLevels(o.text)).length > 1;
+        const said = desc.kind !== 'checkbox' && F().languageSaid(profile, ctx);
+        if (!said || (tried === 'nomatch' && readable)) return null;
+      }
       const v = F().resolve(r.type, profile, ctx);
       // A rejected fixed date or contradictory eligibility statement cannot be made true by rewording it.
       if (tried === 'nomatch' && (v?.earliest || v?.about === 'authorized' || v?.about === 'sponsorship')) return null;
@@ -444,9 +454,10 @@
   /**
    * A question for the AI as the fill sends it (an item of answers.answer): its words, help, section and options, and
    * what the rules made of it (`guess`: { type, value }, from forAi()). The fill adds the rest (id, the question
-   * before it, a menu's options once opened).
+   * before it, a menu's options once opened). `language`: which one a language entry's "Reading" is about, said with its
+   * section ("Languages 2: French").
    */
-  function aiItem(desc, guess) {
+  function aiItem(desc, guess, language) {
     const s = desc.signals || {};
     const options =
       desc.options && desc.kind !== 'checkbox'
@@ -465,7 +476,7 @@
       options: options && options.length ? options : null,
       multiple: desc.kind === 'checkboxes' || !!desc.multiple,
       maxLength: desc.maxLength || 0,
-      section: U.cleanLabel(s.section || '', 120),
+      section: U.cleanLabel([s.section, language].filter(Boolean).join(': '), 120),
       placeholder: U.cleanLabel(desc.placeholderRaw || '', 120),
       guess: guess || null,
     };

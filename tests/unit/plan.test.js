@@ -384,9 +384,9 @@ test('Workday language entries: one per language you list, its fluency, and neve
   assert.deepEqual(
     fields.languageEntries(p).map((e) => [e.name, e.level]),
     [
-      ['English', 5],
-      ['Spanish', 3],
-      ['German', 1],
+      ['English', 70],
+      ['Spanish', 45],
+      ['German', 15],
     ],
   );
   assert.equal(at('lang.name', 1).text, 'Spanish');
@@ -420,7 +420,7 @@ test('Workday language entries: one per language you list, its fluency, and neve
     fields.languageEntries(p).map((e) => [e.name, e.level]),
     [
       ['English', 0],
-      ['French', 3],
+      ['French', 51],
       ['Italiano', 0],
     ],
   );
@@ -430,8 +430,8 @@ test('Workday language entries: one per language you list, its fluency, and neve
   assert.deepEqual(
     fields.languageEntries(p).map((e) => [e.name, e.level]),
     [
-      ['English', 5],
-      ['Spanish', 2],
+      ['English', 70],
+      ['Spanish', 30],
     ],
   );
 });

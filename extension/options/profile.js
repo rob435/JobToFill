@@ -445,7 +445,11 @@ const FORMS = {
             wide: true,
             placeholder: 'Python, SQL, React, project management…',
           }),
-          f('languages', 'Languages', { wide: true, placeholder: 'English (native), Spanish (professional)' }),
+          f('languages', 'Languages', {
+            wide: true,
+            placeholder: 'English (native), Spanish (B2), French (reading C1, speaking B1)',
+            hint: 'Say how well you speak each one, in your own words or as a level (A1 to C2). Boxes that ask how well you read, speak or write a language are left for you when neither this nor your CV says.',
+          }),
           f('summary', 'Professional summary', { type: 'textarea', rows: 5, wide: true }),
           f('job.achievements', 'Two academic or professional accomplishments', {
             type: 'textarea',

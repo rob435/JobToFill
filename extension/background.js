@@ -315,8 +315,13 @@ async function fillPayload(tabId) {
   const letter = saved && !(await humanApplication(tabId)) ? saved : null;
   const docs = await store.docInfo(profile.id);
   let filled = profile;
+  // How well you speak a language your profile only names, as your CV says it ("French (B2)"): the file is read once.
+  if (docs.resume && fields.languageEntries(profile).some((e) => !e.said)) {
+    const text = await cvTextFor(profile, await store.getKit(profile.id));
+    filled = { ...profile, cvLanguages: fields.cvLanguages(text) };
+  }
   if (letter && letter.profileId === profile.id) {
-    filled = { ...profile, coverLetter: letter.text || profile.coverLetter };
+    filled = { ...filled, coverLetter: letter.text || profile.coverLetter };
     docs.coverLetter = docMeta(letter.pdf) || docs.coverLetter;
     if (letter.useCv && letter.cv) docs.resume = docMeta(letter.cv);
   }
@@ -1996,7 +2001,7 @@ const hostOf = (url) => {
   }
 };
 
-const { answerRound, validateRun, forgetDeclines } = globalThis.JTF.answerSession.create({
+const { answerRound, validateRun, forgetDeclines, cvTextFor } = globalThis.JTF.answerSession.create({
   api,
   callFrames,
   readTrail,

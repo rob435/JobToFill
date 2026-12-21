@@ -2291,6 +2291,10 @@
     // The heading over a "Select one" is its question, not its section: that is the one over the list of questions.
     const inSection = asked ? parentOf(asked.block) : el;
     s.section = sectionHeading(inSection);
+    // Nor is a group's own legend its section ("Reading" over the radio buttons A1 to C2): that is what is over its
+    // fieldset ("Languages 2", "French").
+    const group = s.section && s.section === s.question ? closestAcross(el, 'fieldset') : null;
+    if (group) s.section = sectionHeading(group) || s.section;
     s.sectionHelp = sectionHelp(inSection);
     // An upload that takes several files ("Resume/CV/Transcripts" on Workday) can take the letter and transcript too.
     if (kind === 'file') desc.multiple = !!el.multiple;

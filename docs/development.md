@@ -121,7 +121,9 @@ tests/
                        phone, an unmarked required MM/YYYY date, a 150-character floor, a lingering "Errors Found"),
                        ?lazy=1 draws a question once scrolled to, ?confirm=1 opens a submit confirmation; workday-questions.html: Lloyds'
                        application questions, each a rich-text legend over a Select that calls itself only
-                       "Select One Required", its options there while its menu is open; dayforce-upload.html: two uploads
+                       "Select One Required", its options there while its menu is open; workday-schools.html: its
+                       school search, one tenant's way of showing results a page; workday-languages.html: language
+                       entries read from a CV, with five levels each; dayforce-upload.html: two uploads
                        sharing an id; discover-home.html, discover-team.html and discover-careers.html: a small
                        firm's site, for Discover's contact and careers checks);
                        sent/ the pages recruiting systems show once an application is sent, near misses, and an

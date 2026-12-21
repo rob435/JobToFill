@@ -155,6 +155,11 @@
     'japanese', 'korean', 'arabic', 'russian', 'polish', 'hindi', 'urdu', 'bengali', 'turkish', 'swedish', 'norwegian',
     'danish', 'finnish', 'greek', 'hebrew', 'czech', 'hungarian', 'romanian', 'vietnamese', 'thai', 'indonesian',
     'malay', 'tagalog', 'swahili', 'punjabi', 'tamil', 'gujarati', 'persian', 'farsi', 'ukrainian', 'flemish', 'welsh',
+    'irish', 'gaelic', 'catalan', 'basque', 'galician', 'icelandic', 'estonian', 'latvian', 'lithuanian', 'slovak',
+    'slovenian', 'croatian', 'serbian', 'bosnian', 'macedonian', 'bulgarian', 'albanian', 'maltese', 'luxembourgish',
+    'armenian', 'azerbaijani', 'kazakh', 'uzbek', 'mongolian', 'pashto', 'dari', 'kurdish', 'nepali', 'sinhala', 'marathi',
+    'telugu', 'malayalam', 'kannada', 'burmese', 'khmer', 'afrikaans', 'zulu', 'xhosa', 'yoruba', 'igbo', 'hausa', 'amharic',
+    'somali',
   ];
   const LANGUAGE_RE = new RegExp(`\\b(${LANGUAGE_NAMES.join('|')})\\b`, 'g');
   const YES_NO_LANGUAGE =
@@ -165,53 +170,248 @@
     return [...new Set(String(question || '').match(LANGUAGE_RE) || [])];
   }
 
-  // How well a language is spoken, by the words used for it: 1 beginner … 5 native. Longer phrases first: "limited
-  // working proficiency" is less than "professional working", "upper intermediate" more than "intermediate".
+  // How well a language is spoken, on the one scale every list is read on: the CEFR's levels, ten apart (A1 10 … C2 60),
+  // with a native speaker's above them and the words of the other scales between them (LinkedIn's and the ILR's "Limited
+  // working", "Professional working", "Full professional"; "Beginner" to "Fluent"; "Poor" to "Excellent"; some German,
+  // French, Spanish and Italian). In order: "limited working" is less than "working", "near native" no native.
+  const CEFR = { a1: 10, a2: 20, b1: 30, b2: 40, c1: 51, c2: 60 };
+  const NATIVE = 70;
   const LANGUAGE_LEVELS = [
-    [5, /\b(native|mother tongue|first language|bilingual)\b/],
-    [4, /\bfull professional\b|\b(fluent|fluency|c2|expert|mastery)\b/],
-    [2, /\blimited working\b|\b(conversational|b1)\b/],
-    [3, /\bupper intermediate\b|\b(professional|working|advanced|proficient|business|c1|b2)\b/],
-    [2, /\b(intermediate|good)\b/],
-    [1, /\b(basic|elementary|beginner|novice|a1|a2)\b/],
+    [60, /\b(near(ly)? native( like)?|native like|expert|mastery|mastered)\b/],
+    [
+      NATIVE,
+      /\b(native(ly)?|mother tongue|first language|bilingual|muttersprach\w*|langue maternelle|bilingue|lengua materna|nativ[oa]|madrelingua|moedertaal)\b/,
+    ],
+    [55, /\b(full|advanced) professional( working)?\b|\bfull (working )?(proficiency|fluency)\b/],
+    [52, /\bbusiness (level )?(fluen\w+|proficien\w+)\b/],
+    [30, /\blimited (professional )?(working|professional)\b|\bconversational(ly)? (fluen\w+|proficien\w+)\b/],
+    [40, /\b(upper|high|higher) intermediate\b|\bintermediate high\b/],
+    [25, /\b(lower|low|pre) intermediate\b|\bintermediate low\b|\b(fair|limited)\b/],
+    [
+      45,
+      /\b(minimum |general )?professional(ly)?( working)?\b|\bbusiness\b|\b(very|sehr|muy|tres|molto) (good|gut\w*|buen\w*|bon\w*)\b/,
+    ],
+    [
+      55,
+      /\b(fluen(t|tly|cy)|excellent|highly proficient|flie(ß|ss?)end\w*|courant|couramment|fluid[oa]|fluente|vloeiend)\b/,
+    ],
+    [
+      50,
+      /\b(advanced|strong|high|verhandlungssicher\w*|fortgeschritten\w*|avancee?|avanzad[oa]|avanzat[oa]|gevorderd)\b/,
+    ],
+    [48, /\b(proficient|proficiently)\b/],
+    [38, /\b(competent|independent user)\b/],
+    [35, /\b(good|working|gute?|buen[oa]?|bon|bonne)\b/],
+    [33, /\b(intermediate|medium|moderate|average|mittelstufe|intermediaire|intermedi[oa])\b/],
+    [30, /\b(conversational(ly)?|conversant|conversation)\b/],
+    [15, /\b(basics?|elementary|low|minimal|rudimentary|survival|grundkenntnisse|notions|basic[oa])\b/],
+    [12, /\b(beginners?|novice|debutante?|principiante|anfanger\w*)\b/],
+    [10, /\bpoor\b/],
   ];
+  // "None", "No practical proficiency", "Not fluent", "N/A": no level at all.
+  const NO_LEVEL =
+    /^(none|nil|n a|keine?|aucune?|ningun[oa]?)\b|\b(no|not|non) (\w+ )?(knowledge|proficien\w+|fluen\w+|skills?|applicable|spoken)\b/;
+  // What is said about a language besides its name: how well, which skill, and the words between.
   const LEVEL_WORDS =
-    /\b(native|mother tongue|first language|bilingual|full|fluent|fluency|limited|working|professional|proficiency|proficient|advanced|upper|intermediate|conversational|business|basic|elementary|beginner|novice|expert|mastery|good|level|speaker|[abc][12])\b/gi;
+    /\b(near|native|like|natively|mother tongue|first language|bilingual|full|fluent|fluently|fluency|limited|working|professional|proficiency|proficient|very|good|advanced|upper|lower|pre|intermediate|conversational|conversationally|conversation|conversant|business|basics?|elementary|beginners?|novice|expert|mastery|strong|excellent|competent|independent|fair|poor|moderate|levels?|speaker|user|knowledge|skills?|[abc][12]|read|reading|written|writing|write|spoken|speaking|speak|oral|verbal|listening|comprehension|understanding|understand|overall|and|in|of|at|to|with|both|language|i|am|a|an|my)\b\+?/gi;
+
+  /** The levels words name, least and most ("B1/B2", "Fluent or native"), as [low, high]; null when none is said. */
+  function levelsIn(text) {
+    let t = U.normalize(text);
+    if (!t || NO_LEVEL.test(t)) return null;
+    const codes = (t.match(/\b[abc][12]\b/g) || []).map((c) => CEFR[c]);
+    const found = codes.slice();
+    for (const [level, re] of codes.length ? [] : LANGUAGE_LEVELS)
+      if (re.test(t)) {
+        found.push(level);
+        t = t.replace(re, ' | ');
+      }
+    return found.length ? [Math.min(...found), Math.max(...found)] : null;
+  }
 
   /**
-   * How well a language is spoken, from what your profile says beside it ("English (native)", "Spanish – B2") or a
-   * form's option ("4 - Fluent", "Native or bilingual proficiency"): 1 beginner … 5 native; 0 when nothing says.
+   * How well a form's option ("4 - Fluent", "Native or bilingual proficiency", "C1 Advanced", "Beginner (I know a few
+   * basic phrases)") says a language is spoken: [low, high] on the scale above, by its code (C1) wherever that stands,
+   * else by the first part of it that says a level; null when nothing does.
    */
-  function languageLevel(text) {
-    const t = U.normalize(text);
-    const hit = LANGUAGE_LEVELS.find(([, re]) => re.test(t));
-    return hit ? hit[0] : 0;
+  function languageLevels(text) {
+    const raw = String(text == null ? '' : text);
+    if (/\b[ABC][12]\b/i.test(raw)) return levelsIn(raw);
+    if (NO_LEVEL.test(U.normalize(raw))) return null;
+    for (const part of raw.split(/[:(–—]|\s-\s/)) {
+      const levels = levelsIn(part);
+      if (levels) return levels;
+    }
+    return null;
+  }
+
+  /**
+   * What a question says the numbers of its scale mean, for a list of nothing but numbers: "from 1 (basic) to 5
+   * (native)", "5 being the highest" -> [[1, [15, 15]], [5, [70, 70]]].
+   */
+  function levelScale(text) {
+    const out = [];
+    for (const [, n, words] of U.normalize(text).matchAll(/\b(\d{1,2}) ((?:(?!\d|to |and )[a-z]+ ?){1,5})/g)) {
+      const end = /\b(lowest|least|worst)\b/.test(words) ? 10 : /\b(highest|best|most|top)\b/.test(words) ? NATIVE : 0;
+      const levels = end ? [end, end] : levelsIn(words);
+      if (levels) out.push([+n, levels]);
+    }
+    return out;
+  }
+
+  // The skills a form asks about one by one. "Comprehension" and "Understanding" are what you take in; "Overall", and a
+  // level with no skill named, all of them.
+  const SKILLS = {
+    reading: /\bread(ing)?\b/,
+    writing: /\b(writ(e|ing|ten))\b/,
+    speaking: /\b(speak(ing)?|spoken|oral(ly)?|verbal(ly)?|conversation)\b/,
+    listening: /\b(listen(ing)?|understand(ing)?|comprehension|aural)\b/,
+  };
+  const skillsIn = (text) => Object.keys(SKILLS).filter((k) => SKILLS[k].test(U.normalize(text)));
+
+  /**
+   * What is said beside a language, read: { level, skills, note }. One level is for everything ("native, written and
+   * spoken"), one beside a skill for that skill ("reading C1, speaking and writing B2"), and of two the lower ("B1/B2").
+   * `note` is what is left, that no scale has ("HSK 4", "GCSE").
+   */
+  function levelsSaid(said) {
+    const out = { level: 0, skills: {}, note: '' };
+    for (const bit of said.split(/[,;]/)) {
+      const levels = levelsIn(bit);
+      if (!levels) continue;
+      const skills = skillsIn(bit);
+      for (const k of skills) out.skills[k] = levels[0];
+      if (!skills.length && !out.level) out.level = levels[0];
+    }
+    out.note = said
+      .replace(LEVEL_WORDS, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+    return out;
+  }
+
+  /** The languages a text lists with what it says beside each: "basic German, Spanish – B2" -> [{ name, said }]. */
+  function languagesListed(text) {
+    const out = [];
+    for (const item of String(text || '').split(/[,;|•\n](?![^(]*\))/)) {
+      const inside = Array.from(item.matchAll(/\(([^)]*)\)|\[([^\]]*)\]/g), (m) => m[1] || m[2] || '');
+      const [head, ...rest] = item.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/\s[-–—]\s|:/);
+      const name = head
+        .replace(LEVEL_WORDS, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[^\p{L}]+|[^\p{L}\p{N}+#]+$/gu, '');
+      const said = [head.replace(name, ' ').trim(), ...rest, ...inside].filter((t) => t.trim()).join(', ');
+      // "French – reading C1, speaking B2": more about the language before.
+      if (name) out.push({ name, said });
+      else if (out.length && said) out[out.length - 1].said += `, ${said}`;
+    }
+    return out;
+  }
+
+  /** Two names of one language: "Spanish" and "Spanish (Spain)", "Mandarin Chinese" and "Chinese". */
+  function sameLanguage(a, b) {
+    const [x, y] = [U.normalize(a), U.normalize(b)];
+    return !!x && (x === y || languagesNamed(x).some((l) => languagesNamed(y).includes(l)));
   }
 
   /**
    * Your languages one by one, for a form's language entries: "English (native), Spanish – B2, basic German" ->
-   * [{ name: 'English', level: 5 }, { name: 'Spanish', level: 3 }, { name: 'German', level: 1 }]. A comma inside
-   * brackets stays with its language ("English (native, written and spoken)").
+   * [{ name: 'English', level: 70, skills: {} }, { name: 'Spanish', level: 40… }, { name: 'German', level: 15… }]. A
+   * comma inside brackets stays with its language ("English (native, written and spoken)"). One your profile only names
+   * takes what your CV says of it in as many words (`p.cvLanguages`, from cvLanguages()).
    */
   function languageEntries(p) {
     if (!p || U.isBlank(p.languages)) return [];
-    return String(p.languages)
-      .split(/[,;\n](?![^(]*\))/)
-      .map((item) => {
-        const name = item
-          .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-          .split(/\s[-–—]\s|:/)[0]
-          .replace(LEVEL_WORDS, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        return { name, level: languageLevel(item) };
-      })
-      .filter((e) => e.name);
+    const fromCv = languagesListed(p.cvLanguages);
+    return languagesListed(p.languages).map((e) => {
+      const mine = levelsSaid(e.said);
+      const known = mine.level || mine.note || Object.keys(mine.skills).length;
+      const cv = known ? null : fromCv.find((c) => sameLanguage(c.name, e.name));
+      return cv ? { ...e, said: cv.said, ...levelsSaid(cv.said) } : { ...e, ...mine };
+    });
   }
 
-  /** Your language at a form's language entry `ctx.index` (Workday's "Languages 2" is the second you list). */
-  const languageAt = (p, ctx) => languageEntries(p)[(ctx && ctx.index) || 0] || null;
-  const LEVEL_NAMES = ['', 'Beginner', 'Intermediate', 'Advanced', 'Fluent', 'Native'];
+  /**
+   * What a CV's text says of how well its languages are spoken, as a profile would list them: "Languages: English
+   * (native), French (B2)" -> "English (native), French (B2)". Only its languages line (or the few after that heading)
+   * and a level in brackets right after a language's name; never read out of a sentence.
+   */
+  function cvLanguages(text) {
+    const lines = String(text || '').split(/\n+/);
+    const near = [];
+    lines.forEach((line, i) => {
+      if (/^\W*(\w+ (and|&) )?languages?\b(?!.{0,12}\b(models?|processing)\b)/i.test(line.trim()))
+        near.push(line.replace(/^.*?\blanguages?\b\s*(skills?)?\s*[:–—-]?/i, ''), ...lines.slice(i + 1, i + 6));
+      else if (/\(/.test(line)) near.push(...(line.match(/\b[A-Z][a-z]+ \([^)]{2,60}\)/g) || []));
+    });
+    const out = new Map();
+    for (const e of languagesListed(near.join('\n'))) {
+      const said = levelsSaid(e.said);
+      const [name, more] = languagesNamed(U.normalize(e.name));
+      if (!name || more || out.has(name) || U.tokens(e.name).length > 2) continue;
+      if (said.level || Object.keys(said.skills).length)
+        out.set(name, `${e.name} (${e.said.replace(/[()]/g, ' ').trim()})`);
+    }
+    return [...out.values()].join(', ');
+  }
+
+  /**
+   * The language a form's box is about: the one its entry shows (`ctx.language`: one Workday read from your CV, in its
+   * order and not yours), else the one you list at that place (Workday's "Languages 2" is the second). Null past your
+   * last; one you don't list has a name and nothing else.
+   */
+  function languageAt(p, ctx) {
+    const all = languageEntries(p);
+    if (!ctx || ctx.language == null) return all[(ctx && ctx.index) || 0] || null;
+    if (!ctx.language) return null;
+    const cv = languagesListed(p && p.cvLanguages).map((e) => ({ ...e, ...levelsSaid(e.said) }));
+    const nothing = { name: ctx.language, said: '', level: 0, skills: {}, note: '' };
+    return [...all, ...cv].find((e) => sameLanguage(e.name, ctx.language)) || nothing;
+  }
+
+  /**
+   * How well you know the language a box is about, for the skill it asks (`ctx.part`: "reading", "overall"): the level
+   * you give that skill, else the one you give the language; for a language you only give skills for, the lowest of them
+   * as a whole. 0 when nothing says.
+   */
+  function levelAt(p, ctx) {
+    const e = languageAt(p, ctx);
+    if (!e) return 0;
+    const given = Object.values(e.skills);
+    const asked = skillsIn(ctx.part || ctx.question || '');
+    const whole = e.level || (given.length > 1 ? Math.min(...given) : 0);
+    if (!asked.length || asked.length === 4) return whole;
+    // "Comprehension" is reading too, for someone who gives a level for that and none for listening.
+    const own = (k) => e.skills[k] || (k === 'listening' && !e.level && e.skills.reading) || e.level;
+    return Math.min(...asked.map(own));
+  }
+
+  /** Has the profile (or the CV) said anything about how well the language of a box is spoken? Then the AI may read it. */
+  function languageSaid(p, ctx) {
+    const e = languageAt(p, ctx);
+    return !!e && !!(e.level || e.note || Object.keys(e.skills).length);
+  }
+
+  /** What is missing for a language's fluency box and each of its levels alike: one thing to add to your profile. */
+  const howWell = (language) => `How well you know ${language}`;
+
+  /** A level in the words most forms use, for a box to type it in and for the AI. */
+  const levelName = (level) =>
+    level >= NATIVE
+      ? 'Native'
+      : level >= 52
+        ? 'Fluent'
+        : level >= 48
+          ? 'Advanced'
+          : level >= 43
+            ? 'Professional working proficiency'
+            : level >= 36
+              ? 'Upper intermediate'
+              : level >= 26
+                ? 'Intermediate'
+                : level >= 14
+                  ? 'Basic'
+                  : 'Beginner';
 
   // Programming languages, for "Which programming languages…?" when the skills list mixes them with other tools.
   const PROGRAMMING =
@@ -860,21 +1060,27 @@
       },
     },
     'lang.native': {
-      label: 'Fluent in this language',
+      label: 'How well you know a language',
+      about: howWell,
       group: 'lang',
-      // Ticked for a language you speak fluently or as a native; left as it is when your profile doesn't say how well.
+      // Ticked for a language you speak fluently or as a native ("Native", "My mother tongue": only as a native); left as
+      // it is when your profile doesn't say how well.
       get: (p, ctx) => {
-        const e = languageAt(p, ctx);
-        return e && e.level ? val(e.level >= 4 ? 'Yes' : 'No') : null;
+        const level = levelAt(p, { ...ctx, part: '', question: '' });
+        const native =
+          /\b(native|mother|first|primary|bilingual)\b/.test(ctx.question || '') && !/\bfluen/.test(ctx.question);
+        return level ? val(level >= (native ? NATIVE : CEFR.c1) ? 'Yes' : 'No') : null;
       },
     },
     'lang.level': {
-      label: 'Language proficiency',
+      label: 'How well you know a language',
+      about: howWell,
       group: 'lang',
       // How well, for each of Reading, Speaking, Writing…: never more than your profile says (matcher's "level").
       get: (p, ctx) => {
-        const e = languageAt(p, ctx);
-        return e && e.level ? val(LEVEL_NAMES[e.level], { kind: 'level', level: e.level }) : null;
+        const level = levelAt(p, ctx);
+        const scale = levelScale(`${ctx.question || ''} ${ctx.help || ''}`);
+        return level ? val(levelName(level), { kind: 'level', level, scale }) : null;
       },
     },
     summary: simple('Summary', 'summary'),
@@ -998,9 +1204,12 @@
     cardBrand,
     hasHonorificOptions,
     hasSeparateBilling,
+    cvLanguages,
     languageEntries,
-    languageLevel,
+    languageLevels,
+    languageSaid,
     languagesNamed,
+    sameLanguage,
     linkKey,
     nextLink,
   });

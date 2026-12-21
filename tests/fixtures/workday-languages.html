@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <title>My Experience – Technology Analyst Programme 2027</title>
+  <!--
+    Workday's "Languages" as a tenant that asks for more of them has it (workday-widgets.js): the entries it read from
+    the CV, in the CV's order, each a Language list, "I am fluent in this language." (or a "Native" tick box) and a
+    required level for Comprehension, Overall, Reading Proficiency, Speaking and Writing, on the ILR's scale. Below them
+    the same asked other ways: radio buttons for each skill under a heading that names the language, a question of its
+    own per language, and a scale of numbers explained only by its question.
+    Each control's data-value is what its widget registered; Selects count how often they were opened (data-opened).
+  -->
+  <style>
+    body { font: 14px system-ui; max-width: 760px; margin: 24px auto; }
+    [data-automation-id^="formField"] { margin: 10px 0; display: grid; gap: 4px; position: relative; }
+    button[aria-haspopup] { text-align: left; padding: 6px; }
+  </style>
+</head>
+<body>
+  <h2>My Information</h2>
+  <div data-automation-id="formField-legalNameSection_firstName"><label for="name--legalName--firstName">Given Name(s)<abbr>*</abbr></label><input type="text" id="name--legalName--firstName"></div>
+  <div data-automation-id="formField-legalNameSection_lastName"><label for="name--legalName--lastName">Family Name<abbr>*</abbr></label><input type="text" id="name--legalName--lastName"></div>
+  <div data-automation-id="formField-email"><label for="email">Email Address<abbr>*</abbr></label><input type="email" id="email"></div>
+
+  <h2>My Experience</h2>
+  <div data-automation-id="languageSection" role="group" aria-labelledby="languages-section">
+    <h3 id="languages-section">Languages</h3>
+    <div id="languages"></div>
+  </div>
+
+  <div data-automation-id="resumeSection">
+    <h3>Resume/CV</h3>
+    <label for="resume-upload">Upload a file (5MB max)</label>
+    <input type="file" id="resume-upload" data-automation-id="file-upload-input-ref">
+  </div>
+
+  <h2>Application Questions</h2>
+  <section id="other">
+    <h3>French</h3>
+    <div id="radios"></div>
+    <h3>More about you</h3>
+    <p><label for="german">What is your level of German?*</label>
+      <select id="german" required><option value="">Select One</option><option value="a">Basic knowledge</option><option value="b">Conversational</option><option value="c">Business fluent</option><option value="d">Native / bilingual</option></select></p>
+    <p><label for="english">How well do you speak English, from 1 (basic) to 5 (native)?*</label>
+      <select id="english" required><option value="">Select One</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></p>
+  </section>
+
+  <script src="workday-widgets.js"></script>
+  <script>
+    const LANGUAGES = 'Arabic|Chinese (Mandarin)|English|French|German|Italian|Japanese|Portuguese|Spanish';
+    const LEVELS = '1 - Elementary|2 - Limited Working|3 - Professional Working|4 - Full Professional|5 - Native or Bilingual';
+    const SKILLS = ['Comprehension', 'Overall', 'Reading Proficiency', 'Speaking', 'Writing'];
+    const held = (new URLSearchParams(location.search).get('held') || 'French|English|German|Chinese (Mandarin)').split('|');
+    const root = document.getElementById('languages');
+    held.forEach((language, i) => {
+      const n = i + 1;
+      const entry = document.createElement('div');
+      entry.setAttribute('role', 'group');
+      entry.setAttribute('aria-labelledby', `Languages-${n}-panel`);
+      entry.dataset.automationId = `language-${n}`;
+      const select = (key, label, options, now) =>
+        `<div data-automation-id="formField-${key}"><label id="lbl-${key}-${n}" for="language-${n}--${key}">${label}<abbr title="required">*</abbr></label>` +
+        `<button type="button" id="language-${n}--${key}" aria-haspopup="listbox" aria-labelledby="lbl-${key}-${n} language-${n}--${key}" data-options="${options}">${now}</button></div>`;
+      const tick = i ? 'Native' : 'I am fluent in this language.';
+      entry.innerHTML =
+        `<h4 id="Languages-${n}-panel">Languages ${n}</h4>` +
+        select('language', 'Language', LANGUAGES, language || 'Select One') +
+        `<div data-automation-id="formField-native"><input type="checkbox" id="language-${n}--native"><label for="language-${n}--native">${tick}</label></div>` +
+        SKILLS.map((s, k) => select(`languageProficiency-${k}`, s, LEVELS, 'Select One')).join('');
+      root.appendChild(entry);
+      entry.querySelectorAll('button[aria-haspopup]').forEach((b) => WD.select(b, (label) => { b.dataset.value = label; }));
+      entry.querySelector('input[type="checkbox"]').addEventListener('change', (e) => { e.target.dataset.value = String(e.target.checked); });
+    });
+    document.getElementById('radios').innerHTML = ['Reading', 'Listening', 'Overall']
+      .map((s) => `<fieldset id="fr-${s}"><legend>${s}*</legend>${['A1 Beginner', 'A2 Elementary', 'B1 Intermediate', 'B2 Upper Intermediate', 'C1 Advanced', 'C2 Proficient', 'Native speaker']
+        .map((o, i) => `<label><input type="radio" name="fr-${s}" value="${i}" required> ${o}</label>`).join(' ')}</fieldset>`)
+      .join('');
+    document.getElementById('other').addEventListener('change', (e) => {
+      const el = e.target.closest('fieldset') || e.target;
+      el.dataset.value = e.target.type === 'radio' ? e.target.parentElement.textContent.trim() : e.target.selectedOptions[0].text;
+    });
+  </script>
+</body>
+</html>

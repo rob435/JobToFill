@@ -646,26 +646,26 @@
   }
 
   /**
-   * The selected values ("chips") of a react-select style widget, looking only inside its own
-   * container. Hidden helper inputs don't count as neighbours: react-select's required-field shim, nor a box a
-   * widget keeps its value in out of sight by its class alone (Workday's form kit puts `<input type="text"
-   * class="css-77hcv">`, display: none, with no aria-hidden and no tabindex, beside its Selects).
+   * Does a wrapper of a dropdown hold another field too? Hidden helper inputs don't count: react-select's required-field
+   * shim, nor a box a widget keeps its value in out of sight by its class alone (Workday's form kit puts `<input
+   * type="text" class="css-77hcv">`, display: none, with no aria-hidden and no tabindex, beside its Selects).
    */
+  const holdsOthers = (wrapper, el) =>
+    Array.from(wrapper.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="combobox"]')).some(
+      (c) =>
+        c !== el &&
+        !dom().containsAcross(c, el) &&
+        c.getAttribute('aria-hidden') !== 'true' &&
+        c.tabIndex >= 0 &&
+        dom().isVisible(c, { ignoreOpacity: true }),
+    );
+
+  /** The selected values ("chips") of a react-select style widget, looking only inside its own container. */
   function chipsOf(el) {
     const selector = isMulti(el) ? `${CHIP}, ${TAG}` : CHIP;
     let a = dom().parentOf(el);
     for (let i = 0; a && i < 5; i++, a = dom().parentOf(a)) {
-      const others = Array.from(
-        a.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="combobox"]'),
-      ).filter(
-        (c) =>
-          c !== el &&
-          !dom().containsAcross(c, el) &&
-          c.getAttribute('aria-hidden') !== 'true' &&
-          c.tabIndex >= 0 &&
-          dom().isVisible(c, { ignoreOpacity: true }),
-      );
-      if (others.length) return [];
+      if (holdsOthers(a, el)) return [];
       const all = Array.from(a.querySelectorAll(selector));
       if (all.length) return all.filter((c) => !all.some((o) => o !== c && o.contains(c)));
     }
@@ -878,6 +878,15 @@
   const OPEN_FIRST_WAIT = 220;
   const OPEN_FALLBACK_WAIT = 450;
   const SEARCH_WAIT = 2500;
+  // A Workday prompt always answers a search: with a list, with "No Items.", or by picking the only match. How long it is
+  // given with nothing on the page saying that it is at work, and with its popup saying so.
+  const PROMPT_WAIT = 5000;
+  const PROMPT_BUSY_WAIT = 15000;
+  // How long a pick is given to register, once the click is made, before it is made another way: a prompt's goes to the
+  // server first; a list that closed at once may show the choice on the widget's next render.
+  const PICK_WAIT = 250;
+  const CLOSED_PICK_WAIT = 600;
+  const PROMPT_PICK_WAIT = 2000;
   // Escalating microtask-first check schedule: 0ms microtask check for synchronous/React updates, then 15->30->50ms.
   const FAST_WAIT = [0, 15, 30, 50, 50, 50, 50];
   // Animation frames stop in background tabs. A menu that opened before the user switched tabs
@@ -924,9 +933,14 @@
     return false;
   }
 
-  /** Search prompts that submit their query on Enter (Workday selectinput, or comboboxes whose hint asks for Enter). */
+  /** A Workday search prompt ("School or University", "Skills"): what is picked shows as a chip, never as its text. */
+  const isPrompt = (el) =>
+    el.getAttribute('data-uxi-widget-type') === 'selectinput' ||
+    (el.localName === 'input' && !!dom().closestAcross(el, '[data-automation-id="multiSelectContainer"]'));
+
+  /** Search prompts that submit their query on Enter (a Workday prompt, or comboboxes whose hint asks for Enter). */
   function searchesOnEnter(el) {
-    if (el.getAttribute('data-uxi-widget-type') === 'selectinput') return true;
+    if (isPrompt(el)) return true;
     if (el.localName !== 'input') return false;
     const isCombo = el.getAttribute('role') === 'combobox' || el.hasAttribute('aria-autocomplete');
     if (!isCombo) return false;
@@ -1210,7 +1224,9 @@
 
   /**
    * MutationObserver-backed option waiter: confirms immediately after 1 rAF (~16ms) once options are present with no
-   * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading.
+   * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading. A search
+   * just made in a prompt (`staleList`: the list it showed before) waits for the prompt's own answer instead, however
+   * long the server takes: a fast one costs nothing, and a slow one isn't given up on as its results arrive.
    */
   async function waitForOptions(el, timeout, previous, staleList, done, minNoSpinnerWait) {
     const start = Date.now();
@@ -1263,6 +1279,8 @@
 
     let sawLoading = false;
     let empty = 0;
+    const answers = staleList !== undefined && isPrompt(el);
+    const staleRow = answers ? currentOptions(el)[0] : null;
     try {
       while (true) {
         if (done && done()) return [];
@@ -1271,13 +1289,16 @@
         const opts = currentOptions(el);
         const elapsed = Date.now() - start;
         const key = optionsKey(opts);
-        const fresh = previous == null || key !== previous;
+        // The same names drawn anew are this search's answer too.
+        const fresh = previous == null || key !== previous || (!!staleRow && opts.length > 0 && opts[0] !== staleRow);
         // If an open menu still holds its pre-query options, give debounced remote searches (e.g. iCIMS 500ms keyup)
         // up to 900ms before bailing, while keeping 350ms fast-bail for empty/unopened lists.
         const awaitingDebounce = previous != null && opts.length > 0 && !fresh;
-        const noSpinnerBail = Math.min(timeout, Math.max(awaitingDebounce ? 900 : 350, minNoSpinnerWait || 0));
-        const loadingBail = Math.max(timeout, 900);
-        const loadingCap = Math.max(timeout * 2, 1400);
+        const noSpinnerBail = answers
+          ? PROMPT_WAIT
+          : Math.min(timeout, Math.max(awaitingDebounce ? 900 : 350, minNoSpinnerWait || 0));
+        const loadingBail = answers ? PROMPT_WAIT : Math.max(timeout, 900);
+        const loadingCap = answers ? PROMPT_BUSY_WAIT : Math.max(timeout * 2, 1400);
 
         // Options present, fresh, and no spinner: confirm after 1 rAF (~16ms).
         if (opts.length && fresh && !loading) {
@@ -1292,7 +1313,7 @@
         // An empty menu that replaced staleList and stopped loading ("No Items.") won't fill up later.
         if (!opts.length && !loading && staleList !== undefined) {
           const list = listboxFor(el);
-          if (list && list !== staleList && ++empty >= 2) return opts;
+          if (list && (list !== staleList || (answers && sawLoading)) && ++empty >= 2) return opts;
         }
 
         if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) return opts;
@@ -1427,6 +1448,8 @@
       q = String(q || '').trim();
       if (q && !out.some((x) => x.toLowerCase() === q.toLowerCase())) out.push(q);
     };
+    // A school: its full name, then what tells it apart. Every search asks the server, and more of them find no more.
+    if (v.kind === 'school') return { full: M().schoolQueries(v.text), narrow: null };
     if (v.kind === 'list') (v.items || []).slice(0, 3).forEach(add);
     add(v.search);
     add(v.text.length <= 60 ? v.text : '');
@@ -1462,27 +1485,36 @@
     if (have.length >= 3 && have !== JTF.util.normalize(typed || '') && (want.includes(have) || have.includes(want)))
       return true;
     if (chipsOf(el).some((c) => JTF.util.normalize(dom().textOf(c)).includes(want))) return true;
+    // A listbox that is its own button (Google Forms) holds every option's text: the one it marks is the pick.
+    const rows = el.getAttribute('role') === 'listbox' ? Array.from(el.querySelectorAll(OPTION_ROLES)) : [];
+    if (rows.some((o) => o.getAttribute('aria-selected') === 'true'))
+      return rows.some(
+        (o) => o.getAttribute('aria-selected') === 'true' && JTF.util.normalize(dom().textOf(o)).includes(want),
+      );
     const own = el.localName === 'input' ? JTF.util.normalize(besideText(el)) : JTF.util.normalize(dom().textOf(el));
     return !!own && own.includes(want);
   }
 
   const ACTIVE_ROW =
     /\b(active|highlight(ed)?|focus(ed)?|hover(ed)?|selected|current)\b|--(active|focused|highlighted)/i;
+  /** Is `option` the row the keyboard is on: the one the widget names (aria-activedescendant), else the one marked so? */
   function isActiveRow(el, option) {
     const id = el.getAttribute('aria-activedescendant');
-    if (id && option.id === id) return true;
+    if (id) return option.id === id;
     for (let n = option, i = 0; n && i < 3; n = n.parentElement, i++) {
       if (n.getAttribute('aria-selected') === 'true' || ACTIVE_ROW.test(String(n.className || ''))) return true;
     }
     return false;
   }
 
-  /** Walk the highlight down with ArrowDown until `option` is the active row, then press Enter. */
+  /**
+   * Walk the highlight down with ArrowDown until `option` is the active row, then press Enter: false, and no Enter, when
+   * the list never shows that row as the active one (Enter would take whichever it is on).
+   */
   async function chooseByKeyboard(el, option) {
-    if (submits(el)) return;
+    if (submits(el)) return false;
     const list = currentOptions(el);
-    const idx = list.indexOf(option);
-    if (idx < 0) return;
+    if (!list.includes(option)) return false;
     const doc = el.ownerDocument;
     const lb = listboxFor(el);
     // For non-<input> comboboxes/listboxes (buttons, divs), keys may need to go to whichever of el or lb holds focus.
@@ -1491,18 +1523,15 @@
     if (typeof target.focus === 'function') target.focus({ preventScroll: true });
     key(target, 'ArrowDown');
     await sleep(25);
-    if (!list.some((o) => isActiveRow(target, o) || isActiveRow(el, o))) {
-      // No visible highlight to follow: the first press lands on the first row.
-      for (let i = 0; i < idx; i++) key(target, 'ArrowDown');
-    } else {
-      for (let i = 0; i < list.length && !isActiveRow(target, option) && !isActiveRow(el, option); i++) {
-        key(target, 'ArrowDown');
-        await sleep(15);
-      }
+    const on = () => isActiveRow(target, option) || isActiveRow(el, option);
+    for (let i = 0; i < list.length && !on(); i++) {
+      key(target, 'ArrowDown');
+      await sleep(15);
     }
     await sleep(15);
+    if (!on()) return false;
     key(target, 'Enter');
-    await sleep(30);
+    return true;
   }
 
   /**
@@ -1539,7 +1568,7 @@
    * spaces: where a pick shows as a chip or tag. Downshift's multiple-selection recipe draws plain <span>s before its
    * input; Element Plus shows the choice (or a tag per choice) beside an input that stays empty.
    */
-  function boxText(el) {
+  function boxOf(el) {
     let box = el;
     const body = el.ownerDocument && (el.ownerDocument.body || el.ownerDocument.documentElement);
     for (let a = dom().parentOf(el), i = 0; a && i < 5 && a !== body; a = dom().parentOf(a), i++) {
@@ -1549,9 +1578,24 @@
       if (others.some((c) => !own(c))) break;
       box = a;
     }
+    return box;
+  }
+  function boxText(el) {
     const lb = listboxFor(el);
     const menu = (n) => n === lb || n.matches('[role="listbox"], [role="option"]');
-    return ' ' + JTF.util.normalize(dom().textOf(box, menu)) + ' ';
+    return ' ' + JTF.util.normalize(dom().textOf(boxOf(el), menu)) + ' ';
+  }
+
+  /**
+   * All a dropdown says of what it holds: its box's text and chips, its own value (what was typed to search it, once
+   * cleared, is no news), the name or title of a button that shows a flag, and the hidden inputs it keeps for the form.
+   */
+  function shownState(el, typed) {
+    const kept = boxOf(el).querySelectorAll('input[type="hidden"], input[aria-hidden="true"]');
+    const own = el.localName === 'input' ? el.value || typed : '';
+    const chips = chipsOf(el).map((c) => dom().textOf(c));
+    const named = [el.getAttribute('aria-label'), el.title];
+    return [boxText(el), own, ...named, ...chips, ...Array.from(kept, (i) => i.value)].join('|');
   }
 
   /** Does `text` show in the box (`after`) more often than it did (`before`): a new chip for it? */
@@ -1576,89 +1620,164 @@
   const takesSeveral = new WeakSet();
 
   /**
-   * Where a mouse pressing `el` lands: what is on top at its middle, when that is inside it. A click only travels up
-   * from there: Workday's search results (role="option", menuItem) only hear the mouse go over them, and take the
-   * click in the promptLeafNode inside, which a click on the row itself never reaches.
+   * The row that says what `option` said when the list was read (`was`): itself, or the one drawn in its place. A list
+   * is drawn anew as the mouse goes over it, as it scrolls, or a moment after it shows (Workday's), and a click on the
+   * row read before reaches nothing.
    */
-  function underPointer(el) {
-    const r = el.getBoundingClientRect();
-    const root = el.getRootNode();
-    const hit =
-      typeof root.elementFromPoint === 'function'
-        ? root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-        : null;
-    return hit && el.contains(hit) ? hit : el;
+  function rowFor(el, option, was) {
+    const same = (o) => {
+      const now = describeOptions([o])[0];
+      return now.text === was.text && now.value === was.value;
+    };
+    if (enabledRow(option) && same(option)) return option;
+    const rows = currentOptions(el).filter(same);
+    return rows.length === 1 ? rows[0] : null;
   }
 
+  /**
+   * The radio or tick box a row has of its own, when it has just one: "the button to the left" of a school in Workday's
+   * search results. It is what a person presses, and on some lists the only thing in the row that takes a click.
+   */
+  function rowControl(row) {
+    const own = Array.from(
+      row.querySelectorAll('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]'),
+    ).filter((c) => !c.disabled && c.getAttribute('aria-disabled') !== 'true');
+    return own.length === 1 ? own[0] : null;
+  }
+
+  /**
+   * The innermost element holding all a row says. A click only travels up: Workday's search results (role="option",
+   * menuItem) only hear the mouse go over them, and take the click in the promptLeafNode inside, which a click on the row
+   * itself never reaches. Not whatever lies on top at the row's middle, which can be a cookie bar or nothing at all.
+   */
+  function rowHeart(row) {
+    const text = dom().textOf(row);
+    for (let at = row; ;) {
+      const next = text && Array.from(at.children).find((c) => dom().textOf(c) === text);
+      if (!next) return at;
+      at = next;
+    }
+  }
+
+  /** A row that opens rows of its own: a Workday category ("United Kingdom ›" over its schools), a submenu. */
+  const isBranch = (row) =>
+    row.matches('[aria-haspopup]:not([aria-haspopup="false"]), [aria-expanded="false"]') ||
+    !!row.querySelector('[data-uxi-multiselectlistitem-hassubitems="true"]');
+
+  /** Would a dropdown that took a pick say so: a prompt (its chip), a button with text on it, a box typed into? */
+  const saysPick = (el, typed, want) =>
+    isPrompt(el) ||
+    (el.localName === 'input'
+      ? !!typed && !want.includes(JTF.util.normalize(typed))
+      : !!JTF.util.normalize(dom().textOf(el)) && !want.includes(JTF.util.normalize(dom().textOf(el))));
+
+  /**
+   * Choose `option` in `el`'s open list, and say it is chosen only once the widget has taken it. The row's own radio or
+   * tick box is pressed when it has one, else the innermost element with its text; the next way only when that registered
+   * nothing; then the keyboard, for widgets that take nothing else. The row is found again by its text before each if
+   * the list was drawn anew, and one chosen already is left as it is. Returns the option's text, { text, kept } for one
+   * that joined others with nothing to know it by, { drilled } for a category that opened its own rows, or null.
+   */
   async function choose(el, option) {
     if (!option || !enabledRow(option)) return null;
+    const was = describeOptions([option])[0];
     const text = dom().textOf(option);
-    const snapshot = describeOptions([option])[0];
     const want = JTF.util.normalize(text);
+    const held = (c) => want && JTF.util.normalize(dom().textOf(c)) === want;
+    if (isTicked(option, el) || chipsOf(el).some(held)) return text;
     const typed = el.localName === 'input' ? el.value : '';
+    const native = dom().standsFor(el);
+    const seen = {
+      typed,
+      rows: optionsKey(currentOptions(el)),
+      box: boxText(el),
+      state: shownState(el, typed),
+      native,
+      picks: native ? nativePicks(native).map((t) => JTF.util.normalize(t)) : [],
+    };
     if (option.scrollIntoView) option.scrollIntoView({ block: 'nearest' });
-    const spot = underPointer(option);
     for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
       const Ctor = type.startsWith('pointer') ? PointerEvent : MouseEvent;
       const isEnter = type.endsWith('enter');
       // pointerenter/mouseenter never bubble per DOM spec (bubbling enter causes React/Floating-UI error #185 loops).
-      (isEnter ? option : spot).dispatchEvent(new Ctor(type, { bubbles: !isEnter, composed: !isEnter }));
+      const at = isEnter ? option : rowHeart(option);
+      at.dispatchEvent(new Ctor(type, { bubbles: !isEnter, composed: !isEnter }));
     }
-    const before = currentOptions(el);
-    const box = boxText(el);
-    const native = dom().standsFor(el);
-    const held = native ? nativePicks(native).map((t) => JTF.util.normalize(t)) : [];
-    // Virtualised menus can recycle the node as scrolling or hovering it changes the window.
-    const now = describeOptions([option])[0];
-    if (!enabledRow(option) || now.text !== snapshot.text || now.value !== snapshot.value) return null;
-    pointerClick(spot);
-    // Registered once the value shows, or the menu closes behind the click (zero-delay microtask check first, then
-    // escalating backoff 15ms -> 30ms -> 50ms). A category opening sub-options (Workday's "Social Media") says drilled.
-    for (const delay of FAST_WAIT) {
-      if (delay === 0) await sleep(0);
-      else await sleep(delay);
+    let row = null;
+    let pressed = null;
+    for (const way of [rowControl, rowHeart]) {
+      // Between two drawings of a list there may be no row at all.
+      for (let i = 0; i < 6 && !(row = rowFor(el, option, was)); i++) await sleep(30);
+      if (!row) return null;
+      const spot = way(row);
+      if (!spot || spot === pressed || !pointerClick(spot)) continue;
+      pressed = spot;
+      const took = await registered(el, { option: row, was, text, want, spot, ...seen });
+      if (took || !listboxFor(el)) return took;
+    }
+    // Some widgets (including non-<input> comboboxes) only take the keyboard: highlight the option, then press Enter.
+    // Never a prompt, whose Enter searches again.
+    row = isPrompt(el) ? null : rowFor(el, option, was);
+    if (!row || !(await chooseByKeyboard(el, row))) return null;
+    return registered(el, { option: row, was, text, want, spot: null, ...seen });
+  }
+
+  /**
+   * Wait for the widget to say it took a row just pressed: its chip, tick, text or hidden value, or the <select> it
+   * stands in for; a list that closed is no proof on its own. `seen` is what choose() knew before the press.
+   */
+  async function registered(el, seen) {
+    const { option, was, text, want, spot, typed, native } = seen;
+    const start = Date.now();
+    let ticked = false;
+    for (let i = 0; ; i++) {
+      await sleep(FAST_WAIT[i] ?? 50);
+      const list = listboxFor(el);
+      const row = rowFor(el, option, was);
       // The <select> a widget stands in for has the option: registered, whatever the widget shows (chosen's menu
       // stays in place, clipped, once closed).
-      if (native && nativeTook(native, text, held)) return text;
-      // A row that ticks its own box while the menu stays open for the next pick: a list that takes several, though
-      // its chip shows at once (Workday's Skills; its single-choice prompts have radios and close).
-      if (listboxFor(el) && option.querySelector('input[type="checkbox"]') && isTicked(option, el)) {
-        takesSeveral.add(el);
-        return text;
+      if (native && nativeTook(native, text, seen.picks)) return text;
+      const news = shownState(el, typed) !== seen.state;
+      if (list && row && isTicked(row, el)) {
+        // A row that ticks its own box while the menu stays open for the next pick: a list that takes several, though
+        // its chip shows at once (Workday's Skills; its single-choice prompts have radios and close). The box just
+        // pressed ticks itself, so something else has to show it too, or nothing else ever will.
+        const box = !!row.querySelector('input[type="checkbox"]');
+        ticked = true;
+        if (news || spot !== rowControl(row)) {
+          if (box) takesSeveral.add(el);
+          return text;
+        }
       }
       // A menu that stays open ticks the item itself (Teamtailor shows "a, b, c, +2" once there are more than three).
-      if (selectionShows(el, text, typed) || !listboxFor(el) || isTicked(option, el)) return text;
+      if (selectionShows(el, text, typed)) return text;
+      if (!list && (news || !saysPick(el, typed, want))) return text;
       // A chip beside the box while the menu stays open for the next pick, the row gone from it: a multi-select
       // (`kept`), though its list never said so.
-      if (chipAdded(box, boxText(el), text)) {
+      if (chipAdded(seen.box, boxText(el), text)) {
         keptPicks.set(el, [...(keptPicks.get(el) || []), text]);
         return { text, kept: true };
       }
       // Or the box shows the pick (a tag) while the menu stays open: Element Plus's multiple el-select, whose menu
       // doesn't say aria-multiselectable. A single choice's menu is closing by now; one still open takes several.
-      if (want && !box.includes(want) && boxText(el).includes(want)) {
+      if (want && !seen.box.includes(want) && boxText(el).includes(want)) {
         for (const w of FAST_WAIT) {
           if (!listboxFor(el)) break;
-          if (w === 0) await Promise.resolve();
-          else await sleep(w);
+          await sleep(w);
         }
         if (listboxFor(el)) takesSeveral.add(el);
         return text;
       }
+      // A category opening sub-options (Workday's "Social Media"): its own rows in the list's place, or below it.
       const now = currentOptions(el);
-      if (!option.isConnected && now.length && optionsKey(now) !== optionsKey(before)) return { drilled: true };
+      if (now.length && optionsKey(now) !== seen.rows && (row ? isBranch(row) : !option.isConnected))
+        return { drilled: true };
+      const wait = isPrompt(el) ? PROMPT_PICK_WAIT : list ? PICK_WAIT : CLOSED_PICK_WAIT;
+      if (Date.now() - start >= wait) break;
     }
-    // Some widgets (including non-<input> comboboxes) only take the keyboard: highlight the option, then press Enter.
-    if (option.isConnected && !submits(el)) {
-      await chooseByKeyboard(el, option);
-      for (const delay of [0, 15, 30, 50, 50]) {
-        if (delay === 0) await Promise.resolve();
-        else await sleep(delay);
-        if ((native && nativeTook(native, text, held)) || selectionShows(el, text, typed) || !listboxFor(el))
-          return text;
-      }
-    }
-    return null;
+    if (!ticked) return null;
+    if (isTicked(rowFor(el, option, was) || option, el)) takesSeveral.add(el);
+    return text;
   }
 
   /**
@@ -1717,30 +1836,41 @@
     return !isMenuOpen(el);
   }
 
+  /** Something a click does something to: a control, or a heading that folds its section ("Education ▾"). */
+  const PRESSABLE =
+    'a, button, input, select, textarea, label, summary, [onclick], [tabindex]:not([tabindex="-1"]), [aria-expanded], [aria-controls], [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="link"], [role="combobox"]';
+
   /**
-   * Pick a safe non-interactive element to receive an outside click that closes stubborn menus (Workable, Rippling,
-   * valueList, Workday Skills) without clicking any button/link/submit or dismissing a surrounding modal.
+   * The headings and paragraphs of the page (`scope`) an outside click could land on without pressing anything: none that
+   * is a control, is in one, or looks like one to the mouse (cursor: pointer).
    */
-  function neutralClickTarget(el, inModal) {
-    const doc = el.ownerDocument;
+  function quietSpots(el, scope) {
     const lb = listboxFor(el);
-    const scope = inModal || el.form || doc.body;
-    if (!scope) return null;
-    const safe = (n) =>
-      n &&
-      n !== el &&
-      !dom().containsAcross(n, el) &&
-      !dom().containsAcross(el, n) &&
-      (!lb || (!dom().containsAcross(lb, n) && !dom().containsAcross(n, lb))) &&
-      !submits(n) &&
-      !dom().closestAcross(
-        n,
-        'a, button, input, select, textarea, label, [role="button"], [role="option"], [role="menuitem"], [role="link"], [role="combobox"]',
-      );
-    for (const n of scope.querySelectorAll('h1, h2, h3, h4, h5, p, legend')) {
-      if (dom().isVisible(n) && safe(n)) return n;
+    const apart = (a, b) => !dom().containsAcross(a, b) && !dom().containsAcross(b, a);
+    return Array.from(scope.querySelectorAll('h1, h2, h3, h4, h5, p, legend')).filter(
+      (n) =>
+        apart(n, el) &&
+        (!lb || apart(n, lb)) &&
+        dom().isVisible(n) &&
+        !dom().closestAcross(n, PRESSABLE) &&
+        n.ownerDocument.defaultView.getComputedStyle(n).cursor !== 'pointer',
+    );
+  }
+
+  /**
+   * Click outside a menu that nothing else closes (Workable, Rippling, value lists, Workday's Skills), on nothing in
+   * particular: the page's body, which is all the widgets listen for, and its first quiet spot if that isn't enough. A
+   * form in a modal is clicked inside it, as its backdrop would close it all.
+   */
+  async function clickAway(el, inModal) {
+    const doc = el.ownerDocument;
+    if (!inModal) {
+      pointerClick(doc.body);
+      if (await waitClosed(el)) return;
     }
-    return inModal || doc.body;
+    const spot = quietSpots(el, inModal || el.form || doc.body)[0] || inModal;
+    if (spot) pointerClick(spot);
+    await waitClosed(el);
   }
 
   async function closeMenuOnce(el) {
@@ -1761,9 +1891,7 @@
           el.blur();
           focusOut(el);
         }
-        const target = neutralClickTarget(el, inModal);
-        if (target) pointerClick(target);
-        await waitClosed(el);
+        await clickAway(el, inModal);
       }
       return;
     }
@@ -1780,15 +1908,13 @@
     }
 
     // Still open (Workable's <input role="combobox">, Rippling's menuList, value lists, Workday Skills):
-    // blur typed inputs and click a safe neutral target outside the menu so outside-click listeners close it cleanly.
+    // blur typed inputs and click outside the menu, so the listeners for that close it.
     if (isMenuOpen(el)) {
       if (typed) {
         el.blur();
         focusOut(el);
       }
-      const target = neutralClickTarget(el, null);
-      if (target) pointerClick(target);
-      await waitClosed(el);
+      await clickAway(el, null);
     }
     await menuGone(el);
   }
@@ -1878,6 +2004,32 @@
   }
 
   /**
+   * Take back what a prompt picked that isn't yours, chip by chip with its own ×: a search for "Glasgow" whose only match
+   * is Glasgow Caledonian picks it unasked. Other chips stay.
+   */
+  async function dropChips(el, chips) {
+    for (const chip of chips) {
+      const text = dom().textOf(chip);
+      const off = chip.querySelector(
+        '[data-automation-id="DELETE_charm"], [aria-label^="Remove" i], [title^="Remove" i]',
+      );
+      if (off) pointerClick(off);
+      for (let i = 0; i < 20 && chipsOf(el).some((c) => dom().textOf(c) === text); i++) await sleep(25);
+    }
+  }
+
+  /**
+   * The category to open for `v` in a list of nothing but categories (isBranch): the country your school is in, or the
+   * only one there is. Its index in `opts`, or -1.
+   */
+  function branchFor(opts, v) {
+    if (!opts.length || !opts.every(isBranch)) return -1;
+    const row = opts.length > 1 && v.place ? JTF.fields.placeCountry(v.place) : null;
+    if (!row) return opts.length > 1 ? -1 : 0;
+    return M().matchOption(describeOptions(opts), JTF.fields.countryVal(row[2]));
+  }
+
+  /**
    * Pick one option for `v` in an open (or openable) dropdown, skipping options already chosen.
    * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open.
    */
@@ -1910,55 +2062,68 @@
     };
     // A virtual list (only the rows in view are in the page) with a search box is searched rather than read through
     // (Revolut's universities), and the option it offers for anything it lacks ("Other – not listed") waits until no
-    // search found yours.
+    // search found yours. So does a prompt's.
+    const prompt = isPrompt(el);
     const virtual = !searchable && !v.many ? virtualScroller(listboxFor(el), opts, el) : null;
-    const yours = virtual && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
+    const yours = (virtual || prompt) && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
     let idx = pick(yours);
     if (idx < 0 && virtual && !box) ({ opts, idx } = await findInVirtualList(el, virtual, v, already));
+    let picksItself = false;
+    /**
+     * Type `query` and wait for its results, leaving them in `opts` and yours in `idx`. Returns the choice a prompt made
+     * itself: Workday picks a search's only match ("United Kingdom" among its phone codes: the chip is there 0.4 s later
+     * and no list is ever shown), so a chip that wasn't there before the search, and is your answer. One that isn't is
+     * taken off again.
+     */
+    const search = async (query, value, minWait) => {
+      const enters = searchesOnEnter(el);
+      // Not yet this search's answer: the results an earlier one left open (Workday's Skills keeps its list open
+      // after each pick, until the next search replaces it).
+      const before = optionsKey(opts.length ? opts : currentOptions(el));
+      const shown = enters ? listboxFor(el) : undefined;
+      const held = chipsOf(el).map((c) => dom().textOf(c));
+      const added = () => (enters ? chipsOf(el).filter((c) => !held.includes(dom().textOf(c))) : []);
+      const isYours = (c) => M().matchOption([{ text: dom().textOf(c), value: '' }], value) === 0;
+      const ask = async () => {
+        if (dom().deepActiveElement(box.ownerDocument) !== box) box.focus({ preventScroll: true });
+        typeQuery(box, query);
+        if (enters) key(el, 'Enter');
+        opts = await waitForOptions(el, SEARCH_WAIT, before, shown, enters ? () => added().length > 0 : null, minWait);
+        idx = pick(value);
+        const chips = added();
+        picksItself = chips.length > 0;
+        const mine = chips.find(isYours);
+        const text = mine ? dom().textOf(mine) : null;
+        await dropChips(el, mine ? [] : chips);
+        return text;
+      };
+      let took = await ask();
+      // If another widget's delayed timer stole focus and cleared our query mid-search, reclaim focus and retry once.
+      const lost = !box.value && dom().deepActiveElement(box.ownerDocument) !== box;
+      if (!took && !picksItself && idx < 0 && !listboxFor(el) && lost) took = await ask();
+      // Results that only have the rows in view in the page: yours may be further down, or a better one than the first.
+      const long = !took && (prompt || v.kind === 'school') ? virtualScroller(listboxFor(el), opts, el) : null;
+      if (long && !(idx >= 0 && JTF.util.normalize(dom().textOf(opts[idx])) === JTF.util.normalize(v.text)))
+        ({ opts, idx } = await findInVirtualList(el, long, value, already));
+      // Results under categories of their own: the one your school's country is in, or the only one there is.
+      if (!took && idx < 0) idx = branchFor(opts, value);
+      return took;
+    };
+    const itsOwn = (took) => ({ chosen: took, opts: [], multi, offered: true, listed: [] });
     // Statements and slots are judged against the whole list as it opened: typing would only hide some.
     if (idx < 0 && box && !v.many) {
       const { full, narrow } = searchQueries(v);
-      const queryMinWait = asyncSuggest ? 900 : 0;
       let sawAny = false;
       for (const query of narrow ? [...full, narrow] : full) {
         // A single word is a last resort: when the full spelling already listed options, they were all
         // judged above, and a vaguer query would only invite the wrong pick.
         if (query === narrow && sawAny) break;
-        // Not yet this search's answer: the results an earlier one left open (Workday's Skills keeps its list open
-        // after each pick, until the next search replaces it).
-        const before = optionsKey(opts.length ? opts : currentOptions(el));
-        const shown = searchesOnEnter(el) ? listboxFor(el) : undefined;
-        // Workday picks a search's only match itself ("United Kingdom" among its phone codes: the chip is there
-        // 0.4 s later and no list is ever shown): a chip that wasn't there before the search, and is your answer.
-        const held = chipsOf(el).map((c) => dom().textOf(c));
-        const itself = () =>
-          chipsOf(el)
-            .map((c) => dom().textOf(c))
-            .find((t) => t && !held.includes(t) && M().matchOption([{ text: t, value: '' }], yours) === 0);
-        if (dom().deepActiveElement(box.ownerDocument) !== box) box.focus({ preventScroll: true });
-        typeQuery(box, query);
-        if (searchesOnEnter(el)) key(el, 'Enter');
-        opts = await waitForOptions(el, SEARCH_WAIT, before, shown, searchesOnEnter(el) ? itself : null, queryMinWait);
-        // If another widget's delayed timer stole focus and cleared our query mid-search, reclaim focus and retry once.
-        if (pick(yours) < 0 && !box.value && dom().deepActiveElement(box.ownerDocument) !== box) {
-          box.focus({ preventScroll: true });
-          typeQuery(box, query);
-          if (searchesOnEnter(el)) key(el, 'Enter');
-          opts = await waitForOptions(
-            el,
-            SEARCH_WAIT,
-            before,
-            shown,
-            searchesOnEnter(el) ? itself : null,
-            queryMinWait,
-          );
-        }
-        const took = searchesOnEnter(el) ? itself() : null;
-        if (took) return { chosen: took, opts: [], multi, offered: true, listed: [] };
+        const took = await search(query, yours, asyncSuggest ? 900 : 0);
+        if (took) return itsOwn(took);
         if (opts.length) sawAny = true;
-        idx = pick(yours);
         if (idx >= 0) break;
-        if (!opts.length && !listboxFor(el) && !asyncSuggest) break; // no suggestions at all: not a dropdown
+        // No suggestions at all: not a dropdown.
+        if (!opts.length && !listboxFor(el) && !asyncSuggest && !picksItself) break;
       }
       // Searchable EEO comboboxes (Rippling, Pinpoint): typing "Decline to answer" filters out "Prefer not to say" /
       // "I do not wish to disclose". Clear the filter and match against unfiltered options (or decline stems).
@@ -1981,11 +2146,9 @@
       }
     }
     // Yours isn't in it: the option for that, searched for by its name ("Other").
-    for (const query of idx < 0 && yours !== v && box.isConnected ? v.fallback.slice(0, 2) : []) {
-      const before = optionsKey(opts.length ? opts : currentOptions(el));
-      typeQuery(box, query);
-      opts = await waitForOptions(el, SEARCH_WAIT, before);
-      idx = pick();
+    for (const query of idx < 0 && yours !== v && box.isConnected ? v.fallback.slice(0, prompt ? 1 : 2) : []) {
+      const took = await search(query, v);
+      if (took) return itsOwn(took);
       if (idx >= 0) break;
     }
     // `listed`: the options read when none was yours, for whoever answers the question next (see fillCombo).
@@ -2153,7 +2316,7 @@
         return enabledRow(row) && item.text === want.text && (want.value == null || item.value === want.value);
       };
       const matches = currentOptions(el).filter(same);
-      let target = matches.length === 1 ? matches[0] : null;
+      let target = matches.length === 1 ? matches[0] : matches.find((row) => row === want.el) || null;
       if (!matches.length && box) {
         const r = await findInVirtualList(el, box, { text: want.text, candidates: [] }, []);
         target = r.idx >= 0 && same(r.opts[r.idx]) ? r.opts[r.idx] : null;
@@ -2453,7 +2616,7 @@
           now.querySelectorAll(
             '.MuiPickersDay-root, button[role="gridcell"], [role="gridcell"] button, td.day:not(.old):not(.new), .air-datepicker-cell.-day-:not(.-other-month-)',
           ),
-        ).find((c) => +c.textContent.trim() === want.day);
+        ).find((c) => !c.matches('.MuiPickersDay-dayOutsideMonth') && +c.textContent.trim() === want.day);
     }
     if (cell && !cellOff(cell)) {
       pointerClick(cell);
@@ -3223,12 +3386,12 @@
   }
 
   /**
-   * Undo a dropdown pick with the widget's own clear (×) button, or each chip's remove button.
-   * Returns false when the widget offers no way to clear it.
+   * Undo a dropdown pick with the widget's own clear (×) button, or each chip's remove button; never the one of the
+   * dropdown beside it. Returns false when the widget offers no way to clear it.
    */
   function clearPicked(el) {
     let a = dom().parentOf(el);
-    for (let i = 0; a && i < 5; i++, a = dom().parentOf(a)) {
+    for (let i = 0; a && i < 5 && !holdsOthers(a, el); i++, a = dom().parentOf(a)) {
       const clear = a.querySelector(
         '[class*="clear-indicator"], [class*="clearIndicator"], [aria-label="Clear" i], [aria-label*="clear selection" i], [title="Clear" i], [title^="Remove all" i], [title*="clear selection" i]',
       );
