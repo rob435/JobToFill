@@ -106,10 +106,15 @@ function record() {
     }
     requestAnimationFrame(look);
   };
+  // The focus arriving, and the event a fill sends besides for a widget that listens for it, are one visit.
+  let focused = null;
   document.addEventListener('focusin', (ev) => {
     const el = ev.composedPath()[0];
+    if (el === focused) return;
+    focused = el;
     if (el && el.matches && el.matches(CONTROLS)) entry(el).focuses++;
   });
+  document.addEventListener('focusout', () => (focused = null));
   // The page itself, or a pane of the form, moving: not a menu's own list. `turns`: times it went back the way it came.
   let scrolls = 0;
   let turns = 0;
