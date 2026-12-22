@@ -769,11 +769,15 @@ api.runtime.onMessage.addListener((msg, sender) => {
   else if (msg.type === 'jtf:ai-progress' && msg.tabId === now.id) heard({ ai: msg.run }, msg.run.status);
 });
 
-/** A run's news: its line at once; the page read when the run is over, or was never read here (a fill from the popup). */
+/**
+ * A run's news: its line at once, with the list when the run is over (or “Nothing on this page needs you.” stands under
+ * “The form is gone” until the page is read again). The page is read then, or when it never was (a fill from the popup).
+ */
 function heard(news, state) {
   const first = !now.asked;
   Object.assign(now, news, { asked: true });
-  drawHead();
+  if (state === 'running') drawHead();
+  else draw();
   if (first || state !== 'running') refresh();
 }
 

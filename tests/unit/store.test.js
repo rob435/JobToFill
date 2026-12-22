@@ -521,9 +521,9 @@ test('store: the shortlist is changed under one lock, and never past its limit',
 
 const OLD_AI = { provider: 'openrouter', model: '', baseUrl: '', models: {}, fallback: true, backupKeys: true };
 /** The settings as an earlier version left them (`ai` has no `moved` yet), then as they read now. */
-async function upgraded(ai, more) {
+async function upgraded(ai, more, aiKeys = { openrouter: 'sk-or-1' }) {
   installChrome();
-  await chrome.storage.local.set({ settings: { revision: 2, ai: { ...OLD_AI, ...ai }, ...more } });
+  await chrome.storage.local.set({ aiKeys, settings: { revision: 2, ai: { ...OLD_AI, ...ai }, ...more } });
   return (await store.getSettings()).ai;
 }
 
@@ -594,6 +594,33 @@ test('store: every older Claude moves to the current one of its kind, and what i
   installChrome();
   await store.saveAiSettings({ provider: 'anthropic', model: 'claude-sonnet-5-5' });
   assert.equal((await store.getSettings()).ai.model, 'claude-sonnet-5-5', 'chosen on this version');
+});
+
+test('store: the AI starts on Claude, and whoever set another provider up stays on it', async () => {
+  installChrome();
+  assert.deepEqual([(await store.aiConfig()).provider, (await store.aiConfig()).model], ['anthropic', '']);
+  // An earlier version's OpenRouter, never set up: Claude, with nothing to say about a model that was never chosen.
+  const ai = await upgraded({}, {}, {});
+  assert.deepEqual([ai.provider, ai.model, ai.moved], ['anthropic', '', {}]);
+  // Chosen since, before the key is there: it stays chosen.
+  await store.saveAiSettings({ provider: 'openrouter' });
+  assert.equal((await store.getSettings()).ai.provider, 'openrouter');
+
+  const on = async (...args) => (await upgraded(...args)).provider;
+  assert.equal(await on({}), 'openrouter', 'it has a key');
+  assert.equal(await on({}, {}, { deepseek: 'sk-1' }), 'openrouter', 'a key for the stand-in');
+  assert.equal(await on({ model: 'deepseek/x' }, {}, {}), 'openrouter', 'a model was chosen');
+  assert.equal(await on({ provider: 'deepseek' }, {}, {}), 'deepseek');
+  assert.equal(
+    await on({ provider: 'custom', baseUrl: 'http://localhost:11434/v1' }, {}, {}),
+    'custom',
+    'needs no key',
+  );
+  // Older still: one key, and no word of a provider.
+  installChrome();
+  await chrome.storage.local.set({ aiKey: 'sk-or-old', settings: { revision: 2 } });
+  assert.deepEqual(await store.getAiKeys(), { openrouter: 'sk-or-old' });
+  assert.equal((await store.aiConfig()).provider, 'openrouter');
 });
 
 test('store: a choice left to the default follows it and says so; Discover’s model and old backups move too', async () => {

@@ -85,7 +85,7 @@
     // the models a new generation took the place of (moveModels), for Settings to say so. Settings saved without it
     // haven't been looked at yet. workspace: the ID of the one an Anthropic key for a whole organisation is used in.
     ai: {
-      provider: 'openrouter',
+      provider: 'anthropic',
       model: '',
       baseUrl: '',
       workspace: '',
@@ -255,7 +255,7 @@
   }
 
   async function loadAll() {
-    const data = await area().get(['profiles', 'profileOrder', 'settings']);
+    const data = await area().get(['profiles', 'profileOrder', 'settings', 'aiKeys', 'aiKey']);
     let profiles = record(data.profiles) ? data.profiles : {};
     let order = orderedIds(profiles, data.profileOrder);
     const settings = withDefaults(data.settings);
@@ -265,7 +265,7 @@
       settings.revision = 2;
       dirty = true;
     }
-    if (moveModels(data.settings, settings)) dirty = true;
+    if (moveModels(data.settings, settings, !!data.aiKey || Object.keys(data.aiKeys || {}).length > 0)) dirty = true;
     if (!order.length) {
       // Fixed id: several contexts (worker, popup, settings tab) may create the first profile at once.
       const p = JTF.fields.createProfile('My profile');
@@ -540,13 +540,16 @@
    * Moves each saved model that a newer one took the place of to that one, once: `saved`, the settings as stored,
    * changed in `settings`; true when it did anything. Every older Claude goes to the current one of its kind, however it
    * was chosen; a dated id ("claude-sonnet-5-5-20260901") was typed to stay put. What moved is noted in ai.moved, for the
-   * way back.
+   * way back. Somebody who never set the AI up (OpenRouter, the default before, with no model chosen and no key for
+   * anything: `keyed`) starts on Claude, the default now.
    */
-  function moveModels(saved, settings) {
-    if (!saved || !saved.ai || saved.ai.moved) return false;
-    const ai = aiSettings(settings);
+  function moveModels(saved, settings, keyed) {
+    if (!saved || (saved.ai && saved.ai.moved)) return false;
+    const ai = { ...aiSettings(settings), provider: (saved.ai && saved.ai.provider) || 'openrouter' };
     const models = Object.assign({}, ai.models);
-    if (models[ai.provider] == null) models[ai.provider] = ai.model || '';
+    const untouched = ai.provider === 'openrouter' && !keyed && !ai.model && !Object.values(models).some(Boolean);
+    if (untouched) ai.provider = DEFAULT_SETTINGS.ai.provider;
+    else if (models[ai.provider] == null) models[ai.provider] = ai.model || '';
     const discover = settings.discoverAi;
     const moved = {};
     const next = (provider, model) => NEXT_MODELS[provider]?.[model];
@@ -563,7 +566,7 @@
       moved.discover = { provider: discover.provider, from: discover.model, ...to };
       settings.discoverAi = { ...discover, model: to.to };
     }
-    settings.ai = { ...ai, models, model: models[ai.provider], moved };
+    settings.ai = { ...ai, models, model: models[ai.provider] || '', moved };
     return true;
   }
 

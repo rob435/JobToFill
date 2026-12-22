@@ -221,7 +221,7 @@ function renderSetup(onDone) {
     ...Object.entries(ai.PROVIDERS).map(([id, p]) => el('option', { value: id, textContent: p.label })),
   );
   const cfg = state.config;
-  provider.value = cfg.provider || 'openrouter';
+  provider.value = cfg.provider;
   $('#setup-base').value = cfg.baseUrl || '';
   const workspace = workspaceBox({ name: 'setup-workspace', value: state.settings.ai.workspace });
   $('#setup-workspace-field').replaceWith(workspace.field);

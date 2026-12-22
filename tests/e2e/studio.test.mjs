@@ -340,7 +340,8 @@ test('reading the pasted job fails: “Try again” reads that job, not the last
   await until(async () => !!(await s.letter()), null, null, 40000);
   assert.deepEqual([ai.count('analyse') > read, ai.count('letter') > wrote], [true, true]);
   assert.match(await s.letter(), /^Dear Globex Bank/);
-  assert.equal((await letters())[0].company, 'Globex Bank');
+  // (Kept a moment after it is shown.)
+  assert.ok(await until(async () => (await letters())[0].company === 'Globex Bank', null, null, 10000));
 });
 
 test('a text refused as no job description is refused again by “Try again”, and nothing is written from it', async () => {
