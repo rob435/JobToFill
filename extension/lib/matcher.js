@@ -1089,9 +1089,10 @@
 
   // Hearing from them again, by post or by advert: Pinpoint's "In order to contact you with future jobs that you may be
   // interested in…", Point72's "…to deliver advertisements or direct messages…", Mountain Warehouse's "…keep your data so
-  // that we can contact you with any future roles".
+  // that we can contact you with any future roles", Ashby's "Do you agree to allow BlockTech to contact you about job
+  // opportunities for up to 1 year?" under "Data Consent".
   const HEAR_AGAIN =
-    /\b(contact(ing)?|e ?mail(ing)?|messag(e|ing)|notify(ing)?|inform(ing)?|tell(ing)?|approach(ing)?) you (\w+ ){0,2}(with|about|regarding|for|of) (\w+ ){0,3}(future|other|new|similar|upcoming|suitable) (\w+ ){0,2}(jobs?|roles?|vacanc(y|ies)|opportunit(y|ies)|positions?|openings?|careers?|program(me)?s?|events?)\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
+    /\b(contact(ing)?|e ?mail(ing)?|messag(e|ing)|notify(ing)?|inform(ing)?|tell(ing)?|approach(ing)?) you (\w+ ){0,2}(with|about|regarding|for|of) (\w+ ){0,3}((future|other|new|similar|upcoming|suitable) (\w+ ){0,2}(jobs?|roles?|vacanc(y|ies)|opportunit(y|ies)|positions?|openings?|careers?|program(me)?s?|events?)|(job|career|employment|work) (opportunities|openings|vacancies))\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
   // …but not where they say they won't, nor of a box of its own ("…if you opt in below").
   const WONT = /\b(not|never|won t|without)( \w+){0,6} $/;
   const OTHER_BOX = /\bif you (opt in|(choose|decide) to|(also )?(tick|check|select) (the|that|another))\b/;

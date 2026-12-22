@@ -578,6 +578,12 @@ test('A consent whose own words are about hearing from them again is an opt-in, 
     globalThis.JTF.matcher.plan(descs, student()).results.map((r) => r.type),
     ['consent', 'optIn'],
   );
+  // BlockTech and Vitesse on Ashby: the sentence stands under "Data Consent".
+  const consent = (describedby) => agreed('Data Consent', 'radio', ['I agree', 'No, I do not agree'], { describedby });
+  const jobs = (who, long) => `Do you agree to allow ${who} to contact you about job opportunities for up to ${long}?`;
+  assert.equal(consent(jobs('BlockTech', '1 year')), 'optIn leave');
+  assert.equal(consent(jobs('Vitesse PSP', '2 years')), 'optIn leave');
+  assert.equal(consent('Do you agree that we may contact you about this job?'), 'I agree');
 });
 
 test('What reads as a declaration and isn’t yours to make as one is named for what it is', () => {
