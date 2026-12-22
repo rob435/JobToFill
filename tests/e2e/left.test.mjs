@@ -98,8 +98,7 @@ test('an upload taken the second time is counted as put right, a transcript you 
   assert.match(run.message, /Put right 1 field\b/);
   const why = left(run);
   // (Solomon Partners: "…saved in the file format (Last name, First name_School Transcript.pdf)" lists no file.)
-  const asks = 'Please provide an unofficial or official transcript saved in the file format (La…';
-  assert.equal(why[asks], 'your profile has no file for it: add one in Settings, or attach it here');
+  assert.equal(why['Transcript file'], 'your profile has no file for it: add one in Settings, or attach it here');
   assert.equal(why.Resume, undefined);
   await page.close();
 });

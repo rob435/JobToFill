@@ -2502,6 +2502,8 @@
         queue.push(...items.filter((it) => !chosen.some((c) => M().matchOption([{ text: c }], it) === 0)));
       }
       if (!multi && r.multi && v.many) multi = true;
+      // As many as the page asks for: Tudor's "Choose one of our office locations." under a list that takes several.
+      if (v.maxChoices && chosen.length >= v.maxChoices) break;
       // Every slot or statement that fits: ask again until none is left.
       if (multi && v.many && r.chosen && chosen.length < 40) queue.push(v);
       if (!multi) break;
@@ -4104,6 +4106,26 @@
   }
 
   /**
+   * A tick box as it is drawn: itself, or the box a see-through one lies over (Ant Design's). Null when all there is to
+   * see of it is its words.
+   */
+  function tickOf(el) {
+    const at = el.getBoundingClientRect();
+    if (at.width < 10 || at.height < 10 || !dom().inSight(el, { ignoreOpacity: true })) return null;
+    if (dom().isVisible(el)) return el;
+    const box = el.parentElement;
+    const r = box.getBoundingClientRect();
+    return dom().isVisible(box) && r.width < at.width + 8 && r.height < at.height + 8 ? box : null;
+  }
+
+  /** Are a tick box's words round it or on a line with it, not over it in a row of their own (Dayforce's "Not Completed")? */
+  function besideTick(words, tick) {
+    if (words.contains(tick)) return true;
+    const [w, t] = [words, tick].map((n) => n.getBoundingClientRect());
+    return Math.min(w.bottom, t.bottom) - Math.max(w.top, t.top) > 2;
+  }
+
+  /**
    * What a person sees of a field, for its outline: a dropdown's own box, not the bare input in it, which react-select
    * hides once an option is chosen (Greenhouse, Pinpoint) or leaves a few pixels wide beside the chips; a tick box's
    * words; the button or drop zone of a hidden upload. Null when nothing of it shows (a wrapper with no height would be
@@ -4114,12 +4136,16 @@
     const labels = Array.from(el.labels || []);
     if (el.type === 'radio' || el.type === 'checkbox') {
       const words = labels.find((l) => dom().textOf(l) && hasSize(l));
+      const tick = words ? tickOf(el) : null;
+      if (tick && !besideTick(words, tick)) return tick;
       return words || (dom().isVisible(el) ? el : wrappersOf(el).find(hasSize)) || labels[0] || el;
     }
     if (el.type === 'file') {
       if (hasSize(el)) return el;
       const around = wrappersOf(el);
-      return around.find(hasSize) || labels.find((l) => hasSize(l) && !holdsOthers(l, el)) || uploadButton(el) || null;
+      // (Its tile before the words over it: Squarepoint's "Resume*", then the drop zone, a label too.)
+      const drawn = [...labels.filter((l) => l.contains(el)), ...labels.filter((l) => !l.contains(el))];
+      return around.find(hasSize) || drawn.find((l) => hasSize(l) && !holdsOthers(l, el)) || uploadButton(el) || null;
     }
     // (chosen's search box draws one of its own, in a menu that is closed; select2's is a bare <textarea>.)
     const typed = el.localName === 'input' || el.localName === 'textarea';
@@ -4138,6 +4164,31 @@
     return drawn.some((n) => n && dom().isVisible(n));
   }
 
+  /**
+   * How far off a box its outline is drawn: `gap`, or less, down to inside it, where a box around it would cut the line off.
+   * Squarepoint's sections hide what stands out of them, with 1px to spare: a ticked option had a line over it and one under.
+   */
+  function offsetOf(target, width, gap) {
+    const at = target.getBoundingClientRect();
+    const { body, documentElement } = target.ownerDocument;
+    let room = width + gap;
+    for (let a = dom().parentOf(target); a && a !== body && a !== documentElement; a = dom().parentOf(a)) {
+      const { overflowX, overflowY } = getComputedStyle(a);
+      if ((overflowX === 'visible' && overflowY === 'visible') || dom().escapes(target, a)) continue;
+      const box = a.getBoundingClientRect();
+      // (What it scrolls to is on show too.)
+      const across = /^(auto|scroll)$/.test(overflowX);
+      const down = /^(auto|scroll)$/.test(overflowY);
+      const left = box.left + a.clientLeft - (across ? a.scrollLeft : 0);
+      const top = box.top + a.clientTop - (down ? a.scrollTop : 0);
+      if (overflowX !== 'visible')
+        room = Math.min(room, at.left - left, left + (across ? a.scrollWidth : a.clientWidth) - at.right);
+      if (overflowY !== 'visible')
+        room = Math.min(room, at.top - top, top + (down ? a.scrollHeight : a.clientHeight) - at.bottom);
+    }
+    return `${Math.max(-width, Math.floor(room + 0.1) - width)}px`;
+  }
+
   /** Draw an outline whatever the page says of its own: react-select's box has "outline: 0 !important" (Pinpoint's lists). */
   function outline(target, line, offset, priority = 'important') {
     target.style.setProperty('outline', line, priority);
@@ -4147,7 +4198,7 @@
   const COLOURS = { fill: HIGHLIGHT, ai: AI_HIGHLIGHT, check: CHECK_HIGHLIGHT };
   const hueOf = (how) => (how === 'check' ? 'check' : how === true || how === 'ai' ? 'ai' : 'fill');
 
-  function applyHighlightNow(el, how, target = highlightTarget(el)) {
+  function applyHighlightNow(el, how, target = highlightTarget(el), offset = target && offsetOf(target, 2, 1)) {
     if (!target || !target.style) return;
     const hue = hueOf(how);
     if (hue === 'check' && switchedOff(el)) return clearOff();
@@ -4157,7 +4208,7 @@
     if (lit) clearOne(lit.target);
     highlighted.push({ target, el, hue, outline: target.style.outline, offset: target.style.outlineOffset });
     target.setAttribute('data-jtf-hl', '1');
-    outline(target, `2px ${hue === 'ai' ? 'dashed' : 'solid'} ${COLOURS[hue]}`, '1px');
+    outline(target, `2px ${hue === 'ai' ? 'dashed' : 'solid'} ${COLOURS[hue]}`, offset);
     // Gone once the person goes into the box: never for a fill going back to it, which would only draw it again.
     const clear = (e) => {
       if (!e.isTrusted || (e.type === 'focus' && driving)) return;
@@ -4193,10 +4244,11 @@
         .map((item) => {
           const el = item && item.nodeType === 1 ? item : item && item.el;
           const how = item && item.nodeType !== 1 && item.how !== undefined ? item.how : on === true ? false : on;
-          return el ? { el, how, target: highlightTarget(el) } : null;
+          const target = el && highlightTarget(el);
+          return target ? { el, how, target, offset: offsetOf(target, 2, 1) } : null;
         })
         .filter(Boolean);
-      for (const { el, how, target } of resolved) applyHighlightNow(el, how, target);
+      for (const { el, how, target, offset } of resolved) applyHighlightNow(el, how, target, offset);
     };
     if (typeof requestAnimationFrame === 'function') {
       return new Promise((resolve) => {
@@ -4231,7 +4283,7 @@
       clearTimeout(was.over);
       flashing.set(target, was);
       target.setAttribute('data-jtf-hl', '1');
-      outline(target, `3px solid ${HIGHLIGHT}`, '2px');
+      outline(target, `3px solid ${HIGHLIGHT}`, offsetOf(target, 3, 2));
       target.style.boxShadow = '0 0 0 6px rgba(124, 92, 255, 0.25)';
       was.over = setTimeout(() => {
         flashing.delete(target);

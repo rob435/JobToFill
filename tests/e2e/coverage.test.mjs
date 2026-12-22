@@ -38,6 +38,7 @@ const NAMED = {
   'dayforce-upload.html': {
     jobPostingApplication_files_resume: '“Attachment:” doesn’t say what of; “Import Resume” above it does',
   },
+  'outlines.html': { resume: 'its drop zone is a label too: “Choose a file or drag and drop…” isn’t what it asks' },
 };
 
 let h;

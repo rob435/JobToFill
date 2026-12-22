@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Intern Software Developer – where an outline is drawn</title>
+    <style>
+      body { margin: 32px auto; width: 640px; font: 14px/1.5 system-ui, sans-serif; background: #fff; }
+      h2 { font-size: 20px; }
+      /* Squarepoint: a section folds, so what holds its fields hides whatever stands out of it, with 1px to spare. */
+      .fold { margin: 0 -1px; min-height: 0; overflow: hidden; }
+      .fields { display: flex; flex-direction: column; gap: 24px; padding: 16px 1px 1px; }
+      .group > label:first-child { display: block; margin-bottom: 8px; line-height: normal; }
+      .zone { position: relative; display: flex; height: 120px; flex-direction: column; align-items: center; justify-content: center;
+        gap: 12px; overflow: hidden; border-radius: 8px; border: 1px dashed #c4c4c4; box-sizing: border-box; cursor: pointer; }
+      .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border-width: 0; }
+      .options { display: flex; flex-direction: column; gap: 12px; }
+      .option { display: flex; align-items: center; gap: 12px; align-self: stretch; }
+      .option input { width: 20px; height: 20px; margin: 0; appearance: none; border: 1px solid #c4c4c4; border-radius: 4px; box-sizing: border-box; }
+      .option input:checked { background: #38a1e8; border-color: transparent; }
+      .control { width: 100%; height: 56px; padding: 12px 16px; border: 1px solid #c4c4c4; border-radius: 8px; box-sizing: border-box; background: #fff; }
+      /* Ant Design 5 (Dayforce), the label over its box. */
+      .ant-row { display: flex; flex-flow: row wrap; }
+      .ant-form-item-row { flex-direction: column; margin-bottom: 24px; }
+      .ant-form-item-label { flex-grow: 0; padding: 0 0 8px; overflow: hidden; white-space: nowrap; text-align: start; }
+      .ant-form-item-label > label { position: relative; display: inline-flex; align-items: center; max-width: 100%; }
+      .ant-input { width: 100%; box-sizing: border-box; padding: 4px 11px; border: 1px solid #d9d9d9; border-radius: 6px; }
+      .ant-checkbox-wrapper { display: inline-flex; align-items: baseline; cursor: pointer; }
+      .ant-checkbox-wrapper::after { display: inline-block; width: 0; overflow: hidden; content: '\a0'; }
+      .ant-checkbox { position: relative; top: 0.2em; line-height: 1; align-self: center; }
+      .ant-checkbox-input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; }
+      .ant-checkbox-inner { display: block; box-sizing: border-box; width: 16px; height: 16px; border: 1px solid #d9d9d9; border-radius: 4px; }
+      .ant-checkbox-input:checked + .ant-checkbox-inner { background: #1677ff; border-color: #1677ff; }
+    </style>
+  </head>
+  <body>
+    <form id="application" action="#">
+      <div role="group" aria-labelledby="g1">
+        <h2><span id="g1">Resume / CV<span aria-hidden="true">*</span></span></h2>
+        <div class="fold"><div class="fields">
+          <div class="group"><label id="resume-label" for="resume">Resume<span aria-hidden="true">*</span></label><label class="zone"><input id="resume" type="file" accept=".pdf,.doc,.docx" required class="sr-only" name="34669263"><span>Choose a file<span aria-hidden="true"> or drag and drop</span></span><span id="took">PDF, DOC or DOCX, up to 10MB in total</span></label></div>
+        </div></div>
+      </div>
+      <div role="group" aria-labelledby="g2">
+        <h2><span id="g2">Questions<span aria-hidden="true">*</span></span></h2>
+        <div class="fold"><div class="fields">
+          <div class="group"><label id="q1-label" for="q1">Preferred Squarepoint Office Location<span aria-hidden="true">*</span></label><div role="group" aria-labelledby="q1-label" class="options"><label class="option"><span><input type="checkbox" name="q1" value="Aarhus"></span>Aarhus</label><label class="option"><span><input type="checkbox" name="q1" value="London"></span>London</label></div></div>
+          <div class="group"><label for="q2">Do you require visa sponsorship to work in the UK?<span aria-hidden="true">*</span></label><select id="q2" class="control" required><option value="" disabled selected>Select an option</option><option>Yes</option><option>No</option></select></div>
+        </div></div>
+      </div>
+      <h2>Education</h2>
+      <div class="ant-form-item"><div class="ant-row ant-form-item-row"><div class="ant-col ant-form-item-label"><label for="jobPostingApplication_educationHistory_0_degreeName" class="ant-form-item-required" title="Degree">Degree</label></div><div class="ant-form-item-control"><input id="jobPostingApplication_educationHistory_0_degreeName" aria-required="true" class="ant-input" type="text"></div></div></div>
+      <div class="ant-form-item"><div class="ant-row ant-form-item-row"><div class="ant-col ant-form-item-label"><label for="jobPostingApplication_educationHistory_0_notCompleted" title="Not Completed">Not Completed</label></div><div class="ant-form-item-control"><label class="ant-checkbox-wrapper ant-checkbox-wrapper-in-form-item"><span class="ant-checkbox ant-wave-target"><input id="jobPostingApplication_educationHistory_0_notCompleted" class="ant-checkbox-input" type="checkbox"><span class="ant-checkbox-inner"></span></span></label></div></div></div>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      // Squarepoint's sections and Dayforce's education entry, as their style sheets draw them: each box that could be outlined
+      // at the edge of one that cuts off what stands out of it.
+      document.getElementById('resume').addEventListener('change', (e) => {
+        document.getElementById('took').textContent = e.target.files[0] ? `${e.target.files[0].name} (2.2 KB)` : '';
+      });
+    </script>
+  </body>
+</html>
