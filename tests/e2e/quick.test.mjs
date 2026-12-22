@@ -393,6 +393,38 @@ test('quick apply: a letter that still fails a check of its own goes in, what is
   }
 });
 
+test('quick apply: a letter’s doubt isn’t to be put right on a page that takes no letter, and is said where one goes in', async () => {
+  // Waterfall's form: “put that right before you send it” and “This page doesn’t ask for a cover letter” in one notice.
+  ai.fail.number = true;
+  const page = await h.open('letters/apply-full.html?job=R-1234&number=2');
+  await page.$$eval('#cover, #cover-text', (els) => els.forEach((el) => el.parentElement.remove()));
+  const doubt = /The letter gives 55,000, which isn’t in your material: put that right before you send it\./;
+  try {
+    const done = await quickApply(page);
+    assert.equal(done.state, 'done', done.message);
+    assert.equal(await fileName(page, '#resume'), 'ada_lovelace_cv_acme_capital.pdf');
+    assert.doesNotMatch(done.message, doubt);
+    const record = await h.bg(() => globalThis.JTF.store.getQuickApply());
+    assert.match(record.note, doubt, 'under Last quick apply, with the letter');
+
+    // The next step does ask for one: it goes in there, and what is doubted of it is said then, once.
+    await page.$eval('form', (form) =>
+      form.insertAdjacentHTML(
+        'beforeend',
+        '<div><label for="cover">Cover letter</label><input id="cover" type="file"></div>',
+      ),
+    );
+    const next = await h.fill(page);
+    assert.equal(await fileName(page, '#cover'), 'ada_lovelace_cover_letter_acme_capital.pdf');
+    assert.match(next.notes.join('\n'), doubt);
+    assert.doesNotMatch((await h.fill(page)).notes.join('\n'), doubt);
+  } finally {
+    ai.fail.number = false;
+    await closeStudios();
+    await page.close();
+  }
+});
+
 test('quick apply: an explicit application-wide ban stops AI writing and keeps the normal profile fill', async () => {
   const page = await h.open('letters/apply-full.html?job=R-1234&policy=1');
   await page.$eval('form', (form) => {

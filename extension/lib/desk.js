@@ -8,7 +8,8 @@
  *   own outcome: 'ready' | 'failed' | 'none'), reason (why one failed), usual (they chose their usual CV), inPlace (it
  *   was in its box when they asked for the tailored one), first (what the first fill did), boxes (a page of the
  *   application had their uploads), noJob (its description couldn't be found), ownWords (the employer rules AI out),
- *   posting ({ title, company, url, location }) and jobIds, found (where the description came from) }
+ *   posting ({ title, company, url, location }) and jobIds, found (where the description came from), note (what the
+ *   checks doubt in what was written), letterNote (its line about the letter), owes (that line, till a page takes one) }
  *   state: 'wanted' (Apply for me is on its way to the uploads), 'queued', 'running', 'done' or 'error'.
  *
  * Shared by the background, the popup and the tests. No browser or storage access.

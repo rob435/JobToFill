@@ -265,7 +265,11 @@
   const heldText = (field) => (JTF.fill.hasValue(field) ? JTF.fill.currentValue(field) : '');
 
   /** Every field on the page, and what the rules make of each. */
-  const scan = (profile, rest) => planFields(JTF.dom.collect(document, { rest }), profile);
+  function scan(profile, rest) {
+    const found = planFields(JTF.dom.collect(document, { rest }), profile);
+    found.fields.forEach((field, i) => field.kind === 'file' && noteUpload(field, found.results[i]));
+    return found;
+  }
 
   /** What the rules make of these fields, with what each list offered when it was opened. */
   function planFields(fields, profile) {
@@ -781,6 +785,7 @@
 
   // The uploads documents went into, and which ({ el, type, name }): some pages clear the box once they have the file.
   const sentInto = [];
+  const noteSent = (field, type, v) => sentInto.push({ el: field.el, type, name: v.document ? v.document.name : '' });
   /**
    * Was an upload given its document, though its box is empty again: one that reads your CV and clears itself, or is made
    * anew? By its own file or one of its type, never by any at all: with your CV in, "Please upload your most recent
@@ -788,6 +793,13 @@
    */
   const tookUp = (field, type) =>
     JTF.fill.timesSent(field.el) > 0 || sentInto.some((u) => u.type === type && !u.el.isConnected);
+
+  /** How often an upload was given the document it had last: by its box, or by those a page made anew (Teamtailor's). */
+  function timesGiven(field, type) {
+    const given = sentInto.filter((u) => u.el === field.el || (u.type === type && !u.el.isConnected));
+    const { name } = given[given.length - 1] || {};
+    return Math.max(JTF.fill.timesSent(field.el), given.filter((u) => u.name === name).length);
+  }
 
   // “Uploading…”, “Please wait while uploading”, “Wird hochgeladen…”. Not once it has failed (BambooHR's “Please try
   // uploading again”, of All Options; “Something went wrong uploading your file”), nor what a form says of uploads in
@@ -805,14 +817,73 @@
     return given && UPLOADING.test(JTF.dom.visibleText(uploadBox(field.el))) ? given.name : '';
   }
 
+  // Every upload a look at the page found, with what it stood in, inside out (el -> { field, r, around }): once it has
+  // a file, a page can take the box itself away.
+  const stood = new Map();
+  function noteUpload(field, r) {
+    const around = [];
+    const end = uploadBox(field.el).parentElement;
+    for (let a = field.el.parentElement; a && a !== end; a = a.parentElement) around.push(a);
+    stood.set(field.el, { field, r, around });
+    // (A page that draws its boxes anew at every turn: the last few are all that can be about.)
+    if (stood.size > 40) stood.delete(stood.keys().next().value);
+  }
+
+  /**
+   * The upload a field was, on a page that took its box away for the file it was given: Pinpoint leaves a chip
+   * (“ada_cv.pdf ×”), Greenhouse the file's name, after a bar with no word beside it while it is sent. { place, name,
+   * sending }, `place` what it stood in; null when nothing there says so (a step gone by, a box drawn anew).
+   */
+  function boxGone(field) {
+    const { around } = (!field.el.isConnected && stood.get(field.el)) || { around: [] };
+    const place = around.find((a) => a.isConnected);
+    // (Its own box still there, or a new one in its place: the page's to say what is in it.)
+    if (!place || place.querySelector('input:not([type="hidden"]), select, textarea')) return null;
+    const words = place.textContent || '';
+    const name = [...ourFiles, ...yourFiles].find((n) => shows(words, { name: n }));
+    if (name) return { place, name, sending: false };
+    const given = sentInto.filter((u) => u.el === field.el).pop();
+    const bar = given && Array.from(place.querySelectorAll('[role="progressbar"], progress')).some(JTF.dom.isVisible);
+    if (!bar && !(given && UPLOADING.test(JTF.dom.visibleText(place)))) return null;
+    return { place, name: given.name, sending: true };
+  }
+
+  /** The uploads whose boxes the page took away for their files: [{ field, r, place, name, sending }], each once. */
+  function boxesGone() {
+    const by = new Map();
+    for (const { field, r } of stood.values()) {
+      const gone = boxGone(field);
+      if (gone) by.set(gone.place, { field, r, ...gone });
+    }
+    return [...by.values()];
+  }
+
+  /** Outline the chip (“ada_cv.pdf ×”) a file JobToFill put in is shown as, where the page took its box away. */
+  function outlineChips(settings) {
+    for (const { place, name, sending } of boxesGone()) {
+      const [file] = sending || !ourFiles.has(name) ? [] : JTF.fill.takenFiles(place, [name]);
+      let chip = file && file.button;
+      while (chip && chip !== place && !shows(chip.textContent || '', { name })) chip = chip.parentElement;
+      if (chip && chip !== place) applyHighlights([chip], false, settings);
+    }
+  }
+
+  /** Is an upload still taking its document, by its box's words or by the bar where its box was? */
+  function stillSending(field, type) {
+    const gone = boxGone(field);
+    if (gone || !field.el.isConnected) return !!gone && gone.sending;
+    return !JTF.fill.hasValue(field) && !listing(field.el) && !!underWay(field, type);
+  }
+
   const UPLOADS_FOR = 10e3; // how long the check waits for them
   const waitedFor = new Set();
   /** Wait for the uploads still under way, once for each file. False when there was none to wait for. */
   async function uploadsIn({ fields, results }) {
     const names = () =>
-      fields
-        .map((f, i) => (f.kind === 'file' && f.el.isConnected ? underWay(f, (results[i] || {}).type) : ''))
-        .filter((name) => name && !waitedFor.has(name));
+      [
+        ...fields.map((f, i) => (f.kind === 'file' && f.el.isConnected ? underWay(f, (results[i] || {}).type) : '')),
+        ...boxesGone().map((gone) => gone.sending && gone.name),
+      ].filter((name) => name && !waitedFor.has(name));
     const first = names();
     const until = Date.now() + UPLOADS_FOR;
     while (names().length && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 200));
@@ -2051,11 +2122,12 @@
           report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
         if (res.status === 'filled') {
           report.filled++;
-          if (def && def.consent) report.ticked++;
+          // (William Grant's “I have read and agree to the Terms and Conditions” and “…the Privacy Policy”: one group.)
+          if (def && def.consent) report.ticked += boxesLit(res, field).length;
           if (field.kind === 'file') {
             uploaded = true;
             attached.add(r.type);
-            sentInto.push({ el: field.el, type: r.type, name: v.document ? v.document.name : '' });
+            noteSent(field, r.type, v);
             if (joined && v.document.joined) report.docs['file.coverLetter'] = 'filled';
             else if (joined) {
               notes.push('An upload here asks for your CV and cover letter in one file: only your CV is in it.');
@@ -2557,6 +2629,7 @@
         false,
         settings,
       );
+      outlineChips(settings);
 
       report.cascadeChanged = anyCascadeChanged;
       report.hasIframes = document.querySelectorAll('iframe').length > 0;
@@ -2758,6 +2831,8 @@
         field = fresh.fields[i];
         const again = await JTF.fill.apply(field, w.v, Object.assign({ overwrite: false }, opts));
         if (again.status !== 'filled') continue;
+        // (Teamtailor makes its box anew when an upload fails: given again here, it has had its two turns.)
+        if (field.kind === 'file') noteSent(field, fresh.results[i].type, w.v);
         state.leftBy.set(field.el, JTF.fill.currentValue(field));
         out.restored++;
         applyHighlights(boxesLit(again, field), false, settings);
@@ -3624,6 +3699,7 @@
           res = { status: 'filled', target: targets[0], targets };
       } else {
         res = await JTF.fill.apply(field, v, opts);
+        if (field.kind === 'file' && res.status === 'filled') noteSent(field, e.type, v);
         // Read back once: a page that undoes what a script sets gets it typed the next way.
         if (res.status === 'filled' && res.check) {
           await new Promise((resolve) => setTimeout(resolve, 150));
@@ -3800,28 +3876,62 @@
     'iu',
   );
 
+  // …or in the browser's own: Teamtailor's "TypeError: Failed to fetch" (Nordic Semiconductor, PKF Smith Cooper),
+  // "Network Error", "Request failed with status code 500".
+  const NOT_SENT =
+    /^(?:\w*error: ?)?(?:failed to fetch|load failed|network ?error\b.*|request failed with status code \d+)\.?$/i;
+
+  /**
+   * Is it in a place the page's own script calls an error's, out of sight until there is one: Teamtailor's
+   * data-…-target="errorMsg" (“File is too big (12MB). Max filesize: 10MB.”, “Server responded with 500 code.”)?
+   */
+  const inErrorSpot = (el) =>
+    [el, el.parentElement].some((n) =>
+      Array.from((n || {}).attributes || []).some((a) => /^data-.+-target$/.test(a.name) && /^error/i.test(a.value)),
+    );
+
+  /**
+   * What an upload is told by, where the page keeps its box apart: Jobvite's "Select" opens a popup at the end of the
+   * page, and what it says of the file stands under the button (HNI's "Could not upload file.").
+   */
+  const uploadPlace = (field) => JTF.dom.uploadOpener(field.el) || field.el;
+
   /** What the page says of files it couldn't take, wherever it says it: upload box -> its words. */
   function refusedFiles(fields) {
     const said = new Map();
     const uploads = fields.filter((f) => f.kind === 'file');
     if (!uploads.length) return said;
+    const boxes = uploads.map((f) => uploadBox(f.el));
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const text = n.data.trim();
       if (!text || text.length > 160 || text.includes('?')) continue;
       // ("Unable to upload your CV, please email it to us" says what to do if, not that it was.)
       if (/,[^.]*\b(e-?mail|send|contact|call|post)\b/i.test(text)) continue;
-      const again = TRY_AGAIN.test(text) && uploads.some((f) => uploadBox(f.el)?.contains(n));
+      const again =
+        boxes.some((b) => b && b.contains(n)) &&
+        (TRY_AGAIN.test(text) || NOT_SENT.test(text) || inErrorSpot(n.parentElement));
       if (!again && !(/upload/i.test(text) && NOT_TAKEN.test(U.normalize(text)))) continue;
       if (!JTF.dom.isVisible(n.parentElement)) continue;
       let box = n.parentElement;
-      while (box && !box.querySelector('input[type="file"]')) box = box.parentElement;
+      const holds = (f) => box.contains(uploadPlace(f));
+      while (box && !box.querySelector('input[type="file"]') && !uploads.some(holds)) box = box.parentElement;
       const named = uploads.filter((f) => shownFiles(f).some((name) => text.includes(name)));
-      const near = uploads.filter((f) => box && box.contains(f.el));
+      const near = uploads.filter((f) => box && holds(f));
       const [own, other] = named.length ? named : near;
       if (own && !other) said.set(own.el, U.cleanLabel(text, 160));
     }
     return said;
+  }
+
+  let refusals = null;
+  /** The same of the uploads last looked at, for the sheet: read once for all the rows it makes in one go. */
+  function turnedDown() {
+    if (!refusals) {
+      refusals = refusedFiles([...stood.values()].flatMap(({ field }) => (field.el.isConnected ? field : [])));
+      Promise.resolve().then(() => (refusals = null));
+    }
+    return refusals;
   }
 
   // "…and I do not agree to…": the other of two boxes, one of which is to be ticked.
@@ -3924,7 +4034,7 @@
         const box = field.kind === 'file' ? uploadBox(field.el) : null;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
         const empty = !JTF.fill.hasValue(field) && !(box && listing(field.el));
-        const sending = empty && !!box && !refused.has(field.el) && !!underWay(field, type);
+        const sending = empty && !!box && !refused.has(field.el) && stillSending(field, type);
         // (A hidden one emptied after its document went in took it, though it may not say so by name: only what the page
         // says of it counts then.)
         // (A star alone on “Address 2”, as Moorepay's form has on every label, asks nothing of an address with one line.)
@@ -3949,7 +4059,10 @@
           /^(edu\.school|exp\.company)$/.test(type || '') &&
           state.rowsMade.has(`${type.slice(0, 3)}.${r.index || 0}`) &&
           /^(nomatch|failed)$/.test((state.outcomes.get(field.el) || {}).state || '');
-        if (!said && !(required && empty) && !lost && !short && !apart && !half) continue;
+        // The CV's box, left for the one written for this job: the page asks for a CV, whether it stars it or not
+        // (Crédit Agricole's "Please upload a copy of your resume").
+        const held = empty && !said && !sending && field.kind === 'file' && (payload.held || []).includes(type);
+        if (!said && !(required && empty) && !lost && !short && !apart && !half && !held && !sending) continue;
         // One of the pair is all it takes, and the pair is said once.
         const pair = empty && eitherOf(field, fields);
         if (pair && (JTF.fill.hasValue(pair) || fields.indexOf(pair) < i)) continue;
@@ -3964,18 +4077,9 @@
               ? `The box kept nothing of “${U.cleanLabel(dropped, 60)}”: it may take only a number.`
               : '';
         const label = labelFor(field, r);
-        const asking = r && r.language ? label : askingIn(field, r);
         const item = {
           label,
-          // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”. An
-          // upload by what goes in it, not its button's "Choose a File", the file it couldn't take, nor the heading over it
-          // (RBC's "Upload options To make applying fast and easy, we don’t require a cover letter…", of a CV).
-          question:
-            def &&
-            def.file &&
-            (FILE_NAME.test(asking) || !NAMES_FILE.test(U.normalize(asking).replace(/^upload options.*/, '')))
-              ? def.label
-              : asking,
+          question: calledIn(field, r, def),
           kind: field.kind,
           type,
           required,
@@ -3987,6 +4091,11 @@
           why: lost || (apart ? 'apart' : short ? 'short' : pair ? 'either' : half && !required ? 'half' : ''),
         };
         if (apart) item.message = 'your CV without your letter';
+        // (Nothing for a fill to put in, and nothing the page said.)
+        if (held && !required && !item.why) {
+          items.push({ ...item, message: 'held', held });
+          continue;
+        }
         if (item.why) {
           items.push(item);
           continue;
@@ -4033,7 +4142,7 @@
         } else if (field.kind === 'file' || (def && def.file)) {
           // "Upload failed. Please try again." (Pinpoint): once more, then it is said.
           // (Crédit Agricole's page marks the box invalid, with no word of why.)
-          const unsent = empty && !!said && JTF.fill.timesSent(field.el) >= 2;
+          const unsent = empty && !!said && timesGiven(field, type) >= 2;
           item.fix = empty && def && !unsent && !sending ? 'fill' : 'yours';
           item.why = !empty ? 'upload' : sending ? 'sending' : unsent ? 'unsent' : def ? '' : 'attach';
         } else if (def && def.secret) {
@@ -4092,12 +4201,35 @@
       remember(history);
     }
     items.push(...foldedSections(rest, fields));
+    outlineChips(settings);
+    for (const { field, r, sending } of boxesGone()) if (sending) items.push(uploadGoing(field, r));
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
     const now = JTF.flow.standing({ fields, results, context });
     return {
       ...{ items, errors, rewrote, notes: [...state.standsStill, ...lacking()], ...now },
       ...{ veiled: underVeil(found, rest), undoable: state.history.length > 0 },
     };
+  }
+
+  /**
+   * What a field is called in the list of what is left. A language entry's "Reading", "Speaking" and "Writing" by their
+   * language: “How well you know French”. An upload by what goes in it, not its button's "Choose a File", the file it
+   * couldn't take, nor the heading over it (RBC's "Upload options To make applying fast and easy, we don’t require a cover
+   * letter…", of a CV); its question may say what to call the file (Solomon Partners' "…_School Transcript.pdf").
+   */
+  function calledIn(field, r, def) {
+    const asking = r && r.language ? labelFor(field, r) : askingIn(field, r);
+    const says = NAMES_FILE.test(U.normalize(asking).replace(/^upload options.*/, ''));
+    const holds = FILE_NAME.test(asking) && !SPEAKS_OF_FILE.test(asking);
+    return def && def.file && (holds || !says) ? def.label : asking;
+  }
+
+  /** An upload whose box the page took away and whose file it is still sending, as problems() lists it. */
+  function uploadGoing(field, r) {
+    const type = (r && r.type) || null;
+    const question = calledIn(field, r, type ? JTF.fields.DEFS[type] : null);
+    const at = { label: labelFor(field, r), question, kind: 'file', type, required: !!field.desc.required };
+    return { ...at, empty: true, value: '', message: 'required', fix: 'yours', why: 'sending' };
   }
 
   const HEADS = ':is(h1, h2, h3, h4, h5, h6, legend, button, [role="button"], [role="heading"])';
@@ -4152,15 +4284,18 @@
     if (type === 'securityCheck' || type === 'human') return 'human';
     if (type === 'referee') return 'referee';
     if (!def) return 'unknown';
-    if (KEPT_TYPES.test(type)) return 'kept';
+    const nomatch = (state.outcomes.get(field.el) || {}).state === 'nomatch';
+    // (Your profile does say whether a parent has a degree, and Markel's list wants to know which: no setting's doing.)
+    if (KEPT_TYPES.test(type)) return nomatch ? noMatch(type) : 'kept';
     if (GRADES.test(type)) {
       // "What Masters degree qualification were you awarded?" (Marshall Wace), of someone with none.
       const asks = U.normalize(JTF.matcher.questionText(field.desc));
-      if (!JTF.fields.uploadApplies('file.transcript', profile, asks)) return 'nodegree';
+      if (!JTF.fields.uploadApplies('file.transcript', profile, asks))
+        return JTF.dom.isRequired(field) ? 'degree' : 'nodegree';
       // A grade is never converted from one system to another (a 2:1 is no GPA).
       if ((profile.education || []).some((e) => !U.isBlank(e.gpa) || !U.isBlank(e.classification))) return 'grade';
     }
-    if ((state.outcomes.get(field.el) || {}).state === 'nomatch') return noMatch(type);
+    if (nomatch) return noMatch(type);
     // The profile's answer, were this a box that took anything.
     const open = { ...field.desc, kind: 'text', inputType: 'text', options: null, maxLength: 0 };
     if (!fieldValue({ ...field, kind: 'text', desc: open }, r, profile, context, payload)) return 'missing';
@@ -4188,6 +4323,9 @@
     const was = (state.outcomes.get(field.el) || {}).state;
     const lost = keeper.lost(field.el);
     if (lost) return lost;
+    if (field.kind === 'file' && stillSending(field, r && r.type)) return 'sending';
+    // Left for the one written for this job: a fill leaves it, whatever your profile has.
+    if (field.kind === 'file' && (payload.held || []).includes(r && r.type)) return payload.heldWhy;
     if (was === 'failed' || was === 'nomatch')
       return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : noMatch(r && r.type);
     return has ? '' : whyLeft(field, r, def, payload.profile, context, payload);
@@ -4744,6 +4882,7 @@
 
   /** The names of the files an upload shows: its own, else those its box lists once the page has taken them. */
   function shownFiles(field, type) {
+    if (!field.el.isConnected) return [(boxGone(field) || {}).name].filter(Boolean);
     const own = Array.from(field.el.files || [], (f) => f.name);
     if (own.length) return own;
     const text = uploadBox(field.el).textContent || '';
@@ -4786,10 +4925,14 @@
     place: jobLocation,
     value: fieldValue,
     label: labelFor,
-    said: complaintOf,
+    said: (field) => (field.kind === 'file' && turnedDown().get(field.el)) || complaintOf(field),
     mine: putInBy,
     why: whyEmpty,
     files: shownFiles,
+    sending: stillSending,
+    // An upload whose box the page took away for its file still has its row, where the box stood.
+    gone: boxesGone,
+    stand: (field) => (field.el.isConnected ? field.el : (boxGone(field) || {}).place || null),
     took: tookUp,
     secret: (field) => field.kind !== 'file' && isSensitiveControl(field.el),
     captcha: (el) => JTF.flow.inCaptcha(el),

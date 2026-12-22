@@ -133,7 +133,8 @@
       answers: [],
       mine: [],
     };
-    const rows = (step.rows || []).filter((r) => r.state === 'filled');
+    // (A file the page was still taking when it was left went with it, or the page would have said.)
+    const rows = (step.rows || []).filter((r) => r.state === 'filled' || r.why === 'sending');
     for (const row of rows) {
       if (/^(human|securityCheck|page|na)$/.test(row.type || '')) continue;
       if (neverKept(row)) {

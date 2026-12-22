@@ -6,6 +6,7 @@
 // Tests only use what both drivers share: page.goto/$eval/$$eval/focus/frames/reload/close.
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -362,6 +363,13 @@ export async function frameWith(page, urlPart, selector) {
     await sleep(100);
   }
   throw new Error(`No frame ${urlPart} with ${selector}`);
+}
+
+/** The groups the panel puts a page's rows in (panel/groups.js, a module without a page): groups(view, run, options). */
+export async function panelGroups(...args) {
+  createRequire(import.meta.url)('../../extension/lib/util.js');
+  const { groups } = await import('../../extension/panel/groups.js');
+  return groups(...args);
 }
 
 /** Poll `fn` (run in an extension page or the background) until it returns something truthy. */

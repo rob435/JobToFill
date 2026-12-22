@@ -501,7 +501,7 @@ function renderAi(run) {
           ),
         ),
       );
-    const left = (run.skipped || []).filter((x) => x.question);
+    const left = (run.skipped || []).filter((x) => x.question && !x.asIs);
     if (left.length)
       body.push(
         el(

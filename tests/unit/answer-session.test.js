@@ -17,7 +17,7 @@ const QUESTIONS = [
  * One round with a stand-in for Claude, each question asked in a call of its own, side by side (how the questions are
  * split and worded is answers.js's own business); → what the card was told.
  */
-async function round(job, options) {
+async function round(job, options, { questions = QUESTIONS, batch } = {}) {
   const reports = [];
   const tab = { id: job, url: `https://jobs.example/apply/${job}`, title: 'Analyst' };
   const { profile, settings } = await JTF.store.getActive();
@@ -37,21 +37,24 @@ async function round(job, options) {
   const { answerBatch } = JTF.answers;
   const fetch = claudeApi(() => 'Because Acme builds things people use every day.', options);
   JTF.ai.chat = (config, o) => chat(config, { ...o, fetch });
-  JTF.answers.answerBatch = async (ask, input, items) => ({
-    answers: await Promise.all(
-      items.map(async (it) => ({
-        id: it.id,
-        kind: 'text',
-        value: (await ask([{ role: 'user', content: it.question }], {})).text,
-        basis: 'the job',
-        warnings: [],
-      })),
-    ),
-    skipped: [],
-    calls: items.length,
-  });
+  JTF.answers.answerBatch = async (ask, input, items) =>
+    batch
+      ? batch(items)
+      : {
+          answers: await Promise.all(
+            items.map(async (it) => ({
+              id: it.id,
+              kind: 'text',
+              value: (await ask([{ role: 'user', content: it.question }], {})).text,
+              basis: 'the job',
+              warnings: [],
+            })),
+          ),
+          skipped: [],
+          calls: items.length,
+        };
   try {
-    const result = await session.answerRound(tab.id, QUESTIONS, {
+    const result = await session.answerRound(tab.id, questions, {
       profile,
       settings,
       config: { provider: 'anthropic', apiKey: 'sk-ant-test', model: 'claude-opus-5-6' },
@@ -61,6 +64,7 @@ async function round(job, options) {
       job: null,
       cost: 0,
     });
+    if (batch) return result;
     assert.equal(result.filled, 2);
     return reports;
   } finally {
@@ -84,4 +88,30 @@ test('answer session: a model that stood in is named to the card, with why', asy
   const { fallback } = (await round(2, { retention: false })).find((r) => r.fallback);
   assert.equal(fallback.to, 'Claude Sonnet 5.6');
   assert.match(fallback.reason, /30 days/);
+});
+
+test('answer session: a tick box alone the page doesn’t ask for is answered as it stands; the rest says what it is', async () => {
+  // Jane Street: “2 questions left for you.” of two optional boxes that were right to stay unticked.
+  const box = (id, question, more) => ({ id, frameId: 0, question, kind: 'checkbox', type: null, ...more });
+  const questions = [
+    box('a', 'I don’t have a school email.'),
+    box('b', 'I confirm I can travel.', { required: true }),
+    { id: 'c', frameId: 0, question: 'What else should we know?', kind: 'textarea', required: false },
+    { id: 'd', frameId: 0, question: 'Why us?', kind: 'textarea', required: true },
+  ];
+  const batch = (items) => ({
+    answers: [],
+    skipped: items.map((it) => ({ id: it.id, reason: 'left unticked' })),
+    calls: 1,
+  });
+  const { skipped } = await round(3, undefined, { questions, batch });
+  assert.deepEqual(
+    skipped.map((x) => [x.question, x.optional, x.asIs]),
+    [
+      ['I don’t have a school email.', true, true],
+      ['I confirm I can travel.', false, false],
+      ['What else should we know?', true, false],
+      ['Why us?', false, false],
+    ],
+  );
 });
