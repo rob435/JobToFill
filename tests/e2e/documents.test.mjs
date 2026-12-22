@@ -314,6 +314,42 @@ test('a CV that can’t be tailored leaves its box to you, with the letter in: �
   assert.deepEqual((await h.handler('jtf:desk', page)).actions, []);
 });
 
+test('one upload for the letter and the CV together gets one PDF, the letter first', async () => {
+  // Agentis Capital: only the CV went in, and the page was said to have everything it asks for.
+  const page = await application('letters/combined.html?job=R-1234');
+  const inBox = async () => {
+    const [name, url] = await page.$eval('#docs', async (el) => {
+      const f = el.files[0];
+      if (!f) return ['', ''];
+      const read = new FileReader();
+      await new Promise((resolve) => ((read.onload = resolve), read.readAsDataURL(f)));
+      return [f.name, read.result];
+    });
+    const text = url && (await h.bg(async (u) => (await globalThis.JTF.doctext.fromDataUrl(u)).text, url));
+    return { name, text };
+  };
+  // No letter to put in it yet: the CV alone, which is said, and is no page with everything it asks for.
+  const filled = await h.handler('jtf:fill', page, { check: true });
+  assert.equal((await inBox()).name, USUAL);
+  assert.match(filled.notes.join(' '), /asks for your CV and cover letter in one file: only your CV is in it/);
+  const run = await runEnds(page);
+  assert.match(run.message, /^Left for you: “Please attach a copy of your cover letter and resume/);
+  assert.match(run.left[0].why, /cover letter in the same file, and only your CV is in it/);
+
+  // Written for the job, the two take its place.
+  const done = await quickApply(page);
+  assert.equal(done.state, 'done', done.message);
+  assert.equal((await runEnds(page)).message, 'Everything the page asks for is in.');
+  const both = await inBox();
+  assert.equal(both.name, 'ada_lovelace_cover_letter_and_cv_acme_capital.pdf');
+  assert.match(both.text, /^Ada Lovelace[\s\S]*Dear Acme Capital Recruitment Team,[\s\S]*Analytical Engines Inc/);
+  await says(page, /cover letter, tailored CV and your details are in/);
+  // A Fill afterwards leaves them as they are.
+  const again = await h.fill(page);
+  assert.equal((await inBox()).name, both.name);
+  assert.doesNotMatch(again.notes.join(' '), /in one file/);
+});
+
 test('“Attach my usual CV” puts it in, once you say so, on the later steps too', async () => {
   ai.rules.all = { status: 401, message: 'No auth credentials found' };
   const page = await application('letters/apply-full.html?job=R-1234');
@@ -598,7 +634,8 @@ test('a page with a privacy notice for a job description: nothing is written fro
   const done = await quickApply(page);
   assert.equal(done.state, 'error', JSON.stringify(done, null, 1));
   assert.equal(ai.calls.length, asked, 'nothing was sent to the AI');
-  const card = await says(page, /couldn’t find this job’s description, so it wrote nothing rather than guess/);
+  const card = await says(page, /couldn’t find this job’s description, and it doesn’t guess at one/);
+  assert.match(card.message, /^Your details are in \(3 fields\)\.\nJobToFill couldn’t write your cover letter/);
   assert.deepEqual(card.actions, ['Paste the description', 'Try again', 'Attach my usual CV']);
   assert.deepEqual(await files(page, '#resume'), []);
   assert.equal((await h.handler('jtf:find-job', page)).found.quality, 'none');
@@ -623,6 +660,63 @@ test('a page with a privacy notice for a job description: nothing is written fro
     /measure the risk of/,
   );
   assert.deepEqual(await files(page, '#resume'), [TAILORED]);
+});
+
+test('no letter, but the rest is in: what is left is said by name, then why there is no letter', async () => {
+  // Thackray Williams' Microsoft Form: nowhere to put a CV or a letter, and nothing about the job. It said "Quick apply
+  // stopped: … it wrote nothing", with twelve answers in and three required ones still empty, never named.
+  const page = await application('letters/questions-apply.html');
+  await quickApply(page);
+  const first = await says(
+    page,
+    /^Your details are in \(3 fields\)\.\nNo cover letter was written: this page has no box/,
+  );
+  assert.deepEqual(first.actions, [], 'nothing to choose');
+  assert.equal((await desk(page)).state, 'done');
+  const run = await runEnds(page);
+  assert.equal(run.kind, 'quick');
+  assert.deepEqual(
+    run.left.map((x) => x.question),
+    ['Any additional information you would like to add'],
+    JSON.stringify(run, null, 1),
+  );
+  const last = (await said(page)).at(-1).message;
+  assert.match(last, /^Your details are in \(3 fields\)\. .*Left for you: “Any additional information/);
+  assert.match(last, /\nNo cover letter was written: this page has no box for one, or for a CV/);
+  assert.doesNotMatch(JSON.stringify(await said(page)), /stopped|couldn’t write/);
+  const { text, actions, bad } = await h.handler('jtf:desk', page);
+  assert.match(text, /^Your details are in \(3 fields\)\. No cover letter was written: this page has no box for one/);
+  assert.deepEqual([actions, bad], [[], false]);
+});
+
+test('an employer that rules out AI: your details and usual CV go in, and the questions left are named', async () => {
+  // Talos Trading: stopped by design, with the two essays, the GPA and the rest still to answer, none of them named.
+  const page = await application('letters/questions-apply.html?own=1');
+  const asked = ai.calls.length;
+  await quickApply(page);
+  const run = await runEnds(page);
+  assert.equal(ai.calls.length, asked, 'nothing was sent to the AI');
+  assert.deepEqual(await files(page, '#resume'), [USUAL]);
+  assert.deepEqual(
+    run.left.map((x) => x.question),
+    ['Why do you want to train with us?', 'Any additional information you would like to add'],
+  );
+  assert.ok(
+    run.left.every((x) => /application without AI/.test(x.why)),
+    JSON.stringify(run.left),
+  );
+  const last = (await said(page)).at(-1).message;
+  assert.match(last, /^Your details are in \(3 fields\)\. Left for you: “Why do you want to train with us\?” and “Any/);
+  assert.match(
+    last,
+    /\nThe employer asks you to complete this application without AI: JobToFill wrote no cover letter/,
+  );
+  assert.match(last, /, and your usual CV is in\.$/);
+  const { text } = await h.handler('jtf:desk', page);
+  assert.match(
+    text,
+    /^Your details are in \(3 fields\)\. The employer asks you to complete this application without AI/,
+  );
 });
 
 test('the popup is told where the job was read and how whole it is, and it is read once', async () => {

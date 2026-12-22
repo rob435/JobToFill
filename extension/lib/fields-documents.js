@@ -71,7 +71,8 @@
 
   /**
    * Does your CV's upload, which takes one file, ask for the letter in it too? Agentis Capital's "Please attach a copy
-   * of your cover letter and resume in a single combined document": your CV goes in, and you are told what's missing.
+   * of your cover letter and resume in a single combined document": the two go in as one PDF (doctext.joinPdfs), or your
+   * CV by itself, and you are told what's missing.
    */
   function uploadLacksLetter(text, { multiple, separate }) {
     return (

@@ -10,6 +10,7 @@
  * editor that "Add" opened (Workable's), and (Settings › "Move through multi-step applications for me") a step's own
  * "Next" or "Save and Continue", never anything that sends it; and when a cookie banner covers one of those, the
  * banner's own "Decline all" (declinesCookies()), never its "Accept".
+ * Also here: whether a form is one to write to the firm with rather than to apply on (contactForm()).
  * Pure functions: used by the content scripts, the background and the unit tests. Texts are JTF.util.normalize()d
  * first.
  */
@@ -183,7 +184,43 @@
     return '';
   }
 
+  // A contact form's own box ("Message*", "Your enquiry", "How can we help?"), and the rest of what one asks: who you are,
+  // whom you write for, how to reach you and how you heard of the firm. By type, as the rules read each box.
+  const MESSAGE_BOX =
+    /^(your |the )?(message|enquir(y|ies)|inquir(y|ies)|quer(y|ies)|comments?|questions?)( (here|details|to us|text|body|(and|or) (comments?|questions?|quer(y|ies)|suggestions?)))?$|\bhow (can|may) (we|our team) help\b|\bwhat can we help\b|\b(nature|details|reason) (of|for) (your )?(enquiry|inquiry|query|message|contact(ing)?)\b|^(tell us|let us know)( more)? (about your (enquiry|inquiry)|how we can help)\b/;
+  const WHO_WRITES =
+    /^(name(\.|$)|email|phone|address\.|location$|pronouns$|exp\.(company|title)$|job\.(current(Company|Title)|referralSource)$|optIn$|page$|consent$|human$)/;
+  // What only an application asks about, or says of itself.
+  const OF_A_JOB =
+    /\b(jobs?|role|position|vacanc(y|ies)|intern(ship)?s?|graduates?|graduation|placement|trainee(ship)?|training contract|programme|program|degree|universit(y|ies)|school|salary|notice|start date|available|availability|visa|sponsor(ship)?|right to work|authori[sz]ed|skills?|experience|cv|resume|cover(ing)? letter|portfolio|linked ?in|github|qualifications?|a levels?|grades?)\b/;
+  const APPLIES =
+    /\b(apply|applying|application|applications|applicants?|candidates?|cv|resume|cover(ing)? letter|expressions? of interest|register(ing)? (your |an )?interest)\b/;
+
+  /**
+   * Is this a form to write to the firm with, not one to apply on: Cripps's "Contact us" (Title, names, Email, Phone,
+   * Company, About you, Message) on its trainee programme's page, Broadfield's enquiry frame, Leathes Prior's "get in
+   * touch with our recruitment team"? By what it asks: a box for a message and an address to answer it to, and nothing of
+   * the job, no upload, no question an application has. Any sign of one and it isn't said (Roxel's application is a name,
+   * an email, a "Message" and a CV; EPS's "Enquiry type" offers "Job Application"). `rows`: { type, kind, label,
+   * options }, one a box; `text`: the form's own words.
+   */
+  function contactForm(rows, text = '') {
+    const asks = rows.filter((r) => !/^(page|optIn|consent|human)$/.test(r.type || ''));
+    const message = asks.filter(
+      (r) => /^(textarea|editor)$/.test(r.kind) && !r.type && MESSAGE_BOX.test(norm(r.label)),
+    );
+    if (!message.length || !asks.some((r) => /^email/.test(r.type || '')) || APPLIES.test(norm(text))) return false;
+    const others = asks.filter((r) => !message.includes(r) && !WHO_WRITES.test(r.type || '-'));
+    const ofJob = (r) =>
+      !!r.type ||
+      /^(file|password)$/.test(r.kind) ||
+      OF_A_JOB.test(norm(r.label)) ||
+      (r.options || []).some((o) => APPLIES.test(norm(o)));
+    return others.length <= 3 && !others.some(ofJob);
+  }
+
   const accounts = {
+    contactForm,
     intent,
     stepIntent,
     submits,

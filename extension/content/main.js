@@ -660,14 +660,16 @@
 
   /* ----------------------------------------------------------------- fill */
 
-  async function documentValue(type, payload, cache) {
+  /** The document a type of upload takes, from the background. `joined`: the CV's wants the letter in the same file. */
+  async function documentValue(type, payload, cache, joined = false) {
     const which = JTF.fields.DEFS[type].file;
     if (!payload.docs || !payload.docs[which]) return null;
-    if (!(which in cache)) {
-      const res = await send({ type: 'jtf:document', which });
-      cache[which] = res && res.dataUrl ? res : null;
+    const key = joined ? 'joined' : which;
+    if (!(key in cache)) {
+      const res = await send({ type: 'jtf:document', which, joined });
+      cache[key] = res && res.dataUrl ? res : null;
     }
-    return cache[which] ? { text: cache[which].name, kind: 'file', document: cache[which], candidates: [] } : null;
+    return cache[key] ? { text: cache[key].name, kind: 'file', document: cache[key], candidates: [] } : null;
   }
 
   // A file the page lists as taken ("Ada_Lovelace_CV.pdf Successfully Uploaded!").
@@ -693,6 +695,8 @@
   // Names of the files you chose for a page's uploads yourself: never taken out of them. And of those JobToFill put in.
   const yourFiles = new Set();
   const ourFiles = new Set();
+  // The CVs put into an upload that asks for the letter in the same file, without it (see alone).
+  const cvsAlone = new Set();
 
   /** Is this document asked for anew, in place of what its box holds (Quick apply's letter and CV, one you attach)? */
   const putAnew = (payload, t) =>
@@ -700,11 +704,12 @@
 
   /**
    * The names of the documents that make way for this fill's own of type `t`: any JobToFill made or attached when it is
-   * asked for anew, else just your usual one, for the one written for this job.
+   * asked for anew, else just your usual one, for the one written for this job. `joined`: where your letter and CV go in
+   * one file, also either of them alone, but the file that goes in now.
    */
-  function stepsAside(payload, t) {
-    const names = putAnew(payload, t) ? (payload.ours || {})[t] : [(payload.usual || {})[t]];
-    return (names || []).filter((n) => n && !yourFiles.has(n));
+  function stepsAside(payload, t, joined = '') {
+    const names = joined || putAnew(payload, t) ? (payload.ours || {})[t] : (payload.usual || {})[t];
+    return [].concat(names || []).filter((n) => n !== joined && !yourFiles.has(n));
   }
 
   /** Does an upload's box list one of these files, beside what its file input holds itself? */
@@ -714,9 +719,20 @@
         !Array.from(el.files || []).some((f) => f.name === n) && shows(uploadBox(el).textContent || '', { name: n }),
     );
 
+  /** Does an upload that asks for your CV and letter in one file hold the CV alone, put there by JobToFill? */
+  function alone(field, r, results) {
+    if (!cvsAlone.size || !r) return false;
+    const types = new Set(results.map((x) => x && x.type).filter(Boolean));
+    if (!JTF.decide.lacksLetter(field.desc, r, types)) return false;
+    const held = Array.from(field.el.files || [], (f) => f.name);
+    const text = uploadBox(field.el).textContent || '';
+    return [...cvsAlone].some((name) => held.includes(name) || shows(text, { name }));
+  }
+
   /** Does a file box hold your usual document, put there by a fill before the one for this job was written? */
-  const givesWay = (el, t, payload) =>
-    !lastEdit.has(el) && stepsAside(payload, t).some((n) => Array.from(el.files || []).some((f) => f.name === n));
+  const givesWay = (el, t, payload, joined) =>
+    !lastEdit.has(el) &&
+    stepsAside(payload, t, joined).some((n) => Array.from(el.files || []).some((f) => f.name === n));
 
   /** What the uploads this fill leaves alone hold already, of the documents JobToFill puts in: { [type]: file name }. */
   function standing(payload) {
@@ -1338,6 +1354,9 @@
     const { fields, results, context } = currentScan;
     if (!payload.only) keeper.renew(currentScan);
     context.jobLocation = jobLocation(payload);
+    // A form to write to the firm with, on a page about its jobs (Cripps's "Contact us"): an everyday form, filled as one.
+    const contact = !payload.only && JTF.flow.contact(currentScan, payload);
+    if (contact) Object.assign(context, { jobContext: false, formKind: 'general' });
     const hosts = { applicationHosts: payload.applicationHosts };
     const page = JTF.flow.analyze({ fields, results, context }, hosts);
     aiScope({ fields, results, context }, page, settings);
@@ -1375,6 +1394,7 @@
       readyAt,
       jobContext: context.jobContext,
       formKind,
+      contact,
       // Open questions on a form that isn't a job's, for the AI with Settings › "Answer open questions on any form".
       anyForm: context.asking === 'any',
       cascadeChanged: false,
@@ -1417,8 +1437,8 @@
     const portalAttached = new Set();
     const leave = leaveWatch(attached);
     const extra = { secrets, consents: !!settings.consents || accountTerms };
-    const valueFor = async (field, r, def) => {
-      if (def && def.file) return documentValue(r.type, payload, docCache);
+    const valueFor = async (field, r, def, joined) => {
+      if (def && def.file) return documentValue(r.type, payload, docCache, joined);
       return JTF.fields.resolve(r.type, profile, JTF.decide.contextOf(field.desc, r, context, extra));
     };
 
@@ -1731,7 +1751,10 @@
           mark(field, r, d, null, label);
           return null;
         }
-        let v = d.action === 'upload' ? await valueFor(field, r, def) : d.value;
+        // Agentis Capital's "…cover letter and resume in a single combined document": the two as one file.
+        const joined = !!(def && def.file) && JTF.decide.lacksLetter(field.desc, r, uploadTypes);
+        if (joined) report.wantsLetter = true;
+        let v = d.action === 'upload' ? await valueFor(field, r, def, joined) : d.value;
         // Mirror the exact value placed in (or already present in) the primary field.
         if (primaryField) {
           const mirrored = placedValues.get(primaryField.el) || JTF.fill.currentValue(primaryField);
@@ -1818,7 +1841,7 @@
           (settings.overwrite && !state.yours.has(field.el)) ||
           payload.force ||
           (replace && replace.has(r.type)) ||
-          (field.kind === 'file' && givesWay(field.el, r.type, payload))
+          (field.kind === 'file' && givesWay(field.el, r.type, payload, joined && v.text))
         );
         let res;
         if (same) {
@@ -1846,8 +1869,11 @@
           if (field.kind === 'file') {
             uploaded = true;
             attached.add(r.type);
-            if (JTF.decide.lacksLetter(field.desc, r, uploadTypes))
+            if (joined && v.document.joined) report.docs['file.coverLetter'] = 'filled';
+            else if (joined) {
               notes.push('An upload here asks for your CV and cover letter in one file: only your CV is in it.');
+              cvsAlone.add(v.document.name);
+            }
             if (v.document) ourFiles.add(v.document.name);
           } else {
             const placed = JTF.fill.currentValue(field) || v.text;
@@ -3516,7 +3542,8 @@
         const said = complaintOf(field);
         // A box the page emptied and that can't be put back is said (each with why), though the page may not require it.
         const lost = empty && keeper.lost(field.el);
-        if (!said && !(required && empty) && !lost) continue;
+        const apart = field.kind === 'file' && !said && alone(field, r, results);
+        if (!said && !(required && empty) && !lost && !apart) continue;
         const type = (r && r.type) || null;
         const def = type ? JTF.fields.DEFS[type] : null;
         // Never a password's, a card's or a bank detail's: nothing below needs it.
@@ -3544,9 +3571,10 @@
           value,
           mine: !empty && putInByUs(field),
           fix: 'yours',
-          why: lost || '',
+          why: lost || (apart ? 'apart' : ''),
         };
-        if (lost) {
+        if (apart) item.message = 'your CV without your letter';
+        if (lost || apart) {
           items.push(item);
           continue;
         }
@@ -4350,7 +4378,10 @@
     /** Stop watching for the CAPTCHA or terms the flow waited on: the flow has ended (background.js endFlow). */
     accountStop: () => JTF.flow.stopWait(),
     // Whether this frame has a form to fill, before anything is written, asked or filled (nowhereIn).
-    hasForm: async (payload) => ({ form: await hasForm(await scanWhenDrawn(payload.profile), payload) }),
+    hasForm: async (payload) => {
+      const scanned = await scanWhenDrawn(payload.profile);
+      return { form: await hasForm(scanned, payload), contact: JTF.flow.contact(scanned, payload) };
+    },
     // A multi-step application's step (Settings › "Move through multi-step applications for me"): what stands
     // between it and its next, and its own "Next" clicked when nothing does.
     stepState: (payload) =>

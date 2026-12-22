@@ -161,6 +161,11 @@
         context.framePosting = framed.url;
       }
       for (const f of frames) if (f !== top && f.title && !context.title) context.title = f.title;
+      // (The board's form inside the employer's page names it where the page's address only guesses: "Qube Research &
+      // Technologies" on www.qube-rt.com, HNI's empty page around Jobvite.)
+      const named = (f) => f !== top && f.ats && f.ats.name && f.company && !f.companyGuessed && consistent(f.url);
+      const frame = !context.company || context.companyGuessed ? frames.find(named) : null;
+      if (frame) Object.assign(context, { company: frame.company, companyGuessed: false });
       context.frames = frames.map((f) => f.url).filter(Boolean);
       const here = application.pageUrl(context.url);
       // readTrail waits for the opener snapshot. Never import the opener's later browsing.
@@ -448,6 +453,9 @@
       }
       found.quality = found.posting ? jobpage.completeness(found.posting.description) : 'none';
       found.fits = fits(context, found);
+      // (The letter reads the posting alone: its employer is the one settled on.)
+      if (found.posting && found.fits)
+        found.posting = { ...found.posting, company: jobpage.employerOf(found.posting, context, found.hint) };
       if (noAi) Object.assign(found, { noAi, fits: true });
       return keep(tabId, here, current, { context, found, job: jobOf(context, found, here.tab.url) });
     }
@@ -499,7 +507,7 @@
       // A posting that says little comes with the employer's own pages and its postings for other offices.
       const more = posting && Array.isArray(found.extra) ? found.extra : [];
       return {
-        company: (posting && posting.company) || context.company || (hint && hint.company) || '',
+        company: jobpage.employerOf(posting, context, hint),
         title: (posting && posting.title) || (hint && hint.programme) || context.title || '',
         location: (posting && posting.location) || context.location || ((hint && hint.locations) || []).join(', '),
         url: (posting && posting.url) || url,

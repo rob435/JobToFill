@@ -6,8 +6,9 @@
  * A record: { id, tabId, url, also (where it carried on), profileId, state, message, at, startedAt, studioTabId,
  *   only ('cv' or 'letter': just that one), pilot (Apply for me asked for it), letterId, cv and letter (each document's
  *   own outcome: 'ready' | 'failed' | 'none'), reason (why one failed), usual (they chose their usual CV), inPlace (it
- *   was in its box when they asked for the tailored one), first (what the first fill did), posting ({ title, company,
- *   url, location }) and jobIds, found (where the description came from) }
+ *   was in its box when they asked for the tailored one), first (what the first fill did), boxes (a page of the
+ *   application had their uploads), noJob (its description couldn't be found), ownWords (the employer rules AI out),
+ *   posting ({ title, company, url, location }) and jobIds, found (where the description came from) }
  *   state: 'wanted' (Apply for me is on its way to the uploads), 'queued', 'running', 'done' or 'error'.
  *
  * Shared by the background, the popup and the tests. No browser or storage access.
@@ -103,6 +104,29 @@
 
   const capital = (s) => String(s).replace(/^./, (c) => c.toUpperCase());
 
+  /** What Quick apply's first fill put in, said before why there is no letter: "Your details are in (12 fields)." */
+  const detailsIn = ({ first } = {}) =>
+    first && first.filled ? `Your details are in (${first.filled} field${first.filled === 1 ? '' : 's'}).` : '';
+
+  /**
+   * Is there nothing to choose, though no document was written? The employer rules AI out, or the job's description
+   * couldn't be found and the form asks for neither (a TestGorilla form, Microsoft Forms): your details are what it
+   * wanted. A later step that has their uploads says why they are empty then. (Before an account is made, the application
+   * is still to come.)
+   */
+  function quiet(desk) {
+    if (!desk || desk.ownWords) return !!desk;
+    const form = desk.pilot || (desk.first && desk.first.detected && desk.first.kind !== 'account');
+    return !!(desk.noJob && !desk.boxes && form);
+  }
+
+  /** Why no letter or CV was written, where there is nothing to choose. */
+  function quietNote(desk, attached) {
+    if (!desk.ownWords)
+      return `No ${desk.only === 'cv' ? 'CV was tailored' : 'cover letter was written'}: this page has no box for ${desk.only ? 'one' : 'one, or for a CV'}, and JobToFill couldn’t find the job’s description.`;
+    return `${String(desk.reason).replace(/\.$/, '')}: JobToFill wrote no cover letter${attached ? ', and your usual CV is in' : ''}.`;
+  }
+
   /**
    * What to say when a document couldn't be written: which, why, and that its box is yours until you choose. `boxes`:
    * the page has the uploads (a job's own posting has none, nor a first step).
@@ -163,6 +187,9 @@
     LIMIT,
     STALE,
     ACTIONS,
+    detailsIn,
+    quiet,
+    quietNote,
     working,
     stale,
     holds,

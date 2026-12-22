@@ -108,6 +108,8 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 
 There is no application form on the page: only a search, filters, or a sign-up for job alerts, which JobToFill leaves alone. Open the job, press its _Apply_ button, then press the same JobToFill button on the form. If it is wrong about the page, right-click a box › _Insert from profile_ still fills that box.
 
+“The form on this page is for writing to the employer” means that its only form is a contact form (name, e-mail address, message). The application is behind the page's own _Apply_ link: the popup's button opens it where the page has one. _Fill_ still fills the contact form when you want to write to them.
+
 ## “The form is gone” or “the page couldn’t take the file”
 
 - **The form is gone.** The site took its form away after it was filled, often because an upload failed (“Sorry, an unknown error occurred”). Reload the page, then press the same button again.

@@ -422,12 +422,36 @@
     if (BESIDE.test(U.normalize(own))) return true;
     const part = closestAcrossShadow(f.el, 'form, [role="form"], section, aside, dialog, [role="dialog"]');
     const text = part && part !== document.body ? U.normalize(U.cleanLabel(part.textContent, 700)) : '';
+    // (Johnson Lambert's says only "Name", "Email Address" and "Submit": it goes to "/subscribe/".)
+    const goes = String((part && part.getAttribute('action')) || '').replace(/^\w+:\/\/[^/]+/, '');
     return (
       !!text &&
       text.length < 600 &&
       (!part.querySelector('input[type="file"]') || f.kind === 'file') &&
-      BESIDE.test(text)
+      (BESIDE.test(text) || /\b(subscribe|subscription|newsletter|mailing list)\b/.test(U.normalize(goes)))
     );
+  }
+
+  const BY_FORM =
+    /\b(apply|applying|application|cv)\b.{0,80}\b(form below|below form|this form)\b|\b(form below|this form)\b.{0,60}\bto apply\b|\bapply below\b/;
+  /** Is this frame's only form one to write to the firm with, never the application (accounts.contactForm)? */
+  function contact({ fields, results, context = {} }, opts) {
+    const hosts = (opts && opts.applicationHosts) || [];
+    if (hosts.includes(location.hostname) || APPLYING.test(location.pathname) || context.checkoutContext) return false;
+    if (JTF.fill.uploadTriggers(document).some((t) => !besideJobs(t))) return false;
+    const mine = fields.map((f, i) => ({ f, type: (results[i] && results[i].type) || '' }));
+    const inPage = mine.filter(({ f }) => !closestAcrossShadow(f.el, PAGE_CHROME));
+    const rows = inPage.map(({ f, type }) => ({
+      type,
+      kind: f.kind,
+      label: JTF.matcher.questionText(f.desc),
+      options: (f.desc.options || []).map((o) => o.text),
+    }));
+    const forms = new Set(inPage.filter(({ type }) => /^(email|name)/.test(type)).map(({ f }) => f.el.closest('form')));
+    const words = [...forms].map((form) => (form ? dom().textOf(form).slice(0, 4000) : ''));
+    const heads = inPage.map(({ f }) => (f.desc.signals || {}).section);
+    // ("To apply, complete the form below": then it is the application, whatever it asks.)
+    return A().contactForm(rows, [...words, ...heads].join(' ')) && !BY_FORM.test(U.normalize(document.body.innerText));
   }
 
   /** Is it a box to write in at length? Alone in a frame of its own, it is a chat's. */
@@ -1440,6 +1464,7 @@
     inCaptcha,
     formKindOf,
     hasForm,
+    contact,
     standing,
     queryAllDeep,
     parentAcrossShadow,

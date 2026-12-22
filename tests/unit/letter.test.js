@@ -1013,3 +1013,19 @@ test('letter: the web search for a job keeps only pages the search itself return
   assert.doesNotMatch(brief, /Ada|Lovelace|ada@example\.com|07700/);
   assert.equal(sent.opts.json, true);
 });
+
+test('brief: an employer nobody is called is left out, and the letter is to the hiring team', () => {
+  require('../../extension/lib/jobpage.js');
+  const at = (company, model) => L.cleanAnalysis({ company: model, role: 'Analyst' }, { ...posting, company }, {});
+  // The names letters were addressed to in the trial (Hypersonica, METECS, Fide Partners), and Insight Partners'.
+  for (const no of ['20200213143415_he7amntgwtkaj9s4', 'offers, offices and team', 'Yello Enterprise'])
+    assert.equal(at(no, '').company, '', no);
+  assert.equal(
+    L.letterOptions({ analysis: at('offers, offices and team', ''), profile }).salutation,
+    'Dear Hiring Team,',
+  );
+  const insight = at('Insight Partners - Internal Recruiting', 'Insight Partners - Internal Recruiting');
+  assert.equal(insight.company, 'Insight Partners');
+  assert.equal(L.letterOptions({ analysis: insight, profile }).salutation, 'Dear Insight Partners Recruitment Team,');
+  assert.equal(at('Acme Capital', 'Internal Recruiting').company, 'Acme Capital', 'the posting’s name instead');
+});

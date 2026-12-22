@@ -1558,12 +1558,10 @@ async function quickJob(desk) {
   const job = await findJob();
   if (!job.posting && navigator.onLine === false) throw new Error(OFFLINE);
   const page = job.posting && job.verdict !== 'different';
-  if (!page) throw noJob('it couldn’t find this job’s description, so it wrote nothing rather than guess at the job');
+  if (!page) throw noJob('it couldn’t find this job’s description, and it doesn’t guess at one');
   if (!job.fits)
-    throw noJob(
-      `the closest description it found (“${job.posting.title || job.source}”) may be for another job, so it wrote nothing from it`,
-    );
-  if (job.quality === 'none') throw noJob('what it found isn’t a description of the job, so it wrote nothing from it');
+    throw noJob(`the closest description it found (“${job.posting.title || job.source}”) may be for another job`);
+  if (job.quality === 'none') throw noJob('what it found isn’t a description of the job');
   return job;
 }
 
@@ -1725,8 +1723,7 @@ async function quickApply() {
     if (analysed.err) throw analysed.err;
     state.analysis = analysed.made;
     if (!state.analysis.isPosting && trustedPosting(job)) state.analysis.isPosting = true;
-    if (!state.analysis.isPosting)
-      throw noJob('what it found doesn’t read like a job description, so it wrote nothing from it');
+    if (!state.analysis.isPosting) throw noJob('what it found doesn’t read like a job description');
     step('analyse', 'done', [state.analysis.role, state.analysis.company].filter(Boolean).join(' at '));
     shareJob();
 
