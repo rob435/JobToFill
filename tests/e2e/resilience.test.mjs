@@ -59,7 +59,7 @@ test('a native select loses an option in a dependent refresh and must not pick t
   assert.ok(result.check?.length || result.unmatched?.length, JSON.stringify(result));
 });
 
-test('a frame that goes away is left out, and the run carries on with the rest', async (t) => {
+test('a frame that goes away is said to be gone, and the run carries on with the rest', async (t) => {
   // Capula's Workable form: "error: Frame with ID 118 was removed." once the form was nearly done.
   const page = await form(t);
   const tabId = await h.tabId(page);
@@ -78,8 +78,11 @@ test('a frame that goes away is left out, and the run carries on with the rest',
     [tabId, [0, 999999]],
   );
   assert.deepEqual(
-    states.map((s) => [s.frameId, s.error]),
-    [[0, undefined]],
+    states.map((s) => [s.frameId, s.error, s.gone]),
+    [
+      [0, undefined, undefined],
+      [999999, undefined, true],
+    ],
   );
   for (let i = 0; i < 3; i++) {
     const r = await h.fill(page);

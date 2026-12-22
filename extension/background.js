@@ -1066,7 +1066,10 @@ async function nextStepShown(tabId, before, profile, hosts) {
     const tab = await api.tabs.get(tabId).catch(() => null);
     if (!tab) return false;
     if (tab.status !== 'loading') {
-      const states = await callFrames(tabId, 'stepState', [{ profile, applicationHosts: hosts }]).catch(() => []);
+      // A frame that is gone, or couldn't say, is no step.
+      const states = (
+        await callFrames(tabId, 'stepState', [{ profile, applicationHosts: hosts }]).catch(() => [])
+      ).filter((s) => s.signature);
       const now = states.find((s) => s.frameId === before.frameId) || states[0];
       // Another step, once it stays the same for a look: one still being drawn (Workday's next step, whose first
       // questions are there before the rest) isn't taken for it, nor filled half-drawn.
