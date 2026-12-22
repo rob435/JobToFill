@@ -181,9 +181,18 @@
       };
       for (const id of [tabId, ...openers]) {
         const cached = await store.getTabJob(id);
-        if (cached?.job && cached.profileId && application.matches({ ...cached, tabId: id }, where)) return cached;
+        if (!cached?.job || !cached.profileId || !application.matches({ ...cached, tabId: id }, where)) continue;
+        if (!(await anothersPage(cached, where))) return cached;
       }
       return null;
+    }
+
+    /** Does the tab show another job's own page, on the same site at an address that names none ("acme.com/careers/trader")? */
+    async function anothersPage(cached, { tabId, url, trail }) {
+      const said = application.relation(cached, { url, trail }, cached.at);
+      if (said !== 'unknown') return said === 'other';
+      const page = await jobContext(tabId).catch(() => null);
+      return application.relation(cached, { url, trail, page }, cached.at) === 'other';
     }
 
     const knownTabJob = async (tabId, url, profileId, trail) =>

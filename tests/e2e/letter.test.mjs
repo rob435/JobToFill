@@ -444,6 +444,11 @@ test('studio: while the letter is written, a line says what the model is doing a
 });
 
 test('studio: the CV can be tailored while the letter is still being written, and is saved with it', async () => {
+  // No CV was tailored for this job yet: the new letter would keep it.
+  await h.bg(async () => {
+    const { store } = globalThis.JTF;
+    for (const { id } of await store.getLetters()) await store.saveLetter({ id, cv: null, useCv: false });
+  });
   let release;
   ai.gate.letter = new Promise((resolve) => (release = resolve));
   const apply = await h.open('letters/apply.html?cv=meanwhile');

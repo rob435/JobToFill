@@ -273,6 +273,35 @@ test('the job is read once per application, whoever asks: the letter, the answer
   assert.equal(f.calls.length, 2, 'unless it is asked to look again');
 });
 
+test('on a site whose addresses name no job, the next posting read in the tab is looked at itself, and the form’s next step isn’t', async () => {
+  const at = 'https://www.acme.example/careers/';
+  const posting = (title) => ({
+    title,
+    company: 'Acme',
+    description: `${title}: what you will do. `.repeat(30),
+    source: 'json-ld',
+  });
+  const pages = {
+    [`${at}quant-trader`]: { title: 'Quant Trader', posting: posting('Quant Trader') },
+    [`${at}form`]: { title: 'Your documents' },
+    [`${at}operations-analyst`]: { title: 'Operations Analyst', posting: posting('Operations Analyst') },
+  };
+  const f = await fixture({
+    readJobPages: async () => [{ frameId: 0, url: f.tab.url, company: 'Acme', ...pages[f.tab.url] }],
+    findPosting: async ({ url, title }) => {
+      f.calls.push(url);
+      return { verdict: 'same', posting: { ...posting(title), url } };
+    },
+  });
+  f.navigate(`${at}quant-trader`);
+  assert.equal((await f.findJob(1)).found.posting.title, 'Quant Trader');
+  f.navigate(`${at}form`);
+  assert.equal((await f.findJob(1)).found.posting.title, 'Quant Trader');
+  f.navigate(`${at}operations-analyst`);
+  assert.equal((await f.findJob(1)).found.posting.title, 'Operations Analyst');
+  assert.equal((await f.jobFor(1)).title, 'Operations Analyst');
+  assert.deepEqual(f.calls, [`${at}quant-trader`, `${at}operations-analyst`]);
+});
 test('the form "Apply" opened in a new tab knows the job found in the first, and the tabs it came from', async () => {
   const f = await fixture();
   f.release();
