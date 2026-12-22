@@ -143,11 +143,17 @@
     return val(text, { kind: 'notice', weeks, candidates: [String(text).trim(), ...extra] });
   }
 
-  /** The Financial Times' "What is your current notice period in weeks?" in a box: the number of them, 0 for "None". */
+  /**
+   * The Financial Times' "What is your current notice period in weeks?" and "Notice period (months)" in a box: the number of
+   * them, 0 for "None".
+   */
   function noticeIn(v, ctx) {
-    const unit = /\b(?:in|number of|how many) (day|week)s\b/.exec(ctx.question || '')?.[1];
-    if (!unit || v?.weeks == null || CHOICE.includes(ctx.kind)) return v;
-    const n = Math.round(v.weeks * (unit === 'day' ? 7 : 1));
+    const q = ctx.question || '';
+    const [unit, ...more] = new Set((q.match(/\b(day|week|month)s\b/g) || []).map((u) => u.slice(0, -1)));
+    const asked = unit && !more.length && new RegExp(`\\b(in|number of|how many|notice( period)?) ${unit}s\\b`).test(q);
+    if (!asked || v?.weeks == null || CHOICE.includes(ctx.kind)) return v;
+    const n =
+      unit === 'month' ? Math.round((v.weeks / 4.345) * 10) / 10 : Math.round(v.weeks * (unit === 'day' ? 7 : 1));
     return val(String(n), { kind: 'number', number: n });
   }
 
@@ -207,11 +213,15 @@
   // Words of the right to work, for a country only the help under a question names.
   const ABOUT_RIGHT = /\b(sponsor\w*|authori[sz]\w*|right to work|visas?|work permits?)\b/;
 
+  const THIS_JOB =
+    /\b(this|the|our) (\w+ )?(role|position|job|vacancy|internship|placement|programme|program)( \w+){0,3} (based|located|situated)\b/;
+
   /**
    * A question that names no country ("…in the country where this role is based?", "Will you require sponsorship?")
-   * is about where the job is: the offices you chose on this form (matcher's officesChosen: Headlands' "Location
-   * Preference" on London and NYC), those the job is in where they are among them, else its location, else the one country
-   * the form's other work questions name. Headlands' "Sponsorship" names its own in the help: "If you selected a US
+   * is about where the job is: the offices you chose from this form's lists (matcher's officesChosen: Headlands' "Location
+   * Preference" on London and NYC), all of them; those you wrote in a box of your own, or any for "…in the country where
+   * this role is based?", only where the job is among them; else its location, else the one country the form's other work
+   * questions name. Headlands' "Sponsorship" names its own in the help: "If you selected a US
    * location: Will you now… require sponsorship…". Never for "the country you live in".
    */
   function jobCountries(ctx) {
@@ -221,10 +231,16 @@
       )
     )
       return [];
+    // A follow-up is about the country the question it hangs on names.
+    const over = ctx.about ? countriesAsked(ctx.about, null, ctx.jobLocation).codes : [];
+    if (over.length) return over;
     const job = JTF.geo.countriesIn(ctx.jobLocation || '');
-    const chosen = [...new Set((ctx.officesChosen ? ctx.officesChosen() : []).flatMap((t) => JTF.geo.countriesIn(t)))];
+    const offices = ctx.officesChosen ? ctx.officesChosen() : [];
+    const countries = (rows) => [...new Set(rows.flatMap((o) => JTF.geo.countriesIn(o.text)))];
+    const chosen = countries(offices);
+    const own = THIS_JOB.test(ctx.question || '') ? [] : countries(offices.filter((o) => o.listed));
     const both = chosen.filter((c) => job.includes(c));
-    const there = both.length ? both : chosen.length ? chosen : job;
+    const there = own.length ? own : both.length ? both : chosen.length ? chosen : job;
     const help = ABOUT_RIGHT.test(ctx.help || '') ? countriesAsked(ctx.help, null).codes : [];
     const meant = there.length ? there.filter((c) => help.includes(c)) : help;
     if (meant.length) return meant;
@@ -651,13 +667,18 @@
   const ROLE_WORD =
     /\b(intern|internship|analyst|engineer|developer|programmer|associate|trainee|graduate|apprentice|apprenticeship|placement|scientist|researcher|trader|consultant|manager|assistant|programme|scheme|officer|specialist|designer|accountant|auditor|solicitor|paralegal|administrator|advis[eo]r|coordinator|technician|clerk|executive|representative|fellow)\b/;
 
+  // "Analyst Solutions Ltd", "Executive Search Associates" and "Graduate Recruitment" have a job's word in them, no more.
+  const A_FIRM =
+    /\b(llp|llc|ltd|limited|inc|plc|gmbh)\b|\b(associates|partners|consultants|solutions|search|recruitment|recruiting|holdings|group)$/i;
+
   /** The job a page's title names: "Audit Intern Summer 2027 | Lumsden McCormick CPA", "Job Application for X at Y". */
   function roleOf(title) {
     const parts = String(title || '')
       .replace(/^\s*((job )?application( form)? (for|to)|apply (for|to|now for))( the)?\b/i, '')
       .split(/\s+[|–—·-]\s+|\s+(?:at|@)\s+/)
       .map((t) => t.trim());
-    const is = (t) => ROLE_WORD.test(U.normalize(t)) && !/\b(careers|jobs|vacancies|opportunities|apply)\b/i.test(t);
+    const is = (t) =>
+      ROLE_WORD.test(U.normalize(t)) && !/\b(careers|jobs|vacancies|opportunities|apply)\b/i.test(t) && !A_FIRM.test(t);
     const at = parts.map((t, i) => (is(t) ? i : -1)).filter((i) => i >= 0);
     const role = at.length ? parts.slice(at[0], at.at(-1) + 1).join(' - ') : '';
     return role.length <= 120 ? role : '';
@@ -980,7 +1001,10 @@
         );
         const mine = JTF.geo.workRights(workCountries(p));
         const own = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
-        return there.some((c) => mine.has(c) && !own.includes(c)) ? null : v;
+        if (there.some((c) => mine.has(c) && !own.includes(c))) return null;
+        // "Visa status" over [US Citizen | Green Card | F-1 OPT | H-1B | Not authorized], for someone with no right there.
+        const none = ['Not authorized', 'Not authorised', 'No work authorization', 'None of these', 'None'];
+        return noRightIn(p, ctx) ? { ...v, fallback: [...none, ...v.fallback] } : v;
       },
     },
     // Both carry whether you need sponsorship, for options like "Yes, will require sponsorship".
@@ -1010,7 +1034,7 @@
     // work. What else a Yes could mean (a visa that runs out) your profile's other answers say, not this.
     'job.sponsorshipDetails': {
       label: 'Why you need sponsorship',
-      get: (p, ctx) => elsewhere(p, { ...ctx, question: `please explain ${ctx.about || ''}` }, 'sponsorship'),
+      get: (p, ctx) => elsewhere(p, { ...ctx, question: 'please explain' }, 'sponsorship'),
       derived: true,
     },
     // Bridgewater's "…would require you to depart the United States…? If no, write N/A": bound by nothing where you hold

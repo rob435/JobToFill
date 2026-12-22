@@ -190,6 +190,30 @@ test('“If applicable” on its own is no condition on whatever list happens to
   assert.equal(last([smoker, ['If yes, tell us about your published research.', 'textarea']]), 'left');
 });
 
+test('A starred list with no “N/A” wants its answer whatever the one above it got', () => {
+  // Appian, Solomon Partners: "If yes…" after a No, and the page won't go on without it.
+  const right = ['Are you legally authorized to work for any employer in the United States?', 'combobox', YN];
+  const q =
+    'If you answered yes to the above, will you now or in the future require sponsorship for an employment-authorized visa status?';
+  const place = 'New York, NY';
+  const required = { required: true };
+  assert.deepEqual(form([right, [q, 'combobox', YN, required]], { place }), ['No', 'Yes']);
+  assert.equal(last([right, [q, 'combobox', YN]], { place }), 'left');
+  assert.equal(last([right, [q, 'combobox', [...YN, 'N/A'], required]], { place }), 'N/A');
+  // Its menu not opened yet, it is to be read before anything goes in (content/main.js does).
+  const d = desc({ question: q }, { kind: 'combobox', required: true });
+  const r = { ...globalThis.JTF.matcher.classify(d), follows: 0 };
+  const unread = decide.field(d, r, student(), { jobContext: true, jobLocation: place }, { followed: 'No' });
+  assert.deepEqual([unread.action, decide.outcome(r, unread)], ['leave', 'blank']);
+  assert.ok(decide.OUTCOMES.blank.reread);
+  // Nothing of yours says: left, and never the AI's.
+  const why = 'If you answered yes to the above, which state issued your licence?';
+  assert.equal(last([right, [why, 'combobox', ['Ohio', 'Texas'], required]], { place }), 'left');
+  // Nobody has answered the one above: it waits.
+  const trading = ['Do you have relevant internship experience at a proprietary trading firm?', 'combobox', YN];
+  assert.equal(last([trading, ['If yes, are you willing to relocate?', 'combobox', YN, required]]), 'left');
+});
+
 test('A follow-up the parent does call for is the profile’s to answer', () => {
   const US = 'I don’t have the right to work in the United States and would need visa sponsorship.';
   const sponsor = (q) => [q, 'combobox', YN];
@@ -270,6 +294,12 @@ test('What you are in a country comes from your nationality and where you may wo
     'British citizen. I don’t have the right to work in the United States and would need visa sponsorship.',
   ]);
   assert.equal(alone('Current immigration status', 'select', held), 'Other');
+  const statuses = ['US Citizen', 'Green Card', 'F-1 OPT', 'H-1B', 'Not authorized'];
+  assert.equal(alone('Visa status', 'select', statuses, {}, usa), 'Not authorized');
+  const none = [...held.slice(0, 3), 'None of these'];
+  assert.equal(alone('Do you hold any of the following?', 'checkboxes', none, {}, usa), 'None of these');
+  const here = ['British citizen', 'Tier 2 visa', 'Indefinite leave to remain', 'EU settled status'];
+  assert.equal(alone('Which of the following applies to you?', 'select', here), 'British citizen');
   const american = student((p) => Object.assign(p.personal, { nationality: 'American' }));
   assert.deepEqual(form([which, explain], { ...usa, p: american }), ['US Citizen', 'left']);
   // Someone who may work in the US without being a citizen: on which of these, only they know.
@@ -285,6 +315,9 @@ test('What you are in a country comes from your nationality and where you may wo
   assert.equal(alone(`${depart} If “yes,” please provide details. If no, write N/A.`, 'textarea'), 'N/A');
   assert.equal(alone(depart, 'combobox', YN), 'No');
   assert.notEqual(alone(depart, 'combobox', YN, {}, { p: permitted }), 'No');
+  assert.equal(alone('Are you subject to the two-year home residency requirement?', 'combobox', YN, {}, usa), 'No');
+  const contract = 'Are there any conditions in your contract that require you to return to your employer?';
+  assert.equal(alone(contract, 'combobox', YN), 'AI');
 });
 
 test('Sponsorship and the right to work are about the offices you chose, and yours where the answer differs', () => {
@@ -302,6 +335,12 @@ test('Sponsorship and the right to work are about the offices you chose, and you
     last([both, [visa, 'textarea']]),
     'I have the right to work in the United Kingdom, and would need visa sponsorship to work in the United States.',
   );
+  // …whatever the advert's own place: both were chosen. "…where this role is based" is the advert's.
+  assert.equal(last([both, [visa, 'combobox', YN]], { place: 'London' }), 'left');
+  const here = 'Do you have the right to work in the country where this role is based?';
+  assert.equal(last([both, [here, 'combobox', YN]], { place: 'London' }), 'Yes');
+  // Places you wrote in a box of your own aren't the employer's: only the ones the job is in count.
+  assert.equal(last([['Preferred location(s)'], [visa, 'combobox', YN]], { place: 'London' }), 'No');
   assert.equal(alone(visa, 'combobox', YN, {}, { place: 'London; New York' }), 'left');
   assert.equal(alone(visa, 'combobox', YN, {}, { place: 'London; Edinburgh' }), 'No');
   assert.equal(alone(visa, 'combobox', YN, {}, { place: 'Austin; New York' }), 'Yes');
@@ -345,6 +384,21 @@ test('Sponsorship you need now is not one you will need in time', () => {
   assert.equal(ask(student((p) => (p.personal.nationality = 'American'))), optiver[0]);
   const later = student((p) => Object.assign(p.job, { sponsorship: 'Yes', workCountries: 'United States' }));
   assert.equal(ask(later), optiver[2]);
+  // …and its "If so…" is of the country those options name, though London is the office picked below.
+  const why =
+    'If so, please explain (visa status and expiration). If you do not require sponsorship, please type "N/A".';
+  const status = (p) =>
+    form(
+      [
+        ['Sponsorship Requirements', 'combobox', optiver],
+        [why, 'text', null, { required: true }],
+        ['Please select office location(s) you are open to working in', 'combobox', ['Amsterdam', 'Austin', 'London']],
+      ],
+      { p },
+    );
+  const need = 'I don’t have the right to work in the United States and would need visa sponsorship.';
+  assert.deepEqual(status(), [optiver[1], need, 'London']);
+  assert.equal(status(student((p) => (p.personal.nationality = 'American')))[1], 'N/A');
 });
 
 test('Where you heard of a job is never the AI’s guess, and another site’s own option never yours', () => {
@@ -378,6 +432,11 @@ test('GPA bands are a grade whatever the list is called, and a box headed GPA ta
     assert.equal(alone(q, 'number'), 'left', q);
   }
   assert.equal(alone('What is your cumulative GPA out of 4.0?'), 'left');
+  // A box that takes a number says so beside it.
+  for (const describedby of ['Please enter a number between 0 and 4', 'Numbers only', 'e.g. 3.75'])
+    assert.equal(alone('Cumulative GPA', 'text', null, { describedby }), 'left', describedby);
+  for (const describedby of ['e.g. 3.75 or 2:1', 'e.g. 2:1', 'This form takes 3 to 5 minutes'])
+    assert.equal(alone('Cumulative GPA', 'text', null, { describedby }), '2:1', describedby);
 });
 
 test('Subjects and grades belong to the qualification question above them, however many boxes stand between', () => {
@@ -393,10 +452,16 @@ test('Subjects and grades belong to the qualification question above them, howev
   ];
   const A = 'Mathematics A*, Further Mathematics A*, Economics A';
   assert.deepEqual(form(menzies).slice(1), ['left', 'left', 'left', 'Yes', A]);
+  // Its placement form asks both, then has two boxes, and its audit one three after the A-levels: which is whose isn't
+  // said, so the results say what they are.
+  const [gcse, , , , aLevel] = menzies;
+  assert.deepEqual(form([gcse, aLevel, grades, grades]).slice(2), [`A-levels: ${A}`, `A-levels: ${A}`]);
+  assert.deepEqual(form([gcse, grades, aLevel, grades, grades]).slice(1), ['left', 'Yes', A, `A-levels: ${A}`]);
   const gcses = student((p) =>
     p.education.push({ school: 'Highbury Grove School', degree: 'GCSEs', field: 'Mathematics, English', gpa: '9, 8' }),
   );
-  assert.equal(form(menzies, { p: gcses })[3], 'Mathematics 9, English 8');
+  assert.equal(form(menzies, { p: gcses })[1], 'Mathematics 9, English 8');
+  assert.equal(form(menzies, { p: gcses })[3], 'GCSEs: Mathematics 9, English 8');
 });
 
 test('A test you never took gets the “N/A” the form asks for, and no essay', () => {
@@ -481,7 +546,8 @@ test('A consent whose own words are about hearing from them again is an opt-in, 
   assert.equal(box(future('vacancies')), 'optIn leave');
   const kept =
     'Please click here if you are happy for us to keep your data so that we can contact you with any future roles';
-  assert.equal(box(kept), 'optIn leave'); // Mountain Warehouse
+  assert.equal(box(kept), 'optIn leave'); // Mountain Warehouse, whose next line runs on: "…Not ready to submit…?"
+  assert.equal(box(`${kept} that we feel may be suitable for you Not ready to submit yet?`), 'optIn leave');
   assert.equal(box(notice), 'ticked');
   assert.equal(box('In order to process your application, we need to store your personal data.'), 'ticked');
   // Point72's "Privacy *".
@@ -491,6 +557,27 @@ test('A consent whose own words are about hearing from them again is an opt-in, 
   assert.equal(agreed('Privacy', 'combobox', YN, { describedby: 'I have read the privacy notice.' }), 'Yes');
   // Bridgewater: a list with one answer.
   assert.equal(agreed('Privacy Policy', 'combobox', ['Ok']), 'Ok');
+  // One tick for both is an opt-in too; a notice that says they won't write, or that another box is for that, is a notice.
+  assert.equal(
+    box('By ticking you agree to us processing your data and contacting you about future opportunities.'),
+    'optIn leave',
+  );
+  assert.equal(box('We will not send you marketing messages. Please tick this box to continue.'), 'ticked');
+  assert.equal(
+    box('We may also contact you about future roles if you opt in below. Please tick the box to go on.'),
+    'ticked',
+  );
+  assert.equal(
+    box('If you are happy for us to process your application please click the box. We will tell you of other steps.'),
+    'ticked',
+  );
+  const both = { sectionHelp: 'If you are happy for us to contact you about future roles, tick the second box.' };
+  const pair = ['I agree to the privacy policy', 'Contact me about future job opportunities'];
+  const descs = pair.map((question) => desc({ question, ...both }, { kind: 'checkbox', options: opts(question) }));
+  assert.deepEqual(
+    globalThis.JTF.matcher.plan(descs, student()).results.map((r) => r.type),
+    ['consent', 'optIn'],
+  );
 });
 
 test('What reads as a declaration and isn’t yours to make as one is named for what it is', () => {
@@ -537,6 +624,13 @@ test('Your course: accredited in the UK, over by the internship, in the subject 
     'Are you currently enrolled in a university or program and will return to the program upon completion of internship?';
   assert.equal(alone(back, 'combobox', YN), 'No');
   assert.equal(alone(back, 'combobox', YN, {}, { p: student((p) => (p.education[0].endDate = '2028-06')) }), 'Yes');
+  const said = [
+    'Will you be returning to university after the internship?',
+    'Will you return to your studies after your placement?',
+    'Do you intend to go back to full-time education following this internship?',
+    'After the internship, will you return to university?',
+  ];
+  for (const q of said) assert.equal(alone(q, 'radio', YN), 'No', q);
   // Oxford Economics.
   const degree = (options, p) => alone('What degree are you currently studying?', 'combobox', options, {}, { p });
   const theirs = ['Other Economics-related degree', 'Economics', 'Non-Economics degree'];
@@ -552,6 +646,13 @@ test('Where you study is never one of another country’s regions', () => {
   // ATLAS SP, all of them American; Optiver, whose Europe is the EU.
   const atlas = ['NY Metro / New England', 'DC Metro / Pennsylvania', 'Mid-West', 'West Coast', 'South'];
   assert.equal(alone('Please select the region your college / university is located in.', 'combobox', atlas), 'left');
+  const bu = student((p) => Object.assign(p.education[0], { school: 'Boston University', location: 'Boston, MA, US' }));
+  assert.equal(
+    alone('Please select the region your college / university is located in.', 'combobox', atlas, {}, { p: bu }),
+    'AI',
+  );
+  for (const q of ['Region of university', 'Please select the region your university is in', 'University region'])
+    assert.equal(alone(q, 'combobox', [...atlas, 'Outside the US']), 'Outside the US', q);
   const optiver = 'Where are you currently studying? Please select a region below.';
   assert.equal(alone(optiver, 'combobox', ['Europe (EU)', 'Other']), 'Other');
   assert.equal(alone(optiver, 'combobox', ['United Kingdom', 'Europe (EU)', 'Other']), 'United Kingdom');
@@ -571,7 +672,9 @@ test('Every start past your studies suits a job after a return offer', () => {
 test('Names: a "Name" beside a first name is the surname, the only "Name" is all of it, and a preferred one is short', () => {
   // Roxel, an Anglo-French firm; then with a surname box of its own.
   assert.deepEqual(form([['First name'], ['Name'], ['Email', 'email']]).slice(0, 2), ['Alex', 'Morgan']);
+  assert.deepEqual(form([['Name'], ['First name'], ['Email', 'email']]).slice(0, 2), ['Morgan', 'Alex']);
   assert.deepEqual(form([['First name'], ['Last name'], ['Name']]), ['Alex', 'Morgan', 'Alex Morgan']);
+  assert.deepEqual(form([['Name'], ['Preferred first name']]), ['Alex Morgan', 'Alex']);
   // Leathes Prior: the site's own placeholder is wrong.
   const only = [
     ['Name', 'text', null, { placeholder: 'First Name', name: 'Name' }],
@@ -581,6 +684,7 @@ test('Names: a "Name" beside a first name is the surname, the only "Name" is all
   // SMBC, beside First Name and Last Name.
   assert.equal(alone('Preferred Name'), 'Alex');
   assert.equal(alone('Preferred Full Name'), 'Alex Morgan');
+  assert.equal(alone('Preferred name (if different from your full legal name)'), 'Alex');
   // Akuna. A name of yours that differs is yours to add: job forms get the legal one.
   const other =
     'Do you have a preferred name, other than the name indicated above? If yes, please indicate that name below.';
@@ -597,6 +701,10 @@ test('A second email box gets the other address, and one that must end in .edu o
   const box = (question, change, extra) => alone(question, 'text', null, extra, { p: p(change) });
   // SMBC.
   assert.equal(box('College Email Address (must end in .edu)'), 'left');
+  // Its other forms, where that is the only email box.
+  const only = { inputType: 'email', autocomplete: 'email', autocompleteTokens: ['email'] };
+  assert.equal(box('College Email Address (must end in .edu)', null, only), 'left');
+  assert.equal(box('College Email Address', null, only), school);
   assert.equal(
     box('School email', null, { describedby: 'Only .edu addresses are accepted. Must end with .edu' }),
     'left',
@@ -607,6 +715,9 @@ test('A second email box gets the other address, and one that must end in .edu o
   const uk = (x) => (x.contact.schoolEmail = 'am24@ucl.ac.uk');
   assert.equal(box('University email (must end in .ac.uk)', uk), 'am24@ucl.ac.uk');
   assert.equal(box('University email (must end in .ac.uk)', edu), 'left');
+  for (const q of ['University email (.ac.uk only)', 'Student email address: must be a valid .ac.uk one'])
+    assert.deepEqual([box(q, uk), box(q)], ['am24@ucl.ac.uk', 'left'], q);
+  assert.equal(box('University email, e.g. jo@uni.ac.uk'), school);
   // Insight Partners, Chicago Trading Company.
   assert.equal(box('Alternative Email'), school);
   assert.equal(
@@ -714,6 +825,9 @@ test('No notice is "0" in a box of weeks', () => {
   const month = student((p) => (p.job.noticePeriod = '1 month'));
   assert.equal(alone(q, 'text', null, {}, { p: month }), '4');
   assert.equal(alone('What is your notice period?', 'text', null, {}, { p: month }), '1 month');
+  assert.equal(alone('Notice period (weeks)', 'number', null, {}, { p: month }), '4');
+  assert.equal(alone('Notice period (months)', 'number', null, {}, { p: month }), '1');
+  assert.equal(alone('Notice period (weeks or months)', 'text', null, {}, { p: month }), '1 month');
 });
 
 test('The job you are applying for is the page’s own, never your last one', () => {
@@ -724,6 +838,15 @@ test('The job you are applying for is the page’s own, never your last one', ()
   assert.equal(at(lumsden, 'Position You Are Applying For'), 'Audit Intern Summer 2027');
   assert.equal(at('Audit Trainee - Autumn 2027 - Cambridge Associates', 'Role applied for'), 'Audit Trainee');
   assert.equal(at('Job Application for Data Analyst at Acme', 'Which role are you applying for?'), 'Data Analyst');
+  // A firm with a job's word in its name is no job.
+  const firms = [
+    'Careers | Analyst Solutions Ltd',
+    'Apply | Executive Search Associates',
+    'Graduate Recruitment | Acme',
+  ];
+  for (const title of firms)
+    assert.equal(at(title, 'Role applied for', 'text', null, { required: true }), 'left', title);
+  assert.equal(at('Search Engineer | Analyst Solutions Ltd', 'Role applied for'), 'Search Engineer');
   // Arctic Lake: a bare "Position" beside your own name.
   const arctic = 'Graduate Software Engineer (High Performance Systems) - Arctic Lake';
   const roles = ['FPGA Engineer', 'Software Engineer Intern', 'Graduate Software Engineer (High Performance Systems)'];
@@ -784,6 +907,7 @@ test('Societies count where the form says so, and the ones you are in are named'
   const q = 'Do you belong to any university student societies or student associations ? If yes, which one(s)?';
   assert.equal(alone(q, 'text', null, { required: true }, { p }), `Yes: ${society} (Treasurer)`);
   assert.equal(alone('Are you part of any student societies?', 'radio', YN, {}, { p }), 'Yes');
+  assert.equal(alone('Are you a member of any university societies or clubs?', 'radio', YN, {}, { p }), 'Yes');
   assert.equal(
     alone('Do you belong to any student clubs or societies? Please list them.', 'textarea', null, {}, { p }),
     `Yes: ${society} (Treasurer)`,
@@ -800,6 +924,12 @@ test('People you know there are never the AI’s to name or deny', () => {
     'Do you have an immediate family member or domestic partner employed by Ernst & Young, that, to your knowledge, engages in business activities with Graham? If yes, briefly provide details (i.e., family member name, relationship, role).',
     'Are you acquainted with any current employees?',
     'Does a relative of yours work for our auditors, KPMG?',
+    'Do you know any of our employees? If so please name them',
+    'Do you have any friends or relatives at Acme?',
+    'Names of any friends or relatives at Acme',
+    // William Blair, Bridgewater.
+    'Please indicate if you have networked with anyone at William Blair.',
+    'Are you, a relative*, partner, or member of your household: (a) currently employed by, having prior employment history with, and/or having any past or present affiliation** with an: asset management firm, institutional investor, a broker or dealer in a trading or sales capacity, or (b) a senior political leader?',
   ];
   for (const q of asked) {
     assert.equal(alone(q, 'textarea', null, { required: true }), 'left', q);
@@ -807,6 +937,14 @@ test('People you know there are never the AI’s to name or deny', () => {
   }
   const theirs = 'Are any of your family members employed by Graham?';
   assert.equal(alone(theirs, 'radio', YN), 'No');
+  assert.equal(alone('Do you have any relatives at Boston Consulting Group?', 'radio', YN), 'No');
+  assert.equal(alone('Do you have any family in the UK?', 'radio', YN), 'AI');
+  // …and whose name the box after it is for.
+  const asks = ['Do you have any relatives at Acme?', 'radio', YN];
+  const name = ['If applicable, please enter their name', 'text'];
+  assert.deepEqual(form([asks, name]), ['No', 'left']);
+  const brother = student((p) => Object.assign(p.compliance, { relatives: 'Yes', relativesDetails: 'Sam Morgan' }));
+  assert.deepEqual(form([asks, name], { p: brother }), ['Yes', 'Sam Morgan']);
   const blank = student((p) => (p.compliance.relatives = ''));
   assert.equal(alone(theirs, 'radio', YN, {}, { p: blank }), 'left');
   const d = desc({ question: theirs }, { kind: 'radio', options: opts(...YN) });
@@ -843,6 +981,7 @@ test('Offices, desks and pay in the places you gave', () => {
     '75: I prefer New York, but am willing to work in Chicago',
     '100: I am only interested in New York',
   ];
+  assert.equal(alone('Do you prefer one location over the other?', 'radio', YN), 'AI', 'a yes or no has no steps');
   const pick = (locations, relocate) =>
     alone(
       scale,

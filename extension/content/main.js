@@ -1943,9 +1943,12 @@
             options,
             multiple: plain.multiple || state.several.has(field.el),
           });
-          const r = planFields(currentScan.fields, profile).results[i];
+          const planned = planFields(currentScan.fields, profile).results;
+          const r = planned[i];
           if (!r || !r.type || (was.state === 'nomatch' && was.type === r.type)) return false;
           currentScan.results[i] = r;
+          // The box that hangs on it (FT Partners' "If you answered 'Other' to the previous question…"), known by these.
+          planned.forEach((x, j) => x?.follows === i && !currentScan.results[j]?.type && (currentScan.results[j] = x));
           if (was.state === 'unknown' && was.counted) report.unknown = Math.max(0, report.unknown - 1);
           if (isExtraEntry(r)) {
             mark(field, r, { action: 'leave', unresolved: true }, null, labelFor(field, r));
@@ -2084,7 +2087,7 @@
           continue;
         }
         done.add(field.el);
-        await takeTurn(field, r);
+        await takeTurn(field, r?.type ? r : currentScan.results[currentScan.fields.indexOf(field)]);
       }
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 

@@ -1091,7 +1091,14 @@
   // interested in…", Point72's "…to deliver advertisements or direct messages…", Mountain Warehouse's "…keep your data so
   // that we can contact you with any future roles".
   const HEAR_AGAIN =
-    /\b(contact|e ?mail|message|notify|inform|tell|approach) you (\w+ ){0,2}(with|about|regarding|for|of) (any |other )?(future|other|new|similar|upcoming)\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
+    /\b(contact(ing)?|e ?mail(ing)?|messag(e|ing)|notify(ing)?|inform(ing)?|tell(ing)?|approach(ing)?) you (\w+ ){0,2}(with|about|regarding|for|of) (\w+ ){0,3}(future|other|new|similar|upcoming|suitable) (\w+ ){0,2}(jobs?|roles?|vacanc(y|ies)|opportunit(y|ies)|positions?|openings?|careers?|program(me)?s?|events?)\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
+  // …but not where they say they won't, nor of a box of its own ("…if you opt in below").
+  const WONT = /\b(not|never|won t|without)( \w+){0,6} $/;
+  const OTHER_BOX = /\bif you (opt in|(choose|decide) to|(also )?(tick|check|select) (the|that|another))\b/;
+  const hearAgain = (text) => {
+    const m = HEAR_AGAIN.exec(text);
+    return !!m && !WONT.test(text.slice(0, m.index)) && !OTHER_BOX.test(text);
+  };
   const ASKS_LEAVE =
     /\bif you (are|re) happy\b|\bhappy for us\b|\bby (selecting|clicking|ticking|checking|choosing)\b|\byou (consent|agree) to\b|\b(click|tick|check) (here|the|this)\b/;
   // Optiver's and Maven's "I am NOT currently in process for another … role", beside the one that says you are.
@@ -1105,10 +1112,10 @@
    * with them, or which of their dates suit you (Akuna's "…In the event that the August sessions fill… please select"),
    * where its options say that and agree to nothing; else 'consent'.
    */
-  function consentTo(desc) {
+  function consentTo(desc, own) {
     const s = desc.signals || {};
-    const beside = norm([s.describedby, s.preamble, s.sectionHelp].filter(Boolean).join(' '));
-    if (HEAR_AGAIN.test(beside) && ASKS_LEAVE.test(beside)) return 'optIn';
+    const beside = [s.describedby, s.preamble, own && s.sectionHelp].filter(Boolean).join('\n');
+    if (ASKS_LEAVE.test(norm(beside)) && beside.split(/[.!?;]\s|\n/).some((t) => hearAgain(norm(t)))) return 'optIn';
     const said = (desc.options || []).map((o) => norm(o.text)).filter((n) => !isPlaceholder(n));
     if (said.length < 2) return 'consent';
     if (said.every((n) => IN_PROCESS.test(n))) return 'job.otherApplications';
@@ -1496,6 +1503,12 @@
       /^(if (yes|so) )?(do|does|did|are|is|were|was|have|has|will|would|can|could|should)\b/.test(
         norm(questionText(d)),
       ));
+
+  /** What a list asks, with what it offers: "Sponsorship Requirements", "I currently require sponsorship to work in the US". */
+  const askedWithOptions = (desc) =>
+    norm(
+      [questionText(desc), ...(desc.options || []).map((o) => o.text)].filter((t) => !isPlaceholder(norm(t))).join(' '),
+    );
 
   /**
    * The list a follow-up hangs on: the nearest before it, past the other follow-ups to the same one (Solomon Partners'
@@ -1975,20 +1988,26 @@
     results.forEach((r, i) => {
       if (r?.type !== 'edu.resultsList') return;
       const list = results.slice(0, i).findLastIndex((x) => x?.type !== 'edu.resultsList');
-      if (list >= 0 && results[list]?.type === 'edu.resultsMet') r.about = norm(questionText(descs[list]));
+      if (list < 0 || results[list]?.type !== 'edu.resultsMet') return;
+      r.about = norm(questionText(descs[list]));
+      r.unsure = i > list + 1 || results[list - 1]?.type === 'edu.resultsMet';
     });
 
     results.forEach((r, i) => {
-      if (r?.type === 'consent') r.type = consentTo(descs[i]);
+      if (r?.type !== 'consent') return;
+      // The words over a section are about the box that says so itself, where it has one ("Contact me about future roles").
+      const help = descs[i].signals?.sectionHelp;
+      const taken = results.some((x, k) => x?.type === 'optIn' && descs[k].signals?.sectionHelp === help);
+      r.type = consentTo(descs[i], !taken);
     });
 
-    // "Name" beside another name box is the rest of it: the surname right after Roxel's "First name" ("Nom"), and all of it
+    // "Name" beside another name box is the rest of it: the surname next to Roxel's "First name" ("Nom"), and all of it
     // for Leathes Prior's only box, which says "First Name" inside.
     results.forEach((r, i) => {
       if (!/^name\.(full|first)$/.test(r?.type) || r.part || norm(questionText(descs[i])) !== 'name') return;
       const mine = results.filter((x, k) => x && k !== i && descs[k].formIndex === descs[i].formIndex);
       if (mine.some((x) => x.type === 'name.last' || (x.type === 'name.full' && r.type === 'name.full'))) return;
-      const first = results[i - 1]?.type === 'name.first' && scopes[i - 1] === scopes[i];
+      const first = [i - 1, i + 1].some((k) => results[k]?.type === 'name.first' && scopes[k] === scopes[i]);
       if (r.type === 'name.first') r.type = mine.some((x) => x.type === 'name.first') ? r.type : 'name.full';
       else if (first) r.type = 'name.last';
     });
@@ -2035,6 +2054,8 @@
         const prev = results[j] && DETAILS_OF[results[j].type];
         if (prev) {
           results[i] = { type: prev, part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
+          // Not asked after a "No": nothing for the popup to say your profile lacks.
+          if (LIST_KINDS.includes(descs[j].kind)) results[i].follows = j;
           return;
         }
       }
@@ -2111,7 +2132,7 @@
         results[i] = {
           type: 'job.sponsorshipDetails',
           part: null,
-          about: norm(questionText(descs[on])),
+          about: askedWithOptions(descs[on]),
           score: 1,
           source: 'follow-up',
           follows: on,
@@ -2228,7 +2249,11 @@
     results.forEach((r, i) => {
       if ((r && r.follows != null) || !HANGS.test(norm(questionText(descs[i])))) return;
       const on = hangsOn(descs, results, i);
-      if (on >= 0) results[i] = Object.assign(r || { type: null }, { follows: on });
+      if (on < 0) return;
+      results[i] = Object.assign(r || { type: null }, { follows: on });
+      // Optiver's "If so, please explain (visa status and expiration)…": of the country its list is about, "I currently
+      // require sponsorship to work in the US", wherever else the form would take you.
+      if (r?.type === 'job.sponsorship' && results[on]?.type === r.type) r.about = askedWithOptions(descs[on]);
     });
 
     // "If you selected a response to the prior question other than "none of the above"…" right after a sanctions
@@ -2843,15 +2868,16 @@
       .filter((i) => i >= 0);
     const officesChosen = () =>
       offices.flatMap((i) => {
+        const listed = !TEXT_KINDS.has(descs[i].kind);
         const held = pageOpts.holds ? pageOpts.holds(i) : '';
-        if (held) return [held];
+        if (held) return [{ text: held, listed }];
         const v =
           profile && F().resolve('job.locations', profile, JTF.decide.contextOf(descs[i], results[i], { jobContext }));
         const picked = v ? JTF.decide.picks(descs[i], v) : [];
-        if (picked) return picked.map((k) => descs[i].options[k].text);
+        if (picked) return picked.map((k) => ({ text: descs[i].options[k].text, listed }));
         // A list nobody has opened yet holds one office, and nothing says which of yours (Oxford Economics' "What is your
         // preferred office location?" beside "Do you currently have the right to work in the UK?").
-        return v && !/^(select|combo|combobox)$/.test(descs[i].kind) ? [v.text] : [];
+        return v && !/^(select|combo|combobox)$/.test(descs[i].kind) ? [{ text: v.text, listed }] : [];
       });
 
     const context = {

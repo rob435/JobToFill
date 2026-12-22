@@ -178,8 +178,11 @@
     const said = (options || []).map((o) => U.normalize(o.text));
     return (
       said.some((n) => /\b(citizen(ship)?|national)\b/.test(n)) &&
-      said.filter((n) => /\bvisa\b|\bh ?1 ?b\b|\bgreen card\b|\bpermanent resident\b|\b(opt|cpt|ead)\b/.test(n))
-        .length > 1
+      said.filter((n) =>
+        /\bvisa\b|\bh ?1 ?b\b|\bgreen card\b|\bpermanent resident\b|\b(opt|cpt|ead)\b|\bleave to remain\b|\bsettled status\b/.test(
+          n,
+        ),
+      ).length > 1
     );
   };
   /** Does a question ask whether you need sponsoring, whatever the heading and the note around it say? */
@@ -376,8 +379,8 @@
     // FT Partners' "Do you hold one of the following:" [US Citizen | H-1B | Green Card | … | Other].
     R(
       'job.statusHeld',
-      /\b(hold|have|are|is) (any |either )?(one |any )?of (the following|these)( (statuses|visas|options|status))?$|^(current )?(work|visa|immigration|residency|legal) status$/,
-      { kinds: ['select', 'radio', 'combo', 'combobox'], test: (desc) => statusList(desc.options) },
+      /\b(hold|have|are|is) (any |either )?(one |any )?of (the following|these)( (statuses|visas|options|status))?$|^which (one )?of (the following|these)( (best|options|statuses))? (applies to|describes) you( .*)?$|^(current )?(work|visa|immigration|residency|legal) status$/,
+      { kinds: CHOICE, test: (desc) => statusList(desc.options) },
     ),
     // Crédit Agricole's "If your eligibility for employment in the United States is based on a visa, state the type of
     // visa and expiration date…", Osborne Clarke's "Visa / Permit details": the visa itself, never "Yes".
@@ -400,10 +403,11 @@
       test: (desc) => hasYesNoOptions(desc) || !(desc.options || []).length,
     }),
     // Bridgewater's "Are you subject to any conditions, whether or not tied to your current visa status, that would require
-    // you to depart the United States for a certain period of time in the future (e.g., J visa foreign residency…)?".
+    // you to depart the United States for a certain period of time in the future (e.g., J visa foreign residency…)?":
+    // never a contract that has you return to an employer.
     R(
       'job.visaConditions',
-      /\b(conditions?|requirements?|obligations?|restrictions?)\b.{0,100}\brequir\w* you to (leave|depart|return to)\b|\b(foreign|home country|two year) (residen\w*|physical presence) requirement\b/,
+      /\b(conditions?|requirements?|obligations?|restrictions?)\b.{0,100}\brequir\w* you to (leave|depart|return to)\b.{0,20}\b(country|united (states|kingdom)|usa?|uk|eu)\b|\b(foreign|home( country)?|two year) (residen\w*|physical presence) requirement\b/,
       { kinds: CHOICE.concat(LONG_TEXT) },
     ),
     R(
@@ -603,7 +607,10 @@
     ),
     // Chicago Trading's "On a scale from 0 to 100, how strongly do you prefer one location over the other?" [0: I am only
     // interested in Chicago | 25: I prefer Chicago, but am willing to work in New York | … ].
-    R('job.placeScale', /\bprefer one (location|office|city) (over|to) (the other|another)\b/, { kinds: CHOICE }),
+    R('job.placeScale', /\bprefer one (location|office|city) (over|to) (the other|another)\b/, {
+      kinds: CHOICE,
+      test: (desc) => !hasYesNoOptions(desc),
+    }),
     // MNI's "Regional Desk Preference" over three desks, "Asia, Europe, & the Americas".
     R(
       'job.deskRegion',
@@ -658,7 +665,7 @@
       /\b(university|campus|careers?|recruitment|graduate) (events?|fairs?|societ(y|ies)|presentations?)\b/,
       // Maven's "Please select which event you attended or select 'N/A' if you did not attend" asks what you went to,
       // which your profile doesn't say.
-      { kinds: CHOICE, not: /\battend(ed)?\b/ },
+      { kinds: CHOICE, not: /\battend(ed)?\b|\b(member of|part of|belong to)\b/ },
     ),
     R(
       'job.referred',
@@ -1063,7 +1070,8 @@
       'edu.studyRegion',
       // Optiver's "Where are you currently studying? Please select a region below.", Atlas SP's "Please select the region your
       // college / university is located in.".
-      /^(please confirm the |which |what )?region (are )?you (are )?(currently )?(situated|living|based) and studying in$|^where are you (currently )?studying\b.*\bregion\b|^((please )?(select|choose|confirm|indicate) )?(the |which |what )?region (is )?(your|the) (\w+ ){1,3}is (located|based) in$|^((please )?(select|choose|confirm|indicate) )?(the |which |what )?region (is )?(your|the) (college|university|school)( (university|college|school))? (is )?(located|based) in$/,
+      // "Select your university region" too.
+      /^(please confirm the |which |what )?region (are )?you (are )?(currently )?(situated|living|based) and studying in$|^where are you (currently )?studying\b.*\bregion\b|^((please )?(select|choose|confirm|indicate) )?(the |which |what |in which |in what )?region (is )?(that )?(your|the) (\w+ ){0,3}(college|university|school|institution)( (university|college|school))?( is)?( (located|based|situated))?( in)?$|^((please )?(select|choose|confirm|indicate) )?(the |your )?(region (of|for) (your |the )?(college|university|school|institution)|(college|university|school|institution)( s)? region)$/,
       { kinds: CHOICE },
     ),
     R('edu.degree', /^degree or certification earned$/, { kinds: LONG_TEXT }),
@@ -1077,9 +1085,10 @@
       /^are you (currently )?enrol+ed in an (accredited )?undergraduate or graduate (degree )?program(me)? what (s|is) the name of (the|your) school (or )?program(me)? what is your expected graduation month and year( for your current degree program(me)?)?$/,
       { kinds: LONG_TEXT },
     ),
+    // …and "Will you be returning to university after the internship?" in whatever words.
     R(
       'edu.returnToStudy',
-      /^(will you remain enrol+ed in your (academic )?program(me)? for the (full )?duration of (the |this )?internship( or co op)?|will you (be returning|return) to (school|university|college) at the end of (the |this )?internship( to continue academic studies for at least one quarter semester)?|are you (currently )?enrol+ed in a university or program(me)? and will return to the program(me)? upon completion of (the |this )?internship)$/,
+      /\b(return(ing)?|go(ing)? back) to (\w+ ){0,3}(school|university|college|study(ing)?|studies|education|degree|course)\b( \w+){0,4} (after|following|at the end of|upon|once|when) (\w+ ){0,4}(internship|placement)( \w+){0,3}$|^(after|following|upon|at the end of) (\w+ ){0,4}(internship|placement)( \w+){0,3} (will|do) you (\w+ ){0,3}(return|go(ing)? back) to (\w+ ){0,3}(school|university|college|study|studies|education|degree|course)\b( \w+){0,3}$|^(will you remain enrol+ed in your (academic )?program(me)? for the (full )?duration of (the |this )?internship( or co op)?|will you (be returning|return) to (school|university|college) at the end of (the |this )?internship( to continue academic studies for at least one quarter semester)?|are you (currently )?enrol+ed in a university or program(me)? and will return to the program(me)? upon completion of (the |this )?internship)$/,
       { kinds: CHOICE },
     ),
     R(
@@ -1141,17 +1150,20 @@
     ),
     // Graham Capital's "Do you have an immediate family member or domestic partner employed by Ernst & Young, that… engages in
     // business activities with Graham?", D.A. Davidson's "Please list all employees of D.A. Davidson Companies with whom you
-    // are acquainted, and indicate whether you are related": what Settings doesn't say, and nobody can guess.
+    // are acquainted, and indicate whether you are related", William Blair's "Please indicate if you have networked with
+    // anyone at William Blair.", Bridgewater's "Are you, a relative, partner, or member of your household: (a) currently
+    // employed by… an: asset management firm…?": what Settings doesn't say, and nobody can guess.
     R(
       'compliance.acquaintances',
-      /\b(family members?|relatives?|spouse|domestic partner)\b.*\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?)\b|\b(employees?|staff|colleagues?|people|persons?|anyone|anybody)\b.{0,60}\b(whom )?you (are|re) (\w+ )?acquainted\b|\bacquainted with (any|an?) (current |former )?(employees?|staff|members? of staff)\b/,
-      { kinds: CHOICE.concat(LONG_TEXT), not: /^if (yes|so)\b/ },
+      /\b(relatives?|members? of your household)\b.*\bemployed by\b.*\b(firms?|brokers?|dealers?|investors?)\b|\bnetworked with (any|some) ?(one|body)\b|^(please )?((give|list|provide|enter|state|the) )*names? of (any |all |your )?(friends?|relatives?|family members?)\b|\b(family members?|relatives?|spouse|domestic partner)\b.*\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?)\b|\b(employees?|staff|colleagues?|people|persons?|anyone|anybody)\b.{0,60}\b(whom )?you (are|re) (\w+ )?acquainted\b|\bacquainted with (any|an?) (current |former )?(employees?|staff|members? of staff)\b/,
+      { kinds: CHOICE.concat(LONG_TEXT), not: /^if (yes|so)\b|refer|emergency/ },
     ),
     // Not about the company's auditors ("…employed by Ernst & Young, that engages in audit work?"). Point72's "Do you know any
-    // current or former employee or consultant of Point72…?" too: whom you know, never your having worked there.
+    // current or former employee or consultant of Point72…?" too: whom you know, never your having worked there. "Do you have
+    // any relatives at Acme?" too, never "Do you have any family in the UK?".
     R(
       'compliance.relatives',
-      /\b(related to|relatives?|family members?|immediate family|spouse|domestic partner|close (personal )?relationship)\b.*\b(work|works|working|worked|employ|employed|employee|employees|staff)\b|\b(know|related to) any ?(one|body) (who )?(currently )?(works?|working|employed|at)\b|\b(personal|family|romantic|intimate|close) relationships? with\b.*\b(employees?|employed|staff|work\w*|current|affiliates?|subsidiar\w*|colleagues?)\b|\b(employees?|staff)\b.*\b(with whom )?you have (a |an |any )?(personal|family|romantic|close) relationship\b|\b(connected|connections?) (to|with) (any )?(current |existing )?(employees?|staff)\b|^(do|did) you (personally )?know (any|a|an) (current|former|existing|present)\b.{0,40}\b(employees?|consultants?|staff|colleagues?|members? of staff)\b/,
+      /\b(related to|relatives?|family members?|immediate family|spouse|domestic partner|close (personal )?relationship)\b.*\b(work|works|working|worked|employ|employed|employee|employees|staff)\b|\b(know|related to) any ?(one|body) (who )?(currently )?(works?|working|employed|at)\b|\b(personal|family|romantic|intimate|close) relationships? with\b.*\b(employees?|employed|staff|work\w*|current|affiliates?|subsidiar\w*|colleagues?)\b|\b(employees?|staff)\b.*\b(with whom )?you have (a |an |any )?(personal|family|romantic|close) relationship\b|\b(connected|connections?) (to|with) (any )?(current |existing )?(employees?|staff)\b|^(do|did) you (personally )?know (any|a|an) (current|former|existing|present)\b.{0,40}\b(employees?|consultants?|staff|colleagues?|members? of staff)\b|^(do|did) you (personally )?know (any|some)( ?(one|body))? of (our|the) (\w+ )?(employees?|staff|people|team)\b|^do you have (a |any )?(close )?(friends?|relatives?|family( members?)?)( (or|and) (friends?|relatives?|family( members?)?))? (at|here|within (?!the (uk|us|eu|united|country)\b))/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
         // Bridgewater's "Are you, a relative, partner, or member of your household: (a) currently employed by, having prior

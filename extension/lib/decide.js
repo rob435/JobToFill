@@ -69,7 +69,7 @@
   const IF_APPLIES = /^if (applicable|relevant)\b/;
   // "Not Related", "Not right now!" and "Prefer not to say" too: none of them is the yes a follow-up asks after.
   const SAID_NO =
-    /^(no|none|n a|not|never|i (do|did|have|am|was) not|i (don t|didn t|haven t|m not|wasn t)|(i )?prefer not|(i )?(decline|(d|would) (rather|prefer) not))\b/;
+    /^(no|none|n a|not|never|i (do|did|have|am|was|will|would) not|i (don t|didn t|haven t|m not|wasn t|won t)|(i )?prefer not|(i )?(decline|(d|would) (rather|prefer) not))\b/;
   // Lists, whose answer the page shows as the option picked.
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
   const LISTS = new Set(['select', 'radio', 'combo', 'combobox']);
@@ -213,6 +213,7 @@
         asStudent: !!r.asStudent,
         // The question before, which says what this one is about ("…7 GCSEs…?", then "Please list subjects studied…").
         about: r.about || '',
+        unsure: !!r.unsure,
         fieldSignup: r.signup,
         hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,
@@ -338,8 +339,13 @@
       /[a-z]/i.test(F().resolve(r.type, profile, ctx)?.text || '')
     )
       return { action: 'leave' };
-    // A follow-up to an answer you didn't give, or haven't yet, isn't asked of you.
-    if (r.type !== 'na' && r.follows != null && opts.followed != null && conditionFails(desc, r, opts.followed))
+    // A follow-up to an answer you didn't give, or haven't yet, isn't asked of you. A starred list with no "N/A" asks
+    // everyone all the same: Appian's "If yes, will you now or in the future require Appian to file a petition…?" after
+    // your "No" to being authorised still wants its Yes.
+    const moot =
+      r.type !== 'na' && r.follows != null && opts.followed != null && conditionFails(desc, r, opts.followed);
+    const closed = !desc.options?.length;
+    if (moot && !(opts.followed && desc.required && LISTS.has(desc.kind) && (closed || !F().notApplicable(ctx))))
       return { action: 'skip' };
     // "If yes, please specify your citizenship": plain once the list before it says Yes.
     if (r.ifYes) {
@@ -370,6 +376,9 @@
     // A custom answer naming several of the options ("Technology, Quantitative Research") picks each of them where
     // the question takes several.
     if (v && r.type === 'custom' && takesSeveral(desc)) v = listAnswer(v, desc) || v;
+    // Its menu still closed: opened first, as it may offer an "N/A".
+    if (moot && !(v && picks(desc, v)?.length))
+      return v && closed ? { action: 'leave', unresolved: true } : { action: 'skip' };
     if (!v) {
       // William Blair's "If yes, please enter your position title and dates." after "Have you worked here before?".
       if (/^exp\./.test(r.type) && FOLLOW_UP.test(ctx.question)) return { action: 'skip' };
@@ -564,8 +573,12 @@
       // A rejected fixed date or contradictory eligibility statement cannot be made true by rewording it.
       if (tried === 'nomatch' && (v?.earliest || v?.about === 'authorized' || v?.about === 'sponsorship')) return null;
       // Nor a source the list hasn't got (OCU Group's and Mountain Warehouse's got the AI's "LinkedIn" for Trackr), nor a
-      // region of the US for a university in London (Atlas SP).
-      if (tried === 'nomatch' && /^(job\.referralSource|edu\.studyRegion)$/.test(r.type)) return null;
+      // region of the US for a university in London (Atlas SP); an American one is in one of them.
+      if (
+        tried === 'nomatch' &&
+        (r.type === 'job.referralSource' || (r.type === 'edu.studyRegion' && v?.iso2 !== 'US'))
+      )
+        return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;
       // A sanctions answer the rules couldn't settle ("It depends") is no answer to pass on. Nor is a yes or no read
       // only from what stands around the field (a fieldset's legend, a wrapper's id): the question itself may ask the
