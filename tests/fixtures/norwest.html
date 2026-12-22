@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Norwest's application on Greenhouse: a dozen questions in a row, each with the same optional box under it, "If yes, please
+     explain". Which question it goes with is only in the order of the page. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Job Application for Growth Equity Summer Analyst at Norwest</title>
+<style> body { font: 14px sans-serif; } form { width: 640px; margin: 0 auto; } .field-wrapper { margin: 14px 0; } label { display: block; } textarea { width: 100%; }</style></head>
+<body>
+<h1>Growth Equity Summer Analyst</h1>
+<h2>Apply for this job</h2>
+<form id="application-form" class="application--form"></form>
+<pre id="state"></pre>
+<script>
+  const state = { submits: 0 };
+  const show = () => (document.querySelector('#state').textContent = JSON.stringify(state));
+  const form = document.querySelector('#application-form');
+  const text = (id, label, must) => `<div class="field-wrapper"><label id="${id}-label" for="${id}">${label}${must ? '<span aria-hidden="true">*</span>' : ''}</label><input id="${id}" type="text" aria-required="${!!must}"></div>`;
+  const ask = (id, label) => `<div class="field-wrapper"><label id="${id}-label" for="${id}">${label}<span aria-hidden="true">*</span></label><select id="${id}" aria-required="true"><option value="">Select...</option><option>Yes</option><option>No</option></select></div>
+    <div class="field-wrapper"><label id="${id}-why-label" for="${id}-why">If yes, please explain</label><textarea id="${id}-why" aria-required="false"></textarea></div>`;
+  form.innerHTML = text('first_name', 'First Name', true) + text('last_name', 'Last Name', true) + text('email', 'Email', true) +
+    ask('question_age', 'Are you 18 years of age or older?') +
+    ask('question_business', 'Do you own your own business?') +
+    ask('question_boards', 'Do you have any fiduciary appointments or board of directors positions?') +
+    ask('question_continue', 'If you are currently employed, do you plan to continue that employment if you accept a job at Norwest?') +
+    '<button type="submit">Submit application</button>';
+  form.addEventListener('submit', (e) => (e.preventDefault(), state.submits++, show()));
+  show();
+</script>
+</body>
+</html>

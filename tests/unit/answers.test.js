@@ -1428,6 +1428,30 @@ test('answer: a batch whose call fails leaves only its own questions; stopped or
 });
 
 // Lloyds' Workday questionnaire: twenty dropdowns that once all read "Select One Required", their steps at one address.
+test('a follow-up is another question under another question (Norwest’s “If yes, please explain”, three times)', () => {
+  const under = (id, question) => ({
+    id,
+    question: 'If yes, please explain',
+    kind: 'textarea',
+    follows: { question, answer: 'Yes' },
+  });
+  const business = under('1', 'Do you own your own business?');
+  const boards = under('2', 'Do you have any fiduciary appointments or board of directors positions?');
+  assert.equal(A.questionKey(business), A.questionKey(boards), 'the same words…');
+  assert.notEqual(A.askedKey(business), A.askedKey(boards), '…asked twice over');
+  assert.equal(A.askedKey(business), A.askedKey({ ...business, id: '9' }));
+  // A question that says what it asks is the same one whatever has been drawn above it since.
+  const why = { id: '3', question: 'Why do you want to work at Norwest?', kind: 'textarea' };
+  assert.equal(
+    A.askedKey({ ...why, follows: { question: 'If yes, please explain' } }),
+    A.askedKey({ ...why, follows: { question: 'Do you own your own business?' } }),
+  );
+  // What was written for one is never put under the other.
+  const saved = [{ key: A.questionKey(business), under: A.goesWith(business), value: 'I tutor maths.', kind: 'essay' }];
+  assert.deepEqual(A.reuse([boards], saved).reused, []);
+  assert.equal(A.reuse([business], saved).reused[0].value, 'I tutor maths.');
+});
+
 test('questions that can’t be told apart never share an answer, a follow-up link or a key', () => {
   const understood = (id, section, context) => ({
     id,

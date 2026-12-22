@@ -1932,10 +1932,25 @@
     return [norm(item.question), (item.options || []).map(norm).join('|'), norm(item.section)].join('#');
   }
 
+  // A box that means nothing without the question above it: "If yes, please explain", "Please give details".
+  const GOES_WITH =
+    /^(if\b|((please )?(specify|explain|describe|state|give|provide|elaborate|comment)|details?|reasons?|other)\b( \S+){0,4}$)/;
+
+  /**
+   * The question a follow-up goes with, or '': Norwest has "If yes, please explain" three times, under "Do you own your own
+   * business?", "Do you have any fiduciary appointments…" and "If you are currently employed…". Any other question is
+   * itself whatever stands above it.
+   */
+  const goesWith = (item) => (GOES_WITH.test(norm(item.question)) ? norm(item.follows && item.follows.question) : '');
+
+  /** A question's identity on the page as it is: its key, with the question a follow-up goes with. */
+  const askedKey = (item) => `${questionKey(item)}#${goesWith(item)}`;
+
   /**
    * Answers already written for this application (a refill, the next step of the same form): { reused, rest }.
-   * `saved`: [{ key, value, kind, basis, warnings, evidence }]. Questions that can't be told apart here (the same words,
-   * options and heading twice on the page) are each asked anew: one saved answer never goes into two fields.
+   * `saved`: [{ key, under, value, kind, basis, warnings, evidence }]. Questions that can't be told apart here (the same
+   * words, options and heading twice on the page) are each asked anew: one saved answer never goes into two fields, nor a
+   * follow-up's (`under`: the question it went with) into one under another question.
    */
   function reuse(items, saved) {
     const byKey = new Map((saved || []).map((s) => [s.key, s]));
@@ -1944,7 +1959,8 @@
     const reused = [];
     const rest = [];
     for (const item of items) {
-      const hit = count.get(questionKey(item)) === 1 ? byKey.get(questionKey(item)) : null;
+      const same = count.get(questionKey(item)) === 1 ? byKey.get(questionKey(item)) : null;
+      const hit = same && (same.under == null || same.under === goesWith(item)) ? same : null;
       if (hit && !humanOnly(item) && !(hit.warnings || []).some((w) => /^check this is true/i.test(w)))
         reused.push({
           id: item.id,
@@ -1990,6 +2006,8 @@
     answer,
     answerBatch,
     questionKey,
+    askedKey,
+    goesWith,
     reuse,
   };
   JTF.answers = answers;

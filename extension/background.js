@@ -2705,7 +2705,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
       const seen = new Set(first.keys);
       const fresh = frames
         .flatMap((f) => (f.items || []).map((item) => ({ ...item, frameId: f.frameId })))
-        .filter((item) => !seen.has(answers.questionKey(item)));
+        .filter((item) => !seen.has(answers.askedKey(item)));
       if (fresh.length) {
         report({ asked: run.asked + fresh.length, items: first.items });
         const next = await answerRound(tabId, fresh, ctx);
