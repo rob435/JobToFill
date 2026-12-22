@@ -204,13 +204,22 @@
     return (s.legal && !may.legal) || (s.health && !may.health) ? 'guidance' : null;
   }
 
+  /**
+   * Of the answers the person gave before ([{ question, answer }]: saved in the profile, or written for another
+   * application), those the model may read beside a new question: never the answer to one withheld() keeps back.
+   */
+  const sendable = (list, guidance, allow) =>
+    (list || []).filter((a) => a && !withheld({ question: a.question }, guidance, allowed(allow)));
+
   /* --------------------------------------------------------------- limits */
 
   const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
 
   /**
    * The length a question asks for: { minWords, maxWords, maxChars, sentences } from "(250 word limit)", "In 150
-   * words", "300–500 words", "max 1,000 characters", "2-4 sentences", the box's maxlength. Defaults by box.
+   * words", "300–500 words", "max 1,000 characters", "2-4 sentences", the box's maxlength. Defaults by box. aimWords:
+   * the words a limit in characters has room for, when they are fewer: what to aim for (roomFor()), never a limit the
+   * form checks (175 short words fit in 1,000 characters).
    */
   const FLOOR =
     /\b(?:at least|a minimum of|minimum of|minimum|min\.?|no (?:fewer|less) than)\s*(\d{1,5})\s*-?\s*(words?|characters?|chars?)\b/g;
@@ -249,9 +258,12 @@
       out.sentences = NUMBER_WORDS[m[1]] || +m[1] || 1;
     if (out.sentences && !out.maxWords) out.maxWords = out.sentences * 28;
     if (out.maxChars && (!out.maxWords || out.maxWords * 6 > out.maxChars))
-      out.maxWords = Math.max(3, Math.floor(out.maxChars / 6.2));
+      out.aimWords = Math.max(3, Math.floor(out.maxChars / 6.2));
     return out;
   }
+
+  /** The words a question has room for, as the form says or as its characters allow; 0 when it sets no limit. */
+  const roomFor = (l) => l.aimWords || l.maxWords;
 
   const ESSAY =
     /^(why|describe|tell (us|me)|explain|share|outline|summari[sz]e|walk us through|give (us )?an example|how (would|did|do|have) you|what (excites|interests|motivates|motivated|appeals|drew|draws|attracts|attracted|made|makes|prompted|inspired|inspires)|what (do|did|would|will) you (hope|want|like|bring|think|enjoy|find|consider|see)|what about|what (is|was) (the|a|one) (most|biggest|hardest|best|proudest)|please (describe|explain|tell|share|outline|summari[sz]e|elaborate|provide (a|an|some) (example|summary|description|explanation|brief)))\b/;
@@ -265,22 +277,23 @@
     if (item.kind === 'date' || item.kind === 'month') return 'date';
     if (item.kind === 'textarea') return 'essay';
     // A single-line box can still ask for a few sentences ("What excites you about the opportunity to join Talos?").
-    return limits(item).maxWords >= 40 || ESSAY.test(norm(item.question)) ? 'essay' : 'text';
+    return roomFor(limits(item)) >= 40 || ESSAY.test(norm(item.question)) ? 'essay' : 'text';
   }
 
   /** "150 words", "at most 255 characters", "2–4 sentences": the limit as the prompt states it. */
   function limitText(item, kind) {
     const l = limits(item);
+    const most = roomFor(l);
     const parts = [];
-    if (l.minWords && l.maxWords) parts.push(`${l.minWords}–${l.maxWords} words`);
-    else if (l.maxWords) parts.push(`at most ${l.maxWords} words`);
+    if (l.minWords && most) parts.push(`${l.minWords}–${most} words`);
+    else if (most) parts.push(`at most ${most} words`);
     if (l.sentences) parts.push(`at most ${l.sentences} sentence${l.sentences === 1 ? '' : 's'}`);
     if (l.maxChars) parts.push(`at most ${l.maxChars} characters including spaces`);
-    if (l.minWords && !l.maxWords) parts.push(`at least ${l.minWords} words`);
+    if (l.minWords && !most) parts.push(`at least ${l.minWords} words`);
     if (l.minChars) parts.push(`at least ${l.minChars} characters`);
     // The usual length, never below a floor the question sets ("at least 250 words": 250–330).
     const floor = Math.max(l.minWords, Math.ceil(l.minChars / 6));
-    if (kind === 'essay' && !l.maxWords && !l.maxChars && !l.sentences)
+    if (kind === 'essay' && !most && !l.sentences)
       parts.push(floor > 80 ? `${floor}–${floor + 80} words` : '80–160 words');
     if (!parts.length && kind === 'text') parts.push('a short phrase or one sentence');
     return parts.join(', ');
@@ -628,8 +641,9 @@
     const said = limits({ ...item, maxLength: 0 });
     const floor = Math.max(l.minWords, Math.ceil(l.minChars / 6));
     const target = said.maxWords && !said.maxChars ? said.maxWords * 0.9 : said.maxChars ? 300 : 150;
-    const most = l.maxChars ? l.maxWords * 0.85 : l.maxWords || Infinity;
-    const n = Math.min(Math.max(l.maxWords ? target : 110, floor * 1.12), most);
+    const room = roomFor(l);
+    const most = l.maxChars ? room * 0.85 : room || Infinity;
+    const n = Math.min(Math.max(room ? target : 110, floor * 1.12), most);
     return `about ${n >= 60 ? Math.round(n / 5) * 5 : Math.round(n)} words`;
   }
 
@@ -768,12 +782,11 @@
     }
   }
 
-  /** Saved answers from the profile that apply to `pageHost`, excluding anything secret. */
-  function savedAnswersText(profile, pageHost) {
+  /** Saved answers from the profile that apply to `pageHost`, as far as the model may read them (sendable()). */
+  function savedAnswersText(profile, pageHost, guidance, allow) {
     const out = [];
-    for (const a of (profile && profile.customAnswers) || []) {
-      if (!a || U.isBlank(a.question) || U.isBlank(a.answer)) continue;
-      if (SECRET.test(norm(a.question))) continue;
+    for (const a of sendable(profile && profile.customAnswers, guidance, allow)) {
+      if (U.isBlank(a.question) || U.isBlank(a.answer)) continue;
       if (a.scope === 'host' && (!pageHost || !a.host || !U.hostMatches(pageHost, a.host))) continue;
       out.push(`- Q: ${U.cleanLabel(a.question, 200)}\n  A: ${L().clip(String(a.answer).trim(), 800)}`);
     }
@@ -996,7 +1009,7 @@
       errors.push(`Too long: ${text.length} characters; the limit is ${lim.maxChars}.`);
     if (lim.minWords && n < lim.minWords - 10)
       errors.push(
-        `Too short: ${n} words; write ${lim.maxWords ? `${lim.minWords}–${lim.maxWords}` : `at least ${lim.minWords}`}.`,
+        `Too short: ${n} words; write ${roomFor(lim) ? `${lim.minWords}–${roomFor(lim)}` : `at least ${lim.minWords}`}.`,
       );
     if (lim.minChars && text.length < lim.minChars)
       errors.push(`Too short: ${text.length} characters; write at least ${lim.minChars}.`);
@@ -1106,19 +1119,28 @@
 
   /**
    * An answer with the quotes it rests on (`evidence`: [{ quote, from }], the ones really there). A quote found nowhere
-   * is a doubt about a written answer: it goes back once, and what still rests on one is said to be checked. A choice or
-   * a number is checked by its own rules, so it only loses the quote.
+   * is a doubt about a written answer: it goes back once, and what still rests on one is said to be checked. So is a
+   * choice, a tick or a number said to come from the material when none of its quotes is there; a date asked on its own
+   * is then left (nothing else checks it). One quote that is there is enough for those, and one worked out ("inferred")
+   * or with nothing to declare (ctx.standing) needs none.
    */
   function withEvidence(a, raw, item, ctx) {
     if (a.skip || !ctx.find) return a;
     const { evidence, missing } = L().readEvidence(raw, ctx.find);
     if (evidence.length) a.evidence = evidence;
-    if (!missing.length || !['essay', 'text'].includes(a.kind)) return a;
+    if (!missing.length) return a;
+    const written = ['essay', 'text'].includes(a.kind);
+    const declared = () => !!ctx.standing && (({ legal, health }) => legal || health)(sensitivity(item));
+    if (!written && (evidence.length || a.basis !== 'material' || declared())) return a;
     // A form's own words can tell of the employer ("We value curiosity: …"), never of the candidate.
     const asked = L().quoteFinder([item.question, item.help, item.context].filter(Boolean).join('\n'));
     for (const m of missing.filter((x) => x.from !== 'posting' || !asked(x.quote))) {
       a.severe++;
-      a.unverified.push(`check this is true: ${L().missingSaid(m)}`);
+      if (a.kind !== 'date') a.unverified = [...(a.unverified || []), `check this is true: ${L().missingSaid(m)}`];
+      if (!written)
+        a.errors.push(
+          `It rests on “${m.quote}”, which isn’t in the candidate’s material. Answer only from what is really there and quote that, or skip it.`,
+        );
       if (a.kind === 'essay')
         a.errors.push(
           `It rests on “${m.quote}”, which isn’t in ${m.from === 'posting' ? 'the posting' : 'the candidate’s material'}. Quote what is really there and write only that, or drop the claim.`,
@@ -1196,7 +1218,9 @@
       if (!m) return { id: item.id, skip: true, reason: 'not a number' };
       text = m[0];
       const allowed = new Set(asksGrade(item) ? gradeNumbers(ctx.mine) : L().numbers(ctx.facts));
-      if ((!allowed.has(text) && !allowed.has(text.replace(/\.0+$/, ''))) || unknownId(text))
+      // ("07" is the material's 7, as numbers() gives it.)
+      const plain = text.replace(/^0+(?=\d)/, '');
+      if ((!allowed.has(plain) && !allowed.has(plain.replace(/\.0+$/, ''))) || unknownId(text))
         return { id: item.id, skip: true, reason: `${text} isn’t in your material` };
       return { id: item.id, kind, value: text, basis, warnings: [], errors: [], severe: 0 };
     }
@@ -1253,6 +1277,8 @@
   /**
    * A second read of the written answers: claims about the candidate their material doesn't support. truth: { material,
    * own (ownWords()'s), standing (what someone with nothing to declare says), savedAnswers }, all they are checked against.
+   * Returns [{ id, quote, problem }], each quote in the answer's own words: '' for one the answer doesn't say, and no id
+   * either for one that names no answer.
    */
   async function audit(chat, answers, truth, { signal, general } = {}) {
     const essays = answers.filter(needsAudit);
@@ -1287,14 +1313,17 @@
     );
     const list = r.json && r.json.unsupported;
     if (!Array.isArray(list)) throw new Error('The fact check returned no verdict.');
-    const claims = list
-      .map((c) => ({
-        id: String((c && c.id) || ''),
-        quote: String((c && c.quote) || '').trim(),
+    const claims = list.map((c) => {
+      const named = essays.filter((a) => a.id === String((c && c.id) || ''));
+      // (An answer it names wrongly, "Q1.", is the one that says the quote.)
+      const of = [...named, ...essays].find((a) => L().inDraft(a.value, c && c.quote)) || named[0];
+      return {
+        id: of ? of.id : '',
+        quote: of ? L().inDraft(of.value, c && c.quote) : '',
         problem: String((c && c.problem) || 'not in the material').trim(),
-      }))
-      .filter((c) => c.quote && essays.some((a) => a.id === c.id && a.value.includes(c.quote.slice(0, 40))));
-    if (claims.length !== list.length) throw new Error('The fact check did not match the answer.');
+      };
+    });
+    if (list.length && !claims.some((c) => c.quote)) throw new Error('The fact check did not match the answer.');
     return claims;
   }
 
@@ -1351,7 +1380,7 @@
    */
   async function answer(chat, input, items, { signal, onProgress = () => {} } = {}) {
     signal?.throwIfAborted();
-    const inp = input || {};
+    const inp = { ...input };
     const list = items || [];
     const formKind = inp.formKind || 'job';
     if (BLOCKED_FORM_KINDS.has(formKind)) {
@@ -1399,7 +1428,8 @@
     }
     if (!ask.length) return { answers: [], skipped, calls: 0 };
 
-    const savedAnswers = general ? savedAnswersText(inp.profile, pageHostOf(inp)) : '';
+    const savedAnswers = general ? savedAnswersText(inp.profile, pageHostOf(inp), guidance, may) : '';
+    inp.bank = sendable(inp.bank, guidance, may);
     // The candidate's material as every prompt about them starts with it, and beside it what only a form asks for.
     const material = general
       ? generalProfileText({ ...inp, allow: may, guidance })
@@ -1471,6 +1501,7 @@
           ? null
           : L().quoteFinder(L().jobPart({ ...job, description: '' }, briefOf(job)) + '\n' + (job.description || '')),
     };
+    ctx.standing = standing;
     const own = { facts, guidance: guidance.trim(), eeo: may.eeo ? eeo : null, previous };
     // One system message for the whole form, so that every batch and its fixes share it. The example letters go only
     // when a question wants a written answer to sound like the candidate (voiceSamples).
@@ -1532,7 +1563,7 @@
         ];
         // Room for the quotes each answer names, and for the answer at twice its limit.
         const budget = batch.reduce(
-          (n, it) => n + (essay(it) ? 160 + (limits(it).maxWords || 170) * 2 : 80 + (limits(it).maxWords || 25) * 2),
+          (n, it) => n + (essay(it) ? 160 + (roomFor(limits(it)) || 170) * 2 : 80 + (roomFor(limits(it)) || 25) * 2),
           400,
         );
         calls++;
@@ -1573,16 +1604,17 @@
         return;
       }
       signal?.throwIfAborted();
-      for (const a of all) a.unchecked = false;
+      // (A doubt about no answer it names could be about any of them.)
+      for (const a of all) a.unchecked = doubts.some((d) => !d.id);
       for (const d of doubts) {
         const a = all.find((x) => x.id === d.id);
         if (!a) continue;
-        if (declares(d.id) && NOTHING_TO_DECLARE.test(norm(d.quote))) continue;
+        if (declares(d.id) && NOTHING_TO_DECLARE.test(norm(d.quote || d.problem))) continue;
         // A claim doubted before the rewrite that carried it (below) is counted once.
         if ((a.unsupported || []).some((u) => u.quote === d.quote)) continue;
         a.severe++;
         a.errors.push(
-          `Not backed by the candidate’s material: “${d.quote}” (${d.problem}). Rewrite it with real facts only, or skip it.`,
+          `Not backed by the candidate’s material: ${d.quote ? `“${d.quote}” (${d.problem})` : d.problem}. Rewrite it with real facts only, or skip it.`,
         );
         a.unsupported = [...(a.unsupported || []), d];
       }
@@ -1612,7 +1644,9 @@
             const next = raw ? validate(raw, item, ctx) : null;
             // A claim the fact-check doubted that survives the rewrite stays doubted; one it never checked, unchecked.
             if (next && !next.skip && f.unsupported) {
-              next.unsupported = f.unsupported.filter((d) => next.value.includes(d.quote.slice(0, 40)));
+              next.unsupported = f.unsupported.filter((d) =>
+                d.quote ? next.value.includes(d.quote.slice(0, 40)) : next.value === f.value,
+              );
               next.severe += next.unsupported.length;
             }
             if (next && !next.skip && f.unchecked) next.unchecked = true;
@@ -1665,7 +1699,8 @@
           }
         }
         for (const d of a.unsupported || [])
-          if (value.includes(d.quote.slice(0, 40))) warnings.push(`check this is true: “${d.quote}”`);
+          if (!d.quote) warnings.push(`check this is true: the fact check doubts another part of it (${d.problem})`);
+          else if (value.includes(d.quote.slice(0, 40))) warnings.push(`check this is true: “${d.quote}”`);
         warnings.push(...(a.unverified || []));
         if (a.unchecked) warnings.push('check this is true (the fact check couldn’t run)');
         const issue = a.kind === 'essay' && L().voiceIssue(value, ctx.voice);
