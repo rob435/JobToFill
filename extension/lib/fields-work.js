@@ -470,12 +470,14 @@
   /**
    * "Are you eligible for any visa classification based on an agreement between your home country and the United States
    * (i.e., E-3 (Australia), TN (Canada and Mexico) or H-1B1…)": No for a nationality none of those named is for ("N/A" where
-   * the box says to write it). Null where one may be, or where the question names none: other countries have treaties too.
+   * the box says to write it). Null where one may be, or where the question names none, or only some as examples ("e.g. TN"):
+   * other countries have treaties too (a British or German one the E-1 and E-2).
    */
   function treatyVisa(p, ctx) {
     const q = (ctx.whole || ctx.question || '').replace(/\be 3\b/g, 'e3').replace(/\bh ?1 ?b ?1\b/g, 'h1b1');
     const named = Object.keys(TREATY).filter((visa) => new RegExp(`\\b${visa}\\b`).test(q));
     const own = JTF.geo.nationalities(p.personal.nationality).map((row) => row && row[0]);
+    if (/\be g\b|\bsuch as\b|\bfor example\b|\blike\b|\be ?[12]\b/.test(q)) return null;
     if (!named.length || !own.length || own.some((c) => !c || named.some((visa) => TREATY[visa].includes(c))))
       return null;
     return otherwiseVal(ctx) || val('No');
@@ -1025,9 +1027,16 @@
         const mine = JTF.geo.workRights(workCountries(p));
         const own = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
         if (there.some((c) => mine.has(c) && !own.includes(c))) return null;
+        // A plain "Citizen" beside "Permanent resident" and "Visa holder" is the job's country's.
+        const asked = countriesAsked(ctx.question, null).codes;
+        const at = asked.length ? asked : jobCountries(ctx);
+        const plain = optionTexts(ctx).find((t) => /^(i am |yes i am )?(a |an )?citizen$/.test(t));
+        if (plain && at.length === 1 && own.includes(at[0])) return val(plain);
         // "Visa status" over [US Citizen | Green Card | F-1 OPT | H-1B | Not authorized], for someone with no right there.
         const none = ['Not authorized', 'Not authorised', 'No work authorization', 'None of these', 'None'];
-        return noRightIn(p, ctx) ? { ...v, fallback: [...none, ...v.fallback] } : v;
+        // (…or over statuses of a country you have no right in, wherever the job is.)
+        const notThere = mine.size > 0 && there.length > 0 && !there.some((c) => mine.has(c));
+        return notThere || noRightIn(p, ctx) ? { ...v, fallback: [...none, ...v.fallback] } : v;
       },
     },
     // Both carry whether you need sponsorship, for options like "Yes, will require sponsorship".

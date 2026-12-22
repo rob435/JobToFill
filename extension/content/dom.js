@@ -1085,7 +1085,7 @@
     const said = first && !first.contains(el) && l.children.length > 1 ? textOf(first) : '';
     if (said && documentsIn(said).length) return said;
     const round = l.contains(el) && !/^(checkbox|radio|select-one|select-multiple)$/.test(el.type);
-    return textOf(l, round ? heldBy(el) : undefined) || drawnWords(l);
+    return (round && textOf(l, heldBy(el))) || textOf(l) || drawnWords(l);
   }
 
   /**
@@ -1324,17 +1324,29 @@
   const HELD_CHIP =
     '.react-tagsinput-tag, [class*="tagsinput-tag" i], [class*="tag-chip" i], [class*="chip-item" i], [class*="MuiChip-root"], [class*="multi-value" i], [class*="multiValue"], .ant-select-selection-item, [data-automation-id="selectedItem"]';
 
+  // The file an upload took, as a line of its own: "Ada Lovelace - Cover Letter.pdf", "portfolio.pdf (120 KB)", its size.
+  const FILE_SIZE = '[([]?\\s*\\d+(?:[.,]\\d+)?\\s?(?:bytes|[kmg]i?b)\\s*[)\\]]?';
+  const A_FILE = new RegExp(
+    `^(?:\\S(?:.{0,150}\\S)?\\.(?:pdf|docx?|rtf|odt|txt|pages|png|jpe?g|pptx?|xlsx?|zip)(?:\\s*${FILE_SIZE})?|${FILE_SIZE})$`,
+    'i',
+  );
+  // …never what a page says to call one: "Please name it Lastname_Firstname_CV.pdf".
+  const TO_CALL_IT =
+    /https?:|\b(please|must|should|format|example|such as|(first|last|full|your) ?name|(named?|called|titled|labell?ed|saved?) (as|it|in|the|your|like))\b|\be\.g\b/i;
+
   /**
    * What stands in the words around a control and is its answer, not its question: a dropdown's choice, chips, the file an
    * upload took. A question read after the fill is the one read before it.
    */
   function heldBy(el) {
     const shown = shownValue(el);
-    const file = el.type === 'file';
+    const aFile = (n) => {
+      if (Array.from(n.children).some((c) => textOf(c))) return false;
+      const t = textOf(n);
+      return A_FILE.test(t) && !TO_CALL_IT.test(t);
+    };
     return (n) =>
-      (!!shown && n === shown.box) ||
-      (n.matches(HELD_CHIP) && !n.contains(el)) ||
-      (file && !n.childElementCount && /^\S(?:.{0,150}\S)?\.(?:pdf|docx?|rtf|odt|txt|pages)$/i.test(textOf(n)));
+      (!!shown && n === shown.box) || (n.matches(HELD_CHIP) && !n.contains(el)) || (el.type === 'file' && aFile(n));
   }
 
   /** Column and/or row <th> headers for a control sitting inside a table cell (matrix grids, tabular HR forms). */
@@ -3111,9 +3123,11 @@
         // All of the statement over it, where that is its question too (the start of it): a promise may come at its end.
         const box = labelsOf(el).find((l) => l.contains(el)) || el;
         const bare = bareYes || BARE_ACK.test(normalize(s.label || s.aria));
-        const over =
-          group && s.question ? groupLabel(el, WHOLE) : bare ? contextLabel(box, new Set([el]), box, WHOLE) : '';
-        if (over.length > (s.question || '').length) desc.asks = over;
+        const short = (s.question || '').length;
+        let over = group && s.question ? groupLabel(el, WHOLE) : '';
+        // Its legend no more than a heading ("Acknowledgement") over the statement: that then, with all else in the box.
+        if (bare && over.length <= short) over = contextLabel(box, new Set([el]), box, WHOLE);
+        if (over.length > short) desc.asks = over;
         desc.options = [{ text: s.label || s.aria || '', value: optionValue(el) }];
       }
       // A dropdown widget offers the options of the <select> it stands in for (read without opening it), and takes

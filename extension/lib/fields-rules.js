@@ -292,6 +292,9 @@
     return opts.filter((o) => unit(o.text)).length / opts.length >= 0.6;
   }
 
+  // The tests an American university admits by, as a list names them.
+  const ADMISSION = /\b(SAT|ACT|GRE|GMAT)\b/;
+
   // Expiry dates of passports, visas, licences, coupons, certificates and subscriptions are not card expiry dates.
   const NOT_ID_DOCUMENT =
     /passport|visa|permit|licen[cs]e|certif|document|\bid\b|coupon|voucher|promo|discount|gift|offer|subscription|membership|warranty|insurance|badge|contract|policy|domain|token|session|trial|authori[sz]ation|clearance/;
@@ -564,8 +567,9 @@
     R(
       'job.visaDetails',
       // DRW's "Please provide visa status and expiration if applicable." (never ATLAS SP's "If yes, please provide your
-      // current visa type and expiration date", which has its sponsorship question above it).
-      /^(?!if (?:yes|so)\b|.*\b(?:right to work|sponsor)).*\bvisa (?:status|type)(?: and| or)? (?:its |the )?expir\w*\b|\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b|^if you have an? (current )?(work (authori[sz]ation|permit)|visa)\b.*\bexpir\w*\b|\bextension options for your (current )?(work authori[sz]ation|work permit|visa)\b/,
+      // current visa type and expiration date", which has its sponsorship question above it, nor one that first asks
+      // whether you may work there or need a visa).
+      /^(?!if (?:yes|so)\b|.*\b(?:right to work|sponsor|authori[sz]ed|eligible|require|need|nationality|citizenship))(?=.*\bvisa type\b|.*\bif (?:applicable|any|relevant)\b).*\bvisa (?:status|type)(?: and| or)? (?:its |the )?expir\w*\b|\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b|^if you have an? (current )?(work (authori[sz]ation|permit)|visa)\b.*\bexpir\w*\b|\bextension options for your (current )?(work authori[sz]ation|work permit|visa)\b/,
       { kinds: LONG_TEXT },
     ),
     // Armstrong Watson's "Do you have Permanent Residency in the United Kingdom?", Volcore's "By the time this role
@@ -583,11 +587,12 @@
     }),
     // Bridgewater's "Are you eligible for any visa classification based on an agreement between your home country and the
     // United States (i.e., E-3 (Australia), TN (Canada and Mexico) or H-1B1 (Chile and Singapore) visas)": by your
-    // nationality.
+    // nationality. Never whether you need one: "Do you require work authorization such as an H-1B, TN (Canada and Mexico)
+    // or E-3 (Australia) visa?" is the sponsorship question.
     R(
       'job.treatyVisa',
-      /\bvisas?\b.{0,60}\b(agreement|treaty) between your (home |own )?country\b|\b(e ?3|tn|h ?1 ?b ?1)\b.{0,20}\b(australia\w*|canad\w*|mexic\w*|chile\w*|singapore\w*)\b.{0,80}\b(e ?3|tn|h ?1 ?b ?1)\b/,
-      { kinds: CHOICE.concat(LONG_TEXT), not: /\bsponsor/ },
+      /\b(eligible|eligibility|qualify|qualified|entitled)\b.{0,60}\bvisas?\b.{0,60}\b(agreement|treaty) between your (home |own )?country\b|\b(eligible|eligibility|qualify|qualified|entitled)\b.{0,80}\b(e ?3|tn|h ?1 ?b ?1)\b.{0,20}\b(australia\w*|canad\w*|mexic\w*|chile\w*|singapore\w*)\b.{0,80}\b(e ?3|tn|h ?1 ?b ?1)\b/,
+      { kinds: CHOICE.concat(LONG_TEXT), not: /\bsponsor|\b(require|need)\b/ },
     ),
     // Bridgewater's "Are you subject to any conditions, whether or not tied to your current visa status, that would require
     // you to depart the United States for a certain period of time in the future (e.g., J visa foreign residency…)?":
@@ -1257,12 +1262,13 @@
     ),
     // Bridgewater's "Please select one standardized test you have taken and would like to report." [SAT | ACT | GMAT | GRE |
     // None of the above], then "What was your Composite Score?" and "Math/Quant Score" by percentile, or "Did not take any
-    // of these tests": a test's own only where the list says so.
+    // of these tests": a test's own only where the list says so, and never another exam's ("I did not take IELTS").
     R(
       'edu.testScores',
       /\bselect (one |the |a |an |any )?standardi[sz]ed tests? (that )?you( ve| have)? (taken|took|sat)\b/,
       {
         kinds: CHOICE,
+        test: (desc) => !(desc.options || []).length || desc.options.some((o) => ADMISSION.test(o.text)),
       },
     ),
     R(
@@ -1272,7 +1278,9 @@
         kinds: CHOICE,
         test: (desc) =>
           (desc.options || []).some((o) =>
-            /\b(did not|didn t|have not|haven t|never) (take|taken|took|sit|sat)\b/.test(U.normalize(o.text)),
+            /\b(did not|didn t|have not|haven t|never) (take|taken|took|sit|sat) (any |one |either )?(of )?(these |the above |a |an |the )?(standardi[sz]ed )?(tests?|exams?|sat|act|gre)\b/.test(
+              U.normalize(o.text),
+            ),
           ),
       },
     ),

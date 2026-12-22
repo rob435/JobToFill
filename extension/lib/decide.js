@@ -21,9 +21,15 @@
   // "If you said yes above, please tell us more": only worth filling when the answer was yes.
   const FOLLOW_UP = /^if (yes|so|you (said|answered|selected|chose|checked|ticked) yes)\b/;
   // Pinterest's "If you do require employee sponsorship or assistance for work authorization, please list the type of
-  // support you may require.": nothing to say for someone who needs none, unless it is starred.
+  // support you may require.": nothing to say for someone who needs none, unless it is starred. (A list may still have its
+  // "No": "If you require sponsorship to work in the UK, please select Yes".)
   const IF_NEEDED = /^if you (do |will |would |may |might |currently |now )*(require|need)\b/;
-  const notNeeded = (desc, v, q) => v?.sponsor === 'no' && !v.otherwise && !desc.required && IF_NEEDED.test(q);
+  const notNeeded = (desc, v, q) =>
+    v?.sponsor === 'no' &&
+    !v.otherwise &&
+    !desc.required &&
+    IF_NEEDED.test(q) &&
+    !(CHOICE_KINDS.has(desc.kind) && picks(desc, v)?.length);
   // Agreeing to instructions cannot establish a candidate's study plans during a placement, nor what only you can say:
   // Akuna's "I acknowledge that this role is my top preference and I will not be considered for other full-time Trading
   // roles", StepStone's "Please confirm that you understand the following and meet this criteria: …", Dedalus' "I chose this
@@ -33,7 +39,7 @@
   // role/location at a time…", Maven's "…Please only submit an application for your first preference.", AWE's "…I confirm I
   // am eligible to work at AWE".
   const YOUR_PROMISE =
-    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
+    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|(?<!\b(change|update|manage|amend|withdraw|record|exercise|respect|of|at) )\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|(?<!\b(we|us|our|must|shall|(?<!able )to) )\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations, interview slots, the day an internship ends, who you know there and whether you could commute
@@ -42,7 +48,7 @@
     /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary(Currency)?$|job\.(placeScale|deskRegion)$|location\.commute$|compliance\.sanctions$|job\.availability$|job\.internshipEnd$|compliance\.relatives)/;
   // Advantage Capital's "Desired Salary Type" [Hourly | Salary…] beside its two empty amounts: as much yours as those.
   const PAY_BASIS =
-    /^(what (is|are) )?(your )?((desired|expected|preferred|target|current) )?(salary|pay|compensation|wage|rate)( expectations?)? (type|basis|unit|period|frequency|interval)$/;
+    /^(what (is|are) )?(your )?((desired|expected|preferred|target|current) )?((salary|pay|compensation|wage|rate)( (expectations?|rate))?) (type|basis|unit|period|frequency|interval)( ((or|per|hourly|daily|weekly|monthly|yearly|annual(ly)?|annum|salar(y|ied)|hour|day|week|month|year)( |$))+)?$/;
   // Boxes the AI never writes in.
   const NO_AI_KINDS = new Set(['file', 'password', 'email', 'tel', 'url']);
   // Local work-history notes never become model input, including as the answer before another question.

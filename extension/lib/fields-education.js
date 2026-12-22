@@ -1128,14 +1128,24 @@
     // school leavers: the one you have.
     const held =
       HELD.test(q) || (/\bqualification\b/.test(q) && options.filter((o) => group(o.text) === 'highschool').length > 1);
-    if (!held || UNDER_WAY.test(q) || !enrolled || enrolled.canonical !== 'yes') return degreeVal(list[0].degree);
+    if (!held || UNDER_WAY.test(q) || !enrolled || enrolled.canonical !== 'yes')
+      return degreeVal(list[0].degree, underWay(list[0], ctx && ctx.today));
     const school = list.find((e) => group(e.degree) === 'highschool');
     return Object.assign(degreeVal((school || list[0]).degree), { named: SOME_COLLEGE });
   }
 
-  /** A degree or school qualification; school ones are "Other" on a list of degrees (Squarepoint's "Bachelor | … | Other"). */
-  function degreeVal(text) {
-    const v = val(text, { kind: 'degree' });
+  /** Are the studies of an entry still going on? true, false, or null without a date of their end. */
+  function underWay(e, today) {
+    const { end, nowM } = studyPeriod(e, today);
+    return end == null ? null : end >= nowM;
+  }
+
+  /**
+   * A degree or school qualification; school ones are "Other" on a list of degrees (Squarepoint's "Bachelor | … | Other").
+   * `going`: whether you are still studying for it (underWay()).
+   */
+  function degreeVal(text, going) {
+    const v = val(text, { kind: 'degree', ...(going == null ? {} : { underWay: going }) });
     if (v && JTF.matcher.degreeGroup(U.normalize(v.text)) === 'highschool') v.fallback = ['Other'];
     return v;
   }
@@ -1792,6 +1802,7 @@
           if (withSubject && DEGREE_TITLE.test(q)) return degreeVal(`${e.degree} ${e.field}`);
           return degreeVal(
             withSubject && /\b(course|subject|studying|major)\b/.test(q) ? `${e.degree} in ${e.field}` : e[key],
+            underWay(e, ctx.today),
           );
         }
         if (kind === 'number') return numberVal(e[key]);

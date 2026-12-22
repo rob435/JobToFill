@@ -1106,6 +1106,16 @@
   // …but not where they say they won't, nor of a box of its own ("…if you opt in below").
   const WONT = /\b(not|never|won t|without)( \w+){0,6} $/;
   const OTHER_BOX = /\bif you (opt in|(choose|decide) to|(also )?(tick|check|select) (the|that|another))\b/;
+  // A notice that says it doesn't, or that it would ask you apart, asks nothing of the kind: "We will never use your data for
+  // marketing", "…with your separate consent, keep your details in our talent pool".
+  const NOT_THIS =
+    /\b(we|they|it|data|details|information|cv|resume) ((will|do|does|shall|are|is|would|can) (not|never)|won t|don t|never|cannot)\b|\bnot be (used|shared|passed|sold)\b|\bseparate(ly)? (\w+ )?(consent|permission|ask\w*|opt in)\b|\b(ask|seek|asked for|obtain) (you |for )?(your )?(\w+ )?(separate(ly)?|again)\b/;
+  const I_WANT = /\b(i|je|ich) (\w+ )?(agree|consent|accept|want|wish|would like|opt in|authori[sz]e|give)\b/;
+  /** Does a statement you are to agree to say, in one of its sentences, that you want to hear from them, or be kept? */
+  const agreesToHear = (text) =>
+    String(text || '')
+      .split(/[.!?;]\s|\n|\s(?:but|however)\s/i)
+      .some((t) => F().isOptIn(t) && (I_WANT.test(norm(t)) || !NOT_THIS.test(norm(t))));
   const hearAgain = (text) => {
     const m = HEAR_AGAIN.exec(text);
     return !!m && !WONT.test(text.slice(0, m.index)) && !OTHER_BOX.test(text);
@@ -1127,7 +1137,7 @@
    */
   function consentTo(desc, own) {
     const s = desc.signals || {};
-    if (F().isOptIn(desc.asks || '')) return 'optIn';
+    if (agreesToHear(desc.asks)) return 'optIn';
     const beside = [desc.note || s.describedby, s.preamble, own && s.sectionHelp].filter(Boolean).join('\n');
     if (ASKS_LEAVE.test(norm(beside)) && beside.split(/[.!?;]\s|\n/).some((t) => hearAgain(norm(t)))) return 'optIn';
     const said = (desc.options || []).map((o) => norm(o.text)).filter((n) => !isPlaceholder(n));
@@ -1502,9 +1512,11 @@
     !/\b(other than|other|others|additional|alternative|in addition|besides|relocat\w*|long ?term|future|second|third|fourth|2nd|3rd|4th)\b/.test(
       q,
     );
+  const DETAILS_OF_ITS_OWN =
+    /\b(details? (of|about|on|regarding|for)|specify|explain|elaborate on) (your|any|the)\b(?! (above|answer|same|other)\b)/;
   // What a word of a question says of what it is about, next to an "If applicable" or a source it names.
   const ABOUT_WORD =
-    /^(?!(?:please|which|where|what|when|that|this|with|from|your|have|about|name|there|their|them)$)[a-z]{4,}$/;
+    /^(?!(?:please|which|where|what|when|that|this|with|from|your|have|about|name|there|their|them|applicable|relevant|currently?|provide|share|enter|indicate|select|list|state|tell|describe|include|willing|able|would|could|will|does|been|other|any|time|work|role|position|company|following)$)[a-z]{4,}$/;
   const aboutWords = (text) =>
     norm(text)
       .split(' ')
@@ -1526,10 +1538,15 @@
 
   /**
    * Do two fields stand under different headings? Not where one's heading isn't known: Norwest's, DV Trading's and
-   * Optiver's lists had none, and the box under each ("If yes, please explain") had the form's "Apply for this job".
+   * Optiver's lists had none, and the box under each ("If yes, please explain") had the form's "Apply for this job". Nor
+   * where it is the question itself, on a form that asks in headings.
    */
   function otherSection(a, b) {
-    const [one, two] = [a, b].map((d) => norm(d.signals?.section));
+    const [one, two] = [a, b].map((d) => {
+      const heading = norm(d.signals?.section);
+      const asked = norm(wholeQuestion(d));
+      return asked === heading || (heading.length > 40 && asked.startsWith(heading)) ? '' : heading;
+    });
     return !!one && !!two && one !== two;
   }
 
@@ -1538,11 +1555,14 @@
    * "If yes, please give the details", DV Trading's "If yes, select your most recent proprietary trading firm experience"
    * then "If yes, …") and past a statement you only agree to; -1 when what is before it is no list. "If other" is the
    * nearest list's, a follow-up itself or not. "If applicable" says less: only where it speaks of what that list asked, or
-   * of its details.
+   * of its details, never what has a subject of its own: Xantium's "If applicable, please share any Notice Period, Garden
+   * Leave, and/or Non-Compete lengths…" after "If applicable, are you willing to relocate?".
    */
   function hangsOn(descs, results, i) {
     const q = norm(questionText(descs[i]));
-    const loose = /^if (applicable|relevant)\b/.test(q) && !/\b(details?|specify|explain|elaborate)\b/.test(q);
+    const loose =
+      /^if (applicable|relevant)\b/.test(q) &&
+      (!/\b(details?|specify|explain|elaborate)\b/.test(q) || DETAILS_OF_ITS_OWN.test(q));
     const beside = (d) => d.formIndex === descs[i].formIndex && !otherSection(d, descs[i]);
     for (let j = i - 1; j >= Math.max(0, i - 7) && beside(descs[j]); j--) {
       const asked = norm(questionText(descs[j]));
@@ -3004,7 +3024,7 @@
     ['doctorate', /\bdoctor|\bph ?d\b|\bd ?phil\b|\bjd\b|\bmd\b|\bed ?d\b/],
     [
       'master',
-      /\bmaster|\bm ?sc?\b|\bm ?a\b|\bm ?eng\b|\bmba\b|\bm ?tech\b|\bm ?phil\b|\bllm\b|\bmfa\b|post ?graduate|graduate degree/,
+      /\bmaster|\bm ?sc?\b|\bm ?a\b|\bm ?eng\b|\bmba\b|\bm ?tech\b|\bm ?phil\b|\bllm\b|\bmfa\b|post ?graduate|\bgraduate degree/,
     ],
     [
       'bachelor',
@@ -3192,12 +3212,34 @@
     return best;
   }
 
-  // An option that is a degree of any kind ("Degree level or above", "University-Degree/Undergrad or equivalent"): nothing
-  // in it says which. Never one that names a subject or another qualification, or says there is none: Oxford Economics'
-  // "Other Economics-related degree" beside its "Economics", "Law degree", "College-Apprenticeship or Technical degree",
-  // "Below degree level".
+  // An option that is a degree of any kind ("Degree level or above", "University-Degree/Undergrad or equivalent", "Degree
+  // (Level 6)", an Irish form's "Primary degree"): nothing in it says which. Never one that names a subject or another
+  // qualification, or says there is none: Oxford Economics' "Other Economics-related degree" beside its "Economics", "Law
+  // degree", "College-Apprenticeship or Technical degree", "Below degree level".
   const ANY_DEGREE =
-    /^(?:(?:yes|i|have|hold|am|with|a|an|any|the|my|your|of|in|to|or|and|at|for|over|above|higher|more|minimum|least|full|time|part|first|[34]|three|four|years?|universit(?:y|ies)|college|uni|undergrad(?:uate)?|academic|accredited|recogni[sz]ed|honou?rs|hons|degrees?|level|standard|education|educated|qualifications?|programmes?|programs?|courses?|holder|equivalents?|similar|current(?:ly)?|enrolled|studying|pursuing|towards|ongoing|progress|completed?|completing|achieved|obtained|awarded|expected|predicted)(?: |$))+$/;
+    /^(?:(?:yes|i|have|hold|holding|am|with|a|an|any (?:subject|discipline|field)|any|the|my|your|of|in|to|or|and|at|for|over|above|higher|more|minimum|least|full|time|part|first|primary|third|tertiary|[34]|three|four|years?|universit(?:y|ies)|college|uni|undergrad(?:uate)?|academic|accredited|recogni[sz]ed|honou?rs|hons|degrees?|level|[nre]qf|6|standard|education|educated|qualified|qualifications?|programmes?|programs?|courses?|students?|holder|equivalents?|similar|current(?:ly)?|enrolled|studying|pursuing|working|towards|ongoing|progress|final|completed?|completing|achieved|obtained|awarded|expected|predicted)(?: |$))+$/;
+  // …or one of the two things it is for: "Degree / Professional qualification", "HND or degree".
+  const PLAIN_DEGREE =
+    /^(?:(?:an?|any|full|first|honou?rs|hons|universit(?:y|ies)|undergrad(?:uate)?|academic|level|6) )*degrees?(?: (?:level|qualifications?|educated|qualified|holder))*$/;
+  const NO_DEGREE = /\b(no|not|non|none|neither|without|below|under|less|lower|never|some|partial|parents?)\b/;
+  const DEGREE_DONE = /\b(completed?|achieved|obtained|awarded)\b/;
+  const DEGREE_UNDER_WAY =
+    /\b(completing|studying|pursuing|working|towards|current(ly)?|ongoing|progress|enrolled|expected|predicted|final|students?)\b/;
+  // "First degree" and "Higher degree" are a bachelor's and what comes after it.
+  const FIRST_DEGREE = /\b(first|primary|undergrad(uate)?)\b(?!.*\b(above|higher|more)\b)/;
+  const HIGHER_DEGREE = /(?<!\b(or|and|to) )\bhigher degrees?\b/;
+
+  /** Is option `o` a degree of any kind, for one of the group `wanted`? */
+  function anyDegree(o, wanted) {
+    if (!/\bdegrees?\b/.test(o.n) || NO_DEGREE.test(o.n)) return false;
+    if ((wanted === 'bachelor' ? HIGHER_DEGREE : FIRST_DEGREE).test(o.n)) return false;
+    return (
+      ANY_DEGREE.test(o.n) ||
+      String(o.text || '')
+        .split(/[/|,;]|\bor\b/i)
+        .some((part) => PLAIN_DEGREE.test(norm(part)))
+    );
+  }
 
   function bestText(opts, cands, v) {
     const wantDegree = v.kind === 'degree' ? degreeGroup(cands[0] || '') : null;
@@ -3205,6 +3247,14 @@
     const field = wantDegree === 'bachelor' || wantDegree === 'master' ? disciplines(cands[0] || '') : [];
     const primary = U.tokens(cands[0] || '');
     const near = (v.near || []).map(norm).filter(Boolean);
+    let general = ['bachelor', 'master', 'doctorate'].includes(wantDegree)
+      ? opts.filter((o) => !degreeGroup(o.n) && anyDegree(o, wantDegree))
+      : [];
+    // "Working towards a degree" and "Completed a degree": by whether you have finished yours, and neither when that isn't
+    // known.
+    const done = general.filter((o) => DEGREE_DONE.test(o.n) && !DEGREE_UNDER_WAY.test(o.n));
+    const going = general.filter((o) => DEGREE_UNDER_WAY.test(o.n) && !DEGREE_DONE.test(o.n));
+    if (done.length && going.length) general = v.underWay === true ? going : v.underWay === false ? done : [];
     let best = null;
     for (const o of opts) {
       let score = 0;
@@ -3219,13 +3269,7 @@
         if (theirs.length) score += theirs.some((d) => field.includes(d)) ? 6 : -6;
       }
       // A degree of any kind for one you hold, below a closer match.
-      else if (
-        ['bachelor', 'master', 'doctorate'].includes(wantDegree) &&
-        !degreeGroup(o.n) &&
-        /\bdegree\b/.test(o.n) &&
-        ANY_DEGREE.test(o.n)
-      )
-        score = Math.max(score, 70);
+      else if (general.includes(o)) score = Math.max(score, 70);
       // "Integrated Masters Degree" for an MEng, "Masters Degree" for an MSc.
       if (wantDegree === 'master' && /\bintegrated\b/.test(o.n) !== isIntegratedMasters(cands[0] || '')) score -= 10;
       // Break ties toward the option that shares the most words with the main spelling.

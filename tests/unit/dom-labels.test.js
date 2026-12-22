@@ -342,6 +342,38 @@ test('What a lone “Acknowledge” agrees to decides whether it is yours to tic
     assert.deepEqual(said(lever(everyone, 'I Understand', required)), ['consent', 'I Understand'], everyone);
 });
 
+test('A privacy notice over a lone “I agree” is still ticked, whatever it says it won’t do; a promise under a heading isn’t', () => {
+  const over = (...statement) =>
+    `<form><div>${statement.map((t) => `<p>${t}</p>`).join('')}<label><input type="checkbox" required> I agree</label></div></form>`;
+  const said = (html) => filled(html, {}, { consents: true })[0].slice(0, 2);
+  const notice =
+    'We take the protection of your personal data seriously. The information you give us in this form is used by our recruitment team to assess your application and is stored securely in the European Economic Area for twelve months.';
+  for (const more of [
+    'We will never use it for marketing or share it with third parties for advertising.',
+    'If you are unsuccessful we may, with your separate consent, keep your details in our talent pool.',
+    'We keep records for as long as we must to meet all legal requirements.',
+    'You can change your preference at any time by writing to us.',
+  ])
+    assert.deepEqual(said(over(`${notice} ${more}`)), ['consent', 'I agree'], more);
+  // What it does ask for is yours to give, whatever else it promises.
+  for (const more of [
+    'We will also keep your details in our talent pool and contact you about future opportunities.',
+    'We will not sell your details but may contact you about future roles.',
+    'We will never sell your data, and I agree to receive marketing emails.',
+  ])
+    assert.deepEqual(said(over(`${notice} ${more}`)), ['optIn', 'leave'], more);
+  for (const mine of [
+    'I am able to meet these requirements: weekend work and travel.',
+    'I acknowledge that this role is my top preference.',
+  ])
+    assert.deepEqual(said(over(mine)), ['consent', 'leave'], mine);
+  // Aprio's promise in a paragraph under a legend that is only a heading.
+  const headed = `<form><fieldset><legend>Acknowledgement</legend><p>I acknowledge that internships are full time and I
+    confirm that I will not be enrolled in academic courses during the internship period.</p><label><input
+    type="checkbox" required> I acknowledge</label></fieldset></form>`;
+  assert.deepEqual(said(headed), ['consent', 'leave']);
+});
+
 test('A dropdown and the box under it stand under one heading, however deep the widget goes (Norwest on Greenhouse)', () => {
   const list = (id, label) => `<div class="field-wrapper"><div class="select"><div class="select__container"><label
     id="${id}-label" for="${id}" class="label select__label">${label}<span aria-hidden="true">*</span></label><div
@@ -442,6 +474,13 @@ test('A field asks the same once it is filled: what it holds is no part of its q
       class="application-file-input" name="cards[39af2c45][field4]"></a></div></div></li></ul>`;
     assert.equal(same('Hypersonica', upload)[0], 'Feel free to upload a cover letter here', file);
   }
+  // With its size, or a picture; what a page says to call a file is its question before and after.
+  const drop = (words) => (chosen) => `<form><div class="field"><div class="q">${words}</div><div class="drop"><span
+    class="name">${chosen ? 'alex_morgan_portfolio.png' : ''}</span><small>${chosen ? '120 KB' : ''}</small><input
+    type="file"></div></div></form>`;
+  assert.equal(same('a portfolio', drop('Anything else to share?'))[0], 'Anything else to share?');
+  const named = 'Please name it Lastname_Firstname_CV.pdf';
+  assert.match(same('a file’s name to be', drop(named))[0], /name it Lastname_Firstname_CV\.pdf/);
 });
 
 test('A list keeps its star with a second one for small screens beside it (Oxford Economics on Pinpoint)', () => {
