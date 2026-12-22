@@ -106,7 +106,7 @@
     },
   };
 
-  const DEFAULT_CONFIG = { provider: 'openrouter', model: '', baseUrl: '' };
+  const DEFAULT_CONFIG = { provider: 'anthropic', model: '', baseUrl: '' };
 
   // Milliseconds. A streamed reply says something at least every 30 seconds while it's alive (Anthropic's pings are
   // that far apart while a model holds its reply to a schema), so silence is the sign of trouble, not the time taken.
