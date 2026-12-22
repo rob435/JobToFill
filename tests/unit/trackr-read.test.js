@@ -932,6 +932,7 @@ test('People you know there are never the AI’s to name or deny', () => {
     'Does a relative of yours work for our auditors, KPMG?',
     'Do you know any of our employees? If so please name them',
     'Do you have any friends or relatives at Acme?',
+    'Do you have any friends or family who work here?',
     'Names of any friends or relatives at Acme',
     // William Blair, Bridgewater.
     'Please indicate if you have networked with anyone at William Blair.',
@@ -944,7 +945,9 @@ test('People you know there are never the AI’s to name or deny', () => {
   const theirs = 'Are any of your family members employed by Graham?';
   assert.equal(alone(theirs, 'radio', YN), 'No');
   assert.equal(alone('Do you have any relatives at Boston Consulting Group?', 'radio', YN), 'No');
-  assert.equal(alone('Do you have any family in the UK?', 'radio', YN), 'AI');
+  assert.equal(alone('Do you have any relatives who are employed by the firm?', 'radio', YN), 'No');
+  for (const q of ['Do you have any family in the UK?', 'Do you have family here in London?'])
+    assert.equal(alone(q, 'radio', YN), 'AI', q);
   // …and whose name the box after it is for.
   const asks = ['Do you have any relatives at Acme?', 'radio', YN];
   const name = ['If applicable, please enter their name', 'text'];
