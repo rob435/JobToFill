@@ -9,7 +9,7 @@ const LONG = 80; // characters: an answer longer than this is writing, to be rea
 
 // Reasons an empty box is yours to settle though nothing says you must: JobToFill had an answer, and couldn't leave it
 // there. (One your profile has nothing for, a "Middle name", isn't one: it is listed with what is optional.)
-const YOURS = new Set(['choice', 'grade', 'nomatch', 'fill', 'rules', 'upload', 'emptied']);
+const YOURS = new Set(['choice', 'grade', 'nomatch', 'fill', 'rules', 'upload', 'emptied', 'swept', 'lost']);
 // A message that only says a box must hold something: old news once it does.
 const ONLY_REQUIRED =
   /^(error:?\s*)?(this (field|question) is )?(required|mandatory)\b.{0,20}$|^please (fill in|complete|answer) this (field|question)\.?$/i;
@@ -105,9 +105,15 @@ export function groups(view, run, { check = null, ai = false, seen = new Map() }
   return out;
 }
 
+/** Did a run stop over something no row says: the form gone, another page, a folded section (“2. Your address”)? */
+function beyond(run, view) {
+  if (!run || run.state !== 'stopped' || !run.left) return false;
+  return !run.left.length || run.left.some((x) => !((view && view.rows) || []).some((r) => asks(x.question, r)));
+}
+
 /** What the panel says when nothing is left for you: only of what it could read, and nothing before or during a fill. */
-export function verdict(view, g) {
-  if (!view.rows.length || view.busy || g.needs.length || g.waiting.length) return '';
+export function verdict(view, g, check = null) {
+  if (!view.rows.length || view.busy || g.needs.length || g.waiting.length || beyond(check, view)) return '';
   return view.unread || view.more ? 'Nothing left on what could be read.' : 'Nothing on this page needs you.';
 }
 
@@ -170,7 +176,7 @@ export const unreadLine = (n) =>
  * The one line about what is being done, or what came of it: { text, stop, tone, url, key } or null. `stop` is the
  * message that stops it; `key` names an ended run's line, so one you closed stays closed.
  */
-export function liveLine({ filling, busy, run, ai, notice }) {
+export function liveLine({ filling, busy, run, ai, notice, view }) {
   const auto = run && run.kind === 'auto' ? run : null;
   const at = auto && auto.total ? `, step ${auto.step} of ${auto.total}` : '';
   if (auto && auto.state === 'running')
@@ -194,7 +200,7 @@ export function liveLine({ filling, busy, run, ai, notice }) {
       key: `ai${from(ai)}`,
     };
   // What a plain fill left is the list below, not a line above it.
-  if (run && (run.state === 'error' || auto) && run.message)
+  if (run && (run.state === 'error' || auto || beyond(run, view)) && run.message)
     return {
       text: `${auto ? 'Apply for me: ' : ''}${run.message}`,
       tone: run.state === 'error' ? 'bad' : '',

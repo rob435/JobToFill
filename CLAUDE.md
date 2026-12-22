@@ -69,7 +69,8 @@ detail. Keep the README short: only what everyone needs.
   (`decide.OUTCOMES`: kept, filled, left, skipped, blank, unknown, missing, nomatch, failed), recorded by element in
   `main.js` (`state.outcomes`) at every way out of `fillOne`. Later stages read it: a closed list (options only while
   its menu is open) left unsettled is opened once, its options remembered (`state.options`, which `scan()` puts on
-  its descriptor) and the rules look again; `pendingQuestions` passes the outcome to `forAi()`. A new stage asks the
+  its descriptor) and the rules look again (a Greenhouse board says what its lists offer: `pageAsks()` reads it from the
+  page before a fill, `dom.takeLists()` puts it on the descriptors); `pendingQuestions` passes the outcome to `forAi()`. A new stage asks the
   record what happened; it never infers it from the page or from the question's text (twenty dropdowns can all read
   "Select One").
 - **A question is what the field asks, never what it shows.** A long legend is read line by line (`dom.linesOf`,

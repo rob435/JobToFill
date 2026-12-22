@@ -233,6 +233,8 @@ const FORMS = {
     ['ashby.html', { min: 12 }],
     ['lever.html', { min: 6 }],
     ['greenhouse-remix.html', { min: 10, asked: [/^question_100[78]$/, /^offices$/], turns: 9 }],
+    // Its lists are known from what the board keeps about them: none is opened just to be read.
+    ['greenhouse-remix.html?data', { min: 10, turns: 9 }],
     ['workday-experience.html', { min: 10 }],
     ['workday-prompts.html', { min: 10, asked: [/^language-/], turns: 5 }],
     // The site puts in what it read from the CV, wrong, and your answers go over it once.

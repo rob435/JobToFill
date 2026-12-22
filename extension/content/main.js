@@ -168,12 +168,22 @@
     );
   }
 
-  /** Was this answer looked for in this list already, and not found ("University of Cambridge." as without its stop)? */
+  /**
+   * Is this answer known not to be in this list: looked for already ("University of Cambridge." as without its stop), or
+   * not among the options the page's own data gives it?
+   */
   const lookedFor = (field, v) =>
     LIST_KINDS.has(field.kind) &&
     !!v &&
-    (state.looked.get(field.el) || new Set()).has(U.normalize(v.text)) &&
+    ((state.looked.get(field.el) || new Set()).has(U.normalize(v.text)) || lacks(field.desc, v)) &&
     !JTF.fill.hasValue(field);
+
+  /** Does the page's data (dom.takeLists) give a list neither this answer nor what stands in for it: a school's "Other"? */
+  function lacks(desc, v) {
+    if (!desc.given) return false;
+    const other = v.kind === 'school' && { ...v, fallback: ['Other'], genericOther: true };
+    return ![v, other].some((x) => x && (JTF.decide.picks(desc, x) || []).length);
+  }
 
   /** Note how a look for an answer in a list went (`res`, fill.apply's). */
   function noteLook(field, v, res) {
@@ -218,7 +228,8 @@
     // A closed list read before is known by its options from now on, as a <select> is.
     for (const f of fields) {
       if (!LIST_KINDS.has(f.kind)) continue;
-      if (!f.desc.options && state.options.has(f.el)) f.desc.options = state.options.get(f.el);
+      // What it really offered counts over what the page's data said it would.
+      if ((!f.desc.options || f.desc.given) && state.options.has(f.el)) f.desc.options = state.options.get(f.el);
       if (state.several.has(f.el)) f.desc.multiple = true;
     }
     const planOpts = {
@@ -1027,6 +1038,8 @@
     const did = { uploaded: false };
     state.filling = true;
     try {
+      const own = (payload.asks || []).find((a) => a.at === location.href);
+      JTF.dom.takeLists(own && own.post);
       return await fillPage(payload, history, did);
     } finally {
       state.filling = false;
@@ -1152,7 +1165,7 @@
       return { status: 'skipped', reason: 'has value' };
     }
     history.push({ el, kind: 'checkbox', prev: nowChecked });
-    el.click();
+    JTF.fill.unsent(el, () => el.click());
     const after =
       el.localName === 'input'
         ? !!el.checked
@@ -3538,7 +3551,8 @@
   /** Why a field is empty, for the sheet: a code LEFT_WHY words, '' when a fill would put your answer in (`has`). */
   function whyEmpty(field, r, def, has) {
     const was = (state.outcomes.get(field.el) || {}).state;
-    if (keeper.lost(field.el)) return 'emptied';
+    const lost = keeper.lost(field.el);
+    if (lost) return lost;
     if (was === 'failed' || was === 'nomatch')
       return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : 'nomatch';
     return has ? '' : whyLeft(def ? r.type : '', def);

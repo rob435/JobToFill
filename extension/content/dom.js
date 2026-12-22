@@ -2194,6 +2194,33 @@
     return !!closestAcross(el, READONLY_WIDGET_ANCESTOR);
   }
 
+  let givenLists = new Map(); // what the page's own data says its lists offer: id → { options, multiple }
+
+  /**
+   * What the page keeps about its questions (a Greenhouse board's `jobPost`, which the background reads from it before
+   * a fill): the lists it asks with, by the id of the box that opens each. DRW asks seventeen that way ("Please rate
+   * your skill level in C++."), and opening every one only to read it is a page that flickers.
+   */
+  function takeLists(post) {
+    const lists = new Map();
+    const add = (id, options, multiple) => {
+      const texts = (options || []).map((o) => cleanLabel(String(o.label || o.name || ''), 200)).filter(Boolean);
+      // A long list (countries, universities) is searched by typing the answer, never read through.
+      if (id && texts.length && texts.length <= 150)
+        lists.set(bareId(id), { options: texts.map((text) => ({ text, value: text })), multiple });
+    };
+    const asked = ((post && post.eeoc_sections) || []).flatMap((part) => part.questions || []);
+    for (const f of ((post && post.questions) || []).concat(asked).flatMap((q) => q.fields || []))
+      add(f.name, f.values, /multi_select/.test(f.type));
+    const survey = post && post.demographic_questions;
+    for (const q of (survey && survey.questions) || [])
+      add(q.id, q.answer_options, !!q.answer_type && q.answer_type.key === 'MULTI_SELECT');
+    givenLists = lists;
+  }
+
+  /** "question_68391212[]", a list that takes several, by its number alone. */
+  const bareId = (id) => String(id).replace(/\[\]$/, '');
+
   /** Also read the group. A disabled optgroup disables its options even when option.disabled is false. */
   function selectOptions(list) {
     return Array.from(list.options, (o) => ({
@@ -2872,6 +2899,8 @@
         desc.options = vl.rows.map((r) => ({ text: cleanLabel(textOf(r), 200) || rowValue(r), value: rowValue(r) }));
       }
       if (list) desc.options = selectOptions(list);
+      const given = !desc.options && (kind === 'combo' || kind === 'combobox') ? givenLists.get(bareId(el.id)) : null;
+      if (given) Object.assign(desc, { options: given.options, multiple: given.multiple, given: true });
       // A <select> without a label asks in its first option (WordPress's "Job Applying For" over the programmes).
       const prompt = kind === 'select' && list.options && list.options[0];
       if (prompt && !prompt.value && !s.label && !s.aria && !s.nearby && !s.question) {
@@ -3041,6 +3070,7 @@
     collect,
     describe,
     selectOptions,
+    takeLists,
     isUsable,
     kindOf,
     isVisible,

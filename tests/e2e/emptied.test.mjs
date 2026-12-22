@@ -319,6 +319,10 @@ test('what choosing another country takes with it is yours to answer again, and 
   const now = await card(page);
   assert.deepEqual([now.state, now.left], ['stopped', ['State']]);
   assert.match(now.why[0], /you chose/);
+  // The panel beside the page says the same of it.
+  const { rows } = await h.bg((id) => globalThis.JTFBackground.sheets.read(id), await h.tabId(page));
+  const state = rows.find((r) => r.question === 'State');
+  assert.deepEqual([state.why, state.whyWords], ['swept', now.why[0]]);
   await page.close();
 });
 

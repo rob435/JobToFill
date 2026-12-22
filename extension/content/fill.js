@@ -36,12 +36,35 @@
     for (const type of ['keydown', 'keyup']) el.dispatchEvent(new KeyboardEvent(type, keyInit(k)));
   }
 
+  // A button that is part of a field's own widget: a list, its rows, a tick box. A press on it is an answer.
+  const ANSWERS = ['combobox', 'listbox', 'option', 'checkbox', 'radio', 'switch'].map((r) => `[role="${r}"]`).join();
+
   /**
-   * Would a click send its form: a <button> of no type (or type="submit") in a form, or a submit or image input? An
-   * upload dialog's bare <button>Cancel</button> or its "Upload File" submits the whole application around it.
+   * Would a click here send the form: on, or inside, a <button> of no type (or type="submit") in a form, or a submit or
+   * image input? An upload dialog's bare <button>Cancel</button> or its "Upload File" submits the whole application
+   * around it. A widget's own row or box (<button role="option"><span>Yes</span></button>) is pressed all the same, as
+   * nothing is sent while the fill presses (see unsent).
    */
-  const submits = (el) =>
-    !!el && !!el.form && /^(button|input)$/.test(el.localName) && (el.type === 'submit' || el.type === 'image');
+  function submits(el) {
+    const b = el && el.closest && el.closest('button, input');
+    return !!b && !!b.form && (b.type === 'submit' || b.type === 'image') && !b.matches(ANSWERS);
+  }
+
+  /** Make a press, and let no form go by it, whatever the button's type or the page's own handlers say. */
+  function unsent(el, press) {
+    const stop = (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    // (A form in a shadow root keeps its submit event to itself.)
+    const roots = new Set([el.ownerDocument.defaultView, el.getRootNode()]);
+    for (const root of roots) root.addEventListener('submit', stop, true);
+    try {
+      press();
+    } finally {
+      for (const root of roots) root.removeEventListener('submit', stop, true);
+    }
+  }
 
   /**
    * Click like a mouse. Every click the fill makes goes through here, and none ever lands on a control that sends its
@@ -68,7 +91,7 @@
     el.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }));
     el.dispatchEvent(new PointerEvent('pointerup', init));
     el.dispatchEvent(new MouseEvent('mouseup', mouse));
-    el.dispatchEvent(new MouseEvent('click', mouse));
+    unsent(el, () => el.dispatchEvent(new MouseEvent('click', mouse)));
     return true;
   }
 
@@ -571,7 +594,7 @@
       if (enabledRow(el) && isChecked(el) !== checked) key(el, ' ');
       return;
     }
-    el.click();
+    unsent(el, () => el.click());
     await Promise.resolve();
     if (enabledRow(el) && el.checked !== checked) {
       el.checked = checked;
@@ -3997,6 +4020,7 @@
     closeDialogs,
     pointerClick,
     submits,
+    unsent,
     snapshot,
     restore,
   };

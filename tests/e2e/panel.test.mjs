@@ -389,6 +389,36 @@ test('no form yet: it says so, and lists one as soon as the page draws it', asyn
   await p.close();
 });
 
+test('what a fill had to say that no row does is said in the panel: a list of jobs, a form gone', async () => {
+  const list = await h.open('jobs-list.html');
+  const p = await panel(list);
+  await p.once((x) => x.button === 'Fill this page', 'read the list of jobs');
+  await press(p, '#fill');
+  const said = await p.once((x) => x.live && x.button !== 'Filling…', 'said why nothing went in');
+  assert.equal(said.live, 'This is a list of jobs. Open the job, press Apply, then press Fill here.');
+  await list.close();
+  await p.close();
+  // Workable's upload fails, and the page swaps its form for an apology with a chat box beside it.
+  const page = await h.open('cv-parse.html');
+  await page.evaluate(() =>
+    document.getElementById('resume').addEventListener('change', () =>
+      setTimeout(() => {
+        const chat = '<label>Ask us anything <input name="q"></label>';
+        document.body.innerHTML = `<h1>Sorry, an unknown error occurred</h1>${chat}`;
+      }, 600),
+    ),
+  );
+  const q = await panel(page);
+  await q.once((x) => rowOf(x, 'First name'), 'listed the form');
+  await press(q, '#fill');
+  await until(h.bg, over, q.tab, 60000);
+  const gone = await q.once((x) => /^The form is gone/.test(x.live), 'said the form is gone');
+  assert.match(gone.live, /“Sorry, an unknown error occurred”\. Reload the page, then press Fill again\./);
+  assert.equal(gone.calm, '');
+  await page.close();
+  await q.close();
+});
+
 test('a page with more boxes than fit says so, and one the page redrew is read again', async () => {
   const page = await h.open('beside.html?more=150');
   const p = await panel(page);

@@ -70,6 +70,40 @@ const QUESTIONS = {
 };
 const OFFICES = opts(['Chicago', 'London', 'New York', 'Singapore']);
 
+// ?data keeps what the live boards keep once they have drawn themselves: every question with its list's options, in the
+// app's own memory only (the script that brought it is gone from the page by then).
+const asked = (id, type, list) => ({ fields: [{ name: id, type: `multi_value_${type}_select`, values: list }] });
+if (new URLSearchParams(location.search).has('data'))
+  window.__remixContext = {
+    state: {
+      loaderData: {
+        root: {},
+        'routes/$url_token_.jobs_.$job_post_id': {
+          jobPost: {
+            questions: [
+              { fields: [{ name: 'first_name', type: 'input_text' }] },
+              asked('question_1003', 'single', QUESTIONS.sponsorship),
+              asked('question_1005', 'single', QUESTIONS.school),
+              asked('question_1006[]', 'multi', QUESTIONS.degree),
+              asked('question_1007', 'single', QUESTIONS.graduation),
+              asked('question_1008', 'single', QUESTIONS.offers),
+              asked('question_1011', 'single', QUESTIONS.source),
+            ],
+            demographic_questions: {
+              questions: [
+                {
+                  id: 'offices',
+                  answer_type: { key: 'MULTI_SELECT' },
+                  answer_options: OFFICES.map((o) => ({ name: o.label })),
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  };
+
 // ?databricks adds Databricks' own questions (boards-api.greenhouse.io/v1/boards/databricks/jobs/8133715002):
 // "How did you hear about this job?" as free text, and the US sanctions question and its follow-up, both multi-selects.
 const DATABRICKS = new URLSearchParams(location.search).has('databricks');

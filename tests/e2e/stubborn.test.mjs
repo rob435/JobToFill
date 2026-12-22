@@ -81,3 +81,21 @@ test('lists a page hides until their box is on screen: brought into view once, a
   assert.deepEqual(checked, []);
   await h.setProfile(PROFILE);
 });
+
+test('lists and boxes made of buttons that would send the form: answered, and nothing is sent', async () => {
+  const page = await h.open('sending-buttons.html');
+  const r = await h.fill(page);
+  assert.equal(r.error, undefined);
+  const now = await page.evaluate(() => ({
+    work: document.getElementById('work').textContent,
+    visa: document.getElementById('visa').textContent,
+    over18: document.getElementById('over18').getAttribute('aria-checked'),
+    age: document.querySelector('sending-list').shadowRoot.getElementById('age').textContent,
+    open: document.querySelectorAll('[aria-expanded="true"]').length,
+    sent: window.sent,
+  }));
+  assert.deepEqual(now, { work: 'Yes', visa: 'No', over18: 'true', age: 'Yes', open: 0, sent: 0 });
+  // The person's own press still sends it.
+  await page.click('#send');
+  assert.equal(await page.evaluate(() => window.sent), 1);
+});

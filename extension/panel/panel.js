@@ -210,7 +210,7 @@ async function fill() {
   await consent.catch(() => false);
   const r = (await ask({ type: 'jtf:fill', tabId: tab.id, check: true, ai: true, toast: true })) || {};
   Object.assign(tab, { filling: false, pressed: false });
-  tab.notice = r.error ? { text: r.error } : notAsked(r.ai);
+  tab.notice = r.error ? { text: r.error } : r.nowhere ? { text: r.says, tone: '' } : notAsked(r.ai);
   if (tab === now) drawHead();
   await refresh();
 }
@@ -555,7 +555,7 @@ function drawList() {
     place(s.list, lis);
     if (list.length) order.push(s.box);
   }
-  const said = verdict(view, g);
+  const said = verdict(view, g, runHere());
   if (said && !lists.needs.length) order.unshift(quiet(said));
   place($('#list'), order);
 }

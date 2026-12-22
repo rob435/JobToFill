@@ -127,7 +127,9 @@
         kind,
         type,
         label: page.label(field, r),
-        required: starred || JTF.dom.isRequired(field),
+        required:
+          (starred || JTF.dom.isRequired(field)) &&
+          !(kind === 'file' && !JTF.dom.isVisible(el) && JTF.fill.timesSent()),
         maxLength: desc.maxLength || 0,
         state: full ? 'filled' : 'empty',
         value,

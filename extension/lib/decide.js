@@ -356,7 +356,8 @@
         if (options[0]?.disabled) return [];
         return (many ? M().matchAll(options, v).length > 0 : v.canonical === 'yes') ? [0] : [];
       default:
-        return options.length ? one(M().matchOption(options, v)) : null;
+        if (!options.length) return null;
+        return desc.multiple && many ? M().matchAll(options, v) : one(M().matchOption(options, v));
     }
   }
 

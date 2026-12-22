@@ -284,7 +284,7 @@ test('the same question asked twice is two rows, each with its section', async (
 });
 
 test('with nothing left, the panel speaks only of what it could read', async () => {
-  const { groups, verdict, unreadLine } = await parts;
+  const { groups, verdict, liveLine, unreadLine } = await parts;
   const say = (v) => verdict(v, groups(v, null));
   assert.equal(say(view([])), '', 'a page with no boxes is spoken of elsewhere');
   const rows = [full('Email', 'ada@example.com')];
@@ -293,6 +293,15 @@ test('with nothing left, the panel speaks only of what it could read', async () 
   assert.equal(say(view(rows, { more: true })), 'Nothing left on what could be read.');
   assert.equal(say(view(rows, { busy: true })), '', 'a fill at work: too soon to say');
   assert.equal(say(view([...rows, row('Name', { required: true })])), '');
+  // What a run stopped over that no row asks: the form gone, or a folded section's questions. Its words, not "nothing".
+  const stop = (left) => ({ kind: 'fill', state: 'stopped', message: 'The form is gone.', left, finishedAt: 3 });
+  for (const left of [[], [{ question: '2. Your address', why: 'a folded section' }]]) {
+    assert.equal(verdict(view(rows), groups(view(rows), null, { check: stop(left) }), stop(left)), '');
+    assert.equal(liveLine({ run: stop(left), view: view(rows) }).text, 'The form is gone.');
+  }
+  const asked = [...rows, row('Salary', { required: true })];
+  const left = stop([{ question: 'Salary', why: 'yours' }]);
+  assert.equal(liveLine({ run: left, view: view(asked) }), null, 'a row says it already');
   assert.equal(unreadLine(0), '');
   assert.equal(unreadLine(1), 'One part of this page couldn’t be read.');
   assert.equal(unreadLine(2), 'Two parts of this page couldn’t be read.');

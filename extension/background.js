@@ -636,6 +636,31 @@ async function revealedChildFrames(tabId, priorFrames) {
   return probed.filter((r) => r.frameId !== 0 && r.result === true && !filledIds.has(r.frameId)).map((r) => r.frameId);
 }
 
+/**
+ * What a page's own scripts keep about the questions on it, by the frame's address: Greenhouse's boards hold every
+ * list's options (dom.takeLists), which no content script can see. It is only read, and goes no further than the frame.
+ */
+async function pageAsks(tabId) {
+  const read = await execute(tabId, undefined, {
+    world: 'MAIN',
+    func: () => {
+      try {
+        const data = (globalThis.__remixRouter || globalThis.__remixContext || {}).state;
+        const route = Object.values((data && data.loaderData) || {}).find((r) => r && r.jobPost);
+        if (!route) return null;
+        const { questions, eeoc_sections, demographic_questions } = route.jobPost;
+        return {
+          at: location.href,
+          post: JSON.parse(JSON.stringify({ questions, eeoc_sections, demographic_questions })),
+        };
+      } catch (err) {
+        return null;
+      }
+    },
+  }).catch(() => []);
+  return read.map((r) => r.result).filter(Boolean);
+}
+
 /** fillOnce, once its payload is ready: the frames' fills, the AI's turn, the account flow's or the steps' next move. */
 async function fillFrames(tabId, opts, payload, letter, aiReady) {
   const { profile, settings } = payload;
@@ -654,6 +679,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
   const names = [profile.personal.firstName, profile.personal.lastName, profile.personal.preferredName];
   beginFill(tabId, profile.contact.email, letter && letter.id, names, profile.id, opts.sourceUrl);
   pageReloads.delete(tabId);
+  payload.asks = await pageAsks(tabId);
   try {
     frames = await orReload(tabId, callFrames(tabId, 'fill', [payload]));
     // No form in any frame: nothing was touched. What the page is, where that can be told; else it is filled as it is.
@@ -812,6 +838,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
       // Quick apply's second fill leaves the AI to the run its first started: the check may still ask it.
       ai: aiReady.ok || (!!opts.quick && (await aiAvailable(settings)).ok),
       uploaded: uploadedIn(summary),
+      sent: opts.reloaded ? opts.reloaded.docs : [],
     });
   // The click (or the wait for a CAPTCHA) comes after the toast that announces it.
   if (account && account.act && !halted()) await account.act().catch(() => {});
@@ -3481,7 +3508,7 @@ const goneText = ({ said }, button) =>
  * it still wants put right. Runs in the background; its run says how it went. Returns the run. `url`: the page that was
  * filled: one opened in the tab since (while the AI answered) was not asked to be, and nothing is put in there.
  */
-function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false }) {
+function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false, sent = [] }) {
   if (pilots.has(tabId)) return null;
   const run = startRun(tabId, kind);
   const taken = Date.now() + (uploaded ? UPLOAD_TAKES : 0);
@@ -3503,7 +3530,7 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false }) {
       run,
       elsewhere,
       // Never over what you typed since you pressed, whatever Overwrite says.
-      fill: () => fillTab(tabId, { pilot: true, ai: false, keep: true, applicationHosts: hosts, page }),
+      fill: () => fillTab(tabId, { pilot: true, ai: false, keep: true, applicationHosts: hosts, page, hold: sent }),
     });
     if (check.moved) return finishRun(tabId, run, 'stopped', 'The page changed: press Fill here.');
     if (check.undone) return finishRun(tabId, run, 'stopped', 'Undone: the check stopped there.');

@@ -126,6 +126,20 @@ test('a page its own CV upload sends away is still that fill’s when it comes b
     assert.deepEqual(await ended('pressed'), await ended('sent'));
     assert.equal(await value(page, '#first_name'), 'Ada');
     await page.close();
+    // Nor does the check after it send the CV again, for its box being empty: the page would go, and every answer with it.
+    const next = await h.open('emptied.html?sends=yes');
+    const tab = await h.tabId(next);
+    await h.bg((tabId) => globalThis.JTFBackground.handlers['jtf:fill']({ tabId, check: true }, {}), tab);
+    const over = async (t) =>
+      ((await globalThis.JTFBackground.runStatus(t)) || { state: 'running' }).state !== 'running';
+    await until(h.bg, over, tab, 60000);
+    assert.equal(await value(next, '#first_name'), 'Ada');
+    const run = await h.bg((t) => globalThis.JTFBackground.runStatus(t), tab);
+    assert.deepEqual(
+      run.left.map((x) => x.question),
+      ['Resume/CV'],
+    );
+    await next.close();
   } finally {
     await h.bg((profileId) => globalThis.JTF.store.removeDoc(profileId, 'resume'), id);
   }

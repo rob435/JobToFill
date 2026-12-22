@@ -57,8 +57,9 @@ function form(boxes, more = {}) {
   };
   globalThis.addEventListener = listen;
   globalThis.location = { href: 'https://jobs.example.com/apply' };
-  JTF.dom = { isRequired: (f) => !!f.el.required };
+  JTF.dom = { isRequired: (f) => !!f.el.required, isVisible: (el) => !el.unseen };
   JTF.fill = {
+    timesSent: () => (globalThis.document.sent ? 1 : 0),
     hasValue: (f) => !!f.el.value,
     currentValue: (f) => f.el.value,
     scrollAndFlash: (el) => (page.shown = el),
@@ -143,6 +144,15 @@ test('what a box holds, and whether your profile says the same', () => {
     [false, 'University College London'],
     'and the option that would say it',
   );
+});
+
+test('a hidden upload that is empty again once your CV has gone in isn’t asked for twice', () => {
+  // A form that takes the file from its input and clears it, showing only "Uploaded.".
+  const { read } = form([box('Resume/CV', '', { kind: 'file', required: true, unseen: true })]);
+  const asks = () => read().rows[0].required;
+  assert.equal(asks(), true, 'nothing has been sent yet');
+  globalThis.document.sent = true;
+  assert.equal(asks(), false);
 });
 
 test('a list left on its way out is no disagreement, and one without your answer offers none', () => {
