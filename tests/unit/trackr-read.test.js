@@ -1487,6 +1487,11 @@ test('No notice to give is no promise to start now, where your start date is mon
     assert.equal(at(q, options, undated), 'Immediately available', q);
     assert.equal(at(q, options, now), 'Immediately available', 'your own words');
   }
+  // A list nobody has opened yet is told what not to pick there.
+  const { fields, matcher } = globalThis.JTF;
+  const closed = { kind: 'combobox', question: 'what is your current notice period', today: TODAY };
+  const said = fields.resolve('job.noticePeriod', student(), closed);
+  assert.equal(matcher.matchOption(opts('Immediately available', '1 week', '1 month'), said), -1);
   assert.equal(at(warehouse[0], warehouse[1], month), '1 month');
   // A list that has a word for none keeps it.
   assert.equal(at('Notice period', ['None', 'Immediately available', '1 month']), 'None');
@@ -1636,6 +1641,8 @@ test('A phone box marked national takes your whole number where nothing carries 
   // Asked for without its code, or with the code two boxes away.
   assert.equal(got(national('Phone number (without country code)'))[0], '7700 900123');
   assert.equal(got(national('Mobile (excluding +44)'))[0], '7700 900123');
+  assert.equal(got(national('Telefonnummer (ohne Ländervorwahl)'))[0], '7700 900123');
+  assert.equal(got(national('Phone no. 2'))[0], '+44 7700 900123', 'a second number, not one without its code');
   const extension = desc({ question: 'Phone extension' }, { kind: 'text' });
   assert.equal(
     got(code(opts('France (+33)', 'United Kingdom (+44)')), extension, type, national('Phone'))[3],

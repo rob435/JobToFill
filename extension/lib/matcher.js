@@ -1577,7 +1577,7 @@
 
   // "Phone (without country code)", "Mobile number (excluding +44)".
   const NO_DIAL_CODE =
-    /\b(without|excluding|exclude|omit|not including|no) (the |your )?((country|dial\w*|international) (code|prefix)|\d{1,3}$)/;
+    /\b(without|excluding|exclude|omit|not including|no) (the |your )?(country|dial\w*|international) (code|prefix)\b|\b(without|excluding|exclude|omit) \d{1,3}$|\bohne (lander|landes)\w*|\bsans (l )?indicatif\b/;
 
   /**
    * The options of the source list just before a question that it asks after, when it names them: Qube's "Which QRT

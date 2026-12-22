@@ -194,15 +194,17 @@
     freeLater(p, ctx);
 
   /**
-   * Your notice: none is never a list's "Immediately available" while you can only start in June. Null where that is all
-   * the list has for it, or the question is about when you can start too: yours to say.
+   * Your notice: none is never a list's "Immediately available" while you can only start in June (a closed list's too,
+   * once it is opened: `avoid`). Null where that is all the list has for it, or the question is about when you can start
+   * too: yours to say.
    */
   function noticeChoice(v, p, ctx) {
-    if (!v || !noticeMisleads(p, ctx)) return v;
+    if (!v || !freeLater(p, ctx)) return v;
     if (START_RESTRICTED.test(ctx.question || '')) return null;
+    if (!CHOICE.includes(ctx.kind)) return v;
     const candidates = v.candidates.filter((text) => !startNow({ text }));
     const other = Object.assign({}, v, { candidates, avoid: startNow });
-    return JTF.matcher.matchOption(ctx.options, other) < 0 ? null : other;
+    return noticeMisleads(p, ctx) && JTF.matcher.matchOption(ctx.options, other) < 0 ? null : other;
   }
 
   /**
