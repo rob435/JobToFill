@@ -1,0 +1,598 @@
+// The last look: what is wrong with an application before it is sent (lib/lastlook.js), one case for and one against each
+// thing it says. The answers are a fictional applicant's.
+'use strict';
+const { test, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { load, installChrome } = require('./helpers');
+
+const JTF = load();
+const lib = (name) => require(path.join('..', '..', 'extension', 'lib', `${name}.js`));
+for (const name of ['jobpage', 'tracker', 'answers', 'letter', 'lastlook']) lib(name);
+const { findings, covered, create } = JTF.lastlook;
+
+const PROFILE = {
+  id: 'p1',
+  personal: { firstName: 'Alex', lastName: 'Morgan' },
+  contact: { email: 'alex.morgan@example.com', phone: '+44 7700 900123' },
+  education: [{ school: 'University College London', degree: 'BSc Economics' }],
+  experience: [{ company: 'Highbury Books', title: 'Bookseller', description: 'Served customers.' }],
+  story: {},
+  job: {},
+};
+
+let made = 0;
+/** A filled row as lib/sheets.js clean() leaves it. */
+const row = (question, value, more = {}) => ({
+  frameId: 0,
+  id: `r${++made}`,
+  question,
+  help: '',
+  placeholder: '',
+  section: '',
+  label: '',
+  kind: 'text',
+  type: '',
+  required: false,
+  maxLength: 0,
+  state: value ? 'filled' : 'empty',
+  value,
+  hidden: '',
+  about: '',
+  by: value ? 'rules' : '',
+  files: [],
+  said: '',
+  why: '',
+  whyWords: '',
+  outcome: '',
+  agrees: null,
+  expected: '',
+  could: '',
+  fills: false,
+  ...more,
+});
+const essay = (question, value, more = {}) => row(question, value, { kind: 'textarea', by: 'ai', ...more });
+const view = (rows, more = {}) => ({
+  tabId: 7,
+  url: 'https://jobs.example.com/imc/apply/1',
+  title: 'Apply',
+  at: 1,
+  busy: false,
+  application: true,
+  final: true,
+  progress: null,
+  unread: 0,
+  more: false,
+  appId: 'a1',
+  profileId: 'p1',
+  company: 'IMC Trading',
+  role: 'Trading Intern',
+  rows,
+  earlier: [],
+  fine: [],
+  ...more,
+});
+const NAMES = ['Optiver', 'Man Group', 'Citadel', 'PwC', 'Jane Street', 'IMC'];
+const look = (rows, ctx = {}, more = {}) => findings(view(rows, more), { profile: PROFILE, names: NAMES, ...ctx });
+const kinds = (list) => list.map((f) => `${f.level} ${f.kind}`);
+const words = (n) => Array.from({ length: n }, (_, i) => ['the', 'market', 'moves', 'quickly'][i % 4]).join(' ');
+const WHY = 'Why do you want to work here?';
+
+/* ------------------------------------------------------------ your profile */
+
+const SCHOOL = { type: 'edu.school', label: 'School', section: 'Education', kind: 'combo', by: 'ai', agrees: false };
+
+test('a school that isn’t yours is said, both sides, and changed where its list has yours', () => {
+  const wrong = { ...SCHOOL, expected: 'University College London' };
+  const [f, ...rest] = look([
+    row('School', 'Concordia University', { ...wrong, could: 'University College London (UCL)' }),
+  ]);
+  assert.equal(rest.length, 0);
+  assert.equal(f.level, 'first');
+  assert.equal(f.kind, 'profile');
+  assert.equal(f.saw, 'School says “Concordia University”.');
+  assert.equal(f.should, 'Your profile says University College London (UCL).');
+  assert.deepEqual(f.fix, { label: 'Change it to University College London (UCL)' });
+  assert.deepEqual(f.where, { step: '', section: 'Education', label: '' });
+  assert.equal(f.by, 'filled by the AI');
+  // Its list hasn't got it: nothing to press but the box itself.
+  const [none] = look([row('School', 'Concordia University', wrong)]);
+  assert.equal(none.fix, null);
+  assert.equal(none.should, 'Your profile says University College London.');
+});
+
+test('two schools given the same wrong one are two findings, each with its own', () => {
+  const twice = look([
+    row('School', 'University of Cambridge', { ...SCHOOL, expected: 'University College London' }),
+    row('School', 'University of Cambridge', { ...SCHOOL, expected: 'Highbury Grove School' }),
+  ]);
+  assert.deepEqual(
+    twice.map((f) => f.should),
+    ['Your profile says University College London.', 'Your profile says Highbury Grove School.'],
+  );
+  assert.notEqual(twice[0].id, twice[1].id);
+});
+
+test('what your profile says another way is no difference', () => {
+  const same = [
+    ['edu.school', 'UCL (University College London)', 'University College London'],
+    ['edu.school', 'Other / not listed', 'University College London'],
+    ['email', 'Alex.Morgan@example.com', 'alex.morgan@example.com'],
+    ['phone', '07700 900123', '+44 7700 900123'],
+    ['phone', '+447700900123', '+44 7700 900123'],
+    ['name.first', 'Alexander', 'Alex'],
+    ['name.full', 'MORGAN, Alex', 'Alex Morgan'],
+    ['edu.degree', "Bachelor's degree", 'BSc Economics'],
+    ['edu.end', 'June 2027', '2027-06'],
+    ['edu.end', '2027 or later', '2027-06'],
+    ['job.sponsorship', 'I will need sponsorship at some point in the future', 'No'],
+  ];
+  for (const [type, value, expected] of same)
+    assert.deepEqual(look([row('A', value, { type, agrees: false, expected })]), [], `${type}: ${value}`);
+});
+
+test('a wrong email, phone, name, degree, year or right to work is said', () => {
+  const wrong = [
+    ['email', 'old.address@example.org', 'alex.morgan@example.com', true],
+    ['phone', '020 7946 0000', '+44 7700 900123', true],
+    ['name.last', 'Economics', 'Morgan', true],
+    ['edu.degree', "Master's degree", 'BSc Economics', false],
+    ['edu.end', '2025', '2027-06', false],
+    ['job.sponsorship', 'Yes', 'No', false],
+  ];
+  for (const [type, value, expected, change] of wrong) {
+    const [f] = look([row('A', value, { type, agrees: false, expected, by: 'page' })]);
+    assert.equal(f && f.kind, 'profile', type);
+    assert.equal(!!f.fix, change, `${type}: a text box takes only what is certain`);
+    assert.equal(f.by, 'put there by the page');
+  }
+});
+
+test('never what you put there yourself, a kind that may well differ, or a profile with nothing to say', () => {
+  const wrong = { type: 'edu.school', agrees: false, expected: 'University College London' };
+  assert.deepEqual(look([row('School', 'King’s College London', { ...wrong, by: 'you' })]), []);
+  assert.deepEqual(look([row('Location', 'Leeds', { type: 'city', agrees: false, expected: 'London' })]), []);
+  assert.deepEqual(look([row('School', 'Leeds', { ...wrong, expected: '' })]), []);
+  // "Other", with the school in the next box: the page's own comparison can't tell, and nor does this.
+  assert.deepEqual(look([row('School', 'Other', { ...wrong, agrees: null })]), []);
+});
+
+/* -------------------------------------------------------- another employer */
+
+test('another employer you applied to, named where you say why this one', () => {
+  const text =
+    'I follow options markets closely. I would be excited to join Optiver’s trading floor this summer. Thank you.';
+  const [f, ...rest] = look([essay(WHY, text)]);
+  assert.equal(rest.length, 0);
+  assert.equal(f.level, 'first');
+  assert.equal(f.kind, 'employer');
+  assert.match(f.saw, /^“….*join Optiver’s trading floor.*”$/);
+  assert.equal(f.should, 'This application is to IMC Trading.');
+  assert.equal(f.where.label, WHY);
+  assert.equal(f.by, 'written by the AI');
+  assert.equal(f.say, `“${WHY}” names Optiver, and this application is to IMC Trading`);
+  // What you typed yourself is read the same: a paste from last night's form is the likeliest of all.
+  assert.deepEqual(kinds(look([essay(WHY, text, { by: 'you' })])), ['first employer']);
+});
+
+test('both named in one sentence, or named with nothing wanted: only worth checking', () => {
+  assert.deepEqual(kinds(look([essay(WHY, 'Unlike Optiver, IMC lets interns trade, which is why I want to join.')])), [
+    'check employer',
+  ]);
+  assert.deepEqual(kinds(look([essay('Tell us about yourself', 'My cousin Sam trades options for Optiver.')])), [
+    'check employer',
+  ]);
+  assert.deepEqual(kinds(look([essay(WHY, 'I enjoyed the Optiver trading competition, and want to do more of it.')])), [
+    'check employer',
+  ]);
+});
+
+test('a firm it is right to name is no finding', () => {
+  const text = 'I want to join Citadel because its traders and researchers sit together.';
+  const quiet = (what, ctx, more) => assert.deepEqual(look([essay(WHY, text)], ctx, more), [], what);
+  assert.deepEqual(kinds(look([essay(WHY, text)])), ['first employer']);
+  quiet('you worked there', {
+    profile: { ...PROFILE, experience: [{ company: 'Citadel LLC', title: 'Intern', description: '' }] },
+  });
+  quiet('your CV says so', { mine: 'Finalist, Citadel Datathon 2026' });
+  quiet('the form is theirs, under its longer name', {}, { company: 'Citadel Securities' });
+  quiet('the page itself names it', {}, { title: 'Citadel and IMC: joint programme' });
+  quiet('the posting does', { posting: 'Our traders came from Citadel and elsewhere.' });
+  quiet('no employer is known for this form', {}, { company: '' });
+  const asked = (question) => look([essay(question, text)]);
+  assert.deepEqual(asked('Why would you choose us over Citadel?'), []);
+  assert.deepEqual(asked('Do you have any other offers or live applications?'), []);
+  assert.deepEqual(look([essay('Description', text, { section: 'Work experience 1' })]), []);
+});
+
+test('what students write of firms they use, met or studied is never wrong on its face', () => {
+  const names = [
+    'AWS',
+    'Barclays',
+    'Tesco',
+    'Goldman Sachs',
+    'J.P. Morgan',
+    'Jane Street',
+    'Optiver',
+    'Apple',
+    'GitHub',
+  ];
+  const level = (text) => kinds(look([essay(WHY, text)], { names }))[0] || '';
+  for (const [text, as] of [
+    ['I am applying because I want to work with AWS, Docker and Kubernetes at scale.', ''],
+    ['I contributed to open source on GitHub, and I would like to work with engineers who do the same.', ''],
+    ['I have always been interested in how Apple designs its products.', ''],
+    ['My first job was at Tesco, where I learned to work with customers and a team.', 'check employer'],
+    ['I took part in the J.P. Morgan virtual internship and want to learn more.', 'check employer'],
+    ['I met your traders at the Jane Street and Optiver poker night and want to join you.', 'check employer'],
+    ['I follow how Goldman Sachs and your firm advised on it, and am excited to join the team.', 'check employer'],
+    ['I am interested in your work with Barclays as a client.', 'check employer'],
+    ['The firm competes with Jane Street for talent and attracts top engineers.', 'check employer'],
+    ['Working for Barclays would let me combine economics and code.', 'first employer'],
+    ['I am writing to apply for the Summer Analyst role at Goldman Sachs.', 'first employer'],
+    ['Optiver’s culture of feedback is what draws me to the role.', 'first employer'],
+    ['I learned at a talk how its desks work, and I am excited to join Optiver.', 'first employer'],
+  ])
+    assert.equal(level(text), as, text);
+  // A question about the world may be answered with anyone; one about this place may not, whatever it is called.
+  const deal = 'I followed Goldman Sachs closely and would love to work at Goldman Sachs on such a deal.';
+  assert.deepEqual(look([essay('Tell us about a recent deal', deal)], { names }), []);
+  assert.deepEqual(kinds(look([essay('Why do you want to join our Spring Insight programme?', deal)], { names })), [
+    'first employer',
+  ]);
+});
+
+test('one employer under two names is one employer', () => {
+  const text = 'I want to join PwC because of its graduate scheme and the people I met.';
+  assert.deepEqual(look([essay(WHY, text)], {}, { company: 'PricewaterhouseCoopers' }), []);
+  // And by the part of its name people use.
+  const short = 'I am excited to join IMC and Point72 alike, for the people and the training.';
+  assert.deepEqual(
+    look([essay(WHY, short)], { names: ['IMC', 'Point72 Asset Management'] })[0].saw.match(/Point72/)?.[0],
+    'Point72',
+  );
+  const place = 'I am excited to work in Oxford or Boston, and to learn from the traders there.';
+  assert.deepEqual(look([essay(WHY, place)], { names: ['Oxford Capital', 'Boston Trading'] }), []);
+  const bank = 'I am excited to join J.P. Morgan and its markets team in London this summer.';
+  const ctx = { names: ['JPMorgan Chase & Co.', 'Morgan Stanley'] };
+  assert.deepEqual(look([essay(WHY, bank)], ctx, { company: 'J.P. Morgan' }), []);
+  assert.deepEqual(kinds(look([essay(WHY, bank)], ctx, { company: 'Morgan Stanley' })), ['first employer']);
+});
+
+test('an everyday word is an employer’s name only where the sentence makes it one', () => {
+  const manual = 'I manage a man and a woman on Man Friday duty, and want to contribute to your team.';
+  assert.deepEqual(look([essay(WHY, manual)]), []);
+  assert.deepEqual(kinds(look([essay(WHY, 'I have wanted to join Man Group since I read its research.')])), [
+    'first employer',
+  ]);
+  const ctx = { names: ['Google', 'Bloomberg', 'Visa', 'Stripe', 'Wise'] };
+  for (const text of [
+    'I want to join your team because I built the dashboard with Google Sheets and Stripe.',
+    'I am excited to work with a Bloomberg terminal every day, as I do at university.',
+    'I hold a Student Visa and am keen to work for you after I graduate next summer.',
+    'I am eager to join a team at a Wise and thoughtful firm like yours next summer.',
+  ])
+    assert.deepEqual(look([essay(WHY, text)], ctx), [], text);
+  assert.deepEqual(kinds(look([essay(WHY, 'I would love to join Bloomberg as an engineering intern.')], ctx)), [
+    'first employer',
+  ]);
+});
+
+/* ------------------------------------------------------------------ files */
+
+const upload = (name, more = {}) => row('CV', name, { kind: 'file', type: 'file.resume', files: [name], ...more });
+
+test('a CV named for another employer, or written for one, is said', () => {
+  const [f] = look([upload('ada_lovelace_cv_optiver.pdf')]);
+  assert.equal(f.level, 'first');
+  assert.equal(f.kind, 'file');
+  assert.equal(f.saw, '“ada_lovelace_cv_optiver.pdf” is named for Optiver.');
+  assert.equal(f.should, 'This application is to IMC Trading.');
+  assert.equal(f.by, 'attached by JobToFill');
+  assert.equal(look([upload('AlexMorganCV-JaneStreet.pdf')]).length, 1);
+  assert.equal(look([upload('cv_man.pdf')], {}, {}).length, 1);
+  // A letter's own PDF, kept with who it was written for, whatever the file is called.
+  const letters = [{ company: 'Optiver', files: ['letter-final.pdf'] }];
+  const [g] = look([upload('letter-final.pdf')], { letters });
+  assert.equal(g.saw, '“letter-final.pdf” was written for Optiver.');
+});
+
+test('your own file, this employer’s, and one several letters share are no finding', () => {
+  const letters = [
+    { company: 'Optiver', files: ['alex_morgan_cv.pdf', 'letter.pdf'] },
+    { company: 'IMC Trading', files: ['letter.pdf'] },
+  ];
+  assert.deepEqual(look([upload('alex_morgan_cv.pdf')], { letters, docs: ['alex_morgan_cv.pdf'] }), []);
+  assert.deepEqual(look([upload('letter.pdf')], { letters }), []);
+  assert.deepEqual(look([upload('alex_morgan_cv_imc_trading.pdf')], { letters }), []);
+  assert.deepEqual(look([upload('alex_morgan_cv_optiver.pdf')], {}, { company: '' }), []);
+  // The firm's name is the applicant's own, or a word in the middle of a name.
+  const profile = { ...PROFILE, personal: { firstName: 'Jane', lastName: 'Street' } };
+  assert.deepEqual(look([upload('jane_street_cv.pdf')], { profile }), []);
+  assert.deepEqual(look([upload('cv for a man of ideas.pdf')]), []);
+});
+
+/* ----------------------------------------------------------------- length */
+
+test('longer than the question says: 142 words under “in 100 words”, never 103', () => {
+  const q = 'Why us? (100 words)';
+  assert.deepEqual(look([essay(q, words(103))]), []);
+  const [f] = look([essay(q, words(142))]);
+  assert.equal(`${f.level} ${f.kind}`, 'first limit');
+  assert.equal(f.saw, '142 words, and the question asks for 100.');
+  assert.equal(f.should, '');
+  assert.equal(f.say, '“Why us? (100 words)” is 142 words, and the question asks for 100');
+});
+
+test('the limits real forms state are read, wherever they state them', () => {
+  const over = (question, n, more) => kinds(look([essay(question, words(n), more)]));
+  for (const [question, more] of [
+    ['In 150 words, tell us why you applied', {}],
+    ['Why this role?', { help: 'Please limit your response to 150 words.' }],
+    ['Why this role? (max. 150 words)', {}],
+    ['Why this role?', { placeholder: '150 words or less' }],
+    ['Why this role?', { help: 'Up to 150 words.' }],
+    ['Why this role? (no more than 150 words please)', {}],
+  ]) {
+    assert.deepEqual(over(question, 190, more), ['first limit'], question + JSON.stringify(more));
+    assert.deepEqual(over(question, 150, more), [], question + JSON.stringify(more));
+  }
+  assert.deepEqual(over('What interests you? (255 char limit)', 60), ['first limit']);
+  assert.deepEqual(over('In 150 characters or fewer, describe yourself', 24), []);
+});
+
+test('no limit is made out of a box, a counter, a rough length or somebody else’s number', () => {
+  const quiet = (question, n, more) => assert.deepEqual(look([essay(question, words(n), more)]), [], question);
+  quiet(WHY, 500, { maxLength: 200 });
+  quiet(WHY, 60, { help: '305 / 5000 characters' });
+  quiet(WHY, 60, { help: '12 words remaining' });
+  quiet(WHY, 330, { help: 'Answers are typically 100-300 words.' });
+  quiet('What is your typing speed? (words per minute)', 60);
+  quiet('Tell us about two projects (100 words each)', 180);
+  quiet('Describe yourself in a few sentences', 120);
+  quiet('What do you make of our 10,000 word report?', 80);
+});
+
+test('under a stated minimum is worth checking, not wrong', () => {
+  const q = 'Why us? (minimum 100 words)';
+  assert.deepEqual(kinds(look([essay(q, words(40))])), ['check limit']);
+  assert.deepEqual(look([essay(q, words(99))]), []);
+  assert.equal(
+    look([essay('Why us? (100-150 words)', words(40))])[0].saw,
+    '40 words, and the question asks for at least 100.',
+  );
+});
+
+/* ------------------------------------------------- gaps, blanks and doubts */
+
+test('a gap left to fill in is said, and what a person writes in brackets isn’t one', () => {
+  const [f] = look([essay('Cover letter', 'Dear team,\nI am applying to [company] because of its people.')]);
+  assert.equal(`${f.level} ${f.kind}`, 'first placeholder');
+  assert.match(f.saw, /applying to \[company\] because/);
+  assert.equal(f.should, '“[company]” is still to be filled in.');
+  for (const text of [
+    'My paper [1] showed that arrays such as x[i] can be read in one pass, twice as fast.',
+    'I built a TODO app in my first year and had two hundred users by the spring term.',
+    'I came up with the company name for our student start-up and drew its first logo.',
+  ])
+    assert.deepEqual(look([essay('Tell us about a project', text)]), [], text);
+});
+
+test('what must be answered and isn’t, and what the page turns down, in one finding', () => {
+  const [f, ...rest] = look([
+    row('Right to work', '', { required: true }),
+    row('Date of birth', '', { required: true, hidden: 'private' }),
+    row('I agree to the terms', '', { required: true, kind: 'checkbox' }),
+    row('Notice period', '', { required: true }),
+    row('Middle name', ''),
+    row('Postcode', '1', { by: 'you', said: 'Enter a UK postcode.' }),
+  ]);
+  assert.equal(rest.length, 0);
+  assert.equal(`${f.level} ${f.kind}`, 'first blank');
+  assert.equal(f.saw, '“Right to work”, “Date of birth”, “I agree to the terms” and 1 more are required and empty.');
+  assert.equal(f.should, 'The page turns down “Postcode”: “Enter a UK postcode.”.');
+  // A box that was empty when the page complained, and is filled now; and an empty one nobody asks for.
+  assert.deepEqual(look([row('City', 'London', { said: 'This field is required' }), row('Middle name', '')]), []);
+});
+
+test('the AI’s own doubt, while what it doubts is still there', () => {
+  const text = 'I led a team of 40 volunteers and wrote the rota in Kafka over two summers.';
+  const run = (...warnings) => ({
+    items: [{ question: 'Tell us about yourself', value: text, warnings, filled: true }],
+  });
+  const say = (value, ...w) => look([essay('Tell us about yourself', value, { by: 'you' })], { run: run(...w) });
+  const [f] = say(text, 'check this is true: 40 isn’t in your material');
+  assert.equal(`${f.level} ${f.kind}`, 'check doubt');
+  assert.match(f.saw, /team of 40 volunteers/);
+  assert.equal(f.should, '40 isn’t in your CV or profile. Is it right?');
+  assert.match(say(text, 'check this is true: your material doesn’t mention kafka')[0].should, /don’t mention Kafka/);
+  assert.match(
+    say(text, 'check this is true: “I led a team of 40 volunteers”')[0].saw,
+    /^“I led a team of 40 volunteers”$/,
+  );
+  assert.match(say(text, 'check this is true (the fact check couldn’t run)')[0].should, /couldn’t run/);
+  // You changed that part, or the answer it was said of.
+  const mine = 'I led a team of volunteers and wrote their rota over two long summers.';
+  for (const w of [
+    'check this is true: 40 isn’t in your material',
+    'check this is true: “I led a team of 40 volunteers”',
+    'check this is true: your material doesn’t mention kafka',
+    'check this is true (the fact check couldn’t run)',
+  ])
+    assert.deepEqual(say(mine, w), [], w);
+  // How it was cut, or how it sounds, is no doubt of its truth.
+  assert.deepEqual(say(text, 'shortened to fit the limit'), []);
+});
+
+/* --------------------------------------------------------- worth a line */
+
+test('an optional “Why us?” left empty, and a letter that isn’t attached, are worth a line', () => {
+  const [f] = look([essay('Why IMC?', '', { by: '' })]);
+  assert.equal(`${f.level} ${f.kind}`, 'check worth');
+  assert.equal(f.saw, '“Why IMC?” is empty.');
+  assert.equal(f.should, 'It’s optional, but worth answering.');
+  assert.equal(f.right, 'Leave it empty');
+  assert.deepEqual(look([essay('Anything else you would like to add?', '', { by: '' })]), []);
+  const letterBox = row('Cover letter', '', { kind: 'file', type: 'file.coverLetter' });
+  assert.deepEqual(look([letterBox]), []);
+  const ready = [{ company: 'IMC Trading', files: ['l.pdf'], ready: true }];
+  assert.deepEqual(kinds(look([letterBox], { letters: ready })), ['check worth']);
+});
+
+const step = (n, rows, more = {}) => ({
+  key: `s${n}`,
+  label: `Step ${n}`,
+  progress: { step: n, total: 5 },
+  final: false,
+  at: n,
+  rows: rows.map(({ frameId: _frame, ...r }) => ({ ...r, agrees: null })),
+  ...more,
+});
+
+test('one fact given two ways, each with its step', () => {
+  const mail = (value) => row('Email', value, { type: 'email', label: 'Email' });
+  const earlier = [step(2, [mail('alex.morgan@example.com')])];
+  const more = { earlier, progress: { step: 5, total: 5 } };
+  const [f] = look([mail('alex@example.org')], {}, more);
+  assert.equal(`${f.level} ${f.kind}`, 'check twice');
+  assert.equal(`${f.saw} ${f.should}`, 'Email is “alex.morgan@example.com” on step 2 and “alex@example.org”.');
+  assert.equal(f.right, 'Both are right');
+  assert.ok(f.row, 'it goes to the one on this page');
+  assert.deepEqual(look([mail('Alex.Morgan@example.com')], {}, more), []);
+});
+
+/* ------------------------------------------------------- order, ids, hidden */
+
+test('what to put right comes first, in the page’s order, then what is worth checking', () => {
+  const list = look(
+    [
+      essay('Why us? (minimum 100 words)', words(20)),
+      row('School', 'Concordia University', { ...SCHOOL, expected: 'University College London' }),
+      row('Right to work', '', { required: true }),
+      essay('Why us? (100 words)', words(142)),
+    ],
+    {},
+    { earlier: [step(1, [essay('Cover letter', 'I want to join [company] this summer, for its people.')])] },
+  );
+  assert.deepEqual(kinds(list), ['first placeholder', 'first profile', 'first limit', 'first blank', 'check limit']);
+  assert.equal(list[0].where.step, 'step 1');
+  assert.equal(list[0].row, null, 'a step left behind has nothing to go to');
+});
+
+test('a finding’s id is its question and its value: the same at each read, another once the answer changes', () => {
+  const at = (value, id, more) => look([essay(WHY, value, { id, ...more })])[0].id;
+  const text = 'I am excited to join Optiver and its trading floor this summer.';
+  assert.equal(at(text, 'a1'), at(text, 'b2'));
+  assert.notEqual(at(text, 'a1'), at(`${text} Truly.`, 'a1'));
+  assert.ok(at(text.repeat(40), 'a1').length < 80);
+  assert.ok(!at(text, 'a1').includes('Optiver'));
+});
+
+test('a private or secret answer is never looked into', () => {
+  const back = { hidden: 'private', kind: 'textarea', agrees: false, expected: 'No', said: 'Not “autism” again' };
+  const list = look([row('Any adjustments? (10 words)', 'I want to join Optiver [company]', back)]);
+  assert.ok(!JSON.stringify(list).match(/Optiver|autism|\[company\]/));
+});
+
+/* ----------------------------------------------------- what was looked at */
+
+test('what was checked and what wasn’t, counted and in words', () => {
+  const some = (n) => Array.from({ length: n }, (_, i) => row(`Q${i}`, 'yes'));
+  const at = (now, before, rows = some(4), more = {}) =>
+    covered(view(rows, { progress: { step: now, total: 5 }, earlier: before.map((n) => step(n, some(10))), ...more }));
+  const r = at(5, [2, 3, 4]);
+  assert.equal(r.said, 'Checked 34 answers on steps 2 to 5.');
+  assert.deepEqual(r.steps, [2, 5]);
+  assert.deepEqual(r.unseen, ['Step 1 wasn’t seen.']);
+  assert.equal(at(5, [2, 4]).said, 'Checked 24 answers on steps 2, 4 and 5.');
+  assert.deepEqual(at(5, [2, 4]).unseen, ['Steps 1 and 3 weren’t seen.']);
+  assert.deepEqual(at(2, [1]).unseen, []);
+  assert.equal(covered(view(some(1))).said, 'Checked 1 answer on this page.');
+  // The site's own review page, its answers as text.
+  const review = at(5, [1, 2, 3, 4], []);
+  assert.equal(review.said, 'Checked 40 answers on steps 1 to 4.');
+  assert.deepEqual(review.unseen, ['Read from the steps before this page.']);
+  assert.deepEqual(covered(view(some(1), { unread: 1, more: true })).unseen, [
+    'Part of this page couldn’t be read.',
+    'This page has more boxes than JobToFill reads.',
+  ]);
+  assert.match(covered(view(some(1), { company: '' }), { names: ['Optiver'] }).unseen[0], /doesn’t know whose/);
+  assert.deepEqual(covered(view(some(1), { company: '' })).unseen, [], 'nothing to look for, so nothing missed');
+  const hidden = [...some(2), row('Gender', '', { hidden: 'private', state: 'filled' })];
+  assert.equal(
+    covered(view(hidden)).said,
+    'Checked 2 answers on this page.',
+    'what it doesn’t look into isn’t counted',
+  );
+});
+
+/* -------------------------------------------------------- the background's */
+
+let store;
+beforeEach(() => {
+  installChrome();
+  store = JTF.store;
+});
+
+/** The background's half over a given view and log. */
+async function background(shown, { log = [], letters = [], run = null } = {}) {
+  await chrome.storage.local.set({ history: log, letters });
+  const { profile } = await store.getActive();
+  Object.assign(profile.contact, PROFILE.contact);
+  let reads = 0;
+  const read = async (_tab, opts) => {
+    assert.equal(opts, undefined, 'never `fresh`: a panel that is watching has read it already');
+    reads++;
+    return { ...shown, profileId: profile.id };
+  };
+  return { ...create({ store, sheets: { read }, aiRun: async () => ({ run }) }), reads: () => reads };
+}
+const LOG = [{ id: 'h1', date: Date.now(), url: 'https://optiver.example/1', company: 'Optiver', role: 'Trader' }];
+const JOIN = 'I am excited to join Optiver and its trading floor this summer.';
+
+test('look(): the findings of a tab, without those you said are right', async () => {
+  const v = view([essay(WHY, JOIN)]);
+  const b = await background(v, { log: LOG });
+  const r = await b.look(7);
+  assert.equal(b.reads(), 1);
+  assert.equal(r.first, 1);
+  assert.equal(r.shown, 'last');
+  assert.equal(r.busy, false);
+  assert.deepEqual(r.seen, { answers: 1, steps: null });
+  assert.deepEqual(kinds(r.findings), ['first employer']);
+  v.fine = [r.findings[0].id];
+  const again = await b.look(7);
+  assert.equal(again.first, 0);
+  assert.deepEqual(again.findings, []);
+  assert.deepEqual(await b.handlers['jtf:look']({ tabId: 7 }), again);
+  assert.deepEqual(await (await background({ error: 'No' })).look(7), { error: 'No' });
+});
+
+test('look(): before the last step only what is wrong on its face; nothing on a form nobody has begun', async () => {
+  const rows = [essay(WHY, JOIN), row('City', '', { required: true }), essay('Why IMC?', '', { by: '' })];
+  const early = await (await background(view(rows, { final: false }), { log: LOG })).look(7);
+  assert.equal(early.shown, 'step');
+  assert.deepEqual(kinds(early.findings), ['first employer']);
+  const last = await (await background(view(rows), { log: LOG })).look(7);
+  assert.deepEqual(kinds(last.findings), ['first employer', 'first blank', 'check worth']);
+  const none = await (await background(view(rows.slice(1)), { log: LOG })).look(7);
+  assert.equal(none.shown, '');
+  assert.deepEqual(none.findings, []);
+  const page = await (await background(view(rows, { application: false }), { log: LOG })).look(7);
+  assert.equal(page.shown, '', 'no application');
+});
+
+test('line(): one sentence for a toast, with the count of the rest', async () => {
+  const school = row('School', 'Concordia University', { ...SCHOOL, expected: 'University College London' });
+  const say = async (rows, opts) => (await background(view(rows), { log: LOG, ...opts })).line(7);
+  assert.equal(
+    await say([school]),
+    'Last look: School says “Concordia University”, your profile says University College London. Open JobToFill beside the page to put it right.',
+  );
+  assert.equal(
+    await say([school, essay(WHY, JOIN), essay('Why us? (10 words)', words(40))]),
+    'Last look: School says “Concordia University”, your profile says University College London. 2 more things look wrong. Open JobToFill beside the page to put them right.',
+  );
+  assert.equal(await say([essay('Why IMC?', '', { by: '' }), row('A', 'b'), row('City', '', { required: true })]), '');
+  assert.equal(await say([school], { run: { status: 'running', items: [] } }), '', 'not while the AI is at work');
+});

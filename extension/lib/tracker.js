@@ -3,6 +3,7 @@
  * your inbox (Settings › Application log › "Follow my applications in my inbox", off unless switched on).
  *
  *   employerOf(app)                 → { company, role, slug, forms, caps, domains }  who an application is with
+ *   namedIn(text, employer)         → where a text names an employer, in its words: "Optiver", or ''
  *   sameApplication(a, b, now)      → is `b` (a new fill, or a later entry) the application `a` logged?
  *   findApplication(apps, b, now)   → which entry a new fill belongs to (its index), the surest first; -1 for none
  *   mergeApps(a, b)                 → two entries of one application as one, with the richest of each
@@ -639,6 +640,81 @@
     return best;
   }
 
+  // Firms whose whole name is an ordinary word, or a thing people use: "the Faculty of Engineering", "built with Stripe".
+  // One of these in an answer needs more than its capital to be the firm (`sure`, below).
+  // prettier-ignore
+  const EVERYDAY = new Set([
+    'adobe', 'apollo', 'atlas', 'autodesk', 'aws', 'bird', 'bloomberg', 'bolt', 'bridge', 'checkout', 'cloudflare',
+    'cohere', 'compass', 'current', 'cursor', 'databricks', 'datadog', 'direct', 'discord', 'docker', 'dropbox',
+    'elastic', 'excel', 'facebook', 'faculty', 'figma', 'first', 'forge', 'fortune', 'future', 'general', 'github',
+    'gitlab', 'global', 'google', 'graph', 'harvest', 'headway', 'hopper', 'horizon', 'imperial', 'improbable',
+    'indeed', 'index', 'insight', 'instagram', 'intel', 'jump', 'king', 'lime', 'linear', 'linkedin', 'mars',
+    'mercury', 'meridian', 'meta', 'microsoft', 'modal', 'mongodb', 'monument', 'nest', 'notion', 'nvidia',
+    'octopus', 'openai', 'orbital', 'partners', 'perplexity', 'pinterest', 'plaid', 'point', 'quantum', 'ramp',
+    'reddit', 'salesforce', 'scale', 'signal', 'slack', 'snap', 'snowflake', 'splunk', 'spotify', 'spring',
+    'standard', 'starling', 'stripe', 'summit', 'tableau', 'thrive', 'tide', 'twilio', 'twitter', 'uber', 'unity',
+    'vanguard', 'vercel', 'virgin', 'wise', 'youtube', 'zoom',
+  ]);
+
+  let squashed = { raw: '', all: '' }; // the last text looked in, run together
+
+  /** An employer's names run together, once for each: { own (its whole name and `also`), names (the shorter ones too) }. */
+  const SPELT = new WeakMap();
+  function spelt(e) {
+    if (!SPELT.has(e)) {
+      const own = new Set([...nameForms(e.company, { legal: true }), ...(e.also || [])].map(compact));
+      const names = new Set([...(e.forms || []), ...(e.caps || []), ...own].map(compact).filter((n) => n.length > 1));
+      SPELT.set(e, { own, names });
+    }
+    return SPELT.get(e);
+  }
+
+  /**
+   * Where `text` names an employer (employerOf(); `also`: other names it goes by), in its own words: [{ words ("Optiver",
+   * "JP Morgan"), at, sure }]. With its capital, as names are written: "man" in "manage" or "a man" never names Man
+   * Group, nor "at scale" Scale. `sure`: the words are this employer's name and hardly anything else: no everyday word,
+   * and not what is left of a longer name ("Oxford" of Oxford Capital).
+   */
+  function namings(text, employer) {
+    const raw = String(text || '');
+    const { own, names } = spelt(employer || {});
+    // A log's two hundred employers are looked for in every sentence: most aren't in the text at all.
+    if (squashed.raw !== raw) squashed = { raw, all: compact(raw) };
+    if (![...names].some((n) => squashed.all.includes(n))) return [];
+    // "Optiver’s" is Optiver, and "McDonald’s" is its whole name.
+    const tokens = [...raw.matchAll(/[\p{L}\p{N}]+(?:['’‘`][\p{L}\p{N}]+)*|&/gu)].map((m) => {
+      const bare = m[0].replace(/['’‘`]s?$/i, '');
+      return { at: m.index, end: m.index + m[0].length, bare, as: compact(m[0]) };
+    });
+    // "J.P. Morgan", "Jane-Street", "Ernst & Young": what may stand between the words of a name.
+    const together = (a, b) =>
+      /^[\s\-‐-–]{0,3}$/.test(raw.slice(a.end, b.at)) || (a.as.length === 1 && /^\. ?$/.test(raw.slice(a.end, b.at)));
+    const out = [];
+    for (let i = 0; names.size && i < tokens.length; i++) {
+      const { at, bare } = tokens[i];
+      if (!/\p{Lu}/u.test(bare)) continue;
+      let best = null;
+      for (let j = i, joined = ''; j < tokens.length && j < i + 6; j++) {
+        const t = tokens[j];
+        if (j > i && !together(tokens[j - 1], t)) break;
+        const whole = joined + t.as;
+        const without = joined + compact(t.bare);
+        if (names.has(whole)) best = { name: whole, words: raw.slice(at, t.end), j };
+        else if (names.has(without)) best = { name: without, words: raw.slice(at, t.at + t.bare.length), j };
+        joined = whole;
+      }
+      if (!best) continue;
+      const { name, words, j } = best;
+      const short = name.length < 4 && !/\p{Lu}.*\p{Lu}/u.test(words); // "UBS" and "PwC" are names, "Via" isn't
+      out.push({ words, at, sure: own.has(name) && !(j === i && (short || COMMON.has(name) || EVERYDAY.has(name))) });
+      i = j;
+    }
+    return out;
+  }
+
+  /** The words of `text` that name an employer, as written there ("Optiver"), or ''. */
+  const namedIn = (text, employer) => (namings(text, employer)[0] || { words: '' }).words;
+
   /** Does the message name the role ("Software Engineer Intern", "2027 Summer Analyst")? */
   function namesRole(p, role) {
     const r = fold(role)
@@ -1216,6 +1292,8 @@
     diagnose,
     silent,
     lastNews,
+    namings,
+    namedIn,
   };
   JTF.tracker = tracker;
   if (typeof module === 'object' && module.exports) module.exports = tracker;

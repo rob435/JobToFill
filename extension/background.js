@@ -1976,7 +1976,12 @@ const sheets = globalThis.JTF.sheets.create({
 });
 
 // The last look before you send (lib/lastlook.js).
-const lastLook = globalThis.JTF.lastlook.create({ store, sheets });
+const lastLook = globalThis.JTF.lastlook.create({
+  store,
+  sheets,
+  trailOf: readTrail,
+  aiRun: (tabId) => HANDLERS['jtf:ai-status']({ tabId }),
+});
 
 // One written answer said differently (lib/rework.js).
 const reworks = globalThis.JTF.rework.create({
@@ -3510,9 +3515,11 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false }) {
     const left = [...check.left, ...check.waiting];
     const lines = checkLines({ left });
     const fixed = check.fixed ? `Put right ${plural(check.fixed, 'field')} the page still wanted. ` : '';
-    const message = left.length ? `${fixed}${lines.join(' ')}` : `${fixed}Everything the page asks for is in.`;
+    // All in is not all right: a school its list guessed, another firm's name in “Why us?” (lib/lastlook.js).
+    const wrong = left.length ? '' : await lastLook.line(tabId).catch(() => '');
+    const message = `${fixed}${left.length ? lines.join(' ') : wrong || 'Everything the page asks for is in.'}`;
     const { settings } = await store.getActive();
-    if (settings.toast !== false && (check.fixed || left.length)) {
+    if (settings.toast !== false && (check.fixed || left.length || wrong)) {
       // It takes the place of the fill's own: what that said of a CV left to you, and its buttons, stay.
       const card = await openCard(tabId);
       await showToast(tabId, [`Checked the page. ${message}`.trim(), ...(card ? [card.text] : [])].join('\n'), {
@@ -3520,7 +3527,7 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false }) {
         actions: card && cardActions(card.actions),
       }).catch(() => {});
     }
-    return finishRun(tabId, run, left.length ? 'stopped' : 'done', message, {
+    return finishRun(tabId, run, left.length || wrong ? 'stopped' : 'done', message, {
       fixed: run.fixed + check.fixed,
       left,
       problems: check.items,
@@ -3982,6 +3989,8 @@ async function pilotRun(tabId, run) {
       const left = check.left;
       if (page.final) {
         run.final = true;
+        const wrong = await lastLook.line(tabId).catch(() => '');
+        if (wrong) notes.push(wrong);
         if (left.length)
           return done(
             'stopped',

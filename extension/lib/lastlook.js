@@ -1,7 +1,937 @@
-/* JobToFill — the last look before you send (built in its own branch). */
+/*
+ * JobToFill — the last look: what is wrong with this application, before you send it. A form can take everything that
+ * is in it and still be wrong: another firm's name in "Why us?", a school a list guessed, 142 words under "in 100
+ * words", last night's CV. This reads the sheet (lib/sheets.js: the page as it stands, and the steps before it) and sets
+ * it against your profile, your log, your letters and the question's own words. By rules alone: it asks no AI, sends
+ * nothing and changes nothing, and it never says a form is ready.
+ *
+ *   findings(view, ctx)  → [Finding], what to put right first before what is only worth a look
+ *   covered(view, ctx)   → what was checked and what wasn't, counted and in words
+ *   create({ … })        → { look(tabId), line(tabId), handlers }, for the background
+ *
+ * A Finding: { id (its kind, its question and its value: another value is looked at again), level: 'first' | 'check',
+ * kind, title, saw, should (both sides, in words), where: { step, section, label }, row: { frameId, id } | null (null: on
+ * a step left behind), by, fix: { label } | null, right (the words that dismiss it), say (both sides for a toast) }.
+ *
+ * A finding that isn't so costs more than one missed: where the two sides can't be told apart for certain, it is silent.
+ */
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
-  JTF.lastlook = { create: () => ({ look: async () => null, handlers: {} }) };
+  const U = JTF.util;
+
+  const flat = (s) =>
+    String(s == null ? '' : s)
+      .replace(/\s+/g, ' ')
+      .trim();
+  const norm = (s) => U.normalize(s);
+  const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+  const quote = (s) => `“${s}”`;
+  const joined = (list) =>
+    list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0] || '';
+  /** A short name for a text, the same every time: a finding's id carries its answer without holding it. */
+  function hash(s) {
+    let n = 5381;
+    for (const ch of String(s)) n = ((n * 33) ^ ch.codePointAt(0)) >>> 0;
+    return n.toString(36);
+  }
+
+  /** What a question is called in a sentence: “Why do you want to work here?”, cut at a word. */
+  function called(row, max = 70) {
+    const q = flat(row.question || row.label || 'A box with no question');
+    return q.length <= max ? q : `${q.slice(0, max).replace(/\s+\S*$/, '')}…`;
+  }
+
+  /** The words around a piece of an answer, on its own line: “…excited to join Optiver’s trading floor…”. */
+  function around(text, at, length, room = 34) {
+    const from = Math.max(text.lastIndexOf('\n', at - 1) + 1, at - room);
+    const stop = text.indexOf('\n', at + length);
+    const to = Math.min(stop < 0 ? text.length : stop, at + length + room);
+    let [a, b] = [from, to];
+    while (a > 0 && a < at && !/\s/.test(text[a - 1])) a++;
+    while (b < text.length && b > at + length && !/\s/.test(text[b])) b--;
+    const words = flat(text.slice(a, b)).replace(/[,;:]$/, '');
+    return `${a > 0 ? '…' : ''}${words}${b < text.length && !/[.!?]$/.test(words) ? '…' : ''}`;
+  }
+
+  /** The sentences of an answer, where each stands: “J.P. Morgan” ends none. */
+  function sentencesOf(text) {
+    const out = [];
+    let at = 0;
+    for (const part of text.split(/((?<=[.!?…])(?<!\b\p{Lu}\.)\s+|\n+)/u)) {
+      if (part.trim()) out.push({ text: part, at });
+      at += part.length;
+    }
+    return out;
+  }
+
+  const filled = (row) => row.state === 'filled';
+  /** What was written, not chosen: a box of its own for writing, or one with a sentence in it. */
+  const written = (row) =>
+    filled(row) &&
+    !row.hidden &&
+    !/^(select|radio|combo|combobox|checkbox|checkboxes|file|password)$/.test(row.kind) &&
+    (row.kind === 'textarea' || row.value.length >= 40);
+
+  const BY = {
+    ai: 'filled by the AI',
+    rules: 'filled by JobToFill',
+    page: 'put there by the page',
+    you: 'typed by you',
+  };
+  const WROTE = { ...BY, ai: 'written by the AI', rules: 'from your saved answers' };
+  const ATTACHED = { ...BY, rules: 'attached by JobToFill', you: 'chosen by you' };
+
+  /* ------------------------------------------------------ other employers */
+
+  // One employer under two names, neither of them in the other: no other firm's name, whichever the form uses.
+  const KNOWN_AS = [
+    ['PwC', 'PricewaterhouseCoopers'],
+    ['EY', 'Ernst & Young'],
+    ['BofA', 'Bank of America', 'Merrill Lynch'],
+    ['JPMorgan', 'J.P. Morgan', 'JPMorganChase', 'JPMC'],
+    ['Goldman Sachs', 'Goldman'],
+    ['Citi', 'Citigroup', 'Citibank'],
+    ['RBC', 'Royal Bank of Canada'],
+    ['UBS', 'Credit Suisse'],
+    ['Société Générale', 'SocGen'],
+    ['LSEG', 'London Stock Exchange Group'],
+    ['SIG', 'Susquehanna'],
+    ['BCG', 'Boston Consulting Group'],
+    ['GSK', 'GlaxoSmithKline'],
+    ['P&G', 'Procter & Gamble'],
+    ['JLR', 'Jaguar Land Rover'],
+    ['JLL', 'Jones Lang LaSalle', 'LaSalle'],
+    ['TikTok', 'ByteDance'],
+    ['Google', 'Alphabet', 'DeepMind', 'YouTube'],
+    ['Meta', 'Facebook', 'Instagram', 'WhatsApp'],
+    ['Amazon', 'AWS'],
+    ['Microsoft', 'GitHub', 'LinkedIn'],
+  ];
+  // Not a firm, whatever a page's title made of it: "Careers", "Summer Internship 2027", "London".
+  const NO_FIRM =
+    /^(?:the|and|of|at|for|in|to|a|my|your|our|us|uk|usa|eu|careers?|jobs?|job board|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|graduates?|programmes?|programs?|schemes?|insight|weeks?|days?|years?|students?|early|talent|opportunit\w+|vacanc\w+|positions?|roles?|applications?|apply|forms?|online|portal|login|sign|information|details|home|page|step|software|engineer\w*|analysts?|developers?|data|scien\w+|quant\w*|trad\w+|research\w*|finance|financial|banking|investment|technology|business|management|consult\w+|university|college|school|company|group|team|recruit\w*|london|manchester|edinburgh|new|york|hong|kong|singapore|dublin|amsterdam|paris|europe|emea|limited|ltd|plc|\d+)$/;
+
+  // What is left of a longer name when it is a place: "Oxford" of Oxford Capital, "Boston" of Boston Consulting.
+  const A_PLACE =
+    /^(?:oxford|cambridge|london|boston|chicago|edinburgh|glasgow|manchester|birmingham|leeds|bristol|bath|durham|york|new york|dublin|paris|zurich|geneva|frankfurt|amsterdam|singapore|hong kong|tokyo|sydney|toronto|europe|america|britain|england|scotland|wales|ireland)$/;
+  // The end of a name people leave off that tracker.employerOf() keeps: "IMC Trading", "Point72 Asset Management".
+  const TAIL =
+    / (?:trading|markets|(?:asset|investment|wealth|fund) management|(?:corporate|investment) bank(?:ing)?)(?: (?:group|llc|llp|lp|ltd|limited|inc|plc|bv)\.?)?$/i;
+
+  const NAMED = new Map(); // a log's employers, each worked out once: a panel that is watching asks every second
+  /** An employer to look for: tracker.employerOf(), with the other names it goes by. */
+  function employer(company) {
+    if (NAMED.size > 1000) NAMED.clear();
+    if (!NAMED.has(company)) NAMED.set(company, named(company));
+    return NAMED.get(company);
+  }
+
+  function named(company, more = {}) {
+    const { employerOf } = JTF.tracker;
+    const name = flat(company);
+    const is = (n) => norm(name) === norm(n) || norm(name).startsWith(`${norm(n)} `);
+    const e = { ...employerOf({ company: name, ...more }), company: name };
+    const also = KNOWN_AS.filter((names) => names.some(is)).flat();
+    const short = name.replace(TAIL, '');
+    if (short === name) return { ...e, also };
+    const s = employerOf({ company: short });
+    // "IMC", "Point72": written so, hardly anything else. "Tower" is, and counts only where it is plainly the firm.
+    if (/^\p{Lu}{3,}$|\d|\p{Ll}\p{Lu}/u.test(short)) also.push(short);
+    return { ...e, forms: [...e.forms, ...s.forms], caps: [...e.caps, ...s.caps], also };
+  }
+
+  /** Are two employers one, whatever each is called ("Citadel" and "Citadel Securities", "PwC" and its full name)? */
+  function isSame(a, b) {
+    if (JTF.application.sameFirm(a.company, b.company) === true) return true;
+    if (a.also.some((n) => b.also.includes(n))) return true;
+    const squash = (s) => norm(s).replace(/ /g, '');
+    const [x, y] = [a, b].map((e) => [squash(e.company), e.slug, ...e.domains.map((d) => d.split('.')[0])]);
+    return x.some((n) => n && n.length > 2 && y.includes(n));
+  }
+
+  // Wanting to work somewhere: what a sentence about another employer mustn't say on this one's form.
+  const WANTING =
+    /\b(?:join\w*|work(?:ing)? (?:at|for|with)|appl(?:y|ying|ied|ication)|roles?|intern(?:s|ships?|ing)?|placements?|teams?|cultures?|drawn|draws|excit\w+|interest\w*|opportunit\w+|contribut\w+|why|attract\w*|appeal\w*|keen|eager|motivat\w+)\b/i;
+  // Said of the name itself: wanting to be there ("join Optiver", "applying to Google", "why Citadel?"), a job there ("an
+  // internship at Google": one you want, or one you had), or something of theirs ("Optiver’s culture").
+  const WISH =
+    /\b(?:join(?:ing)?|why|(?:want(?:ed)?|like|love|hop(?:e|ing)|keen|eager|excited) to (?:be|work|start|intern) (?:at|for|in)|appl(?:y|ying) (?:to|for|at)|application (?:to|for|at)|drawn to|attracted to|attracts me (?:to|about)|excite[sd]? me about) (?:the )?$/i;
+  const JOB_AT =
+    /\b(?:work(?:ing)?|intern(?:ing|ship)?|careers?|roles?|positions?|placements?|programmes?|programs?|schemes?|teams?|jobs?|opportunit(?:y|ies)|futures?|analyst|engineer|developer|trader|researcher) (?:at|for|within) (?:the )?$/i;
+  const ITS =
+    /^['’]s? (?:\w+ )?(?:teams?|cultures?|mission|values|people|offices?|internships?|programmes?|programs?|trading floor|traders|engineers|commitment|reputation|approach|graduates?)\b/i;
+  // What you did there, or at something of theirs: worth a look, no slip by itself.
+  const EVENT =
+    'competitions?|hackathon|datathon|challenge|insight|spring week|open day|events?|talk|webinar|workshop|course|certificat\\w+|simulation|virtual|forage|mentor\\w*|scholar\\w*|poker|game';
+  const ITS_EVENT = new RegExp(`^(?:['’]s)? (?:[\\w-]+ ){0,2}(?:${EVENT})\\b`, 'i');
+  const DONE = new RegExp(
+    `\\b(?:${EVENT}|interned|worked|attended|took part|participat\\w+|completed|won|met|spoke|speaking|visited|previous\\w*|last (?:summer|year)|first job|part-time|volunteer\\w*|was at|taught|learn(?:ed|t)|gave|showed|used|using|built|sponsor\\w*|negotiated|clients?|deals?|acqui\\w+|advis\\w+|compet\\w+|such as)\\b`,
+    'i',
+  );
+  // A firm's name in a thing of its own: "Google Cloud", "Microsoft Excel", "a Bloomberg terminal", "Meta’s Llama".
+  const THING =
+    /^(?:['’]s)? ?(?:excel|word|powerpoint|office|outlook|access|azure|365|copilot|visual|windows|sql|cloud|sheets?|docs?|slides|forms?|drive|maps|scholar|analytics|colab\w*|classroom|calendar|meet|search|ads|trends|translate|play|pixel|chrome|gemini|summer of code|code jam|hash code|web services|s3|ec2|lambda|alexa|prime|terminals?|markets? concepts|bmc|apis?|sdks?|databases?|apex|java|watch|store|music|pay|silicon|quest|llama|apps?|certifi\w+|developer|platform|integration|webhooks?|checkout|atlas|workspaces?|notebooks?|actions|repo\w*|pages|premium|learning|profile|bootstrap|boot|scripts?|scripting)\b/i;
+  const VISA = /\b(?:student|graduate|work(?:er)?|tier \d|dependant|uk|us|a|my|no|this|your|the) $/i;
+
+  // A question whose answer is about other firms, or about what you did elsewhere: any name may stand there.
+  const OF_OTHERS =
+    /\b(?:other|another|elsewhere|previous\w*|prior|former|past|current) (?:\w+ ){0,3}(?:compan\w+|employers?|firms?|organi[sz]ations?|offers?|applications?|process\w*|roles?|jobs?|experience|internships?|opportunit\w+)\b|\b(?:offers?|deadlines?|competitors?|referr\w+|references?|work experience|employment|hear about|heard about|find out about)\b/i;
+  const OF_THE_WORLD =
+    /\b(?:clients?|admire|worked|insight|events?|news|current affairs|deals?|stock|pitch|merger|acquisition|markets?|industry|trends?|a (?:company|business|brand|product|firm|startup))\b/i;
+  const EXPERIENCE =
+    /\b(?:experience|employment|work history|career history|internships?|positions?|publications?|projects?)\b/i;
+  // A question about wanting this place, or one you write what you like under.
+  const ABOUT_US =
+    /\b(?:why|motivat\w*|interest\w*|attract\w*|appeal\w*|excit\w*|dr[ae]w\w*|cover(?:ing)? letter|statement|contribut\w*|bring|suit\w*|fit|join\w*|work (?:for|at|with)|additional|anything else|message|hiring (?:team|manager)|values|goals?|hope to|gain)\b/i;
+
+  /**
+   * What a naming of another employer in a sentence amounts to: 'first' (wanting to be there), 'check' (named), or ''
+   * (hardly the firm: a tool of theirs, an everyday word). `sure`: the words are its name and nothing else's.
+   */
+  function meant(sentence, naming, row) {
+    const { words, at, sure } = naming;
+    const [before, after] = [sentence.slice(0, at), sentence.slice(at + words.length)];
+    const wish = WISH.test(before);
+    const there = wish || JOB_AT.test(before) || ITS.test(after);
+    if (/stock exchange$/i.test(words) && /\b(?:on|of) the $/i.test(before)) return ''; // "listed on the London Stock Exchange"
+    if (!sure) {
+      if (THING.test(after) || A_PLACE.test(norm(words)) || (/^visa$/i.test(words) && VISA.test(before))) return '';
+      // "at Imperial College", "join Capital Markets": the first word of another name.
+      if (/^ \p{Lu}/u.test(after) || !there) return '';
+    }
+    if (wish && !ITS_EVENT.test(after)) return 'first';
+    if (DONE.test(sentence)) return 'check';
+    if (there) return 'first';
+    // "I was drawn to trading by Optiver’s…" is about you; "…competing with Jane Street, it attracts top talent" about a
+    // firm; and "how Goldman Sachs and your firm advised" speaks to this one.
+    const about = /\b(?:I|me|my|myself)\b/.test(sentence) && !/\byour?\b/i.test(sentence);
+    return about && WANTING.test(sentence) && ABOUT_US.test(`${row.question} ${row.section}`) ? 'first' : 'check';
+  }
+
+  // “Why do you want to join us?”, “What attracts you to this role?”.
+  const WHY_US =
+    /\bwhy\b.*\b(?:us|join|work|apply\w*|interested|compan\w+|firm|role|position|programme|program|internship|here)\b|\b(?:interests?|motivates?|attracts?|excites?|appeals?|draws?) (?:you|to you)\b/i;
+
+  /** Another employer named in what was written for this one, or null. */
+  function otherEmployer(row, { others, ours, about }) {
+    if (!others.length || !written(row) || /^(job|exp|edu|file)\./.test(row.type)) return null;
+    const asked = [row.question, row.help, row.placeholder].join(' ');
+    if (OF_OTHERS.test(row.question) || EXPERIENCE.test(row.section)) return null;
+    // "Tell us about a recent deal" may name anyone; "Why this Spring Insight programme?" may not.
+    if (OF_THE_WORLD.test(row.question) && !WHY_US.test(row.question)) return null;
+    const T = JTF.tracker;
+    let best = null;
+    for (const e of others) {
+      if (T.namedIn(asked, e) || T.namedIn(about, e)) continue;
+      for (const s of sentencesOf(row.value)) {
+        for (const naming of T.namings(s.text, e)) {
+          let level = meant(s.text, naming, row);
+          // "Unlike Optiver, IMC…": both are named, and it may be meant.
+          if (level === 'first' && T.namedIn(s.text, ours)) level = 'check';
+          if (!level || (best && (best.level === 'first' || level === 'check'))) continue;
+          best = { level, name: naming.words, at: s.at + naming.at, length: naming.words.length };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** A file's name as words with a capital each, which is how a name is told from the rest of a sentence. */
+  const asTitle = (name) =>
+    name
+      .replace(/\.[a-z]{2,5}$/i, '')
+      .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+      .split(/[^\p{L}\p{N}&]+/u)
+      .filter(Boolean)
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(' ');
+
+  /** The employer a file is named for, when it is another's ("ada_lovelace_cv_optiver.pdf"), or the letter it is. */
+  function otherFile(name, { others, ours, own, letters, docs }) {
+    const title = asTitle(name);
+    const T = JTF.tracker;
+    if (T.namedIn(title, ours)) return null;
+    for (const e of others) {
+      const hit = T.namings(title, e).find(({ words: w, at, sure }) => {
+        if (
+          norm(w)
+            .split(' ')
+            .every((x) => own.has(x))
+        )
+          return false; // "harrison_ford_cv.pdf" is yours
+        const [before, after] = [title.slice(0, at), title.slice(at + w.length)];
+        return sure || (/\b(?:cv|resume|letter|cl) $/i.test(before) && !after.trim());
+      });
+      if (hit) return { name: e.company, how: 'named' };
+    }
+    const wrote = letters.filter((l) => l.files.includes(name));
+    if (!wrote.length || docs.has(name)) return null;
+    const theirs = wrote.map((l) => l.company && employer(l.company));
+    return theirs.every((e) => e && !isSame(e, ours)) ? { name: theirs[0].company, how: 'written' } : null;
+  }
+
+  /* --------------------------------------------------------- your profile */
+
+  const YOURS =
+    /^(?:name\.(?:first|last|full)|email|phone|edu\.(?:school|degree|end)|job\.(?:authorized|sponsorship))$/;
+  // The one value there is for it: a button may put it in a text box.
+  const CERTAIN = /^(?:name\.(?:first|last|full)|email|phone|edu\.school)$/;
+  const NOT_LISTED =
+    /\b(?:not (?:listed|found|on the list|in the list|shown|available)|isn t listed|unlisted|other|none|n a)\b/;
+
+  /** The years a text gives, and whether it means one of them or all after or before it: "2028 or later". */
+  function yearsIn(text) {
+    const years = (String(text).match(/\b(?:19|20)\d\d\b/g) || []).map(Number);
+    if (!years.length) return null;
+    const after = /\b(?:later|after|onwards?|beyond|from|since)\b|\+/i.test(text);
+    const before = /\b(?:earlier|before|prior|by|until)\b/i.test(text);
+    return { from: before ? 0 : Math.min(...years), to: after ? 9999 : Math.max(...years) };
+  }
+
+  /**
+   * Is what a box holds really not what your profile says? The page's own comparison (`agrees`) is of how it is written;
+   * this one is of what it means: "07700 900123", "ADA", "BSc (Hons)" and "June 2027" say the same another way.
+   */
+  function differs(row, profile) {
+    const [has, want] = [flat(row.value), flat(row.expected)];
+    const [h, w] = [norm(has), norm(want)];
+    if (!h || !w || h === w) return false;
+    if (row.type === 'email') {
+      const c = (profile && profile.contact) || {};
+      return ![want, c.email, c.alternateEmail, c.schoolEmail].some(
+        (m) => m && flat(m).toLowerCase() === has.toLowerCase(),
+      );
+    }
+    if (row.type === 'phone') {
+      const [a, b] = [has, want].map((t) => t.replace(/\D/g, ''));
+      return a.length >= 7 && !a.endsWith(b.slice(-8)) && !b.endsWith(a.slice(-8));
+    }
+    if (/^name\./.test(row.type)) {
+      const [a, b] = [h.split(' '), w.split(' ')];
+      // "Ada Augusta" for Ada, "Alexander" for Alex: more of the same name.
+      const within = (p, q) =>
+        p.every((x) =>
+          q.some((y) => x === y || (Math.min(x.length, y.length) > 2 && (y.startsWith(x) || x.startsWith(y)))),
+        );
+      return !within(a, b) && !within(b, a);
+    }
+    if (row.type === 'edu.school')
+      return !NOT_LISTED.test(h) && !` ${h} `.includes(` ${w} `) && !` ${w} `.includes(` ${h} `);
+    if (row.type === 'edu.degree') {
+      const { degreeGroup } = JTF.matcher;
+      const [a, b] = [degreeGroup(h), degreeGroup(w)];
+      return !!a && !!b && a !== b;
+    }
+    if (row.type === 'edu.end') {
+      const [a, b] = [yearsIn(has), yearsIn(want)];
+      return !!a && !!b && (b.from < a.from || b.to > a.to);
+    }
+    // Yes or no, and only where the page's answer is plainly the other one.
+    const { canonicalOf } = JTF.matcher;
+    const [a, b] = [canonicalOf(has), canonicalOf(want)];
+    const plain = h.split(' ').length <= 3 || !!row.could;
+    return plain && /^(yes|no)$/.test(a) && /^(yes|no)$/.test(b) && a !== b;
+  }
+
+  /** A fact of yours put in otherwise than your profile has it (never one you typed yourself), or null. */
+  function notYours(row, { profile, here }) {
+    if (!filled(row) || row.agrees !== false || !/^(rules|ai|page)$/.test(row.by) || !YOURS.test(row.type)) return null;
+    if (!differs(row, profile)) return null;
+    const right =
+      row.could || (CERTAIN.test(row.type) && !/^(select|radio|combo|combobox)$/.test(row.kind) ? row.expected : '');
+    return { should: row.could || row.expected, fix: here && right ? right : '' };
+  }
+
+  /* --------------------------------------------------------------- length */
+
+  // A length a question sets, as it is said: "(max 150 words)", "in 250 words or less", "255 char limit".
+  const UNIT = '(?:words?|characters?|chars?)';
+  const LIMIT_BEFORE = new RegExp(
+    `\\b(?:max(?:imum)?(?: (?:of|length))?|up to|no more than|not (?:more than|exceed(?:ing)?|over)|at most|under|less than|fewer than|within|in|limit(?:ed)?(?: (?:of|to|is|your \\w+ to))?|at least|minimum(?: of)?|min|no (?:less|fewer) than|between)[ .:]*(?:about |around |approximately |approx\\.? |roughly )?(?:[\\d,]+ ?(?:-|–|—|to|and) ?)?[\\d,]+[ -]?${UNIT}\\b`,
+    'i',
+  );
+  const LIMIT_AFTER = new RegExp(
+    `\\b[\\d,]+[ -]?${UNIT}[ ,]*(?:max(?:imum)?|limit|min(?:imum)?|or (?:less|fewer|under)|at most|allowed)\\b`,
+    'i',
+  );
+  const LIMIT_ALONE = new RegExp(
+    `\\((?:[\\d,]+ ?(?:-|–|—|to) ?)?[\\d,]+[ -]?${UNIT}\\)|\\b[\\d,]+ ?(?:-|–|—|to) ?[\\d,]+[ -]?${UNIT}\\b`,
+    'i',
+  );
+  const LOOSE =
+    /\b(?:about|around|approximately|approx|roughly|circa|typically|usually|ideally|suggested|recommended|aim for)\b|~/i;
+  // A count of what is written so far ("23 / 500 characters", "477 characters left"), or a limit on several answers.
+  const COUNTER = new RegExp(
+    `\\b[\\d,]+ ?(?:\\/|of|out of) ?[\\d,]+(?: ?${UNIT})?\\b|\\b[\\d,]+ ${UNIT} (?:left|remaining|used|entered|typed|so far|written)\\b|\\b(?:left|remaining|used|count): ?[\\d,]+|${UNIT}(?: (?:left|remaining|used|count))?: ?[\\d,]+`,
+    'gi',
+  );
+  const EACH = /\b(?:each|per|both|respectively|every|all (?:of )?the)\b|\b1[.)]\s.*\b2[.)]\s/is;
+
+  /** The length a question states, as answers.limits() reads it: never a guess from the box. Null for none. */
+  function stated(row) {
+    const parts = [row.question, row.help, row.placeholder].map((t) => flat(t).replace(COUNTER, ' '));
+    const said = parts.flatMap((t, i) =>
+      t.split(/(?<=[.!?])\s+/).filter((s) => {
+        if (LIMIT_BEFORE.test(s) || LIMIT_AFTER.test(s) || LIMIT_ALONE.test(s)) return true;
+        // "Why us? 100 words": in the question itself nothing else could be meant.
+        return i === 0 && new RegExp(`(?:^|[?:.–—-] ?)[\\d,]+ ${UNIT}[.)]?$`, 'i').test(s);
+      }),
+    );
+    if (!said.length || EACH.test(row.question)) return null;
+    const l = JTF.answers.limits({ question: said.join(' '), maxLength: 0 });
+    const loose = said.some((s) => LOOSE.test(s));
+    const words = l.sentences && !new RegExp(`\\d[ -]?words?\\b`, 'i').test(said.join(' ')) ? 0 : l.maxWords;
+    return words || l.maxChars || l.minWords || l.minChars ? { ...l, maxWords: words, loose } : null;
+  }
+
+  /** How many words are in a text, counted the way it is kindest: people's counters differ on dashes and figures. */
+  function wordsIn(text, kindest) {
+    const spaced = text.split(/\s+/).filter(Boolean).length;
+    return kindest(spaced, JTF.letter.words(text));
+  }
+
+  /** More than the question's own limit, or less than it asks for at least, or null: { over, saw, should }. */
+  function wrongLength(row) {
+    if (!written(row) && !(filled(row) && !row.hidden && row.kind === 'text')) return null;
+    const l = stated(row);
+    if (!l) return null;
+    const text = row.value.trim();
+    const slack = l.loose ? 1.2 : 1;
+    const most = wordsIn(text, Math.min);
+    if (l.maxWords && most > l.maxWords * slack + 3)
+      return {
+        over: true,
+        saw: count(most, 'word'),
+        should: `the question asks for ${l.minWords ? `${l.minWords} to ` : ''}${l.maxWords}`,
+      };
+    // A line break is one character here and two to some sites.
+    if (l.maxChars && text.length > l.maxChars * slack)
+      return {
+        over: true,
+        saw: count(text.length, 'character'),
+        should: `the question asks for at most ${l.maxChars.toLocaleString('en-GB')}`,
+      };
+    if (row.kind !== 'textarea') return null;
+    const least = wordsIn(text, Math.max);
+    if (l.minWords && least < l.minWords / slack - 3)
+      return { over: false, saw: count(least, 'word'), should: `the question asks for at least ${l.minWords}` };
+    if (l.minChars && text.length < l.minChars / slack)
+      return {
+        over: false,
+        saw: count(text.length, 'character'),
+        should: `the question asks for at least ${l.minChars.toLocaleString('en-GB')}`,
+      };
+    return null;
+  }
+
+  /* ------------------------------------------------- gaps and complaints */
+
+  // letter.PLACEHOLDER also takes what a person may well write ("a TODO app", "the company name", "[1]", "x[i]"): in a
+  // form only a gap that says what belongs in it is one.
+  const GAP =
+    /^[[{<(]+ ?(?:x+|\.{2,}|…|_+|(?:insert|add|your|the|this|specific|relevant|company|employer|firm|organi[sz]ation|name|role|job|position|team|department|project|skill|example|date|number|value|location|city|university|degree|year|reason|product)\b[^\])}>]{0,60}) ?[\])}>]+$/i;
+
+  /** A gap left in a written answer, “[company]”: { at, words }, or null. */
+  function gapIn(text) {
+    const all = new RegExp(JTF.letter.PLACEHOLDER.source, 'gi');
+    for (const m of text.matchAll(all)) {
+      const words = m[0];
+      if (GAP.test(words) || /^(?:lorem ipsum|insert (?:company|name|role)|x{3,}|tbd)$/i.test(words))
+        return { at: m.index, words };
+    }
+    return null;
+  }
+
+  // A message that only says a box must hold something: old news once it does.
+  const ONLY_REQUIRED =
+    /^(error:?\s*)?(this (field|question) is )?(required|mandatory)\b.{0,20}$|^please (fill in|complete|answer) this (field|question)\.?$/i;
+  const complained = (row) => !!row.said && !(ONLY_REQUIRED.test(row.said) && (filled(row) || row.required));
+  const lacking = (row) => row.required && !filled(row);
+
+  /* ---------------------------------------------------- the AI's own doubt */
+
+  /** A run's item for a row's answer: the question matches, and no other row asks it. */
+  function itemFor(row, run, rows) {
+    const same = (a, b) => norm(a) === norm(b);
+    const asks = (q, r) => same(q, r.question) || (!!r.section && same(q, `${r.section}: ${r.question}`));
+    const items = [...((run && run.items) || []), ...((run && run.earlier) || [])];
+    const hits = items.filter((i) => i.filled !== false && typeof i.value === 'string' && asks(i.question, row));
+    if (hits.length > 1) return hits.find((i) => same(i.value, row.value)) || null;
+    return hits.length && rows.filter((r) => asks(hits[0].question, r)).length === 1 ? hits[0] : null;
+  }
+
+  /** What the AI wasn't sure of and is still in the text: { saw, should }, or null (you changed that part). */
+  function doubtful(row, run, rows) {
+    if (!written(row) || !/^(ai|you)$/.test(row.by)) return null;
+    const item = itemFor(row, run, rows);
+    const text = row.value;
+    for (const w of (item && item.warnings) || []) {
+      const said = (String(w).match(/^check this is true:? ?([\s\S]*)$/i) || [])[1];
+      if (said == null) continue;
+      const quoted = said.match(/^“([\s\S]+)”$/);
+      if (quoted) {
+        const words = flat(quoted[1]);
+        if (!flat(text).includes(words.slice(0, 60))) continue;
+        return {
+          saw: quote(words.length > 110 ? `${words.slice(0, 110).replace(/\s+\S*$/, '')}…` : words),
+          should: 'The AI’s fact check couldn’t back this up. Is it true?',
+        };
+      }
+      const numbers = (said.match(/^(.+) (?:isn’t|aren’t) in your material$/) || [])[1];
+      const claims = (said.match(/^your material doesn’t mention (.+)$/) || [])[1];
+      if (numbers || claims) {
+        const written = (n) => {
+          const bare = (t) => t.replace(/,(?=\d{3}\b)/g, '').replace(/^0+(?=\d)/, '');
+          if (numbers) return [...text.matchAll(/\d+(?:[.,:]\d+)*/g)].find((m) => bare(m[0]) === n);
+          const at = text.toLowerCase().indexOf(n.toLowerCase());
+          return at < 0 ? null : { 0: text.slice(at, at + n.length), index: at };
+        };
+        const still = (numbers || claims).split(', ').map(written).filter(Boolean);
+        if (!still.length) continue;
+        const names = joined([...new Set(still.map((m) => m[0]))]);
+        return {
+          saw: quote(around(text, still[0].index, still[0][0].length)),
+          should: numbers
+            ? `${names} ${still.length > 1 ? 'aren’t' : 'isn’t'} in your CV or profile. Is it right?`
+            : `Your CV and profile don’t mention ${names}. Is it true?`,
+        };
+      }
+      // Words of its own that name nothing in the text: they hold for the text as the AI wrote it, and no longer.
+      if (norm(text) !== norm(item.value)) continue;
+      const about = (said.match(/^the fact check doubts another part of it \((.+)\)$/) || [])[1];
+      return {
+        saw: quote(around(text, 0, 1, 80)),
+        should: about
+          ? `The AI’s fact check doubts a part of this answer: ${flat(about).replace(/\.$/, '')}.`
+          : 'The AI’s fact check couldn’t run on this answer. Is all of it true?',
+      };
+    }
+    return null;
+  }
+
+  /* --------------------------------------------------------- worth a line */
+
+  /** An optional box that would help you, left empty: { saw, should }, or null. */
+  function worthIt(row, { ours, ready }) {
+    if (filled(row) || row.required || row.hidden || row.said || row.fills) return null;
+    if (row.type === 'file.coverLetter' && ready)
+      return { saw: `${called(row)} is empty.`, should: 'The letter written for this application isn’t attached.' };
+    if (row.kind !== 'textarea' || row.why === 'emptied') return null;
+    const us = ours && JTF.tracker.namedIn(row.question, ours) && /\b(?:why|what|how)\b/i.test(row.question);
+    return us || WHY_US.test(row.question)
+      ? { saw: `${quote(called(row))} is empty.`, should: 'It’s optional, but worth answering.' }
+      : null;
+  }
+
+  // One fact asked on two steps and answered two ways, with how each is told apart.
+  const TWICE = {
+    email: (v) => v.toLowerCase(),
+    phone: (v) => (v.replace(/\D/g, '').length >= 7 ? v.replace(/\D/g, '').slice(-8) : ''),
+    'job.startDate': (v) => {
+      const d = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/) || v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      // Day or month first can't be told from one alone: the same three numbers are the same day.
+      return d
+        ? d
+            .slice(1)
+            .map(Number)
+            .sort((a, b) => a - b)
+            .join('-')
+        : '';
+    },
+  };
+
+  /** One fact given two ways: [{ row, step, saw, should }], once each. */
+  function twoWays(all, done) {
+    const out = [];
+    for (const [type, as] of Object.entries(TWICE)) {
+      const rows = all.filter(({ row }) => row.type === type && filled(row) && !row.hidden && as(flat(row.value)));
+      const first = rows[0];
+      const other = first && rows.find(({ row }) => as(flat(row.value)) !== as(flat(first.row.value)));
+      if (!other || rows.some(({ row }) => done.has(row.id))) continue;
+      const [a, b] = [first, other].map(
+        ({ row, step }) => `${quote(flat(row.value))}${step ? ` on ${stepName(step)}` : ''}`,
+      );
+      const last = other.step ? first : other;
+      out.push({
+        ...last,
+        other: flat(first.row.value),
+        saw: `${last.row.label || called(last.row)} is ${a}`,
+        should: `and ${b}`,
+      });
+    }
+    return out;
+  }
+
+  /* ------------------------------------------------------------ all of it */
+
+  const stepNo = (step) => Number(step && step.progress && step.progress.step) || 0;
+  /** A step left behind, by its number or what it is headed. */
+  const stepName = (step) =>
+    stepNo(step) ? `step ${stepNo(step)}` : step.label ? quote(step.label) : 'a step before this';
+
+  /** What you say of yourself: a firm named there is yours to name (where you worked, whose hackathon you won). */
+  function aboutYou(profile, mine) {
+    const p = profile || {};
+    const list = (rows, keys) => (rows || []).flatMap((r) => keys.map((k) => r[k]));
+    return [
+      ...list(p.experience, ['company', 'title', 'description']),
+      ...list(p.education, ['school', 'location', 'field']),
+      ...Object.values(p.story || {}),
+      ...['achievements', 'experienceNotes', 'tradingInternship'].map((k) => (p.job || {})[k]),
+      p.summary,
+      p.skills,
+      mine,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  /** Does your own account of yourself name an employer: worked there, or its name and nothing else's stands in it? */
+  function isYours(e, profile, text) {
+    if (((profile && profile.experience) || []).some((x) => x.company && isSame(employer(x.company), e))) return true;
+    return JTF.tracker.namings(text, e).some((n) => n.sure);
+  }
+
+  /**
+   * What the checks go by: this form's employer (null: not known), the others you applied to that its answers and files
+   * (`rows`) name and it couldn't be mistaken for, and the rest as given. `names`: employers' names from the log and the
+   * letters.
+   */
+  function settle(
+    view,
+    rows,
+    { profile, names = [], letters = [], docs = [], mine = '', posting = '', run = null } = {},
+  ) {
+    const ours = view.company ? named(view.company, { url: view.url, role: view.role }) : null;
+    const texts = rows
+      .filter(filled)
+      .flatMap((r) => (r.kind === 'file' ? r.files.map(asTitle) : written(r) ? [r.value] : []));
+    const pool = texts.join('\n');
+    const text = aboutYou(profile, mine);
+    const firm = (name) =>
+      name &&
+      !norm(name)
+        .split(' ')
+        .every((w) => NO_FIRM.test(w));
+    const others = (ours && pool ? [...new Set(names)] : [])
+      .filter(firm)
+      .map((name) => employer(name))
+      .filter((e) => JTF.tracker.namedIn(pool, e) && !isSame(e, ours) && !isYours(e, profile, text));
+    const person = (profile && profile.personal) || {};
+    const own = new Set(
+      norm([person.firstName, person.middleName, person.lastName, person.preferredName].join(' ')).split(' '),
+    );
+    return {
+      profile,
+      run,
+      ours,
+      others,
+      own,
+      letters: letters.map((l) => ({ company: l.company || '', files: l.files || [], ready: !!l.ready })),
+      ready: letters.some((l) => l.ready),
+      docs: new Set(docs),
+      // What the page and the posting say themselves may be said back to them.
+      about: [view.title, view.role, posting].join(' '),
+    };
+  }
+
+  /**
+   * Everything found, on this page and the steps before it: what to put right first, then what is worth a look, each in
+   * the page's order. `ctx`: { profile, names, letters: [{ company, files, ready }], docs (your own files' names), mine
+   * (your CV's text and notes), posting, run (the tab's AI run) }.
+   */
+  function findings(view, ctx) {
+    const steps = [...(view.earlier || []), null];
+    const all = steps.flatMap((step) => ((step ? step.rows : view.rows) || []).map((row) => ({ row, step })));
+    const rows = all.map(({ row }) => row);
+    const with_ = settle(view, rows, ctx);
+    const nth = new Map();
+    const out = [];
+    const keys = new Map();
+    for (const { row } of all) {
+      const key = norm(`${row.section} ${row.question}`);
+      nth.set(key, (nth.get(key) || 0) + 1);
+      keys.set(row, hash(`${key} ${nth.get(key)}`));
+    }
+    const add = (
+      kind,
+      level,
+      { row, step },
+      { saw, should, say, fix = '', value = row.value, by = '', label = '', right },
+    ) =>
+      out.push({
+        id: `${kind}:${keys.get(row)}:${hash(flat(value))}`,
+        level,
+        kind,
+        title: called(row),
+        saw,
+        should,
+        where: { step: step ? stepName(step) : '', section: row.section, label },
+        row: step ? null : { frameId: row.frameId, id: row.id },
+        by,
+        fix: fix ? { label: `Change it to ${fix}` } : null,
+        right: right || 'It’s right',
+        say: say || `${saw} ${should}`,
+      });
+
+    for (const at of all) {
+      const { row, step } = at;
+      if (row.hidden) continue;
+      const theirs =
+        with_.ours &&
+        filled(row) &&
+        row.kind === 'file' &&
+        row.files.map((name) => ({ name, of: otherFile(name, with_) })).find((f) => f.of);
+      if (theirs) {
+        const saw =
+          theirs.of.how === 'named'
+            ? `${quote(theirs.name)} is named for ${theirs.of.name}.`
+            : `${quote(theirs.name)} was written for ${theirs.of.name}.`;
+        add('file', 'first', at, {
+          saw,
+          should: `This application is to ${with_.ours.company}.`,
+          value: row.files.join('|'),
+          by: ATTACHED[row.by],
+          label: called(row),
+        });
+      }
+      const mine = notYours(row, { profile: with_.profile, here: !step });
+      if (mine) {
+        const name = /^job\./.test(row.type) || !row.label ? quote(called(row)) : row.label;
+        add('profile', 'first', at, {
+          saw: `${name} says ${quote(flat(row.value))}.`,
+          should: `Your profile says ${mine.should}.`,
+          say: `${name} says ${quote(flat(row.value))}, your profile says ${mine.should}`,
+          fix: mine.fix,
+          by: BY[row.by],
+        });
+      }
+      const other = with_.ours && otherEmployer(row, with_);
+      if (other)
+        add('employer', other.level, at, {
+          saw: quote(around(row.value, other.at, other.length)),
+          should: `This application is to ${with_.ours.company}.`,
+          say: `${quote(called(row))} names ${other.name}, and this application is to ${with_.ours.company}`,
+          value: `${other.name} ${row.value}`,
+          by: WROTE[row.by],
+          label: called(row),
+        });
+      const long = wrongLength(row);
+      if (long)
+        add('limit', long.over ? 'first' : 'check', at, {
+          saw: `${long.saw}, and ${long.should}.`,
+          should: '',
+          say: `${quote(called(row))} is ${long.saw}, and ${long.should}`,
+          by: WROTE[row.by],
+          label: called(row),
+        });
+      const gap = written(row) && gapIn(row.value);
+      if (gap)
+        add('placeholder', 'first', at, {
+          saw: quote(around(row.value, gap.at, gap.words.length)),
+          should: `${quote(gap.words)} is still to be filled in.`,
+          say: `${quote(called(row))} still says ${quote(gap.words)}`,
+          by: WROTE[row.by],
+          label: called(row),
+        });
+      const doubt = doubtful(row, with_.run, rows);
+      if (doubt) add('doubt', 'check', at, { ...doubt, by: WROTE[row.by], label: called(row) });
+      const worth = !step && worthIt(row, with_);
+      if (worth) add('worth', 'check', at, { ...worth, right: 'Leave it empty' });
+    }
+
+    const done = new Set(
+      rows.filter((r) => out.some((f) => f.kind === 'profile' && f.row && f.row.id === r.id)).map((r) => r.id),
+    );
+    for (const { row, step, other, saw, should } of twoWays(all, done))
+      add(
+        'twice',
+        'check',
+        { row, step },
+        { saw, should: `${should}.`, value: `${other} ${row.value}`, right: 'Both are right' },
+      );
+
+    // Empty or turned down: one line for all of them, for the list under it has each. (A step you could leave was taken.)
+    const here = (view.rows || []).filter((r) => complained(r) || lacking(r));
+    if (here.length) {
+      const empty = here.filter((r) => !filled(r));
+      const refused = here.filter(filled);
+      const three = (list) =>
+        joined([
+          ...list.slice(0, 3).map((r) => quote(called(r, 48))),
+          ...(list.length > 3 ? [`${list.length - 3} more`] : []),
+        ]);
+      const said = refused.find((r) => r.said && !r.hidden && r.said !== 'marked invalid');
+      const saw = [
+        empty.length ? `${three(empty)} ${empty.length > 1 ? 'are' : 'is'} required and empty.` : '',
+        refused.length
+          ? `The page turns down ${three(refused)}${said && refused.length === 1 ? `: ${quote(flat(said.said))}` : ''}.`
+          : '',
+      ].filter(Boolean);
+      add(
+        'blank',
+        'first',
+        { row: here[0], step: null },
+        {
+          saw: saw[0],
+          should: saw[1] || '',
+          value: here.map((r) => `${keys.get(r)} ${r.said} ${r.value}`).join('|'),
+          right: 'Leave as it is',
+        },
+      );
+    }
+    // The page's own order; the boxes still empty are last of what to put right (the list under it has them too).
+    const rank = (f) => (f.level === 'first' ? (f.kind === 'blank' ? 1 : 0) : 2);
+    return out.sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** “2 to 5”, “2, 4 and 5”: steps by their numbers. */
+  function span(list) {
+    const s = [...new Set(list)].sort((a, b) => a - b);
+    const run = s.length > 2 && s[s.length - 1] - s[0] === s.length - 1;
+    return run ? `${s[0]} to ${s[s.length - 1]}` : joined(s.map(String));
+  }
+
+  /**
+   * What was looked at: { answers, steps: [first, last] | null, said ("Checked 34 answers on steps 2 to 5."), unseen (what
+   * wasn't, each a sentence) }. Private answers aren't looked into, so they aren't counted.
+   */
+  function covered(view, { names = [] } = {}) {
+    const earlier = view.earlier || [];
+    const looked = (rows) => (rows || []).filter((r) => filled(r) && !r.hidden).length;
+    const here = looked(view.rows);
+    const answers = here + earlier.reduce((n, s) => n + looked(s.rows), 0);
+    const now = stepNo(view);
+    const seen = [...earlier.map(stepNo), ...((view.rows || []).length ? [now] : [])].filter(Boolean);
+    const missed = now ? Array.from({ length: now - 1 }, (_, i) => i + 1).filter((n) => !seen.includes(n)) : [];
+    const numbered = now && seen.length && earlier.every(stepNo);
+    const on = numbered
+      ? `on step${new Set(seen).size > 1 ? 's' : ''} ${span(seen)}`
+      : !here && earlier.length
+        ? 'on the steps before this page'
+        : `on this page${earlier.length ? ` and ${count(earlier.length, 'step')} before it` : ''}`;
+    const unseen = [];
+    if (!(view.rows || []).length && earlier.length) unseen.push('Read from the steps before this page.');
+    if (missed.length)
+      unseen.push(
+        `Step${missed.length > 1 ? 's' : ''} ${span(missed)} ${missed.length > 1 ? 'weren’t' : 'wasn’t'} seen.`,
+      );
+    if (view.unread) unseen.push(`${view.unread > 1 ? 'Parts' : 'Part'} of this page couldn’t be read.`);
+    if (view.more) unseen.push('This page has more boxes than JobToFill reads.');
+    if (!view.company && names.length)
+      unseen.push('JobToFill doesn’t know whose application this is, so it didn’t look for other employers’ names.');
+    return {
+      answers,
+      steps: numbered ? [Math.min(...seen), Math.max(...seen)] : null,
+      said: answers ? `Checked ${count(answers, 'answer')} ${on}.` : '',
+      unseen,
+    };
+  }
+
+  /* ----------------------------------------------------------- background */
+
+  const LOG = 200; // entries of the log whose employers are looked for
+  const KEPT = 10e3; // ms the log and the letters are held: a panel that is watching asks every second
+
+  /** `aiRun(tabId)`: the tab's last AI run, { run }. `trailOf(tabId)`: where the tab has been. */
+  function create({ store, sheets, aiRun = async () => null, trailOf = async () => [] }) {
+    const { application, tracker } = JTF;
+    let held = null;
+
+    /** The employers you applied to, the letters written and your own words: what a look goes by, beside the page. */
+    async function known(profile) {
+      if (held && held.id === profile.id && Date.now() - held.at < KEPT) return held;
+      const [history, letters, kit, docs] = await Promise.all([
+        store.getHistory(),
+        store.getLetters(),
+        store.getKit(profile.id),
+        store.docInfo(profile.id),
+      ]);
+      const cv = kit.cv && kit.cv.text;
+      held = {
+        id: profile.id,
+        at: Date.now(),
+        log: history.filter((a) => !(a.old && a.old.into)).slice(0, LOG),
+        letters: letters
+          .filter((l) => l.profileId === profile.id)
+          .map(({ pdf, cv: tailored, ...l }) => ({
+            ...l,
+            company: (l.posting && l.posting.company) || '',
+            files: [pdf && pdf.name, tailored && tailored.name].filter(Boolean),
+          })),
+        mine: [cv, kit.cvTex, kit.notes].filter(Boolean).join('\n'),
+        docs: Object.values(docs)
+          .filter(Boolean)
+          .map((d) => d.name),
+      };
+      return held;
+    }
+
+    /**
+     * What is wrong with the application in a tab: { tabId, appId, company, final, shown, busy, findings, first, seen,
+     * unseen, said }, or { error }. `shown`: 'last' at the step that sends (or a form of one page), 'step' on one before
+     * it, where only what is wrong on its face is said, '' where there is nothing to look at yet.
+     */
+    async function look(tabId) {
+      const view = await sheets.read(tabId);
+      if (!view || view.error) return { error: (view && view.error) || 'The page gave no answer.' };
+      const { profile } = await store.getActive();
+      const [k, ai, job, trail] = await Promise.all([
+        known(profile),
+        Promise.resolve(aiRun(tabId)).catch(() => null),
+        store.getTabJob(tabId).catch(() => null),
+        trailOf(tabId).catch(() => []),
+      ]);
+      const run = ai && ai.run;
+      const entry = view.appId ? tracker.keeper(k.log, view.appId) : null;
+      const page = { ...view, company: view.company || (entry && entry.company) || '' };
+      const names = [...k.log.map((a) => flat(a.company)), ...k.letters.map((l) => flat(l.company))].filter(Boolean);
+      const mine = application.chooseLetter(k.letters, { url: view.url, tabId, trail, profileId: profile.id });
+      const letters = k.letters.map((l) => ({ company: l.company, files: l.files, ready: l === mine }));
+      // Something of yours, the AI's or a fill's is in: an untouched form is no application to look over.
+      const begun = view.earlier.length > 0 || view.rows.some((r) => filled(r) && /^(rules|ai|you)$/.test(r.by));
+      const on = begun && (view.application || (view.final && view.earlier.length > 0));
+      const shown = !on ? '' : view.final ? 'last' : 'step';
+      const posting = (job && job.job && [job.job.description, job.job.companyNotes].filter(Boolean).join(' ')) || '';
+      const all = on ? findings(page, { profile, names, letters, docs: k.docs, mine: k.mine, posting, run }) : [];
+      const fine = new Set(view.fine);
+      const said = all.filter(
+        (f) => !fine.has(f.id) && (shown === 'last' || (f.level === 'first' && f.kind !== 'blank')),
+      );
+      const seen = covered(page, { names });
+      return {
+        tabId,
+        appId: view.appId,
+        company: page.company,
+        final: view.final,
+        shown,
+        busy: view.busy || !!(run && run.status === 'running'),
+        findings: said,
+        first: said.filter((f) => f.level === 'first').length,
+        seen: { answers: seen.answers, steps: seen.steps },
+        unseen: on ? seen.unseen : [],
+        said: seen.said,
+      };
+    }
+
+    /**
+     * What to put right first, as one sentence for a toast, or ''. Not the boxes still empty: whoever shows it has said
+     * those (checkAfter()'s “Left for you”).
+     */
+    async function line(tabId) {
+      const r = await look(tabId);
+      const wrong = (r.findings || []).filter((f) => f.level === 'first' && f.kind !== 'blank');
+      if (r.error || r.busy || !wrong.length) return '';
+      const say = wrong[0].say.replace(/[.\s]+$/, '');
+      const more = wrong.length - 1;
+      const rest = more ? ` ${count(more, 'more thing')} ${more === 1 ? 'looks' : 'look'} wrong.` : '';
+      return `Last look: ${say}.${rest} Open JobToFill beside the page to put ${more ? 'them' : 'it'} right.`;
+    }
+
+    return { look, line, handlers: { 'jtf:look': (msg) => look(msg.tabId) } };
+  }
+
+  JTF.lastlook = { create, findings, covered };
   if (typeof module === 'object' && module.exports) module.exports = JTF.lastlook;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

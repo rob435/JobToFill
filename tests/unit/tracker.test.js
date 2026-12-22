@@ -750,3 +750,32 @@ test('tracker: a stage in the words people read', () => {
   assert.equal(words({ stage: 'rejected', reached: 'test' }), 'Rejected after a test');
   assert.equal(words({ stage: 'rejected', reached: 'interview' }), 'Rejected after an interview');
 });
+
+test('tracker: an employer named in a text, in the text’s own words', () => {
+  const named = (text, company, more = {}) => T.namedIn(text, { ...T.employerOf({ company }), ...more });
+  assert.equal(named('I want to join Optiver’s trading floor', 'Optiver'), 'Optiver');
+  assert.equal(named('I want to join J.P. Morgan in London', 'JP Morgan'), 'J.P. Morgan');
+  assert.equal(named('Jane-Street, that is', 'Jane Street'), 'Jane-Street');
+  assert.equal(named('the people at McDonald’s', 'McDonald’s'), 'McDonald’s');
+  assert.equal(named('Citadel’s traders', 'Citadel Securities'), 'Citadel');
+  assert.equal(named('excited about EY', 'Ernst & Young', { also: ['EY'] }), 'EY');
+  // With its capital, as a name is written, and as a word of its own.
+  assert.equal(named('I manage a man', 'Man Group'), '');
+  assert.equal(named('Management at Mango', 'Man Group'), '');
+  assert.equal(named('optiver', 'Optiver'), '');
+  assert.equal(named('My sister is Jane. Street food is my subject', 'Jane Street'), '');
+  assert.equal(named('Morgan Stanley', 'JP Morgan'), '');
+  assert.equal(named('', 'Optiver'), '');
+  assert.equal(named('Optiver', ''), '');
+});
+
+test('tracker: a name that is hardly anything else is sure, an everyday word isn’t', () => {
+  const sure = (text, company) => T.namings(text, T.employerOf({ company })).map((n) => n.sure);
+  assert.deepEqual(sure('Optiver and Optiver', 'Optiver'), [true, true]);
+  assert.deepEqual(sure('I read Man Group’s letters', 'Man Group'), [true]);
+  assert.deepEqual(sure('Man of the match', 'Man Group'), [false]);
+  assert.deepEqual(sure('built with Stripe', 'Stripe'), [false]);
+  assert.deepEqual(sure('I study at Oxford', 'Oxford Capital'), [false]);
+  assert.deepEqual(sure('UBS and PwC', 'UBS'), [true]);
+  assert.equal(T.namings('at Man Group', T.employerOf({ company: 'Man Group' }))[0].at, 3);
+});
