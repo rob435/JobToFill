@@ -121,6 +121,84 @@ test('sent: the next page says it, or the same page seconds later in a shadow ro
   await page.close();
 });
 
+test('sent: the next page asks for a code, shows a last look or failed: it stays filled', async () => {
+  const page = await h.open('sent/apply.html');
+  for (const [i, say] of ['code', 'look', 'failed'].entries()) {
+    await page.goto(h.url(`sent/apply.html?then=page&to=not-yet.html?say=${say}&role=Role+${say}&job=3030${i}`));
+    await filled(page, i + 1);
+    await page.click('button[type="submit"]');
+    await page.waitForFunction(() => /not-yet/.test(location.pathname));
+    await wait(1800);
+    assert.deepEqual((await stages())[0], [`Role ${say}`, 'filled']);
+  }
+  await page.close();
+});
+
+test(
+  'sent: a second job at a portal whose forms share one address is its own, and is marked when it goes',
+  chromium,
+  async () => {
+    const form = fixture('sent/apply.html');
+    const posting = (role, n) =>
+      `<title>${role} | HSBC</title><h1>${role}</h1><a id="apply" href="https://apply.careers.hsbc.example/">Apply</a><script>sessionStorage.role='${role}'</script>${n}`;
+    const jobs = { 1373576757: 'Markets Off-Cycle Internship', 1373565757: 'Private Bank Graduate Programme' };
+    await h.context.route('https://apply.careers.hsbc.example/**', (route) => {
+      const n = (/\/(\d+)\/$/.exec(new URL(route.request().url()).pathname) || [])[1];
+      const body = n
+        ? posting(jobs[n], n)
+        : form.replace('<script>', "<script>document.getElementById('role').textContent = sessionStorage.role;");
+      route.fulfill({ contentType: 'text/html', body });
+    });
+    const page = await h.context.newPage();
+    let n = 0;
+    for (const [id, role] of Object.entries(jobs)) {
+      await page.goto(`https://apply.careers.hsbc.example/emergingtalent/job/London-${role.replace(/ /g, '-')}/${id}/`);
+      await page.click('#apply');
+      await page.waitForSelector('#application');
+      await filled(page, ++n);
+      await page.click('button[type="submit"]');
+      await until(h.bg, async () => (await globalThis.JTF.store.getHistory())[0].stage === 'applied');
+    }
+    assert.deepEqual(
+      (await history()).map((a) => a.stage),
+      ['applied', 'applied'],
+    );
+    await page.close();
+  },
+);
+
+test('sent: Undo on another form in the tab leaves the application; with the log off, nothing is read or written', async () => {
+  const page = await h.open('sent/apply.html');
+  await filled(page);
+  await page.goto(h.url('sent/not-yet.html?say=enquiry'));
+  await h.fill(page);
+  const { undone } = await h.handler('jtf:undo', page);
+  assert.ok(undone > 0);
+  await wait(600);
+  assert.deepEqual(
+    (await history()).filter((a) => a.old),
+    [],
+  );
+
+  // The page is being read for its word; switched off, it is let go of, and what it says is nobody's news.
+  await page.goto(h.url('sent/apply.html?role=Data+Scientist&job=20202'));
+  await filled(page, 1);
+  await until(h.bg, async () => (await globalThis.JTF.store.getHistory()).some((a) => a.role === 'Data Scientist'));
+  await h.setSettings({ logApplications: false });
+  await wait(400);
+  await page.click('button[type="submit"]');
+  await wait(1500);
+  assert.ok((await history()).every((a) => a.stage === 'filled'));
+  assert.deepEqual(
+    await h.bg(async () =>
+      Object.keys(await globalThis.JTF.api.storage.session.get(null)).filter((k) => /^sent:/.test(k)),
+    ),
+    [],
+  );
+  await h.setSettings({ logApplications: true });
+  await page.close();
+});
+
 test('sent: filled again is one entry, and taking a fill back puts it with the old attempts', async () => {
   const page = await h.open('sent/apply.html');
   await filled(page);
@@ -223,7 +301,8 @@ test('housekeeping: an attempt never sent is put away on its day and kept there 
   );
   const run = (days) =>
     h.bg((ms) => globalThis.JTFBackground.tidyUp({ now: Date.now() + ms, force: true }), days * DAY);
-  await run(0);
+  // (The clocks started before it: one from before the log could tell is kept until the person was asked.)
+  await h.bg((ms) => globalThis.JTF.store.setTidy({ since: Date.now() - ms }), DAY);
   assert.equal((await run(13)).old, 0);
   assert.equal((await run(15)).old, 1);
   const [a] = await history();
