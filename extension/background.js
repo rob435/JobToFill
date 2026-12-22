@@ -1778,7 +1778,7 @@ const sheets = globalThis.JTF.sheets.create({
   readTrail,
   appliedTabs,
   area: () => sessionArea(),
-  worked: async (tabId) => !!((await runStatus(tabId)) || (await aiStatus(tabId))),
+  worked: async (tabId) => !!((await runStatus(tabId)) || aiRuns.get(tabId) || (await keptAiRun(tabId))),
   hosts: (url) => initialApplicationHosts(url),
   jobOf: knownTabJob,
   why: (code) => LEFT_WHY[code],
@@ -1976,13 +1976,21 @@ function broadcast(tabId, run) {
 const aiRunKey = (tabId) => `airun:${tabId}`;
 const AI_RUN_SIZE = 200e3; // characters
 
-/** What earlier runs answered on this application: a check that asks one question more forgets none of their doubts. */
-const earlierItems = (kept, run) =>
-  !kept
+/**
+ * The page a run is for, and what earlier runs answered on the same application (a check that asks one question more
+ * forgets none of their doubts), put on the run itself: `page`, `earlier`.
+ */
+async function placeAiRun(tabId, run) {
+  const tab = await api.tabs.get(tabId);
+  const kept = await sessionGet(aiRunKey(tabId), null);
+  const same = kept && !application.otherJob(kept.page, tab.url);
+  run.page = tab.url;
+  run.earlier = !same
     ? []
     : kept.startedAt === run.startedAt
       ? kept.earlier || []
       : [...(kept.items || []), ...(kept.earlier || [])].slice(0, 120);
+}
 
 /** An AI answer as it is kept: one to a diversity, health, legal or ID question only as answered, and as doubted. */
 const keptItem = (item) => {
@@ -1993,14 +2001,11 @@ const keptItem = (item) => {
 
 /** Keep a run that is over; past AI_RUN_SIZE what its answers rest on goes first, then the oldest answers. */
 async function keepAiRun(tabId, run) {
-  const tab = await api.tabs.get(tabId);
-  const old = await sessionGet(aiRunKey(tabId), null);
-  const same = old && !application.otherJob(old.page, tab.url) ? old : null;
+  await placeAiRun(tabId, run);
   const view = {
     ...runView(run),
     items: (run.items || []).map(keptItem),
-    earlier: earlierItems(same, run),
-    page: tab.url,
+    earlier: [...run.earlier],
     finishedAt: run.finishedAt || Date.now(),
   };
   const over = () => JSON.stringify(view).length > AI_RUN_SIZE;
@@ -2011,13 +2016,11 @@ async function keepAiRun(tabId, run) {
   if (aiRuns.get(tabId) === run) await sessionArea().set({ [aiRunKey(tabId)]: view });
 }
 
-/** The AI run of a tab for the pages that show it: this worker's, else the one kept, while its application is on it. */
-async function aiStatus(tabId) {
-  const run = aiRuns.get(tabId);
+/** The AI run kept for a tab, once this worker has forgotten it: while its application is still on the tab, else null. */
+async function keptAiRun(tabId) {
   const kept = await sessionGet(aiRunKey(tabId), null);
   const tab = kept && (await api.tabs.get(tabId).catch(() => null));
-  const here = tab && !application.otherJob(kept.page, tab.url) ? kept : null;
-  return run ? { ...runView(run), earlier: earlierItems(here, run) } : here;
+  return tab && !application.otherJob(kept.page, tab.url) ? kept : null;
 }
 
 // Chromium's service worker has no DOMParser, which reading a job page's HTML needs: an offscreen document
@@ -2247,6 +2250,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
     toast: !!opts.toast,
   };
   aiRuns.set(tabId, run);
+  placeAiRun(tabId, run).catch(() => {});
   // A run another one replaced (Fill or "Answer with AI" pressed again) finishes on its own: it no longer speaks for
   // the tab, nor lets go of the page's keep-alive the new run is using.
   const current = () => aiRuns.get(tabId) === run;
@@ -5092,7 +5096,11 @@ const HANDLERS = {
   'jtf:attach': (msg) => attachLetter(msg.tabId, msg.letterId, msg.confirmedUrl),
   'jtf:keep': keepEdits,
   'jtf:letter-pdf': letterPdf,
-  'jtf:ai-status': async (msg) => ({ run: await aiStatus(msg.tabId) }),
+  // (A run this worker holds is told at once: only one it has forgotten has to be fetched.)
+  'jtf:ai-status': (msg) => {
+    const run = aiRuns.get(msg.tabId);
+    return run ? { run: runView(run) } : keptAiRun(msg.tabId).then((kept) => ({ run: kept }));
+  },
   'jtf:ai-answer': (msg) => answerPage(msg.tabId, { toast: !!msg.toast }),
   'jtf:ai-stop': (msg) => {
     const run = aiRuns.get(msg.tabId);

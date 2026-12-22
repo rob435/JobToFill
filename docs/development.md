@@ -180,7 +180,7 @@ Sizes are of the JSON, measured in December 2026 (on records like the tests’, 
 In `storage.session` (memory only, gone when the browser closes): `trail:`, `tabjob:`, `sent:`, `run:`, `pilotEnded:`, `quickFirst:`, `flow:`, `secrets:`, `sheet:`, `airun:` with the tab's number, each removed as the tab closes; `otpUsed` (100 ids) and `otpClaims` (5 minutes each).
 
 - `sheet:<tab>`: the panel's record of an application, `{ profileId, appId, url, company, role, at, steps, fine }`. What each step held when it was left: 15 steps of 160 rows, 400,000 characters (about 0.2 KB a row; the oldest steps go first, as Chrome before 112 has 1 MB for all of session storage). It starts afresh when the tab goes on to another application.
-- `airun:<tab>`: the AI's last run once it is over (its answers, what they rest on, the doubts), so it is there when Chromium has stopped the background worker: 200,000 characters (about 1.5 KB an answer; what the answers rest on goes first, then the oldest). Removed when the tab shows another application.
+- `airun:<tab>`: the AI's last run once it is over (its answers, what they rest on, the doubts), so it is there when Chromium has stopped the background worker: 200,000 characters (about 1.5 KB an answer; what the answers rest on goes first, then the oldest). Not shown on another application, whose own run takes its place.
 
 **When storage is full.** The extension has `unlimitedStorage`, so the browser's 10 MB doesn't apply and only a full disk stops a write. `store.js` then lets go of what a page fetches again when asked (`jobsCache`, and `discoverCache` but its queue and typed addresses) and tries once more. If that fails too, the page that was saving says so and keeps what was typed, as before.
 

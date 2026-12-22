@@ -243,8 +243,9 @@ const openMap = () => openTab(`map/map.html?tab=${now.id}`, true);
 
 const running = () => (now.run && now.run.state === 'running') || (now.ai && now.ai.status === 'running');
 
-/** The run this page's, not one of the application the tab showed before. */
-const runHere = () => (now.run && now.view && application.otherJob(now.run.page, now.view.url) ? null : now.run);
+/** A run, when it is this page's and not one of the application the tab showed before. */
+const ofThisPage = (run) => (run && run.page && now.view && application.otherJob(run.page, now.view.url) ? null : run);
+const runHere = () => ofThisPage(now.run);
 
 function set(node, text) {
   if (node.textContent !== text) node.textContent = text;
@@ -293,7 +294,7 @@ function readThis() {
 
 /** The live line, changed only where it says something else: Stop stays under the pointer. */
 function drawLive() {
-  const line = liveLine({ ...now, run: runHere(), busy: !!(now.view && now.view.busy) });
+  const line = liveLine({ ...now, run: runHere(), ai: ofThisPage(now.ai), busy: !!(now.view && now.view.busy) });
   const box = $('#live');
   const say = line && !(line.key && now.lines.has(line.key)) ? line : null;
   box.hidden = !say;
@@ -513,7 +514,7 @@ const heading = (group, name, at) => {
  */
 function drawList() {
   const { view } = now;
-  const g = groups(view, now.ai, { check: runHere(), ai: aiReady, seen: now.seen });
+  const g = groups(view, ofThisPage(now.ai), { check: runHere(), ai: aiReady, seen: now.seen });
   const twins = twice(view.rows);
   const at = new Map(view.rows.map((r, i) => [r.id, i]));
   for (const id of [...nodes.keys()]) if (!at.has(id)) nodes.delete(id);
@@ -718,8 +719,7 @@ api.runtime.onMessage.addListener((msg, sender) => {
     } else refresh();
   } else if (msg.type === 'jtf:sheet-focus' && from === now.id) mark(String(msg.id || ''));
   else if (msg.type === 'jtf:run-progress' && msg.tabId === now.id) heard({ run: msg.run }, msg.run.state);
-  else if (msg.type === 'jtf:ai-progress' && msg.tabId === now.id)
-    heard({ ai: { ...msg.run, earlier: (now.ai && now.ai.earlier) || [] } }, msg.run.status);
+  else if (msg.type === 'jtf:ai-progress' && msg.tabId === now.id) heard({ ai: msg.run }, msg.run.status);
 });
 
 /** A run's news: its line at once; the page read when the run is over, or was never read here (a fill from the popup). */
