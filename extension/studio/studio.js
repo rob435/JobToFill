@@ -18,6 +18,7 @@ import {
   workspaceBox,
 } from '../ui/common.js';
 import { cvHeadline, cvReport } from '../ui/cvcheck.js';
+import { cvChanges, cvNeeds, letterWhy, whyDoubts, whyNow, whyOf } from './why.js';
 
 const { store, ai, letter: L, jobpage, doctext, pdfdoc, cvtex, cvcheck, util } = globalThis.JTF;
 
@@ -672,9 +673,52 @@ function fillEditor() {
   $('#salutation').value = letter.salutation;
   $('#body').value = letter.paragraphs.join('\n\n');
   $('#closing').value = letter.closing;
+  keepWhy();
   $('#editor').hidden = false;
   $('#cv-card').hidden = false;
   renderChecks();
+}
+
+/** What the letter rests on, noted as it is written, before an edit moves its paragraphs (null: nothing was named). */
+function keepWhy() {
+  const { result } = state;
+  if (result.why === undefined) result.why = whyOf(result.letter, result.check.unfound);
+  return result.why;
+}
+
+/** What each paragraph rests on, as the letter stands now. */
+function renderWhy(now) {
+  const panel = $('#why');
+  panel.hidden = !keepWhy();
+  if (panel.hidden) return;
+  const doubts = whyDoubts(now).length;
+  $('summary', panel).textContent = `What each paragraph rests on${doubts ? `: ${doubts} to check` : ''}`;
+  $('#why-body').replaceChildren(letterWhy(now, showParagraph));
+  markParagraph();
+}
+
+/** The paragraphs in the letter's box, each with where it starts and ends there. */
+const paragraphsIn = (text) =>
+  [...text.matchAll(/\S[^]*?(?=\n\s*\n|$)/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+
+/** Paragraph `i` selected in the letter's box, and in view. */
+function showParagraph(i) {
+  const box = $('#body');
+  const at = paragraphsIn(box.value)[i];
+  if (!at) return;
+  box.focus();
+  box.setSelectionRange(at.start, at.end);
+  markParagraph();
+}
+
+/** The paragraph being read or written is marked in the list of what each rests on. */
+function markParagraph() {
+  const box = $('#body');
+  const here = document.activeElement === box ? box.selectionStart : -1;
+  const at = paragraphsIn(box.value).findLastIndex((p) => p.start <= here);
+  $('#why-body')
+    .querySelectorAll('li')
+    .forEach((li, i) => li.classList.toggle('here', i === at));
 }
 
 function checkContext() {
@@ -687,10 +731,12 @@ function renderChecks() {
   // Claims the fact audit doubted stay listed until the text they quote is edited away.
   const body = state.result.letter.paragraphs.join(' ');
   const doubts = (state.result.check.unsupported || []).filter((c) => body.includes(c.quote.slice(0, 40)));
+  const now = whyNow(keepWhy(), state.result.letter.paragraphs);
   const items = [
     ...check.errors.map((t) => ['bad', t]),
     ...(state.result.check.auditFailure ? [['warn', state.result.check.auditFailure]] : []),
     ...doubts.map((c) => ['warn', `Check this is true: “${c.quote}” (${c.problem})`]),
+    ...whyDoubts(now).map((m) => ['warn', `Check paragraph ${m.paragraph} is true: ${L.missingSaid(m)}.`]),
     ...check.warnings.map((t) => ['warn', t]),
   ];
   if (!check.errors.length) {
@@ -711,6 +757,7 @@ function renderChecks() {
     );
   $('#checks').replaceChildren(...items.map(([cls, text]) => el('li', { className: cls, textContent: text })));
   $('#words').textContent = `${check.words} words`;
+  renderWhy(now);
 }
 
 let editTimer = null;
@@ -811,6 +858,7 @@ function entryNow(extra) {
     analysis: state.analysis,
     unsupported: state.result.check.unsupported || [],
     auditFailure: state.result.check.auditFailure || '',
+    why: keepWhy(),
     text: L.asText(state.result),
     pdf: pdf
       ? {
@@ -972,7 +1020,15 @@ function showTailoredCv({ result, pdf, tex }) {
       [pdf.overflow || pdf.pages > 1 ? 'warn' : 'ok', pdf.pages > 1 ? `${pdf.pages} pages.` : 'One page.'],
     ].map(([cls, text]) => el('li', { className: cls, textContent: text })),
   );
-  $('#cv-changes').replaceChildren(...result.cv.changes.map((c) => el('li', { textContent: c })));
+  const needs = cvNeeds(result);
+  $('#cv-needs').hidden = !needs;
+  if (needs) {
+    $('#cv-needs summary').textContent = needs.title;
+    $('#cv-needs-body').replaceChildren(...needs.body);
+  }
+  const changed = cvChanges(result.changes || []);
+  $('#cv-changes-title').textContent = changed.title;
+  $('#cv-changes').replaceChildren(...changed.body);
   reviewCv(result.cv).catch(() => {});
   $('#cv-result').hidden = false;
   $('#cv-use-wrap').hidden = false;
@@ -1083,6 +1139,8 @@ async function reopen(previous) {
     header: previous.header,
     options: previous.options || { minWords: 320, maxWords: 420 },
     check: { errors: [], warnings: [], unsupported: previous.unsupported || [], auditFailure: previous.auditFailure },
+    // (A letter saved before this was kept: only as its paragraphs still stand.)
+    why: previous.why || whyOf(previous.letter),
   };
   state.kit = await store.getKit(state.profile.id);
   state.cvText = (await readCv()).text;
@@ -1630,7 +1688,7 @@ async function closeSelf() {
  */
 function letterDoubts(pdf) {
   const checked = L.checkLetter(state.result.letter, checkContext());
-  const { unsupported = [], auditFailure } = state.result.check;
+  const { unsupported = [], unfound = [], auditFailure } = state.result.check;
   const body = state.result.letter.paragraphs.join(' ');
   const quotes = unsupported.filter((c) => body.includes(c.quote.slice(0, 40))).map((c) => `“${c.quote}”`);
   const left = checked.errors.length + (pdf.overflow ? 1 : 0);
@@ -1648,6 +1706,7 @@ function letterDoubts(pdf) {
     quotes.length
       ? `Check the letter’s ${quotes.join(' and ')}: the fact check couldn’t find ${quotes.length === 1 ? 'it' : 'them'} in your material.`
       : '',
+    ...unfound.map((m) => `Check the letter’s paragraph ${m.paragraph}: ${L.missingSaid(m)}.`),
     auditFailure ? 'The letter’s fact check couldn’t run: read every claim about you.' : '',
   ];
   const join = (xs) => xs.filter(Boolean).join(' ');
@@ -1708,6 +1767,7 @@ async function boot() {
       await freshen();
       await searchOnline(state.job);
     } catch (err) {
+      // Said beside the button, which stays for another try.
       state.job.tried.push({ url: 'web search', outcome: `failed: ${err.message}` });
       failed.hidden = false;
       tell(failed, err.message, { url: err.url });
@@ -1730,6 +1790,7 @@ async function boot() {
     run('job', true);
   };
   for (const id of ['#salutation', '#body', '#closing']) $(id).addEventListener('input', onEdit);
+  for (const type of ['keyup', 'click', 'focus', 'blur', 'select']) $('#body').addEventListener(type, markParagraph);
   document.addEventListener('visibilitychange', onHidden);
   window.addEventListener('pagehide', flushOnHide);
   const rewrite = () => run(state.analysis ? 'write' : 'cv');
