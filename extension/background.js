@@ -1290,14 +1290,16 @@ async function nowhereIn(tabId, { profile, hosts = [], signal = null, looks = nu
       const page = globalThis.JTF.jobpage;
       const [doc, at] = [document, location.href];
       const kind = page.listsJobs(doc, at) ? 'list' : page.ownPosting(doc, at) ? 'job' : '';
-      return { kind, apply: !!page.applyLink(doc, at) };
+      const { flow } = globalThis.JTF;
+      return { kind, apply: !!page.applyLink(doc, at), applies: !!flow && flow.appliesHere() };
     },
   });
-  const { kind = '', apply = false } = (r && r.result) || {};
+  const { kind = '', apply = false, applies = false } = (r && r.result) || {};
   if (!contact) return kind;
   // Leathes Prior's three "Apply Here"s make its page a list too: its form is said to be no application all the same.
-  // Name, Email and Message under a posting with no "Apply" anywhere may well be how that employer takes applications.
-  return kind && !apply ? (kind === 'list' ? kind : '') : contact;
+  if (kind === 'list' && !apply) return kind;
+  // (A form in a frame of its own can't see that the page round it says to apply by it.)
+  return applies ? '' : contact;
 }
 
 function consentText(n) {

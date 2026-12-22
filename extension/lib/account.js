@@ -192,7 +192,7 @@
     /^(name(\.|$)|email|phone|address\.|location$|pronouns$|exp\.(company|title)$|job\.(current(Company|Title)|referralSource)$|optIn$|page$|consent$|human$)/;
   // What only an application asks about, or says of itself.
   const OF_A_JOB =
-    /\b(jobs?|role|position|vacanc(y|ies)|intern(ship)?s?|graduates?|graduation|placement|trainee(ship)?|training contract|programme|program|degree|universit(y|ies)|school|salary|notice|start date|available|availability|visa|sponsor(ship)?|right to work|authori[sz]ed|skills?|experience|cv|resume|cover(ing)? letter|portfolio|linked ?in|github|qualifications?|a levels?|grades?)\b/;
+    /\b(jobs?|role|teams?|interested in|joining|position|vacanc(y|ies)|intern(ship)?s?|graduates?|graduation|placement|trainee(ship)?|training contract|programme|program|degree|universit(y|ies)|school|salary|notice|start date|available|availability|visa|sponsor(ship)?|right to work|authori[sz]ed|skills?|experience|cv|resume|cover(ing)? letter|portfolio|linked ?in|github|qualifications?|a levels?|grades?)\b/;
   const APPLIES =
     /\b(apply|applying|application|applications|applicants?|candidates?|cv|resume|cover(ing)? letter|expressions? of interest|register(ing)? (your |an )?interest)\b/;
 

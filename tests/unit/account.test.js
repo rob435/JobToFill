@@ -493,6 +493,7 @@ test('a form to write to the firm with is told from an application by what it as
   assert.ok(!is([...who, message, row('Enquiry Type', '', 'select', ['General Enquiry', 'Job Application'])]));
   assert.ok(!is([...who, message, row('LinkedIn', 'links.linkedin')]));
   assert.ok(!is([...who, message, row('Which role are you interested in?')]));
+  assert.ok(!is([...who, message, row('Which team are you interested in?', '', 'select', ['Trading', 'Research'])]));
   assert.ok(!is([...who, message], 'Apply for this role Name Email Message Send application'));
   assert.ok(!is([...who, message], 'Register your interest'));
   assert.ok(
