@@ -1047,14 +1047,17 @@
    */
   function datePartsQuestion(el) {
     const body = bodyOf(el);
+    // (Jane Street's dropdowns hold a search box and a "please specify" box each: one field all the same.)
+    const count = (node) => new Set(countedIn(node).map((c) => (insideValueList(c) || { root: c }).root)).size;
     let group = parentOf(el);
-    for (let i = 0; group && i < 6 && countedIn(group).length < 2; i++) group = parentOf(group);
-    if (!group || group === body || countedIn(group).length > 3) return '';
+    for (let i = 0; group && i < 6 && count(group) < 2; i++) group = parentOf(group);
+    const own = group ? count(group) : 0;
+    if (!group || group === body || own > 3) return '';
     for (let node = group, i = 0; node && i < 3; node = parentOf(node), i++) {
       const t = previousText(node);
       if (t) return t;
       const p = parentOf(node);
-      if (!p || countedIn(p).length > countedIn(group).length) break;
+      if (!p || count(p) > own) break;
     }
     return '';
   }

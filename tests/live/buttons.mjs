@@ -48,6 +48,7 @@ const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/;
 // The applicant's details: a request that carries any of them is never let through.
 const PERSONAL = [
   SURVEY_PROFILE.contact.email,
+  SURVEY_PROFILE.contact.schoolEmail,
   SURVEY_PROFILE.contact.phone,
   SURVEY_PROFILE.contact.phone.replace(/\D/g, ''),
   SURVEY_PROFILE.address.line1,

@@ -1218,6 +1218,23 @@
   </form>
   </div>
   <pre id="state"></pre>
+    <script>
+      // ?dropdowns: what the live form has become since: Month and Year are the page's own dropdowns too, each with a
+      // search box and a "please specify" box of its own.
+      if (new URLSearchParams(location.search).has('dropdowns'))
+        for (const select of document.querySelectorAll('.ft_employment_start_date_inputs select')) {
+          const rows = [...select.options].filter((o) => o.value).map((o) => `<li class="dropdown-row keyboard-navigable" data-dropdown-selection="${o.value}" data-dropdown-label="${o.value}">${o.value}</li>`);
+          select.outerHTML = `<div class="standard-dropdown" data-dropdown-id="${select.name}">
+            <div class="preview-box" role="button" tabindex="0" aria-expanded="false" aria-controls="${select.name}-options">
+              <p class="text" data-placeholder="Select an option">Select an option</p>
+              <input type="hidden" name="${select.name}" class="dropdown-selection" id="${select.name}" autocomplete="off">
+            </div>
+            <div class="search-box"><input type="text" class="dropdown-search-input" placeholder="Search"></div>
+            <div class="dropdown-container" id="${select.name}-options"><div class="items-container non-nested"><ul>${rows.join('')}</ul></div></div>
+            <div class="specify-box"><input type="text" class="specify-input" placeholder="Please specify *" name="" maxlength="128"></div>
+          </div>`;
+        }
+    </script>
   <script src="build/janestreet.js"></script>
 </body>
 </html>

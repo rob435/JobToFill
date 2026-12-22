@@ -74,6 +74,14 @@ test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chose
     // Every dropdown closed again.
     assert.equal(await page.$$eval('.standard-dropdown.open', (l) => l.length), 0);
     await page.close();
+
+    // As the page is now: "Month" and "Year" under one question, in dropdowns that hold two text boxes each.
+    const now = await h.open('janestreet.html?dropdowns');
+    await now.waitForSelector('#education_level_chosen');
+    await h.fill(now);
+    const { ft_employment_start_month: month, ft_employment_start_year: year } = await state(now);
+    assert.deepEqual([month, year], ['June', '2027'], '“When do you expect to begin full time employment?”');
+    await now.close();
   } finally {
     await h.setProfile({
       personal: original.personal,

@@ -9,7 +9,13 @@ export const SURVEY_PROFILE = {
     dob: '2005-03-14',
     nationality: 'British',
   },
-  contact: { email: 'alex.morgan.jtf@example.com', phoneCountryCode: '+44', phone: '7700 900123', phoneType: 'Mobile' },
+  contact: {
+    email: 'alex.morgan.jtf@example.com',
+    schoolEmail: 'alex.morgan.24@students.example.com',
+    phoneCountryCode: '+44',
+    phone: '7700 900123',
+    phoneType: 'Mobile',
+  },
   address: {
     line1: '12 Gower Street',
     line2: '',
