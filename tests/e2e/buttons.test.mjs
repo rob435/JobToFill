@@ -945,6 +945,31 @@ test('Fill this page on a contact form fills it as any form, and says that it is
   assert.equal(await where(small), '');
   assert.equal(await where(page), 'contact');
   await small.close();
+  // The same boxes where the page says how to apply, in words of its own, or its button does: nothing else to press.
+  const says = (html) => (p) =>
+    p.evaluate((h) => {
+      document.getElementById('days').remove();
+      document.querySelector('main > p').outerHTML = h;
+    }, html);
+  const button = (p) =>
+    p.evaluate(() => {
+      document.getElementById('days').remove();
+      document.querySelector('form button').outerHTML = '<input type="submit" value="Apply now">';
+    });
+  for (const [is, how] of [
+    ['', says('<p>Please complete the following form to apply for the internship.</p>')],
+    ['', says('<p>To apply, send us your details and a few words about yourself.</p>')],
+    ['', says('<p>Ten weeks in London. <a href="#contact">Apply now</a></p>')],
+    ['', button],
+    // (An "Apply now" that opens elsewhere, by a script of the page's: the form is still for writing.)
+    ['contact', says('<p>Our window is open. <button type="button">Apply now</button></p>')],
+    ['contact', says('<p>We take on six trainees a year.</p>')],
+  ]) {
+    const one = await open('contact-page.html?form=team&of=wording');
+    await how(one);
+    assert.equal(await where(one), is, await one.$eval('main', (el) => el.innerText.slice(0, 200)));
+    await one.close();
+  }
   await page.close();
 });
 

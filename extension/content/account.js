@@ -432,8 +432,10 @@
     );
   }
 
+  // "To apply, complete the form below", "Please use the following form to apply", "Interested? Fill in your details to
+  // apply": the form is the application then, whatever it asks.
   const BY_FORM =
-    /\b(apply|applying|application|cv)\b.{0,80}\b(form below|below form|this form)\b|\b(form below|this form)\b.{0,60}\bto apply\b|\bapply below\b/;
+    /\b(apply|applying|application|cv)\b.{0,80}\b(form below|below form|this form|following form|details below)\b|\b(form|details)\b.{0,60}\bto apply\b|\bapply below\b/;
   /** Is this frame's only form one to write to the firm with, never the application (accounts.contactForm)? */
   function contact({ fields, results, context = {} }, opts) {
     const hosts = (opts && opts.applicationHosts) || [];
@@ -448,10 +450,15 @@
       options: (f.desc.options || []).map((o) => o.text),
     }));
     const forms = new Set(inPage.filter(({ type }) => /^(email|name)/.test(type)).map(({ f }) => f.el.closest('form')));
-    const words = [...forms].map((form) => (form ? dom().textOf(form).slice(0, 4000) : ''));
+    // (A button's own words too, which an <input type="submit" value="Apply"> keeps in its value.)
+    const says = (form) => [
+      dom().textOf(form).slice(0, 4000),
+      ...Array.from(form.querySelectorAll('input[type="submit"], input[type="button"]'), (b) => b.value),
+    ];
+    const words = [...forms].flatMap((form) => (form ? says(form) : []));
     const heads = inPage.map(({ f }) => (f.desc.signals || {}).section);
-    // ("To apply, complete the form below": then it is the application, whatever it asks.)
-    return A().contactForm(rows, [...words, ...heads].join(' ')) && !BY_FORM.test(U.normalize(document.body.innerText));
+    const named = [...words, ...heads, document.title.split(/\s[|–—-]\s/)[0]].join(' ');
+    return A().contactForm(rows, named) && !BY_FORM.test(U.normalize(document.body.innerText));
   }
 
   /** Is it a box to write in at length? Alone in a frame of its own, it is a chat's. */
