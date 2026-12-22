@@ -472,6 +472,12 @@ test('no limit is made out of a box, a counter, a rough length or somebody else�
   // Well over what is usual is worth a look, and no rule of theirs is made of it.
   const [f] = look([essay(WHY, words(500), { help: 'Answers are typically 100-300 words.' })]);
   assert.equal(`${f.level} ${f.saw}`, 'check 500 words, and the question suggests 100 to 300.');
+  const said = (q, n) => look([essay(q, words(n))]).map((x) => `${x.level} ${x.saw}`)[0];
+  assert.equal(said('Why us, in about 100 words?', 142), 'check 142 words, and the question suggests 100.');
+  assert.equal(said('Why us? (recommended length: 100 words)', 142), 'check 142 words, and the question suggests 100.');
+  assert.equal(said('Why Technology (max. 200 words).', 242), 'first 242 words, and the question asks for 200.');
+  // “Tell us about…” is not “about 100 words”.
+  assert.equal(said('Tell us about a project (100 words)', 142), 'first 142 words, and the question asks for 100.');
   quiet('What is your typing speed? (words per minute)', 60);
   quiet('Tell us about two projects (100 words each)', 180);
   quiet('Describe yourself in a few sentences', 120);

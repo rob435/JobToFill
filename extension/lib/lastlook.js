@@ -487,8 +487,9 @@
     `\\((?:[\\d,]+ ?(?:-|–|—|to) ?)?[\\d,]+[ -]?${UNIT}\\)|\\b[\\d,]+ ?(?:-|–|—|to) ?[\\d,]+[ -]?${UNIT}\\b`,
     'i',
   );
+  // By the number itself: “Tell us about a project (100 words)” states its limit all the same.
   const LOOSE =
-    /\b(?:about|around|approximately|approx|roughly|circa|typically|usually|ideally|suggested|recommended|aim for)\b|~/i;
+    /(?:\b(?:about|around|approximately|approx|roughly|circa)\b\.?|~) ?\d|\b(?:typically|usually|ideally|suggested|recommended|aim for)\b.{0,30}\d|\d.{0,30}\b(?:typically|usually|ideally|suggested|recommended)\b/i;
   // A count of what is written so far ("23 / 500 characters", "477 characters left"), or a limit on several answers.
   const COUNTER = new RegExp(
     `\\b[\\d,]+ ?(?:\\/|of|out of) ?[\\d,]+(?: ?${UNIT})?\\b|\\b[\\d,]+ ${UNIT} (?:left|remaining|used|entered|typed|so far|written)\\b|\\b(?:left|remaining|used|count): ?[\\d,]+|${UNIT}(?: (?:left|remaining|used|count))?: ?[\\d,]+`,
@@ -500,10 +501,10 @@
   function stated(row) {
     const parts = [row.question, row.help, row.placeholder].map((t) => flat(t).replace(COUNTER, ' '));
     const said = parts.flatMap((t, i) =>
-      t.split(/(?<=[.!?])\s+/).filter((s) => {
+      t.split(/(?<=[.!?])(?<!\b(?:max|min|approx)\.)\s+/i).filter((s) => {
         if (LIMIT_BEFORE.test(s) || LIMIT_AFTER.test(s) || LIMIT_ALONE.test(s)) return true;
         // "Why us? 100 words": in the question itself nothing else could be meant.
-        return i === 0 && new RegExp(`(?:^|[?:.–—-] ?)[\\d,]+ ${UNIT}[.)]?$`, 'i').test(s);
+        return i === 0 && new RegExp(`(?:^|[?:.–—-] ?)[\\d,]+ ${UNIT}[.)]*$`, 'i').test(s);
       }),
     );
     if (!said.length || EACH.test(row.question)) return null;
