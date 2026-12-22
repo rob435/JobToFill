@@ -264,6 +264,13 @@ test('Trackr’s forms: school results come from your A-levels and GCSEs, never 
       ['5 x 5s and above', '5 x 6s and above', '5 x 7s and above', '5 x 8s and above', '5 x 9s and above'],
       '5 x 7s and above',
     ], // PKF Smith Cooper
+    // …and its A-levels: the best grade among the bands met, never the lowest.
+    [
+      'Please provide A-Levels or equivalent',
+      'radio',
+      ['2 x A and above', '2 x B and above', '2 x C and above', '2 x D and below'],
+      '2 x A and above',
+    ],
     ['UCAS points', 'text', null, '160'],
     ['How many UCAS points do you have?', 'select', ['Below 96', '96-111', '112-127', '128+'], '128+'],
     // The degree's class, from its own menu before it is opened too.
@@ -2340,4 +2347,22 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   assert.equal(background('Yes', 'Yes'), CFC[0]);
   assert.equal(background('No', 'No'), CFC[1]);
   assert.equal(background('', 'Yes'), 'left');
+});
+
+test('A second pass over Trackr: the study region, a visa’s details for a job abroad, and the form’s own “save my progress”', () => {
+  // Optiver's help under it says "region" too, which once made it your county.
+  const region = 'Where are you currently studying? Please select a region below.';
+  const help = 'If you are a university applicant in Switzerland please select Europe (EU) as your region.';
+  assert.deepEqual(page([[region, 'combobox', null, { describedby: help }]]), ['United Kingdom']);
+  // …and its box after "Sponsorship Requirements": N/A is for someone who needs none, and a job in New York needs one.
+  const visa =
+    'If so, please explain (visa status and expiration). If you do not require sponsorship, please type "N/A".';
+  const rows = [['Sponsorship Requirements', 'combobox'], [visa]];
+  assert.deepEqual(page(rows, student(), { jobLocation: 'London, United Kingdom' }), ['No', 'N/A']);
+  assert.deepEqual(page(rows, student(), { jobLocation: 'New York, United States' }), [
+    'Yes',
+    'I don’t have the right to work in the United States and would need visa sponsorship.',
+  ]);
+  const save = 'Save my progress and resume later'; // IntoUniversity
+  assert.equal(matcher.classify(desc({ label: save }, { kind: 'checkbox', options: opts(save) })).type, 'page');
 });

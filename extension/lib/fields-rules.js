@@ -1900,7 +1900,9 @@
         // "State (If N/A, Select Other)" is the box; "State if you have…" asks you to say something. "Country/Region of
         // Residence" and "Country / Territory" are countries (Workday's "countryRegion" id is not).
         not: /united states|marital|\bpreferred region|\b(please|you|to) state\b|\bstate (your|which|whether|if(?! (n ?a|not applicable|applicable)\b)|why|how|what|the|any)\b|(?<!\bsection )\bcountr(y|ies) (or |and )?(region|territory|area)\b|\b(region|territory) (or |and )?countr(y|ies)\b/,
-        yieldsTo: ['exp.location'], // "Employer Location (City, State, Zip)"
+        // "Employer Location (City, State, Zip)"; Optiver's "Where are you currently studying? Please select a region
+        // below."
+        yieldsTo: ['exp.location', 'edu.studyRegion'],
       },
     ),
     R(

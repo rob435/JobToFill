@@ -888,7 +888,7 @@ test('Fill this page: an upload the page couldn’t take is tried once more, the
       assert.equal(run.state, 'stopped', told(run));
       assert.deepEqual(run.left, [
         {
-          question: 'Resume file',
+          question: 'Résumé / CV',
           message: 'Upload failed. Please try again.',
           why: 'the page couldn’t take the file: attach it yourself',
         },

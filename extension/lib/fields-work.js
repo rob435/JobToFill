@@ -230,8 +230,12 @@
   function elsewhere(p, ctx, which) {
     const where = noRightIn(p, ctx);
     if (!where) return null;
+    // It says "don't", and means Yes to sponsorship: never the N/A of Optiver's "If you do not require sponsorship, please
+    // type 'N/A'".
     if (wantsSentence(ctx))
-      return val(`I don’t have the right to work in ${where.name} and would need visa sponsorship.`);
+      return val(`I don’t have the right to work in ${where.name} and would need visa sponsorship.`, {
+        canonical: which === 'authorized' ? 'no' : 'yes',
+      });
     const v = val(which === 'authorized' ? 'No' : 'Yes');
     return Object.assign(v, { sponsor: 'yes', authorized: 'no', citizen: [], about: which });
   }

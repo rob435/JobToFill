@@ -359,8 +359,9 @@
     /\b(promo(tional)?|coupon|voucher|discount|gift ?card|redemption|offer|reward|referral) (code|number|no|id|pin)\b|\b(coupon|voucher|promo ?code|gift ?card)\b/;
   const COMMERCE_TRAP =
     /\b(qty|quantity|item count|number of (items|tickets|guests)|tip amount|gratuity|donation (amount|frequency)|custom amount)\b|^other amount$|\b(order|tracking|invoice|receipt|booking|reservation|confirmation|ticket|case|claim|membership|loyalty|sku|serial|part) (number|no|id|code)\b/;
+  // (IntoUniversity's "Save my progress and resume later" is the form's own.)
   const CHROME_TRAP =
-    /^((dropdown to )?sort (jobs |results )?by|filter by|filter results|items per page|per page|results per page|(select |choose |change )?currency|(select a |choose a |change )?(display )?theme|appearance|color mode|dark mode|show passwords?|hide passwords?|main menu|page tools|navigation)\b/;
+    /^(save my (progress|application|answers)( and (resume|continue|finish|return))?( later)?$|(dropdown to )?sort (jobs |results )?by|filter by|filter results|items per page|per page|results per page|(select |choose |change )?currency|(select a |choose a |change )?(display )?theme|appearance|color mode|dark mode|show passwords?|hide passwords?|main menu|page tools|navigation)\b/;
 
   // What the sign-up under a job advert sends you ("Sign up for job alerts" over Categories, Employment Type, Locations),
   // Exxon's "Select how often (in days) to receive an alert": yours to choose, and no part of the application.

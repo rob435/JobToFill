@@ -110,6 +110,11 @@
       ' ',
     ),
   );
+  // What files an upload takes, said after its name and nothing after that: Pinpoint's "Résumé / CV Accepted file formats
+  // are .pdf and .docx", "Resume (MAX SIZE: 10MB)".
+  const FORMAT_NOTE =
+    /[\s*(,:;–-]*(?:\b(?:accepted|allowed|permitted|supported|max(?:imum)?|file) (?:file )?(?:formats?|types?|extensions?|size)\b|\(\.?(?:pdf|docx?)\b)(?:[\s().,:;/&+–-]|\b(?:are|is|and|or|only|file|formats?|types?|max(?:imum)?|size|up to|pdf|docx?|txt|rtf|odt|html?|jpe?g|png|\d+ ?[km]b)\b)*$/i;
+
   // "Upload either DOC, DOCX, RTF, PDF, or TXT file types (1MB max)" (Phenom), "Choose File* No file selected" and
   // "file-input" (BambooHR), "from Device" (CharlieHR's source menu) are boilerplate too.
   const isUploadBoilerplate = (t) =>
@@ -2846,7 +2851,7 @@
       if (kind === 'file' && [s.label, s.aria, s.question].every((t) => !t || isUploadBoilerplate(t))) {
         s.nearby = uploadContext(el) || s.nearby;
         // What it is for is its question: Lidl's "CV" and "Cover letter", over two "Browse or drop a file" boxes.
-        if (s.nearby && !isUploadBoilerplate(s.nearby)) s.question = s.nearby;
+        if (s.nearby && !isUploadBoilerplate(s.nearby)) s.question = s.nearby.replace(FORMAT_NOTE, '') || s.nearby;
       }
       if (kind === 'checkbox') {
         if (!s.label && isAriaChoice(el)) s.label = cleanLabel(textOf(el));

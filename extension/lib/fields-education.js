@@ -594,7 +594,7 @@
       .reduce((sum, n) => sum + n, 0);
   }
 
-  // PKF Smith Cooper's GCSE bands: "5 x 5s and above" … "5 x 9s and above".
+  // PKF Smith Cooper's GCSE bands, "5 x 5s and above" … "5 x 9s and above", and its A-levels', "2 x A and above" …
   const RESULTS_BAND =
     /^(\d{1,2}) ?(?:x|at|gcses? at)? ?(?:grades? )?([1-9]|[a-g]\*?)( ?s)? (?:and|or) (?:above|higher|better)$/i;
 
@@ -613,7 +613,9 @@
     const met = bands.filter(
       ([, m]) => m && mine.filter((r) => reaches(r.grade, gradeBar(`grade ${m[2]}`))).length >= +m[1],
     );
-    const top = met.sort((a, b) => (a[1][2] < b[1][2] ? 1 : -1))[0];
+    // The best grade among them, then the most: "2 x A and above" over "2 x C and above" for A*A*A.
+    const rank = (g) => (/\d/.test(g) ? +g : SCHOOL_GRADES.indexOf(g.toUpperCase()));
+    const top = met.sort(([, a], [, b]) => rank(b[2]) - rank(a[2]) || +b[1] - +a[1])[0];
     return top ? val(top[0], { canonical: null }) : null;
   }
 
