@@ -1015,8 +1015,7 @@ async function findingGroup(settings) {
         el('br'),
         el('small', {
           className: 'muted',
-          textContent:
-            'Your AI model searches the web for the job (Claude’s web search or OpenRouter’s web plugin, about 2 to 5 cents a search on your key) with the employer’s name, the job’s title and its address, never anything about you. Off, the letter studio offers it as a button.',
+          textContent: `Your AI model searches the web for the job (Claude’s web search or OpenRouter’s web plugin, about ${ai.costWords(ai.COSTS.search)} a search on your key) with the employer’s name, the job’s title and its address, never anything about you. Off, the letter studio offers it as a button.`,
         }),
       ),
     ),

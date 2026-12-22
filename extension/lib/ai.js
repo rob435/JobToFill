@@ -17,21 +17,31 @@
   const JTF = (root.JTF = root.JTF || {});
   const textOf = (content) => JTF.util.textOf(content);
 
-  // What a letter costs, roughly, for the choice to be plain: about 10k tokens in and 3k out over the analysis, the
-  // draft and the fact check (tests/eval's count), plus 1k to 4k of thinking, billed as output, on a model that always
-  // thinks. The thinking is an estimate: an eval run now records it (summary.json), so put the measured cost here.
-  const CLAUDE = {
-    sonnet: ['Claude Sonnet 5.6', 'recommended: the best letters and answers for the money, about 8¢ a letter'],
-    opus: [
-      'Claude Opus 5.6',
-      'more careful and a little slower, about 15¢ a letter; Anthropic keeps what it’s sent for 30 days',
-    ],
-    haiku: ['Claude Haiku 5.5', 'fast and the cheapest, well under 1¢ a letter'],
-    fable: [
-      'Claude Fable 5.2',
-      'the most capable and the slowest, about 30¢ a letter; Anthropic keeps what it’s sent for 30 days',
-    ],
+  // What things cost on the person's own key, in US cents: a number, or [from, to]. Every sentence that names a price
+  // reads it here (the note under each model, Settings), and tests/unit/ai-costs.test.js holds the README and docs to
+  // it, so a new measurement goes in this table and nowhere else. A letter is the analysis, the draft and its fact
+  // checks, thinking included (tests/eval's summary.json).
+  const COSTS = {
+    letter: { sonnet: 8, opus: 15, haiku: 0.2, fable: 30, flash: 0.5, pro: [1, 3] },
+    search: [2, 5], // one web search: the tokens of the pages read, and the provider's own charge for it
   };
+
+  /** A cost in words: "about 8¢", "1¢ to 3¢", "under 1¢"; "well under 1¢" for less than a third of one. */
+  function costWords(cost) {
+    if (Array.isArray(cost)) return `${cost[0]}¢ to ${cost[1]}¢`;
+    if (cost < 1) return cost < 1 / 3 ? 'well under 1¢' : 'under 1¢';
+    return `about ${Math.round(cost)}¢`;
+  }
+  const aLetter = (model) => `${costWords(COSTS.letter[model])} a letter`;
+
+  const KEPT = 'Anthropic keeps what it’s sent for 30 days';
+  const CLAUDE = {
+    sonnet: ['Claude Sonnet 5.6', `recommended: the best letters and answers for the money, ${aLetter('sonnet')}`],
+    opus: ['Claude Opus 5.6', `more careful and a little slower, ${aLetter('opus')}; ${KEPT}`],
+    haiku: ['Claude Haiku 5.5', `fast and the cheapest, ${aLetter('haiku')}`],
+    fable: ['Claude Fable 5.2', `the most capable and the slowest, ${aLetter('fable')}; ${KEPT}`],
+  };
+  const FLASH = ['DeepSeek V4.1 Flash', `cheap and quick, ${aLetter('flash')}`];
   const suggest = (id, [name, note]) => ({ id, name, note });
 
   const PROVIDERS = {
@@ -63,7 +73,7 @@
       limitUrl: 'https://openrouter.ai/settings/keys',
       keyHint: 'sk-or-…',
       suggest: [
-        suggest('deepseek/deepseek-v4.1-flash', ['DeepSeek V4.1 Flash', 'cheap and quick, under 1¢ a letter']),
+        suggest('deepseek/deepseek-v4.1-flash', FLASH),
         suggest('anthropic/claude-sonnet-5.6', CLAUDE.sonnet),
         suggest('anthropic/claude-opus-5.6', CLAUDE.opus),
         suggest('anthropic/claude-haiku-5.5', CLAUDE.haiku),
@@ -79,8 +89,8 @@
       creditUrl: 'https://platform.deepseek.com/top_up',
       keyHint: 'sk-…',
       suggest: [
-        suggest('deepseek-flash', ['DeepSeek V4.1 Flash', 'cheap and quick, under 1¢ a letter']),
-        suggest('deepseek-v4-pro', ['DeepSeek V4 Pro', 'more careful, slower and dearer, 1¢ to 3¢ a letter']),
+        suggest('deepseek-flash', FLASH),
+        suggest('deepseek-v4-pro', ['DeepSeek V4 Pro', `more careful, slower and dearer, ${aLetter('pro')}`]),
       ],
       maxTokens: 32000,
     },
@@ -1612,6 +1622,8 @@
 
   const ai = {
     PROVIDERS,
+    COSTS,
+    costWords,
     PRICES,
     TIMING,
     AIError,
