@@ -46,6 +46,8 @@
     // Post-fill manual edits tracked in memory only (zero silent writes to storage).
     userEdits: new Map(),
     filledValues: new WeakMap(),
+    // Where the job was taken to be when a box was filled, by box (placeMoved).
+    placeOf: new WeakMap(),
     filling: false,
     editsStop: null,
     requiredCursor: 0,
@@ -377,6 +379,8 @@
     return null;
   }
 
+  const CONTROLS = 'input, select, textarea, button';
+
   // Where application pages show the job's location: Greenhouse (new and old boards), Lever, Workday.
   const LOCATION_LINES = [
     '.job__location',
@@ -389,6 +393,19 @@
   // "This role is based in our Birmingham office.", "The internship will be based in London, UK": the place, in capitals.
   const BASED_IN =
     /\b(?:role|position|job|internship|placement|vacancy|opportunity) (?:is|will be) based (?:in|at|out of|from) (?:our |the )?((?:[A-Z][\w'’-]*,?\s*){1,4})/;
+
+  /** "Location" over or beside its value, outside any form: Beltways' "Location / Hebron, KY". '' without one. */
+  function labelledPlace() {
+    for (const label of [...document.querySelectorAll('dt, th, [class*="label"]')].slice(0, 200)) {
+      if (!/^(job |work |office )?locations?( s)?$/.test(U.normalize(label.textContent.slice(0, 40)))) continue;
+      const value = label.nextElementSibling;
+      if (label.tagName === 'LABEL' || label.closest('form, fieldset') || !value) continue;
+      if (value.matches(CONTROLS) || value.querySelector(CONTROLS)) continue;
+      const place = U.cleanLabel(value.textContent, 200);
+      if (JTF.geo.countriesIn(place).length) return place;
+    }
+    return '';
+  }
 
   /**
    * Where the job is, for "Are you authorized to work in the country where this role is based?": what the extension
@@ -413,10 +430,12 @@
         const where = ['addressLocality', 'addressRegion', 'addressCountry'].map(part).filter(Boolean).join(', ');
         if (where) return where;
       }
+      const labelled = labelledPlace();
+      if (labelled) return labelled;
       // The posting's own words: "This role is based in our Birmingham office." (Isio, on Teamtailor).
       const said = ((document.body && document.body.textContent) || '').match(BASED_IN);
       const where = said && said[1].replace(/[\s,]+$/, '');
-      if (where && JTF.geo.placesNamed(where).length) return where;
+      if (where && JTF.geo.placesIn(where).length) return where;
     } catch (err) {
       /* nothing to go by */
     }
@@ -425,6 +444,22 @@
 
   // Sites choose these for you (Workday, Shopify, WooCommerce): one that isn't yours is put right.
   const CORRECTED = new Set(['address.country', 'billing.country', 'billing.sameAsShipping', 'phone.countryCode']);
+
+  // Answers worked out from where the job is. Quick apply's first fill can come before that is known.
+  const BY_PLACE =
+    /^(job\.(authorized|sponsorship|visa|permanentRight|visaDetails|rightType|visitorVisa|clearanceEligible|workIn|onsite|relocate)|location\.commute)$/;
+
+  /** Was this answer ours, worked out before the job's place was known (or for another one), and is it still as we left it? */
+  function placeMoved(field, r, place) {
+    return (
+      BY_PLACE.test(r.type) &&
+      !!place &&
+      state.placeOf.has(field.el) &&
+      state.placeOf.get(field.el) !== place &&
+      !state.userEdits.has(field.el) &&
+      putInByUs(field)
+    );
+  }
 
   function labelFor(field, r) {
     if (r && r.type === 'custom') return U.cleanLabel(JTF.matcher.questionText(field.desc), 60);
@@ -1794,7 +1829,7 @@
           if (field.kind === 'file') beforeUpload();
           res = await JTF.fill.apply(field, v, {
             overwrite,
-            correct: forceCorrect || CORRECTED.has(r.type),
+            correct: forceCorrect || CORRECTED.has(r.type) || placeMoved(field, r, context.jobLocation),
             comboboxes: settings.comboboxes !== false,
             history,
           });
@@ -1818,6 +1853,7 @@
             const placed = JTF.fill.currentValue(field) || v.text;
             placedValues.set(field.el, placed);
             if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
+            state.placeOf.set(field.el, context.jobLocation || '');
             state.userEdits.delete(field.el);
             keepIn([keepsake(field, v, r)]);
           }

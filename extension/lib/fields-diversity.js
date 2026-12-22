@@ -451,7 +451,7 @@
         const away = (ctx.options || []).find((o) =>
           /\bnot (applying|based)\b.*\bnorthern ireland\b/.test(U.normalize(o.text)),
         );
-        const places = JTF.geo.placesNamed(ctx.jobLocation || '');
+        const places = JTF.geo.placesIn(ctx.jobLocation || '');
         if (!away || !places.length || places.some((pl) => pl.region === 'Northern Ireland')) return null;
         return val(away.text, { canonical: null });
       },

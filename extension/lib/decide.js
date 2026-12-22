@@ -166,6 +166,8 @@
         inverted: !!r.inverted,
         employed: !!r.employed,
         asStudent: !!r.asStudent,
+        // The question before, which says what this one is about ("…7 GCSEs…?", then "Please list subjects studied…").
+        about: r.about || '',
         fieldSignup: r.signup,
         hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,

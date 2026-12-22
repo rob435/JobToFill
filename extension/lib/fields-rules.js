@@ -1638,7 +1638,9 @@
     // Menzies' "Please list subjects and grades" under its GCSE and A-level questions.
     R(
       'edu.resultsList',
-      /^(please )?(list|provide|give|state|enter) (your |the |all )?subjects (and|with) (grades|results)$/,
+      // Armstrong Watson's "Please list subjects studied and grades achieved at A Level, Scottish Highers or BTEC Level 3
+      // and above.", then the same words alone under a question on GCSEs (matcher's `about`).
+      /^(please )?(list|provide|give|state|enter) (your |the |all )?subjects( studied| taken)? (and|with) (the |your )?(grades|results)( (achieved|obtained|received|gained))?( (at|for|in) .*)?$/,
       {
         kinds: LONG_TEXT,
       },
@@ -1957,11 +1959,16 @@
     ),
     // "This position requires access to… U.S. export controls…" over "A United States citizen or national / Green Card
     // holder / refugee / asylee / None of the above": which kind of US person you are, from your nationality.
-    R('nationality', /\bexport controls?\b|\bus persons?\b|\bitar\b|\bear\b|\bexport administration regulations?\b/, {
-      kinds: CHOICE,
-      test: (desc) =>
-        (desc.options || []).some((o) => /\b(citizen|national|green card|permanent resid\w*)\b/i.test(o.text || '')),
-    }),
+    // Astranis' "…complies with U.S. Government space technology export regulations, therefore will you state which…".
+    R(
+      'nationality',
+      /\bexport (controls?|regulations?|laws?)\b|\bus persons?\b|\bitar\b|\bear\b|\bexport administration regulations?\b/,
+      {
+        kinds: CHOICE,
+        test: (desc) =>
+          (desc.options || []).some((o) => /\b(citizen|national|green card|permanent resid\w*)\b/i.test(o.text || '')),
+      },
+    ),
     R('address.country', /\bcountr(y|ies)\b|\bnation\b|\bland\b|\bpais\b|\bpays\b/, {
       not: /code|phone|dial|calling|(?<!\bcountr(y|ies) (or |and )?)\bregion\b|citizen|nationality|birth|issu|passport|origin|visa|other than|which countries|\btax\b/,
     }),

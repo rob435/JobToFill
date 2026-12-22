@@ -335,6 +335,27 @@ test('right to work where the job is: the page’s location line or its own word
     assert.equal(await selectedText(again, '#q_sponsor'), 'No');
     assert.equal(await value(again, '#q_context'), 'I have the right to work and do not need visa sponsorship.');
     await again.close();
+    // Beltways: a town no map of cities lists, under a plain "Location" label.
+    const labelled = await h.open('work-rights.html?label=1');
+    await h.fill(labelled);
+    assert.equal(await selectedText(labelled, '#q_based'), 'No');
+    assert.equal(await selectedText(labelled, '#q_sponsor'), 'Yes');
+    await labelled.close();
+    // Quick apply's first fill comes before the job is found: once it says Kentucky, our own answers are put right, and
+    // the one the person has changed since is theirs.
+    const unsaid = await h.open('work-rights.html?unsaid=1');
+    await h.fill(unsaid);
+    assert.equal(await selectedText(unsaid, '#q_sponsor'), 'No');
+    assert.equal(await selectedText(unsaid, '#q_based'), 'Yes');
+    await typeInto(unsaid, '#q_context', 'I hold an L-1 visa.');
+    await h.bg(
+      ([id, url]) => globalThis.JTF.store.setTabJob(id, { host: 'localhost', url, job: { location: 'Hebron, KY' } }),
+      [await h.tabId(unsaid), unsaid.url()],
+    );
+    await h.fill(unsaid);
+    assert.equal(await selectedText(unsaid, '#q_sponsor'), 'Yes', 'worked out again from where the job is');
+    assert.equal(await value(unsaid, '#q_context'), 'I hold an L-1 visa.');
+    await unsaid.close();
   } finally {
     await h.setProfile({ personal: original.personal, address: original.address });
   }
@@ -366,6 +387,27 @@ test('Ashby-style form: Yes/No toggle buttons, ARIA radios and checkboxes, label
   assert.equal(await checked(page, '#src6'), false, 'one long option keeps the list a list');
   assert.equal(await checked(page, '#deg0'), true);
   assert.equal(await checked(page, '#deg1'), false);
+  // A question tied to none of its boxes still says it is required: left empty, it is never "everything is in".
+  const required = await h.bg(
+    async (id) => {
+      const [res] = await globalThis.JTF.api.scripting.executeScript({
+        target: { tabId: id },
+        func: () => {
+          const { JTF } = globalThis;
+          const fields = JTF.dom.collect(document).filter((f) => JTF.dom.isRequired(f));
+          return fields.map((f) => JTF.util.cleanLabel(JTF.matcher.questionText(f.desc), 40));
+        },
+      });
+      return res.result;
+    },
+    await h.tabId(page),
+  );
+  assert.deepEqual(required, [
+    'Where are you currently located?',
+    'Are you authorized to work in the countr…',
+    'Degree Type',
+    'Gender',
+  ]);
   await page.close();
 });
 

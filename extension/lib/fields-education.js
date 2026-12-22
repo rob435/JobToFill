@@ -621,13 +621,18 @@
 
   /**
    * Menzies' "Please list subjects and grades", which names no qualification: each school entry's ("A-levels: Mathematics
-   * A*, …" and "GCSEs: Mathematics 9, …"), never the degree's class.
+   * A*, …" and "GCSEs: Mathematics 9, …"), never the degree's class. Of the qualification it names, or the question
+   * before did (`ctx.about`), only those: nothing for GCSEs your profile hasn't got.
    */
-  function schoolGrades(p) {
+  function schoolGrades(p, ctx) {
+    const named = qualsOf(ctx?.question || '');
+    const asked = named.length ? named : qualsOf(ctx?.about || '');
     const lines = schoolEntries(p)
+      .filter((e) => !asked.length || qualsOf(U.normalize(e.degree)).some((q) => asked.includes(q)))
       .map((e) => [e.degree, resultsText(e)])
       .filter(([, text]) => text);
     if (!lines.length) return null;
+    if (asked.length && lines.length === 1) return val(lines[0][1], { canonical: null });
     const text = lines.length > 1 ? lines.map((l) => l.join(': ')).join('\n') : lines[0].join(': ');
     return val(text, { canonical: null });
   }
@@ -1267,7 +1272,7 @@
     if (city && words.includes(' ' + city + ' ') && home) return countryVal(p.address.country);
     // A town of the country you live in, on its own ("Aberdeen" for someone in Inverness): that country. A city abroad on its
     // own ("Paris") is not worked out.
-    if (home && !U.isBlank(e.location) && JTF.geo.placesNamed(e.location).some((pl) => pl.country === home[0]))
+    if (home && !U.isBlank(e.location) && JTF.geo.placesIn(e.location).some((pl) => pl.country === home[0]))
       return countryVal(p.address.country);
     return null;
   }

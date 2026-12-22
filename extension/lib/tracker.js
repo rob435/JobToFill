@@ -300,7 +300,7 @@
   function whereOf(location) {
     const known = whereCache.get(location);
     if (known) return known;
-    const named = JTF.geo && str(location) ? JTF.geo.placesNamed(location) : [];
+    const named = JTF.geo && str(location) ? JTF.geo.placesIn(location) : [];
     const of = (k) => [...new Set(named.map((p) => p[k]).filter(Boolean))];
     const words = fold(location).split(' ');
     const country = (w) => !!(JTF.geo && JTF.geo.findCountry(w));

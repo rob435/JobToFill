@@ -1827,6 +1827,12 @@
         Object.assign(r, { follows: i - 1, part: 'otherLocations' });
     });
 
+    // "Please list subjects studied and grades achieved." under "Do you hold a minimum of 7 GCSEs…?": those.
+    results.forEach((r, i) => {
+      if (r?.type === 'edu.resultsList' && results[i - 1]?.type === 'edu.resultsMet')
+        r.about = norm(questionText(descs[i - 1]));
+    });
+
     // "Title" just before the name boxes is Mr / Ms, not a job title.
     results.forEach((r, i) => {
       if (!r || r.type !== 'exp.title' || norm(questionText(descs[i])) !== 'title') return;
@@ -4125,6 +4131,10 @@
       if (!aligned.length) return -1;
       const kept = aligned.filter((o) => needs(o.n) === (v.sponsor === 'yes'));
       if (kept.length === 1 && (/\bsponsor/.test(kept[0].n) || /^(yes|no)\b/.test(kept[0].n))) return kept[0].i;
+      // Base Power's list has a line for each visa ("I currently hold OPT and will require H-1B sponsorship…"), and "I am
+      // not currently authorized to work in the U.S.": which visa it would take isn't known, that one is.
+      const denied = v.authorized === 'no' && aligned.find((o) => NOT_AUTHORIZED.test(o.n));
+      if (denied) return denied.i;
       pool = kept.length ? kept : aligned;
     }
 

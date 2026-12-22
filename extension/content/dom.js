@@ -1125,12 +1125,21 @@
     }
     const legend = group && group.localName === 'fieldset' && group.querySelector(':scope > legend');
     if (legend) labels.push(legend);
+    const set = new Set(members);
+    // Ashby's lists and choices: a <fieldset> or box of their own, asked by a plain <label> tied to no box of it (its
+    // `for` names an id that isn't there).
+    const asks = (c) =>
+      c.localName === 'label' && !c.control && !members.some((m) => c.contains(m)) && !labels.includes(c);
+    if (group && group.localName === 'fieldset' && !legend && foreignControls(group, set) === 0)
+      labels.push(...[...group.children].filter(asks));
+    else if (field.kind === 'combobox' && !labels.length)
+      for (let a = el.parentElement, i = 0; a && i < 4 && foreignControls(a, set) === 0; a = a.parentElement, i++)
+        labels.push(...[...a.children].filter(asks));
     // A group asked by a label or heading in the box around it, not a legend of its own (Pinpoint's <label
     // class="external-form__label"><span class="external-form__label--required">Have you been dismissed…</span>), in a
     // fieldset that is the whole section ("3. Questions"). Only what is shown: Breezy's hidden "A response is
     // required" is the message it shows once the form is sent, not a mark. An upload too (Husco's "Please upload your CV *"
     // over a button and its file box).
-    const set = new Set(members);
     if (['radio', 'checkboxes', 'file'].includes(field.kind) && !(group && foreignControls(group, set) === 0)) {
       const start = members.length > 1 ? commonAncestor(members) : el.parentElement;
       for (let a = start, i = 0; a && i < 4 && foreignControls(a, set) === 0; a = a.parentElement, i++)

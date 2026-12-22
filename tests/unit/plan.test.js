@@ -1020,6 +1020,12 @@ test('status lists: never "not authorized" when you are, your citizenship when i
   assert.equal(matcher.matchOption(base, ask(p, 'job.sponsorship', q)), -1);
   p.personal.nationality = 'American';
   assert.equal(matcher.matchOption(base, ask(p, 'job.sponsorship', q)), 3);
+  // …for a job in Texas, from Britain: which visa it would take isn't known, but not being authorised there is.
+  const british = student();
+  Object.assign(british.personal, { nationality: 'British' });
+  Object.assign(british.address, { city: 'Glasgow', state: '', country: 'United Kingdom' });
+  const texas = { jobLocation: 'Austin, TX' };
+  assert.equal(matcher.matchOption(base, ask(british, 'job.sponsorship', q, texas)), 0);
   // William Blair: "Please specify your eligibility to work in Germany."
   const de = opts('German Citizen', 'European Citizen', 'I Hold a Student Visa', 'I Require Sponsorship');
   const eligibility = 'Please specify your eligibility to work in Germany.';
@@ -2645,6 +2651,32 @@ test('geo: places in sentences and job locations', () => {
   assert.deepEqual(countries('London, England, New York, New York').sort(), ['GB', 'US']);
   assert.deepEqual(countries('San Francisco, California / New York, New York'), ['US']);
   assert.deepEqual(countries('Hybrid'), []);
+  // A town given with its state is that state's: "Manchester, NH" once made a British applicant authorised in the US.
+  for (const line of [
+    'Hebron, KY', // Beltways
+    'Birmingham, AL',
+    'Birmingham, Alabama',
+    'Manchester, NH',
+    'London, OH',
+    'Paris, TX',
+    'Dublin, CA',
+    'Oxford, MS',
+    'Cambridge, MA',
+    'Vancouver, WA, USA',
+    'Remote, CA',
+    'Wilmington, DE',
+  ])
+    assert.deepEqual(countries(line), ['US'], line);
+  for (const line of ['London, ON', 'London, Ontario', 'Toronto, CA', 'Toronto, ON, CA', 'Waterloo, Ontario, Canada'])
+    assert.deepEqual(countries(line), ['CA'], line);
+  assert.deepEqual(countries('Bangalore, KA, IN'), ['IN']);
+  // …while an office's code is a second place.
+  for (const line of ['London, NY', 'London, New York', 'London, Washington', 'London / Dallas, TX'])
+    assert.deepEqual(countries(line).sort(), ['GB', 'US'], line);
+  assert.deepEqual(
+    geo.placesIn('Cambridge, MA').map((pl) => pl.metro || pl.region),
+    ['boston', 'MA'],
+  );
   // A longer name wins: New York is not York, Northern Ireland not Ireland.
   assert.deepEqual(
     geo.placesNamed('Do you have the right to work in Northern Ireland?').map((pl) => pl.country),
@@ -4800,6 +4832,46 @@ test('one-off questions about your degree open no second education entry', () =>
       ['edu.degree', 0],
     ],
   );
+});
+
+test('Armstrong Watson: subjects and grades are those of the qualification asked about', () => {
+  const p = computingScientist();
+  p.education.push({
+    school: 'Highbury Grove',
+    degree: 'A-levels',
+    field: 'Mathematics, Physics, Economics',
+    gpa: 'A*AA',
+  });
+  const rows = [
+    desc(
+      { question: 'Do you hold a minimum of 96 UCAS points obtained at A Level?' },
+      { kind: 'radio', options: opts('Yes', 'No') },
+    ),
+    desc(
+      {
+        question:
+          'Please list subjects studied and grades achieved at A Level, Scottish Highers or BTEC Level 3 and above.',
+      },
+      { kind: 'textarea' },
+    ),
+    desc(
+      { question: 'Do you hold a minimum of 7 GCSEs or 6 National 5s at Grade 5 (C) or above?' },
+      { kind: 'radio', options: opts('Yes', 'No') },
+    ),
+    desc({ question: 'Please list subjects studied and grades achieved.' }, { kind: 'textarea' }),
+  ];
+  const { results } = matcher.plan(rows, p);
+  const said = (i) => decide.field(rows[i], results[i], p, {}, {}).value?.text || '';
+  // Both of the qualifications it names that the profile holds.
+  assert.equal(
+    said(1),
+    'Advanced Highers: Mathematics A, Physics A, Computing Science B\nA-levels: Mathematics A*, Physics A, Economics A',
+  );
+  // It once said "Economics, 2:1", the degree's, for GCSEs the profile hasn't got.
+  assert.equal(results[3].type, 'edu.resultsList');
+  assert.equal(said(3), '');
+  p.education.push({ school: 'Highbury Grove', degree: 'GCSEs', field: 'Mathematics, English', gpa: '9, 8' });
+  assert.equal(said(3), 'Mathematics 9, English 8');
 });
 
 test('Warburg Pincus: "Work Authorization" over a question about sponsorship is about sponsorship', () => {

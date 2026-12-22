@@ -406,7 +406,7 @@
   /** The places a question names, else (for "our office") where the job is. */
   function placesAsked(ctx) {
     const named = JTF.geo.placesNamed(ctx.question || '');
-    return named.length ? named : JTF.geo.placesNamed(ctx.jobLocation || '');
+    return named.length ? named : JTF.geo.placesIn(ctx.jobLocation || '');
   }
 
   // An on-site preference says nothing about a dated placement or a promise to go back to school.
@@ -910,7 +910,7 @@
       path: 'job.locations',
       get(p, ctx) {
         let v = listVal(p.job.locations);
-        const at = (item) => JTF.geo.placesNamed(item).filter((pl) => pl.type === 'metro');
+        const at = (item) => JTF.geo.placesIn(item).filter((pl) => pl.type === 'metro');
         const same = (a, b) => a.some((x) => b.some((y) => x.country === y.country && x.metro === y.metro));
         // Squarepoint's "Preferred Squarepoint Office Location (London only)" over every office: London, where you'd take it.
         const only = /\bonly$/.test(ctx.question || '') ? at(ctx.question) : [];
@@ -964,7 +964,7 @@
           const limit = (ctx.question || '').match(/\b(?:up to|at most|maximum of) (\d+|one|two|three|four|five)\b/);
           v.places = true;
           if (limit) v.maxChoices = { one: 1, two: 2, three: 3, four: 4, five: 5 }[limit[1]] || +limit[1];
-          const places = v.items.flatMap((item) => JTF.geo.placesNamed(item)).filter((pl) => pl.type === 'metro');
+          const places = v.items.flatMap((item) => JTF.geo.placesIn(item)).filter((pl) => pl.type === 'metro');
           const nations = /^(England|Scotland|Wales|Northern Ireland)$/;
           v.fallback = [
             ...new Set(
@@ -981,7 +981,7 @@
         const listed = v.items.filter(
           (item) =>
             q.includes(' ' + U.normalize(item) + ' ') ||
-            JTF.geo.placesNamed(item).some((pl) => pl.type === 'metro' && named.some((n) => n.metro === pl.metro)),
+            JTF.geo.placesIn(item).some((pl) => pl.type === 'metro' && named.some((n) => n.metro === pl.metro)),
         );
         return listed.length ? listVal(listed.join(', ')) : null;
       },
