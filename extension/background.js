@@ -72,6 +72,7 @@ const {
   nylas,
   pagemap,
   pdfdoc,
+  doctext,
   letter: letters,
   redact: redaction,
   desk: desks,
@@ -393,6 +394,16 @@ async function explainError(err, tabId) {
 
 const docMeta = (d) => (d ? { name: d.name, size: d.size, type: d.type, updatedAt: d.updatedAt } : null);
 
+/**
+ * What a letter and a CV put in one file are called ("ada_lovelace_cover_letter_and_cv_acme.pdf"), for an upload that
+ * asks for both together (Agentis Capital). '' unless both are there, as PDFs.
+ */
+function jointName(letter, cv) {
+  if (![letter, cv].every((d) => d && /\.pdf$/i.test(d.name || ''))) return '';
+  const named = letter.name.replace(/cover([_ -]?)letter/i, (m, gap) => `${m}${gap || '_'}and${gap || '_'}cv`);
+  return named === letter.name ? letter.name.replace(/\.pdf$/i, '_and_cv.pdf') : named;
+}
+
 /** A separate declaration can rule out AI throughout the form, even in an embedded application. */
 const humanApplication = async (tabId) => (await callFrames(tabId, 'writingPolicy')).some((f) => f.humanApplication);
 
@@ -413,6 +424,9 @@ async function fillPayload(tabId) {
     'file.resume': [...new Set([docs.resume, ...made.map((l) => l.cv)].flatMap(nameOf))],
     'file.coverLetter': [...new Set([docs.coverLetter, ...made.map((l) => l.pdf)].flatMap(nameOf))],
   };
+  // (And a letter and a CV in one file, whichever they were.)
+  const cvs = (d) => [d.resume || d.cv, docs.resume].map((cv) => jointName(d.coverLetter || d.pdf, cv));
+  const joint = [...new Set([docs, ...made].flatMap(cvs).filter(Boolean))];
   const usual = {};
   let filled = profile;
   // How well you speak a language your profile only names, as your CV says it ("French (B2)"): the file is read once.
@@ -429,6 +443,9 @@ async function fillPayload(tabId) {
       docs.resume = docMeta(letter.cv);
     }
   }
+  const now = jointName(docs.coverLetter, docs.resume);
+  ours['file.resume'].push(...joint);
+  usual['file.resume'] = [usual['file.resume'], ...joint].filter((n) => n && n !== now);
   // Where the job is ("…authorized to work in the country where this role is based?"), from what this tab already
   // knows: the job found for it (Quick apply, AI answers) or its letter. Never a new request; else the page says.
   const known = await knownTabJob(tabId, tab && tab.url, profile.id);
@@ -1233,16 +1250,16 @@ async function nowhereIn(tabId, { profile, hosts = [], signal = null, looks = nu
   const [r] = await execute(tabId, [0], {
     func: () => {
       const page = globalThis.JTF.jobpage;
-      if (page.listsJobs(document, location.href)) return 'list';
-      if (!page.ownPosting(document, location.href)) return '';
-      return page.applyLink(document, location.href) ? 'job' : 'job only';
+      const [doc, at] = [document, location.href];
+      const kind = page.listsJobs(doc, at) ? 'list' : page.ownPosting(doc, at) ? 'job' : '';
+      return { kind, apply: !!page.applyLink(doc, at) };
     },
   });
-  const kind = (r && r.result) || '';
-  if (kind === 'list') return kind;
-  // Name, Email and Message under a posting that has no "Apply" anywhere may well be how that employer takes applications.
-  if (contact) return kind === 'job only' ? '' : contact;
-  return kind && 'job';
+  const { kind = '', apply = false } = (r && r.result) || {};
+  if (!contact) return kind;
+  // Leathes Prior's three "Apply Here"s make its page a list too: its form is said to be no application all the same.
+  // Name, Email and Message under a posting with no "Apply" anywhere may well be how that employer takes applications.
+  return kind && !apply ? (kind === 'list' ? kind : '') : contact;
 }
 
 function consentText(n) {
@@ -1554,7 +1571,22 @@ async function letterPdf(msg) {
   return pdf ? { name: pdf.name, dataUrl: pdf.dataUrl } : { error: 'This letter has no PDF yet.' };
 }
 
+const bytesOf = (doc) => Uint8Array.from(atob(doc.dataUrl.split(',')[1]), (c) => c.charCodeAt(0));
+
+/**
+ * A document for the fill that asks: { name, type, dataUrl }. `joined`: the CV's upload asks for the letter in the same
+ * file (Agentis Capital's "…cover letter and resume in a single combined document"): both, the letter first, or the CV
+ * alone where there is no letter or the two can't be joined (a Word file, a protected PDF).
+ */
 async function documentFor(msg, sender) {
+  if (msg.joined) {
+    const cv = await documentFor({ which: 'resume' }, sender);
+    const letter = cv.dataUrl ? await documentFor({ which: 'coverLetter' }, sender) : {};
+    const name = letter.dataUrl && jointName(letter, cv);
+    const bytes = name && (await doctext.joinPdfs([letter, cv].map(bytesOf)).catch(() => null));
+    if (!bytes) return cv;
+    return { name, type: 'application/pdf', dataUrl: util.dataUrl(bytes, 'application/pdf'), joined: true };
+  }
   const fill = fillInProgress(sender);
   if (!fill) return { error: 'No fill in progress.' };
   const { profile } = await store.getActive();
@@ -3423,6 +3455,7 @@ const LEFT_WHY = {
   lost: 'the page emptied it, and JobToFill couldn’t put your answer back: type it in yourself',
   noai: 'yours to answer: no AI answers questions here (Settings › Cover letters & AI)',
   coming: 'waiting for the one being written for this job: it goes in when it’s ready',
+  apart: 'it asks for your cover letter in the same file, and only your CV is in it: put the two in one file yourself',
   choice: 'left for you, as the one for this job couldn’t be written: try again, or attach your own',
 };
 

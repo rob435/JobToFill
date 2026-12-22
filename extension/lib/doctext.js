@@ -1,5 +1,5 @@
 /*
- * JobToFill — text extraction from the user's CV (PDF, DOCX, ODT, plain text).
+ * JobToFill — text extraction from the user's CV (PDF, DOCX, ODT, plain text), and two PDFs put in one (joinPdfs()).
  * Classic script with no dependencies: runs in extension pages and Node tests.
  * Only standard web APIs are used (DecompressionStream, TextDecoder, crypto.subtle).
  */
@@ -2586,7 +2586,123 @@
     } else out.push({ dict: node, resources: res, rotate: rotate || 0 });
   }
 
-  const doctext = { extract, fromDataUrl };
+  // ---------------------------------------------------------------- two PDFs in one
+
+  /** A name as a PDF writes it ("/A#20B"). */
+  const pdfName = (v) =>
+    '/' + v.slice(1).replace(/[^!-~]|[()<>[\]{}/%#]/g, (c) => '#' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+
+  /** A parsed value written as a PDF writes it; `ref` numbers what it points to in the new file. */
+  function pdfValue(v, ref) {
+    if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toFixed(6).replace(/0+$/, '');
+    if (typeof v === 'boolean') return String(v);
+    if (typeof v === 'string') return pdfName(v);
+    if (v instanceof PStr) return `<${Array.from(v.v, (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')}>`;
+    if (v instanceof Ref) return `${ref(v)} 0 R`;
+    if (Array.isArray(v)) return `[${v.map((x) => pdfValue(x, ref)).join(' ')}]`;
+    if (!isDict(v)) return 'null';
+    return `<< ${Object.keys(v)
+      .map((k) => `${pdfName('/' + k)} ${pdfValue(v[k], ref)}`)
+      .join(' ')} >>`;
+  }
+
+  // What a page may leave to the tree above it, and what ties it to a tree it has left.
+  const HANDED_DOWN = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
+  const TIES = ['Parent', 'StructParents', 'B'];
+
+  /** A document's pages in order: { num, dict }, each with what it had from the tree above it. */
+  async function wholePages(doc, ref, given = {}, out = [], seen = new Set()) {
+    const node = await doc.get(ref);
+    if (!isDict(node) || (ref instanceof Ref && seen.has(ref.num)) || out.length > MAX_PAGES) return out;
+    if (ref instanceof Ref) seen.add(ref.num);
+    const own = { ...given };
+    for (const k of HANDED_DOWN) if (node[k] !== undefined) own[k] = node[k];
+    const kids = await doc.get(node.Kids);
+    if (Array.isArray(kids) && node.Type !== '/Page') {
+      for (const kid of kids) await wholePages(doc, kid, own, out, seen);
+      return out;
+    }
+    const dict = Object.assign(Object.create(null), node, own);
+    for (const k of TIES) delete dict[k];
+    out.push({ num: ref instanceof Ref ? ref.num : null, dict });
+    return out;
+  }
+
+  /**
+   * One PDF with the pages of each of these PDFs, in turn, as they are: your letter and then your CV, for an upload that
+   * asks for both "in a single combined document" (Agentis Capital). Null where that can't be done well: a file that is
+   * no PDF, is protected, or is damaged.
+   */
+  async function joinPdfs(files) {
+    const objects = []; // each what stands between "n 0 obj" and "endobj", as byte arrays
+    const add = (...parts) => objects.push(parts);
+    const catalog = add(null);
+    const tree = add(null);
+    const kids = [];
+    let info = '';
+    try {
+      for (const file of files) {
+        const bytes = toBytes(file);
+        const head = indexOfStr(bytes, '%PDF-', 0, Math.min(bytes.length, 1024));
+        if (head < 0) return null;
+        const doc = new PdfDoc(head ? bytes.subarray(head) : bytes);
+        await doc.init();
+        if (doc.trailer.Encrypt || doc.scanned) return null;
+        const pages = await wholePages(doc, doc.root.Pages);
+        if (!pages.length || pages.length > MAX_PAGES) return null;
+        const ids = new Map();
+        const queue = [];
+        const ref = (r) => {
+          if (!ids.has(r.num)) {
+            ids.set(r.num, add(null));
+            queue.push(r);
+          }
+          return ids.get(r.num);
+        };
+        for (const p of pages) if (p.num != null) ids.set(p.num, add(null));
+        for (const p of pages) {
+          const id = p.num == null ? add(null) : ids.get(p.num);
+          kids.push(id);
+          objects[id - 1] = [pdfValue(p.dict, ref).replace(/^<</, `<< /Parent ${tree} 0 R`)];
+        }
+        // (The first file says whose it is.)
+        if (!info && doc.trailer.Info instanceof Ref) info = `/Info ${ref(doc.trailer.Info)} 0 R `;
+        while (queue.length) {
+          const r = queue.shift();
+          const v = await doc.get(r);
+          const body = v instanceof Stream ? { ...v.dict, Length: v.raw.length } : v;
+          const at = ids.get(r.num) - 1;
+          objects[at] = [pdfValue(body, ref)];
+          if (v instanceof Stream) objects[at].push('\nstream\n', v.raw, '\nendstream');
+          if (objects.length > MAX_OBJECTS) return null;
+        }
+      }
+    } catch {
+      return null;
+    }
+    objects[catalog - 1] = [`<< /Type /Catalog /Pages ${tree} 0 R >>`];
+    objects[tree - 1] = [`<< /Type /Pages /Count ${kids.length} /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] >>`];
+
+    const enc = new TextEncoder();
+    const chunks = [enc.encode('%PDF-1.7\n%\u00e2\u00e3\u00cf\u00d3\n')];
+    let length = chunks[0].length;
+    const put = (part) => {
+      const b = typeof part === 'string' ? enc.encode(part) : part;
+      chunks.push(b);
+      length += b.length;
+    };
+    const table = [`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`];
+    objects.forEach((parts, i) => {
+      table.push(`${String(length).padStart(10, '0')} 00000 n \n`);
+      [`${i + 1} 0 obj\n`, ...parts, '\nendobj\n'].forEach(put);
+    });
+    const start = length;
+    put(`${table.join('')}trailer\n<< /Size ${objects.length + 1} /Root ${catalog} 0 R ${info}>>\n`);
+    put(`startxref\n${start}\n%%EOF\n`);
+    return concat(chunks, length);
+  }
+
+  const doctext = { extract, fromDataUrl, joinPdfs };
   JTF.doctext = doctext;
   if (typeof module === 'object' && module.exports) module.exports = doctext;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

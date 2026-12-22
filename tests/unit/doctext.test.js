@@ -188,3 +188,51 @@ test('doctext: a two-page CV extracts quickly', async () => {
   for (let i = 0; i < 5; i++) await doctext.extract(bytes);
   assert.ok((performance.now() - t0) / 5 < 200);
 });
+
+test('joinPdfs: a letter and a CV in one PDF, the letter first, and none where it can’t be done well', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  require('../../extension/lib/pdfdoc.js');
+  const P = globalThis.JTF.pdfdoc;
+  const at = (...p) => fs.readFileSync(path.join(__dirname, '..', '..', ...p));
+  const fonts = await P.loadFonts(async (f) => new Uint8Array(at('extension', 'fonts', f)));
+  const letter = await P.coverLetter(
+    {
+      name: 'Ada Lovelace',
+      contact: ['ada@example.com'],
+      salutation: 'Dear Agentis Capital Recruitment Team,',
+      paragraphs: ['I would like to join your private capital team as an analyst.'],
+      closing: 'Yours faithfully,',
+      signature: 'Ada Lovelace',
+    },
+    { fonts, title: 'Cover letter' },
+  );
+  // CVs from a browser, from pdf-lib (object streams), saved over (two cross-reference tables), and in two columns.
+  for (const [name, says] of [
+    ['ada-chromium.pdf', /Lovelace/],
+    ['ada-pdflib.pdf', /Private tutoring in mathematics, London/],
+    ['ada-incremental.pdf', /./],
+    ['ada-sidebar.pdf', /Lead Programmer, Analytical Engine Project/],
+  ]) {
+    const cv = await read(name);
+    const bytes = await doctext.joinPdfs([letter.bytes, fixture(name)]);
+    const both = await doctext.extract(bytes);
+    assert.equal(both.pages, letter.pages + cv.pages, name);
+    assert.match(both.text, /^Ada Lovelace[\s\S]*private capital team[\s\S]*Yours faithfully/, name);
+    assert.ok(both.text.endsWith(cv.text), `${name}: the CV’s text is as it was`);
+    assert.match(both.text, says);
+    // Another reader opens it too, with each page the size it was.
+    const doc = await PDFDocument.load(bytes);
+    const own = await PDFDocument.load(fixture(name));
+    assert.deepEqual(
+      doc
+        .getPages()
+        .slice(-cv.pages)
+        .map((p) => p.getSize()),
+      own.getPages().map((p) => p.getSize()),
+    );
+    assert.equal(doc.getAuthor(), 'Ada Lovelace');
+  }
+  // Protected, damaged, or no PDF at all.
+  for (const name of ['ada-aes128.pdf', 'ada-password.pdf', 'ada-broken-xref.pdf', 'ada-hand.docx'])
+    assert.equal(await doctext.joinPdfs([letter.bytes, fixture(name)]), null, name);
+});

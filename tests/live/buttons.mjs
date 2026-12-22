@@ -94,7 +94,7 @@ function readPost(req) {
 /**
  * What a file store answers an upload with, said here in its place: the file never leaves, and the page carries on as it
  * would (Workable shows "Sorry, an unknown error occurred." in place of its form when its upload is refused). An upload to
- * Amazon's S3, and Pinpoint's two steps (where to put it, then the file). Null for any other request.
+ * Amazon's S3, Pinpoint's two steps (where to put it, then the file), and Paylocity's. Null for any other request.
  */
 function storeAnswers(req, url) {
   const headers = {
@@ -104,6 +104,11 @@ function storeAnswers(req, url) {
   };
   if (/(^|\.)s3[.-][\w.-]*amazonaws\.com$/.test(url.hostname))
     return { status: 204, headers: { ...headers, etag: '"stand-in"', location: `${url.origin}/stand-in` } };
+  // Paylocity loads its page anew when a request fails ("Failed to fetch"): its own upload, and its look at the email.
+  const json = (body) => ({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(body) });
+  if (/\/Recruiting\/Jobs\/FileUpload\/?$/.test(url.pathname)) return json({ fileStoreId: 1, isSuccessResult: true });
+  if (/\/Jobs\/GetEnhancedEmailValidation$/.test(url.pathname))
+    return json({ isValid: true, suggestedEmailAddress: '' });
   if (!/\/active_storage\/direct_uploads$/.test(url.pathname)) return null;
   let blob = {};
   try {
