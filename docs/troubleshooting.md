@@ -27,7 +27,7 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 
 - **Nothing under the role**: copies are made from the day you press _Keep copies_ (or switch on _Keep a copy of what I send_, under Settings › _Application log_), so an application sent before that has none. Nor has one JobToFill filled nothing in, or one filled while _Keep an application log_ was off.
 - **It says _What’s in it so far_**: no page or email said it was sent. If it was, press _I sent it_.
-- **An answer isn’t in it**: diversity, health, legal and ID answers, declarations, your street address and your date of birth never are; the copy says how many it left out. A page is read when you leave it with its own button or for another page, so what you typed on one and then closed with its tab isn’t in it either.
+- **An answer isn’t in it**: diversity, health, legal and ID answers, declarations, your street address and your date of birth never are; the copy says how many it left out. A page is read when you leave it with its own button or for another page, so what you typed on one and then closed with its tab may not be in it.
 - **The job’s description isn’t in it**: JobToFill keeps the one it had read, to answer a question with AI or write the letter, and fetches nothing for the copy.
 
 ## A field is wrong or left empty
