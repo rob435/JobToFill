@@ -1,0 +1,299 @@
+// End-to-end: what a fill does on the page and what the popup then says of it, on forms the live trial got wrong: the
+// entries a section's own "Add" makes room for and the ones left unfinished, an upload the page couldn't take, a list whose
+// chosen option is blank underneath, a date the form can't take, follow-ups worded alike, and the outline on a grown list.
+// With the stand-in AI (mock-ai.mjs). Nothing is ever submitted.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { PROFILE, RESUME_PDF, launch, text, until, value } from './harness.mjs';
+import { mockAi } from './mock-ai.mjs';
+
+let h;
+let ai;
+
+before(async () => {
+  h = await launch();
+  ai = await mockAi();
+  const profile = structuredClone(PROFILE);
+  Object.assign(profile.address, {
+    postalCode: 'WC1E 6BT',
+    country: 'United Kingdom',
+    city: 'London',
+    line1: '12 Gower St',
+  });
+  const id = await h.setProfile(profile);
+  await h.bg(
+    async ([pid, dataUrl, base]) => {
+      const { store } = globalThis.JTF;
+      await store.setDoc(pid, 'resume', { name: 'ada_cv.pdf', type: 'application/pdf', size: 60, dataUrl });
+      await store.saveSettings({ ai: { provider: 'custom', baseUrl: base, model: 'mock' } });
+      await store.setAiKey('test-key');
+    },
+    [id, RESUME_PDF, ai.url],
+  );
+});
+
+after(async () => {
+  await h.close();
+  await ai.close();
+});
+
+const state = async (page) => JSON.parse(await text(page, '#state'));
+
+/** Press Fill this page as the popup does and wait for its check: { summary, run }. */
+async function fill(page) {
+  const summary = await h.handler('jtf:fill', page, { check: true });
+  const run = await until(
+    h.bg,
+    async (tab) => {
+      const r = await globalThis.JTFBackground.runStatus(tab);
+      return r && r.state !== 'running' ? r : null;
+    },
+    await h.tabId(page),
+    90000,
+  );
+  return { summary, run };
+}
+
+/** What is left for you, as the popup lists it: { question: why }. */
+const left = (run) => Object.fromEntries((run.left || []).map((x) => [x.question, x.why]));
+
+/** The questions the AI was asked since `from` calls, by their words. */
+const askedSince = (from) =>
+  ai.calls
+    .slice(from)
+    .filter((c) => c.kind === 'answers')
+    .flatMap((c) =>
+      JSON.parse(String(c.json.messages.find((m) => m.role === 'user').content).split('QUESTIONS:\n')[1]),
+    );
+
+/** The profile for one test, then the usual one again. */
+async function withProfile(patch, run) {
+  const was = await h.profile();
+  await h.setProfile(patch);
+  try {
+    await run();
+  } finally {
+    await h.setProfile(was);
+  }
+}
+
+test('Paylocity: “Add Work History” and “Add Education”, under titles that are no headings and a dialog that asks for the CV first', async () => {
+  // Advantage Capital, CCK Strategies: both sections stood empty, neither button pressed, and nothing said of it.
+  const page = await h.open('paylocity.html?history');
+  const { run } = await fill(page);
+  const s = await state(page);
+  assert.deepEqual(s.adds, ['education', 'workhistory', 'workhistory'], 'once for each entry of yours');
+  assert.equal(s.deletes, 0, '“Delete This Work History” is never pressed');
+  const at = (id) => value(page, `[id="${id}"]`);
+  assert.deepEqual(
+    [await at('educationHistory.name.0'), await at('educationHistory.areaOfStudy.0')],
+    ['University of Cambridge', 'Mathematics'],
+  );
+  for (const [i, job] of PROFILE.experience.entries())
+    assert.deepEqual(
+      [await at(`workHistory.companyName.${i}`), await at(`workHistory.position.${i}`)],
+      [job.company, job.title],
+    );
+  // An employer's address is under the same labels as yours, which stays where it belongs.
+  assert.equal(await at('public-site-address-line-1'), '12 Gower St');
+  for (const i of [0, 1])
+    for (const part of ['line-1', 'postal-code'])
+      assert.equal(await at(`public-candidate-work-history-address-${i}-${part}`), '', `${part} of job ${i + 1}`);
+  // What is left says whose address it is.
+  const names = Object.keys(left(run));
+  assert.ok(names.includes('Address Line 1 (first job entry)'), names.join(', '));
+  assert.ok(names.includes('Address Line 1 (second job entry)'), names.join(', '));
+  assert.ok(!names.includes('Address Line 1'), names.join(', '));
+  await page.close();
+});
+
+test('Paylocity: what the site reads in your CV takes the rows’ place, and each entry of yours still ends up in it once', async () => {
+  // Its reading takes seconds ("Analyzing work history..."), under the dialog, or with no dialog under a veil, and then both
+  // histories are emptied for what it found: too late for a look taken as the CV goes in.
+  for (const how of ['reads=1', 'reads=0&open']) {
+    const page = await h.open(`paylocity.html?history&${how}`);
+    const { run } = await fill(page);
+    const boxes = () =>
+      page.$$eval('[id^="workHistory.companyName"], [id^="educationHistory.name"]', (els) => els.map((el) => el.value));
+    const all = [...PROFILE.experience.map((e) => e.company), 'University of Cambridge'];
+    assert.deepEqual(await boxes(), all, how);
+    assert.doesNotMatch(run.message, /wasn’t added/, how);
+    const { adds, deletes } = await state(page);
+    assert.equal(deletes, 0);
+    await fill(page);
+    assert.deepEqual(await boxes(), all, `${how}, filled again`);
+    assert.deepEqual((await state(page)).adds, adds, `${how}, filled again`);
+    await page.close();
+  }
+});
+
+test('a title in a <div>: the “+ Add” in its header or under its rows is its own, one further down the form is not', async () => {
+  const see = async (how) => {
+    const page = await h.open(`section-adds.html?${how}`);
+    await fill(page);
+    await fill(page);
+    const boxes = await page.$$eval('.rows input', (els) => els.map((el) => el.value));
+    const { adds, submits } = await state(page);
+    assert.equal(submits, 0);
+    await page.close();
+    return { adds, boxes };
+  };
+  // Leathes Prior's card "Employment", and a list called "Education", over a form with an "+ Add" for its links alone.
+  assert.deepEqual(await see('card'), { adds: [], boxes: [] });
+  assert.deepEqual(await see('label'), { adds: [], boxes: [] });
+  const jobs = PROFILE.experience.flatMap((e) => [e.company, e.title]);
+  for (const how of ['header', 'foot'])
+    assert.deepEqual(
+      await see(how),
+      { adds: ['school', 'job', 'job'], boxes: [...jobs, 'University of Cambridge', 'Bachelor of Science'] },
+      how,
+    );
+});
+
+test('BambooHR: “Please try uploading again” is an upload that failed, given the file once more, then said in those words', async () => {
+  // All Options: “still being uploaded: wait until the page has it before you send”, of a file that never went.
+  const page = await h.open('bamboohr.html?upload=fails');
+  await page.waitForSelector('#state:not(:empty)');
+  const { run } = await fill(page);
+  assert.equal(left(run).Resume, 'the page says “Please try uploading again”: attach it yourself');
+  assert.equal(await page.evaluate(() => globalThis.given.resume), 2, 'the file is offered once more, and no oftener');
+  await page.close();
+
+  // In other words, and in German; the first keeps the file's name in its box, which is no question. Then the resume, still.
+  for (const [says, more] of [
+    ['Something went wrong uploading your file', '&keeps'],
+    ['Bitte laden Sie die Datei erneut hoch', ''],
+  ]) {
+    const other = await h.open(`bamboohr.html?upload=fails&says=${encodeURIComponent(says)}${more}`);
+    await other.waitForSelector('#state:not(:empty)');
+    const { run: again } = await fill(other);
+    const resume = Object.entries(left(again)).filter(([, why]) => why.includes(says));
+    assert.deepEqual(
+      resume.map(([question, why]) => [/^Resume( file)?$/.test(question), why]),
+      [[true, `the page says “${says}”: attach it yourself`]],
+      JSON.stringify(left(again)),
+    );
+    await other.close();
+  }
+
+  const once = await h.open('bamboohr.html?upload=once');
+  await once.waitForSelector('#state:not(:empty)');
+  const second = await fill(once);
+  assert.equal(left(second.run).Resume, undefined);
+  assert.equal((await state(once)).resume, 'ada_cv.pdf');
+  await once.close();
+});
+
+test('a list whose server names its choices its own way: the “No” in it is an answer, and nothing is left of it', async () => {
+  // SMBC (Yello): select2 kept an <option> with no words behind its "No", which was called empty and opened five times.
+  await withProfile({ compliance: { previouslyEmployed: 'No' } }, async () => {
+    const page = await h.open('yello-lists.html?several');
+    await page.waitForSelector('#state:not(:empty)');
+    const { run } = await fill(page);
+    const s = await state(page);
+    assert.equal(s.employed, '1392');
+    assert.match(await text(page, '#select2-select_245-container'), /^×\s*No$/);
+    assert.equal(s.opened, 1, 'opened once');
+    assert.deepEqual(left(run), {}, 'nor is the list of several, chosen before the fill');
+    assert.deepEqual(s.offices, ['2101', '2102']);
+    assert.equal(s.submits, 0);
+    // Nothing of it is asked for or opened again.
+    await fill(page);
+    assert.equal((await state(page)).opened, 1);
+    await page.close();
+  });
+});
+
+test('a date the form can’t take is still said once the check after the fill has run', async () => {
+  // Control Risks (Workable): "Period September 2024", and neither the last notice nor the popup said what was missing.
+  const end = `${new Date().getFullYear() + 1}-06`;
+  await withProfile({ education: [{ ...PROFILE.education[0], startDate: '2024-09', endDate: end }] }, async () => {
+    const page = await h.open('workable.html');
+    const { run } = await fill(page);
+    assert.match(run.message, /The form takes no date still to come: “[^”]+” \(June \d{4}\) isn’t in it\./);
+    // Filled again, the entry it saved is as short of its date as it was. Undone, there is nothing to say of it.
+    assert.match((await fill(page)).run.message, /The form takes no date still to come/);
+    await h.handler('jtf:undo', page);
+    assert.doesNotMatch((await fill(page)).run.message, /takes no date/);
+    await page.close();
+  });
+});
+
+test('“If yes, please explain” under each of four questions is asked for each, once its question is answered', async () => {
+  // Norwest: the first, asked in the first round, had the three the AI's own “Yes” called for taken as asked already.
+  const from = ai.calls.length;
+  const page = await h.open('norwest.html');
+  await fill(page);
+  const asked = askedSince(from).filter((q) => q.question === 'If yes, please explain');
+  assert.equal(new Set(asked.map((q) => q.follows.question)).size, 4, JSON.stringify(asked));
+  for (const id of ['business', 'boards', 'continue']) {
+    assert.equal(await value(page, `#question_${id}`), 'Yes');
+    assert.notEqual(await value(page, `#question_${id}-why`), '', id);
+  }
+  assert.equal((await state(page)).submits, 0);
+  await page.close();
+
+  // Each question drawn once the one before is answered, and its box required: the last is the check's to ask.
+  const turns = await h.open('norwest.html?must&turns');
+  const { run } = await fill(turns);
+  assert.deepEqual(left(run), {});
+  for (const id of ['age', 'business', 'boards', 'continue', 'offers'])
+    assert.notEqual(await value(turns, `#question_${id}-why`), '', id);
+  await turns.close();
+});
+
+const SCHOOLS = [
+  {
+    ...PROFILE.education[0],
+    school: 'University College London',
+    degree: 'BSc',
+    field: 'Economics',
+    startDate: '2024-09',
+    endDate: '2027-06',
+  },
+  {
+    school: 'Highbury Grove School',
+    degree: 'A-Levels',
+    field: 'Mathematics',
+    startDate: '2022-09',
+    endDate: '2024-06',
+  },
+];
+
+test('a school its list hasn’t got: “School Not Listed” where the list has that, else the entry JobToFill added is said', async () => {
+  await withProfile({ education: SCHOOLS }, async () => {
+    // Pinterest's list has no "Other": the second entry, which JobToFill had added, stood without a school.
+    const page = await h.open('greenhouse-education.html?entries=1&add&other=School%20Not%20Listed');
+    const { run } = await fill(page);
+    const s = await state(page);
+    assert.deepEqual(
+      [s['school--0'], s['school--1'], s['degree--1']],
+      ['UCL (University College London)', 'School Not Listed', 'High School'],
+    );
+    assert.equal(left(run)['School (second education entry)'], undefined);
+    await page.close();
+
+    const bare = await h.open('greenhouse-education.html?entries=1&add&other=');
+    const second = await fill(bare);
+    assert.equal((await state(bare))['school--1'], undefined);
+    assert.equal(
+      left(second.run)['School (second education entry)'],
+      'JobToFill couldn’t find yours in its list: choose the nearest, or remove this entry, which JobToFill added',
+    );
+    await bare.close();
+  });
+});
+
+test('the outline goes round a list’s whole box, though the chip in it makes it a line taller', async () => {
+  // Harris Associates' Race/Ethnicity: a purple line under the chip, where the other lists had a box.
+  await withProfile({ eeo: { ...PROFILE.eeo, race: 'White' } }, async () => {
+    const page = await h.open('greenhouse-education.html?entries=1&race');
+    await fill(page);
+    assert.match(String((await state(page)).question_race), /^White/);
+    assert.equal(
+      await page.$eval('#question_race', (el) => el.closest('[data-jtf-hl]')?.className),
+      'select__container',
+    );
+    await page.close();
+  });
+});

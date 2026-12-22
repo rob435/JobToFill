@@ -2705,7 +2705,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
       const seen = new Set(first.keys);
       const fresh = frames
         .flatMap((f) => (f.items || []).map((item) => ({ ...item, frameId: f.frameId })))
-        .filter((item) => !seen.has(answers.questionKey(item)));
+        .filter((item) => !seen.has(answers.askedKey(item)));
       if (fresh.length) {
         report({ asked: run.asked + fresh.length, items: first.items });
         const next = await answerRound(tabId, fresh, ctx);
@@ -3567,6 +3567,7 @@ const LEFT_WHY = {
   grade: 'grades are never converted from one system to another: write it as the form asks',
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
   untrue: 'none of its choices is true of you, by what your profile says: check before you choose one',
+  half: 'JobToFill couldn’t find yours in its list: choose the nearest, or remove this entry, which JobToFill added',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
   digits: 'the box takes only a number, and your profile’s answer isn’t one: write it as the form asks',
   nodegree: 'your profile has no degree or school at that level: leave it, or add yours in Settings',
@@ -3603,7 +3604,8 @@ const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field'
  * `elsewhere()`: whether the tab shows another page by now, asked before anything is read or put in ({ moved: true } then).
  * Returns { fixed, right (of those, the ones the page doesn't complain of still), items (what is still wrong, with who
  * could put it right), errors (the page's banners), left, gone (the form isn't there any more: { said, the page's words
- * for why }), veiled (most of it is still kept out of sight) }.
+ * for why }), veiled (most of it is still kept out of sight), notes (what a fill of the page said that is still so: a
+ * date it has no way to take) }.
  */
 async function checkAndFix(
   tabId,
@@ -3637,7 +3639,17 @@ async function checkAndFix(
   };
   noteSkipped(aiRuns.get(tabId));
   const moved = async () => !!elsewhere && (await elsewhere());
-  const nothing = (why) => ({ fixed, right: fixed, items: [], errors: [], left: [], waiting: [], unsure, ...why });
+  const nothing = (why) => ({
+    fixed,
+    right: fixed,
+    items: [],
+    errors: [],
+    left: [],
+    waiting: [],
+    notes: [],
+    unsure,
+    ...why,
+  });
   let fixed = 0;
   // Filled again (the page's wants, and how many a fill put in) or answered by this check: what still stands in the end
   // was not put right.
@@ -3656,7 +3668,8 @@ async function checkAndFix(
     const rewrote = frames.reduce((n, f) => n + (f.rewrote || 0), 0);
     fixed += rewrote;
     const fills = items.filter((it) => it.fix === 'fill');
-    const key = (it) => `${it.frameId}|${it.question}|${it.message}|${it.value}`;
+    // (A follow-up by the question it goes with too: “If yes, please explain” is another one under another.)
+    const key = (it) => [it.frameId, it.question, it.message, it.value, answers.goesWith(it.ai)].join('|');
     const toAi = ai ? items.filter((it) => it.fix === 'ai' && it.ai && !asked.has(key(it))) : [];
     const filling = fills.length && fill && round === 0;
     if (!filling && !toAi.length && !rewrote) {
@@ -3760,7 +3773,8 @@ async function checkAndFix(
   // Written again, and the page says so still: none it can say it put right (Workable's “The phone number is invalid.”).
   const vain = items.reduce((n, it) => n + (it.rewrites || 0), 0);
   const right = Math.max(0, fixed - vain);
-  return { fixed, right, items, errors, left, waiting, unsure, gone, veiled: frames.some((f) => f.veiled) };
+  const notes = [...new Set(frames.flatMap((f) => f.notes || []))];
+  return { fixed, right, items, errors, left, waiting, unsure, gone, veiled: frames.some((f) => f.veiled), notes };
 }
 
 /**
@@ -3868,12 +3882,14 @@ function checkAfter(
     const fixed = check.right ? `Put right ${plural(check.right, 'field')} the page still wanted. ` : '';
     // All in is not all right: a school its list guessed, another firm's name in “Why us?” (lib/lastlook.js).
     const wrong = left.length ? '' : await lastLook.line(tabId).catch(() => '');
-    const message = `${fixed}${left.length ? lines.join(' ') : wrong || 'Everything the page asks for is in.'}`;
+    // (Its notice takes the place of the fill's own: Workable's calendar without your degree's end was said there alone.)
+    const said = `${fixed}${left.length ? lines.join(' ') : wrong || 'Everything the page asks for is in.'}`;
+    const message = [said, ...check.notes].join(' ');
     const { settings } = await store.getActive();
     if (settings.toast !== false && (check.fixed || left.length || wrong)) {
       // It takes the place of the fill's own: what that said of a CV left to you, and its buttons, stay.
       const last = await card(tabId);
-      await showToast(tabId, [`${intro} ${message}`.trim(), ...(last ? [last.text] : [])].join('\n'), {
+      await showToast(tabId, [`${intro} ${said}`.trim(), ...check.notes, ...(last ? [last.text] : [])].join('\n'), {
         duration: last ? 60000 : 15000,
         actions: last && cardActions(last.actions),
       }).catch(() => {});
@@ -3883,6 +3899,7 @@ function checkAfter(
       fixed: run.fixed + check.fixed,
       left,
       problems: check.items,
+      notes: check.notes,
     });
   })().catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
   return run;
@@ -3919,7 +3936,7 @@ async function pageEmptied(tabId, fields) {
     if (!runs.has(tabId)) runs.set(tabId, run);
     const all = [...(run.left || []).filter((x) => !left.some((l) => l.question === x.question)), ...left];
     const auto = run.kind === 'auto';
-    const lines = checkLines({ left: all }).join(' ');
+    const lines = [...checkLines({ left: all }), ...((!auto && run.notes) || [])].join(' ');
     reportRun(tabId, run, {
       left: all,
       code: run.code === 'ready' ? 'missing' : run.code,
@@ -4314,6 +4331,7 @@ async function pilotRun(tabId, run) {
       run.fixed += check.fixed;
       doubted.push(...unsureOf(summary.ai), ...(check.unsure || []));
       reportRun(tabId, run, { left: check.left, problems: check.items });
+      for (const note of check.notes) if (!notes.includes(note)) notes.push(note);
       if (choose) {
         const others = check.left.filter((x) => x.why !== LEFT_WHY.choice);
         const also = others.length ? ` Also left for you: ${fieldList(others)}.` : '';

@@ -224,7 +224,29 @@
           state[key] = f ? f.name : '';
           box.querySelector('.name').textContent = f ? f.name : 'No file selected';
           show();
+          if (f && refuses) refuse();
         });
+        // ?upload=fails (All Options: the file never gets to its server) and ?upload=once (the first time alone): the box
+        // lets go of the file a moment later and says so under it (?says=…: in other words; ?keeps: its name still there).
+        const asked = new URLSearchParams(location.search);
+        const refuses = asked.get('upload');
+        let given = 0;
+        const refuse = () => {
+          given++;
+          (window.given ||= {})[key] = given;
+          box.querySelector('[data-fabric-component="InlineMessage"]')?.remove();
+          input.setAttribute('aria-invalid', 'false');
+          if (refuses === 'once' && given > 1) return;
+          setTimeout(() => {
+            input.value = '';
+            state[key] = '';
+            if (!asked.has('keeps')) box.querySelector('.name').textContent = 'No file selected';
+            input.setAttribute('aria-invalid', 'true');
+            input.setAttribute('aria-describedby', `file-upload-status-message-${hiddenName}`);
+            input.insertAdjacentHTML('afterend', `<div data-fabric-component="LayoutBox"><div data-fabric-component="InlineMessage" id="file-upload-status-message-${hiddenName}"><div><p data-fabric-component="BodyText">${esc(asked.get('says') || 'Please try uploading again')}</p></div></div></div>`);
+            show();
+          }, 600);
+        };
         return box;
       }
 

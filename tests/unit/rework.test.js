@@ -667,3 +667,20 @@ test('rework-used: kept once for next time, yours where you wrote it, in place o
   // The box went between the press and this.
   assert.deepEqual(await twice.send('jtf:rework-used', { id: 'r9', value: mine }), { ok: false, saved: false });
 });
+
+test('rework-used: a follow-up’s answer is kept with the question it goes with, in place of the draft before', async () => {
+  // Norwest's "If yes, please explain": a row says nothing of the question above it.
+  const question = 'If yes, please explain';
+  const on = (above) => A.askedKey({ question, follows: { question: above } });
+  const d = await desk({ rows: [row({ question })] });
+  const where = { profileId: d.profileId, url: d.tab.url, pageTitle: d.tab.title, tabId: 5, company: 'Acme Capital' };
+  const item = (key) => ({ key, question, kind: 'essay', value: NOW, warnings: [] });
+  const kept = async () =>
+    (await store.getAnswers()).flatMap((e) => e.items).filter((i) => i.question === question && i.value !== NOW);
+  await store.saveAnswers({ ...where, items: [item(on('Do you own your own business?'))] });
+  await d.send('jtf:rework-used', { value: SHORT, drafts: [NOW] });
+  assert.deepEqual(
+    (await kept()).map((i) => i.key),
+    [on('Do you own your own business?')],
+  );
+});

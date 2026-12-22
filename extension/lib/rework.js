@@ -301,11 +301,16 @@
       return [...(row.by === 'you' ? [] : [row.value]), ...list].filter((t) => typeof t === 'string' && t.trim());
     }
 
-    /** The answer kept for this question on this application, or undefined. */
+    /**
+     * The answer kept for this question on this application, or undefined. A follow-up's ("If yes, please explain") is
+     * kept with the question it goes with (answers.askedKey()), which a row doesn't say: the only one there is, or none.
+     */
     async function savedFor(tab, row, profileId) {
       const trail = await readTrail(tab.id);
       const list = await store.answersFor({ profileId, tabId: tab.id, url: tab.url, pageTitle: tab.title, trail });
-      return list.find((i) => i.key === A().questionKey(row) && typeof i.value === 'string');
+      const key = A().questionKey(row);
+      const kept = list.filter((i) => (i.key === key || i.key.startsWith(`${key}#`)) && typeof i.value === 'string');
+      return kept.find((i) => i.key === key) || (kept.length === 1 ? kept[0] : undefined);
     }
 
     /** Write one answer again. `msg`: { tabId, frameId, id, ask, words, value, again, drafts }. */
@@ -464,7 +469,14 @@
           ...(view.role ? { role: view.role } : {}),
           items: [
             {
-              ...{ key, question: row.question, kind: 'essay', value, basis: 'yours', warnings: [] },
+              ...{
+                key: (saved || { key }).key,
+                question: row.question,
+                kind: 'essay',
+                value,
+                basis: 'yours',
+                warnings: [],
+              },
               ...(asWritten ? {} : { draft: drafts[drafts.length - 1] || '' }),
             },
           ],
