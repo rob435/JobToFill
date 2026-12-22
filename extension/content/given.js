@@ -351,10 +351,11 @@
       const rows = Array.from(table.querySelectorAll('tr, [role="row"]')).map((r) => Array.from(r.children));
       const heads = rows[0] && rows[0].length > 1 && rows[0].every((c) => c.matches(HEAD)) ? rows[0] : null;
       // Heads that name no detail ("Question", "Your answer") leave it to each row's first cell to ask.
-      const names = heads && labelIn(heads[0]);
+      const known = (it) => !!it && (!!it.type || !!it.privacy);
+      const named = !!heads && heads.some((c) => known(labelIn(c)));
       const byRow = (row) => {
-        const it = labelIn(row[0]);
-        return !(names && (names.type || names.privacy)) && !!it && (it.asks || it.colon || !!it.type || !!it.privacy);
+        const it = named ? null : labelIn(row[0]);
+        return !!it && (it.asks || it.colon || known(it));
       };
       for (const row of heads ? rows.slice(1) : rows) {
         if (heads && row.length === heads.length && !byRow(row))

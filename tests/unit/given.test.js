@@ -127,6 +127,10 @@ test('a review’s answers, in each way pages lay them out', () => {
       '<table><tr><th>Name</th><th>Religion</th></tr><tr><td>Grace Hopper</td><td>Quaker</td></tr></table>',
       'Name|Religion|[name]|[private answer]',
     ],
+    'a table whose rows start with a word for one': [
+      '<table><tr><th>Document</th><th>Passport number</th><th>Expires</th></tr><tr><td>Passport number 2</td><td>812345679</td><td>2031</td></tr></table>',
+      'Document|Passport number|Expires|[value]|[ID number]|[value]',
+    ],
     'the label in bold': ['<p><b>Gender</b> Female</p>', 'Gender|[private answer]'],
     'the answer in bold': ['<p>Gender <strong>Female</strong></p>', 'Gender|[private answer]'],
     'a card': [
