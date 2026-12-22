@@ -1790,7 +1790,7 @@ async function quickApply() {
     state.at = 'fill';
     step('fill', 'active');
     // What the checks doubt in what goes in is said on the page too (and by Apply for me when it ends).
-    const doubts = [about, letterDoubt, state.cv && cvNote].filter(Boolean).join(' ');
+    const doubts = [about, letterDoubt, state.cv && cvNote].filter(Boolean).join('\n');
     const r = await send({
       type: 'jtf:quick-fill',
       tabId: deskId,

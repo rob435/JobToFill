@@ -443,8 +443,10 @@
       position: 'fixed',
       right: '16px',
       bottom: '16px',
-      // Never wider than a phone's screen, less its margins.
+      // Never wider or taller than a phone's screen, less its margins.
       maxWidth: 'min(360px, calc(100vw - 32px))',
+      maxHeight: 'calc(100vh - 32px)',
+      overflowY: 'auto',
       boxSizing: 'border-box',
       display: 'flex',
       gap: '10px',
@@ -464,7 +466,8 @@
       transition: 'opacity 0.18s, transform 0.18s',
     },
     dot: { flex: 'none', width: '10px', height: '10px', marginTop: '4px', borderRadius: '50%', background: '#8b74ff' },
-    message: { flex: '1', minWidth: '0', whiteSpace: 'pre-line' },
+    message: { flex: '1', minWidth: '0' },
+    line: { display: 'block' },
     actions: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', paddingLeft: '20px' },
     button: {
       all: 'unset',
@@ -546,12 +549,25 @@
     return button;
   }
 
+  /** What a toast says, a line for each thing: what was done first, then what is left to look at, set apart. */
+  function toastLines(message) {
+    const said = make('span', STYLES.message);
+    const lines = String(message).split('\n').filter(Boolean);
+    lines.forEach((text, i) => {
+      const line = make('span', STYLES.line, text);
+      if (i) line.style.marginTop = '7px';
+      else if (lines.length > 1) line.style.fontWeight = '600';
+      said.append(...(i ? ['\n', line] : [line]));
+    });
+    return said;
+  }
+
   function toast(message, opts) {
     const view = ui();
     if (view.toast) view.toast.remove();
     const box = make('div', STYLES.toast);
     box.setAttribute('role', 'status');
-    box.append(make('span', STYLES.dot), make('span', STYLES.message, message));
+    box.append(make('span', STYLES.dot), toastLines(message));
     // Each toast its own timer: one that was replaced only ever removes itself.
     let timer = null;
     const close = () => {

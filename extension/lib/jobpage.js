@@ -676,6 +676,18 @@
       return set('tal.net', host.split('.')[0].replace(/campus$|careers$/, ''), id, stage);
     }
 
+    // Tribepad, on the employer's own domain (William Grant & Sons): /members/modules/job/detail.php?record={id} or
+    // /jobs/job/{slug}/{id}; apply: /members/?j={id}
+    if (lower[0] === 'members') {
+      const id = /\/modules\/job(v2)?\/detail\.php$/.test(u.pathname.toLowerCase()) ? qp.get('record') : qp.get('j');
+      if (/^\d+$/.test(id || ''))
+        return set('tribepad', companyFromHost(host), id, qp.get('record') === id ? 'description' : 'application');
+    }
+
+    // Moorepay: hr.moorepay.co.uk/hr/recruitment/job/{employer's code}/{id}; apply: …/job-apply/{code}/{id}
+    if (host === 'hr.moorepay.co.uk' && /^job(-apply)?$/.test(lower[2]) && /^\d+$/.test(parts[4] || ''))
+      return set('moorepay', null, parts[4], lower[2] === 'job' ? 'description' : 'application');
+
     // Sainoo: (www|{co}).sainoo.com/jobs/{id}[/apply] (France)
     if (/(^|\.)sainoo\.com$/.test(host) && lower[0] === 'jobs' && /^\d+$/.test(parts[1] || '')) {
       const co = host.split('.')[0];
@@ -959,9 +971,9 @@
     const add = (href, reason) => {
       if (href && urlKey(href) !== urlKey(url)) out.push({ url: href, reason });
     };
-    const cut = (re) => {
+    const cut = (re, by = '') => {
       const v = new URL(u.href);
-      v.pathname = v.pathname.replace(re, '') || '/';
+      v.pathname = v.pathname.replace(re, by) || '/';
       v.hash = '';
       return v.href;
     };
@@ -1060,6 +1072,13 @@
         break;
       case 'tal.net':
         if (a.stage === 'application') add(cut(/\/(apply|application|form|register|login)(\/.*)?$/i), 'the job page');
+        break;
+      case 'tribepad':
+        if (a.stage === 'application')
+          add(`${u.origin}/members/modules/job/detail.php?record=${a.jobId}`, 'the job page');
+        break;
+      case 'moorepay':
+        if (a.stage === 'application') add(cut(/\/job-apply\//i, '/job/'), 'the job page');
         break;
       case '50skills':
       case 'dayforce':

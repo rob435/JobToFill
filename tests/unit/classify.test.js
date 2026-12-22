@@ -296,6 +296,11 @@ test('application questions whose wording used to slip through', () => {
   assert.equal(sel('What degree are you currently pursuing?'), 'edu.degree');
   assert.equal(sel('Which degree are you studying for?'), 'edu.degree');
   assert.equal(sel('Type of degree'), 'edu.degree');
+  // Five Rings: the degree after this one is nobody's to guess.
+  const next = ['Bachelor’s', 'Master’s', 'PhD or Doctorate', 'Other'];
+  assert.equal(sel('If so, please specify the type of degree you plan to pursue.', ...next), null);
+  assert.equal(sel('Which degree would you like to study?', ...next), null);
+  assert.equal(sel('Please select the degree you are pursuing or plan to pursue', ...next), 'edu.degree');
   assert.notEqual(sel('Are you currently pursuing a degree?', 'Yes', 'No'), 'edu.degree');
   assert.notEqual(sel('What degree are you currently pursuing?', 'Yes', 'No'), 'edu.degree');
   assert.equal(sel('What is your expected graduation date?'), 'edu.end');

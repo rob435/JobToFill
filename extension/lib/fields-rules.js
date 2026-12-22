@@ -54,6 +54,11 @@
   const CODE_EXERCISE =
     /\b(code samples?|samples? of (your )?code|coding (exercise|assignment)|write a (program|function|script))\b/;
 
+  // Five Rings' "If so, please specify the type of degree you plan to pursue.": the one after this, which nothing you
+  // have saved says. ("The degree you are pursuing or plan to pursue" is this one.)
+  const NEXT_DEGREE =
+    /^(?!.*\b(pursuing|studying|completing|enrol+ed)\b).*\b(plan|intend|hope|wish|aim|like|want|considering|planning|intending|hoping|expect) (to |on )?(pursu|study|undertak|start|enrol|tak)/;
+
   const R = (type, re, opts) => Object.assign({ type, re }, opts || {});
 
   // Lloyds' "…By submitting this application form, you declare that the information in this form is… true and correct…
@@ -1559,7 +1564,7 @@
       /\b(what|which) (type of |kind of )?degree\b|\b(what|which) (\w+ ){1,5}degree (qualification|type|have you|did you|will you|are you)\b|\b(type|kind|name) of (the |your )?degree\b|\bdegree (type|name|title|program(me)?)\b|\bdegree (are you|you are|you re|will you be) (currently )?(pursuing|studying|completing|enrolled|working|seeking|undertaking|earning|obtaining)/,
       {
         not: /major|field|subject|discipline|categor|\bstatus\b|\byear\b|\bmonth\b|\bdate\b|minimum|equivalent|\bclass\b|classification|\bgrades?\b|\bresults?\b|\bpercentage\b|\bmarks?\b/,
-        test: (desc) => !hasYesNoOptions(desc),
+        test: (desc, said) => !hasYesNoOptions(desc) && !NEXT_DEGREE.test(said),
       },
     ),
     R('edu.degree', /\bdegree\b|qualification|diploma|\baward\b/, {
@@ -1567,7 +1572,7 @@
       // Paylocity's "Certifications & Awards Earned" (placeholder "Type an award...") is not a degree.
       notAny: /\bcertifications?\b|\bawards?\b/,
       unlessAny: /\bdegree\b/,
-      test: (desc) => !hasYesNoOptions(desc),
+      test: (desc, said) => !hasYesNoOptions(desc) && !NEXT_DEGREE.test(said),
     }),
     // Revolut's "Select your faculty" [Business / Computer Science / Engineering…]: what you study, not a faculty member.
     R(

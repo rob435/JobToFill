@@ -2937,9 +2937,17 @@ async function quickFill(tabId, letterId, options) {
   // AI answers the first fill started carry on (and say when they're in): a new run would start them over.
   const prior = aiRuns.get(tab.id);
   const busy = aiRunning(tab.id);
+  const uploads = (await uploadsIn(tab.id)).some((f) => f.input || f.file);
   const doneText = (summary) => {
     const run = summary.ai && summary.ai.status === 'running' ? summary.ai : aiRuns.get(tab.id);
-    return quickDoneText(summary, first, { withCv, withLetter, failure, run: run ? runView(run) : null, note });
+    return quickDoneText(summary, first, {
+      withCv,
+      withLetter,
+      failure,
+      run: run ? runView(run) : null,
+      note,
+      uploads,
+    });
   };
   let done = null;
   // Said before the fill clicks anything: on an application in steps it carries on to the next one from here.
@@ -2978,10 +2986,19 @@ async function quickFill(tabId, letterId, options) {
   };
 }
 
+/** What each frame of a tab shows of uploads: a box for a file (`input`), or a file's name, where one is in (`file`). */
+async function uploadsIn(tabId) {
+  const look = () => ({
+    input: !!document.querySelector('input[type="file"]'),
+    file: /[\w)\]]\.(pdf|docx?|odt|rtf)\b/i.test((document.body && document.body.innerText) || ''),
+  });
+  const frames = await execute(tabId, undefined, { func: look }).catch(() => []);
+  return frames.map((f) => f.result).filter(Boolean);
+}
+
 /** Written, and the tab shows uploads that may or may not be that application's: the page asks, and nothing goes in yet. */
 async function askWhose(tabId, desk) {
-  const uploads = () => !!document.querySelector('input[type="file"]');
-  if (!(await execute(tabId, undefined, { func: uploads }).catch(() => [])).some((f) => f.result)) return;
+  if (!(await uploadsIn(tabId)).some((f) => f.input)) return;
   const card = desks.heldNote(desk, true);
   await showToast(tabId, card.text, { duration: 60000, actions: cardActions(card.actions) });
 }
@@ -2990,7 +3007,7 @@ const CV_BY_HAND =
   'The tailored CV couldn’t go into the CV upload: attach it by hand (it’s under Last quick apply in the JobToFill popup).';
 
 /** The toast at the end of a Quick apply: what went in, what its checks doubt, and anything left to do by hand. */
-function quickDoneText(summary, first, { withCv, withLetter, failure, run, note }) {
+function quickDoneText(summary, first, { withCv, withLetter, failure, run, note, uploads }) {
   const docs = summary.docs || {};
   const letter = withLetter && (docs['file.coverLetter'] === 'filled' || docs.coverLetter === 'filled');
   const cv = withCv && docs['file.resume'] === 'filled';
@@ -3010,7 +3027,9 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note 
     lines.push(
       docs['file.resume']
         ? CV_BY_HAND
-        : 'There’s no free CV upload here. If your usual CV is already attached, remove it and press Fill: the tailored one goes in (a later step gets it too).',
+        : uploads
+          ? 'There’s no free CV upload here. If your usual CV is already attached, remove it and press Fill: the tailored one goes in (a later step gets it too).'
+          : 'This page has no CV upload: the tailored CV goes in on the step that does.',
     );
   if (withLetter && !letter)
     lines.push(

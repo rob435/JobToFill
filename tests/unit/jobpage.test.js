@@ -192,6 +192,11 @@ test('ats: Eightfold, Avature, Phenom and the smaller boards', () => {
   const avApply = jp.ats('https://koch.avature.net/en_US/careers/ApplicationMethods?jobId=184786');
   assert.deepEqual([avApply.jobId, avApply.stage], ['184786', 'application']);
 
+  const tribe = jp.ats('https://careershub.williamgrant.com/members/modules/job/detail.php?record=4148');
+  assert.deepEqual([tribe.name, tribe.jobId, tribe.stage], ['tribepad', '4148', 'description']);
+  assert.equal(jp.ats('https://careershub.williamgrant.com/members/?j=4148').stage, 'application');
+  assert.equal(jp.ats('https://example.com/members/?page=2').name, null);
+
   const ph = jp.ats('https://careers.marsh.com/global/en/job/R_364008/NERA-Summer-Internship');
   assert.deepEqual([ph.name, ph.company, ph.jobId, ph.stage], ['phenom', 'marsh', 'R_364008', 'description']);
   const phApply = jp.ats('https://careers.marsh.com/global/en/apply?jobSeqNo=MAMCGLOBALR_364008EXTERNALENGLOBAL');
@@ -800,6 +805,15 @@ test('descriptionUrls: the job page behind each kind of application step', () =>
   assert.equal(
     first('https://koch.avature.net/en_US/careers/ApplicationMethods?jobId=184786'),
     'https://koch.avature.net/en_US/careers/JobDetail/184786',
+  );
+  // Tribepad (William Grant & Sons) and Moorepay (Aquaterra Energy): a form that names no job, only its number.
+  assert.equal(
+    first('https://careershub.williamgrant.com/members/?j=4148'),
+    'https://careershub.williamgrant.com/members/modules/job/detail.php?record=4148',
+  );
+  assert.equal(
+    first('https://hr.moorepay.co.uk/hr/recruitment/job-apply/777a195f0178b299a962f3ff13c0e87c/49010'),
+    'https://hr.moorepay.co.uk/hr/recruitment/job/777a195f0178b299a962f3ff13c0e87c/49010',
   );
   // Avature on Bain's own domain, by job folder.
   assert.equal(
