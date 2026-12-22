@@ -250,3 +250,92 @@ test('A US state is nobody’s to pick for someone who lives in London', () => {
   const texan = student((p) => Object.assign(p.address, { city: 'Austin', state: 'TX', country: 'United States' }));
   assert.equal(alone('Which US state do you reside in?', 'combobox', states, {}, { p: texan }), 'Texas');
 });
+
+test('What you are in a country comes from your nationality and where you may work, never the AI', () => {
+  // General Matter: the options are the question.
+  const us = ['Yes, I am currently a US Citizen', 'No, I am not a US Citizen'];
+  assert.equal(alone('Citizenship Status', 'combobox', us), us[1]);
+  const uk = ['I am a British national', 'I am not a British national'];
+  assert.equal(alone('Nationality', 'radio', uk), uk[0]);
+  // FT Partners, and the box after its "Other".
+  const held = ['US Citizen', 'H-1B', 'Green Card', 'TN Visa', 'STEM OPT Visa/F-1 Visa', 'Other'];
+  const which = ['Do you hold one of the following:', 'combobox', held];
+  const explain = [
+    "If you answered 'Other' to the previous question, please explain your work authorization status:",
+    'textarea',
+  ];
+  const usa = { place: 'San Francisco, CA' };
+  assert.deepEqual(form([which, explain], usa), [
+    'Other',
+    'British citizen. I don’t have the right to work in the United States and would need visa sponsorship.',
+  ]);
+  assert.equal(alone('Current immigration status', 'select', held), 'Other');
+  const american = student((p) => Object.assign(p.personal, { nationality: 'American' }));
+  assert.deepEqual(form([which, explain], { ...usa, p: american }), ['US Citizen', 'left']);
+  // Someone who may work in the US without being a citizen: on which of these, only they know.
+  const permitted = student((p) => (p.job.workCountries = 'United Kingdom, United States'));
+  assert.equal(last([which], { ...usa, p: permitted }), 'left');
+  // Eurazeo.
+  const theirs = 'Do you have the nationality of the country in which the role will be performed?';
+  assert.equal(alone(theirs, 'radio', YN, {}, { place: 'London' }), 'Yes');
+  assert.equal(alone(theirs, 'radio', YN, {}, { place: 'Paris' }), 'No');
+  // Bridgewater: a visa you don't hold ties you to nothing.
+  const depart =
+    'Are you subject to any conditions, whether or not tied to your current visa status, that would require you to depart the United States for a certain period of time in the future (e.g., J visa foreign residency requirement)?';
+  assert.equal(alone(`${depart} If “yes,” please provide details. If no, write N/A.`, 'textarea'), 'N/A');
+  assert.equal(alone(depart, 'combobox', YN), 'No');
+  assert.notEqual(alone(depart, 'combobox', YN, {}, { p: permitted }), 'No');
+});
+
+test('Sponsorship and the right to work are about the offices you chose, and yours where the answer differs', () => {
+  const sponsor = 'Will you now or in the future require sponsorship for employment visa status?';
+  const permitted = 'Are you permitted to work in the country the role is situated?';
+  // Winthrop: the office picked on this form, not the advert's.
+  const which = ['Which Location are you applying to?', 'combobox', ['Ireland', 'UK', 'Germany', 'Netherlands']];
+  const rows = [[sponsor, 'combobox', YN], [permitted, 'combobox', YN], which];
+  assert.deepEqual(form(rows, { place: 'Germany' }), ['No', 'Yes', 'UK']);
+  // Marshall Wace, London; New York: a No would be untrue of one, a Yes of the other.
+  const both = ['What is your preferred location for this role?', 'checkboxes', ['London', 'New York', 'Hong Kong']];
+  const visa = 'Will you require VISA sponsorship for your preferred location?';
+  assert.equal(last([both, [visa, 'combobox', YN]]), 'left');
+  assert.equal(
+    last([both, [visa, 'textarea']]),
+    'I have the right to work in the United Kingdom, and would need visa sponsorship to work in the United States.',
+  );
+  assert.equal(alone(visa, 'combobox', YN, {}, { place: 'London; New York' }), 'left');
+  assert.equal(alone(visa, 'combobox', YN, {}, { place: 'London; Edinburgh' }), 'No');
+  assert.equal(alone(visa, 'combobox', YN, {}, { place: 'Austin; New York' }), 'Yes');
+  const d = desc({ question: visa }, { kind: 'combobox', options: opts(...YN) });
+  const read = globalThis.JTF.matcher.classify(d);
+  const left = decide.field(d, read, student(), { jobContext: true, jobLocation: 'London; New York' });
+  assert.deepEqual([left.action, left.why], ['leave', 'places']);
+  // Headlands: which of the offices it means is in the help below.
+  const help =
+    'If you selected a US location: Will you now, or will you in the future, require sponsorship for employment visa status to legally work for our company in the US?';
+  const headlands = ['Location Preference', 'checkboxes', ['Amsterdam', 'Austin', 'Chicago', 'London', 'NYC']];
+  assert.deepEqual(form([headlands, ['Sponsorship', 'combobox', YN, { describedby: help }]]), ['London; NYC', 'Yes']);
+  // Tudor: one office is asked for, so one is chosen, and the answer is that one's.
+  const tudor = ['New York, NY', 'Stamford, CT', 'London, United Kingdom', 'Singapore'];
+  const one = ['What location are you applying for?', 'checkboxes', tudor];
+  const only = [...one, { describedby: 'Choose one of our office locations.' }];
+  const place = 'NYC; Stamford, Connecticut; London, Singapore';
+  assert.deepEqual(form([only, [sponsor, 'combobox', YN]], { place }), ['London, United Kingdom', 'No']);
+  assert.deepEqual(form([one, [sponsor, 'combobox', YN]], { place }), ['London, United Kingdom; New York, NY', 'left']);
+  // A second list of others you'd consider says nothing of the one you apply for.
+  const others = ['Which other offices would you consider?', 'checkboxes', ['New York', 'Paris']];
+  assert.equal(last([only, others, [sponsor, 'combobox', YN]], { place }), 'No');
+});
+
+test('Sponsorship you need now is not one you will need in time', () => {
+  // Optiver.
+  const optiver = [
+    'I will not require sponsorship now or in the future to work in the US',
+    'I currently require sponsorship to work in the US',
+    'I will require sponsorship in the future to work in the US',
+  ];
+  const ask = (p) => alone('Sponsorship Requirements', 'combobox', optiver, {}, { place: 'Chicago, IL', p });
+  assert.equal(ask(), optiver[1]);
+  assert.equal(ask(student((p) => (p.personal.nationality = 'American'))), optiver[0]);
+  const later = student((p) => Object.assign(p.job, { sponsorship: 'Yes', workCountries: 'United States' }));
+  assert.equal(ask(later), optiver[2]);
+});

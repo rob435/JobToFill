@@ -102,7 +102,7 @@ test('Trackr’s forms: a question that only shares a word with your profile nev
       'Are you subject to any conditions, whether or not tied to your current visa status, that would require you to depart the United States for a certain period of time in the future?',
       'textarea',
       null,
-      'AI',
+      'No',
     ],
     [
       'Undergraduate degree GPA (or current GPA if currently enrolled in undergrad).',

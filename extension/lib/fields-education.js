@@ -1431,13 +1431,20 @@
     }
     if ((type === 'edu.enrolled' || type === 'edu.enrolmentSummary') && /\baccredited\b/.test(q)) return true;
     // One nationality and a list of countries for another: nothing to pick.
-    if (type === 'personal.dualNationality' && !U.isBlank(p.personal && p.personal.nationality)) return true;
+    // A right to work in the US without being a citizen (FT Partners' list of visas): which one isn't in the profile.
+    if (
+      /^(personal\.dualNationality|job\.(statusHeld|visaConditions))$/.test(type) &&
+      !U.isBlank(p.personal && p.personal.nationality)
+    )
+      return true;
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
     // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
     if (type === 'job.referrer' && /^(if\b|referred by\b|who referred you\b)/.test(q) && P.referred(p) === false)
       return true;
     if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
       return !U.isBlank(p.job && p.job.over18);
+    // A job in London and New York, for someone who may work in one of them: no one answer, and yours to say for which.
+    if (/^job\.(authorized|sponsorship)$/.test(type)) return !!P.placesDiffer(p, ctx || {});
     // Akuna's "If you have upcoming deadlines, please indicate which company…" when you have none.
     if (type === 'job.otherOffers' || type === 'job.nonCompete') return P.nothingToList(p.job[type.slice(4)], ctx);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
@@ -1486,6 +1493,14 @@
     const list =
       nth < 0 ? null : type === 'edu.gpa' ? gradeList(e.gpa) : U.isBlank(e.field) ? null : subjectList(e.field);
     return !!list && nth >= list.length;
+  }
+
+  /**
+   * Why a box leftEmpty() leaves is yours, where there is something particular to say (background.js LEFT_WHY puts the
+   * code into words): 'places' for a job in countries your answer differs between. '' for the usual reasons.
+   */
+  function leftWhy(type, p, ctx) {
+    return /^job\.(authorized|sponsorship)$/.test(type) && P.placesDiffer(p, ctx || {}) ? 'places' : '';
   }
 
   /**
@@ -1967,6 +1982,7 @@
     gradeHeld,
     jobPeriod,
     leftEmpty,
+    leftWhy,
     levelsOf,
     qualsOf,
     subjectsNamed,

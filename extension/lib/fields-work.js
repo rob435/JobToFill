@@ -108,7 +108,10 @@
           'None',
         ],
       });
-    const specific = rightsStatements(p, ctx) || elsewhere(p, ctx, 'authorized') || workStatus(p, ctx);
+    const stated = rightsStatements(p, ctx);
+    const differ = !stated && placesDiffer(p, ctx);
+    if (differ) return differsSentence(p, ctx, differ);
+    const specific = stated || elsewhere(p, ctx, 'authorized') || workStatus(p, ctx);
     if (specific) return specific;
     const v = sponsorAware(val(p.job.authorized), p, 'authorized');
     const q = ctx.question || '';
@@ -194,10 +197,15 @@
     return { codes, all: false };
   }
 
+  // Words of the right to work, for a country only the help under a question names.
+  const ABOUT_RIGHT = /\b(sponsor\w*|authori[sz]\w*|right to work|visas?|work permits?)\b/;
+
   /**
    * A question that names no country ("…in the country where this role is based?", "Will you require sponsorship?")
-   * is about where the job is: its location when known, else the one country the form's other work questions name.
-   * Never for "the country you live in".
+   * is about where the job is: the offices you chose on this form (matcher's officesChosen: Headlands' "Location
+   * Preference" on London and NYC), those the job is in where they are among them, else its location, else the one country
+   * the form's other work questions name. Headlands' "Sponsorship" names its own in the help: "If you selected a US
+   * location: Will you now… require sponsorship…". Never for "the country you live in".
    */
   function jobCountries(ctx) {
     if (
@@ -206,10 +214,48 @@
       )
     )
       return [];
-    const there = JTF.geo.countriesIn(ctx.jobLocation || '');
+    const job = JTF.geo.countriesIn(ctx.jobLocation || '');
+    const chosen = [...new Set((ctx.officesChosen ? ctx.officesChosen() : []).flatMap((t) => JTF.geo.countriesIn(t)))];
+    const both = chosen.filter((c) => job.includes(c));
+    const there = both.length ? both : chosen.length ? chosen : job;
+    const help = ABOUT_RIGHT.test(ctx.help || '') ? countriesAsked(ctx.help, null).codes : [];
+    const meant = there.length ? there.filter((c) => help.includes(c)) : help;
+    if (meant.length) return meant;
     const form = ctx.formCountries || [];
     // A job in "Dallas, TX / London" whose form asks "…the right to work in the United States?": the US.
-    return !there.length || (there.length > 1 && form.length && there.includes(form[0])) ? form : there;
+    return !there.length || (there.length > 1 && !chosen.length && form.length && there.includes(form[0]))
+      ? form
+      : there;
+  }
+
+  /**
+   * A job in several countries, where you may work in some and not in others ("London; New York" for a British student):
+   * those lists, { yes, no }, when the question names none of them. "Will you require sponsorship?" has no one answer
+   * there, and a No would be untrue of New York. Null when the answer is the same everywhere.
+   */
+  function placesDiffer(p, ctx) {
+    if (countriesAsked(ctx.question, ctx.options, ctx.jobLocation).codes.length) return null;
+    const mine = workCountries(p);
+    const asked = mine.length ? jobCountries(ctx) : [];
+    const rights = JTF.geo.workRights(mine);
+    const yes = asked.filter((c) => rights.has(c));
+    return yes.length && yes.length < asked.length ? { yes, no: asked.filter((c) => !rights.has(c)) } : null;
+  }
+
+  /** A country as a sentence names it: "the United Kingdom", "Germany". */
+  const countryName = (code) => {
+    const row = code === 'EU' ? null : JTF.geo.COUNTRIES.find((r) => r[0] === code);
+    return code === 'EU' ? 'the EU' : row ? (code === 'US' || code === 'GB' ? 'the ' : '') + row[2] : 'that country';
+  };
+
+  /** What such a job's box for your right to work gets: which places you may work in and which not. */
+  function differsSentence(p, ctx, { yes, no }) {
+    const names = (codes) => codes.map(countryName).join(' and ');
+    return LONG_TEXT.includes(ctx.kind)
+      ? val(`I have the right to work in ${names(yes)}, and would need visa sponsorship to work in ${names(no)}.`, {
+          canonical: null,
+        })
+      : null;
   }
 
   /**
@@ -226,11 +272,7 @@
     const ok = all ? asked.every((c) => rights.has(c)) : asked.some((c) => rights.has(c));
     if (ok) return null;
     const code = asked.find((c) => !rights.has(c));
-    const row = code === 'EU' ? null : JTF.geo.COUNTRIES.find((r) => r[0] === code);
-    return {
-      code,
-      name: code === 'EU' ? 'the EU' : row ? (code === 'US' || code === 'GB' ? 'the ' : '') + row[2] : 'that country',
-    };
+    return { code, name: countryName(code) };
   }
 
   /** Not authorised there, so sponsorship needed: for options like "No, I will require sponsorship" too. */
@@ -763,6 +805,27 @@
         return where && home && home[0] !== where.code ? val('No') : null;
       },
     },
+    // FT Partners' "Do you hold one of the following:" [US Citizen | H-1B | Green Card | TN Visa | … | Other]: your
+    // citizenship where it is listed, else the "Other", never a visa you don't have. Which one someone with the right to
+    // work there holds isn't in the profile. The box after its "Other" explains.
+    'job.statusHeld': {
+      label: 'Citizenship or visa held',
+      get(p, ctx) {
+        const v = P.DEFS.nationality.get(p);
+        if (!v) return null;
+        if (LONG_TEXT.includes(ctx.kind)) {
+          const demonym = (JTF.geo.demonyms(v.iso2 || '')[0] || '').replace(/^./, (c) => c.toUpperCase());
+          const why = elsewhere(p, { ...ctx, question: 'please explain', options: null }, 'authorized');
+          return demonym ? val([`${demonym} citizen.`, why && why.text].filter(Boolean).join(' ')) : null;
+        }
+        const there = [...new Set(optionTexts(ctx).flatMap((t) => JTF.geo.nationalitiesNamed(t)))].map((x) =>
+          Array.isArray(x) ? x[0] : x,
+        );
+        const mine = JTF.geo.workRights(workCountries(p));
+        const own = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
+        return there.some((c) => mine.has(c) && !own.includes(c)) ? null : v;
+      },
+    },
     // Both carry whether you need sponsorship, for options like "Yes, will require sponsorship".
     // A question naming a country you can't work in gets "No" / "Yes, I'd need sponsorship", whatever you said for home.
     // A question naming no country is about the job's ("…in the country where this role is based?").
@@ -774,10 +837,15 @@
     'job.sponsorship': {
       label: 'Requires sponsorship',
       path: 'job.sponsorship',
-      get: (p, ctx) =>
-        elsewhere(p, ctx, 'sponsorship') ||
-        workStatus(p, ctx) ||
-        sponsorAware(val(p.job.sponsorship), p, 'sponsorship'),
+      get(p, ctx) {
+        const differ = placesDiffer(p, ctx);
+        if (differ) return differsSentence(p, ctx, differ);
+        return (
+          elsewhere(p, ctx, 'sponsorship') ||
+          workStatus(p, ctx) ||
+          sponsorAware(val(p.job.sponsorship), p, 'sponsorship')
+        );
+      },
     },
     'job.visa': { label: 'Holds a visa (yes/no)', get: visaHeld },
     'job.permanentRight': { label: 'Can stay permanently', get: permanentRight, derived: true },
@@ -787,6 +855,15 @@
       label: 'Why you need sponsorship',
       get: (p, ctx) => elsewhere(p, { ...ctx, question: `please explain ${ctx.about || ''}` }, 'sponsorship'),
       derived: true,
+    },
+    // Bridgewater's "…would require you to depart the United States…? If no, write N/A": bound by nothing where you hold
+    // no visa. One you do hold is yours to speak for.
+    'job.visaConditions': {
+      label: 'Visa conditions',
+      get(p, ctx) {
+        const held = visaHeld(p, { ...ctx, options: null });
+        return held && held.canonical === 'no' ? otherwiseVal(ctx) || held : null;
+      },
     },
     'job.visaDetails': { label: 'Visa details', get: visaDetails, derived: true },
     'job.workCountries': {
@@ -973,9 +1050,13 @@
         // FDM's "Which FDM Location…?" [Canada | Ireland | UK | USA | None]: London's country when the list has no
         // city of yours (its own nation only: never "Scotland" for London).
         if (v && CHOICE.includes(ctx.kind)) {
-          const limit = (ctx.question || '').match(/\b(?:up to|at most|maximum of) (\d+|one|two|three|four|five)\b/);
+          // …and Tudor's "Choose one of our office locations." under a list that would take several.
+          const limit = `${ctx.question || ''} ${ctx.help || ''}`.match(
+            /\b(?:(?:up to|at most|maximum of) (\d+|one|two|three|four|five)|(?:choose|select|pick|tick)(?: only| just)? (one|two|three))\b(?! or (?:more|several))/,
+          );
           v.places = true;
-          if (limit) v.maxChoices = { one: 1, two: 2, three: 3, four: 4, five: 5 }[limit[1]] || +limit[1];
+          const most = limit && (limit[1] || limit[2]);
+          if (most) v.maxChoices = { one: 1, two: 2, three: 3, four: 4, five: 5 }[most] || +most;
           const places = v.items.flatMap((item) => JTF.geo.placesIn(item)).filter((pl) => pl.type === 'metro');
           const nations = /^(England|Scotland|Wales|Northern Ireland)$/;
           v.fallback = [
@@ -1219,6 +1300,7 @@
     NEEDS_SPONSOR,
     WITHOUT_SPONSOR,
     countriesAsked,
+    placesDiffer,
     referred,
     workCountries,
   });

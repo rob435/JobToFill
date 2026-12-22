@@ -1634,6 +1634,7 @@
           state: held ? 'kept' : was,
           type: (r && r.type) || null,
           label: label || '',
+          ...(d && d.why ? { why: d.why } : {}),
         });
         if (res && res.options) noteOptions(field.el, res.options, res.multi);
       };
@@ -3591,7 +3592,7 @@
               item.fix = 'ai';
               item.ai = aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required });
             } else if (!empty && v && TEXT_LIKE.has(field.kind)) item.why = 'rules';
-            else item.why = missed || (open && !asked) ? 'nomatch' : whyLeft(type, def);
+            else item.why = missed || (open && !asked) ? 'nomatch' : whyLeft(type, def, field);
           }
         }
         items.push(item);
@@ -3643,7 +3644,10 @@
   const GRADES = /^edu\.(gpa|gpaScale|classification|classAtLeast|equivalent)$/;
 
   /** Why a field the rules and the AI both leave is yours: a code background.js puts into words (LEFT_WHY). */
-  function whyLeft(type, def) {
+  function whyLeft(type, def, field) {
+    // What the rules said of it when they left it (decide.field): "London; New York", and an answer for each.
+    const { why } = state.outcomes.get(field.el) || {};
+    if (why) return why;
     if (def && def.consent) return 'consent';
     if (type === 'optIn') return 'optin';
     if (type === 'securityCheck' || type === 'human') return 'human';
@@ -3662,7 +3666,7 @@
     if (lost) return lost;
     if (was === 'failed' || was === 'nomatch')
       return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : 'nomatch';
-    return has ? '' : whyLeft(def ? r.type : '', def);
+    return has ? '' : whyLeft(def ? r.type : '', def, field);
   }
 
   /** The profile's value for a field the rules recognised, as a fill works it out (null when there is none). */

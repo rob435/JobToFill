@@ -167,6 +167,15 @@
   // "…a national of any country subject to US embargo?" asks about sanctions, not a second passport.
   const SANCTIONED_NATIONS = /\bsanction|\bembargo|\bcomprehensively\b|\bfollowing\b|\blisted\b/;
 
+  /** A list of the statuses people hold in a country: a citizen, and visas or a green card by name. */
+  const statusList = (options) => {
+    const said = (options || []).map((o) => U.normalize(o.text));
+    return (
+      said.some((n) => /\b(citizen(ship)?|national)\b/.test(n)) &&
+      said.filter((n) => /\bvisa\b|\bh ?1 ?b\b|\bgreen card\b|\bpermanent resident\b|\b(opt|cpt|ead)\b/.test(n))
+        .length > 1
+    );
+  };
   /** Does a question ask whether you need sponsoring, whatever the heading and the note around it say? */
   const needsSponsor = (desc) => P.NEEDS_SPONSOR.test(U.normalize(JTF.matcher.questionText(desc)));
 
@@ -358,6 +367,12 @@
       /\b(do|does|have|are) you (currently )?(hold|have|possess|been granted)\b.*\bclearance\b|\bclearance (level|status|held)\b|\b(current|active|existing) (security )?clearance\b|\bwhat (level of |type of )?(security )?clearance\b|^(security )?clearance$|\bnational security vetting\b/,
       { not: /\b(eligib|willing|prepared|obtain|undergo)/ },
     ),
+    // FT Partners' "Do you hold one of the following:" [US Citizen | H-1B | Green Card | … | Other].
+    R(
+      'job.statusHeld',
+      /\b(hold|have|are|is) (any |either )?(one |any )?of (the following|these)( (statuses|visas|options|status))?$|^(current )?(work|visa|immigration|residency|legal) status$/,
+      { kinds: ['select', 'radio', 'combo', 'combobox'], test: (desc) => statusList(desc.options) },
+    ),
     // Crédit Agricole's "If your eligibility for employment in the United States is based on a visa, state the type of
     // visa and expiration date…", Osborne Clarke's "Visa / Permit details": the visa itself, never "Yes".
     R(
@@ -378,6 +393,13 @@
       kinds: CHOICE,
       test: (desc) => hasYesNoOptions(desc) || !(desc.options || []).length,
     }),
+    // Bridgewater's "Are you subject to any conditions, whether or not tied to your current visa status, that would require
+    // you to depart the United States for a certain period of time in the future (e.g., J visa foreign residency…)?".
+    R(
+      'job.visaConditions',
+      /\b(conditions?|requirements?|obligations?|restrictions?)\b.{0,100}\brequir\w* you to (leave|depart|return to)\b|\b(foreign|home country|two year) (residen\w*|physical presence) requirement\b/,
+      { kinds: CHOICE.concat(LONG_TEXT) },
+    ),
     R(
       'job.sponsorship',
       /sponsor|\bfile an? (\w+ )?petition\b|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,

@@ -319,6 +319,18 @@
     return opts.length > 0 && opts.length <= 3 && opts.every((o) => canonicalOf(o.text));
   }
 
+  /** "are you a us citizen" when a list's two options say that you are one and that you are not, else null. */
+  function citizenSaid(desc) {
+    const said = (desc.options || []).map((o) => norm(o.text)).filter((n) => !isPlaceholder(n));
+    if (said.length !== 2 || !said.every((n) => /\b(citizen|national)\b/.test(n))) return null;
+    const yes = said.map((n) =>
+      n.match(/^(?:yes )?i (?:am|m) (?:currently |presently )?(an? .{2,40} (?:citizen|national))$/),
+    );
+    const no = said.some((n) => /^(?:no )?i (?:am|m) not (?:currently |presently )?an? /.test(n));
+    const own = yes.find(Boolean);
+    return no && own && JTF.geo.nationalitiesNamed(own[1]).length ? `are you ${own[1]}` : null;
+  }
+
   // (WSP's job search filters, OpenCart's "Search For Products", PyPI's "Search PyPI", store finders.)
   const SITE_SEARCH =
     /^search\b.*\b(jobs?|job titles?|roles?|vacancies|openings|positions|keywords?|careers?|skills|products?|items?|catalog(ue)?|store|shop|site|orders?|projects?|packages?|articles?|docs?|documentation|wiki\w*|pypi|help|faq|support|recipes?|courses?|events?|people|users?|posts?)\b|^search (in|by|within|across|for) (the )?(city|country|region|location|area|zip|post ?code|keywords?|jobs?|job titles?|titles?|departments?|category|categories|teams?|functions?|business|products?|items?|name|e ?mail|store|sku)\b|^(find|search) a (store|shop|branch|dealer|location)\b|^search (pypi|wikipedia|site|store|catalog|products|here)\b|^search$/;
@@ -645,6 +657,11 @@
       )
         return { type: 'citizen', part: null, score: 1, source: 'rule', focus: last };
     }
+    // General Matter's "Citizenship Status" [Yes, I am currently a US Citizen | No, I am not a US Citizen]: what the
+    // options say is the question.
+    const stated =
+      LIST_KINDS.includes(desc.kind) && /\b(citizen(ship)?|national(ity)?)\b/.test(said) && citizenSaid(desc);
+    if (stated) return { type: 'citizen', part: null, score: 1, source: 'options', focus: stated };
     for (const rule of F().RULES) {
       if (!kindAllowed(rule, desc)) continue;
       // A strong signal naming something else ("cover letter" on an "Attach" button) rules this type out, unless what
@@ -1419,6 +1436,11 @@
   // "If you answered no the above question, are you willing to relocate…", "If other, please specify".
   const HANGS =
     /^if (yes|so|no|not|other|applicable|relevant|you (have )?(selected|chose|chosen|answered|picked|ticked|checked|said)|(your|the) answer)\b/;
+  /** Is this the question of which office the application is for, not of others or of later? */
+  const OFFICE_CHOSEN = (q) =>
+    !/\b(other than|other|others|additional|alternative|in addition|besides|relocat\w*|long ?term|future|second|third|fourth|2nd|3rd|4th)\b/.test(
+      q,
+    );
   // What a word of a question says of what it is about, next to an "If applicable" or a source it names.
   const ABOUT_WORD =
     /^(?!(?:please|which|where|what|when|that|this|with|from|your|have|about|name|there|their|them)$)[a-z]{4,}$/;
@@ -1463,7 +1485,7 @@
    * campus event did you attend?" for "I attended a QRT campus event", Hypersonica's "Where did you see our branded
    * vehicle?" for "Company branded vehicle". Null when it names none. Two words an option has and no other option does.
    */
-  function sourceAsked(desc, list) {
+  function sourceNamed(desc, list) {
     const q = aboutWords(questionText(desc));
     const options = (list.options || []).map((o) => aboutWords(o.text));
     const named = options.map((words) => {
@@ -2001,7 +2023,7 @@
       );
       if (list == null || /^job\.referr/.test(r?.type) || descs[i].formIndex !== descs[list].formIndex) return;
       const only =
-        /^(which|where|what|when|who)\b/.test(norm(questionText(descs[i]))) && sourceAsked(descs[i], descs[list]);
+        /^(which|where|what|when|who)\b/.test(norm(questionText(descs[i]))) && sourceNamed(descs[i], descs[list]);
       if (only) results[i] = { ...r, type: null, follows: list, onlyAfter: only };
     });
 
@@ -2744,9 +2766,25 @@
             ? 'questionnaire'
             : 'general';
 
+    // The offices chosen on this form, as its lists hold them now or as your preferred places will fill them: where you
+    // would work, for the questions about your right to (fields-work.js jobCountries).
+    const offices = results
+      .map((r, i) => (r?.type === 'job.locations' && !r.part && OFFICE_CHOSEN(norm(questionText(descs[i]))) ? i : -1))
+      .filter((i) => i >= 0);
+    const officesChosen = () =>
+      offices.flatMap((i) => {
+        const held = pageOpts.holds ? pageOpts.holds(i) : '';
+        if (held) return [held];
+        const v =
+          profile && F().resolve('job.locations', profile, JTF.decide.contextOf(descs[i], results[i], { jobContext }));
+        const picked = v ? JTF.decide.picks(descs[i], v) : [];
+        return picked ? picked.map((k) => descs[i].options[k].text) : v ? [v.text] : [];
+      });
+
     const context = {
       formKind,
       pageTitle,
+      officesChosen,
       jobContext,
       checkoutContext,
       accountContext,
@@ -4265,7 +4303,18 @@
       });
       // Falling back to the original list here can assert the opposite of the applicant's answer.
       if (!aligned.length) return -1;
-      const kept = aligned.filter((o) => needs(o.n) === (v.sponsor === 'yes'));
+      let kept = aligned.filter((o) => needs(o.n) === (v.sponsor === 'yes'));
+      // Optiver's "I currently require sponsorship to work in the US" / "I will require sponsorship in the future…": the
+      // second is for someone who may work there today.
+      if (v.sponsor === 'yes' && v.about === 'sponsorship' && kept.length > 1) {
+        const later = kept.filter(
+          (o) => /\b(future|later)\b/.test(o.n) && !/\b(now|current(ly)?|immediate(ly)?)\b/.test(o.n),
+        );
+        const when =
+          v.authorized === 'no' ? kept.filter((o) => !later.includes(o)) : v.authorized === 'yes' ? later : [];
+        if (when.length === 1) return when[0].i;
+        if (when.length) kept = when;
+      }
       if (kept.length === 1 && (/\bsponsor/.test(kept[0].n) || /^(yes|no)\b/.test(kept[0].n))) return kept[0].i;
       // Base Power's list has a line for each visa ("I currently hold OPT and will require H-1B sponsorship…"), and "I am
       // not currently authorized to work in the U.S.": which visa it would take isn't known, that one is.

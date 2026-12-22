@@ -2437,8 +2437,10 @@ test('live survey: US work questions that name no country by name — visa words
   const visa = 'Will you require any Visa sponsorship now or in the future?';
   assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Chicago' }), 'Yes');
   assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Amsterdam, North Holland, Netherlands' }), 'Yes');
-  // A job in London or New York: the London answer stands.
-  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, New York' }), 'No');
+  // A job in London or New York: no one answer is true of both, so it's left (Marshall Wace's "London; New York").
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, New York' }), null);
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, Leeds' }), 'No');
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Chicago, New York' }), 'Yes');
   assert.equal(choose(p, 'job.sponsorship', visa, yn), 'No');
   // "…the country you live in" is about home, wherever the job is.
   const home = 'Are you authorized to work in the country where you live?';
