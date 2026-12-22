@@ -514,3 +514,44 @@ test('What reads as a declaration and isn’t yours to make as one is named for 
   assert.equal(receipt, 'I have read this');
   assert.equal(agreed('Relationship', 'radio', ['Manager', 'Mentor'], { section: 'References' }), 'referee leave');
 });
+
+test('Your course: accredited in the UK, over by the internship, in the subject a list of subjects asks for', () => {
+  // Hasbro, Anthelion.
+  const q = 'Are you currently enrolled in an accredited undergraduate or graduate degree program?';
+  assert.equal(alone(q, 'combobox', YN), 'Yes');
+  // Cloudflare: until June 2027, and free from 28 June.
+  const back =
+    'Are you currently enrolled in a university or program and will return to the program upon completion of internship?';
+  assert.equal(alone(back, 'combobox', YN), 'No');
+  assert.equal(alone(back, 'combobox', YN, {}, { p: student((p) => (p.education[0].endDate = '2028-06')) }), 'Yes');
+  // Oxford Economics.
+  const degree = (options, p) => alone('What degree are you currently studying?', 'combobox', options, {}, { p });
+  const theirs = ['Other Economics-related degree', 'Economics', 'Non-Economics degree'];
+  assert.equal(degree(theirs), 'Economics');
+  assert.equal(degree(['Economics & Politics', 'Non-Economics degree']), 'Economics & Politics');
+  const maths = student((p) => (p.education[0].field = 'Mathematics'));
+  assert.equal(degree(theirs, maths), 'Non-Economics degree');
+  assert.equal(degree(['BA', 'BSc', 'MSc']), 'BSc', 'a list of levels is still the level');
+  assert.equal(degree(['BSc Economics', 'BSc Mathematics']), 'BSc Economics');
+});
+
+test('Where you study is never one of another country’s regions', () => {
+  // ATLAS SP, all of them American; Optiver, whose Europe is the EU.
+  const atlas = ['NY Metro / New England', 'DC Metro / Pennsylvania', 'Mid-West', 'West Coast', 'South'];
+  assert.equal(alone('Please select the region your college / university is located in.', 'combobox', atlas), 'left');
+  const optiver = 'Where are you currently studying? Please select a region below.';
+  assert.equal(alone(optiver, 'combobox', ['Europe (EU)', 'Other']), 'Other');
+  assert.equal(alone(optiver, 'combobox', ['United Kingdom', 'Europe (EU)', 'Other']), 'United Kingdom');
+  assert.equal(alone(optiver, 'combobox', ['Europe (EU)', 'APAC']), 'left');
+});
+
+test('Every start past your studies suits a job after a return offer', () => {
+  // Optiver.
+  const q =
+    'If you were to receive a return offer for a full-time position at Optiver following the program, when would you be available to start? Please select all options that apply.';
+  const starts = ['February 2027', 'September 2027', 'February 2028', 'July 2028'];
+  assert.equal(alone(q, 'checkboxes', starts), 'September 2027; February 2028; July 2028');
+  const later = student((p) => (p.education[0].endDate = '2028-06'));
+  assert.equal(alone(q, 'checkboxes', starts, {}, { p: later }), 'July 2028');
+  assert.equal(alone(q), 'left', 'which one, in a box, is yours to say');
+});

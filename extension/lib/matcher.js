@@ -775,6 +775,15 @@
     if (['edu.degree', 'edu.level', 'edu.gpa'].includes(best.type) && looksLikeDegreeClasses(desc.options))
       return refine({ type: 'edu.classification', part: null, score: best.score, source: 'options' }, desc);
 
+    // Oxford Economics' "What degree are you currently studying?" [Economics | Other Economics-related degree | Non-Economics
+    // degree]: what it is in, where no option says a level.
+    if (
+      best.type === 'edu.degree' &&
+      F().listsSubjects(desc.options) &&
+      !desc.options.some((o) => degreeGroup(norm(o.text)))
+    )
+      return refine({ type: 'edu.field', part: null, score: best.score, source: 'options' }, desc);
+
     // A generic date whose own help says whose it is (Teamtailor's "Start Date", then "Please indicate the earliest
     // date you would be available to start with us."): that one.
     if (best.type.startsWith('gen.')) {
@@ -3691,7 +3700,13 @@
     const spellings = cands.map((c) => U.tokens(c)).filter((t) => t.length >= 2);
     let best = null;
     let generic = null;
+    // "Non-Economics degree" is for every other subject, and never the nearest to Economics.
+    const outside = opts.find((o) => /^non \w/.test(o.n));
+    const its =
+      outside && U.tokens(outside.n.replace(/^non /, '').replace(/ (related |based )?(degree|subject|major)s?$/, ''));
+    if (outside && !cands.some((c) => its.every((w) => U.tokens(c).includes(w)))) return outside.i;
     for (const o of opts) {
+      if (o === outside) continue;
       let score = 0;
       for (const c of cands) score = Math.max(score, textScore(o, c));
       // Every word of a spelling, with others between: "Computer and Information Science" for Computer Science
@@ -3861,6 +3876,13 @@
     if (!v) return [];
     if (v.skillList) return skillPicks(options, v);
     if (JUDGED.has(v.kind)) return judgedPicks(optionList(options), v, true);
+    // Optiver's "…when would you be available to start? Please select all options that apply.": every one from then on.
+    if (v.onwards && v.date) {
+      const from = v.date.year * 12 + (v.date.month || 1) - 1;
+      return optionList(options)
+        .filter((o) => (optionSpan(o.text) || [])[0] >= from)
+        .map((o) => o.i);
+    }
     // These are single answers even on a checklist. Splitting on commas loses the guards on the value.
     if (v.kind === 'relocation' || v.kind === 'school' || v.genericOther || v.about || v.earliest) {
       const i = matchOption(options, v);

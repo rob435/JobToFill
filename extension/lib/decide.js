@@ -560,8 +560,9 @@
       const v = F().resolve(r.type, profile, ctx);
       // A rejected fixed date or contradictory eligibility statement cannot be made true by rewording it.
       if (tried === 'nomatch' && (v?.earliest || v?.about === 'authorized' || v?.about === 'sponsorship')) return null;
-      // Nor a source the list hasn't got: OCU Group's and Mountain Warehouse's lists got the AI's "LinkedIn" for Trackr.
-      if (tried === 'nomatch' && r.type === 'job.referralSource') return null;
+      // Nor a source the list hasn't got (OCU Group's and Mountain Warehouse's got the AI's "LinkedIn" for Trackr), nor a
+      // region of the US for a university in London (Atlas SP).
+      if (tried === 'nomatch' && /^(job\.referralSource|edu\.studyRegion)$/.test(r.type)) return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;
       // A sanctions answer the rules couldn't settle ("It depends") is no answer to pass on. Nor is a yes or no read
       // only from what stands around the field (a fieldset's legend, a wrapper's id): the question itself may ask the

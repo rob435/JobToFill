@@ -2126,7 +2126,7 @@ test('Studies: a scale of GPAs has no 2:1, New England is not England, and a deg
       'Please select the region your college / university is located in.',
       'combobox',
       ['NY Metro / New England', 'DC Metro / Pennsylvania', 'Mid-West / West Coast', 'South'],
-      'AI',
+      'left',
     ],
     // Battery, Markel (an apprenticeship)
     [

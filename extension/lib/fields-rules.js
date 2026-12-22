@@ -756,10 +756,11 @@
     ),
     // Asked on an internship's form of the job after it: Squarepoint's "When will you be available to start a permanent,
     // full-time graduate role?", Anthelion's "If offered a full-time position upon graduation, what is your earliest
-    // available start date?", Cloudflare's "If you were to receive a full-time offer, when would you be available to start?".
+    // available start date?", Cloudflare's "If you were to receive a full-time offer, when would you be available to start?",
+    // Optiver's "If you were to receive a return offer for a full-time position at Optiver following the program, when…".
     R(
       'job.fullTimeStart',
-      /\b(start|begin|commence|join)\w* (in )?(an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job)\b|\b(offered|receive|given|lead(ing|s)? to|result in) (an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job|offer)\b.*\b(start|begin|join)\b/,
+      /\b(start|begin|commence|join)\w* (in )?(an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job)\b|\b(offered|receive|given|lead(ing|s)? to|result in) (an? )?((return )?offer (for|of) (an? )?)?((permanent|full ?time|graduate) ){1,3}(role|position|job|offer)\b.*\b(start|begin|join)\b/,
       {
         kinds: CHOICE.concat(TEXTISH),
         not: /^(are|will|would|can|could) you (currently |be )?(able|available|free|ready|willing|open) to\b/,

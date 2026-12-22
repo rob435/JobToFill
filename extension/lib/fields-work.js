@@ -1167,13 +1167,21 @@
           .sort((a, b) => months(b.d) - months(a.d));
         const start = U.parseDate(p.job.startDate);
         const later = ends.length && !(start && months(start) >= months(ends[0].d));
+        // Every start of a list that is past both your studies and the date you can start (Optiver's "…Please select all
+        // options that apply." [September 2027 | February 2028 | …]).
+        if (ctx.kind === 'checkboxes' && (later || start))
+          return Object.assign(dateVal(later ? ends[0].raw : p.job.startDate, null, 9), { onwards: true });
         // On an internship's form (Squarepoint, Cloudflare) the date you gave is the internship's: the job after it starts
         // later, when is yours to say. Unless it asks for the time you graduate ("…upon graduation, what is your earliest
         // available start date?").
         const done = /\b(upon|after|following|once you) graduat|\bcompleted with your (schooling|studies)\b/.test(
           ctx.question || '',
         );
-        if (!later && !done && /\bintern(ship)?s?\b/.test(`${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`))
+        if (
+          !later &&
+          !done &&
+          /\bintern(ship)?s?\b|\breturn offer\b/.test(`${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`)
+        )
           return null;
         const raw = later ? ends[0].raw : p.job.startDate;
         return dateVal(raw, ctx.part, 9);
