@@ -59,6 +59,8 @@ extension/
     answers.js         AI answers to the questions a fill leaves empty: what may be sent (withheld(), sendable(),
                        fromPage() for a page's own words), limits, prompt, checks
     answer-session.js  apply and remember answers, checking for changes while the model works
+    rework.js          one written answer said differently, for the panel: how long it is, what "Shorter" aims at, whose
+                       words are whose (pure), and the one call, stopped when the page or the panel goes
     jobs.js            five public sources, listing identity, status, ranking and advert checks
     jobpage.js         job postings: extraction, ATS APIs, finding the description, same-job validation
     pagemap.js         page maps: the frames' maps merged into one page, and its text outline within a budget
@@ -92,7 +94,8 @@ extension/
                        check (its findings and the page's thumbnail) for the settings page and the studio
   popup/               toolbar popup
   panel/               the panel beside the page: panel.js draws the sheet and follows the page, groups.js (pure) says which
-                       group a question is in and the words, open.js opens it from the popup
+                       group a question is in and the words, open.js opens it from the popup, rework.js changes one written
+                       answer in its row
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
   tracker/jobs.*       Find jobs, public list controls, search and the local shortlist
   tracker/             the Applications page: every application, what it needs next and how far it got, the funnel, where
@@ -264,7 +267,7 @@ node tests/bench/styles.mjs --only <form>                  # a new form's styles
 
 ## Measuring the AI features
 
-`tests/eval/` runs the AI answers and the cover letter writer, exactly as they ship, on 40 live application forms (276 questions labelled by hand) and 12 postings, for any provider and model, and scores coverage, answers that should never have been given, letters that pass their checks, cost and time; Claude can grade the writing too. Every call is recorded, so a run can be re-scored without a key. Compare models or prompt changes with it before switching (`tests/eval/README.md`; `tests/eval/CHANGES.md` says what the prompts changed last and which runs would show it worked). `--suite probes` asks three made-up forms what the real ones seldom do: choices to work out, planted instructions, four questions that need four stories.
+`tests/eval/` runs the AI answers and the cover letter writer, exactly as they ship, on 40 live application forms (276 questions labelled by hand) and 12 postings, for any provider and model, and scores coverage, answers that should never have been given, letters that pass their checks, cost and time; Claude can grade the writing too. Every call is recorded, so a run can be re-scored without a key. Compare models or prompt changes with it before switching (`tests/eval/README.md`; `tests/eval/CHANGES.md` says what the prompts changed last and which runs would show it worked). `--suite probes` asks three made-up forms what the real ones seldom do: choices to work out, planted instructions, four questions that need four stories. `--suite rework` changes 16 answers as the panel beside the page does, checks the limit, the facts kept and that nothing was invented, and writes each before and after to `pairs.md`.
 
 ```bash
 OPENROUTER_API_KEY=sk-or-… npm run eval -- --provider openrouter --model deepseek/deepseek-v4.1-flash --split train
