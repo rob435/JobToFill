@@ -202,6 +202,19 @@ test('options #passwords: optional billing postcode on saved cards', async () =>
     5000,
   );
 
+  // A card half typed, and the box you are in, stay when a saved card's change draws the section again.
+  await page.fill('input[name="cardLabel"]', 'Work Mast');
+  await page.evaluate(() => {
+    const saved = document.querySelector('input[aria-label="Billing postcode for card ending 4242"]');
+    saved.value = 'N1 9GU';
+    saved.id = 'drawn-before';
+    saved.dispatchEvent(new Event('change'));
+  });
+  await page.waitForFunction(() => !document.querySelector('#drawn-before'));
+  assert.equal(await page.inputValue('input[aria-label="Billing postcode for card ending 4242"]'), 'N1 9GU');
+  assert.equal(await page.inputValue('input[name="cardLabel"]'), 'Work Mast');
+  assert.equal(await page.evaluate(() => document.activeElement.name), 'cardLabel');
+
   // Adding a second card without a billing postcode leaves it empty.
   await page.fill('input[name="cardLabel"]', 'Work Mastercard');
   await page.fill('input[name="cardNumber"]', '5555 5555 5555 4444');
@@ -212,6 +225,8 @@ test('options #passwords: optional billing postcode on saved cards', async () =>
   cards = (await h.bg(() => globalThis.JTF.passwords.read())).cards;
   assert.equal(cards.length, 2);
   assert.equal(cards[1].billingPostalCode, '');
+  assert.equal(cards[1].label, 'Work Mastercard');
+  assert.equal(await page.inputValue('input[name="cardLabel"]'), '', 'the form is empty for the next');
   assert.deepEqual(errors, []);
   await page.close();
 });

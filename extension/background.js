@@ -3495,6 +3495,7 @@ const LEFT_WHY = {
   there: 'it was on the page already: JobToFill leaves it as it is',
   upload: 'an upload the page turned down',
   unsent: 'the page couldn’t take the file: attach it yourself',
+  sending: 'still being uploaded: wait until the page has it before you send',
   nofile: 'your profile has no file for it: add one in Settings, or attach it here',
   attach: 'a file JobToFill hasn’t got: attach it yourself',
   secret: 'a password or card detail',

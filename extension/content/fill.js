@@ -3644,18 +3644,23 @@
 
   /* ------------------------------------------------------ check and repair */
 
-  /** Check whether a file upload container shows one of the uploaded filenames or a confirmation message. */
+  /**
+   * Does an upload's box show one of these files, or say that it has one or is still taking it? (“Uploading…” stands
+   * four boxes up on Access Capital's form, which has made a new file box by then.)
+   */
   function fileShowsUploaded(el, names) {
     const body = el.ownerDocument && (el.ownerDocument.body || el.ownerDocument.documentElement);
     let box = dom().parentOf(el);
-    for (let i = 0; box && i < 3 && box !== body; i++) {
+    const others = (a) =>
+      Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some((c) => c !== el);
+    for (let i = 0; box && i < 5 && box !== body && !(i > 2 && others(box)); i++) {
       const text = JTF.util.normalize(box.textContent || '');
       if (
         (names || []).some((n) => {
           const stem = JTF.util.normalize(String(n || '').replace(/\.[a-z0-9]+$/i, ''));
           return !!stem && text.includes(stem);
         }) ||
-        /\b(uploaded|attached|file selected)\b/.test(text)
+        /\b(uploaded|uploading|attached|file selected)\b/.test(text)
       )
         return true;
       box = dom().parentOf(box);

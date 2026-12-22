@@ -230,8 +230,27 @@ async function show(section) {
   }
   const container = $('#sections');
   const nodes = await SECTIONS[section](ctx);
+  const back = container.dataset.section === section ? boxInUse(container) : null;
   container.replaceChildren(...nodes.filter(Boolean));
   container.dataset.section = section;
+  if (back) back();
+}
+
+/** The box you are in, when its section is about to be drawn again: what puts you back in it. Null when in none. */
+function boxInUse(container) {
+  const box = document.activeElement;
+  if (!box || !container.contains(box) || !box.matches('input, select, textarea')) return null;
+  const nameOf = (b) => (b.type === 'radio' ? '' : b.name) || b.getAttribute('aria-label') || '';
+  const name = nameOf(box);
+  const same = () => $$('input, select, textarea', container).filter((b) => b.type === box.type && nameOf(b) === name);
+  if (!name || same().length !== 1) return null;
+  const at = /^(text|search|url|tel|password)$/.test(box.type) ? [box.selectionStart, box.selectionEnd] : null;
+  return () => {
+    const [again, ...more] = same();
+    if (!again || more.length) return;
+    again.focus({ preventScroll: true });
+    if (at) again.setSelectionRange(...at);
+  };
 }
 
 /* ------------------------------------------------------------- profiles */

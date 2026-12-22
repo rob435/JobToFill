@@ -1209,6 +1209,7 @@
       // (Five boxes deep in react-select: Pinpoint's "Country *".)
       for (let a = el.parentElement, i = 0; a && i < 6 && foreignControls(a, set) === 0; a = a.parentElement, i++)
         labels.push(...[...a.children].filter(asks));
+    const tied = labels.some((l) => l.textContent.trim());
     // A group asked by a label or heading in the box around it, not a legend of its own (Pinpoint's <label
     // class="external-form__label"><span class="external-form__label--required">Have you been dismissed…</span>), in a
     // fieldset that is the whole section ("3. Questions"). Only what is shown: Breezy's hidden "A response is
@@ -1226,7 +1227,7 @@
     }
     // What asks for it in a <label> tied to nothing, a column or a few boxes away: Moorepay's "Address 2 *" beside its
     // box, Access Capital's "Resume / CV * (PDF)" over an upload whose own label holds only the file box.
-    if (!choice && !labels.some((l) => l.textContent.trim()))
+    if (!choice && !tied)
       for (let a = el.parentElement, i = 0; a && i < 6 && foreignControls(a, set) === 0; a = a.parentElement, i++) {
         const own = [...a.children].filter((c) => asks(c) && isVisible(c));
         if (!own.length) continue;

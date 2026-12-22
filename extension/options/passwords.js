@@ -83,6 +83,13 @@ api.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.passwords) stored = changes.passwords.newValue || null;
 });
 
+// A login or card half typed into its “Add” form, by box: a change to a saved one draws the section again, and what
+// you were typing meanwhile stays.
+const drafts = new Map();
+const draft = (name, value = '') => (drafts.has(name) ? drafts.get(name) : value);
+const keepDraft = ({ target }) => target.name && drafts.set(target.name, target.value);
+const dropDraft = (form) => form.querySelectorAll('input').forEach((box) => drafts.delete(box.name));
+
 /** Passwords an older version kept in its encrypted vault: moved over once, with that vault's master password. */
 function legacyGroup(refresh) {
   const pw = el('input', { type: 'password', name: 'legacyMaster', autocomplete: 'current-password' });
@@ -223,9 +230,13 @@ function loginsGroup(data, profile, save) {
       );
     });
 
-  const host = el('input', { name: 'newHost', placeholder: 'careers.example.com' });
-  const user = el('input', { name: 'newUser', placeholder: profile.contact.email || 'you@example.com' });
-  const pass = secretInput('', null, 'newPass');
+  const host = el('input', { name: 'newHost', value: draft('newHost'), placeholder: 'careers.example.com' });
+  const user = el('input', {
+    name: 'newUser',
+    value: draft('newUser'),
+    placeholder: profile.contact.email || 'you@example.com',
+  });
+  const pass = secretInput(draft('newPass'), null, 'newPass');
   pass.row.append(
     el('button', {
       type: 'button',
@@ -234,6 +245,7 @@ function loginsGroup(data, profile, save) {
       onclick: () => {
         pass.input.value = passwords.generatePassword();
         pass.input.type = 'text';
+        keepDraft({ target: pass.input });
       },
     }),
   );
@@ -245,6 +257,7 @@ function loginsGroup(data, profile, save) {
       .replace(/\/.*$/, '');
     if (!site || !pass.input.value) return;
     const now = Date.now();
+    dropDraft(e.currentTarget);
     save((d) => {
       d.credentials.push({
         id: util.uid(),
@@ -265,7 +278,7 @@ function loginsGroup(data, profile, save) {
       : el('p', { className: 'empty', textContent: 'No saved logins yet.' }),
     el(
       'form',
-      { className: 'inline-form spaced', onsubmit: add },
+      { className: 'inline-form spaced', onsubmit: add, oninput: keepDraft },
       labelled('Site', host),
       labelled('Username / email', user),
       labelled('Password', pass.row),
@@ -331,7 +344,8 @@ function cardsGroup(data, profile, save) {
     );
   });
 
-  const input = (name, props) => el('input', { name, autocomplete: 'off', ...props });
+  const input = (name, { value, ...props }) =>
+    el('input', { name, autocomplete: 'off', ...props, value: draft(name, value) });
   const card = {
     label: input('cardLabel', { placeholder: 'Personal Visa' }),
     name: input('cardName', {
@@ -354,6 +368,7 @@ function cardsGroup(data, profile, save) {
       error.textContent = 'Check the card number and expiry.';
       return;
     }
+    dropDraft(e.currentTarget);
     save((d) => {
       const id = util.uid();
       d.cards.push({
@@ -387,7 +402,7 @@ function cardsGroup(data, profile, save) {
       : el('p', { className: 'empty', textContent: 'No cards yet.' }),
     el(
       'form',
-      { className: 'stack spaced', onsubmit: add },
+      { className: 'stack spaced', onsubmit: add, oninput: keepDraft },
       grid(
         fieldsList.map(([key, label, hint]) =>
           labelled(label, card[key], hint ? el('small', { textContent: hint }) : null),
@@ -402,6 +417,7 @@ function cardsGroup(data, profile, save) {
 export async function renderPasswords({ state, refresh }) {
   const data = await passwords.read();
   stored = structuredClone(data);
+  applyTyped(data, typed);
   const settings = await store.getSettings();
   const save = async (fn) => {
     await passwords.update(fn);

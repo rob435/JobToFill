@@ -70,6 +70,8 @@
         </div>
 
         <div class="ashby-field-entry"><fieldset style="border: 0"><label class="_heading _required ashby-application-form-question-title" for="consent-none">Data Consent</label><div class="_description"><p>Do you agree to allow Hartwell to contact you about job opportunities for up to 1 year?</p></div><div class="_option"><input type="radio" id="dc-0" name="dc" /><label for="dc-0">I agree</label></div><div class="_option"><input type="radio" id="dc-1" name="dc" /><label for="dc-1">No, I do not agree</label></div></fieldset></div>
+        <!-- Access Capital: a label tied to nothing three boxes up, and an upload that takes its time -->
+        <div class="candidature-field"><label class="candidature-label">CV <span class="required">*</span> <span class="text-xs">(PDF)</span></label><div class="candidature-upload-wrapper"><div class="bnbc-ajax-file-widget"><div class="bnbc-ajax-file-button-replace"><label class="bnbc-ajax-file-button-replace-label"><input type="file" id="cv-slow" /></label></div><ul id="slow-list"></ul></div> <span class="candidature-upload-status" id="slow-status"></span></div></div>
         <div class="tally-block" id="refused"><h3 id="label_up">Upload your resume</h3><div class="drop" style="border: 1px dashed; padding: 12px; width: 300px"><input type="file" id="cv-tally" aria-labelledby="label_up" /><div>Cliquez pour choisir un fichier</div></div></div>
 
         <!-- Trakstar: bootstrap-datepicker on a plain box -->
@@ -116,6 +118,23 @@
 
       // Tally's upload, whose server can't be reached: it lets go of the file and says so in the form's language.
       $('#lever-cv').addEventListener('change', (e) => ($('.filename').textContent = e.target.files[0]?.name || ''));
+      window.given = 0;
+      // (jQuery File Upload puts a fresh box in the place of the one it took the file from.)
+      document.addEventListener('change', (e) => {
+        if (e.target.id !== 'cv-slow') return;
+        const slow = e.target;
+        const [file] = slow.files;
+        if (!file) return;
+        window.given++;
+        const fresh = slow.cloneNode();
+        fresh.value = '';
+        slow.replaceWith(fresh);
+        $('#slow-status').textContent = 'Uploading…';
+        setTimeout(() => {
+          $('#slow-list').innerHTML = `<li>${file.name}</li>`;
+          $('#slow-status').textContent = '✓ File uploaded successfully';
+        }, 5000);
+      });
       const drop = $('#cv-tally');
       drop.addEventListener('change', () => {
         if (!drop.files.length) return;

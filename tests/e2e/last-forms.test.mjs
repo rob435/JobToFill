@@ -79,6 +79,7 @@ test('a star is read wherever the site writes it, and a question is what the pag
   // Moorepay: its labels are tied to nothing, a column away.
   assert.deepEqual(at('Membership reference').slice(1), [true, 'text']);
   assert.deepEqual(at('Address 2').slice(1), [true, 'text']);
+  assert.deepEqual(at('CV'), ['CV', true, 'file']);
 });
 
 test('a calendar is shut behind the date, and one that reads it its own way is given a way it keeps', async () => {
@@ -133,4 +134,10 @@ test('hearing from them about jobs is an opt-in, though it is headed “Data Con
 
 test('an upload the page let go of is said in the page’s own words, whatever its language', () => {
   assert.match(run.left.find((x) => x.question === 'Upload your resume').why, /n'avons pas pu joindre le serveur/);
+});
+
+test('an upload that takes its time is waited for, and given its file once', async () => {
+  assert.equal(await page.evaluate(() => window.given), 1);
+  assert.equal(await page.$eval('#slow-list', (el) => el.textContent), 'ada_cv.pdf');
+  assert.ok(!run.left.some((x) => x.question === 'CV'));
 });

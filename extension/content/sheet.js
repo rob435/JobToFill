@@ -116,7 +116,7 @@
       const def = type ? JTF.fields.DEFS[type] : null;
       const { question, starred } = asked(field, r);
       const hidden = hides(field, r, question);
-      const files = kind === 'file' ? page.files(field) : [];
+      const files = kind === 'file' ? page.files(field, type) : [];
       const full = kind === 'file' ? files.length > 0 : JTF.fill.hasValue(field);
       const value = full && !hidden && kind !== 'file' ? String(JTF.fill.currentValue(field)).slice(0, VALUE) : '';
       const out = {

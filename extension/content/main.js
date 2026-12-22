@@ -725,7 +725,7 @@
     return box;
   }
 
-  // The uploads documents went into, and which ({ el, type }): some pages clear the box once they have the file.
+  // The uploads documents went into, and which ({ el, type, name }): some pages clear the box once they have the file.
   const sentInto = [];
   /**
    * Was an upload given its document, though its box is empty again: one that reads your CV and clears itself, or is made
@@ -734,6 +734,30 @@
    */
   const tookUp = (field, type) =>
     JTF.fill.timesSent(field.el) > 0 || sentInto.some((u) => u.type === type && !u.el.isConnected);
+
+  /**
+   * The document an upload is still taking: Access Capital's lets go of the file (its box is made anew) and says
+   * “Uploading…” until its server has it. It isn't empty then, and is not to be given its file again. '' for none.
+   */
+  function underWay(field, type) {
+    const given = sentInto.filter((u) => u.el === field.el || (u.type === type && !u.el.isConnected)).pop();
+    return given && /\buploading\b/i.test(uploadBox(field.el).textContent || '') ? given.name : '';
+  }
+
+  const UPLOADS_FOR = 10e3; // how long the check waits for them
+  const waitedFor = new Set();
+  /** Wait for the uploads still under way, once for each file. False when there was none to wait for. */
+  async function uploadsIn({ fields, results }) {
+    const names = () =>
+      fields
+        .map((f, i) => (f.kind === 'file' && f.el.isConnected ? underWay(f, (results[i] || {}).type) : ''))
+        .filter((name) => name && !waitedFor.has(name));
+    const first = names();
+    const until = Date.now() + UPLOADS_FOR;
+    while (names().length && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 200));
+    for (const name of first) waitedFor.add(name);
+    return first.length > 0;
+  }
 
   /** Does an upload's box show this document as taken (by its name, as a drop zone lists what it uploaded)? */
   function shows(text, doc) {
@@ -1637,7 +1661,8 @@
           if (kept) {
             put = renew.includes('file.resume') ? have : renew;
             keep = !renew.includes('file.resume');
-          } else put = renew.filter((t) => askedAnew(t) || !shows(text, docs[t]));
+          } else
+            put = renew.filter((t) => askedAnew(t) || !(shows(text, docs[t]) || underWay(field, t) === docs[t].name));
           if (!put.length) {
             for (const t of have) report.docs[t] = report.docs[t] || 'skipped';
             report.skipped++;
@@ -1662,7 +1687,9 @@
         for (const t of put) report.docs[t] = res.status === 'filled' ? 'filled' : report.docs[t] || res.status;
         if (res.status === 'filled') {
           state.attached.set(el, Object.assign({}, before, ...put.map((t) => ({ [t]: docs[t].name }))));
-          put.forEach((t) => attached.add(t) && ourFiles.add(docs[t].name) && sentInto.push({ el, type: t }));
+          put.forEach(
+            (t) => attached.add(t) && ourFiles.add(docs[t].name) && sentInto.push({ el, type: t, name: docs[t].name }),
+          );
           report.filled++;
           uploaded = true;
           noteFilledHighlight(res.target || el);
@@ -1860,7 +1887,7 @@
           field.kind === 'file' &&
           v.document &&
           !askedAnew(r.type) &&
-          shows(uploadBox(field.el).textContent || '', v.document)
+          (shows(uploadBox(field.el).textContent || '', v.document) || underWay(field, r.type) === v.document.name)
         ) {
           report.docs[r.type] = report.docs[r.type] || 'skipped';
           report.skipped++;
@@ -1931,7 +1958,7 @@
           if (field.kind === 'file') {
             uploaded = true;
             attached.add(r.type);
-            sentInto.push({ el: field.el, type: r.type });
+            sentInto.push({ el: field.el, type: r.type, name: v.document ? v.document.name : '' });
             if (joined && v.document.joined) report.docs['file.coverLetter'] = 'filled';
             else if (joined) {
               notes.push('An upload here asks for your CV and cover letter in one file: only your CV is in it.');
@@ -3684,7 +3711,8 @@
     await keeper.restore();
     JTF.fill.clearOff();
     const rest = [];
-    const found = await scanUnveiled(profile, rest);
+    let found = await scanUnveiled(profile, rest);
+    if (await uploadsIn(found)) found = await scanUnveiled(profile, (rest.splice(0), rest));
     const { fields, results, context } = found;
     context.jobLocation = jobLocation(payload);
     // Only a job application's questions go to the AI (never a checkout's or a sign-up page's), as with a fill's.
@@ -3706,6 +3734,7 @@
         const box = field.kind === 'file' ? uploadBox(field.el) : null;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
         const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
+        const sending = empty && !!box && !!underWay(field, type);
         // (A hidden one emptied after its document went in took it, though it may not say so by name: only what the page
         // says of it counts then.)
         // (A star alone on “Address 2”, as Moorepay's form has on every label, asks nothing of an address with one line.)
@@ -3796,8 +3825,8 @@
         } else if (field.kind === 'file' || (def && def.file)) {
           // "Upload failed. Please try again." (Pinpoint): once more, then it is said.
           const unsent = empty && !!message && JTF.fill.timesSent(field.el) >= 2;
-          item.fix = empty && def && !unsent ? 'fill' : 'yours';
-          item.why = !empty ? 'upload' : unsent ? 'unsent' : def ? '' : 'attach';
+          item.fix = empty && def && !unsent && !sending ? 'fill' : 'yours';
+          item.why = !empty ? 'upload' : sending ? 'sending' : unsent ? 'unsent' : def ? '' : 'attach';
         } else if (def && def.secret) {
           item.why = 'secret';
         } else {
@@ -4480,13 +4509,14 @@
   }
 
   /** The names of the files an upload shows: its own, else those its box lists once the page has taken them. */
-  function shownFiles(field) {
+  function shownFiles(field, type) {
     const own = Array.from(field.el.files || [], (f) => f.name);
     if (own.length) return own;
     const text = uploadBox(field.el).textContent || '';
     const known = [...ourFiles, ...yourFiles].filter((n) => U.normalize(text).includes(U.normalize(n)));
     const listed = text.match(/[^\s/\\][^/\\\n]{0,80}?\.(?:pdf|docx?|rtf|odt|txt|pages)\b/i);
-    return known.length ? known : listed && FILE_NAME.test(text) ? [listed[0].trim()] : [];
+    if (known.length) return known;
+    return [listed && FILE_NAME.test(text) ? listed[0].trim() : underWay(field, type)].filter(Boolean);
   }
 
   /**
