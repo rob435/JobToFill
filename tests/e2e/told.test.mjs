@@ -361,6 +361,28 @@ test('an outline is whole: round an upload’s drop zone, a tick box under its w
   });
 });
 
+test('a question the page emptied goes by the name it has in the rest of the popup (D.A. Davidson)', async () => {
+  await withProfile({}, async () => {
+    const page = await h.open('outlines.html');
+    await fill(page);
+    const licensed =
+      'Are you presently licensed in the insurance or securities industry? If so, are the disclosures on your Form U-4 up to date?';
+    const run = await h.bg(
+      async ([id, question]) => {
+        const { handlers, runStatus } = globalThis.JTFBackground;
+        await handlers['jtf:emptied']({ fields: [{ question, why: 'emptied' }] }, { tab: { id } });
+        return runStatus(id);
+      },
+      [await h.tabId(page), licensed],
+    );
+    assert.ok(
+      left(run)['Are you presently licensed in the insurance or securities industry?…'],
+      JSON.stringify(run.left),
+    );
+    await page.close();
+  });
+});
+
 test('a list that takes several gets one where the page asks for one (Tudor Group)', async () => {
   // "London, United Kingdom" and "New York, NY" went in over "Choose one of our office locations."
   await withProfile({ job: { ...PROFILE.job, locations: 'London, New York' } }, async () => {

@@ -107,11 +107,13 @@
     return !!n && (GENERIC_ARIA.test(n) || TEXT_PROMPT.test(n));
   };
   // A drop zone's instructions ("Click to upload or drag and drop here", "PDF, max 5MB") say nothing about
-  // what the upload is for: the label is further out.
+  // what the upload is for: the label is further out. (Nor do "Datei hierher ziehen oder auswählen", "Cliquez pour télécharger".)
   const UPLOAD_WORDS = new Set(
-    'click tap here to or and upload uploads attach browse choose select add drag drop your a an the files file document documents max maximum size mb kb limit up of pdf doc docx txt rtf odt html htm jpg jpeg png accepted allowed permitted format formats type types extension extensions supported only either less than under input no selected chosen from device computer desktop untitled field options option input this is required'.split(
-      ' ',
-    ),
+    (
+      'click tap here to or and upload uploads attach browse choose select add drag drop your a an the files file document documents max maximum size mb kb limit up of pdf doc docx txt rtf odt html htm jpg jpeg png accepted allowed permitted format formats type types extension extensions supported only either less than under input no selected chosen from device computer desktop untitled field options option input this is required ' +
+      'datei dateien dokument dokumente hier hierher ziehen ablegen hochladen auswahlen wahlen klicken durchsuchen zum per oder und max ' +
+      'fichier fichiers cliquez cliquer glissez deposez deposer telecharger televerser choisir choisissez selectionner parcourir importer pour ou et ici un le les votre vos'
+    ).split(' '),
   );
   // What files an upload takes, said after its name and nothing after that: Pinpoint's "Résumé / CV Accepted file formats
   // are .pdf and .docx", "Resume (MAX SIZE: 10MB)".
@@ -132,13 +134,15 @@
   // Its tile's own words after what it is for: Workable's "Resume Choose file", then "Resume Replace file" once it holds
   // one, FilePond's "…support your application. Drag & drop a file or press Enter to browse" (Volcore).
   const TILE_VERB =
-    /(?:^|\s)(?=(?:Browse|Change|Choose|Click|Delete|Drag|Drop|Remove|Replace|Select|Upload|Attach)\b)/g;
+    /(?:^|\s)(?=(?:Browse|Change|Choose|Click|Delete|Drag|Drop|Remove|Replace|Select|Upload|Attach|Datei(?:en)?|Klicken|Choisir|Cliquez|Glissez)\b)/g;
   const TILE_WORDS = /\b(press|enter|replace|change|remove|delete|another|in total)\b/gi;
   const tileSays = (t) => isUploadBoilerplate(t.replace(TILE_WORDS, ' '));
-  const isTile = (t) => /\b(files?|documents?|browse|here|drop)\b/i.test(t) && tileSays(t);
+  const isTile = (t) =>
+    /\b(files?|documents?|browse|here|drop|datei(en)?|fichiers?|ici|pour)\b/i.test(t) && tileSays(t);
   // Not what it is for: "1. Upload Documents", "(Optional) Upload File", "Other Upload Documents".
   const NO_NAME = /\b(optional|section|step|part|question|application|form|other|additional|further|more|new)\b/gi;
-  const PART_OF_SENTENCE = /(,|\b(please|and|or|to|then|the|an?|your|you|not|also|can|may|must|should|will))$/i;
+  const PART_OF_SENTENCE =
+    /(,|\b(please|and|or|to|then|the|an?|your|you|not|also|can|may|must|should|will|bitte|und|oder|zum|die|ihre?|veuillez|et|ou|pour|votre))$/i;
 
   /** An upload's name without its tile's own words after it; whole when they are all there is, or part of a sentence. */
   function uploadName(t) {
@@ -1423,7 +1427,7 @@
   );
   // …and what a tile says of it, on a line of its own: "Ready" (Arctic Lake).
   const TOOK_IT =
-    /^(ready|done|success|attached|complete|(successfully )?uploaded|upload (complete|successful|finished)|uploaded successfully)[.!]?$/i;
+    /^(ready|done|success|attached|complete|(successfully )?uploaded|upload (complete|successful|finished)|uploaded successfully|hochgeladen|téléchargé|téléversé)[.!]?$/i;
   // …never what a page says to call one: "Please name it Lastname_Firstname_CV.pdf".
   const TO_CALL_IT =
     /https?:|\b(please|must|should|format|example|such as|(first|last|full|your) ?name|(named?|called|titled|labell?ed|saved?) (as|it|in|the|your|like))\b|\be\.g\b/i;

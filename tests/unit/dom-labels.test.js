@@ -638,6 +638,20 @@ test('A second label is the name only when it is one, and a tile’s own words s
     ),
     'Files must be in English Passport scan',
   );
+  // In German and French too: the CV goes in the box under "Lebenslauf", not under "Cliquez pour télécharger".
+  const both =
+    read(`<form><fieldset><legend>Dokumente *</legend><div><h4>Lebenslauf</h4><div><button type="button">Datei
+    hochladen</button><input type="file"></div></div><div><h4>Zeugnisse</h4><div><button type="button">Datei hochladen</button>
+    <input type="file"></div></div></fieldset></form>`);
+  assert.deepEqual(
+    both.map((f) => f.q),
+    ['Lebenslauf', 'Zeugnisse'],
+  );
+  const french = over('<label>CV (PDF) *</label><div><p>Cliquez pour télécharger</p><input type="file"></div>');
+  assert.equal(french, 'CV');
+  const tile = (words) => questions(`<label for="f">${words}</label><input type="file" id="f">`)[0];
+  assert.equal(tile('Anschreiben Datei hierher ziehen oder auswählen'), 'Anschreiben');
+  assert.equal(tile('Bitte Dateien hochladen'), 'Bitte Dateien hochladen');
   // Markup written out: a word in bold keeps the sentence whole, and so do its spaces and ampersands.
   assert.deepEqual(
     questions(`<label for="q">&lt;p&gt;Is your &lt;strong&gt;current pay&lt;/strong&gt;, bonus &amp;amp;&amp;nbsp;benefits
