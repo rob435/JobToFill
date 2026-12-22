@@ -5010,6 +5010,9 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
     jobId: String(ats.jobId || (p.jobIds || [])[0] || ''),
     atsCompany: ats.company || '',
   };
+  // When its form closes, as the posting or Trackr says. (None says nothing: a date known before stays.)
+  const closes = k.closes || (p.posting && p.posting.closes) || '';
+  if (closes) fill.closes = closes;
   const entry = await store.addHistory(fill, { sameTab, trail });
   const made = entry.date === entry.updatedAt;
   await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});

@@ -145,7 +145,9 @@ async function load() {
   const settled = apps.map((a) => T.settle({ ...a }));
   state.apps = settled.filter((a) => !a.old);
   state.old = settled.filter((a) => a.old).sort((a, b) => b.old.at - a.old.at || b.date - a.date);
-  state.closes = J.deadlines(state.apps, J.restore(await store.getShortlist(profile.id)));
+  // The shortlist's deadline, else what the posting or Trackr said as the form was filled.
+  const closes = Object.fromEntries(state.apps.filter((a) => a.closes).map((a) => [a.id, a.closes]));
+  state.closes = { ...closes, ...J.deadlines(state.apps, J.restore(await store.getShortlist(profile.id))) };
   Object.assign(state, { tracker, settings, nylas, tidy });
   await Promise.all([tonight.load(page), records.load(page)]);
 }
