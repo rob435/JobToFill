@@ -1491,3 +1491,20 @@ test('Forms never seen before: what each question asks, not the word it shares w
   const bachelors = 'Do you have a bachelor’s degree in Economics or a related field?';
   assert.notEqual(answer(bachelors, 'select', YN, undefined, p), 'No');
 });
+
+test('Driving licence, marital status and internship length: an older profile gains them empty and keeps the rest', () => {
+  const old = fields.createProfile();
+  for (const [part, key] of [
+    ['job', 'drivingLicence'],
+    ['job', 'internshipLength'],
+    ['eeo', 'maritalStatus'],
+  ])
+    delete old[part][key];
+  Object.assign(old.job, { authorized: 'Yes' });
+  Object.assign(old.eeo, { gender: 'Female' });
+  const now = fields.upgradeProfile(old);
+  assert.deepEqual([now.job.drivingLicence, now.job.internshipLength, now.eeo.maritalStatus], ['', '', '']);
+  assert.deepEqual([now.job.authorized, now.eeo.gender], ['Yes', 'Female']);
+  // Unanswered, they are left for you; marital status never reaches the AI by default.
+  assert.equal(answer('Marital Status', 'combobox', ['Single', 'Married'], undefined, now), 'left');
+});
