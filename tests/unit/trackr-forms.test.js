@@ -2272,7 +2272,7 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   assert.equal(answer('Do you know anyone at First Analysis?', 'radio', YN, {}, known), 'Yes');
   known.compliance.relatives = 'No';
   assert.equal(answer('Do any of your relatives work at First Analysis?', 'radio', YN, {}, known), 'No');
-  // Bridgewater: nothing to elaborate until you have answered; the same words after a question the AI may answer.
+  // Bridgewater: nothing to elaborate until you have answered, nor until the AI has (it is asked again then).
   const elaborate = [
     'If "Yes", please elaborate, including if your organization has any current interface.',
     'textarea',
@@ -2280,7 +2280,7 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   const political =
     'Are you, a relative*, partner, or member of your household: (a) currently employed by, having prior employment history with, and/or having any past or present affiliation with an: asset management firm, broker or dealer; or (b) a senior political leader?';
   assert.deepEqual(page([[political, 'combobox', null], elaborate], p), ['left', 'left']);
-  assert.deepEqual(page([['Have you built a trading strategy?', 'combobox', null], elaborate], p), ['AI', 'AI']);
+  assert.deepEqual(page([['Have you built a trading strategy?', 'combobox', null], elaborate], p), ['AI', 'left']);
   // Softwire's other vacancies.
   assert.equal(
     answer(

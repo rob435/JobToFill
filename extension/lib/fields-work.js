@@ -15,7 +15,9 @@
     countryVal,
     dateVal,
     listVal,
+    listedOr,
     notApplicable,
+    nothingToList,
     numberVal,
     optionTexts,
     otherwiseVal,
@@ -779,6 +781,13 @@
     },
     'job.visa': { label: 'Holds a visa (yes/no)', get: visaHeld },
     'job.permanentRight': { label: 'Can stay permanently', get: permanentRight, derived: true },
+    // "If yes, please explain" after "Will you require sponsorship?": the sentence, for a job where you have no right to
+    // work. What else a Yes could mean (a visa that runs out) your profile's other answers say, not this.
+    'job.sponsorshipDetails': {
+      label: 'Why you need sponsorship',
+      get: (p, ctx) => elsewhere(p, { ...ctx, question: `please explain ${ctx.about || ''}` }, 'sponsorship'),
+      derived: true,
+    },
     'job.visaDetails': { label: 'Visa details', get: visaDetails, derived: true },
     'job.workCountries': {
       label: 'Countries with the right to work',
@@ -898,6 +907,9 @@
         // "Non-compete/Notice period comments" asks for both in one box.
         const nonCompete = String(p.job.nonCompete || '').trim();
         const notice = /\bnotice\b/.test(ctx.question || '') ? String(p.job.noticePeriod || '').trim() : '';
+        // Xantium's "If applicable, please share any Notice Period, Garden Leave, and/or Non-Compete lengths…".
+        const some = [nonCompete, notice].filter((a) => a && !nothingToList(a, ctx));
+        if (!some.length && nonCompete) return listedOr(nonCompete, ctx);
         if (nonCompete && notice && LONG_TEXT.includes(ctx.kind))
           return val(`${nonCompete.replace(/[.\s]+$/, '')}. Notice period: ${notice}`);
         return val(nonCompete || notice);
@@ -1039,7 +1051,11 @@
         return v;
       },
     },
-    'job.otherOffers': simple('Other offers / deadlines', 'job.otherOffers'),
+    'job.otherOffers': {
+      label: 'Other offers / deadlines',
+      path: 'job.otherOffers',
+      get: (p, ctx) => listedOr(p.job.otherOffers, ctx),
+    },
     // "Approximately when do you expect to begin full time employment?": once the degree you are on ends, or from the
     // start date you gave when that is later.
     'job.fullTimeStart': {

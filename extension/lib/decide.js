@@ -54,17 +54,26 @@
   // please specify below", "If you selected 'A friend or relative', please put their full name below".
   const IF_YES =
     /^if (yes|so)\b|^if (you (have )?(answered|selected|said|chose|chosen|ticked|checked)|your answer (is|was)) yes\b/;
-  const IF_NO = /^if (no|not)\b(?! (listed|shown|in the list))/;
+  const IF_NO =
+    /^if (no|not)\b(?! (listed|shown|in the list))|^if (you (have )?(answered|selected|said|chose|chosen|ticked|checked)|your answer (is|was)) no\b/;
   // MS Forms' "Other answer" box (Pharus) is one too.
   const IF_OTHER =
-    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b|^other( please (specify|state|explain|describe))?$|^other (answer|response)$/;
+    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^other( please (specify|state|explain|describe))?$|^other (answer|response)$/;
+  const UNLISTED = /^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b/;
   // Warburg Pincus' "If 'Campus Student Group or Club', please select the organization(s) where you heard of…" too.
+  // All Options' "If you selected 'Campus Event' or 'Student Organization', please specify which one." either of them.
   const IF_PICKED =
-    /^if (you (?:have )?(?:selected|chose|chosen|answered|picked|ticked) )?['"‘“]([^'"’”]{2,80})['"’”]/i;
+    /^if (?:you (?:have )?(?:selected|chose|chosen|answered|picked|ticked) )?((?:(?: or |, ?)?['"‘“][^'"’”]{2,80}['"’”])+)/i;
+  // "If applicable, please enter employee or client name." after a list it speaks of.
+  const IF_APPLIES = /^if (applicable|relevant)\b/;
+  // "Not Related", "Not right now!" and "Prefer not to say" too: none of them is the yes a follow-up asks after.
   const SAID_NO =
-    /^(no|none|n a|not applicable|never|i (do|did|have|am|was) not|i (don t|didn t|haven t|m not|wasn t))\b/;
+    /^(no|none|n a|not|never|i (do|did|have|am|was) not|i (don t|didn t|haven t|m not|wasn t)|(i )?prefer not|(i )?(decline|(d|would) (rather|prefer) not))\b/;
   // Lists, whose answer the page shows as the option picked.
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
+  const LISTS = new Set(['select', 'radio', 'combo', 'combobox']);
+  // Qube's "Please enter N/A if not applicable.", whether or not the box is starred.
+  const SAYS_NA = /\b(write|enter|type|put|input) (n a|not applicable)\b/;
 
   /**
    * A field's life through a fill, spelt out: what the rules' turn can leave it as, and what each allows next.
@@ -291,6 +300,9 @@
       /[a-z]/i.test(F().resolve(r.type, profile, ctx)?.text || '')
     )
       return { action: 'leave' };
+    // A follow-up to an answer you didn't give, or haven't yet, isn't asked of you.
+    if (r.type !== 'na' && r.follows != null && opts.followed != null && conditionFails(desc, r, opts.followed))
+      return { action: 'skip' };
     // "If yes, please specify your citizenship": plain once the list before it says Yes.
     if (r.ifYes) {
       if (!/^yes\b/.test(U.normalize(opts.followed))) return { action: 'skip' };
@@ -366,21 +378,25 @@
   /**
    * Does a follow-up's condition fail on what the list before it holds (`before`: its answer as the page shows it, ''
    * for none, null when the field before is no list)? "If yes, please give details" after a "No" is no question for the
-   * AI. Nothing chosen says nothing.
+   * AI, nor after a question nobody has answered yet: DV Trading's "If yes, select your most recent proprietary trading
+   * firm experience" under a list left for you got a job at Jane Street. Once that is answered, it is asked again.
    */
   function conditionFails(desc, r, before) {
-    const said = U.normalize(before || '');
-    if (!said) return false;
+    if (before == null) return false;
+    const said = U.normalize(before);
     const asked = M().questionText(desc);
     const q = U.normalize(asked);
-    // The plan's "Please specify" box for its list, and its box for an answer the list lacks: only once the list is
-    // on "Other".
-    if (r && (r.part === 'specify' || r.unlisted)) return !OTHER_CHOSEN.test(said);
-    if (IF_YES.test(q)) return SAID_NO.test(said);
-    if (IF_NO.test(q)) return /^yes\b/.test(said);
-    if (IF_OTHER.test(q)) return !OTHER_CHOSEN.test(said);
+    if (r && r.onlyAfter) return !r.onlyAfter.includes(said);
+    // The plan's box for an answer the list lacks, for which a list that took nothing hasn't got it.
+    if ((r && r.unlisted) || UNLISTED.test(q)) return !!said && !OTHER_CHOSEN.test(said);
+    // …and its "Please specify" box: only once the list is on "Other".
+    if ((r && r.part === 'specify') || IF_OTHER.test(q)) return !OTHER_CHOSEN.test(said);
+    if (IF_YES.test(q)) return !said || SAID_NO.test(said);
+    if (IF_NO.test(q)) return !said || /^yes\b/.test(said);
+    if (IF_APPLIES.test(q)) return !!r && r.follows != null && (!said || SAID_NO.test(said));
     const picked = String(asked).trim().match(IF_PICKED);
-    return !!picked && !said.includes(U.normalize(picked[2]));
+    const named = picked ? [...picked[1].matchAll(/['"‘“]([^'"’”]+)['"’”]/g)].map((m) => U.normalize(m[1])) : [];
+    return named.length > 0 && !named.some((n) => said.includes(n));
   }
 
   /** What the list before a field holds, as conditionFails() takes it: null when the field before is no list. */
@@ -393,17 +409,20 @@
    * What a starred box about a case that isn't yours takes, as anyone would type it: "N/A". Capula's "If you have selected
    * 'Other' from the options in the question above, please enter your school below" after a list that had your school, and
    * its "If you were referred by a Capula employee, please give their name below" when you heard elsewhere; a "If yes,
-   * please give details" after a No. Null where it may apply, or where the page doesn't insist. `before`: as
-   * conditionFails() takes it.
+   * please give details" after a No. A list's own "N/A" too (All Options' campus events). Null where it may apply, or where
+   * the page neither insists nor says to write it ("Please enter N/A if not applicable"). `before`: as conditionFails()
+   * takes it; a list nobody has answered yet says nothing of what applies.
    */
   function spare(desc, r, before, profile, context) {
-    if (!desc.required || !['text', 'textarea'].includes(desc.kind)) return null;
-    if (desc.inputType && !/^(text|textarea)$/.test(desc.inputType)) return null;
+    const ctx = contextOf(desc, r || {}, context);
+    const box = ['text', 'textarea'].includes(desc.kind);
+    const says = box && r?.follows != null && SAYS_NA.test(`${ctx.question} ${ctx.help}`);
+    if (!desc.required && !says) return null;
+    if (box ? desc.inputType && !/^(text|textarea)$/.test(desc.inputType) : !LISTS.has(desc.kind)) return null;
     if (desc.maxLength > 0 && desc.maxLength < 3) return null;
-    const unreferred =
-      !!r && r.type === 'job.referrer' && F().leftEmpty(r.type, profile || {}, contextOf(desc, r, context));
-    if (!unreferred && (before == null || !conditionFails(desc, r, before))) return null;
-    return F().val('N/A', { otherwise: true, canonical: null });
+    const unreferred = !!r && r.type === 'job.referrer' && F().leftEmpty(r.type, profile || {}, ctx);
+    if (!unreferred && (!before || !conditionFails(desc, r, before))) return null;
+    return box ? F().val('N/A', { otherwise: true, canonical: null }) : F().notApplicable(ctx);
   }
 
   /** Does `allow` (settings.aiSensitive) let the AI answer a field of this type the rules left empty? */
@@ -473,6 +492,10 @@
       // A date of birth in one box: its day, month and year boxes apart are no question to ask on their own.
       const allowed = allows(allow, r.type) && !(r.type === 'dob' && r.part);
       if (!def || def.consent || def.secret || def.file) return null;
+      // DV Trading's "If applicable, which US state do you reside in?" over the fifty, for someone in London: nothing to
+      // pick, whatever the list offers.
+      if (!allowed && r.type === 'address.state' && F().leftEmpty(r.type, profile, contextOf(desc, r, context)))
+        return null;
       // A list the rules took for a contact detail, none of whose options is it (Lloyds' "Do you have four or more
       // County Court Judgements…?" read as a county, over Yes and No): they misread it, and it is the AI's as a
       // question nobody recognised, without their guess.
@@ -669,7 +692,7 @@
       const on = conditionOn(r, i);
       const before = on >= 0 && out[on] ? beforeOf(descs[on], out[on].text) : null;
       const na = !['fill', 'upload'].includes(entry.action) && spare(desc, r, before, profile, ctx);
-      if (na) Object.assign(entry, { action: 'fill', text: na.text });
+      if (na) Object.assign(entry, { action: 'fill' }, shown(desc, na));
       // What a fill leaves empty goes to the AI, when it may.
       if (!['fill', 'upload'].includes(entry.action)) {
         const prev = i > 0 && results[i - 1] ? results[i - 1].type : null;

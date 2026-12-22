@@ -1,0 +1,252 @@
+'use strict';
+// What reading every form of a live Trackr run found the rules getting wrong: each form's own questions, in its order,
+// and what one student's profile puts in each: the option or value, "AI" for one the AI may answer, "left" for one that
+// is the person's.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { load, desc, opts } = require('./helpers');
+
+const { fields, decide } = load();
+for (const f of ['ai', 'letter', 'answers']) require('../../extension/lib/' + f + '.js');
+const { answers } = globalThis.JTF;
+
+const TODAY = new Date(2026, 11, 22);
+const YN = ['Yes', 'No'];
+
+/** A British student at UCL until June 2027, one internship behind him, treasurer of a society, his A-levels done. */
+function student(change) {
+  const p = fields.createProfile('Student');
+  Object.assign(p.personal, { firstName: 'Alex', lastName: 'Morgan', preferredName: 'Alex', nationality: 'British' });
+  Object.assign(p.contact, { email: 'alex.morgan@example.com', schoolEmail: 'alex.morgan.24@students.example.com' });
+  Object.assign(p.contact, { phoneCountryCode: '+44', phone: '7700 900123' });
+  Object.assign(p.address, { line1: '12 Gower Street', city: 'London', state: 'Greater London' });
+  Object.assign(p.address, { postalCode: 'WC1E 6BT', country: 'United Kingdom' });
+  p.links.github = 'https://github.com/alexmorgan-example';
+  const uk = { location: 'London, UK' };
+  p.education = [
+    { school: 'University College London', degree: 'BSc', field: 'Economics', gpa: '2:1', ...uk },
+    {
+      school: 'Highbury Grove School',
+      degree: 'A-levels',
+      field: 'Mathematics, Further Mathematics, Economics',
+      ...uk,
+    },
+  ];
+  Object.assign(p.education[0], { startDate: '2024-09', endDate: '2027-06' });
+  Object.assign(p.education[1], { gpa: 'A*A*A', startDate: '2017-09', endDate: '2023-07' });
+  p.experience = [
+    { company: 'Finch & Partners', title: 'Summer Analyst Intern', startDate: '2025-07', endDate: '2025-08' },
+    { company: 'UCL Economics & Finance Society', title: 'Treasurer', startDate: '2025-09', current: true },
+  ];
+  p.skills = 'Python, Excel, SQL';
+  Object.assign(p.job, { authorized: 'Yes', sponsorship: 'No', startDate: '2027-06-28', referralSource: 'Trackr' });
+  Object.assign(p.job, { locations: 'London, New York', relocate: 'Yes', onsite: 'Yes', noticePeriod: 'None' });
+  Object.assign(p.job, { nonCompete: 'No', otherOffers: 'No', clearanceEligible: 'Yes', adjustments: 'No' });
+  for (const k of ['previouslyEmployed', 'previouslyApplied', 'relatives', 'criminal']) p.compliance[k] = 'No';
+  if (change) change(p);
+  return p;
+}
+
+/**
+ * What a form of these questions gets, one [question, kind, options, extra] each (`extra`: the field's other signals, and
+ * `required`). `place`: where the job is.
+ */
+function form(rows, { place = '', p = student(), ...context } = {}) {
+  const descs = rows.map(([question, kind = 'text', options = null, { required, ...signals } = {}]) =>
+    desc({ question, ...signals }, { kind, required, options: options ? opts(...options) : null }),
+  );
+  return decide
+    .page(descs, p, {
+      docs: { 'file.resume': true },
+      context: { today: TODAY, jobContext: true, jobLocation: place, ...context },
+      withheld: (item) => answers.withheld(item, ''),
+    })
+    .map((e, i) => {
+      if (e.picked && e.picked.length) return e.picked.map((k) => rows[i][2][k]).join('; ');
+      if (e.action === 'fill' && !(rows[i][2] || []).length) return e.text;
+      return e.ai && !e.withheld ? 'AI' : 'left';
+    });
+}
+/** What the last question of a form gets. */
+const last = (rows, opts) => form(rows, opts).at(-1);
+/** What one question gets on its own. */
+const alone = (question, kind, options, extra, opts) => last([[question, kind, options, extra]], opts);
+
+const ENTRY = [['School'], ['Degree'], ['Discipline']];
+const DATED = [...ENTRY, ['End date month', 'select', ['June', 'July']], ['End date year', 'number']];
+/** An education section of two entries, one after the other, then `rows`. */
+const after = (entry, ...rows) =>
+  [...entry, ...entry].map((r) => [r[0], r[1], r[2], { section: 'Education' }]).concat(rows);
+
+test('A graduation question after two education entries is about the degree, not the school before it', () => {
+  const Optiver = ['Before April 2025', 'April 2025 - Dec 2026', 'Jan 2027 - Aug 2027', 'Sept 2027 - Feb 2028'];
+  const cases = [
+    [
+      'Please re-confirm your expected university graduation time frame with the ability to work full time, including any anticipated, but not yet commenced studies.',
+      Optiver,
+      'Jan 2027 - Aug 2027',
+    ],
+    // Battery's: five words, straight under Greenhouse's second entry.
+    [
+      'When is your expected graduation?',
+      ['Spring 2026 (January - July)', 'Fall 2026 (August - December)', 'Spring 2027 (January - July)'],
+      'Spring 2027 (January - July)',
+    ],
+    [
+      'What is your expected graduation date? Please select the date you will complete your final degree.',
+      ['Before December 2026', 'Spring 2027 (January to May 2027)', 'Summer 2027 (June to August 2027)'],
+      'Summer 2027 (June to August 2027)',
+    ],
+    ['Graduation Date', ['Fall 2026 - Spring 2027', 'Fall 2027 - Spring 2028'], 'Fall 2026 - Spring 2027'],
+    ['What is your graduation year?', ['2026', '2027', '2028'], '2027'],
+    [
+      'When is your anticipated graduation date - please select a Graduation Date range',
+      Optiver,
+      'Jan 2027 - Aug 2027',
+    ],
+    ['Please confirm when you will complete your university studies.', null, 'June 2027'],
+    ['When do you expect to graduate?', null, 'June 2027'],
+    ['Your graduation month and year', null, 'June 2027'],
+  ];
+  for (const entry of [ENTRY, DATED])
+    for (const [question, options, want] of cases)
+      assert.equal(last(after(entry, [question, options ? 'select' : 'text', options])), want, question);
+});
+
+test('An education entry’s own end boxes stay that entry’s', () => {
+  for (const label of ['Graduation date', 'When did you graduate?', 'Your graduation date', 'End date']) {
+    const got = form(after([['School'], ['Degree'], [label]]));
+    assert.match(got[2], /2027/, label);
+    assert.match(got[5], /2023/, label);
+  }
+  // A degree still going hides its own end: the box the second entry shows is the second entry's.
+  const start = (n) => [['School'], ['Start date'], ...(n ? [['End date']] : [])];
+  assert.equal(last([...start(0), ...start(1)].map((r) => [r[0], 'text', null, { section: 'Education' }])), '07/2023');
+});
+
+test('A follow-up waits for the question it hangs on, and is nobody’s when that rules it out', () => {
+  const firms = ['Jane Street', 'Citadel Securities', 'DRW', 'Other'];
+  // DV Trading: the experience question is left for the person, so nothing under it is the AI's.
+  assert.deepEqual(
+    form([
+      ['Do you have relevant internship experience at a proprietary trading firm?', 'combobox', YN],
+      ['If yes, select your most recent proprietary trading firm experience', 'combobox', firms],
+      ['If other, please specify'],
+    ]),
+    ['left', 'left', 'left'],
+  );
+  // Five Rings.
+  const further =
+    'Are you considering or committed to pursuing further education immediately after completing your current academic studies?';
+  const degrees = ['Bachelor’s', 'Master’s', 'PhD or Doctorate', 'Other'];
+  const plan = ['If so, please specify the type of degree you plan to pursue.', 'combobox', degrees];
+  assert.deepEqual(form([[further, 'combobox', YN], plan]), ['left', 'left']);
+  // William Blair: "Not Related" is no yes.
+  const related = ['Are you related to a William Blair employee or client?', 'combobox'];
+  const name = ['If applicable, please enter employee or client name.'];
+  assert.deepEqual(form([[...related, ['Related to an Employee', 'Related to a Client', 'Not Related']], name]), [
+    'Not Related',
+    'left',
+  ]);
+  // Optiver: no other offer, so no timeline; the box hangs on the first question, past the follow-up between.
+  const offers = 'Do you have any other offers we should be aware of as we process your application?';
+  const timelines = 'If applicable, please share any relevant details, including any timelines you are working to';
+  const optiver = [
+    [offers, 'combobox', YN],
+    ['If yes, please select the firm your offer is from', 'combobox', firms],
+  ];
+  assert.deepEqual(form([...optiver, [timelines, 'textarea']]), ['No', 'left', 'left']);
+  const offered = student((p) => (p.job.otherOffers = 'Yes'));
+  assert.deepEqual(form([...optiver, [timelines, 'textarea']], { p: offered }), ['Yes', 'AI', 'AI']);
+  // Solomon Partners: the last box is about the agreement, not the statement you confirm.
+  const details = ['If yes, please give the details'];
+  assert.deepEqual(
+    form([
+      ['Are you currently subject to a confidentiality agreement?', 'combobox', YN],
+      details,
+      ['Confirm you understand that falsifying information on an employment application is grounds for dismissal', 'combobox', YN], // prettier-ignore
+      details,
+    ]),
+    ['No', 'left', 'left', 'left'],
+  );
+  // Akuna, PDT and Xantium ask for a list of what you may not have: "No" is nothing to list.
+  const lists = [
+    'If you have upcoming deadlines, please indicate which company and when the deadline is',
+    'If you have any time constraints or competing offer deadlines, please list them here.',
+    'If applicable, please share any Notice Period, Garden Leave, and/or Non-Compete lengths that you may have with your current employer.',
+  ];
+  for (const q of lists) {
+    assert.equal(alone(q), 'left', q);
+    assert.equal(alone(q, 'text', null, { required: true }), 'None', q);
+  }
+  const bound = student((p) => Object.assign(p.job, { noticePeriod: '1 month', otherOffers: 'Acme, by 1 February' }));
+  assert.match(alone(lists[2], 'text', null, {}, { p: bound }), /1 month/);
+  assert.equal(alone(lists[0], 'text', null, {}, { p: bound }), 'Acme, by 1 February');
+});
+
+test('“If applicable” on its own is no condition on whatever list happens to stand before it', () => {
+  const smoker = ['Do you need a parking space?', 'combobox', YN];
+  assert.equal(last([smoker, ['If applicable, tell us about your published research.', 'textarea']]), 'AI');
+  assert.equal(last([smoker, ['If yes, tell us about your published research.', 'textarea']]), 'left');
+});
+
+test('A follow-up the parent does call for is the profile’s to answer', () => {
+  const US = 'I don’t have the right to work in the United States and would need visa sponsorship.';
+  const sponsor = (q) => [q, 'combobox', YN];
+  const norwest = sponsor('Will you now, or in the future, require Norwest to sponsor an employment visa?');
+  const usa = { place: 'New York, NY' };
+  assert.equal(last([norwest, ['If yes, please explain']], usa), US);
+  // ATLAS SP names the country in the question above, and asks twice.
+  const atlas = sponsor(
+    'Do you now or in the future require visa sponsorship to continue working in the United States?',
+  );
+  const visa = ['If yes, please provide your current visa type and expiration date'];
+  assert.deepEqual(form([atlas, ['If yes, please explain'], visa]), ['Yes', US, US]);
+  assert.deepEqual(form([norwest, ['If yes, please explain'], visa], { place: 'London, UK' }), ['No', 'left', 'left']);
+  // Someone on a visa here says more than the profile knows.
+  const sponsored = student((p) => Object.assign(p.job, { sponsorship: 'Yes', workCountries: 'United Kingdom' }));
+  assert.equal(last([norwest, ['If yes, please explain']], { place: 'London, UK', p: sponsored }), 'AI');
+
+  // GP Bullhound, DRW: the name of the source its list called "other".
+  const heard = (...options) => ['How did you hear about us?', 'combobox', options];
+  assert.equal(last([heard('LinkedIn', 'other'), ['Enter the name', 'text', null, { required: true }]]), 'Trackr');
+  const drw = ['Please provide additional detail if appropriate.'];
+  assert.equal(last([heard('LinkedIn', 'Job Board - Other'), drw]), 'Trackr');
+  assert.equal(last([heard('LinkedIn', 'Job Board'), drw]), 'left', 'the list had it');
+  assert.equal(last([['First name'], ['Enter the name of your school']]), 'University College London');
+});
+
+test('A question about one answer of the source list is asked of those who gave it', () => {
+  const qube = [
+    'How did you hear about this role?',
+    'combobox',
+    ['Online job board', 'I attended a QRT campus event', 'LinkedIn'],
+  ];
+  const event = 'Which QRT campus event did you attend? Please specify which university and the name of the event.';
+  assert.equal(last([qube, [`${event} Please enter N/A if not applicable.`]]), 'N/A');
+  assert.equal(last([qube, [event]]), 'left');
+  const went = student((p) => (p.job.referralSource = 'I attended a QRT campus event'));
+  assert.equal(last([qube, [event]], { p: went }), 'AI');
+  // Hypersonica.
+  const van = ['How did you hear about us?', 'combobox', ['Company branded vehicle', 'LinkedIn', 'Other']];
+  assert.equal(last([van, ['Where did you see our branded vehicle?']]), 'left');
+  // All Options: its list has an "N/A" of its own.
+  const all = ['How did you hear about us?', 'radio', ['Job board', 'Campus Event', 'Student Organization']];
+  const which = [
+    "If you selected 'Campus Event' or 'Student Organization', please specify which one.",
+    'radio',
+    ['Traders @ Michigan', 'NUFT', 'N/A'],
+  ];
+  assert.equal(last([all, [...which, { required: true }]]), 'N/A');
+  const fair = student((p) => (p.job.referralSource = 'Student Organization'));
+  assert.notEqual(last([all, [...which, { required: true }]], { p: fair }), 'N/A', 'the second it names counts too');
+});
+
+test('A US state is nobody’s to pick for someone who lives in London', () => {
+  const states = ['Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'New York', 'Texas'];
+  assert.equal(alone('If applicable, which US state do you reside in?', 'combobox', states), 'left');
+  assert.equal(alone('State', 'select', states), 'left');
+  assert.equal(alone('State', 'select', [...states, 'Outside the US']), 'Outside the US');
+  const texan = student((p) => Object.assign(p.address, { city: 'Austin', state: 'TX', country: 'United States' }));
+  assert.equal(alone('Which US state do you reside in?', 'combobox', states, {}, { p: texan }), 'Texas');
+});

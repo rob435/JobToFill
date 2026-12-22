@@ -1425,7 +1425,7 @@
     // A school name cannot establish accreditation and a model cannot make plans for the applicant.
     if (type === 'edu.returnToStudy' || type === 'edu.furtherEducation') return true;
     // DV Trading's "If applicable, which US state do you reside in?" for someone in London: never the AI's to pick one.
-    if (type === 'address.state' && P.US_STATE_ASKED.test(q)) {
+    if (type === 'address.state' && (P.US_STATE_ASKED.test(q) || P.usStates(ctx || {}))) {
       const home = JTF.geo.findCountry(p.address && p.address.country);
       return !!home && home[0] !== 'US';
     }
@@ -1438,6 +1438,8 @@
       return true;
     if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
       return !U.isBlank(p.job && p.job.over18);
+    // Akuna's "If you have upcoming deadlines, please indicate which company…" when you have none.
+    if (type === 'job.otherOffers' || type === 'job.nonCompete') return P.nothingToList(p.job[type.slice(4)], ctx);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
     if (type === 'edu.testScores' || type === 'name.legalIfDifferent') return true;
     if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;

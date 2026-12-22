@@ -361,17 +361,32 @@
     const asked = P.eduLevelOf(ctx.question || '');
     const na =
       CHOICE.includes(ctx.kind) &&
-      optionTexts(ctx).find((t) => {
-        const n = U.normalize(t);
-        const level = P.eduLevelOf(n);
-        return (
-          NA_OPTION.test(n) &&
-          !/\b(complete|completed|graduated|achieved|finished)\b/.test(n) &&
-          (!level || level === asked)
-        );
-      });
+      (ctx.options || [])
+        .map((o) => (o && typeof o === 'object' ? o.text : o))
+        .find((t) => {
+          const n = U.normalize(t);
+          const level = P.eduLevelOf(n);
+          return (
+            NA_OPTION.test(n) &&
+            !/\b(complete|completed|graduated|achieved|finished)\b/.test(n) &&
+            (!level || level === asked)
+          );
+        });
     return na ? val(na, { otherwise: true, canonical: null, candidates: [na] }) : null;
   }
+
+  // Boxes that ask for a list of what you may not have: Akuna's "If you have upcoming deadlines, please indicate which company
+  // and when the deadline is", PDT's "If you have any time constraints or competing offer deadlines…, please list them
+  // here.", Xantium's "If applicable, please share any Notice Period, Garden Leave, and/or Non-Compete lengths…".
+  const LIST_THEM =
+    /^if (you have|there are|any|applicable)\b.*\b(list|indicate|share|specify|provide|give|state|tell us|let us know|include|detail|describe)\b/;
+  const NOTHING = ['no', 'none', 'n a', 'no notice', 'nil', '0'];
+  /** Is your answer to a box that asks for such a list that there is nothing to put in it? */
+  const nothingToList = (answer, ctx) =>
+    LONG_TEXT.includes(ctx.kind) && LIST_THEM.test(ctx.question || '') && NOTHING.includes(U.normalize(answer || ''));
+  /** An answer to such a box: with nothing to list, "None" where the page insists and otherwise empty, never "No". */
+  const listedOr = (answer, ctx) =>
+    !nothingToList(answer, ctx) ? val(answer) : ctx.required ? val('None', { otherwise: true, canonical: null }) : null;
 
   const at = (path, wrap) => (p) => (wrap || val)(U.getPath(p, path));
   const simple = (label, path, wrap) => ({ label, path, get: at(path, wrap) });
@@ -467,7 +482,9 @@
     linkVal,
     listVal,
     namedInProfile,
+    listedOr,
     notApplicable,
+    nothingToList,
     numberVal,
     optionTexts,
     otherwiseVal,

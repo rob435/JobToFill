@@ -925,6 +925,8 @@
         if (home && home[0] !== 'US' && US_STATE_ASKED.test(ctx.question || '') && !usStates(ctx)) return null;
         if (!home || home[0] === 'US' || !usStates(ctx)) return v;
         const other = ['Other', 'N/A', 'Not applicable', 'Outside the US', 'Non-US', 'International'];
+        // Fifty states and nothing else (DV Trading again): none is yours.
+        if (JTF.matcher.matchOption(ctx.options, val('Other', { candidates: other })) < 0) return null;
         if (v) return Object.assign(v, { fallback: other });
         return /\bn ?a\b|\bnot applicable\b|\bother\b/.test(ctx.question || '')
           ? val('Other', { candidates: other })
@@ -1363,6 +1365,7 @@
   Object.assign(P, {
     NAME_OTHER_THAN,
     US_STATE_ASKED,
+    usStates,
     billingResolve,
     cardBrand,
     hasHonorificOptions,

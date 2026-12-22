@@ -1284,6 +1284,26 @@
   // What every entry of an education section asks for or none does (a current degree's lacks its end date).
   const ONCE = /^edu\.(gpa|gpaScale|field|minor)$/;
 
+  /** Whether an entry has had this date already, in whatever boxes it came ("End date month" and "End date year"). */
+  const hadDate = (seen, type, part) =>
+    seen.has(`${type}:${part || ''}`) || (part ? part === 'year' && seen.has(type + ':') : seen.has(type + ':year'));
+
+  /**
+   * Whether a graduation date after an education section is about your degree, never one more box of the last entry:
+   * Battery's "When is your expected graduation?" and Optiver's "Please re-confirm your expected university graduation
+   * time frame…" once that entry has had its end, Insight Partners' "Graduation Date" and Da Vinci's "What is your
+   * graduation year?" after entries that ask for no dates. An entry with a start and no end is one still going, whose
+   * end the form hides: the next one's "End date" is its own.
+   */
+  function graduationAsked(st, r, key, asks) {
+    if (r.type !== 'edu.end' || st.index < 0 || key === st.lead || st.labels.has(asks)) return false;
+    if (hadDate(st.seen, r.type, r.part)) return true;
+    if (st.index === 0 || ![...st.first].every((k) => st.seen.has(k))) return false;
+    return (
+      /\byour?\b/.test(asks) || (/\bgraduat/.test(asks) && ![...st.first].some((k) => /^edu\.(start|current)/.test(k)))
+    );
+  }
+
   function groupOf(type) {
     if (!type) return null;
     if (type.startsWith('edu.') && !NO_ENTRY.has(type)) return 'edu';
@@ -1395,6 +1415,64 @@
     'compliance.government': 'compliance.governmentDetails',
     'compliance.relatives': 'compliance.relativesDetails',
   };
+  // A question that hangs on the answer before it: "If yes, please explain", "If so, please specify the type of degree…",
+  // "If you answered no the above question, are you willing to relocate…", "If other, please specify".
+  const HANGS =
+    /^if (yes|so|no|not|other|applicable|relevant|you (have )?(selected|chose|chosen|answered|picked|ticked|checked|said)|(your|the) answer)\b/;
+  // What a word of a question says of what it is about, next to an "If applicable" or a source it names.
+  const ABOUT_WORD =
+    /^(?!(?:please|which|where|what|when|that|this|with|from|your|have|about|name|there|their|them)$)[a-z]{4,}$/;
+  const aboutWords = (text) =>
+    norm(text)
+      .split(' ')
+      .filter((w) => ABOUT_WORD.test(w));
+
+  /** Does a list ask something answered yes or no? By its options, or by how it asks when its menu is still closed. */
+  const yesOrNo = (d) =>
+    yesNoOptions(d) ||
+    (!(d.options || []).length &&
+      /^(if (yes|so) )?(do|does|did|are|is|were|was|have|has|will|would|can|could|should)\b/.test(
+        norm(questionText(d)),
+      ));
+
+  /**
+   * The list a follow-up hangs on: the nearest before it, past the other follow-ups to the same one (Solomon Partners'
+   * "If yes, please give the details", DV Trading's "If yes, select your most recent proprietary trading firm experience"
+   * then "If yes, …") and past a statement you only agree to; -1 when what is before it is no list. "If other" is the
+   * nearest list's, a follow-up itself or not. "If applicable" says less: only where it speaks of what that list asked, or
+   * of its details.
+   */
+  function hangsOn(descs, results, i) {
+    const q = norm(questionText(descs[i]));
+    const loose = /^if (applicable|relevant)\b/.test(q) && !/\b(details?|specify|explain|elaborate)\b/.test(q);
+    const beside = (d) =>
+      d.formIndex === descs[i].formIndex && norm(d.signals?.section) === norm(descs[i].signals?.section);
+    for (let j = i - 1; j >= Math.max(0, i - 7) && beside(descs[j]); j--) {
+      const asked = norm(questionText(descs[j]));
+      const follows = HANGS.test(asked) || SPECIFY.test(asked);
+      if (results[j]?.type === 'consent') continue;
+      if (LIST_KINDS.includes(descs[j].kind) && (!follows || /^if other\b/.test(q) || yesOrNo(descs[j])))
+        return !loose || aboutWords(asked).some((w) => aboutWords(q).includes(w)) ? j : -1;
+      if (!follows) return -1;
+    }
+    return -1;
+  }
+
+  /**
+   * The options of the source list just before a question that it asks after, when it names them: Qube's "Which QRT
+   * campus event did you attend?" for "I attended a QRT campus event", Hypersonica's "Where did you see our branded
+   * vehicle?" for "Company branded vehicle". Null when it names none. Two words an option has and no other option does.
+   */
+  function sourceAsked(desc, list) {
+    const q = aboutWords(questionText(desc));
+    const options = (list.options || []).map((o) => aboutWords(o.text));
+    const named = options.map((words) => {
+      const own = words.filter((w) => q.includes(w) && options.filter((o) => o.includes(w)).length === 1);
+      return own.length > 1;
+    });
+    const picked = (list.options || []).filter((o, k) => named[k]).map((o) => norm(o.text));
+    return picked.length ? picked : null;
+  }
   const PLACE_TYPES = ['location', 'address.city'];
   // Controls that offer a list (a react-select search box too).
   const LIST_KINDS = ['select', 'radio', 'combo', 'combobox', 'checkboxes'];
@@ -1881,7 +1959,14 @@
       const q = norm(questionText(descs[i]));
       // Carlsquare's "Additional Details (e.g., Referrer's Name/Event)" after "How did you hear…?" is that list's box
       // for the answer it lacks, whatever its example names.
-      const details = /^(additional|more|further|other) (details|information)\b/.test(q);
+      // DRW's "Please provide additional detail if appropriate." too, and GP Bullhound's "Enter the name" of the "other".
+      const details =
+        /^(please )?((provide|give|add|share) )?(any )?(additional|more|further|other) (details?|information)\b/.test(
+          q,
+        ) ||
+        /^(please )?(enter|give|provide|specify|state) (the|its) name( of (the )?(source|site|website|platform|job board|publication|other))?$/.test(
+          q,
+        );
       if (prev < 0 || (r && r.type && !details)) return;
       const at = Math.max(0, i - 2) + prev;
       // Never the box for one named answer ("If you selected 'A friend or relative', please put their full name").
@@ -1905,6 +1990,44 @@
         /^(which one|which|please (select|specify)|specify|source)$/.test(q)
       )
         results[i] = { type: 'job.referralSource', part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
+    });
+
+    // Qube's "Which QRT campus event did you attend?… Please enter N/A if not applicable." and Hypersonica's "Where did you
+    // see our branded vehicle?" after "How did you hear about us?": asked of those who picked that one of its answers, and
+    // never your own university for the one it "…Please specify which university…" of the event.
+    results.forEach((r, i) => {
+      const list = [i - 1, i - 2].find(
+        (j) => results[j]?.type === 'job.referralSource' && LIST_KINDS.includes(descs[j].kind),
+      );
+      if (list == null || /^job\.referr/.test(r?.type) || descs[i].formIndex !== descs[list].formIndex) return;
+      const only =
+        /^(which|where|what|when|who)\b/.test(norm(questionText(descs[i]))) && sourceAsked(descs[i], descs[list]);
+      if (only) results[i] = { ...r, type: null, follows: list, onlyAfter: only };
+    });
+
+    // "If yes, please explain" and "If yes, please provide your visa type and expiration date." after a list about
+    // sponsorship (Norwest, ATLAS SP, DV Trading): why you need it, once that is a Yes.
+    results.forEach((r, i) => {
+      if ((r && r.type) || !TEXT_KINDS.has(descs[i].kind)) return;
+      const q = norm(questionText(descs[i]));
+      if (
+        !/^if (yes|so)\b/.test(q) ||
+        !/^if (yes|so) (please )?(explain|elaborate|specify|(give|provide|share|enter|add) (any |more |further |additional )?(details?|information)|clarify)\b|\b(visa|sponsorship|work (permit|authori[sz]ation)|immigration)\b/.test(
+          q,
+        )
+      )
+        return;
+      const on = hangsOn(descs, results, i);
+      if (on >= 0 && results[on]?.type === 'job.sponsorship')
+        results[i] = {
+          type: 'job.sponsorshipDetails',
+          part: null,
+          about: norm(questionText(descs[on])),
+          score: 1,
+          source: 'follow-up',
+          follows: on,
+          sectionScope: scopes[i],
+        };
     });
 
     // "If Other, Please Specify" right after any other list the profile answers (CTC's "State (If N/A, Select Other)",
@@ -2010,6 +2133,13 @@
           ifNo,
           sectionScope: scopes[i],
         };
+    });
+
+    // Every other follow-up: the list it hangs on, whose answer says whether it is asked of you (decide.conditionFails).
+    results.forEach((r, i) => {
+      if ((r && r.follows != null) || !HANGS.test(norm(questionText(descs[i])))) return;
+      const on = hangsOn(descs, results, i);
+      if (on >= 0) results[i] = Object.assign(r || { type: null }, { follows: on });
     });
 
     // "If you selected a response to the prior question other than "none of the above"…" right after a sanctions
@@ -2136,9 +2266,9 @@
     }
 
     const state = {
-      edu: { index: -1, seen: new Set(), run: new Set() },
-      exp: { index: -1, seen: new Set(), run: new Set() },
-      lang: { index: -1, seen: new Set(), run: new Set() },
+      edu: { index: -1, seen: new Set(), run: new Set(), labels: new Set() },
+      exp: { index: -1, seen: new Set(), run: new Set(), labels: new Set() },
+      lang: { index: -1, seen: new Set(), run: new Set(), labels: new Set() },
     };
     let prev = null;
     let detached = null; // the section of a run of one-off questions, all about the first entry
@@ -2312,6 +2442,7 @@
       // answer the list didn't have, never the next entry. Capgemini's "Please state your exact degree title" after its
       // list of degrees asks for more than the list did, of the same degree.
       const before = results[i - 1];
+      const qNorm = norm(questionText(descs[i]));
       if (
         st.seen.has(key) &&
         before &&
@@ -2335,6 +2466,12 @@
         r.type = null;
         continue;
       }
+      if (detached !== g && graduationAsked(st, r, key, qNorm)) {
+        if (st.index === 0) st.labels.add(qNorm);
+        r.index = 0;
+        prev = g;
+        continue;
+      }
       // "Full degree title" in a box a few fields after the degree's list (Lloyds: type, subject area, then the
       // title) is more of the same degree, wherever it comes in the entry: never the next entry.
       if (
@@ -2356,15 +2493,13 @@
       // it starts the way the first one did and goes on for more than one field.
       // "Please re-confirm the university you currently attend" among the screening questions is about the same
       // entry; a second "School" box starts the next one.
-      const sameLabel =
-        norm(questionText(descs[i])) === st.leadLabel || norm(questionText(descs[i])).split(' ').length <= 3;
+      const sameLabel = qNorm === st.leadLabel || qNorm.split(' ').length <= 3;
       // So is a question of its own after the entries, even one the last entry hasn't had: "What year will you / did
       // you graduate from your most recent study?" among Phenom's screening questions is your degree's, not the school
       // entry's above them.
       // Chicago Trading Co's "What is your expected graduation month?" after Greenhouse's education block (an
       // unrecognised "Alternate Email" between them) asks again what the entry had: still your degree, not a new entry.
       // Lever's "What is your current degree program?" after an earlier degree question also asks about entry 0.
-      const qNorm = norm(questionText(descs[i]));
       const qLen = qNorm.split(' ').length;
       // Tower's "Current University", "Expected Graduation Date" and "Major(s)" after Greenhouse's education block: a
       // "current" the block's own boxes don't say, about what it had.
@@ -2405,10 +2540,11 @@
         st.run = new Set([key]);
         if (st.index === 0) {
           st.lead = key;
-          st.leadLabel = norm(questionText(descs[i]));
+          st.leadLabel = qNorm;
         }
       }
       st.seen.add(key);
+      if (st.index === 0) st.labels.add(qNorm);
       r.index = st.index;
       // One of an entry's boxes (iCIMS's "Did You Graduate?" after its School, Degree and Major), not a question of its
       // own about the section.
