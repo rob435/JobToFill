@@ -115,15 +115,6 @@
       : null;
   }
 
-  /** Is a control nobody can see still drawn (moved off the page, see-through, 1px): put there for a robot to find. */
-  function lurks(el) {
-    if (el.checkVisibility && !el.checkVisibility({ checkVisibilityCSS: true })) return false;
-    // Not a section folded to nothing, which keeps its width and its place in the page: that one opens.
-    const box = dom().clippedBy(el);
-    const placed = box && box.ownerDocument.defaultView.getComputedStyle(box).position;
-    return !box || box.getBoundingClientRect().width < 2 || placed === 'absolute' || placed === 'fixed';
-  }
-
   /** What the site's own controls are for: its cookies, its search, "Show password", its theme, its menu. */
   function siteOwn(el, kind) {
     if (dom().cookieBox(el)) return 'cookies';
@@ -160,7 +151,7 @@
     if (!visible && kind !== 'file') {
       if (TRAP_NAME.test(el.name || el.id || '')) return { as: 'decoy' };
       // A tick nobody can see is a trap when the keyboard skips it too; a box to type in, whenever it is drawn.
-      if (lurks(el) && (TYPED.test(kind || '') || el.getAttribute('tabindex') === '-1')) return { as: 'decoy' };
+      if (dom().lurks(el) && (TYPED.test(kind || '') || el.getAttribute('tabindex') === '-1')) return { as: 'decoy' };
       // A closed menu whose widget nothing names.
       return /^(listbox|tree)$/.test(roleOf(el)) ? { as: 'own', why: 'menu' } : { as: 'hidden' };
     }

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Technology Internship - Application - Acme Capital</title>
+    <style>
+      .fold { max-height: 0; overflow: hidden; }
+      .fold.open { max-height: none; }
+      .shut { display: none; }
+    </style>
+  </head>
+  <body>
+    <!-- A form whose boxes the page can empty at any moment, for what a fill put in and the page, or the person, takes
+         out again. `?late=` empties the person's details so long (ms) after a file goes in, as a site that reads the CV
+         does; the tests call `empty('email', …)` themselves for the rest. `?with=` keeps the parts named (the others
+         are taken out): friday (a choice for the AI), place (a country whose choice fetches the states after `?slow=`
+         ms), study (an entry's boxes, moved to a list by the button `?add=` names, which empties them), notes (a
+         long answer), fold (a section folded to nothing) and shut (one that isn't drawn at all until it is opened). -->
+    <h1>Technology Internship</h1>
+    <section id="job-description">
+      <h2>About the role</h2>
+      <p>
+        Acme Capital is hiring technology interns for its London office. You will build and test Python services that
+        reconcile trades every night, write data quality checks in SQL and explain what broke to the traders and
+        engineers who depend on them.
+      </p>
+      <h2>What we look for</h2>
+      <ul>
+        <li>You are studying for a degree in computer science, mathematics or a related subject.</li>
+        <li>You write clear Python or SQL and test what you write.</li>
+      </ul>
+    </section>
+    <form id="form">
+      <div class="field">
+        <label for="resume">Resume/CV *</label><input id="resume" type="file" name="resume" required />
+      </div>
+      <div class="field"><label for="first_name">First name *</label><input id="first_name" name="first_name" required /></div>
+      <div class="field"><label for="last_name">Last name *</label><input id="last_name" name="last_name" required /></div>
+      <div class="field"><label for="email">Email *</label><input id="email" type="email" name="email" required /></div>
+      <div class="field"><label for="school_email">School email</label><input id="school_email" type="email" name="school_email" /></div>
+      <div class="field"><label for="city">City *</label><input id="city" name="city" required /></div>
+      <fieldset data-part="friday">
+        <legend>Which of these would you rather do on a Friday afternoon?</legend>
+        <label><input type="radio" name="friday" value="1" /> Build a tool</label>
+        <label><input type="radio" name="friday" value="2" id="traders" /> Talk to traders</label>
+        <label><input type="radio" name="friday" value="3" /> Write tests</label>
+      </fieldset>
+      <div data-part="place">
+        <div class="field">
+          <label for="country">Country</label>
+          <select id="country" name="country">
+            <option value="">Select…</option>
+            <option value="GB">United Kingdom</option>
+            <option value="US">United States</option>
+          </select>
+        </div>
+        <div class="field"><label for="state">State</label><select id="state" name="state"></select></div>
+      </div>
+      <fieldset data-part="study">
+        <legend>Education</legend>
+        <ul id="entries"></ul>
+        <div class="field"><label for="school">School or university</label><input id="school" name="school" /></div>
+        <div class="field"><label for="degree">Degree</label><input id="degree" name="degree" /></div>
+        <div class="field"><label for="major">Field of study</label><input id="major" name="major" /></div>
+        <button type="button" id="add">Add</button>
+      </fieldset>
+      <div class="field" data-part="notes">
+        <label for="notes">Anything else you would like us to know?</label><textarea id="notes" name="notes"></textarea>
+      </div>
+      <div data-part="fold">
+        <h2><button type="button" aria-expanded="false" id="open-address">2. Your address</button></h2>
+        <div class="fold" id="address">
+          <div class="field"><label for="line1">Address line 1 *</label><input id="line1" name="address1" required /></div>
+          <div class="field"><label for="town">Town *</label><input id="town" name="town" required /></div>
+          <div class="field"><label for="postcode">Postcode *</label><input id="postcode" name="postcode" required /></div>
+        </div>
+      </div>
+      <div data-part="shut">
+        <h2><button type="button" aria-expanded="false" aria-controls="links" id="open-links">3. Your links</button></h2>
+        <div class="shut" id="links">
+          <div class="field"><label for="linkedin">LinkedIn profile *</label><input id="linkedin" name="linkedin" required /></div>
+          <div class="field"><label for="github">GitHub</label><input id="github" name="github" /></div>
+        </div>
+        <button type="button" aria-expanded="false" aria-controls="referee">Add a referee</button>
+        <div class="shut" id="referee">
+          <div class="field"><label for="ref_name">Referee’s name *</label><input id="ref_name" name="ref_name" /></div>
+        </div>
+      </div>
+    </form>
+    <script>
+const query = new URLSearchParams(location.search);
+const by = (id) => document.getElementById(id);
+const kept = (query.get('with') || '').split(',');
+for (const part of document.querySelectorAll('[data-part]')) if (!kept.includes(part.dataset.part)) part.remove();
+const DETAILS = ['first_name', 'last_name', 'email', 'school_email', 'city'];
+globalThis.emptied = 0;
+globalThis.empty = (...ids) => {
+  for (const id of ids.length ? ids : DETAILS) by(id).value = '';
+  globalThis.emptied++;
+};
+if (query.get('late')) by('resume').addEventListener('change', () => setTimeout(empty, Number(query.get('late'))));
+if (by('country')) {
+  const STATES = { US: ['California', 'New York', 'Texas'], GB: ['Greater London', 'Kent'] };
+  const draw = (country) => {
+    const names = ['Select…', ...(STATES[country] || [])];
+    by('state').replaceChildren(...names.map((n, i) => new Option(n, i ? n : '')));
+  };
+  draw('');
+  by('country').addEventListener('change', () => {
+    draw('');
+    setTimeout(() => draw(by('country').value), Number(query.get('slow') || 500));
+  });
+  // The page draws both lists again, the states as they are before a country is chosen.
+  globalThis.redrawPlace = () => {
+    by('country').selectedIndex = 0;
+    draw('');
+  };
+}
+if (by('add')) {
+  by('add').textContent = query.get('add') || 'Add';
+  by('add').addEventListener('click', () => {
+    const boxes = ['school', 'degree', 'major'].map(by);
+    const li = document.createElement('li');
+    li.textContent = boxes.map((b) => b.value).join(' / ');
+    by('entries').append(li);
+    for (const b of boxes) b.value = '';
+  });
+}
+for (const [opener, section] of [['open-address', 'address'], ['open-links', 'links']])
+  if (by(opener))
+    by(opener).addEventListener('click', () => {
+      const open = by(section).classList.toggle('open');
+      by(section).classList.toggle('shut', !open && section === 'links');
+      by(opener).setAttribute('aria-expanded', String(open));
+    });
+    </script>
+  </body>
+</html>

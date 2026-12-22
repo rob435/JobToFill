@@ -75,7 +75,7 @@ extension/
                        shows it
     fill.js            sets values the way frameworks notice, custom dropdowns, files and upload tiles, undo
     account.js         sign-in / sign-up / code pages: what blocks the submit, CAPTCHAs, the allowed clicks
-    keep.js            what a fill put in, watched for a while and put back when the page empties it
+    keep.js            what a fill put in, watched for a while and put back when the page (not you) empties it
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     census.js          every other control on the page, for the map: what it is and why a fill leaves it alone

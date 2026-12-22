@@ -2936,6 +2936,9 @@ const LEFT_WHY = {
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
   emptied: 'JobToFill filled it, and the page keeps emptying it: type it in yourself',
+  swept: 'the page emptied it when you chose or pressed something else: answer it again',
+  folded: 'a folded section with questions the page requires: open it and press Fill again',
+  lost: 'the page emptied it, and JobToFill couldn’t put your answer back: type it in yourself',
   noai: 'yours to answer: no AI answers questions here (Settings › Cover letters & AI)',
   coming: 'waiting for the one being written for this job: it goes in when it’s ready',
   choice: 'left for you, as the one for this job couldn’t be written: try again, or attach your own',
@@ -3120,20 +3123,30 @@ function checkAfter(tabId, kind, { settle, hosts, ai }) {
   return run;
 }
 
+/** What a toast says of boxes the page left empty, all for one reason (see pageEmptied). */
+function emptiedLine(left) {
+  const [names, them] = [fieldList(left), left.length > 1 ? 'them' : 'it'];
+  switch (left[0].why) {
+    case LEFT_WHY.swept:
+      return `The page emptied ${names} when you chose or pressed something else: answer ${them} again.`;
+    case LEFT_WHY.lost:
+      return `The page emptied ${names}, and JobToFill couldn’t put your answer${left.length > 1 ? 's' : ''} back: type ${them} in yourself.`;
+    default:
+      return `The page keeps emptying ${names}: JobToFill put ${them} back twice, and now leaves ${them} to you.`;
+  }
+}
+
 /**
- * Boxes a page went on emptying after JobToFill had put their answers back (content/keep.js), named by what they ask.
- * A run still going says so itself, at its last look; one that ended is put right, so its card never says a box is in
- * that isn't.
+ * Boxes a page emptied and that stay empty (content/keep.js), each by what it asks and why: { question, why }. A run
+ * still going says so itself, at its last look; one that ended is put right, so its card never says a box is in that
+ * isn't.
  */
-async function pageEmptied(tabId, questions) {
+async function pageEmptied(tabId, fields) {
   const left = []
-    .concat(questions || [])
+    .concat(fields || [])
     .slice(0, 10)
-    .map((q) => ({
-      question: util.cleanLabel(String(q), 80),
-      message: 'emptied',
-      why: LEFT_WHY.emptied,
-    }));
+    .filter((f) => f && ['emptied', 'swept', 'lost'].includes(f.why))
+    .map((f) => ({ question: util.cleanLabel(String(f.question), 80), message: 'emptied', why: LEFT_WHY[f.why] }));
   const view = left.length ? await runStatus(tabId) : null;
   if (!left.length || (view && view.state === 'running')) return { ok: true };
   if (view) {
@@ -3153,7 +3166,7 @@ async function pageEmptied(tabId, questions) {
   if (settings.toast !== false)
     await showToast(
       tabId,
-      `The page keeps emptying ${fieldList(left)}: JobToFill put ${left.length > 1 ? 'them' : 'it'} back twice, and now leaves ${left.length > 1 ? 'them' : 'it'} to you.`,
+      [...new Set(left.map((x) => x.why))].map((why) => emptiedLine(left.filter((x) => x.why === why))).join(' '),
       { duration: 15000 },
     ).catch(() => {});
   return { ok: true };
