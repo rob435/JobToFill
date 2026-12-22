@@ -41,7 +41,8 @@
    */
   function create(page) {
     // element -> { field, v, is(field, r), label, ai, own, at, seen, gone, place, puts, retry, given }: `at` when the
-    // answer went in, `seen` when its box last held it (at `place`), `gone` when it was first found empty.
+    // answer went in, `seen` when its box last held it (at `place`), `gone` when it was first found empty. And
+    // renamed(field, r), whether a box asks the same in other words, this answer in it; reword(field, r) makes it so.
     const entries = new Map();
     let until = 0;
     let timer = null;
@@ -85,8 +86,15 @@
       const away = all().filter((e) => !stay.has(e));
       const hits = new Map();
       for (const e of away) {
-        const same = fields.filter((f, i) => e.is(f, results[i]) && !stay.has(entries.get(f.el)));
-        if (e.place === place && same.length === 1) hits.set(e, same[0]);
+        if (e.place !== place) continue;
+        const free = fields.map((_, i) => i).filter((i) => !stay.has(entries.get(fields[i].el)));
+        let same = free.filter((i) => e.is(fields[i], results[i]));
+        // Asked in other words now, with the answer in it: still this one's.
+        if (!same.length && !there(e) && e.renamed) {
+          same = free.filter((i) => e.renamed(fields[i], results[i]));
+          if (same.length === 1) e.reword(fields[same[0]], results[same[0]]);
+        }
+        if (same.length === 1) hits.set(e, fields[same[0]]);
       }
       const form = (stay.size + hits.size) * 2 > entries.size;
       for (const e of away) if (drop || there(e) || (form && hits.has(e))) forget(e);

@@ -3240,8 +3240,9 @@
    * AI's. `own`: the person's own answer, there before the fill, kept from a CV parse as it stands.
    */
   function keepsake(field, v, r, { ai = false, own = false } = {}) {
-    const key = r && r.type && !ai ? keyOf(r, U.normalize(JTF.matcher.questionText(field.desc))) : null;
-    const asks = askedOf(field);
+    const keyIn = (f, fr) => (fr && fr.type && !ai ? keyOf(fr, U.normalize(JTF.matcher.questionText(f.desc))) : null);
+    let key = keyIn(field, r);
+    let asks = askedOf(field);
     const ticked = TICKS.has(field.kind) ? choicesOf(field).filter((_, i) => isTicked(membersOf(field)[i])) : null;
     return {
       field,
@@ -3257,8 +3258,17 @@
         if (f.kind !== field.kind) return false;
         // The very same box, asking in the same words, whatever else on the page has the rules read it otherwise now.
         if (askedOf(f) === asks && (!key || f.el === this.field.el)) return true;
-        return !!key && !!(fr && fr.type) && keyOf(fr, U.normalize(JTF.matcher.questionText(f.desc))) === key;
+        return !!key && keyIn(f, fr) === key;
       },
+      /**
+       * The same detail of yours asked in other words, this answer in it: Brevan Howard's form is an American one until it
+       * has your CV, then a British one, its "First Name" now "Given Name(s)".
+       */
+      renamed(f, fr) {
+        if (!key || f.kind !== field.kind || !(fr && fr.type) || keyOf(fr, '') !== keyOf(r, '')) return false;
+        return sameAnswer(JTF.fill.currentValue(f), this.shows);
+      },
+      reword: (f, fr) => ([asks, key] = [askedOf(f), keyIn(f, fr)]),
     };
   }
 
@@ -3309,7 +3319,10 @@
   function drawnAnew(e) {
     const { field } = e;
     const now = JTF.fill.currentValue(field);
-    if (e.own || !now || !sameAnswer(now, e.shows)) return;
+    // (A country it showed only once it was drawn again is the fill's too.)
+    const list = field.kind === 'select' || LIST_KINDS.has(field.kind);
+    const same = sameAnswer(now, e.shows) || (list && JTF.fill.agrees(field, e.v));
+    if (e.own || !now || !same) return;
     if (e.ai) state.aiFilled.set(field.el, now);
     else state.leftBy.set(field.el, now);
     const boxes = TICKS.has(field.kind) ? membersOf(field).filter(isTicked) : [field.el];

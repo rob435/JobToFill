@@ -238,7 +238,7 @@ const FORMS = {
     ['workday-experience.html', { min: 10 }],
     ['workday-prompts.html', { min: 10, asked: [/^language-/], turns: 5 }],
     // The site puts in what it read from the CV, wrong, and your answers go over it once.
-    // (The country of a job in “London” is the AI's to say.)
+    // (The country of a job in “London”, near the form's end, is the AI's to say.)
     [
       ICIMS,
       {
@@ -246,6 +246,7 @@ const FORMS = {
         host: 'globalcampus-acme.icims.com',
         except: [/\.AddressCountry$/, /\.Major$/],
         asked: [/^-2_WorkExperienceFields\.Country/, /^— Type to Search —/],
+        turns: 4,
       },
     ],
     ['lib-mui.html', { min: 12, asked: [/^locations$/, /^teams$/] }],

@@ -107,6 +107,26 @@ test('a box the page empties for a third time is given up, once', async () => {
   assert.equal(keeper.lost(page.named('School email').el), '');
 });
 
+test('a box drawn again under another name (Brevan Howard’s “Given Name(s)”) is the fill’s while its answer is in it', async () => {
+  const { page, keeper } = form(['First Name', 'City', 'Email']);
+  const other = { field: page.named('First Name'), v: 'in', label: 'First Name', asks: 'First Name' };
+  other.is = (f) => f.el.asks === other.asks;
+  other.renamed = (f) => f.el.asks === 'Given Name(s)' && f.value === 'in';
+  other.reword = (f) => (other.asks = f.el.asks);
+  keeper.note([other]);
+  other.field.el.isConnected = false;
+  page.boxes[0] = { el: { isConnected: true, asks: 'Given Name(s)' }, value: '' };
+  assert.equal(await keeper.restore(), 0);
+  assert.deepEqual([page.anew, page.put], [[], []], 'empty: another box, for all that is known');
+  page.boxes[0].value = 'in';
+  assert.equal(await keeper.restore(), 0);
+  assert.deepEqual([page.anew, page.put], [['First Name: in'], []]);
+  // Its own now: emptied later, it is put back.
+  page.boxes[0].value = '';
+  assert.equal(await keeper.restore(), 1);
+  assert.equal(page.boxes[0].value, 'in');
+});
+
 test('a box the page draws again with its answer in it is still the fill’s, and that is told once', async () => {
   const { page, keeper } = form(['Given Name', 'City']);
   page.redraw('Given Name');
