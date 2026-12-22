@@ -1225,7 +1225,7 @@
   function entryEditor(section, before) {
     if (!before && controlsOf(section).some((c) => A().stepIntent(c.text) === 'add')) return null;
     for (const save of savesIn(section.el)) {
-      if (before && before.has(save.el)) continue;
+      if ((before && before.has(save.el)) || !inSection(section, save.el)) continue;
       for (let a = parentAcrossShadow(save.el); a && a !== section.el; a = parentAcrossShadow(a)) {
         const fields = fieldsIn(a);
         if (fields.length) return { el: a, save, fields };
@@ -1274,7 +1274,7 @@
    */
   function saveEntry(kind, editorEl, filled) {
     const section = entrySection(kind);
-    if (!section || !editorEl.isConnected || !containsAcrossShadow(section.el, editorEl) || editorEl === section.el)
+    if (!section || !editorEl.isConnected || !inSection(section, editorEl) || editorEl === section.el)
       return { refused: 'no entry editor open' };
     const saves = savesIn(editorEl);
     if (saves.length !== 1) return { refused: 'no single save' };
