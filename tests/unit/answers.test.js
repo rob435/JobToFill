@@ -1562,6 +1562,7 @@ test('general forms: checkout and account are hard-blocked; questionnaires requi
     { id: 'q5', question: 'Save my info for faster checkout', kind: 'checkbox' },
     { id: 'q6', question: 'Card number', kind: 'text' },
     { id: 'q7', question: 'What is your gender?', kind: 'select', options: ['Male', 'Female'] },
+    { id: 'q8', question: 'Which team are you with?', kind: 'text' },
   ];
 
   // 1. Checkout and account forms are hard-blocked even with aiQuestionnaires: true and ALL aiSensitive.

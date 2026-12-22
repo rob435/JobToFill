@@ -14,6 +14,11 @@ const CV_LINES = [
   'NI number: AB 98 76 54 D',
   'Marital status: divorced',
   'Bank account: 55779911, sort code 12-34-56',
+  'geb. 10.12.1990',
+  'Student ID: 20121234',
+  'Faith: Muslim',
+  'Health: Type 1 diabetes',
+  'Status: Married, two children',
   'Education: University of Cambridge, BSc Mathematics, 2012 - 2016',
   'Experience: Analytical Engines Inc, Senior Engineer, 2020 - present',
   '- Built a reconciliation tool in Python that checks 40,000 trades a night',
@@ -21,8 +26,22 @@ const CV_LINES = [
   'Babbage Labs, Engineer, 2016 - 2020',
   '- Wrote data quality tests for the settlement pipeline in SQL',
   '- Explained breaks to traders and engineers every morning',
+  'Volunteering: Save the Children - Fundraising Lead, raised 12,000 pounds',
   'Skills: Python, SQL, Mathematics',
 ];
+
+// An example letter with a letterhead that says too much, and a contact line that does.
+const LETTER = `Ada Lovelace
+Date of birth: 10/12/1988
+Passport number: 912345678
+Marital status: divorced
+
+Dear Hooli Recruitment Team,
+
+${'I built a reconciliation tool in Python that checks forty thousand trades a night, and explained every break. '.repeat(6)}
+
+Yours sincerely,
+Ada Lovelace`;
 
 async function cvPdf() {
   const doc = await PDFDocument.create();
@@ -49,14 +68,23 @@ before(async () => {
       { id: 's4', question: 'Do you have any long-term conditions?', answer: 'Crohn’s disease' },
       { id: 's5', question: 'Memorable word', answer: 'Fluffykins' },
       { id: 's6', question: 'Reference', answer: 'ZZ 12 34 56 D' },
+      { id: 's7', question: 'PIN code', answer: '4821-zed' },
+      { id: 's8', question: 'Do you have a police record?', answer: 'Yes, a caution' },
+      // Private in words no list has.
+      { id: 's9', question: 'What keeps you up at night?', answer: 'My brother’s gambling' },
+      { id: 's10', question: 'Dietary requirements', answer: 'Vegetarian, no nuts' },
     ],
   });
   await h.bg(
-    async ([profileId, base, dataUrl]) => {
+    async ([profileId, base, dataUrl, letter]) => {
       const { store } = globalThis.JTF;
       await store.saveSettings({ ai: { provider: 'custom', baseUrl: base, model: 'mock' } });
       await store.setAiKey('test-key');
-      await store.saveKit(profileId, { notes: 'Built a reconciliation tool in Python.' });
+      await store.saveKit(profileId, {
+        notes: 'Built a reconciliation tool in Python.',
+        contact: 'ada@example.com | Born 10/12/1989',
+        samples: [{ id: 'l1', name: 'Hooli', text: letter }],
+      });
       const file = { name: 'Ada_Lovelace_CV.pdf', type: 'application/pdf', size: dataUrl.length, dataUrl };
       await store.setDoc(profileId, 'resume', file);
       // Written for another firm once, and to a question the AI is never sent.
@@ -75,7 +103,7 @@ before(async () => {
         ],
       });
     },
-    [id, ai.url, await cvPdf()],
+    [id, ai.url, await cvPdf(), LETTER],
   );
 });
 
@@ -123,6 +151,20 @@ const NEVER = [
   'Yes, once',
   'geschieden',
   'Asthme',
+  '20121234',
+  'Muslim',
+  'diabetes',
+  'two children',
+  '10/12/1988',
+  '10/12/1989',
+  '912345678',
+  'stammer',
+  'final written warning',
+  'en 2019',
+  'agoraphobia',
+  '4821-zed',
+  'Yes, a caution',
+  'gambling',
 ];
 
 /** Every request made so far, checked, then forgotten: the kinds of request there were. */
@@ -195,6 +237,10 @@ test('the letter, the CV and their checks: none of them says what the form holds
     describes(ai.calls, 'analyse'),
     `the job was read: ${ai.calls.map((c) => c.kind)} ${JSON.stringify(ended)}`,
   );
+  const whole = (kind, words) => ai.calls.some((c) => c.kind === kind && JSON.stringify(c.json).includes(words));
+  // An achievement that opens with a private word goes whole, and so does the letter under a letterhead.
+  assert.ok(whole('cv', 'Save the Children - Fundraising Lead, raised 12,000 pounds'));
+  assert.ok(whole('letter', 'Dear Hooli Recruitment Team'));
   const kinds = check(ai.calls);
   for (const kind of ['analyse', 'letter', 'cv']) assert.ok(kinds.includes(kind), `${kind} in ${kinds}`);
   await page.close();
@@ -226,15 +272,24 @@ test('a form half filled in by hand: every ordinary question is asked, and none 
     'What made you laugh this week?',
     'Welche Zeitung lesen Sie am liebsten?',
     'Quel est votre film préféré ?',
+    'How do you adapt your teaching to pupils’ individual needs?',
+    'Haben Sie Erfahrung in der Werbung?',
+    'Avez-vous déjà occupé un poste similaire ?',
+    'Can we contact you by phone to arrange an interview?',
   ])
     assert.ok(q in said, `${q} in ${Object.keys(said).join(' | ')}`);
   assert.equal(said['Which sport do you follow?'].answer, '(withheld)');
   // Its detail boxes are as private as the questions they are about, the second box of a chain too.
   assert.deepEqual(
-    questions.map((q) => q.question).filter((q) => /^(if yes|si oui|please (explain|tell))/i.test(q)),
+    questions
+      .map((q) => q.question)
+      .filter((q) => /^(if (yes|no)|si oui|en caso|what happened|please (explain|tell|give))/i.test(q)),
     [],
   );
-  for (const id of ['disd2', 'illd', 'jaild', 'sante2']) assert.equal(await page.$eval(`#${id}`, (el) => el.value), '');
+  for (const id of ['disd2', 'illd', 'jaild', 'sante2', 'chgd', 'abld', 'warnd', 'prisd', 'str', 'uni', 'best'])
+    assert.equal(await page.$eval(`#${id}`, (el) => el.value), '');
+  // What no list knows for private: the AI is told that it was answered, not what with.
+  assert.equal(said['If so, how could we make it easier?'].answer, '(answered)');
   // A question that needs the answer before it has it.
   assert.deepEqual([said['Why?'].question, said['Why?'].answer], ['Which desk interests you most?', 'Inflation swaps']);
   assert.ok(check(ai.calls).includes('answers'));
@@ -242,10 +297,17 @@ test('a form half filled in by hand: every ordinary question is asked, and none 
   const learned = await h.handler('jtf:learn', page);
   const kept = learned.customAnswers.map((x) => x.question);
   assert.deepEqual(kept.filter((q) => /desk interests/i.test(q)).length, 1, kept.join(' | '));
-  const own = /maiden|NI number|pass ref|gender|tell us more|married|illness|prison|Familienstand|problèmes/i;
+  const own =
+    /maiden|NI number|pass ref|gender|tell us more|married|illness|prison|Familienstand|problèmes|interview process|physically|warnings|prisión/i;
   assert.deepEqual(
     kept.filter((q) => own.test(q)),
     [],
+  );
+  // One no list knows is offered, and yours to tick.
+  const unknown = learned.customAnswers.filter((x) => /stop you from travelling/i.test(x.question));
+  assert.deepEqual(
+    unknown.map((x) => x.checked),
+    [false],
   );
   assert.equal(await page.evaluate(() => window.submits), 0);
   await page.close();
@@ -265,12 +327,18 @@ test('offers to write, keep or pass on: none is ticked or sent, whatever the set
     assert.equal(consents.length, on ? 1 : 0, 'a consent nobody here reads is the AI’s only where you say so');
     assert.deepEqual(
       questions.filter((q) => q !== 'What project are you proudest of?' && !consents.includes(q)),
-      [],
+      ['Willing to do night shifts', ...(on ? ['Preferences'] : [])],
     );
     const ticked = await page.evaluate(() =>
       [...document.querySelectorAll('input:checked')].map((el) => el.id || el.name),
     );
-    assert.deepEqual(ticked, ['c1', 'c2', 'c3', ...(on && ticked.includes('c4') ? ['c4'] : [])]);
+    // What the AI may tick: what you can do and, once consents are its own, a declaration nobody here reads and the
+    // notice among the preferences, never the offers beside it.
+    const its = new Set(['n1', ...(on ? ['c4', 'g1c'] : [])]);
+    assert.deepEqual(
+      ticked.filter((id) => !its.has(id)),
+      ['c1', 'c2', 'c3'],
+    );
     assert.equal(await page.evaluate(() => window.submits), 0);
     ai.calls.length = 0;
     await page.close();
@@ -283,6 +351,9 @@ test('an everyday form: no saved answer to a private question goes along with it
   const page = await h.open('unsent-survey.html');
   await fillAndWait(page);
   assert.ok(ai.calls.length, 'the AI was asked');
+  // The one the form asks about goes; the rest stay, private or not.
+  const said = ai.calls.map((c) => JSON.stringify(c.json)).join('\n');
+  assert.match(said, /Q: Dietary requirements\\n {2}A: Vegetarian, no nuts/);
   check(ai.calls);
   await page.close();
 });

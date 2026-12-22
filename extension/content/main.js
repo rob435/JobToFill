@@ -3828,7 +3828,9 @@
         answer: value,
         suggestedScope: hostSpecific ? 'host' : 'any',
         host,
-        checked: !hostSpecific,
+        // A yes or no about you that nothing here knows ("Do you have a police record?") may be private in words no list
+        // has: it is offered, and yours to tick.
+        checked: !hostSpecific && !JTF.sensitive.asksYesNo(question),
         edited,
       });
     });

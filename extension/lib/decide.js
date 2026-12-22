@@ -30,6 +30,12 @@
   // am eligible to work at AWE".
   const YOUR_PROMISE =
     /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
+  // Consent to using what the law sets apart ("I consent to the processing of my health data"): yours to give, unless it is
+  // part of what a form insists on to consider the application at all ("…my personal data, including special category
+  // data, for recruitment purposes").
+  const SPECIAL_DATA =
+    /\b(health|medical|biometric|genetic|religio\w*|special categor\w*|sensitive (personal )?(data|information)|racial|ethnic\w*|disabilit\w*|sexual|trade union|political opinions?|criminal (records?|convictions?|offen[cs]es?))\b/;
+  const TO_APPLY = /\b(applications?|recruit\w*|hiring|selection|candidacy|employment)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations and interview slots too: left for you when your profile can't tell.
@@ -261,6 +267,8 @@
       const options = (desc.options || []).filter((o) => !o.disabled);
       if (YOUR_PROMISE.test(ctx.question) || options.some((o) => YOUR_PROMISE.test(U.normalize(o.text))))
         return { action: 'leave' };
+      if (SPECIAL_DATA.test(ctx.question) && !(desc.required && TO_APPLY.test(ctx.question)))
+        return { action: 'leave' };
       // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
       // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
       if (
@@ -428,13 +436,32 @@
   // What the profile holds of these, no question after them needs: how to reach you, links, pay, a referee's details.
   const CONTACT_ANSWER =
     /^(name\.|email(\.|$)|phone|contact\.|address\.(?!city$|country$|region$|state$)|billing\.|links\.|file\.|coverLetter$|job\.salary$|referee|page$|human$|custom$)/;
-  // A question about the job or your work, in its own words: what you chose there is worth telling the AI when the next
-  // question asks about the choice ("Which desk interests you most?", then "Why?"), though no rule knows the question.
+  // What an untyped question must be for its answer to go with the next one (tellable()).
+  // A choice about the job, in its own words ("Which desk interests you most?", "Preferred office"), or work you have done
+  // ("Have you used kdb+?"): what you said there is worth telling the AI when the next question asks about it ("Why?"),
+  // though no rule knows the question. Never any other yes or no, nor why you left a job: "Would you need any changes to
+  // our interview process?" and "Did you receive any warnings in your last position?" name work too.
+  const A_CHOICE =
+    /^(which|what|where|please|select|choose|rank|preferred|desired|(your |my )?(first|second|third|top) (choice|preference)|welche\w*|in welche\w*|wo|(dans |sur )?quel\w*|cual\w*|que|qual\w*|in quale|welke?|in welke)\b/;
+  const A_VERB =
+    /^(do|does|did|have|has|had|are|is|were|was|will|would|can|could|should|may|might|if|any|tell|describe|explain|give|why|how|how\w+)\b|\b(you|your)\b/;
+  const WORK_DONE =
+    /^(do|did) you (have|gain) .{0,40}\b(experience|knowledge)\b|^have you (ever |already |previously )?(used|built|worked (with|on|in)|written|traded|studied|coded|programmed)\b/;
+  const NOT_FOR_TELLING =
+    /\b(reasons?|leave|left|leaving|terms|circumstances|stop|prevent\w*|limit\w*|warnings?|gaps?|breaks?|changes?|needs?|problems?|issues?|difficult\w*|conditions?)\b/;
   const ABOUT_WORK =
     /\b(desks?|teams?|roles?|positions?|programmes?|programs?|divisions?|departments?|business(es)?|areas?|offices?|locations?|cit(y|ies)|languages?|frameworks?|courses?|subjects?|modules?|degree|majors?|events?|hear|heard|interests?|interested|prefer\w*|pathways?|streams?|tracks?|rotations?|projects?|technolog\w*|tools?|skills?|experience|internships?|placements?|products?|strateg\w*|sectors?|industr(y|ies)|markets?|compan(y|ies)|firms?|start|intake|cohort|shifts?|remote|hybrid|on ?site|travel|relocat\w*|coding|programming|software|interviews?|offers?|deadlines?)\b/;
   // A question that points at the answer before it: "Why this location?", "What drew you to the desk you selected above?".
   const POINTS_AT =
     /\b(this|these|those) (?!(role|position|job|company|firm|opportunity|internship|programme|program|application|vacancy|placement|scheme|form|question|section|organi[sz]ation|year|summer|time|is|was|are|were|who|that|with|of|will|would|can|could|may|should|must|has|have|and|or|to|for|in|at|as|excludes?|includes?|means|helps?|does)\b)\w+|\bother (locations?|offices?|cit(y|ies)|teams?|desks?|languages?|countr(y|ies))\b|\bif (not )?applicable\b|^(\w+ ){1,6}details$|\b(above|previous (question|answer)|(you|you ve|you have) (chosen|chose|selected|picked|ranked)|your (first |second |top )?(choice|answer|response|selection|preference)s?)\b/;
+
+  /** Is an untyped question's answer about the job, one to tell the AI with the next question (above)? */
+  function tellable(question) {
+    const q = U.normalize(question);
+    if (NOT_FOR_TELLING.test(q)) return false;
+    const named = q.split(' ').length <= 5 && !A_VERB.test(q);
+    return ABOUT_WORK.test(q) ? named || A_CHOICE.test(q) || WORK_DONE.test(q) : WORK_DONE.test(q);
+  }
 
   /** Does a question need the answer to the one before it: a condition on it, "please explain", "why this office?"? */
   function needsBefore(desc, r) {
@@ -453,9 +480,9 @@
    * type, kind, options, section, help, answer, answered, follows }), or null when only the person may answer it.
    * `context`: all of its words, which tell answers.withheld() whose it is and go in no prompt. `answer`: what the field
    * holds (`value`), and only where the next question needs it (`needed`) and it is one to pass on: the rules know the
-   * question, JobToFill or the AI answered it (`by`), or it is about the job; never contact details, a kind of answer
-   * kept from the AI (hidesAnswer) or what looks like an ID number. Otherwise '' with `answered`: that it was answered,
-   * not what with. The value is never left in the words either: a list may name itself with both (Workday's "Veteran
+   * question, JobToFill or the AI answered it (`by`), or it is a choice about the job; never contact details, a kind of
+   * answer kept from the AI (hidesAnswer) or what looks like an ID number. Otherwise '' with `answered`: that it was
+   * answered, not what with. The value is never left in the words either: a list may name itself with both (Workday's "Veteran
    * status I am a protected veteran Required"). `before`: the question before this one, when this one is only about it.
    */
   function follows(desc, type, value, allow, { needed = false, by = '', before = null } = {}) {
@@ -481,8 +508,8 @@
     const tell =
       needed &&
       !hidesAnswer(type, allow) &&
-      !JTF.sensitive.idLike(value) &&
-      (known || ours || ((!type || type === 'custom') && ABOUT_WORK.test(U.normalize(on.question))));
+      !JTF.sensitive.idLike(value, on.question) &&
+      (known || ours || ((!type || type === 'custom') && tellable(on.question)));
     return { ...on, answer: tell ? String(value || '').slice(0, 200) : '', answered: !tell && !!said };
   }
 

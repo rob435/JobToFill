@@ -103,13 +103,21 @@
       (a) =>
         a &&
         !withheld({ question: a.question }, guidance, allowed(allow)) &&
-        (allowed(allow).identity || !JTF.sensitive.idLike(a.answer)),
+        (allowed(allow).identity || !JTF.sensitive.idLike(a.answer, a.question)),
     );
 
   /* ------------------------------------------ what a page shows of the person */
 
   // What redact.js puts for a detail that is only ever a person's own, and what stands for an ID number.
   const DETAIL = /\[(?:email|phone|date of birth|(?:billing )?address|postcode|ID number)\]/g;
+
+  // What a form's label says besides what it asks for.
+  const LABEL_WORDS =
+    /^(your|my|the|of|or|and|a|an|at|in|to|for|is|are|you|status|identity|identification|group|groups|origin|background|date|place|number|no|optional|required|please|select|choose|one|type|category|expiry|details|information|current|legal|full|uk|us|eu|self|member|membership|monitoring|question|questions|form|sex|gender|race|ethnicity|disability|religion|belief|beliefs|faith|birth|year|month|day|voluntary|equal|opportunit\w+|dd|mm|yyyy|yy)$/;
+
+  // …and what a heading about a firm's own work does.
+  const BUSINESS =
+    /^(teams?|units?|programmes?|programs?|relations|products?|services?|solutions?|platforms?|research|data|analytics|engineering|strategy|management|consult\w*|polic(y|ies)|law|studies|training|museums?|sectors?|industry|networks?|funds?|charit(y|ies)|clients?|customers?|benefits?|leave|req\w*)$/;
 
   /**
    * A page's words as they may go in a prompt: without what they show of the person. What a prompt holds of a page comes
@@ -159,6 +167,18 @@
         return label;
       });
 
+    // A form's label is about that and nothing else ("Ethnic background", "Sexual orientation"); a heading of the page's
+    // own has the word in it too ("Cultural heritage team", "Trade union and works council relations"): it names a piece
+    // of a business, or is longer and still reads as one without another of its words.
+    const isLabel = (line) => {
+      if (!monitors(line)) return false;
+      const said = norm(line).split(' ').filter(Boolean);
+      const about = said.filter((w) => !LABEL_WORDS.test(w));
+      // ("ID", "REQ-2026-1974" is the job's.)
+      if (about.some((w) => BUSINESS.test(w)) || said.join() === 'id') return false;
+      return about.length <= 3 || !about.some((w) => monitors(said.filter((x) => x !== w).join(' ')));
+    };
+
     const own = (s) => {
       if (new Set(marked(String(s || '')).match(DETAIL)).size > 1) return '';
       let under = false;
@@ -166,7 +186,7 @@
         const n = norm(line).split(' ').filter(Boolean).length;
         if (!n) return line;
         const question = /\?\s*$/.test(line) && kinds.includes(category({ question: line }));
-        const asks = question || (n <= 8 && !/[.!]\s*$/.test(line) && monitors(line));
+        const asks = question || (n <= 8 && !/[.!]\s*$/.test(line) && isLabel(line));
         const answer = under && n <= 12 && !/^•/.test(line);
         under = asks;
         return asks || answer ? null : line;
@@ -314,7 +334,9 @@
       (may.health || guided) && j.adjustments && `Needs adjustments in the recruitment process: ${j.adjustments}`,
       c.previouslyEmployed && `Has worked for this employer before: ${c.previouslyEmployed}`,
       c.previouslyApplied && `Has applied to this employer before: ${c.previouslyApplied}`,
+      // Who they are, and where, is theirs to say: only that there are none goes before the legal kind is switched on.
       c.relatives &&
+        (may.legal || M().canonicalOf(c.relatives) === 'no') &&
         `Has relatives working at this employer: ${c.relatives}${c.relativesDetails ? ` (${c.relativesDetails})` : ''}`,
       j.over18 && `Over 18: ${j.over18}`,
       j.yearsExperience && `Years of work experience: ${j.yearsExperience}`,
@@ -410,7 +432,9 @@
 
   /** The candidate's own letters to take written answers' voice from: none when no item wants a written answer. */
   function voiceSamples(items, kit) {
-    const samples = ((kit && kit.samples) || []).filter((s) => s && L().words(s.text || s) >= 60);
+    const samples = L()
+      .ownLetters(kit)
+      .filter((s) => L().words(s.text || s) >= 60);
     if (!samples.length || !items.some((i) => answerKind(i) === 'essay')) return [];
     return samples.slice(0, VOICE_SAMPLES).map((s) => L().clip(String(s.text || s), VOICE_CHARS));
   }
@@ -666,7 +690,7 @@
     const said = item.follows && item.follows.answer;
     const hidden =
       (said || (item.follows && item.follows.answered)) &&
-      (withheld(item.follows, guidance, may) || (!may.identity && JTF.sensitive.idLike(said)));
+      (withheld(item.follows, guidance, may) || (!may.identity && JTF.sensitive.idLike(said, item.follows.question)));
     const unsaid = item.follows && item.follows.answered ? '(answered)' : '(not answered)';
     if (before) q.follows = { id: before.id };
     else if (item.follows && item.follows.question && !humanOnly(item.follows))
@@ -764,11 +788,17 @@
     }
   }
 
-  /** Saved answers from the profile that apply to `pageHost`, as far as the model may read them (sendable()). */
-  function savedAnswersText(profile, pageHost, guidance, allow) {
+  /**
+   * Saved answers from the profile that apply to `pageHost`, as far as the model may read them (sendable()) and only the
+   * ones the questions asked (`items`) are about: "Dietary requirements" for "Which meal would you like?", never
+   * everything the person ever saved. No list of private words has them all; one nobody asks about isn't there to miss.
+   */
+  function savedAnswersText(profile, pageHost, guidance, allow, items) {
     const out = [];
+    const asked = items.map((i) => [i.question, i.section, i.help].filter(Boolean).join(' '));
     for (const a of sendable(profile && profile.customAnswers, guidance, allow)) {
       if (U.isBlank(a.question) || U.isBlank(a.answer)) continue;
+      if (!asked.some((q) => JTF.sensitive.sameTopic(a.question, q))) continue;
       if (a.scope === 'host' && (!pageHost || !a.host || !U.hostMatches(pageHost, a.host))) continue;
       out.push(`- Q: ${U.cleanLabel(a.question, 200)}\n  A: ${L().clip(String(a.answer).trim(), 800)}`);
     }
@@ -823,6 +853,14 @@
   }
 
   /* --------------------------------------------------------------- checks */
+
+  // An option that is you saying so ("Email me about new jobs", "Je souhaite recevoir…"), or any under a question about how
+  // to be in touch: "Marketing" is a department, a degree and what "Contact preferences" offers.
+  const FIRST_PERSON =
+    /\b(i|me|my|us|we|our|ich|mich|mir|meine?\w*|wir|uns|je|j|moi|mon|mes|nous|mis?|mia|miei|vi|ik|mij|mijn|ons)\b|^(e ?mail|text|call|send|receive|subscribe|sign up|join|keep|share|yes)\b/;
+  const IN_TOUCH =
+    /\b(contact|communications?|preferences|consents?|keep(ing)? in touch|stay in touch|updates|notif\w*)\b/;
+  const speaksForYou = (o, item) => FIRST_PERSON.test(norm(o)) || IN_TOUCH.test(norm(item.question));
 
   /** The option an answer names: exact first, then the matcher's fuzzy match. -1 when it isn't one. */
   function optionIndex(options, answer) {
@@ -1198,9 +1236,13 @@
     const options = item.options || [];
     const say = (v) => String(v == null ? '' : v).trim();
     const sort = category(item);
-    // A declaration's options can hold a marketing opt-in ("I agree, and keep me updated about other roles"): never
-    // the AI's to pick.
-    const optIn = (o) => sort === 'consent' && (JTF.fields.isOptIn(o) || JTF.sensitive.isRetailOptIn(o));
+    // A declaration's options can hold a marketing opt-in ("I agree, and keep me updated about other roles"), and so can
+    // a list of boxes of any name ("Preferences": "Email me about new jobs"): never the AI's to pick.
+    const offered = (o) => JTF.fields.isOptIn(o) || JTF.sensitive.isRetailOptIn(o);
+    // ("How may we use your data?": "Keep it for future roles" in a choice of one.)
+    const optIn = (o) =>
+      ((sort === 'consent' || (kind === 'multi' && speaksForYou(o, item))) && offered(o)) ||
+      (kind === 'choice' && FIRST_PERSON.test(norm(o)) && JTF.fields.offers(o));
     // An ID number or date (asked only when the candidate allows it) is one their own material gives, or nothing; an
     // option without a number in it ("Yes", "United Kingdom") is no number to check.
     const own = ctx.own != null ? ctx.own : ctx.mine;
@@ -1461,7 +1503,7 @@
     if (inp.job) inp.job = shown(inp.job, ['title', 'company', 'location', 'description', 'summary', 'companyNotes']);
     if (inp.page) inp.page = shown(inp.page, ['title']);
 
-    const savedAnswers = general ? savedAnswersText(inp.profile, pageHostOf(inp), guidance, may) : '';
+    const savedAnswers = general ? savedAnswersText(inp.profile, pageHostOf(inp), guidance, may, ask) : '';
     inp.bank = sendable(inp.bank, guidance, may);
     // The candidate's material as every prompt about them starts with it, and beside it what only a form asks for.
     const material = general
