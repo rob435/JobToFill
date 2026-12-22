@@ -775,17 +775,6 @@ test('tracker: what an application needs next, and the order that puts a list in
   );
 });
 
-test('tracker: a stage in the words people read', () => {
-  const words = (over) => T.stageWords({ stage: 'applied', reached: 'applied', ...over });
-  assert.equal(words({ stage: 'filled' }), 'Not sent yet');
-  assert.equal(T.stageWords({}), 'Not sent yet');
-  assert.equal(words({}), 'Applied');
-  assert.equal(words({ stage: 'filled', old: { at: 1 } }), 'Old attempt');
-  assert.equal(words({ stage: 'rejected' }), 'Rejected at the CV screen');
-  assert.equal(words({ stage: 'rejected', reached: 'test' }), 'Rejected after a test');
-  assert.equal(words({ stage: 'rejected', reached: 'interview' }), 'Rejected after an interview');
-});
-
 /* ----------------------------------------------------------------- dates */
 
 const HOUR = 3600000;
@@ -1057,4 +1046,15 @@ test('tracker: a change to a date taken back leaves what came since', () => {
   assert.deepEqual([none.stage, none.dates], ['applied', undefined]);
   const dropped = T.dropDate(a, a.dates[0].id);
   assert.deepEqual(T.takeBack([dropped], { was: [a], now: [dropped] })[0].dates, a.dates);
+});
+
+test('tracker: a stage in the words people read', () => {
+  const words = (over) => T.stageWords({ stage: 'applied', reached: 'applied', ...over });
+  assert.equal(words({ stage: 'filled' }), 'Not sent yet');
+  assert.equal(T.stageWords({}), 'Not sent yet');
+  assert.equal(words({}), 'Applied');
+  assert.equal(words({ stage: 'filled', old: { at: 1 } }), 'Old attempt');
+  assert.equal(words({ stage: 'rejected' }), 'Rejected at the CV screen');
+  assert.equal(words({ stage: 'rejected', reached: 'test' }), 'Rejected after a test');
+  assert.equal(words({ stage: 'rejected', reached: 'interview' }), 'Rejected after an interview');
 });

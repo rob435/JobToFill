@@ -644,6 +644,15 @@
     };
   }
 
+  /**
+   * How a one-word name is written where it is a name: "Man"; "PwC", as the log has it; and in capitals throughout, unless
+   * it is an everyday word ("IMC invites you to a coding test", never "MAN" for Man Group).
+   */
+  function written(c, e) {
+    const own = (e.company.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => fold(w) === c && /\p{Lu}.*\p{Lu}/u.test(w));
+    return [c[0].toUpperCase() + c.slice(1), ...own, ...(COMMON.has(c) ? [] : [c.toUpperCase()])].join('|');
+  }
+
   /** How strongly a message names an employer: 3 its sender, 2 its subject, 1 its text, 0 not at all. */
   function names(p, e) {
     let best = 0;
@@ -664,15 +673,6 @@
     if (best < 2 && (said(p.subject) || capped(str(p.raw.split('\n')[0])))) best = 2;
     if (best < 1 && (said(p.text) || capped(p.raw))) best = 1;
     return best;
-  }
-
-  /**
-   * How a one-word name is written where it is a name: "Man"; "PwC", as the log has it; and in capitals throughout, unless
-   * it is an everyday word ("IMC invites you to a coding test", never "MAN" for Man Group).
-   */
-  function written(c, e) {
-    const own = (e.company.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => fold(w) === c && /\p{Lu}.*\p{Lu}/u.test(w));
-    return [c[0].toUpperCase() + c.slice(1), ...own, ...(COMMON.has(c) ? [] : [c.toUpperCase()])].join('|');
   }
 
   /** Does the message name the role ("Software Engineer Intern", "2027 Summer Analyst")? */
