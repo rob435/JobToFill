@@ -2337,7 +2337,9 @@
         if (idx >= 0) break;
       }
     // `listed`: the options read when none was yours, for whoever answers the question next (see fillCombo).
-    if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole, silent: !!box && !heard };
+    // (A Workday prompt always answers, with "No Items." when it has none: never silent.)
+    const silent = !!box && !heard && !prompt;
+    if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole, silent };
     let chosen = await choose(el, opts[idx]);
     // A two-level list (Workday's "Social Media" > "LinkedIn"): the category opened its own options; pick from those.
     for (let depth = 0; chosen && chosen.drilled && depth < 2; depth++) {
