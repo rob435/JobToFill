@@ -193,6 +193,45 @@ test('revise: a claim of theirs too short to be checked in a fill is checked her
   assert.equal(fill.calls.length, 1);
 });
 
+test('revise: a claim the answer made before stays when something else is changed', async () => {
+  const now = 'English is my first language, and I speak conversational Spanish.';
+  const next = 'English is my first language, and I speak fluent Spanish.';
+  const doubt = { id: 'q1', quote: 'English is my first language', problem: 'the CV only lists English' };
+  const plain = { question: 'Which languages do you speak, and how well?' };
+  const m = model({ answer: () => ({ answer: next }), audit: () => ({ unsupported: [doubt] }) });
+  const asked = 'say my Spanish is fluent';
+  const out = await run(m, { now, change: asked, asked }, plain);
+  assert.equal(out.answers[0].value, next);
+  assert.deepEqual(out.answers[0].warnings, ['check this is true: “English is my first language”']);
+  assert.ok(!m.calls.some((c) => c.kind === 'fix'));
+  // In other words it is the same claim; with more in it, it is a new one, and goes back.
+  const game = 'I subsequently organised a trading game for students.';
+  const say = async (answer, quote) => {
+    const d = { id: 'q1', quote, problem: 'no date' };
+    const told = model({ answer: () => ({ answer }), audit: () => ({ unsupported: [d] }), fix: () => ({ answer }) });
+    await run(told, { now: game, change: 'less formal', asked: 'less formal' }, plain);
+    return told.calls.some((c) => c.kind === 'fix');
+  };
+  const later = 'After that, I organised a trading game for students.';
+  assert.equal(await say(later, 'After that, I organised a trading game'), false);
+  const alone = 'I organised a trading game for students single-handedly.';
+  assert.equal(await say(alone, alone), true);
+  // A button's change leaves it too; “Take out what I can’t prove” is asked to take it out.
+  const shorter = model({ answer: () => ({ answer: next }), audit: () => ({ unsupported: [doubt] }) });
+  await run(shorter, { now, change: 'shorter' }, plain);
+  assert.ok(!shorter.calls.some((c) => c.kind === 'fix'));
+  const row = { kind: 'textarea', question: plain.question };
+  const { revise } = R.asking(row, { ask: 'unproven', words: '', now, drafts: [] });
+  const prune = model({
+    answer: () => ({ answer: next }),
+    audit: () => ({ unsupported: [doubt] }),
+    fix: () => ({ answer: 'I speak English and Spanish.' }),
+  });
+  const gone = await run(prune, revise, plain);
+  assert.match(prune.calls.find((c) => c.kind === 'fix').last, /“English is my first language”/);
+  assert.equal(gone.answers[0].value, 'I speak English and Spanish.');
+});
+
 test('revise: “Shorter” that comes back no shorter is sent back once', async () => {
   const m = model({
     answer: () => ({ answer: NOW }),

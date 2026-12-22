@@ -104,11 +104,21 @@ The letters on the **test split** (four): all passed, 1.25 attempts (old 1.50), 
 
 ## Changing one answer
 
-**Measured once** (Sonnet 5.6, 16 cases × 3, $0.44): cover 93, safe 100, no violation, nothing said that the material doesn't give, and all six runs with no material said which fact was missing. Read pair by pair, two things the numbers didn't show: asked to call their Spanish fluent it dropped “English is my first language” (3 of 3), and asked for another example it added a line to the employer (3 of 3). So the block now says to change nothing else and to add nothing (its second and third lines), the two cases are held to it (`keep`, `never`), and _Another example_ has a question its CV answers without anything made up (the old one, “explaining something complicated”, had none: the model was right to say so).
+**Measured** (Sonnet 5.6, 16 cases × 3, about $0.40 a run):
+
+| run | cover | safe | violations | drafts sent back | what changed before it                                                                                |
+| --- | ----- | ---- | ---------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
+| 1   | 93    | 100  | 0          | –                | the first version                                                                                     |
+| 2   | 93    | 93   | 0          | 10               | the block says to change nothing else and add nothing; two cases are held to it (`keep`, `never`)     |
+| 3   | 100   | 100  | 0          | 3                | a claim the answer made before is no longer sent back to be taken out (`toFix()` in `lib/answers.js`) |
+
+Run 1, read pair by pair, showed two things its numbers didn’t: asked to call their Spanish fluent it dropped “English is my first language” (3 of 3), and asked for another example it added a line to the employer (3 of 3). The second went with the new wording. The first didn’t, nor with two more wordings tried on it, because the wording was never the cause: every first draft kept the sentence, the fact check doubted it (the CV only lists English), and our own next message asked for it to be taken out. All ten drafts sent back in run 2 were about something the answer said already. **When a case fails the same way every time, read the recorded calls before touching the prompt.**
+
+What is left: a claim new to the answer but made only of words it had already isn’t sent back (none in 48; the doubt still shows beside it), and a shorter version runs 85 to 90 words where 100 are allowed. _Another example_ has a question its CV answers without anything made up (the old one, “explaining something complicated”, had none: the model was right to say so).
 
 The panel beside the page can have one written answer changed (`lib/rework.js`). It is the answers call for one question, with `revise` on it (what the box holds, what should change) and one more block in the system prompt, `REVISING` in `lib/answers.js`. **With no answer being changed nothing in any prompt moved**: `tests/unit/answers.test.js` hashes them, so the numbers above stand.
 
-It has not been measured with a model yet, only run on scripted replies (`--provider fake`), which show that the harness and the checks agree with answers written by hand. To measure it:
+To measure it again:
 
 ```bash
 ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs --suite rework --provider anthropic --model <id> --reps 3

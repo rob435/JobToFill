@@ -1406,15 +1406,20 @@
     return { id: item.id, kind, value: text, basis, ...check };
   }
 
+  const JOINS = new Set(
+    'after also and as because before but it later so that then there this when which while with'.split(' '),
+  );
+
   /**
    * What a fix is asked to put right in a draft. In an answer the person is changing, their own line is what they asked
    * for: a number or a name only it gives ("say I led 12 people") stays in, with the doubt beside it, and isn't sent back
-   * to be taken out; nor is a turn of phrase that was theirs already.
+   * to be taken out; nor is a turn of phrase that was theirs already, nor a claim the answer made before (asked to say
+   * their Spanish is fluent, “English is my first language” stays), unless taking those out is what they asked (`prune`).
    */
   function toFix(a, item, ctx) {
     const errors = a.errors || [];
-    const { asked, mine } = (item && item.revise) || {};
-    if (!errors.length || !(asked || mine)) return errors;
+    const { asked, mine, now, prune } = (item && item.revise) || {};
+    if (!errors.length || !(asked || mine || now)) return errors;
     const local = checkText(a.value, item, ctx).errors;
     const more = (k) => [ctx[k], asked].join('\n');
     const left = checkText(a.value, item, { ...ctx, facts: more('facts'), mine: more('mine') }).errors;
@@ -1432,8 +1437,15 @@
       );
     };
     const quoted = (e) => (e.match(/“([^”]+)”/) || [])[1];
+    // The answer made this claim before, every word of it but what joins it on (“I subsequently organised a trading
+    // game”, now “After that, I organised…”): one more word (“single-handedly”) is a new claim.
+    const words = new Set(U.tokens(prune ? '' : now));
+    const had = (quote) => {
+      const claim = U.tokens(quote).filter((w) => !JOINS.has(w));
+      return !!claim.length && claim.every((w) => words.has(w));
+    };
     const others = errors
-      .filter((e) => !local.includes(e) && !(asked && quoted(e) && given(quoted(e))))
+      .filter((e) => !local.includes(e) && !(quoted(e) && (had(quoted(e)) || (asked && given(quoted(e))))))
       .map((e) => (asked && quoted(e) ? `${e} What their change itself says (“${asked}”) stays.` : e));
     return [...left.filter((e) => !theirs.includes(e)), ...others];
   }

@@ -163,6 +163,7 @@
       now,
       change: said,
       asked: button ? '' : said,
+      prune: button === 'unproven',
       mine: ownWords(now, drafts),
       again: String(again || '').slice(0, VALUE),
       aim: aim ? aim.words : 0,
