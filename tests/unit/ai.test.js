@@ -887,6 +887,32 @@ test('ai: a request Claude declines goes to the model Anthropic hands it to, sai
   await assert.rejects(ai.chat(router(''), { messages: ask, fetch }), code('refusal'));
 });
 
+test('ai: a reply handed over half-way is one reply: the text either side of the hand-over is read together', async () => {
+  const over = { type: 'fallback', from: { model: 'claude-sonnet-5-6' }, to: { model: 'claude-opus-4-8' } };
+  const text = (t) => ({ type: 'text', text: t });
+  const whole = '{"ok": true, "text": "I built a reconciliation tool in Python."}';
+  const [half, rest] = [whole.slice(0, 47), whole.slice(47)];
+  for (const [content, said] of [
+    [[text(half), over, text(rest)], whole],
+    // Thinking comes before the words that carry on; and a second hand-over is no different.
+    [[text(half), over, { type: 'thinking', thinking: '', signature: 'c2ln' }, text(rest)], whole],
+    [[text(half), over, text(rest.slice(0, 9)), over, text(rest.slice(9))], whole],
+    // One that starts afresh is whole by itself.
+    [[text(half), over, text(whole)], whole],
+    [[text('Here it is.'), text(whole)], whole],
+  ]) {
+    const api = claudeApi(() => message('claude-sonnet-5-6', content));
+    const r = await ai.chat(claude(''), { messages: ask, schema: SCHEMA, fetch: api });
+    assert.equal(r.json.text, 'I built a reconciliation tool in Python.');
+    assert.equal(r.text, said, 'what a round of fixes answers to is the whole of it');
+    assert.equal(api.seen.length, 1, 'never paid for twice');
+  }
+  // Half a reply and nothing after it is still asked for again.
+  const api = claudeApi((body, n) => message(body.model, n > 1 ? whole : [text(half), over, text(' tool')]));
+  assert.equal((await ai.chat(claude(''), { messages: ask, schema: SCHEMA, fetch: api })).json.ok, true);
+  assert.equal(api.seen.length, 2);
+});
+
 test('ai: what each Claude model’s tokens cost', async () => {
   const cost = async (model, usage, more = {}) => {
     const api = claudeApi((body) => message(body.model, 'ok', { usage }));

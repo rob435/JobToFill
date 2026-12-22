@@ -568,6 +568,15 @@
     throw new AIError('The model’s reply was not valid JSON.', { retry: true, code: 'json' });
   }
 
+  /** A text's JSON as parseJson() reads it, or null when it has none. */
+  function jsonOrNull(text) {
+    try {
+      return parseJson(text);
+    } catch (err) {
+      return null;
+    }
+  }
+
   /* ------------------------------------------- how each API is spoken and read */
 
   const CACHED = { type: 'ephemeral' };
@@ -668,7 +677,8 @@
 
   /**
    * How each API is spoken: where a chat goes, the request's body, a streamed reply put back together as the API
-   * returns it whole (`collect`), and that reply as { text, tail, cut (by the token limit), usage, model, refused }.
+   * returns it whole (`collect`), and that reply as { text, tail, cut (by the token limit), usage, model, refused }, with
+   * `whole` where another model may have finished the text a first one began.
    */
   const WIRES = {
     openai: {
@@ -821,6 +831,17 @@
         const read = u.cache_read_input_tokens || 0;
         const wrote = u.cache_creation_input_tokens || 0;
         const texts = content.filter((b) => b.type === 'text').map((b) => b.text || '');
+        // A model that declines half-way hands over mid-sentence, and the next carries on from its words: the text either
+        // side of a "fallback" is one.
+        const runs = [];
+        let handed = false;
+        for (const b of content)
+          if (b.type === 'fallback') handed = true;
+          else if (b.type === 'text') {
+            if (handed && runs.length) runs.push(runs.pop() + (b.text || ''));
+            else runs.push(b.text || '');
+            handed = false;
+          }
         // Another model answered what this one declined: the last hand-over names it.
         const to = content.filter((b) => b.type === 'fallback' && b.to).pop();
         const served = (to && to.to.model) || (data && data.model) || c.model;
@@ -831,6 +852,7 @@
         return {
           // Held to a schema, the JSON is the last text; what comes before it is said around it.
           text: o.schema && texts.length ? texts[texts.length - 1] : texts.join(''),
+          whole: o.schema && runs.length ? runs[runs.length - 1] : texts.join(''),
           tail: content
             .slice(lastTool + 1)
             .filter((b) => b.type === 'text')
@@ -1258,7 +1280,7 @@
 
   /** A chat's reply as the pipelines get it: { text, json?, usage, model }, or an error to ask again after. */
   function readChat(data, c, o, body) {
-    const { text, cut, missed, refused, usage, model, fallback } = WIRES[apiOf(c)].reply(data, c, o);
+    const { text, whole, cut, missed, refused, usage, model, fallback } = WIRES[apiOf(c)].reply(data, c, o);
     if (refused)
       throw new AIError(`${c.label} declined to write this. Edit the request or try another model.`, {
         code: 'refusal',
@@ -1282,6 +1304,9 @@
     try {
       return { text, json: parseJson(text), ...rest };
     } catch (err) {
+      // The last text is only the end of it when another model finished what the first began.
+      const json = whole && whole !== text ? jsonOrNull(whole) : null;
+      if (json) return { text: whole, json, ...rest };
       throw askAgain(cut ? 'The model’s reply was cut short.' : err.message, more);
     }
   }
