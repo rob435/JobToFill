@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import standin from '../unit/ai-standin.js';
+import { gatedAi, latch } from './ai-gate.mjs';
 import { PROFILE, launch, until } from './harness.mjs';
 
 const WORKSPACE = 'wrkspc_01AbCdEfGhJkLmNpQrStUvWx';
@@ -31,6 +32,7 @@ function claudeServer() {
 
 let h;
 let claude;
+let ai; // any other provider: mock-ai.mjs, its replies held or failed one kind at a time
 
 /** An extension page that takes `claude` for Anthropic's API, with the AI settings as given. */
 async function open(file) {
@@ -55,12 +57,23 @@ const setUp = (ai, keys) =>
 before(async () => {
   h = await launch();
   claude = await claudeServer();
+  ai = await gatedAi();
   await h.setProfile(PROFILE);
 });
+
+/** The AI settings for the stand-in provider. */
+const useMock = async () => {
+  await setUp({ provider: 'custom', baseUrl: ai.url, model: 'mock' }, { custom: 'test-key' });
+  // Nothing answered before to use again.
+  await h.bg(() => globalThis.JTF.api.storage.local.set({ answers: [] }));
+};
+const aiStatus = (page) =>
+  h.tabId(page).then((id) => h.bg((t) => globalThis.JTFBackground.handlers['jtf:ai-status']({ tabId: t }).run, id));
 
 after(async () => {
   await h.close();
   claude.server.close();
+  await ai.close();
 });
 
 test('settings: a key for a whole organisation asks for its workspace’s ID, checks it, and sends it', async () => {
@@ -138,5 +151,90 @@ test('settings: a key for a whole organisation asks for its workspace’s ID, ch
     await settled((x) => !x.shown && !x.key);
   } finally {
     await tab.close();
+  }
+});
+
+/** Moves the clock on by `ms`, in the background and in what JobToFill runs in a page. */
+const later = (page, ms) =>
+  h.tabId(page).then((id) =>
+    h.bg(
+      async ([tabId, by]) => {
+        const jump = (n) => {
+          const now = Date.now.bind(Date);
+          Date.now = () => now() + n;
+        };
+        const { scripting } = globalThis.JTF.api;
+        await scripting.executeScript({ target: { tabId }, func: jump, args: [by] });
+        jump(by);
+      },
+      [id, ms],
+    ),
+  );
+
+test('a slow model: the step, and the page that keeps the background awake, wait as long as it is still writing', async () => {
+  await useMock();
+  await h.setSettings({ autoAdvance: true });
+  await h.bg(() => {
+    globalThis.__holds = { open: 0 };
+    globalThis.JTF.api.runtime.onConnect.addListener((port) => {
+      if (port.name !== 'jtf-hold') return;
+      globalThis.__holds.open++;
+      port.onDisconnect.addListener(() => globalThis.__holds.open--);
+    });
+  });
+  const reply = latch();
+  ai.rules.answers = { hold: reply.hold };
+  const page = await h.open('ai-step.html');
+  try {
+    const tabId = await h.tabId(page);
+    const sent = () => page.$eval('body', (el) => el.dataset.sent || null);
+    await h.bg((id) => globalThis.JTFBackground.answerPage(id, {}), tabId);
+    await until(async () => ai.seen('answers') > 0, null, null, 15000);
+    // A fill that asks nothing of its own, with the earlier run still writing.
+    await h.bg((id) => void globalThis.JTFBackground.fillTab(id, { flow: true, ai: false }), tabId);
+    await until(page.$eval.bind(page, '#last_name'), (el) => el.value === 'Lovelace', null, 15000);
+    // Six minutes on, a reply may still be coming (ten is the longest one takes).
+    await later(page, 6 * 60e3);
+    await new Promise((resolve) => setTimeout(resolve, 12000));
+    assert.equal(await sent(), null, 'the step was left before the AI’s answer was in');
+    assert.equal((await aiStatus(page)).status, 'running');
+    assert.equal(await h.bg(() => globalThis.__holds.open), 1, 'the page still keeps the background awake');
+    reply.open();
+    await until(sent, null, null, 20000);
+    assert.match(await sent(), /^I want to join/, 'left with the answer in its box');
+    await until(h.bg, () => globalThis.__holds.open === 0, null, 5000);
+  } finally {
+    reply.open();
+    delete ai.rules.answers;
+    await h.setSettings({ autoAdvance: false });
+    await page.close();
+  }
+});
+
+test('a run with no word from the AI for longer than any reply takes is ended, and says so', async () => {
+  await useMock();
+  const reply = latch();
+  ai.rules.answers = { hold: reply.hold };
+  const page = await h.open('ai-step.html');
+  try {
+    const tabId = await h.tabId(page);
+    const before = ai.seen('answers');
+    await h.bg((id) => globalThis.JTFBackground.answerPage(id, {}), tabId);
+    await until(async () => ai.seen('answers') > before, null, null, 15000);
+    await later(page, 12 * 60e3);
+    const run = await until(
+      async () => {
+        const r = await aiStatus(page);
+        return r && r.status === 'error' ? r : null;
+      },
+      null,
+      null,
+      30000,
+    );
+    assert.match(run.error, /Nothing from the AI for \d+ minutes/);
+  } finally {
+    reply.open();
+    delete ai.rules.answers;
+    await page.close();
   }
 });

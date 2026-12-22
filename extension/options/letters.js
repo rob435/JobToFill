@@ -115,12 +115,12 @@ async function aiGroup() {
   };
   /** Saves the workspace's ID; false when it plainly isn't one. */
   const saveWorkspace = async () => {
-    const ok = workspace.check();
-    say(ok ? 'Saved.' : '');
-    if (!ok) return false;
+    say('');
+    if (!workspace.check()) return false;
     keyNote.replaceChildren();
     await store.saveAiSettings({ workspace: workspace.value });
     await syncWorkspace();
+    say('Saved.');
     return true;
   };
   // What's on screen belongs to the provider shown when it was typed: note it before anything waits,

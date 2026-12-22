@@ -2722,28 +2722,32 @@
 
   /**
    * Keep the extension's background awake while the AI writes (an open port does that in every browser):
-   * until release() or `ms` pass.
+   * until release() or `ms` pass. Asked again, it lasts until the later of the two.
    */
   function hold(ms) {
-    if (state.hold) return true;
+    const until = Date.now() + (ms || 180000);
+    if (state.hold) {
+      state.hold.until = Math.max(state.hold.until, until);
+      return true;
+    }
     let port;
     try {
       port = JTF.api.runtime.connect({ name: 'jtf-hold' });
     } catch (err) {
       return false;
     }
+    const held = { until, stop };
     const ping = setInterval(() => {
+      if (Date.now() > held.until) return stop();
       try {
         port.postMessage({ at: Date.now() });
       } catch (err) {
         stop();
       }
     }, 10000);
-    const cap = setTimeout(() => stop(), ms || 180000);
     function stop() {
       clearInterval(ping);
-      clearTimeout(cap);
-      if (state.hold === stop) state.hold = null;
+      if (state.hold === held) state.hold = null;
       try {
         port.disconnect();
       } catch (err) {
@@ -2751,7 +2755,7 @@
       }
     }
     port.onDisconnect.addListener(stop);
-    state.hold = stop;
+    state.hold = held;
     return true;
   }
 
@@ -3813,7 +3817,7 @@
     sweep: serial(sweep),
     hold,
     release() {
-      if (state.hold) state.hold();
+      if (state.hold) state.hold.stop();
       return true;
     },
     learn: serial(learn),
