@@ -22,7 +22,7 @@ const ROBIN = {
     country: 'United Kingdom',
   },
   job: { ...PROFILE.job, referralSource: 'Trackr', startDate: '2027-06-28', adjustments: 'No' },
-  languages: 'English, French',
+  languages: 'English, French (professional)',
   skills: 'Python, Java, SQL',
   education: [
     {
