@@ -413,3 +413,36 @@ test('A test you never took gets the “N/A” the form asks for, and no essay',
   assert.equal(alone('Which test scores will you submit?', 'combobox', which, {}, { p: sat }), 'SAT');
   assert.equal(alone('Math/Quantitative Reasoning Score', 'text', null, weiss, { p: sat }), 'left', 'only the total');
 });
+
+test('A short fact nothing of yours holds, asked in an optional box, is left as it is', () => {
+  // RBC, Corient, Dedalus Labs, Tidal Partners, Acturis: the AI said "Yes." or wrote an essay.
+  const mine = [
+    'Address Line 3',
+    'Division / Dept.',
+    'What’s your Myers-Briggs (MBTI) type?',
+    'Who have you spoken with at Tidal?',
+    'Other university attended, degree studied, and grade achieved (if applicable)',
+    'Desk number',
+    'T-shirt size',
+    'What is your GitLab handle?',
+  ];
+  for (const q of mine) assert.equal(alone(q), 'left', q);
+  // What your CV tells, or a view in your own words, is the AI's in the shortest box…
+  const its = [
+    'Clubs/Organizations',
+    'Other Student Group(s)',
+    'Relevant coursework',
+    '(Optionally) include a short description of the work you’re proudest of',
+    'What excites you about this role?',
+    'What is your view on the outlook for European rates?',
+    'Please list any other awards or accomplishments you feel are relevant to your application.',
+  ];
+  for (const q of its) assert.equal(alone(q), 'AI', q);
+  // …and a starred box is still asked about: the page won't go on without it.
+  assert.equal(alone('Division / Dept.', 'text', null, { required: true }), 'AI');
+  // With nothing else to say of it, a diversity or ID question is the AI's only once you let it answer that kind.
+  const id = desc('National Insurance number');
+  const read = globalThis.JTF.matcher.classify(id);
+  assert.equal(decide.forAi(id, read, student(), { jobContext: true }), null);
+  assert.ok(decide.forAi(id, read, student(), { jobContext: true }, null, null, { identity: true }));
+});

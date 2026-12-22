@@ -135,6 +135,32 @@
     /^(why|how|what|which|when|where|who|whose|describe|tell (us|me)|explain|share|outline|summari[sz]e|walk us through|give (us )?an example|please (describe|explain|tell|share|outline|summari[sz]e|elaborate|provide|give|list|state|specify|indicate)|in (no more than |under |fewer than |less than )?\d+ words|(do|does|did|are|is|have|has|were|was|would|will|can|could) you)\b/;
   const LENGTH = /\b\d{1,4} ?(words?|characters?|chars?)\b|\bword (limit|count)\b/;
 
+  // What a CV says something of, or an opinion the AI can put into words: its to answer in the shortest box
+  // ("Clubs/Organizations", "Relevant coursework", "Subject" of a message).
+  const TELLS =
+    /\b(skills?|technolog\w*|tools?|software|frameworks?|languages?|course ?work|courses?|modules?|classes|subjects?|thesis|dissertation|research|projects?|portfolio|publications?|papers?|awards?|honou?rs?|prizes?|scholarships?|achiev\w*|accompl\w*|certificat\w*|qualifications?|clubs?|societ(y|ies)|groups?|organi[sz]ations?|activit(y|ies)|memberships?|volunteer\w*|leadership|sports?|hobb(y|ies)|interest\w*|passions?|strengths?|weakness\w*|goals?|aspirations?|ambitions?|motivat\w*|experience\w*|expertise|speciali[sz]\w*|background|summary|headline|bio|profile|statement|pitch|message|comments?|notes?|questions?|description|responsibilit\w*|duties|reasons?|details?|information|anything|something|career|work|roles?|positions?|titles?|industr(y|ies)|sectors?|areas?|topics?|themes?|opinions?|views?|thoughts?|ideas?|approach|vision|values|understanding|philosophy|proud\w*|expectations?|plans?|levels?|proficien\w*|answers?|response)\b/;
+
+  // The private kinds of fact a person can let the AI answer (settings.aiSensitive): then "National Insurance number" is its.
+  const PRIVATE_FACT =
+    /\b(number|no|status|gender|sex|race|ethnic\w*|religio\w*|belief|orientation|disabilit\w*|veteran|birth|age)\b/;
+
+  /**
+   * Is an optional one-line box asking for a fact on its own that nothing you gave holds? RBC's "Address Line 3", the
+   * "Division / Dept." of a job (Corient), "What’s your Myers-Briggs (MBTI) type?" (Dedalus Labs), "Who have you spoken
+   * with at Tidal?", "Other university attended, degree studied, and grade achieved (if applicable)" (Acturis). The
+   * rules know what the profile holds of such things, so it is only yours to tell, and left as it is: the AI said "Yes."
+   */
+  function yoursToTell(desc, r, q) {
+    if (desc.kind !== 'text' || desc.required || (r && (r.type || r.follows != null))) return false;
+    if (/^(with )?whom?\b/.test(q)) return !/\bwhy\b/.test(q);
+    const bare = q
+      .replace(/^(what (is|s|are|was) |please )?((enter|provide|state|give|confirm) )?(your |the |an? )?/, '')
+      .replace(/ if applicable$/, '');
+    const entry = /\b(university|school|college|employer|company)\b.*\b(degree|grade|job)\b/.test(bare);
+    if (/^(if|or|and)\b/.test(q) || ASKING.test(bare) || (TELLS.test(bare) && !entry)) return false;
+    return bare.split(' ').length <= (/ if applicable$/.test(q) ? 12 : 6);
+  }
+
   /** Does a field's question (its words as the page shows them) ask something answered in your own words? */
   function asks(question) {
     const raw = String(question || '');
@@ -485,6 +511,8 @@
     const q = U.normalize(M().questionText(desc));
     if (q.length < 3 || PROMPT_ONLY.test(q)) return null;
     if (before != null && conditionFails(desc, r, before)) return null;
+    const allowedFact = !!allow && Object.values(allow).includes(true) && PRIVATE_FACT.test(q);
+    if (!allowedFact && yoursToTell(desc, r, q)) return null;
     let guess = null;
     if (r && r.type === 'custom') guess = { type: 'custom', value: r.answer };
     else if (r && r.type && r.type !== 'na') {
