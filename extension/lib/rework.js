@@ -137,6 +137,58 @@
     return quotes.some((q) => q && normalize(text).includes(q));
   }
 
+  /** The question for the model, all of it from the page. */
+  const itemOf = (row) => ({
+    id: 'a',
+    question: row.question,
+    help: row.help,
+    section: row.section,
+    placeholder: row.placeholder,
+    kind: 'textarea',
+    maxLength: row.maxLength,
+    required: row.required,
+  });
+
+  /**
+   * That question with the change asked for, as answers.answer() takes it (`revise`); null when nothing was asked. `ask`:
+   * 'shorter', 'example', 'unproven', or '' for the person's own line (`words`); `now`: the answer to change; `drafts`:
+   * what is known not to be their own words in it; `again`: the version they just turned down.
+   */
+  function asking(row, { ask, words, now, drafts, again }) {
+    const button = ['shorter', 'example', 'unproven'].includes(ask) ? ask : '';
+    const aim = button === 'shorter' ? target(row, now) : null;
+    const said = change(button, words, aim);
+    if (!said) return null;
+    const revise = {
+      now,
+      change: said,
+      asked: button ? '' : said,
+      mine: ownWords(now, drafts),
+      again: String(again || '').slice(0, VALUE),
+      aim: aim ? aim.words : 0,
+    };
+    return { ...itemOf(row), revise };
+  }
+
+  /**
+   * What came of it, from what answers.answer() gave back: { value, warnings, evidence }, or { missing } (the fact it
+   * needs, said to the person), or { withheld }, or { error }: why there is nothing to show.
+   */
+  function outcome(row, out) {
+    const a = out.answers[0];
+    // A line box takes no line breaks.
+    const value = a && (row.kind === 'text' ? a.value.replace(/\s*\n+\s*/g, ' ') : a.value);
+    if (a) return { value, warnings: a.warnings, evidence: a.evidence || [] };
+    const { withheld, missing, reason = '' } = out.skipped[0] || {};
+    if (withheld) return { withheld };
+    if (missing) return { missing: sentence(reason) };
+    if (/without inventing facts/.test(reason))
+      return { error: 'The AI couldn’t do that from your material without making something up.' };
+    if (!reason || reason === 'no answer')
+      return { error: 'The AI gave no new version. Try again, or say it another way.' };
+    return { error: `The AI’s version couldn’t be used: ${reason}.` };
+  }
+
   /**
    * What to say of an answer as it is typed, with no AI: a number or a skill in what the AI wrote that the material
    * doesn't have, a placeholder, another employer's name. `given`: { facts, mine, others, company, role }, from the background;
@@ -217,18 +269,6 @@
       return { profile, settings, kit, guidance, allow: store.aiSensitiveSettings(settings) };
     }
 
-    /** The question for the model, all of it from the page. */
-    const itemOf = (row) => ({
-      id: 'a',
-      question: row.question,
-      help: row.help,
-      section: row.section,
-      placeholder: row.placeholder,
-      kind: 'textarea',
-      maxLength: row.maxLength,
-      required: row.required,
-    });
-
     /** May the AI be asked about this row? Throws with why not; else { formKind, anyForm, config }. */
     async function gate(tabId, { row, before }, { settings, profile, guidance, allow }) {
       if (row.hidden) throw no('withheld');
@@ -295,18 +335,9 @@
       // With no employer known, one their own answer names is taken for this one, never called "another employer".
       const theirs = (name) => !job.company && !!name && ` ${normalize(now)} `.includes(` ${normalize(name)} `);
       const bank = all.filter((b) => !here(b)).map((b) => (theirs(b.company) ? { ...b, company: '' } : b));
-      const ask = ['shorter', 'example', 'unproven'].includes(msg.ask) ? msg.ask : '';
-      const aim = ask === 'shorter' ? target(row, now) : null;
-      const said = change(ask, msg.words, aim);
-      if (!said) throw no('provider', 'Say what should change.');
-      const revise = {
-        now,
-        change: said,
-        asked: ask ? '' : said,
-        mine: ownWords(now, await notTheirs(tab, row, m.profile.id, msg.drafts)),
-        again: String(msg.again || '').slice(0, VALUE),
-        aim: aim ? aim.words : 0,
-      };
+      const drafts = await notTheirs(tab, row, m.profile.id, msg.drafts);
+      const item = asking(row, { ask: msg.ask, words: msg.words, again: msg.again, now, drafts });
+      if (!item) throw no('provider', 'Say what should change.');
       let cost = 0;
       // Asked before every call, the fact check's and the fix's too, as a fill's answers are.
       const chat = async (messages, options) => {
@@ -328,30 +359,15 @@
           today: Date.now(),
           host: hostOf(tab.url),
         },
-        [{ ...itemOf(row), revise }],
+        [item],
         { signal },
       );
       signal.throwIfAborted();
-      const a = out.answers[0];
-      if (a)
-        return {
-          ok: true,
-          // A line box takes no line breaks.
-          value: row.kind === 'text' ? a.value.replace(/\s*\n+\s*/g, ' ') : a.value,
-          words: L().words(a.value),
-          warnings: a.warnings,
-          evidence: a.evidence || [],
-          limit: A().limits(row),
-          missing: '',
-          cost,
-        };
-      const left = out.skipped[0] || {};
-      if (left.withheld) throw no(left.withheld === 'human' ? 'human' : 'withheld');
-      if (left.missing)
-        return { ok: true, value: '', words: 0, warnings: [], evidence: [], missing: sentence(left.reason), cost };
-      if (/without inventing facts/.test(left.reason || ''))
-        throw no('provider', 'The AI couldn’t do that from your material without making something up.');
-      throw no('provider', `The AI’s version couldn’t be used: ${left.reason || 'it was empty'}.`);
+      const r = outcome(row, out);
+      if (r.withheld) throw no(r.withheld === 'human' ? 'human' : 'withheld');
+      if (r.error) throw no('provider', r.error);
+      const { value = '', warnings = [], evidence = [], missing = '' } = r;
+      return { ok: true, value, words: L().words(value), warnings, evidence, limit: A().limits(row), missing, cost };
     }
 
     /** What went wrong, as the panel is told: `code` what stood in the way, `why` the provider's own kind of trouble. */
@@ -489,6 +505,8 @@
     measure,
     target,
     change,
+    asking,
+    outcome,
     isDoubt,
     ownWords,
     checks,

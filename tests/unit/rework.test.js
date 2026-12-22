@@ -172,6 +172,27 @@ test('revise: what the person wrote themselves is their word; what the AI wrote 
   assert.ok(!kept.calls.some((c) => c.kind === 'fix'));
 });
 
+test('revise: a claim of theirs too short to be checked in a fill is checked here, and stays with the doubt', async () => {
+  const FLUENT = 'I speak fluent Spanish.';
+  const m = model({
+    answer: () => ({ answer: FLUENT }),
+    audit: () => ({ unsupported: [{ id: 'q1', quote: FLUENT, problem: 'conversational' }] }),
+  });
+  const asked = 'say my Spanish is fluent';
+  const plain = { question: 'Which languages do you speak?' };
+  const out = await run(m, { now: 'I speak some Spanish.', change: asked, asked }, plain);
+  assert.equal(out.answers[0].value, FLUENT);
+  assert.deepEqual(out.answers[0].warnings, ['check this is true: “I speak fluent Spanish”']);
+  assert.deepEqual(
+    m.calls.map((c) => c.kind),
+    ['ask', 'audit'],
+  );
+  // In a fill's answers five words go unread, as they did.
+  const fill = model({ answer: () => ({ answer: FLUENT }) });
+  await run(fill, null, plain);
+  assert.equal(fill.calls.length, 1);
+});
+
 test('revise: “Shorter” that comes back no shorter is sent back once', async () => {
   const m = model({
     answer: () => ({ answer: NOW }),

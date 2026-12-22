@@ -1843,12 +1843,14 @@
         a.unsupported = [...(a.unsupported || []), d];
       }
     };
+    // An answer changed is read by it however short: "say my Spanish is fluent" is five words.
+    const itemOf = (res, a) => res.batch.find((it) => String(it.id) === a.id);
+    for (const res of results) for (const a of res.answers) if (itemOf(res, a)?.revise) a.recheck = true;
     // A draft with text no one would send already needs a rewrite: its replacement is audited instead. One whose only
     // doubts are claims no local check could back may go in as it is, so the fact check reads it now.
     await review(results.flatMap((r) => r.answers).filter((a) => !unsendable(a)));
     signal?.throwIfAborted();
     const rewrites = [];
-    const itemOf = (res, a) => res.batch.find((it) => String(it.id) === a.id);
     // One round of fixes for whatever failed a check.
     await Promise.all(
       results.map(async (res) => {

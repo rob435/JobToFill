@@ -265,7 +265,7 @@ test('your own line: a figure only it gives goes in with the doubt, and a fact y
   await e.say('say I led 12 people');
   const made = await e.once((x) => x.fresh, 'showed the new version');
   assert.match(made.fresh, /I led 12 people\.$/);
-  assert.deepEqual(made.doubts, ['Check this is true: 12 isn’t in your material.']);
+  assert.deepEqual(made.doubts, ['Check this is true: 12 isn’t in your material']);
   await e.press('Use this');
   const used = await e.once((x) => /next time/.test(x.note), 'said it is in');
   assert.match(await value(page, '#why'), /I led 12 people\.$/);
@@ -292,7 +292,7 @@ test('by hand, with no key: nothing is sent, and it goes in when you say so', as
     const own = `${MINE} I run a [society name] reading group.`;
     await e.type(own);
     const typed = await e.once((x) => x.said.length, 'checked what was typed');
-    assert.deepEqual(typed.said, ['“[society name]” still has to be filled in.']);
+    assert.deepEqual(typed.said, ['“[society name]” still has to be filled in']);
     assert.ok(typed.buttons.includes('Put it in the form'));
     assert.equal(await value(page, '#why'), MINE);
     const fixed = own.replace('[society name]', 'markets');

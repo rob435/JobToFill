@@ -1,8 +1,14 @@
 /* JobToFill — the panel beside the page: one written answer being changed, in its own row. */
-/* The answer is in the editor then: not twice. */
+/* The answer and what is doubted of it are in the editor then: not twice. */
+.ask-row:has(.rework.ready) .doubt,
 .ask-row:has(.rework) .full,
 .ask-row:has(.rework) :is(.from, blockquote):not(.rework *) {
   display: none;
+}
+/* "Too long to change here", in the button's place. */
+.acts > .help {
+  align-self: center;
+  margin: 0;
 }
 .rework {
   display: grid;

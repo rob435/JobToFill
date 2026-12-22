@@ -368,12 +368,17 @@ function rowNode() {
   function shut() {
     if (close) close();
     close = null;
-    change.setAttribute('aria-expanded', 'false');
+    name();
+  }
+  function name() {
+    const yes = editing();
+    change.textContent = yes ? 'Close' : entry && entry.row.state !== 'filled' ? 'Write it here' : 'Change it here';
+    change.setAttribute('aria-expanded', String(yes));
   }
   const change = press('Change it here', () => {
     if (editing()) return shut();
     close = openRework(slot, entry.row, ctx) || (() => slot.replaceChildren());
-    change.setAttribute('aria-expanded', 'true');
+    name();
   });
   // Not “Go to it”: the page's box is ready, but Chrome leaves the keyboard here until you click the page.
   const show = press('Show it', () => go(entry.row));
@@ -437,7 +442,7 @@ function rowNode() {
       parts.why.classList.toggle('bad', !!row.said);
       set(parts.doubt, doubts);
       facts.replaceChildren(...factsOf(e));
-      change.textContent = full ? 'Change it here' : 'Write it here';
+      name();
       acts.replaceChildren(show, ...(can ? [change] : tooLong(row) ? [line('help', 'Too long to change here')] : []));
     },
   };

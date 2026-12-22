@@ -140,7 +140,7 @@ export function openRework(host, row, ctx) {
     node.classList.toggle('warn', m.over || m.under);
   }
 
-  const doubt = (w) => line('rw-doubt', `${capital(w)}${/[.”?]$/.test(w) ? '' : '.'}`);
+  const doubt = (w) => line('rw-doubt', capital(w.replace(/\.$/, '')));
 
   function grow() {
     box.style.height = 'auto';
@@ -154,7 +154,7 @@ export function openRework(host, row, ctx) {
     fresh.hidden = !edit.hidden;
     box.readOnly = writing;
     drawCount(count, st.text);
-    said.replaceChildren(...(changed && !writing ? st.said.map(doubt) : []));
+    said.replaceChildren(...(writing ? [] : changed ? st.said : st.doubts).map(doubt));
     puts.hidden = !changed || writing || st.gone;
     put.disabled = st.putting || !st.text.trim();
     back.hidden = !st.base;
@@ -202,13 +202,13 @@ export function openRework(host, row, ctx) {
       ),
       ...(quotes.length ? [line('from', 'It rests on your own words:')] : []),
       ...quotes.map((t) => el('blockquote', { textContent: t })),
-      ...made.warnings.map(doubt),
+      el('div', { className: 'rw-said' }, ...made.warnings.map(doubt)),
       el('details', {}, head('Before', st.text, 'summary'), line('rw-text', st.text)),
       el(
         'div',
         { className: 'rw-row' },
         take,
-        press('Try again', () => ask(made.ask, made.words, made.value)),
+        ...(st.gone ? [] : [press('Try again', () => ask(made.ask, made.words, made.value))]),
         press('Keep the old one', keep, 'link'),
       ),
     );
@@ -439,6 +439,7 @@ export function openRework(host, row, ctx) {
     }
     check();
     draw();
+    all.classList.add('ready'); // its doubts are here now, by the words: the row's own line goes (rework.css)
   }
 
   all.addEventListener('keydown', (e) => {
