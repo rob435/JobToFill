@@ -3600,8 +3600,9 @@ const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field'
  * told what the page said and what it turned down. `fill()` makes the rules' fill (its options are the caller's);
  * `refused`: the step was just sent and turned down, so each message now is the page's verdict on what is there.
  * `elsewhere()`: whether the tab shows another page by now, asked before anything is read or put in ({ moved: true } then).
- * Returns { fixed, items (what is still wrong, with who could put it right), errors (the page's banners), left, gone (the
- * form isn't there any more: { said, the page's words for why }), veiled (most of it is still kept out of sight) }.
+ * Returns { fixed, right (of those, the ones the page doesn't complain of still), items (what is still wrong, with who
+ * could put it right), errors (the page's banners), left, gone (the form isn't there any more: { said, the page's words
+ * for why }), veiled (most of it is still kept out of sight) }.
  */
 async function checkAndFix(
   tabId,
@@ -3635,10 +3636,12 @@ async function checkAndFix(
   };
   noteSkipped(aiRuns.get(tabId));
   const moved = async () => !!elsewhere && (await elsewhere());
-  const nothing = (why) => ({ fixed, items: [], errors: [], left: [], waiting: [], unsure, ...why });
+  const nothing = (why) => ({ fixed, right: fixed, items: [], errors: [], left: [], waiting: [], unsure, ...why });
   let fixed = 0;
-  // Filled again or answered by this check, by field: what still stands in the end was not put right.
+  // Filled again (the page's wants, and how many a fill put in) or answered by this check: what still stands in the end
+  // was not put right.
   const tried = new Set();
+  let refilled = { items: [], filled: 0 };
   const which = (it) => `${it.frameId}|${it.type || ''}|${it.question}`;
   let stands = null;
   for (let round = 0; round < CHECK_ROUNDS; round++) {
@@ -3665,7 +3668,7 @@ async function checkAndFix(
       if (run) reportRun(tabId, run, { stage: 'fixing', message: 'putting in what your profile answers…' });
       const r = await fill().catch(() => null);
       fixed += (r && r.filled) || 0;
-      if (r && r.filled) fills.forEach((it) => tried.add(which(it)));
+      refilled = { items: fills.map(which), filled: (r && r.filled) || 0 };
       // Whether an upload went is only known a moment later (Pinpoint's "Upload failed. Please try again.").
       if (r && uploadedIn(r)) await sleep(UPLOAD_TAKES);
     }
@@ -3708,8 +3711,12 @@ async function checkAndFix(
   const gone = frames.length > 0 &&
     !frames.some((f) => f.stands || f.error) && { said: frames.map((f) => f.said).find(Boolean) };
   const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
-  // Eurazeo's two uploads, attached again and turned down again, are left for you, not "put right".
-  fixed = Math.max(0, fixed - items.filter((it) => it.fix !== 'waiting' && tried.has(which(it))).length);
+  // Eurazeo's two uploads, attached again and turned down again, are left for you, not "put right". (A transcript your
+  // profile hasn't got stands too, but no fill put one in: it takes nothing off a field that was put right beside it.)
+  const still = new Set(items.filter((it) => it.fix !== 'waiting').map(which));
+  const standing = refilled.items.filter((w) => still.has(w)).length;
+  const inVain = Math.min(standing, Math.max(0, refilled.filled - (refilled.items.length - standing)));
+  fixed = Math.max(0, fixed - inVain - [...tried].filter((w) => still.has(w)).length);
   const errors = [...new Set(frames.flatMap((f) => f.errors || []))];
   const said = (it) => reasons.get(keyOf(it.question || '')) || reasons.get(keyOf((it.ai && it.ai.question) || ''));
   const uploads = items.some((it) => desks.DOCS.includes(it.type) || it.kind === 'file')
@@ -3725,6 +3732,7 @@ async function checkAndFix(
   };
   const leftOf = (it) => {
     const why = it.fix === 'ai' && !it.why && said(it);
+    const verdict = it.fix === 'waiting' && pageSays(it);
     const code = it.fix === 'fill' && uploads && uploads.none.includes(it.type) ? 'nofile' : it.why || it.fix;
     return {
       question: problemName(it),
@@ -3735,7 +3743,10 @@ async function checkAndFix(
           : `${LEFT_WHY.ai} (“${util.cleanLabel(why.reason, 80)}”)`
         : uploads && uploads.held.includes(it.type)
           ? uploads.why
-          : byPage(it) || LEFT_WHY[code] || LEFT_WHY.unknown,
+          : byPage(it) ||
+            (verdict && LEFT_WHY.waiting.replace('says so', `says “${verdict}”`)) ||
+            LEFT_WHY[code] ||
+            LEFT_WHY.unknown,
     };
   };
   // With no AI to ask, a question the AI would have answered is yours: not one "the AI couldn't answer".
@@ -3745,7 +3756,10 @@ async function checkAndFix(
   // Written again the way the page asks, and the page still says the same: its verdict, or one it gives only when the
   // step is sent. Apply for me presses to find out; a check with no press to follow lists them.
   const waiting = items.filter((it) => it.fix === 'waiting').map(leftOf);
-  return { fixed, items, errors, left, waiting, unsure, gone, veiled: frames.some((f) => f.veiled) };
+  // Written again, and the page says so still: none it can say it put right (Workable's “The phone number is invalid.”).
+  const vain = items.reduce((n, it) => n + (it.rewrites || 0), 0);
+  const right = Math.max(0, fixed - vain);
+  return { fixed, right, items, errors, left, waiting, unsure, gone, veiled: frames.some((f) => f.veiled) };
 }
 
 /**
@@ -3850,7 +3864,7 @@ function checkAfter(
     }
     const left = [...check.left, ...check.waiting];
     const lines = checkLines({ left });
-    const fixed = check.fixed ? `Put right ${plural(check.fixed, 'field')} the page still wanted. ` : '';
+    const fixed = check.right ? `Put right ${plural(check.right, 'field')} the page still wanted. ` : '';
     // All in is not all right: a school its list guessed, another firm's name in “Why us?” (lib/lastlook.js).
     const wrong = left.length ? '' : await lastLook.line(tabId).catch(() => '');
     const message = `${fixed}${left.length ? lines.join(' ') : wrong || 'Everything the page asks for is in.'}`;

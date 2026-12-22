@@ -59,6 +59,7 @@ test('what needs you: required and empty, turned down by the page, or an answer 
       row('GPA', { why: 'grade', whyWords: 'grades are never converted', outcome: 'left' }),
       row('Transcript', { kind: 'file', why: 'upload', whyWords: 'an upload the page turned down', outcome: 'failed' }),
       row('City', { why: 'emptied', whyWords: 'the page keeps emptying it', outcome: 'filled' }),
+      row('Zip Code', { kind: 'number', why: 'digits', whyWords: 'the box takes only a number', outcome: 'blank' }),
       row('I confirm this is true', { required: true, why: 'consent', about: 'consent', outcome: 'left' }),
       row('Middle name', { why: 'missing', whyWords: 'your profile has no answer', outcome: 'missing' }),
       row('Keep my details for other roles', { why: 'optin', about: 'optin', outcome: 'left' }),
@@ -75,6 +76,7 @@ test('what needs you: required and empty, turned down by the page, or an answer 
       'GPA',
       'Transcript',
       'City',
+      'Zip Code',
       'I confirm this is true',
     ],
     optional: ['Middle name', 'Keep my details for other roles', 'Anything else?'],
@@ -84,7 +86,7 @@ test('what needs you: required and empty, turned down by the page, or an answer 
   });
   assert.equal(g.needs[0].why, 'Nothing in your profile or CV answers it.');
   assert.equal(g.needs[1].why, 'The page says: “Enter a UK postcode.”');
-  assert.equal(g.needs[6].why, 'Still empty.');
+  assert.equal(g.needs[7].why, 'Still empty.');
 });
 
 test('a “This field is required” left on a box you have filled in is old news; any other complaint isn’t', async () => {

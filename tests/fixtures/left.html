@@ -1,11 +1,15 @@
 <!doctype html>
 <!-- What is left for you on real applications, a box of each that a fill can't answer, and what a page writes that is no
-     error. In the order of the page: Corient's referee, SMBC's number-only Zip Code, Marshall Wace's Master's grade,
-     Nordic Semiconductor's address lookup, a start date after all it offers (Pinterest), Jump Trading's offers, Oxford Economics' teams,
-     Oppenheimer's choice behind two buttons, Fillout's transparent alerts (Volcore), "mmWave" as Word pasted it
-     (Cambridge Consultants), Thales' two boxes of which one is to be ticked, uploads that fail (?upload=fails: Volitility,
-     said by the box; tile: Brevan Howard's Phenom, said under its tiles; toast: Ashby, in a corner), a page that draws its
-     boxes again, by other names, once it has the CV (?redraw: Phenom), a list blank for a moment (?blank: RBC's), and Beltways' newsletter in the footer. -->
+     error. In the order of the page: Phenom's number the page turns down (?phone=phenom: Brevan Howard; ?phone=pair:
+     Squarepoint, said of the dial code too), SMBC's number-only Zip Code, Marshall Wace's Master's grade, Nordic
+     Semiconductor's address lookup, a start date after all it offers (Pinterest), Jump Trading's offers, Oxford Economics'
+     teams, Oppenheimer's choice behind two buttons, Fillout's transparent alerts (Volcore), "mmWave" as Word pasted it
+     (Cambridge Consultants), Thales' two boxes of which one is to be ticked, a referee, uploads that fail (?upload=fails:
+     Volitility, said by the box; tile: Brevan Howard's Phenom, said under its tiles; toast: Ashby, in a corner; once: turned
+     down the first time alone, beside Solomon Partners' transcript, which the profile hasn't got; mute: Crédit Agricole's, only
+     marked invalid), a second referee in a form of its own, as Corient
+     draws each, a page that draws its boxes again, by other names, once it has the CV (?redraw: Phenom), a list blank for a
+     moment (?blank: RBC's), and Beltways' newsletter in the footer. -->
 <html lang="en">
 <head><meta charset="utf-8"><title>Apply: Summer Analyst</title>
 <style>
@@ -38,10 +42,12 @@
 <fieldset class="row"><legend>References</legend>
 <div class="row"><label for="reference_0_firstName">First Name <span>*</span></label><input id="reference_0_firstName" required></div>
 <div class="row"><label for="reference_0_email">Email <span>*</span></label><input id="reference_0_email" required></div></fieldset>
-<div class="row"><label for="cv">Resume <span>*</span></label><input id="cv" type="file" aria-describedby="cv-error" required><div id="cv-error" class="error-msg" role="alert"></div></div>
+<div class="row"><label for="cv">Resume <span>*</span></label><input id="cv" type="file" aria-describedby="cv-error" required><div id="cv-error" class="error-msg" role="alert"></div><p>Please name your file Surname_First name_CV.pdf.</p></div>
+<p>Unable to upload your CV, please e-mail it to us instead.</p>
 <div id="tiles"></div>
 <button type="submit">Submit application</button>
 </form>
+<div><h2>Second reference</h2></div><form id="reference-1"><div class="row"><label for="jobPostingApplication_reference_1_lastName">Last Name <span>*</span></label><input id="jobPostingApplication_reference_1_lastName" required></div><div class="row"><label for="jobPostingApplication_reference_1_relationship">Relationship</label><input id="jobPostingApplication_reference_1_relationship"></div></form>
 <footer><div class="form-block_newsletter"><div class="label">join the ride</div><form name="wf-form-Newsletter" class="form_newsletter-2" aria-label="Newsletter"><input name="email" data-name="Email" placeholder="Email address" type="email" id="newsletter" required><input type="submit" value="Submit"></form></div></footer>
 <pre id="state"></pre>
 <script>
@@ -63,6 +69,10 @@
       box.closest('.row').className += ' field-error has-error has-danger';
       box.closest('.row').insertAdjacentHTML('beforeend', '<div class="col"><ul id="phoneWidget.mobile-errorMsg" class="error-detail bs-callout bs-callout-info" role="presentation" tabindex="0"><li role="list" class="text-danger" aria-label="Enter valid phone number">Enter valid phone number</li></ul></div>');
     }, 200));
+  }
+  // One message said of both (Squarepoint), until the step is sent.
+  if (q.get('phone') === 'pair') {
+    document.querySelector('#phenom').innerHTML = '<div class="row"><label for="dial">Phone Number dialling code <span>*</span></label><select id="dial" required aria-invalid="true" aria-describedby="pair-error"><option value="">Select...</option><option value="US" selected>+1</option><option value="GB">+44</option></select></div><div class="row"><label for="num">Phone Number <span>*</span></label><input id="num" type="tel" required aria-invalid="true" aria-describedby="pair-error"><div id="pair-error" class="error-msg" role="alert">Enter a valid phone number</div></div>';
   }
   // A box the page starts with a value of its own in, and turns down (?code: Squarepoint's dial code).
   if (q.has('code')) document.querySelector('#phenom').innerHTML = '<div class="row"><label for="code">Reference code <span>*</span></label><input id="code" value="SA-2027" required aria-invalid="true" aria-describedby="code-error"><div id="code-error" class="error-msg" role="alert">This code is invalid.</div></div>';
@@ -88,6 +98,7 @@
     document.querySelector('#phenom').innerHTML = '<div class="row"><label for="home">Country <span>*</span></label><select id="home" required><option value="US">United States of America</option><option value="GB">United Kingdom</option></select></div>';
     document.querySelector('#home').addEventListener('change', (e) => setTimeout(() => (e.target.value = 'US'), 60));
   }
+  if (q.get('upload') === 'once') document.querySelector('#tiles').innerHTML = '<div class="row"><label for="tr">Please provide an unofficial or official transcript saved in the file format (Last name, First name_School Transcript.pdf). <span>*</span></label><input id="tr" type="file" required></div>';
   document.querySelector('#cv').addEventListener('change', (e) => {
     if (!e.target.files.length) return;
     state.uploads++;
@@ -111,6 +122,9 @@
       if (words) document.querySelector(`label[for="${id}"]`).firstChild.data = words;
       setTimeout(() => (box.value = old.value), 500);
     }), 300);
+    // (Too late for the fill to see: the check after it is the one to put it right.)
+    if (q.get('upload') === 'once') setTimeout(() => (state.uploads > 1 ? say('cv', '') : ((e.target.value = ''), say('cv', 'Upload failed. Please try again.'))), state.uploads > 1 ? 300 : 2000);
+    if (q.get('upload') === 'mute') setTimeout(() => ((e.target.value = ''), e.target.setAttribute('aria-invalid', 'true')), 300);
     if (q.get('upload') === 'fails') setTimeout(() => ((e.target.value = ''), say('cv', 'Unable to upload resume. Choose another.')), 300);
   });
   document.addEventListener('change', (e) => {

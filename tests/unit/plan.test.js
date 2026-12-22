@@ -3775,10 +3775,12 @@ test('Jane Street: when the degree began, full-time start, a second major, inter
   assert.equal(ask(p, 'email.school', school).text, 'ada.lovelace.24@ucl.ac.uk');
   p.contact.schoolEmail = 'a.lovelace@student.gla.ac.uk';
   assert.equal(ask(p, 'email.school', school).text, 'a.lovelace@student.gla.ac.uk');
-  // SMBC's takes no other.
-  assert.equal(ask(p, 'email.school', 'College Email Address (must end in .edu)'), null);
+  // SMBC's takes no other (read as an email box like any other, from its id).
+  for (const how of ['email', 'email.school'])
+    assert.equal(ask(p, how, 'College Email Address (must end in .edu)'), null, how);
   p.contact.schoolEmail = 'ada@college.example.edu';
-  assert.equal(ask(p, 'email.school', 'College Email Address (must end in .edu)').text, 'ada@college.example.edu');
+  for (const how of ['email', 'email.school'])
+    assert.equal(ask(p, how, 'College Email Address (must end in .edu)').text, 'ada@college.example.edu', how);
 
   // A dial-code picker with no label of its own.
   const codes = ['Canada (+1)', 'Guernsey (+44)', 'Isle of Man (+44)', 'Jersey (+44)', 'United Kingdom (+44)'];

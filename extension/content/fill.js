@@ -2899,7 +2899,8 @@
 
   /**
    * Show an upload kept folded away until you say how you'll give your CV, once the file is in it: JazzHR's "Attach
-   * resume or Paste resume" stood there as before, with nothing to say your CV was attached.
+   * resume or Paste resume" stood there as before, with nothing to say your CV was attached. Only where pasting it is
+   * the other way: an "Upload resume" alone beside a hidden box opens the file picker, or a menu of its own.
    */
   function unfold(el) {
     let fold = null;
@@ -2909,9 +2910,14 @@
     const opens = Array.from(
       fold.parentElement.querySelectorAll('button, a[href="#"], a:not([href]), [role="button"]'),
     );
-    const way = opens.filter((b) => dom().isVisible(b) && !fold.contains(b)).map((b) => ({ b, text: triggerText(b) }));
-    const attach = way.find(({ text }) => UPLOAD_TRIGGER.test(text) && !CLOUD_OPTION.test(text));
-    if (attach) pointerClick(attach.b);
+    const ways = opens.filter((b) => dom().isVisible(b) && !fold.contains(b)).map((b) => ({ b, text: triggerText(b) }));
+    const attach = ways.find(({ text }) => UPLOAD_TRIGGER.test(text) && !CLOUD_OPTION.test(text));
+    if (!attach || !ways.some(({ text }) => /\bpaste\b/.test(text))) return;
+    // (The page's own click on the box that is now showing would open the picker: caught, as attachVia's is.)
+    const shut = (e) => e.target.type === 'file' && e.preventDefault();
+    el.addEventListener('click', shut, true);
+    pointerClick(attach.b);
+    setTimeout(() => el.removeEventListener('click', shut, true), 300);
   }
 
   /* ------------------------------------------------------ upload menus */
@@ -4104,6 +4110,12 @@
     return drawn.some((n) => n && dom().isVisible(n));
   }
 
+  /** Draw an outline whatever the page says of its own: react-select's box has "outline: 0 !important" (Pinpoint's lists). */
+  function outline(target, line, offset, priority = 'important') {
+    target.style.setProperty('outline', line, priority);
+    target.style.setProperty('outline-offset', offset, priority);
+  }
+
   const COLOURS = { fill: HIGHLIGHT, ai: AI_HIGHLIGHT, check: CHECK_HIGHLIGHT };
   const hueOf = (how) => (how === 'check' ? 'check' : how === true || how === 'ai' ? 'ai' : 'fill');
 
@@ -4117,8 +4129,7 @@
     if (lit) clearOne(lit.target);
     highlighted.push({ target, el, hue, outline: target.style.outline, offset: target.style.outlineOffset });
     target.setAttribute('data-jtf-hl', '1');
-    target.style.outline = `2px ${hue === 'ai' ? 'dashed' : 'solid'} ${COLOURS[hue]}`;
-    target.style.outlineOffset = '1px';
+    outline(target, `2px ${hue === 'ai' ? 'dashed' : 'solid'} ${COLOURS[hue]}`, '1px');
     // Gone once the person goes into the box: never for a fill going back to it, which would only draw it again.
     const clear = (e) => {
       if (!e.isTrusted || (e.type === 'focus' && driving)) return;
@@ -4192,14 +4203,12 @@
       clearTimeout(was.over);
       flashing.set(target, was);
       target.setAttribute('data-jtf-hl', '1');
-      target.style.outline = `3px solid ${HIGHLIGHT}`;
-      target.style.outlineOffset = '2px';
+      outline(target, `3px solid ${HIGHLIGHT}`, '2px');
       target.style.boxShadow = '0 0 0 6px rgba(124, 92, 255, 0.25)';
       was.over = setTimeout(() => {
         flashing.delete(target);
         if (!target.isConnected) return;
-        target.style.outline = was.outline;
-        target.style.outlineOffset = was.offset;
+        outline(target, was.outline, was.offset, was.outline && was.hl ? 'important' : '');
         target.style.boxShadow = was.shadow;
         if (!was.hl && !highlighted.some((h) => h.target === target)) unmark(target);
       }, 1600);
@@ -4211,8 +4220,7 @@
     const i = highlighted.findIndex((h) => h.target === target);
     if (i < 0) return;
     const h = highlighted[i];
-    h.target.style.outline = h.outline;
-    h.target.style.outlineOffset = h.offset;
+    outline(h.target, h.outline, h.offset, '');
     unmark(h.target);
     highlighted.splice(i, 1);
   }

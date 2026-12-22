@@ -1267,11 +1267,34 @@
     });
 
   /**
+   * A question outside the section your entries went into, past the last of them, is about the first: Tidal Partners'
+   * own "School *", "Graduation Year *" and "Major *", once both of your schools were added under "Education" above, were
+   * left empty as a third one's.
+   */
+  function ownQuestions(scan, profile) {
+    for (const [kind, list] of [
+      ['edu', profile.education],
+      ['exp', profile.experience],
+    ]) {
+      const past = scan.results.filter(
+        (r) => r && (r.type || '').startsWith(kind + '.') && r.index >= (list || []).length,
+      );
+      const section = past.length && (list || []).length ? entrySection(kind) : null;
+      // (Only where the section holds every entry of yours: a third block beside it is a third entry's.)
+      if (!section || entriesIn(section, kind, scan) < list.length) continue;
+      scan.results.forEach((r, i) => {
+        if (past.includes(r) && !inSection(section, scan.fields[i].el)) Object.assign(r, { index: 0, entry: false });
+      });
+    }
+  }
+
+  /**
    * The entry an open editor's fields are for: the next after those its section keeps (Workable's experience editor
    * under one saved job is for your second job), whatever the page's order makes of them. Sets `index` in a scan's
    * results (main.js scan()).
    */
   function entryIndexes(scan, profile) {
+    if (profile) ownQuestions(scan, profile);
     // Most pages have no entry editor: looked for only when a plain button says "Update" or "Save".
     const saves = queryAllDeep(document, PLAIN_BUTTON).filter((el) => A().stepIntent(controlText(el)) === 'save-entry');
     if (!saves.some(shown)) return;
