@@ -101,6 +101,7 @@
   // …and where a custom dropdown shows the answer itself, its text and the attributes that repeat it (but not the
   // options' own text).
   const SHOWN_VALUE_ATTRS = new Set(['aria-label', 'title', 'aria-valuetext', 'aria-description', 'value', 'datetime']);
+  const OWN_BOX = 'input:not([type="radio"]):not([type="checkbox"]), textarea';
   const ROVING = '[role="radio"], [role="option"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="tab"]';
   const OPTION = 'option, optgroup, [role="option"]';
   const OPTION_TEXT = `${OPTION}, [role="listbox"]`;
@@ -309,6 +310,9 @@
           if (Array.from((el.parentElement || el).children).some((c) => c.localName === el.localName && !c.hasAttribute(key))) continue; // prettier-ignore
           value = 'false';
         } else if (lower === 'tabindex' && el.matches(ROVING)) value = '0';
+        // (Workday's dropdowns have a box of their own nobody sees, whatever is picked: in sight, it is one more question.)
+        else if (lower === 'style' && ctx.blank && el.matches(OWN_BOX) && /(^|;)\s*display:\s*none/i.test(value))
+          value = 'display: none';
         else if (
           (lower === 'class' && !ctx.worded) ||
           ['style', 'aria-current'].includes(lower) ||
@@ -365,7 +369,7 @@
   function withPlaceholder(value, { shown, label, asks }) {
     if (asks && asks(value)) return value;
     const each = [...new Set(shown.flatMap((t) => [t, ...t.split(', ')]))].filter((t) => t.length > 1 || t === value);
-    const out = each.reduce((v, s) => v.replace(answerIn(s), label), value);
+    const out = each.reduce((v, s) => without(v, s, label), value);
     return out !== value && /[\p{L}\p{N}]/u.test(label ? out.split(label).join('') : out) ? out : '';
   }
 
@@ -397,9 +401,9 @@
 
   /** An attribute without what the box beside it holds (a counter's data-replicated-value); a short answer only whole. */
   function takenOut(value, near) {
-    for (const { re, label, short } of near || []) {
-      const out = value.replace(re, label);
-      if (!short || out.trim() === label) value = out;
+    for (const { out, label, short } of near || []) {
+      const then = out(value);
+      if (!short || then.trim() === label) value = then;
     }
     return value;
   }
@@ -567,10 +571,11 @@
     );
   }
 
-  /** A pattern for an answer as the page repeats it, as whole words. */
-  function answerIn(text) {
-    const words = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-    return new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu');
+  /** Text without an answer that the page repeats in it, as whole words. */
+  function without(text, answer, instead) {
+    if (!JTF.redact.maySay(text, answer)) return text;
+    const words = answer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu'), instead);
   }
 
   const isAnswer = (text) => /[\p{L}\p{N}]/u.test(text) && !JTF.matcher.isPlaceholder(U.normalize(text));
@@ -601,7 +606,7 @@
   const withoutAnswer = (field, text = JTF.matcher.questionText(field.desc), instead = ' ', least = 1) =>
     answersShown(field)
       .filter((t) => t.length >= least)
-      .reduce((rest, t) => rest.replace(answerIn(t), instead), text)
+      .reduce((rest, t) => without(rest, t, instead), text)
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -617,7 +622,7 @@
     const own = /^combo/.test(field.kind) ? '' : ` ${U.normalize(`${label || ''} ${group || ''}`)} `;
     return answersShown(field)
       .filter((t) => !own.includes(` ${U.normalize(t)} `))
-      .reduce((rest, t) => rest.replace(answerIn(t), ' '), text)
+      .reduce((rest, t) => without(rest, t, ' '), text)
       .replace(/\s+/g, ' ')
       .trim();
   }

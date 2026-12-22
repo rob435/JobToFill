@@ -610,3 +610,12 @@ test('an answer’s classes stay where they say nothing of it', () => {
   assert.equal(html.match(/<dd class="answer">/g).length, 2);
   assert.doesNotMatch(html, /flag-sk|is-no|Slovak|Narcolepsy/);
 });
+
+test('the box a private dropdown keeps out of sight stays out of sight', () => {
+  const { document } = parseHTML(`<html><body><fieldset><legend>What is your religion?</legend><div>
+    <button id="b" aria-haspopup="listbox" aria-label=" Sikh Required" style="color: red">Sikh</button><input type="text" style="display: none; top: 0"></div></fieldset></body></html>`);
+  const fields = [fieldOf(document, 'b', 'combo', 'What is your religion?')];
+  const html = JTF.snapshot.serialize(document, { profile: {}, fields, results: [{ type: 'eeo.religion' }] });
+  assert.match(html, /<input type="text" style="display: none">/);
+  assert.doesNotMatch(html, /Sikh|color: red/);
+});

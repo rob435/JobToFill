@@ -689,12 +689,30 @@
   );
 
   /**
+   * Could this text have the answer in it, in some form? Quick, for the many lines that say nothing of it: a pattern for
+   * each answer takes far longer to make than a page of lines takes to look through.
+   */
+  function maySay(text, value) {
+    if (text.search(UNSEEN) >= 0) return true;
+    const all = String(value)
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean);
+    // (A date, a phone number or an ID can be written another way; "9" or "Studio 54" can't.)
+    if (!all.length || ((String(value).match(/\p{N}/gu) || []).length > 3 && /\p{N}/u.test(text))) return true;
+    const named = all.filter((w) => /\p{L}{2}/u.test(w));
+    const said = text.toLowerCase();
+    return (named.length ? named : all).some((w) => said.includes(w));
+  }
+
+  /**
    * What a page says of an answer (its complaint, a counter, the chips beside a box) without that answer, however it puts
    * it: the answer as it is, a date in words, and each of its own words, whole or cut short ("Hidradenitis and narcol…").
    * `held`: what the box holds, each pick on its own; `keep`: the question and its choices, whose words stay. A plain
    * "yes" is no more than a word of the page's ("Answer yes if…").
    */
   function withoutAnswers(text, held, instead, keep = '') {
+    if (!/…|\.\.\./.test(text) && !held.some((h) => maySay(text, h))) return text;
     const kept = ` ${JTF.util.normalize(keep)} `;
     const words = [
       ...new Set(
@@ -722,6 +740,7 @@
     privateAs,
     privateFields,
     givenPatterns,
+    maySay,
     daysIn,
     datesInWords,
     noAddresses,
