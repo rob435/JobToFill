@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en-GB">
+  <!-- A list of jobs with no application on it, as PKF Smith Cooper's Teamtailor board and Jane Street's open roles have
+       them: a search, three filters and a staff log-in box round links to each job. Every change to a filter sends the
+       page's own search form. ?job=1: one job's own page instead, whose only box is a sign-up for alerts. -->
+  <head><meta charset="utf-8" /><title>Jobs - Smith &amp; Cooper</title></head>
+  <body>
+    <main id="list">
+      <h1>Current vacancies</h1>
+      <form id="jobs-form" action="/jobs-list.html">
+        <input type="search" name="query" placeholder="Search among 34 jobs" aria-label="Search among 34 jobs" />
+        <select name="department" aria-label="Department">
+          <option value="">All departments</option><option>Audit</option><option>Tax</option><option>Technology</option>
+        </select>
+        <select name="location" aria-label="Location">
+          <option value="">All locations</option><option>San Francisco</option><option>Derby</option><option>Glasgow</option>
+        </select>
+        <select name="role" aria-label="Type">
+          <option value="">All types</option><option>Internship</option><option>Graduate</option><option>Full-time</option>
+        </select>
+        <label><input type="checkbox" name="remote" value="1" /> Remote only</label>
+      </form>
+      <ul>
+        <li><a href="/jobs/8571164-work-experience-2027">Work Experience 2027</a> Audit, Derby</li>
+        <li><a href="/jobs/8832269-audit-derby-graduate-2027">Audit Graduate 2027</a> Audit, Derby</li>
+        <li><a href="/jobs/8832270-technology-internship-2027">Technology Internship 2027</a> Technology, Glasgow</li>
+        <li><a href="/jobs/8832271-tax-graduate-2027">Tax Graduate 2027</a> Tax, Glasgow</li>
+      </ul>
+      <section>
+        <h3>Already working here?</h3>
+        <p>Let’s recruit together and find your next colleague.</p>
+        <form id="staff"><input type="email" name="email" placeholder="Your work email" required /><button>Log in</button></form>
+      </section>
+    </main>
+    <main id="job" hidden>
+      <h1>Technology Internship 2027</h1>
+      <h2>About the role</h2>
+      <p>You will build and test Python services that reconcile trades every night, write data quality checks in SQL and
+        explain what broke to the traders and engineers who depend on them. The internship runs for ten weeks from June
+        in our London office, and we welcome applications from all backgrounds.</p>
+      <h2>What we look for</h2>
+      <ul><li>You are studying for a degree in computer science, mathematics or a related subject.</li>
+        <li>You write clear Python or SQL and test what you write.</li>
+        <li>You explain technical problems plainly to people who are not engineers.</li></ul>
+      <a href="#apply" role="button">Apply for this job</a>
+      <form id="alerts">
+        <h3>Sign up to receive job alerts</h3>
+        <label>First name <input name="first_name" required /></label>
+        <label>Email address <input type="email" name="email" required /></label><button>Create alert</button>
+      </form>
+    </main>
+    <pre id="sent">0</pre>
+    <script>
+      if (/job=1|\/jobs\//.test(location.href)) {
+        document.getElementById('list').remove();
+        document.getElementById('job').hidden = false;
+        document.title = 'Technology Internship 2027 - Smith & Cooper';
+      }
+      document.addEventListener('submit', (e) => {
+        e.preventDefault();
+        document.getElementById('sent').textContent = Number(document.getElementById('sent').textContent) + 1;
+      });
+      for (const el of document.querySelectorAll('#jobs-form select, #jobs-form input'))
+        el.addEventListener('change', () => el.form.requestSubmit());
+    </script>
+  </body>
+</html>

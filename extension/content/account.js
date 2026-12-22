@@ -404,6 +404,65 @@
     shown(f.el) &&
     JTF.decide.asks(JTF.matcher.questionText(f.desc));
 
+  // Boxes about you, your documents or your account, by type: what an application has and a list of jobs hasn't (its
+  // own "Location", "Team" and "Employment type" are filters).
+  const ABOUT_YOU =
+    /^(name|email|phone|file|account|otp|cc|billing|links|lang|eeo|compliance|contact)\b|^(address\.(line|street|full)|dob|pronouns|coverLetter|summary|skills|languages|citizen|referee)|^edu\.(?!field|location|level|country)|^job\.(authorized|sponsorship|visa|rightType|adjustments|relocate|over18|noticePeriod|startDate|availability|referr|other|criminal|current)/;
+  // A sign-up for alerts, news or a talent pool, a staff log-in, a chat, a CV read to suggest jobs (Oracle's "Upload your
+  // resume here to get recommended jobs"): a page beside the jobs has those too.
+  const BESIDE =
+    /\b(recommend(ed)?|match(ing|ed)?|suitable|relevant|suggest(ed)?) (\w+ )?(jobs|roles|opportunities)\b|\bjob (recommendations|suggestions|matches)\b|\balerts?\b|\bnewsletter\b|\bmailing list\b|\bsubscribe\b|\btalent (community|network|pool)\b|\bnotif(y|ied|ications?)\b|\balready (work|employ)|\b(current|existing) (employees?|colleagues?|staff)\b|\bchat ?bot\b|\blive chat\b|\b(type|write|send) (a|your) message\b/;
+  // An application's own address, iCIMS's "…/jobs/93127/…/candidate" too: not a board's "/CandidateExperience/…/jobs"
+  // (Oracle) or "/candidate/jobboard/" (Oleeo).
+  const APPLYING = /\/(apply|application|bewerb\w*|postuler|candidature|questionnaire)\b|\/candidate\/?$/i;
+  /** Is a box part of one of those, by its own words or those of the small form or part of the page around it? */
+  function besideJobs(f) {
+    const s = f.desc.signals || {};
+    const own = [s.label, s.aria, s.placeholder, s.section, s.group, s.question].filter(Boolean).join(' ');
+    if (BESIDE.test(U.normalize(own))) return true;
+    const part = closestAcrossShadow(f.el, 'form, [role="form"], section, aside, dialog, [role="dialog"]');
+    const text = part && part !== document.body ? U.normalize(U.cleanLabel(part.textContent, 700)) : '';
+    return (
+      !!text &&
+      text.length < 600 &&
+      (!part.querySelector('input[type="file"]') || f.kind === 'file') &&
+      BESIDE.test(text)
+    );
+  }
+
+  /** Is it a box to write in at length? Alone in a frame of its own, it is a chat's. */
+  const writes = (f) => /^(textarea|editor)$/.test(f.kind);
+
+  /**
+   * Does this frame have a form for you to fill in? No, when none of its boxes is about you, an upload, a question put to
+   * you or marked required, but only a search, filters, a sign-up for alerts or a staff log-in ("Already working
+   * here?"): a list of jobs, or the job's own page, by what is there and never by whose site it is. A frame without
+   * boxes says no either; one whose address is an application's always yes.
+   */
+  function hasForm({ fields, results, context = {} }, opts) {
+    const hosts = (opts && opts.applicationHosts) || [];
+    if (A().isCaptchaFrame(location.href)) return false;
+    if (hosts.includes(location.hostname) || APPLYING.test(location.pathname)) return true;
+    if (context.formKind === 'checkout' || context.checkoutContext) return true;
+    if (JTF.fill.uploadTriggers(document).some((t) => !besideJobs(t))) return true;
+    const framed = window.top !== window;
+    const asksYou = (f) => {
+      const text = JTF.matcher.questionText(f.desc);
+      const q = U.normalize(text);
+      return q.split(' ').length >= 5 && (/\byou(r|rs)?\b/.test(q) || /\?\s*$/.test(text));
+    };
+    const asked = fields.some((f, i) => {
+      const type = (results[i] && results[i].type) || '';
+      if (/^(page|optIn)$/.test(type) || closestAcrossShadow(f.el, PAGE_CHROME) || besideJobs(f)) return false;
+      // (A list's "Type" of "Graduate" and "Internship" reads as a job title.)
+      const about =
+        ABOUT_YOU.test(type) || (/^exp\./.test(type) && !/^(select|combo|checkbox(es)?|radio)$/.test(f.kind));
+      return about || (writes(f) && !framed) || /^(file|password)$/.test(f.kind) || isRequired(f) || asksYou(f);
+    });
+    // (A sign-in page that only offers ways in, Workday's, has no boxes yet.)
+    return asked || /^(login|signup|verify|chooser)$/.test(analyze({ fields, results, context }, opts).kind);
+  }
+
   /**
    * Does this frame ask open questions though none of its fields is a job application's by its type? 'job' when the
    * page says it is part of applying (a recruiter's follow-up form on Greenhouse or Google Forms: "Addepar Internship
@@ -936,6 +995,33 @@
     return out;
   }
 
+  const THANKS = /\bthank(s| you)\b|\bapplication (has been |was |is )?(received|submitted|sent|complete)\b/i;
+  const WENT_WRONG =
+    /\b(sorry|went wrong|unknown error|error occurred|unexpected error|try again|unavailable|timed out|expired)\b/i;
+
+  /**
+   * What is where a form was filled: { stands } while it is there still, or what comes after one is (another step's
+   * boxes, a step bar, a button that goes on or sends, thanks for applying); else `said`, the page's own words when it
+   * says what went wrong. Workable drew "Sorry, an unknown error occurred" in place of the form when an upload failed. A
+   * chat's box, in a frame of its own beside that, isn't the form.
+   */
+  function standing(scan) {
+    const { fields, results } = scan;
+    const own = (f, i) =>
+      !/^(page|optIn)$/.test((results[i] && results[i].type) || '') && !closestAcrossShadow(f.el, PAGE_CHROME);
+    const goes = (c) => A().submits(c.text) || ['next', 'continue'].includes(A().stepIntent(c.text));
+    if (window.top !== window && fields.length && fields.every(writes) && !hasForm(scan))
+      return { stands: false, said: '' };
+    if (fields.some(own) || progress(document) || controls(document).some(goes)) return { stands: true, said: '' };
+    const lines = String((document.body && document.body.innerText) || '').split(/\n+/);
+    // (lib/applied.js, which knows a confirmation in six languages, is in the page once an application was logged.)
+    const sent = JTF.applied
+      ? JTF.applied.statements(document).some((s) => !s.elsewhere)
+      : lines.join(' ').length < 4000 && lines.some((l) => THANKS.test(l));
+    if (sent) return { stands: true, said: '' };
+    return { stands: false, said: U.cleanLabel(lines.find((l) => WENT_WRONG.test(l)) || '', 100) };
+  }
+
   /**
    * Click the step's own "Next" (`label`, as stepState() read it), when the step is still ready: everything on it
    * filled, no error showing, and not the step that submits. { clicked } or { refused }.
@@ -1353,6 +1439,8 @@
     captcha,
     inCaptcha,
     formKindOf,
+    hasForm,
+    standing,
     queryAllDeep,
     parentAcrossShadow,
     closestAcrossShadow,

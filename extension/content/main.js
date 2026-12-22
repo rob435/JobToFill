@@ -1128,6 +1128,14 @@
     return { status: 'filled', target: el };
   }
 
+  /** Does this frame have a form for you to fill in (flow.hasForm)? Looked at again once it has gone quiet, before no. */
+  async function hasForm(scanned, payload) {
+    if (JTF.flow.hasForm(scanned, payload)) return true;
+    if (JTF.accounts.isCaptchaFrame(location.href)) return false;
+    await settle(1500, 300);
+    return JTF.flow.hasForm(scan(payload.profile), payload);
+  }
+
   /**
    * Fill the open editor of one education or job entry (Workable's, kept with its "Update") from entry `index` of
    * that list in your profile, by the rules alone, for JTF.flow.addEntries to save. Only the editor's own boxes of
@@ -1191,6 +1199,14 @@
     if (!payload.only) Object.assign(state, { outcomes: new WeakMap(), ruled: true });
     if (!payload.only && !payload.again) Object.assign(state, { looked: new WeakMap(), missed: new WeakSet() });
     let currentScan = await scanWhenDrawn(profile);
+    // A list of jobs, or the job's own page: its search, filters and sign-up for alerts aren't yours to answer. The
+    // background says what the page is (nowhereIn), and asks again (`anyway`) when it is neither. Not wondered about
+    // once the application is under way (a step of nothing but short lists).
+    if (!payload.only && !payload.anyway && !(await hasForm(currentScan, payload)))
+      return {
+        ...{ url: location.href, host: location.hostname, title: document.title, top: isTop(), readyAt: Date.now() },
+        ...{ formless: true, formKind: 'general', jobContext: false, filled: 0, detected: 0 },
+      };
     const docCache = {};
     const room = await makeRoom(payload, docCache);
     if (room.size) {
@@ -3231,7 +3247,8 @@
       remember(history);
     }
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
-    return { items, errors, rewrote, undoable: state.history.length > 0 };
+    const now = JTF.flow.standing({ fields, results, context });
+    return { items, errors, rewrote, ...now, undoable: state.history.length > 0 };
   }
 
   // The kinds of question JobToFill leaves to you unless you let the AI answer them (Settings › Cover letters & AI).
@@ -3817,6 +3834,8 @@
       }),
     /** Stop watching for the CAPTCHA or terms the flow waited on: the flow has ended (background.js endFlow). */
     accountStop: () => JTF.flow.stopWait(),
+    // Whether this frame has a form to fill, before anything is written, asked or filled (nowhereIn).
+    hasForm: async (payload) => ({ form: await hasForm(await scanWhenDrawn(payload.profile), payload) }),
     // A multi-step application's step (Settings › "Move through multi-step applications for me"): what stands
     // between it and its next, and its own "Next" clicked when nothing does.
     stepState: (payload) =>

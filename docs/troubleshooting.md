@@ -42,6 +42,10 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 - Codes are only filled on secure (`https://`) pages, and only from an email that comes from the site asking: the same domain, the same job portal (a Workday page and a Workday email, naming the same employer when the page names one: Acme’s code isn’t typed into another employer’s page on that portal), or an email that links back to the page. A code from anyone else is offered with a _Use it_ button instead.
 - With _Fill codes by themselves_ off, codes only go in when you fill the page. Right-click the box › _Insert verification code from email_ takes the newest code, whoever sent it.
 
+## “This is a list of jobs” or “This page describes the job”
+
+There is no application form on the page: only a search, filters, or a sign-up for job alerts, which JobToFill leaves alone. Open the job, press its _Apply_ button, then press the same JobToFill button on the form.
+
 ## The cover letter can’t find the job
 
 - Open the application from the job’s own page (its _Apply_ button), not from a bookmark or an email link: JobToFill remembers the posting you came from.

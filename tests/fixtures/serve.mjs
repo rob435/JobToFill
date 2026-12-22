@@ -68,6 +68,8 @@ export function serve(port = 0) {
     if (icims) file = url.searchParams.get('in_iframe') === '1' ? `icims-${icims[1]}.html` : 'icims.html';
     // Greenhouse's questionnaire a recruiter emails after the application (/application_form/{token}).
     if (/^application_form\/[0-9a-f]+$/.test(file)) file = 'greenhouse-questionnaire.html';
+    // Teamtailor's list of jobs (/jobs?department=…) and one job's own page (/jobs/8832270-technology-internship-2027).
+    if (/^jobs(\/\d+-[\w-]+)?$/.test(file)) file = 'jobs-list.html';
     // A SuccessFactors classic site's application after Apply (/portalcareer?_s.crb=…, a session token alone).
     if (file === 'portalcareer') file = 'successfactors-apply.html';
     if (file.includes('..')) {

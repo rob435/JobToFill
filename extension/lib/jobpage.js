@@ -2793,6 +2793,29 @@
     return out;
   }
 
+  // The last word of an address that is a list's though LIST_PAGE doesn't know it: Natixis's "/our-job-offers", Azets's
+  // "/current-opportunities-uk", Squarepoint's "/open-opportunities".
+  const LIST_NAME = /[/-](jobs|vacancies|opportunities|openings|positions|roles|job-?offers)(-[a-z]+)?\/?$/i;
+
+  /**
+   * Is this page a list of jobs to choose from? Three links or more that each go to one job by their addresses, or on
+   * a page whose own address is a list's or a search's; never a page that is one job by its own data (similar jobs are
+   * listed under it).
+   */
+  function listsJobs(doc, url) {
+    const u = parseUrl(url);
+    const listed = listedJobs(doc, url);
+    if (!u || listed.length < 3 || ownPosting(doc, url)) return false;
+    const named = listed.filter((l) => looksLikeJobPage(l.url) || ats(l.url).jobId);
+    return named.length >= 3 || LIST_PAGE.test(u.pathname + u.search) || LIST_NAME.test(u.pathname);
+  }
+
+  /** Does a page say in its own data (JSON-LD, microdata) that it is one job? */
+  function ownPosting(doc, url) {
+    const posting = fromDocument(doc, url);
+    return !!posting && /json-ld|microdata/.test(posting.source || '');
+  }
+
   /** A list page's context for comparing a job it names: without its own title, and its company only if the site's. */
   function namedContext(ctx) {
     const label = siteLabel(ctx.url);
@@ -4752,6 +4775,8 @@
     apiRequests,
     fromApi,
     applicationContext,
+    listsJobs,
+    ownPosting,
     candidates,
     historyQuery,
     rankHistory,

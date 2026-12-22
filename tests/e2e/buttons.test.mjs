@@ -735,6 +735,98 @@ test('Apply for me on a sign-in page stops and says so, with nothing pressed', a
   }
 });
 
+/* ------------------------------------------------- no application on the page */
+
+/** What each of the page's boxes holds, and how often its own forms were sent. */
+const untouched = (page) =>
+  page.$eval('body', (body) => ({
+    boxes: [...body.querySelectorAll('input, select')].map((el) => (el.type === 'checkbox' ? el.checked : el.value)),
+    sent: body.querySelector('#sent').textContent,
+  }));
+
+const START = {
+  'Fill this page': async (page) => (await fillThisPage(page)).says,
+  'Fill + letter & CV': async (page) => (await h.handler('jtf:quick-start', page)).error,
+  'Apply for me': async (page) => (await applyForMe(page)).message,
+};
+
+for (const [button, press] of Object.entries(START)) {
+  const short = button.replace(' this page', '');
+  test(`${button} on a list of jobs: says what to do, writes nothing, and leaves its search and filters alone`, async () => {
+    // PKF's and Jane Street's lists: a letter and CV were written, the AI answered the filters, and the run ended
+    // "Everything the page asks for is in."
+    const from = ai.calls.length;
+    const page = await open('jobs?department=');
+    const before = await untouched(page);
+    const said = await press(page);
+    assert.equal(said, `This is a list of jobs. Open the job, press Apply, then press ${short} here.`);
+    await sleep(400);
+    assert.deepEqual(await untouched(page), before);
+    assert.equal(ai.calls.length, from, 'nothing asked');
+    assert.equal(await h.bg(() => globalThis.JTF.store.getQuickApply()), null, 'nothing written');
+    const run = await runOf(page);
+    assert.ok(!run || run.state === 'stopped', told(run || {}));
+    await page.close();
+  });
+}
+
+test('A job’s own page with a sign-up for alerts: Fill and Apply for me say to press Apply, and fill nothing', async () => {
+  for (const button of ['Fill this page', 'Apply for me']) {
+    const page = await open('jobs/8832270-technology-internship-2027');
+    const before = await untouched(page);
+    assert.match(
+      await START[button](page),
+      /This page describes the job: its application form isn’t on it. Press Apply/,
+    );
+    assert.deepEqual(await untouched(page), before, button);
+    await nothingSent(page);
+    await page.close();
+  }
+});
+
+test('Fill + letter & CV on a job’s own page writes for the job, and leaves its sign-up for alerts alone', async () => {
+  const page = await open('jobs/8832270-technology-internship-2027');
+  const before = await untouched(page);
+  const from = ai.calls.length;
+  assert.equal((await h.handler('jtf:quick-start', page)).ok, true);
+  await quickIdle();
+  const { state: ended, message } = await h.bg(() => globalThis.JTF.store.getQuickStatus());
+  assert.equal(ended, 'done', message);
+  assert.ok(ai.calls.length > from, 'written');
+  assert.deepEqual(await untouched(page), before);
+  await nothingSent(page);
+  await page.close();
+});
+
+test('A form that goes away is said to have gone, with the page’s words, never called done', async () => {
+  // Workable (Control Risks): "Sorry, an unknown error occurred" in place of the form once its CV upload failed. A
+  // chat's box beside it isn't the form.
+  for (const said of ['Sorry, an unknown error occurred', '']) {
+    const page = await open('cv-parse.html');
+    await page.$eval(
+      '#resume',
+      (el, words) =>
+        el.addEventListener('change', () =>
+          setTimeout(
+            () =>
+              (document.body.innerHTML = `<h1>${words || 'Smith & Cooper'}</h1><a href="/">Home</a><iframe src="/chat-box.html"></iframe>`),
+            600,
+          ),
+        ),
+      said,
+    );
+    const summary = await fillThisPage(page);
+    assert.ok(summary.filled >= 4, JSON.stringify(summary));
+    const run = await runEnds(page, 'fill');
+    assert.equal(run.state, 'stopped', told(run));
+    assert.match(
+      run.message,
+      said ? /The form is gone: the page says “Sorry, an unknown error/ : /no longer on this page/,
+    );
+    await page.close();
+  }
+});
+
 /* --------------------------------------------------------- Fill this page */
 
 test('Fill this page: the AI’s answers, then a check of the page (a run of kind “fill”), and no step pressed', async () => {
