@@ -93,7 +93,8 @@ test('Phenom: “Enter valid phone number” still under the number is said, nev
 test('Phenom: boxes the page draws again once it has your CV are still JobToFill’s, outline and all', async () => {
   const page = await h.open('left.html?redraw');
   await fill(page);
-  for (const id of ['#fn', '#ln', '#email'])
+  assert.equal(await value(page, '#home'), 'GB');
+  for (const id of ['#fn', '#ln', '#email', '#home'])
     assert.match(await page.$eval(id, (el) => el.style.outline), /124, 92, 255/, id);
   await page.close();
 });

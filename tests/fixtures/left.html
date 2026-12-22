@@ -5,7 +5,7 @@
      Oppenheimer's choice behind two buttons, Fillout's transparent alerts (Volcore), "mmWave" as Word pasted it
      (Cambridge Consultants), Thales' two boxes of which one is to be ticked, uploads that fail (?upload=fails: Volitility,
      said by the box; tile: Brevan Howard's Phenom, said under its tiles; toast: Ashby, in a corner), a page that draws its
-     boxes again once it has the CV (?redraw: Phenom), a list blank for a moment (?blank: RBC's), and Beltways' newsletter in the footer. -->
+     boxes again, by other names, once it has the CV (?redraw: Phenom), a list blank for a moment (?blank: RBC's), and Beltways' newsletter in the footer. -->
 <html lang="en">
 <head><meta charset="utf-8"><title>Apply: Summer Analyst</title>
 <style>
@@ -84,6 +84,10 @@
   }
   // The lookup is down (a slow server, or one that is blocked): what was typed stays, the page wants a suggestion chosen.
   document.querySelector('#address').addEventListener('input', () => setTimeout(() => say('address', 'Unable to fetch address suggestions. Please try again.'), 200));
+  if (q.has('redraw')) {
+    document.querySelector('#phenom').innerHTML = '<div class="row"><label for="home">Country <span>*</span></label><select id="home" required><option value="US">United States of America</option><option value="GB">United Kingdom</option></select></div>';
+    document.querySelector('#home').addEventListener('change', (e) => setTimeout(() => (e.target.value = 'US'), 60));
+  }
   document.querySelector('#cv').addEventListener('change', (e) => {
     if (!e.target.files.length) return;
     state.uploads++;
@@ -95,6 +99,16 @@
       const box = old.cloneNode();
       for (const a of ['data-jtf-hl', 'style']) box.removeAttribute(a);
       old.replaceWith(box);
+      // (The country it began with, till then, whatever is chosen.)
+      if (id === 'fn') {
+        const list = document.querySelector('#home');
+        const british = list.cloneNode(true);
+        for (const a of ['data-jtf-hl', 'style']) british.removeAttribute(a);
+        list.replaceWith(british);
+        british.value = 'GB';
+      }
+      const words = { fn: 'Given Name(s) ', ln: 'Family Name ' }[id];
+      if (words) document.querySelector(`label[for="${id}"]`).firstChild.data = words;
       setTimeout(() => (box.value = old.value), 500);
     }), 300);
     if (q.get('upload') === 'fails') setTimeout(() => ((e.target.value = ''), say('cv', 'Unable to upload resume. Choose another.')), 300);
