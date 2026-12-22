@@ -1525,6 +1525,15 @@
     );
 
   /**
+   * Do two fields stand under different headings? Not where one's heading isn't known: Norwest's, DV Trading's and
+   * Optiver's lists had none, and the box under each ("If yes, please explain") had the form's "Apply for this job".
+   */
+  function otherSection(a, b) {
+    const [one, two] = [a, b].map((d) => norm(d.signals?.section));
+    return !!one && !!two && one !== two;
+  }
+
+  /**
    * The list a follow-up hangs on: the nearest before it, past the other follow-ups to the same one (Solomon Partners'
    * "If yes, please give the details", DV Trading's "If yes, select your most recent proprietary trading firm experience"
    * then "If yes, …") and past a statement you only agree to; -1 when what is before it is no list. "If other" is the
@@ -1534,8 +1543,7 @@
   function hangsOn(descs, results, i) {
     const q = norm(questionText(descs[i]));
     const loose = /^if (applicable|relevant)\b/.test(q) && !/\b(details?|specify|explain|elaborate)\b/.test(q);
-    const beside = (d) =>
-      d.formIndex === descs[i].formIndex && norm(d.signals?.section) === norm(descs[i].signals?.section);
+    const beside = (d) => d.formIndex === descs[i].formIndex && !otherSection(d, descs[i]);
     for (let j = i - 1; j >= Math.max(0, i - 7) && beside(descs[j]); j--) {
       const asked = norm(questionText(descs[j]));
       const follows = HANGS.test(asked) || SPECIFY.test(asked);

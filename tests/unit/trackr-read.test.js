@@ -185,6 +185,48 @@ test('A follow-up waits for the question it hangs on, and is nobody’s when tha
   assert.equal(alone(lists[0], 'text', null, {}, { p: bound }), 'Acme, by 1 February');
 });
 
+test('A list whose heading isn’t known still has its follow-up: the heading over the box alone parts nothing', () => {
+  // Greenhouse: the boxes stand under the form's "Apply for this job", and no heading was found for the lists.
+  const box = (q, kind = 'text') => [q, kind, null, { section: 'Apply for this job' }];
+  const list = (q, options = YN) => [q, 'combobox', options];
+  const US = 'I don’t have the right to work in the United States and would need visa sponsorship.';
+  const usa = { place: 'New York, NY' };
+  const norwest = list('Will you now, or in the future, require Norwest to sponsor an employment visa?');
+  assert.deepEqual(form([norwest, box('If yes, please explain')], usa), ['Yes', US]);
+  const trading = list('Do you now or in the future require visa sponsorship to work in the United States?');
+  for (const q of [
+    'If yes, please provide your current visa type and expiration date',
+    'If yes, please provide your visa type and expiration date.',
+  ])
+    assert.deepEqual(form([trading, box(q)], usa), ['Yes', US], q);
+  // Solomon Partners: the last box is about the agreement you haven't got, not the statement you confirm.
+  const details = box('If yes, please give the details');
+  const solomon = [
+    list('Are you currently subject to a confidentiality agreement?'),
+    details,
+    list('Confirm you understand that falsifying information on an employment application is grounds for dismissal'),
+    details,
+  ];
+  assert.deepEqual(form(solomon), ['No', 'left', 'left', 'left']);
+  // Optiver: no other offer, so no timeline.
+  const optiver = [
+    list('Do you currently have any confirmed internship or full-time employment offers?'),
+    list('If yes, please select the firm your offer is from', ['Citadel', 'DRW']),
+    box('If applicable, please share any relevant details, including any timelines you are working to', 'textarea'),
+  ];
+  assert.deepEqual(form(optiver), ['No', 'left', 'left']);
+  // Two headings the page does give are two sections.
+  const apart = [
+    ['Do you now or in the future require visa sponsorship?', 'combobox', YN, { section: 'Right to work' }],
+    ['If yes, please explain', 'text', null, { section: 'Education' }],
+  ];
+  const { results } = globalThis.JTF.matcher.plan(
+    apart.map(([question, kind, o, s]) => desc({ question, ...s }, { kind, options: o && opts(...o) })),
+    student(),
+  );
+  assert.equal(results[1]?.follows, undefined);
+});
+
 test('“If applicable” on its own is no condition on whatever list happens to stand before it', () => {
   const smoker = ['Do you need a parking space?', 'combobox', YN];
   assert.equal(last([smoker, ['If applicable, tell us about your published research.', 'textarea']]), 'AI');

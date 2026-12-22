@@ -1899,6 +1899,24 @@
   const HEADING = 'h2, h3, h4, h5, h6, legend, [role="heading"]';
 
   /**
+   * A dropdown's own outside: the box that holds nothing but it, short of the one that names it. react-select's input is
+   * ten boxes deep where a text box is four, so a look for the heading over the two of them ("Apply for this job" on every
+   * Greenhouse board) found it for the box alone, and they read as two sections.
+   */
+  function outsideWidget(el) {
+    if (!isPicker(el)) return el;
+    const me = new Set([el]);
+    const body = bodyOf(el);
+    let node = el;
+    for (let p = parentOf(el), i = 0; p && p !== body && i < 12; p = parentOf(p), i++) {
+      if (p.matches('form, fieldset, label, section') || p.querySelector(`label, ${HEADING}`)) break;
+      if (foreignControls(p, me) > 0) break;
+      node = p;
+    }
+    return node;
+  }
+
+  /**
    * The heading of the section a control sits in ("Secondary education", "A-levels"): the last heading before it
    * among the children of one of its ancestors. A box labelled just "Subject" or "Grade" under "A-levels" asks
    * about A-levels, not your degree.
@@ -1966,7 +1984,8 @@
     return info;
   }
 
-  function sectionHeading(el) {
+  function sectionHeading(from) {
+    const el = from && outsideWidget(from);
     if (!el) return '';
     if (scanCache && scanCache.sectionHeadCache.has(el)) return scanCache.sectionHeadCache.get(el);
     const body = bodyOf(el);
@@ -1995,7 +2014,8 @@
    * section's first field ("If your school/university uses a GPA system, enter your GPA on a 0- 4.0 scale. Otherwise,
    * provide your overall result…" under Workday's "Education", above every entry). The nearest section that has any.
    */
-  function sectionHelp(el) {
+  function sectionHelp(from) {
+    const el = from && outsideWidget(from);
     if (!el) return '';
     if (scanCache && scanCache.sectionHelpCache.has(el)) return scanCache.sectionHelpCache.get(el);
     const body = bodyOf(el);

@@ -342,6 +342,45 @@ test('What a lone “Acknowledge” agrees to decides whether it is yours to tic
     assert.deepEqual(said(lever(everyone, 'I Understand', required)), ['consent', 'I Understand'], everyone);
 });
 
+test('A dropdown and the box under it stand under one heading, however deep the widget goes (Norwest on Greenhouse)', () => {
+  const list = (id, label) => `<div class="field-wrapper"><div class="select"><div class="select__container"><label
+    id="${id}-label" for="${id}" class="label select__label">${label}<span aria-hidden="true">*</span></label><div
+    class="select-shell"><span class="a11yText"></span><div><div class="select__control"><div
+    class="select__value-container"><div class="select__placeholder" id="react-select-${id}-placeholder">Select...</div>
+    <div class="select__input-container"><input id="${id}" type="text" role="combobox" aria-haspopup="true"
+    aria-expanded="false" aria-labelledby="${id}-label"></div></div></div></div></div></div></div></div>`;
+  const box = (
+    id,
+    label,
+  ) => `<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label
+    id="${id}-label" for="${id}">${label}</label><input id="${id}" type="text"></div></div></div>`;
+  const form = (...fields) => `<div class="application--container"><div class="application--header"><div><h2
+    class="section-header">Apply for this job</h2></div></div><form id="application-form"><div
+    class="application--questions">${fields.slice(0, 1).join('')}</div><div class="application--questions">${fields.slice(1).join('')}</div></form></div>`;
+  const page = form(
+    box('first_name', 'First Name'),
+    list('question_1', 'Will you now, or in the future, require Norwest to sponsor an employment visa?'),
+    box('question_2', 'If yes, please explain'),
+  );
+  assert.deepEqual(
+    read(page).map((f) => f.desc.signals.section),
+    Array(3).fill('Apply for this job'),
+  );
+  const abroad = { job: { authorized: 'Yes', sponsorship: 'No' }, personal: { nationality: 'British' } };
+  Object.assign(abroad, { address: { city: 'London', country: 'United Kingdom' } });
+  const got = filled(page, abroad, { jobLocation: 'New York, NY' });
+  assert.deepEqual(got[2], [
+    'job.sponsorshipDetails',
+    'I don’t have the right to work in the United States and would need visa sponsorship.',
+  ]);
+  // A heading of its own over the list and the box together is still theirs.
+  const [own, under] = read(`<div><h2>Apply for this job</h2><form>${box('a', 'City')}<div><h3>Your visa</h3>
+    ${list('b', 'Do you need sponsorship?')}${box('c', 'If yes, please explain')}</div></form></div>`)
+    .slice(1)
+    .map((f) => f.desc.signals.section);
+  assert.deepEqual([own, under], ['Your visa', 'Your visa']);
+});
+
 test('A list’s help is read whole for what a “Yes” lets them do (Point72 on Greenhouse)', () => {
   const point72 = (
     note,
