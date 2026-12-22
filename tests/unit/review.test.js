@@ -193,6 +193,10 @@ test('what somebody has is the answer, though a tick box could ask it: only over
         );
       }
   assert.equal(said('<div><p>Hearing impairment</p><p>Yes</p></div>').text, 'Hearing impairment|[private answer]');
+  assert.match(
+    said('<p>Do you have a disability?</p><p>Your answer: Hearing impairment</p><p>since school</p>').text,
+    /^Do you have a disability\?\|Your answer: \[private answer\]\|/,
+  );
 });
 
 test('a page that shows somebody’s answers keeps none of them, whatever it asked', () => {

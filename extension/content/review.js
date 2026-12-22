@@ -222,6 +222,9 @@
       const asksFor = within || ASKS_FOR.test(question) || ASKS_INSIDE.test(question) || AGREES.test(question);
       if (!sure && !asks && !short && !asksFor) return null;
       if (!sure && !asks && ANSWERS.test(question)) return null;
+      // ("Your answer: Trans woman": by its own words no question, however private what it says.)
+      const [lead] = YOUR_ANSWER.exec(text) || [''];
+      if (!asks && /[:：]/.test(lead) && alnum(text.slice(lead.length))) return null;
       const type = typeFor(question);
       const theirs = /^(edu|exp|job)\./.test(type) && STAYS.test(type) && !asks; // "Medical school"
       const privacy = theirs ? '' : JTF.redact.privateAs({ type, question });
