@@ -8,7 +8,11 @@
  *   doc:<id>:<which>  { name, type, size, dataUrl, updatedAt }   (resume / coverLetter / transcript files)
  *   history       the application log, newest first: [{ id, date (first filled), updatedAt, url, host, title, filled,
  *                 profile, company, role, location, jobUrl, ats, jobId, and what the tracker read of it (tracker.js):
- *                 events, manual, stage, reached, stageAt, notes, old, kept }]
+ *                 events, manual, stage, reached, stageAt, notes, old, kept, and, with a copy of what it sent (record:<id>),
+ *                 copy: { answers (how many), at, letterId, sentAt } }]
+ *   record:<id>   a copy of what an application sent, by its id in the log (lib/record.js); written only while
+ *                 settings.keepSent is true, in a backup with the log
+ *   (session) copy:<id>  the same, in memory only, until the person has said whether copies are kept (lib/record.js)
  *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups, each
  *                 with what the person put on it: { savedAt, star, note } and when it was first seen closed (closedAt)
  *   tidy          housekeeping (tidyUp): { since (what was there before starts its clocks then), ranAt, asked (when
@@ -66,6 +70,9 @@
     autoBackup: true,
     passwordStrategy: 'generate',
     logApplications: true,
+    // Keep a copy of what each application sent (lib/record.js): null until the person has been asked, then what they
+    // said. Until then copies are in memory only.
+    keepSent: null,
     // Applications filled and never sent are put with the old attempts after this many days (7, 14, 30; 0 never):
     // housekeeping.js applications().
     tidyAttempts: 14,
@@ -148,6 +155,7 @@
 
   const DOC_TYPES = ['resume', 'coverLetter', 'transcript'];
   const HISTORY_LIMIT = 2000;
+  const RECORD_LIMIT = 500;
   const TRACKER_SEEN_LIMIT = 5000;
   // Every fill reads the letters and the answers whole, so the lists stay short; what they push out goes on a shelf of
   // its own, shown in Settings, where it can be put back (housekeeping.js shelve).
@@ -183,6 +191,9 @@
     set: setOrMakeRoom,
     remove: (keys) => local().remove(keys),
   });
+
+  /** The name of everything stored, without reading what it holds where the browser can say. */
+  const storedKeys = async () => (local().getKeys ? local().getKeys() : Object.keys(await local().get(null)));
 
   // The queue orders calls in this context. The Web Lock also covers the background and other
   // extension tabs, each of which has its own copy of this script and the same storage area.
@@ -1131,11 +1142,36 @@
   });
 
   /**
+   * A written answer as the person left it in the form, where editAnswer() couldn't tell (a rich text editor, a draft
+   * that was in doubt and so never saved, one they wrote from nothing): their own word, `draft` what the AI had written,
+   * or ''. `entry`: the application's saved answers by `id`, else whose they are (as saveAnswers takes them); `item`:
+   * { key, question, value, draft }. With `value` null the draft they rewrote goes, and nothing is put in its place.
+   */
+  const reviseAnswer = exclusive(async function reviseAnswer(entry, { key, question, value, draft = '' }, trail = []) {
+    const list = await getAnswers();
+    const now = Date.now();
+    const at = entry.id ? list.find((e) => e.id === entry.id) : null;
+    const old = at || list.find((e) => JTF.application.matches(e, { ...entry, trail }, now));
+    const rest = ((old && old.items) || []).filter((i) => i.key !== key);
+    if (value == null) {
+      if (!old || rest.length === old.items.length) return false;
+      old.items = rest;
+      await area().set({ answers: list.filter((e) => e !== old || rest.length) });
+      return true;
+    }
+    const item = { key, question, kind: 'essay', value, basis: 'yours', warnings: [], draft };
+    if (old) old.items = [item, ...rest];
+    else list.unshift({ ...entry, id: JTF.util.uid(), at: now, items: [item] });
+    await area().set(await shelved('answers', list));
+    return true;
+  });
+
+  /**
    * Written answers from every application, for the model to reuse: [{ question, answer, company, at, own }]. `own`:
-   * the person wrote or changed it; otherwise it is the AI's draft, never proof of what it says.
+   * the person wrote or changed it; otherwise it is the AI's draft, never proof of what it says. Theirs come first.
    */
   async function answerBank(profileId) {
-    return (await getAnswers())
+    const bank = (await getAnswers())
       .filter((e) => !profileId || e.profileId === profileId)
       .flatMap((e) =>
         (e.items || [])
@@ -1153,6 +1189,7 @@
             own: i.draft != null,
           })),
       );
+    return bank.sort((a, b) => Number(b.own) - Number(a.own));
   }
 
   /* ------------------------------------------------------------- tab jobs */
@@ -1240,8 +1277,158 @@
     return next;
   });
 
-  async function clearHistory() {
+  /** The log emptied, and with it every copy of what its applications sent. */
+  const clearHistory = exclusive(async function clearHistory() {
+    await dropRecords(await recordKeys());
+    await forgetCopies();
     await area().set({ history: [] });
+  });
+
+  /* ----------------------------------------- what was sent (lib/record.js) */
+
+  const recordKey = (id) => `record:${id}`;
+  const recordKeys = async () => (await storedKeys()).filter((k) => k.startsWith('record:'));
+  /** Which applications have a copy kept, one removed today among them (its copy goes with the daily tidy). */
+  const recordIds = async () => (await recordKeys()).map((k) => k.slice('record:'.length));
+  const dropRecords = async (keys) => keys.length && area().remove(keys);
+
+  /** The copies in memory, from before the person said whether to keep any: { [application id]: … }. */
+  async function getCopies() {
+    const all = (await (sessionArea() ? sessionArea().get(null) : {})) || {};
+    const mine = Object.entries(all).filter(([k]) => k.startsWith('copy:'));
+    return Object.fromEntries(mine.map(([k, v]) => [k.slice('copy:'.length), v]));
+  }
+
+  async function forgetCopies(ids) {
+    const keys = (ids || Object.keys(await getCopies())).map((id) => `copy:${id}`);
+    if (sessionArea() && keys.length) await sessionArea().remove(keys);
+  }
+
+  /** The copies kept of these applications (without `ids`, of all): { [id]: copy }, without those that have none. */
+  async function getRecords(ids) {
+    const keys = ids ? ids.map(recordKey) : await recordKeys();
+    if (!keys.length) return {};
+    const got = Object.values(await area().get(keys)).filter(record);
+    return Object.fromEntries(got.map((r) => [r.id, r]));
+  }
+
+  const getRecord = async (id) => (await getRecords([id]))[id] || null;
+
+  /** What an entry of the log says of the copy kept with it, so that its row can say so without reading it. */
+  const marked = (app, r) => ({
+    ...app,
+    copy: { answers: r.answers.length, at: r.at, letterId: (r.letter && r.letter.id) || '', sentAt: r.sentAt || 0 },
+  });
+  const sentOf = (app) => (JTF.tracker ? JTF.tracker.sentAt(app) : (app.copy && app.copy.sentAt) || 0);
+
+  /**
+   * Keep a copy of what an application sent, with its entry of the log. Not while the person hasn't said that copies are
+   * kept, or has said they aren't, unless one is put `back` (Undo); nor for an application the log no longer has. →
+   * the copy as kept, or null.
+   */
+  const saveRecord = exclusive(async function saveRecord(rec, { back = false } = {}) {
+    const settings = await getSettings();
+    if (!back && (settings.keepSent !== true || settings.logApplications === false)) return null;
+    const history = await getHistory();
+    const app = JTF.tracker ? JTF.tracker.keeper(history, rec.id) : history.find((a) => a.id === rec.id);
+    if (!app) return null;
+    const kept = { ...rec, id: app.id, sentAt: sentOf(app) };
+    // One write: an entry never says it has a copy that isn't there.
+    await area().set({
+      [recordKey(app.id)]: kept,
+      history: history.map((a) => (a === app ? marked(a, kept) : a)),
+    });
+    return kept;
+  });
+
+  /** Delete the copies of these applications, or 'all' of them; their entries in the log stay. → how many went. */
+  const removeRecords = exclusive(async function removeRecords(ids) {
+    const all = ids === 'all';
+    const keys = (await recordIds()).filter((id) => all || ids.includes(id)).map(recordKey);
+    const history = await getHistory();
+    const has = (a) => a.copy && (all || ids.includes(a.id));
+    if (history.some(has)) await area().set({ history: history.map((a) => (has(a) ? unmarked(a) : a)) });
+    await dropRecords(keys);
+    await forgetCopies(all ? undefined : ids);
+    return keys.length;
+  });
+
+  const unmarked = (app) => {
+    const a = { ...app };
+    delete a.copy;
+    return a;
+  };
+
+  /**
+   * Say on each copy, and on its entry, when its application was sent as the log has it by now: its page said so while
+   * the browser was closing, an email did, you did, or you took that back. → how many changed.
+   */
+  const stampRecords = exclusive(async function stampRecords() {
+    const history = await getHistory();
+    const off = history.filter((a) => a.copy && !(a.old && a.old.into) && (a.copy.sentAt || 0) !== sentOf(a));
+    if (!off.length) return 0;
+    const kept = await getRecords(off.map((a) => a.id));
+    const set = {
+      history: history.map((a) => (off.includes(a) ? { ...a, copy: { ...a.copy, sentAt: sentOf(a) } } : a)),
+    };
+    for (const a of off) if (kept[a.id]) set[recordKey(a.id)] = { ...kept[a.id], sentAt: sentOf(a) };
+    await area().set(set);
+    return off.length;
+  });
+
+  /**
+   * Which of two copies of one application stands for it: the one that was sent before one that wasn't (the form opened
+   * again later says nothing of what went), else the newer.
+   */
+  const better = (a, b) => (!a || (b && (!!b.sentAt - !!a.sentAt || b.at - a.at) > 0) ? b : a);
+
+  /**
+   * The copies as they should be now, for tidyUp(): each with the entry its own was joined to, none without an entry,
+   * no more than RECORD_LIMIT (over it, the oldest of the applications that ended, then of the rest, lose the job's
+   * description, then go); and every entry saying what it has. → { set, gone (keys), history }.
+   */
+  async function tidyRecords(keys, history, moved) {
+    const T = JTF.tracker;
+    const out = { set: {}, gone: [], history };
+    if (!T || (!keys.length && !history.some((a) => a.copy))) return out;
+    const kept = new Map();
+    for (const key of keys) {
+      const id = key.slice('record:'.length);
+      const app = T.keeper(history, id) || T.keeper(history, moved[id]);
+      if (!app || app.id !== id) out.gone.push(key);
+      if (!app) continue;
+      const r = (await area().get(key))[key];
+      if (record(r) && Array.isArray(r.answers)) kept.set(app.id, better(kept.get(app.id), r));
+      else out.gone.push(key);
+    }
+    const byId = new Map(history.map((a) => [a.id, a]));
+    const rank = (id) => (T.OUTCOMES.includes(T.settle({ ...byId.get(id) }).stage) ? 0 : 1);
+    const over = [...kept.keys()]
+      .map((id) => ({ id, rank: rank(id), at: T.lastNews(byId.get(id)) || 0 }))
+      .sort((x, y) => x.rank - y.rank || x.at - y.at)
+      .slice(0, Math.max(0, kept.size - RECORD_LIMIT));
+    for (const { id } of over) {
+      const r = kept.get(id);
+      if (r.posting && r.posting.text) kept.set(id, { ...r, posting: { ...r.posting, text: '' }, shortened: true });
+      else {
+        kept.delete(id);
+        out.gone.push(recordKey(id));
+      }
+    }
+    const was = await getRecords([...kept.keys()]);
+    for (const [id, r] of kept) {
+      const next = { ...r, id, sentAt: sentOf(byId.get(id)) };
+      kept.set(id, next);
+      if (JSON.stringify(next) !== JSON.stringify(was[id])) out.set[recordKey(id)] = next;
+    }
+    out.history = history.map((a) => {
+      const r = kept.get(a.id);
+      if (!r) return a.copy ? unmarked(a) : a;
+      const next = marked(a, r);
+      return JSON.stringify(a.copy) === JSON.stringify(next.copy) ? a : next;
+    });
+    if (out.history.every((a, i) => a === history[i])) out.history = history;
+    return out;
   }
 
   /** The application tracker's state (see the top of this file). */
@@ -1313,7 +1500,7 @@
     if (!force && tidy.ranAt && now >= tidy.ranAt && now - tidy.ranAt < TIDY_EVERY) return null;
     const since = tidy.since || now;
     const settings = await getSettings();
-    const keys = local().getKeys ? await local().getKeys() : Object.keys(await local().get(null));
+    const keys = await storedKeys();
     const set = {};
     const history = await getHistory();
     const apps = H.applications(history, { now, since, days: H.tidyDays(settings), asked: tidy.asked });
@@ -1345,8 +1532,15 @@
     for (const k of ['jobsCache', 'discoverCache']) if (fresh[k] !== cached[k]) set[k] = fresh[k];
     const watched = new Set((await getWatchlist()).map((w) => `watch:${w.id}`));
     const orphans = keys.filter((k) => k.startsWith('watch:') && !watched.has(k));
-    if (orphans.length) await area().remove(orphans);
-    await area().set({ ...set, tidy: { ...tidy, since, ranAt: now } });
+    // Copies of what was sent go where their applications went: written there first, then taken from where they were.
+    const sent = await tidyRecords(
+      keys.filter((k) => k.startsWith('record:')),
+      set.history || history,
+      apps.moved,
+    );
+    if (sent.history !== (set.history || history)) set.history = sent.history;
+    await area().set({ ...set, ...sent.set, tidy: { ...tidy, since, ranAt: now } });
+    if (orphans.length || sent.gone.length) await area().remove([...orphans, ...sent.gone]);
     return { old: apps.old, removed: apps.removed, merged: Object.keys(apps.moved).length, roles };
   });
 
@@ -1658,7 +1852,11 @@
       if (passwords) out.passwords = passwords;
       if (vault) out.vault = vault;
     }
-    if (opts.history) out.history = await getHistory();
+    if (opts.history) {
+      out.history = await getHistory();
+      const records = await getRecords();
+      if (Object.keys(records).length) out.records = records;
+    }
     // Older answers go with the rest, marked as they are on their shelf.
     const answers = [...(await getAnswers()), ...(await getOldAnswers())];
     if (answers.length) out.answers = answers;
@@ -1716,7 +1914,17 @@
       if (data[key] !== undefined && !record(data[key])) invalid(key);
     for (const key of ['history', 'answers', 'watchlist'])
       if (data[key] !== undefined && !rows(data[key])) invalid(key);
+    if (data.records !== undefined && !(record(data.records) && Object.values(data.records).every(sentCopy)))
+      invalid('copies of applications');
   }
+
+  /** Is this a copy of what an application sent, as saveRecord() keeps them? */
+  const sentCopy = (r) =>
+    record(r) &&
+    typeof r.id === 'string' &&
+    !!r.id &&
+    Array.isArray(r.answers) &&
+    r.answers.every((a) => record(a) && typeof a.question === 'string' && typeof a.value === 'string');
 
   const importData = exclusive(async function importData(data) {
     checkBackup(data);
@@ -1730,6 +1938,7 @@
       // application still open.
       const { tracker } = await area().get('tracker');
       if (tracker) set.tracker = { ...tracker, checkedAt: 0, seen: [], windows: [], lastRun: null };
+      for (const r of Object.values(data.records || {})) set[recordKey(r.id)] = r;
     }
     if (Array.isArray(data.answers)) {
       set.answers = data.answers.filter((e) => !e.old);
@@ -1823,6 +2032,7 @@
     saveAnswers,
     removeAnswers,
     editAnswer,
+    reviseAnswer,
     answerBank,
     getTabJob,
     setTabJob,
@@ -1847,6 +2057,14 @@
     addHistory,
     updateHistory,
     clearHistory,
+    getCopies,
+    forgetCopies,
+    recordIds,
+    getRecord,
+    getRecords,
+    saveRecord,
+    removeRecords,
+    stampRecords,
     getShortlist,
     updateShortlist,
     getTidy,

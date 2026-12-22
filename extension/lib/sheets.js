@@ -266,6 +266,8 @@
         return next;
       });
       for (const fn of listeners) await Promise.resolve(fn({ tabId, why: msg.why, record: rec })).catch(() => {});
+      // The page went with its tab, and said so after the tab's record was let go: that isn't left behind.
+      if (!(await api.tabs.get(tabId).catch(() => null))) await change(tabId, () => area().remove(keyFor(tabId)));
       return { ok: true };
     }
 

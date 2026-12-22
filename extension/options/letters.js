@@ -859,7 +859,9 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
                 'dd',
                 {},
                 Array.isArray(i.value) ? i.value.join('; ') : String(i.value),
-                i.draft != null ? el('small', { textContent: ' (as you changed it)' }) : null,
+                i.draft != null
+                  ? el('small', { textContent: i.draft ? ' (as you changed it)' : ' (as you wrote it)' })
+                  : null,
               ),
             ]),
           ),

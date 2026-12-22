@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- An application in two steps on an employer's own site, as far as the word that it went: ?firm=…&role=…&job=… names the
+     job. Step 1 asks who you are, step 2 for writing (one answer in a rich text editor), choices, monitoring questions, a
+     declaration, an opt-in and uploads. The last button goes to a page of its own that says so (?done), or with
+     ?then=empty empties the form and then says so in its place. Next and Submit are the page's: window.pressed and sent count them. -->
+<html lang="en-GB"><head><meta charset="utf-8"><title>Apply</title>
+<style>body{font:15px system-ui;max-width:640px;margin:24px auto;padding:0 16px} label,.label{display:block;margin:12px 0 4px} input:not([type=checkbox]),textarea,select,.editor{box-sizing:border-box;display:block;width:100%;padding:6px;border:1px solid #888;min-height:32px;font:inherit} .editor{min-height:80px}</style></head>
+<body><header><p id="firm"></p><h1 id="role"></h1></header><main id="main"></main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const firm = q.get('firm') || 'Northmoor Capital';
+  const role = q.get('role') || 'Quantitative Research Intern';
+  window.sent = window.pressed = 0;
+  document.title = `${role} - ${firm}`;
+  document.getElementById('firm').textContent = firm;
+  document.getElementById('role').textContent = role;
+  const posting = {
+    '@context': 'https://schema.org', '@type': 'JobPosting', title: role,
+    hiringOrganization: { '@type': 'Organization', name: firm },
+    jobLocation: { '@type': 'Place', address: { '@type': 'PostalAddress', addressLocality: 'London', addressCountry: 'GB' } },
+    description: `<p>${firm} trades systematically in rates and commodities. Our summer interns join a research pod for ten weeks, take one question from data to a tested signal, and present it to the partners. You will write Python every day, work with large and untidy data sets, and learn how a model is taken from a notebook to production.</p><p>What you will do: clean and join market data from a dozen sources, test whether a pattern survives trading costs, read the papers the pod is arguing about and say what is wrong with them, and present your work every second week to people who will ask hard questions. Each intern has a mentor in the pod and a second one outside it.</p><p>Requirements: strong probability and statistics; good Python, and Haskell is welcome; a project you can talk about in depth. You are in the second to last year of a degree in mathematics, physics, computer science or a related subject. Applications close on 30 November and are read as they arrive.</p>`,
+  };
+  document.head.append(Object.assign(document.createElement('script'), { type: 'application/ld+json', textContent: JSON.stringify(posting) }));
+  const list = (id, label, options) => `<label for="${id}">${label}</label><select id="${id}" name="${id}"><option value="">Select…</option>${options.map((o) => `<option>${o}</option>`).join('')}</select>`;
+  const box = (id, label, type = 'text') => `<label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type}">`;
+  const tick = (id, label) => `<label><input type="checkbox" id="${id}" name="${id}"> ${label}</label>`;
+  const STEPS = [
+    () => `<h2>About you</h2>${box('first_name', 'First name')}${box('last_name', 'Last name')}${box('email', 'Email', 'email')}${box('phone', 'Phone number', 'tel')}${box('postcode', 'Postcode')}${box('school', 'University')}`,
+    () => `<h2>Your application</h2>
+      <label for="cv">CV</label><input id="cv" name="cv" type="file" accept=".pdf">
+      <label for="letter">Cover letter</label><input id="letter" name="letter" type="file" accept=".pdf">
+      <label for="motive">Why would you like to spend a summer at ${firm}?</label><textarea id="motive" name="motive"></textarea>
+      <p class="label" id="project-label">Describe a project you are proud of</p><div id="project" class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="project-label"></div>
+      <label for="change">What would you change about the last product you used?</label><textarea id="change" name="change"></textarea>
+      ${list('pod', 'Which of our research pods interests you most?', ['Rates', 'Commodities', 'Volatility'])}
+      ${list('visa', 'Do you need a visa to work in the UK?', ['Yes', 'No'])}
+      <h2>Equal opportunities</h2>${list('gender', 'Gender', ['Female', 'Male', 'Non-binary', 'Prefer not to say'])}
+      <h2>Before you send it</h2>${tick('declare', 'I confirm that what I have written is true and complete.')}${tick('news', 'Keep me updated about future opportunities')}`,
+  ];
+  const main = document.getElementById('main');
+  const words = `<h2>Thank you</h2><p>Your application has been submitted.</p>`;
+  let at = 0;
+  function draw() {
+    main.innerHTML = `<p role="progressbar" aria-valuetext="Step ${at + 1} of 2">Step ${at + 1} of 2</p><form id="application">${STEPS[at]()}<p id="error" role="alert"></p>` +
+      `${at ? '<button type="button" id="back">Back</button> ' : ''}<button type="button" id="go">${at ? 'Submit application' : 'Next'}</button></form>`;
+    if (at) document.getElementById('back').onclick = () => { at = 0; draw(); };
+    document.getElementById('go').onclick = () => {
+      if (!at) { window.pressed++; at++; return draw(); }
+      window.sent++;
+      if (q.get('then') === 'empty') { draw(); setTimeout(() => (main.innerHTML = words), 1500); return; }
+      q.set('done', '');
+      location.search = q;
+    };
+  }
+  if (q.has('done')) main.innerHTML = words;
+  else draw();
+</script></body></html>

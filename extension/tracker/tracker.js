@@ -672,7 +672,7 @@ function emptyWords(none) {
       el('h3', { textContent: 'The application log is off' }),
       el('p', {
         className: 'muted',
-        textContent: 'Switch on Settings › Application log › “Keep an application log” to see what you fill here.',
+        textContent: 'Switch on Settings › Settings › “Keep an application log” to see what you fill here.',
       }),
     ];
   return [

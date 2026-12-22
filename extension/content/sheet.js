@@ -52,6 +52,7 @@
     let reads = 0; // times this frame was scanned for a sheet (a test holds it to what changed)
     let last = null; // { fields, results, context, payload, frame, took, at }
     let paid = null; // the last fill's payload: what a press before any panel is opened is read with
+    let due = false; // a fill has been through since the last read
     let watch = null;
     let told = { as: '', why: '' }; // what the last leaving() said, so one press isn't told twice
 
@@ -192,6 +193,7 @@
       fields.forEach((field, i) => rows.set(idOf(field.el), { field, r: results[i] }));
       last.at = performance.now();
       last.took = last.at - from;
+      due = false;
     }
 
     const frame = (list) => ({
@@ -226,7 +228,10 @@
      */
     function leaving(why) {
       if (!last && !paid) return;
-      if (!page.busy() && (!last || last.took < QUICK)) look(paid || last.payload);
+      // What was last read can be the step before this one, on a page slow to read: its fields are gone, or a fill has
+      // been through since.
+      const past = !last || due || last.fields.some((f) => !f.el.isConnected);
+      if (!page.busy() && (past || last.took < QUICK)) look(paid || last.payload);
       if (!last || !last.frame.application) return;
       const list = rowsOf(true);
       if (!list.some((x) => x.state === 'filled')) return;
@@ -360,7 +365,8 @@
       true,
     );
     document.addEventListener('submit', (e) => e.isTrusted && leaving('send'), true);
-    addEventListener('pagehide', () => leaving('page'));
+    // Said as the page starts to go, too: what a page says from pagehide is sometimes dropped with it.
+    for (const t of ['beforeunload', 'pagehide']) addEventListener(t, () => leaving('page'));
 
     return {
       read,
@@ -369,7 +375,10 @@
       follow,
       leaving,
       /** A fill has just been through this frame: from now on leaving it is told. */
-      filled: (payload) => (paid = payload),
+      filled: (payload) => {
+        paid = payload;
+        due = true;
+      },
     };
   }
 

@@ -416,6 +416,15 @@ test('what a page held is told as you leave it: your own press, once for what it
   assert.equal(lefts(page).length, 3, 'a button that goes nowhere');
 });
 
+test('a page left for another is told as it starts to go: what it says from pagehide can be dropped with it', () => {
+  const { page, sheet } = form([box('First name', 'Ada')]);
+  sheet.filled({ profile: ada() });
+  page.fire('beforeunload');
+  assert.deepEqual(lefts(page).map((m) => m.why), ['page']); // prettier-ignore
+  page.fire('pagehide');
+  assert.equal(lefts(page).length, 1, 'and not a second time');
+});
+
 test('a page that is no application, or has nothing in it, is left without a word', () => {
   const quiet = form([box('Search', 'engines')]);
   quiet.page.st = { application: false };
@@ -447,6 +456,34 @@ test('a press is never held up: a form slow to read is told from the fields alre
     f.page.press('Next');
     assert.equal(f.page.scans, before);
     assert.equal(lefts(f.page).at(-1).frame.rows[0].value, 'Ada', 'with what they hold now');
+  } finally {
+    mock.restoreAll();
+  }
+});
+
+test('however slow a form is to read, a press tells the step it is on, not the one read before it', () => {
+  let now = 0;
+  const f = form([box('First name', 'Ada')]);
+  const asked = () =>
+    lefts(f.page)
+      .at(-1)
+      .frame.rows.map((r) => r.question);
+  mock.method(performance, 'now', () => (now += f.page.slow));
+  try {
+    f.page.slow = 100;
+    f.sheet.filled({ profile: ada() });
+    f.page.press('Next');
+    // The next step in its place, filled: its fields were never read.
+    f.page.boxes[0].el.isConnected = false;
+    f.page.boxes = [box('Last name', 'Lovelace')];
+    f.page.press('Submit application');
+    assert.deepEqual(asked(), ['Last name']);
+    // A step drawn below the one before, which stays.
+    f.page.boxes = [...f.page.boxes, box('Email', 'ada@example.com')];
+    f.sheet.filled({ profile: ada() });
+    f.page.press('Submit application');
+    assert.deepEqual(asked(), ['Last name', 'Email']);
+    assert.equal(f.page.scans, 3);
   } finally {
     mock.restoreAll();
   }
@@ -509,7 +546,7 @@ function background(frames, { url = 'https://jobs.example.com/apply', facts, wor
   Object.assign(
     b,
     sheets.create({
-      api: { tabs: { get: async (id) => (id === 7 ? tab : Promise.reject(new Error('No tab'))), onRemoved: { addListener: (fn) => (b.removed = fn) } } }, // prettier-ignore
+      api: { tabs: { get: async (id) => (id === 7 && !b.gone ? tab : Promise.reject(new Error('No tab'))), onRemoved: { addListener: (fn) => (b.removed = fn) } } }, // prettier-ignore
       store: { getActive: async () => ({ profile: ada(), settings: {} }), docInfo: async () => ({}) },
       callFrames: async (id, name) => (calls.push(name), name === 'sheet' ? frames : []),
       execute: async () => (facts || [{ top: true, big: true, href: url, shown: [] }]).map((result) => ({ result })),
@@ -606,4 +643,14 @@ test('the steps you left are kept with the tab, until it goes on to another appl
   await b.left({ why: 'next', frame: { ...step1, url: b.tab.url } }, sender);
   const kept = b.held['sheet:7'];
   assert.deepEqual([kept.steps.length, kept.fine], [1, []], 'another application starts afresh');
+});
+
+test('a page that says what it held as its tab closes leaves nothing behind', async () => {
+  const b = background([]);
+  const seen = [];
+  b.onLeft((e) => seen.push(e.record.steps.length));
+  b.removed(7);
+  b.gone = true;
+  await b.left({ why: 'page', frame: { url: b.tab.url, rows: [{ question: 'School', state: 'filled', value: 'UCL' }] } }, { tab: b.tab, url: b.tab.url }); // prettier-ignore
+  assert.deepEqual([seen, Object.keys(b.held)], [[1], []]);
 });

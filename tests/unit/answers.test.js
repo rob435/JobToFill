@@ -635,6 +635,55 @@ test('answers: a draft the AI wrote before is no proof of what it says; one the 
   assert.doesNotMatch(theirs.warnings, /Harlow|2024|\b14\b/);
 });
 
+test('answers: a claim the person deleted from a draft is doubted for the next employer; what they wrote instead isn’t', async () => {
+  // The whole way: the draft as it was saved, the box as they left it (lib/record.js), the saved answers, the next form.
+  const { store } = JTF;
+  const claim = 'I won the 2024 Harlow Prize.';
+  const theirs = 'I play chess at county level, and I check a model until it ties.';
+  const item = { key: 'k', question: 'Why do you want to work at Goldman Sachs?', kind: 'essay', basis: 'material' };
+  const where = { url: 'https://jobs.gs.example.com/apply/1', company: 'Goldman Sachs', role: 'Analyst' };
+  const { profile: active } = await store.getActive();
+  const bankAfter = async (edit) => {
+    await globalThis.chrome.storage.local.set({ answers: [] });
+    const draft = `I check a model until it ties. ${claim}`;
+    const entry = { ...where, profileId: active.id, items: [{ ...item, value: draft, warnings: [] }] };
+    const { id } = await store.saveAnswers(entry);
+    if (edit) await store.reviseAnswer({ id }, { ...item, value: theirs, draft });
+    return store.answerBank(active.id);
+  };
+  const ask = async (bank) => {
+    const chat = async (messages) => {
+      const system = flat(messages)[0].content;
+      if (/strict fact-checker/.test(system)) return { json: { unsupported: [] } };
+      const answer = `${claim} I play chess at county level. That is the care I would bring to what Acme’s desk does all day.`;
+      const json = { answers: [{ id: 'q1', evidence: [claim], posting: [], answer, basis: 'material', skip: null }] };
+      return { json, text: JSON.stringify(json) };
+    };
+    const input = { profile: profile(), kit: {}, cvText: '', job: { company: 'Acme', title: 'Analyst' }, bank };
+    const asked = [{ id: 'a', question: 'Why do you want to work at Acme?', kind: 'textarea' }];
+    return (await A.answer(chat, { ...input, today: Date.UTC(2026, 9, 2) }, asked)).answers[0].warnings.join(' ');
+  };
+  const edited = await bankAfter(true);
+  assert.deepEqual([edited.length, edited[0].answer, edited[0].own], [1, theirs, true]);
+  assert.match(await ask(edited), /check this is true: [^]*Harlow Prize/i);
+  assert.match(
+    await ask(await bankAfter(false)),
+    /check this is true: [^]*Harlow Prize/i,
+    'nor does the draft back it',
+  );
+});
+
+test('answers: of two answers to one question, the person’s own comes before a newer draft', () => {
+  const question = 'Why do you want to work here?';
+  const words = 'I like the detail of credit work, and I check a model until it ties, every time.';
+  const bank = [
+    { question, answer: `Draft. ${words}`, company: 'A', at: 9 },
+    { question, answer: `Mine. ${words}`, company: 'B', at: 1, own: true },
+  ];
+  const [first] = A.relevantPrevious([{ question, kind: 'textarea' }], bank, 'Acme');
+  assert.equal(first.company, 'B');
+});
+
 test('withheld: security-vetting history needs answer guidance', () => {
   const w = (question) => A.withheld({ question, kind: 'select' }, '');
   assert.equal(w('Have you been continually resident in the UK for the last 5 years?'), 'guidance');

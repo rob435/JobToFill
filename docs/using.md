@@ -76,6 +76,8 @@ _Applications_ (toolbar button) shows what each one needs next, with its day: �
 
 If you switch jobs or profiles, edit your profile or revoke an AI permission during drafting, an answer can be left out. Check the intended profile and application, then press _Fill_ again. Your saved Studio drafts are still available. When you explicitly choose a different destination for a letter, the confirmation covers only that page.
 
+To see what you told an employer, open _Applications_ and press _What you sent_ under the role: your answers, the letter and the job's description, as they were when you sent them. JobToFill asks once whether to keep these copies; _Keep a copy of what I send_, under Settings › _Application log_, changes your mind. If you go back to a form and send it again, the copy is of what you sent last. _What's in it so far_ means nothing has said it was sent: press _I sent it_ if it was.
+
 On forms with more work history boxes than you have jobs, the extension checks the employer’s instructions. It can write “N/A” in required text fields for unused numbered jobs if the employer explicitly requests that answer. A partly completed row is left alone. Check the order and dates before submitting.
 
 ## Setting up AI (optional)

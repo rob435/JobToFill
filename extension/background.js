@@ -2034,7 +2034,15 @@ const reworks = globalThis.JTF.rework.create({
 });
 
 // A copy of what you sent (lib/record.js).
-const records = globalThis.JTF.record.create({ api, store, sheets, knownTabJob, area: () => sessionArea() });
+const records = globalThis.JTF.record.create({
+  store,
+  knownTabJob,
+  readTrail,
+  readOpeners,
+  aiRun: (tabId) => HANDLERS['jtf:ai-status']({ tabId }),
+  showToast,
+  area: () => sessionArea(),
+});
 sheets.onLeft(records.left);
 
 // Tonight's list, worked a tab at a time (lib/night-run.js).
@@ -3147,6 +3155,7 @@ const cardActions = (ids) => (ids || []).map((id) => ({ id, label: desks.ACTIONS
  * Where Apply for me stopped for it, it carries on from there.
  */
 async function cardAction(tabId, action) {
+  if (/^copies-/.test(action)) return records.choose(action === 'copies-keep', tabId);
   const tab = await api.tabs.get(tabId).catch(() => null);
   if (!tab) return { error: 'The application tab was closed.' };
   const { profile } = await store.getActive();
@@ -5477,8 +5486,8 @@ async function editApplications(msg) {
   };
   if (Object.hasOwn(CHANGES, msg.action)) {
     const undo = { was: [], now: [] };
+    const ids = new Set([].concat(msg.ids || msg.id || []));
     await store.updateHistory((list) => {
-      const ids = new Set([].concat(msg.ids || msg.id || []));
       // The copy of a merged entry was sent when the one it went into was.
       if (msg.action === 'sent') for (const id of [...ids]) ids.add((tracker.keeper(list, id) || {}).id);
       return list.flatMap((a) => {
@@ -5489,6 +5498,7 @@ async function editApplications(msg) {
         return next ? [next] : [];
       });
     });
+    if (msg.action === 'sent') for (const id of ids) await records.sent({ appId: id });
     return { ok: true, undo };
   }
   if (msg.action === 'assign' || msg.action === 'dismiss') {
