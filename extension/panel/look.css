@@ -1,1 +1,175 @@
-/* JobToFill — the panel beside the page. */
+/* JobToFill — the last look, at the top of the panel beside the page (look.js), in the panel's own column and groups. */
+.look .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px var(--side);
+}
+.look .name {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.look h3 {
+  padding: 0 var(--side) 4px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.look .rows + h3 {
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+}
+
+/* A finding: what the form says, what it is set against, where it is, and what can be done about it. */
+.find {
+  display: grid;
+  gap: 2px;
+  padding: 9px var(--side) 12px;
+  border-top: 1px solid var(--border);
+  scroll-margin: calc(var(--head, 112px) + 46px) 0 12px;
+}
+.look h3 + .rows > .find:first-child {
+  padding-top: 2px;
+  border-top: 0;
+}
+.find p,
+.look .said {
+  margin: 0;
+}
+.find .saw {
+  font-weight: 550;
+}
+.find .at {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.find .acts {
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 7px;
+}
+.find .link {
+  font-size: 12.5px;
+}
+/* “Change it to University College London (UCL)”: as many lines as the name needs. */
+.find .change {
+  text-align: left;
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.find .change:disabled {
+  color: var(--muted);
+  border-color: var(--border-strong);
+}
+.find .came {
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.find .came:empty {
+  display: none;
+}
+.find.done {
+  padding-block: 9px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.look .more {
+  display: block;
+  padding: 3px var(--side) 11px;
+}
+
+/* What was looked at, and what wasn't. */
+.look .said {
+  padding: 10px var(--side) 3px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.look .said strong {
+  display: block;
+  margin-bottom: 1px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.look .head + .said {
+  padding-top: 0;
+  border-top: 0;
+}
+.look .through {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 var(--side) 11px;
+  font-size: 12.5px;
+}
+.look .through::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin-right: 2px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+.look .through[aria-expanded='true']::after {
+  transform: translateY(-2px) rotate(135deg);
+}
+
+/* The application, to be read through: a document, not a form. */
+.doc {
+  padding: 4px var(--side) 16px;
+  border-top: 1px solid var(--border);
+}
+.look .doc h3 {
+  padding: 14px 0 0;
+  font-size: 14px;
+}
+.doc h4 {
+  margin: 0;
+  padding: 11px 0 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.doc dl {
+  margin: 0;
+}
+.pair {
+  padding-top: 9px;
+}
+.pair dt {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pair dd {
+  margin: 1px 0 0;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+.pair dd.quiet {
+  color: var(--muted);
+}
+.pair .link {
+  flex: none;
+  font-size: 11.5px;
+}
+
+/* “Nothing on this page needs you” is of its boxes; with something here to put right, it would read as more. */
+.look.needs ~ #list > .calm {
+  display: none;
+}
+/* A site's own review page has no boxes: what was read on the steps before it is here, so “No form found” would mislead. */
+#note:has(~ .look:not([hidden])) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .look .through::after {
+    transition: none;
+  }
+}

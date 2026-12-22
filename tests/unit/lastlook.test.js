@@ -72,6 +72,15 @@ const view = (rows, more = {}) => ({
   fine: [],
   ...more,
 });
+const step = (n, rows, more = {}) => ({
+  key: `s${n}`,
+  label: `Step ${n}`,
+  progress: { step: n, total: 5 },
+  final: false,
+  at: n,
+  rows: rows.map(({ frameId: _frame, ...r }) => ({ ...r, agrees: null })),
+  ...more,
+});
 const NAMES = ['Optiver', 'Man Group', 'Citadel', 'PwC', 'Jane Street', 'IMC'];
 const look = (rows, ctx = {}, more = {}) => findings(view(rows, more), { profile: PROFILE, names: NAMES, ...ctx });
 const kinds = (list) => list.map((f) => `${f.level} ${f.kind}`);
@@ -92,7 +101,7 @@ test('a school that isn’t yours is said, both sides, and changed where its lis
   assert.equal(f.kind, 'profile');
   assert.equal(f.saw, 'School says “Concordia University”.');
   assert.equal(f.should, 'Your profile says University College London (UCL).');
-  assert.deepEqual(f.fix, { label: 'Change it to University College London (UCL)' });
+  assert.deepEqual(f.fix, { label: 'Change it to University College London (UCL)', was: 'Concordia University' });
   assert.deepEqual(f.where, { step: '', section: 'Education', label: '' });
   assert.equal(f.by, 'filled by the AI');
   // Its list hasn't got it: nothing to press but the box itself.
@@ -157,6 +166,47 @@ test('never what you put there yourself, a kind that may well differ, or a profi
   assert.deepEqual(look([row('School', 'Other', { ...wrong, agrees: null })]), []);
 });
 
+test('a school of yours in another box than your profile has it is still yours; the same one twice isn’t', () => {
+  const profile = { ...PROFILE, education: [...PROFILE.education, { school: 'Highbury Grove School' }] };
+  const at = (value, expected) => row('School', value, { ...SCHOOL, by: 'page', expected });
+  const [ucl, highbury] = ['University College London', 'Highbury Grove School'];
+  assert.deepEqual(look([at(highbury, ucl), at(ucl, highbury)], { profile }), []);
+  const twice = look([row('School', ucl, { ...SCHOOL, agrees: true }), at(ucl, highbury)], { profile });
+  assert.deepEqual(
+    twice.map((f) => f.should),
+    ['Your profile says Highbury Grove School.'],
+  );
+});
+
+test('a step left behind is held against all your profile has: there the page’s own comparison is gone', () => {
+  const profile = {
+    ...PROFILE,
+    education: [
+      { school: 'University College London', degree: 'BSc Economics', endDate: '2027-06' },
+      { school: 'Highbury Grove School', degree: 'A levels', endDate: '2024-06' },
+    ],
+  };
+  const left = (...rows) => look([row('City', 'London')], { profile }, { earlier: [step(2, rows)] });
+  const [f, ...rest] = left(
+    row('First name', 'Alex', { type: 'name.first' }),
+    row('Email', 'alex.morgan@example.com', { type: 'email' }),
+    row('Phone', '07700 900123', { type: 'phone' }),
+    row('School', 'Concordia University', { type: 'edu.school', label: 'School', by: 'ai' }),
+    row('School', 'Highbury Grove School', { type: 'edu.school', label: 'School' }),
+    row('Year you finish', '2024', { type: 'edu.end' }),
+    row('Month you finish', 'June', { type: 'edu.end' }),
+  );
+  assert.equal(rest.length, 0);
+  assert.equal(f.saw, 'School says “Concordia University”.');
+  assert.equal(f.should, 'Your profile says University College London and Highbury Grove School.');
+  assert.equal(f.where.step, 'step 2');
+  assert.equal(f.fix, null, 'nothing to press on a page that is gone');
+  assert.deepEqual(left(row('School', 'Leeds', { type: 'edu.school', by: 'you' })), []);
+  assert.deepEqual(left(row('Name of your referee', 'Sam Poole', { type: 'name.full', by: 'page' })), []);
+  // Whether you need a visa turns on the country the question was asked of, which a step left behind doesn't say.
+  assert.deepEqual(left(row('Sponsorship?', 'Yes', { type: 'job.sponsorship' })), []);
+});
+
 /* -------------------------------------------------------- another employer */
 
 test('another employer you applied to, named where you say why this one', () => {
@@ -166,7 +216,10 @@ test('another employer you applied to, named where you say why this one', () => 
   assert.equal(rest.length, 0);
   assert.equal(f.level, 'first');
   assert.equal(f.kind, 'employer');
-  assert.match(f.saw, /^“….*join Optiver’s trading floor.*”$/);
+  assert.equal(f.saw, '“I would be excited to join Optiver’s trading floor this summer.”');
+  const long =
+    'I have read about markets since school and I would be excited to join Optiver’s trading floor this summer, with people who read about them too.';
+  assert.match(look([essay(WHY, long)])[0].saw, /^“….* join Optiver’s trading floor this summer.*…”$/);
   assert.equal(f.should, 'This application is to IMC Trading.');
   assert.equal(f.where.label, WHY);
   assert.equal(f.by, 'written by the AI');
@@ -437,16 +490,6 @@ test('an optional “Why us?” left empty, and a letter that isn’t attached, 
   assert.deepEqual(look([letterBox]), []);
   const ready = [{ company: 'IMC Trading', files: ['l.pdf'], ready: true }];
   assert.deepEqual(kinds(look([letterBox], { letters: ready })), ['check worth']);
-});
-
-const step = (n, rows, more = {}) => ({
-  key: `s${n}`,
-  label: `Step ${n}`,
-  progress: { step: n, total: 5 },
-  final: false,
-  at: n,
-  rows: rows.map(({ frameId: _frame, ...r }) => ({ ...r, agrees: null })),
-  ...more,
 });
 
 test('one fact given two ways, each with its step', () => {

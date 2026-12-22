@@ -11,7 +11,7 @@
  *
  * A Finding: { id (its kind, its question and its value: another value is looked at again), level: 'first' | 'check',
  * kind, title, saw, should (both sides, in words), where: { step, section, label }, row: { frameId, id } | null (null: on
- * a step left behind), by, fix: { label } | null, right (the words that dismiss it), say (both sides for a toast) }.
+ * a step left behind), by, fix: { label, was (what it holds) } | null, right (the words that dismiss it), say (both sides for a toast) }.
  *
  * A finding that isn't so costs more than one missed: where the two sides can't be told apart for certain, it is silent.
  */
@@ -42,16 +42,26 @@
     return q.length <= max ? q : `${q.slice(0, max).replace(/\s+\S*$/, '')}…`;
   }
 
-  /** The words around a piece of an answer, on its own line: “…excited to join Optiver’s trading floor…”. */
+  // A box that says nothing of what it asks: Workday's "Select One", a search box's "Search".
+  const NO_WORDS = /^(?:select(?: one| an option)?|search|choose(?: one)?|type here|please select|answer|value)?$/;
+  /** What a fact is called: the page's own word for it (“School”), JobToFill's where the page has none, or a question. */
+  function factOf(row) {
+    const q = flat(row.question);
+    if (q && q.length <= 40 && !/\?$/.test(q) && !NO_WORDS.test(norm(q))) return q;
+    return row.label && !/^job\./.test(row.type) ? row.label : quote(called(row));
+  }
+
+  /** The words around a piece of an answer, no further than its sentence: “…excited to join Optiver’s trading floor…”. */
   function around(text, at, length, room = 34) {
-    const from = Math.max(text.lastIndexOf('\n', at - 1) + 1, at - room);
-    const stop = text.indexOf('\n', at + length);
-    const to = Math.min(stop < 0 ? text.length : stop, at + length + room);
-    let [a, b] = [from, to];
-    while (a > 0 && a < at && !/\s/.test(text[a - 1])) a++;
-    while (b < text.length && b > at + length && !/\s/.test(text[b])) b--;
-    const words = flat(text.slice(a, b)).replace(/[,;:]$/, '');
-    return `${a > 0 ? '…' : ''}${words}${b < text.length && !/[.!?]$/.test(words) ? '…' : ''}`;
+    const own = sentencesOf(text).findLast((s) => s.at <= at) || { text, at: 0 };
+    const [start, end] = [own.at, Math.max(own.at + own.text.length, at + length)];
+    let [a, b] = [Math.max(start, at - room), Math.min(end, at + length + room)];
+    while (a > start && a < at && !/\s/.test(text[a - 1])) a++;
+    while (b < end && b > at + length && !/\s/.test(text[b])) b--;
+    // (A word or two at either end is as short said as left out.)
+    if (a - start < 12) a = start;
+    if (end - b < 12) b = end;
+    return `${a > start ? '…' : ''}${flat(text.slice(a, b)).replace(/[,;:]$/, '')}${b < end ? '…' : ''}`;
   }
 
   /** The sentences of an answer, where each stands: “J.P. Morgan” ends none. */
@@ -334,13 +344,51 @@
     return plain && /^(yes|no)$/.test(a) && /^(yes|no)$/.test(b) && a !== b;
   }
 
-  /** A fact of yours put in otherwise than your profile has it (never one you typed yourself), or null. */
-  function notYours(row, { profile, here }) {
-    if (!filled(row) || row.agrees !== false || !/^(rules|ai|page)$/.test(row.by) || !YOURS.test(row.type)) return null;
-    if (!differs(row, profile)) return null;
-    const right =
-      row.could || (CERTAIN.test(row.type) && !/^(select|radio|combo|combobox)$/.test(row.kind) ? row.expected : '');
-    return { should: row.could || row.expected, fix: here && right ? right : '' };
+  /** What your profile has for a kind of fact, every entry's: both schools, both years you finish. */
+  function facts(type, profile) {
+    const p = profile || {};
+    const me = p.personal || {};
+    const c = p.contact || {};
+    const of = (key) => (p.education || []).map((e) => e[key]);
+    const all = {
+      'name.first': [me.firstName, me.preferredName],
+      'name.last': [me.lastName],
+      'name.full': [me.firstName && me.lastName ? `${me.firstName} ${me.lastName}` : ''],
+      email: [c.email],
+      phone: [c.phone],
+      'edu.school': of('school'),
+      'edu.degree': of('degree'),
+      'edu.end': of('endDate'),
+    };
+    return (all[type] || []).map(flat).filter(Boolean);
+  }
+
+  // Somebody else's name or number, asked for in the same words as yours.
+  const ANOTHERS =
+    /\b(?:emergency|next of kin|refer\w+|referee|manager|supervisor|parents?|guardians?|mother|father|spouse|partner|colleague|recruiter|tutor|teacher|contact person)\b/i;
+
+  /**
+   * A fact of yours put in otherwise than your profile has it (never one you typed yourself), or null. A page's own
+   * comparison goes by the entry a box is for; a step left behind is only read as it was, so there a fact is wrong when
+   * it is none of yours.
+   */
+  function notYours(row, { profile, step, rows }) {
+    if (!filled(row) || !/^(rules|ai|page)$/.test(row.by) || !YOURS.test(row.type)) return null;
+    const all = facts(row.type, profile);
+    const yours = all.filter((expected) => !differs({ ...row, expected }, profile));
+    if (step) {
+      if (!all.length || yours.length || ANOTHERS.test(`${row.section} ${row.question}`)) return null;
+      return differs({ ...row, expected: all[0] }, profile) ? { should: joined(all), fix: '' } : null;
+    }
+    if (row.agrees !== false || !differs(row, profile)) return null;
+    // Your two schools in another order than your profile has them are both yours; one of them twice isn't.
+    const twice = rows.some((r) => r !== row && r.type === row.type && norm(r.value) === norm(row.value));
+    if (/^edu\./.test(row.type) && yours.length && !(row.type === 'edu.school' && twice)) return null;
+    const list = /^(select|radio|combo|combobox)$/.test(row.kind);
+    return {
+      should: row.could || row.expected,
+      fix: row.could || (CERTAIN.test(row.type) && !list ? row.expected : ''),
+    };
   }
 
   /* --------------------------------------------------------------- length */
@@ -556,7 +604,7 @@
       out.push({
         ...last,
         other: flat(first.row.value),
-        saw: `${last.row.label || called(last.row)} is ${a}`,
+        saw: `${factOf(last.row)} is ${a}`,
         should: `and ${b}`,
       });
     }
@@ -667,10 +715,10 @@
         title: called(row),
         saw,
         should,
-        where: { step: step ? stepName(step) : '', section: row.section, label },
+        where: { step: step ? stepName(step) : '', section: kind === 'blank' ? '' : row.section, label },
         row: step ? null : { frameId: row.frameId, id: row.id },
         by,
-        fix: fix ? { label: `Change it to ${fix}` } : null,
+        fix: fix ? { label: `Change it to ${fix}`, was: row.value } : null,
         right: right || 'It’s right',
         say: say || `${saw} ${should}`,
       });
@@ -696,9 +744,9 @@
           label: called(row),
         });
       }
-      const mine = notYours(row, { profile: with_.profile, here: !step });
+      const mine = notYours(row, { profile: with_.profile, step, rows });
       if (mine) {
-        const name = /^job\./.test(row.type) || !row.label ? quote(called(row)) : row.label;
+        const name = factOf(row);
         add('profile', 'first', at, {
           saw: `${name} says ${quote(flat(row.value))}.`,
           should: `Your profile says ${mine.should}.`,
@@ -869,7 +917,7 @@
     }
 
     /**
-     * What is wrong with the application in a tab: { tabId, appId, company, final, shown, busy, findings, first, seen,
+     * What is wrong with the application in a tab: { tabId, appId, company, final, shown, busy, findings, first, aside (how many you said are right), seen,
      * unseen, said }, or { error }. `shown`: 'last' at the step that sends (or a form of one page), 'step' on one before
      * it, where only what is wrong on its face is said, '' where there is nothing to look at yet.
      */
@@ -909,6 +957,7 @@
         busy: view.busy || !!(run && run.status === 'running'),
         findings: said,
         first: said.filter((f) => f.level === 'first').length,
+        aside: all.filter((f) => fine.has(f.id)).length,
         seen: { answers: seen.answers, steps: seen.steps },
         unseen: on ? seen.unseen : [],
         said: seen.said,
