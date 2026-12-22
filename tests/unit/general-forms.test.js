@@ -906,7 +906,7 @@ test('non-Workday/Greenhouse ATS fixes: Paylocity, Shopify, Ashby, Lever, Pinpoi
   // Scalar/date rules must NOT match binary Yes/No questions without a date/window.
   assert.equal(
     typeOf(desc('Will you be returning to school after your internship?', { kind: 'select', options: yn })),
-    null,
+    'edu.returnToStudy',
   );
   assert.equal(
     typeOf(

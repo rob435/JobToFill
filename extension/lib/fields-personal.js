@@ -596,6 +596,19 @@
     return null;
   }
 
+  /** Your university's address, unless the box says how it must end and yours doesn't. */
+  function schoolEmail(p, ctx) {
+    const own = String(p.contact.email || '').trim();
+    const school = String(p.contact.schoolEmail || '').trim() || (ACADEMIC_EMAIL.test(own) ? own : '');
+    // SMBC's "College Email Address (must end in .edu)": nothing when yours ends in ".ac.uk".
+    // "University email (.ac.uk only)" and "Must be a .ac.uk address" too, never "…e.g. jo@uni.ac.uk".
+    const ends =
+      /\b(?:must|only|end(?:s|ing)?|needs? to|has to|valid)\b(?:(?!\b(?:e g|such as|for example|like)\b).){0,30}\b(edu|ac uk)\b|\b(edu|ac uk)\b(?: \w+){0,3} (?:only|required)\b/.exec(
+        U.normalize(`${ctx?.question || ''} ${ctx?.help || ''}`),
+      );
+    return ends && !U.normalize(school).endsWith(` ${ends[1] || ends[2]}`) ? null : val(school);
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
     'name.full': { label: 'Full name', get: (p, ctx) => val(fullName(p, ctx)) },
@@ -642,7 +655,9 @@
         // "Preferred first name and last name" wants both.
         const full =
           /\b(full|legal|complete|whole|entire|surname|last|passport|official|display|nom complet|nom d usage|nombre completo)\b/;
-        return val(full.test(q) ? fullName(p) : p.personal.firstName);
+        // "Preferred name, if different from legal name" isn't asking for the legal one.
+        const asked = q.replace(/\b(other than|differ\w* (from|to|than))\b.*$/, '');
+        return val(full.test(asked) ? fullName(p) : p.personal.firstName);
       },
     },
     // General-form public display name ("Display name", "Screen name", "Public name"); job apps & checkouts still use
@@ -726,7 +741,7 @@
           !/\bprefer|^(your )?personal\b/.test(q) &&
           !ACADEMIC_EMAIL.test(email)
         )
-          return val(p.contact.schoolEmail);
+          return schoolEmail(p, ctx);
         return val(email);
       },
     },
@@ -763,16 +778,7 @@
     'email.school': {
       label: 'University / school email',
       path: 'contact.schoolEmail',
-      get(p, ctx) {
-        const own = String(p.contact.email || '').trim();
-        const school = String(p.contact.schoolEmail || '').trim() || (ACADEMIC_EMAIL.test(own) ? own : '');
-        // SMBC's "College Email Address (must end in .edu)": nothing when yours ends in ".ac.uk".
-        const ends =
-          /\b(?:end(?:s|ing)? (?:in|with)|only) (?:an? )?(edu|ac uk)\b|\b(edu|ac uk) (?:address|e ?mail|domain) (?:only|required)\b/.exec(
-            U.normalize(`${ctx?.question || ''} ${ctx?.help || ''}`),
-          );
-        return ends && !U.normalize(school).endsWith(` ${ends[1] || ends[2]}`) ? null : val(school);
-      },
+      get: (p, ctx) => schoolEmail(p, ctx),
     },
     'email.confirm': {
       label: 'Confirm email',
