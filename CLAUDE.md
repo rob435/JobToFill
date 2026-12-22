@@ -81,6 +81,15 @@ detail. Keep the README short: only what everyone needs.
   is empty, whether the profile agrees), put together by `lib/sheets.js` (`read()`, the steps left behind, `jtf:sheet*`)
   for `panel/` (the panel beside the page) and whatever is built on it. It reads: `set()` is its one write, on a press.
   What a person answered to a private kind of question never leaves the page, only that they did.
+- **What went in stays in:** `content/keep.js` watches the boxes a fill filled and puts back what the page empties (a
+  form redrawn once the CV was read), quietly and twice at most, never against the person. A box already right is never
+  written again: `tests/e2e/steady.test.mjs` counts what is opened, focused and rewritten.
+- **Around an application**, by modules that take what they need injected, each with its unit test: which CV may go
+  in (`lib/desk.js`: never the untailored one while a tailored one is asked for), was it sent (`content/applied.js`,
+  `lib/applied.js`, `applied-tabs.js`: said only on proof, an email or a confirmation page), what was sent
+  (`lib/record.js`), what is put away and deleted when (`lib/housekeeping.js`, the limits in `docs/development.md`),
+  what is wrong before sending (`lib/lastlook.js`: by rules, silent when unsure), several at once (`lib/night.js`,
+  `night-run.js`: _Tonight_), dates in emails and calendar files (`lib/when.js`, `ics.js`).
 - **AI answers:** `answerRound` (background) → `answers.answer(chat, …)` with `ai.chat` (`lib/ai.js`: Claude
   through Anthropic's API, and OpenAI-compatible: OpenRouter, DeepSeek, custom). Pipelines take `chat` injected, so they run in Node tests.
 - **Letters and CVs:** `studio/studio.js` → `letter.analyse()` / `letter.write()` / `letter.tailor()`; PDFs by
