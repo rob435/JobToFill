@@ -121,6 +121,8 @@ export function pickOption(question, options, profileValue) {
 function reformat(message, rejected, cand) {
   const m = norm(message);
   const digits = String(rejected || cand.phone).replace(/\D/g, '');
+  // A box that took only the figures of an answer in words: the year Ada's job began, for "Which year did you first…?"
+  if (/kept nothing of the year i joined/.test(m)) return '2016';
   if (/phone|telephone|mobile/.test(m) || (/digit|numeric|number/.test(m) && /\d{6,}/.test(digits)))
     return /only|digit|numeric|without/.test(m) ? digits.replace(/^1(?=\d{10}$)/, '') : `+${digits}`;
   if (/whole number|integer|numeric|a number|digits/.test(m)) return String(parseInt(rejected, 10) || 2);
@@ -207,6 +209,9 @@ function shortText(q, cand) {
   if (/pronoun/.test(t)) return 'she/her';
   if (/name/.test(t)) return 'Ada Lovelace';
   if (/how many|number of|years/.test(t)) return '2';
+  if (/year of study/.test(t)) return 'Final year.';
+  if (/how long is your course/.test(t)) return '3 years.';
+  if (/which year did you first/.test(t)) return `The year I joined ${cand.employer}.`;
   return 'Yes';
 }
 

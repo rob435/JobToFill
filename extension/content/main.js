@@ -2854,6 +2854,11 @@
         results.push({ id: a.id, status: res.status });
       }
       const checked = await recheck(written, { profile: state.profile, settings, history, watcher });
+      // As with the rules' (see putInByUs): what each holds once the page has had its say (Phenom's "Source" is blank
+      // for a moment after it is chosen).
+      for (const { field: f, id } of written)
+        if (f.el.isConnected && !checked.failedIds.has(id) && state.aiFilled.has(f.el) && !corrected(f))
+          state.aiFilled.set(f.el, JTF.fill.currentValue(f));
       remember(history);
       for (const r of results)
         if (checked.failedIds.has(r.id)) {
@@ -3315,7 +3320,7 @@
     },
     true,
   );
-  const typedByYou = (el) => touched.has(el) && touched.get(el) !== JTF.fill.wrote(el);
+  const typedByYou = (el) => touched.has(el) && !JTF.fill.wroteIt(el, touched.get(el));
   // A trusted edit can land while we are filling a later field. The changed value belongs
   // to the applicant, even if they cleared the box. A site resetting it fires no such edit.
   const corrected = (field) =>
@@ -3328,14 +3333,21 @@
   // Lists whose list before them was chosen again so the page would draw their options (see problems).
   const redrawn = new WeakSet();
 
+  /** The same answer, whatever the page made of its spaces and signs ("+44 7700 900123" shown as "+447700900123")? */
+  function sameAnswer(a, b) {
+    const bare = (t) => U.normalize(t).replace(/ /g, '');
+    return a === b || (!!bare(a) && bare(a) === bare(b));
+  }
+
   /** Does the field hold what JobToFill put there (the rules or the AI), not changed since by the person? */
   function putInByUs(field) {
     const els = [field.el, ...(field.members || [])];
     if (els.some(typedByYou)) return false;
-    if (state.aiFilled.has(field.el)) return state.aiFilled.get(field.el) === JTF.fill.currentValue(field);
-    if (answered.has(field.el)) return answered.get(field.el).value === JTF.fill.currentValue(field);
+    const now = JTF.fill.currentValue(field);
+    if (state.aiFilled.has(field.el)) return sameAnswer(state.aiFilled.get(field.el), now);
+    if (answered.has(field.el)) return sameAnswer(answered.get(field.el).value, now);
     // Still what the rules left there (a later fill says "kept" for an earlier one's): anything else is someone else's.
-    return state.leftBy.has(field.el) && state.leftBy.get(field.el) === JTF.fill.currentValue(field);
+    return state.leftBy.has(field.el) && sameAnswer(state.leftBy.get(field.el), now);
   }
 
   /** What the page says is wrong with a field: its own box's message, or one of its members' (a group). */
@@ -3406,7 +3418,14 @@
         const def = type ? JTF.fields.DEFS[type] : null;
         // Never a password's, a card's or a bank detail's: nothing below needs it.
         const value = empty || (def && def.secret) ? '' : U.cleanLabel(JTF.fill.currentValue(field), 300);
-        const message = said && said !== 'marked invalid' ? said : '';
+        // The AI's own answer, in a box that kept nothing of it: said to the AI with the question, and to you.
+        const dropped = empty && state.aiFilled.has(field.el) ? JTF.fill.refusedIn(field.el) : '';
+        const message =
+          said && said !== 'marked invalid'
+            ? said
+            : dropped
+              ? `The box kept nothing of “${U.cleanLabel(dropped, 60)}”: it may take only a number.`
+              : '';
         const label = labelFor(field, r);
         const asking = r && r.language ? label : askingOf(field);
         const item = {

@@ -424,6 +424,9 @@
   // masked dates take keys alone, so each after the first is typed at once, and gone into once.
   const waysKept = new WeakMap();
 
+  // el -> every text written into it, and what the page made of each: JobToFill's own, whatever the box holds now.
+  const triedIn = new WeakMap();
+
   /**
    * Write `text` the first way the box keeps it; resolves to that way's index, or -1 when none did. An editor that
    * applies a paste a moment later (Lexical) is given that moment before the next way is tried on top of it.
@@ -434,14 +437,43 @@
     waysKept.set(el.ownerDocument, kept);
     const like = el.placeholder ? `${el.placeholder}|${el.className}` : '';
     const first = Math.min(kept.get(like) || 0, ways.length - 1);
+    const mine = triedIn.get(el) || new Set();
+    triedIn.set(el, mine.add(text));
     for (const i of [first, ...ways.keys()].filter((n, k) => !k || n !== first)) {
       await ways[i](el, text);
+      mine.add(valueIn(el));
       if (isEditable(el)) for (let waited = 0; waited < 200 && !textTook(el, text); waited += 25) await sleep(25);
       if (!textTook(el, text, strict)) continue;
       if (like) kept.set(like, i);
       return i;
     }
     return -1;
+  }
+
+  // el -> the answer a box kept nothing of, however it was written ("Yes." in a box that takes figures only).
+  const refusedIn = new WeakMap();
+  const digits = (t) => String(t).replace(/\D/g, '');
+
+  /** Is what the box holds only the figures of an answer in words: "." of "Yes.", "20162020" of "2016 to 2020"? */
+  function onlyFigures(el, text) {
+    const left = textIn(el);
+    if (!left.trim() || isEditable(el)) return false;
+    return !bare(left) || (/\p{L}/u.test(text) && !/\p{L}/u.test(left) && digits(left) === digits(text));
+  }
+
+  /** The one number an answer in words gives ("3" of "3rd year", "30000" of "£30,000 a year"), or ''. */
+  function itsNumber(text) {
+    const all = /\p{L}/u.test(text) ? text.match(/\d[\d,]*(?:\.\d+)?/g) || [] : [];
+    return all.length === 1 ? all[0].replace(/,/g, '') : '';
+  }
+
+  /** Note whether the box kept its answer; the figures it made of one in words say something else, so they go. */
+  function noteKept(el, text, kept) {
+    if (kept) return void refusedIn.delete(el);
+    const left = textIn(el);
+    if (!bare(text) || (left.trim() && !onlyFigures(el, text))) return;
+    refusedIn.set(el, text);
+    if (left) typeValue(el, '');
   }
 
   /* ------------------------------------------------------- will it pass? */
@@ -3472,10 +3504,14 @@
           for (let i = 1; i < Math.min(ways.length, 8) && (way < 0 || rejected()); i++)
             way = await writeText(el, (wrote = ways[i]), strict);
           if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), strict);
+          // A box that takes figures only, given an answer in words with one number in it: that number.
+          if (way < 0 && itsNumber(wrote) && onlyFigures(el, wrote))
+            way = await writeText(el, (wrote = itsNumber(wrote)), strict);
           if (before) await closePopups(el, before);
           // A date box that takes no typing at all (Phenom's month boxes) gets its date from its calendar.
           if (way < 0 && v.date && isCalendarBox(el) && (await pickInCalendar(el, v)))
             return { status: 'filled', check: { text: textIn(el), ways: [textIn(el)], way, said, calendar: true } };
+          noteKept(el, wrote, way >= 0);
           return { status: 'filled', check: { text: wrote, ways, way, said, strict } };
         }
       }
@@ -3653,6 +3689,7 @@
       if (before) await closePopups(el, before);
     }
     const now = verify(field, check);
+    if (check.text && !now.gone) noteKept(el, check.text, !now.lost);
     return now.ok ? { ok: true, fixed: true } : now;
   }
 
@@ -3979,6 +4016,8 @@
   // el -> what JobToFill last left in it. Its own typing fires events the browser marks as trusted, as a person's
   // typing is (execCommand's input, the change on blur): main.js tells the two apart by the value they left.
   const wrote = new WeakMap();
+  /** Did JobToFill leave `value` in this box, or try to on the way (the page writes it its own way a moment later)? */
+  const wroteIt = (el, value) => wrote.get(el) === value || !!(triedIn.get(el) || new Set()).has(value);
   /** The value a box holds, as an input or change event leaves it. */
   const valueIn = (el) =>
     el.isContentEditable
@@ -4010,7 +4049,8 @@
     heldNow,
     repair: noting(repair),
     rewrite: noting(rewrite),
-    wrote: (el) => wrote.get(el),
+    wroteIt,
+    refusedIn: (el) => refusedIn.get(el) || '',
     valueIn,
     complaint,
     problemOf,

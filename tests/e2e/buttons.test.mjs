@@ -858,6 +858,42 @@ test('Fill this page: an answer the page had chosen already is in, not asked for
   }
 });
 
+test('Fill this page: a box that keeps only figures is asked about again, and what the page rewrites is still JobToFill’s', async () => {
+  await forgetAnswers();
+  const from = ai.calls.length;
+  const page = await open('keeps-figures.html');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  // The page made "." and "202003." of these answers in words: asked again, told so, one is answered with the year. The other's number
+  // isn't in the material: its box is empty, with what the page did said, never left holding the ".".
+  assert.equal(await value(page, '#QA_2'), '2016', told(run));
+  assert.equal(await value(page, '#QA_1'), '');
+  assert.equal(await value(page, '#QA_3'), '3', 'the one number of “3 years.”');
+  const [first, again] = askedSince(from).filter((q) => /first work on a live project/.test(q.question));
+  assert.equal(first.pageError, undefined);
+  assert.match(again.pageError, /kept nothing of “The year I joined .+”: it may take only a number/);
+  assert.equal(run.state, 'stopped', told(run));
+  assert.deepEqual(
+    run.left.map((l) => [l.question.slice(0, 18), l.message]),
+    [['What year of study', 'The box kept nothing of “Final year.”: it may take only a number.']],
+  );
+  // Who the panel says each answer is from: the phone number the page wrote its own way and the team it drew again too.
+  const rows = await h.bg(async (id) => (await globalThis.JTFBackground.sheets.read(id)).rows, await h.tabId(page));
+  const by = Object.fromEntries(rows.map((r) => [r.question.replace(/ \*$/, '').slice(0, 20), r.by]));
+  assert.deepEqual(by, {
+    'First name': 'rules',
+    'Last name': 'rules',
+    Email: 'rules',
+    Phone: 'rules',
+    'What year of study w': '',
+    'Which year did you f': 'ai',
+    'Which team would you': 'ai',
+    'How long is your cou': 'ai',
+  });
+  await nothingSent(page);
+  await page.close();
+});
+
 test('Fill this page: a list taken for one of schools that names none is still the AI’s to answer', async () => {
   // MNI: "…win new institutional clients. Which pathway do you feel best aligns with your skillset?" was read as your
   // school once its choices had been seen, and left as a list without yours.

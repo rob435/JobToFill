@@ -38,9 +38,14 @@ jobs:
           name: jobtofill-extension
           path: dist/*.zip
 
-  chromium:
-    name: End-to-end (Chromium)
+  # Every e2e file, in three parts side by side: one after the other they take longer than half an hour.
+  chromium-parts:
+    name: End-to-end (Chromium, part ${{ matrix.part }} of 3)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     # Not ubuntu-latest: that became 26.04, where Playwright 1.56 “does not support chromium on ubuntu26.04-x64”.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -62,7 +67,10 @@ jobs:
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       # Downloads Chromium only when the cache missed; the system libraries it needs are installed either way.
       - run: npx playwright install --with-deps chromium
-      - run: mkdir -p test-results && npm run test:e2e
+      # `npm run test:e2e`, a third of the files each.
+      - run: >-
+          mkdir -p test-results &&
+          node --test --test-concurrency=1 --test-shard=${{ matrix.part }}/3 "tests/e2e/*.test.mjs"
         env:
           # The usual output in the log, and a JUnit report of every test for the artefact.
           NODE_OPTIONS: >-
@@ -71,8 +79,20 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-chromium-results
+          name: e2e-chromium-results-${{ matrix.part }}
           path: test-results/
+
+  chromium:
+    name: End-to-end (Chromium)
+    needs: chromium-parts
+    # Always runs after the parts (a skipped job would count as passed), and passes only when every one of them did.
+    if: always() && needs.chromium-parts.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.chromium-parts.result }}
 
   firefox:
     name: End-to-end (Firefox)

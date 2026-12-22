@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BIM Engineering Internship - Winthrop Technologies</title>
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; max-width: 620px; margin: 30px auto; }
+  label { display: block; margin: 14px 0 4px; } input, select { width: 100%; padding: 8px; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<!-- Boxes the page writes its own way. Workable: a question whose box is an ordinary text box, with nothing to say it
+     takes only a number; a letter is taken out as the box is left ("Yes." became "."). Laing O'Rourke: a phone number
+     typed "7700 900123" is shown as "+447700900123" a moment later. Phenom: "Source" is blank for a moment after a
+     choice, while the page draws it again. -->
+<main>
+  <h1>BIM Engineering Internship</h1>
+  <p>Winthrop Technologies designs and builds data centres across Europe. You will join the BIM team for the summer,
+     model services in Revit, and check drawings against the site with our engineers.</p>
+  <form id="application">
+    <label for="first">First name *</label><input id="first" name="firstname" required autocomplete="given-name">
+    <label for="last">Last name *</label><input id="last" name="lastname" required autocomplete="family-name">
+    <label for="email">Email *</label><input id="email" name="email" type="email" required>
+    <label for="phone">Phone *</label><input id="phone" name="phone" type="tel" required>
+    <label for="QA_1" id="QA_1_label">What year of study will you be entering at the start of your internship? *</label>
+    <input id="QA_1" name="QA_1" type="text" required aria-required="true" aria-labelledby="QA_1_label">
+    <label for="QA_2" id="QA_2_label">Which year did you first work on a live project? *</label>
+    <input id="QA_2" name="QA_2" type="text" required aria-required="true" aria-labelledby="QA_2_label">
+    <label for="QA_3" id="QA_3_label">How long is your course from start to finish? *</label>
+    <input id="QA_3" name="QA_3" type="text" required aria-required="true" aria-labelledby="QA_3_label">
+    <label for="team">Which team would you most like to join? *</label>
+    <select id="team" name="team" required><option value="">Please select</option><option>Modelling</option><option>Site</option></select>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+<script>
+  const at = (id) => document.getElementById(id);
+  for (const id of ['QA_1', 'QA_2', 'QA_3'])
+    at(id).addEventListener('change', (e) => { e.target.value = e.target.value.replace(/[^\d.]/g, ''); });
+  at('phone').addEventListener('blur', (e) => {
+    const digits = e.target.value.replace(/\D/g, '');
+    if (digits) setTimeout(() => { at('phone').value = '+' + digits; }, 30);
+  });
+  at('team').addEventListener('change', (e) => {
+    const chosen = e.target.value;
+    if (!chosen || at('team').dataset.drawn) return;
+    at('team').dataset.drawn = 'yes';
+    e.target.value = '';
+    setTimeout(() => { at('team').value = chosen; }, 120);
+  });
+  at('application').addEventListener('submit', (e) => { e.preventDefault(); document.body.dataset.submitted = 'yes'; });
+</script>
+</body>
+</html>
