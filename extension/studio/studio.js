@@ -14,8 +14,11 @@ import {
   modelPicker,
   requestAiConsent,
   requestSiteAccess,
+  tell,
+  workspaceBox,
 } from '../ui/common.js';
 import { cvHeadline, cvReport } from '../ui/cvcheck.js';
+import { cvChanges, cvNeeds, letterWhy, whyDoubts, whyNow, whyOf } from './why.js';
 
 const { store, ai, letter: L, jobpage, doctext, pdfdoc, cvtex, cvcheck, util } = globalThis.JTF;
 
@@ -81,6 +84,17 @@ async function chat(messages, options = {}) {
   return counted(r);
 }
 
+/**
+ * The profile, settings and AI key as they are now: what stopped a letter (a key, a name, credit on another provider) is
+ * put right in Settings, in another tab, before "Try again" is pressed here.
+ */
+async function freshen() {
+  const { all, settings } = await store.getActive();
+  state.settings = settings;
+  state.profile = all.profiles[state.profile.id] || state.profile;
+  state.config = await store.aiConfig();
+}
+
 /** Runs a call to the AI with what it's doing now shown under the steps (the letter's and the CV's as one line). */
 function watched(call) {
   if (state.watching?.config !== state.config) {
@@ -111,7 +125,7 @@ function counted(r) {
   if (state.tokens) parts.push(`${state.tokens.toLocaleString()} tokens`);
   if (state.fast) parts.push('fast mode');
   if (state.fallback) parts.push(`${state.fallback.to} stood in: ${state.fallback.reason}`);
-  $('#cost').textContent = parts.join(' · ');
+  tell($('#cost'), parts.join(' · '), { url: state.fallback?.url });
   return r;
 }
 
@@ -169,12 +183,12 @@ const SECTIONS = [
   ['Experience', 'experience'],
 ];
 
-/** The section of the first "Settings › …" a message names, or 'letters' for a problem with the AI key. */
-function sectionIn(message) {
+/** The section of the first "Settings › …" a message names, or 'letters' for a problem with the AI's key or model. */
+function sectionIn(message, code) {
   const named = (message.match(/Settings › ([^.,:;)]+)/) || [])[1];
   const hit = named && SECTIONS.find(([start]) => named.startsWith(start));
   if (hit) return hit[1];
-  return /api key|credit|model/i.test(message) ? 'letters' : null;
+  return /^(setup|key|workspace|credit|model)$/.test(code || '') ? 'letters' : null;
 }
 
 const openSettings = (section) =>
@@ -186,11 +200,11 @@ function fail(err, stepId) {
   const box = $('#error');
   const message = String((err && err.message) || err);
   box.hidden = false;
-  box.textContent = message;
+  tell(box, message, { url: err && err.url });
   $('#retry').hidden = false;
   $('#stop').hidden = true;
   // What the message asks for is a click away.
-  const section = sectionIn(message);
+  const section = sectionIn(message, err && err.code);
   $('#error-settings').hidden = !section;
   $('#error-settings').onclick = () => openSettings(section);
 }
@@ -207,6 +221,13 @@ function renderSetup(onDone) {
   const cfg = state.config;
   provider.value = cfg.provider || 'openrouter';
   $('#setup-base').value = cfg.baseUrl || '';
+  const workspace = workspaceBox({ name: 'setup-workspace', value: state.settings.ai.workspace });
+  $('#setup-workspace-field').replaceWith(workspace.field);
+  const keyNow = () => ai.cleanKey($('#setup-key').value) || (provider.value === cfg.provider ? cfg.apiKey : '');
+  const syncWorkspace = async () => {
+    const wanting = await workspace.sync(provider.value, keyNow());
+    $('#setup-key-note').textContent = wanting ? ai.workspaceNeeded('below') : '';
+  };
   // The provider's suggested models, with what each is good for; any other id it offers can be typed.
   const picker = modelPicker({
     name: 'setup-model',
@@ -214,7 +235,8 @@ function renderSetup(onDone) {
       ai.models({
         provider: id,
         baseUrl: $('#setup-base').value.trim(),
-        apiKey: $('#setup-key').value.trim() || (id === cfg.provider ? cfg.apiKey : ''),
+        apiKey: keyNow(),
+        workspace: workspace.value,
       }),
   });
   $('#setup-model-field').replaceChildren(el('span', { textContent: 'Model' }), ...picker.parts);
@@ -226,6 +248,7 @@ function renderSetup(onDone) {
     const link = $('#setup-key-link');
     link.href = p.keyUrl || '#';
     link.textContent = p.keyUrl ? p.keyUrl.replace(/^https:\/\//, '') : 'your provider';
+    syncWorkspace();
   };
   // Another provider's model and key don't carry over.
   provider.onchange = () => {
@@ -237,25 +260,30 @@ function renderSetup(onDone) {
     // Firefox's consent prompt only opens straight from the click.
     const consent = requestAiConsent();
     const status = $('#setup-status');
+    const say = (words, more) => tell(status, words, more);
+    if (!workspace.field.hidden && !workspace.check()) return workspace.focus();
     const next = {
       provider: provider.value,
       model: picker.value,
       baseUrl: $('#setup-base').value.trim(),
-      apiKey: $('#setup-key').value.trim() || (provider.value === cfg.provider ? cfg.apiKey : ''),
+      workspace: workspace.value,
+      apiKey: keyNow(),
     };
-    if (!(await consent)) {
-      status.textContent = 'JobToFill needs your permission to send this to the AI provider.';
-      return;
-    }
-    status.textContent = 'Testing…';
+    if (!(await consent)) return say('JobToFill needs your permission to send this to the AI provider.');
+    say('Testing…');
     try {
-      await ai.test(next);
+      // A busy provider can keep it waiting: then it says so.
+      await ai.test(next, { onProgress: (p) => p.stage === 'waiting' && say(ai.doing(next, p)) });
     } catch (err) {
-      status.textContent = err.message;
-      return;
+      if (err.code !== 'workspace') return say(err.message, err);
+      await syncWorkspace();
+      say('Not connected yet: see the workspace’s ID above.');
+      if (next.workspace) workspace.say(err.message);
+      return workspace.focus();
     }
-    await store.saveAiSettings({ provider: next.provider, model: next.model, baseUrl: next.baseUrl });
-    await store.setAiKey(next.apiKey, next.provider);
+    const { apiKey, ...chosen } = next;
+    await store.saveAiSettings(chosen);
+    await store.setAiKey(apiKey, next.provider);
     state.config = await store.aiConfig();
     status.textContent = 'Connected.';
     card.hidden = true;
@@ -645,9 +673,52 @@ function fillEditor() {
   $('#salutation').value = letter.salutation;
   $('#body').value = letter.paragraphs.join('\n\n');
   $('#closing').value = letter.closing;
+  keepWhy();
   $('#editor').hidden = false;
   $('#cv-card').hidden = false;
   renderChecks();
+}
+
+/** What the letter rests on, noted as it is written, before an edit moves its paragraphs (null: nothing was named). */
+function keepWhy() {
+  const { result } = state;
+  if (result.why === undefined) result.why = whyOf(result.letter, result.check.unfound);
+  return result.why;
+}
+
+/** What each paragraph rests on, as the letter stands now. */
+function renderWhy(now) {
+  const panel = $('#why');
+  panel.hidden = !keepWhy();
+  if (panel.hidden) return;
+  const doubts = whyDoubts(now).length;
+  $('summary', panel).textContent = `What each paragraph rests on${doubts ? `: ${doubts} to check` : ''}`;
+  $('#why-body').replaceChildren(letterWhy(now, showParagraph));
+  markParagraph();
+}
+
+/** The paragraphs in the letter's box, each with where it starts and ends there. */
+const paragraphsIn = (text) =>
+  [...text.matchAll(/\S[^]*?(?=\n\s*\n|$)/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+
+/** Paragraph `i` selected in the letter's box, and in view. */
+function showParagraph(i) {
+  const box = $('#body');
+  const at = paragraphsIn(box.value)[i];
+  if (!at) return;
+  box.focus();
+  box.setSelectionRange(at.start, at.end);
+  markParagraph();
+}
+
+/** The paragraph being read or written is marked in the list of what each rests on. */
+function markParagraph() {
+  const box = $('#body');
+  const here = document.activeElement === box ? box.selectionStart : -1;
+  const at = paragraphsIn(box.value).findLastIndex((p) => p.start <= here);
+  $('#why-body')
+    .querySelectorAll('li')
+    .forEach((li, i) => li.classList.toggle('here', i === at));
 }
 
 function checkContext() {
@@ -660,10 +731,12 @@ function renderChecks() {
   // Claims the fact audit doubted stay listed until the text they quote is edited away.
   const body = state.result.letter.paragraphs.join(' ');
   const doubts = (state.result.check.unsupported || []).filter((c) => body.includes(c.quote.slice(0, 40)));
+  const now = whyNow(keepWhy(), state.result.letter.paragraphs);
   const items = [
     ...check.errors.map((t) => ['bad', t]),
     ...(state.result.check.auditFailure ? [['warn', state.result.check.auditFailure]] : []),
     ...doubts.map((c) => ['warn', `Check this is true: “${c.quote}” (${c.problem})`]),
+    ...whyDoubts(now).map((m) => ['warn', `Check paragraph ${m.paragraph} is true: ${L.missingSaid(m)}.`]),
     ...check.warnings.map((t) => ['warn', t]),
   ];
   if (!check.errors.length) {
@@ -684,6 +757,7 @@ function renderChecks() {
     );
   $('#checks').replaceChildren(...items.map(([cls, text]) => el('li', { className: cls, textContent: text })));
   $('#words').textContent = `${check.words} words`;
+  renderWhy(now);
 }
 
 let editTimer = null;
@@ -784,6 +858,7 @@ function entryNow(extra) {
     analysis: state.analysis,
     unsupported: state.result.check.unsupported || [],
     auditFailure: state.result.check.auditFailure || '',
+    why: keepWhy(),
     text: L.asText(state.result),
     pdf: pdf
       ? {
@@ -945,7 +1020,15 @@ function showTailoredCv({ result, pdf, tex }) {
       [pdf.overflow || pdf.pages > 1 ? 'warn' : 'ok', pdf.pages > 1 ? `${pdf.pages} pages.` : 'One page.'],
     ].map(([cls, text]) => el('li', { className: cls, textContent: text })),
   );
-  $('#cv-changes').replaceChildren(...result.cv.changes.map((c) => el('li', { textContent: c })));
+  const needs = cvNeeds(result);
+  $('#cv-needs').hidden = !needs;
+  if (needs) {
+    $('#cv-needs summary').textContent = needs.title;
+    $('#cv-needs-body').replaceChildren(...needs.body);
+  }
+  const changed = cvChanges(result.changes || []);
+  $('#cv-changes-title').textContent = changed.title;
+  $('#cv-changes').replaceChildren(...changed.body);
   reviewCv(result.cv).catch(() => {});
   $('#cv-result').hidden = false;
   $('#cv-use-wrap').hidden = false;
@@ -984,6 +1067,7 @@ async function tailorCv() {
   const signal = state.cvController.signal;
   const analysis = state.analysis;
   try {
+    await freshen();
     const built = await buildTailoredCv({ instructions: $('#instructions').value, signal });
     if (signal.aborted || analysis !== state.analysis) return;
     showTailoredCv(built);
@@ -991,7 +1075,7 @@ async function tailorCv() {
     if (state.result) await saveEntry(cvExtra());
   } catch (err) {
     if (err.name !== 'AbortError') {
-      $('#cv-error').textContent = err.message;
+      tell($('#cv-error'), err.message, { url: err.url });
       $('#cv-error').hidden = false;
     }
   } finally {
@@ -1055,6 +1139,8 @@ async function reopen(previous) {
     header: previous.header,
     options: previous.options || { minWords: 280, maxWords: 400 },
     check: { errors: [], warnings: [], unsupported: previous.unsupported || [], auditFailure: previous.auditFailure },
+    // (A letter saved before this was kept: only as its paragraphs still stand.)
+    why: previous.why || whyOf(previous.letter),
   };
   state.kit = await store.getKit(state.profile.id);
   state.cvText = (await readCv()).text;
@@ -1146,10 +1232,12 @@ async function run(from = 'job', again = false) {
   const ORDER = ['job', 'cv', 'analyse', 'write'];
   const at = (id) => ORDER.indexOf(id) >= ORDER.indexOf(from);
   try {
+    await freshen();
     if (at('job')) {
       current = 'job';
       step('job', 'active');
       const found = await findJob({ again });
+      if (!found.posting && navigator.onLine === false) throw new Error(OFFLINE);
       renderJob();
       if (!found.posting || found.verdict === 'different') {
         step('job', 'warn', found.posting ? 'that page looks like a different job' : 'not found');
@@ -1298,6 +1386,8 @@ function phase(id, message) {
   return quickStatus(message);
 }
 
+const OFFLINE = 'You’re offline, so the job’s page can’t be read. Connect to the internet, then try again.';
+
 /** Quick apply can't go on without the job: said before anything is written, with what the person can do. */
 const noJob = (message) => Object.assign(new Error(message), { paste: true });
 
@@ -1320,6 +1410,7 @@ async function quickJob(desk) {
     return state.job;
   }
   const job = await findJob();
+  if (!job.posting && navigator.onLine === false) throw new Error(OFFLINE);
   const page = job.posting && job.verdict !== 'different';
   if (!page) throw noJob('it couldn’t find this job’s description, so it wrote nothing rather than guess at the job');
   if (!job.fits)
@@ -1529,6 +1620,7 @@ async function quickApply() {
       ...(wants.letter ? { letter: letterOut.err ? 'failed' : 'ready' } : {}),
       ...(wants.cv ? { cv: made ? 'ready' : noCv ? 'none' : 'failed' } : {}),
       reason,
+      fixUrl: (errors.length && errors[0].url) || '',
     });
     const about = jobDoubt(job);
     const failure = reason && `${letterOut && letterOut.err ? 'No cover letter' : 'CV not tailored'}: ${reason}`;
@@ -1577,6 +1669,7 @@ async function quickApply() {
       message,
       usual: !!err.usual,
       paste: !!err.paste,
+      url: err.url || '',
     }).catch(() => {});
     fail(err, current);
   }
@@ -1595,7 +1688,7 @@ async function closeSelf() {
  */
 function letterDoubts(pdf) {
   const checked = L.checkLetter(state.result.letter, checkContext());
-  const { unsupported = [], auditFailure } = state.result.check;
+  const { unsupported = [], unfound = [], auditFailure } = state.result.check;
   const body = state.result.letter.paragraphs.join(' ');
   const quotes = unsupported.filter((c) => body.includes(c.quote.slice(0, 40))).map((c) => `“${c.quote}”`);
   const left = checked.errors.length + (pdf.overflow ? 1 : 0);
@@ -1613,6 +1706,7 @@ function letterDoubts(pdf) {
     quotes.length
       ? `Check the letter’s ${quotes.join(' and ')}: the fact check couldn’t find ${quotes.length === 1 ? 'it' : 'them'} in your material.`
       : '',
+    ...unfound.map((m) => `Check the letter’s paragraph ${m.paragraph}: ${L.missingSaid(m)}.`),
     auditFailure ? 'The letter’s fact check couldn’t run: read every claim about you.' : '',
   ];
   const join = (xs) => xs.filter(Boolean).join(' ');
@@ -1664,12 +1758,20 @@ async function boot() {
     const button = $('#job-web');
     button.disabled = true;
     button.textContent = 'Searching the web…';
+    const failed = $('#job-web-error');
+    failed.hidden = true;
+    // Stopped before, it is asked for again: the letter's own controller would stop the search at once.
+    if (state.controller?.signal.aborted) state.controller = new AbortController();
     const before = !!(state.job && state.job.posting && state.job.verdict !== 'different');
     try {
+      await freshen();
       await searchOnline(state.job);
     } catch (err) {
+      // Said beside the button, which stays for another try.
       state.job.tried.push({ url: 'web search', outcome: `failed: ${err.message}` });
-      state.job.searched = true;
+      failed.hidden = false;
+      tell(failed, err.message, { url: err.url });
+      return renderJob();
     } finally {
       button.disabled = false;
       button.textContent = 'Search the web for it';
@@ -1688,6 +1790,7 @@ async function boot() {
     run('job', true);
   };
   for (const id of ['#salutation', '#body', '#closing']) $(id).addEventListener('input', onEdit);
+  for (const type of ['keyup', 'click', 'focus', 'blur', 'select']) $('#body').addEventListener(type, markParagraph);
   document.addEventListener('visibilitychange', onHidden);
   window.addEventListener('pagehide', flushOnHide);
   const rewrite = () => run(state.analysis ? 'write' : 'cv');

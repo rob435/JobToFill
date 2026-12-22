@@ -18,21 +18,31 @@
   const JTF = (root.JTF = root.JTF || {});
   const textOf = (content) => JTF.util.textOf(content);
 
-  // What a letter costs, roughly, for the choice to be plain: about 10k tokens in and 3k out over the analysis, the
-  // draft and the fact check (tests/eval's count), plus 1k to 4k of thinking, billed as output, on a model that always
-  // thinks. The thinking is an estimate: an eval run now records it (summary.json), so put the measured cost here.
-  const CLAUDE = {
-    sonnet: ['Claude Sonnet 5.6', 'recommended: the best letters and answers for the money, about 8¢ a letter'],
-    opus: [
-      'Claude Opus 5.6',
-      'more careful and a little slower, about 15¢ a letter; Anthropic keeps what it’s sent for 30 days',
-    ],
-    haiku: ['Claude Haiku 5.5', 'fast and the cheapest, well under 1¢ a letter'],
-    fable: [
-      'Claude Fable 5.2',
-      'the most capable and the slowest, about 30¢ a letter; Anthropic keeps what it’s sent for 30 days',
-    ],
+  // What things cost on the person's own key, in US cents: a number, or [from, to]. Every sentence that names a price
+  // reads it here (the note under each model, Settings), and tests/unit/ai-costs.test.js holds the README and docs to
+  // it, so a new measurement goes in this table and nowhere else. A letter is the analysis, the draft and its fact
+  // checks, thinking included (tests/eval's summary.json).
+  const COSTS = {
+    letter: { sonnet: 8, opus: 15, haiku: 0.2, fable: 30, flash: 0.5, pro: [1, 3] },
+    search: [2, 5], // one web search: the tokens of the pages read, and the provider's own charge for it
   };
+
+  /** A cost in words: "about 8¢", "1¢ to 3¢", "under 1¢"; "well under 1¢" for less than a third of one. */
+  function costWords(cost) {
+    if (Array.isArray(cost)) return `${cost[0]}¢ to ${cost[1]}¢`;
+    if (cost < 1) return cost < 1 / 3 ? 'well under 1¢' : 'under 1¢';
+    return `about ${Math.round(cost)}¢`;
+  }
+  const aLetter = (model) => `${costWords(COSTS.letter[model])} a letter`;
+
+  const KEPT = 'Anthropic keeps what it’s sent for 30 days';
+  const CLAUDE = {
+    sonnet: ['Claude Sonnet 5.6', `recommended: the best letters and answers for the money, ${aLetter('sonnet')}`],
+    opus: ['Claude Opus 5.6', `more careful and a little slower, ${aLetter('opus')}; ${KEPT}`],
+    haiku: ['Claude Haiku 5.5', `fast and the cheapest, ${aLetter('haiku')}`],
+    fable: ['Claude Fable 5.2', `the most capable and the slowest, ${aLetter('fable')}; ${KEPT}`],
+  };
+  const FLASH = ['DeepSeek V4.1 Flash', `cheap and quick, ${aLetter('flash')}`];
   const suggest = (id, [name, note]) => ({ id, name, note });
 
   const PROVIDERS = {
@@ -43,6 +53,7 @@
       model: 'claude-sonnet-5-6',
       keyUrl: 'https://platform.claude.com/settings/keys',
       creditUrl: 'https://platform.claude.com/settings/billing',
+      limitUrl: 'https://platform.claude.com/spending/spend-limits',
       keyHint: 'sk-ant-…',
       suggest: [
         suggest('claude-sonnet-5-6', CLAUDE.sonnet),
@@ -59,9 +70,11 @@
       model: 'deepseek/deepseek-v4.1-flash',
       keyUrl: 'https://openrouter.ai/settings/keys',
       creditUrl: 'https://openrouter.ai/settings/credits',
+      // Its spending limits are each key's own.
+      limitUrl: 'https://openrouter.ai/settings/keys',
       keyHint: 'sk-or-…',
       suggest: [
-        suggest('deepseek/deepseek-v4.1-flash', ['DeepSeek V4.1 Flash', 'cheap and quick, under 1¢ a letter']),
+        suggest('deepseek/deepseek-v4.1-flash', FLASH),
         suggest('anthropic/claude-sonnet-5.6', CLAUDE.sonnet),
         suggest('anthropic/claude-opus-5.6', CLAUDE.opus),
         suggest('anthropic/claude-haiku-5.5', CLAUDE.haiku),
@@ -77,8 +90,8 @@
       creditUrl: 'https://platform.deepseek.com/top_up',
       keyHint: 'sk-…',
       suggest: [
-        suggest('deepseek-flash', ['DeepSeek V4.1 Flash', 'cheap and quick, under 1¢ a letter']),
-        suggest('deepseek-v4-pro', ['DeepSeek V4 Pro', 'more careful, slower and dearer, 1¢ to 3¢ a letter']),
+        suggest('deepseek-flash', FLASH),
+        suggest('deepseek-v4-pro', ['DeepSeek V4 Pro', `more careful, slower and dearer, ${aLetter('pro')}`]),
       ],
       maxTokens: 32000,
     },
@@ -110,7 +123,10 @@
   };
 
   class AIError extends Error {
-    /** code: 'setup', 'key', 'credit', 'model', 'rate', 'overloaded', 'timeout', 'network', 'json' or 'refusal'. */
+    /**
+     * code: 'setup', 'key', 'workspace', 'credit', 'model', 'rate', 'overloaded', 'timeout', 'network', 'access',
+     * 'json' or 'refusal'.
+     */
     constructor(message, { status, retry, code, detail, url } = {}) {
       super(message);
       this.name = 'AIError';
@@ -141,7 +157,14 @@
         label = 'your AI provider';
       }
     }
-    return { ...c, base, model: String(c.model || p.model || '').trim(), apiKey: cleanKey(c.apiKey), label };
+    return {
+      ...c,
+      base,
+      model: String(c.model || p.model || '').trim(),
+      apiKey: cleanKey(c.apiKey),
+      workspace: apiOf(c) === 'anthropic' ? cleanWorkspace(c.workspace) : '',
+      label,
+    };
   }
 
   /** A pasted key as the provider gave it: without the spaces, line breaks, quotes, "Bearer" or "NAME=" around it. */
@@ -184,11 +207,21 @@
     return null;
   }
 
+  /** A pasted workspace ID on its own: without the spaces, quotes and header name around it. */
+  const cleanWorkspace = (id) => cleanKey(String(id || '').replace(/anthropic-workspace-id\s*[:=]\s*/i, ''));
+
+  /** What's plainly wrong with a workspace ID before it's ever sent, or ''. */
+  const workspaceTrouble = (id) =>
+    cleanWorkspace(id) && !/^wrkspc_\w+$/.test(cleanWorkspace(id))
+      ? 'A workspace’s ID starts with wrkspc_ (its name won’t do). Copy it from the ID column.'
+      : '';
+
   function problem(config) {
     const c = resolve(config);
     if (!c.apiKey) return 'Add your API key first.';
     const trouble = keyTrouble(c.provider, c.apiKey);
     if (trouble) return trouble.message;
+    if (workspaceTrouble(c.workspace)) return workspaceTrouble(c.workspace);
     if (!/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(c.base))
       return 'Set the provider’s API address (https://…).';
     if (!c.model) return 'Choose a model.';
@@ -346,6 +379,16 @@
         .catch(() => {});
   }
 
+  // An Anthropic key for a whole organisation is noted by its last letters, as the console lists it, never the key.
+  const keyFact = (c) => `${c.base} key …${c.apiKey.slice(-4)}`;
+
+  /** Has this key been refused for want of a workspace? Settings shows the box for one then. */
+  async function needsWorkspace(config) {
+    const c = resolve(config);
+    await recall();
+    return !!c.apiKey && learned.has(keyFact(c));
+  }
+
   /** What may be asked of this model: what its family or provider takes, less what it has refused. */
   function takesNow(c) {
     const claude = claudeTakes(c.model);
@@ -399,6 +442,7 @@
 
   const SETTINGS = 'Settings › Cover letters & AI';
   const RETENTION_URL = 'https://platform.claude.com/data-controls/retention';
+  const WORKSPACES_URL = 'https://platform.claude.com/settings/workspaces';
   /** An address as people read it: "platform.claude.com/settings/keys". */
   const plainUrl = (url) =>
     String(url || '')
@@ -412,6 +456,38 @@
   // "The model `x` does not exist", "x is not a valid model ID", "Model Not Exist"; not "This model does not support…".
   const NO_MODEL =
     /(?:invalid|unknown|unsupported|no such) model|not a valid model|model\b[^.]{0,80}\b(?:not found|(?:does )?not exist|doesn[’']t exist|not available|unavailable|not supported|retired|deprecated)/i;
+
+  /** What the page an error points to (AIError's `url`) is for, as a link to it reads: "Add credit". */
+  function linkName(url) {
+    if (url === RETENTION_URL) return 'Turn on data retention';
+    if (url === WORKSPACES_URL) return 'Find the workspace’s ID';
+    const all = Object.values(PROVIDERS).filter((p) => p.keyUrl);
+    if (all.some((p) => p.creditUrl === url)) return 'Add credit';
+    if (all.some((p) => p.keyUrl === url)) return 'Open your API keys';
+    if (all.some((p) => p.limitUrl === url)) return 'Change the spending limit';
+    return `Open ${plainUrl(url).split('/')[0]}`;
+  }
+
+  /** What a key for a whole organisation needs, said where its box is: "below", or in Settings. */
+  const workspaceNeeded = (where = `in ${SETTINGS}`) =>
+    `This key belongs to a whole organisation. Paste the workspace’s ID ${where}, or make a key inside a workspace.`;
+
+  /**
+   * What Anthropic says about the workspace a request is for, in words, or '' when it's about something else. A key
+   * "not scoped to a workspace" names one with every request; one it can't use is refused in three ways.
+   */
+  function workspaceWords(status, detail, c) {
+    if (apiOf(c) !== 'anthropic') return '';
+    if (/not scoped to a workspace/i.test(detail)) return workspaceNeeded();
+    if (!c.workspace) return '';
+    if (/anthropic-workspace-id/i.test(detail))
+      return `“${c.workspace}” isn’t a workspace’s ID. Copy it again into ${SETTINGS}: it starts with wrkspc_.`;
+    if (status === 404 && /\bworkspace\b/i.test(detail))
+      return `This key can’t use the workspace ${c.workspace}. Check its ID in ${SETTINGS}, or clear it there if the key was made inside a workspace.`;
+    if (status === 403 && /account linked to this API key/i.test(detail))
+      return `Whoever made this key isn’t allowed to use the API in the workspace ${c.workspace}. Paste another workspace’s ID in ${SETTINGS}, or ask for a role in that one.`;
+    return '';
+  }
 
   /** The kind of error a provider's status, type, code and words come to: one of AIError's codes, or null. */
   function kindOfError(status, said) {
@@ -434,6 +510,15 @@
     return status >= 500 ? 'overloaded' : null;
   }
 
+  /** When a spending limit starts afresh: "until 1 September" ("You will regain access on 2026-09-01 at 00:00 UTC"). */
+  function resetDay(said) {
+    const day = /regain access on (\d{4}-\d\d-\d\d)/i.exec(said);
+    const date = day && new Date(`${day[1]}T00:00:00Z`);
+    return date && !Number.isNaN(+date)
+      ? `until ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })}`
+      : 'for it to reset';
+  }
+
   /** What went wrong, in words a person can act on (with the provider's own words kept as `detail`). */
   function explain(status, body, c) {
     const e = (body && typeof body === 'object' && body.error) || body || {};
@@ -453,7 +538,16 @@
         `${modelName(c.model)} needs your Anthropic organisation to keep data for 30 days, and it doesn’t. Turn that on in the Claude Console, or pick another model in ${SETTINGS}.`,
         { code: 'model', url: RETENTION_URL },
       );
+    const workspace = workspaceWords(status, detail, c);
+    if (workspace) return err(workspace, { code: 'workspace', url: WORKSPACES_URL });
     if (code === 'key') {
+      // "CORS requests are not allowed for this Organization because of custom retention settings": no key of its own
+      // would do any better.
+      if (/CORS requests/i.test(detail))
+        return err(
+          `This key’s organisation doesn’t take requests from a browser, which is where JobToFill runs: its data-retention settings rule them out. Use a key from another organisation (your own account, say), or another provider, in ${SETTINGS}.`,
+          { url: p.keyUrl },
+        );
       if (status === 403 && /region|countr|territor|location/i.test(detail))
         return err(`${c.label} doesn’t answer from where you are (a VPN can cause this too).`);
       if (
@@ -470,13 +564,16 @@
         { url: p.keyUrl },
       );
     }
-    if (code === 'credit')
+    if (code === 'credit') {
+      const limit = /limit/i.test(`${type} ${detail}`) && !/balance/i.test(detail);
+      const at = limit ? p.limitUrl : p.creditUrl;
       return err(
-        /limit/i.test(`${type} ${detail}`) && !/balance/i.test(detail)
-          ? `Your ${c.label} account or key has reached its spending limit. Raise it${p.creditUrl ? ` at ${plainUrl(p.creditUrl)}` : ''}, or wait for it to reset.`
-          : `Your ${c.label} account is out of credit. Top it up${p.creditUrl ? ` at ${plainUrl(p.creditUrl)}` : ''}, then try again.`,
-        { url: p.creditUrl },
+        limit
+          ? `Your ${c.label} account or key has reached its spending limit. Raise it${at ? ` at ${plainUrl(at)}` : ''}, or wait ${resetDay(detail)}.`
+          : `Your ${c.label} account is out of credit. Top it up${at ? ` at ${plainUrl(at)}` : ''}, then try again.`,
+        { url: at },
       );
+    }
     if (code === 'refusal') return err(`${c.label} declined this request. Edit it or try another model.`);
     // A typed address without its "/v1" finds a page that isn't there; a model that isn't is named.
     if (code === 'model' && !PROVIDERS[c.provider]?.base && !/model/i.test(detail))
@@ -502,8 +599,17 @@
     );
   }
 
-  /** A request that never got through: offline, or something on the way to the provider's address blocking it. */
-  function unreachable(c, err) {
+  /**
+   * May this browser's JobToFill reach other sites at all? Firefox leaves it to the person (Allow in the popup), and a
+   * request to a provider whose own server doesn't let a browser in then fails like a lost connection.
+   */
+  async function sitesAllowed() {
+    const permissions = root.JTF.api?.permissions;
+    return !permissions || (await permissions.contains({ origins: ['<all_urls>'] }).catch(() => true));
+  }
+
+  /** A request that never got through: offline, not allowed out, or something on the way to the provider blocking it. */
+  async function unreachable(c, err) {
     const offline = root.navigator && root.navigator.onLine === false;
     let host = c.base;
     try {
@@ -511,6 +617,11 @@
     } catch (e) {
       /* as typed */
     }
+    if (!offline && !(await sitesAllowed()))
+      return new AIError(
+        `JobToFill can’t reach ${c.label}: your browser hasn’t allowed it on websites yet. Press Allow at the top of the JobToFill popup or of Settings, then try again.`,
+        { code: 'access' },
+      );
     return new AIError(
       offline
         ? 'You’re offline. Connect to the internet, then try again.'
@@ -873,6 +984,7 @@
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       };
+      if (c.workspace) h['anthropic-workspace-id'] = c.workspace;
       // Each beta's header goes with the requests that use it, and only those.
       const betas = [
         body && body.fallbacks && 'server-side-fallback-2026-07-01',
@@ -987,7 +1099,7 @@
         return await work();
       } catch (err) {
         if (controller.signal.aborted) throw controller.signal.reason;
-        throw err instanceof AIError ? err : otherwise(err);
+        throw err instanceof AIError ? err : await otherwise(err);
       }
     };
     try {
@@ -1064,6 +1176,12 @@
    * help. A schema is noted by its name, since one it can't hold says nothing of the others.
    */
   function learn(c, err, body, o, takes) {
+    // The key's need, not the model's, and nothing to leave out: noted for Settings to ask for it.
+    if (err.code === 'workspace') {
+      if (!c.workspace) learned.set(keyFact(c), new Set(['workspace']));
+      keepLearned();
+      return false;
+    }
     const badRequest = err.status === 400 || err.status === 422;
     // OpenRouter's 404 when no host of the model takes a setting: "No endpoints found that can handle the requested…".
     const noHost = err.status === 404 && /no endpoints found/i.test(err.detail);
@@ -1295,13 +1413,13 @@
   }
 
   // Problems another provider doesn't share: out of credit, rate-limited, down, unreachable, too slow.
-  const PROVIDER_TROUBLE = new Set(['credit', 'rate', 'overloaded', 'network', 'timeout']);
+  const PROVIDER_TROUBLE = new Set(['credit', 'rate', 'overloaded', 'network', 'access', 'timeout']);
 
   /**
    * One chat completion (its messages and options: see the top of this file). Returns { text, json, usage, model },
    * usage { prompt_tokens, completion_tokens, cached_tokens, thinking_tokens, cost } as far as the provider says. When
    * the provider has trouble of its own and `config.fallback` names another provider with a key, that one answers
-   * instead, and the result says so in `fallback: { from, to, reason }`, as it does when another model stood in.
+   * instead, and the result says so in `fallback: { from, to, reason, url }`, as it does when another model stood in.
    */
   async function chat(config, options) {
     try {
@@ -1310,8 +1428,17 @@
       const backup = config && config.fallback;
       const trouble = err instanceof AIError && PROVIDER_TROUBLE.has(err.code);
       if (!backup || !trouble || (options && options.signal && options.signal.aborted)) throw err;
-      const r = await chatWith(backup, options);
-      return { ...r, fallback: { from: resolve(config).label, to: resolve(backup).label, reason: err.message } };
+      const r = await chatWith(backup, options).catch((second) => {
+        // Both are said, or a backup key's trouble reads as the chosen provider's. Its own comes first: that's the one
+        // to put right.
+        if (second instanceof AIError)
+          err.message += ` ${resolve(backup).label}, which stands in for it, couldn’t either: ${second.message}`;
+        throw second instanceof AIError ? err : second;
+      });
+      return {
+        ...r,
+        fallback: { from: resolve(config).label, to: resolve(backup).label, reason: err.message, url: err.url },
+      };
     }
   }
 
@@ -1465,7 +1592,9 @@
   async function test(config, options) {
     const c = resolve(config);
     await recall();
-    if (learned.delete(learnedId(c))) keepLearned();
+    // The key too, when it's tried without a workspace: if it still needs one, the answer says so again.
+    const afresh = [learnedId(c), ...(c.workspace ? [] : [keyFact(c)])].filter((id) => learned.delete(id));
+    if (afresh.length) keepLearned();
     const started = Date.now();
     const r = await chat(config, {
       ...options,
@@ -1505,7 +1634,7 @@
         credentials: 'omit',
       });
     } catch (err) {
-      throw unreachable(c, err);
+      throw await unreachable(c, err);
     }
     if (!res.ok) throw explain(res.status, await res.text().catch(() => ''), c);
     const data = await res.json();
@@ -1514,6 +1643,8 @@
 
   const ai = {
     PROVIDERS,
+    COSTS,
+    costWords,
     PRICES,
     TIMING,
     AIError,
@@ -1521,6 +1652,12 @@
     problem,
     cleanKey,
     keyTrouble,
+    cleanWorkspace,
+    workspaceTrouble,
+    workspaceNeeded,
+    needsWorkspace,
+    WORKSPACES_URL,
+    linkName,
     chat,
     test,
     models,
