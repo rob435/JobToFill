@@ -7,6 +7,9 @@
     <link rel="icon" href="../icons/icon32.png" />
     <link rel="stylesheet" href="../ui/theme.css" />
     <link rel="stylesheet" href="tracker.css" />
+    <link rel="stylesheet" href="tonight.css" />
+    <link rel="stylesheet" href="record.css" />
+    <link rel="stylesheet" href="dates.css" />
   </head>
   <body>
     <header class="topbar">
@@ -26,6 +29,10 @@
           <p class="muted">Every application you filled, and how far it got.</p>
         </div>
       </div>
+
+      <section id="copies" class="card" hidden></section>
+
+      <section id="tonight" class="card" aria-labelledby="tonight-title" hidden></section>
 
       <section id="status" class="card row-card" aria-label="Your inbox" hidden>
         <p id="status-text" class="muted small" role="status" aria-live="polite"></p>
@@ -143,11 +150,15 @@
     <script src="../lib/application.js"></script>
     <script src="../lib/housekeeping.js"></script>
     <script src="../lib/store.js"></script>
+    <script src="../lib/when.js"></script>
+    <script src="../lib/ics.js"></script>
     <script src="../lib/tracker.js"></script>
     <script src="../lib/jobpage.js"></script>
     <script src="../lib/discover.js"></script>
     <script src="../lib/discover-sources.js"></script>
     <script src="../lib/jobs.js"></script>
+    <script src="../lib/record.js"></script>
+    <script src="../lib/night.js"></script>
     <script type="module" src="tracker.js"></script>
   </body>
 </html>

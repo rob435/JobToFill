@@ -7,6 +7,9 @@
  * log.
  */
 import { $, api, download, el, plural } from '../ui/common.js';
+import * as dates from './dates.js';
+import * as records from './record.js';
+import * as tonight from './tonight.js';
 
 const { store, tracker: T, housekeeping: H, jobs: J } = globalThis.JTF;
 const DAY = 24 * 3600 * 1000;
@@ -133,6 +136,7 @@ async function load() {
   state.old = settled.filter((a) => a.old).sort((a, b) => b.old.at - a.old.at || b.date - a.date);
   state.closes = J.deadlines(state.apps, J.restore(await store.getShortlist(profile.id)));
   Object.assign(state, { tracker, settings, nylas, tidy });
+  await Promise.all([tonight.load(page), records.load(page)]);
 }
 
 const following = () => !!(state.settings && state.settings.trackApplications && state.nylas && state.nylas.grantId);
@@ -337,6 +341,7 @@ function matches(a, query) {
     a.host,
     a.location,
     a.notes,
+    records.words(a, page),
     ...(a.events || []).flatMap((x) => [x.subject, x.quote, x.from]),
   ]
     .join(' ')
@@ -467,6 +472,8 @@ function detailRow(a) {
           `${a.added ? 'Added' : 'Filled'} ${dateText(a.date)}${a.filled ? ` (${plural(a.filled, 'field')})` : ''}${a.profile ? ` with the profile ${a.profile}` : ''}${a.location ? ` · ${a.location}` : ''}`,
           ...links.flatMap((l) => [' · ', l]),
         ),
+        dates.detail(a, page),
+        records.detail(a, page),
         notes,
         el(
           'div',
@@ -517,13 +524,15 @@ function nextCell(a) {
   const last = newest(a);
   const from = H.oldFrom(a, tidying());
   const why = last && last.kind !== 'sent' ? `${last.subject || eventWords(last)} · ${dateText(last.at)}` : '';
-  const need = needWords(a);
+  const dated = dates.next(a, page);
+  const need = dated ? dated.need : needWords(a);
   return el(
     'td',
     { className: 'latest' },
     need
       ? el('div', { className: T.next(a, { closes: state.closes[a.id] }).group < 3 ? 'need' : '', textContent: need })
       : null,
+    ...((dated && dated.nodes) || []),
     why ? el('div', { className: 'muted small', textContent: why, title: last.quote || '' }) : null,
     from && from - Date.now() < 7 * DAY
       ? el('div', { className: 'muted small', textContent: `Goes to Old attempts on ${dateText(from)}` })
@@ -542,7 +551,7 @@ function appRow(a) {
       el('strong', { textContent: firm(a) }),
       a.location ? el('div', { className: 'muted small', textContent: a.location }) : null,
     ),
-    el('td', { className: 'role' }, roleText(a)),
+    el('td', { className: 'role' }, roleText(a), records.link(a, page)),
     el(
       'td',
       { className: 'stage-cell' },
@@ -807,8 +816,13 @@ async function check() {
 
 /* --------------------------------------------------------------- render */
 
+/** What the parts of this page kept in their own files (tonight.js, record.js, dates.js) are given of it. */
+const page = { state, send, edit, change, note, refresh, firm, named, employer, dateText, eventWords, plural };
+
 function render() {
   keepingFocus(() => {
+    records.render(page);
+    tonight.render(page);
     renderSetup();
     renderFunnel();
     renderUnsorted();
@@ -874,7 +888,12 @@ async function boot() {
   // A fill, a look at the inbox or another page changing the log or the settings: drawn again.
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (Object.keys(changes).some((k) => /^(history|tracker|settings|nylas|tidy|shortlist:.*)$/.test(k))) refresh();
+    if (
+      Object.keys(changes).some((k) =>
+        /^(history|tracker|settings|nylas|tidy|shortlist:.*|tonight:.*|record:.*)$/.test(k),
+      )
+    )
+      refresh();
   });
   // A look at the inbox as the page opens, unless one ran in the last ten minutes.
   const run = state.tracker && state.tracker.lastRun;

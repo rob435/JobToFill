@@ -75,11 +75,12 @@
     // this one is out of credit or down; backupKeys: keep the API keys in the backup file; fast: Claude's fast mode,
     // on the models that have one (twice the price); moved: { [provider or 'discover']: { provider, from, to, gone } },
     // the models a new generation took the place of (moveModels), for Settings to say so. Settings saved without it
-    // haven't been looked at yet.
+    // haven't been looked at yet. workspace: the ID of the one an Anthropic key for a whole organisation is used in.
     ai: {
       provider: 'openrouter',
       model: '',
       baseUrl: '',
+      workspace: '',
       models: {},
       fallback: true,
       backupKeys: true,
@@ -321,7 +322,13 @@
     const nextOrder = order.filter((x) => x !== id);
     if (settings.activeProfileId === id) settings.activeProfileId = nextOrder[0];
     await area().set({ profiles, profileOrder: nextOrder, settings });
-    await area().remove([...DOC_TYPES.map((w) => docKey(id, w)), kitKey(id), `shortlist:${id}`, `jobInterests:${id}`]);
+    await area().remove([
+      ...DOC_TYPES.map((w) => docKey(id, w)),
+      kitKey(id),
+      `shortlist:${id}`,
+      `jobInterests:${id}`,
+      `tonight:${id}`,
+    ]);
   });
 
   async function setActive(id) {
@@ -598,7 +605,10 @@
     await area().remove('aiKey');
   });
 
-  /** Change the AI settings: { provider, model, baseUrl, fallback, backupKeys, fast }; models are kept per provider. */
+  /**
+   * Change the AI settings: { provider, model, baseUrl, workspace, fallback, backupKeys, fast }; models are kept per
+   * provider.
+   */
   const saveAiSettings = exclusive(async function saveAiSettings(patch) {
     const settings = await getSettings();
     const prev = aiSettings(settings);
@@ -623,6 +633,12 @@
     return provider === ai.provider ? ai.model || '' : '';
   }
 
+  /** What goes with every request to a provider: Claude's fast mode (left out by ai.js for others) and workspace. */
+  const withEach = (ai) => (provider) => ({
+    ...(ai.fast === true ? { fast: true } : {}),
+    ...(provider === 'anthropic' && ai.workspace ? { workspace: ai.workspace } : {}),
+  });
+
   /**
    * The AI settings with the key, ready for JTF.ai. With fallback on, another provider you have a key for
    * comes along as `fallback`, for when the chosen one is out of credit, rate-limited or down.
@@ -630,19 +646,24 @@
   async function aiConfig() {
     const [settings, keys] = await Promise.all([getSettings(), getAiKeys()]);
     const ai = aiSettings(settings);
-    // Fast mode is Claude's, on some models: ai.js leaves it out for any other.
-    const fast = ai.fast === true ? { fast: true } : {};
+    const also = withEach(ai);
     const config = {
       provider: ai.provider,
       model: modelFor(ai, ai.provider),
       // The address is only for "Other" providers; Claude, OpenRouter and DeepSeek have their own.
       baseUrl: ai.provider === 'custom' ? ai.baseUrl || '' : '',
       apiKey: keys[ai.provider] || '',
-      ...fast,
+      ...also(ai.provider),
     };
     const other = ai.fallback !== false && FALLBACK_ORDER.find((id) => id !== ai.provider && keys[id]);
     if (other)
-      config.fallback = { provider: other, model: modelFor(ai, other), baseUrl: '', apiKey: keys[other], ...fast };
+      config.fallback = {
+        provider: other,
+        model: modelFor(ai, other),
+        baseUrl: '',
+        apiKey: keys[other],
+        ...also(other),
+      };
     return config;
   }
 
@@ -673,17 +694,23 @@
     const d = discoverAiSettings(settings);
     if (!d.provider || !keys[d.provider]) return { ...(await aiConfig()), source: 'settings', effort: d.effort };
     const ai = aiSettings(settings);
-    const fast = ai.fast === true ? { fast: true } : {};
+    const also = withEach(ai);
     const config = {
       provider: d.provider,
       model: d.model || modelFor(ai, d.provider),
       baseUrl: d.provider === 'custom' ? ai.baseUrl || '' : '',
       apiKey: keys[d.provider],
-      ...fast,
+      ...also(d.provider),
     };
     const other = ai.fallback !== false && FALLBACK_ORDER.find((id) => id !== d.provider && keys[id]);
     if (other)
-      config.fallback = { provider: other, model: modelFor(ai, other), baseUrl: '', apiKey: keys[other], ...fast };
+      config.fallback = {
+        provider: other,
+        model: modelFor(ai, other),
+        baseUrl: '',
+        apiKey: keys[other],
+        ...also(other),
+      };
     return { ...config, source: 'discover', effort: d.effort };
   }
 
@@ -932,10 +959,25 @@
 
   const removeQuickStatus = (tabId) => editQuickStatus((all) => delete all[tabId]);
 
+  /** What is on every profile's list for tonight (lib/night-run.js), whoever's it is. */
+  async function getTonight() {
+    const { profileOrder: ids } = await area().get('profileOrder');
+    const got = (ids || []).length ? await area().get(ids.map((id) => `tonight:${id}`)) : {};
+    return Object.values(got).flatMap((t) => (t && Array.isArray(t.items) ? t.items : []));
+  }
+
   /** Quick apply's letters (flagged `quick`) that no result and no application still at work needs. */
   const sweepQuickLetters = exclusive(async function sweepQuickLetters() {
-    const [letters, results, statuses] = await Promise.all([getLetters(), getQuickResults(), getQuickStatuses()]);
-    const needed = new Set([...results, ...statuses].map((x) => x.letterId).filter(Boolean));
+    const [letters, results, statuses, history, tonight] = await Promise.all([
+      getLetters(),
+      getQuickResults(),
+      getQuickStatuses(),
+      getHistory(),
+      getTonight(),
+    ]);
+    // Nor one that was sent (its application's copy names it), nor one written ahead for Tonight.
+    const sent = history.map((a) => a.copy).filter((c) => c && c.sentAt);
+    const needed = new Set([...results, ...statuses, ...sent, ...tonight].map((x) => x.letterId).filter(Boolean));
     const keep = letters.filter((l) => !l.quick || needed.has(l.id));
     if (keep.length !== letters.length) await area().set({ letters: keep });
   });
@@ -1023,7 +1065,36 @@
     await area().set({ answers: (await getAnswers()).filter((e) => e.id !== id) });
   });
 
-  /** Written answers from every application, for the model to reuse: [{ question, answer, company, at }]. */
+  /**
+   * A written answer the person changed in the form, remembered as they left it. It is their own word from then on:
+   * `draft` keeps what the AI had written, and goes again when they put that back.
+   */
+  const editAnswer = exclusive(async function editAnswer(where, { key, value }) {
+    const list = await getAnswers();
+    const now = Date.now();
+    const item = list
+      .filter((e) => JTF.application.matches(e, where, now))
+      .flatMap((e) => e.items || [])
+      .find((i) => i.key === key && i.kind === 'essay');
+    if (!item || item.value === value) return false;
+    const draft = item.draft ?? item.value;
+    const words = (t) => String(t).replace(/\s+/g, ' ').trim();
+    item.value = value;
+    if (words(value) === words(draft)) delete item.draft;
+    else {
+      item.draft = draft;
+      // What the draft rested on, and what was said about it, no longer speak for these words.
+      delete item.evidence;
+      item.warnings = [];
+    }
+    await area().set({ answers: list });
+    return true;
+  });
+
+  /**
+   * Written answers from every application, for the model to reuse: [{ question, answer, company, at, own }]. `own`:
+   * the person wrote or changed it; otherwise it is the AI's draft, never proof of what it says.
+   */
   async function answerBank(profileId) {
     return (await getAnswers())
       .filter((e) => !profileId || e.profileId === profileId)
@@ -1035,7 +1106,13 @@
               typeof i.value === 'string' &&
               !(i.warnings || []).some((w) => /^check this is true/i.test(w)),
           )
-          .map((i) => ({ question: i.question, answer: i.value, company: e.company || '', at: e.at })),
+          .map((i) => ({
+            question: i.question,
+            answer: i.value,
+            company: e.company || '',
+            at: e.at,
+            own: i.draft != null,
+          })),
       );
   }
 
@@ -1694,6 +1771,7 @@
     answersFor,
     saveAnswers,
     removeAnswers,
+    editAnswer,
     answerBank,
     getTabJob,
     setTabJob,
@@ -1707,6 +1785,7 @@
     setQuickStatus,
     patchQuickStatus,
     removeQuickStatus,
+    getTonight,
     sweepQuickLetters,
     forgetQuickResults,
     clearQuickApply,

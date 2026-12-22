@@ -986,11 +986,12 @@
       '',
       'What makes the letter work',
       '- A recruiter gives it less than a minute. By the end of the first paragraph they should know which role this is for, who is applying, and one solid reason to keep reading. By the end, two or three things this person has done that this job needs.',
-      '- Choose before you write. <job> lists what they screen for, the most important first. For each of the top two or three, find the strongest true evidence anywhere in the material: a project, a result with its number, a decision they made. Prefer what only this person could write to what sounds impressive.',
+      '- Choose before you write. <job> lists what they screen for, the most important first. For each of the top two or three, find the strongest true evidence anywhere in the material: a project, a result with its number, a decision they made. Prefer what only this person could write to what sounds impressive. The rest stays on their CV, which goes with the letter: a society, a Saturday job, a prize or a grade is in the letter only when it is their best answer to something this job screens for. A letter that fits everything in reads as the same letter everyone gets.',
       '- Tell each one as it happened: what the problem was, what they did, what came of it. Then say why it matters for this job by talking about the job’s work, not by adding a claim about them. One story told properly beats three mentioned.',
+      '- Keep each experience to itself. A sentence that joins two of them up, or says what they have in common, is nearly always untrue of one of them.',
       '- What an experience taught them, gave them practice in or made a habit, why they did it, and who relied on the result are facts too: write them only when their own words say so. These are the lines the fact check sends back most.',
       '- Tie it to this employer through something particular in the posting, and through their own reason for wanting this work where they give one. If a sentence would still be true with another company’s name in it, it isn’t earning its place.',
-      '- Where the job wants something they don’t have, leave it out and lead with what they do have.',
+      '- Where the job wants something they don’t have, lead with what they do have and leave the gap out. The exception is a gap the reader can’t miss, because who they are now doesn’t match who the job says can apply (another degree subject, another graduation year): name it once, in one plain sentence without apology, beside the best reason to read on. Left unsaid, it reads as if they hadn’t noticed.',
       ...(o.story ? [`- ${LETTER_STORY}`] : []),
       '',
       'About the employer',
@@ -1008,7 +1009,7 @@
       `- ${HOUSE_STYLE}`,
       '',
       'Shape',
-      '- 4 or 5 paragraphs in the first person, each making one point.',
+      '- 4 paragraphs in the first person, or 5 when there are three stories worth telling, each making one point.',
       o.samples && !o.guide
         ? '- Open the way their letters open. The first paragraph names the role and says who they are now (for a student: year, degree, university and when they graduate).'
         : '- Open with the most relevant true thing about them, in words made for this job, not with a formula. The first paragraph also names the role and says who they are now (for a student: year, degree, university and when they graduate).',
@@ -1035,7 +1036,7 @@
 
   /**
    * The words to aim for in a range, a little past the middle: a draft comes out a sixth shorter than it was asked to
-   * be (measured: "about 360" gave 304). 320–420 is "about 390".
+   * be (measured: "about 360" gave 304). 280–400 is "about 360".
    */
   const aimWords = (min, max) => Math.round((min + (max - min) * 0.7) / 10) * 10;
 
@@ -1280,7 +1281,8 @@
 
   /**
    * How long a letter to write: what the settings say, or as long as the candidate's own letters (their middle one),
-   * always a full letter that fits a page; 320–420 words when there is nothing to go by.
+   * always a full letter that fits a page; 280–400 words when there is nothing to go by: room for two or three
+   * stories told properly, and none for filling up.
    */
   function lengthRange(kit) {
     const own = ((kit && kit.samples) || [])
@@ -1290,8 +1292,8 @@
     const typical = own.length ? own[Math.floor(own.length / 2)] : 0;
     const within = (n, lo, hi) => Math.round(Math.max(lo, Math.min(hi, n)) / 10) * 10;
     return {
-      minWords: (kit && kit.minWords) || (typical ? within(typical - 50, 220, 320) : 320),
-      maxWords: (kit && kit.maxWords) || (typical ? within(typical + 50, 320, 420) : 420),
+      minWords: (kit && kit.minWords) || (typical ? within(typical - 50, 220, 320) : 280),
+      maxWords: (kit && kit.maxWords) || (typical ? within(typical + 50, 320, 420) : 400),
     };
   }
 

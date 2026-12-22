@@ -38,6 +38,8 @@ const referenced = [
   manifest.background.service_worker,
   manifest.action.default_popup,
   manifest.options_ui.page,
+  manifest.side_panel.default_path,
+  manifest.sidebar_action.default_panel,
   ...Object.values(manifest.icons),
   ...Object.values(manifest.action.default_icon),
 ];

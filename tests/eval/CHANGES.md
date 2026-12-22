@@ -91,3 +91,13 @@ With `--brief`, cover and wrong choices should be no worse than without it and s
 - Three letters in eight went back for lines such as “this gave me practice in explaining…” and “colleagues relied on it”: the prompt asked why each story matters and got a claim nobody had made. It now asks for the job's side of it.
 - A letter is asked for a little past the middle of its range, with a length for each paragraph.
 - A posting whose ban on AI the rules miss: the model says so in `stop`, and no letter is written.
+
+**Round two**, the same split and model, scored the same way as the old prompts (questions the rules keep and Point72 left out of both): cover 85.5% (old 83.1%), safe 98.6% (95.8%), one violation against three (a self-rated “Python: beginner”, which the new line asks for), every letter in range. Asked for low effort instead of medium, the answers were as good (88.0% and 98.6%), two seconds sooner and about an eighth cheaper, so answers now ask for a little thinking (`effort: 'low', think: true`). Reading the letters showed what the numbers didn't:
+
+- All seven had the same paragraph about the society, and five the Saturday job. The prompt asked for the strongest evidence but never said to leave the rest out; it does now, and a letter with no length set is 280 to 400 words, which two or three stories fill without padding.
+- Two applied for jobs that ask for another degree subject or graduation year without a word about it. That gap is now said once, plainly.
+- What the fact check sent back was nearly always a sentence joining two experiences (“both fed into written work…”), so the prompt says to keep each to itself.
+
+**Round three**: letters 7 of 7, 1.29 attempts (old 1.57), 313 words on average, all in range, the society in five and the Saturday job in one, and every mismatch owned up to. The answers on the **test split** (29 to answer, 10 to leave; nothing was tuned on it): nothing answered that should have been left, against two before (safe 100%, old 92.9%), no wrong choice, and two more left blank than the old prompts left (cover 82.8%, old 89.7%). One repeat: a question or two either way is noise.
+
+The letters on the **test split** (four): all passed, 1.25 attempts (old 1.50), 292 words on average with two just under 280, no stock opening (the old prompts wrote four in four), nothing quoted that isn't there, the society in two and the Saturday job in none, every mismatch owned up to, 5¢ to 7¢ a letter with the reading of the job and the fact check. In one the posting's own rule excludes the applicant: the studio says so beside the job, and the letter is still written, since applying is the person's choice.

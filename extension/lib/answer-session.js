@@ -135,9 +135,16 @@
           if (!(await aiConsent())) throw new Error('AI permission was withdrawn.');
           if (formKind === 'job' && (await humanApplication(tabId))) throw new Error(util.NO_AI_REASON);
           controller.signal.throwIfAborted();
-          const r = await watched((onProgress) =>
-            llm.chat(config, { messages, ...options, signal: controller.signal, onProgress }),
+          ctx.heard?.();
+          const r = await watched((tell) =>
+            llm.chat(config, {
+              messages,
+              ...options,
+              signal: controller.signal,
+              onProgress: (p) => (ctx.heard?.(), tell(p)),
+            }),
           );
+          ctx.heard?.();
           if (r.usage && typeof r.usage.cost === 'number') ctx.cost = (ctx.cost || 0) + r.usage.cost;
           // Another model or provider answered instead: the card says which, and why.
           if (r.fallback) report({ fallback: r.fallback });
@@ -184,7 +191,7 @@
           .filter((a) => frameOf(a.id) === frameId)
           .map((a) => {
             const it = byId.get(a.id);
-            const out = { ...a, id: localId(a.id), question: it.question };
+            const out = { ...a, id: localId(a.id), question: it.question, key: answers.questionKey(it) };
             // A fix: it may take the place of the answer JobToFill put there, and the field then waits for the page.
             if (it.said != null)
               Object.assign(out, { overwrite: !!it.overwrite, said: it.said, pageError: it.pageError });
