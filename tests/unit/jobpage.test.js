@@ -831,6 +831,22 @@ test('descriptionUrls: the job page behind each kind of application step', () =>
     'https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo&nl=1',
   );
   assert.deepEqual(jp.descriptionUrls('https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo&nl=1'), []);
+  // …whose page is an empty shell: the form's own frame leads to the page with the words.
+  const shell = 'https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo%2Fapply&nl=1';
+  const frames = [shell, 'https://jobs.jobvite.com/hnicareers/job/oCSAAfwo/apply?nl=1', 'https://x.test/ad'];
+  const framed = (ctx) => jp.candidates({ url: shell, links: [], frames, ...ctx }).map((c) => c.url);
+  assert.ok(framed().includes('https://jobs.jobvite.com/hnicareers/job/oCSAAfwo?nl=1'), framed().join('\n'));
+  // (Never another job's.)
+  const other = [shell, 'https://jobs.jobvite.com/hnicareers/job/oOTHERxx/apply?nl=1'];
+  assert.ok(!framed({ frames: other }).some((u) => /oOTHERxx/.test(u)));
+  // Live Vacancies (Husco): both are one page's, by what follows the #, whatever Trackr adds before it.
+  for (const query of ['', '?utm_source=Trackr'])
+    assert.equal(
+      first(`https://husco.livevacancies.co.uk/${query}#/applicant/194`),
+      'https://husco.livevacancies.co.uk/#/job/details/194',
+    );
+  const husco = jp.ats('https://husco.livevacancies.co.uk/#/job/details/194');
+  assert.deepEqual([husco.name, husco.jobId, husco.stage], ['livevacancies', '194', 'description']);
   // Avature on Bain's own domain, by job folder.
   assert.equal(
     first('https://careers.bain.com/jobs/EEOQuestions?folderId=109373'),
@@ -3071,6 +3087,26 @@ test('related: the employer’s own pages, from the job page’s links, history 
   assert.equal(none.extra.filter((x) => x.kind === 'employer').length, 0);
 });
 
+test('Live Vacancies: a job page with no heading, one step back from its form behind the #', async () => {
+  // Husco's form names no job ("Pre application form"), and nothing led to the page before it.
+  const page = 'https://husco.livevacancies.co.uk/#/job/details/194';
+  const p = jp.fromHtml(html('livevacancies-job.html'), page);
+  assert.equal(p.title, '12 Month Industrial Placement - Engineering (2027-28)');
+  assert.deepEqual([p.company, p.location], ['Husco', 'Runcorn, England']);
+  assert.match(p.description, /^Role overview\n\nHusco designs[\s\S]*placement year in September 2027/);
+  const form = 'https://husco.livevacancies.co.uk/?utm_source=Trackr#/applicant/194';
+  const ctx = {
+    url: form,
+    ats: jp.ats(form),
+    title: 'Pre application form',
+    company: 'Husco',
+    jobIds: ['194'],
+    links: [],
+  };
+  assert.equal(jp.candidates(ctx)[0].url, page);
+  assert.equal(jp.compare(ctx, p).verdict, 'same');
+});
+
 test('PageUp: the advert inside the site’s search form, and the apply page’s way back to it', () => {
   const url = 'https://careersmanager.pageuppeople.com/920/cw/en/job/498332/quality-engineering-graduate';
   const p = jp.fromHtml(html('pageup-job.html'), url);
@@ -3428,6 +3464,34 @@ const named = (title, url, body = '', head = '') => {
 };
 
 test('whose job: the employer from the tab, the board or the address, without what a site puts round it', () => {
+  // The software's maker, or a graduates' board, where the employer's name goes: the Institute for Fiscal Studies on
+  // Applied, Eurazeo's form on Tally, Teneo's on Bright Network's AmberTrack.
+  const ifs = 'Summer Interns - Institute for Fiscal Studies - Applied';
+  const board = 'https://app.beapplied.com/apply/modykqbj4m';
+  assert.equal(named(ifs, board, '<h1>Summer Interns</h1>'), 'Institute for Fiscal Studies');
+  const tally = '<meta property="og:site_name" content="Tally Forms">';
+  assert.equal(named('Eurazeo - Internship - January 2027', 'https://tally.so/r/QKypW8', '', tally), '');
+  assert.equal(named('Login', 'https://brightnetwork.ambertrack.co.uk/teneo2027/createaccount.aspx'), '');
+  // Lloyds' job once Workday has taken it down: the page's foot is all it says.
+  const lloyds = 'https://lbg.wd3.myworkdayjobs.com/en-US/Undergraduate_careers/details/Consumer-Internship_164876';
+  const foot =
+    '<p>The page you are looking for doesn’t exist.</p><footer>© 2026 Workday, Inc. All rights reserved.</footer>';
+  assert.equal(named('Workday', lloyds, foot), '');
+  // The name on Brevan Howard's own postings (Phenom's JSON-LD).
+  const posting = { '@type': 'JobPosting', title: '2027 Summer Internship Program', description: PARAGRAPH };
+  posting.hiringOrganization = { name: 'Graduate Group at Brevan Howard' };
+  const data = `<html><head><script type="application/ld+json">${JSON.stringify(posting)}</script></head></html>`;
+  assert.equal(jp.fromHtml(data, 'https://careers.brevanhoward.com/gb/en/job/JR101594').company, 'Brevan Howard');
+  for (const [said, name] of [
+    ['JAA-Jones Lang LaSalle Limited', 'Jones Lang LaSalle Limited'],
+    ['Amazon EU SARL (UK Branch) - D67', 'Amazon EU SARL'],
+    ['Rolls-Royce', 'Rolls-Royce'],
+    ['BNP-Paribas Ltd', 'BNP-Paribas Ltd'],
+  ]) {
+    posting.hiringOrganization = { name: said };
+    const page = `<html><head><script type="application/ld+json">${JSON.stringify(posting)}</script></head></html>`;
+    assert.equal(jp.fromHtml(page, 'https://jobs.example.com/job/1').company, name);
+  }
   // Each a live form of the trial, with the name its letter and its files' names were given beside it.
   const cases = [
     // "offers, offices and team"

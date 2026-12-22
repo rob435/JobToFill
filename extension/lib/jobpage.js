@@ -129,8 +129,9 @@
   function urlKey(url) {
     const u = parseUrl(url);
     if (!u) return String(url || '');
-    u.hash = '';
-    return (u.origin + u.pathname.replace(/\/+$/, '') + u.search).toLowerCase();
+    // (A site drawn by one page keeps its pages' addresses after the #: Husco's "#/applicant/194", "#/job/details/194".)
+    const route = /^#!?\/./.test(u.hash) ? u.hash.replace(/\/+$/, '') : '';
+    return (u.origin + u.pathname.replace(/\/+$/, '') + u.search + route).toLowerCase();
   }
 
   function compact(s) {
@@ -776,6 +777,12 @@
       const stage = id ? (has('applications', 'apply') ? 'application' : 'description') : 'unknown';
       return set('pinpoint', host.split('.')[0], id, stage);
     }
+    // Live Vacancies (hireful): husco.livevacancies.co.uk/#/applicant/194, the job a page before it at #/job/details/194.
+    if (/\.livevacancies\.co\.uk$/.test(host)) {
+      const at = u.hash.match(/^#\/(?:!\/)?(applicant|job\/details)\/(\w+)/) || [];
+      const stage = !at[1] ? 'unknown' : at[1] === 'applicant' ? 'application' : 'description';
+      return set('livevacancies', host.split('.')[0], at[2] || null, stage);
+    }
     if (host === 'ats.rippling.com') {
       const j = lower.indexOf('jobs');
       const id = j >= 0 && UUID_RE.test(parts[j + 1] || '') ? parts[j + 1].toLowerCase() : null;
@@ -1083,6 +1090,9 @@
           v.searchParams.set('p', `job/${a.jobId}`);
           add(v.href, 'the job page');
         }
+        break;
+      case 'livevacancies':
+        if (a.stage === 'application') add(`${u.origin}/#/job/details/${a.jobId}`, 'the job page');
         break;
       case 'recruitee':
         if (a.stage === 'application') add(cut(/\/c\/new\/?$/i), 'the Recruitee job page');
@@ -1660,6 +1670,7 @@
     { ats: 'jobvite', title: ['.jv-header'], company: [], location: ['.jv-job-detail-meta'], description: ['.jv-job-detail-description'] },
     // (The firm's name over Paylocity's form, hidden where it has a logo.)
     { ats: 'paylocity', title: [], company: ['#LayoutLogoName'], location: [], description: [] },
+    { ats: 'livevacancies', title: ['.jk-title-wrapper.my-3 .jk--widget-header-text'], company: [], location: ['.jk-title-wrapper .v-chip [title]'], description: ['.job-advert-layout'] },
     { ats: 'breezy', title: ['.banner h1', '.position-header h1'], company: [], location: ['.location'], description: ['.description'] },
     { ats: null, title: ['[itemprop="title"]', '.job-title', '.jobTitle', '.posting-title'], company: [], location: ['.job-location', '.location'], description: ['.job-description', '.jobDescription', '#job-description', '#jobDescription', '.job-details', '.job-detail', '.job-content', '.posting-description', '.vacancy-description', '[class*="JobDescription"]'] },
   ];
@@ -2169,11 +2180,13 @@
   // too ("Dayforce HCM" is the tab of jobs.dayforcehcm.com). They hire as well: `sure` says that it is the employer.
   // prettier-ignore
   const VENDOR =
-    /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally( ?forms)?|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)\s*$/i;
+    /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally( ?forms)?|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)(,? (inc|ltd|limited|llc|gmbh)\.?)?\s*$/i;
   // Atlassian's jobs on careers-americas.icims.com are "Americas (External)"'s.
   const A_REGION = /^\s*(the )?((north|latin|south) america|americas|emea|apac|amer|latam|europe|asia( pacific)?)\s*$/i;
+  // (With the sites that take applications in others' names, whatever their address says: Eurazeo's on tally.so, Teneo's
+  // on brightnetwork.ambertrack.co.uk, Augusta & Co's on grb.uk.com.)
   const NO_COMPANY =
-    /^\s*(false|true|null|undefined|unknown|none|n\/a|(the )?company( name| logo)?|(the |your )?(company|employer)|confidential|(company )?name withheld|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|powered ?by( .*)?|yello enterprise|general data protection regulation( \(gdpr\))?|gdpr|privacy( policy| notice)?|cookies?( policy)?)\s*$/i;
+    /^\s*(false|true|null|undefined|unknown|none|n\/a|(the )?company( name| logo)?|(the |your )?(company|employer)|confidential|(company )?name withheld|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|powered ?by( .*)?|yello enterprise|tally( forms)?|(be ?)?applied|bright ?network|gradcracker|grb|graduate( recruitment)? bureau( \(grb\))?|general data protection regulation( \(gdpr\))?|gdpr|privacy( policy| notice)?|cookies?( policy)?)\s*$/i;
   // Words a page's title puts round a firm's name, never one by themselves: "Internal Recruiting" (Insight Partners'
   // Ashby board), "Summer 2028 Application" (CCK Strategies' tab), "Join Our Team".
   // prettier-ignore
@@ -2210,9 +2223,10 @@
   function cleanCompany(s, sure = false) {
     const none = (t) => NO_COMPANY.test(t) || A_REGION.test(t) || (!sure && VENDOR.test(t));
     if (none(String(s || ''))) return '';
-    // "Insight Partners - Internal Recruiting", "Search Jobs and Careers at Cargill": the name, without the rest.
+    // "Insight Partners - Internal Recruiting", "Search Jobs and Careers at Cargill", "Graduate Group at Brevan Howard":
+    // the name, without the rest.
     const said = firmName(field(s, 300)).replace(
-      /^.*\b(careers?|jobs?|work(ing)?|life|vacancies|opportunities|roles)\s+(at|with|for)\s+/i,
+      /^.*\b((careers?|jobs?|work(ing)?|life|vacancies|opportunities|roles)\s+(at|with|for)|(group|team|recruit(ing|ment)|talent|graduates?|students?)\s+at)\s+/i,
       '',
     );
     const [first, ...rest] = said.split(/\s+[|–—:-]+\s+/);
@@ -2235,6 +2249,10 @@
         .replace(/\s*\blogo\b\s*/gi, ' ')
         // An image's file name used as its alt text: "Marsh_48px", "acme-logo.svg".
         .replace(/[_-]?\d+px\b|\.(png|svg|jpe?g|gif|webp)\b/gi, '')
+        // A company's code in the employer's own books: "JAA-Jones Lang LaSalle Limited" (JLL's postings on Workday),
+        // "Amazon EU SARL (UK Branch) - D67".
+        .replace(/^[A-Z]{2,4}-(?=[A-Z][a-z]\S*( \S+)+ (Limited|Ltd|LLC|LLP|Inc|PLC|GmbH)\.?$)/, '')
+        .replace(/(\s*\(\w+ branch\))?\s+-\s+[A-Z]\d{1,3}\s*$/i, '')
         // A requisition number the tab's title puts last: "Hang Seng Bank (HK) (55392)".
         .replace(/\s*\(\s*[A-Z]{0,4}[-_]?\d{3,}[\w-]*\s*\)\s*$/i, '')
         .replace(/_/g, ' '),
@@ -3512,7 +3530,13 @@
       const prev = out.get(key);
       if (!prev || prev.weight < weight) out.set(key, { url: u.href, reason, weight, ...(extra || {}) });
     };
-    const pages = uniq([ctx.pasted, ctx.url, ctx.canonical]);
+    // (A form drawn from its board into an empty page of the employer's leads to the job page on that board: HNI's
+    // Jobvite.aspx?p=job/oCSAAfwo/apply, around jobs.jobvite.com/hnicareers/job/oCSAAfwo/apply.)
+    const framed = (ctx.frames || []).filter((url) => {
+      const { stage, jobId } = ats(url);
+      return stage === 'application' && jobId && (!ctxAts.jobId || idsMatch(ctxAts.jobId, jobId));
+    });
+    const pages = uniq([ctx.pasted, ctx.url, ctx.canonical, ...framed]);
     if (ctx.pasted) {
       for (const r of apiRequests(ctx.pasted))
         add(r.url, 'the job board’s data for the address you gave', 1, { request: r, structural: true });
