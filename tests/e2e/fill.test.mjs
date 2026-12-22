@@ -452,7 +452,8 @@ test('Ashby: boxes named after their option under two questions, a long Yes besi
 test('acknowledgement groups: every statement you agree to, never an opt-in or an SMS sign-up', async () => {
   const page = await h.open('consent-groups.html');
   const r = await h.fill(page);
-  assert.equal(r.consents, 2, 'two acknowledgement groups; the SMS question is not one');
+  // (Said as boxes: “3 acknowledgement boxes are left for you to tick”.)
+  assert.equal(r.consents, 3, 'two boxes of one question, one of the next; not its opt-in, nor the SMS question');
   assert.equal(await checked(page, '#pp0'), false, 'left for you by default');
   await page.close();
   try {

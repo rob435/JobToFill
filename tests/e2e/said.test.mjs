@@ -329,6 +329,19 @@ test('Teamtailor: “TypeError: Failed to fetch” under the box is the page’s
     assert.deepEqual(left(await fill(other)), { 'Upload resume': `the page says “${says}”: attach it yourself` });
     await other.close();
   }
+
+  // “Can’t be blank” from before the CV went in, still showing under it: not the page turning the file down.
+  const stale = await h.open('uploads-after.html?site=teamtailor');
+  await stale.$eval('#upload', (el) => {
+    const input = el.querySelector('input');
+    input.replaceWith(input.cloneNode()); // (one that keeps its file)
+    el.querySelector('[data-forms--inputs--upload-target="errorMsg"]').textContent = 'Can’t be blank';
+    el.querySelector('[data-forms--inputs--upload-target="errorContainer"]').classList.remove('hidden');
+  });
+  const once = await fill(stale);
+  assert.match(left(once)['Upload resume'], /^JobToFill wrote it .* still says “Can’t be blank”: check it$/);
+  assert.equal((await panel(stale, once)).groups['Upload resume'][0], 'filled');
+  await stale.close();
 });
 
 test('Jobvite: “Could not upload file.” under each “Select” is said of the file it is about (HNI)', async () => {
