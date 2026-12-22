@@ -370,7 +370,9 @@
     if (asks && asks(value)) return value;
     const each = [...new Set(shown.flatMap((t) => [t, ...t.split(', ')]))].filter((t) => t.length > 1 || t === value);
     const out = each.reduce((v, s) => without(v, s, label), value);
-    return out !== value && /[\p{L}\p{N}]/u.test(label ? out.split(label).join('') : out) ? out : '';
+    // (" Required" is all that is left of Workday's " 29 years and above Required": no name, and read as one.)
+    const rest = (label ? out.split(label).join('') : out).replace(/\b(required|optional)\b/gi, '');
+    return out !== value && /[\p{L}\p{N}]/u.test(rest) ? out : '';
   }
 
   // What a class says of a "Yes" or a "No", or of the one that is picked.
