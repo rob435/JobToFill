@@ -76,12 +76,14 @@ function row(item, group) {
     el(
       'p',
       { className: 'tonight-line' },
-      night.words(item, { full: night.isFull(state.items) }),
+      el('span', { textContent: night.words(item, { full: night.isFull(state.items) }) }),
       closes
-        ? el('span', {
-            className: /today|tomorrow|closed/.test(closes) ? 'soon' : 'muted',
-            textContent: ` · ${closes}`,
-          })
+        ? el(
+            'span',
+            { className: `tonight-closes ${/today|tomorrow|closed/.test(closes) ? 'soon' : 'muted'}` },
+            el('span', { className: 'dot', textContent: ' · ' }),
+            closes,
+          )
         : null,
     ),
     el('div', { className: 'row tonight-do' }, ...buttons),
@@ -108,7 +110,7 @@ function walkWords() {
   const { walk, items } = state;
   if (!walk) return '';
   if (walk.paused) return PAUSED[walk.paused] || PAUSED.left;
-  const apart = items.filter((x) => x.state === 'prepared' && !x.started && x.windowId !== walk.windowId).length;
+  const apart = items.filter((x) => night.nextToFill([x]) && x.windowId !== walk.windowId).length;
   return [
     walk.tabId == null
       ? 'Waiting for the next letter and CV…'
@@ -137,7 +139,7 @@ function walkButtons() {
       walk.paused ? button('on', 'Carry on', true, 'small primary') : null,
       button('off', walk.paused ? 'Leave it there' : 'Stop', false),
     ];
-  const coming = items.filter((x) => /^(waiting|opening|writing|prepared)$/.test(x.state) && !x.started);
+  const coming = items.filter((x) => /^(waiting|opening|writing)$/.test(x.state) || night.nextToFill([x]));
   return coming.length > 1 && night.nextToFill(items) ? [button('on', 'Fill them one after another', true)] : [];
 }
 

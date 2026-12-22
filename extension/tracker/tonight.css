@@ -15,7 +15,7 @@
 }
 .tonight-row {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) auto auto;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) 148px 28px;
   align-items: center;
   gap: 4px 14px;
   min-height: 44px;
@@ -28,7 +28,25 @@
 .tonight-row.way .tonight-line {
   color: var(--muted);
 }
-.tonight-line .soon {
+/* The closing date follows the words, or goes to a line of its own, where its dot is cut off. */
+.tonight-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  overflow: hidden;
+}
+.tonight-closes {
+  position: relative;
+  white-space: nowrap;
+}
+.tonight-closes .dot {
+  position: absolute;
+  left: -11px;
+  color: var(--muted);
+  font-weight: 400;
+  white-space: pre;
+}
+.tonight-closes.soon {
   color: var(--warn);
   font-weight: 600;
 }
@@ -65,6 +83,8 @@
   }
   .tonight-off {
     grid-area: 1 / 2;
+    align-self: start;
+    margin-top: -3px;
   }
   .tonight-line,
   .tonight-do {

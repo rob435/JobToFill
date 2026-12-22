@@ -120,6 +120,15 @@
             </p>
             <ol id="closed-roles"></ol>
           </details>
+          <div id="ready-bar" class="panel" role="region" aria-label="Get roles ready" hidden>
+            <div class="row" id="ready-row">
+              <strong id="ready-count"></strong>
+              <button type="button" class="primary" id="ready">Get these ready</button>
+              <button type="button" class="link small" id="ready-none">Untick all</button>
+            </div>
+            <p id="ready-said" class="small muted" role="status" aria-live="polite"></p>
+            <a id="ready-list" href="tracker.html#tonight" hidden>See tonight’s list →</a>
+          </div>
         </section>
       </div>
     </main>
@@ -138,6 +147,8 @@
     <script src="../lib/fields.js"></script>
     <script src="../lib/application.js"></script>
     <script src="../lib/housekeeping.js"></script>
+    <script src="../lib/form-address.js"></script>
+    <script src="../lib/night.js"></script>
     <script src="../lib/store.js"></script>
     <script src="../lib/tracker.js"></script>
     <script src="../lib/jobpage.js"></script>

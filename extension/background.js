@@ -2017,6 +2017,8 @@ const night = globalThis.JTF.nightRun.create({
     const { profile } = await store.getActive();
     return nowhereIn(tabId, { profile, hosts: initialApplicationHosts(url) }).catch(() => '');
   },
+  flowOf: (tabId) => getFlow(tabId),
+  sameSite: (a, b) => sameSite(hostOf(a), hostOf(b)),
   signInPage: async (tabId) => {
     const { profile } = await store.getActive();
     const [state] = await within(callFrames(tabId, 'accountState', [{ profile }], [0]), 15e3);

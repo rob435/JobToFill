@@ -12,12 +12,13 @@
   <!--
     One employer's application each time, for Tonight's list: ?job=1001&firm=IMC&role=Trading%20Intern names it, and ?kind=
     says what stands in the way of sending it:
+    - posting: the job alone; its "Apply now" leads to the form;
     - ready: nothing, once your details, the CV and the letter are in;
     - tick: a first step whose "Save and continue" waits for terms, whose box takes no tick until they are scrolled to
       their end, then a last one;
     - wants: "Expected graduation" is required;
     - signin: the job, and the site's sign-in form where its application will be;
-    - account: the site's sign-in page, with no job on it.
+    - account: the site's sign-in page, with no job on it, and a "Create account" that leads nowhere.
     #state counts what was put in each box, and the presses of Submit (submitted: never by JobToFill).
   -->
 </head>
@@ -55,7 +56,12 @@
         main.innerHTML = `${kind === 'account' ? '' : about}<h1>Sign in to your account</h1><form id="login"><div class="field"><label for="user">Email address</label>
           <input id="user" name="username" type="email" autocomplete="username"></div><div class="field"><label for="pass">Password</label>
           <input id="pass" name="password" type="password" autocomplete="current-password"></div><button type="submit">Sign In</button>
-          <p>New here? <a href="#create">Create account</a></p></form>`;
+          ${kind === 'account' ? '<p>New here? <a href="#create">Create account</a></p>' : ''}</form>`;
+      } else if (kind === 'posting') {
+        document.title = `${role} - ${firm}`;
+        const to = new URLSearchParams(location.search);
+        to.set('kind', 'ready');
+        main.innerHTML = `${about}<p><a id="apply" href="?${to}">Apply now</a></p>`;
       } else {
         document.title = `Job Application for ${role} at ${firm}`;
         const terms = `<div id="words" tabindex="0">${'<p>What you send us is kept for twelve months, and read by the people who hire for this role.</p>'.repeat(6)}</div>

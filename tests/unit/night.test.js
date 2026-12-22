@@ -226,6 +226,34 @@ test('night: what the list says of a tab you have been in since is what its form
   assert.equal(night.since(done, { rows: [], busy: true }), null, 'a fill is at work there');
 });
 
+test('night: what stands before a form is yours: a sign-in, the site’s own Apply, a check a sign-in waits for', () => {
+  const prepared = item({ state: 'prepared', docs: 'both', tabId: 1 });
+  assert.equal(night.group(prepared), 'way');
+  assert.equal(night.nextToFill([prepared]), prepared);
+  const posting = { ...prepared, apply: true };
+  assert.equal(night.group(posting), 'you');
+  assert.equal(night.words(posting), 'Letter and CV ready. Press the site’s own Apply button, then Apply for me');
+  assert.equal(night.nextToFill([posting]), null, 'there is nothing to fill there yet');
+  const away = { ...prepared, away: true };
+  assert.equal(night.group(away), 'you');
+  assert.equal(night.words(away), 'Its tab went on to another page');
+  assert.deepEqual(
+    night.actions(away).map((a) => a.label),
+    ['Open again'],
+  );
+  assert.equal(night.nextToFill([away]), null);
+  const login = { ...prepared, docs: 'failed', signin: true };
+  assert.equal(night.group(login), 'you');
+  assert.equal(night.words(login), 'Sign in or create your account');
+  assert.equal(night.nextToFill([login]), login, 'tried in its turn: your login may be saved');
+  const filling = item({ state: 'filling', started: true });
+  assert.equal(night.group(filling), 'way');
+  assert.equal(night.group({ ...filling, waits: 'signin' }), 'you');
+  assert.equal(night.words({ ...filling, waits: 'signin' }), 'Sign in or create your account');
+  const robot = 'Complete the “I’m not a robot” check: JobToFill then signs you in';
+  assert.equal(night.words({ ...filling, waits: robot }), robot);
+});
+
 test('night: a form that wants only what your profile lacks names it, and says when it has it', () => {
   const why = 'your profile has nothing for it: add it in Settings, or type it in';
   const run = { code: 'missing', left: [{ question: 'Expected graduation', why }], problems: [] };
@@ -241,6 +269,11 @@ test('night: a form that wants only what your profile lacks names it, and says w
   );
   assert.equal(night.words({ ...it, has: true }), 'Your profile has it now');
   assert.deepEqual(night.actions({ ...it, has: true })[0], { id: 'again', label: 'Try again', primary: true });
+  // No AI to ask, or one that had nothing to go on: the profile hasn't got it all the same.
+  const noai = { ...run, left: [{ ...run.left[0], why: 'yours to answer: no AI answers questions here' }] };
+  assert.deepEqual(night.facts(noai, sheet, none, why), facts);
+  const written = { rows: [{ ...sheet.rows[0], type: 'coverLetter' }] };
+  assert.deepEqual(night.facts(noai, written, none, why), [], 'only what a profile holds as a plain fact');
   // Anything else left with it, or a box nobody knows the kind of: it is said as what the form still wants.
   const other = { question: 'Why us?', why: 'the AI couldn’t answer it from your profile and CV' };
   assert.deepEqual(night.facts({ ...run, left: [...run.left, other] }, sheet, none, why), []);

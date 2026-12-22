@@ -354,3 +354,32 @@ ol {
 #closed > p {
   margin-top: 6px;
 }
+
+/* Roles got ready together: a box before the employer, and what is ticked in a bar that stays in view. */
+.tick {
+  width: fit-content;
+  max-width: 100%;
+}
+.tick input {
+  margin: 2px 0;
+}
+#ready-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 1;
+  gap: 6px;
+  margin-top: 16px;
+  padding: 14px 20px;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+#ready-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+#ready-row[hidden],
+#ready-said:empty {
+  display: none;
+}

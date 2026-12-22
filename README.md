@@ -52,6 +52,7 @@ Firefox updates JobToFill by itself. In Chrome, unzip a newer release over the s
 | Remember answers you typed            | JobToFill button › _Learn from this page_                   |
 | Put one detail into a box             | Right-click the box › _Insert from profile_                 |
 | Compare openings and save a shortlist | JobToFill button › _Find jobs_ › _Load listings_            |
+| Get several applications ready        | Tick them on your shortlist › _Get these ready_             |
 | Look beyond the main job boards       | JobToFill button › _Discover internships_                   |
 | See how far each application got      | JobToFill button › _Applications_                           |
 

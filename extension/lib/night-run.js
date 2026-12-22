@@ -13,6 +13,7 @@
   const ALARM = 'jtf-night'; // every minute, only while something is being got ready
   const LOOKS = 5; // a page still busy is asked again, this often
   const FOUND_WITHIN = 20e3; // the browser puts its tabs back within this of starting
+  const SIGNING = 20e3; // at a site's sign-in for this long, a fill has got nowhere by itself
   const COVERED = 20e3; // a page out of sight for this long holds "one after another" up
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -28,6 +29,11 @@
     first: null,
     checks: 0,
     unseen: [],
+    waits: '',
+    signingAt: 0,
+    signin: false,
+    apply: false,
+    away: false,
   };
   // Got ready ahead, and not filled yet.
   const AHEAD = /^(opening|writing|prepared)$/;
@@ -36,7 +42,8 @@
    * `quickStart`, `autopilot`, `runStatus`, `showToast`, `aiAvailable`, `humanApplication`, `sheets`, `lastLook` and
    * `readOpeners` as the background has them; `documentsIn(tabId)` the letter and record of the application in a tab,
    * `attach(tabId, letterId, url)` a letter put to it, `nowhere(tabId)` 'list' where a tab shows jobs to choose from,
-   * `signInPage(tabId)` whether it asks to sign in, `jobOf(tabId, url)` the job found for it, `why(code)` why a run left a
+   * `signInPage(tabId)` whether it asks to sign in, `flowOf(tabId)` the sign-in under way in a tab, `sameSite(a, b)` whether
+   * two addresses are one site's, `jobOf(tabId, url)` the job found for it, `why(code)` why a run left a
    * box, in its words, `area()` session storage.
    */
   function create(deps) {
@@ -45,6 +52,7 @@
     // Tabs whose documents go in when they are opened, and every tab on the list: from storage, as often as it changes.
     const waits = new Set();
     const ours = new Set();
+    const signing = new Set(); // tabs whose fill is at the site's sign-in
 
     const tabOf = (id) => (id == null ? null : api.tabs.get(id).catch(() => null));
     const profiles = async () => (await store.getActive()).all.order;
@@ -115,16 +123,23 @@
 
     /* ------------------------------------------------- a tab's own runs */
 
-    /** The item another tab's "Apply" opened this one from: no other job by its address, its employer or its role. */
-    function openedFrom(list, openers, entry, url) {
+    // (A number on another site says nothing: "careers.acme.com/jobs/12" may well apply at Greenhouse's "/acme/jobs/9087".)
+    /** Is an address another job's on the same site? */
+    const otherThere = (u, url) => application.otherJob(u, url) && deps.sameSite(u, url);
+
+    /**
+     * The item whose "Apply" led to this application, in its own tab or a new one: no other job by its address, its
+     * employer or its role, and the same employer and role by name where the two sites number it differently.
+     */
+    function appliedFrom(list, tabs, entry, url) {
       const same = (a, b) => !a || !b || util.normalize(a) === util.normalize(b);
-      return list.find(
-        (x) =>
-          openers.includes(x.tabId) &&
-          ![x.url, x.form].some((u) => application.otherJob(u, url)) &&
-          application.sameFirm(x.company || '', entry.company || '') !== false &&
-          same(x.role, entry.role),
-      );
+      return list.find((x) => {
+        const own = [x.url, x.form].filter(Boolean);
+        const firm = application.sameFirm(x.company || '', entry.company || '');
+        if (!tabs.includes(x.tabId) || own.some((u) => otherThere(u, url)) || firm === false) return false;
+        const named = firm === true && !!x.role && !!entry.role;
+        return same(x.role, entry.role) && (named || !own.some((u) => application.otherJob(u, url)));
+      });
     }
 
     /**
@@ -143,7 +158,7 @@
       await change(entry.profileId, (list) => {
         const old =
           night.find(list, { tabId, appId: entry.id, url, jobUrl: entry.jobUrl }) ||
-          openedFrom(list, openers, entry, url);
+          appliedFrom(list, [tabId, ...openers], entry, url);
         if (!old && !going && !entry.filled) return null;
         const item = {
           ...(old || {
@@ -216,7 +231,7 @@
       const { profile } = await store.getActive();
       next.facts = profile.id === profileId ? night.facts(run, sheet, profile, deps.why('missing')) : [];
       await patch(profileId, item.id, (x) =>
-        x.tabId === tabId ? { ...next, byHand, started: true, lookedAt: 0 } : null,
+        x.tabId === tabId ? { ...next, waits: '', signingAt: 0, byHand, started: true, lookedAt: 0 } : null,
       );
       await walkOn();
     }
@@ -255,46 +270,67 @@
       const tab = await api.tabs.create({ url, active, ...(await windowFor(item)) }).catch(() => null);
       if (!tab) return patch(profileId, item.id, { state: 'stopped', code: 'noload' });
       setTimeout(pump, night.LOAD_TAKES + 500);
-      return patch(profileId, item.id, { tabId: tab.id, windowId: tab.windowId, ...(active ? { seenAt: now } : {}) });
+      const seen = active ? { seenAt: now } : {};
+      const out = await patch(profileId, item.id, { tabId: tab.id, windowId: tab.windowId, ...seen });
+      // (A quick page was in before its tab was known to be the item's: nothing else will say so.)
+      if (((await tabOf(tab.id)) || {}).status === 'complete') pump();
+      return out;
     }
 
     /** An item whose page is loading: gone, stuck, or in, when its letter and CV are begun. */
     async function onOpening(profileId, item) {
       const tab = await tabOf(item.tabId);
       if (!tab) return patch(profileId, item.id, gone('closed'));
-      if (tab.status !== 'complete' || !tab.url || tab.url === 'about:blank') {
+      if (tab.status !== 'complete' || !tab.url || tab.url.startsWith('about:blank')) {
         if (Date.now() - item.loadAt > night.LOAD_TAKES)
           await patch(profileId, item.id, { state: 'stopped', code: 'noload' });
         return;
       }
       if ((await pageState(tab.id)) === 'error')
         return patch(profileId, item.id, { state: 'stopped', code: 'noload', loadedAt: Date.now() });
-      await patch(profileId, item.id, { state: 'writing', queued: false, loadedAt: Date.now(), writeAt: Date.now() });
-      const next = await write(tab, item).catch((err) => ({
-        state: 'prepared',
-        docs: 'failed',
-        line: String(err.message || err),
-      }));
-      if (next) await patch(profileId, item.id, (x) => (x.started ? null : next));
+      const now = Date.now();
+      await patch(profileId, item.id, {
+        state: 'writing',
+        queued: false,
+        landed: tab.url,
+        loadedAt: now,
+        writeAt: now,
+      });
+      const next = await write(tab, item).catch(() => ({ docs: 'failed' }));
+      if (next && next.state === 'stopped') await patch(profileId, item.id, (x) => (x.started ? null : next));
+      else if (next) await prepared(profileId, item, next);
     }
 
-    /** Have the letter and CV written for the application in a tab. → what its item becomes at once, or null: they're under way. */
+    /** Does a tab show the job, and no form of it yet: the site's own Apply leads there? */
+    const describes = async (tabId) => (await Promise.resolve(deps.nowhere(tabId)).catch(() => '')) === 'job';
+
+    /** An item has all it will get ahead: it is filled when you open it, unless its page asks something of you first. */
+    async function prepared(profileId, { id, tabId }, what) {
+      const signin = !!(await Promise.resolve(deps.signInPage(tabId)).catch(() => false));
+      const apply = !signin && (await describes(tabId));
+      // (A page may send its visitor on once it is in: where that led is its place, if nobody has been in the tab since.)
+      const tab = await tabOf(tabId);
+      const landed = tab && !tab.active && tab.url ? { landed: tab.url } : {};
+      return patch(profileId, id, (x) => (x.started ? null : { ...what, ...landed, state: 'prepared', signin, apply }));
+    }
+
+    /** Have the letter and CV written for the application in a tab. → what they come to at once, or null: they're under way. */
     async function write({ id: tabId, url }, item) {
       if ((await deps.nowhere(tabId)) === 'list') return { state: 'stopped', code: 'noform', about: 'list' };
       const { profile, settings } = await store.getActive();
       if (!(await deps.aiAvailable(settings, { force: true })).ok)
-        return { state: 'prepared', docs: (await store.getDoc(profile.id, 'resume')) ? 'noai' : 'bare' };
-      if (await deps.humanApplication(tabId)) return { state: 'prepared', docs: 'own' };
+        return { docs: (await store.getDoc(profile.id, 'resume')) ? 'noai' : 'bare' };
+      if (await deps.humanApplication(tabId)) return { docs: 'own' };
       const { desk, letter: here } = await deps.documentsIn(tabId);
       let letter = here;
       // (Its page was opened again: the letter written for it is put to this tab, not written twice.)
       if (!letter && item.letterId && [item.last, item.form, item.url].some((u) => night.sameJob(u, url)))
         ({ letter } = await deps.attach(tabId, item.letterId, url));
       if (letter && letter.cv && !(desk && /failed/.test(`${desk.letter}${desk.cv}`)))
-        return { state: 'prepared', docs: 'both', letterId: letter.id };
+        return { docs: 'both', letterId: letter.id };
       if (desk && JTF.desk.working(desk)) return null;
       const r = await quickStart(tabId, { pilot: true });
-      return r && r.error && !(await deps.documentsIn(tabId)).desk ? { state: 'prepared', docs: 'failed' } : null;
+      return r && r.error && !(await deps.documentsIn(tabId)).desk ? { docs: 'failed' } : null;
     }
 
     /** What the letter and CV of a record came to, in a word (night.js PREPARED). */
@@ -323,14 +359,10 @@
         company: item.company || String(job.company || '').slice(0, 120),
         role: item.role || String(job.title || '').slice(0, 160),
       };
-      // It couldn't find a job to write for: a sign-in page or a list is yours to get past.
-      if (desk && desk.noJob) {
-        if (await deps.signInPage(item.tabId))
-          return patch(profileId, item.id, { ...found, state: 'stopped', code: 'signin' });
-        if (await deps.nowhere(item.tabId))
-          return patch(profileId, item.id, { ...found, state: 'stopped', code: 'noform', about: 'list' });
-      }
-      await patch(profileId, item.id, (x) => (x.started ? null : { ...found, state: 'prepared', docs: docsOf(desk) }));
+      // It couldn't find a job to write for: a list is yours to get past (a sign-in page is said, and tried when you open it).
+      if (desk && desk.noJob && (await deps.nowhere(item.tabId)) === 'list')
+        return patch(profileId, item.id, { ...found, state: 'stopped', code: 'noform', about: 'list' });
+      await prepared(profileId, item, { ...found, docs: docsOf(desk) });
     }
 
     /* ------------------------------------------------- filled in view */
@@ -341,6 +373,17 @@
       const run = await runStatus(item.tabId);
       const going = !!run && run.state === 'running';
       if (profile.id !== profileId || (going && again)) return;
+      // You may have taken the tab somewhere else since, and the job's description has nothing to fill: the one start is kept
+      // for its form (the one that Apply leads to).
+      if (!again && !going) {
+        const away = !itsPlace(item, ((await tabOf(item.tabId)) || {}).url);
+        const apply = !away && (await describes(item.tabId));
+        if (away || apply) {
+          if (item.away === away && item.apply === apply) return;
+          await patch(profileId, item.id, { away, apply, signin: false });
+          return void pump();
+        }
+      }
       let mine = false;
       await patch(profileId, item.id, (x) => {
         if ((x.started && !again) || x.tabId !== item.tabId) return null;
@@ -361,6 +404,19 @@
       const r = await autopilot(item.tabId);
       if (r && r.error) await patch(profileId, item.id, { state: 'stopped', code: 'error', line: r.error });
     }
+
+    /** Is a tab where an item's form would be: on the site it was opened at, or a recruiting system's, and no other job's? */
+    function itsPlace(item, url) {
+      const own = [item.last, item.form, item.url, item.landed].filter(Boolean);
+      if (!url || own.some((u) => otherThere(u, url))) return false;
+      if (own.some((u) => deps.sameSite(u, url))) return true;
+      const { name, company } = JTF.jobpage.ats(url);
+      return !!name && (!company || application.sameFirm(item.company || '', company) !== false);
+    }
+
+    /** Is an item's tab still on it, at this address: its form's, or one it goes on to? */
+    const standsAt = (item, url) =>
+      item.started ? !application.otherJob(item.last || item.form, url) : !url || itsPlace(item, url);
 
     /** A tab has come to the front: its form is filled when its letter and CV are ready, or PATIENCE later without them. */
     async function inView(tabId) {
@@ -413,6 +469,7 @@
       const desks = writing.length ? await store.getQuickStatuses() : [];
       for (const x of writing) await onWriting(profile.id, x, desks);
       for (const x of (await all()).filter((i) => i.seenAt && !i.started)) await onSeen(profile.id, x);
+      for (const x of (await all()).filter((i) => (i.apply || i.away) && !i.started)) await inView(x.tabId); // is its form there now?
       for (const x of (await all()).filter((i) => i.state === 'filling')) await onFilling(profile.id, x);
       const items = await all();
       const loading = items.some((x) => x.state === 'waiting') ? await api.tabs.query({ status: 'loading' }) : [];
@@ -427,10 +484,31 @@
     /** An item being filled, whose run this worker knows nothing of, or that ended before anyone was told. */
     async function onFilling(profileId, item) {
       const run = await runStatus(item.tabId);
-      if (run && (run.state === 'running' || Date.now() - run.finishedAt < 15e3)) return;
+      if (run && run.state === 'running') return onSigning(profileId, item, run);
+      if (run && Date.now() - run.finishedAt < 15e3) return;
       if (!run && Date.now() - item.updatedAt < 15e3) return;
       if (run) return ended(item.tabId, run);
-      return patch(profileId, item.id, { state: 'stopped', code: 'stopped' });
+      return patch(profileId, item.id, {
+        state: 'stopped',
+        code: 'error',
+        line: 'JobToFill was interrupted here. What’s filled in stays.',
+      });
+    }
+
+    /**
+     * A fill at the site's sign-in: under way while JobToFill signs you in or makes the account, yours once it waits for you
+     * ("Complete the “I’m not a robot” check: JobToFill then signs you in"), or has got nowhere for SIGNING.
+     */
+    async function onSigning(profileId, { id, tabId, signingAt = 0, waits: said = '' }, run) {
+      const there = run.stage === 'account';
+      // (Between two tries the run reads and fills the page again: it is still there.)
+      const since = there ? signingAt || Date.now() : /^(reading|filling)$/.test(run.stage) ? signingAt : 0;
+      signing[since ? 'add' : 'delete'](tabId);
+      const flow = there ? await deps.flowOf(tabId) : null;
+      const asked = flow && flow.waiting ? String(run.message || '').replace(/[.\s]+$/, '') : '';
+      const now = asked || (since && Date.now() - since >= SIGNING ? 'signin' : '');
+      if (since && !now) setTimeout(pump, SIGNING - (Date.now() - since) + 200);
+      if (since !== signingAt || now !== said) await patch(profileId, id, { signingAt: since, waits: now });
     }
 
     async function alarm(on) {
@@ -519,11 +597,12 @@
       const { profile } = await store.getActive();
       const items = await store.getTonight(profile.id);
       const inHand = walk.tabId != null && items.find((x) => x.tabId === walk.tabId);
-      if (inHand && (inHand.state === 'filling' || (inHand.state === 'prepared' && !inHand.started)))
-        return watchWalk();
+      // (One held up at a sign-in is yours to get past: the next is taken up meanwhile.)
+      const unfilled = (x) => !!night.nextToFill([x]);
+      if (inHand && !inHand.waits && (inHand.state === 'filling' || unfilled(inHand))) return watchWalk();
       const here = [];
       for (const x of items) {
-        const tab = x.state === 'prepared' && !x.started ? await tabOf(x.tabId) : null;
+        const tab = unfilled(x) ? await tabOf(x.tabId) : null;
         if (tab && tab.windowId === walk.windowId) here.push(x);
       }
       const next = night.nextToFill(here);
@@ -555,8 +634,9 @@
           hidden = (await pageState(walk.tabId)) === 'hidden' ? hidden || Date.now() : 0;
           if (hidden && Date.now() - hidden >= COVERED) return await pause(walk, 'covered');
           const found = await at(walk.tabId);
-          if (!found || (found.item.state !== 'filling' && found.item.started)) return;
-          if (!found.item.started) await inView(walk.tabId);
+          const it = found && found.item;
+          if (!it || it.waits || it.apply || it.away || (it.started && it.state !== 'filling')) return;
+          if (!it.started) await inView(walk.tabId);
           await sleep(3000);
         }
       } finally {
@@ -665,7 +745,10 @@
       let full = false;
       await change(profile.id, (list) => {
         const old = night.find(list, { tabId, url: tab.url });
-        if (old && old.tabId === tabId && !night.over(old)) return null;
+        const still = !!old && standsAt(old, tab.url);
+        if (still && old.tabId === tabId && !night.over(old)) return null;
+        // (This tab went on from another application of the list: that one's is no longer here.)
+        if (old && !still) list = list.map((x) => (x === old ? { ...x, ...gone('left') } : x));
         const item = fresh({
           ...{
             url: tab.url,
@@ -698,7 +781,7 @@
       const found = await mine(id);
       if (!found) return { error: 'It isn’t on the list any more.' };
       const { profileId, item } = found;
-      if (await tabOf(item.tabId)) {
+      if (!item.away && (await tabOf(item.tabId))) {
         if (item.here) await patch(profileId, id, { here: false });
         await focus(item.tabId);
         await inView(item.tabId);
@@ -830,14 +913,15 @@
 
     /** Is the application in a tab on the list? For the popup: { on, state }. */
     async function onList(tabId) {
-      const found = await at(tabId);
-      return found ? { on: true, state: found.item.state } : { on: false };
+      const [found, tab] = [await at(tabId), await tabOf(tabId)];
+      const on = !!found && standsAt(found.item, (tab && tab.url) || '');
+      return on ? { on, state: found.item.state } : { on };
     }
 
     /* ----------------------------------------------------- what is heard */
 
     api.tabs.onUpdated.addListener(async (tabId, info) => {
-      if (info.status !== 'complete') return;
+      if (info.status !== 'complete' && !info.url) return;
       await ready;
       if (ours.has(tabId) || (await store.getTonight()).some((x) => x.lost)) pump();
     });
@@ -875,6 +959,13 @@
 
     let soon = null;
     api.storage.onChanged.addListener(async (changes, where) => {
+      // (A run is kept with its tab as it goes: background.js reportRun.)
+      if (where === 'session')
+        for (const [key, { newValue: run }] of Object.entries(changes)) {
+          const tabId = /^run:\d+$/.test(key) ? Number(key.slice(4)) : null;
+          if (tabId == null || !run || run.state !== 'running' || !ours.has(tabId)) continue;
+          if (run.stage === 'account' || signing.has(tabId)) pump();
+        }
       if (where === 'session' && changes.quickStatus) {
         clearTimeout(soon);
         soon = setTimeout(async () => {

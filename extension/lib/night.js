@@ -8,7 +8,10 @@
  *   the popup), at, state, started (Apply for me has begun there), code (why it stands where it does: see WORDS), line (in
  *   the run's or the page's words), about (what it names), left (the first questions left, `leftCount` of them all), facts
  *   (what your profile lacks: [{ type, name }]), has (it has them now), step, total, filled, first and checks (what the
- *   last look found), unseen, docs, seenAt (when its tab was first in view), loadAt and loadedAt, updatedAt }
+ *   last look found), unseen, waits (being filled, and held up at the site's sign-in: 'signin', or what it asks of you),
+ *   docs, signin, apply and away (got ready, and its page asks you to sign in, or describes the job: its form comes after
+ *   the site's own Apply; or its tab was taken somewhere else), landed (where its address led), seenAt (when its tab was
+ *   first in view), loadAt and loadedAt, updatedAt }
  *   state: 'waiting' | 'opening' | 'writing' | 'prepared' | 'filling' | 'opened' | 'stopped' | 'ready' | 'closed'.
  *
  * Shared by the background, the applications page and the tests. No browser or storage access.
@@ -45,7 +48,10 @@
 
   /** Which part of the list an item is in: 'send' (read it and send it), 'you' (it needs you) or 'way' (being got ready). */
   function group(item) {
-    if (UNDER_WAY.test(item.state)) return 'way';
+    const held =
+      (item.state === 'filling' && item.waits) ||
+      (item.state === 'prepared' && (item.signin || item.apply || item.away));
+    if (UNDER_WAY.test(item.state)) return held ? 'you' : 'way';
     return item.state === 'ready' && !item.first ? 'send' : 'you';
   }
 
@@ -165,10 +171,10 @@
     return out;
   }
 
-  /** The item to bring to the front next: its letter and CV written (or not to be had), nothing filled in it yet. */
+  /** The item to bring to the front next: its letter and CV written (or not to be had), a form there to fill, nothing in it yet. */
   const nextToFill = (items, closes) =>
     order(
-      items.filter((x) => x.state === 'prepared' && !x.started && x.tabId != null),
+      items.filter((x) => x.state === 'prepared' && !x.started && !x.apply && !x.away && x.tabId != null),
       closes,
     )[0] || null;
 
@@ -300,17 +306,20 @@
   }
 
   /**
-   * What the profile lacks, when that is all a run left: [{ type, name }], or none. `why`: LEFT_WHY's words for it. A type
-   * comes from what the run's check found, else from the form's row. One the profile has something for (a second degree's
-   * start, say) isn't said to be missing from it.
+   * What the profile lacks, when that is all a run left: [{ type, name }], or none. `why`: LEFT_WHY's words for it, which
+   * a run gives only where nothing else was tried: a plain fact (FACTS) the profile hasn't got is missing from it as much
+   * where the AI was asked for it and had nothing to go on, or there is no AI. A type comes from what the run's check
+   * found, else from the form's row. One the profile has something for (a second degree's start, say) isn't said to be
+   * missing from it.
    */
   function facts(run, sheet, profile, why) {
     const left = run.code === 'missing' ? run.left || [] : [];
-    if (!left.length || left.some((x) => x.why !== why)) return [];
+    if (!left.length) return [];
     const rows = [...(run.problems || []), ...((sheet && sheet.rows) || [])];
     const found = left.map((x) => {
       const row = rows.find((r) => r.type && asks(x.question)(r));
-      return row && !holds(profile, row.type) ? { type: row.type, name: x.question } : null;
+      const lacks = row && (x.why === why || Object.hasOwn(FACTS, row.type)) && !holds(profile, row.type);
+      return lacks ? { type: row.type, name: x.question } : null;
     });
     return found.every(Boolean) ? found.slice(0, 5) : [];
   }
@@ -395,8 +404,12 @@
       case 'writing':
         return item.queued ? 'Its cover letter and CV are next in the queue' : 'Writing its cover letter and CV…';
       case 'prepared':
+        if (item.away) return WORDS.left(item);
+        if (item.signin || item.apply)
+          return `${item.docs === 'both' ? 'Letter and CV ready. ' : ''}${WORDS[item.signin ? 'signin' : 'noform'](item)}`;
         return PREPARED[item.docs] || PREPARED.noai;
       case 'filling':
+        if (item.waits) return item.waits === 'signin' ? WORDS.signin(item) : item.waits;
         return `Filling it in…${stepOf(item) ? ` (${stepOf(item)})` : ''}`;
       case 'opened':
         return `${boxes(item)}. Open it to see what’s left.`;
@@ -423,7 +436,8 @@
     if (item.code === 'held') return [{ id: 'again', label: 'Get it ready' }];
     if (item.code === 'noload') return [again];
     if (/^(waiting|opening|writing)$/.test(item.state)) return [];
-    if (item.state === 'closed' || item.tabId == null) return [{ id: 'open', label: 'Open again' }];
+    if (item.state === 'closed' || item.tabId == null || (item.state === 'prepared' && item.away))
+      return [{ id: 'open', label: 'Open again' }];
     if (item.state === 'stopped') {
       if (item.code === 'missing' && item.facts && item.facts.length)
         return item.has ? [{ ...again, primary: true }, open] : [{ id: 'fact', label: 'Add it' }, again];

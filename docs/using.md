@@ -16,6 +16,8 @@ The buttons and shortcuts, a typical application from start to finish, and setti
 | Save answers you typed                                     | Toolbar → _Learn from this page_                                                                    |
 | Insert one value                                           | Right-click a box → _Insert from profile_                                                           |
 | New password on a sign-up form                             | Right-click the password box → _Generate strong password_ (or just fill the page)                   |
+| Get several applications ready                             | _Find jobs_ › _Shortlist_: tick them, then _Get these ready_                                        |
+| Get one ready while you do something else                  | Toolbar → _Get this ready for later_: it fills when you come back to its tab                        |
 | Undo a fill                                                | _Undo_ in the popup or in the on-page toast: every fill since the last Undo, the AI’s answers too   |
 | Letter, CV and form in one go                              | Toolbar → _Fill + letter & CV_ (see the result later under _Last quick apply_)                      |
 | Write a cover letter                                       | Toolbar → _Write cover letter_ on the application page (set up a key under _Cover letters & AI_)    |
@@ -49,6 +51,17 @@ In Find jobs, _Stop and show available roles_ keeps the sources that have alread
 7. **Teach it.** If you typed answers JobToFill didn’t know, Toolbar → _Learn from this page_ saves them for next time.
 
 If the form changes while an answer is being written, check the current question and press _Fill_ again. _Undo_ cancels pending answers for the page. It keeps ordinary text and selections you corrected after filling. If a field was flagged because a site shortened an address or link, check the full value before continuing.
+
+### Ten in one evening
+
+1. In _Find jobs_, save the roles you like to your shortlist.
+2. On the shortlist, tick the ones to apply to and press _Get these ready_. Each page opens in a tab behind, and its cover letter and CV are written.
+3. Do something else meanwhile. Nothing is filled in yet, and nothing is sent.
+4. Open _Applications_. _Tonight_, at the top, lists them: what is under way, and what needs you.
+5. Press _Fill them one after another_, and leave that window in view. Or open each tab yourself: its form is filled when you do.
+6. Go down _Needs you_: sign in, tick what the site asks you to agree to, or add what your profile lacks.
+7. Go down _Read and send_: read each application, then press its _Submit_ yourself.
+8. One you sent leaves the list. × takes any other off, and leaves its tab open.
 
 ### When an application changes
 
