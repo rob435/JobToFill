@@ -916,13 +916,14 @@ function render() {
 
 /**
  * Is the person typing in a box of the page, or pressing a button of it? A drawing would take either from under them.
- * Not in a list they have just chosen from (`done`), which keeps the focus.
+ * Not in a list they have just chosen from (`done`, or the copy of it drawn since), which keeps the focus.
  */
 function busy(done) {
   const active = document.activeElement;
   const typing =
     active &&
     active !== done &&
+    !(done && active.dataset.key && active.dataset.key === done.dataset.key) &&
     active.matches &&
     active.matches('textarea, input:is([type="text"], [type="date"], [type="time"]), select') &&
     active.closest('#apps, #unsorted');

@@ -323,6 +323,32 @@ test('a stage chosen in the list shows at once, with the list still focused', as
   assert.deepEqual(errors, []);
 });
 
+test('a stage chosen shows though the page is drawn again while it is being saved', async () => {
+  const { page } = await openLog();
+  const stage = '#detail-acme select';
+  await page.evaluate(() => {
+    const { runtime } = globalThis.JTF.api;
+    const send = runtime.sendMessage.bind(runtime);
+    runtime.sendMessage = async (m) => {
+      const got = await send(m);
+      if (m.type === 'jtf:tracker-edit') await new Promise((done) => (globalThis.let = done));
+      return got;
+    };
+  });
+  await page.focus(stage);
+  await page.selectOption(stage, 'interview');
+  await page.waitForFunction(() => globalThis.let);
+  // The look at the inbox ends, say: the list you chose from is another one now.
+  await page.$eval(stage, (n) => (n.dataset.before = 'yes'));
+  await page.$eval('#track', (n) => n.dispatchEvent(new Event('change')));
+  await page.waitForFunction((s) => !document.querySelector(s).dataset.before, stage);
+  await page.evaluate(() => globalThis.let());
+  await page.waitForSelector('#apps tr[data-id="acme"] .yours', { timeout: 3000 });
+  assert.equal(await page.inputValue(stage), 'interview');
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
 test('Undo of “I sent it” takes back that alone: a note and an email since stay', async () => {
   const { page, press, note } = await openLog();
   await page.click('#apps tr[data-id="acme"] button:has-text("I sent it")');
