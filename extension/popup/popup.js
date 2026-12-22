@@ -574,7 +574,7 @@ async function renderQuick() {
   const desk = view && view.desk;
   const line = $('#quick-status');
   line.hidden = !desk;
-  line.classList.toggle('error', !!desk && desk.state === 'error');
+  line.classList.toggle('error', !!(view && view.bad));
   if (desk)
     tell(
       line,

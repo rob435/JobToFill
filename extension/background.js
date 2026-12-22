@@ -814,6 +814,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
   // Said before any click: the fill's summary (a chained step's empty Review needs none), what the account flow and the
   // steps do next and why they stop.
   const lines = [...flowLines, ...stepLines];
+  summary.onward = lines.length > 0;
   const said = opts.announce ? await opts.announce(summary, lines).catch(() => false) : false;
   const head = opts.toast && !(opts.advance && !summary.detected) ? [summaryText(summary)] : [];
   if (!said && settings.toast !== false && (head.length || lines.length))
@@ -830,13 +831,14 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
   summary.notes.push(...lines);
   // Fill this page: once the AI's answers are in, the page is checked and what it still wants put right (checkAfter).
   const isApplication = frames.some((f) => f.jobContext);
-  if (opts.check && !summary.error && !flowLines.length && !stepLines.length && summary.detected && isApplication)
+  if (opts.check && !summary.error && !summary.onward && summary.detected && isApplication)
     summary.checking = !!checkAfter(tabId, opts.quick ? 'quick' : 'fill', {
       settle,
       url: opts.sourceUrl,
       hosts: stepHosts(payload, frames),
       // Quick apply's second fill leaves the AI to the run its first started: the check may still ask it.
       ai: aiReady.ok || (!!opts.quick && (await aiAvailable(settings)).ok),
+      filled: summary.filled + ((opts.first && opts.first.filled) || 0),
       uploaded: uploadedIn(summary),
       sent: opts.reloaded ? opts.reloaded.docs : [],
     });
@@ -864,6 +866,11 @@ async function documentsCard(tabId, summary, letter, { desk, unsure } = {}) {
   if (summary.held && (desk || unsure)) {
     if (desk && desks.working(desk) && (desk.formTab ?? desk.tabId) !== tabId)
       await store.patchQuickStatus(desk.tabId, desk.id, { formTab: tabId });
+    // This step has their boxes, whatever the first one had.
+    if (desk && !desk.boxes) {
+      desk = { ...desk, boxes: true };
+      await store.patchQuickStatus(desk.tabId, desk.id, { boxes: true });
+    }
     return desk && !desks.working(desk) ? deskCard(desk) : desks.heldNote(unsure || desk, !!unsure);
   }
   const tailored = letter && letter.useCv && letter.cv;
@@ -1057,8 +1064,8 @@ async function advanceStep(tabId, payload, opts, { held, settle, hosts = [] } = 
   if (terms.length) return end(`Tick ${joinList(terms.map((b) => `“${b.label}”`))} yourself, ${carry}.`);
   const empty = page.blockers.filter((b) => b.kind === 'missing');
   if (empty.length) {
-    const named = joinList(empty.slice(0, 4).map((b) => `“${b.label}”`)) + (empty.length > 4 ? ' and the rest' : '');
-    return end(`Fill in ${named}, ${carry}.`);
+    const names = empty.map((b) => `“${b.label}”`);
+    return end(`Fill in ${util.sayList(names, 4)}, ${carry}.`);
   }
   if (!page.ready) return end('');
   if (steps >= ADVANCE_STEPS) return end(`JobToFill stopped after ${ADVANCE_STEPS} steps: carry on yourself.`);
@@ -1215,7 +1222,8 @@ function tickedText(n) {
 function summaryText(s) {
   if (s.error) return s.error;
   if (s.says) return s.says;
-  if (!s.detected && !s.unknown) return 'No fillable fields found on this page.';
+  if (!s.detected && !s.unknown)
+    return 'No form to fill on this page. If it opens after a click (“Apply”, “Start application”), open it, then press Fill again.';
   // Only questions your profile can't answer (iCIMS's "Job Specific Questions"): the AI's line says the rest.
   const lines = [
     s.filled || !s.pending
@@ -2880,8 +2888,8 @@ async function quickFirstFill(tabId, runId) {
     return { error: String((err && err.message) || err) };
   }
   if (summary.error) return summary;
-  const { filled, detected, ticked, held } = summary;
-  await store.patchQuickStatus(tabId, runId, { first: { filled, detected, ticked, held } });
+  const { filled, detected, ticked, held, onward, formKind: kind } = summary;
+  await store.patchQuickStatus(tabId, runId, { first: { filled, detected, ticked, held, onward, kind } });
   return summary;
 }
 
@@ -2917,7 +2925,7 @@ async function quickFill(tabId, letterId, options) {
   // Apply for me is going through the application: it puts them in, on the step that has their uploads.
   if (pilots.has(tab.id)) return { filled: 0, detected: 0, letter: withLetter, cv: withCv, deferred: true };
   const replace = [...(withLetter ? desks.LETTER : []), ...(withCv ? ['file.resume'] : [])];
-  const failing = (d) => (d.cv === 'failed' || d.letter === 'failed' ? desks.failedNote(d) : null);
+  const failing = (d) => (d.cv === 'failed' || d.letter === 'failed' ? deskCard(d) : null);
   let failure = failing(desk);
   // Only the documents were asked for (Apply for me ended, or was stopped, before they were ready; a fill's “Tailor it
   // for this job”): they go into their uploads, and nothing else is filled, ticked or pressed.
@@ -2978,6 +2986,7 @@ async function quickFill(tabId, letterId, options) {
     aiToast: true,
     announce,
     check: true,
+    first,
     forceAi: true,
   });
   if (summary.error) return { error: summary.error };
@@ -3035,7 +3044,7 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note,
         ? CV_BY_HAND
         : uploads
           ? 'There’s no free CV upload here. If your usual CV is already attached, remove it and press Fill: the tailored one goes in (a later step gets it too).'
-          : 'This page has no CV upload: the tailored CV goes in on the step that does.',
+          : 'This page has no CV upload: the tailored CV goes in on the step that has one.',
     );
   if (withLetter && !letter)
     lines.push(
@@ -3059,16 +3068,19 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note,
 
 /**
  * The writing stopped before both documents were ready: what it hadn't written stays out of the form, never your usual
- * CV in the tailored one's place without a word (lib/desk.js), and the page says why, with what to press. `usual`: the
- * employer asks for applicants' own words, so there is nothing to wait for: your usual CV and letter go in, and that
- * is said.
+ * CV in the tailored one's place without a word (lib/desk.js), and the page says why, with what to press. Your details
+ * went in while it wrote, so that is said first, then what the page still wants, by name (checkAfter), then why there
+ * is no letter. `usual`: the employer asks for applicants' own words, so there is nothing to wait for: your usual CV and
+ * letter go in, and that is said. `paste`: the job's description couldn't be found, which is no failure where the page
+ * has no box for either document.
  */
 async function quickFail(tabId, runId, reason, { usual = false, paste = false, url = '' } = {}) {
   const old = await (runId ? store.getQuickRun(tabId, runId) : store.getQuickStatus(tabId));
   if (!old) return { attached: false };
-  const desk = await store.patchQuickStatus(tabId, old.id, {
+  let desk = await store.patchQuickStatus(tabId, old.id, {
     ...desks.failed(old, reason),
     usual,
+    ownWords: usual,
     noJob: paste,
     // (The record's own `url` is the application's page.)
     fixUrl: url,
@@ -3079,21 +3091,42 @@ async function quickFail(tabId, runId, reason, { usual = false, paste = false, u
   if (!tab || pilots.has(tab.id)) return { attached: false };
   const here = await applicationHere(tab.id, tab, desk.profileId);
   const mine = !!here.desk && here.desk.id === desk.id;
+  desk = { ...desk, ...(await store.getQuickRun(desk.tabId, desk.id)), first };
+  let attached = false;
   if (usual && mine) {
     const put = await fillTab(tab.id, { quick: true, only: desks.DOCS, force: false });
-    const attached = !put.error && (put.docs || {})['file.resume'] === 'filled';
-    const said = attached ? '\nYour usual CV was attached instead.' : '';
-    await showToast(tab.id, `Quick apply stopped: ${reason}${said}`, { duration: 20000 });
-    return { attached };
+    attached = !put.error && (put.docs || {})['file.resume'] === 'filled';
   }
-  const card = deskCard({ ...desk, ...(await store.getQuickRun(desk.tabId, desk.id)), first });
-  await showToast(tab.id, card.text, { duration: 60000, actions: mine ? cardActions(card.actions) : [] });
-  return { attached: false };
+  // (An upload no fill saw a CV's in is still a box for one, as far as anyone can tell.)
+  if (!usual && desks.quiet(desk)) {
+    const boxes = (await uploadsIn(tab.id)).some((f) => f.input);
+    const patch = boxes ? { boxes } : { state: 'done', message: 'done' };
+    desk = { ...desk, ...((await store.patchQuickStatus(desk.tabId, desk.id, patch)) || patch) };
+  }
+  const quiet = desks.quiet(desk) && { text: desks.quietNote(desk, attached), actions: [] };
+  const card = quiet || deskCard(desk);
+  await showToast(tab.id, [desks.detailsIn(desk), card.text].filter(Boolean).join('\n'), {
+    duration: 60000,
+    actions: mine ? cardActions(card.actions) : [],
+  });
+  // (A sign-in or sign-up page is no application yet: nothing on it is left for you to answer.)
+  if (mine && first.detected && !first.onward && !desk.only && !/^(account|checkout)$/.test(first.kind))
+    checkAfter(tab.id, 'quick', {
+      settle: () => aiSettled(tab.id),
+      url: tab.url,
+      hosts: await applicationHosts(tab.id),
+      filled: first.filled,
+      ai: !usual && (await aiAvailable(await store.getSettings(), { force: true })).ok,
+      ...(usual ? { noai: reason } : {}),
+      intro: desks.detailsIn(desk),
+      ...(quiet ? { card: async () => quiet } : {}),
+    });
+  return { attached };
 }
 
 /** What the page and the popup say of an application whose documents couldn't be written, with what to press. */
 function deskCard(desk) {
-  const card = desks.failedNote(desk, !desk.first || desk.first.held > 0);
+  const card = desks.failedNote(desk, desk.boxes || (!desk.first && !desk.pilot) || !!(desk.first && desk.first.held));
   return desk.noJob ? { ...card, actions: ['paste', ...card.actions] } : card;
 }
 
@@ -3102,8 +3135,8 @@ async function openCard(tabId) {
   const tab = await api.tabs.get(tabId).catch(() => null);
   const { profile } = await store.getActive();
   const { desk } = tab ? await applicationHere(tabId, tab, profile.id) : { desk: null };
-  const open = !!desk && !desks.working(desk) && !desk.usual && (desk.cv === 'failed' || desk.letter === 'failed');
-  return open ? deskCard(desk) : null;
+  const failed = !!desk && !desks.working(desk) && (desk.cv === 'failed' || desk.letter === 'failed');
+  return failed && !desk.usual && !desks.quiet(desk) ? deskCard(desk) : null;
 }
 
 const cardActions = (ids) => (ids || []).map((id) => ({ id, label: desks.ACTIONS[id] }));
@@ -3169,15 +3202,19 @@ async function deskView(tabId) {
   if (!tab || !/^(https?|file):/.test(tab.url || '')) return { desk: null };
   const { profile } = await store.getActive();
   const { desk } = await applicationHere(tabId, tab, profile.id);
-  if (!desk || desk.state === 'wanted' || desk.usual) return { desk: null };
-  const failed = desk.cv === 'failed' || desk.letter === 'failed';
-  const card = failed && !desks.working(desk) ? deskCard(desk) : null;
+  if (!desk || desk.state === 'wanted' || (desk.usual && !desk.ownWords)) return { desk: null };
+  const failed = !desks.working(desk) && (desk.cv === 'failed' || desk.letter === 'failed');
+  const quiet = failed && desks.quiet(desk);
+  const card = quiet ? { text: desks.quietNote(desk), actions: [] } : failed ? deskCard(desk) : null;
+  if (card) card.text = [desks.detailsIn(desk), card.text].filter(Boolean).join(' ');
   return {
     desk: { state: desk.state, message: desk.message, only: desk.only, at: desk.at, found: desk.found || null },
     text: card ? card.text : desk.state === 'queued' ? desks.heldNote(desk).text : '',
     actions: card ? cardActions(card.actions) : [],
     // Where what stopped it is put right: the AI provider's page for adding credit, say.
     url: card ? desk.fixUrl || '' : '',
+    // Something went wrong that nothing went in for, or that only you can put right (credit, a key).
+    bad: desk.state === 'error' && !quiet && (!!desk.fixUrl || !(desk.first && desk.first.filled)),
   };
 }
 
@@ -3361,7 +3398,7 @@ const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field'
  */
 async function checkAndFix(
   tabId,
-  { hosts = [], ai = false, run = null, refused = false, fill = null, elsewhere } = {},
+  { hosts = [], ai = false, noai = LEFT_WHY.noai, run = null, refused = false, fill = null, elsewhere } = {},
 ) {
   const { profile, settings } = await store.getActive();
   const sourceTab = ai && (await api.tabs.get(tabId).catch(() => null));
@@ -3480,7 +3517,7 @@ async function checkAndFix(
   // With no AI to ask, a question the AI would have answered is yours: not one "the AI couldn't answer".
   const left = items
     .filter((it) => it.fix !== 'waiting')
-    .map((it) => (it.fix === 'ai' && !ai && !it.why ? { ...leftOf(it), why: LEFT_WHY.noai } : leftOf(it)));
+    .map((it) => (it.fix === 'ai' && !ai && !it.why ? { ...leftOf(it), why: noai } : leftOf(it)));
   // Written again the way the page asks, and the page still says the same: its verdict, or one it gives only when the
   // step is sent. Apply for me presses to find out; a check with no press to follow lists them.
   const waiting = items.filter((it) => it.fix === 'waiting').map(leftOf);
@@ -3500,19 +3537,19 @@ async function uploadsLeft(tabId, profileId) {
   return { held, none, why: desks.working(desk) ? LEFT_WHY.coming : LEFT_WHY.choice };
 }
 
-/** A list of fields, as a sentence: “A”, “B” and 2 more. */
+/** A list of fields, as a sentence: “A”, “B”, “C” and 2 more. */
 function fieldList(left, max = 3) {
-  const names = [...new Set(left.map((x) => `“${x.question}”`))];
-  return joinList(names.slice(0, max)) + (names.length > max ? ` and ${plural(names.length - max, 'more')}` : '');
+  return util.sayList([...new Set(left.map((x) => `“${x.question}”`))], max);
 }
+
+/** Why a list of fields is left for you, where one reason is all of theirs (else the popup gives each its own). */
+const whyLeft = (left) => (left.length && left.every((x) => x.why === left[0].why) ? left[0].why : '');
 
 /** What a run's check found, as lines for the page and the popup. */
 function checkLines(check) {
   if (!check.left.length) return [];
-  const first = check.left[0];
-  const lines = [`Left for you: ${fieldList(check.left)}.`];
-  if (check.left.length === 1 || check.left.every((x) => x.why === first.why)) lines.push(`(${first.why})`);
-  return lines;
+  const why = whyLeft(check.left);
+  return [`Left for you: ${fieldList(check.left)}.`, ...(why ? [`(${why})`] : [])];
 }
 
 // How long a form that has gone is waited for before it is said to have, and how long a page has to take an upload in
@@ -3523,18 +3560,29 @@ const UPLOAD_TAKES = 2500;
 /** Did a fill put a document into an upload? */
 const uploadedIn = (summary) => Object.entries(summary.docs || {}).some(([t, s]) => /^file/.test(t) && s === 'filled');
 
-/** What to say of a page that was filled and has no form on it now: “Sorry, an unknown error occurred”. */
-const goneText = ({ said }, button) =>
+/**
+ * What to say of a page with no form on it any more: “Sorry, an unknown error occurred”. `filled`: whether anything went
+ * in before it went (Cargill's careers page: nothing had).
+ */
+const goneText = ({ said }, button, filled) =>
   said
     ? `The form is gone: the page says “${said}”. Reload the page, then press ${button} again.`
-    : `The form JobToFill filled is no longer on this page. If you didn’t move on from it yourself, reload the page and press ${button} again.`;
+    : !filled
+      ? `There’s no form on this page now. Open the application itself, then press ${button} there.`
+      : `The form JobToFill filled is no longer on this page. If you didn’t move on from it yourself, reload the page and press ${button} again.`;
 
 /**
  * The check after Fill this page or Quick apply: once the AI's answers are in (`settle`), the page is checked and what
  * it still wants put right. Runs in the background; its run says how it went. Returns the run. `url`: the page that was
- * filled: one opened in the tab since (while the AI answered) was not asked to be, and nothing is put in there.
+ * filled: one opened in the tab since (while the AI answered) was not asked to be, and nothing is put in there. `noai`:
+ * why no AI answers here, where the employer rules it out; `filled`: how many boxes the fill put something in. `intro`
+ * and `card()`: what its toast says before and after what is left, as it takes the place of the fill's own.
  */
-function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false, sent = [] }) {
+function checkAfter(
+  tabId,
+  kind,
+  { settle, url, hosts, ai, noai, filled, uploaded = false, sent = [], intro = 'Checked the page.', card = openCard },
+) {
   if (pilots.has(tabId)) return null;
   const run = startRun(tabId, kind);
   const taken = Date.now() + (uploaded ? UPLOAD_TAKES : 0);
@@ -3553,6 +3601,7 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false, sen
     const check = await checkAndFix(tabId, {
       hosts,
       ai,
+      noai,
       run,
       elsewhere,
       // Never over what you typed since you pressed, whatever Overwrite says.
@@ -3562,7 +3611,7 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false, sen
     if (check.undone) return finishRun(tabId, run, 'stopped', 'Undone: the check stopped there.');
     if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped.');
     if (check.gone) {
-      const said = goneText(check.gone, kind === 'quick' ? 'Fill + letter & CV' : 'Fill');
+      const said = goneText(check.gone, kind === 'quick' ? 'Fill + letter & CV' : 'Fill', filled);
       if ((await store.getActive()).settings.toast !== false) await showToast(tabId, said, { duration: 30000 });
       return finishRun(tabId, run, 'stopped', said);
     }
@@ -3573,10 +3622,10 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false, sen
     const { settings } = await store.getActive();
     if (settings.toast !== false && (check.fixed || left.length)) {
       // It takes the place of the fill's own: what that said of a CV left to you, and its buttons, stay.
-      const card = await openCard(tabId);
-      await showToast(tabId, [`Checked the page. ${message}`.trim(), ...(card ? [card.text] : [])].join('\n'), {
-        duration: card ? 60000 : 15000,
-        actions: card && cardActions(card.actions),
+      const last = await card(tabId);
+      await showToast(tabId, [`${intro} ${message}`.trim(), ...(last ? [last.text] : [])].join('\n'), {
+        duration: last ? 60000 : 15000,
+        actions: last && cardActions(last.actions),
       }).catch(() => {});
     }
     return finishRun(tabId, run, left.length ? 'stopped' : 'done', message, {
@@ -3742,8 +3791,7 @@ const unsureOf = (ai) =>
 /** Those questions as a line to read when a run ends: in, outlined, and yours to check. Never a reason to stop. */
 function doubtLine(questions) {
   const names = [...new Set(questions.map((q) => `“${util.cleanLabel(q, 80)}”`))];
-  const list = joinList(names.slice(0, 3)) + (names.length > 3 ? ` and ${plural(names.length - 3, 'more')}` : '');
-  return `Check what the AI wrote for ${list}: its fact check couldn’t confirm all of it.`;
+  return `Check what the AI wrote for ${util.sayList(names, 3)}: its fact check couldn’t confirm all of it.`;
 }
 
 /** The line a run of steps ends on (or none), then the doubtLine for `questions`, if any. */
@@ -3787,8 +3835,18 @@ async function pilotRun(tabId, run) {
           : 'Your cover letter and tailored CV are still being written: they go in by themselves when ready.',
       );
     // (Said already where the step that has the uploads stopped for it.)
-    else if (!card && desk && (desk.cv === 'failed' || desk.letter === 'failed') && !desk.usual) card = deskCard(desk);
+    else if (!card && desk && (desk.cv === 'failed' || desk.letter === 'failed')) {
+      if (desks.quiet(desk)) notes.push(desks.quietNote(desk));
+      else if (!desk.usual) card = deskCard(desk);
+    }
     if (desk && desk.note && desk.state === 'done') notes.push(desk.note);
+    // (On a list of jobs or a sign-in page, nothing was filled for this to explain.)
+    if (!ready.ok && run.filled)
+      notes.unshift(
+        ready.reason === 'setup'
+          ? 'No AI is set up (Settings › Cover letters & AI), so JobToFill filled what your profile answers and wrote no cover letter: your usual CV goes in where one is asked for.'
+          : 'JobToFill may not send anything to the AI yet (Settings › Cover letters & AI), so it filled what your profile answers and wrote no cover letter: your usual CV goes in where one is asked for.',
+      );
     const lines = [line.replace(/^./, (c) => c.toUpperCase()), ...notes].filter(Boolean);
     if (card && !lines[0].includes(card.text)) lines.push(card.text);
     if (run.ai) lines.push(`The AI answered ${plural(run.ai, 'question')} (dashed orange outline): read them first.`);
@@ -3837,13 +3895,7 @@ async function pilotRun(tabId, run) {
     }));
     if (q.error) await quickFail(tabId, null, q.error);
   };
-  if (!ready.ok)
-    notes.push(
-      ready.reason === 'setup'
-        ? 'No AI is set up (Settings › Cover letters & AI), so JobToFill filled what your profile answers, with your usual CV, and wrote no cover letter.'
-        : 'The AI isn’t allowed to answer here, so JobToFill filled what your profile answers, with your usual CV.',
-    );
-  else await promise();
+  if (ready.ok) await promise();
   let tries = 0;
   let refused = false;
   let stale = [];
@@ -3936,6 +3988,8 @@ async function pilotRun(tabId, run) {
       // The letter and CV go into this step's uploads: it waits for them (they may be ready already: the fill held the
       // uploads while they were still being written).
       let uploads = uploadedIn(summary);
+      // What to choose where the CV for this job couldn't be written: it stops there, once the rest of the step is seen to.
+      let choose = null;
       if (summary.held) {
         await startLetters(true);
         const { desk, unsure } = await documents();
@@ -3973,9 +4027,7 @@ async function pilotRun(tabId, run) {
         uploads = uploads || uploadedIn(put || {});
         // Nobody can tell whether the tailored CV is this page's, or it couldn't be written: what goes in is yours to say.
         if (unsure || (now && now.cv === 'failed' && !now.usual)) {
-          const card = unsure ? desks.heldNote(unsure, true) : deskCard(now);
-          reportRun(tabId, run, { left: [{ question: 'CV', why: LEFT_WHY.choice }] });
-          return done('stopped', `stopped at the CV${where()}. ${card.text}`, card);
+          choose = unsure ? desks.heldNote(unsure, true) : deskCard(now);
         }
         if (now && now.usual) notes.push(`Your usual CV went in, as this employer asks for your own words.`);
       }
@@ -3993,11 +4045,17 @@ async function pilotRun(tabId, run) {
       });
       if (check.undone) return done('stopped', 'undone: Apply for me stopped there.');
       if (signal.aborted || check.moved) continue;
-      if (check.gone && summary.detected) return done('stopped', goneText(check.gone, 'Apply for me'));
+      if (check.gone && summary.detected) return done('stopped', goneText(check.gone, 'Apply for me', run.filled));
       refused = false;
       run.fixed += check.fixed;
       doubted.push(...unsureOf(summary.ai), ...(check.unsure || []));
       reportRun(tabId, run, { left: check.left, problems: check.items });
+      if (choose) {
+        const others = check.left.filter((x) => x.why !== LEFT_WHY.choice);
+        const also = others.length ? ` Also left for you: ${fieldList(others)}.` : '';
+        reportRun(tabId, run, { left: [{ question: 'CV', why: LEFT_WHY.choice }, ...others] });
+        return done('stopped', `stopped at the CV${where()}. ${choose.text}${also}`, choose);
+      }
       const page = await pilotLook(tabId, profile, hosts, run.steps, stale, signal);
       if (page && page.failed) {
         if (lookFails++ < 3) {
@@ -4044,7 +4102,7 @@ async function pilotRun(tabId, run) {
         if (left.length)
           return done(
             'stopped',
-            `${run.steps || run.total ? `this is the last step${where()}, but the page still wants` : 'the form still wants'} ${fieldList(left)}: ${left[0].why}. Fill ${left.length === 1 ? 'it' : 'them'} in, then submit it yourself.`,
+            `${run.steps || run.total ? `this is the last step${where()}, but the page still wants` : 'the form still wants'} ${fieldList(left)}${whyLeft(left) && `: ${whyLeft(left)}`}. Fill ${left.length === 1 ? 'it' : 'them'} in, then submit it yourself.`,
           );
         const waiting = check.items.filter((it) => it.fix === 'waiting');
         return done(
@@ -4072,7 +4130,7 @@ async function pilotRun(tabId, run) {
         const named = left.length ? left : missing.map((b) => ({ question: b.label, why: LEFT_WHY.unknown }));
         return done(
           'stopped',
-          `fill in ${fieldList(named)}${where()} (${named[0].why}), then press Apply for me again.`,
+          `fill in ${fieldList(named)}${where()}${whyLeft(named) && ` (${whyLeft(named)})`}, then press Apply for me again.`,
         );
       }
       // A banner on the step counts as answered only once something answered it: this step pressed and turned down, or
@@ -4083,7 +4141,7 @@ async function pilotRun(tabId, run) {
         return done(
           'stopped',
           left.length
-            ? `the page says “${real[0]}”${where()}: ${fieldList(left)} ${left.length === 1 ? 'is' : 'are'} yours to put right (${left[0].why}). Then press Apply for me again.`
+            ? `the page says “${real[0]}”${where()}: ${fieldList(left)} ${left.length === 1 ? 'is' : 'are'} yours to put right${whyLeft(left) && ` (${whyLeft(left)})`}. Then press Apply for me again.`
             : `the page says “${real[0]}”${where()}: fix that, then press Apply for me again.`,
         );
       if (run.steps >= PILOT_STEPS) return done('stopped', `stopped after ${PILOT_STEPS} steps: carry on yourself.`);
@@ -4381,9 +4439,7 @@ function sameFlowSite(flow, url, portal) {
 
 const quote = (list) => list.map((x) => `“${x}”`).join(', ');
 
-function joinList(items) {
-  return items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] || '';
-}
+const joinList = (items) => util.sayList(items);
 
 /** "Complete the “I’m not a robot” check and accept the Terms of Use". */
 function waitText(waits) {

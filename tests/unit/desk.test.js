@@ -105,3 +105,40 @@ test('desk: three applications at a time, the oldest asked next, and one gone qu
   assert.equal(desk.stale(at('queued', 0, { at: 0 }), now), false);
   assert.equal(desk.nextUp([at('wanted', 0), ...busy, ...queue], now).length, 1);
 });
+
+test('desk: with nowhere to put a letter or a CV, or an employer that rules AI out, nothing is left to choose', () => {
+  // Microsoft Forms (Thackray Williams), TestGorilla (Bluesmith): no description of the job, and no box for either.
+  const noJob = { state: 'done', cv: 'failed', letter: 'failed', noJob: true, reason: 'it couldn’t find the job' };
+  const first = { filled: 12, detected: 14, kind: 'job' };
+  assert.ok(desk.quiet({ ...noJob, first }));
+  assert.equal(
+    desk.quietNote({ ...noJob, first }),
+    'No cover letter was written: this page has no box for one, or for a CV, and JobToFill couldn’t find the job’s description.',
+  );
+  assert.equal(desk.detailsIn({ first }), 'Your details are in (12 fields).');
+  assert.equal(desk.detailsIn({ first: { filled: 1 } }), 'Your details are in (1 field).');
+  assert.equal(desk.detailsIn({}), '', 'nothing went in');
+  // A step that has them, a form still to come, or something else that went wrong: said, with what to press.
+  assert.ok(!desk.quiet({ ...noJob, first, boxes: true }));
+  assert.ok(!desk.quiet({ ...noJob, first: { ...first, kind: 'account' } }));
+  assert.ok(!desk.quiet({ ...noJob, first: { filled: 0, detected: 0 } }));
+  assert.ok(!desk.quiet({ ...noJob, first, noJob: false }));
+  // Talos Trading: your usual CV went in, and there is nothing to try again.
+  const own = { ownWords: true, reason: 'The employer asks you to complete this application without AI.' };
+  assert.ok(desk.quiet(own));
+  assert.equal(
+    desk.quietNote(own, true),
+    'The employer asks you to complete this application without AI: JobToFill wrote no cover letter, and your usual CV is in.',
+  );
+});
+
+test('a long list is said by its first few, never “3 mores” nor two “and”s', () => {
+  const { sayList } = globalThis.JTF.util;
+  assert.equal(sayList([]), '');
+  assert.equal(sayList(['“A”'], 3), '“A”');
+  assert.equal(sayList(['“A”', '“B”', '“C”'], 3), '“A”, “B” and “C”');
+  // SpaceX, Optiver, Chicago Trading: "“…” and 3 mores"; Cambridge Consultants: "“A”, “B” and “C” and 1 more".
+  assert.equal(sayList(['“A”', '“B”', '“C”', '“D”'], 3), '“A”, “B”, “C” and 1 more');
+  assert.equal(sayList(['“A”', '“B”', '“C”', '“D”', '“E”', '“F”'], 3), '“A”, “B”, “C” and 3 more');
+  assert.equal(sayList(['a', 'b', 'c', 'd']), 'a, b, c and d');
+});

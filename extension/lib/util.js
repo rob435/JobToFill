@@ -213,6 +213,12 @@
     return `data:${type};base64,${btoa(bin)}`;
   }
 
+  /** A list as it's said, a long one by its first few: "“A” and “B”", "“A”, “B”, “C” and 2 more". */
+  function sayList(items, max = Infinity) {
+    const said = items.length > max ? [...items.slice(0, max), `${items.length - max} more`] : items;
+    return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0] || '';
+  }
+
   const util = {
     /** A chat message's text, whether its content is a string or parts ([{ text, cache }]). */
     textOf: (content) =>
@@ -237,6 +243,7 @@
     hostMatches,
     isFirefox,
     dataUrl,
+    sayList,
   };
   JTF.util = util;
 
