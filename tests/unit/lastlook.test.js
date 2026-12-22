@@ -147,6 +147,8 @@ test('a wrong email, phone, name, degree, year or right to work is said', () => 
     ['name.last', 'Economics', 'Morgan', true],
     ['edu.degree', "Master's degree", 'BSc Economics', false],
     ['edu.end', '2025', '2027-06', false],
+    // Ashby's own year beside the month it was given: BlockTech's "September 2026".
+    ['edu.start', '2026', '2024-09', false],
     ['job.sponsorship', 'Yes', 'No', false],
   ];
   for (const [type, value, expected, change] of wrong) {

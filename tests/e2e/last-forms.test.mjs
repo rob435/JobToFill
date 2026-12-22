@@ -12,6 +12,7 @@ before(async () => {
   h = await launch();
   const profile = structuredClone(PROFILE);
   profile.job.startDate = '2027-06-28';
+  profile.job.otherOffers = 'No';
   profile.education = [
     {
       school: 'University College London',
@@ -75,6 +76,9 @@ test('a star is read wherever the site writes it, and a question is what the pag
   assert.equal(consent[0][0].split('I consent').length, 2, 'said once');
   assert.equal(at('From when')[1], true);
   assert.equal(at('First Name')[1], true);
+  // Moorepay: its labels are tied to nothing, a column away.
+  assert.deepEqual(at('Membership reference').slice(1), [true, 'text']);
+  assert.deepEqual(at('Address 2').slice(1), [true, 'text']);
 });
 
 test('a calendar is shut behind the date, and one that reads it its own way is given a way it keeps', async () => {
@@ -104,12 +108,29 @@ test('the outline goes round the frame a label sits in, and boxes scrolled out o
     });
   await page.$eval('#email', (el) => el.blur());
   assert.equal(await lit('#last_name'), 'input-wrapper');
+  assert.equal(await lit('#offers'), 'input-wrapper');
   // The right to work is far down the panel: in the list of what was filled, as anything on show is.
   assert.equal(await page.$eval('[role="radio"]', (el) => el.getAttribute('aria-checked')), 'true');
   // The last two are far down the panel, out of sight without scrolling it: what they still ask for is said all the same.
   assert.deepEqual(
     (run.left || []).map((x) => x.question),
-    ['What languages do you code in?', 'Cover letter', 'Will you be a UK resident on the first day of the programme?'],
+    [
+      'Membership reference', // (Not “Address 2”, starred too: an address with one line has nothing to put there.)
+      'What languages do you code in?',
+      'Cover letter',
+      'Will you be a UK resident on the first day of the programme?',
+      'Data Consent',
+      'Upload your resume',
+    ],
   );
   assert.equal(await page.evaluate(() => !!window.sent), false);
+});
+
+test('hearing from them about jobs is an opt-in, though it is headed “Data Consent”', async () => {
+  assert.equal(await page.$$eval('[name="dc"]', (n) => n.some((x) => x.checked)), false);
+  assert.match(run.left.find((x) => x.question === 'Data Consent').why, /opt-in/);
+});
+
+test('an upload the page let go of is said in the page’s own words, whatever its language', () => {
+  assert.match(run.left.find((x) => x.question === 'Upload your resume').why, /n'avons pas pu joindre le serveur/);
 });

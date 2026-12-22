@@ -3580,6 +3580,11 @@
   const NOT_TAKEN =
     /^(?:error |sorry |we (?:are|were) )*(?:unable to upload|failed to upload|upload (?:has )?failed|could(?:n t| not) upload)\b|\b(?:failed to upload|could(?:n t| not) be uploaded)$/;
 
+  // …and in the upload's own box, in whatever language the form's maker speaks: Tally's "Oups, nous n'avons pas pu
+  // joindre le serveur. Veuillez réessayer."
+  const TRY_AGAIN =
+    /\b(?:(?:please )?(?:try again|retry)|(?:veuillez )?r[ée]essaye[rz]|(?:bitte )?(?:erneut|noch einmal) versuchen|versuchen sie es (?:erneut|noch einmal)|(?:int[ée]nt[ae]lo|vuelve a intentarlo)( de nuevo)?|riprova|probeer (?:het )?opnieuw)\b/i;
+
   /** What the page says of files it couldn't take, wherever it says it: upload box -> its words. */
   function refusedFiles(fields) {
     const said = new Map();
@@ -3588,8 +3593,10 @@
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const text = n.data.trim();
-      if (!/upload/i.test(text) || text.length > 160 || text.includes('?')) continue;
-      if (!NOT_TAKEN.test(U.normalize(text)) || !JTF.dom.isVisible(n.parentElement)) continue;
+      if (!text || text.length > 160 || text.includes('?')) continue;
+      const again = TRY_AGAIN.test(text) && uploads.some((f) => uploadBox(f.el)?.contains(n));
+      if (!again && !(/upload/i.test(text) && NOT_TAKEN.test(U.normalize(text)))) continue;
+      if (!JTF.dom.isVisible(n.parentElement)) continue;
       let box = n.parentElement;
       while (box && !box.querySelector('input[type="file"]')) box = box.parentElement;
       const named = uploads.filter((f) => shownFiles(f).some((name) => text.includes(name)));
@@ -3701,7 +3708,9 @@
         const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
         // (A hidden one emptied after its document went in took it, though it may not say so by name: only what the page
         // says of it counts then.)
-        const required = JTF.dom.isRequired(field) && !(box && hidden && tookUp(field, type));
+        // (A star alone on “Address 2”, as Moorepay's form has on every label, asks nothing of an address with one line.)
+        const spare = type === 'address.line2' && !field.el.required;
+        const required = JTF.dom.isRequired(field) && !spare && !(box && hidden && tookUp(field, type));
         const said = refused.get(field.el) || complaintOf(field);
         // A box the page emptied and that can't be put back is said (each with why), though the page may not require it.
         const lost = empty && keeper.lost(field.el);

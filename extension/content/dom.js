@@ -1224,6 +1224,15 @@
             if (!(c.control && set.has(c.control)) && !c.querySelector(CONTROL_SELECTOR) && isVisible(c))
               labels.push(c);
     }
+    // What asks for it in a <label> tied to nothing, a column or a few boxes away: Moorepay's "Address 2 *" beside its
+    // box, Access Capital's "Resume / CV * (PDF)" over an upload whose own label holds only the file box.
+    if (!choice && !labels.some((l) => l.textContent.trim()))
+      for (let a = el.parentElement, i = 0; a && i < 6 && foreignControls(a, set) === 0; a = a.parentElement, i++) {
+        const own = [...a.children].filter((c) => asks(c) && isVisible(c));
+        if (!own.length) continue;
+        labels.push(...own);
+        break;
+      }
     return labels.some(
       (l) =>
         REQUIRED_TEXT.test(l.textContent || '') ||
@@ -1468,6 +1477,23 @@
   function groupQuestion(members, shared) {
     const q = questionOver(members, shared);
     return TICK_ALL.test(normalize(q)) ? '' : q;
+  }
+
+  /**
+   * What a group says between its question and its first option: Ashby's "Data Consent", then "Do you agree to allow
+   * BlockTech to contact you about job opportunities for up to 1 year?". '' for nothing.
+   */
+  function groupNote(members, question) {
+    const set = new Set(members);
+    const labels = memberLabelSet(members);
+    const past = (n) => set.has(n) || labels.has(n) || !!(members[0].compareDocumentPosition(n) & 4);
+    let a = members.length > 1 && question ? commonAncestor(members) : null;
+    for (let i = 0; a && i < 3 && foreignControls(a, set) === 0; a = parentOf(a), i++) {
+      const said = cleanLabel(textOf(a, past), 900);
+      const at = said.indexOf(question);
+      if (at >= 0) return cleanLabel(said.slice(at + question.length));
+    }
+    return '';
   }
 
   // William Grant's "Check all & Check all recommended" over its consents: buttons, not what they ask.
@@ -3056,6 +3082,7 @@
     s.describedby = describedBy(el) || (asked ? asked.help : '');
     // The rest of a long question read line by line: what surrounds the ask, never what the field is taken for.
     if (asked && asked.preamble) s.preamble = asked.preamble;
+    if (kind === 'radio' || kind === 'checkboxes') s.preamble = s.preamble || groupNote(members, s.question);
     // A heading over a list whose note asks the question (Warburg Pincus' "Work Authorization", then "Will you now, or in
     // the future, require sponsorship to legally work in the US?"): the note's question, the heading beside it.
     const note = /^(select|combo|combobox)$/.test(kind) && s.label && !s.question ? ownNote(el) : '';

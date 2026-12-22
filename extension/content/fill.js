@@ -4051,17 +4051,18 @@
 
   /**
    * The box drawn round a control and its label together (Greenhouse's: "First Name" inside the frame, over a bare input,
-   * whose own outline would cut through the label's letters): nearest first, holding no other field, a line or two tall.
+   * whose own outline would cut through the label's letters): nearest first, holding no other field and little else.
    */
   function frameOf(el) {
-    const words = el.getBoundingClientRect().height;
+    const tall = (n) => n.getBoundingClientRect().height;
     for (let a = dom().parentOf(el), i = 0; a && i < 7; a = dom().parentOf(a), i++) {
       if (a.matches(NOT_A_BOX) || holdsOthers(a, el)) return null;
-      if (drawsBox(a)) return hasSize(a) && a.getBoundingClientRect().height <= words + 60 && labelIn(a, el) ? a : null;
+      if (!drawsBox(a)) continue;
+      const label = Array.from(el.labels || []).find((l) => a.contains(l) && dom().isVisible(l));
+      return label && hasSize(a) && tall(a) <= tall(el) + tall(label) + 40 ? a : null;
     }
     return null;
   }
-  const labelIn = (a, el) => Array.from(el.labels || []).some((l) => a.contains(l) && dom().isVisible(l));
 
   /**
    * What a person sees of a field, for its outline: a dropdown's own box, not the bare input in it, which react-select

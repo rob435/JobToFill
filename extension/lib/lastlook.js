@@ -367,7 +367,7 @@
   /* --------------------------------------------------------- your profile */
 
   const YOURS =
-    /^(?:name\.(?:first|last|full)|email|phone|edu\.(?:school|degree|end)|job\.(?:authorized|sponsorship))$/;
+    /^(?:name\.(?:first|last|full)|email|phone|edu\.(?:school|degree|start|end)|job\.(?:authorized|sponsorship))$/;
   // The one value there is for it: a button may put it in a text box.
   const CERTAIN = /^(?:name\.(?:first|last|full)|email|phone|edu\.school)$/;
   const NOT_LISTED =
@@ -416,7 +416,7 @@
       const [a, b] = [degreeGroup(h), degreeGroup(w)];
       return !!a && !!b && a !== b;
     }
-    if (row.type === 'edu.end') {
+    if (/^edu\.(start|end)$/.test(row.type)) {
       const [a, b] = [yearsIn(has), yearsIn(want)];
       return !!a && !!b && (b.from < a.from || b.to > a.to);
     }
@@ -441,6 +441,7 @@
       phone: [c.phone],
       'edu.school': of('school'),
       'edu.degree': of('degree'),
+      'edu.start': of('startDate'),
       'edu.end': of('endDate'),
     };
     return (all[type] || []).map(flat).filter(Boolean);

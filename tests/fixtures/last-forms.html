@@ -34,6 +34,12 @@
         <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="last_name-label" for="last_name" class="label">Last Name<span aria-hidden="true">*</span></label><input id="last_name" class="input" aria-label="Last Name" aria-required="true" type="text" autocomplete="family-name" /></div></div></div>
         <div class="plain"><label for="email">Email</label> <input id="email" type="email" required /></div>
 
+        <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="offers-label" for="offers" class="label">Do you have any existing interview processes, offers or pressing deadlines? If yes, please include the job title, company, location, interview stage, and any dates associated with interviews or offer deadlines.<span aria-hidden="true">*</span></label><textarea id="offers" class="input" aria-label="Do you have any existing interview processes, offers or pressing deadlines?" aria-required="true" style="border: 0; width: 100%; height: 60px"></textarea></div></div></div>
+
+        <!-- Moorepay: a label tied to nothing, in the column beside; every one of them starred -->
+        <div class="form-group" style="display: flex"><label class="applyleft control-label">Membership reference <span class="required">*</span></label><div class="applyright"><input type="text" name="member_ref" class="form-control" value="" /></div></div>
+        <div class="form-group" style="display: flex"><label class="applyleft control-label">Address 2 <span class="required">*</span></label><div class="applyright"><input type="text" name="address2" class="form-control" value="" /></div></div>
+
         <!-- Lever: the upload, pronouns, a select2 -->
         <ul class="lever">
           <li class="application-question resume"><label><div class="application-label">Resume/CV <span class="required">✱</span></div><div class="application-field"><a class="postings-btn">ATTACH RESUME/CV</a><input id="lever-cv" name="resume" type="file" /><span class="filename"></span><span class="resume-upload-failure">Couldn't auto-read resume.</span></div></label></li>
@@ -62,6 +68,9 @@
           <div><label class="_educationLabel ashby-application-form-question-title" for="edu-startDate">Start Date</label><div id="edu-startDate"><div><select id="start-m"></select></div><div><select id="start-y"></select></div></div></div>
           <div><label class="_educationLabel ashby-application-form-question-title" for="edu-endDate">End Date</label><div id="edu-endDate"><div><select id="end-m"></select></div><div><select id="end-y"></select></div></div></div>
         </div>
+
+        <div class="ashby-field-entry"><fieldset style="border: 0"><label class="_heading _required ashby-application-form-question-title" for="consent-none">Data Consent</label><div class="_description"><p>Do you agree to allow Hartwell to contact you about job opportunities for up to 1 year?</p></div><div class="_option"><input type="radio" id="dc-0" name="dc" /><label for="dc-0">I agree</label></div><div class="_option"><input type="radio" id="dc-1" name="dc" /><label for="dc-1">No, I do not agree</label></div></fieldset></div>
+        <div class="tally-block" id="refused"><h3 id="label_up">Upload your resume</h3><div class="drop" style="border: 1px dashed; padding: 12px; width: 300px"><input type="file" id="cv-tally" aria-labelledby="label_up" /><div>Cliquez pour choisir un fichier</div></div></div>
 
         <!-- Trakstar: bootstrap-datepicker on a plain box -->
         <div class="form-group"><label for="free">When would you be free to start the internship?</label> <input type="text" name="when_would_you_be_free_to_start" class="date_input_box" id="free" /></div>
@@ -104,6 +113,15 @@
         b.addEventListener('click', () => {
           for (const x of document.querySelectorAll('._yesno button')) x.setAttribute('aria-pressed', String(x === b));
         });
+
+      // Tally's upload, whose server can't be reached: it lets go of the file and says so in the form's language.
+      $('#lever-cv').addEventListener('change', (e) => ($('.filename').textContent = e.target.files[0]?.name || ''));
+      const drop = $('#cv-tally');
+      drop.addEventListener('change', () => {
+        if (!drop.files.length) return;
+        drop.value = '';
+        drop.nextElementSibling.textContent = "Oups, nous n'avons pas pu joindre le serveur. Veuillez réessayer.";
+      });
 
       // Tally's list.
       const hear = $('#hear');
