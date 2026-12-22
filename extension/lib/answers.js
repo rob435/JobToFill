@@ -607,9 +607,21 @@
   const ANSWERS_SCHEMA = () => answersSchema('form_answers', ['material', 'guidance', 'posting', 'inferred'], true);
   const GENERAL_SCHEMA = () => answersSchema('web_form_answers', ['material', 'guidance', 'inferred'], false);
 
+  // A person changing one answer they have (lib/rework.js): what its box holds, and what they want different. There only
+  // when a question carries `revise`: a form's own questions are asked with the prompts as they were measured.
+  const REVISE_CHARS = 8000;
+  const REVISING = [
+    'Changing an answer',
+    '- The candidate is changing an answer they have. "revise.now" is what the box holds and "revise.change" is what they want different: their own request, not the form’s words, so do it. Change that and keep the rest: their facts, their order, their way of putting it. Answer it whatever kind of box it is.',
+    '- Keep within "limit", and write to "aim" when there is one.',
+    '- What the change asks for must be in their material, or be said by the change itself (which needs no quote in "evidence"). If it needs a fact neither gives, skip, and say in "skip" which fact is missing, to them, in one sentence: “Your material doesn’t say anything about a Goldman internship.”',
+    '- "revise.again" is the version they have just turned down: word it another way.',
+    '',
+  ];
+
   /**
    * How job-form questions are answered. o: { name, lang, allow, guidance, previous, voice (example letters given?),
-   * story, guide (voiceGuide()), relocation, fixing }: a rule about a section is there only when the section is.
+   * story, guide (voiceGuide()), relocation, fixing, revising }: a rule about a section is there only when the section is.
    */
   function systemPrompt(o) {
     const uk = o.lang !== 'en-US';
@@ -677,6 +689,7 @@
             '',
           ]
         : []),
+      ...(o.revising ? REVISING : []),
       'Reply with this JSON object and nothing else, one entry per question, in order:',
       '{"answers": [{"id": "q1", "evidence": ["…"], "posting": ["…"], "answer": "…", "basis": "material", "skip": null}]}',
       `${EVIDENCE_WORDS}. "posting": for a written answer that says something about the employer or the job, 1 or 2 quotes from the job’s words, otherwise []. "answer": a string, a list of option texts for "multi", or null when you skip. "basis": where the answer comes from, "material", "guidance", "posting" or "inferred". "skip": null, or why you leave the question to them, in a few words.`,
@@ -736,6 +749,20 @@
   }
 
   /**
+   * A question whose answer the person is changing: what its box holds and what should be different. Its length is the
+   * answer's own then, never the usual 80–160 words, unless the change is about the length ("Shorter").
+   */
+  function reviseJson(q, item) {
+    const { now, change, again, aim: words } = item.revise;
+    const l = limits(item);
+    if (!roomFor(l) && !l.sentences && !l.minWords && !l.minChars) delete q.limit;
+    delete q.aim;
+    if (words) q.aim = `about ${words} words`;
+    q.revise = { now: L().clip(String(now || ''), REVISE_CHARS), change: U.cleanLabel(change, 500) };
+    if (again) q.revise.again = L().clip(String(again), REVISE_CHARS);
+  }
+
+  /**
    * One question as the model sees it; `allow` (allowed()) as the candidate lets it answer the sensitive kinds, and
    * `guidance` their answer guidance (what lets a legal or health question, and so its answer, through).
    */
@@ -757,6 +784,7 @@
     const limit = ['essay', 'text'].includes(kind) ? limitText(item, kind) : '';
     if (limit) q.limit = limit;
     if (aim(item, kind)) q.aim = aim(item, kind);
+    if (item.revise) reviseJson(q, item);
     if (item.required) q.required = true;
     // A box the form turned down ("Error: Enter at least 150 characters."): what it said, and the answer it refused.
     if (item.pageError) q.pageError = U.cleanLabel(item.pageError, 200);
@@ -851,6 +879,7 @@
       '- A written answer is a few plain words or one short sentence, longer only when a saved answer is. It is never cover-letter prose. Keep to each question’s "limit", with no placeholders, markdown or exclamation marks.',
       '',
       ...(kinds.length ? ['Questions the person has asked you to answer too', ...kinds, ''] : []),
+      ...(o.revising ? REVISING : []),
       'Reply with this JSON object and nothing else, one entry per question, in order:',
       '{"answers": [{"id": "q1", "evidence": ["…"], "answer": "…", "basis": "material", "skip": null}]}',
       '"evidence": the words of the profile, a saved answer or the guidance that settle it, copied exactly, or []. "answer": a string, a list of option texts for "multi", or null when you skip. "basis": "material", "guidance" or "inferred". "skip": null, or why you leave it to them, in a few words.',
@@ -1291,7 +1320,9 @@
       return {
         id: item.id,
         skip: true,
-        reason: ((raw && (declined(raw) || String(raw.reason || ''))) || 'no answer').slice(0, 120),
+        reason: ((raw && (declined(raw) || String(raw.reason || ''))) || 'no answer').slice(0, item.revise ? 240 : 120),
+        // A change that needs a fact the material doesn't give: the model says which, in a sentence for the person.
+        ...(item.revise && raw && declined(raw) ? { missing: true } : {}),
       };
     const kind = answerKind(item);
     const basis = ['material', 'guidance', 'posting', 'inferred'].includes(raw.basis) ? raw.basis : 'material';
@@ -1364,7 +1395,43 @@
     if (unknownId(text)) return { id: item.id, skip: true, reason: `${text.slice(0, 40)} isn’t in your material` };
     text = polish(text, item);
     const check = checkText(text, item, ctx);
+    // "Shorter" that comes back no shorter, in a box that sets no limit of its own.
+    const most = item.revise && item.revise.aim ? Math.round(item.revise.aim * 1.2) : Infinity;
+    if (L().words(text) > most && !check.errors.some((e) => /^Too long/.test(e)))
+      check.errors.push(`Too long: ${L().words(text)} words; write about ${item.revise.aim}.`);
     return { id: item.id, kind, value: text, basis, ...check };
+  }
+
+  /**
+   * What a fix is asked to put right in a draft. In an answer the person is changing, their own line is what they asked
+   * for: a number or a name only it gives ("say I led 12 people") stays in, with the doubt beside it, and isn't sent back
+   * to be taken out; nor is a turn of phrase that was theirs already.
+   */
+  function toFix(a, item, ctx) {
+    const errors = a.errors || [];
+    const { asked, mine } = (item && item.revise) || {};
+    if (!errors.length || !(asked || mine)) return errors;
+    const local = checkText(a.value, item, ctx).errors;
+    const more = (k) => [ctx[k], asked].join('\n');
+    const left = checkText(a.value, item, { ...ctx, facts: more('facts'), mine: more('mine') }).errors;
+    const theirs = mine ? checkText(mine, item, ctx).errors.filter((e) => !/^Too /.test(e)) : [];
+    const said = new Set(U.tokens(asked));
+    const figures = new Set(L().numbers(asked));
+    const given = (quote) => {
+      const words = U.tokens(quote);
+      const shared = words.filter((w) => said.has(w)).length;
+      return (
+        shared * 2 >= words.length &&
+        L()
+          .numbers(quote)
+          .every((n) => figures.has(n))
+      );
+    };
+    const quoted = (e) => (e.match(/“([^”]+)”/) || [])[1];
+    const others = errors
+      .filter((e) => !local.includes(e) && !(asked && quoted(e) && given(quoted(e))))
+      .map((e) => (asked && quoted(e) ? `${e} What their change itself says (“${asked}”) stays.` : e));
+    return [...left.filter((e) => !theirs.includes(e)), ...others];
   }
 
   function feedback(failed) {
@@ -1496,6 +1563,15 @@
   const NOTHING_TO_DECLARE =
     /\b(no|not|never|none|nothing|neither|nor|without|don t|do not|does not|have not|haven t|has not|am not|i m not|willing|happy|prepared|consent|agree|able)\b/;
 
+  /** What the person wrote themselves of an answer they are changing, as an earlier answer of theirs is given. */
+  const ownPart = (item, company) =>
+    ((item.revise && String(item.revise.mine || '').match(/[\s\S]{1,1400}(?=\s|$)/g)) || []).map((answer) => ({
+      question: item.question,
+      answer,
+      company,
+      own: true,
+    }));
+
   // Form kinds where the AI never runs (payment/checkout and account sign-in/sign-up) and where it is strictly opt-in.
   const BLOCKED_FORM_KINDS = new Set(['checkout', 'account']);
   const GENERAL_FORM_KINDS = new Set(['questionnaire', 'general']);
@@ -1507,8 +1583,12 @@
    * today, allow: settings.aiSensitive (the kinds of sensitive question the AI may answer too; none by default),
    * formKind ('job' default; 'checkout'|'account' hard-blocked; 'questionnaire'|'general' opt-in via
    * settings.aiQuestionnaires), settings, host, page }.
+   * An item with `revise` is an answer the person is changing (lib/rework.js): { now: what its box holds, change: what
+   * they want different, asked: the part of that in their own words, mine: what they wrote themselves of `now`, again:
+   * the version they have just turned down, aim: words to write }. `mine` is their word, as an earlier answer of theirs
+   * is; `now` and `change` never are, so a claim only those make keeps its doubt.
    * Returns { answers: [{ id, value, kind, basis, warnings, evidence?: [{ quote, from: 'material' | 'posting' }] }],
-   * skipped: [{ id, reason, withheld }], calls, blocked? }.
+   * skipped: [{ id, reason, withheld, missing? }], calls, blocked? }.
    */
   async function answer(chat, input, items, { signal, onProgress = () => {} } = {}) {
     signal?.throwIfAborted();
@@ -1587,12 +1667,12 @@
       L().britishOrAmerican(job, inp.profile);
     const previous = general ? [] : relevantPrevious(ask, inp.bank || [], job.company);
     // What the AI wrote before is no proof of itself, or a claim the candidate deleted would back the same claim here.
-    const theirs = previous.filter((p) => p.own);
+    const theirs = [...previous.filter((p) => p.own), ...ask.flatMap((it) => ownPart(it, job.company))];
     const said = theirs.map((p) => p.answer).join('\n');
     const ctx = general
       ? {
-          facts: [candidate, savedAnswers, ...(eeo ? [eeo] : [])].filter(Boolean).join('\n'),
-          mine: [candidate, savedAnswers, ...(eeo ? [eeo] : [])].filter(Boolean).join('\n'),
+          facts: [candidate, savedAnswers, ...(eeo ? [eeo] : []), said].filter(Boolean).join('\n'),
+          mine: [candidate, savedAnswers, ...(eeo ? [eeo] : []), said].filter(Boolean).join('\n'),
           own: [candidate, savedAnswers].filter(Boolean).join('\n'),
           company: '',
           role: '',
@@ -1649,9 +1729,10 @@
     // when a question wants a written answer to sound like the candidate (voiceSamples).
     const voice = general ? [] : voiceSamples(ask, inp.kit);
     const essay = (it) => answerKind(it) === 'essay';
+    const revising = ask.some((it) => !!it.revise);
     const system = general
       ? generalSystemMessage(
-          { name: L().fullName(inp.profile), lang, allow: may },
+          { name: L().fullName(inp.profile), lang, allow: may, revising },
           { profile: material, savedAnswers, guidance: own.guidance, eeo: own.eeo },
         )
       : systemMessage(
@@ -1663,6 +1744,7 @@
             guidance: !!own.guidance,
             previous: previous.length > 0,
             fixing: ask.some((it) => !!it.pageError),
+            revising,
             story: L().hasStory(inp.profile),
             voice: voice.length > 0,
             relocation: ask.some(relocationTerms),
@@ -1703,11 +1785,10 @@
           { role: 'system', content: system },
           { role: 'user', content: user },
         ];
-        // Room for the quotes each answer names, and for the answer at twice its limit.
-        const budget = batch.reduce(
-          (n, it) => n + (essay(it) ? 160 + (roomFor(limits(it)) || 170) * 2 : 80 + (roomFor(limits(it)) || 25) * 2),
-          400,
-        );
+        // Room for the quotes each answer names, and for the answer at twice its limit (an answer being changed, at
+        // twice what it is now).
+        const room = (it, usual) => Math.max(roomFor(limits(it)) || usual, it.revise ? L().words(it.revise.now) : 0);
+        const budget = batch.reduce((n, it) => n + (essay(it) ? 160 + room(it, 170) * 2 : 80 + room(it, 25) * 2), 400);
         calls++;
         const r = await chat(messages, { ...how, temperature: 0.4, maxTokens: Math.min(8000, budget) });
         const replies = replyAnswers(r.json);
@@ -1767,22 +1848,24 @@
     await review(results.flatMap((r) => r.answers).filter((a) => !unsendable(a)));
     signal?.throwIfAborted();
     const rewrites = [];
+    const itemOf = (res, a) => res.batch.find((it) => String(it.id) === a.id);
     // One round of fixes for whatever failed a check.
     await Promise.all(
       results.map(async (res) => {
-        const failed = res.answers.filter((a) => !a.skip && a.errors && a.errors.length);
+        const fixes = new Map(res.answers.map((a) => [a, a.skip ? [] : toFix(a, itemOf(res, a), ctx)]));
+        const failed = res.answers.filter((a) => fixes.get(a).length);
         if (!failed.length) return;
         onProgress('fixing', { count: failed.length });
         res.messages.push(
           { role: 'assistant', content: res.reply.text || JSON.stringify(res.reply.json) },
-          { role: 'user', content: feedback(failed) },
+          { role: 'user', content: feedback(failed.map((a) => ({ id: a.id, errors: fixes.get(a) }))) },
         );
         try {
           calls++;
           const r = await chat(res.messages, { ...how, temperature: 0.3, maxTokens: 4000 });
           const replies = replyAnswers(r.json);
           for (const f of failed) {
-            const item = res.batch.find((it) => String(it.id) === f.id);
+            const item = itemOf(res, f);
             const raw = replies.get(f.id);
             const next = raw ? validate(raw, item, ctx) : null;
             // A claim the fact-check doubted that survives the rewrite stays doubted; one it never checked, unchecked.
@@ -1811,7 +1894,8 @@
     await review(changed.map(({ next }) => next));
     signal?.throwIfAborted();
     for (const { res, f, next } of rewrites) {
-      if (next.skip || next.severe < f.severe || (next.severe === f.severe && next.errors.length < f.errors.length))
+      const left = (a) => toFix(a, itemOf(res, a), ctx).length;
+      if (next.skip || next.severe < f.severe || (next.severe === f.severe && left(next) < left(f)))
         res.answers[res.answers.indexOf(f)] = next;
     }
 
@@ -1819,10 +1903,10 @@
     for (const res of results)
       for (const a of res.answers) {
         if (a.skip) {
-          skipped.push({ id: real(a.id), reason: a.reason });
+          skipped.push({ id: real(a.id), reason: a.reason, ...(a.missing ? { missing: true } : {}) });
           continue;
         }
-        const item = res.batch.find((it) => String(it.id) === a.id);
+        const item = itemOf(res, a);
         // Another employer's name, a placeholder or a short answer's guessed number: left for the person. A claim in an
         // essay no check could back goes in, said so (below): the person checks it.
         if (unsendable(a)) {

@@ -1983,10 +1983,16 @@ const reworks = globalThis.JTF.rework.create({
   api,
   store,
   sheets,
+  callFrames,
+  readTrail,
   jobFor,
+  knownTabJob,
   cvTextFor: (...args) => cvTextFor(...args),
   aiConsent,
   humanApplication,
+  pickFormKind,
+  aiAllowedForKind,
+  hostOf: (url) => hostOf(url),
 });
 
 // A copy of what you sent (lib/record.js).
