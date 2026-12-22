@@ -202,19 +202,22 @@
       ) ||
       q.match(/\beither (.+?) or (.+)$/) ||
       q.match(/\bgraduat\w* (?:in )?(.+?(?:19|20)\d{2}) or (.+?(?:19|20)\d{2})$/);
+    // Scale AI's "…my graduation date will be either Fall 2026 or Spring 2027": a June graduate's term is the spring one, as
+    // in a list of terms.
+    const term = (text) => {
+      const s = span(text);
+      return s && /\bspring\b/.test(text) && /\bgraduat/.test(q) && s[1] % 12 === 4 ? [s[0], s[1] + 1] : s;
+    };
     let range = null;
     if (m) {
       let a = span(m[1]);
-      const b = span(m[2]);
+      const b = term(m[2]);
       // "…in Winter of 2028 or Spring of 2029?": the winter before that spring, December's, as in a list's own terms.
       if (a && b && /\bwinter\b/.test(m[1]) && Math.floor(b[0] / 12) === Math.floor(a[0] / 12) + 1)
         a = [a[0] + 11, a[1] + 12];
       if (a && b) range = [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
-      // Scale AI's "…my graduation date will be either Fall 2026 or Spring 2027": a June graduate's term is the spring one,
-      // as in a list of terms.
-      if (range && /\bspring\b/.test(m[2]) && /\bgraduat/.test(q) && range[1] % 12 === 4) range[1] += 1;
     } else if ((m = q.match(/\b(before|by|after|in) (?:the )?(?:class of )?((?:[a-z]+ )?(?:19|20)\d{2})\b/))) {
-      const a = span(m[2]);
+      const a = term(m[2]);
       if (a)
         range =
           m[1] === 'after' ? [a[1] + 1, Infinity] : m[1] === 'in' ? a : [-Infinity, m[1] === 'by' ? a[1] : a[0] - 1];

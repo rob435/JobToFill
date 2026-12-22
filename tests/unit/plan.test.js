@@ -274,6 +274,11 @@ test('"Will you graduate between X and Y?" is answered from your graduation date
   // June is the end of the spring term, as it is in a list of terms.
   assert.equal(grad('I confirm that my graduation date will be either Fall 2026 or Spring 2027'), 'Yes');
   assert.equal(grad('I confirm that my graduation date will be either Spring 2026 or Fall 2026'), 'No');
+  assert.equal(grad('Will you graduate in Spring 2027?'), 'Yes');
+  assert.equal(grad('Will you graduate by Spring 2027?'), 'Yes');
+  assert.equal(grad('Will you graduate after Spring 2027?'), 'No');
+  assert.equal(grad('Will you graduate before Spring 2027?'), 'No');
+  assert.equal(grad('Are you graduating in Spring 2026?'), 'No');
   // The winter before that spring, not the one a year earlier.
   const winter = 'Are you graduating from your undergraduate program in Winter of 2026 or Spring of 2027?';
   p.education[0].endDate = '2026-06';
