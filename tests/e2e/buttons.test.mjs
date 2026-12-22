@@ -892,7 +892,7 @@ test('popup: a contact form’s page has a button that opens the application it 
     await popup.waitForSelector('#run .pill');
     assert.deepEqual(await ways(), ['Open “Apply now”']);
     // (No application here: the two job buttons wait behind “Job tools”.)
-    if (await popup.isVisible('#job-tools-toggle')) await popup.click('#job-tools-toggle');
+    await popup.click('#job-tools-toggle');
     await popup.click('#quick-apply');
     await until(
       async () => /writing to the employer/.test(await popup.textContent('#quick-status')),

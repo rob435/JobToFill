@@ -3464,6 +3464,14 @@ const named = (title, url, body = '', head = '') => {
 };
 
 test('whose job: the employer from the tab, the board or the address, without what a site puts round it', () => {
+  // The software's maker, or a graduates' board, where the employer's name goes: the Institute for Fiscal Studies on
+  // Applied, Eurazeo's form on Tally, Teneo's on Bright Network's AmberTrack.
+  const ifs = 'Summer Interns - Institute for Fiscal Studies - Applied';
+  const board = 'https://app.beapplied.com/apply/modykqbj4m';
+  assert.equal(named(ifs, board, '<h1>Summer Interns</h1>'), 'Institute for Fiscal Studies');
+  const tally = '<meta property="og:site_name" content="Tally Forms">';
+  assert.equal(named('Eurazeo - Internship - January 2027', 'https://tally.so/r/QKypW8', '', tally), '');
+  assert.equal(named('Login', 'https://brightnetwork.ambertrack.co.uk/teneo2027/createaccount.aspx'), '');
   // Lloyds' job once Workday has taken it down: the page's foot is all it says.
   const lloyds = 'https://lbg.wd3.myworkdayjobs.com/en-US/Undergraduate_careers/details/Consumer-Internship_164876';
   const foot =
@@ -3474,6 +3482,16 @@ test('whose job: the employer from the tab, the board or the address, without wh
   posting.hiringOrganization = { name: 'Graduate Group at Brevan Howard' };
   const data = `<html><head><script type="application/ld+json">${JSON.stringify(posting)}</script></head></html>`;
   assert.equal(jp.fromHtml(data, 'https://careers.brevanhoward.com/gb/en/job/JR101594').company, 'Brevan Howard');
+  for (const [said, name] of [
+    ['JAA-Jones Lang LaSalle Limited', 'Jones Lang LaSalle Limited'],
+    ['Amazon EU SARL (UK Branch) - D67', 'Amazon EU SARL'],
+    ['Rolls-Royce', 'Rolls-Royce'],
+    ['BNP-Paribas Ltd', 'BNP-Paribas Ltd'],
+  ]) {
+    posting.hiringOrganization = { name: said };
+    const page = `<html><head><script type="application/ld+json">${JSON.stringify(posting)}</script></head></html>`;
+    assert.equal(jp.fromHtml(page, 'https://jobs.example.com/job/1').company, name);
+  }
   // Each a live form of the trial, with the name its letter and its files' names were given beside it.
   const cases = [
     // "offers, offices and team"

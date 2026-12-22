@@ -2183,8 +2183,10 @@
     /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)(,? (inc|ltd|limited|llc|gmbh)\.?)?\s*$/i;
   // Atlassian's jobs on careers-americas.icims.com are "Americas (External)"'s.
   const A_REGION = /^\s*(the )?((north|latin|south) america|americas|emea|apac|amer|latam|europe|asia( pacific)?)\s*$/i;
+  // (With the sites that take applications in others' names, whatever their address says: Eurazeo's on tally.so, Teneo's
+  // on brightnetwork.ambertrack.co.uk, Augusta & Co's on grb.uk.com.)
   const NO_COMPANY =
-    /^\s*(false|true|null|undefined|unknown|none|n\/a|(the )?company( name| logo)?|(the |your )?(company|employer)|confidential|(company )?name withheld|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|powered ?by( .*)?|yello enterprise|general data protection regulation( \(gdpr\))?|gdpr|privacy( policy| notice)?|cookies?( policy)?)\s*$/i;
+    /^\s*(false|true|null|undefined|unknown|none|n\/a|(the )?company( name| logo)?|(the |your )?(company|employer)|confidential|(company )?name withheld|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|powered ?by( .*)?|yello enterprise|tally( forms)?|(be ?)?applied|bright ?network|gradcracker|grb|graduate( recruitment)? bureau( \(grb\))?|general data protection regulation( \(gdpr\))?|gdpr|privacy( policy| notice)?|cookies?( policy)?)\s*$/i;
   // Words a page's title puts round a firm's name, never one by themselves: "Internal Recruiting" (Insight Partners'
   // Ashby board), "Summer 2028 Application" (CCK Strategies' tab), "Join Our Team".
   // prettier-ignore
@@ -2247,6 +2249,10 @@
         .replace(/\s*\blogo\b\s*/gi, ' ')
         // An image's file name used as its alt text: "Marsh_48px", "acme-logo.svg".
         .replace(/[_-]?\d+px\b|\.(png|svg|jpe?g|gif|webp)\b/gi, '')
+        // A company's code in the employer's own books: "JAA-Jones Lang LaSalle Limited" (JLL's postings on Workday),
+        // "Amazon EU SARL (UK Branch) - D67".
+        .replace(/^[A-Z]{2,4}-(?=[A-Z][a-z]\S*( \S+)+ (Limited|Ltd|LLC|LLP|Inc|PLC|GmbH)\.?$)/, '')
+        .replace(/(\s*\(\w+ branch\))?\s+-\s+[A-Z]\d{1,3}\s*$/i, '')
         // A requisition number the tab's title puts last: "Hang Seng Bank (HK) (55392)".
         .replace(/\s*\(\s*[A-Z]{0,4}[-_]?\d{3,}[\w-]*\s*\)\s*$/i, '')
         .replace(/_/g, ' '),
