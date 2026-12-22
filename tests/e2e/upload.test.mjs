@@ -84,3 +84,15 @@ test('Dayforce: two uploads sharing an id, the CV in the one its label sits besi
   assert.equal(await value(page, '#first'), 'Ada');
   await page.close();
 });
+
+test('One upload for the CV and the letter together: the CV goes in, and the fill says the letter is missing', async () => {
+  const page = await h.open('combined-upload.html');
+  const summary = await h.fill(page);
+  assert.equal(await page.$eval('#docs', (el) => el.files[0]?.name), 'ada_cv.pdf');
+  assert.match(summary.notes.join(' '), /asks for your CV and cover letter in one file: only your CV is in it/);
+  // With an upload of its own for the letter there is nothing to say.
+  await page.goto(h.url('combined-upload.html?letter'));
+  const both = await h.fill(page);
+  assert.doesNotMatch(both.notes.join(' '), /in one file/);
+  await page.close();
+});

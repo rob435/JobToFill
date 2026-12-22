@@ -1748,6 +1748,8 @@
           if (field.kind === 'file') {
             uploaded = true;
             attached.add(r.type);
+            if (JTF.decide.lacksLetter(field.desc, r, uploadTypes))
+              notes.push('An upload here asks for your CV and cover letter in one file: only your CV is in it.');
           } else {
             const placed = JTF.fill.currentValue(field) || v.text;
             placedValues.set(field.el, placed);
@@ -2527,6 +2529,7 @@
           prev && !JTF.decide.humanOnly(prev.field.desc)
             ? {
                 question: U.cleanLabel(JTF.matcher.questionText(prev.field.desc), 200),
+                context: U.cleanLabel(JTF.matcher.wholeQuestion(prev.field.desc), 900),
                 // Never a date of birth, a password or a diversity answer the AI isn't answering itself.
                 answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(prev.field).slice(0, 200),
               }
@@ -3277,6 +3280,7 @@
         before && !JTF.decide.humanOnly(before.desc)
           ? {
               question: U.cleanLabel(JTF.matcher.questionText(before.desc), 200),
+              context: U.cleanLabel(JTF.matcher.wholeQuestion(before.desc), 900),
               answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(before).slice(0, 200),
             }
           : null,

@@ -87,6 +87,24 @@ test('options #personal: everyday identity fields, delivery instructions and col
   await page.close();
 });
 
+test('options #work and #eeo: driving licence, preferred internship length and marital status persist', async () => {
+  let page = await openExt('options/options.html#work');
+  await page.selectOption('select[name="job.drivingLicence"]', 'Provisional');
+  await page.fill('input[name="job.internshipLength"]', '10 weeks');
+  await page.waitForSelector('#save-state.saved');
+  await page.close();
+  page = await openExt('options/options.html#eeo');
+  assert.equal(await page.inputValue('select[name="eeo.maritalStatus"]'), '', 'never filled until you choose');
+  await page.selectOption('select[name="eeo.maritalStatus"]', 'Single');
+  await page.waitForSelector('#save-state.saved');
+  const p = await activeProfile();
+  assert.deepEqual(
+    [p.job.drivingLicence, p.job.internshipLength, p.eeo.maritalStatus],
+    ['Provisional', '10 weeks', 'Single'],
+  );
+  await page.close();
+});
+
 test('options #answers: live search filter, template chips, site scope, match mode and Learned badge', async () => {
   await h.bg(async () => {
     const { profile } = await globalThis.JTF.store.getActive();

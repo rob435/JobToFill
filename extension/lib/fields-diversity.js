@@ -8,7 +8,7 @@
   const JTF = (root.JTF = root.JTF || {});
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
-  const { namedInProfile, simple, val, withSpellings } = P;
+  const { namedInProfile, optionTexts, simple, val, withSpellings } = P;
 
   // The ways UK social-mobility questions word each answer the settings page offers.
   const SCHOOL_TYPES = {
@@ -142,6 +142,29 @@
     Asexual: ['Asexual'],
     Queer: ['Queer'],
     'Other sexual orientation': ['Other', 'I identify in another way', 'Prefer to self-describe'],
+  };
+
+  // Marital status as UK monitoring forms list it ("Married / Civil Partnership", "Co-habiting", "Never married").
+  const MARITAL = {
+    Single: ['Single', 'Never married', 'Single (never married)', 'Single / never married', 'Unmarried'],
+    Married: [
+      'Married',
+      'Married / civil partnership',
+      'Married or in a civil partnership',
+      'Married / civil partnered',
+    ],
+    'In a civil partnership': [
+      'In a civil partnership',
+      'Civil partnership',
+      'Civil partner',
+      'Civil partnered',
+      'Married / civil partnership',
+      'Married or in a civil partnership',
+    ],
+    'Living with a partner': ['Living with a partner', 'Cohabiting', 'Co-habiting', 'Living with partner', 'Partnered'],
+    Separated: ['Separated', 'Separated / divorced', 'Divorced / separated'],
+    Divorced: ['Divorced', 'Separated / divorced', 'Divorced / separated'],
+    Widowed: ['Widowed', 'Widow / widower', 'Surviving partner'],
   };
 
   // Ethnic groups and subgroups as UK (ONS 2001/2011/2021) and US (EEO) forms list them. `words` name the group
@@ -363,7 +386,20 @@
 
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
-    'eeo.gender': simple('Gender', 'eeo.gender'),
+    'eeo.gender': {
+      label: 'Gender',
+      path: 'eeo.gender',
+      get(p, ctx) {
+        const v = val(p.eeo.gender);
+        // "What is the gender you were assigned at birth?" is your gender's only when you say they are the same.
+        if (!v || !/\bat birth\b/.test(ctx.question || '')) return v;
+        const same = val(p.eeo.genderIdentitySame);
+        return /^(male|female|man|woman|prefer not|decline)/.test(U.normalize(v.text)) &&
+          (!same || same.canonical !== 'no')
+          ? v
+          : null;
+      },
+    },
     'eeo.race': { label: 'Race / ethnicity', path: 'eeo.race', get: (p) => ethnicityVal(p.eeo.race) },
     // A Hispanic / Latino ethnicity answers the separate US "Are you Hispanic or Latino?" question too.
     'eeo.hispanic': {
@@ -424,6 +460,11 @@
       path: 'eeo.religion',
       get: (p) => withSpellings(p.eeo.religion, RELIGIONS),
     },
+    'eeo.maritalStatus': {
+      label: 'Marital status',
+      path: 'eeo.maritalStatus',
+      get: (p) => withSpellings(p.eeo.maritalStatus, MARITAL),
+    },
     'eeo.neurodivergent': simple('Neurodivergent', 'eeo.neurodivergent'),
     'eeo.postcodeAt14': simple('Home postcode at age 14', 'eeo.postcodeAt14'),
     'eeo.careLeaver': simple('Been in care', 'eeo.careLeaver'),
@@ -468,7 +509,13 @@
           if (v.canonical === 'no') return val('Yes');
         }
         const unsettled = v && PARENT_LEVEL_UNSETTLED[v.canonical];
-        if (unsettled) v.avoid = (o) => unsettled(U.normalize(o.text.replace(/\([^)]*\)/g, ' ')));
+        // Markel's [Above degree level (e.g. MA) | Degree or equivalent | Below degree level]: which of the first two isn't said.
+        const higher = v?.canonical === 'yes' && optionTexts(ctx).some((t) => /^above degree\b/i.test(t));
+        if (unsettled)
+          v.avoid = (o) => {
+            const n = U.normalize(o.text.replace(/\([^)]*\)/g, ' '));
+            return unsettled(n) || (higher && !/^yes\b/.test(n));
+          };
         return v;
       },
     },
@@ -483,6 +530,22 @@
       label: 'Socio-economic background (household earner’s job at 14)',
       get(p, ctx) {
         const v = val(p.eeo.parentOccupation);
+        // CFC's [I was eligible for free school meals… | Neither parent completed a University degree | Neither of the above |
+        // Both of the above | Prefer not to say]: from what you said of each, once both are said.
+        const texts = optionTexts(ctx);
+        const at = [/\bfree school meals?\b/, /\b(neither|no|none of my) parents?\b.*\b(degree|university)\b/].map(
+          (re) => texts.findIndex((t) => re.test(t)),
+        );
+        if (at.every((i) => i >= 0) && texts.includes('neither of the above')) {
+          const said = [p.eeo.freeSchoolMeals, p.eeo.parentsDegree].map((t) => JTF.matcher.canonicalOf(t));
+          if (said.some((s) => s === 'decline')) return val('Prefer not to say');
+          if (!said.every((s) => s === 'yes' || s === 'no')) return null;
+          const [meals, first] = [said[0] === 'yes', said[1] === 'no'];
+          if (meals && first && !texts.includes('both of the above')) return null;
+          const pick =
+            meals && first ? 'both of the above' : meals ? texts[at[0]] : first ? texts[at[1]] : 'neither of the above';
+          return val(ctx.options[texts.indexOf(pick)].text, { canonical: null });
+        }
         // Bain's "Do you identify with the experience of growing up in a lower socio-economic household?": Yes for
         // a working-class background or free school meals, else No.
         const lower = /\b(lower|low income|disadvantaged)\b/.test(ctx.question || '');

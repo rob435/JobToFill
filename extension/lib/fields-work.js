@@ -12,6 +12,7 @@
     CHOICE,
     LONG_TEXT,
     availableAnswer,
+    countryVal,
     dateVal,
     listVal,
     notApplicable,
@@ -26,7 +27,16 @@
 
   // Clearance levels and their long names (UK NSV, US).
   const CLEARANCES = {
-    None: ['None', 'No clearance', 'I do not hold a clearance', 'Not applicable'],
+    None: [
+      ...[
+        'None',
+        'No clearance',
+        'I do not hold a clearance',
+        'Never held a clearance',
+        'I have never held a clearance',
+      ],
+      ...['No active clearance', 'Not applicable'],
+    ],
     BPSS: ['BPSS', 'Baseline Personnel Security Standard', 'Baseline'],
     CTC: ['CTC', 'Counter-Terrorist Check', 'Counter Terrorist Check'],
     SC: ['SC', 'Security Check', 'Security Check (SC)'],
@@ -40,7 +50,20 @@
   };
 
   const WITHOUT_SPONSOR =
-    /without (the )?(need (for|of) |requiring |needing |requirement (of|for) |any )?(an? |any )?(form of |kind of |type of )?((employer|visa|company|immigration|work) (or |and )?)*sponsor|^(please )?(confirm|is it (true|correct|the case)) (that )?you (do not|don t|will not|won t|never) (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor|^(do|will) you not (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor/;
+    /without (the )?(need (for|of) |requiring |needing |requirement (of|for) |any )?(an? |any )?((current|future|ongoing)( or (current|future|ongoing))? )?(form of |kind of |type of )?((employer|visa|company|immigration|work) (or |and )?)*sponsor|^(please )?(confirm|is it (true|correct|the case)) (that )?you (do not|don t|will not|won t|never) (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor|^(do|will) you not (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor/;
+
+  // "To be eligible for this role, you must have the right to work in the UK for the full duration… Optiver is unable to
+  // provide visa sponsorship… Please confirm that you meet this requirement?": a Yes needs a right that lasts.
+  const MUST_HAVE_RIGHT =
+    /\b(must|need to|required to) (already )?(have|hold|possess) (the |a )?(\w+ )?right to work\b.*\bconfirm\b.*\b(meet|requirement|this|have)\b/;
+
+  // Work some people won't do, asked with the clearance it needs.
+  const DEFENCE_WORK =
+    /\b(support|work on|contribute to|join)\b.{0,30}\b(defen[cs]e|military)\b.{0,30}\b(projects?|work|programmes?)\b/;
+
+  // The status you hold, not whether you may work.
+  const STATUS_HELD = /\bimmigration status\b|\bbasis of your (current )?(work )?authori[sz]ation\b/;
+  const RIGHT_STATUS = /\b(right to work|work (authori[sz]ation|eligibility)|employment eligibility) status\b/;
 
   function sponsorAware(v, p, about) {
     const canon = (t) => (JTF.matcher ? JTF.matcher.canonicalOf(t) : null);
@@ -58,10 +81,35 @@
   // A right to work today cannot establish that you will never need sponsorship.
   // An explicit question about today alone needs more detail when sponsorship may be needed later.
   function authorized(p, ctx) {
+    // Capula's "Do you hold the right to work in the UK? Please state what passport and/or visa do you hold?" in a box.
+    // …and in a list of the same.
+    if (/\b(state|which|what) (what |which )?(passport|visa)\b/.test(ctx.question || '')) {
+      const held = rightType(p, ctx);
+      if (LONG_TEXT.includes(ctx.kind)) return held;
+      if (held) return Object.assign(held, { candidates: [...held.candidates, 'Yes'] });
+    }
+    // Akuna's "What is your current immigration status/basis of your current work authorization?" [F-1 CPT | … | Family
+    // Sponsorship | No Current Work Authorization] of someone who needs a visa: never one they'd be sponsored by.
+    if (CHOICE.includes(ctx.kind) && STATUS_HELD.test(ctx.question || '') && noRightIn(p, ctx))
+      return val('No current work authorization', {
+        named:
+          /^(i have )?no (current |existing |valid )?(us |uk )?(work |employment )?(authori[sz]ation|permit|visa|status)\b/,
+        candidates: [
+          'No current work authorization',
+          'No current work authorisation',
+          'Not authorized to work',
+          'None',
+        ],
+      });
     const specific = rightsStatements(p, ctx) || elsewhere(p, ctx, 'authorized') || workStatus(p, ctx);
     if (specific) return specific;
     const v = sponsorAware(val(p.job.authorized), p, 'authorized');
     const q = ctx.question || '';
+    // Winthrop's "Please indicate your current right-to-work status" [EU Citizen | Permanent Resident | Existing Work Visa
+    // / Permit | Student / Graduate Permission | Other (please specify)] of a British citizen in the UK: "Other".
+    if (v && CHOICE.includes(ctx.kind) && RIGHT_STATUS.test(q) && rightType(p, ctx))
+      v.fallback = ['Other', 'Other (please specify)', 'None of the above'];
+    if (v && MUST_HAVE_RIGHT.test(q) && v.canonical !== 'no' && v.sponsor !== 'no') return null;
     if (!v || !WITHOUT_SPONSOR.test(q) || v.canonical === 'no') return v;
     if (!v.sponsor) return null;
     if (v.sponsor === 'no') return v;
@@ -80,7 +128,9 @@
     const words = { one: 1, two: 2, three: 3, four: 4, six: 6 };
     const none = /^(none|no notice|nil|immediate(ly)?( available)?|0|zero|n a)$/.test(t);
     const weeks = none ? 0 : m ? (words[m[1]] || parseFloat(m[1])) * { day: 1 / 7, week: 1, month: 4.345 }[m[2]] : null;
-    const extra = none ? ['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', '0'] : [];
+    const extra = none
+      ? ['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', 'ASAP', '0']
+      : [];
     return val(text, { kind: 'notice', weeks, candidates: [String(text).trim(), ...extra] });
   }
 
@@ -115,7 +165,8 @@
    * Visa words are only examples in a question about the job's own country (Bain: "…in the country of any office you
    * selected? (For example: H-1B, TN, O-1…)").
    */
-  function countriesAsked(question, options) {
+  const EXAMPLE_VISA = /\b(e g|i e|eg|ie|such as|for example|for instance|including|like)\b/;
+  function countriesAsked(question, options, jobLocation) {
     const q = question || '';
     // Countries and states first: "…in the UK? Our offices are in London and New York" is about the UK.
     const places = JTF.geo.placesNamed(q);
@@ -123,8 +174,14 @@
     const named = [...new Set((wide.length ? wide : places).map((pl) => pl.country))];
     if (named.length) return { codes: named, all: !/\bor\b/.test(q) };
     let codes = JOB_COUNTRY.test(q) ? [] : JTF.geo.visaCountries(q);
+    // "Will you require sponsorship for employment visa status (e.g. H-1B visa status)?" on a job in London: the US visa
+    // is the form's stock example.
+    const there = EXAMPLE_VISA.test(q) ? JTF.geo.countriesIn(jobLocation || '') : [];
+    if (codes.length && there.length && !codes.some((c) => there.includes(c))) return { codes: there, all: false };
     if (!codes.length) {
-      const texts = optionTexts({ options });
+      // A citizenship among the statuses to pick ("EU Citizen" on a form for a job in London) isn't where you'd work.
+      const known = JTF.geo.countriesIn(jobLocation || '').length > 0;
+      const texts = optionTexts({ options }).filter((t) => !known || !/\b(citizen|national)s?\b/.test(t));
       codes = [...new Set(texts.flatMap((t) => [...JTF.geo.countriesNamed(t), ...JTF.geo.visaCountries(t)]))];
     }
     return { codes, all: false };
@@ -153,7 +210,7 @@
    * the United States?" for a British student): the country it names, else null.
    */
   function noRightIn(p, ctx) {
-    const { codes, all } = countriesAsked(ctx.question, ctx.options);
+    const { codes, all } = countriesAsked(ctx.question, ctx.options, ctx.jobLocation);
     const asked = codes.length ? codes : jobCountries(ctx);
     if (!asked.length) return null;
     const mine = workCountries(p);
@@ -253,9 +310,20 @@
    */
   function dualNationality(p, ctx) {
     const q = ctx.question || '';
-    if (/\b(previously|formerly|ever|in the past)\b/.test(q)) return null;
-    const rows = JTF.geo.nationalities(p.personal.nationality).filter(Boolean);
+    let rows = JTF.geo.nationalities(p.personal.nationality).filter(Boolean);
     if (!rows.length) return null;
+    // Actica's "Are you, or have you ever been, a Citizen or National of any country besides the UK?", Jump's "Have you
+    // ever held a non-UK passport?": Yes for anyone of another nationality; one held before isn't in your profile.
+    const but = q.match(
+      /\b(?:besides|other than|except|apart from|outside) (?:the )?(.+)$|\bnon (uk|british|us|american)\b/,
+    );
+    const home = but && JTF.geo.nationalities(but[1] || but[2])[0];
+    if (home && rows.some((r) => r[0] !== home[0])) return val('Yes');
+    if (/\b(previously|formerly|ever|in the past)\b/.test(q)) return null;
+    if (home) rows = rows.slice(0, 1);
+    // G-Research's list of countries for "any additional passports": the others you hold, nothing without one.
+    if (CHOICE.includes(ctx.kind) && optionTexts(ctx).filter((n) => JTF.geo.findCountry(n)).length > 1)
+      return rows.length < 2 ? null : Object.assign(countryVal(rows[1][2]), { many: ctx.kind === 'checkboxes' });
     if (rows.length < 2) return val('No');
     return LONG_TEXT.includes(ctx.kind) && !/^(do|does|are|is|have)\b/.test(q)
       ? val(rows.map((r) => r[1]).join(', '))
@@ -287,6 +355,31 @@
     }
     const rights = workCountries(p);
     return rights.length && !JTF.geo.workRights(rights).has(codes[0]) ? val('No') : null;
+  }
+
+  /**
+   * "Do you have Permanent Residency in the United Kingdom?", "…the right to live and work permanently in the UK?": Yes
+   * for a citizen there (an Irish citizen in the UK too), No with no right to work there. Settled status, a green card
+   * and a visa that runs out aren't told apart in the profile: those stay with you.
+   */
+  function permanentRight(p, ctx) {
+    let { codes } = countriesAsked(ctx.question, null);
+    if (!codes.length) codes = jobCountries(ctx);
+    if (codes.length !== 1) return null;
+    const nations = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
+    if (nations.length && JTF.geo.workRights(nations).has(codes[0])) return val('Yes');
+    return noRightIn(p, ctx) ? val('No') : null;
+  }
+
+  /**
+   * "Visa / Permit details", "If your eligibility … is based on a visa, state the type of visa and expiration date":
+   * "British citizen (no visa needed)" for a citizen there, "N/A" for a question that only wants a visa's, and "N/A" too
+   * for someone with no right to work there yet. A visa you hold isn't in the profile: its details are yours.
+   */
+  function visaDetails(p, ctx) {
+    const citizen = rightType(p, ctx);
+    if (!citizen && !visaHeld(p, { ...ctx, options: null })) return null;
+    return (!/\bif\b/.test(ctx.question || '') && citizen) || otherwiseVal(ctx) || val('N/A');
   }
 
   /** Is your address in any of `places`? true, false, or null when it can't tell (a town that isn't listed). */
@@ -337,7 +430,10 @@
     const canon = (t) => (JTF.matcher ? JTF.matcher.canonicalOf(t) : null);
     const places = placesAsked(ctx);
     const cities = places.filter((place) => place.type === 'metro');
-    if (/\b(designated|specified|listed) office location\b/.test(ctx.question || '') && cities.length !== 1)
+    if (
+      /\b(designated|specified|listed) office location\b|\battendance at the office\b/.test(ctx.question || '') &&
+      cities.length !== 1
+    )
       return null;
     if (/\banchor days\b/.test(ctx.question || '') && !cities.length) return null;
     const here = livesIn(p, cities.length ? cities : places);
@@ -367,6 +463,9 @@
     const q = ctx.question || '';
     const cities = placesAsked(ctx).filter((place) => place.type === 'metro');
     const local = cities.length ? livesIn(p, cities) : null;
+    // Graphcore's "Would you need to relocate to work regularly from this office?" goes by where you live.
+    if (/^(would|will|do) you (need|have) to relocate\b/.test(q))
+      return local == null ? null : val(local ? 'No' : 'Yes');
     const combined =
       /\b(based|located|living|live|reside)\b.*\bor\b.*\brelocat|\brelocat\w* or commute\b|\brelocation assistance\b.*\bable to work\b/.test(
         q,
@@ -395,9 +494,10 @@
     'Job posting',
     'Job advert',
   ];
-  // A job site is never the university's or the employer's own board ("School job board", "Acme Website").
+  // A job site is never the university's or the employer's own board ("School job board", "Acme Website"), nor one for
+  // another trade (Binance's "Blockchain specialised job board (Including Discord)").
   const NOT_A_JOB_SITE =
-    /\b(school|campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global)\b/;
+    /\b(school|(?<!\bnon )campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|alumni|diversity|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global|speciali[sz]ed)\b/;
   const SOURCE_KINDS = [
     [
       /\b(trackr|bright ?network|gradcracker|rate ?my ?(placement|apprenticeship)|targetjobs|target ?connect|prospects|milkround|handshake|indeed|glassdoor|monster|reed|totaljobs|efinancialcareers|otta|welcome to the jungle|wellfound|angel ?list|simply ?hired|zip ?recruiter|built ?in|the student room|gradireland|jobteaser|unitemps|careerjet|job ?board|job ?site)\b/,
@@ -440,6 +540,69 @@
     ],
     [/\b(company|careers?) (website|site|page)\b/, ['Company website', 'Careers website', 'Careers page', 'Website']],
   ];
+
+  const monthsOf = (d) => d.year * 12 + (d.month || 6) - 1;
+
+  /** The month (as a count) a full-time spell of five months or more starts in ("from 1 July 2027 to 1 July 2028"). */
+  function longPlacement(question) {
+    const m = (question || '').match(/\bfrom (.+?) (?:to|until|till|through) (.+?(?:19|20)\d{2})\b/);
+    const from = m && JTF.matcher.optionSpan(/\b(19|20)\d{2}\b/.test(m[1]) ? m[1] : `${m[1]} ${m[2].slice(-4)}`);
+    const to = m && JTF.matcher.optionSpan(m[2]);
+    return from && to && to[1] - from[0] >= 5 ? from[0] : 0;
+  }
+
+  /** Do all your studies end by a month (counted as above)? False when one says no end. */
+  function studiesOver(p, by) {
+    const ends = (p.education || []).filter((e) => !U.isBlank(e.school)).map((e) => U.parseDate(e.endDate));
+    return ends.length > 0 && ends.every((d) => d && monthsOf(d) <= by);
+  }
+
+  /**
+   * "Will you be available for a full-time role immediately post-internship?": Yes once your studies are over by the
+   * date you can start, No when they go on for six months after it; else, or with further study in mind, yours.
+   */
+  function afterInternship(p) {
+    const start = U.parseDate(p.job.startDate);
+    if (!start || !start.month || /^(considering|committed)/i.test(p.job.furtherEducation || '')) return null;
+    if (studiesOver(p, monthsOf(start) + 1)) return val('Yes');
+    const ends = (p.education || []).map((e) => U.parseDate(e.endDate)).filter(Boolean);
+    return ends.some((d) => monthsOf(d) >= monthsOf(start) + 6) ? val('No') : null;
+  }
+
+  /** "3 months" for a list of lengths, 3 for "For how many months could you join?", Yes for "a 6 or 12 month internship". */
+  function internshipLength(p, ctx) {
+    const said = String(p.job.internshipLength || '').trim();
+    const m = U.normalize(said).match(/\b(\d+(?: \d)?) ?(weeks?|months?|years?)\b/);
+    if (!m) return val(said);
+    const unit = m[2].replace(/s$/, '');
+    const months = unit === 'year' ? +m[1] * 12 : unit === 'month' ? +m[1] : +m[1] / 4.35;
+    const q = ctx.question || '';
+    const either = q.match(/\b(\d+) or (\d+) month\b/);
+    if (either) return [either[1], either[2]].some((n) => Math.abs(+n - months) < 0.5) ? val('Yes') : null;
+    if (/^(for )?how many months\b/.test(q)) return val(String(Math.round(months)), { kind: 'number', number: months });
+    if (/^(for )?how many weeks\b/.test(q)) {
+      const weeks = Math.round(unit === 'week' ? +m[1] : months * 4.35);
+      return val(String(weeks), { kind: 'number', number: weeks });
+    }
+    return val(said, { candidates: [said, `${m[1]} ${unit}${+m[1] === 1 ? '' : 's'}`, `${m[1]}-${unit}`] });
+  }
+
+  // OCU's "Do you have a valid UK driving licence or do you plan on obtaining one before you start?", Curtins' "…or are
+  // you working towards obtaining one?" [Yes | Currently learning | No].
+  const LEARNER = /\b(learning|learner|provisional|working towards|taking lessons)\b/;
+  const LICENCE_PLAN = /\bor\b.{0,20}\b(plan|planning|intend|willing|expect|able)\b/;
+
+  /** From "Full", "Provisional" or "No": a plan to get one, or a car to go with it, is yours to say. */
+  function drivingLicence(p, ctx) {
+    const have = U.normalize(p.job.drivingLicence);
+    if (!have) return null;
+    const q = ctx.question || '';
+    const learner = optionTexts(ctx).some((n) => LEARNER.test(n));
+    if (have === 'full') return /\b(vehicle|car|transport)\b/.test(q) ? null : val('Yes');
+    if (have !== 'provisional') return LICENCE_PLAN.test(q) ? null : val('No');
+    if (learner) return val('Provisional', { named: LEARNER, canonical: null });
+    return val(LICENCE_PLAN.test(q) || LEARNER.test(q) ? 'Yes' : 'No');
+  }
 
   // One test for both the referral question and its follow-up. A blank source proves neither.
   const REFERRED = /\b(referr\w*|refer|employee|friend|colleague|relative|family)\b/;
@@ -531,6 +694,36 @@
     );
   }
 
+  const OVER_18 =
+    /\b(at least|over|above|reached|older than) (the age of )?(18|eighteen)\b|\b(18|eighteen) (years )?(old |of age )?(or|and) (over|above|older)\b/;
+
+  /**
+   * "Are you over 18?", and "Are you under 18?" the other way round. Atlas SP's "If you are under the age of 18, please
+   * state your age" asks nothing of anyone older; "Will you be 18 or over by April 2027?" of someone who isn't yet is
+   * their birthday's to say. Accenture's "For individuals under the age of 18, we have to confirm that they are legally
+   * entitled to work. Are you at least 18 years of age?" asks the second.
+   */
+  function over18(p, ctx) {
+    const v = val(p.job.over18);
+    const q = ctx.question || '';
+    if (!v || (v.canonical !== 'yes' && v.canonical !== 'no')) return v;
+    if (/^if you (are|re) (under|below|not)\b/.test(q)) return null;
+    // "Are you of required legal drinking age?": 21 in the US, by your date of birth; 18 here.
+    if (/\bdrinking age\b/.test(q)) {
+      const there = jobCountries(ctx);
+      if (there.length !== 1) return null;
+      if (there[0] !== 'US' || v.canonical === 'no') return v;
+      const born = U.parseDate(p.personal.dob);
+      const now = ctx.today || new Date();
+      if (!born || !born.month) return null;
+      const months = (now.getFullYear() - born.year) * 12 + now.getMonth() + 1 - born.month;
+      return months === 252 ? null : val(months > 252 ? 'Yes' : 'No');
+    }
+    if (!OVER_18.test(q) && /\b(under|below|younger than|less than) (the age of )?(18|eighteen)\b/.test(q))
+      return val(v.canonical === 'yes' ? 'No' : 'Yes');
+    return v.canonical === 'no' && /\bwill you\b/.test(q) ? null : v;
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
     // "Are you a US citizen (or lawful permanent resident)?": yes from your nationality; no when the
@@ -551,7 +744,12 @@
           const mineCodes = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
           if (there.some((c) => mineCodes.includes(c))) return val('Yes');
         }
-        return /permanent resident|green card|asylee|refugee|resident/.test(q) ? null : val('No');
+        if (!/permanent resident|green card|asylee|refugee|resident/.test(q)) return val('No');
+        // Solomon Partners' "Are you a US citizen or primary resident?": No too for someone who lives elsewhere and has no
+        // right to work there.
+        const where = noRightIn(p, ctx);
+        const home = JTF.geo.findCountry(p.address.country);
+        return where && home && home[0] !== where.code ? val('No') : null;
       },
     },
     // Both carry whether you need sponsorship, for options like "Yes, will require sponsorship".
@@ -571,6 +769,18 @@
         sponsorAware(val(p.job.sponsorship), p, 'sponsorship'),
     },
     'job.visa': { label: 'Holds a visa (yes/no)', get: visaHeld },
+    'job.permanentRight': { label: 'Can stay permanently', get: permanentRight, derived: true },
+    'job.visaDetails': { label: 'Visa details', get: visaDetails, derived: true },
+    'job.workCountries': {
+      label: 'Countries with the right to work',
+      path: 'job.workCountries',
+      get: (p) =>
+        listVal(
+          workCountries(p)
+            .map((code) => JTF.geo.findCountry(code)[2])
+            .join(', '),
+        ),
+    },
     'job.rightType': { label: 'Type of right to work', get: rightType, derived: true },
     'personal.dualNationality': { label: 'Dual nationality (yes/no)', get: dualNationality, derived: true },
     // "Are you located in London?" / "Are you based in the UK?": from your address (Glasgow is in the UK, not London).
@@ -597,6 +807,20 @@
             !cities.some((city) => city.country === place.country && (!place.region || city.region === place.region)),
         );
         const near = livesIn(p, destinations, true);
+        // "Are you able to commute into our Rowayton, CT and/or New York, NY offices?" of someone who would move there:
+        // Yes. "Do you live within commuting distance…?" goes by where you live now.
+        // Nor "Are you located in the tri-state area and able to commute into the NYC office 2x a week?" (Ro), which asks both.
+        const moving =
+          near !== true &&
+          !/\b(are|do) you (currently |already )?(located|living|live|based|reside|residing)\b/.test(
+            ctx.question || '',
+          ) &&
+          JTF.matcher.canonicalOf(p.job.relocate) === 'yes' &&
+          (destinations.length || /\b(our|the) (office|hq|headquarters|site)\b/.test(ctx.question || '')) &&
+          /\b(able|willing|happy|prepared) to commute\b|\bcomfortable (with )?(commuting|(the|this|a) commute)\b/.test(
+            ctx.question || '',
+          );
+        if (moving) return val('Yes');
         return near == null ? null : val(near ? 'Yes' : 'No');
       },
     },
@@ -606,10 +830,27 @@
       path: 'job.onsite',
       get: (p, ctx) => workPattern(p, ctx, p.job.onsite),
     },
+    'job.afterInternship': {
+      label: 'Free for full-time work after the internship',
+      get: afterInternship,
+      derived: true,
+    },
+    'job.internshipLength': {
+      label: 'Preferred internship length',
+      path: 'job.internshipLength',
+      get: internshipLength,
+    },
+    'job.drivingLicence': { label: 'Driving licence', path: 'job.drivingLicence', get: drivingLicence },
     'job.adjustments': simple('Adjustments needed in the recruitment process', 'job.adjustments'),
     'job.relocate': { label: 'Willing to relocate', path: 'job.relocate', get: relocation },
-    'job.over18': simple('Over 18', 'job.over18'),
-    'job.salary': simple('Salary expectation', 'job.salary', numberVal),
+    'job.over18': { label: 'Over 18', path: 'job.over18', get: over18 },
+    'job.salary': {
+      label: 'Salary expectation',
+      path: 'job.salary',
+      // The second box of a range, "to": the top of yours ("£30,000 – £35,000").
+      get: (p, ctx) =>
+        numberVal((ctx.part === 'to' && String(p.job.salary || '').split(/\s*(?:[-–—]|\bto\b)\s*/)[1]) || p.job.salary),
+    },
     'job.tradingInternship': {
       label: 'Internship at a proprietary trading firm',
       get: tradingInternship,
@@ -628,7 +869,19 @@
         return val(`Notice period: ${period}. Non-compete: ${restriction}`);
       },
     },
-    'job.noticePeriod': simple('Notice period', 'job.noticePeriod', noticeVal),
+    'job.noticePeriod': {
+      label: 'Notice period',
+      path: 'job.noticePeriod',
+      // Octopus' "When would you be available to start in this position? Or what's the length of your notice period?": the
+      // date answers both, when you gave one.
+      get: (p, ctx) =>
+        // …and Actica's "What is your Availability and/or Notice Period?".
+        (/^when (would|will|are|can|could) you\b.{0,25}\b(start|begin|join)\b|^(what is )?(your )?availability\b/.test(
+          ctx.question || '',
+        ) &&
+          dateVal(p.job.startDate, ctx.part)) ||
+        noticeVal(p.job.noticePeriod),
+    },
     'job.nonCompete': {
       label: 'Non-compete / notice period',
       path: 'job.nonCompete',
@@ -648,11 +901,38 @@
       path: 'job.locations',
       get(p, ctx) {
         let v = listVal(p.job.locations);
-        // Ashton Fire's "Please indicate your first / second choice office location": that one of yours, or nothing.
-        const nth = ['first', 'second', 'third', 'fourth'].findIndex((w, i) =>
-          new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference)\\b`).test(ctx.question || ''),
+        const at = (item) => JTF.geo.placesNamed(item).filter((pl) => pl.type === 'metro');
+        const same = (a, b) => a.some((x) => b.some((y) => x.country === y.country && x.metro === y.metro));
+        // Squarepoint's "Preferred Squarepoint Office Location (London only)" over every office: London, where you'd take it.
+        const only = /\bonly$/.test(ctx.question || '') ? at(ctx.question) : [];
+        // OCU's "In addition to the location of this role are there any other locations you would consider working in?".
+        // …and Jump's "Other than the location posted for this role, please indicate which other locations…".
+        const besides =
+          /\b(in addition to|other than) the location (of|posted for|listed for) (this|the) (role|job|position)\b/.test(
+            ctx.question || '',
+          )
+            ? at(ctx.jobLocation || '')
+            : [];
+        if (v && (only.length || besides.length))
+          v = listVal(
+            v.items.filter((item) => (only.length ? same(at(item), only) : !same(at(item), besides))).join(', '),
+          );
+        // Ashton Fire's "Please indicate your first / second choice office location": that one of yours, or nothing. A
+        // "Primary Location of Interest" or "your top location preference" is your first.
+        const top = /\b(primary|top) (location|office|choice|preference)\b/.test(ctx.question || '');
+        const ranked = ['first', 'second', 'third', 'fourth'].findIndex((w, i) =>
+          new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference|preferred)\\b`).test(ctx.question || ''),
         );
+        const nth = ranked < 0 && top ? 0 : ranked;
         if (v && nth >= 0) v = v.items[nth] ? listVal(v.items[nth]) : null;
+        // Qube's "Are you open to considering other locations?" after your first and second: not your first again.
+        else if (
+          v &&
+          v.items.length > 1 &&
+          ctx.part !== 'otherLocations' &&
+          /\bopen to considering other locations\b/.test(ctx.question || '')
+        )
+          v = listVal(v.items.slice(1).join(', '));
         if (v && ctx.part === 'otherLocations') {
           if (!ctx.previousLocation) return null;
           const selected = [{ text: ctx.previousLocation }];
@@ -663,6 +943,7 @@
         // city of yours (its own nation only: never "Scotland" for London).
         if (v && CHOICE.includes(ctx.kind)) {
           const limit = (ctx.question || '').match(/\b(?:up to|at most|maximum of) (\d+|one|two|three|four|five)\b/);
+          v.places = true;
           if (limit) v.maxChoices = { one: 1, two: 2, three: 3, four: 4, five: 5 }[limit[1]] || +limit[1];
           const places = v.items.flatMap((item) => JTF.geo.placesNamed(item)).filter((pl) => pl.type === 'metro');
           const nations = /^(England|Scotland|Wales|Northern Ireland)$/;
@@ -711,10 +992,19 @@
       path: 'job.clearanceEligible',
       get(p, ctx) {
         const q = (ctx && ctx.question) || '';
+        if (DEFENCE_WORK.test(q)) return null;
         // A US clearance takes US citizenship: "Do you presently hold an active U.S. security clearance, or are you
         // eligible to obtain one?" is No for a British student.
         const nations = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
-        if (US_CLEARANCE.test(q) && nations.length && !nations.includes('US')) return val('No');
+        // General Matter's bare "Clearance Eligibility" on a job in the United States: theirs too.
+        const there = jobCountries(ctx);
+        const theirs =
+          US_CLEARANCE.test(q) ||
+          (there.length === 1 &&
+            there[0] === 'US' &&
+            !/\b(sc|dv|ctc|bpss|developed vetting)\b/.test(q) &&
+            countriesAsked(q, null).codes.every((c) => c === 'US'));
+        if (theirs && nations.length && !nations.includes('US')) return val('No');
         // Holding one already answers "Do you hold, or are you willing to obtain, SC clearance?".
         const held = String(p.job.clearance || '').trim();
         const holds = !!held && !/^(none|no|n\/?a|not applicable|nil)$/i.test(held);
@@ -744,7 +1034,16 @@
           .filter((x) => x.d && months(x.d) >= nowM)
           .sort((a, b) => months(b.d) - months(a.d));
         const start = U.parseDate(p.job.startDate);
-        const raw = ends.length && !(start && months(start) >= months(ends[0].d)) ? ends[0].raw : p.job.startDate;
+        const later = ends.length && !(start && months(start) >= months(ends[0].d));
+        // On an internship's form (Squarepoint, Cloudflare) the date you gave is the internship's: the job after it starts
+        // later, when is yours to say. Unless it asks for the time you graduate ("…upon graduation, what is your earliest
+        // available start date?").
+        const done = /\b(upon|after|following|once you) graduat|\bcompleted with your (schooling|studies)\b/.test(
+          ctx.question || '',
+        );
+        if (!later && !done && /\bintern(ship)?s?\b/.test(`${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`))
+          return null;
+        const raw = later ? ends[0].raw : p.job.startDate;
         return dateVal(raw, ctx.part, 9);
       },
     },
@@ -765,6 +1064,10 @@
       path: 'job.startDate',
       get(p, ctx) {
         const answer = availableAnswer(p.job.startDate, ctx.question, ctx.today);
+        // A year of full-time work from July 2027 is open to someone whose studies end by then; for anyone else it depends
+        // on whether their course has a placement year.
+        if (answer?.canonical === 'yes' && longPlacement(ctx.question) && !studiesOver(p, longPlacement(ctx.question)))
+          return null;
         if (answer) return answer;
         // Never offer a raw date against a binary Yes/No question when no specific date was asked about.
         if (CHOICE.includes(ctx.kind) && P.hasYesNoOptions({ options: ctx.options })) return null;
@@ -800,7 +1103,9 @@
               const board = /\b(job|jobs) board\s*\(/i.test(o.text);
               if (
                 board &&
-                !/[,/;&]|\b(and|or|such as|e g|etc|other|others|please specify)\b/.test(qualifier.toLowerCase()) &&
+                !/[,/;&]|\b(and|or|such as|e g|etc|other|others|including|incl|please specify)\b/.test(
+                  qualifier.toLowerCase(),
+                ) &&
                 !/^e g\b/.test(label) &&
                 label.replace(/ /g, '') !== words.join('')
               )
@@ -865,11 +1170,13 @@
         if (referred(p) !== false) return null;
         return (
           otherwiseVal(ctx) ||
-          (/^(were|have) you (been )?referred\b.*\bif (yes|so)\b/.test(ctx.question || '') ? val('No') : null)
+          (/^((were|have) you (been )?referred|did .{0,60} refer you)\b.*\bif (yes|so)\b/.test(ctx.question || '')
+            ? val('No')
+            : null)
         );
       },
     },
   });
 
-  Object.assign(P, { WITHOUT_SPONSOR, countriesAsked, workCountries });
+  Object.assign(P, { DEFENCE_WORK, MUST_HAVE_RIGHT, WITHOUT_SPONSOR, countriesAsked, referred, workCountries });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

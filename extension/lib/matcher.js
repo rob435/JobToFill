@@ -51,7 +51,7 @@
     /\b(degree|universit\w*|higher education|occupation|earner|aged? 14|government|official|politically|employed|work(s|ing)? (at|for)|carer|caring|free school meals)\b/;
   const TEXT_KINDS = new Set(['text', 'textarea']);
   const NEVER_YES_NO =
-    /^(name\.|edu\.(school|degree|field|gpa|classification|location|country)|exp\.(company|title|location|country)|address\.|location$|email$|phone|links\.|nationality$|pronouns$|account\.|job\.current(Company|Title)$)/;
+    /^(name\.(?!hasPreferred)|edu\.(school|degree|field|gpa|classification|location|country)|exp\.(company|title|location|country)|address\.|location$|email$|phone|links\.|nationality$|pronouns$|account\.|job\.current(Company|Title)$)/;
   // "Are you related to anyone working here? If yes, list their name": a yes/no question, whatever the box.
   // "Could you please provide your degree classification?" is a request, not a yes/no question.
   const YES_NO_QUESTION =
@@ -73,9 +73,10 @@
   // "…please specify here or write N/A if you selected another answer": N/A unless the list above is on "Other".
   const NA_UNLESS_OTHER =
     /\b(write|enter|type|put|input) (n a|na|none|not applicable)\b.*\bif (you (have )?(selected|chose|picked|answered|gave) )?(another|a different|any other) (answer|option|response)\b|\bif (you (have )?(selected|chose|picked|answered|gave) )?(another|a different) (answer|option|response)\b.*\b(write|enter|type|put|input) (n a|na|none|not applicable)\b/;
-  // A bare "Please specify" / "If other, please tell us where": the box for the answer a list above didn't have.
+  // A bare "Please specify" / "If other, please tell us where": the box for the answer a list above didn't have. "Please
+  // explain your interest in New York." and "Please state which subject you are currently studying" ask on their own.
   const SPECIFY =
-    /^(please )?(specify|explain|state)\b|^(if )?other\b|\bselected other\b|^(please )?(tell us|let us know) (where|which|more)\b/;
+    /^(please )?(specify|explain|state)( \w+){0,3}$|^(please )?(specify|explain|state)\b.*\b(other|above|below|here|not listed|selected|answer)\b|^(if )?other\b|\bselected other\b|^(please )?(tell us|let us know) (where|which|more)\b/;
   const EMAIL_TYPES = new Set(['email', 'email.school', 'email.alternate', 'email.confirm', 'account.username']);
   // Field types a lone checkbox can answer: "I am authorized to work in the US", "I have read the
   // privacy notice", or one option of a checklist ("London" under "Which offices…?").
@@ -85,10 +86,12 @@
     'job.relocate',
     'job.over18',
     'exp.current',
+    'edu.enrolled', // BlockTech's "Still Student?"
     'consent',
     'optIn',
     'billing.sameAsShipping',
     'name.hasPreferred',
+    'edu.completed', // Dayforce's "Not Completed", of one degree
     'edu.end', // "I confirm that I will graduate in 2027": ticked only when your date says so
     'job.locations',
     'skills',
@@ -124,14 +127,18 @@
       all.some((t) => NOTE_LINE.test(norm(t)) || INSTRUCTION.test(norm(t)));
     if (all.length < 2 || (raw.split(/\s+/).length < 20 && !hasAskAndNote)) return '';
     // An instruction or "Please note…" disclaimer after the question is not what it asks.
-    const said = all.filter((t) => !INSTRUCTION.test(norm(t)) && !NOTE_LINE.test(norm(t)));
+    // Nor Squarepoint's "(Optional Question)" at its end.
+    const said = all.filter((t) => !INSTRUCTION.test(norm(t)) && !NOTE_LINE.test(norm(t)) && !bracketed(t.trim()));
     const sentences = said.length ? said : all;
     // A statement to agree to that ends it is what it asks ("…What do we mean by disability? The Equality Act 2010
     // describes… I have read and understood").
     const end = norm(sentences[sentences.length - 1]);
     if (ACK_LINE.test(end)) return end;
     const asks = sentences.filter((t) => /\?\s*\*?$/.test(t.trim()));
-    return norm(asks.length ? asks[asks.length - 1] : sentences[sentences.length - 1]);
+    // Pinterest's "Please select your country of residence from the list below. Pinterest typically requires…": with no
+    // question mark, the sentence that asks for something, not the last one explaining it.
+    const told = asks.length ? asks : sentences.filter((t) => ASKED_FOR.test(norm(t)));
+    return norm((told.length ? told : sentences).at(-1));
   }
 
   // What to do with a list, not what it asks: "If yours is not listed, select other", "Select all that apply". Nor
@@ -150,6 +157,9 @@
   // "Please confirm whether…", "Tell us about a time…".
   const INDIRECT_ASK =
     /\b(need|like|want|wish) to know (if|whether|your|the|what|which|how)\b|^(please )?(confirm|indicate|tell us|let us know|state|specify|select|choose|provide|enter|describe|explain|outline|list|give|answer)\b/;
+  // Lloyds' "Please select yes if that is the case and we will get in touch." says how to answer; it asks nothing.
+  const ASKED_FOR =
+    /^(please )?(indicate|tell us|let us know|state|specify|select|choose|provide|enter)\b(?! (yes|no|y|n)\b)/;
   const WH_ASK = /^(what|which|when|where|who|whom|whose|how|why)\b/;
   // A follow-up on the answer, after the question on its line: "If yes, please give details."
   const CONDITIONAL =
@@ -212,13 +222,35 @@
     return { question: all[at], help: all.filter((t, i) => i !== at).join(' ') };
   }
 
+  /**
+   * The Yes/No question a field's note puts when its label puts none ("Employment eligibility status", then "Will you
+   * require the firm's sponsorship to obtain, maintain, or extend your employment authorization…?"), else ''.
+   */
+  function asksInNote(label, note) {
+    const own = String(label || '').trim();
+    if (/\?/.test(own) || lineAsks(own) || ACK_LINE.test(norm(own))) return '';
+    return (
+      String(note || '')
+        .split(SENTENCE_END)
+        .map((t) => t.trim())
+        .find((t) => /\?["'”’)\]]*$/.test(t) && YES_NO_QUESTION.test(norm(t))) || ''
+    );
+  }
+
+  // Thackray Williams' "4. What is your name (first and last name)", "Q12: Do you…": the number says nothing. Never the
+  // number of an entry ("2. Employer").
+  const QUESTION_NUMBER =
+    /^\s*(?:q(?:uestion)?\.?\s*)?\d{1,2}\s*[.):]\s+(?=(?:what|which|who|when|where|why|how|please|do|does|did|are|is|have|has|will|would|can|could|if)\b)/i;
+
   function signalTexts(desc) {
     const out = [];
     const s = desc.signals || {};
     for (const key of Object.keys(WEIGHTS)) {
       if (!s[key]) continue;
       // "Mobile Number (+CountryCode)", "(country code + number)": that plus is a word.
-      const full = String(s[key]).replace(/\+\s*(?=country|((phone|mobile) )?number)/gi, ' plus ');
+      const full = String(s[key])
+        .replace(QUESTION_NUMBER, '')
+        .replace(/\+\s*(?=country|((phone|mobile) )?number)/gi, ' plus ');
       const raw = full.slice(0, 300);
       let text = norm(raw);
       const m = text.match(EXAMPLES);
@@ -235,9 +267,17 @@
   // Answers never asked in the preamble of a paragraph: a name, an employer, a school, a list of skills.
   const PREAMBLE_NEVER = (type) => SHORT_VALUE.test(type) || type === 'skills' || type === 'languages';
 
+  // Harrison Street's "Are you in your penultimate or final year of university?" over one box, "Yes": a choice of one.
+  const asksYes = (desc) =>
+    desc.kind === 'checkbox' &&
+    (desc.options || []).length === 1 &&
+    /^yes$/i.test(String(desc.options[0].text).trim()) &&
+    /^(are|is|do|does|did|have|has|will|would|can|could) /.test(norm(questionText(desc)));
+
   function kindAllowed(rule, desc) {
-    if (desc.kind === 'checkbox') return CHECKBOX_TYPES.has(rule.type);
     const kinds = rule.kinds || F().KINDS.DEFAULT_KINDS;
+    if (desc.kind === 'checkbox')
+      return CHECKBOX_TYPES.has(rule.type) || (asksYes(desc) && !!rule.kinds && kinds.includes('radio'));
     if (!kinds.includes(desc.kind)) return false;
     if (desc.kind === 'email' && !EMAIL_TYPES.has(rule.type)) return false;
     return true;
@@ -288,6 +328,8 @@
     `^(?:select|choose|change|switch) (?:the |your )?(?:display |site |page )?language\\b|^${LANGUAGE_NAME} (?:uk|us|gb|united kingdom|united states|international)(?: ${LANGUAGE_NAME}(?: (?:uk|us|gb|united kingdom|united states|international))?)?$`,
   );
 
+  // A site's own country picker, named by the country it stands on: Stripe's footer "United States. Choose your country".
+  const COUNTRY_PICKER = /^(.{2,40}) (choose|select|change) your (country|region)( or (country|region))?$/;
   // Teamtailor's "Already working at Isio? Let’s recruit together and find your next colleague." under the form: the
   // colleagues' own sign-in ("Email address without domain").
   const EMPLOYEE_CORNER = /^already (working|work) (at|for|with)\b/;
@@ -318,7 +360,92 @@
   const COMMERCE_TRAP =
     /\b(qty|quantity|item count|number of (items|tickets|guests)|tip amount|gratuity|donation (amount|frequency)|custom amount)\b|^other amount$|\b(order|tracking|invoice|receipt|booking|reservation|confirmation|ticket|case|claim|membership|loyalty|sku|serial|part) (number|no|id|code)\b/;
   const CHROME_TRAP =
-    /^(sort by|filter by|filter results|items per page|per page|results per page|(select |choose |change )?currency|(select a |choose a |change )?(display )?theme|appearance|color mode|dark mode|show passwords?|hide passwords?|main menu|page tools|navigation)\b/;
+    /^((dropdown to )?sort (jobs |results )?by|filter by|filter results|items per page|per page|results per page|(select |choose |change )?currency|(select a |choose a |change )?(display )?theme|appearance|color mode|dark mode|show passwords?|hide passwords?|main menu|page tools|navigation)\b/;
+
+  // What the sign-up under a job advert sends you ("Sign up for job alerts" over Categories, Employment Type, Locations),
+  // Exxon's "Select how often (in days) to receive an alert": yours to choose, and no part of the application.
+  const JOB_ALERTS = /^((sign ?up|subscribe|register) (for|to) )?((receive|get|create|set up) )?(an? )?job alerts?$/;
+  // The heading of a form beside the application that signs you up for something else, or sends a friend: Laing
+  // O'Rourke's "Job Alerts" and "Refer a Friend", Dornan's "Join Our Talent Network!", Brevan Howard's "Get notified for
+  // similar jobs", AQR's "Get Notified of Open Positions!", Binnies' "Sign up to our newsletter".
+  const SIGN_UP_HEADING =
+    /\b(job|vacancy|career) alerts?\b|^get notified\b|^(join|sign up (to|for)|register (for|with)) .{0,30}\btalent (network|community|pool)\b|^(our )?talent (network|community|pool)$|^refer a friend\b|\b(newsletters?|mailing list)\b/;
+  // …or what it says under it: Clearsight's "Industry insights to your inbox — Subscribe to our newsletters for…",
+  // Semgrep's "Stay up to date — Subscribe to our newsletter", "…we will send you a referral link for this job".
+  const SIGN_UP_HELP =
+    /^(sign up|subscribe|join our)\b.{0,60}\b(alerts?|newsletters?|mailing list|e ?mails? when|talent (network|community|pool))\b|\bsend you a referral link\b/;
+  // An address asked for on its own, for a firm's marketing (Engineering Power Solutions' "Enter Your Work Email" over
+  // "Subscribe >"): an application's e-mail box never comes alone, nor wants your work address.
+  const LONE_WORK_EMAIL = /^(enter )?(your )?(work|business|company|corporate) e ?mail( address)?$/;
+  // What stands beside the keywords in a job search: Leonardo's "Enter Location", Slaughter and May's "Postcode" and
+  // "Distance", Balfour Beatty's "Choose a career area" and "Enter your town/city", RSM's "Job level" and "Country".
+  const SEARCH_BESIDE =
+    /^(select |choose |enter |any |all )?(an? |your |the )?(job |career |employment |work |contract |experience |business )?(areas?|categor(y|ies)|levels?|types?|locations?|countr(y|ies)|regions?|town|city|town city|town or city|post ?code|zip( code)?|distance|radius|teams?|departments?|disciplines?|sectors?|functions?|divisions?|offices?|salary|experience|programmes?)$/;
+  // Arctic Lake's "Security Check * 2 × 4 =": a sum that keeps robots out, yours to do.
+  const SUM_CHECK =
+    /^(security|anti ?spam|spam|captcha) (check|question|sum)( \d+)*$|^what (is|s) \d+ (plus |minus |times |x )?\d+$/;
+  // Languages as they call themselves, for a language picker's list ("English | 日本語", "Afrikaans | azərbaycan | …").
+  const ENDONYM =
+    /^(english|afrikaans|bahasa .+|bosanski|catala|cestina|cymraeg|dansk|deutsch|eesti|espanol|euskara|filipino|francais|gaeilge|galego|hrvatski|islenska|italiano|latviesu|lietuviu|magyar|melayu|nederlands|norsk( .+)?|polski|portugues( .+)?|romana|shqip|slovencina|slovenscina|suomi|svenska|tieng viet|turkce|azerbaycan|kiswahili|ozbek.*)\b/;
+
+  const LIST_MENU =
+    /^(departments?|locations?|offices?|teams?|categor(y|ies)|remote|(job|work|employment|contract) (types?|categor(y|ies)|levels?)|levels?|term|region|country)$/;
+
+  const ALL_OF_THEM =
+    /^\W*(any|all) (disciplines|locations|departments|offices|teams|categories|regions|countries|levels)\W*$/i;
+
+  /** A list of languages in their own words, under nothing that asks about you: the page's own language. */
+  function languagePicker(options, said) {
+    const names = (options || []).map((o) => String(o.text || '').trim()).filter(Boolean);
+    const native = names.filter((t) => ENDONYM.test(norm(t)) || (/\p{L}/u.test(t) && !/[a-z]/i.test(t)));
+    if (native.length < 2 || native.length / names.length < 0.7) return false;
+    return (
+      names.length > 9 ||
+      !said ||
+      new RegExp(`^((select|choose|change) )?((a|your|the) )?((site|page|display) )?language$|^${LANGUAGE_NAME}$`).test(
+        said,
+      )
+    );
+  }
+
+  /**
+   * A control of the page itself, around or instead of the form: a chatbot's box ("Chatbot User Input box with Send
+   * button"), a job list's filters ("Placement (16 Results)", Veeva's "Show remote jobs only"), a language picker, a
+   * cookie banner's "Reject". A box the form requires is never one.
+   */
+  function pageOwn(desc, s, said) {
+    if (desc.kind === 'file' || desc.required) return false;
+    if (/^chat ?bot (user )?input\b/.test(said) || /chatbot.*input/i.test(s.id || '')) return true;
+    if (TEXT_KINDS.has(desc.kind)) return /^keywords?$/.test(said);
+    const texts = (desc.options || []).map((o) => String(o.text || '').trim()).filter(Boolean);
+    if (languagePicker(desc.options, said)) return true;
+    // Paylocity's "Fill out application with my resume", a job board's "Create profile from CV".
+    if (
+      desc.kind === 'checkbox' &&
+      (F().AUTOFILL_UPLOAD.test(said) || /^create (a |my )?profile from (your |my )?(cv|resume)\b/.test(said))
+    )
+      return true;
+    // A job list's own menus: "Departments" [Any Department | …], "Locations" [All | Boston, US | …].
+    if (desc.kind !== 'checkbox' && /^(any|all)\b/i.test(texts[0] || '') && LIST_MENU.test(said)) return true;
+    // One with no label but its first options: "Discipline | ---All disciplines--- | …" (Binnies), and Teamtailor's map
+    // of its offices ("Select location").
+    if (!said && texts.slice(0, 2).some((t) => ALL_OF_THEM.test(t))) return true;
+    if (/^locations map select\b/.test(norm(s.id))) return true;
+    if (desc.kind === 'checkbox' && /^(reject( all)?( cookies)?|high contrast\b.*)$/.test(said)) return true;
+    // Tick boxes with bare numbers too (WSP's "Australia (17)"), never a year ("Yes (2027)") or a dial code.
+    const bare =
+      desc.kind.startsWith('checkbox') &&
+      !/\b(phone|dial\w*|codes?|prefix)\b/.test(norm([said, s.name, s.id].join(' ')));
+    const counted = texts.filter(
+      (t) =>
+        (bare && /\((?!(19|20)\d\d\))\d+\)$/.test(t)) ||
+        /\(\s*\d+\s*(results?|jobs?|vacanc(y|ies)|roles?)\s*\)$/i.test(t),
+    ).length;
+    if (counted && counted >= texts.length * 0.6) return true;
+    return /\bfacets\b|\b(jobs?|search|results?|vacanc(y|ies))\b.{0,20}\bfilters?\b/.test(
+      norm([s.section, s.ancestors, s.id].join(' ; ')),
+    );
+  }
 
   function isMarketingContactInput(desc, s) {
     if (!['email', 'tel', 'text'].includes(desc.kind)) return false;
@@ -332,6 +459,63 @@
     return false;
   }
 
+  /** Does this control sit under the heading of a sign-up beside the application (job alerts, a newsletter…)? */
+  function underSignUp(desc) {
+    const s = desc.signals || {};
+    return (
+      [s.section, s.group].some((t) => SIGN_UP_HEADING.test(norm(t).slice(0, 80))) ||
+      SIGN_UP_HELP.test(norm(s.sectionHelp))
+    );
+  }
+
+  /**
+   * The fields of the forms beside the application, left empty as a whole: a sign-up for job alerts, a newsletter or a
+   * talent network, "Refer a Friend" (your e-mail in it signs you up), and the rest of a job search's bar. `forms`: the
+   * indexes of each form's fields. Marks `results` in place.
+   */
+  function setAsideForms(descs, results, forms) {
+    for (const [form, idxs] of forms) {
+      const left = (list, type) =>
+        list.forEach((i) => {
+          if (descs[i].kind !== 'password' && (!results[i] || results[i].type !== 'page'))
+            results[i] = { type, part: null, score: 1, source: 'section' };
+        });
+      const signUp = idxs.filter((i) => underSignUp(descs[i]));
+      const mail = (i) => descs[i].kind === 'email' || (results[i] && results[i].type === 'email');
+      // A page that is all one form (ASP.NET's) keeps the application its other e-mail box belongs to; a long form
+      // under such a heading is an application of its own.
+      if (signUp.length && signUp.length <= 14) {
+        const whole = form !== '__single__' && idxs.length <= 14 && !idxs.some((i) => mail(i) && !signUp.includes(i));
+        left(whole ? idxs : signUp, 'optIn');
+      } else if (idxs.length === 1 && mail(idxs[0]) && LONE_WORK_EMAIL.test(norm(questionText(descs[idxs[0]]))))
+        left(idxs, 'optIn');
+      const isPage = (i) => !!results[i] && results[i].type === 'page';
+      const search = idxs.filter((i) => {
+        const said = norm(questionText(descs[i]));
+        return (
+          isPage(i) &&
+          (SITE_SEARCH.test(said) || /^keywords?\b/.test(said) || searchBar(descs[i], descs[i].signals || {}))
+        );
+      });
+      if (!search.length) continue;
+      const others = idxs.filter((i) => !isPage(i));
+      const filters = idxs.length - others.length - search.length > 0;
+      const beside = (i) =>
+        !descs[i].required &&
+        !['file', 'textarea', 'email', 'tel', 'password'].includes(descs[i].kind) &&
+        (SEARCH_BESIDE.test(norm(questionText(descs[i]))) || (filters && descs[i].kind === 'checkbox' && !results[i]));
+      if (others.length && others.every(beside)) left(others, 'page');
+    }
+  }
+
+  const ABOUT_YOU_HEADING =
+    /^(please )?((tell|give) us (a (little )?(bit )?(more )?|more |something )?about (yourself|you)|about you|your details|(personal|contact) (details|information))$/;
+  const NAME_INSIDE = [
+    [/^(your )?(first|given) name$|^forename$/, 'name.first'],
+    [/^(your )?(last|family) name$|^surname$/, 'name.last'],
+    [/^(your )?(full )?name$/, 'name.full'],
+  ];
+
   /** Classify one control. Returns { type, part, score, source } or null. */
   function classify(desc) {
     const s = desc.signals || {};
@@ -344,6 +528,7 @@
     if (
       SITE_SEARCH.test(said) ||
       LANGUAGE_PICKER.test(said) ||
+      JTF.geo.findCountry((said.match(COUNTRY_PICKER) || [])[1] || '') ||
       EMPLOYEE_CORNER.test(norm(s.section || '')) ||
       searchBar(desc, s)
     )
@@ -359,6 +544,13 @@
       if (!/\bemployer\b/.test(said) && !SECTION_HEADINGS.exp.test(section)) return null;
       return { type: 'exp.employerPhone', part: null, score: 1, source: 'rule' };
     }
+    if (
+      !/\b(name|e ?mail|phone)\b/.test(said) &&
+      (JOB_ALERTS.test(norm(s.section)) || JOB_ALERTS.test(norm(s.group)) || /\bsave ?search\b/.test(norm(s.ancestors)))
+    )
+      return { type: 'optIn', part: null, score: 1, source: 'section' };
+    if (pageOwn(desc, s, said)) return { type: 'page', part: null, score: 1, source: 'page' };
+    if (SUM_CHECK.test(said)) return { type: 'securityCheck', part: null, score: 1, source: 'rule' };
     const ac = fromAutocomplete(desc);
     // Generic browser hints do not distinguish an alternate email or hometown from current contact details.
     const specificContact =
@@ -371,6 +563,13 @@
     )
       return { type: 'referee', part: null, score: 1, source: 'section' };
     if (ac && !specificContact) return refine(ac, desc);
+
+    // Tally names the first box after a heading by that heading: "Tell us a bit more about yourself" over boxes that say
+    // "First Name", "Last Name", "Email" inside. In a box of one line, what it says inside is what goes in it.
+    if (desc.kind === 'text' && ABOUT_YOU_HEADING.test(said)) {
+      const inside = NAME_INSIDE.find(([re]) => re.test(norm(desc.placeholderRaw || s.placeholder || '')));
+      if (inside) return { type: inside[1], part: null, score: 1, source: 'rule' };
+    }
 
     const signals = signalTexts(desc);
     // "Citizen or permanent resident of Cuba, Iran, North Korea, or Syria" among the options: a sanctions question,
@@ -423,10 +622,25 @@
       return { type: 'referee', part: null, score: 1, source: 'section' };
     // A clearance or residency preamble can name a different country. A direct final citizenship question
     // with Yes/No options stands on its own, including when the page uses a checklist for those two answers.
-    if (yesNoOptions(desc) && LIST_KINDS.includes(desc.kind) && /\b(citizen|national)\b/i.test(asked)) {
+    if (
+      (yesNoOptions(desc) || !(desc.options || []).length) &&
+      LIST_KINDS.includes(desc.kind) &&
+      /\b(citizen(ship)?|national)\b/i.test(asked)
+    ) {
       const last = norm(U.cleanLabel(asked, 2000).split(SENTENCE_END).at(-1));
-      const direct = last.match(/^are you an? (.{2,40}) (citizen|national)$/);
-      if (direct && JTF.geo.findCountry(direct[1]))
+      // General Matter's "Clearance Eligibility: … To help us assess your clearance eligibility, are you a US citizen?" and
+      // "Can you confirm that you are currently a US Citizen?" ask it at the end of a sentence.
+      const direct =
+        last.match(/^are you an? (.{2,40}) (citizen|national)$/) ||
+        last.match(
+          /\b(?:are you|(?:confirm|state) (?:that |if |whether )?you are) (?:currently |presently )?an? ((?:\w+ ){0,3}\w+) (citizen|national)$/,
+        );
+      // Hypersonica's "…Do you currently hold EU or Nato Citizenship?".
+      const held = last.match(/^do you (?:currently )?(?:hold|have|possess) (?:an? )?((?:\w+ ){1,3})citizenship$/);
+      if (
+        (direct && JTF.geo.findCountry(direct[1])) ||
+        (held && (JTF.geo.findCountry(held[1].trim()) || /^((eu|eea|nato|or) )+$/.test(held[1])))
+      )
         return { type: 'citizen', part: null, score: 1, source: 'rule', focus: last };
     }
     for (const rule of F().RULES) {
@@ -479,20 +693,31 @@
       // And the place you studied (Capgemini's "Which university did you attend or are currently attending for your
       // undergraduate degree?").
       const nameAsked = /^(which|what) (university|school|college|institution)\b/.test(hitText);
+      // And where you heard (Mountain Warehouse's "How did you hear about our Year in Industry placement opportunity? If
+      // you saw the vacancy advertised through your university, please specify…"), when that is all it asks.
+      const sourceAsked =
+        rule.type === 'job.referralSource' &&
+        /^(how|where) did you (first )?(hear|find|learn)\b/.test(hitText) &&
+        !/\b(why|what (interests?|attract\w*|makes?|motivat\w*|do you))\b/.test(hitText);
       // And Lever Zoox's "What is your preferred first name and last name? If your legal ... you do not need to respond."
-      const askWords = (rule.type === 'name.preferred' && hitFocus ? hitFocus : hitText).split(' ').length;
+      // Akuna's "What is your legal first name? (Please also ensure that you input…)", and its "Do you have a preferred
+      // name, other than the name indicated above? If yes, please indicate that name below.".
+      const askWords = (/^name\./.test(rule.type) && hitFocus ? hitFocus : hitText)
+        .replace(rule.type === 'name.preferred' ? / if (yes|so) .*$/ : '', '')
+        .split(' ').length;
       if (
         desc.kind === 'textarea' &&
         SHORT_VALUE.test(rule.type) &&
         askWords > 12 &&
         !gradeAsked &&
         !linkAsked &&
-        !nameAsked
+        !nameAsked &&
+        !sourceAsked
       )
         continue;
       // "Inizio offers a full suite of services… have you interviewed with another agency? If so, provide agency
       // name" is never your name, whatever the box.
-      if (/^name\./.test(rule.type) && askWords > 14) continue;
+      if (/^name\.(?!pronunciation)/.test(rule.type) && askWords > 14) continue;
       // "…please outline your current right to work status, visa type and expiry date" wants more than "No".
       if (desc.kind === 'textarea' && YES_NO_TYPES.test(rule.type) && EXPLAIN.test(hitText)) continue;
       const linkBox = LINK_TYPE.test(rule.type) && !desc.options && LINK_KINDS.includes(desc.kind);
@@ -677,6 +902,13 @@
     }
     const canon = opts.map((o) => canonicalOf(o.text));
     if (canon.includes('male') && canon.includes('female')) return make('eeo.gender');
+    // RBC's "Which of the following best describes you?" [Asian or Pacific Islander | Black or African American | Hispanic
+    // or Latino | …]: monitoring, whatever it calls itself, so never the AI's.
+    if (
+      opts.length >= 3 &&
+      opts.filter((o) => F().parseEthnicity(o.text)?.group).length >= Math.max(3, opts.length / 2)
+    )
+      return make('eeo.race');
     // "United Kingdom (+44)", "United States (+1)"…: a dial code (Jane Street's picker beside the number has no label).
     if (looksLikePhoneCodes(opts)) return make('phone.countryCode');
     if (looksLikeDegreeClasses(opts)) return make('edu.classification');
@@ -812,10 +1044,16 @@
    */
   function questionText(desc) {
     const s = desc.signals || {};
-    const q = U.cleanLabel(s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '');
+    const q = U.cleanLabel(wholeQuestion(desc)).replace(QUESTION_NUMBER, '');
     if (s.section && (SCHOOL_SECTION.test(norm(s.section)) || A_LEVELS.test(s.section)) && !F().eduLevelOf(norm(q)))
       return U.cleanLabel(`${s.section}: ${q}`);
     return q;
+  }
+
+  /** …with nothing cut from a long one. */
+  function wholeQuestion(desc) {
+    const s = desc.signals || {};
+    return s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '';
   }
 
   /**
@@ -1036,6 +1274,9 @@
     'edu.enrolled',
     'edu.studyStatus',
     'edu.awardsAtGraduation',
+    'edu.resultsMet',
+    'edu.resultsList',
+    'edu.ucasPoints',
   ]);
 
   function groupOf(type) {
@@ -1161,6 +1402,13 @@
   // graduation is not listed, please specify".
   const UNLISTED =
     /^if (your |the |my )?(\w+ ){0,5}(is|are|was|were) not (listed|shown|found|available|in (the|this) list)\b/;
+  const OTHER_OF =
+    /\b(?:(?:selected|chose|picked|ticked|answered) other (?:as|for|in|under) (?:your |the )?|(?:did not|didn t|do not|don t|cannot|can t|could not) (?:see|find) (?:your |the )?)(school|university|college|institution|degree|major|discipline|subject|course|field of study)\b/;
+  const OTHER_OF_TYPES = [
+    [/school|university|college|institution/, 'edu.school'],
+    [/degree/, 'edu.degree'],
+    [/./, 'edu.field'],
+  ];
   const ABOUT_YOU = /\b(you|your|yourself|reside|resident|residence|live|living|home|currently|current)\b/;
   const SECTION_ONLY = ['address.state', 'address.country', 'address.postalCode'];
 
@@ -1364,6 +1612,9 @@
     return scopes;
   }
 
+  const NAMELESS_UPLOAD = /^$|^(untitled )?(file )?(upload|attachment)( (field|file))?$/;
+  const WORK_PERMIT = /^do you (currently )?(have|hold) an? (valid |current )?(\w+ )?work permit$/;
+
   /**
    * Classify every control on a page, then use document order to decide which
    * education / work-history entry each box belongs to: a repeated type
@@ -1393,6 +1644,15 @@
       return classify(desc);
     });
 
+    // Group indices by formIndex so card context, signup detection, and mirror bindings stay scoped per <form>.
+    const formGroups = new Map();
+    for (let i = 0; i < descs.length; i++) {
+      const fKey = descs[i].formIndex != null ? descs[i].formIndex : '__single__';
+      if (!formGroups.has(fKey)) formGroups.set(fKey, []);
+      formGroups.get(fKey).push(i);
+    }
+    setAsideForms(descs, results, formGroups);
+
     // Section scope pass ('shipping' | 'billing' | 'otherPerson' | 'default').
     const scopes = computeSectionScopes(descs, results);
     for (let i = 0; i < results.length; i++) {
@@ -1404,14 +1664,6 @@
         }
       }
       if (results[i]) results[i].sectionScope = scopes[i];
-    }
-
-    // Group indices by formIndex so card context, signup detection, and mirror bindings stay scoped per <form>.
-    const formGroups = new Map();
-    for (let i = 0; i < descs.length; i++) {
-      const fKey = descs[i].formIndex != null ? descs[i].formIndex : '__single__';
-      if (!formGroups.has(fKey)) formGroups.set(fKey, []);
-      formGroups.get(fKey).push(i);
     }
 
     // Card-context gating & promotion per form (and hosted payment iframe host).
@@ -1487,6 +1739,67 @@
         r.type = 'phone.countryCode';
     });
 
+    // Johnson Lambert's "Name" (id "first_name") with no box for a surname: all of it.
+    if (!results.some((r) => r?.type === 'name.last'))
+      results.forEach((r, i) => {
+        if (r?.type !== 'name.first' || !/^(your )?(full )?name$/.test(norm(questionText(descs[i])))) return;
+        if (!/\b(first|given|forename)\b/.test(norm(descs[i].placeholderRaw || descs[i].signals?.placeholder || '')))
+          r.type = 'name.full';
+      });
+
+    // The profile has one phone number. Corient's "Home Phone Number" after its "Mobile Phone Number" is for another; a
+    // required "Mobile/Alternate Phone" (Corient again) takes it a second time.
+    results.forEach((r, i) => {
+      const q = norm(questionText(descs[i]));
+      if (r?.type === 'phone' && /\bhome\b/.test(q) && !/\b(mobile|cell)\b/.test(q)) {
+        const main = results.some(
+          (x, j) => x?.type === 'phone' && j !== i && !/\bhome\b/.test(norm(questionText(descs[j]))),
+        );
+        if (main) Object.assign(r, { type: 'contact.other', part: null });
+      } else if (r?.type === 'contact.other' && descs[i].required && /\b(mobile|cell)\b.*\bphone\b/.test(q))
+        r.type = 'phone';
+    });
+
+    // A form that asks for your employer means the same job by its title.
+    const employed = results.some(
+      (r, i) => r?.type === 'job.currentCompany' && /\bemployer\b/.test(norm(questionText(descs[i]))),
+    );
+    // Headlands' "Current job title", under it "If currently a student, please list 'Student' and under Current Company,
+    // please list the school name.": so do the two of them.
+    if (
+      descs.some((d) =>
+        /\bif (you (are|re) )?(currently )?a student please (list|put|enter|write|state) student\b/.test(
+          norm(helpText(d)),
+        ),
+      )
+    )
+      results.forEach((r) => /^job\.current(Company|Title)$/.test(r?.type) && (r.asStudent = true));
+    if (employed) results.forEach((r) => /^job\.current(Company|Title)$/.test(r?.type) && (r.employed = true));
+
+    // Advantage Capital's "Salary Range" and its second box, "to".
+    results.forEach((r, i) => {
+      const before = results[i - 1];
+      if ((!r?.type || r.type === 'gen.end') && before?.type === 'job.salary' && descs[i].kind !== 'file')
+        if (/^(to|and|max(imum)?)$/.test(norm(questionText(descs[i]))))
+          results[i] = { ...before, part: 'to', source: 'follow-up' };
+    });
+
+    // Husco's one CV upload, "Upload CV and pre-fill your application form… Please upload your CV", marked required: the
+    // form wants it there.
+    if (!results.some((r) => r?.type === 'file.resume')) {
+      const readers = descs
+        .map((d, i) => (d.kind === 'file' && d.required && !results[i]?.type ? i : -1))
+        .filter((i) => i >= 0 && /\bplease upload your (cv|resume)$/.test(norm(questionText(descs[i]))));
+      if (readers.length === 1)
+        results[readers[0]] = {
+          type: 'file.resume',
+          part: null,
+          score: 1,
+          source: 'rule',
+          sectionScope: scopes[readers[0]],
+        };
+    }
+
     // Link adjacent preferences to what the first field actually holds, including a manual choice.
     results.forEach((r, i) => {
       if (!['job.locations', 'job.departments'].includes(r?.type) || results[i - 1]?.type !== r.type) return;
@@ -1514,6 +1827,20 @@
       if (!r || r.type !== 'exp.title' || norm(questionText(descs[i])) !== 'title') return;
       const next = results.slice(i + 1, i + 4).find((x) => x && x.type);
       if (next && /^name\.(first|last|full|middle)$/.test(next.type)) Object.assign(r, { type: 'name.prefix' });
+    });
+
+    // DRW's "Do you have a current UK work permit?" right after "Are you legally permitted to work in the UK?": the permit
+    // itself, which a citizen has no need of. On its own it asks for your right to work.
+    results.forEach((r, i) => {
+      if (r?.type !== 'job.authorized' || !WORK_PERMIT.test(norm(questionText(descs[i])))) return;
+      if (results.slice(Math.max(0, i - 3), i).some((x) => x?.type === 'job.authorized')) r.type = 'job.visa';
+    });
+
+    // Da Vinci's "If yes, please specify your citizenship (leave blank if not applicable)." after "Do you require visa
+    // sponsorship…?": your nationality once that is a Yes.
+    results.forEach((r, i) => {
+      if (r?.type !== 'nationality' || !LIST_KINDS.includes(descs[i - 1]?.kind) || !results[i - 1]?.type) return;
+      if (/^if (yes|so)\b/.test(norm(questionText(descs[i])))) Object.assign(r, { follows: i - 1, ifYes: true });
     });
 
     // "If yes, please give details" right after a conflict-of-interest question: that question's details box.
@@ -1600,6 +1927,21 @@
       };
     });
 
+    // The same box a few lists further down, saying which list it is for: mthree's "If you selected "Other" as your school
+    // above, please enter the name of your school…" after its Discipline, Stripe's "…If you did not see your University
+    // listed in the previous question, please let us know your school name here."
+    results.forEach((r, i) => {
+      const named = TEXT_KINDS.has(descs[i].kind) && norm(questionText(descs[i])).match(OTHER_OF);
+      if (!named) return;
+      const type = OTHER_OF_TYPES.find(([re]) => re.test(named[1]))[1];
+      const at = [1, 2, 3, 4, 5, 6].map((k) => i - k).find((j) => j >= 0 && results[j] && results[j].type === type);
+      if (at == null) return;
+      results[i] = {
+        ...{ type, index: results[at].index, unlisted: true, score: 1, source: 'follow-up', sectionScope: scopes[i] },
+        follows: LIST_KINDS.includes(descs[at].kind) ? at : null,
+      };
+    });
+
     // iCIMS's "If your school is not listed, enter it here" right after its School list: the box for an answer the
     // list lacks, the same entry's (decide.field fills it only when the list took nothing).
     results.forEach((r, i) => {
@@ -1674,6 +2016,25 @@
         };
     });
 
+    // Eurazeo's two uploads under "Upload your resume and cover letter", the second "Untitled file upload field": one each.
+    results.forEach((r, i) => {
+      const before = results[i - 1];
+      if (
+        descs[i].kind !== 'file' ||
+        (r?.type && r.type !== 'file.resume') ||
+        before?.type !== 'file.resume' ||
+        descs[i - 1].multiple
+      )
+        return;
+      const over = norm(questionText(descs[i - 1]));
+      if (!NAMELESS_UPLOAD.test(norm(questionText(descs[i]))) || !/\bcover letter\b/.test(over)) return;
+      if (
+        descs[i].signals?.section === descs[i - 1].signals?.section &&
+        !results.some((x) => x?.type === 'file.coverLetter')
+      )
+        results[i] = { type: 'file.coverLetter', part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
+    });
+
     // An upload that says it is for your CV ("Resume*", "Upload CV") is where it goes: one that names it nowhere, not
     // even in its id ("file-input", "Other", "Additional Files"), never gets it a second time. Dayforce's "Attachment"
     // (id …_files_resume) is still the CV's.
@@ -1726,12 +2087,20 @@
     // A bare "Title" near work-history fields stays exp.title; near personal/address fields or in a Personal Details
     // section it is Mr / Ms (name.prefix); on a ticket/post/event form with neither nearby it is left alone.
     results.forEach((r, i) => {
-      if (!r || r.type !== 'exp.title' || norm(questionText(descs[i])) !== 'title') return;
+      // …as is Arctic Lake's "Position" under "Personal Details", which holds the one you are applying for.
+      const q = norm(questionText(descs[i]));
+      if (!r || r.type !== 'exp.title' || !/^(title|position|role)$/.test(q)) return;
       const window = results.slice(Math.max(0, i - 2), i + 3).filter((x) => x && x !== r && x.type);
       const nearJob = window.some(
         (x) => /^exp\./.test(x.type) || /^(job\.currentCompany|gen\.(start|end))$/.test(x.type),
       );
       if (nearJob) return;
+      if (q !== 'title') {
+        const { section, group } = descs[i].signals || {};
+        if (PERSONAL_SECTION_RE.test(norm(section)) || PERSONAL_SECTION_RE.test(norm(group)))
+          Object.assign(r, { type: 'page', dropped: 'exp.title' });
+        return;
+      }
       const nearPersonal =
         window.some((x) => PERSONAL_TITLE_NEAR.test(x.type)) ||
         PERSONAL_SECTION_RE.test(norm((descs[i].signals || {}).section));
@@ -1925,7 +2294,9 @@
         continue;
       }
       const st = state[g];
-      const key = r.type + ':' + (r.part || '');
+      // D. E. Shaw's "GPA/Grade (Major) Achieved" and "(Cumulative) Achieved" are two grades of one degree.
+      const gpaOf = /^edu\.gpa/.test(r.type) && norm(questionText(descs[i])).match(/\b(major|cumulative)\b/);
+      const key = r.type + ':' + (r.part || '') + (gpaOf ? ':' + gpaOf[1] : '');
       // "When is your expected year of graduation? [2023 … 2032]" then a box asking the same thing: the box is for an
       // answer the list didn't have, never the next entry. Capgemini's "Please state your exact degree title" after its
       // list of degrees asks for more than the list did, of the same degree.
@@ -1937,7 +2308,8 @@
         LIST_KINDS.includes(descs[i - 1].kind) &&
         ['text', 'textarea'].includes(descs[i].kind)
       ) {
-        if (/\b(exact|full|complete|official)\b/.test(norm(questionText(descs[i])))) {
+        // Capula's "Please enter the specific name of your degree course/ major" after its list of broad ones too.
+        if (/\b(exact|full|complete|official|specific)\b/.test(norm(questionText(descs[i])))) {
           Object.assign(r, { index: before.index || 0, entry: before.entry });
           prev = g;
           continue;
@@ -1983,10 +2355,13 @@
       // Lever's "What is your current degree program?" after an earlier degree question also asks about entry 0.
       const qNorm = norm(questionText(descs[i]));
       const qLen = qNorm.split(' ').length;
+      // Tower's "Current University", "Expected Graduation Date" and "Major(s)" after Greenhouse's education block: a
+      // "current" the block's own boxes don't say, about what it had.
+      const current = /\b(current|currently|most recent|latest|highest)\b/.test(qNorm);
       const ownQuestion =
         st.index >= 0 &&
         ((key !== st.lead && qLen >= 6) ||
-          (qLen >= 5 && /\b(current|currently|most recent|latest|highest)\b/.test(qNorm)));
+          (current && (qLen >= 5 || (qLen > 1 && st.seen.has(key) && qNorm !== st.leadLabel))));
       if (
         !detached &&
         ((prev !== g &&
@@ -3219,6 +3594,17 @@
     return [...new Set(v.items.map((item) => offered.get(key(item))).filter((i) => i != null))];
   }
 
+  // How a list of offices shortens a city: Headlands' "Chicago | Amsterdam | NYC | London".
+  const CITY_SHORT = { nyc: 'New York', sf: 'San Francisco', hk: 'Hong Kong', ldn: 'London', dc: 'Washington' };
+
+  /** A list of places with its short city names written out. */
+  function spelledCities(options) {
+    return options.map((o) => {
+      const city = CITY_SHORT[norm(o.text)];
+      return city ? Object.assign({}, o, { text: city }) : o;
+    });
+  }
+
   function matchAll(options, v) {
     if (!v) return [];
     if (v.skillList) return skillPicks(options, v);
@@ -3234,8 +3620,9 @@
         .split(/\s*[,;\n]\s*/)
         .filter(Boolean);
     const picks = [];
+    const offered = v.places ? spelledCities(options) : options;
     for (const item of items) {
-      const idx = matchOptionAs(options, typeof item === 'string' ? F().val(item) : item);
+      const idx = matchOptionAs(offered, typeof item === 'string' ? F().val(item) : item);
       if (idx >= 0 && !picks.includes(idx)) picks.push(idx);
       if (v.maxChoices && picks.length >= v.maxChoices) break;
     }
@@ -3427,14 +3814,21 @@
     if (v.skillList) return skillPicks(options, v)[0] ?? -1;
     // A list ("London, New York") answers a single choice with its first item that is offered.
     if (v.kind === 'list') {
+      const offered = v.places ? spelledCities(options) : options;
       for (const item of v.items) {
-        const idx = matchOption(options, F().val(item));
+        const idx = matchOption(offered, F().val(item));
         if (idx >= 0) return idx;
       }
       return -1;
     }
     const opts = optionList(options);
     if (!opts.length) return -1;
+    // Akuna's GPAs, "<2.0 | 2.0 | 2.1 | 2.2 | … | 3.9 | 4.0 | >4.0": none of them is a class, their "2.1" no 2:1.
+    const decimal = (o) => /^[<>]?=?\s*\d\.\d{1,2}\+?$/.test(String(o.text).trim());
+    if (v.cls && opts.some((o) => decimal(o) && !/^2\.[12]$/.test(String(o.text).trim()))) {
+      for (let k = opts.length - 1; k >= 0; k--) if (decimal(opts[k])) opts.splice(k, 1);
+      if (!opts.length) return -1;
+    }
 
     if (v.kind === 'languageMonths') return experienceBand(opts, v.months);
     if (v.kind === 'phoneCode') return bestPhoneCode(opts, v);
@@ -3445,7 +3839,9 @@
       const plain = positive.find((o) => o.n === 'yes');
       if (plain) return plain.i;
       const local = positive.filter((o) =>
-        /\bi (already |currently )?(live|reside|am (located|based)|m|am) (in|near|within)\b/.test(o.n),
+        /\bi (already |currently )?(live|reside|am (located|based)|m|am) (in|near|within)\b|\bi (m|am) (currently |already )(located|based|living) (here|nearby|in|near|within)\b/.test(
+          o.n,
+        ),
       );
       if (positive.length > 1 || local.length)
         return v.local === true && v.onsite === 'yes' && local.length === 1 && !relocationCommitment(local[0].text)
@@ -3453,6 +3849,10 @@
           : -1;
       if (positive.some((o) => relocationCommitment(o.text))) return -1;
     }
+    // Brex's "No, I’m not located nearby" is not the answer of someone who lives there and just won't move.
+    if (v.kind === 'relocation' && v.canonical === 'no' && v.local !== false)
+      if (opts.some((o) => canonicalOf(o.text) === 'no' && /\bnot (currently )?(located|based|living)\b/.test(o.n)))
+        return -1;
     // Sanctions statements and interview slots: each option judged on its own; one choice takes the first (earliest).
     if (JUDGED.has(v.kind)) {
       const picks = judgedPicks(opts, v, false);
@@ -3729,7 +4129,8 @@
     const type = desc.inputType || 'text';
     const s = desc.signals || {};
     let hint = String(desc.placeholderRaw || s.placeholder || '').toLowerCase();
-    const label = [s.label, s.question, s.aria, s.describedby].filter(Boolean).join(' ');
+    const asked = s.label || s.question || s.aria ? [s.label, s.question, s.aria] : [s.nearby];
+    const label = [...asked, s.describedby].filter(Boolean).join(' ');
     if (!DATE_PATTERN.test(hint) && DATE_PATTERN.test(label)) hint = label.match(DATE_PATTERN)[0].toLowerCase();
     const prompt = norm(desc.placeholderRaw || s.placeholder || '');
     // A month picker ("Select month") takes the year and month, written as <input type="month"> takes them: Ant
@@ -3757,7 +4158,7 @@
     // reads best spelled out: "28 June 2027", which nobody takes for 6 February. Date pickers have a placeholder. So
     // does a short one's day when the page doesn't say how it writes dates (Personio's "Available from" on a .com):
     // "06/2027" can't be misread, "06/07/2027" can.
-    const question = U.cleanLabel(s.label || s.question || s.aria || '');
+    const question = U.cleanLabel(s.label || s.question || s.aria || s.nearby || '');
     // A placeholder that only repeats the question (Personio's "Available from") says nothing of the format.
     const saysFormat =
       DATE_PATTERN.test(hint) ||
@@ -3980,7 +4381,9 @@
     plan,
     matchCustom,
     asks,
+    asksInNote,
     questionText,
+    wholeQuestion,
     helpText,
     canonicalOf,
     relocationCommitment,

@@ -162,6 +162,28 @@
     'somali',
   ];
   const LANGUAGE_RE = new RegExp(`\\b(${LANGUAGE_NAMES.join('|')})\\b`, 'g');
+  // The three regions a global firm splits the world into; none for a country none of these lists names.
+  const WORLD = {
+    emea: 'GB IE FR DE ES IT PT NL BE LU CH AT SE NO DK FI IS PL CZ SK HU RO BG GR HR SI EE LV LT MT CY UA RS TR IL AE SA QA KW BH OM JO LB EG MA TN DZ ZA NG KE GH',
+    amer: 'US CA MX BR AR CL CO PE UY EC VE BO PY CR PA GT DO PR JM TT BS',
+    apac: 'CN HK MO TW JP KR IN SG MY TH VN ID PH AU NZ PK BD LK KH MM NP MN',
+  };
+  const WORLD_NAMES = {
+    emea: /^(emea|europe(an)?( union)?( the)? middle east( and)? africa)$/,
+    amer: /^(amer|americas|the americas|north america|north and south america)$/,
+    apac: /^(apac|asia( and)? pacific|asia)$/,
+  };
+
+  /** The option of a list of world regions that a country is in: "EMEA" for the UK; '' when it is no such list. */
+  function worldRegion(iso2, texts) {
+    const named = Object.keys(WORLD_NAMES).filter((k) => texts.some((t) => WORLD_NAMES[k].test(t)));
+    const mine = Object.keys(WORLD).find((k) => WORLD[k].split(' ').includes(iso2));
+    return named.length > 1 && named.includes(mine) ? texts.find((t) => WORLD_NAMES[mine].test(t)) : '';
+  }
+
+  // The words before “username” that ask for the one you use here, not on another site.
+  const OWN_USERNAME =
+    /^(your|a|new|desired|preferred|portal|login|account|candidate|applicant|application|email|my|personal|profile|user|unique|choose|create|enter)$/;
   const YES_NO_LANGUAGE =
     /^(are|do|can|could|would|is|have) (you|your)\b|^(fluent|fluency|proficient|proficiency) in\b|^(please )?confirm (that )?you (speak|are fluent|can speak)\b/;
 
@@ -329,6 +351,47 @@
       const cv = known ? null : fromCv.find((c) => sameLanguage(c.name, e.name));
       return cv ? { ...e, said: cv.said, ...levelsSaid(cv.said) } : { ...e, ...mine };
     });
+  }
+
+  /**
+   * How well a list of languages is asked for, 0 when it doesn't say: "List all the languages you speak fluently (C1 or
+   * better)" (Battery), "In which language(s), if any, are you fluent (written) other than English?" (Point72), "Please
+   * indicate below any languages with which you have business-level fluency" (CRA), "…in which you have native
+   * proficiency" (Weiss).
+   */
+  function fluencyAsked(question, help) {
+    const text = [question, help].find((t) =>
+      /\blanguages?( s)?\b.*\b(fluen\w+|native|business|[bc][12])\b|\bfluen\w+\b.*\blanguages?( s)?\b/.test(t || ''),
+    );
+    if (!text || YES_NO_LANGUAGE.test(text) || languagesNamed(text.replace(/\benglish\b/g, ' ')).length) return 0;
+    if (/\b(programming|coding|computer|query|scripting)\b|\b(first|native|mother) (language|tongue)\b/.test(text))
+      return 0;
+    if (/\bnative (level )?(proficien\w+|fluen\w+|speakers?)\b/.test(text)) return NATIVE;
+    const code = text.match(/\b([bc][12])\b/);
+    if (code) return Math.min(CEFR[code[1]], CEFR.c1);
+    return /\bbusiness\b/.test(text) ? 45 : CEFR.c1;
+  }
+
+  /**
+   * The languages you speak at least that well, from what your profile or CV says beside each. The first you list, when
+   * none is called native, is your own. One with nothing said of how well is never claimed: the question is then yours,
+   * unless its list has none of your languages at all ("None of the above").
+   */
+  function spokenAt(p, need, ctx) {
+    const besides = languagesNamed(((ctx.question || '').match(/\b(?:other than|besides|beyond) ([a-z ]+)/) || [])[1]);
+    const all = languageEntries(p);
+    const own = all.some((e) => e.level >= NATIVE) ? null : all[0];
+    const rated = all
+      .map((e) => ({ name: e.name, level: e.level || (e === own ? NATIVE : 0) }))
+      .filter((e) => !besides.some((l) => sameLanguage(l, e.name)));
+    const options = optionTexts(ctx).filter((t) => languagesNamed(t).length);
+    const none = { fallback: ['None of the above', 'None', 'N/A', 'Not applicable'] };
+    if (all.length && options.length && !all.some((e) => options.some((t) => sameLanguage(t, e.name))))
+      return Object.assign(val('None'), none);
+    if (rated.some((e) => !e.level && (!options.length || options.some((t) => sameLanguage(t, e.name))))) return null;
+    const kept = rated.filter((e) => e.level >= need).map((e) => e.name);
+    if (kept.length) return listVal(kept.join(', '));
+    return all.length && CHOICE.includes(ctx.kind) ? Object.assign(val('None'), none) : null;
   }
 
   /**
@@ -536,10 +599,16 @@
     // Nickname-style boxes ("Preferred name", "Known as") always get the LEGAL name: the first name when the label
     // says first / given / short / nick, otherwise the full legal name. The profile's preferredName is never filled
     // into job forms.
+    'name.pronunciation': { label: 'How your name is said', get: () => null, leave: true, derived: true },
+    'name.legalIfDifferent': { label: 'Legal name, if different', get: () => null, leave: true, derived: true },
+    'name.suffix': { label: 'Name suffix (Jr, III)', get: () => null, leave: true, derived: true },
     'name.preferred': {
       label: 'Preferred name',
       get(p, ctx) {
         const q = U.normalize((ctx && ctx.question) || '');
+        // Akuna's "Do you have a preferred name, other than the name indicated above? If yes, please indicate that name
+        // below.": forms get your legal name, so nothing.
+        if (NAME_OTHER_THAN.test(q)) return null;
         const full =
           /\b(full|legal|complete|whole|entire|surname|last|passport|official|nom complet|nombre completo)\b/.test(q);
         // OC&C's "Known As": the name you go by, so your first name.
@@ -625,7 +694,7 @@
         // "Email (university address preferred)" still takes yours.
         if (
           /\b(university|college|school|student|academic|institutional|edu) e ?mail\b/.test(q) &&
-          !/\bprefer/.test(q) &&
+          !/\bprefer|^(your )?personal\b/.test(q) &&
           !ACADEMIC_EMAIL.test(email)
         )
           return val(p.contact.schoolEmail);
@@ -753,9 +822,15 @@
       get(p, ctx) {
         if (ctx.kind === 'textarea') return P.DEFS['address.full'].get(p, ctx);
         const a = addressOf(p, ctx);
+        // Lidl's "House Number" over a "First Address Line" of its own: the number alone, or nothing.
+        if (/^(your )?(house|building) (number|no)$/.test(ctx.question || ''))
+          return val(
+            (String(a.line1 || '').match(/^\s*(?:(?:flat|unit|apartment) \w+,\s*)?(\d+\s?[a-z]?)\b/i) || [])[1],
+          );
         // The only address box on the form (see matcher.plan): all of it on one line, or up to the postcode when the
         // form asks for the region and country apart.
-        if (ctx.part === 'oneLine') {
+        // Control Risks' "Address" says "Include your city, region, and country", whatever else the form asks.
+        if (ctx.part === 'oneLine' || /^include (your )?(city|town|full address)\b/.test(ctx.help || '')) {
           const v = P.DEFS['address.full'].get(p, ctx);
           return v && val(v.text.split('\n').join(', '));
         }
@@ -798,7 +873,8 @@
       get(p, ctx) {
         const a = addressOf(p, ctx);
         const cityLine = [a.city, [a.state, a.postalCode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-        return val([a.line1, a.line2, cityLine, a.country].filter((s) => !U.isBlank(s)).join('\n'));
+        const lines = [a.line1, a.line2, cityLine, a.country].filter((s) => !U.isBlank(s));
+        return val(lines.join(ctx.kind === 'text' ? ', ' : '\n'));
       },
     },
     'address.city': {
@@ -816,9 +892,21 @@
         const home = JTF.geo.findCountry(a.country);
         // A UK address's nation (from its town or postcode: "PA34" is in Scotland), for a list of England, Scotland,
         // Wales and Northern Ireland: after your county ("Highland"), which a list of counties takes.
-        const nation = home && home[0] === 'GB' ? JTF.geo.whereIs(a).region : '';
-        if (nation && v) v.candidates = [...new Set([...(v.candidates || [v.text]), nation])];
-        else if (nation && CHOICE.includes(ctx.kind)) v = val(nation);
+        // A list of England's regions too (Balfour Beatty's "Region" [East Anglia | … | England | Home Counties | London],
+        // Markel's): your city where it is one, and "England" only where the list has it, never "East of England".
+        const uk = home && home[0] === 'GB' ? JTF.geo.whereIs(a) : {};
+        const texts = optionTexts(ctx);
+        // "Please select the region you are currently located in" [AMER | APAC | EMEA].
+        const area = home && worldRegion(home[0], texts);
+        if (area) return val(area, { canonical: null });
+        const offered = (t) => !texts.length || texts.some((o) => o === t || o.startsWith(t + ' '));
+        const own =
+          uk.metro && texts.length
+            ? [uk.metro, `Greater ${uk.metro}`].filter((t) => texts.includes(U.normalize(t)))
+            : [];
+        const wider = own.concat(uk.region && offered(U.normalize(uk.region)) ? [uk.region] : []);
+        if (wider.length && v) v.candidates = [...new Set([...(v.candidates || [v.text]), ...wider])];
+        else if (wider.length && CHOICE.includes(ctx.kind)) v = val(wider[0], { candidates: wider });
         // DV Trading's "If applicable, which US state do you reside in?" for someone in London: nothing to say.
         if (
           home &&
@@ -838,7 +926,14 @@
     'address.postalCode': {
       label: 'Postal code',
       path: 'address.postalCode',
-      get: (p, ctx) => val(addressOf(p, ctx).postalCode),
+      get(p, ctx) {
+        const a = addressOf(p, ctx);
+        // SoFi's "Home Address CEP (Brazil Only)".
+        const only = (ctx?.question || '').match(/\b(\w+(?: \w+)?) only\b/);
+        const [there] = only ? JTF.geo.countriesNamed(only[1]) : [];
+        const home = JTF.geo.findCountry(a.country);
+        return there && home && home[0] !== there ? null : val(a.postalCode);
+      },
     },
     'address.country': {
       label: 'Country',
@@ -903,6 +998,11 @@
           ...(region || [a.state]),
           ...(country ? JTF.geo.countryCandidates(a.country) : [a.country]),
         ].filter((s) => !U.isBlank(s));
+        // Form3's "Where are you currently located?" [UK | Other], Intercom's list with "England": your country as it is
+        // written there, never "UK - Leeds" for it.
+        const called = [...JTF.geo.countryCandidates(a.country), JTF.geo.whereIs(a)?.region].map(U.normalize);
+        const listed = optionTexts(ctx || {}).find((n) => n && called.includes(n));
+        if (listed) candidates.push(listed);
         return val(text, {
           kind: 'location',
           candidates: [...new Set(candidates)],
@@ -1008,6 +1108,8 @@
       // "Top 3 programming languages" in a text box gets three programming languages, not Excel and Bloomberg.
       get(p, ctx) {
         const v = listVal(p.skills);
+        // Headlands' "Top 3 programming languages" with "Please rate each language: 0 = No Experience…": no ratings here.
+        if (/\brate (each|your)\b/.test(`${ctx.question || ''} ${ctx.help || ''}`)) return null;
         if (v && CHOICE.includes(ctx.kind)) v.skillList = true;
         if (!v || !PROGRAMMING_QUESTION.test(ctx.question || '') || !LONG_TEXT.includes(ctx.kind)) return v;
         let items = v.items.filter((i) => PROGRAMMING.test(U.normalize(i).replace(/\s*\(.*\)$/, '')));
@@ -1016,12 +1118,31 @@
         return items.length ? listVal(items.join(', ')) : null;
       },
     },
+    // Molson Coors' "Preferred Language" [Bulgarian | … | English | …]: the language the question is in when you speak it,
+    // else your first.
+    'languages.preferred': {
+      label: 'Preferred language',
+      derived: true,
+      get(p) {
+        const names = languageEntries(p).map((e) => e.name);
+        return names.length ? val(names.find((n) => /^english$/i.test(n)) || names[0]) : null;
+      },
+    },
     languages: {
       label: 'Languages',
       path: 'languages',
       get(p, ctx) {
         // "Which languages are you fluent in other than English?": leave English out.
         const q = ctx.question || '';
+        // Burford Capital's "What languages do you speak, and what is your level of proficiency in each?": both, or nothing.
+        if (/\b(proficien\w+|fluency|level)\b.*\b(in|for|of) each\b/.test(q)) {
+          const all = languageEntries(p);
+          return all.length && all.every((e) => e.said.trim())
+            ? val(all.map((e) => `${e.name} (${e.said.trim()})`).join(', '))
+            : null;
+        }
+        const need = fluencyAsked(q, ctx.help);
+        if (need) return spokenAt(p, need, ctx);
         const other = q.match(/\b(?:other than|besides|apart from|except|in addition to) ([a-z ]+)/);
         let text = p.languages;
         if (other && !U.isBlank(text)) {
@@ -1029,18 +1150,36 @@
           if (!kept.length) return null;
           text = kept.join(', ');
         }
+        // William Blair's "Additional languages" on an English form: the ones besides English.
+        else if (/^(additional|foreign) languages?$/.test(q) && !U.isBlank(text)) {
+          const kept = listVal(text).items.filter((l) => !/^english\b/i.test(l));
+          if (kept.length) text = kept.join(', ');
+        }
         // Cambridge Consultants' "Is English your primary language?", "What is your first language?": the first you list.
         if (/\b(first|primary|native|main|mother) (language|tongue)\b/.test(q)) {
-          const items = listVal(p.languages) ? listVal(p.languages).items : [];
-          if (!items.length) return null;
+          // …or the ones you say you speak as a native ("Spanish (native), English (C1)").
+          const all = languageEntries(p);
+          const own = all.some((e) => e.level >= NATIVE) ? all.filter((e) => e.level >= NATIVE) : all.slice(0, 1);
+          if (!own.length) return null;
           const named = languagesNamed(q);
-          return named.length ? val(named.includes(U.normalize(items[0])) ? 'Yes' : 'No') : val(items[0]);
+          return named.length
+            ? val(own.some((e) => named.includes(U.normalize(e.name))) ? 'Yes' : 'No')
+            : val(own[0].name);
         }
         // "Are you fluent in French?": yes when you listed it (left for you when you didn't).
-        const asked = !other && YES_NO_LANGUAGE.test(q) ? languagesNamed(q) : [];
+        // Adyen's "For this position, fluency in Dutch is required. Are you fluent in Dutch?" too; Coinbase's "…in both
+        // English AND Mandarin" wants every one.
+        const yesNo = YES_NO_LANGUAGE.test(q) || /\b(are you (\w+ )?fluent in|do you speak)\b/.test(q);
+        const asked = !other && yesNo ? languagesNamed(q) : [];
         if (asked.length) {
+          // …and as well as the question says, where you say how well: no "Yes" to fluent for "German (basic)".
+          const least = /\bfluen(t|cy|tly)\b/.test(q) ? CEFR.c1 : 0;
+          const known = languageEntries(p).filter((e) => e.level && asked.some((l) => sameLanguage(e.name, l)));
+          if (least && known.some((e) => e.level < least)) return val('No');
           const mine = listVal(text) ? listVal(text).items.map(U.normalize) : [];
-          return asked.some((l) => mine.some((m) => m === l || m.split(' ').includes(l))) ? val('Yes') : null;
+          const speak = (l) => mine.some((m) => m === l || m.split(' ').includes(l));
+          const all = /\b(both|and)\b/.test(q) && !/\bor\b/.test(q);
+          return (all ? asked.every(speak) : asked.some(speak)) ? val('Yes') : null;
         }
         // Aurora's "Do you speak any non-European languages…? Please select 'None' if you do not.": "None" when the
         // list has none of yours.
@@ -1096,6 +1235,9 @@
         if (cred && cred.source === 'saved' && !U.isBlank(cred.username)) return val(cred.username);
         const q = U.normalize((ctx && ctx.question) || '');
         const asksEmailToo = /\be ?mail\b/.test(q);
+        // GitLab's "What is your GitLab username?", Roblox's "Roblox Username": your name on their site, never your email.
+        const site = q.match(/^(what (?:is|s) your )?(?:your )?((?:\w+ ){1,2})user ?name$/);
+        if (site && (site[1] || ctx?.jobContext) && !site[2].split(' ').some((w) => OWN_USERNAME.test(w))) return null;
         if (ctx && (ctx.jobContext || ctx.checkoutContext))
           return val((cred && !U.isBlank(cred.username) && cred.username) || p.contact.email);
         if (asksEmailToo) return val((cred && !U.isBlank(cred.username) && cred.username) || p.contact.email);
@@ -1199,7 +1341,10 @@
     },
   });
 
+  const NAME_OTHER_THAN = /\bpreferred name\b.*\b(other than|different (from|to|than)) (the|your) (name|legal|one)\b/;
+
   Object.assign(P, {
+    NAME_OTHER_THAN,
     billingResolve,
     cardBrand,
     hasHonorificOptions,

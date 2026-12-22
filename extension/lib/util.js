@@ -23,12 +23,13 @@
    * Canonical form for all text comparisons: camelCase split, lowercase,
    * accents stripped, every run of punctuation collapsed to one space.
    * "LinkedIn URL*" -> "linked in url", "e-mail" -> "e mail".
+   * An acronym's plural stays whole: "GCSEs", "CVs".
    */
   function normalize(input) {
     if (input == null) return '';
     return String(input)
       .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+      .replace(/([A-Z]+)([A-Z](?!s\b)[a-z])/g, '$1 $2')
       .toLowerCase()
       .normalize('NFKD')
       .replace(/[̀-ͯ]/g, '')
@@ -98,7 +99,7 @@
     s = s
       .replace(/\s*\((required|optional)\)\s*$/i, '')
       // A trailing "*" marks a required field, except in a grade: "A*", "D**".
-      .replace(/(^|[\s,(/])([AD]\*{1,2})[\s:]*$|[\s*:]+$/, (m, pre, grade) => (grade ? pre + grade : ''))
+      .replace(/(^|[\s,(/])([AD]\*{1,2})[\s:]*$|[\s*✱:]+$/, (m, pre, grade) => (grade ? pre + grade : ''))
       .replace(/^\*+\s*/, '');
     if (s.length <= max) return s;
     const instruction = noAiInstruction(s);
@@ -118,8 +119,10 @@
       sentences.filter((t) => /\?$/.test(t)).pop() ||
       sentences.filter(ack).pop() ||
       sentences.filter(please).pop();
-    if (ask && ask !== sentences[0] && ask.length <= max / 2 && s.lastIndexOf(ask) + ask.length > max)
-      return s.slice(0, max - ask.length - 2).trim() + '… ' + ask;
+    // A long ask is kept too, with less of what leads to it, or none.
+    const room = ask ? max - ask.length - 2 : 0;
+    if (ask && ask !== sentences[0] && ask.length <= max && s.lastIndexOf(ask) + ask.length > max)
+      return room > 40 ? s.slice(0, room).trim() + '… ' + ask : ask;
     return s.slice(0, max).trim() + '…';
   }
 

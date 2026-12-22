@@ -320,13 +320,19 @@
     return [...new Map(rows.filter(Boolean).map((row) => [row[0], row])).values()];
   }
 
-  /** The words a list of citizenship options may use for a nationality (or two): names, demonyms, "EU". */
+  // Hypersonica's "…candidates must hold citizenship of an EU or NATO member state."
+  const NATO = new Set(
+    'AL BE BG CA HR CZ DK EE FI FR DE GR HU IS IT LV LT LU ME NL MK NO PL PT RO SK SI ES SE TR GB US'.split(' '),
+  );
+
+  /** The words a list of citizenship options may use for a nationality (or two): names, demonyms, "EU", "NATO". */
   function citizenWords(value) {
     const rows = nationalities(value);
     const words = rows.length === 1 ? countryCandidates(value) : [];
     for (const row of rows) {
       words.push(...row.slice(2), row[0], row[1], ...demonyms(row[0]));
       if (EUROPEAN.has(row[0])) words.push('EU', 'EEA', 'European', 'European Union');
+      if (NATO.has(row[0])) words.push('NATO');
     }
     return [...new Set(words.map(norm).filter(Boolean))];
   }

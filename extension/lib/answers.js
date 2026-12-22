@@ -56,7 +56,7 @@
     /\b(passport (number|no)|national insurance|social security|ssn|sin number|tax (id|number|identification)|driv(er|ing) licen[cs]e (number|no)|date of birth|birth ?date|dob|student (id|number)|candidate (id|number)|employee (id|number)|ucas (id|number)|share code|visa number)\b/;
   // Diversity monitoring (the profile's to answer, in Voluntary disclosures).
   const EEO =
-    /\b(gender|sex|ethnic\w*|race|racial|sexual orientation|sexuality|religio\w*|faith|disabilit\w*|disabled|veteran|military service|transgender|lgbt\w*|pronouns?|marital|pregnan\w*|caring responsibilit\w*|carer|free school meals|socio ?economic|social mobility|household earner|first generation|parents? (or guardians? )?(have|has|went|attended|completed|education|degree|occupation)|(either|both|one|any) of (your )?parents|parents? or guardians?|type of school|school did you (mainly )?attend|diversity|equal (employment )?opportunit\w*|eeo|demographic|hispanic|latin[aox]|age range|age group|neurodiver\w*|refugee|asylum|care leaver|been in care|bursary)\b/;
+    /\b(gender|sex|ethnic\w*|race|racial|sexual orientation|sexuality|religio\w*|faith|disabilit\w*|disabled|veteran|military service|transgender|lgbt\w*|pronouns?|marital|pregnan\w*|caring responsibilit\w*|carer|free school meals|socio ?economic|social mobility|household earner|first generation|parents? (or guardians? )?(have|has|went|attended|completed|education|degree|occupation)|(either|both|one|any) of (your )?parents|parents? or guardians?|type of school|school did you (mainly )?attend|diversity|equal (employment )?opportunit\w*|eeo|demographic|hispanic|latin[aox]|age range|age group|neurodiver\w*|refugee|asylum|care leaver|been in care|bursary|(employee resource|affinity) groups?|(interested in|apply(ing)? (for|to)|eligible for) (our |the |a )?women( s)?)\b/;
   // The same in German, French, Spanish, Dutch and Italian forms (normalised: no accents).
   const EEO_INTL =
     /\b(geschlecht|ethnisch\w*|herkunft|behinderung|schwerbehindert\w*|religion|konfession|sexuelle orientierung|sexe|genre|origine (ethnique|sociale)|ethnique|handicap|orientation sexuelle|situation de handicap|genero|etnia|origen etnico|discapacidad|orientacion sexual|geslacht|etniciteit|afkomst|beperking|seksuele orientatie|genere|etnia|disabilita|orientamento sessuale|diversit[ae]t?)\b/;
@@ -66,10 +66,10 @@
   // Sent only when the candidate's answer guidance has something to say (or they let the AI answer these kinds): legal
   // and regulatory history, health.
   const LEGAL =
-    /\b(convict\w*|criminal|offen[cs]es?|felon\w*|misdemeanou?rs?|arrest\w*|caution\w*|plead\w*|pled|nolo|bankrupt\w*|insolven\w*|judge?ments?|liens?|bond(ing)? company|disciplinary|disciplined|sanction\w*|suspend\w*|revok\w*|regulat(or|ory) (authority|body|action)|finra|form u ?4|registered representative|securities licen[cs]es?|lie detector|polygraph|drug (test|screen)\w*|background (check|screen)\w*|credit (check|history)|debarred|dismissed|export control\w*|itar)\b/;
+    /\b(convict\w*|criminal|offen[cs]es?|felon\w*|misdemeanou?rs?|arrest\w*|caution\w*|plead\w*|pled|nolo|bankrupt\w*|insolven\w*|judge?ments?|liens?|bond(ing)? company|disciplinary|disciplined|sanction\w*|suspend\w*|revok\w*|regulat(or|ory) (authority|body|action)|finra|controlled functions?|functions? held|political (contributions?|donations?)|broker or dealer|form u ?4|registered representative|securities licen[cs]es?|lie detector|polygraph|drug (test|screen)\w*|background (check|screen)\w*|credit (check|history)|debarred|dismissed|discharged from|(discharged )?(or )?asked to resign|export (control\w*|(administration )?regulations?|administration controlled)|itar)\b/;
   // Security vetting: where you've lived, other citizenships. Inferring these from a CV is a guess.
   const VETTING =
-    /\b(continuous(ly)? (uk |us )?(resident|residency|residence)|resident in (the )?[a-z ]+ for (the )?(last|past)|lived (outside|abroad)|outside (of )?the (uk|us|united kingdom|united states) (for|in the past)|consecutive days outside|(other|another|dual|second|previous|former) (citizenships?|nationalit(y|ies))|held citizenship|citizenship (of|for) any other)\b/;
+    /\b(continuous(ly)? (uk |us )?(resident|residency|residence)|resident in (the )?[a-z ]+ for (the )?(last|past)|lived (outside|abroad)|outside (of )?the (uk|us|united kingdom|united states) (for|in the past)|lived continuously|consecutive (days|months) outside|(any |a )?country (besides|other than)|held an? non (uk|british|us|eu) (passport|citizenship)|(other|another|dual|second|previous|former) (citizenships?|nationalit(y|ies))|held citizenship|citizenship (of|for) any other)\b/;
   // Legal matters too when the candidate lets the AI answer them, though sent as before without that (and skipped
   // there unless the material settles them): government officials and politically exposed persons, relatives in
   // government or at the employer, clearance and vetting.
@@ -80,10 +80,10 @@
   const CLEARANCE = /\b(security )?clearances?\b|\bvett(ing|ed)\b|\bdbs\b|\bbpss\b/;
   // Extra time too: Lloyds' "Do you require an industry standard adjustment of 25%?".
   const HEALTH =
-    /\b(reasonable adjustments?|adjustments? (to|during|in) (the |our )?(recruitment|application|interview|assessment)|(require|need)\b.{0,40}\badjustments?|(extra|additional) time|accommodations?|medical|health|impairment|essential functions)\b/;
+    /\b(reasonable adjustments?|adjustments? (to|during|in) (the |our )?(recruitment|application|interview|assessment)|(require|need)\b.{0,40}\badjustments?|(?<!\btake (the |some |any )?)(extra|additional) time|accommodations?|medical(?! ((and )?healthcare|technolog\w*)\b)|health|impairment|essential functions)\b/;
   // Facts only the candidate knows: answered from their material or guidance, never guessed.
   const HISTORY =
-    /\b(applied (to|for|with|at)\b.*\b(before|previously|in the past)|previously applied|ever applied|applied before|interviewed with|referr(ed|al|er)|who referred|relatives?|related to|family members?|domestic partner|acquainted|know anyone|connected (to|with) any|current or former (employee|intern)|offers?|deadlines?|other (applications|processes)|in (the )?process (for|with))\b/;
+    /\b(applied (to|for|with|at)\b.*\b(before|previously|in the past)|previously applied|ever applied|applied before|interviewed with|referr(ed|al|er)|who referred|relatives?|related to|family members?|domestic partner|acquainted|know any(one|body)|connected (to|with) any|current or former (employee|intern)|offers?|deadlines?|other (applications|processes)|in (the )?process (for|with))\b/;
 
   /**
    * What a question asks: its last sentence that ends in a question mark, past any preamble ("We work from our
@@ -180,7 +180,9 @@
   /**
    * Why a question isn't sent to the model, or null when it can be: 'secret' and 'optin' always; 'eeo', 'consent' and
    * 'identity' unless `allow` (settings.aiSensitive) lets the AI answer that kind; 'guidance' for legal and health
-   * questions without answer guidance to go on, unless `allow` lets the AI answer every kind the question is.
+   * questions without answer guidance to go on, unless `allow` lets the AI answer every kind the question is. An "If yes,
+   * please elaborate" after one of those still unanswered goes the same way (Bridgewater's, after its question on relatives
+   * and senior political leaders): whether there is anything to tell is yours to say.
    */
   function withheld(item, guidance, allow) {
     if (humanOnly(item)) return 'human';
@@ -190,6 +192,11 @@
       guidance = '';
     }
     const may = allowed(allow);
+    const on = item.follows;
+    if (on && on.question && !on.answer && /^if (yes|so)\b/.test(norm(item.question))) {
+      const why = withheld({ question: on.question, context: on.context }, guidance, allow);
+      if (why) return why;
+    }
     const s = sensitivity(item);
     if (s.kind === 'secret' || s.kind === 'optin') return s.kind;
     if (

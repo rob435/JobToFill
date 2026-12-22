@@ -13,10 +13,27 @@
   const CV_NAMED = /\b(resumes?|cvs?|curriculum|lebenslauf)\b/;
   // Dayforce's "Click Import Resume to add this information from your resume" reads the CV into the form.
   const AUTOFILL_UPLOAD =
-    /\bauto ?fill|automatically fill|apply with (your )?(resume|cv)|\bpre ?fill|\bparse|save time by uploading|\bimport (your |a )?(resume|cv)\b|\b(information|details) from your (resume|cv)\b/;
+    /\bauto ?fill|automatically fill|apply with (your )?(resume|cv)|\bpre ?fill|\bparse|save time by uploading|\bimport (your |a )?(resume|cv)\b|\bimport (data|details|information) from (my|your|a) (resume|cv)\b|\b(information|details) from your (resume|cv)\b|\b(resume|cv) to (create|build|complete|fill in) your (profile|account|form|application)\b|\bfill (out|in) (your |the |this )?(application|form) (with|from|using) (my|your) (resume|cv)\b/;
   const LETTER_NAMED = /cover ?letter|motivation(al)? letter|letter of motivation|anschreiben|lettre de motivation/;
   const TRANSCRIPT_NAMED =
     /transcript|academic record|grade (report|sheet)|mark ?sheet|record of (marks|grades)|notenspiegel|releve de notes/;
+
+  // The words an upload that says only "Attach", "Upload options" or "Browse or drop a file (PDF, max 10 MB)" is made of.
+  const UPLOAD_WORDS = new Set(
+    (
+      'attach attached attachment attachments upload uploads uploaded uploader uploading add file files document documents ' +
+      'doc docs docx pdf rtf txt odt png jpg jpeg mb kb size max maximum limit up type types format formats accepted allowed ' +
+      'supported options option choose chosen select selected browse drop drag drags click press enter input button field ' +
+      'here below above from device computer my your you a an the to of in or and is are as for this that with it no not only ' +
+      'either any all each per total copy please required optional new submit application apply job upto than less more one single untitled where possible'
+    ).split(' '),
+  );
+
+  /** Does an upload say what it is for, and not name your CV? "Fair Employment Monitoring Form", "Research proposal". */
+  function otherUpload(texts) {
+    const said = texts.map((t) => U.normalize(t)).filter(Boolean);
+    return said.some((t) => t.split(' ').some((w) => !UPLOAD_WORDS.has(w) && !/^\d+\w{0,2}$/.test(w)));
+  }
 
   // Uploads that belong to one level of study: the transcript of your graduate studies is not your undergraduate one.
   const LEVEL_UPLOADS = new Set(['file.transcript']);
@@ -52,6 +69,16 @@
     return out;
   }
 
+  /**
+   * Does your CV's upload, which takes one file, ask for the letter in it too? Agentis Capital's "Please attach a copy
+   * of your cover letter and resume in a single combined document": your CV goes in, and you are told what's missing.
+   */
+  function uploadLacksLetter(text, { multiple, separate }) {
+    return (
+      !multiple && !(separate && separate.has('file.coverLetter')) && CV_NAMED.test(text) && LETTER_NAMED.test(text)
+    );
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
     coverLetter: simple('Cover letter', 'coverLetter'),
@@ -62,5 +89,14 @@
     'file.transcript': { label: 'Transcript file', file: 'transcript', get: () => null },
   });
 
-  Object.assign(P, { AUTOFILL_UPLOAD, CV_NAMED, LETTER_NAMED, TRANSCRIPT_NAMED, uploadAlso, uploadApplies });
+  Object.assign(P, {
+    AUTOFILL_UPLOAD,
+    CV_NAMED,
+    LETTER_NAMED,
+    TRANSCRIPT_NAMED,
+    otherUpload,
+    uploadAlso,
+    uploadApplies,
+    uploadLacksLetter,
+  });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

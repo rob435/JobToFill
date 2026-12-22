@@ -106,7 +106,7 @@
   // A drop zone's instructions ("Click to upload or drag and drop here", "PDF, max 5MB") say nothing about
   // what the upload is for: the label is further out.
   const UPLOAD_WORDS = new Set(
-    'click tap here to or and upload uploads attach browse choose select add drag drop your a an the files file document documents max maximum size mb kb limit up of pdf doc docx txt rtf odt html htm jpg jpeg png accepted allowed permitted format formats type types extension extensions supported only either less than under input no selected chosen from device computer desktop'.split(
+    'click tap here to or and upload uploads attach browse choose select add drag drop your a an the files file document documents max maximum size mb kb limit up of pdf doc docx txt rtf odt html htm jpg jpeg png accepted allowed permitted format formats type types extension extensions supported only either less than under input no selected chosen from device computer desktop untitled field options option input this is required'.split(
       ' ',
     ),
   );
@@ -120,6 +120,16 @@
   // What an upload is for, in its own label.
   const DOCUMENT =
     /\b(resume|cv|curriculum vitae|lebenslauf|cover letter|anschreiben|motivation letter|transcripts?|portfolio|writing sample|references?)\b/;
+
+  /** The kinds of document a text names: "Resume / CV" is one. */
+  const documentsIn = (t) =>
+    (normalize(t).match(new RegExp(DOCUMENT.source, 'g')) || []).map((d) =>
+      /^(resume|cv|curriculum vitae|lebenslauf)$/.test(d)
+        ? 'cv'
+        : /^(cover letter|anschreiben|motivation letter)$/.test(d)
+          ? 'letter'
+          : d.replace(/s$/, ''),
+    );
 
   /* --------------------------------------------------- shadow DOM & cache */
 
@@ -793,6 +803,25 @@
     !n.firstElementChild &&
     /^\(?\s*(required|optional)\s*\)?[.:]?$/i.test(n.textContent.trim());
 
+  /**
+   * Written into the page but kept back by its style sheet until it applies: Lever's "No location found. Try entering a
+   * different location" in the label of its location box, Breezy's "A response is required" beside each of its own.
+   */
+  function heldBack(n) {
+    if (!scanCache) return false;
+    const style = getStyle(n);
+    return !!style && style.display === 'none';
+  }
+
+  /** The id a screen reader is given in a label for the field's own (Mercedes AMG HPP's "Email (required) 453f2c0e"). */
+  const machineId = (n) => {
+    if (n.firstElementChild || n.localName === 'input') return false;
+    const t = n.textContent.trim();
+    return (
+      /^[0-9a-f]{8}$/.test(t) && ((/\d/.test(t) && /[a-f]/.test(t)) || /\bunique\b/.test(n.getAttribute('class') || ''))
+    );
+  };
+
   /** An element whose text is no part of a label: a control, a script, something hidden, a required mark. */
   const unread = (n, skip) =>
     SKIP_TEXT_TAGS.has(n.localName) ||
@@ -802,6 +831,8 @@
     n.getAttribute('aria-hidden') === 'true' ||
     (n.style && n.style.display === 'none') ||
     isRequiredMarker(n) ||
+    machineId(n) ||
+    heldBack(n) ||
     !!(skip && skip(n));
 
   function textOf(node, skip) {
@@ -945,6 +976,11 @@
     return '';
   }
 
+  // A label read whole, however long: what it asks may come after four sentences of notice (CoreTech's "This role requires
+  // a UK security clearance… Are you a British Citizen?"). What is shown and sent is cut later (matcher.questionText).
+  const WHOLE = 900;
+  const wholeLabel = (t) => cleanLabel(t, WHOLE);
+
   /** `outside`: only what lies outside the control: select2's combobox is "labelled" by its own selection ("Italy"). */
   function explicitLabel(el, outside) {
     const parts = [];
@@ -954,15 +990,18 @@
       if (!ref || ref === el || (outside && containsAcross(el, ref)) || isStatus(ref)) continue;
       // A note hidden from view that the label points at too (Microsoft Forms' "Single line text." after each
       // question) only counts when nothing else names the field.
-      (ref.getAttribute('aria-hidden') === 'true' ? notes : parts).push(textOf(ref));
+      // SurveyMonkey names the box of an "Other (please specify)" by its radio button: by what that one is called.
+      const button = ref.localName === 'input' && /^(radio|checkbox)$/.test(ref.type) && el.type !== ref.type;
+      const said = button ? explicitLabel(ref) : textOf(ref);
+      (ref.getAttribute('aria-hidden') === 'true' ? notes : parts).push(said);
     }
     if (!parts.some(Boolean)) parts.push(...notes);
-    const fromAria = cleanLabel(parts.filter(Boolean).join(' '));
+    const fromAria = wholeLabel(parts.filter(Boolean).join(' '));
     // Weak aria-labelledby ("Select One", "Select") must not shadow a real <label for>.
     if (!fromAria || isGenericAria(fromAria)) {
       const fromLabels = [];
       for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(textOf(l) || drawnWords(l));
-      const joined = cleanLabel(fromLabels.filter(Boolean).join(' '));
+      const joined = wholeLabel(fromLabels.filter(Boolean).join(' '));
       if (joined && (!fromAria || !isGenericAria(joined))) return joined;
     }
     if (fromAria) return fromAria;
@@ -1000,11 +1039,14 @@
     return '';
   }
 
+  // Beside a box and no words of the page's: Broadfield's form opens with its own <style>.
+  const NEVER_READ = /^(style|script|noscript|template)$/;
+
   function nextText(el) {
     let sib = el.nextSibling;
     for (let i = 0; sib && i < 3; i++, sib = sib.nextSibling) {
       if (sib.nodeType === 3 && sib.nodeValue.trim()) return cleanLabel(sib.nodeValue);
-      if (sib.nodeType === 1) {
+      if (sib.nodeType === 1 && !NEVER_READ.test(sib.localName)) {
         if (sib.matches(CONTROL_SELECTOR)) return '';
         const t = textOf(sib);
         if (t) return cleanLabel(t);
@@ -1019,7 +1061,7 @@
       if (sib.nodeType === 3) {
         const t = sib.nodeValue.trim();
         if (t) return cleanLabel(t, 200);
-      } else if (sib.nodeType === 1) {
+      } else if (sib.nodeType === 1 && !NEVER_READ.test(sib.localName)) {
         if (sib.matches(CONTROL_SELECTOR) || sib.querySelector(CONTROL_SELECTOR)) return '';
         const t = textOf(sib);
         if (t) return cleanLabel(t, 200);
@@ -1037,13 +1079,14 @@
 
   /**
    * Is a field required: the attribute or aria-required (on it or around it), or a mark on its label, its group's
-   * legend or what labels it (Microsoft Forms' "Required to answer" star)?
+   * legend or what labels it (Microsoft Forms' "Required to answer" star)? `written`: only what the page itself says, not
+   * a star its style sheet draws (a style to work out for every label, too slow for a whole scan).
    */
-  function isRequired(field) {
+  function isRequired(field, written = false) {
     const el = field.el;
     const members = field.members || [el];
     const box = isEditor(el) ? editorSource(el) || (el.localName === 'body' && frameAround(el)) : null;
-    if (box && isRequired({ el: box, kind: field.kind })) return true;
+    if (box && isRequired({ el: box, kind: field.kind }, written)) return true;
     if (members.some((m) => m.required || m.getAttribute('aria-required') === 'true')) return true;
     if (closestAcross(el, '[aria-required="true"], .input-validation.required')) return true;
     const caption = widgetLabel(el);
@@ -1062,9 +1105,10 @@
     // A group asked by a label or heading in the box around it, not a legend of its own (Pinpoint's <label
     // class="external-form__label"><span class="external-form__label--required">Have you been dismissed…</span>), in a
     // fieldset that is the whole section ("3. Questions"). Only what is shown: Breezy's hidden "A response is
-    // required" is the message it shows once the form is sent, not a mark.
+    // required" is the message it shows once the form is sent, not a mark. An upload too (Husco's "Please upload your CV *"
+    // over a button and its file box).
     const set = new Set(members);
-    if ((field.kind === 'radio' || field.kind === 'checkboxes') && !(group && foreignControls(group, set) === 0)) {
+    if (['radio', 'checkboxes', 'file'].includes(field.kind) && !(group && foreignControls(group, set) === 0)) {
       const start = members.length > 1 ? commonAncestor(members) : el.parentElement;
       for (let a = start, i = 0; a && i < 4 && foreignControls(a, set) === 0; a = a.parentElement, i++)
         for (const c of a.children)
@@ -1077,8 +1121,9 @@
         REQUIRED_TEXT.test(l.textContent || '') ||
         /^required$/i.test(l.getAttribute('title') || '') ||
         !!l.querySelector(REQUIRED_MARK) ||
-        STAR.test(drawn(l, '::before')) ||
-        [l, ...Array.from(l.children).slice(0, 3)].some((n) => STAR.test(drawn(n, '::after'))),
+        (!written &&
+          (STAR.test(drawn(l, '::before')) ||
+            [l, ...Array.from(l.children).slice(0, 3)].some((n) => STAR.test(drawn(n, '::after'))))),
     );
   }
 
@@ -1177,10 +1222,33 @@
     return parts.length >= 2 && parts.length <= 20 && parts.every((p) => /^[a-z0-9][.)]?$/i.test(p));
   };
 
+  /**
+   * What names each option of a group: its <label>, and what it alone is labelled by (Pinpoint's radios point at a hidden
+   * "Are you a care leaver? yes" each, beside the question).
+   */
   function memberLabelSet(members) {
     const out = new Set();
-    for (const m of members) for (const l of labelsOf(m)) out.add(l);
+    const named = new Map();
+    const several = [...members].length > 1;
+    for (const m of members) {
+      for (const l of labelsOf(m)) out.add(l);
+      const ids = several ? (m.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean) : [];
+      for (const ref of ids.map((id) => byId(m, id)).filter(Boolean)) named.set(ref, (named.get(ref) || 0) + 1);
+    }
+    for (const [ref, times] of named) if (times === 1) out.add(ref);
     return out;
+  }
+
+  /**
+   * `skip` for the text of `box` around `node`, and what stands before the last of several headings over it besides:
+   * Breezy's "Experience Summary" box under "Experience", "Work History" and "Education", none of which holds a field yet.
+   */
+  function pastHeadings(box, node, skip) {
+    const before = Array.from(box.querySelectorAll(HEADING)).filter(
+      (h) => h.compareDocumentPosition(node) & 4 && !h.contains(node) && !skip(h) && textOf(h),
+    );
+    const last = before.length > 1 ? before[before.length - 1] : null;
+    return last ? (n) => skip(n) || (!n.contains(last) && !!(n.compareDocumentPosition(last) & 4)) : skip;
   }
 
   /**
@@ -1197,6 +1265,8 @@
       members.has(n) ||
       memberLabels.has(n) ||
       (n.localName === 'label' && n.control && members.has(n.control)) ||
+      // TikTok's "Forgot password?" under the password box is a way out of it, not its name.
+      (n.localName === 'a' && /^\s*forg[eo]t\b/i.test(n.textContent)) ||
       (shown && n === shown.box);
     const body = bodyOf(start);
     let node = start;
@@ -1214,8 +1284,9 @@
         }
         return boilerplate;
       }
-      const t = shown && parent === shown.box ? '' : textOf(parent, skip);
-      if (t && !placeholderish(t) && !isKeyBadges(t)) {
+      const t = shown && parent === shown.box ? '' : textOf(parent, pastHeadings(parent, node, skip));
+      // "Optional" alone under a box (Oppenheimer's "Mobile Phone") is no name either.
+      if (t && !placeholderish(t) && !isKeyBadges(t) && !TEXT_PROMPT.test(normalize(t))) {
         if (!isUploadBoilerplate(t)) return cleanLabel(t, 200);
         boilerplate = boilerplate || cleanLabel(t, 200);
       }
@@ -1279,12 +1350,20 @@
   }
 
   function groupQuestion(members, shared) {
+    const q = questionOver(members, shared);
+    return TICK_ALL.test(normalize(q)) ? '' : q;
+  }
+
+  // William Grant's "Check all & Check all recommended" over its consents: buttons, not what they ask.
+  const TICK_ALL = /^((un)?(check|select|tick) all( recommended)?( and)? ?)+$/;
+
+  function questionOver(members, shared) {
     const first = members[0];
     // A list of toggles or Google Forms' role="list" checkboxes names its question via aria-labelledby / aria-label.
     const group = closestAcross(first, '[role="radiogroup"], [role="group"], [role="list"]');
     if (group && members.every((m) => containsAcross(group, m))) {
       const l = explicitLabel(group) || group.getAttribute('aria-label');
-      if (l && !isGenericAria(l)) return cleanLabel(l);
+      if (l && !isGenericAria(l)) return wholeLabel(l);
       if (group.getAttribute('role') === 'list') {
         const item = closestAcross(group, '[role="listitem"]');
         const itemLbl = item ? explicitLabel(item) || item.getAttribute('aria-label') : '';
@@ -1303,9 +1382,18 @@
     }
     // A fieldset around just this group; one around a whole page section ("3. Questions") is not the question.
     const fieldset = closestAcross(first, 'fieldset');
-    if (fieldset && members.every((m) => containsAcross(fieldset, m)) && foreignControls(fieldset, set) === 0) {
+    // (The box its "Other (please specify)" is said in is the group's too.)
+    const others = fieldset
+      ? countedIn(fieldset).filter((c) => !set.has(c) && !members.some((m) => containsAcross(c, m)))
+      : [];
+    const sayIt = others.length === 1 && members.length > 2 && isSayIt(others[0], members[members.length - 1]);
+    if (
+      fieldset &&
+      members.every((m) => containsAcross(fieldset, m)) &&
+      (sayIt || foreignControls(fieldset, set) === 0)
+    ) {
       const t = fieldsetTitle(fieldset) || explicitLabel(fieldset) || fieldset.getAttribute('aria-label');
-      if (t) return cleanLabel(t);
+      if (t) return wholeLabel(t);
     }
     // Matrix table row: all radios/checkboxes sit in cells of one <tr> whose leading <th> is the question.
     const tr = closestAcross(first, 'tr');
@@ -1388,16 +1476,28 @@
       ? el.value
       : el.getAttribute('data-option') || el.getAttribute('data-value') || el.getAttribute('value') || '';
 
-  /** The help a control points to (aria-describedby), else the help set between its label and it. */
+  /**
+   * The note written for a control by its id, whether or not it points there: Greenhouse's "question_123-description"
+   * under a dropdown, whose aria-describedby names only its "Select..." and its error.
+   */
+  function ownNote(el) {
+    const ref = el.id ? byId(el, `${el.id}-description`) : null;
+    return ref && !containsAcross(ref, el) ? textOf(ref) : '';
+  }
+
+  /** The help a control points to (aria-describedby) or that is written for it, else what is set between its label and it. */
   function describedBy(el) {
     const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-    if (!ids.length) return hintAfterLabel(el);
+    const own = ids.includes(`${el.id}-description`) ? '' : ownNote(el);
+    if (!ids.length && !own) return hintAfterLabel(el);
     return ids
       .map((id) => {
         const ref = byId(el, id);
         return ref ? textOf(ref) : '';
       })
+      .concat(own)
       .join(' ')
+      .trim()
       .slice(0, 200);
   }
 
@@ -2431,6 +2531,10 @@
   const checkboxScope = (el) =>
     closestAcross(el, 'fieldset, [role="group"][aria-label], [role="group"][aria-labelledby]');
 
+  /** The native box inside an ARIA one that wraps it (Workable's <div role="checkbox"><input aria-hidden="true">): the field. */
+  const nativeIn = (c) =>
+    (c.localName !== 'input' && isAriaChoice(c) && c.querySelector('input[type="checkbox"]')) || c;
+
   /** Only boxes from this question and form can be other options of the same checklist. */
   function sameChecklist(controls, el) {
     const scope = checkboxScope(el);
@@ -2447,7 +2551,7 @@
     if (!/^(yes|no)\b/i.test(optionLabel(el).trim())) return null;
     const body = bodyOf(el);
     for (let a = parentOf(el), i = 0; a && a !== body && a.localName !== 'form' && i < 4; a = parentOf(a), i++) {
-      const controls = countedIn(a);
+      const controls = countedIn(a).map(nativeIn);
       if (controls.length < 2) continue;
       if (controls.length > 2) return null;
       if (!sameChecklist(controls, el)) return null;
@@ -2494,9 +2598,12 @@
     // Gem's sit four wrappers below their question ("If you have held a U.S. security clearance in the past, what
     // clearance level have you held?" over "Confidential", "Secret"…); a wrapper holding other fields ends the search.
     for (let i = 0; a && i < 6; i++, a = parentOf(a)) {
-      const controls = countedIn(a);
-      if (!sameChecklist(controls, el)) return null;
       const titled = a === scope && (fieldsetTitle(a) || explicitLabel(a) || a.getAttribute('aria-label'));
+      const all = countedIn(a).map(nativeIn);
+      // The last choice of a titled list may come with a box to say it in (SurveyMonkey's "Other (please specify)").
+      const last = all[all.length - 1];
+      const controls = titled && all.length > 3 && isSayIt(last, all[all.length - 2]) ? all.slice(0, -1) : all;
+      if (!sameChecklist(controls, el)) return null;
       if (!titled && (el.name || (a.getAttribute('role') !== 'group' && !containerLabel(a) && !questionFirst(a)))) {
         if (a === scope || a.localName === 'form') break;
         continue;
@@ -2508,6 +2615,29 @@
       return controls.filter((m) => isUsable(m, 'checkbox', true));
     }
     return null;
+  }
+
+  /** Is `box` the text box a list's "Other (please specify)" (`choice`) is said in? */
+  const isSayIt = (box, choice) =>
+    box.localName === 'input' &&
+    /^(text)?$/.test(box.getAttribute('type') || '') &&
+    choice.type === 'checkbox' &&
+    /\bother\b/i.test(optionLabel(choice));
+
+  /**
+   * The nameless boxes among a list's named ones: Lever's pronouns, ten name="pronouns" boxes and a "Custom" without
+   * one. Only where the list's own wrapper holds nothing else.
+   */
+  function withNameless(named, el) {
+    if (named.length < 3) return named;
+    // …but for the box "Custom" is said in, which is only shown once it is ticked.
+    const within = countedIn(commonAncestor(named)).map(nativeIn);
+    const all = within.filter((c) => c.type !== 'text');
+    if (within.length - all.length > 1) return named;
+    const extra = all.filter((c) => !named.includes(c));
+    return extra.length === 1 && sameChecklist(all, el) && !extra[0].name && isUsable(extra[0], 'checkbox', true)
+      ? all.filter((c) => named.includes(c) || c === extra[0])
+      : named;
   }
 
   function groupMembers(el) {
@@ -2527,7 +2657,7 @@
       // a name held by one box in its fieldset names an option, and the other boxes are other questions'.
       return (fs && labelledCheckboxes(el)) || yesNoCheckboxes(el) || named;
     }
-    return named;
+    return type === 'checkbox' ? withNameless(named, el) : named;
   }
 
   function safeHostname(el) {
@@ -2587,6 +2717,8 @@
       host: safeHostname(el),
       // A box that opens a calendar (aria-haspopup="dialog") takes a whole date.
       popup: popupOf(el),
+      // Marked required (Lever's "✱"): Woven by Toyota's "I have read this" is then a notice to acknowledge.
+      required: isRequired({ el, kind, members }, true),
       options: null,
       signals: s,
     };
@@ -2656,6 +2788,9 @@
         s.aria = '';
       }
       if (kind === 'checkbox' && !s.label) s.label = nextText(el);
+      // A lone box that only says "Yes" answers the words over it (Lever: "Are you in your penultimate or final year of
+      // university?" over one box).
+      const bareYes = kind === 'checkbox' && /^(yes|no|true|n ?a)$/.test(normalize(s.label || s.aria));
       const vl = combo ? valueList(el) : null;
       // A box inside a value list ("Please specify *" after "Other..."): what the list asks, for an answer it lacked.
       const owner = !vl && !s.label && !s.aria ? insideValueList(el) : null;
@@ -2678,10 +2813,15 @@
       if (group && normalize(group) !== normalize(s.label || s.aria) && !(asked && asked.legend)) {
         // For an upload or a lone checkbox the group's legend is the question; elsewhere it is context. Not when the
         // upload's own label names the document and the legend doesn't: Pinpoint's "Attach Résumé / CV" in "2. Profile".
-        const names =
-          kind === 'file' && DOCUMENT.test(normalize(s.label || s.aria)) && !DOCUMENT.test(normalize(group));
+        // Nor when the legend names another one: Squarepoint's "Cover Letter" under "Resume / CV".
+        const said = kind === 'file' ? documentsIn(s.label || s.aria) : [];
+        const names = said.length > 0 && !said.some((d) => documentsIn(group).includes(d));
         if ((kind === 'file' || kind === 'checkbox') && !names) s.question = group;
         else s.group = group;
+      }
+      if (bareYes && !s.question) {
+        const box = labelsOf(el).find((l) => l.contains(el)) || el;
+        s.question = contextLabel(box, new Set([el]), box);
       }
       // Rippling phone country picker: unlabelled (or generic "Search") picker beside <input type="tel"> under "Phone".
       if (
@@ -2694,8 +2834,11 @@
         /\b(phone|mobile|telephone|tel)\b/i.test(group)
       )
         s.nearby = 'Phone country code';
-      if (kind === 'file' && [s.label, s.aria, s.question].every((t) => !t || isUploadBoilerplate(t)))
+      if (kind === 'file' && [s.label, s.aria, s.question].every((t) => !t || isUploadBoilerplate(t))) {
         s.nearby = uploadContext(el) || s.nearby;
+        // What it is for is its question: Lidl's "CV" and "Cover letter", over two "Browse or drop a file" boxes.
+        if (s.nearby && !isUploadBoilerplate(s.nearby)) s.question = s.nearby;
+      }
       if (kind === 'checkbox') {
         if (!s.label && isAriaChoice(el)) s.label = cleanLabel(textOf(el));
         desc.options = [{ text: s.label || s.aria || '', value: optionValue(el) }];
@@ -2709,6 +2852,12 @@
         desc.options = vl.rows.map((r) => ({ text: cleanLabel(textOf(r), 200) || rowValue(r), value: rowValue(r) }));
       }
       if (list) desc.options = selectOptions(list);
+      // A <select> without a label asks in its first option (WordPress's "Job Applying For" over the programmes).
+      const prompt = kind === 'select' && list.options && list.options[0];
+      if (prompt && !prompt.value && !s.label && !s.aria && !s.nearby && !s.question) {
+        const t = cleanLabel(prompt.textContent);
+        if (/\p{L}{3}/u.test(t) && !placeholderish(t)) s.nearby = t;
+      }
     }
     // The heading over a "Select one" is its question, not its section: that is the one over the list of questions.
     const inSection = asked ? parentOf(asked.block) : el;
@@ -2727,6 +2876,19 @@
     s.describedby = describedBy(el) || (asked ? asked.help : '');
     // The rest of a long question read line by line: what surrounds the ask, never what the field is taken for.
     if (asked && asked.preamble) s.preamble = asked.preamble;
+    // A heading over a list whose note asks the question (Warburg Pincus' "Work Authorization", then "Will you now, or in
+    // the future, require sponsorship to legally work in the US?"): the note's question, the heading beside it.
+    const note = /^(select|combo|combobox)$/.test(kind) && s.label && !s.question ? ownNote(el) : '';
+    const inNote = note && JTF.matcher && JTF.matcher.asksInNote ? JTF.matcher.asksInNote(s.label, note) : '';
+    if (inNote) {
+      s.question = cleanLabel(inNote, 300);
+      if (s.label.length > 60) s.preamble = s.preamble || cleanLabel(s.label, WHOLE);
+      else s.group = s.group || s.label;
+      s.label = '';
+    }
+    // …and all of one too long to show whole, for the AI and for you to read beside it.
+    const long = [s.question, s.label].find((t) => t && t.length > 300);
+    if (long && !s.preamble) s.preamble = long;
     return desc;
   }
 

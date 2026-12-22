@@ -18,6 +18,7 @@
     dateVal,
     notApplicable,
     numberVal,
+    optionTexts,
     otherwiseVal,
     placeCountry,
     simple,
@@ -229,6 +230,8 @@
       entryCountry(e, p)?.iso2 === 'GB'
     )
       return classFor(e, ctx, p);
+    if (LONG_TEXT.includes(ctx.kind) && GRADE_AND_SCALE.test(U.normalize(ctx.asked || q)))
+      return gradeOnScale(e, ctx, p);
     const ownSystem = OWN_SYSTEM.test(q) || OWN_SYSTEM.test(help);
     const scaled = NUMERIC_GPA.test(q) || (/\b(gpa|grade point)\b/.test(help) && NUMERIC_GPA.test(help));
     const numeric = ctx.kind === 'number' || (scaled && !ownSystem);
@@ -289,6 +292,20 @@
     return val(v.text, { canonical: null });
   }
 
+  // Capula's "What is your expected grade/GPA? Please provide the scale.", Squarepoint's "…your current Grade Point Average
+  // (GPA), or equivalent, and the maximum GPA/equivalent on the grading scale used by your institution".
+  const GRADE_AND_SCALE =
+    /\b(grade|gpa|grade point average)\b.*\b(provide|include|state|specify|indicate|with|and|also) (the |its |your )?(\w+ )?(scale|grading system|(maximum|highest)( possible)? (gpa|grade|score))\b/;
+
+  /** Your grade and what it is out of: "2:1 (predicted), UK degree classification", "3.8/4.0", "68%, out of 100%", or nothing. */
+  function gradeOnScale(e, ctx, p) {
+    const v = classFor(e, ctx, p);
+    if (!v) return null;
+    if (v.kind === 'class') return val(`${v.text}, UK degree classification`, { canonical: null });
+    if (v.kind === 'mark') return val(`${v.text}, out of 100%`, { canonical: null });
+    return /\d\s*\/\s*\d/.test(e.gpa) ? val(String(e.gpa).trim(), { canonical: null }) : null;
+  }
+
   /**
    * "GPA Scale", "Please specify the grading scale used by your current school" [4.0 Scale / 5.0 Scale / UK Grading
    * System]: what your GPA is out of ("3.8/4.0"), or for a UK degree class the UK option of a list; never "2:1" itself.
@@ -314,6 +331,8 @@
         'UK classification',
         'UK',
       ],
+      // Point72's "What is the GPA scale at your institution?" [4.0 | 5.0 | Other].
+      fallback: ['Other', 'Other (please specify)', 'Not applicable', 'N/A'],
     });
   }
 
@@ -335,9 +354,8 @@
    * First and a 2:1) is at least the lowest one named. "Do you expect to graduate with honours?": yes for an honours
    * degree or class. Null without a class (a GPA is never converted).
    */
-  function classAtLeast(p, ctx) {
+  function degreeAtLeast(p, ctx) {
     const q = ctx.question || '';
-    if (qualsOf(q).length) return schoolGradesAtLeast(p, ctx);
     const level = eduLevelOf(q);
     const list = p.education || [];
     const e = level ? entryOfLevel(list, level) : list[0];
@@ -345,6 +363,12 @@
     const own = classFor(e, ctx, p);
     const cls = own && own.cls;
     const named = CLASS_NAMED.filter(([, re]) => re.test(q)).map(([c]) => c);
+    // Lincoln's "Is your cumulative undergraduate GPA at or above a 3.5?": from a GPA, never from a class.
+    const bar = !named.length && /\bgpa\b/.test(q) && String(ctx.asked || '').match(/\b([1-4]\.\d+)\b/);
+    if (bar) {
+      const mine = gpaVal(e.gpa);
+      return mine && mine.gpa && (!mine.scale || mine.scale === 4) ? val(mine.number >= +bar[1] ? 'Yes' : 'No') : null;
+    }
     if (named.length) {
       if (!cls) return null;
       return val(CLASS_RANK[cls] >= Math.min(...named.map((c) => CLASS_RANK[c])) ? 'Yes' : 'No');
@@ -355,40 +379,255 @@
     return cls === 'pass' ? val('No') : null;
   }
 
-  // A-level grades, lowest first.
-  const SCHOOL_GRADES = ['E', 'D', 'C', 'B', 'A', 'A*'];
-  // The grades a question sets as the bar, as written ("A*AA" loses its stars once normalised): "grade B or higher",
-  // "AAB or above", "at least an A", "a minimum of ABB".
-  const GRADE_BAR =
-    /\b(?:grades? )?((?:[a-e]\*?){1,5}) or (?:higher|above|better)\b|\b(?:at least|minimum(?: of)?) (?:an? |grades? )?((?:[a-e]\*?){1,5})(?![\w*-]| ?-?levels?\b)/;
+  // School grades, lowest first.
+  const SCHOOL_GRADES = ['U', 'G', 'F', 'E', 'D', 'C', 'B', 'A', 'A*'];
+  // Where Ofqual lines up England's GCSE grades 9–1 with the letters before them: the bottom of a 7 is the bottom of an A,
+  // of a 4 the bottom of a C. The numbers between answer for no letter.
+  const GCSE_ANCHORS = { A: 7, C: 4 };
+  // The official UCAS Tariff for A-level grades (ucas.com › UCAS Tariff points).
+  const UCAS_TARIFF = { 'A*': 56, A: 48, B: 40, C: 32, D: 24, E: 16 };
+  const GRADE = '(a\\*|[a-g]|[1-9])(?![\\w*])';
+  // The grades a question sets as the bar for several at once, as written ("A*AA" loses its stars once normalised):
+  // "AAB or above", "a minimum of ABB".
+  const GRADES_BAR =
+    /\b((?:[a-e]\*?){2,5}) or (?:higher|above|better)\b|\b(?:at least|minimum(?: of)?) (?:grades? )?((?:[a-e]\*?){2,5})(?![\w*-]| ?-?levels?\b)/;
+  // The subjects a question names among school results, and what counts for each ("at least one Science").
+  const SCHOOL_SUBJECTS = [
+    [/\bfurther math\w*/, /\bfurther math/],
+    [/(?<!\bfurther )\bmath\w*/, /(?<!\bfurther )\bmath/],
+    [/\benglish\b/, /\benglish\b/],
+    [/(?<!\bcomputer )\bsciences?\b/, /\b(physics|chemistry|biology)\b|(?<!\bcomputer )\bscience\b/],
+    ...['physics', 'chemistry', 'biology', 'statistics', 'economics'].map((w) => [new RegExp(`\\b${w}\\b`)]),
+    [/\bcomput(er science|ing)\b/],
+  ].map(([asked, counts]) => [asked, counts || asked]);
+  const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  const RESULTS_COUNTED = new RegExp(
+    `\\b(\\d{1,2}|${NUMBER_WORDS.join('|')}) (other |more |further |additional )?(?:\\w+ )?(i?gcses?|national 5s?|a levels?|(?:advanced )?highers)\\b`,
+    'g',
+  );
+
+  /** Which school qualification a text names, GCSEs and National 5s apart, as AS levels and A-levels are. */
+  const schoolQual = (text) =>
+    /\bnational 5s?\b/.test(text)
+      ? 'national5'
+      : /\bas levels?\b/.test(text) && !/\ba ?levels?\b/.test(text)
+        ? 'as'
+        : qualsOf(text)[0] || '';
 
   /**
-   * Isio's "…require successful candidates to have achieved an Maths A-Level grade B or higher… Please confirm if you
-   * have obtained this.", "Do you have AAB or above at A-level (or equivalent)?": yes when your school grades reach
-   * the bar (in that subject, when it names one of yours; else your best grades, one for each it names). Null when
-   * your grades aren't letters, the subject isn't among yours, or it sets no bar.
+   * The results a school entry states, one each: { qual, subject, grade }. The grade beside its subject ("Mathematics
+   * (9), English Language (7)", "Maths A*"), or the list of grades that goes with the list of subjects ("Maths, Physics"
+   * and "AB"); "10 GCSEs at grades 9–6" is ten at a 6 or better, with no subject named.
    */
-  function schoolGradesAtLeast(p, ctx) {
-    const q = ctx.question || '';
-    const e = schoolEntries(p).find((x) => sameQualification(q, x.degree));
-    const grades = e && gradeList(e.gpa);
-    const bar = String(ctx.asked || '')
-      .toLowerCase()
-      .match(GRADE_BAR);
-    if (!grades || !bar || !grades.every((g) => SCHOOL_GRADES.includes(g))) return null;
+  function resultsOf(e) {
+    const qual = schoolQual(U.normalize(e.degree));
+    const parts = String(e.field || '')
+      .split(/\s*[,;\n]\s*/)
+      .filter(Boolean);
+    const told = parts.map((t) => t.match(/^(.*\w)\)?[\s:(–—-]+(A\*|[A-GU]|[1-9])\)?$/i));
+    if (told.length && told.every(Boolean))
+      return told.map((m) => ({ qual, subject: m[1], grade: m[2].toUpperCase() }));
+    const grades = gradeList(e.gpa);
+    const subjects = U.isBlank(e.field) ? [] : subjectList(e.field);
+    if (grades)
+      return grades.map((grade, k) => ({ qual, subject: subjects.length === grades.length ? subjects[k] : '', grade }));
+    const many = `${e.gpa || ''}`.match(
+      /^(\d{1,2}) ?(?:x )?(?:i?gcses? )?(?:(?:all )?at )?(?:grades? )?(A\*|[A-G]|[1-9]) ?(?:-|–|—|to) ?(A\*|[A-G]|[1-9])$/i,
+    );
+    if (!many) return [];
+    const [x, y] = [many[2].toUpperCase(), many[3].toUpperCase()];
+    const lowest =
+      SCHOOL_GRADES.includes(x) && SCHOOL_GRADES.indexOf(x) < SCHOOL_GRADES.indexOf(y) ? x : +x < +y ? x : y;
+    return Array.from({ length: +many[1] }, () => ({ qual, subject: '', grade: lowest }));
+  }
+
+  /** A school entry's results as a box takes them: "Mathematics A*, Further Mathematics A*, Economics A". '' if untold. */
+  function resultsText(e) {
+    const rows = resultsOf(e);
+    return rows.length && rows.every((r) => r.subject) ? rows.map((r) => `${r.subject} ${r.grade}`).join(', ') : '';
+  }
+
+  /**
+   * The lowest grade a question takes, in each way of writing it: "grades 9-4 (A*-C)", "Grade 5 (C) or above", "a grade
+   * A", "C/4 or higher" -> { number, letter }; null without one.
+   */
+  function gradeBar(asked) {
+    const t = String(asked || '').toLowerCase();
+    const bar = { number: 0, letter: '' };
+    const put = (g) => {
+      if (!g) return;
+      const up = g.toUpperCase();
+      if (/\d/.test(g)) bar.number = bar.number ? Math.min(bar.number, +g) : +g;
+      else if (!bar.letter || SCHOOL_GRADES.indexOf(up) < SCHOOL_GRADES.indexOf(bar.letter)) bar.letter = up;
+    };
+    const ways = [
+      `(?<![\\w*])(?:a\\*|[a-d]|[5-9]) ?(?:-|–|—|to) ?${GRADE}`,
+      `\\bgrades? ${GRADE}(?: ?[(/] ?${GRADE})?(?! ?(?:-|–|—|to) ?[\\da-g])`,
+      `(?<![\\w*])${GRADE}(?: ?[(/] ?${GRADE}\\)?)? (?:or|and) (?:above|higher|better)`,
+      `\\b(?:at least|minimum(?: of)?) (?:an? )?${GRADE}(?! ?(?:gcses?|a-?levels?|national|ucas|\\(|-))`,
+    ];
+    for (const way of ways) for (const m of t.matchAll(new RegExp(way, 'g'))) m.slice(1).forEach(put);
+    return bar.number || bar.letter ? bar : null;
+  }
+
+  /** Does a grade reach the bar? Null where numbers and letters don't settle it (a 5 against a B). */
+  function reaches(grade, bar) {
+    if (!bar) return true;
     const rank = (g) => SCHOOL_GRADES.indexOf(g);
-    const need = (bar[1] || bar[2]).toUpperCase().match(/[A-E]\*?/g);
-    const named = subjectsNamed(q);
-    if (named.length === 1 && need.length === 1) {
-      const subjects = U.isBlank(e.field) ? [] : subjectList(e.field);
-      if (subjects.length !== grades.length) return null;
-      const at = subjects.findIndex((s) => named[0].keys.includes(U.normalize(s)));
-      return at < 0 ? null : val(rank(grades[at]) >= rank(need[0]) ? 'Yes' : 'No');
+    if (/\d/.test(grade)) {
+      if (bar.number) return +grade >= bar.number;
+      const at = GCSE_ANCHORS[bar.letter];
+      if (at) return +grade >= at;
+      const [above, below] = [+grade >= 7 && bar.letter !== 'A*', +grade < 4 && rank(bar.letter) > rank('C')];
+      return above || (+grade >= 4 && rank(bar.letter) < rank('C')) ? true : below ? false : null;
     }
-    if (named.length) return null;
-    const best = grades.map(rank).sort((a, b) => b - a);
-    const bars = need.map(rank).sort((a, b) => b - a);
-    return val(best.length >= bars.length && bars.every((r, i) => best[i] >= r) ? 'Yes' : 'No');
+    if (bar.letter) return rank(grade) >= rank(bar.letter);
+    const [enough, short] = [
+      Object.entries(GCSE_ANCHORS).some(([letter, n]) => rank(grade) >= rank(letter) && n >= bar.number),
+      rank(grade) < rank('C') && bar.number >= 4,
+    ];
+    return enough ? true : short ? false : null;
+  }
+
+  const both = (a, b) => (a === false || b === false ? false : a && b ? true : null);
+
+  /**
+   * A yes/no question about school results, from the ones your profile states: Menzies' "Have you achieved at least 5
+   * GCSEs, grades 9-4 (A*-C)?" and "…at least 2 A-Levels (A*-C) and one other A-Level or equivalent?", Armstrong Watson's
+   * "…a minimum of 7 GCSEs or 6 National 5s at Grade 5 (C) or above including Maths, English, and at least one Science?"
+   * and "…a minimum of 96 UCAS points…", Acturis's "…a grade A at Maths A-Level (or Further Maths or Statistics)",
+   * Isio's "…an Maths A-Level grade B or higher", "AAB or above at A-level". Null wherever they don't settle it: a list
+   * may leave some out, so fewer than the question wants is never a No.
+   */
+  function schoolResultsAsked(p, ctx) {
+    const answer = schoolBar(p, ctx);
+    // "…on track for a 2:1 and have AAB at A-level": the degree's class as well.
+    const cls = CLASS_NAMED.some(([, re]) => re.test(ctx.question || '')) ? degreeAtLeast(p, ctx) : undefined;
+    const met = cls === undefined ? answer : both(answer, cls && cls.canonical === 'yes' ? true : cls ? false : null);
+    return met == null ? null : val(met ? 'Yes' : 'No');
+  }
+
+  /** …true, false or null. */
+  function schoolBar(p, ctx) {
+    const q = ctx.question || '';
+    const asked = String(ctx.asked || '');
+    const now = ctx.today || new Date();
+    // "Have you achieved…" is about results you have: not the ones you are still waiting for.
+    const waiting = (e) => {
+      const end = U.parseDate(e.endDate);
+      return !!end && end.year * 12 + (end.month || 6) - 1 > now.getFullYear() * 12 + now.getMonth();
+    };
+    const entries = schoolEntries(p).filter((e) => /\b(predict|expect|on track)/.test(q) || !waiting(e));
+    const held = entries.flatMap(resultsOf);
+    const points = q.match(/\b(\d{2,3}) (?:or more )?(?:ucas )?(?:tariff )?points?\b/);
+    if (points && /\bucas\b/.test(q)) {
+      const most = /\b(across|from|in|best|top) (a |your )?(maximum (of )?|up to )?(3|three)\b/.test(q) ? 3 : 99;
+      return ucasPoints(held, most) >= +points[1] ? true : null;
+    }
+    const quals = [
+      ...new Set(
+        (q.match(/\bi?gcses?\b|\bnational 5s?\b|\ba levels?\b|\b(advanced )?highers\b|\bbtecs?\b|\bib\b/g) || []).map(
+          schoolQual,
+        ),
+      ),
+    ];
+    const mine = held.filter((r) => quals.includes(r.qual));
+    if (!mine.length) return null;
+    const several = asked.toLowerCase().match(GRADES_BAR);
+    if (several) {
+      const letters = (several[1] || several[2]).toUpperCase().match(/[A-E]\*?/g);
+      const rank = (g) => SCHOOL_GRADES.indexOf(g);
+      if (mine.some((r) => /\d/.test(r.grade)) || namedSubjects(q).length) return null;
+      const best = mine.map((r) => rank(r.grade)).sort((a, b) => b - a);
+      const bars = letters.map(rank).sort((a, b) => b - a);
+      return best.length >= bars.length && bars.every((r, i) => best[i] >= r);
+    }
+    const bar = gradeBar(asked);
+    const good = (r) => reaches(r.grade, bar);
+    const subjects = namedSubjects(q).map(([, counts]) => {
+      const rows = mine.filter((r) => counts.test(U.normalize(r.subject)));
+      return rows.some((r) => good(r)) ? true : rows.length && rows.every((r) => good(r) === false) ? false : null;
+    });
+    const counts = [...q.matchAll(RESULTS_COUNTED)].map((m) => ({
+      n: NUMBER_WORDS.indexOf(m[1]) + 1 || +m[1],
+      other: !!m[2],
+      qual: schoolQual(m[3]),
+    }));
+    if (counts.length) {
+      // "7 GCSEs or 6 National 5s": either; "2 A-Levels (A*-C) and one other A-Level": three, two of them at the grade.
+      const met = [...new Set(counts.map((c) => c.qual))].some((qual) => {
+        const rows = mine.filter((r) => r.qual === qual);
+        const sum = (list) => list.reduce((n, c) => n + c.n, 0);
+        const wanted = counts.filter((c) => c.qual === qual);
+        return rows.length >= sum(wanted) && rows.filter((r) => good(r)).length >= sum(wanted.filter((c) => !c.other));
+      });
+      return met && subjects.every((s) => s) ? true : null;
+    }
+    if (subjects.length) {
+      if (subjectsEither(q)) {
+        const known = subjects.filter((s) => s != null);
+        return known.includes(true) ? true : known.length ? false : null;
+      }
+      return subjects.reduce(both, true);
+    }
+    // "…a subject that isn't among these at grade B": which one it is, the profile can't tell.
+    if (!bar || subjectsNamed(q).length || /\bsubjects?\b/.test(q)) return null;
+    return mine.some((r) => good(r)) ? true : mine.every((r) => good(r) === false) ? false : null;
+  }
+
+  const namedSubjects = (q) => SCHOOL_SUBJECTS.filter(([re]) => re.test(q));
+  /** "…at Maths A-Level (or Further Maths or Statistics)": any one of the subjects will do. */
+  function subjectsEither(q) {
+    const at = namedSubjects(q)
+      .map(([re]) => q.search(re))
+      .sort((a, b) => a - b);
+    return at.length > 1 && /\bor\b/.test(q.slice(at[0], at[at.length - 1]));
+  }
+
+  /** UCAS Tariff points for the A-level grades you state, your best `most` of them. */
+  function ucasPoints(rows, most = 99) {
+    return rows
+      .filter((r) => r.qual === 'alevel')
+      .map((r) => UCAS_TARIFF[r.grade] || 0)
+      .sort((a, b) => b - a)
+      .slice(0, most)
+      .reduce((sum, n) => sum + n, 0);
+  }
+
+  // PKF Smith Cooper's GCSE bands: "5 x 5s and above" … "5 x 9s and above".
+  const RESULTS_BAND =
+    /^(\d{1,2}) ?(?:x|at|gcses? at)? ?(?:grades? )?([1-9]|[a-g]\*?)( ?s)? (?:and|or) (?:above|higher|better)$/i;
+
+  /** …or the highest band of a list that yours reach. */
+  function schoolResults(p, ctx) {
+    const bands = (ctx.options || []).map((o) => [
+      o.text,
+      String(o.text || '')
+        .trim()
+        .match(RESULTS_BAND),
+    ]);
+    if (!bands.some(([, m]) => m)) return schoolResultsAsked(p, ctx);
+    const quals = qualsOf(ctx.question || '');
+    const held = schoolEntries(p).flatMap(resultsOf);
+    const mine = held.filter((r) => quals.includes(r.qual));
+    const met = bands.filter(
+      ([, m]) => m && mine.filter((r) => reaches(r.grade, gradeBar(`grade ${m[2]}`))).length >= +m[1],
+    );
+    const top = met.sort((a, b) => (a[1][2] < b[1][2] ? 1 : -1))[0];
+    return top ? val(top[0], { canonical: null }) : null;
+  }
+
+  /**
+   * Menzies' "Please list subjects and grades", which names no qualification: each school entry's ("A-levels: Mathematics
+   * A*, …" and "GCSEs: Mathematics 9, …"), never the degree's class.
+   */
+  function schoolGrades(p) {
+    const lines = schoolEntries(p)
+      .map((e) => [e.degree, resultsText(e)])
+      .filter(([, text]) => text);
+    if (!lines.length) return null;
+    const text = lines.length > 1 ? lines.map((l) => l.join(': ')).join('\n') : lines[0].join(': ');
+    return val(text, { canonical: null });
   }
 
   // Degree subjects and the other names lists give them ("Computing Science" is "Computer Science", "Maths"
@@ -441,10 +680,24 @@
     const e = (p.education || [])[0];
     const named = subjectsNamed(ctx.question || '');
     if (!e || U.isBlank(e.field) || !named.length) return null;
+    // Instacart's "Are you currently enrolled in a PhD program in Computer Science, Economics…?" is No for a BSc: a level
+    // above any you list. One below it (the bachelor's of someone who lists their MSc) your profile leaves out.
+    const rank = (level) => ['highschool', 'bachelor', 'master', 'doctorate'].indexOf(level);
+    const levels = levelsOf(ctx.question || '').map(rank);
+    const held = (p.education || []).flatMap(entryLevels).map(rank);
+    if (levels.length && held.length && Math.min(...levels) > Math.max(...held)) return val('No');
     const mine = subjectVal(e.field).candidates.map(U.normalize);
     if (named.some((row) => row.names.some((n) => mine.includes(U.normalize(n))))) return val('Yes');
-    // Aluna's "…in Finance, Accounting or similar?": whether Economics is similar is yours to say.
-    return /\b(or )?(similar|related|equivalent|relevant)\b/.test(ctx.question || '') ? null : val('No');
+    // Aluna's "…in Finance, Accounting or similar?": whether Economics is similar is yours to say. So is Man Group's "…a
+    // quantitative subject (e.g. Mathematics, Statistics…)?" for a subject it doesn't name.
+    // Winthrop's "…a degree in a relevant Engineering or Construction discipline?" names what it means.
+    const q = (ctx.question || '').replace(
+      /\b(a|any) relevant (?=(\w+ ){1,3}(or \w+ )?(discipline|subject|field|degree)\b)/,
+      'a ',
+    );
+    return /\b(or )?(similar|related|equivalent|relevant)\b|\b(e g|eg|such as|for example|including)\b/.test(q)
+      ? null
+      : val('No');
   }
 
   function subjectVal(text) {
@@ -493,7 +746,61 @@
   }
 
   // A degree name or a university's reputation cannot establish its accreditation.
+  const AT_THE_TIME =
+    /\b(at the time of|at the start of|during|throughout|when) (the|this|your) (internship|placement|program(me)?|scheme)\b/;
+
+  /** The month a job's title says it starts: "Summer 2027 Internship" is June's, "August 2027 …" August's. */
+  function termStart(title) {
+    const t = U.normalize(title || '');
+    const season = t.match(
+      /\b(spring|summer|fall|autumn|winter) (20\d\d)\b|\b(20\d\d) (spring|summer|fall|autumn|winter)\b/,
+    );
+    if (season)
+      return {
+        year: +(season[2] || season[3]),
+        month: { spring: 1, summer: 6, fall: 9, autumn: 9, winter: 12 }[season[1] || season[4]],
+      };
+    const month = t.match(new RegExp(`\\b(${P.MONTH_RE}) (20\\d\\d)\\b`));
+    return month ? U.parseDate(month[0]) : null;
+  }
+
+  /**
+   * Cirrus Logic's "Will you be enrolled in a university at the time of this internship?": whether a course of yours runs
+   * past the month you would start. Nothing when it ends that very month, when you gave no start date, or when another
+   * degree may follow it.
+   */
+  function enrolledThen(p, ctx) {
+    const start = termStart(ctx.pageTitle) || U.parseDate(p.job?.startDate);
+    if (!start?.month) return null;
+    const at = start.year * 12 + start.month - 1;
+    const courses = degreeCourses(p, ctx).filter((c) => c.end != null);
+    if (courses.some((c) => c.end > at && (c.start == null || c.start <= at))) return val('Yes');
+    return courses.length && p.job?.furtherEducation === 'No' && courses.every((c) => c.end < at) ? val('No') : null;
+  }
+
   function degreeEnrolment(p, ctx) {
+    // Catawiki's "Are you currently enrolled in a Dutch university?": yours is where it is.
+    const q = ctx.question || '';
+    const place =
+      q.match(/\b(?:university|college) (?:based |located )?in (?:the )?((?:\w+ ?){1,3})/) ||
+      q.match(/\b(?:in|at) (?:an? |the )?((?:\w+ ){1,2})(?:university|college)\b/);
+    const [asked, ...more] = place ? JTF.geo.nationalitiesNamed(place[1]) : [];
+    if (asked && !more.length) {
+      const course = activeCourse(p, ctx);
+      const mine = course && entryCountry(course, p);
+      if (!mine?.iso2) return null;
+      if (mine.iso2 !== asked) return val('No');
+    }
+    if (/^will you (still )?be (enrol|a (full ?time )?student)/.test(q) && AT_THE_TIME.test(q))
+      return enrolledThen(p, ctx);
+    // SpaceX's "Please select your enrollment status" [I will be enrolled in a bachelor's degree program by the start of
+    // employment | …]: then, not now.
+    if (
+      optionTexts(ctx).some((t) =>
+        /\bwill be enrol\w*\b.*\b(start|time) of (the )?(employment|internship|program\w*)\b/.test(t),
+      )
+    )
+      return enrolledThen(p, ctx);
     if (!/\bundergraduate or graduate (degree )?program(me)?$/.test(ctx.question || ''))
       return enrolment(p, ctx.today, ctx.question);
     const course = activeCourse(p, ctx);
@@ -516,6 +823,8 @@
   function studyRegion(p, ctx) {
     const e = activeCourse(p, ctx);
     const country = e && entryCountry(e, p);
+    // Optiver's "Where are you currently studying? Please select a region below." asks nothing of where you live.
+    if (!/\b(situated|living|based) and studying\b/.test(ctx.question || '')) return country || null;
     const home = JTF.geo.findCountry(p.address?.country);
     return home && country?.iso2 === home[0] ? country : null;
   }
@@ -634,6 +943,37 @@
   const YEAR_ASKED =
     /^(are|is) you\b.*?\b(first|second|third|fourth|fifth|final|penultimate|pre ?final|1st|2nd|3rd|4th|5th) year\b|^are you (currently )?(a )?(freshman|sophomore|junior|senior)( or (a )?(freshman|sophomore|junior|senior))?( student| in an? undergraduate (program(me)?|degree))$/;
 
+  // Plural's "Are you currently in your penultimate or last year of university, or have you already graduated?", Burford's
+  // "…in at least the penultimate year of your university degree (i.e., your second-to-last year or later)?", CFC's "I
+  // confirm I am a 2nd year university student eligible for a year in industry 2027–2028".
+  const YEARS_ASKED =
+    /^are you (currently )?in (at least )?(your |the )?(\w+ or )?\w+ year\b(?=.*\b(at least|or later|graduated|\w+ or \w+ year)\b)|^i confirm (that )?i am (currently )?(a |in my )?\w+ year\b/;
+  const YEAR_WORDS = [
+    ['first', '1st'],
+    ['second', '2nd'],
+    ['third', '3rd'],
+    ['fourth', '4th'],
+    ['fifth', '5th'],
+  ];
+
+  /** …Yes, No, or null for what your year alone doesn't settle ("eligible for a year in industry"). */
+  function yearsAnswer(p, ctx) {
+    const y = studyYear(p, ctx.today);
+    if (!y) return null;
+    const q = ctx.question.replace(/\b(i e|e g)\b.*?(?=\bor have\b|$)/, '');
+    const later = /\bat least\b|\bor later\b/.test(ctx.question);
+    if (!y.year) return val(later || /\bgraduated\b/.test(q) ? 'Yes' : 'No');
+    const said = q.slice(0, q.lastIndexOf(' year'));
+    const years = [
+      ...YEAR_WORDS.flatMap((words, k) => (words.some((w) => said.includes(w)) ? [k + 1] : [])),
+      ...(/\b(final|last)\b/.test(said) ? [y.total] : []),
+      ...(/\b(penultimate|pre ?final)\b/.test(said) ? [y.total - 1] : []),
+    ];
+    if (!years.length) return null;
+    const met = later ? y.year >= Math.min(...years) : years.includes(y.year);
+    return !met ? val('No') : /\beligible\b/.test(q) ? null : val('Yes');
+  }
+
   function yearAnswer(p, ctx) {
     const m = (ctx.question || '').match(YEAR_ASKED);
     const y = studyYear(p, ctx.today);
@@ -704,9 +1044,9 @@
     if (end.year * 12 + (end.month || 6) - 1 >= now.getFullYear() * 12 + now.getMonth())
       return val('In progress', {
         canonical: null,
-        candidates: ['In progress', 'Ongoing', 'Expected', 'Predicted', 'Pending', 'Currently enrolled', 'No'],
+        candidates: ['In progress', 'Pending', ...STUDYING],
       });
-    return val('Yes', { candidates: ['Received', 'Yes', 'Completed', 'Graduated', 'Achieved', 'Awarded'] });
+    return val('Yes', { candidates: ['Received', ...FINISHED] });
   }
 
   // "Highest Education Obtained", "…qualification you hold": what you have finished. "…currently pursuing" is not.
@@ -714,7 +1054,7 @@
   const UNDER_WAY =
     /\b(pursuing|studying|current(ly)?|expected|will be|working towards|in progress|upon graduation|when you graduate)\b|\bonce you\b.*\bgraduat/;
   const SOME_COLLEGE =
-    /\bsome (college|university|uni)\b|\bcurrently (studying|enrolled)\b|\b(in progress|ongoing|working towards|studying towards)\b/;
+    /\bsome (college|university|uni)\b|\bcurrently (studying|enrolled|pursuing)\b|\b(in progress|ongoing|working towards|studying towards)\b/;
 
   /**
    * Your highest education: your degree, or while it is still under way and the question asks what you hold or
@@ -726,9 +1066,26 @@
     if (!list.length) return null;
     const q = (ctx && ctx.question) || '';
     const enrolled = enrolment(p, ctx && ctx.today);
-    if (!HELD.test(q) || UNDER_WAY.test(q) || !enrolled || enrolled.canonical !== 'yes')
-      return degreeVal(list[0].degree);
-    const school = list.find((e) => JTF.matcher.degreeGroup(U.normalize(e.degree)) === 'highschool');
+    const group = (t) => JTF.matcher.degreeGroup(U.normalize(t));
+    const options = (ctx && ctx.options) || [];
+    if (enrolled && enrolled.canonical === 'yes') {
+      // Battery's "Highest Degree Earned" [… | Bachelor of Science Degree (Currently Pursuing) | …]: yours, on its way.
+      const now = options.filter(
+        (o) =>
+          /\((currently |in )?(pursuing|studying|progress|enrolled)\)/i.test(o.text) &&
+          group(o.text) === group(list[0].degree),
+      );
+      if (now.length) {
+        const i = JTF.matcher.matchOption(now, degreeVal(list[0].degree));
+        if (i >= 0) return val(now[i].text, { canonical: null });
+      }
+    }
+    // Markel's "Highest level of qualification" [A-Levels / Scottish Highers | … | Bachelors Degree | …] on a form for
+    // school leavers: the one you have.
+    const held =
+      HELD.test(q) || (/\bqualification\b/.test(q) && options.filter((o) => group(o.text) === 'highschool').length > 1);
+    if (!held || UNDER_WAY.test(q) || !enrolled || enrolled.canonical !== 'yes') return degreeVal(list[0].degree);
+    const school = list.find((e) => group(e.degree) === 'highschool');
     return Object.assign(degreeVal((school || list[0]).degree), { named: SOME_COLLEGE });
   }
 
@@ -736,9 +1093,34 @@
     return val(text, { kind: 'degree' });
   }
 
-  function currentJob(p) {
-    const list = p.experience || [];
+  // A role in a student society, never a job with an employer: "Treasurer" of the "UCL Economics & Finance Society".
+  const SOCIETY = /(?<!\b(building|friendly|law|royal) )\bsociet(y|ies)\b|\bclubs?\b|\bstudents? (union|association)\b/;
+  const SOCIETY_ROLE =
+    /\b(president|treasurer|secretary|chair\w*|captain|member|committee|officer|editor|head|director|rep(resentative)?|organi[sz]er|co ?ordinator|lead(er)?|founder)\b/;
+  const inSociety = (e) => SOCIETY.test(U.normalize(e.company)) && SOCIETY_ROLE.test(U.normalize(e.title));
+  // "Current or most recent employer", "Who is your current or previous employer?".
+  const EMPLOYER_ASKED = /\bemployers?\b|\bemployed\b/;
+
+  /**
+   * The job you have, else your latest. Asked for an employer (`ctx.employed`: this form does somewhere, so its box for
+   * the title is that job's too), the latest job that has one: never a student society you run.
+   */
+  function currentJob(p, ctx = {}) {
+    const all = p.experience || [];
+    const list = ctx.employed || EMPLOYER_ASKED.test(ctx.question || '') ? all.filter((e) => !inSociety(e)) : all;
     return list.find((e) => e.current) || list[0] || null;
+  }
+
+  /**
+   * Workable's "Headline" under your name: "BSc Economics student at University College London" while you study, else the
+   * job you have.
+   */
+  function headline(p, ctx) {
+    const e = (p.education || [])[0];
+    if (e && !U.isBlank(e.school) && studyPeriod(e, ctx.today).active)
+      return val(`${[e.degree, e.field].filter((t) => !U.isBlank(t)).join(' ')} student at ${e.school}`.trim());
+    const j = (p.experience || []).find((x) => x.current && !inSociety(x));
+    return j && !U.isBlank(j.title) ? val([j.title, j.company].filter((t) => !U.isBlank(t)).join(' at ')) : null;
   }
 
   // "Undergraduate GPA", "GPA (Graduate)", "Name of secondary school": the entry at that level of study.
@@ -751,7 +1133,7 @@
     // "Graduate studies" / "graduate transcript" is postgraduate (US usage); "undergraduate" never matches here.
     [
       'master',
-      /\b(master\w*|msc|mba|post ?grad\w*|graduate (degree|school|program|programme|gpa|studies|study|student|level|transcripts?|records?|coursework))\b|\b(gpa|transcripts?) graduate\b/,
+      /\b(master\w*|msc|mba|post ?grad\w*|graduate (academic )?(degree|school|program|programme|gpa|studies|study|student|level|transcripts?|records?|coursework))\b|\b(gpa|transcripts?) graduate\b/,
     ],
     ['doctorate', /\b(doctora\w*|ph ?d|dphil)\b/],
   ];
@@ -894,6 +1276,15 @@
     const q = ctx.question || '';
     const list = p.education || [];
     if (!list.length) return null;
+    // D. E. Shaw's "Do you have any formal education experience?".
+    if (/\bformal education\b/.test(q)) return val('Yes');
+    // Armstrong Watson's "Are you currently part-way through a Level 7 qualification?": England's levels, a master's 7.
+    const level = q.match(/\blevel ([678])\b/);
+    if (level) {
+      const is = { 6: 'bachelor', 7: 'master', 8: 'doctorate' }[level[1]];
+      const now = list.filter((e) => studyPeriod(e, ctx.today).active);
+      return val(now.some((e) => entryLevels(e).includes(is)) ? 'Yes' : 'No');
+    }
     let asked = levelsOf(q);
     // "…other than a masters degree": a doctorate or another postgraduate qualification.
     if (/\bother than (a |an )?(masters?|msc|ma)\b/.test(q)) asked = ['doctorate'];
@@ -947,7 +1338,11 @@
   /** The entry a question is about: the one at the level of study it names ("Undergraduate GPA"), else entry `index`. */
   function entryAt(p, list, ctx) {
     const level = list === 'education' ? eduLevelOf(ctx.question) : null;
-    if (level) return { e: entryOfLevel(p.education || [], level) || null, level };
+    // "Please provide GCSE results": the GCSEs', not the A-levels' above them.
+    const quals = level === 'highschool' ? qualsOf(ctx.question || '') : [];
+    const same =
+      quals.length && schoolEntries(p).find((e) => qualsOf(U.normalize(e.degree)).some((q) => quals.includes(q)));
+    if (level) return { e: same || entryOfLevel(p.education || [], level) || null, level };
     const items = p[list] || [];
     if (list === 'education' && !ctx.entry && /\b(current|currently|most recent|latest)\b/.test(ctx.question || '')) {
       const eligible = items.filter((ed) => {
@@ -977,6 +1372,22 @@
     'edu.location',
   ]);
 
+  // What a list says of a degree you are still on: D. E. Shaw's "Now Attending/Enrolled", never its "Incomplete".
+  const STUDYING = [
+    ...[
+      'No',
+      'Predicted',
+      'Expected',
+      'In progress',
+      'Ongoing',
+      'Still studying',
+      'Currently studying',
+      'Now attending',
+    ],
+    ...['Attending', 'Enrolled', 'Currently enrolled'],
+  ];
+  const FINISHED = ['Yes', 'Completed', 'Achieved', 'Obtained', 'Graduated', 'Awarded', 'Actual', 'Confirmed', 'Final'];
+
   // Questions about your grades: answered from your profile, or left for you.
   const GRADE_TYPES = new Set(['edu.gpa', 'edu.classification', 'edu.gpaScale', 'edu.classAtLeast']);
 
@@ -1004,6 +1415,19 @@
     // A school name cannot establish accreditation and a model cannot make plans for the applicant.
     if (type === 'edu.returnToStudy' || type === 'edu.furtherEducation') return true;
     if ((type === 'edu.enrolled' || type === 'edu.enrolmentSummary') && /\baccredited\b/.test(q)) return true;
+    // One nationality and a list of countries for another: nothing to pick.
+    if (type === 'personal.dualNationality' && !U.isBlank(p.personal && p.personal.nationality)) return true;
+    if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
+    // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
+    if (type === 'job.referrer' && /^if\b/.test(q) && P.referred(p) === false) return true;
+    if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
+      return !U.isBlank(p.job && p.job.over18);
+    // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
+    if (type === 'edu.testScores') return true;
+    if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;
+    // Cambridge Consultants' "Would you be willing to obtain security clearance and support some of our defence & security
+    // projects?": being able to get one says nothing of wanting that work.
+    if (type === 'job.clearanceEligible' && P.DEFENCE_WORK.test(q)) return true;
     // Northern Ireland's community background is yours to give, wherever you are applying.
     if (type === 'eeo.community') return true;
     // Never substitute the primary email or guess facts and preferences the applicant hasn't given.
@@ -1068,7 +1492,9 @@
    */
   function qualificationsSummary(p, ctx) {
     const q = ctx.question || '';
-    const higher = /\b(higher|university|degree|tertiary|undergraduate|post ?graduate)\b/.test(q);
+    const higher =
+      /\b(higher|university|degree|tertiary|undergraduate|post ?graduate)\b/.test(q) &&
+      !/\b(school|college|sixth form|a levels?|gcses?)\b/.test(q);
     const now = ctx.today || new Date();
     const when = (raw) => {
       const d = U.parseDate(raw);
@@ -1102,6 +1528,10 @@
       });
     return lines.length ? val(lines.join('\n')) : null;
   }
+
+  const ASKS_EACH_RESULT =
+    /\b(subjects?|details)\b|\b(gcses?|a levels?|as levels?|(advanced )?highers|national 5s?)( s)? (and|with) (your |the |their )?(grades?|results?)\b/;
+  const SUBJECT_AND_GRADE = /\bsubjects?\b.{0,20}\b(and|with)\b.{0,20}\b(grades?|results?|marks?)\b/;
 
   function entry(label, list, key, kind) {
     return {
@@ -1181,7 +1611,7 @@
           }
           const typical = key === 'endDate' ? 6 : 9;
           const raw = key === 'endDate' ? endAfterStart(e) : e[key];
-          const win = windowAnswer(raw, ctx.question, typical);
+          const win = windowAnswer(raw, ctx.whole || ctx.question, typical);
           if (win) return win;
           // Never offer a raw date against a binary Yes/No question when no graduation date window was asked.
           if (
@@ -1252,15 +1682,23 @@
         }
         // "Please enter the details of all Higher/A Level (or equivalent) results and dates these were achieved" (AAB),
         // "…A-level, Scottish Higher, or equivalent subjects, and results" (Capgemini): each subject with its grade, and
-        // the year when it asks when.
-        if (kind === 'gpa' && TEXTISH.includes(ctx.kind) && /\b(subjects?|details)\b/.test(ctx.question || '')) {
-          const grades = gradeList(e.gpa);
-          const subjects = U.isBlank(e.field) ? [] : subjectList(e.field);
-          if (grades && grades.length === subjects.length) {
+        // the year when it asks when. Thackray Williams' "Please confirm your GCSE’s and grades", "…A levels and grades" too.
+        if (kind === 'gpa' && TEXTISH.includes(ctx.kind) && ASKS_EACH_RESULT.test(ctx.question || '')) {
+          const text = level === 'highschool' || schoolEntries(p).includes(e) ? resultsText(e) : '';
+          if (text) {
             const end = U.parseDate(e.endDate);
             const when = end && /\b(dates?|years?|when)\b/.test(ctx.question) ? ` (${end.year})` : '';
-            return val(subjects.map((t, k) => `${t} ${grades[k]}`).join(', ') + when, { canonical: null });
+            return val(text + when, { canonical: null });
           }
+        }
+        // Acturis's "Degree subject studied and grade achieved/predicted": "Economics, 2:1 (predicted)".
+        if (
+          ['gpa', 'class'].includes(kind) &&
+          TEXTISH.includes(ctx.kind) &&
+          SUBJECT_AND_GRADE.test(ctx.question || '')
+        ) {
+          const grade = classFor(e, ctx, p) || val(e.gpa);
+          return U.isBlank(e.field) || !grade ? null : val(`${e.field}, ${grade.text}`, { canonical: null });
         }
         if (kind === 'gpa') return gpaFor(e, ctx, p);
         if (kind === 'class') {
@@ -1365,18 +1803,24 @@
     'job.studentMembership': { label: 'Current university club membership', get: studentMembership, derived: true },
     'job.currentCompany': {
       label: 'Current company',
-      get: (p) => {
-        const j = currentJob(p);
+      get: (p, ctx) => {
+        // Headlands' "If currently a student, please list 'Student' and under Current Company, please list the school name."
+        const e = ctx.asStudent && (p.education || [])[0];
+        if (e && !U.isBlank(e.school) && studyPeriod(e, ctx.today).active) return val(e.school);
+        const j = currentJob(p, ctx);
         return j ? val(j.company) : null;
       },
     },
     'job.currentTitle': {
       label: 'Current title',
-      get: (p) => {
-        const j = currentJob(p);
+      get: (p, ctx) => {
+        const e = ctx.asStudent && (p.education || [])[0];
+        if (e && studyPeriod(e, ctx.today).active) return val('Student');
+        const j = currentJob(p, ctx);
         return j ? val(j.title) : null;
       },
     },
+    'personal.headline': { label: 'Headline', get: headline, derived: true },
     'job.yearsExperience': simple('Years of experience', 'job.yearsExperience', numberVal),
     // A job's "Supervisor" (Dayforce's work history): someone else's name, yours to give.
     'exp.supervisor': { label: 'Supervisor', get: () => null, leave: true, derived: true },
@@ -1393,7 +1837,14 @@
     'edu.classification': entry('Degree classification', 'education', 'classification', 'class'),
     // Worked out from the GPA or class (never learnt into them).
     'edu.gpaScale': Object.assign(entry('GPA scale', 'education', 'gpa', 'scale'), { derived: true }),
-    'edu.classAtLeast': { label: 'Degree class or school grades at least (yes/no)', get: classAtLeast },
+    'edu.classAtLeast': { label: 'Degree class at least (yes/no)', get: degreeAtLeast },
+    'edu.resultsMet': { label: 'School results (yes/no)', get: schoolResults, derived: true },
+    'edu.resultsList': { label: 'School subjects and grades', get: schoolGrades, derived: true },
+    'edu.ucasPoints': {
+      label: 'UCAS points',
+      get: (p) => numberVal(String(ucasPoints(schoolEntries(p).flatMap(resultsOf)) || '')),
+      derived: true,
+    },
     'edu.location': entry('School location', 'education', 'location'),
     'edu.dates': Object.assign(entry('Dates attended', 'education', 'dates', 'range'), { derived: true }),
     // Worked out from the entry's location (never learnt into it).
@@ -1404,6 +1855,9 @@
       label: 'Year of study',
       get(p, ctx) {
         const q = ctx.question || '';
+        // Tony Gee's "…which academic year are you in? (Year 10, Year 11, Year 12 or Year 13)" is asked at school.
+        if (/\byear 1[0-3]\b/.test(q)) return null;
+        if (YEARS_ASKED.test(q)) return yearsAnswer(p, ctx);
         if (YEAR_ASKED.test(q)) return yearAnswer(p, ctx);
         // Clarity's "School Year completed by the beginning of Summer 2027": the year you are in just before then.
         const by = q.match(/\b(completed|finished) by (?:the )?(?:(beginning|start|end) of )?(.+?(?:19|20)\d{2})\b/);
@@ -1420,6 +1874,15 @@
     'edu.furtherEducation': { label: 'Further education plans', get: furtherEducation },
     'edu.satScore': testScore('SAT'),
     'edu.actScore': testScore('ACT'),
+    'edu.testScores': {
+      label: 'SAT / ACT scores',
+      derived: true,
+      get(p) {
+        const given = ['SAT', 'ACT'].map((exam) => [exam, String(p.job?.[exam.toLowerCase() + 'Score'] || '').trim()]);
+        const taken = given.filter(([, score]) => /\d/.test(score)).map(([exam, score]) => `${exam}: ${score}`);
+        return val(taken.join(', ') || (given.some(([, score]) => score) ? 'Did not take' : ''));
+      },
+    },
     'edu.studyStatus': { label: 'Higher education status', get: studyStatus, derived: true },
     'edu.awardsAtGraduation': {
       label: 'Degrees by graduation',
@@ -1441,13 +1904,18 @@
         if (at && !at.length) return null;
         // iCIMS's "Did You Graduate?" in each of its Education entries [In Progress | Not Received | Received]: that
         // entry's own.
-        if (!level && ctx.entry) return entryGraduated((p.education || [])[ctx.index || 0], ctx.today);
+        if (!level && ctx.entry && !ctx.inverted) return entryGraduated((p.education || [])[ctx.index || 0], ctx.today);
+        // Dayforce's "Not Completed" beside each entry's "Degree": ticked for the one you are on.
+        if (ctx.inverted) {
+          const e = (p.education || [])[ctx.index || 0];
+          return e && !U.isBlank(e.endDate) ? val(studyPeriod(e, ctx.today).active ? 'Yes' : 'No') : null;
+        }
         const enrolled = enrolment(at ? { education: at } : p, ctx.today);
         if (!enrolled) return null;
         // Capgemini's "…degree completed or still predicted?" [Completed | Predicted].
         return enrolled.canonical === 'yes'
-          ? val('No', { candidates: ['No', 'Predicted', 'Expected', 'In progress', 'Ongoing', 'Still studying'] })
-          : val('Yes', { candidates: ['Yes', 'Completed', 'Achieved', 'Obtained', 'Graduated', 'Awarded'] });
+          ? val('No', { candidates: STUDYING })
+          : val('Yes', { candidates: FINISHED });
       },
     },
 
@@ -1472,6 +1940,8 @@
   });
 
   Object.assign(P, {
+    GRADE_AND_SCALE,
+    YEARS_ASKED,
     YEAR_ASKED,
     degreeClassOf,
     eduLevelOf,

@@ -271,7 +271,21 @@ test('"Will you graduate between X and Y?" is answered from your graduation date
   assert.equal(grad('Will you graduate between December 2026 and July 2027?'), 'Yes');
   assert.equal(grad('Will you graduate between December 2028 and July 2029?'), 'No');
   assert.equal(grad('I confirm that my graduation date will be either Spring 2027 or Summer 2027'), 'Yes');
-  assert.equal(grad('I confirm that my graduation date will be either Fall 2026 or Spring 2027'), 'No');
+  // June is the end of the spring term, as it is in a list of terms.
+  assert.equal(grad('I confirm that my graduation date will be either Fall 2026 or Spring 2027'), 'Yes');
+  assert.equal(grad('I confirm that my graduation date will be either Spring 2026 or Fall 2026'), 'No');
+  assert.equal(grad('Will you graduate in Spring 2027?'), 'Yes');
+  assert.equal(grad('Will you graduate by Spring 2027?'), 'Yes');
+  assert.equal(grad('Will you graduate after Spring 2027?'), 'No');
+  assert.equal(grad('Will you graduate before Spring 2027?'), 'No');
+  assert.equal(grad('Are you graduating in Spring 2026?'), 'No');
+  // The winter before that spring, not the one a year earlier.
+  const winter = 'Are you graduating from your undergraduate program in Winter of 2026 or Spring of 2027?';
+  p.education[0].endDate = '2026-06';
+  assert.equal(grad(winter), 'No');
+  p.education[0].endDate = '2026-12';
+  assert.equal(grad(winter), 'Yes');
+  p.education[0].endDate = '2027-06';
   assert.equal(grad('Will you graduate before 2028?'), 'Yes');
   assert.equal(grad('Will you graduate by 2027?'), 'Yes');
   assert.equal(grad('Will you graduate after 2027?'), 'No');
@@ -333,10 +347,12 @@ test('degree, location, skills and languages adapt to the question', () => {
     ),
     [1, 2],
   );
-  assert.deepEqual(ask(p, 'languages', 'Which languages are you fluent in other than English?').items, [
-    'French',
-    'German',
-  ]);
+  // Fluent only in what you say you speak that well: with nothing said, it is yours to answer.
+  const FLUENT = 'Which languages are you fluent in other than English?';
+  assert.equal(ask(p, 'languages', FLUENT), null);
+  p.languages = 'English, French (C1), German (fluent), Italian (basic)';
+  assert.deepEqual(ask(p, 'languages', FLUENT).items, ['French', 'German']);
+  p.languages = 'English, French, German';
   assert.equal(ask(p, 'languages', 'Languages').text, 'English, French, German');
   p.languages = 'English';
   assert.equal(ask(p, 'languages', 'Which languages are you fluent in other than English?'), null);
@@ -2526,7 +2542,9 @@ test('live survey: "Are you located in London?", commuting and working somewhere
   assert.equal(yes('location.in', 'Are you based in Scotland?'), 'Yes');
   assert.equal(yes('location.in', 'Are you based in England?'), 'No');
   assert.equal(yes('location.in', 'Are you located in the United States?'), 'No');
-  // Commuting is the same metro area.
+  // Commuting is the same metro area, or a move there: "Yes" to relocating answers "able to commute", never where you live.
+  assert.equal(yes('location.commute', 'Are you able to commute into our London office?'), 'Yes');
+  p.job.relocate = 'No';
   assert.equal(yes('location.commute', 'Are you able to commute into our London office?'), 'No');
   assert.equal(yes('location.commute', 'Do you live within commuting distance of our London office?'), 'No');
   assert.equal(
@@ -2536,6 +2554,7 @@ test('live survey: "Are you located in London?", commuting and working somewhere
   assert.equal(yes('location.commute', 'Are you able to commute to our office?', { jobLocation: 'Edinburgh' }), 'No');
   assert.equal(yes('location.commute', 'Are you able to commute to our office?', { jobLocation: 'Glasgow' }), 'Yes');
   assert.equal(yes('location.commute', 'Are you able to commute to our office?'), null);
+  p.job.relocate = 'Yes';
   // Willing to work there: yes where you live or will relocate to; with "onsite 5 days a week", your on-site answer too.
   assert.equal(yes('job.workIn', 'Willing to work in London?'), 'Yes');
   assert.equal(yes('job.workIn', 'Would you be willing to be based in our London office?'), 'Yes');
@@ -4556,7 +4575,8 @@ test('niche-form dry runs: opt-ins left alone, one-box addresses, "Known As", a 
     ),
     'No',
   );
-  assert.equal(typeOf('If successful, where will you live during your employment?', 'text'), 'location');
+  // Menzies: where you live now says nothing about where you would live then.
+  assert.equal(typeOf('If successful, where will you live during your employment?', 'text'), null);
   assert.equal(
     typeOf(
       'Have you ever been in the care of a local authority at any stage in your life, regardless of the duration?',
@@ -4763,5 +4783,68 @@ test('one-off questions about your degree open no second education entry', () =>
       [null, 0],
       ['edu.degree', 0],
     ],
+  );
+});
+
+test('Trackr’s forms: a box that names its list, and "current" questions after an education block', () => {
+  const p = computingScientist();
+  p.education.push({
+    school: 'Shawlands Academy',
+    degree: 'Advanced Highers',
+    field: 'Maths, Physics',
+    endDate: '2023-06',
+  });
+  const block = () => [
+    desc({ label: 'School' }, { kind: 'combobox' }),
+    desc({ label: 'Degree' }, { kind: 'combobox' }),
+    desc({ label: 'Discipline' }, { kind: 'combobox' }),
+  ];
+  const typed = (rows) =>
+    matcher
+      .plan(rows, p)
+      .results.slice(3)
+      .map((r) => [r.type, r.index || 0, !!r.unlisted, r.follows ?? null]);
+  // mthree, two lists after the one it is for; Stripe, in the same place.
+  for (const q of [
+    'If you selected "Other" as your school above, please enter the name of your school/ college/ university/ bootcamp here.',
+    'We are always aiming to keep our school list inclusive of all institutions. If you did not see your University listed in the previous question, please let us know your school name here.',
+  ])
+    assert.deepEqual(typed([...block(), desc({ label: q })]), [['edu.school', 0, true, 0]], q);
+  // Tower: the degree's again, never the school entry.
+  assert.deepEqual(
+    typed([
+      ...block(),
+      desc({ label: 'Current University' }),
+      desc({ label: 'Expected Graduation Date' }),
+      desc({ label: 'Major(s)' }),
+      desc({ label: 'Start month/year of university and end month/year of university' }),
+    ]).map(([type, index]) => [type, index]),
+    [
+      ['edu.school', 0],
+      ['edu.end', 0],
+      ['edu.field', 0],
+      ['edu.dates', 0],
+    ],
+  );
+  // …while a second block of the same boxes is still the next entry.
+  assert.deepEqual(
+    typed([...block(), ...block()]).map(([type, index]) => [type, index]),
+    [
+      ['edu.school', 1],
+      ['edu.degree', 1],
+      ['edu.field', 1],
+    ],
+  );
+  // William Blair: a question of its own after a list of places, never "please specify".
+  const own = matcher.plan(
+    [
+      desc({ label: 'Primary Location of Interest' }, { kind: 'combobox' }),
+      desc({ label: 'Please explain your interest in New York.' }, { kind: 'textarea' }),
+    ],
+    p,
+  );
+  assert.deepEqual(
+    own.results.map((r) => (r && r.type) || null),
+    ['job.locations', null],
   );
 });

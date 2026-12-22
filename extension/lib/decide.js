@@ -20,9 +20,16 @@
 
   // "If you said yes above, please tell us more": only worth filling when the answer was yes.
   const FOLLOW_UP = /^if (yes|so|you (said|answered|selected|chose|checked|ticked) yes)\b/;
-  // Agreeing to instructions cannot establish a candidate's study plans during a placement.
-  const STUDY_PROMISE =
-    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b/;
+  // Agreeing to instructions cannot establish a candidate's study plans during a placement, nor what only you can say:
+  // Akuna's "I acknowledge that this role is my top preference and I will not be considered for other full-time Trading
+  // roles", StepStone's "Please confirm that you understand the following and meet this criteria: …", Dedalus' "I chose this
+  // role and personally reviewed this application", Brex's "…in-office work three days per week… Do you acknowledge and
+  // agree to this requirement?" [Yes, I’m currently located here | Yes, I’d relocate… | No…], Marshall Wace's "I confirm
+  // that this application is my preference for role and location", Optiver's "We will only consider you for one
+  // role/location at a time…", Maven's "…Please only submit an application for your first preference.", AWE's "…I confirm I
+  // am eligible to work at AWE".
+  const YOUR_PROMISE =
+    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations and interview slots too: left for you when your profile can't tell.
@@ -50,8 +57,10 @@
   const IF_NO = /^if (no|not)\b(?! (listed|shown|in the list))/;
   // MS Forms' "Other answer" box (Pharus) is one too.
   const IF_OTHER =
-    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b|^other (answer|response)$/;
-  const IF_PICKED = /^if you (have )?(selected|chose|chosen|answered|picked|ticked) ['"‘“]([^'"’”]{2,80})['"’”]/i;
+    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b|^other( please (specify|state|explain|describe))?$|^other (answer|response)$/;
+  // Warburg Pincus' "If 'Campus Student Group or Club', please select the organization(s) where you heard of…" too.
+  const IF_PICKED =
+    /^if (you (?:have )?(?:selected|chose|chosen|answered|picked|ticked) )?['"‘“]([^'"’”]{2,80})['"’”]/i;
   const SAID_NO =
     /^(no|none|n a|not applicable|never|i (do|did|have|am|was) not|i (don t|didn t|haven t|m not|wasn t))\b/;
   // Lists, whose answer the page shows as the option picked.
@@ -155,11 +164,15 @@
         language: r.language,
         sectionScope: r.sectionScope || 'default',
         inverted: !!r.inverted,
+        employed: !!r.employed,
+        asStudent: !!r.asStudent,
         fieldSignup: r.signup,
         hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,
         answer: r.answer,
         question: r.focus || U.normalize(M().questionText(desc)),
+        // All of it, past the length shown: StepStone's criteria end "…graduating from December 2026 through June 2027".
+        whole: r.focus || U.normalize(M().wholeQuestion(desc)),
         // As written, for what normalising loses ("AAB or A*AA").
         asked: M().questionText(desc),
         help: U.normalize(M().helpText(desc)),
@@ -228,7 +241,7 @@
     // A target salary cannot speak for current pay. A saved paragraph should never be silently cut short.
     if (
       r.type === 'job.salary' &&
-      /\b(current|present|previous|last) (annual |base |total )?(salary|pay|compensation|ctc|remuneration)\b/.test(
+      /\b(current|present|previous|last) (annual |base |total )?(salary|pay|compensation|ctc|remuneration)\b(?! (expectations?|requirements?)\b)/.test(
         ctx.question,
       )
     )
@@ -245,11 +258,15 @@
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     if (def?.consent) {
       const options = (desc.options || []).filter((o) => !o.disabled);
-      if (STUDY_PROMISE.test(ctx.question) || options.some((o) => STUDY_PROMISE.test(U.normalize(o.text))))
+      if (YOUR_PROMISE.test(ctx.question) || options.some((o) => YOUR_PROMISE.test(U.normalize(o.text))))
         return { action: 'leave' };
       // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
       // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
-      if (desc.kind === 'checkbox' && ['no', 'decline'].includes(M().canonicalOf(options[0]?.text || '')))
+      if (
+        desc.kind === 'checkbox' &&
+        (['no', 'decline'].includes(M().canonicalOf(options[0]?.text || '')) ||
+          /\bi (do not|don t|decline|refuse|object|withdraw)\b/.test(U.normalize(options[0]?.text || '')))
+      )
         return { action: 'leave' };
       if (
         options.some((o) => F().isOptIn(o.text)) &&
@@ -264,6 +281,18 @@
     // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.
     if (r.mirrorOf != null && opts.mirrored !== undefined && r.type === 'account.passwordConfirm' && !opts.mirrored)
       return { action: 'skip' };
+    // SMBC's number box for a "Zip Code" can't hold "WC1E 6BT".
+    if (
+      r.type === 'address.postalCode' &&
+      (desc.inputType === 'number' || desc.kind === 'number') &&
+      /[a-z]/i.test(F().resolve(r.type, profile, ctx)?.text || '')
+    )
+      return { action: 'leave' };
+    // "If yes, please specify your citizenship": plain once the list before it says Yes.
+    if (r.ifYes) {
+      if (!/^yes\b/.test(U.normalize(opts.followed))) return { action: 'skip' };
+      ctx.question = ctx.question.replace(FOLLOW_UP, '').trim();
+    }
     // "Please specify" after a list is for the answer the list didn't have: only once "Other" is its choice. "…or
     // write N/A if you selected another answer" (r.type 'na') is N/A until then, and yours to write after.
     if (r.type === 'na' && r.ifNo && U.normalize(opts.followed) !== 'no') return { action: 'skip' };
@@ -289,6 +318,8 @@
     // the question takes several.
     if (v && r.type === 'custom' && takesSeveral(desc)) v = listAnswer(v, desc) || v;
     if (!v) {
+      // William Blair's "If yes, please enter your position title and dates." after "Have you worked here before?".
+      if (/^exp\./.test(r.type) && FOLLOW_UP.test(ctx.question)) return { action: 'skip' };
       if (r.type === 'job.locations' && r.part === 'otherLocations') return { action: 'skip' };
       const meant = (def && def.secret) || F().leftEmpty(r.type, profile, ctx);
       return { action: meant ? 'leave' : 'missing', unresolved: true };
@@ -345,7 +376,7 @@
     if (IF_NO.test(q)) return /^yes\b/.test(said);
     if (IF_OTHER.test(q)) return !OTHER_CHOSEN.test(said);
     const picked = String(asked).trim().match(IF_PICKED);
-    return !!picked && !said.includes(U.normalize(picked[3]));
+    return !!picked && !said.includes(U.normalize(picked[2]));
   }
 
   /** What the list before a field holds, as conditionFails() takes it: null when the field before is no list. */
@@ -495,6 +526,14 @@
     return [r.type, ...also.filter(has)];
   }
 
+  /** Does your CV's upload ask for your letter in the same single file, on a form with no upload for one? */
+  function lacksLetter(desc, r, uploadTypes) {
+    if (r.type !== 'file.resume' || desc.kind !== 'file') return false;
+    const s = desc.signals || {};
+    const text = U.normalize([s.question, s.label, s.aria, s.nearby].filter(Boolean).join(' '));
+    return F().uploadLacksLetter(text, { multiple: !!desc.multiple, separate: uploadTypes });
+  }
+
   /** What a value looks like once in the field: the options it picks, or the text typed. */
   function shown(desc, v) {
     const p = picks(desc, v);
@@ -589,7 +628,13 @@
         const before = on >= 0 && out[on] ? beforeOf(descs[on], out[on].text) : null;
         const tried = outcome(r, d, entry.action === 'nomatch' ? { status: 'nomatch' } : null);
         const ai = forAi(desc, r, profile, ctx, prev, before, opts.allow, tried);
-        const why = ai && opts.withheld ? opts.withheld(aiItem(desc, ai.guess)) : null;
+        const last = descs[i - 1];
+        const follows = last && {
+          question: M().questionText(last),
+          context: M().wholeQuestion(last),
+          answer: out[i - 1].text || '',
+        };
+        const why = ai && opts.withheld ? opts.withheld({ ...aiItem(desc, ai.guess), follows }) : null;
         if (why) entry.withheld = why;
         else if (ai) {
           entry.ai = true;
@@ -616,6 +661,7 @@
     beforeOf,
     conditionOn,
     carriedBy,
+    lacksLetter,
     page,
     contextOf,
     FOLLOW_UP,

@@ -23,7 +23,7 @@ const state = async (page) => JSON.parse(await text(page, '#state'));
 
 test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chosen selects with hidden labels', async () => {
   const original = await h.profile();
-  // A British maths student at UCL, graduating in June 2027, who speaks French.
+  // A British maths student at UCL, graduating in June 2027, who speaks French fluently.
   await h.setProfile({
     personal: { nationality: 'British' },
     contact: { phoneCountryCode: '+44', phone: '7700 900123', schoolEmail: 'ada.lovelace.24@ucl.ac.uk' },
@@ -41,7 +41,7 @@ test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chose
         endDate: '2027-06',
       },
     ],
-    languages: 'English, French',
+    languages: 'English, French (fluent)',
   });
   try {
     const page = await h.open('janestreet.html');

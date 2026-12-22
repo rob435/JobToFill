@@ -55,6 +55,21 @@ const CHOICES = {
     ]),
     DECLINE,
   ],
+  // As UK monitoring forms list it; "Married / Civil Partnership" and the like are matched from these.
+  maritalStatus: [
+    NONE,
+    ...same([
+      'Single',
+      'Married',
+      'In a civil partnership',
+      'Living with a partner',
+      'Separated',
+      'Divorced',
+      'Widowed',
+    ]),
+    DECLINE,
+  ],
+  drivingLicence: [NONE, ['Full', 'Full'], ['Provisional', 'Provisional (still learning)'], ['No', 'No']],
   parentsDegree: [NONE, ['Yes', 'Yes, at least one has a degree'], ['No', 'No'], DECLINE],
   parentOccupation: [
     NONE,
@@ -244,6 +259,11 @@ const FORMS = {
             hint: 'Defence and engineering forms ask “Do you hold an active security clearance?”.',
           }),
           f('job.clearanceEligible', 'Eligible for / willing to get clearance?', { type: 'select', options: YES_NO }),
+          f('job.drivingLicence', 'Driving licence', {
+            type: 'select',
+            options: CHOICES.drivingLicence,
+            hint: '“Do you hold a full UK driving licence, or are you working towards one?” Whether you have a car stays with you.',
+          }),
           f('job.otherOffers', 'Other offers or deadlines?', {
             placeholder: 'No — or: Yes, Acme, deadline 1 Nov',
             hint: 'Start with Yes or No; the rest goes into the “please tell us more” box.',
@@ -325,6 +345,10 @@ const FORMS = {
             hint: 'List departments and areas of interest in order, separated by commas. A list gets the first matching choice unless it asks for several. A department text box gets your first preference.',
           }),
           f('job.placementType', 'Preferred placement type', { placeholder: 'Summer' }),
+          f('job.internshipLength', 'Preferred internship length', {
+            placeholder: 'e.g. 10 weeks, 3 months or 12 months',
+            hint: '“Please indicate your preferred internship duration”, “For how many months could you join?”',
+          }),
           f('job.employmentType', 'Desired employment', { placeholder: 'Full-time or Internship' }),
           f('job.nightsWeekends', 'Willing and able to work nights and weekends?', { type: 'select', options: YES_NO }),
         ],
@@ -492,6 +516,7 @@ const FORMS = {
             options: YES_NO_DECLINE,
           }),
           f('eeo.religion', 'Religion or belief', { type: 'select', options: CHOICES.religion }),
+          f('eeo.maritalStatus', 'Marital status', { type: 'select', options: CHOICES.maritalStatus }),
           f('eeo.neurodivergent', 'Neurodivergent (e.g. dyslexia, ADHD, autism)?', {
             type: 'select',
             options: YES_NO_DECLINE,
