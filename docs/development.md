@@ -86,6 +86,7 @@ extension/
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     census.js          every other control on the page, for the map: what it is and why a fill leaves it alone
+    review.js          which of a page's words are answers to what it asks, on a review page or beside a form
     given.js           the answers a page says back (a review, an error that repeats a value), for snapshots and
                        redacted maps to replace
     snapshot.js        "Save a snapshot for a bug report": the frame's form with your details taken out, and a trace

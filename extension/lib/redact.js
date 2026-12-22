@@ -50,56 +50,114 @@
     /^(eeo\.|pronouns$|name\.prefix$|dob$|age$|job\.adjustments$|compliance\.(?!previously|declarations)|referee$)/;
   // The same by its words, for a question no rule knows (answers.category()).
   const PRIVATE_KIND = new Set(['identity', 'eeo', 'legal', 'health']);
-  // What no kind of question covers yet: a code that opens something, and numbers known by their initials (a tax number,
-  // a National Insurance number), or the date on the card or passport asked for above.
-  const CODE =
-    /\b(pin( (code|number))?|otp|one time (pass)?(code|word)|verification code|2 ?fa|mfa|csc|swift (code|bic)|(access|security|secret) (token|question|answer|word))\b/;
-  const NUMBER = /^((ni|tin|ein)( (number|no))?|nino|(expiry|expiration)( date)?)$/;
-  // A box for more on the answer before it: "If yes, please specify", "Please give details", "Please tell us more about
-  // it", never a question of its own ("Describe a project you led").
-  const FOLLOW_UP = new RegExp(
+  // What no kind of question covers yet: a code or a key that opens something ("Enter the token from your authenticator
+  // app", "API secret", "SWIFT")…
+  const CODE = new RegExp(
     [
-      '^(if|where) (yes|so|applicable|relevant|you (have )?(answered|selected|said|ticked|chose|chosen))\\b',
-      '^(please )?(specify|describe|explain|elaborate|expand|tell us more)( (briefly|below|here|further|why|about (it|this|that)|(it|this|that|in the (box|space)( (below|provided))?)))*$',
-      '^(please )?(give|provide|add|share|enter) (us )?((further|more|any|the|full|brief|additional|some) )*(details?|information)\\b',
-      '^((further|more|additional) )?(details?|information)$',
+      '\\b(pin( (code|number))?|otp|passcode|2 ?fa|mfa|csc|cvv|cvc|iban|sort code|routing number)\\b',
+      '\\bone time (pass ?)?(code|word|token|pin)\\b',
+      '\\b(verification|confirmation|authenticat\\w+|authori[sz]ation|log ?in|sign ?in|access|security|secret|two factor|activation|sms) (code|token|key|pin|question|answer|word)\\b',
+      '\\b(api|private|client|secret|access) (key|token|secret)\\b|\\b(secret|memorable|safe) (word|phrase|answer)\\b',
+      '\\b(code|token) (we |you |that |which |was |were )*(just )?(sent|emailed|texted|received)\\b|\\b(token|code) (from|in|on|shown (in|by)) (your|the|an?) (\\w+ )?(authenticator|app|phone|device|e ?mail|text|sms)\\b',
+      '^((please|enter|type|your|the|a) )*(token|secret|swift( bic)?|bic( swift)?)( (here|below|code|number))*$|\\bswift (code|bic)\\b|\\bbic swift\\b',
     ].join('|'),
   );
+  // …numbers known by their initials (a tax number, a National Insurance number), the driving licence that says who you
+  // are, not that you may drive, and when the card or passport you hold runs out.
+  const NUMBER = new RegExp(
+    [
+      '^((your|the|us|uk) )*((ni|nat(ional)? ins(urance)?|tin|ein)( (number|no|nr))*|nino)( (if|where) applicable)?$|\\b(your|tax id|us) tin\\b',
+      '^(your )?driv(er|ers|er s|ing) licen[cs]e( (number|no|details?|state|and|id|country|class))*$|\\bdriv(er|ers|er s|ing) licen[cs]e (number|no|details?)\\b',
+      '\\b(passport|visa|licen[cs]e|permit|brp|(identity|id|residence) (card|document))s?\\b.{0,60}\\bexpir\\w+|\\bexpir\\w+ (date )?of (your |the )?(passport|visa|licen[cs]e|permit|brp|id)\\b',
+    ].join('|'),
+  );
+  const RUNS_OUT =
+    /^((expiry|expiration|issue)( date)?|(date of )?(expiry|expiration|issue)|valid (until|from)|expires( on)?)$/;
+  // A box for more on the answer before it: "If yes, please specify", "Please give details", "Nature of condition", "Other
+  // (please state)", "Falls ja, bitte näher erläutern", never a question of its own ("Describe a project you led").
+  const MORE =
+    '(give|provide|add|share|enter|state|specify|describe|explain|elaborate|expand|clarify|detail|list|outline)';
+  const FOLLOW_UP = new RegExp(
+    [
+      '^(yes )?(if|where|when) (yes|no|so|not|other|applicable|relevant|any|you (have )?(answered|selected|said|ticked|chose|chosen|prefer|feel|are|do|would|wish|use))\\b',
+      `^(yes )?(please )?${MORE}( (us|me|it|this|that|these|them|below|here|further|briefly|why|which|what|how|more|any|the|full|further|brief|additional|some|on|about|your|answer|above|in|box|space|provided|including|dates?|outcomes?|and|a|bit|little|details?|information|response|reason|reasons|nature|max|characters|words|\\d+))*$`,
+      '\\b(please|to) (specify|state|self describe|explain|elaborate|describe|clarify|detail)( (here|below|it|this|why|which|your own|more|further))*$',
+      '^(any )?other\\b.{0,60}\\b(specify|state|describe|details?|name|enter)\\b|^other$|\\bself describe\\b|\\b(own|another|different) (term|words?|description)\\b',
+      '^((further|more|additional|any|full|other|brief|relevant) )*(details?|information|explanation|comments?|notes?|description|specification)( (of|about|on|for) (your|the|this|that|any) .{0,60}|\\d+| max.*)?$',
+      '^((date|dates|nature|type|kind|cause|extent|severity|degree)( and | or )?)+ of\\b',
+      '^which( (one|ones|one s|of (these|them|the above)))?$|^what (is|are|was|were) (it|they|that|this)\\b|^what (kind|type|sort|would help|do you need|helps)\\b',
+      '\\b(a )?(little|bit|few) more( (detail|information|about))?\\b|\\btell us (a )?(little |bit )?(more|about (it|this|that))\\b|\\b(answer|answered|selected|response|question|ticked) (is |was |to the )?(yes|above|previous|before)\\b|\\b(above|previous) (question|answer|selection)\\b',
+      // The same in other languages.
+      '^(falls|wenn|sofern) (ja|zutreffend|andere\\w*|sie)\\b|^(bitte )?(naher |genauer |kurz |hier )*(erlauter\\w*|ausfuhren|fuhren sie|angeben|beschreib\\w*|spezifizier\\w*|benennen|begrund\\w*|geben sie .{0,30}an)\\b|^(naheres|nahere\\w* (angaben|erlauterung\\w*)|sonstige\\w*|andere\\w*|welche\\w*)$',
+      '^si (oui|autre|applicable|c est le cas|vous avez)\\b|^(veuillez |merci de |pouvez vous )?(nous )?(precis\\w*|detaill\\w*|expliqu\\w*|indiqu\\w*|decri\\w*)\\b|^(autres?|laquelle|lequel|lesquel\\w*)$',
+      '^(si es asi|en caso (afirmativo|de|que)|en su caso|de ser asi|si (la|su) respuesta|si respondio|en caso positivo)\\b|^(por favor )?(especifi\\w*|expli\\w*|detall\\w*|indique (cual|el|la)|describa)\\b|^(otr[oa]s?|cual(es)?)$',
+      '^(se si|in caso (affermativo|di)|se (la|hai|ha) risp\\w*)\\b|^(si prega di |per favore )?(specific\\w*|precis\\w*|spieg\\w*|dettagli\\w*|descriv\\w*|indicare quale)\\b|^(altr[oaie]|quale|quali)$',
+      '^(zo|indien|als|wanneer) (ja|anders|u|je|van toepassing)\\b|^(licht (dit |het )?toe|toelichting|specificeer|geef (een )?toelichting|omschrijf|namelijk|anders|welke)\\b',
+      '^(se sim|em caso (afirmativo|positivo)|caso (positivo|afirmativo|sim)|se (a|sua) resposta)\\b|^(por favor )?(detalh\\w*|descreva|informe qual)\\b|^(outr[oa]s?|qual|quais)$',
+      '^(jesli|jezeli) (tak|inn\\w*)\\b|^(prosze )?(o )?(opis\\w*|poda[cj]\\w*|wyjasni\\w*|sprecyz\\w*|doprecyz\\w*|okresl\\w*)\\b|^inn[aey]$',
+      '^(om|hvis) (ja|sa|du|annat|andet|annet)\\b|^(vanligen |venligst |vennligst )?(specific\\w*|spesifiser\\w*|uddyb\\w*|utdyp\\w*|beskriv\\w*|forklar\\w*|forklara\\w*|ange)\\b|^jos (kylla|vastasit|muu)\\b|^(tarkenna|tarkennus|kerro tarkemmin|lisatieto\\w*)\\b',
+      '^pokud (ano|jste|jiny)\\b|^(prosim )?(upresn\\w*|specifik\\w*|popi[sš]\\w*)\\b|^(ha igen|amennyiben)\\b|^(daca da|va rugam sa specifi\\w*)\\b|^(evet ise|cevabiniz evet|varsa)\\b|\\b(aciklayiniz|aciklayin|belirtiniz|belirtin)$',
+      '^(если (да|другое)|уточните|поясните|опишите|укажите какое)|^(如果?(是|有|选)|若(是|有)|请(具体)?(说明|注明|描述))|はいの場合|「はい」|詳細|具体的に|^(예|있음)인? 경우|자세히|^(اذا|إذا) (كان|كانت|نعم|اخترت|أجبت)|يرجى (التحديد|التوضيح|ذكر)',
+    ].join('|'),
+    'u',
+  );
+  // What a question after a private one is about when it is no more on that answer.
+  const OWN_TOPIC =
+    /\b(roles?|positions?|jobs?|work\w*|compan\w+|firms?|teams?|desks?|careers?|experience\w*|projects?|skills?|degree|universit\w+|schools?|college|courses?|modules?|grades?|salary|compensation|notice|start(ing)? date|availab\w+|cover letter|cv|resume|hear|heard|referr\w+|motivat\w*|interest\w*|locations?|offices?|cit(y|ies)|address|phone|mobile|e ?mail|names?|languages?|links?|linkedin|github|portfolio|website|hobb\w+|achiev\w+|proud|challenges?|strengths?|weakness\w*|sponsor\w*|programme|program|application|apply\w*|internship|placement|bewerb\w*|stelle|entreprise|poste|empresa|puesto|azienda|bedrijf|functie|vaga)\b/;
+  const TEXT_BOX = /^(text|textarea|combobox)?$/;
 
   /**
    * Is the answer to a question private: 'secret' (a password, a card or bank detail, a code: never shown at all),
    * 'private' (shown and kept only as answered), or ''. The one rule for the panel, a snapshot and a page map. `ask`:
-   * { type (the rules'), question, help, section, kind, options (their texts) }; `before`: what this says of the question
-   * it follows, which a box for more on that answer shares ("Do you have a disability?", then "If yes, please specify").
+   * { type (the rules'), question, help, section, kind, options (their texts), follows (the question before, the same) };
+   * `before`: what this says of the question it follows, which a box for more on that answer shares ("Do you have a
+   * disability?", then "If yes, please specify").
    */
   function privateAs(ask, before = '') {
-    const { type = '', question = '', help = '', section = '', kind = '', options = [] } = ask;
+    const { type = '', question = '', help = '', section = '', kind = '', options = [], follows = null } = ask;
     const def = JTF.fields.DEFS[type];
-    const sort = JTF.answers.category({ question, help, section, kind, options, guess: type ? { type } : null });
+    const guess = type ? { type } : null;
+    const sort = JTF.answers.category({ question, help, section, kind, options, follows, guess });
     const said = JTF.util.normalize(question);
     if ((def && def.secret) || sort === 'secret' || CODE.test(said)) return 'secret';
-    if (PRIVATE_TYPE.test(type || '') || PRIVATE_KIND.has(sort) || NUMBER.test(said)) return 'private';
-    return FOLLOW_UP.test(said) ? before : '';
+    if (PRIVATE_TYPE.test(type || '') || PRIVATE_KIND.has(sort)) return 'private';
+    if (NUMBER.test(said) && TEXT_BOX.test(kind)) return 'private';
+    return before && (RUNS_OUT.test(said) || refersBack(question)) ? before : '';
+  }
+
+  /** Is a box only for more on the answer before it ("If yes, please specify", "Nature of condition")? */
+  function refersBack(question) {
+    const theirs = JTF.sensitive && JTF.sensitive.refersBack; // the AI's own list of the same (lib/sensitive.js)
+    return FOLLOW_UP.test(JTF.util.normalize(question)) || (!!theirs && theirs(question));
   }
 
   /**
    * privateAs() for every field of a scan, in its order: their descriptors, and what the rules take each for. One that is
-   * more on an answer goes by the field that asked for it.
+   * more on an answer goes by the field that asked for it; so does a box to write in that stands right after a private
+   * question and that nothing here knows: what it asks may be put in words no list has.
    */
   function privateFields(descs, results) {
     const out = [];
+    const asks = [];
     descs.forEach((desc, i) => {
       const s = desc.signals || {};
       const r = results[i];
+      const type = (r && r.type) || '';
+      const question = JTF.matcher.questionText(desc);
+      const on = JTF.decide.conditionOn(r, i);
       const ask = {
-        type: (r && r.type) || '',
-        question: JTF.matcher.questionText(desc),
+        type,
+        question,
         help: [s.describedby, s.preamble].filter(Boolean).join(' '),
         section: s.section || '',
         kind: desc.kind,
         options: (desc.options || []).slice(0, 24).map((o) => o.text),
+        follows: asks[on] || null,
       };
-      out.push(privateAs(ask, out[JTF.decide.conditionOn(r, i)]));
+      asks.push(ask);
+      const said = JTF.util.normalize(question);
+      const near = out[i - 1] === 'private' && /^text(area)?$/.test(desc.kind) && (!type || type === 'custom');
+      out.push(privateAs(ask, out[on]) || (near && said && !OWN_TOPIC.test(said) ? 'private' : ''));
     });
     return out;
   }
@@ -161,27 +219,101 @@
     return `(?<!\\d)(?:(?:(?:\\+|00)${sep})?(?:\\d${sep}){1,3})?(?:\\(?0\\)?${sep})?\\(?(?:${body})(?!\\d)`;
   }
 
-  /** A date of birth as numbers in any order pages use (1990-12-10, 10/12/1990, 12.10.1990) or with its month's name. */
-  function datePattern(value) {
-    const U = JTF.util;
-    const d = U && U.parseDate ? U.parseDate(value) : null;
-    if (!d || !d.day || !d.month) return null;
+  // The languages forms come in: a page says a date back in its own ("31. August 1997", "31 août 1997", "31 sierpnia 1997").
+  // prettier-ignore
+  const LOCALES = [
+    'en', 'de', 'fr', 'es', 'it', 'nl', 'pt', 'pl', 'sv', 'da', 'nb', 'fi', 'cs', 'sk', 'hu', 'ro', 'bg', 'hr', 'sr', 'sl',
+    'et', 'lv', 'lt', 'el', 'tr', 'ru', 'uk', 'ca', 'cy', 'ga', 'ar', 'he', 'fa', 'hi', 'bn', 'ur', 'th', 'vi', 'id', 'ms',
+  ];
+  const months = []; // number -> its names
+  /** What a month is called, in full and cut short, in each language and in the form a date has it ("marca", "9 mar."). */
+  function monthNames(month) {
+    if (months[month]) return months[month];
+    const names = new Set(month === 9 ? ['sept'] : []);
+    const day = new Date(Date.UTC(2001, month - 1, 9));
+    for (const locale of LOCALES)
+      for (const how of [{ month: 'long' }, { month: 'long', day: 'numeric' }, { month: 'short', day: 'numeric' }]) {
+        const parts = new Intl.DateTimeFormat(locale, { ...how, timeZone: 'UTC' }).formatToParts(day);
+        const name = clean((parts.find((x) => x.type === 'month') || {}).value).replace(/\.$/, '');
+        if (/^\p{L}/u.test(name) && name.length > 1) names.add(name.toLowerCase());
+      }
+    months[month] = [...names].sort((x, y) => y.length - x.length);
+    return months[month];
+  }
+
+  // A digit in the numerals other scripts write dates in ("٩ فبراير ١٩٩٨").
+  const digit = (d) => `[${d}${[0x660, 0x6f0, 0x966].map((zero) => String.fromCodePoint(zero + Number(d))).join('')}]`;
+  const digits = (n) => [...String(n)].map(digit).join('');
+
+  /** A date in any way pages write it: numbers in any order (1990-12-10, 10/12/90, 19901210), or its month by name. */
+  function dayPattern({ day, month, year }) {
     const sep = '[\\s/.\\-]{1,2}';
-    const D = `0?${d.day}`;
-    const M = `0?${d.month}`;
-    const Y = String(d.year);
-    const name = U.monthName(d.month);
-    const month = `(?:${name}|${name.slice(0, 3)}${name === 'september' ? 't?' : ''}\\.?)`;
-    const nth = '(?:st|nd|rd|th)?';
+    const two = (n) => String(n).padStart(2, '0');
+    const [D, M] = [day, month].map((n) => (n < 10 ? `${digit(0)}?` : '') + digits(n));
+    // (A Thai page counts its years from another beginning.)
+    const Y = `(?:${digits(year)}|${digits(year + 543)})`;
+    const short = `(?:${Y}|['’]?${two(year % 100)})`;
+    const name = `(?:${monthNames(month)
+      .map((n) => literal(n))
+      .join('|')})(?!\\p{L})\\.?`;
+    const nth = '(?:st|nd|rd|th|er|º|ª|\\.)?';
+    const of = '(?:[\\s\\-/.]|(?:of|de|del|di|den|the)(?=\\s))*';
     const forms = [
       `${Y}${sep}${M}${sep}${D}`,
-      `${D}${sep}${M}${sep}${Y}`,
-      `${M}${sep}${D}${sep}${Y}`,
-      `${D}${nth}\\s*(?:of\\s+)?${month},?\\s*${Y}`,
-      `${month}\\s*${D}${nth},?\\s*${Y}`,
+      `${D}${sep}${M}${sep}${short}`,
+      `${M}${sep}${D}${sep}${short}`,
+      `${year}${two(month)}${two(day)}`,
+      `${two(day)}${two(month)}${year}`,
+      `${two(month)}${two(day)}${year}`,
+      `${D}${nth}${of}${name}${of},?\\s*${short}`,
+      `${name}\\s*${D}${nth},?\\s*${short}`,
+      `${Y}\\.?\\s*${name}\\s*${D}\\.?`,
+      `${Y}\\s*[年년]\\s*${M}\\s*[月월]\\s*${D}\\s*[日일]`,
     ];
-    return `(?<!\\d)(?:${forms.join('|')})(?!\\d)`;
+    // (Never a run of a drawing's numbers: "13.797 9.69686 14.2 8.2998".)
+    return `(?<![\\p{L}\\d])(?<!\\d[.,/-])(?:${forms.join('|')})(?!\\d|[.,/-]\\d)`;
   }
+
+  /** The day a value says, as it may be meant: 5/6/1998 is two. */
+  function daysIn(value) {
+    const s = clean(value);
+    const out = [];
+    const add = (year, month, day) => {
+      if (year > 1900 && year < 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31)
+        out.push({ year, month, day });
+    };
+    let m = s.match(/^(\d{4})(?:[\s/.-]{1,2}|\s*[年년]\s*)(\d{1,2})(?:[\s/.-]{1,2}|\s*[月월]\s*)(\d{1,2})(?!\d)/);
+    if (m) add(+m[1], +m[2], +m[3]);
+    m = s.match(/^(\d{1,2})[\s/.-]{1,2}(\d{1,2})[\s/.-]{1,2}(\d{4})$/);
+    if (m) for (const [a, b] of [[2, 1], [1, 2]]) if (m[1] !== m[2] || a > b) add(+m[3], +m[a], +m[b]); // prettier-ignore
+    if (!out.length && /\p{L}/u.test(s) && s.length < 40 && /\b\d{4}\b/.test(s)) {
+      const year = +s.match(/\b(\d{4})\b/)[1];
+      const day = s.replace(/\b\d{4}\b/, ' ').match(/(?<!\d)\d{1,2}(?!\d)/);
+      const said = JTF.util.normalize(s).split(' ');
+      for (let n = 1; day && n <= 12; n++)
+        if (monthNames(n).some((name) => said.includes(JTF.util.normalize(name)))) add(year, n, +day[0]);
+    }
+    return out;
+  }
+
+  /** daysIn(), as patterns; null for what is no date. */
+  const datePattern = (value) => daysIn(value).map(dayPattern).join('|') || null;
+
+  let anyDate = null;
+  /** Any date with its month by name, whose ever it is: what a message may say of a box that was changed since. */
+  const datesInWords = (s) => {
+    if (!/\d/.test(s) || !/\p{L}{3}/u.test(s)) return s;
+    const names = () => [...new Set(Array.from({ length: 12 }, (x, n) => monthNames(n + 1)).flat())];
+    anyDate =
+      anyDate ||
+      new RegExp(
+        `(?<![\\p{L}\\d])\\d{1,2}(?:st|nd|rd|th|er|º|\\.)?[\\s-](?:(?:of|de)\\s)?(?:${names()
+          .map((n) => literal(n))
+          .join('|')})\\.?,?[\\s-](?:de\\s)?\\d{4}(?!\\d)`,
+        'giu',
+      );
+    return s.replace(anyDate, '[value]');
+  };
 
   /** A link with or without its scheme and www., slashes plain or URL-encoded; and its handle (the last path part). */
   function linkPatterns(url) {
@@ -223,11 +355,11 @@
     return [...out].sort((a, b) => b.length - a.length).slice(0, MAX_SENTENCES);
   }
 
-  /** An ID number however it is spaced ("QQ 12 34 56 C", "QQ123456C"); null for what isn't shaped like one. */
+  /** An ID number however it is parted ("QQ 12 34 56 C", "123.456.789-09"); null for what isn't shaped like one. */
   function idPattern(value) {
-    const bare = String(value || '').replace(/[\s-]+/g, '');
-    if (!/^[a-z\d]{6,20}$/i.test(bare) || (bare.match(/\d/g) || []).length < 4) return null;
-    return [...bare].join('[\\s-]?');
+    const bare = String(value || '').replace(/[\s./-]+/g, '');
+    if (!/^[a-z\d]{6,24}$/i.test(bare) || (bare.match(/\d/g) || []).length < 4) return null;
+    return [...bare].join('[\\s./-]?');
   }
 
   /** The numbers among the saved answers that say who you are: what an ID question was answered with. */
@@ -237,19 +369,35 @@
       .map((a) => idPattern(a.answer))
       .filter(Boolean);
 
-  /** A number as a page may write it: "52,250" for 52250. */
-  const sumPattern = (text) => (/^\d{4,9}$/.test(text) ? text.replace(/\B(?=(\d{3})+$)/g, "[,.\\s'’]?") : null);
+  /** A number as a page may write it: "52,250", "52 250" or "52.25k" for 52250. */
+  function sumPattern(text) {
+    const bare = text.replace(/^[£$€¥\s]+|[\s£$€¥]+$/g, '').replace(/[,\s](?=\d{3}\b)/g, '');
+    if (!/^\d{4,9}$/.test(bare)) return null;
+    const sum = bare.replace(/\B(?=(\d{3})+$)/g, "[,.\\s'’]?");
+    const inK = /00?$/.test(bare) ? `|${String(Number(bare) / 1000).replace('.', '[.,]')}\\s?k` : '';
+    return `(?:${sum}${inK})`;
+  }
+
+  /** The parts of what was typed that a page says alone: a first name, the part of an address before its @. */
+  function partsOf(text, type) {
+    if (/^name\./.test(type)) return nameParts(text).slice(1);
+    const local = text.includes('@') && !/\s/.test(text) ? text.split('@')[0] : '';
+    return local.length >= 4 && (local.length >= 6 || /[._\d-]/.test(local)) ? [local] : [];
+  }
 
   /**
    * An answer typed or shown on the page, however it says it back: as it is, and as a sum, a date, a phone or an ID
-   * number.
+   * number. `type`: what the rules take its question for.
    */
-  const givenPatterns = (text) =>
+  const givenPatterns = (text, type = '') =>
     [
       sumPattern(text) || literal(text),
       datePattern(text),
       (text.match(/\d/g) || []).length >= 8 && !/\p{L}/u.test(text) ? phonePattern(text) : null,
       idPattern(text),
+      // A postcode, with its space or without ("bs67qt", "BS6 7QT").
+      /postal/.test(type) && /\d/.test(text) ? [...text.replace(/[\s-]/g, '')].map(escapeChar).join('[\\s-]?') : null,
+      ...partsOf(text, type).map((s) => literal(s)),
     ].filter(Boolean);
 
   const escapeHtml = (s) =>
@@ -257,8 +405,8 @@
 
   /**
    * The redactor for one person. `extra`: { files: [{ which, name }] (the documents a fill uploads), usernames,
-   * secrets (passwords: matched exactly, also as HTML writes them), given: [{ text, label }] (answers the page holds or
-   * shows, and what each becomes), keep (what the page's own questions and options say: no answer is taken out of those,
+   * secrets (passwords: matched exactly, also as HTML writes them), given: [{ text, label, type }] (answers the page holds
+   * or shows, and what each becomes), keep (what the page's own questions and options say: no answer is taken out of those,
    * as the one option missing from a list would be the one picked) }. Returns:
    *   text(s)    page text and attribute values
    *   ident(s)   class names, ids and CSS: names only as whole tokens, placeholders without spaces
@@ -408,9 +556,9 @@
     for (const [value, label] of names) for (const part of nameParts(value)) add(literal(part), label, { word: true });
     for (const [handle, label] of handles) add(literal(handle), label, { word: true });
     for (const id of savedIds(p)) add(id, '[ID number]', { word: true, strict: true });
-    for (const { text, label } of more.given || [])
+    for (const { text, label, type } of more.given || [])
       if (!onPage(text))
-        for (const source of givenPatterns(clean(text))) add(source, label, { word: true, long: true });
+        for (const source of givenPatterns(clean(text), type)) add(source, label, { word: true, long: true });
 
     return {
       text: build(terms, 'text'),
@@ -430,9 +578,15 @@
     };
   }
 
-  /** One pass over a string: the first term (in the order added) that matches at a place wins. */
+  // What a page puts into words without showing it: soft hyphens, zero-width spaces and joiners ("Fair&shy;weather").
+  const UNSEEN = /[\u00ad\u200b-\u200d\u2060\ufeff]/g;
+
+  /**
+   * One pass over a string: the first term (in the order added) that matches at a place wins. Its `find(s)`: the places
+   * themselves, [{ from, to, label }], for text that stands in several nodes.
+   */
   function build(terms, mode) {
-    if (!terms.length) return (s) => s;
+    if (!terms.length) return Object.assign((s) => s, { find: () => [] });
     const [before, after] = EDGES[mode];
     const re = new RegExp(
       terms.map((t) => `(${t.word ? `${before}(?:${t.source})${after}` : t.source})`).join('|'),
@@ -441,13 +595,16 @@
     const labels = terms.map((t) =>
       mode === 'ident' ? 'redacted-' + t.label.slice(1, -1).replace(/\s+/g, '-') : t.label,
     );
-    return (s) => {
+    const labelOf = (m) => labels[m.findIndex((x, i) => i && x !== undefined) - 1];
+    const once = (s) => s.replace(re, (...m) => labelOf(m.slice(0, labels.length + 1)) || m[0]);
+    const out = (s) => {
       if (typeof s !== 'string' || !/[\p{L}\p{N}]/u.test(s)) return s;
-      return s.replace(re, (...m) => {
-        for (let i = 1; i <= labels.length; i++) if (m[i] !== undefined) return labels[i - 1];
-        return m[0];
-      });
+      const seen = s.replace(UNSEEN, '');
+      const bare = once(seen);
+      return bare === seen ? s : bare;
     };
+    out.find = (s) => [...s.matchAll(re)].map((m) => ({ from: m.index, to: m.index + m[0].length, label: labelOf(m) }));
+    return out;
   }
 
   /* ------------------------------------------------------------ addresses in text */
@@ -465,16 +622,109 @@
       ['%40', ANY_EMAIL, '[email]'],
     ].reduce((out, [has, re, to]) => (out.includes(has) ? out.replace(re, to) : out), s);
 
-  // A document's name ("Ada_Lovelace_CV.pdf Successfully Uploaded!"): with its spaces where it is all a line says, or
-  // all after a colon.
-  const FILE = '\\.(?:pdf|docx?|rtf|odt|txt|pages)\\b';
-  const A_FILE = new RegExp(FILE, 'i');
-  const FILE_LINE = new RegExp(`(^\\s*|:\\s+)[^"'<>:?\\[\\]]{1,100}[\\w)-]${FILE}(?=\\s*$)`, 'i');
-  const FILE_NAME = new RegExp(`[^\\s"'<>]{0,200}[\\w)\\]-]${FILE}`, 'gi');
+  // Numbers no two people share, told by their shape whatever stands beside them: a UK National Insurance number, a US
+  // Social Security number, an Indian PAN, a Singapore NRIC, an Italian codice fiscale, a Spanish DNI or NIE, a Brazilian
+  // CPF, a French social security number, a payment card, an IBAN.
+  const ID_SHAPES =
+    /(?<![\p{L}\p{N}/.-])(?:[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D]|\d{3}-\d{2}-\d{4}|[A-Z]{5}\d{4}[A-Z]|[STFGM]\d{7}[A-Z]|[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]|\d{8}-?[A-HJ-NP-TV-Z]|[XYZ]-?\d{7}-?[A-Z]|\d{3}\.\d{3}\.\d{3}-\d{2}|[12] \d{2} (?:0[1-9]|1[0-2]) \d{2} \d{3} \d{3} \d{2}|\d{4}([ -])\d{4}\1\d{4}\1\d{4}|[A-Z]{2}\d{2}(?: ?[A-Z\d]{4}){3,7}(?: ?[A-Z\d]{1,3})?)(?![\p{L}\p{N}])/gu;
+  // …unless the page gives one as an example.
+  const EXAMPLE =
+    /\b(e\.?g|for example|example|such as|like|format|looks|z\.?b|par exemple|ejemplo|esempio)\b[^\d]{0,24}$/i;
+  // What is left of one a page masks ("***-**-1120", "•••• 4242").
+  const MASKED =
+    /(?<![\p{L}\p{N}])[*•●xX]{3,}(?:[\s-]?[*•●xX]{2,})*[\s-]?(?!(?:19|20)\d\d(?!\d))\d{2,4}(?![\p{L}\p{N}])/gu;
+
+  /** Where in a line such a number or an email address is, as a redactor's find() says it. */
+  const findShapes = (s) =>
+    [
+      [ID_SHAPES, '[ID number]'],
+      [ANY_EMAIL, '[email]'],
+    ].flatMap(([re, label]) =>
+      [...s.matchAll(re)]
+        .filter((m) => !EXAMPLE.test(s.slice(0, m.index)))
+        .map((m) => ({ from: m.index, to: m.index + m[0].length, label })),
+    );
+
+  /** Text without the ID numbers in it that are nobody else's, and what is left of masked ones. */
+  const noIds = (s) =>
+    /\d{2}/.test(s)
+      ? s
+          .replace(ID_SHAPES, (m, sep, at) => (EXAMPLE.test(s.slice(0, at)) ? m : '[ID number]'))
+          .replace(MASKED, '[value]')
+      : s;
+
+  // A document's name ("Ada_Lovelace_CV.pdf Successfully Uploaded!", "GP letter epilepsy.png (240 KB)"): with its spaces
+  // and brackets where it starts a line or follows a colon or a quotation mark, unless those words say what to upload.
+  const FILE =
+    '\\.(?:pdf|docx?|dotx?|rtf|odt|txt|pages|tex|png|jpe?g|jfif|gif|bmp|tiff?|webp|hei[cf]|zip|rar|7z|csv|tsv|xlsx?|ods|pptx?|odp|mp[34]|mov|m4a|wav|avi|msg|eml)(?![\\p{L}\\p{N}])';
+  const A_FILE = new RegExp(`[\\p{L}\\p{N}_)\\]-]${FILE}`, 'iu');
+  const FILE_LINE = new RegExp(
+    `(^\\s*(?:(?:remove|delete|replace|view|open|preview|download|show|attached|uploaded)( the| your)?( (?:file|attachment|document))?:?\\s+)?|:\\s+|["“„«]\\s*)([^"“”„«»<>|\\n]{1,140}?[\\p{L}\\p{N}_)\\]-]${FILE})`,
+    'giu',
+  );
+  const FILE_NAME = new RegExp(`[^\\s"'<>“”]{0,200}[\\p{L}\\p{N}_)\\]-]${FILE}`, 'giu');
+  const FOR_FILES =
+    /\b(upload|attach|accept\w*|formats?|types?|such as|name(d)? (it|your)|save (it|as|your)|please|maximum|max|must|only|allowed|supported|e\.g|example|we)\b/i;
 
   /** Text without the names of the documents in it. */
-  const noFiles = (s) => (A_FILE.test(s) ? s.replace(FILE_LINE, '$1[file]').replace(FILE_NAME, '[file]') : s);
+  const noFiles = (s) =>
+    A_FILE.test(s)
+      ? s
+          .replace(FILE_LINE, (m, before, x, y, name) => (FOR_FILES.test(name) ? m : `${before}[file]`))
+          .replace(FILE_NAME, '[file]')
+      : s;
 
-  JTF.redact = { redactor, literal, privateAs, privateFields, givenPatterns, noAddresses, noFiles };
+  /* --------------------------------------------------- what is said of an answer */
+
+  // Words that give nobody away, whatever box they were typed in.
+  const SMALL = new Set(
+    'about above after all also and any are because been before being both but can could did does doing each else even ever every for from had has have having here his how into its just more most much need needs not now off one only other our out over own please same she should since some such than that the their them then there these they this those through too under until very was were what when where which while who whom why will with within without would yes you your since years year months month weeks days'.split(
+      ' ',
+    ),
+  );
+
+  /**
+   * What a page says of an answer (its complaint, a counter, the chips beside a box) without that answer, however it puts
+   * it: the answer as it is, a date in words, and each of its own words, whole or cut short ("Hidradenitis and narcol…").
+   * `held`: what the box holds, each pick on its own; `keep`: the question and its choices, whose words stay. A plain
+   * "yes" is no more than a word of the page's ("Answer yes if…").
+   */
+  function withoutAnswers(text, held, instead, keep = '') {
+    const kept = ` ${JTF.util.normalize(keep)} `;
+    const words = [
+      ...new Set(
+        held
+          .flatMap((h) => String(h).split(/[^\p{L}\p{N}'’-]+/u))
+          .filter((w) => w.length >= 4 && !SMALL.has(w.toLowerCase()) && !kept.includes(` ${JTF.util.normalize(w)} `)),
+      ),
+    ].slice(0, 200);
+    const sources = held.map(clean).filter((h) => h && !SMALL.has(h.toLowerCase())).flatMap((h) => givenPatterns(h.slice(0, 4000))); // prettier-ignore
+    let out = text;
+    if (sources.length) out = out.replace(new RegExp(`${BEFORE}(?:${sources.join('|')})${AFTER}`, 'giu'), instead);
+    if (words.length) {
+      out = out.replace(new RegExp(`${BEFORE}(?:${words.map((w) => literal(w)).join('|')})(?:s|['’]s)?${AFTER}`, 'giu'), instead); // prettier-ignore
+      // A word cut short.
+      out = out.replace(/([\p{L}\p{N}]{3,})(?=…|\.\.\.)/gu, (m) =>
+        words.some((w) => w.toLowerCase().startsWith(m.toLowerCase())) ? instead : m,
+      );
+    }
+    return out;
+  }
+
+  JTF.redact = {
+    redactor,
+    literal,
+    privateAs,
+    privateFields,
+    givenPatterns,
+    daysIn,
+    datesInWords,
+    noAddresses,
+    noIds,
+    findShapes,
+    noFiles,
+    withoutAnswers,
+    UNSEEN,
+  };
   if (typeof module === 'object' && module.exports) module.exports = JTF.redact;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

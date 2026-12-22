@@ -112,7 +112,7 @@
       const { question, starred } = asked(field, r);
       const hidden = hides(field, privacy[i]);
       // What the page says about a private answer often says it too: "QQ123456 is not a valid National Insurance number."
-      const without = (text, complaint) => (hidden && text ? JTF.snapshot.unsaid(field, text, complaint) : text);
+      const without = (text, complaint) => (hidden && text ? JTF.snapshot.unsaid(field, text, { complaint }) : text);
       const files = kind === 'file' ? page.files(field) : [];
       const full = kind === 'file' ? files.length > 0 : JTF.fill.hasValue(field);
       const value = full && !hidden && kind !== 'file' ? String(JTF.fill.currentValue(field)).slice(0, VALUE) : '';

@@ -101,6 +101,7 @@
   // …and where a custom dropdown shows the answer itself, its text and the attributes that repeat it (but not the
   // options' own text).
   const SHOWN_VALUE_ATTRS = new Set(['aria-label', 'title', 'aria-valuetext', 'aria-description', 'value', 'datetime']);
+  const ROVING = '[role="radio"], [role="option"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="tab"]';
   const OPTION = 'option, optgroup, [role="option"]';
   const OPTION_TEXT = `${OPTION}, [role="listbox"]`;
   // What a box typed into says it holds: Workday's date boxes are role="spinbutton" with aria-valuetext="December".
@@ -222,6 +223,53 @@
     if (value != null) attrs.push([name, value]);
   }
 
+  // What a framework binds an element to, scripts' business: Alpine's x-data="form({ gender: 'Woman' })", Vue's :value.
+  const BINDS = /^(x-|v-|:|@|ng-|wire:|hx-(vals|headers)$|data-(props|state|json|model|bind|react|vue|alpine)\b)/;
+  // A marker that holds an answer by its own name: data-answer, data-selected-value, data-review-gender-value.
+  const HELD =
+    /^data-(.*-)?(answers?|responses?|selected|picked|chosen|(current|initial|default|original|old|previous|saved|selected|review)(-\w+)*|(\w+-)+value)$/;
+
+  /** Is an attribute the page's own record of an answer: app state in any dress ('state'), a marker named for one ('value')? */
+  function tellsState(el, lower, value, ctx) {
+    if (!/[\p{L}\p{N}]/u.test(value)) return '';
+    if (BINDS.test(lower) && /["'{[]/.test(value)) return 'state';
+    if (!lower.startsWith('data-') || KEEP_DATA.has(lower)) return '';
+    if (/^[A-Za-z\d+/]{24,}={0,2}$/.test(value.trim()) && isEncoded(value.trim())) return 'state';
+    // (An option's own value is the list's: one of several alike.)
+    const listed = el.matches(OPTION) || (el.parentElement && Array.from(el.parentElement.children).filter((c) => c.hasAttribute(lower)).length > 2); // prettier-ignore
+    if (listed || /^(true|false|\d{1,3})$/.test(value.trim())) return '';
+    const holds =
+      HELD.test(lower) ||
+      (lower === 'data-value' ? ctx.g.whole : !!JTF.redact.privateAs({ question: lower.slice(5).replace(/-/g, ' ') }));
+    return holds ? 'value' : '';
+  }
+
+  /** Is it base64 of app state ("eyJnZW5kZXIi…", {"gender"…)? */
+  function isEncoded(value) {
+    try {
+      return /^\s*[[{]/.test(atob(value));
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // A drawing's numbers, which no detail of yours is in (d, points, transform).
+  const DRAWN = /^[MZLHVCSQTA\d\s.,e+-]*$|^((translate|rotate|scale|matrix|skew[XY])\([\d\s.,e-]*\)\s*)+$/i;
+
+  /** A drawn signature's lines: "<svg class='signature-pad'><path d='M12 40…'>". */
+  const isSigned = (el) =>
+    !!el.closest(
+      '[class*="signature" i], [id*="signature" i], [aria-label*="signature" i], [data-testid*="signature" i]',
+    );
+
+  /** Is it in the list to choose from, not in what was picked of it (Choices.js lists that alike, each with its ×)? */
+  function inList(el) {
+    const option = el && el.closest(OPTION_TEXT);
+    if (!option) return false;
+    const picked = el.closest('[role="option"]') || (option.matches('[role="listbox"]') ? option : null);
+    return !(picked && picked.querySelector('button, [role="button"]'));
+  }
+
   /** An element's attributes for the copy: [[name, value]], cleaned and redacted. */
   function attributes(el, ctx) {
     const out = [];
@@ -237,6 +285,9 @@
       const names = IDENT_ATTRS.has(lower) || lower === 'style' || URL_ATTRS.has(lower);
       if (!names && STATE.test(value) && (value.length > 40 || /["']?\s*:\s*["']|%22/.test(value))) continue;
       if (TYPED_ARIA.has(lower) && el.matches(TYPED_INTO)) continue;
+      const told = tellsState(el, lower, value, ctx);
+      if (told === 'value' && !ctx.hide && !ctx.inside && !ctx.mute) out.push([key, '[value]']);
+      if (told) continue;
       if (
         lower === 'value' &&
         html &&
@@ -246,8 +297,14 @@
         if (/\S/.test(value)) out.push(['data-jtf-had-value', '']);
         continue;
       }
+      if ((lower === 'd' || lower === 'points') && !html && value.length > 40 && isSigned(el)) continue;
       if (ctx.hide) {
-        if (STATE_ARIA.has(lower)) value = 'false';
+        if (lower === 'aria-activedescendant') continue;
+        // (Tom Select says it only of the one that is picked; a roving tabindex is 0 on that one.)
+        if (STATE_ARIA.has(lower)) {
+          if (Array.from((el.parentElement || el).children).some((c) => c.localName === el.localName && !c.hasAttribute(key))) continue; // prettier-ignore
+          value = 'false';
+        } else if (lower === 'tabindex' && el.matches(ROVING)) value = '0';
         else if (
           ['class', 'style', 'aria-current'].includes(lower) ||
           (lower.startsWith('data-') && !KEEP_DATA.has(lower))
@@ -259,12 +316,19 @@
         (lower === 'value' || SHOWN_VALUE_ATTRS.has(lower) || (lower.startsWith('data-') && !KEEP_DATA.has(lower)))
       )
         continue;
-      if (ctx.blank && SHOWN_VALUE_ATTRS.has(lower) && !el.closest(OPTION_TEXT)) {
-        const asks = withPlaceholder(value, ctx.blank);
+      if (ctx.mute && SHOWN_VALUE_ATTRS.has(lower)) continue;
+      if (ctx.blank && SHOWN_VALUE_ATTRS.has(lower) && !inList(el)) {
+        // (The control's own name is its question again, as it was before there was an answer: a replay reads it so.)
+        const own = el === ctx.blank.el && lower === 'aria-label';
+        const asks = withPlaceholder(value, own ? { ...ctx.blank, label: '' } : ctx.blank).replace(/\s{2,}/g, ' ');
         if (!asks) continue;
         value = asks;
       }
       if (SAYS.test(lower)) value = takenOut(value, ctx.near);
+      if (!html && DRAWN.test(value)) {
+        out.push([key, value]);
+        continue;
+      }
       if (URL_ATTRS.has(lower)) {
         if (NO_URL.has(lower) || MEDIA.has(el.localName) || (el.localName === 'input' && lower === 'src')) continue;
         const v = value.trim();
@@ -277,7 +341,8 @@
       else if (lower === 'placeholder')
         value = ctx.g.redact.text(value); // the site's own example ("name@example.com")
       else if (JWT.test(value) || (KEY_NAME.test(lower) && isToken(value.trim()))) value = '[id]';
-      else value = lower === 'value' || el.matches(OPTION) ? ctx.r.text(value) : ctx.g.shows(value);
+      else if (lower === 'value' || el.matches(OPTION)) value = ctx.r.text(value);
+      else value = ctx.g.isBox(el) ? ctx.g.shows(value) : ctx.g.says(value);
       out.push([key, value]);
     }
     return out;
@@ -285,11 +350,14 @@
 
   /**
    * What names a dropdown with its question and its answer ("Veteran status I am a protected veteran Required"), with a
-   * placeholder for the answer; '' when it says no more than the answer, or something else of it.
+   * placeholder for the answer; '' when it says no more than the answer, or something else of it. What `asks` knows for
+   * the question alone stays (a select's own "Ethnicity").
    */
-  function withPlaceholder(value, { shown, label }) {
-    const out = shown.reduce((v, s) => v.replace(answerIn(s), label), value);
-    return out !== value && /[\p{L}\p{N}]/u.test(out.split(label).join('')) ? out : '';
+  function withPlaceholder(value, { shown, label, asks }) {
+    if (asks && asks(value)) return value;
+    const each = [...new Set(shown.flatMap((t) => [t, ...t.split(', ')]))].filter((t) => t.length > 1 || t === value);
+    const out = each.reduce((v, s) => v.replace(answerIn(s), label), value);
+    return out !== value && /[\p{L}\p{N}]/u.test(label ? out.split(label).join('') : out) ? out : '';
   }
 
   /** An attribute without what the box beside it holds (a counter's data-replicated-value); a short answer only whole. */
@@ -306,7 +374,7 @@
     else if (node.nodeType === 3 || node.nodeType === 4) {
       const parent = node.parentElement;
       // A custom dropdown's shown answer goes; its options (native or in a listbox) are the list itself and stay.
-      if (ctx.blank && !(parent && parent.closest(OPTION_TEXT))) return;
+      if (ctx.mute || (ctx.blank && !inList(parent))) return;
       // (A drawing's words are no line of the page: each is read as a name is.)
       const said = parent && !isHtml(parent) ? ctx.g.shows(node.data || '') : node.data || '';
       const data = ctx.g.text.has(node) ? ctx.g.text.get(node) : said;
@@ -328,7 +396,8 @@
     const root = ctx.withheld.state.has(el) || ctx.withheld.blank.has(el);
     if (ctx.hide && !root && !el.matches(CONTROLISH) && !el.querySelector(CONTROLISH) && !/\S/.test(el.textContent))
       return;
-    const saved = [ctx.hide, ctx.blank, ctx.inside, ctx.near];
+    const saved = [ctx.hide, ctx.blank, ctx.inside, ctx.near, ctx.mute];
+    if (ctx.withheld.mute.has(el)) ctx.mute = true;
     if (ctx.withheld.state.has(el) || (ctx.unread && el.matches(A_CHOICE))) ctx.hide = true;
     const blank =
       ctx.withheld.blank.get(el) || (ctx.unread && el.matches(A_DROPDOWN) ? { shown: [], label: '' } : null);
@@ -387,7 +456,7 @@
       } else if (children) serializeChildren(children, ctx, out);
       out.push(`</${name}>`);
     } finally {
-      [ctx.hide, ctx.blank, ctx.inside, ctx.near] = saved;
+      [ctx.hide, ctx.blank, ctx.inside, ctx.near, ctx.mute] = saved;
     }
   }
 
@@ -411,9 +480,24 @@
    * label, the box's other siblings (select2's rendered choice after a hidden <select>), never the label itself.
    */
   function shownAnswer(field, others) {
-    const q = U.normalize(withoutAnswer(field));
+    // (A long question is kept with its middle cut out: "This role requires a UK security clearance … Are you a British…?")
+    const parts = withoutAnswer(field)
+      .split('…')
+      .map(U.normalize)
+      .filter((t) => t.length > 1);
     const foreign = (node) => others.some((o) => o !== field.el && node.contains(o));
-    const asks = (node) => !!q && U.normalize(node.textContent).includes(q);
+    const names = namesOf(field.el);
+    const asks = (node) => {
+      if (names.some((n) => node.contains(n))) return true;
+      const said = U.normalize(node.textContent);
+      return parts.length > 0 && parts.every((t) => said.includes(t));
+    };
+    const shown = answersShown(field).flatMap((t) => [t, ...t.split(', ')]).map(U.normalize).filter(Boolean); // prettier-ignore
+    // What stands beside the box is its answer when it says so ("Afghan ×"), or when nobody knows what it holds.
+    const says = (node) => {
+      const said = U.normalize(node.textContent);
+      return !said || !shown.length || shown.some((t) => said.includes(t) || t.includes(said));
+    };
     let box = field.el;
     let a = field.el.parentElement;
     for (let n = 0; a && n < 5; a = a.parentElement, n++) {
@@ -425,9 +509,24 @@
     }
     if (!a) return [box];
     const beside = Array.from(a.children).filter(
-      (c) => c !== box && !c.matches(LABELISH) && !c.querySelector(LABELISH) && !foreign(c) && !asks(c),
+      (c) => c !== box && !c.matches(LABELISH) && !c.querySelector(LABELISH) && !foreign(c) && !asks(c) && says(c),
     );
     return [box, ...beside];
+  }
+
+  /** What the page's own markup calls a control by: its labels, what aria-labelledby names (not what shows its answer). */
+  function namesOf(el) {
+    const rootNode = el.getRootNode ? el.getRootNode() : el.ownerDocument;
+    const by = (el.getAttribute('aria-labelledby') || '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => rootNode.getElementById && rootNode.getElementById(id));
+    const own = el.labels ? Array.from(el.labels) : [];
+    // (Of several, the first is the question; the next may be what is shown of its answer, or "Day".)
+    const part = (n) => DATE_PART.test(U.normalize(n.textContent));
+    return [...own, ...by.filter(Boolean).filter((n, i) => !i || part(n))].filter(
+      (n) => !n.contains(el) && !el.contains(n),
+    );
   }
 
   /** A pattern for an answer as the page repeats it, as whole words. */
@@ -529,7 +628,7 @@
       } else if (f.kind !== 'checkbox') {
         // A dropdown shows its answer: as its own text, or (select2, react-select) in an element beside it. One still on
         // its prompt has none to leave out, and "Select One" is what a bug is reproduced with.
-        const answer = { shown: answersShown(f), label: g.labelOf(f) };
+        const answer = { el: f.el, shown: answersShown(f), label: g.labelOf(f), asks: asksOnly(f) };
         const text = f.kind === 'combo' ? JTF.dom.textOf(f.el) : '';
         const prompt = !answer.shown.length && /\p{L}/u.test(text) && !isAnswer(text);
         for (const box of prompt ? [] : shownAnswer(f, els)) blank.set(box, answer);
@@ -542,7 +641,64 @@
         }
       }
     });
-    return { state, blank };
+    for (const list of openLists(doc, blank)) state.add(list);
+    const lists = fields.map((f, i) => (privacy[i] && f.desc.options ? f.desc.options.map((o) => U.normalize(o.text)) : [])); // prettier-ignore
+    return { state, blank, lists };
+  }
+
+  const DATE_PART = /^(day|month|year|hours?|minutes?|dd|mm|yy(yy)?|tag|monat|jahr|jour|mois|année)$/;
+  /** Does a control's own name say its question and nothing of an answer: its label's words, or none of its choices? */
+  function asksOnly({ desc: d, kind }) {
+    const { label, group } = d.signals || {};
+    const named = [label, group].map((t) => U.normalize(U.cleanLabel(t || ''))).filter(Boolean);
+    const options = kind === 'select' ? (d.options || []).map((o) => U.normalize(o.text)).filter(Boolean) : [];
+    return (value) => {
+      const said = U.normalize(U.cleanLabel(value));
+      return (
+        named.includes(said) ||
+        DATE_PART.test(said) ||
+        (options.length > 1 && !options.some((o) => ` ${said} `.includes(` ${o} `)))
+      );
+    };
+  }
+
+  /**
+   * The lists that show only a part of a private question's choices: what is left to pick in Choices.js, the three around
+   * the picked one that Ant keeps for a screen reader. Which part it is says what was picked. `lists`: each question's.
+   */
+  function partsOfLists(state, blank, lists) {
+    const out = new Set();
+    const texts = (list) => Array.from(list.querySelectorAll('[role="option"]')).map((o) => U.normalize(o.textContent)).filter(Boolean); // prettier-ignore
+    for (const box of new Set([...state, ...blank.keys()])) {
+      const inside = Array.from(box.querySelectorAll('[role="listbox"]'));
+      for (const list of box.matches('[role="listbox"]') ? [box, ...inside] : inside) {
+        const own = texts(list);
+        if (!own.length) continue;
+        const beside = U.normalize(Array.from((list.parentElement || list).children).filter((c) => c !== list).map((c) => c.textContent).join(' ')); // prettier-ignore
+        const partly = (all) => all.length > own.length && own.every((t) => all.includes(t));
+        if (lists.some(partly) || (own.every((t) => beside.includes(t)) && beside.length > own.join(' ').length + 1)) out.add(list); // prettier-ignore
+      }
+    }
+    return out;
+  }
+
+  // How a widget marks what is picked in its open list, wherever on the page it draws that.
+  const MARKED =
+    '[aria-selected="true"], [aria-checked="true"], [data-selected], [data-state="checked"], [class*="selected" i], [class*="highlight" i]';
+
+  /** The lists that mark one of these answers as picked (Ant's, at the end of the page, tied to its box by nothing). */
+  function openLists(doc, blank) {
+    const answers = new Set([...blank.values()].flatMap((b) => b.shown.flatMap((t) => [t, ...t.split(', ')])).map(U.normalize)); // prettier-ignore
+    if (!answers.size) return [];
+    const out = [];
+    for (const el of JTF.dom.queryAllDeep(doc, MARKED)) {
+      const said = U.normalize(el.textContent || el.getAttribute('aria-label') || '');
+      if (!answers.has(said)) continue;
+      let list = el.closest('[role="listbox"], ul, ol, [role="menu"]') || el.parentElement;
+      if (list && list.children.length < 2 && list.parentElement) list = list.parentElement;
+      if (list && !/^(body|main|form)$/.test(list.localName)) out.push(list);
+    }
+    return out;
   }
 
   /**
@@ -578,11 +734,24 @@
     /(?:(?<![\p{L}\d])\p{Lu}{1,3}\s)?[\p{L}\d]*(?:\d[\s/.-]?){4,}\d[\p{L}\d]*(?:\s\p{Lu}(?![\p{L}\d]))?/gu;
 
   /**
-   * A page's words about a private answer, without it: for the panel, which keeps them. `complaint`: they are a message,
-   * which quotes what was typed ("The value '31/12/1990' is not valid for Date of birth."), now or before it was changed.
+   * A page's words about a private answer, without it: for the panel and the page map, which keep them. `complaint`: they
+   * are a message, which quotes what was typed ("The value '31/12/1990' is not valid for Date of birth."), now or before
+   * it was changed, as whatever describes a box marked invalid may be; `instead`: what stands for it.
    */
-  const unsaid = (field, text, complaint) =>
-    withoutAnswer(field, complaint ? unquote(text, '…') : text, '…').replace(LONG_NUMBER, '…');
+  function unsaid(field, text, { complaint = isInvalid(field), instead = '…' } = {}) {
+    const options = (field.desc.options || []).map((o) => U.cleanLabel(o.text || '', 300)).filter(isAnswer);
+    const same = (x, y) => U.normalize(x) === U.normalize(y);
+    const picks = [...new Set(answersShown(field).flatMap((t) => [t, ...(CHOICE.test(field.kind) ? t.split(', ') : [])]))]; // prettier-ignore
+    const said = ` ${U.normalize(text)} `;
+    // ("Such as asthma, dyslexia or epilepsy": naming what you didn't pick too, it is the page's own.)
+    const own = !complaint && options.some((o) => !picks.some((t) => same(o, t)) && !/^(yes|no)$/i.test(o.trim()) && said.includes(` ${U.normalize(o)} `)); // prettier-ignore
+    let out = complaint ? unquote(text, instead) : text;
+    if (!own) out = JTF.redact.withoutAnswers(out, picks, instead, JTF.matcher.questionText(field.desc));
+    if (complaint) out = JTF.redact.datesInWords(out).replace(/\[value\]/g, instead);
+    out = out.replace(LONG_NUMBER, instead);
+    const marks = out.split(instead).join('');
+    return /[\p{L}\p{N}]/u.test(marks) ? out : '';
+  }
 
   // prettier-ignore
   const VALIDITY = [
@@ -596,7 +765,7 @@
   const isRequired = (field) => JTF.dom.isRequired(field);
 
   /** Does the page mark any of the field's controls invalid (aria-invalid)? */
-  const isInvalid = (field) => field.members.some((m) => !/^(|false)$/.test(attr(m, 'aria-invalid')));
+  const isInvalid = (field) => (field.members || []).some((m) => !/^(|false)$/.test(attr(m, 'aria-invalid')));
 
   /** The browser's own checks the control fails ("valueMissing", "typeMismatch"…). */
   const validityOf = (el) => (el.validity ? VALIDITY.filter((k) => el.validity[k]) : []);
@@ -639,7 +808,9 @@
     const shown = privateChoices(doc, fields, g.privacy.fields, g);
     const els = [...fields, ...others].flatMap((f) => f.members);
     const kept = privateChoices(doc, others, g.privacy.others, g, els);
-    return { state: new Set([...shown.state, ...kept.state]), blank: new Map([...shown.blank, ...kept.blank]) };
+    const state = new Set([...shown.state, ...kept.state]);
+    const blank = new Map([...shown.blank, ...kept.blank]);
+    return { state, blank, mute: partsOfLists(state, blank, [...shown.lists, ...kept.lists]) };
   }
 
   /**
@@ -662,6 +833,7 @@
       blank: null,
       inside: false,
       near: null,
+      mute: false,
       headDone: false,
       withheld: withheldBy(doc, opts, g),
       unread: !!opts.unread,
@@ -736,6 +908,7 @@
     shownAnswer,
     withoutAnswer,
     unsaid,
+    LONG_NUMBER,
     asked,
     typesOf,
     isRequired,

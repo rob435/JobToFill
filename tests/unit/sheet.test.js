@@ -241,6 +241,14 @@ test('what the page says of a private answer is given without it, of any other w
       ['“97” is too long.', ''],
     ],
   );
+  // What only its help says of it, in other words ("Black Caribbean Chinese" under a list of tags): none of it is kept.
+  const told = sheets.clean({
+    question: 'Which ethnic groups do you belong to?',
+    value: 'Black Caribbean, Chinese',
+    help: 'Black Caribbean Chinese',
+    said: '31 August 2010 is less than 18 years ago',
+  });
+  assert.doesNotMatch(JSON.stringify(told), /Caribbean|Chinese|August/);
   // A row no page took it out of: the complaint isn't kept at all.
   const kept = sheets.clean({ question: 'Passport number', value: 'X1234567', said: 'X1234567 is taken' });
   assert.deepEqual([kept.hidden, kept.value, kept.said], ['private', '', '']);

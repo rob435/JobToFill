@@ -100,6 +100,7 @@ const CONTENT_FILES = [
   'lib/answers.js', // which questions are private (category()): redact.privateAs()
   'content/dom.js',
   'content/fill.js',
+  'content/review.js',
   'content/given.js',
   'content/snapshot.js',
   'content/account.js',

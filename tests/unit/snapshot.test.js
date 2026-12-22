@@ -9,6 +9,7 @@ const JTF = load();
 require('../../extension/lib/redact.js');
 require('../../extension/lib/answers.js');
 require('../../extension/content/dom.js');
+require('../../extension/content/review.js');
 require('../../extension/content/given.js');
 require('../../extension/content/snapshot.js');
 const { redactor } = JTF.redact;
@@ -484,7 +485,8 @@ test('a private dropdown still on its prompt keeps it: there is no answer to lea
     return [b.textContent, b.getAttribute('aria-label')];
   };
   assert.deepEqual(copy('Select One'), ['Select One', 'Veteran status Select One Required']);
-  assert.deepEqual(copy('I am a protected veteran'), ['', 'Veteran status [private answer] Required']);
+  // (Named by its question alone, as it was before: a copy opened again asks what the page did.)
+  assert.deepEqual(copy('I am a protected veteran'), ['', 'Veteran status Required']);
 });
 
 test('what a web component, a date box or a page’s own state holds of you is left out of its attributes', () => {
@@ -520,4 +522,59 @@ test('an answer in a template, a time’s own date, a frame’s name, a style’
   assert.match(html, /<title>Gender: \[private answer\]<\/title>/);
   assert.match(html, /content:"\[email\]"\}@import "\/a\.css\?family=Inter"/);
   assert.match(html, /style="background:url\(\/p\?\[query\]\);color:red"/);
+});
+
+/** A field of a page for the snapshot, answered or not. */
+const fieldOf = (document, id, kind, label, options) => {
+  const el = document.getElementById(id);
+  return { el, kind, members: [el], desc: desc(label, { kind, options: options || null }) };
+};
+
+test('nothing in the markup says which private option was picked: a library’s own marks, a chip’s name, its position', () => {
+  const { document } = parseHTML(`<html><body>
+    <div class="choices"><label for="r">Religion or belief</label>
+      <select id="r" multiple><option selected>Rastafarian</option><option selected>Quaker</option><option>Hindu</option></select>
+      <div class="choices__list"><div class="choices__item" data-id="1"><span>Rastafarian</span><button aria-label="Remove item: Rastafarian">Remove item</button></div>
+        <div class="choices__item" data-id="2"><span>Quaker</span><button aria-label="Remove item: Quaker">Remove item</button></div></div></div>
+    <div class="ts"><label for="m">Marital status</label><input id="m" role="combobox" aria-controls="ml" aria-activedescendant="m-opt-3">
+      <div id="ml" role="listbox"><div role="option" id="m-opt-1">Single</div><div role="option" id="m-opt-3" class="active selected" aria-selected="true" tabindex="0">Widowed</div></div></div>
+    <a href="#" title="Edit religion (Rastafarian)" data-review-gender-value="Demigirl">Edit</a>
+    <div id="w" data-answer="Woman" data-props="eyJldGhuaWNpdHkiOiJCbGFjayBDYXJpYmJlYW4iLCJuaW5vIjoiU040ODIxMDdCIn0="></div></body></html>`);
+  const html = JTF.snapshot.serialize(document, {
+    profile: {},
+    fields: [
+      fieldOf(document, 'r', 'select', 'Religion or belief', [
+        { text: 'Rastafarian' },
+        { text: 'Quaker' },
+        { text: 'Hindu' },
+      ]),
+      fieldOf(document, 'm', 'combobox', 'Marital status'),
+    ],
+    results: [{ type: 'eeo.religion' }, { type: 'eeo.maritalStatus' }],
+  });
+  const doc = parseHTML(`<!doctype html>${html}`).document;
+  assert.deepEqual(
+    [...doc.querySelectorAll('option')].map((o) => o.outerHTML),
+    ['<option>Rastafarian</option>', '<option>Quaker</option>', '<option>Hindu</option>'],
+  );
+  assert.equal(html.match(/Rastafarian|Quaker/g).length, 2, 'only the options themselves');
+  assert.doesNotMatch(html, /activedescendant="m-opt-3"|aria-selected="true"|Demigirl|data-answer="Woman"|eyJldGhu/);
+  assert.equal(html.match(/Widowed/g).length, 1);
+  assert.match(html, /title="Edit religion \(\[private answer\]\)"/);
+});
+
+test('a long private question stays whole, answered or not', () => {
+  const asked =
+    'This role requires a UK security clearance, which we apply for once you have joined us and which can take several months to come through, depending on where you have lived. You can start before it does, on work that needs none. Are you a British Citizen?';
+  for (const picked of ['', ' selected']) {
+    const { document } = parseHTML(
+      `<html><body><li><div class="application-label">${asked}</div><div><select id="c"><option value="">Select…</option><option${picked}>Yes</option><option>No</option></select></div></li></body></html>`,
+    );
+    const field = fieldOf(document, 'c', 'select', asked, [{ text: 'Yes' }, { text: 'No' }]);
+    // (As matcher.questionText() shortens it: its start, "…", its end.)
+    field.desc.signals.question = `${asked.slice(0, 120)}… ${asked.slice(-60)}`;
+    const html = JTF.snapshot.serialize(document, { profile: {}, fields: [field], results: [{ type: 'citizen' }] });
+    assert.ok(html.includes(asked), picked);
+    assert.doesNotMatch(html, /selected/);
+  }
 });

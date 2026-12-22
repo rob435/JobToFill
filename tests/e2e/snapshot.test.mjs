@@ -629,14 +629,120 @@ test('a step sent back: a message, a name or a mirror that repeats an answer say
   assert.match(map, /How did you hear about us\?".*chosen "LinkedIn"/, 'any other pick stays');
   const copy = await open(html, 'turned-down.html');
   assert.equal(await copy.$eval('#nin', (n) => n.getAttribute('aria-label')), 'National Insurance number [ID number]');
-  assert.equal(
-    await copy.$eval('#veteran', (n) => n.getAttribute('aria-label')),
-    'Veteran status [private answer] Required',
-  );
+  assert.equal(await copy.$eval('#veteran', (n) => n.getAttribute('aria-label')), 'Veteran status Required');
   assert.equal(await copy.$eval('.grow', (n) => n.getAttribute('data-replicated-value')), '[value]');
   assert.equal(await copy.$eval('#start-day', (n) => n.getAttribute('aria-valuemax')), '31');
   assert.equal(await copy.$eval('#conv', (n) => n.selectedOptions[0].text), 'Select');
   assert.equal(await copy.$$eval('[name=med]:checked', (n) => n.length), 0);
   assert.equal(await copy.$eval('#source', (n) => n.selectedOptions[0].text), 'LinkedIn');
   await copy.close();
+});
+
+const LAYOUTS = {
+  // prettier-ignore
+  gone: [
+    'affray', 'hypo kit', 'Demigirl', 'Type 1 diabetes', 'Rastafarian', 'have had one in the past', 'QQ', 'Black Caribbean',
+    '533014227', 'Separated', 'Pansexual', 'Seven weeks', 'Fibromyalgia', 'Bertram', 'Leeds', 'Dalit', 'xe/xem', 'quiet room',
+    'Narcolepsy', 'Tourette', 'Transmasculine', 'Barbadian', 'registered blind', 'GP letter', 'epilepsy', 'BRP', 'eyJldGhu',
+    '1991-03-14',
+  ],
+  // prettier-ignore
+  stays: [
+    'Graduate Risk Analyst', 'Acme Capital', 'Do you have any unspent criminal convictions?', 'We will treat this in confidence.',
+    'What is your gender?', 'Religion or belief', 'Please check one of the boxes below:', 'National Insurance number',
+    'Passport no.', 'Marital status', 'Response', 'Caste', 'easonable adjustments', 'Gender identity', 'Nationality',
+  ],
+};
+
+test('a review whose markup says nowhere which words are answers: none is in the copy or on the map', async () => {
+  const page = await h.open('review-layouts.html');
+  const { html } = await assertCopies(page, LAYOUTS);
+  await page.close();
+  const copy = await open(html, 'review-layouts.html');
+  const cells = (id) => copy.$$eval(`#${id} tr`, (rows) => rows.map((r) => [...r.cells].map((c) => c.textContent)));
+  assert.deepEqual(await cells('taleo'), [
+    ['National Insurance number', '[ID number]', 'Edit'],
+    ['Ethnic group', '[private answer]', 'Edit'],
+    ['Passport no.', '[ID number]', 'Edit'],
+  ]);
+  assert.deepEqual(await cells('pairs'), [
+    ['City', 'San Francisco', 'Marital status', '[private answer]'],
+    ['Sexual orientation', '[private answer]', 'Notice period', '[value]'],
+  ]);
+  assert.deepEqual(await cells('numbered'), [
+    ['#', 'Question', 'Response'],
+    ['1', 'Do you have a disability?', '[private answer]'],
+    ['2', 'Why do you want to work here?', '[value]'],
+  ]);
+  assert.equal(await copy.$eval('#taleo a[title]', (a) => a.title), 'Edit ethnic group ([private answer])');
+  assert.equal(await copy.$$eval('#cards .MuiChip-root', (chips) => chips.length), 2, 'the chips themselves stay');
+  await copy.close();
+});
+
+test('a review in a language no rule knows, and one of screening questions alone, keep every question and no answer', async () => {
+  const finnish = await h.open('review-finnish.html');
+  await assertCopies(finnish, {
+    gone: ['14.3.1991', 'Nainen', '140391', 'Epilepsia', '2016'],
+    stays: ['Tarkista hakemuksesi', 'Syntymäaika', 'Sukupuoli', 'Henkilötunnus', 'Vamma tai pitkäaikaissairaus'],
+  });
+  await finnish.close();
+  const screening = await h.open('review-screening.html');
+  await assertCopies(screening, {
+    gone: ['61,300', 'Okafor', 'Leeds', 'do the same', 'fell out'],
+    stays: ['What is your current salary?', 'Who told you about this role?', 'Why are you leaving your current job?'],
+  });
+  await screening.close();
+});
+
+test('an employer’s own words about everything private stay as they were, and so does a long private question', async () => {
+  const page = await h.open('own-words.html');
+  const text = (p) => p.$eval('body', (b) => b.innerText.replace(/\s+/g, ' ').trim());
+  const was = await text(page);
+  const html = await snapshot(page);
+  const { map } = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+  assert.doesNotMatch(JSON.stringify(map), /\[(private answer|value|ID number|name)\]/);
+  await page.close();
+  const copy = await open(html, 'own-words.html');
+  assert.equal(await text(copy), was);
+  assert.equal(await copy.title(), 'Quantitative Research Internship - Acme Capital');
+  await copy.close();
+});
+
+test('real dropdown libraries: a snapshot has the options of a private question, and no sign of the one picked', async () => {
+  const page = await h.open('private-lists.html');
+  await page.waitForSelector('body[data-ready]');
+  const html = await snapshot(page);
+  const mapped = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+  await page.close();
+  const copy = await open(html, 'private-lists.html');
+  // Each option once, in its list; the chip, the shown choice and what they are called are gone.
+  const said = await copy.$$eval('body *', (all) =>
+    all
+      .filter((el) => !el.closest('script, option'))
+      .flatMap((el) => [
+        ...[...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data),
+        ...[...el.attributes].map((a) => a.value),
+      ])
+      .filter((t) => /Rastafarian|Quaker|Widowed|Caribbean|Chinese|Pansexual/.test(t)),
+  );
+  assert.deepEqual(said, []);
+  assert.deepEqual(await copy.$$eval('#belief option', (all) => all.map((o) => o.outerHTML)), [
+    '<option>Rastafarian</option>',
+    '<option>Quaker</option>',
+    '<option>Hindu</option>',
+  ]);
+  assert.equal(await copy.$$eval('#marital option[selected], #belief option[selected]', (all) => all.length), 0);
+  assert.equal(await copy.$$eval('[aria-activedescendant], [aria-selected=true]', (all) => all.length), 0);
+  await copy.close();
+  assert.doesNotMatch(mapped.text, /chosen "(Rasta|Quaker|Widowed|Pansexual|Black|Chinese)|Remove item: [RQ]/);
+});
+
+test('a review made of a real library’s parts gives none of its answers', async () => {
+  const page = await h.open('private-lists.html?review');
+  await page.waitForSelector('body[data-ready]');
+  await assertCopies(page, {
+    gone: ['Transmasculine', 'Kurdish', 'Fibromyalgia', 'Tourette', 'Agender', '533014227', 'Zoroastrian'],
+    stays: ['Gender', 'Ethnic group', 'Disabilities', 'Gender identity', 'Passport number', 'Religion', 'Leeds'],
+  });
+  await page.close();
 });

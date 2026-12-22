@@ -768,7 +768,8 @@
     // A note may say the answer back too: a counter ("29 of 500 characters: …"), "Please give details of “Yes” below."
     const gone = (w.given && w.given.labelOf(f)) || '[value]';
     const holds = withheld || (!full && !CHOSEN.has(kind));
-    add('help', holds ? snap().withoutAnswer(f, note, gone, withheld ? 1 : 4) : note, 400);
+    if (withheld) add('help', snap().unsaid(f, note, { instead: gone }), 400);
+    else add('help', holds ? snap().withoutAnswer(f, note, gone, 4) : note, 400);
 
     let hasValue = null;
     try {
@@ -813,7 +814,12 @@
     out.invalid = snap().isInvalid(f) || !!error;
     const validity = snap().validityOf(el);
     if (validity.length) out.validity = validity;
-    const quote = (text) => t(full ? text : snap().withoutAnswer(f, snap().unquote(text), gone));
+    // (A complaint can be about what a box held before you changed it.)
+    const unsaid = (text) =>
+      withheld
+        ? snap().unsaid(f, text, { complaint: true, instead: gone })
+        : snap().withoutAnswer(f, snap().unquote(text), gone);
+    const quote = (text) => t(full ? text : w.given ? w.given.complaint(unsaid(text)) : unsaid(text));
     if (el.validationMessage && (out.invalid || validity.some((k) => k !== 'valueMissing')))
       out.validationMessage = quote(el.validationMessage);
     if (error) out.error = quote(error);

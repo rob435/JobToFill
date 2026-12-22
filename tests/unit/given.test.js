@@ -4,15 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseHTML } = require('linkedom');
-const { load, desc } = require('./helpers');
-
-const JTF = load();
-require('../../extension/lib/answers.js');
-require('../../extension/content/dom.js');
-const given = require('../../extension/content/given.js');
-require('../../extension/content/snapshot.js');
-globalThis.CSS = globalThis.CSS || { escape: (s) => String(s) };
-JTF.fill = JTF.fill || { currentValue: (f) => f.el.value || '' };
+const { desc } = require('./helpers');
+const { JTF, said } = require('./said');
 
 /** The private kind of each question, asked in this order. */
 const privacy = (questions) => {
@@ -58,6 +51,43 @@ test('a box for more on an answer is as private as the answer', () => {
   assert.deepEqual(privacy(['Do you have a disability?', 'If yes, please specify']), ['private', 'private']);
   assert.deepEqual(privacy(['Have you worked here before?', 'If yes, please specify']), ['', '']);
   assert.deepEqual(privacy(['Do you have a disability?', 'Describe a project you led']), ['private', '']);
+  // However it asks, in whatever language: a box to write in that says nothing of its own.
+  const after = (first, second) =>
+    privacy([
+      desc(first, { kind: 'radio', options: [{ text: 'Yes' }, { text: 'No' }] }),
+      desc(second, { kind: 'textarea' }),
+    ])[1];
+  for (const more of [
+    'Nature of condition',
+    'If other, please specify',
+    'I use another term (please state)',
+    'Explanation',
+    'Could you tell us a little more?',
+    'Falls ja, bitte näher erläutern',
+    'Si oui, précisez',
+    'En caso afirmativo, especifique cuál',
+    'Se sim, qual?',
+    'Jeśli tak, proszę opisać',
+  ])
+    assert.equal(after('Do you have a disability?', more), 'private', more);
+  for (const other of ['Why do you want to work here?', 'Cover letter', 'Notice period'])
+    assert.equal(after('Do you have a disability?', other), '', other);
+});
+
+test('a code, a key and a bank’s number are secret, whatever they are called', () => {
+  for (const q of [
+    'Token',
+    'Enter the token from your authenticator app',
+    'API secret',
+    'SWIFT',
+    'SWIFT/BIC',
+    'Sort code',
+  ])
+    assert.deepEqual(privacy([q]), ['secret'], q);
+  for (const q of ['Driver’s licence number', 'TIN (if applicable)', 'Passport no.', 'Nat. Ins. no.'])
+    assert.notDeepEqual(privacy([q]), [''], q);
+  for (const q of ['How many years of Swift experience do you have?', 'Which token standards have you worked with?'])
+    assert.deepEqual(privacy([q]), [''], q);
 });
 
 test('an ID number saved with its question goes however it is spaced; other saved answers stay', () => {
@@ -73,37 +103,33 @@ test('an ID number saved with its question goes however it is spaced; other save
   assert.equal(r.text('XQQ123456C1 AB1234567'), 'XQQ123456C1 AB1234567');
 });
 
-/* ------------------------------------------------ what the page says back */
-
-/** A page's text as it may be passed on, its lines parted by "|". */
-function said(html, { fields = [], results = [], profile = {} } = {}) {
-  const { document } = parseHTML(`<!doctype html><html><body>${html}</body></html>`);
-  const list = fields.map(([id, label, kind = 'text', options]) => {
-    const el = document.getElementById(id);
-    return { el, kind, members: [el], desc: desc(label, { kind, options: options || null }) };
-  });
-  const found = results.length
-    ? results
-    : JTF.matcher.plan(
-        list.map((f) => f.desc),
-        null,
-      ).results;
-  const g = given.read(document, { fields: list, results: found, profile });
-  const out = [];
-  const walk = (n) => {
-    for (const c of n.childNodes) {
-      if (c.nodeType === 3) {
-        const text = g
-          .say(g.text.has(c) ? g.text.get(c) : c.data)
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (text) out.push(text);
-      } else if (c.nodeType === 1) walk(c);
-    }
+test('your details go in every form a page writes them: dates in other languages, numbers in parts, soft hyphens', () => {
+  const profile = {
+    personal: { firstName: 'Nkechi', lastName: 'Fairweather', dob: '1998-02-09' },
+    contact: { email: 'nkechi.fairweather@posthaus.example', phoneCountryCode: '+44', phone: '07700 900461' },
+    customAnswers: [{ question: 'National Insurance number', answer: 'SN 48 21 07 B' }],
   };
-  walk(document.body);
-  return { text: out.join('|'), g, document };
-}
+  for (const date of [
+    '9. Februar 1998',
+    '9 février 1998',
+    '9 de febrero de 1998',
+    '09/02/98',
+    '9-Feb-98',
+    '1998年2月9日',
+    '19980209',
+  ])
+    assert.match(said(`<p>Seen: ${date}.</p>`, { profile }).text, /^Seen: \[date of birth\]\.$/, date);
+  assert.equal(said('<p>Your start: 9 March 1998</p>', { profile }).text, 'Your start: 9 March 1998');
+  assert.equal(
+    said('<p><span>SN</span> <span>48</span> <span>21</span> <span>07</span> <span>B</span></p>', { profile }).text,
+    '[ID number]',
+  );
+  assert.doesNotMatch(said('<p>Nke\u00adchi Fair\u00adweather</p>', { profile }).text, /chi|weather/);
+  for (const at of ['nkechi.fairweather<wbr>@posthaus.example', 'nkechi.fairweather\u200b@posthaus.example'])
+    assert.doesNotMatch(said(`<p>Code sent to ${at}</p>`, { profile }).text, /nkechi|fairweather|posthaus/, at);
+});
+
+/* ------------------------------------------------ what the page says back */
 
 test('a review’s answers, in each way pages lay them out', () => {
   const cases = {
@@ -243,7 +269,55 @@ test('a message that repeats what was typed says there was a value; the options 
   assert.equal(list.text, 'University of Oxford');
 });
 
+test('what was typed goes in the forms a page says it back in: cut short, in words, by its first part', () => {
+  const typed = (label, value, rest, kind = 'text') =>
+    said(`<div><label for="a">${label}</label><input id="a" value="${value}"></div>${rest}`, {
+      fields: [['a', label, kind]],
+    }).text;
+  assert.equal(
+    typed('Full name', 'Folasade Adeyemi', '<p>Thanks Folasade, nearly there</p>'),
+    'Full name|Thanks [name], nearly there',
+  );
+  assert.equal(
+    typed('Email', 'folasade.adeyemi@posthaus.example', '<p>Signed in as folasade.adeyemi</p>'),
+    'Email|Signed in as [email]',
+  );
+  assert.doesNotMatch(typed('Date of birth', '31/08/1997', '<p>You were born on 31 August 1997.</p>'), /1997|August/);
+  assert.doesNotMatch(
+    typed('Date of birth', '31/08/1997', '<p>31. August 1997 und 31 août 1997</p>'),
+    /1997|August|août/,
+  );
+  const essay = 'After my mother lost her savings in 2009 I chose risk and never looked back at the bakery.';
+  assert.doesNotMatch(
+    typed('Why us?', essay, '<div class="card"><p>After my mother lost her savings in 2009 I…</p></div>'),
+    /mother|savings/,
+  );
+  // Three boxes of one date, said in words by the message under them.
+  const three = said(
+    `<fieldset><legend>Date of birth</legend><label for="d">Day</label><input id="d" value="31"><label for="m">Month</label><input id="m" value="8"><label for="y">Year</label><input id="y" value="1997"></fieldset><p>31 August 1997 is less than 18 years ago</p>`,
+    { fields: ['d', 'm', 'y'].map((id, i) => [id, `Date of birth ${['Day', 'Month', 'Year'][i]}`]) },
+  );
+  assert.match(three.text, /\|\[[\w ]+\] is less than 18 years ago$/);
+  // The box is empty again, and the message still says what was in it.
+  const emptied = (message) =>
+    said(
+      `<div><label for="a">National Insurance number</label><input id="a" value=""><span class="error">${message}</span></div>`,
+      {
+        fields: [['a', 'National Insurance number']],
+      },
+    ).text;
+  assert.doesNotMatch(emptied('SN482107B is already used by another applicant.'), /482107/);
+  assert.match(emptied('Enter it in the form QQ 12 34 56 C.'), /QQ 12 34 56 C/, 'an example of one stays');
+});
+
 test('the names of documents go, with their spaces; a posting’s title in a review stays', () => {
+  for (const name of [
+    'GP letter epilepsy.png',
+    'BRP front Okonkwo.heic',
+    'Autism diagnosis (Dr Osei).pdf',
+    'Dyslexia assessment report (final) v2.docx',
+  ])
+    assert.doesNotMatch(said(`<ul><li>${name} · 1.1 MB</li></ul>`).text, /letter|BRP|Autism|Osei|Dyslexia/, name);
   assert.equal(said('<li>Grace Hopper passport scan.pdf</li>').text, '[file]');
   assert.equal(said('<p>Attached: my CV (final).docx</p>').text, 'Attached: [file]');
   assert.equal(
@@ -274,4 +348,6 @@ test('a control’s name is read as its question and its answer; an address’s 
     'Resume at https://jobs.acme.example/continue?[query]',
   );
   assert.equal(g.shows('grace@example.org is taken'), '[email] is taken');
+  assert.equal(g.shows('Change gender, currently woman'), 'Change gender, currently [private answer]');
+  assert.equal(g.shows('Edit religion (Rastafarian)'), 'Edit religion ([private answer])');
 });
