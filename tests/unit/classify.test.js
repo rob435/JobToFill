@@ -2255,3 +2255,21 @@ test('"institutional clients" names no school; "Institutional affiliation" does'
   for (const q of ['Institution', 'Name of institution', 'Educational institution', 'Institutional affiliation'])
     assert.equal(typeOf(desc(q)), 'edu.school', q);
 });
+
+test('what a written question says it doesn’t want is not what it asks', () => {
+  const asks = (question, kind) => (matcher.classify(desc({ label: question, question }, { kind })) || {}).type;
+  for (const kind of ['textarea', 'text']) {
+    for (const question of [
+      'Describe a time you led a team. We are an equal opportunity employer and do not discriminate on grounds of gender, race or age.',
+      'Please tell us about a project you are proud of. Please do not include your date of birth, gender or nationality.',
+      'Is there anything else you would like us to know? Do not include your date of birth or a photograph.',
+    ])
+      assert.equal(asks(question, kind), undefined, question);
+    assert.equal(asks('Tell us about yourself. Please do not include your date of birth.', kind), 'summary');
+    assert.equal(asks('Write a short bio (do not mention your age, gender or marital status)', kind), 'summary');
+    // Asked for all the same, with such a line beside it.
+    assert.equal(asks('Please state your date of birth. We do not discriminate on grounds of age.', kind), 'dob');
+    assert.equal(asks('Gender (we do not discriminate on grounds of gender)', kind), 'eeo.gender');
+    assert.equal(asks('If you do not give your date of birth we cannot process your application', kind), 'dob');
+  }
+});

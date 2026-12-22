@@ -537,8 +537,37 @@
     [/^(your )?(full )?name$/, 'name.full'],
   ];
 
-  /** Classify one control. Returns { type, part, score, source } or null. */
+  // What a written question says it doesn't want, or doesn't go by: "Tell us about yourself. Please do not include your date
+  // of birth", "(do not mention your age or gender)", "We do not discriminate on grounds of gender, race or age."
+  const PRIVATE_THING =
+    'gender|sex|birth|age|marital|nationality|ethnic\\w*|race|religio\\w*|disabilit\\w*|sexual|photo\\w*|names?|address|phone|e-?mail';
+  const NOT_WANTED = new RegExp(
+    `(?<!\\b(?:you|we|i|they)\\s)\\b(?:please\\s+)?(?:do not|don[’']t|avoid|refrain from)\\s+(?:includ|mention|stat|shar|disclos|provid|giv|add|writ)\\w*\\b[^.?!()]*\\b(?:${PRIVATE_THING})\\b[^.?!()]*[.!]?`,
+    'gi',
+  );
+  const NOT_GONE_BY =
+    /[^.?!()]*\b(?:(?:do(?:es)? not|don[’']t|doesn[’']t|never|without) discriminat|equal[- ]opportunit(?:y|ies) employer|regardless of|irrespective of|without regard to)[^.?!()]*(?:[.!]|(?=\))|$)/gi;
+  /** A written question without what it says it doesn't want: whole when nothing else is left of it. */
+  function withoutAsides(text) {
+    const rest = String(text)
+      .replace(NOT_WANTED, ' ')
+      .replace(NOT_GONE_BY, ' ')
+      .replace(/\(\s*\)/g, ' ');
+    return /[a-z]{3}/i.test(rest) ? rest.trim() : text;
+  }
+
+  /** Classify one control. Returns { type, part, score, source } or null. A written question is read without its asides. */
   function classify(desc) {
+    if (!TEXT_KINDS.has(desc.kind) && desc.kind !== 'editor') return byWords(desc);
+    const short = Object.entries(desc.signals || {})
+      .filter(([, v]) => typeof v === 'string' && v.length > 25)
+      .map(([k, v]) => [k, withoutAsides(v)])
+      .filter(([k, v]) => v !== desc.signals[k]);
+    return byWords(short.length ? { ...desc, signals: { ...desc.signals, ...Object.fromEntries(short) } } : desc);
+  }
+
+  /** What a control is for, by its words and its options. */
+  function byWords(desc) {
     const s = desc.signals || {};
     // Marketing newsletter email boxes & Shopify SMS-offers / Remember-me phone boxes stay untouched even with
     // autocomplete="email" or autocomplete="tel".
