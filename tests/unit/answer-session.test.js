@@ -94,14 +94,17 @@ test('answer session: a tick box alone the page doesn’t ask for is answered as
   // Jane Street: “2 questions left for you.” of two optional boxes that were right to stay unticked.
   const box = (id, question, more) => ({ id, frameId: 0, question, kind: 'checkbox', type: null, ...more });
   const questions = [
-    box('a', 'I don’t have a school email.'),
+    box('a', 'I don’t have a school email.', { optional: true }),
     box('b', 'I confirm I can travel.', { required: true }),
-    { id: 'c', frameId: 0, question: 'What else should we know?', kind: 'textarea', required: false },
+    { id: 'c', frameId: 0, question: 'What else should we know?', kind: 'textarea', optional: true },
     { id: 'd', frameId: 0, question: 'Why us?', kind: 'textarea', required: true },
+    // A page that doesn't say what it requires (Crédit Agricole's), and a reply that never came: neither is settled.
+    box('e', 'I am available on all four dates.', { required: false }),
+    box('f', 'I have a secondary major.', { optional: true }),
   ];
   const batch = (items) => ({
     answers: [],
-    skipped: items.map((it) => ({ id: it.id, reason: 'left unticked' })),
+    skipped: items.map((it) => ({ id: it.id, reason: 'left unticked', unread: /:f$/.test(it.id) })),
     calls: 1,
   });
   const { skipped } = await round(3, undefined, { questions, batch });
@@ -112,6 +115,8 @@ test('answer session: a tick box alone the page doesn’t ask for is answered as
       ['I confirm I can travel.', false, false],
       ['What else should we know?', true, false],
       ['Why us?', false, false],
+      ['I am available on all four dates.', false, false],
+      ['I have a secondary major.', true, false],
     ],
   );
 });

@@ -771,13 +771,18 @@
   // A file the page lists as taken ("Ada_Lovelace_CV.pdf Successfully Uploaded!").
   const FILE_NAME = /[\w)\]-]\.(pdf|docx?|rtf|odt|txt|pages)\b/i;
 
-  /** An upload's container (its drop zone, label and the files it lists): up to where other fields start. */
+  /**
+   * An upload's container (its drop zone, label and the files it lists): up to where other fields start, or started: with
+   * the CV's box gone for its file, the letter's beside it still ends where it did (Pinpoint).
+   */
   function uploadBox(el) {
+    const { around = [] } = stood.get(el) || {};
     let box = el.parentElement || el;
     for (let a = box, n = 0; a && a !== document.body && n < 6; a = a.parentElement, n++) {
       const others = a.querySelectorAll('input:not([type="hidden"]), select, textarea');
       if (Array.from(others).some((c) => c !== el)) break;
       box = a;
+      if (a === around[around.length - 1]) break;
     }
     return box;
   }
@@ -830,38 +835,68 @@
     return given && UPLOADING.test(JTF.dom.visibleText(uploadBox(field.el))) ? given.name : '';
   }
 
-  // Every upload a look at the page found, with what it stood in, inside out (el -> { field, r, around }): once it has
-  // a file, a page can take the box itself away.
+  // Every upload a look at the page found, with what it stood in, inside out, and the bars there already, a form's steps
+  // say (el -> { field, r, around, bars }): once it has a file, a page can take the box itself away.
   const stood = new Map();
+  const barsIn = (el) => Array.from(el.querySelectorAll('[role="progressbar"], progress')).filter(JTF.dom.isVisible);
   function noteUpload(field, r) {
     const around = [];
     const end = uploadBox(field.el).parentElement;
     for (let a = field.el.parentElement; a && a !== end; a = a.parentElement) around.push(a);
-    stood.set(field.el, { field, r, around });
+    stood.set(field.el, { field, r, around, bars: new Set(around.slice(-1).flatMap(barsIn)) });
     // (A page that draws its boxes anew at every turn: the last few are all that can be about.)
     if (stood.size > 40) stood.delete(stood.keys().next().value);
+  }
+
+  /** The files JobToFill or you put in that part of the page names, the longest name first. */
+  function knownIn(root) {
+    const text = U.normalize(root.textContent || '');
+    const { showsFile } = JTF.fill;
+    return [...ourFiles, ...yourFiles]
+      .filter((n) => showsFile(root, n, true) || (text.includes(U.normalize(n)) && showsFile(root, n)))
+      .sort((a, b) => b.length - a.length);
+  }
+
+  /**
+   * The one of them it lists as taken, by its name without the ending too where it names no file: with the tailored
+   * "ada_cv_acme.pdf" there, it isn't the usual "ada_cv.pdf". '' for none.
+   */
+  function takenIn(root) {
+    const bare = () => !JTF.fill.fileTexts(root).some((t) => FILE_NAME.test(t));
+    return knownIn(root)[0] || [...ourFiles, ...yourFiles].find((n) => JTF.fill.showsFile(root, n) && bare()) || '';
+  }
+
+  /** Is a bar beside a file's name part of the way (a site may leave one there, full or never moved, once it is in)? */
+  function partWay(bar) {
+    const now = Number(bar.getAttribute('aria-valuenow') || bar.value || 0);
+    return now > 0 && now < Number(bar.getAttribute('aria-valuemax') || bar.max || 100);
   }
 
   /**
    * The upload a field was, on a page that took its box away for the file it was given: Pinpoint leaves a chip
    * (“ada_cv.pdf ×”), Greenhouse the file's name, after a bar with no word beside it while it is sent. { place, name,
-   * sending }, `place` what it stood in; null when nothing there says so (a step gone by, a box drawn anew).
+   * sending, said }, `place` what it stood in and `said` the page's words for a file that didn't go; null when nothing
+   * there says so (a step gone by, a box drawn anew).
    */
   function boxGone(field) {
-    const { around } = (!field.el.isConnected && stood.get(field.el)) || { around: [] };
+    const { around, bars } = (!field.el.isConnected && stood.get(field.el)) || { around: [] };
     const place = around.find((a) => a.isConnected);
     // (Its own box still there, or a new one in its place: the page's to say what is in it.)
     if (!place || place.querySelector('input:not([type="hidden"]), select, textarea')) return null;
-    const words = place.textContent || '';
-    const name = [...ourFiles, ...yourFiles].find((n) => shows(words, { name: n }));
-    if (name) return { place, name, sending: false };
+    const name = takenIn(place);
     const given = sentInto.filter((u) => u.el === field.el).pop();
-    const bar = given && Array.from(place.querySelectorAll('[role="progressbar"], progress')).some(JTF.dom.isVisible);
-    if (!bar && !(given && UPLOADING.test(JTF.dom.visibleText(place)))) return null;
-    return { place, name: given.name, sending: true };
+    if (!given && !name) return null;
+    const said = linesOf(place).find((n) => turnsDown(n, true) && JTF.dom.isVisible(n.parentElement));
+    if (said) return { place, name, sending: false, said: U.cleanLabel(said.data, 160) };
+    const named = name || JTF.fill.fileTexts(place).some((t) => FILE_NAME.test(t));
+    const sending =
+      !!given &&
+      (barsIn(place).some((bar) => !bars.has(bar) && (!named || partWay(bar))) ||
+        UPLOADING.test(JTF.dom.visibleText(place)));
+    return name || sending ? { place, name: name || given.name, sending, said: '' } : null;
   }
 
-  /** The uploads whose boxes the page took away for their files: [{ field, r, place, name, sending }], each once. */
+  /** The uploads whose boxes the page took away for their files: [{ field, r, place, name, sending, said }], each once. */
   function boxesGone() {
     const by = new Map();
     for (const { field, r } of stood.values()) {
@@ -873,10 +908,10 @@
 
   /** Outline the chip (“ada_cv.pdf ×”) a file JobToFill put in is shown as, where the page took its box away. */
   function outlineChips(settings) {
-    for (const { place, name, sending } of boxesGone()) {
-      const [file] = sending || !ourFiles.has(name) ? [] : JTF.fill.takenFiles(place, [name]);
+    for (const { place, name, sending, said } of boxesGone()) {
+      const [file] = sending || said || !ourFiles.has(name) ? [] : JTF.fill.takenFiles(place, [name]);
       let chip = file && file.button;
-      while (chip && chip !== place && !shows(chip.textContent || '', { name })) chip = chip.parentElement;
+      while (chip && chip !== place && !JTF.fill.showsFile(chip, name)) chip = chip.parentElement;
       if (chip && chip !== place) applyHighlights([chip], false, settings);
     }
   }
@@ -904,12 +939,6 @@
     return first.length > 0;
   }
 
-  /** Does an upload's box show this document as taken (by its name, as a drop zone lists what it uploaded)? */
-  function shows(text, doc) {
-    const name = U.normalize(String(doc.name || '').replace(/\.[a-z0-9]+$/i, ''));
-    return !!name && U.normalize(text).includes(name);
-  }
-
   // Names of the files you chose for a page's uploads yourself: never taken out of them. And of those JobToFill put in.
   const yourFiles = new Set();
   const ourFiles = new Set();
@@ -932,10 +961,7 @@
 
   /** Does an upload's box list one of these files, beside what its file input holds itself? */
   const lists = (el, names) =>
-    names.some(
-      (n) =>
-        !Array.from(el.files || []).some((f) => f.name === n) && shows(uploadBox(el).textContent || '', { name: n }),
-    );
+    names.some((n) => !Array.from(el.files || []).some((f) => f.name === n) && JTF.fill.showsFile(uploadBox(el), n));
 
   /** Does an upload that asks for your CV and letter in one file hold the CV alone, put there by JobToFill? */
   function alone(field, r, results) {
@@ -943,8 +969,7 @@
     const types = new Set(results.map((x) => x && x.type).filter(Boolean));
     if (!JTF.decide.lacksLetter(field.desc, r, types)) return false;
     const held = Array.from(field.el.files || [], (f) => f.name);
-    const text = uploadBox(field.el).textContent || '';
-    return [...cvsAlone].some((name) => held.includes(name) || shows(text, { name }));
+    return [...cvsAlone].some((name) => held.includes(name) || JTF.fill.showsFile(uploadBox(field.el), name));
   }
 
   /** Does a file box hold your usual document, put there by a fill before the one for this job was written? */
@@ -1846,7 +1871,11 @@
             put = renew.includes('file.resume') ? have : renew;
             keep = !renew.includes('file.resume');
           } else
-            put = renew.filter((t) => askedAnew(t) || !(shows(text, docs[t]) || underWay(field, t) === docs[t].name));
+            put = renew.filter(
+              (t) =>
+                askedAnew(t) ||
+                !(JTF.fill.showsFile(uploadBox(el), docs[t].name) || underWay(field, t) === docs[t].name),
+            );
           if (!put.length) {
             for (const t of have) report.docs[t] = report.docs[t] || 'skipped';
             report.skipped++;
@@ -2010,7 +2039,11 @@
         if (d.action === 'consent') {
           if (!JTF.fill.hasValue(field) && !countedConsents.has(field.el)) {
             countedConsents.add(field.el);
-            report.consents++;
+            // (As many boxes as would be ticked: two agreements can be one group, as William Grant's are.)
+            const would = JTF.decide.field(field.desc, r, profile, context, { ctx: { ...extra, consents: true } });
+            const picks =
+              (field.kind === 'checkboxes' && would.value && JTF.decide.picks(field.desc, would.value)) || [];
+            report.consents += picks.length || 1;
           }
           mark(field, r, d, null, label);
           return null;
@@ -2071,7 +2104,7 @@
           field.kind === 'file' &&
           v.document &&
           !askedAnew(r.type) &&
-          (shows(uploadBox(field.el).textContent || '', v.document) || underWay(field, r.type) === v.document.name)
+          (JTF.fill.showsFile(uploadBox(field.el), v.document.name) || underWay(field, r.type) === v.document.name)
         ) {
           report.docs[r.type] = report.docs[r.type] || 'skipped';
           report.skipped++;
@@ -3114,6 +3147,14 @@
     const { fields, results } = existingScan || scan(profile);
     const allow = (settings && settings.aiSensitive) || null;
     const items = [];
+    // Can one be left out? Only a page that says which it requires tells: SurveyMonkey's form for Crédit Agricole stars
+    // nothing, and asks for all of it.
+    let starred = null;
+    const optional = (field) => {
+      if (JTF.dom.isRequired(field)) return false;
+      starred = starred ?? fields.some((f) => JTF.dom.isRequired(f));
+      return starred;
+    };
     const prevOf = (i) => (i > 0 ? { field: fields[i - 1], r: results[i - 1] } : null);
     for (let i = 0; i < fields.length && items.length < MAX_PENDING; i++) {
       const field = fields[i];
@@ -3157,6 +3198,7 @@
         ...item,
         type: (!asked.misread && r && r.type) || null,
         required: JTF.dom.isRequired(field),
+        optional: optional(field),
         follows: askedBefore({ fields, results }, i, allow),
       });
     }
@@ -3925,9 +3967,15 @@
   );
 
   // …or in the browser's own: Teamtailor's "TypeError: Failed to fetch" (Nordic Semiconductor, PKF Smith Cooper),
-  // "Network Error", "Request failed with status code 500".
-  const NOT_SENT =
-    /^(?:\w*error: ?)?(?:failed to fetch|load failed|network ?error\b.*|request failed with status code \d+)\.?$/i;
+  // "Network Error", "Request failed with status code 500"; or, in German and French, that the upload failed.
+  const NOT_SENT = new RegExp(
+    `^(?:\\w*error: ?)?(?:${[
+      'failed to fetch|load failed|network ?error\\b.*|request failed with status code \\d+',
+      '(?:(?:der|das) )?(?:datei-?)?(?:upload|hochladen)\\b.{0,40} fehlgeschlagen|fehler beim (?:hochladen|upload)\\b.*',
+      "(?:le )?(?:télé)?(?:chargement|versement)\\b.{0,40} a échoué|échec (?:du|de l[’']) ?(?:(?:télé)?(?:chargement|versement)|envoi)\\b.*",
+    ].join('|')})[.!]?$`,
+    'i',
+  );
 
   /**
    * Is it in a place the page's own script calls an error's, out of sight until there is one: Teamtailor's
@@ -3944,30 +3992,44 @@
    */
   const uploadPlace = (field) => JTF.dom.uploadOpener(field.el) || field.el;
 
+  /** The texts under an element, each with words in it. */
+  function linesOf(root) {
+    const out = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.trim()) out.push(n);
+    return out;
+  }
+
+  /** Does a text say that a file didn't go? `own`: it stands in an upload's own box, where fewer words will do. */
+  function turnsDown(n, own) {
+    const text = n.data.trim();
+    if (text.length > 160 || text.includes('?')) return false;
+    // ("Unable to upload your CV, please email it to us" says what to do if, not that it was.)
+    if (/,[^.]*\b(e-?mail|send|contact|call|post)\b/i.test(text)) return false;
+    if (own && (TRY_AGAIN.test(text) || NOT_SENT.test(text) || inErrorSpot(n.parentElement))) return true;
+    return /upload/i.test(text) && NOT_TAKEN.test(U.normalize(text));
+  }
+
   /** What the page says of files it couldn't take, wherever it says it: upload box -> its words. */
   function refusedFiles(fields) {
     const said = new Map();
     const uploads = fields.filter((f) => f.kind === 'file');
     if (!uploads.length) return said;
     const boxes = uploads.map((f) => uploadBox(f.el));
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    // (What stands where an upload's box was is about that one's file: see boxGone.)
+    const gone = boxesGone().map(({ place }) => place);
+    for (const n of linesOf(document.body)) {
       const text = n.data.trim();
-      if (!text || text.length > 160 || text.includes('?')) continue;
-      // ("Unable to upload your CV, please email it to us" says what to do if, not that it was.)
-      if (/,[^.]*\b(e-?mail|send|contact|call|post)\b/i.test(text)) continue;
-      const again =
-        boxes.some((b) => b && b.contains(n)) &&
-        (TRY_AGAIN.test(text) || NOT_SENT.test(text) || inErrorSpot(n.parentElement));
-      if (!again && !(/upload/i.test(text) && NOT_TAKEN.test(U.normalize(text)))) continue;
+      const own = boxes.some((b) => b && b.contains(n));
+      if (!turnsDown(n, own) || gone.some((place) => place.contains(n))) continue;
       if (!JTF.dom.isVisible(n.parentElement)) continue;
       let box = n.parentElement;
       const holds = (f) => box.contains(uploadPlace(f));
       while (box && !box.querySelector('input[type="file"]') && !uploads.some(holds)) box = box.parentElement;
       const named = uploads.filter((f) => shownFiles(f).some((name) => text.includes(name)));
       const near = uploads.filter((f) => box && holds(f));
-      const [own, other] = named.length ? named : near;
-      if (own && !other) said.set(own.el, U.cleanLabel(text, 160));
+      const [about, other] = named.length ? named : near;
+      if (about && !other) said.set(about.el, U.cleanLabel(text, 160));
     }
     return said;
   }
@@ -4005,7 +4067,7 @@
     /\b(resume|cv|curriculum|lebenslauf|lettre|letter|transcripts?|documents?|portfolio|certificates?)\b/;
   // Words of a message that only says a box is required: nothing about what to write in it.
   const ONLY_REQUIRED =
-    /^(error:?\s*)?(this field is required|required|the field .{1,80} is required and must have a value|please (fill in|complete) this field|marked invalid)\.?$/i;
+    /^(error:?\s*)?(this field is required|required|the field .{1,80} is required and must have a value|please (fill in|complete) this field|(this field )?can(?:not|’t|'t) be (blank|empty)|marked invalid)\.?$/i;
   // "Please select at least 3 up to a maximum of 3" (Oxford Economics' teams).
   const AT_LEAST =
     /\b(?:select|choose|pick|tick)\b[^.?!]{0,60}?\b(?:at least|(?:a )?minimum(?: of)?|exactly) (\d|two|three|four|five)\b/;
@@ -4250,7 +4312,7 @@
     }
     items.push(...foldedSections(rest, fields));
     outlineChips(settings);
-    for (const { field, r, sending } of boxesGone()) if (sending) items.push(uploadGoing(field, r));
+    for (const gone of boxesGone()) if (gone.sending || gone.said) items.push(uploadGone(gone));
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
     const now = JTF.flow.standing({ fields, results, context });
     return {
@@ -4272,12 +4334,19 @@
     return def && def.file && (holds || !says) ? def.label : asking;
   }
 
-  /** An upload whose box the page took away and whose file it is still sending, as problems() lists it. */
-  function uploadGoing(field, r) {
+  /** An upload whose box the page took away and whose file it is still sending, or couldn't, as problems() lists it. */
+  function uploadGone({ field, r, said }) {
     const type = (r && r.type) || null;
     const question = calledIn(field, r, type ? JTF.fields.DEFS[type] : null);
     const at = { label: labelFor(field, r), question, kind: 'file', type, required: !!field.desc.required };
-    return { ...at, empty: true, value: '', message: 'required', fix: 'yours', why: 'sending' };
+    return {
+      ...at,
+      empty: true,
+      value: '',
+      message: said || 'required',
+      fix: 'yours',
+      why: said ? 'unsent' : 'sending',
+    };
   }
 
   const HEADS = ':is(h1, h2, h3, h4, h5, h6, legend, button, [role="button"], [role="heading"])';
@@ -4932,11 +5001,13 @@
 
   /** The names of the files an upload shows: its own, else those its box lists once the page has taken them. */
   function shownFiles(field, type) {
-    if (!field.el.isConnected) return [(boxGone(field) || {}).name].filter(Boolean);
+    if (!field.el.isConnected) {
+      const { name, said } = boxGone(field) || {};
+      return name && !said ? [name] : [];
+    }
     const own = Array.from(field.el.files || [], (f) => f.name);
     if (own.length) return own;
-    const text = uploadBox(field.el).textContent || '';
-    const known = [...ourFiles, ...yourFiles].filter((n) => U.normalize(text).includes(U.normalize(n)));
+    const known = knownIn(uploadBox(field.el));
     const listed = listing(field.el).match(/[^\s/\\][^/\\\n]{0,80}?\.(?:pdf|docx?|rtf|odt|txt|pages)\b/i);
     if (known.length) return known;
     return [listed ? listed[0].trim() : underWay(field, type)].filter(Boolean);
@@ -4975,7 +5046,8 @@
     place: jobLocation,
     value: fieldValue,
     label: labelFor,
-    said: (field) => (field.kind === 'file' && turnedDown().get(field.el)) || complaintOf(field),
+    said: (field) =>
+      (field.kind === 'file' && (turnedDown().get(field.el) || (boxGone(field) || {}).said)) || complaintOf(field),
     mine: putInBy,
     why: whyEmpty,
     files: shownFiles,

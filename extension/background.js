@@ -2691,7 +2691,7 @@ function aiSummaryText(run) {
   if (left > 0) lines.push(`${plural(left, `${optional ? 'optional ' : ''}question`)} left for you.`);
   const policy = (run.skipped || []).find((s) => s.withheld === 'human');
   if (policy) lines.push(policy.reason);
-  return lines.join('\n');
+  return lines.join('\n') || 'No questions left to answer.';
 }
 
 /**
@@ -4482,8 +4482,11 @@ async function pilotRun(tabId, run) {
       if (choose) {
         const others = check.left.filter((x) => ![LEFT_WHY.choice, LEFT_WHY.whose].includes(x.why));
         const also = others.length ? ` Also left for you: ${fieldList(others)}.` : '';
-        reportRun(tabId, run, { left: [{ question: 'CV', why: LEFT_WHY.choice }, ...others] });
-        return done('stopped', `stopped at the CV${where()}. ${choose.text}${also}`, choose, 'documents', choose.text);
+        const box = choose.actions.includes('letterHere') ? 'cover letter' : 'CV';
+        const why = choose.actions.some((a) => /here$/i.test(a)) ? LEFT_WHY.whose : LEFT_WHY.choice;
+        reportRun(tabId, run, { left: [{ question: box.replace(/^c/, 'C'), why }, ...others] });
+        const line = `stopped at the ${box}${where()}. ${choose.text}${also}`;
+        return done('stopped', line, choose, 'documents', choose.text);
       }
       const page = await pilotLook(tabId, profile, hosts, run.steps, stale, signal);
       if (page && page.failed) {

@@ -72,11 +72,12 @@
 
     /**
      * What a question no answer went into leaves you: `asIs`, nothing, as a tick box alone that the page doesn't ask
-     * for says no as it stands (Jane Street's “I don't have a school email.”); `optional`, yours if you like.
+     * for says no as it stands (Jane Street's “I don't have a school email.”), once the AI has read it (`unread`: its
+     * reply failed); `optional`, yours if you like.
      */
-    const leftOf = (it, withheld) => {
-      const optional = !!it && !it.required;
-      return { optional, asIs: optional && it.kind === 'checkbox' && !withheld };
+    const leftOf = (it, { withheld, unread } = {}) => {
+      const optional = !!it && !!it.optional;
+      return { optional, asIs: optional && it.kind === 'checkbox' && !withheld && !unread };
     };
 
     async function answerRound(tabId, pending, ctx) {
@@ -95,7 +96,7 @@
           question: it.question,
           reason: util.NO_AI_REASON,
           withheld: 'human',
-          ...leftOf(it, 'human'),
+          ...leftOf(it, { withheld: 'human' }),
         })),
       });
       await validateRun(tabId, ctx);
@@ -274,7 +275,7 @@
               question: (it || {}).question || '',
               reason: x.reason,
               withheld: x.withheld || null,
-              ...leftOf(it, x.withheld),
+              ...leftOf(it, x),
             };
           }),
           ...again.map((it) => ({

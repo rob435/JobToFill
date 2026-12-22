@@ -1766,7 +1766,8 @@
     settled.forEach((s, i) => {
       if (s.status !== 'rejected') return;
       const why = String((s.reason && s.reason.message) || s.reason || 'no reply').slice(0, 80);
-      for (const it of batches[i]) skipped.push({ id: real(it.id), reason: `the AI’s reply failed: ${why}` });
+      for (const it of batches[i])
+        skipped.push({ id: real(it.id), reason: `the AI’s reply failed: ${why}`, unread: true });
     });
     const results = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value);
 

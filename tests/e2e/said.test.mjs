@@ -104,6 +104,109 @@ test('Pinpoint: a CV the page shows as a chip, its box gone, has its row, its ou
   await page.close();
 });
 
+/** The upload's row in the panel: [state, files, why its box is empty, what the page says]. */
+const uploadRow = ({ rows }, type = 'file.resume') => {
+  const { state: is, files, why, said } = rows.find((r) => r.type === type) || {};
+  return [is, files, why, said];
+};
+
+test('a file’s name beside what the page says of it: it failed, it is part of the way, it is another’s', async () => {
+  // Greenhouse's place for the file, as it takes the box away (Hasbro), with what other sites put in theirs.
+  const shows = async (html) => {
+    const page = await h.open('uploads-after.html?site=greenhouse');
+    await page.$eval(
+      '#resume',
+      (el, words) => {
+        const wrapper = el.closest('.file-upload__wrapper');
+        el.addEventListener('change', () => setTimeout(() => (wrapper.innerHTML = words), 300));
+      },
+      html,
+    );
+    const run = await fill(page);
+    const seen = { page, run, row: uploadRow(await panel(page, run)) };
+    return seen;
+  };
+  const chip = (rest) =>
+    `<div><span>ada_cv.pdf</span>${rest}<button type="button" aria-label="Remove">×</button></div>`;
+  const failed = await shows(chip('<span>Upload failed. Please try again.</span>'));
+  assert.deepEqual(left(failed.run), {
+    'Resume/CV': 'the page says “Upload failed. Please try again.”: attach it yourself',
+  });
+  assert.deepEqual(failed.row, ['empty', [], '', 'Upload failed. Please try again.']);
+  assert.equal(await outlined(failed.page, '#upload button', '#upload'), false, 'no outline round what didn’t go');
+  await failed.page.close();
+  for (const words of ['Upload fehlgeschlagen.', 'Échec du téléchargement']) {
+    const { page, run } = await shows(chip(`<span>${words}</span>`));
+    assert.deepEqual(left(run), { 'Resume/CV': `the page says “${words}”: attach it yourself` });
+    await page.close();
+  }
+
+  const bar = (now) =>
+    chip(
+      `<div role="progressbar" aria-valuenow="${now}" aria-valuemax="100" style="height: 8px; background: #ddd"></div>`,
+    );
+  const going = await shows(bar(40));
+  assert.deepEqual(left(going.run), { 'Resume/CV': SENDING });
+  await going.page.close();
+  const full = await shows(bar(100));
+  assert.deepEqual([left(full.run), full.row[0]], [{}, 'filled'], 'a bar the page leaves there, full');
+
+  // Another file stands there since, whose name begins as the usual one's: a tailored one, or one of yours.
+  await full.page.$eval('#upload .file-upload__wrapper', (el) => {
+    el.innerHTML = el.innerHTML.replace('ada_cv.pdf', 'ada_cv_acme_capital.pdf');
+  });
+  const { rows } = await panel(full.page, null);
+  assert.ok(!rows.some((r) => (r.files || []).includes('ada_cv.pdf')), JSON.stringify(rows.map((r) => r.files)));
+  await full.page.close();
+});
+
+test('Pinpoint: with the CV’s box gone for its chip, the letter’s beside it is empty still (MNI)', async () => {
+  const page = await h.open('uploads-after.html?site=pinpoint');
+  await page.$eval('#upload .col-md-1-1', (el) => {
+    const other = el.cloneNode(true);
+    other.innerHTML = other.innerHTML
+      .replaceAll('Résumé / CV', 'References')
+      .replaceAll('application_form[application][cv]', 'application_form[application][references]');
+    el.after(other);
+  });
+  const run = await fill(page);
+  const { rows } = await panel(page, run);
+  assert.deepEqual(
+    rows.filter((r) => r.kind === 'file').map((r) => [r.question.replace(/^Attach /, ''), r.state, r.files]),
+    [
+      ['Résumé / CV', 'filled', ['ada_cv.pdf']],
+      ['References', 'empty', []],
+    ],
+  );
+  await page.close();
+});
+
+test('a form that stars nothing is never said to have optional questions (Crédit Agricole)', async () => {
+  const asked = async (page) => {
+    const settings = { aiAnswers: true };
+    const [frame] = await h.bg(
+      ([tab, args]) => globalThis.callFrames(tab, 'pending', [args]),
+      [await h.tabId(page), { profile: PROFILE, settings, ai: true }],
+    );
+    return Object.fromEntries(frame.items.map((it) => [it.question, it.optional]));
+  };
+  const page = await h.open('uploads-after.html?site=greenhouse');
+  await page.$eval('#upload', (el) => {
+    const ask = (id, words) =>
+      `<div class="row"><label for="${id}">${words}</label><textarea id="${id}"></textarea></div>`;
+    el.innerHTML = ask('four', 'Which of the four sessions can you attend?') + ask('else', 'What else should we know?');
+  });
+  const questions = (optional) => ({
+    'Which of the four sessions can you attend?': optional,
+    'What else should we know?': optional,
+  });
+  assert.deepEqual(await asked(page), questions(true), 'the name is starred, and they are not');
+  await page.$$eval('[required]', (els) => els.forEach((el) => el.removeAttribute('required')));
+  await page.$$eval('label span', (els) => els.forEach((el) => el.remove()));
+  assert.deepEqual(await asked(page), questions(false));
+  await page.close();
+});
+
 test('what the AI left as it stands isn’t left for you, and what the page doesn’t ask for is said to be optional', async () => {
   const says = (...skipped) =>
     h.bg((list) => {
@@ -115,6 +218,12 @@ test('what the AI left as it stands isn’t left for you, and what the page does
   const tick = (question) => ({ question, reason: 'left unticked', optional: true, asIs: true });
   const jane = await says(tick('I don’t have a school email.'), tick('I have a secondary major.'));
   assert.equal(jane, 'AI answered 1 question (dashed orange outline). Read it before you submit.');
+  // Another of Jane Street's forms, with those two boxes alone for the AI: the notice had no words in it.
+  const alone = await h.bg(
+    (skipped) => globalThis.aiSummaryText({ status: 'done', asked: 2, answered: 0, filled: 0, items: [], skipped }),
+    [tick('I don’t have a school email.'), tick('I have a secondary major.')],
+  );
+  assert.equal(alone, 'No questions left to answer.');
   const open = { question: 'What else should we know?', reason: 'not in your material' };
   assert.match(await says({ ...open, optional: true }), /\n1 optional question left for you\.$/);
   assert.match(await says({ ...open, optional: true }, open), /\n2 questions left for you\.$/, 'one of them asked for');
@@ -152,6 +261,7 @@ test('two boxes ticked for you are two, one question or not (William Grant & Son
       (what, i) => (labels[i].textContent = `I have read and agree to the ${what}`),
     ),
   );
+  assert.equal((await h.fill(page)).consents, 2, 'and two while they are left for you');
   await h.setSettings({ consents: true });
   try {
     const r = await h.fill(page);
@@ -219,6 +329,19 @@ test('Teamtailor: “TypeError: Failed to fetch” under the box is the page’s
     assert.deepEqual(left(await fill(other)), { 'Upload resume': `the page says “${says}”: attach it yourself` });
     await other.close();
   }
+
+  // “Can’t be blank” from before the CV went in, still showing under it: not the page turning the file down.
+  const stale = await h.open('uploads-after.html?site=teamtailor');
+  await stale.$eval('#upload', (el) => {
+    const input = el.querySelector('input');
+    input.replaceWith(input.cloneNode()); // (one that keeps its file)
+    el.querySelector('[data-forms--inputs--upload-target="errorMsg"]').textContent = 'Can’t be blank';
+    el.querySelector('[data-forms--inputs--upload-target="errorContainer"]').classList.remove('hidden');
+  });
+  const once = await fill(stale);
+  assert.match(left(once)['Upload resume'], /^JobToFill wrote it .* still says “Can’t be blank”: check it$/);
+  assert.equal((await panel(stale, once)).groups['Upload resume'][0], 'filled');
+  await stale.close();
 });
 
 test('Jobvite: “Could not upload file.” under each “Select” is said of the file it is about (HNI)', async () => {
