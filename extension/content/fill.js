@@ -2183,8 +2183,9 @@
     let answered = complete;
     // Statements and slots are judged against the whole list as it opened: typing would only hide some. So it would of
     // any list that shows all it has (Maven's countries, searched for "London", "London, Greater London"…); one of
-    // schools or of things to add may show only a few to start with, so it gets one search.
-    const readWhole = complete && !adds && v.kind !== 'school';
+    // schools or of things to add, or with a search box of its own (Sesame's dialling codes, "Afghanistan +93" and
+    // "Albania +355" first), may show only a few to start with, so it gets one search.
+    const readWhole = complete && box === el && !adds && v.kind !== 'school';
     if (idx < 0 && box && !v.many && !readWhole) {
       const { full, narrow } = searchQueries(v);
       let sawAny = false;
