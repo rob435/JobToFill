@@ -941,11 +941,18 @@
     }
   }
 
-  /** Count visible unfilled required fields on the page (never inside CAPTCHAs). */
-  function countEmptyRequired(fields) {
-    return (fields || []).filter((f) => JTF.dom.isRequired(f) && !JTF.flow.inCaptcha(f.el) && !JTF.fill.hasValue(f))
-      .length;
-  }
+  /**
+   * The required fields on the page still to be filled: never inside CAPTCHAs, nor in a form beside the application's
+   * (its newsletter's asks for an e-mail address the application goes without).
+   */
+  const emptyRequired = ({ fields, results }) =>
+    fields.filter(
+      (f, i) =>
+        JTF.dom.isRequired(f) &&
+        !(results[i] && results[i].beside) &&
+        !JTF.flow.inCaptcha(f.el) &&
+        !JTF.fill.hasValue(f),
+    );
 
   /** Is this control a sensitive input that passive edit tracking and Learn must never capture? */
   function isSensitiveControl(el) {
@@ -2250,7 +2257,7 @@
         currentScan = scan(profile);
         watcher.reset();
       }
-      report.emptyRequiredCount = countEmptyRequired(currentScan.fields);
+      report.emptyRequiredCount = emptyRequired(currentScan).length;
       report.pendingEditsCount = countPendingEdits();
       report.account = JTF.flow.analyze(currentScan, { ignore: payload.accountIgnore, ...hosts });
       return report;
@@ -3367,6 +3374,8 @@
         const hidden = !JTF.dom.isVisible(field.el);
         const box = field.kind === 'file' ? uploadBox(field.el) : null;
         const around = box ? [field.el.parentElement, ...(field.el.labels || [])] : [];
+        // A newsletter's or job alerts' own form under the application: sent without it, whatever it requires.
+        if (r && r.beside) continue;
         if (JTF.flow.inCaptcha(field.el) || (hidden && !around.some((a) => a && JTF.dom.isVisible(a)))) continue;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
         const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
@@ -3540,6 +3549,7 @@
   function whyLeft(type, def) {
     if (def && def.consent) return 'consent';
     if (type === 'optIn') return 'optin';
+    if (type === 'securityCheck' || type === 'human') return 'human';
     if (!type) return 'unknown';
     if (KEPT_TYPES.test(type)) return 'kept';
     // A grade is never converted from one system to another (a 2:1 is no GPA).
@@ -3854,7 +3864,7 @@
         on: false,
         formKind: scanned ? scanned.context.formKind || (scanned.context.jobContext ? 'job' : 'general') : null,
         pendingEditsCount: countPendingEdits(),
-        emptyRequiredCount: scanned ? countEmptyRequired(scanned.fields) : 0,
+        emptyRequiredCount: scanned ? emptyRequired(scanned).length : 0,
       };
     }
     const { profile } = payload;
@@ -3900,7 +3910,7 @@
       total: fields.length,
       formKind: context.formKind || (context.jobContext ? 'job' : 'general'),
       pendingEditsCount: countPendingEdits(),
-      emptyRequiredCount: countEmptyRequired(fields),
+      emptyRequiredCount: emptyRequired({ fields, results }).length,
     };
   }
 
@@ -3908,9 +3918,7 @@
   function jumpNextRequired(payload) {
     if (place) place.yours = true;
     const scanned = scan((payload && payload.profile) || state.profile || null);
-    const missing = scanned.fields.filter(
-      (f) => JTF.dom.isRequired(f) && !JTF.flow.inCaptcha(f.el) && !JTF.fill.hasValue(f),
-    );
+    const missing = emptyRequired(scanned);
     if (!missing.length) {
       state.requiredCursor = 0;
       return { ok: false, remaining: 0, label: '' };

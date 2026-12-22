@@ -356,6 +356,16 @@ for (const [format, typed] of [
     },
   );
 
+test('a date box that only takes a typed date on Enter has it, written once, and nothing is sent', only, async () => {
+  const { page, run } = await done('fillout-date.html', 'fill');
+  const at = await page.evaluate(() => ({ taken: globalThis.taken, writes: globalThis.writes, sent: globalThis.sent }));
+  const date = await page.inputValue('#start');
+  assert.match(date, /^\d\d\/\d\d\/\d{4}$/, JSON.stringify(run));
+  assert.deepEqual(at, { taken: date.split('/').reverse().join('-'), writes: [date], sent: 0 });
+  assert.ok(await page.locator('#cal').isHidden(), 'the calendar is closed again');
+  await page.close();
+});
+
 test('the page is back where you had it, and stays where you put it meanwhile', only, async () => {
   const { page } = await done('greenhouse-remix.html', 'fill');
   await page.waitForFunction(() => globalThis.scrollY === 0, null, { timeout: 3000 });

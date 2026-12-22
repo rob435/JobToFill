@@ -472,14 +472,15 @@
   /**
    * The fields of the forms beside the application, left empty as a whole: a sign-up for job alerts, a newsletter or a
    * talent network, "Refer a Friend" (your e-mail in it signs you up), and the rest of a job search's bar. `forms`: the
-   * indexes of each form's fields. Marks `results` in place.
+   * indexes of each form's fields. Marks `results` in place, `beside` where the whole form is one: what it
+   * asks for is no part of what is left of yours.
    */
   function setAsideForms(descs, results, forms) {
     for (const [form, idxs] of forms) {
       const left = (list, type) =>
         list.forEach((i) => {
           if (descs[i].kind !== 'password' && (!results[i] || results[i].type !== 'page'))
-            results[i] = { type, part: null, score: 1, source: 'section' };
+            results[i] = { type, part: null, score: 1, source: 'section', beside: list.length === idxs.length };
         });
       const signUp = idxs.filter((i) => underSignUp(descs[i]));
       const mail = (i) => descs[i].kind === 'email' || (results[i] && results[i].type === 'email');

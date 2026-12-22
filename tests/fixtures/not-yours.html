@@ -20,6 +20,18 @@
         <button>Submit application</button>
       </form>
     </main>
+    <!-- Mercedes AMG HPP's page: a form for job alerts of its own under the application, starred as well. -->
+    <form id="alerts">
+      <h2>Sign up for job alerts</h2>
+      <p><label for="alert_first">First Name *</label><input id="alert_first" name="alert_first" required /></p>
+      <p><label for="alert_email">Email *</label><input id="alert_email" name="alert_email" type="email" required /></p>
+      <button>Sign up</button>
+    </form>
+    <script>
+      // ?sum: Arctic Lake's check that keeps robots out.
+      if (new URLSearchParams(location.search).has('sum'))
+        document.querySelector('#form button').insertAdjacentHTML('beforebegin', '<div><div>Security Check * 10 × 4 =</div><input id="sum" required /></div>');
+    </script>
     <script>document.querySelector('#form').addEventListener('submit', (e) => { e.preventDefault(); window.sent = true; });</script>
   </body>
 </html>

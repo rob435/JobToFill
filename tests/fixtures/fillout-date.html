@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Fillout's date box (volcore.fillout.com): a combobox over a calendar that takes a typed date when Enter is pressed, and
+     only shows it otherwise ("Field is required" once the box is left). -->
+<html lang="en"><head><meta charset="utf-8"><title>Trading Operations Analyst - Acme</title>
+<style>[role=alert] { opacity: 0; } [role=alert].on { opacity: 1; color: #c00; }</style></head>
+<body><h1>Trading Operations Analyst</h1><h2>Application form</h2>
+<form id="f">
+<p><label for="name">Your full name</label><input id="name" name="name" autocomplete="name"></p>
+<p><label for="email">Email</label><input id="email" name="email" type="email"></p>
+<div class="widget"><div id="q">When is the earliest that you could start full-time work? *</div>
+<div class="date-picker-wrapper"><input id="start" placeholder="DD/MM/YYYY" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-autocomplete="none" aria-controls="cal" aria-label="When is the earliest that you could start full-time work?" aria-describedby="fmt start-error" aria-required="true" autocomplete="off"></div>
+<div id="fmt" hidden>Date in format: DD/MM/YYYY. Press Down to open calendar.</div>
+<div role="alert" id="start-error" class="fillout-error-validation-message">When is the earliest that you could start full-time work?: </div></div>
+<button>Submit</button>
+</form>
+<div id="cal" role="dialog" hidden><div class="month"></div><table role="grid"><tr><td>28</td></tr></table></div>
+<script>
+window.sent = 0; window.taken = null; window.writes = [];
+document.addEventListener('submit', (e) => { e.preventDefault(); window.sent++; });
+const [box, cal, error] = ['start', 'cal', 'start-error'].map((id) => document.getElementById(id));
+const read = () => { const m = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(box.value); return m && +m[2] <= 12 ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+const open = (on) => { cal.hidden = !on; box.setAttribute('aria-expanded', on); };
+box.addEventListener('input', () => { window.writes.push(box.value); if (read()) { cal.firstChild.textContent = read(); open(true); } });
+box.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') open(false);
+  // The page listens for Enter too, and would send the form with it.
+  if (e.key === 'Enter') { window.taken = read(); open(false); document.getElementById('f').requestSubmit(); }
+});
+box.addEventListener('blur', () => {
+  const missing = !window.taken;
+  error.classList.toggle('on', missing);
+  error.textContent = 'When is the earliest that you could start full-time work?: ' + (missing ? 'Field is required' : '');
+});
+</script></body></html>

@@ -3309,6 +3309,7 @@ const LEFT_WHY = {
   rules: 'none of the ways of writing your answer was taken',
   waiting: 'JobToFill wrote it the way the page asks, but the page still says so: check it',
   optin: 'an opt-in (talent pool, keeping your data, marketing): always yours',
+  human: 'the page’s check that you’re a person: yours to answer',
   grade: 'grades are never converted from one system to another: write it as the form asks',
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',

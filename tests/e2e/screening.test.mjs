@@ -317,8 +317,24 @@ test('starred boxes about a case that isn’t yours take “N/A”: Capula’s �
     for (const box of ['#other', '#details', '#referred']) assert.equal(await value(page, box), 'N/A', box);
     assert.equal(await value(page, '#more'), '', 'a box the page doesn’t insist on is left alone');
     assert.equal(await value(page, '#heard'), 'LinkedIn');
+    // The job alerts under it have a form of their own: nothing goes in, and nothing in it is left for you to do.
+    assert.equal(await value(page, '#alert_email'), '');
     assert.equal(r.emptyRequiredCount, 0);
     await page.close();
+
+    const summed = await h.open('not-yours.html?sum');
+    await h.fill(summed);
+    assert.equal(await value(summed, '#sum'), '', 'a sum that keeps robots out is yours');
+    const left = await h.bg(
+      async ([tabId, profile]) => {
+        const settings = await globalThis.JTF.store.getSettings();
+        const [f] = await globalThis.JTFBackground.callFrames(tabId, 'problems', [{ profile, settings }]);
+        return f.items.map((it) => [it.question, it.why]);
+      },
+      [await h.tabId(summed), await h.profile()],
+    );
+    assert.deepEqual(left, [['Security Check * 10 × 4 =', 'human']]);
+    await summed.close();
   } finally {
     await h.setProfile(original);
   }

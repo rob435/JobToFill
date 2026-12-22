@@ -127,8 +127,10 @@
         kind,
         type,
         label: page.label(field, r),
+        // (A newsletter's own form beside the application asks nothing of it.)
         required:
           (starred || JTF.dom.isRequired(field)) &&
+          !(r && r.beside) &&
           !(kind === 'file' && !JTF.dom.isVisible(el) && JTF.fill.timesSent()),
         maxLength: desc.maxLength || 0,
         state: full ? 'filled' : 'empty',

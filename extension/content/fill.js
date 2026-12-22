@@ -115,10 +115,20 @@
     el.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
     setNativeValue(el, value);
     el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
+    enterDate(el, value);
     fire(el, 'change');
     el.dispatchEvent(new FocusEvent('blur'));
     el.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
     fitMask(el, value);
+  }
+
+  /**
+   * Press Enter on a date typed into a combobox over a calendar: Fillout's takes it only then, as a person's keyboard
+   * gives it. Left without, it shows the date and says "Field is required". (No form goes by it: see unsent.)
+   */
+  function enterDate(el, value) {
+    if (el.getAttribute('role') !== 'combobox' || el.getAttribute('aria-haspopup') !== 'dialog') return;
+    if (/^\d[\d\s./-]*\d$/.test(value)) unsent(el, () => key(el, 'Enter'));
   }
 
   /**
@@ -268,6 +278,7 @@
       el.dispatchEvent(new KeyboardEvent('keyup', init));
     }
     if (el.value !== text && !textTook(el, text)) return typeValue(el, text);
+    enterDate(el, text);
     fire(el, 'change');
     el.blur();
     el.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
@@ -465,6 +476,8 @@
   // More of what an error-styled message says: "can't be blank", "Please answer this question", "Error: …".
   const PROBLEM_TEXT =
     /\b(error|can t be (blank|empty)|cannot be (blank|empty)|please (complete|answer)|is missing|not (a )?valid|try again)\b/;
+  // "Field is required" over a box that shows its text: the page never heard it typed, however it is written.
+  const UNHEARD = /\b(required|can t be (blank|empty)|cannot be (blank|empty)|is missing)\b/;
   const ERROR_CLASS =
     /\b(error|invalid|danger|is-invalid|has-error|feedback|validation|warning)\b|--error|__error|-error\b/i;
 
@@ -3572,7 +3585,8 @@
 
   /**
    * Put right what `verify` finds wrong, once the page has had its say. A box emptied or put back gets the text
-   * again, the other ways first (key by key, a paste: the page undid what was set from script); one whose rules or
+   * again, the other ways first (key by key, a paste: the page undid what was set from script), and so does one the page
+   * calls empty while it shows it ("Field is required"), a date from its calendar if need be; one whose rules or
    * messages turn it down gets the other ways of writing it ("07700 900123", "30/06/2027", "linkedin.com/in/ada")
    * until one is taken, else the first back. Returns verify's verdict afterwards, `fixed` when it took a repair.
    */
@@ -3604,7 +3618,7 @@
     } else if (check.calendar) {
       // Picked from its calendar, and the calendar is still the only way in.
       if (await pickInCalendar(el, v)) check.text = textIn(el);
-    } else if (first.lost) {
+    } else if (first.lost || UNHEARD.test(JTF.util.normalize(first.refused))) {
       const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       const ways = writeWays(el);
       const order = ways.map((w, i) => i).filter((i) => i !== check.way);
@@ -3616,6 +3630,7 @@
       }
       // A calendar or suggestion list the writing opened is closed again, as after the first fill.
       if (before) await closePopups(el, before);
+      if (first.refused && v && v.date && isCalendarBox(el) && !verify(field, check).ok) await pickInCalendar(el, v);
     } else {
       const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       let fixed = false;
