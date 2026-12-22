@@ -1329,6 +1329,8 @@
 
   /** Fill the page; what it changed joins what Undo takes back, even when it stops part-way with an error. */
   async function fill(payload) {
+    // A check's, on its way while Undo was pressed: what that put back stays put back.
+    if (payload.since && state.undoneAt > payload.since) return { url: location.href, filled: 0, detected: 0 };
     const history = [];
     const did = { uploaded: false };
     state.filling = true;

@@ -566,8 +566,8 @@ const FILL_QUEUE_WAIT = 5 * 60e3; // the longest a fill waits for the one before
  * Quick apply makes itself), flow (a fill the person started: on a sign-in or sign-up page it may sign in or
  * create the account, see accountStep), auto (a fill the account flow made itself, after one of its clicks),
  * advance (the next step's fill, after auto-advance clicked "Next"), page (the address it is for: none other is
- * filled), announce (async (summary, lines) => true when it said on the page what happened, before any click, in place
- * of the fill's own toast).
+ * filled), since (when the check it is for began: nothing goes in if Undo was pressed after that), announce (async
+ * (summary, lines) => true when it said on the page what happened, before any click, in place of the fill's own toast).
  */
 function fillTab(tabId, options) {
   const opts = { toast: false, ...options };
@@ -628,6 +628,7 @@ async function fillOnce(tabId, opts) {
   const { settings } = payload;
   if (opts.only) Object.assign(payload, { only: opts.only, force: opts.force !== false });
   if (opts.replace) payload.replace = opts.replace;
+  if (opts.since) payload.since = opts.since;
   if (opts.cardId) payload.cardId = String(opts.cardId);
   // A letter and CV asked for this application that are still being written, or couldn't be: every fill leaves their
   // uploads alone, so your usual CV never goes in unsaid (lib/desk.js). Not one that puts in just those, asked for.
@@ -3930,6 +3931,7 @@ function checkAfter(
     const tab = await api.tabs.get(tabId).catch(() => null);
     return !!page && application.pageUrl(tab && (tab.pendingUrl || tab.url)) !== page;
   };
+  const own = { pilot: true, ai: false, keep: true, since: run.startedAt };
   run.done = (async () => {
     if (settle) await settle();
     if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped before checking the page.', { code: 'stopped' });
@@ -3943,7 +3945,7 @@ function checkAfter(
       elsewhere,
       cvLeft: true,
       // Never over what you typed since you pressed, whatever Overwrite says.
-      fill: () => fillTab(tabId, { pilot: true, ai: false, keep: true, applicationHosts: hosts, page, hold: sent }),
+      fill: () => fillTab(tabId, { ...own, applicationHosts: hosts, page, hold: sent }),
     });
     if (check.moved) return finishRun(tabId, run, 'stopped', 'The page changed: press Fill here.', { code: 'other' });
     if (check.undone) return finishRun(tabId, run, 'stopped', 'Undone: the check stopped there.', { code: 'undone' });
