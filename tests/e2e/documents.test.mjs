@@ -330,8 +330,8 @@ test('a CV’s box left to you is said wherever a page asks for one, starred or 
   assert.equal(run.state, 'stopped');
   assert.doesNotMatch(run.message, /Everything the page asks for is in/);
   const last = (await said(page)).at(-1).message;
-  assert.match(last, /Left for you: “Please upload a copy of your resume”/);
   assert.match(last, /The CV box is left for you/);
+  assert.doesNotMatch(last, /Left for you:/, 'said once');
   const view = await h.bg((tab) => globalThis.JTFBackground.sheets.read(tab, { asked: true }), await h.tabId(page));
   assert.deepEqual(
     (await panelGroups(view, null, { check: run })).needs.map((e) => [e.row.type, e.why]),
@@ -506,6 +506,13 @@ test('a form that says nothing, opened from a list of programmes in the applicat
   assert.deepEqual(await files(form, '#resume'), []);
   assert.equal(await form.$eval('#cover-text', (el) => el.value), '');
   assert.match(filled.notes.join(' '), /doesn’t say whether it is still that one/);
+  // The check lists the CV's box, and leaves the card and its buttons up.
+  await listen(form);
+  await h.handler('jtf:fill', form, { check: true });
+  const cv = (await runEnds(form)).left.find((x) => /resume|CV/i.test(x.question));
+  assert.match((cv && cv.why) || '', /^this page doesn’t say whether it is the application/);
+  const card = await says(form, /^Checked the page\..*doesn’t say whether it is still that one/s);
+  assert.deepEqual(card.actions, ['Use the tailored CV here', 'Attach my usual CV']);
   // It is that application after all, and is not asked about again.
   assert.deepEqual(filled.actions[0], { id: 'here', label: 'Use the tailored CV here' });
   await h.handler('jtf:card', form, { press: 'here' });

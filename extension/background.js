@@ -3354,11 +3354,15 @@ function deskCard(desk) {
   return desk.noJob ? { ...card, actions: ['paste', ...card.actions] } : card;
 }
 
-/** The card of the application in a tab whose uploads were left to the person, while it stands; else null. */
-async function openCard(tabId) {
+/**
+ * The card of the application in a tab whose uploads were left to the person, while it stands; else null. `left`: what a
+ * check of the page left, a CV's box nobody can tell the owner of included.
+ */
+async function openCard(tabId, { left }) {
   const tab = await api.tabs.get(tabId).catch(() => null);
   const { profile } = await store.getActive();
-  const { desk } = tab ? await applicationHere(tabId, tab, profile.id) : { desk: null };
+  const { desk, unsure } = tab ? await applicationHere(tabId, tab, profile.id) : { desk: null };
+  if (unsure && left.some((x) => x.why === LEFT_WHY.whose)) return desks.heldNote(unsure, true);
   const failed = !!desk && !desks.working(desk) && (desk.cv === 'failed' || desk.letter === 'failed');
   return failed && !desk.usual && !desks.quiet(desk) ? deskCard(desk) : null;
 }
@@ -3875,6 +3879,12 @@ function checkLines(check) {
   return [`Left for you: ${fieldList(check.left)}.`, ...(why ? [`(${why})`] : [])];
 }
 
+/** What a check left, less the CV's box: its card says that beside it (“The CV box is left for you: …”). */
+function besidesCv({ left, items }) {
+  const cv = items.filter((it) => it.type === 'file.resume').map(problemName);
+  return left.filter((x) => ![LEFT_WHY.choice, LEFT_WHY.whose].includes(x.why) || !cv.includes(x.question));
+}
+
 // How long a form that has gone is waited for before it is said to have, and how long a page has to take an upload in
 // before the form counts as standing: a site whose upload fails draws its error a moment later.
 const GONE_WAIT = 8000;
@@ -3949,18 +3959,19 @@ function checkAfter(
       return finishRun(tabId, run, 'stopped', said, { code: 'other', left: check.left });
     }
     const left = [...check.left, ...check.waiting];
-    const lines = checkLines({ left });
     const fixed = check.right ? `Put right ${plural(check.right, 'field')} the page still wanted. ` : '';
     // All in is not all right: a school its list guessed, another firm's name in “Why us?” (lib/lastlook.js).
     const wrong = left.length ? '' : await lastLook.line(tabId).catch(() => '');
     // (Its notice takes the place of the fill's own: Workable's calendar without your degree's end was said there alone.)
-    const said = `${fixed}${left.length ? lines.join(' ') : wrong || 'Everything the page asks for is in.'}`;
+    const saying = (list) => `${fixed}${checkLines({ left: list }).join(' ')}`;
+    const said = left.length ? saying(left) : `${fixed}${wrong || 'Everything the page asks for is in.'}`;
     const message = [said, ...check.notes].join(' ');
     const { settings } = await store.getActive();
     if (settings.toast !== false && (check.fixed || left.length || wrong)) {
       // It takes the place of the fill's own: what that said of a CV left to you, and its buttons, stay.
       const last = await card(tabId, check);
-      await showToast(tabId, [`${intro} ${said}`.trim(), ...check.notes, ...(last ? [last.text] : [])].join('\n'), {
+      const lines = last && left.length ? saying(besidesCv({ left, items: check.items })) : said;
+      await showToast(tabId, [`${intro} ${lines}`.trim(), ...check.notes, ...(last ? [last.text] : [])].join('\n'), {
         duration: last ? 60000 : 15000,
         actions: last && cardActions(last.actions),
       }).catch(() => {});
