@@ -68,6 +68,7 @@ test('A follow-up waits for the list above it, its menu closed until it is asked
   const british = {
     personal: { nationality: 'British' },
     job: { workCountries: 'United Kingdom', startDate: '2027-07-01' },
+    education: [{ school: 'University College London', degree: 'BSc', field: 'Economics', endDate: '2027-06' }],
   };
   await h.setProfile(british);
   try {
@@ -81,10 +82,19 @@ test('A follow-up waits for the list above it, its menu closed until it is asked
     assert.equal(s.held, 'Other');
     assert.match(s.status, /^British citizen\. I don’t have the right to work in the United States/);
     assert.equal(s.intake, 'September 2027');
+    // Norwest: the box under the list is about it, though the list's own input is far deeper in the page than the box.
+    assert.equal(s.employer, 'Yes');
+    assert.match(s.explain, /^I don’t have the right to work in the United States and would need visa sponsorship/);
+    // Oxford Economics: a BSc by the question, a subject once the list is open.
+    assert.equal(s.studying, 'Economics');
+    // General Matter: none of the three is true of someone British, and the reason doesn't say to choose the nearest.
+    assert.equal(s.person, null);
+    const { rows } = await h.bg((id) => globalThis.JTFBackground.sheets.read(id), await h.tabId(page));
+    assert.match(rows.find((x) => /US person status/.test(x.question)).whyWords, /none of its choices is true of you/);
     assert.equal(await page.$$eval('.select__menu', (menus) => menus.length), 0, 'every menu closed again');
     await page.close();
   } finally {
-    await h.setProfile({ personal: original.personal, job: original.job });
+    await h.setProfile({ personal: original.personal, job: original.job, education: original.education });
   }
 });
 

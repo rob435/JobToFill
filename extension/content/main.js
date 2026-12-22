@@ -3995,12 +3995,18 @@
       // A grade is never converted from one system to another (a 2:1 is no GPA).
       if ((profile.education || []).some((e) => !U.isBlank(e.gpa) || !U.isBlank(e.classification))) return 'grade';
     }
-    if ((state.outcomes.get(field.el) || {}).state === 'nomatch') return 'nomatch';
+    if ((state.outcomes.get(field.el) || {}).state === 'nomatch') return noMatch(type);
     // The profile's answer, were this a box that took anything.
     const open = { ...field.desc, kind: 'text', inputType: 'text', options: null, maxLength: 0 };
     if (!fieldValue({ ...field, kind: 'text', desc: open }, r, profile, context, payload)) return 'missing';
     return LIST_KINDS.has(field.kind) || field.desc.options ? 'nomatch' : field.kind === 'number' ? 'digits' : 'fill';
   }
+
+  /**
+   * Why a list without your answer is empty: a citizenship or visa isn't one to choose the nearest of (General Matter's "US
+   * Citizen, Lawful Permanent Resident, or Qualifying Asylee", for someone British).
+   */
+  const noMatch = (type) => (type === 'job.statusHeld' ? 'untrue' : 'nomatch');
 
   /** Did a person put in what this field holds, rather than the page? A list or a dial code alone doesn't tell. */
   function byHand(field) {
@@ -4018,7 +4024,7 @@
     const lost = keeper.lost(field.el);
     if (lost) return lost;
     if (was === 'failed' || was === 'nomatch')
-      return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : 'nomatch';
+      return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : noMatch(r && r.type);
     return has ? '' : whyLeft(field, r, def, payload.profile, context, payload);
   }
 

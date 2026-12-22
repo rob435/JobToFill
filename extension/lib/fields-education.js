@@ -1525,6 +1525,9 @@
     if (type === 'job.referralSource') return /^\s*[-–—]+\s*$/.test(p.job.referralSource || '');
     // Akuna's "If you have upcoming deadlines, please indicate which company…" when you have none.
     if (type === 'job.otherOffers' || type === 'job.nonCompete') return P.nothingToList(p.job[type.slice(4)], ctx);
+    // DRW's "…visa status and expiration if applicable." of someone with no visa; which of the visas for your nationality.
+    if (type === 'job.visaDetails') return P.noVisaToGive(p, ctx || {});
+    if (type === 'job.treatyVisa') return !U.isBlank(p.personal && p.personal.nationality);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
     if (type === 'edu.testScores' || type === 'name.legalIfDifferent') return true;
     if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;

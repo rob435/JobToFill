@@ -402,3 +402,44 @@ test('A list’s help is read whole for what a “Yes” lets them do (Point72 o
     'By selecting “Yes” below, you confirm that you have read our Privacy Policy, which says how the information in your application is collected, used and kept while your application is being considered, and whom to ask about it.';
   assert.deepEqual(filled(point72(plain), {}, { consents: true }), [['consent', 'Yes']]);
 });
+
+test('A field asks the same once it is filled: what it holds is no part of its question', () => {
+  const same = (what, html) => {
+    const [before] = read(html(''));
+    const [after] = read(html('filled'));
+    assert.equal(after.q, before.q, what);
+    return [before.q, after.desc.required];
+  };
+  // All Options on BambooHR: the button is named after its label and its choice, over the <select> the label is for.
+  const bamboo = (chosen) => `<form><div class="MuiFormControl-root"><div><label for="fab-select111">Country<span
+    aria-hidden="true"> *</span></label></div><div class="MuiBox-root"><div class="fab-Select"><div><div><button
+    type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Country ${chosen ? 'United Kingdom' : '–Select–'}"><div
+    class="fab-SelectToggle__guts"><div>${chosen ? 'United Kingdom' : '–Select–'}</div></div></button></div></div><select
+    class="held" aria-hidden="true" id="fab-select111" name="countryId.value" required><option value=""></option></select>
+    </div></div></div></form>`;
+  assert.deepEqual(same('All Options', bamboo), ['Country', true]);
+  // Advantage Capital on Paylocity: the <label> goes round the whole dropdown.
+  const paylocity = (chosen) => `<form><label for="address-country"><span>Country</span><div><div
+    class="pcty-input-select-full-container" aria-haspopup="listbox"><div class="pcty-input-select-input-container"><div
+    class="css-n6sh4p"><div class="input-select-input-single-value css-rve0pv">${chosen ? 'United Kingdom' : 'United States'}</div><div
+    class="pcty-input-select__input"><input aria-autocomplete="list" id="address-country" type="text"></div></div></div></div>
+    </div></label></form>`;
+  assert.equal(same('Advantage Capital', paylocity)[0], 'Country');
+  // CCK Strategies on Paylocity: a label tied to nothing over a box of chips.
+  const chip = (t) => `<span class="react-tagsinput-tag">${t}<a class="react-tagsinput-remove"></a></span>`;
+  const skills = (chosen) =>
+    `<form><div class="form-group"><label>Skills</label><div class="react-tagsinput"><span>${
+      chosen ? ['Python', 'Excel', 'SQL', 'Financial modelling'].map(chip).join('') : ''
+    }<input type="text" class="react-tagsinput-input" placeholder="Type a skill and press enter" id="info.skills"></span></div></div></form>`;
+  assert.equal(same('CCK Strategies', skills)[0], 'Skills');
+  // Hypersonica on Lever: the upload's button says the file's name.
+  for (const file of ['alex_morgan_cover_letter_hypersonica.pdf', 'Alex Morgan – Letter.docx']) {
+    const upload = (
+      chosen,
+    ) => `<ul><li><div><div class="application-label file-upload"><div class="text">Feel free to upload a
+      cover letter here</div></div><div class="application-field"><a href="#" class="upload-file-overlay"><span
+      class="filename">${chosen ? file : ''}</span><span class="default-label">Upload file</span><input type="file"
+      class="application-file-input" name="cards[39af2c45][field4]"></a></div></div></li></ul>`;
+    assert.equal(same('Hypersonica', upload)[0], 'Feel free to upload a cover letter here', file);
+  }
+});

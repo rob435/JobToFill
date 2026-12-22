@@ -354,7 +354,7 @@
     return (
       said.some((n) => /\b(citizen(ship)?|national)\b/.test(n)) &&
       said.filter((n) =>
-        /\bvisa\b|\bh ?1 ?b\b|\bgreen card\b|\bpermanent resident\b|\b(opt|cpt|ead)\b|\bleave to remain\b|\bsettled status\b/.test(
+        /\bvisa\b|\bh ?1 ?b\b|\bgreen card\b|\bpermanent resident\b|\b(opt|cpt|ead)\b|\bleave to remain\b|\bsettled status\b|\b(asylee|refugee)\b/.test(
           n,
         ),
       ).length > 1
@@ -551,17 +551,21 @@
       /\b(do|does|have|are) you (currently )?(hold|have|possess|been granted)\b.*\bclearance\b|\bclearance (level|status|held)\b|\b(current|active|existing) (security )?clearance\b|\bwhat (level of |type of )?(security )?clearance\b|^(security )?clearance$|\bnational security vetting\b/,
       { not: /\b(eligib|willing|prepared|obtain|undergo)/ },
     ),
-    // FT Partners' "Do you hold one of the following:" [US Citizen | H-1B | Green Card | … | Other].
+    // FT Partners' "Do you hold one of the following:" [US Citizen | H-1B | Green Card | … | Other], General Matter's "This
+    // job requires access to export-controlled information… Please confirm whether you are a (1) US Citizen, (2) Lawful
+    // Permanent Resident, or (3) Qualifying Asylee." [those three]: a statement about you, where none may be true.
     R(
       'job.statusHeld',
-      /\b(hold|have|are|is) (any |either )?(one |any )?of (the following|these)( (statuses|visas|options|status))?$|^which (one )?of (the following|these)( (best|options|statuses))? (applies to|describes) you( .*)?$|^(current )?(work|visa|immigration|residency|legal) status$/,
+      /\b(whether|if|which) you are\b.{0,40}\bcitizen\b.{0,60}\b(permanent resident|green card|asylee|refugee|visa)\b|\b(hold|have|are|is) (any |either )?(one |any )?of (the following|these)( (statuses|visas|options|status))?$|^which (one )?of (the following|these)( (best|options|statuses))? (applies to|describes) you( .*)?$|^(current )?(work|visa|immigration|residency|legal) status$/,
       { kinds: CHOICE, test: (desc) => statusList(desc.options) },
     ),
     // Crédit Agricole's "If your eligibility for employment in the United States is based on a visa, state the type of
     // visa and expiration date…", Osborne Clarke's "Visa / Permit details": the visa itself, never "Yes".
     R(
       'job.visaDetails',
-      /\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b|^if you have an? (current )?(work (authori[sz]ation|permit)|visa)\b.*\bexpir\w*\b|\bextension options for your (current )?(work authori[sz]ation|work permit|visa)\b/,
+      // DRW's "Please provide visa status and expiration if applicable." (never ATLAS SP's "If yes, please provide your
+      // current visa type and expiration date", which has its sponsorship question above it).
+      /^(?!if (?:yes|so)\b|.*\b(?:right to work|sponsor)).*\bvisa (?:status|type)(?: and| or)? (?:its |the )?expir\w*\b|\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b|^if you have an? (current )?(work (authori[sz]ation|permit)|visa)\b.*\bexpir\w*\b|\bextension options for your (current )?(work authori[sz]ation|work permit|visa)\b/,
       { kinds: LONG_TEXT },
     ),
     // Armstrong Watson's "Do you have Permanent Residency in the United Kingdom?", Volcore's "By the time this role
@@ -577,6 +581,14 @@
       kinds: CHOICE,
       test: (desc) => hasYesNoOptions(desc) || !(desc.options || []).length,
     }),
+    // Bridgewater's "Are you eligible for any visa classification based on an agreement between your home country and the
+    // United States (i.e., E-3 (Australia), TN (Canada and Mexico) or H-1B1 (Chile and Singapore) visas)": by your
+    // nationality.
+    R(
+      'job.treatyVisa',
+      /\bvisas?\b.{0,60}\b(agreement|treaty) between your (home |own )?country\b|\b(e ?3|tn|h ?1 ?b ?1)\b.{0,20}\b(australia\w*|canad\w*|mexic\w*|chile\w*|singapore\w*)\b.{0,80}\b(e ?3|tn|h ?1 ?b ?1)\b/,
+      { kinds: CHOICE.concat(LONG_TEXT), not: /\bsponsor/ },
+    ),
     // Bridgewater's "Are you subject to any conditions, whether or not tied to your current visa status, that would require
     // you to depart the United States for a certain period of time in the future (e.g., J visa foreign residency…)?":
     // never a contract that has you return to an employer.
@@ -1198,7 +1210,8 @@
     R(
       'contact.other',
       /^(fax|pager|telex)( (number|no))?$|^(phone|telephone|tel|work|office)? ?ext(ension)?( (number|no))?$|^(phone|telephone|tel) (number )?ext(ension)?\b|^((mobile|cell|home) )?(alternate|alternative|secondary|additional|backup|second|other) (e ?mail|email address|phone|phone number|telephone|mobile)( number)?$|^secondary e ?mail address\b|\b(include|provide|add|enter|give us) an? (alternate|alternative|secondary|additional|backup|second) (e ?mail( address)?|phone( number)?|telephone( number)?|mobile( number)?)\b/,
-      { kinds: TEXTISH },
+      // Insight Partners' "Alternative Email" over "Please provide an alternative email address": one box for one.
+      { kinds: TEXTISH, yieldsTo: ['email.alternate'] },
     ),
     R('exp.supervisor', /^(supervisor|line manager|manager|reporting manager)( s)?( name| full name)?$/, {
       kinds: TEXTISH,
@@ -1240,6 +1253,27 @@
       {
         kinds: LONG_TEXT.concat(CHOICE, 'number'),
         not: /\b(ielts|toefl|pte|english|language|coding|hackerrank|numerical|(do|did|have|will|can) you (take|taken|have))\b/,
+      },
+    ),
+    // Bridgewater's "Please select one standardized test you have taken and would like to report." [SAT | ACT | GMAT | GRE |
+    // None of the above], then "What was your Composite Score?" and "Math/Quant Score" by percentile, or "Did not take any
+    // of these tests": a test's own only where the list says so.
+    R(
+      'edu.testScores',
+      /\bselect (one |the |a |an |any )?standardi[sz]ed tests? (that )?you( ve| have)? (taken|took|sat)\b/,
+      {
+        kinds: CHOICE,
+      },
+    ),
+    R(
+      'edu.testScores',
+      /^(what (is|was) )?(your )?((composite|total|overall|math\w*|quant\w*|verbal|reading|writing|critical reasoning)( |$)){1,4}scores?$/,
+      {
+        kinds: CHOICE,
+        test: (desc) =>
+          (desc.options || []).some((o) =>
+            /\b(did not|didn t|have not|haven t|never) (take|taken|took|sit|sat)\b/.test(U.normalize(o.text)),
+          ),
       },
     ),
     R(

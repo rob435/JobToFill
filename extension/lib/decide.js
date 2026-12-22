@@ -20,6 +20,10 @@
 
   // "If you said yes above, please tell us more": only worth filling when the answer was yes.
   const FOLLOW_UP = /^if (yes|so|you (said|answered|selected|chose|checked|ticked) yes)\b/;
+  // Pinterest's "If you do require employee sponsorship or assistance for work authorization, please list the type of
+  // support you may require.": nothing to say for someone who needs none, unless it is starred.
+  const IF_NEEDED = /^if you (do |will |would |may |might |currently |now )*(require|need)\b/;
+  const notNeeded = (desc, v, q) => v?.sponsor === 'no' && !v.otherwise && !desc.required && IF_NEEDED.test(q);
   // Agreeing to instructions cannot establish a candidate's study plans during a placement, nor what only you can say:
   // Akuna's "I acknowledge that this role is my top preference and I will not be considered for other full-time Trading
   // roles", StepStone's "Please confirm that you understand the following and meet this criteria: …", Dedalus' "I chose this
@@ -36,6 +40,9 @@
   // too: left for you when your profile can't tell.
   const NOT_FOR_AI =
     /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary(Currency)?$|job\.(placeScale|deskRegion)$|location\.commute$|compliance\.sanctions$|job\.availability$|job\.internshipEnd$|compliance\.relatives)/;
+  // Advantage Capital's "Desired Salary Type" [Hourly | Salary…] beside its two empty amounts: as much yours as those.
+  const PAY_BASIS =
+    /^(what (is|are) )?(your )?((desired|expected|preferred|target|current) )?(salary|pay|compensation|wage|rate)( expectations?)? (type|basis|unit|period|frequency|interval)$/;
   // Boxes the AI never writes in.
   const NO_AI_KINDS = new Set(['file', 'password', 'email', 'tel', 'url']);
   // Local work-history notes never become model input, including as the answer before another question.
@@ -390,6 +397,7 @@
       return { action: 'leave' };
     if (v && r.type !== 'custom' && FOLLOW_UP.test(ctx.question) && !F().followUpAnswer(v, desc.kind))
       return { action: 'skip' };
+    if (notNeeded(desc, v, ctx.question)) return { action: 'skip' };
     // A custom answer naming several of the options ("Technology, Quantitative Research") picks each of them where
     // the question takes several.
     if (v && r.type === 'custom' && takesSeveral(desc)) v = listAnswer(v, desc) || v;
@@ -635,6 +643,7 @@
     if (before != null && conditionFails(desc, r, before)) return null;
     const allowedFact = !!allow && Object.values(allow).includes(true) && PRIVATE_FACT.test(q);
     if (!allowedFact && yoursToTell(desc, r, q)) return null;
+    if (PAY_BASIS.test(q)) return null;
     let guess = null;
     if (r && r.type === 'custom') guess = { type: 'custom', value: r.answer };
     else if (r && r.type && r.type !== 'na') {
@@ -678,6 +687,7 @@
       )
         return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;
+      if (notNeeded(desc, v, q)) return null;
       // A sanctions answer the rules couldn't settle ("It depends") is no answer to pass on. Nor is a yes or no read
       // only from what stands around the field (a fieldset's legend, a wrapper's id): the question itself may ask the
       // opposite ("…legal right to work in the UK without requiring a visa or sponsorship?" under a paragraph on

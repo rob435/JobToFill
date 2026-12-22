@@ -1230,3 +1230,91 @@ test('A journey nobody can work out is yours to say', () => {
   assert.deepEqual(both('Edinburgh, Scotland'), [says[1], follow[2][0]]);
   assert.deepEqual(both('Edinburgh, Scotland; Newbury, England'), ['left', 'left']);
 });
+
+test('Test scores by percentile, visas by treaty and the status of a US person: what your profile settles', () => {
+  const usa = { place: 'New York, NY' };
+  // Bridgewater: the test, then each score by percentile, for someone schooled in the UK with no score given.
+  const bands = [
+    '>97th Percentile',
+    '95th to 97th Percentile',
+    '1st to 49th Percentile',
+    'Did not take any of these tests',
+  ];
+  const test =
+    'Please select one standardized test you have taken and would like to report. (If other, please specify type of test on the next question)';
+  const scores = ['What was your Composite Score?', 'Math/Quant Score', 'Verbal/Critical Reasoning Score'];
+  assert.deepEqual(
+    form(
+      [
+        [test, 'combobox', ['SAT', 'ACT', 'GMAT', 'GRE', 'None of the above']],
+        ...scores.map((q) => [q, 'combobox', bands]),
+      ],
+      usa,
+    ),
+    ['None of the above', ...scores.map(() => 'Did not take any of these tests')],
+  );
+  // The words alone say no test: a school's own grade, a game's.
+  assert.equal(alone('Math score', 'combobox', ['A', 'B', 'C']), 'AI');
+  const taken = student((p) => (p.job.satScore = '1520'));
+  assert.equal(alone(test, 'combobox', ['SAT', 'ACT', 'None of the above'], {}, { p: taken }), 'SAT');
+  assert.notEqual(alone(scores[0], 'combobox', bands, {}, { p: taken }), 'Did not take any of these tests');
+
+  // Bridgewater: three visas, and the five countries they are for.
+  const treaty =
+    'Are you eligible for any visa classification based on an agreement between your home country and the United States (i.e., E-3 (Australia), TN (Canada and Mexico) or H-1B1 (Chile and Singapore) visas)';
+  const from = (nationality) => ({ ...usa, p: student((p) => Object.assign(p.personal, { nationality })) });
+  assert.equal(alone(`${treaty} If yes, please explain, if no, write N/A.`, 'textarea', null, {}, usa), 'N/A');
+  assert.equal(alone(treaty, 'combobox', YN, {}, usa), 'No');
+  for (const nationality of ['Australian', 'British, Canadian', 'Mexican', 'Singaporean', ''])
+    assert.equal(alone(treaty, 'combobox', YN, {}, from(nationality)), nationality ? 'left' : 'AI', nationality);
+  // One that names no visa may mean another treaty (the UK's own E-1 and E-2).
+  const unnamed = 'Are you eligible for a visa under a treaty between your home country and the United States?';
+  assert.equal(alone(unnamed, 'combobox', YN, {}, usa), 'left');
+
+  // DRW: a visa he hasn't got has no status and no expiry, and the box above it said so already.
+  const drw = 'Please provide visa status and expiration if applicable.';
+  assert.equal(alone(drw, 'text', null, {}, usa), 'left');
+  assert.equal(alone(drw, 'text', null, {}, { place: 'London' }), 'left');
+  assert.equal(alone(drw, 'text', null, { required: true }, usa), 'N/A');
+  const there = student((p) => (p.job.workCountries = 'United Kingdom, United States'));
+  assert.equal(alone(drw, 'text', null, {}, { ...usa, p: there }), 'AI', 'on some visa there: only you know which');
+  // Pinterest, in Dublin: what support you need, of someone who needs none.
+  const sponsor = ['Will you require sponsorship to work in the country this role is in?', 'combobox', YN];
+  const support =
+    'If you do require employee sponsorship or assistance for work authorization, please list the type of support you may require.';
+  assert.deepEqual(form([sponsor, [support]], { place: 'Dublin, Ireland' }), ['No', 'left']);
+  assert.match(last([sponsor, [support]], usa), /would need visa sponsorship/);
+  assert.match(last([sponsor, [support, 'text', null, { required: true }]], { place: 'London' }), /do not need/);
+
+  // General Matter: none of the three is true of him, so it is his to say, not the AI's; an American's is there.
+  const person = ['US Citizen', 'Lawful Permanent Resident', 'Qualifying Asylee'];
+  const controlled =
+    'This job requires access to export-controlled information, a condition of which, absent certain exceptions, is US person status. Please confirm whether you are a (1) US Citizen, (2) Lawful Permanent Resident, or (3) Qualifying Asylee.';
+  assert.equal(alone(controlled, 'radio', person, { required: true }, usa), 'left');
+  assert.equal(alone(controlled, 'radio', [...person, 'None of the above'], {}, usa), 'None of the above');
+  assert.equal(alone(controlled, 'radio', person, {}, from('American')), 'US Citizen');
+  assert.equal(alone(controlled, 'radio', person, {}, { ...usa, p: there }), 'left');
+});
+
+test('A second address, and how pay is counted, are read for what they are', () => {
+  // Insight Partners: the help says the label again.
+  const help = { describedby: 'Please provide an alternative email address' };
+  const { results } = globalThis.JTF.matcher.plan(
+    [
+      desc({ question: 'Alternative Email', ...help }, { kind: 'text' }),
+      desc({ question: 'Secondary email address', describedby: 'please include a secondary email address' }, { kind: 'textarea' }), // prettier-ignore
+      desc(
+        { question: 'Alternative phone', describedby: 'Please provide an alternative phone number' },
+        { kind: 'text' },
+      ),
+    ],
+    student(),
+  );
+  assert.deepEqual(
+    results.map((r) => r.type),
+    ['email.alternate', 'contact.other', 'contact.other'],
+  );
+  // Advantage Capital: beside two amounts left for you, and never the AI's either.
+  for (const q of ['Desired Salary Type', 'Pay Frequency', 'Salary Expectation Period'])
+    assert.equal(alone(q, 'select', ['Hourly', 'Salary', 'Commission']), 'left', q);
+});

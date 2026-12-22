@@ -9,7 +9,7 @@ const LONG = 80; // characters: an answer longer than this is writing, to be rea
 
 // Reasons an empty box is yours to settle though nothing says you must: JobToFill had an answer, and couldn't leave it
 // there. (One your profile has nothing for, a "Middle name", isn't one: it is listed with what is optional.)
-const YOURS = new Set(['choice', 'grade', 'nomatch', 'fill', 'rules', 'upload', 'emptied', 'swept', 'lost']);
+const YOURS = new Set(['choice', 'grade', 'nomatch', 'untrue', 'fill', 'rules', 'upload', 'emptied', 'swept', 'lost']);
 // A message that only says a box must hold something: old news once it does.
 const ONLY_REQUIRED =
   /^(error:?\s*)?(this (field|question) is )?(required|mandatory)\b.{0,20}$|^please (fill in|complete|answer) this (field|question)\.?$/i;

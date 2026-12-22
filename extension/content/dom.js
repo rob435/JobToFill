@@ -118,10 +118,14 @@
   const FORMAT_NOTE =
     /[\s*(,:;–-]*(?:\b(?:accepted|allowed|permitted|supported|max(?:imum)?|file) (?:file )?(?:formats?|types?|extensions?|size)\b|\(\.?(?:pdf|docx?)\b)(?:[\s().,:;/&+–-]|\b(?:are|is|and|or|only|file|formats?|types?|max(?:imum)?|size|up to|pdf|docx?|txt|rtf|odt|html?|jpe?g|png|\d+ ?[km]b)\b)*$/i;
 
+  // The name of a file, in one word: what an upload shows once it holds one ("alex_morgan_cover_letter.pdf Upload file").
+  const FILE_NAME = /\S+\.(?:pdf|docx?|rtf|odt|txt|pages)(?![\w.])/gi;
+
   // "Upload either DOC, DOCX, RTF, PDF, or TXT file types (1MB max)" (Phenom), "Choose File* No file selected" and
-  // "file-input" (BambooHR), "from Device" (CharlieHR's source menu) are boilerplate too.
+  // "file-input" (BambooHR), "from Device" (CharlieHR's source menu) are boilerplate too, and so is the file it took:
+  // Lever's "Feel free to upload a cover letter here" was asked by the file's name after the fill (Hypersonica).
   const isUploadBoilerplate = (t) =>
-    normalize(t)
+    normalize(String(t || '').replace(FILE_NAME, ' '))
       .split(' ')
       .every((w) => !w || UPLOAD_WORDS.has(w) || /^\d+(mb|kb|gb)?$/.test(w));
 
@@ -1073,12 +1077,15 @@
 
   /**
    * What a label says of its box. An upload's label that wraps its whole tile: only the document it names first (Lever's
-   * "Resume/CV ✱", then "ATTACH RESUME/CV", the file's name and “Couldn't auto-read resume.”).
+   * "Resume/CV ✱", then "ATTACH RESUME/CV", the file's name and “Couldn't auto-read resume.”). One round a whole dropdown
+   * says more than its question: Paylocity's "Country United Kingdom" once it holds that.
    */
   function labelText(l, el) {
     const first = el.type === 'file' && l.contains(el) ? l.firstElementChild : null;
     const said = first && !first.contains(el) && l.children.length > 1 ? textOf(first) : '';
-    return said && documentsIn(said).length ? said : textOf(l) || drawnWords(l);
+    if (said && documentsIn(said).length) return said;
+    const round = l.contains(el) && !/^(checkbox|radio|select-one|select-multiple)$/.test(el.type);
+    return textOf(l, round ? heldBy(el) : undefined) || drawnWords(l);
   }
 
   /**
@@ -1188,7 +1195,8 @@
     // `required`, and the round buttons inside Workable's role="radio" boxes.)
     const says = (m) => m.required || m.getAttribute('aria-required') === 'true';
     if (members.some((m) => says(m) || (isAriaChoice(m) && [...m.querySelectorAll('input')].some(says)))) return true;
-    const hidden = field.kind === 'combo' || field.kind === 'combobox' ? standsFor(el) : null;
+    // BambooHR's too: the button has no star of its own, and the <label for> with one points at the <select> behind it.
+    const hidden = field.kind === 'combo' || field.kind === 'combobox' ? standsFor(el) || menuSelectOf(el) : null;
     if (hidden && says(hidden)) return true;
     if (closestAcross(el, '[aria-required="true"], .input-validation.required')) return true;
     const caption = widgetLabel(el);
@@ -1196,7 +1204,7 @@
     const group = closestAcross(el, 'fieldset, [role="radiogroup"], [role="group"], [role="list"]');
     // A radio's or checkbox's own label is an option ("A*"), not its question.
     const choice = field.kind === 'radio' || field.kind === 'checkboxes';
-    const labels = choice ? [] : [...labelsOf(el)];
+    const labels = choice ? [] : [...labelsOf(el), ...(hidden ? labelsOf(hidden) : [])];
     for (const owner of [el, group].filter(Boolean)) {
       for (const id of (owner.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)) {
         const l = byId(owner, id);
@@ -1301,6 +1309,24 @@
     return text && box.getAttribute('title') === text ? { box, text } : null;
   }
 
+  // What a box shows of what it holds, a chip to each: Paylocity's Skills ("Python", "Excel": CCK Strategies), react-select
+  // and Ant Design with several chosen, Workday's.
+  const HELD_CHIP =
+    '.react-tagsinput-tag, [class*="tagsinput-tag" i], [class*="tag-chip" i], [class*="chip-item" i], [class*="MuiChip-root"], [class*="multi-value" i], [class*="multiValue"], .ant-select-selection-item, [data-automation-id="selectedItem"]';
+
+  /**
+   * What stands in the words around a control and is its answer, not its question: a dropdown's choice, chips, the file an
+   * upload took. A question read after the fill is the one read before it.
+   */
+  function heldBy(el) {
+    const shown = shownValue(el);
+    const file = el.type === 'file';
+    return (n) =>
+      (!!shown && n === shown.box) ||
+      (n.matches(HELD_CHIP) && !n.contains(el)) ||
+      (file && !n.childElementCount && /^\S(?:.{0,150}\S)?\.(?:pdf|docx?|rtf|odt|txt|pages)$/i.test(textOf(n)));
+  }
+
   /** Column and/or row <th> headers for a control sitting inside a table cell (matrix grids, tabular HR forms). */
   function tableHeaders(el) {
     const td = closestAcross(el, 'td, th');
@@ -1392,6 +1418,7 @@
   function contextLabel(start, members, skipNode, max = 200) {
     // What a dropdown shows as its choice ("Italy") is its value, not its label.
     const shown = members.size === 1 ? shownValue(start) : null;
+    const held = members.size === 1 ? heldBy(start) : null;
     const memberLabels = memberLabelSet(members);
     const skip = (n) =>
       n === skipNode ||
@@ -1400,7 +1427,7 @@
       (n.localName === 'label' && n.control && members.has(n.control)) ||
       // TikTok's "Forgot password?" under the password box is a way out of it, not its name.
       (n.localName === 'a' && /^\s*forg[eo]t\b/i.test(n.textContent)) ||
-      (shown && n === shown.box);
+      (held && held(n));
     const body = bodyOf(start);
     let node = start;
     let boilerplate = '';
@@ -1877,6 +1904,7 @@
    */
   function uploadContext(el) {
     const me = new Set([el]);
+    const held = heldBy(el);
     const body = bodyOf(el);
     for (let node = el, i = 0; node && i < 12; i++) {
       const said = [];
@@ -1884,7 +1912,7 @@
         if (sib.matches(CONTROL_SELECTOR) || sib.querySelector(CONTROL_SELECTOR)) break;
         // A button says what it does ("Upload your CV" opening CharlieHR's CV reader), not what the upload is for.
         if (sib.matches('button, [role="button"]')) continue;
-        const t = cleanLabel(textOf(sib), 200);
+        const t = held(sib) ? '' : cleanLabel(textOf(sib, held), 200);
         if (t) said.unshift(t);
       }
       const t = said.join(' ');
@@ -2491,12 +2519,16 @@
   }
 
   /**
-   * The hidden <select> a form's menu button sets (BambooHR's "Country United States" button, aria-haspopup="true",
-   * whose menu of role="menuitem" rows is only made when it opens): the button's widget holds it and nothing else
+   * The hidden <select> a form's menu button sets (BambooHR's "Country United States" button, aria-haspopup="true" and
+   * since then "listbox", whose menu of role="menuitem" rows is only made when it opens): the button's widget holds it and nothing else
    * a person fills. It carries the <label for> and the chosen id, but no option text. Null for any other button.
    */
   function menuSelectOf(el) {
-    if (!/^(true|menu)$/.test(popupOf(el)) || !el.matches('button, [role="button"]') || !closestAcross(el, 'form'))
+    if (
+      !/^(true|menu|listbox)$/.test(popupOf(el)) ||
+      !el.matches('button, [role="button"]') ||
+      !closestAcross(el, 'form')
+    )
       return null;
     for (let a = parentOf(el), i = 0; a && i < 4; a = parentOf(a), i++) {
       const others = within(a, `${COUNTED_SELECTOR}, [aria-haspopup]`).some(
