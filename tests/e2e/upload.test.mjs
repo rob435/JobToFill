@@ -31,6 +31,45 @@ test('a CV parse that wipes the form afterwards does not lose the answers', asyn
   await page.close();
 });
 
+test('a CV called “Resume.pdf” or “CV.pdf” goes in, though the box’s own label says “Resume/CV”, and goes in once', async () => {
+  // Every box that asks for a “Resume” was taken to show it already: nothing went in at Greenhouse, Lever, Breezy, JazzHR…
+  const id = await h.bg(async () => (await globalThis.JTF.store.getActive()).profile.id);
+  const save = (name) =>
+    h.bg(
+      ([pid, dataUrl, cv]) =>
+        globalThis.JTF.store.setDoc(pid, 'resume', { name: cv, type: 'application/pdf', size: 60, dataUrl }),
+      [id, RESUME_PDF, name],
+    );
+  const held = (page) =>
+    page.$$eval('input[type="file"]', (els) => els.flatMap((el) => Array.from(el.files, (f) => f.name)));
+  try {
+    for (const [name, file] of [
+      ['Resume.pdf', 'greenhouse.html'],
+      ['Résumé.pdf', 'lever.html'],
+      ['CV.pdf', 'greenhouse.html'],
+      ['CV.pdf', 'recruitee.html'],
+    ]) {
+      await save(name);
+      const page = await h.open(file);
+      assert.equal((await h.fill(page)).docs['file.resume'], 'filled', `${name} on ${file}`);
+      assert.deepEqual(await held(page), [name], `${name} on ${file}`);
+      await page.close();
+    }
+    // Teamtailor lists what it took and empties the box: that is this file, and is not sent again.
+    const page = await h.open('teamtailor.html');
+    await h.fill(page);
+    await page.$eval('input[type="file"]', (el) => {
+      el.insertAdjacentHTML('afterend', '<ul><li>CV.pdf</li></ul>');
+      el.value = '';
+    });
+    assert.equal((await h.fill(page)).docs['file.resume'], 'skipped');
+    assert.deepEqual(await held(page), []);
+    await page.close();
+  } finally {
+    await save('ada_cv.pdf');
+  }
+});
+
 test('a CV read seconds after the fill is over empties the boxes, and they are filled again', async () => {
   const page = await h.open('late-parser.html?late=3000');
   await h.fill(page);

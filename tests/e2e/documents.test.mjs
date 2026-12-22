@@ -513,6 +513,8 @@ test('a form that says nothing, opened from a list of programmes in the applicat
   assert.match((cv && cv.why) || '', /^this page doesn’t say whether it is the application/);
   const card = await says(form, /^Checked the page\..*doesn’t say whether it is still that one/s);
   assert.deepEqual(card.actions, ['Use the tailored CV here', 'Attach my usual CV']);
+  // Apply for me stops there, and says why it is left just as the check does.
+  assert.equal((await autopilot(form)).left[0].why, cv.why);
   // It is that application after all, and is not asked about again.
   assert.deepEqual(filled.actions[0], { id: 'here', label: 'Use the tailored CV here' });
   await h.handler('jtf:card', form, { press: 'here' });

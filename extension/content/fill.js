@@ -3221,6 +3221,24 @@
     return out;
   }
 
+  // What an upload's own label says as well: a CV called "CV.pdf" isn't in a box for being asked for by "Resume/CV".
+  const DOC_WORDS =
+    /^(?:(?:my|the|new|final|cv|resume|curriculum|vitae|vita|lebenslauf|cover|letter|motivation|anschreiben|lettre|transcripts?|documents?|application|portfolio|file|upload|\d{1,2})(?: |$))+$/;
+
+  /**
+   * Does part of a page show this document: by its name without the ending, as some list it, or, where the name is one
+   * any label has in it (or `whole`), as a file ("CV.pdf", "cv_1.pdf")?
+   */
+  function showsFile(root, name, whole = false) {
+    const [, stem, ext] = /^(.*?)(\.[a-z0-9]+)?$/is.exec(String(name || ''));
+    const plain = JTF.util.normalize(stem);
+    if (!plain) return false;
+    if (!whole && !DOC_WORDS.test(plain)) return JTF.util.normalize(root.textContent || '').includes(plain);
+    const words = plain.replace(/ /g, '[^a-z0-9]+');
+    const own = new RegExp(`(?<![\\w-])${words}\\)?(?:[ _(-]*\\d+\\)?)*\\${ext || '.'}(?!\\w)`, 'i');
+    return fileTexts(root).some((t) => own.test(t.normalize('NFKD').replace(/\p{M}/gu, '')));
+  }
+
   /**
    * The files an upload on the page lists as taken, of those `names`: [{ name, button, root }], `button` the file's own
    * Remove. The nearest file to it is its own: with two about ("ada_cv.pdf, transcript.pdf · Clear") it is neither's.
@@ -3682,14 +3700,9 @@
     const others = (a) =>
       Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some((c) => c !== el);
     for (let i = 0; box && i < 5 && box !== body && !(i > 2 && others(box)); i++) {
+      const at = box;
       const text = JTF.util.normalize(box.textContent || '');
-      if (
-        (names || []).some((n) => {
-          const stem = JTF.util.normalize(String(n || '').replace(/\.[a-z0-9]+$/i, ''));
-          return !!stem && text.includes(stem);
-        }) ||
-        /\b(uploaded|uploading|attached|file selected)\b/.test(text)
-      )
+      if ((names || []).some((n) => showsFile(at, n)) || /\b(uploaded|uploading|attached|file selected)\b/.test(text))
         return true;
       box = dom().parentOf(box);
     }
@@ -4349,6 +4362,8 @@
     timesSent,
     attachVia,
     takenFiles,
+    fileTexts,
+    showsFile,
     takeOut,
     fileShowsUploaded,
     closeDialogs,

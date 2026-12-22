@@ -26,7 +26,7 @@ const YOURS = new Set([
 ]);
 // A message that only says a box must hold something: old news once it does.
 const ONLY_REQUIRED =
-  /^(error:?\s*)?(this (field|question) is )?(required|mandatory)\b.{0,20}$|^please (fill in|complete|answer) this (field|question)\.?$/i;
+  /^(error:?\s*)?(this (field|question) is )?(required|mandatory)\b.{0,20}$|^please (fill in|complete|answer) this (field|question)\.?$|^(this field )?can(not|’t|'t) be (blank|empty)\.?$/i;
 
 /** Does a run's item (or a line of what it left, cut with …) ask what this row asks, its section first or not? */
 function asks(question, row) {
