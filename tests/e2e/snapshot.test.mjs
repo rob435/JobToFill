@@ -320,6 +320,29 @@ test('equal-opportunity answers a page hides or greys out are in neither the cop
   await Promise.all([view.close(), page.close()]);
 });
 
+test('a page whose questions can’t be read still gives none of its choices away', async () => {
+  const page = await h.open('kept-answers.html');
+  await h.fill(page);
+  await h.bg(
+    (tabId) =>
+      globalThis.JTF.api.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          globalThis.JTF.matcher.plan = () => {
+            throw new Error('unreadable');
+          };
+        },
+      }),
+    await h.tabId(page),
+  );
+  const html = await snapshot(page);
+  const view = await open(html, 'kept-answers.html');
+  assert.equal((await trace(view)).frames[0].problem, 'unreadable');
+  assert.equal(await view.$$eval('[selected], [checked]', (all) => all.length), 0);
+  assert.doesNotMatch(html, /protected veteran|have a disability|Bisexual/i);
+  await Promise.all([view.close(), page.close()]);
+});
+
 test('what is typed in an editor’s own frame stays out', async () => {
   const page = await h.open('editor-frames.html?snapshot');
   await h.fill(page);

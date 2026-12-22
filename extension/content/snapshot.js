@@ -267,8 +267,8 @@
     if (ctx.hide && !root && !el.matches(CONTROLISH) && !el.querySelector(CONTROLISH) && !/\S/.test(el.textContent))
       return;
     const saved = [ctx.hide, ctx.blank];
-    if (ctx.withheld.state.has(el)) ctx.hide = true;
-    if (ctx.withheld.blank.has(el)) ctx.hide = ctx.blank = true;
+    if (ctx.withheld.state.has(el) || (ctx.unread && el.matches(A_CHOICE))) ctx.hide = true;
+    if (ctx.withheld.blank.has(el) || (ctx.unread && el.matches(A_DROPDOWN))) ctx.hide = ctx.blank = true;
     try {
       const attrs = attributes(el, ctx);
       let children = name === 'template' && el.content ? el.content.childNodes : el.childNodes;
@@ -330,6 +330,11 @@
     while (a && !nodes.every((n) => a.contains(n))) a = a.parentElement;
     return a;
   }
+
+  // On a page whose questions couldn't be read, any of these may hold a private answer.
+  const A_CHOICE =
+    'select, input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], [role="switch"]';
+  const A_DROPDOWN = '[role="combobox"], [aria-haspopup]';
 
   /** Is the answer to a question of this type personal even as a picked option (see PRIVATE_CHOICE)? */
   const isPrivate = (type) => !!type && PRIVATE_CHOICE.test(type);
@@ -498,7 +503,7 @@
     const options = desc.options ? desc.options.map((o) => r.text(U.cleanLabel(o.text, 200))) : null;
     return {
       kind: field.kind,
-      question: r.text(U.cleanLabel(questionOf(field, res && res.type), 300)),
+      question: r.text(U.cleanLabel(res ? questionOf(field, res.type) : withoutAnswer(field), 300)),
       section: r.text(U.cleanLabel(s.section || '', 120)),
       type: (res && res.type) || null,
       index: (res && res.index) || 0,
@@ -534,7 +539,8 @@
    * The redacted copy of `doc`, as HTML from <html> to </html>, with a <meta charset>, the CSP above and a <base>
    * pointing at the page (so its style sheets load when the file is opened) at the top of its <head>.
    * opts: { profile, files: [{ which, name }] } — what to redact; fields/results from a scan (else none withheld), and
-   * others/otherResults: the choices it keeps that are no fields.
+   * others/otherResults: the choices it keeps that are no fields. `unread`: the scan failed, so no choice says what is
+   * picked.
    */
   function serialize(doc, opts) {
     const r = opts.redact || JTF.redact.redactor(opts.profile, { files: opts.files });
@@ -547,6 +553,7 @@
       blank: false,
       headDone: false,
       withheld: withheldBy(doc, opts),
+      unread: !!opts.unread,
       headStart: '',
     };
     ctx.headStart =
@@ -590,7 +597,7 @@
       url: r.text(cleanUrl(href)),
       host: (view.location && view.location.hostname) || '',
       title: r.text(U.cleanLabel(doc.title || '', 300)),
-      html: serialize(doc, { redact: r, fields, results, others, otherResults }),
+      html: serialize(doc, { redact: r, fields, results, others, otherResults, unread: !!scanError }),
       fields: fields.map((f, i) => fieldInfo(f, results[i], r)),
       fillTrace: trace.map((t) =>
         Object.assign({}, t, {
