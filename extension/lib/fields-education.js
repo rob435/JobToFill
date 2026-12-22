@@ -143,6 +143,15 @@
   }
 
   /**
+   * The country (ISO code) an entry's university is in: its location's, else, with none written, where you live (a
+   * university's name is no guide: "Durham University" reads as North Carolina's Durham).
+   */
+  function universityIn(e, p) {
+    const home = U.isBlank(e.location) ? JTF.geo.findCountry(p.address && p.address.country) : null;
+    return home ? home[0] : (entryCountry(e, p) || {}).iso2;
+  }
+
+  /**
    * The class a UK or Irish university gives for your average mark, where those universities award classes by the
    * mark: 70% or more a First, 60–69% a 2:1, 50–59% a 2:2, 40–49% a Third; a UK master's 70% a Distinction, 60% a
    * Merit, 50% a Pass. The entry's country comes from its location, else (with none written) from where you live.
@@ -152,10 +161,7 @@
   function markClass(e, p) {
     const n = e && entryMark(e);
     if (n == null || !p) return null;
-    // With no location written, where you live (a university's name is no guide: "Durham University" reads as North
-    // Carolina's Durham).
-    const home = U.isBlank(e.location) ? JTF.geo.findCountry(p.address && p.address.country) : null;
-    const iso2 = home ? home[0] : (entryCountry(e, p) || {}).iso2;
+    const iso2 = universityIn(e, p);
     if (iso2 !== 'GB' && iso2 !== 'IE') return null;
     const levels = entryLevels(e);
     if (levels.includes('doctorate') || levels.includes('highschool')) return null;
@@ -175,8 +181,9 @@
     return classVal(text);
   }
 
-  // "GPA (out of 4.0)", "Cumulative GPA", "Grade point average": a number, never "2:1".
-  const NUMERIC_GPA = /\b(4 0|4 point|5 0|10 0|out of|scale|grade point|cumulative|cgpa|numeric|decimal)\b/;
+  // "GPA (out of 4.0)", "Grade point average": a number, never "2:1". "What is your cumulative undergraduate GPA?" (Xantium)
+  // is the same question as "What is your undergraduate GPA?" (PDT).
+  const NUMERIC_GPA = /\b(4 0|4 point|5 0|10 0|out of|scale|grade point|cgpa|numeric|decimal)\b/;
   // "If your school/university uses a GPA system, enter your GPA on a 0- 4.0 scale. Otherwise, provide your overall
   // result in your school/university's grading system" (Shell's Workday): a result in your own grading system is
   // welcome too, whatever scale the GPA is on.
@@ -245,7 +252,8 @@
       const v = gpaVal(e.gpa);
       return numeric && v && v.kind === 'class' ? null : v;
     }
-    return numeric || gpaOnly ? null : classFor(e, ctx, p);
+    // A plain box headed "GPA" takes the class as you write it, whichever of the two the profile has it under.
+    return numeric || (gpaOnly && !LONG_TEXT.includes(ctx.kind)) ? null : classFor(e, ctx, p);
   }
 
   /**
@@ -679,6 +687,9 @@
     return SUBJECTS.filter((row) => row.keys.some((k) => t.includes(' ' + k + ' ')));
   }
 
+  /** Does a list name subjects ("Economics", "Non-Economics degree"), two of its options or more? */
+  const listsSubjects = (options) => (options || []).filter((o) => subjectsNamed(o.text || '').length).length > 1;
+
   /**
    * Appian's "Are you currently pursuing a Major in one of the following disciplines: Computer Science or Computer
    * Engineering": Yes when your subject is one of them, else No.
@@ -813,52 +824,73 @@
     const course = activeCourse(p, ctx);
     if (!course) return null;
     if (!/\baccredited\b/.test(ctx.question)) return val('Yes');
-    return ['Yes', 'No'].includes(course.accredited) ? val(course.accredited) : null;
+    const accredited = accreditedCourse(course, p);
+    return accredited ? val(accredited) : null;
   }
+
+  /**
+   * Is a course an accredited one: 'Yes' or 'No' as the profile says, 'Yes' at a university in the UK or Ireland, where
+   * only a recognised body gives degrees (Hasbro's "…enrolled in an accredited undergraduate or graduate degree program?"
+   * for UCL), else ''.
+   */
+  const accreditedCourse = (e, p) =>
+    ['Yes', 'No'].includes(e.accredited) ? e.accredited : /^(GB|IE)$/.test(universityIn(e, p) || '') ? 'Yes' : '';
 
   // One question asks for enrolment, course, school and the expected graduation month all together.
   function enrolmentSummary(p, ctx) {
     const e = activeCourse(p, ctx);
     const end = e && U.parseDate(e.endDate);
-    if (!e?.school || !end?.month || (/\baccredited\b/.test(ctx.question) && e.accredited !== 'Yes')) return null;
+    if (!e?.school || !end?.month || (/\baccredited\b/.test(ctx.question) && accreditedCourse(e, p) !== 'Yes'))
+      return null;
     const program = [e.degree, e.field].filter(Boolean).join(' in ');
     const month = U.monthName(end.month).replace(/^./, (c) => c.toUpperCase());
     return val(`Yes. ${program} at ${e.school}, expected graduation in ${month} ${end.year}.`, { canonical: null });
   }
 
-  // A joint location question requires the current course and home to agree.
+  // A joint location question requires the current course and home to agree. A list without your region has its "Other"
+  // (Optiver's [Europe (EU) | Other] for London, which isn't in the EU).
   function studyRegion(p, ctx) {
     const e = activeCourse(p, ctx);
     const country = e && entryCountry(e, p);
     // Optiver's "Where are you currently studying? Please select a region below." asks nothing of where you live.
+    if (country) country.fallback = ['Other', 'Rest of the world', 'International', 'Outside the US'];
     if (!/\b(situated|living|based) and studying\b/.test(ctx.question || '')) return country || null;
     const home = JTF.geo.findCountry(p.address?.country);
     return home && country?.iso2 === home[0] ? country : null;
   }
 
-  // A current enrolment by itself says nothing about returning after a placement. A course finishing
-  // before the earliest available internship start cannot continue through that internship.
+  /**
+   * The months ([first, last], counted from year 0) an internship runs: those of the summer its title or the question
+   * names ("Summer 2027"), three from the date you can start when that is the year it names or it names none, else
+   * anywhere in the year it names. Null for "Internship 2026/2027", or with nothing to go by.
+   */
+  function internshipMonths(p, ctx) {
+    const said = `${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`;
+    const years = [...new Set(said.match(/\b20\d\d\b/g))].map(Number);
+    const start = U.parseDate(p.job?.startDate);
+    if (years.length > 1) return null;
+    if (start?.month && (!years.length || years[0] === start.year)) {
+      const from = start.year * 12 + start.month - 1;
+      return [from, from + 2];
+    }
+    return years.length ? [years[0] * 12 + (/\bsummer\b/.test(said) ? 5 : 0), years[0] * 12 + 11] : null;
+  }
+
+  /**
+   * "Will you return to the programme after the internship?" (Cloudflare, Hasbro), from the dates: No when your degree ends
+   * before it or during it, Yes when it ends well after (a term or more), else yours to say. A degree after this one,
+   * listed or only considered, makes the No yours too.
+   */
   function returnToStudy(p, ctx) {
     const e = activeCourse(p, ctx);
     const end = e && U.parseDate(e.endDate);
-    const start = U.parseDate(p.job?.startDate);
-    const title = U.normalize(ctx.pageTitle || '');
-    const years = [...new Set(title.match(/\b20\d\d\b/g))];
-    if (
-      !end?.month ||
-      !start?.month ||
-      years.length !== 1 ||
-      +years[0] !== start.year ||
-      !/\bintern(ship)?s?\b/.test(title) ||
-      degreeCourses(p, ctx).some((c) => c.start > c.nowM) ||
-      p.job?.furtherEducation !== 'No'
-    )
-      return null;
-    if (end.year < start.year || (end.year === start.year && end.month < start.month)) return val('No');
-    // Finishing and starting in the same month requires both exact days.
-    if (end.year === start.year && end.month === start.month && end.day && start.day && end.day < start.day)
-      return val('No');
-    return null;
+    const months = internshipMonths(p, ctx);
+    if (!end?.month || !months) return null;
+    const last = end.year * 12 + end.month - 1;
+    if (last >= months[1] + 4) return val('Yes');
+    const more =
+      degreeCourses(p, ctx).some((c) => c.start > c.nowM) || /^(Consider|Commit)/.test(p.job?.furtherEducation);
+    return last <= (months[1] - months[0] > 2 ? months[0] : months[1]) && !more ? val('No') : null;
   }
 
   function furtherEducation(p) {
@@ -1110,6 +1142,10 @@
   const inSociety = (e) => SOCIETY.test(U.normalize(e.company)) && SOCIETY_ROLE.test(U.normalize(e.title));
   // "Current or most recent employer", "Who is your current or previous employer?".
   const EMPLOYER_ASKED = /\bemployers?\b|\bemployed\b/;
+  // Five Rings' "…the employer or organization of your most recent working experience." with "This can include experiences with
+  // extracurricular or academic organizations." under it: a society counts.
+  const SOCIETIES_COUNT =
+    /\b(includ(e|es|ing)|count)\b.{0,60}\b(extra ?curricular|societ(y|ies)|clubs?|volunt\w+|student (groups?|organi[sz]ations?))\b/;
 
   /**
    * The job you have, else your latest. Asked for an employer (`ctx.employed`: this form does somewhere, so its box for
@@ -1117,7 +1153,8 @@
    */
   function currentJob(p, ctx = {}) {
     const all = p.experience || [];
-    const list = ctx.employed || EMPLOYER_ASKED.test(ctx.question || '') ? all.filter((e) => !inSociety(e)) : all;
+    const work = ctx.employed || EMPLOYER_ASKED.test(ctx.question || '');
+    const list = work && !P.societiesCount(ctx.help) ? all.filter((e) => !inSociety(e)) : all;
     return list.find((e) => e.current) || list[0] || null;
   }
 
@@ -1422,22 +1459,42 @@
   function leftEmpty(type, p, ctx) {
     const q = (ctx && ctx.question) || '';
     if (type === 'edu.equivalent') return qualsOf(q).some((x) => heldQuals(p).includes(x));
+    // Menzies' "Please list subjects and grades" under its GCSE question, for a profile that gives none: asked on its own
+    // the AI would list the A-levels.
+    if (type === 'edu.resultsList') return qualsOf(ctx?.about || '').length > 0;
     // A school name cannot establish accreditation and a model cannot make plans for the applicant.
     if (type === 'edu.returnToStudy' || type === 'edu.furtherEducation') return true;
     // DV Trading's "If applicable, which US state do you reside in?" for someone in London: never the AI's to pick one.
-    if (type === 'address.state' && P.US_STATE_ASKED.test(q)) {
+    if (type === 'address.state' && (P.US_STATE_ASKED.test(q) || P.usStates(ctx || {}))) {
       const home = JTF.geo.findCountry(p.address && p.address.country);
       return !!home && home[0] !== 'US';
     }
     if ((type === 'edu.enrolled' || type === 'edu.enrolmentSummary') && /\baccredited\b/.test(q)) return true;
     // One nationality and a list of countries for another: nothing to pick.
-    if (type === 'personal.dualNationality' && !U.isBlank(p.personal && p.personal.nationality)) return true;
+    // A right to work in the US without being a citizen (FT Partners' list of visas): which one isn't in the profile.
+    if (
+      /^(personal\.dualNationality|job\.(statusHeld|visaConditions))$/.test(type) &&
+      !U.isBlank(p.personal && p.personal.nationality)
+    )
+      return true;
+    // None of their dates fits yours, or it isn't clear that it does: never the AI's "January intake" (Menzies).
+    if (/^job\.(intake|internshipDates)$/.test(type)) return !U.isBlank(p.job && p.job.startDate);
+    // Which of their jobs you want, where the page's own title doesn't say (Ensis' "Careers"): the AI said "Yes."
+    if (type === 'job.applyingFor') return true;
+    // Another name you go by, for a box that asks for one; an address the box won't take (SMBC's ".edu").
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
+    if (type === 'email.school') return !U.isBlank(p.contact && p.contact.schoolEmail);
     // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
     if (type === 'job.referrer' && /^(if\b|referred by\b|who referred you\b)/.test(q) && P.referred(p) === false)
       return true;
     if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
       return !U.isBlank(p.job && p.job.over18);
+    // A job in London and New York, for someone who may work in one of them: no one answer, and yours to say for which.
+    if (/^job\.(authorized|sponsorship)$/.test(type)) return !!P.placesDiffer(p, ctx || {});
+    // "-" for where you heard of the job leaves it for you.
+    if (type === 'job.referralSource') return /^\s*[-–—]+\s*$/.test(p.job.referralSource || '');
+    // Akuna's "If you have upcoming deadlines, please indicate which company…" when you have none.
+    if (type === 'job.otherOffers' || type === 'job.nonCompete') return P.nothingToList(p.job[type.slice(4)], ctx);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
     if (type === 'edu.testScores' || type === 'name.legalIfDifferent') return true;
     if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;
@@ -1484,6 +1541,19 @@
     const list =
       nth < 0 ? null : type === 'edu.gpa' ? gradeList(e.gpa) : U.isBlank(e.field) ? null : subjectList(e.field);
     return !!list && nth >= list.length;
+  }
+
+  /**
+   * Why a box leftEmpty() leaves is yours, where there is something particular to say (background.js LEFT_WHY puts the
+   * code into words): 'places' for a job in countries your answer differs between, 'edu' for an address that must end
+   * so, 'legal' for another name you go by. '' for the usual reasons.
+   */
+  function leftWhy(type, p, ctx) {
+    if (type === 'email.school') return 'edu';
+    if (type === 'job.intake') return 'dates';
+    if (type === 'job.applyingFor') return 'role';
+    if (type === 'name.preferred') return 'legal';
+    return /^job\.(authorized|sponsorship)$/.test(type) && P.placesDiffer(p, ctx || {}) ? 'places' : '';
   }
 
   /**
@@ -1604,7 +1674,9 @@
         )
           return null;
         if (kind === 'date') {
-          if (key === 'endDate' && e.current) return null;
+          // D.A. Davidson's required "Employment End Date (MM/YYYY)" of a job you still have, in a text box: "Present".
+          if (key === 'endDate' && e.current)
+            return list === 'experience' && ctx.required && ctx.kind === 'text' && !ctx.part ? val('Present') : null;
           // D.A. Davidson asks for “Present” in place of a future end date, explicitly for an ongoing course.
           if (
             list === 'education' &&
@@ -1793,7 +1865,7 @@
           .join('');
         return acronym.length >= 3 ? [school, acronym] : [school];
       });
-    const member = startedRoles(p, ctx).some((e) => {
+    const mine = startedRoles(p, ctx).filter((e) => {
       const title = U.normalize(e.title);
       const organisation = U.normalize(e.company);
       const { end, nowM } = jobPeriod(e, ctx.today);
@@ -1805,7 +1877,11 @@
         schools.some((school) => (' ' + organisation + ' ').includes(' ' + school + ' '))
       );
     });
-    return member ? val('Yes') : null;
+    if (!mine.length) return null;
+    // William Blair's "Do you belong to any university student societies…? If yes, which one(s)?" in one box.
+    return val(
+      LONG_TEXT.includes(ctx.kind) ? `Yes: ${mine.map((e) => `${e.company} (${e.title})`).join('; ')}` : 'Yes',
+    );
   }
 
   // What each type of field is filled with.
@@ -1890,13 +1966,26 @@
     'edu.furtherEducation': { label: 'Further education plans', get: furtherEducation },
     'edu.satScore': testScore('SAT'),
     'edu.actScore': testScore('ACT'),
+    // "N/A" where the form says to write it (Lincoln, Weiss), and "None" of its list, for someone who went to school
+    // outside the US: a score an American hasn't put in the profile may still be one he has.
     'edu.testScores': {
       label: 'SAT / ACT scores',
       derived: true,
-      get(p) {
+      get(p, ctx) {
         const given = ['SAT', 'ACT'].map((exam) => [exam, String(p.job?.[exam.toLowerCase() + 'Score'] || '').trim()]);
-        const taken = given.filter(([, score]) => /\d/.test(score)).map(([exam, score]) => `${exam}: ${score}`);
-        return val(taken.join(', ') || (given.some(([, score]) => score) ? 'Did not take' : ''));
+        const taken = given.filter(([, score]) => /\d/.test(score));
+        const told = given.some(([, score]) => score);
+        const schools = schoolEntries(p).map((e) => entryCountry(e, p)?.iso2);
+        const never = !taken.length && (told || (schools.length > 0 && schools.every((c) => c && c !== 'US')));
+        if (CHOICE.includes(ctx.kind)) {
+          if (taken.length) return val(taken.map(([exam]) => exam).join(', '));
+          return never ? val('None', { candidates: ['None', 'None of the above', 'Not applicable', 'N/A'] }) : null;
+        }
+        const na = !taken.length && P.saysNa(ctx) && (never || /\bnot reporting\b/.test(ctx.help || ''));
+        if (na) return val('N/A', { otherwise: true, canonical: null });
+        // The parts of a test, and "a test not listed above": the profile has only the totals of these two.
+        if (/^if you\b|\b(math\w*|quantitative|reading|verbal|writing)\b/.test(ctx.question || '')) return null;
+        return val(taken.map((x) => x.join(': ')).join(', ') || (told ? 'Did not take' : ''));
       },
     },
     'edu.studyStatus': { label: 'Higher education status', get: studyStatus, derived: true },
@@ -1965,8 +2054,11 @@
     gradeHeld,
     jobPeriod,
     leftEmpty,
+    leftWhy,
     levelsOf,
+    listsSubjects,
     qualsOf,
+    societiesCount: (help) => SOCIETIES_COUNT.test(help || ''),
     subjectsNamed,
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

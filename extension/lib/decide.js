@@ -32,9 +32,9 @@
     /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
-  // Sanctions declarations and interview slots too: left for you when your profile can't tell.
+  // Sanctions declarations, interview slots and the day an internship ends too: left for you when your profile can't tell.
   const NOT_FOR_AI =
-    /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary$|compliance\.sanctions$|job\.availability$)/;
+    /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary$|compliance\.sanctions$|job\.availability$|job\.internshipEnd$)/;
   // Boxes the AI never writes in.
   const NO_AI_KINDS = new Set(['file', 'password', 'email', 'tel', 'url']);
   // Local work-history notes never become model input, including as the answer before another question.
@@ -54,17 +54,34 @@
   // please specify below", "If you selected 'A friend or relative', please put their full name below".
   const IF_YES =
     /^if (yes|so)\b|^if (you (have )?(answered|selected|said|chose|chosen|ticked|checked)|your answer (is|was)) yes\b/;
-  const IF_NO = /^if (no|not)\b(?! (listed|shown|in the list))/;
+  const IF_NO =
+    /^if (no|not)\b(?! (listed|shown|in the list))|^if (you (have )?(answered|selected|said|chose|chosen|ticked|checked)|your answer (is|was)) no\b/;
   // MS Forms' "Other answer" box (Pharus) is one too.
   const IF_OTHER =
-    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b|^other( please (specify|state|explain|describe))?$|^other (answer|response)$/;
+    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^other( please (specify|state|explain|describe))?$|^other (answer|response)$/;
+  const UNLISTED = /^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b/;
   // Warburg Pincus' "If 'Campus Student Group or Club', please select the organization(s) where you heard of…" too.
+  // All Options' "If you selected 'Campus Event' or 'Student Organization', please specify which one." either of them.
   const IF_PICKED =
-    /^if (you (?:have )?(?:selected|chose|chosen|answered|picked|ticked) )?['"‘“]([^'"’”]{2,80})['"’”]/i;
+    /^if (?:you (?:have )?(?:selected|chose|chosen|answered|picked|ticked) )?((?:(?: or |, ?)?['"‘“][^'"’”]{2,80}['"’”])+)/i;
+  // "If applicable, please enter employee or client name." after a list it speaks of.
+  const IF_APPLIES = /^if (applicable|relevant)\b/;
+  // "Not Related", "Not right now!" and "Prefer not to say" too: none of them is the yes a follow-up asks after.
   const SAID_NO =
-    /^(no|none|n a|not applicable|never|i (do|did|have|am|was) not|i (don t|didn t|haven t|m not|wasn t))\b/;
+    /^(no|none|n a|not|never|i (do|did|have|am|was) not|i (don t|didn t|haven t|m not|wasn t)|(i )?prefer not|(i )?(decline|(d|would) (rather|prefer) not))\b/;
   // Lists, whose answer the page shows as the option picked.
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
+  const LISTS = new Set(['select', 'radio', 'combo', 'combobox']);
+
+  /** Is a notice addressed to the applicants of a place you don't live in ("MASSACHUSETTS APPLICANTS ONLY: …")? */
+  function forOthers(desc, profile) {
+    const m = U.normalize(M().questionText(desc)).match(
+      /^(?:(?:for|note to) )?(?:(\w+(?: \w+){0,3}) (?:applicants|candidates|residents)(?: only)?|(?:applicants|candidates|residents) (?:in|from|of) (\w+(?: \w+){0,3}) only)\b/,
+    );
+    const places = m ? JTF.geo.placesNamed(m[1] || m[2]) : [];
+    const home = places.length ? JTF.geo.whereIs(profile.address || {}) : null;
+    return !!home && places.every((pl) => JTF.geo.within(pl, home) === false);
+  }
 
   /**
    * A field's life through a fill, spelt out: what the rules' turn can leave it as, and what each allows next.
@@ -127,6 +144,32 @@
   const ASKING =
     /^(why|how|what|which|when|where|who|whose|describe|tell (us|me)|explain|share|outline|summari[sz]e|walk us through|give (us )?an example|please (describe|explain|tell|share|outline|summari[sz]e|elaborate|provide|give|list|state|specify|indicate)|in (no more than |under |fewer than |less than )?\d+ words|(do|does|did|are|is|have|has|were|was|would|will|can|could) you)\b/;
   const LENGTH = /\b\d{1,4} ?(words?|characters?|chars?)\b|\bword (limit|count)\b/;
+
+  // What a CV says something of, or an opinion the AI can put into words: its to answer in the shortest box
+  // ("Clubs/Organizations", "Relevant coursework", "Subject" of a message).
+  const TELLS =
+    /\b(skills?|technolog\w*|tools?|software|frameworks?|languages?|course ?work|courses?|modules?|classes|subjects?|thesis|dissertation|research|projects?|portfolio|publications?|papers?|awards?|honou?rs?|prizes?|scholarships?|achiev\w*|accompl\w*|certificat\w*|qualifications?|clubs?|societ(y|ies)|groups?|organi[sz]ations?|activit(y|ies)|memberships?|volunteer\w*|leadership|sports?|hobb(y|ies)|interest\w*|passions?|strengths?|weakness\w*|goals?|aspirations?|ambitions?|motivat\w*|experience\w*|expertise|speciali[sz]\w*|background|summary|headline|bio|profile|statement|pitch|message|comments?|notes?|questions?|description|responsibilit\w*|duties|reasons?|details?|information|anything|something|career|work|roles?|positions?|titles?|industr(y|ies)|sectors?|areas?|topics?|themes?|opinions?|views?|thoughts?|ideas?|approach|vision|values|understanding|philosophy|proud\w*|expectations?|plans?|levels?|proficien\w*|answers?|response)\b/;
+
+  // The private kinds of fact a person can let the AI answer (settings.aiSensitive): then "National Insurance number" is its.
+  const PRIVATE_FACT =
+    /\b(number|no|status|gender|sex|race|ethnic\w*|religio\w*|belief|orientation|disabilit\w*|veteran|birth|age)\b/;
+
+  /**
+   * Is an optional one-line box asking for a fact on its own that nothing you gave holds? RBC's "Address Line 3", the
+   * "Division / Dept." of a job (Corient), "What’s your Myers-Briggs (MBTI) type?" (Dedalus Labs), "Who have you spoken
+   * with at Tidal?", "Other university attended, degree studied, and grade achieved (if applicable)" (Acturis). The
+   * rules know what the profile holds of such things, so it is only yours to tell, and left as it is: the AI said "Yes."
+   */
+  function yoursToTell(desc, r, q) {
+    if (desc.kind !== 'text' || desc.required || (r && (r.type || r.follows != null))) return false;
+    if (/^(with )?whom?\b/.test(q)) return !/\bwhy\b/.test(q);
+    const bare = q
+      .replace(/^(what (is|s|are|was) |please )?((enter|provide|state|give|confirm) )?(your |the |an? )?/, '')
+      .replace(/ if applicable$/, '');
+    const entry = /\b(university|school|college|employer|company)\b.*\b(degree|grade|job)\b/.test(bare);
+    if (/^(if|or|and)\b/.test(q) || ASKING.test(bare) || (TELLS.test(bare) && !entry)) return false;
+    return bare.split(' ').length <= (/ if applicable$/.test(q) ? 12 : 6);
+  }
 
   /** Does a field's question (its words as the page shows them) ask something answered in your own words? */
   function asks(question) {
@@ -258,6 +301,8 @@
     )
       return { action: 'leave' };
     if (def && def.file) return { action: F().uploadApplies(r.type, profile, ctx.question) ? 'upload' : 'skip' };
+    // Aprio's "MARYLAND APPLICANTS ONLY: Under Maryland law…" is for people who live there.
+    if (def && def.consent && forOthers(desc, profile)) return { action: 'leave', why: 'elsewhere' };
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     if (def?.consent) {
       const options = (desc.options || []).filter((o) => !o.disabled);
@@ -278,7 +323,7 @@
         return { action: 'leave' };
     }
     // An opt-in is yours to decide.
-    if (def && def.leave) return { action: 'leave' };
+    if (def && def.leave) return { action: 'leave', ...(def.why ? { why: def.why } : {}) };
     if (r.unusedJob && r.entry && r.index >= (profile.experience || []).length)
       return { action: 'fill', value: F().val(r.unusedJob, { otherwise: true, canonical: null }) };
     // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.
@@ -291,6 +336,9 @@
       /[a-z]/i.test(F().resolve(r.type, profile, ctx)?.text || '')
     )
       return { action: 'leave' };
+    // A follow-up to an answer you didn't give, or haven't yet, isn't asked of you.
+    if (r.type !== 'na' && r.follows != null && opts.followed != null && conditionFails(desc, r, opts.followed))
+      return { action: 'skip' };
     // "If yes, please specify your citizenship": plain once the list before it says Yes.
     if (r.ifYes) {
       if (!/^yes\b/.test(U.normalize(opts.followed))) return { action: 'skip' };
@@ -325,7 +373,8 @@
       if (/^exp\./.test(r.type) && FOLLOW_UP.test(ctx.question)) return { action: 'skip' };
       if (r.type === 'job.locations' && r.part === 'otherLocations') return { action: 'skip' };
       const meant = (def && def.secret) || F().leftEmpty(r.type, profile, ctx);
-      return { action: meant ? 'leave' : 'missing', unresolved: true };
+      const why = meant && F().leftWhy(r.type, profile, ctx);
+      return { action: meant ? 'leave' : 'missing', unresolved: true, ...(why ? { why } : {}) };
     }
     return { action: 'fill', value: v };
   }
@@ -366,21 +415,25 @@
   /**
    * Does a follow-up's condition fail on what the list before it holds (`before`: its answer as the page shows it, ''
    * for none, null when the field before is no list)? "If yes, please give details" after a "No" is no question for the
-   * AI. Nothing chosen says nothing.
+   * AI, nor after a question nobody has answered yet: DV Trading's "If yes, select your most recent proprietary trading
+   * firm experience" under a list left for you got a job at Jane Street. Once that is answered, it is asked again.
    */
   function conditionFails(desc, r, before) {
-    const said = U.normalize(before || '');
-    if (!said) return false;
+    if (before == null) return false;
+    const said = U.normalize(before);
     const asked = M().questionText(desc);
     const q = U.normalize(asked);
-    // The plan's "Please specify" box for its list, and its box for an answer the list lacks: only once the list is
-    // on "Other".
-    if (r && (r.part === 'specify' || r.unlisted)) return !OTHER_CHOSEN.test(said);
-    if (IF_YES.test(q)) return SAID_NO.test(said);
-    if (IF_NO.test(q)) return /^yes\b/.test(said);
-    if (IF_OTHER.test(q)) return !OTHER_CHOSEN.test(said);
+    if (r && r.onlyAfter) return !r.onlyAfter.includes(said);
+    // The plan's box for an answer the list lacks, for which a list that took nothing hasn't got it.
+    if ((r && r.unlisted) || UNLISTED.test(q)) return !!said && !OTHER_CHOSEN.test(said);
+    // …and its "Please specify" box: only once the list is on "Other".
+    if ((r && r.part === 'specify') || IF_OTHER.test(q)) return !OTHER_CHOSEN.test(said);
+    if (IF_YES.test(q)) return !said || SAID_NO.test(said);
+    if (IF_NO.test(q)) return !said || /^yes\b/.test(said);
+    if (IF_APPLIES.test(q)) return !!r && r.follows != null && (!said || SAID_NO.test(said));
     const picked = String(asked).trim().match(IF_PICKED);
-    return !!picked && !said.includes(U.normalize(picked[2]));
+    const named = picked ? [...picked[1].matchAll(/['"‘“]([^'"’”]+)['"’”]/g)].map((m) => U.normalize(m[1])) : [];
+    return named.length > 0 && !named.some((n) => said.includes(n));
   }
 
   /** What the list before a field holds, as conditionFails() takes it: null when the field before is no list. */
@@ -393,17 +446,21 @@
    * What a starred box about a case that isn't yours takes, as anyone would type it: "N/A". Capula's "If you have selected
    * 'Other' from the options in the question above, please enter your school below" after a list that had your school, and
    * its "If you were referred by a Capula employee, please give their name below" when you heard elsewhere; a "If yes,
-   * please give details" after a No. Null where it may apply, or where the page doesn't insist. `before`: as
-   * conditionFails() takes it.
+   * please give details" after a No. A list's own "N/A" too (All Options' campus events). Null where it may apply, or where
+   * the page neither insists nor says to write it ("Please enter N/A if not applicable"). `before`: as conditionFails()
+   * takes it; a list nobody has answered yet says nothing of what applies.
    */
   function spare(desc, r, before, profile, context) {
-    if (!desc.required || !['text', 'textarea'].includes(desc.kind)) return null;
-    if (desc.inputType && !/^(text|textarea)$/.test(desc.inputType)) return null;
+    const ctx = contextOf(desc, r || {}, context);
+    const box = ['text', 'textarea'].includes(desc.kind);
+    // Qube's "Please enter N/A if not applicable.", whether or not the box is starred.
+    const says = box && r?.follows != null && F().saysNa(ctx);
+    if (!desc.required && !says) return null;
+    if (box ? desc.inputType && !/^(text|textarea)$/.test(desc.inputType) : !LISTS.has(desc.kind)) return null;
     if (desc.maxLength > 0 && desc.maxLength < 3) return null;
-    const unreferred =
-      !!r && r.type === 'job.referrer' && F().leftEmpty(r.type, profile || {}, contextOf(desc, r, context));
-    if (!unreferred && (before == null || !conditionFails(desc, r, before))) return null;
-    return F().val('N/A', { otherwise: true, canonical: null });
+    const unreferred = !!r && r.type === 'job.referrer' && F().leftEmpty(r.type, profile || {}, ctx);
+    if (!unreferred && (!before || !conditionFails(desc, r, before))) return null;
+    return box ? F().val('N/A', { otherwise: true, canonical: null }) : F().notApplicable(ctx);
   }
 
   /** Does `allow` (settings.aiSensitive) let the AI answer a field of this type the rules left empty? */
@@ -466,6 +523,8 @@
     const q = U.normalize(M().questionText(desc));
     if (q.length < 3 || PROMPT_ONLY.test(q)) return null;
     if (before != null && conditionFails(desc, r, before)) return null;
+    const allowedFact = !!allow && Object.values(allow).includes(true) && PRIVATE_FACT.test(q);
+    if (!allowedFact && yoursToTell(desc, r, q)) return null;
     let guess = null;
     if (r && r.type === 'custom') guess = { type: 'custom', value: r.answer };
     else if (r && r.type && r.type !== 'na') {
@@ -473,6 +532,10 @@
       // A date of birth in one box: its day, month and year boxes apart are no question to ask on their own.
       const allowed = allows(allow, r.type) && !(r.type === 'dob' && r.part);
       if (!def || def.consent || def.secret || def.file) return null;
+      // DV Trading's "If applicable, which US state do you reside in?" over the fifty, for someone in London: nothing to
+      // pick, whatever the list offers.
+      if (!allowed && r.type === 'address.state' && F().leftEmpty(r.type, profile, contextOf(desc, r, context)))
+        return null;
       // A list the rules took for a contact detail, none of whose options is it (Lloyds' "Do you have four or more
       // County Court Judgements…?" read as a county, over Yes and No): they misread it, and it is the AI's as a
       // question nobody recognised, without their guess.
@@ -497,6 +560,9 @@
       const v = F().resolve(r.type, profile, ctx);
       // A rejected fixed date or contradictory eligibility statement cannot be made true by rewording it.
       if (tried === 'nomatch' && (v?.earliest || v?.about === 'authorized' || v?.about === 'sponsorship')) return null;
+      // Nor a source the list hasn't got (OCU Group's and Mountain Warehouse's got the AI's "LinkedIn" for Trackr), nor a
+      // region of the US for a university in London (Atlas SP).
+      if (tried === 'nomatch' && /^(job\.referralSource|edu\.studyRegion)$/.test(r.type)) return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;
       // A sanctions answer the rules couldn't settle ("It depends") is no answer to pass on. Nor is a yes or no read
       // only from what stands around the field (a fieldset's legend, a wrapper's id): the question itself may ask the
@@ -669,7 +735,7 @@
       const on = conditionOn(r, i);
       const before = on >= 0 && out[on] ? beforeOf(descs[on], out[on].text) : null;
       const na = !['fill', 'upload'].includes(entry.action) && spare(desc, r, before, profile, ctx);
-      if (na) Object.assign(entry, { action: 'fill', text: na.text });
+      if (na) Object.assign(entry, { action: 'fill' }, shown(desc, na));
       // What a fill leaves empty goes to the AI, when it may.
       if (!['fill', 'upload'].includes(entry.action)) {
         const prev = i > 0 && results[i - 1] ? results[i - 1].type : null;

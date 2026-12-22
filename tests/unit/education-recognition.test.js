@@ -36,7 +36,10 @@ test('an enrolment summary covers all requested details and refers to a current 
   const summary =
     "Are you currently enrolled in an accredited undergraduate or graduate program? What's the name of the school / program? What is your expected graduation month and year for your current degree program?";
   const earned = 'Degree or Certification Earned';
-  assert.equal(ask(p, status, opts('No', 'Yes')).text, undefined, 'institution name cannot prove accreditation');
+  // A university in the UK or Ireland gives degrees only when recognised (Hasbro, Anthelion); one elsewhere may not be.
+  assert.equal(ask(p, status, opts('No', 'Yes')).text, 'Yes');
+  p.education[0].location = 'Austin, TX';
+  assert.equal(ask(p, status, opts('No', 'Yes')).text, undefined, 'a name cannot prove accreditation');
   assert.ok(!ask(p, status, opts('No', 'Yes')).ai);
   assert.equal(ask(p, summary).text, undefined);
   p.education[0].accredited = 'No';
@@ -82,18 +85,19 @@ test('finishing the current course before an internship is different from curren
     'Will you be returning to school at the end of the internship to continue academic studies for at least one quarter/semester',
     'Are you currently enrolled in a university or program and will return to the program upon completion of internship?',
   ]) {
+    // Cloudflare: the degree ends in June 2027 and the internship is that summer.
     p.education[0].endDate = '2027-06-15';
-    assert.equal(ask(p, q, yn, title).text, undefined, 'further education plans unknown');
-    assert.ok(!ask(p, q, yn, title).ai);
-    p.job.furtherEducation = 'No';
     assert.equal(ask(p, q, yn, title).text, 'No');
-    assert.equal(ask(p, q, yn).text, undefined);
+    assert.equal(ask(p, q, yn).text, 'No', 'from the date you can start, when no year is named');
+    assert.equal(ask(p, q, yn, 'Internship 2028').text, 'No');
     assert.equal(ask(p, q, yn, 'Internship 2026/2027').text, undefined);
-    assert.equal(ask(p, q, yn, 'Internship 2028').text, undefined);
+    p.education[0].endDate = '2027-07';
+    assert.equal(ask(p, q, yn, title).text, 'No', 'it ends during it');
     p.education[0].endDate = '2028-06';
-    assert.equal(ask(p, q, yn, title).text, undefined, 'an end date cannot promise a return');
-    p.education[0].endDate = '2027-06';
-    assert.equal(ask(p, q, yn, title).text, undefined, 'month alone cannot settle overlapping dates');
+    assert.equal(ask(p, q, yn, title).text, 'Yes', 'a year of it still to come');
+    p.education[0].endDate = '2027-10';
+    assert.equal(ask(p, q, yn, title).text, undefined, 'too soon after to say');
+    assert.ok(!ask(p, q, yn, title).ai);
     p.education[0].endDate = '2027-06-15';
     p.education.push({ ...p.education[0], degree: 'MSc', startDate: '2027-09', endDate: '2028-06' });
     assert.equal(ask(p, q, yn, title).text, undefined);

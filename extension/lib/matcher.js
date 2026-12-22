@@ -319,6 +319,18 @@
     return opts.length > 0 && opts.length <= 3 && opts.every((o) => canonicalOf(o.text));
   }
 
+  /** "are you a us citizen" when a list's two options say that you are one and that you are not, else null. */
+  function citizenSaid(desc) {
+    const said = (desc.options || []).map((o) => norm(o.text)).filter((n) => !isPlaceholder(n));
+    if (said.length !== 2 || !said.every((n) => /\b(citizen|national)\b/.test(n))) return null;
+    const yes = said.map((n) =>
+      n.match(/^(?:yes )?i (?:am|m) (?:currently |presently )?(an? .{2,40} (?:citizen|national))$/),
+    );
+    const no = said.some((n) => /^(?:no )?i (?:am|m) not (?:currently |presently )?an? /.test(n));
+    const own = yes.find(Boolean);
+    return no && own && JTF.geo.nationalitiesNamed(own[1]).length ? `are you ${own[1]}` : null;
+  }
+
   // (WSP's job search filters, OpenCart's "Search For Products", PyPI's "Search PyPI", store finders.)
   const SITE_SEARCH =
     /^search\b.*\b(jobs?|job titles?|roles?|vacancies|openings|positions|keywords?|careers?|skills|products?|items?|catalog(ue)?|store|shop|site|orders?|projects?|packages?|articles?|docs?|documentation|wiki\w*|pypi|help|faq|support|recipes?|courses?|events?|people|users?|posts?)\b|^search (in|by|within|across|for) (the )?(city|country|region|location|area|zip|post ?code|keywords?|jobs?|job titles?|titles?|departments?|category|categories|teams?|functions?|business|products?|items?|name|e ?mail|store|sku)\b|^(find|search) a (store|shop|branch|dealer|location)\b|^search (pypi|wikipedia|site|store|catalog|products|here)\b|^search$/;
@@ -610,11 +622,14 @@
     const byType = new Map();
     const ruledOut = new Set();
     let best = null;
-    // A receipt for the reference instructions sits immediately before the referee's own details.
+    // A receipt for the reference instructions sits immediately before the referee's own details: D.A. Davidson's lone "I have
+    // read this" under "Please provide professional references below", which its radio may or may not carry as its question.
     // Only the explicit reading caption qualifies, and it still follows the acknowledgement setting.
     if (
-      ['radio', 'select'].includes(desc.kind) &&
-      /^(please )?(provide|list|enter) (your )?(professional |personal )?references below$/.test(said) &&
+      ['radio', 'select', 'checkbox', 'checkboxes'].includes(desc.kind) &&
+      /^((please )?(provide|list|enter) (your )?(professional |personal )?references below|i have read this)$/.test(
+        said,
+      ) &&
       desc.options?.length === 1 &&
       norm(desc.options[0].text) === 'i have read this'
     )
@@ -651,6 +666,11 @@
       )
         return { type: 'citizen', part: null, score: 1, source: 'rule', focus: last };
     }
+    // General Matter's "Citizenship Status" [Yes, I am currently a US Citizen | No, I am not a US Citizen]: what the
+    // options say is the question.
+    const stated =
+      LIST_KINDS.includes(desc.kind) && /\b(citizen(ship)?|national(ity)?)\b/.test(said) && citizenSaid(desc);
+    if (stated) return { type: 'citizen', part: null, score: 1, source: 'options', focus: stated };
     for (const rule of F().RULES) {
       if (!kindAllowed(rule, desc)) continue;
       // A strong signal naming something else ("cover letter" on an "Attach" button) rules this type out, unless what
@@ -760,6 +780,15 @@
     // "What did you receive in your undergraduate degree? First / Upper second / …" asks for the class.
     if (['edu.degree', 'edu.level', 'edu.gpa'].includes(best.type) && looksLikeDegreeClasses(desc.options))
       return refine({ type: 'edu.classification', part: null, score: best.score, source: 'options' }, desc);
+
+    // Oxford Economics' "What degree are you currently studying?" [Economics | Other Economics-related degree | Non-Economics
+    // degree]: what it is in, where no option says a level.
+    if (
+      best.type === 'edu.degree' &&
+      F().listsSubjects(desc.options) &&
+      !desc.options.some((o) => degreeGroup(norm(o.text)))
+    )
+      return refine({ type: 'edu.field', part: null, score: best.score, source: 'options' }, desc);
 
     // A generic date whose own help says whose it is (Teamtailor's "Start Date", then "Please indicate the earliest
     // date you would be available to start with us."): that one.
@@ -1064,6 +1093,34 @@
     return s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '';
   }
 
+  // Hearing from them again, by post or by advert: Pinpoint's "In order to contact you with future jobs that you may be
+  // interested in…", Point72's "…to deliver advertisements or direct messages…", Mountain Warehouse's "…keep your data so
+  // that we can contact you with any future roles".
+  const HEAR_AGAIN =
+    /\b(contact|e ?mail|message|notify|inform|tell|approach) you (\w+ ){0,2}(with|about|regarding|for|of) (any |other )?(future|other|new|similar|upcoming)\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
+  const ASKS_LEAVE =
+    /\bif you (are|re) happy\b|\bhappy for us\b|\bby (selecting|clicking|ticking|checking|choosing)\b|\byou (consent|agree) to\b|\b(click|tick|check) (here|the|this)\b/;
+  // Optiver's and Maven's "I am NOT currently in process for another … role", beside the one that says you are.
+  const IN_PROCESS =
+    /\bi (am|m) (not )?(currently |already )?(in (the |a )?(process|consideration)|being considered|interviewing|under consideration)\b/;
+  const DATES_OFFERED = /\b(my schedule|works? for me|suits? me|week of|weeks? commencing)\b/;
+
+  /**
+   * What a question read as a declaration really asks: 'optIn' where the words beside it say it is for hearing from them
+   * again (Pinpoint's "(Required) Allow us to process your personal information."); whether you have another application
+   * with them, or which of their dates suit you (Akuna's "…In the event that the August sessions fill… please select"),
+   * where its options say that and agree to nothing; else 'consent'.
+   */
+  function consentTo(desc) {
+    const s = desc.signals || {};
+    const beside = norm([s.describedby, s.preamble, s.sectionHelp].filter(Boolean).join(' '));
+    if (HEAR_AGAIN.test(beside) && ASKS_LEAVE.test(beside)) return 'optIn';
+    const said = (desc.options || []).map((o) => norm(o.text)).filter((n) => !isPlaceholder(n));
+    if (said.length < 2) return 'consent';
+    if (said.every((n) => IN_PROCESS.test(n))) return 'job.otherApplications';
+    return said.filter((n) => DATES_OFFERED.test(n)).length > 1 ? 'job.alternativeDates' : 'consent';
+  }
+
   /**
    * What the page says about a control besides its question: the help text it points to (aria-describedby) and the
    * instructions under its section's heading ("If your school/university uses a GPA system… Otherwise, provide your
@@ -1290,6 +1347,26 @@
   // What every entry of an education section asks for or none does (a current degree's lacks its end date).
   const ONCE = /^edu\.(gpa|gpaScale|field|minor)$/;
 
+  /** Whether an entry has had this date already, in whatever boxes it came ("End date month" and "End date year"). */
+  const hadDate = (seen, type, part) =>
+    seen.has(`${type}:${part || ''}`) || (part ? part === 'year' && seen.has(type + ':') : seen.has(type + ':year'));
+
+  /**
+   * Whether a graduation date after an education section is about your degree, never one more box of the last entry:
+   * Battery's "When is your expected graduation?" and Optiver's "Please re-confirm your expected university graduation
+   * time frame…" once that entry has had its end, Insight Partners' "Graduation Date" and Da Vinci's "What is your
+   * graduation year?" after entries that ask for no dates. An entry with a start and no end is one still going, whose
+   * end the form hides: the next one's "End date" is its own.
+   */
+  function graduationAsked(st, r, key, asks) {
+    if (r.type !== 'edu.end' || st.index < 0 || key === st.lead || st.labels.has(asks)) return false;
+    if (hadDate(st.seen, r.type, r.part)) return true;
+    if (st.index === 0 || ![...st.first].every((k) => st.seen.has(k))) return false;
+    return (
+      /\byour?\b/.test(asks) || (/\bgraduat/.test(asks) && ![...st.first].some((k) => /^edu\.(start|current)/.test(k)))
+    );
+  }
+
   function groupOf(type) {
     if (!type) return null;
     if (type.startsWith('edu.') && !NO_ENTRY.has(type)) return 'edu';
@@ -1401,6 +1478,69 @@
     'compliance.government': 'compliance.governmentDetails',
     'compliance.relatives': 'compliance.relativesDetails',
   };
+  // A question that hangs on the answer before it: "If yes, please explain", "If so, please specify the type of degree…",
+  // "If you answered no the above question, are you willing to relocate…", "If other, please specify".
+  const HANGS =
+    /^if (yes|so|no|not|other|applicable|relevant|you (have )?(selected|chose|chosen|answered|picked|ticked|checked|said)|(your|the) answer)\b/;
+  /** Is this the question of which office the application is for, not of others or of later? */
+  const OFFICE_CHOSEN = (q) =>
+    !/\b(other than|other|others|additional|alternative|in addition|besides|relocat\w*|long ?term|future|second|third|fourth|2nd|3rd|4th)\b/.test(
+      q,
+    );
+  // What a word of a question says of what it is about, next to an "If applicable" or a source it names.
+  const ABOUT_WORD =
+    /^(?!(?:please|which|where|what|when|that|this|with|from|your|have|about|name|there|their|them)$)[a-z]{4,}$/;
+  const aboutWords = (text) =>
+    norm(text)
+      .split(' ')
+      .filter((w) => ABOUT_WORD.test(w));
+
+  /** Does a list ask something answered yes or no? By its options, or by how it asks when its menu is still closed. */
+  const yesOrNo = (d) =>
+    yesNoOptions(d) ||
+    (!(d.options || []).length &&
+      /^(if (yes|so) )?(do|does|did|are|is|were|was|have|has|will|would|can|could|should)\b/.test(
+        norm(questionText(d)),
+      ));
+
+  /**
+   * The list a follow-up hangs on: the nearest before it, past the other follow-ups to the same one (Solomon Partners'
+   * "If yes, please give the details", DV Trading's "If yes, select your most recent proprietary trading firm experience"
+   * then "If yes, …") and past a statement you only agree to; -1 when what is before it is no list. "If other" is the
+   * nearest list's, a follow-up itself or not. "If applicable" says less: only where it speaks of what that list asked, or
+   * of its details.
+   */
+  function hangsOn(descs, results, i) {
+    const q = norm(questionText(descs[i]));
+    const loose = /^if (applicable|relevant)\b/.test(q) && !/\b(details?|specify|explain|elaborate)\b/.test(q);
+    const beside = (d) =>
+      d.formIndex === descs[i].formIndex && norm(d.signals?.section) === norm(descs[i].signals?.section);
+    for (let j = i - 1; j >= Math.max(0, i - 7) && beside(descs[j]); j--) {
+      const asked = norm(questionText(descs[j]));
+      const follows = HANGS.test(asked) || SPECIFY.test(asked);
+      if (results[j]?.type === 'consent') continue;
+      if (LIST_KINDS.includes(descs[j].kind) && (!follows || /^if other\b/.test(q) || yesOrNo(descs[j])))
+        return !loose || aboutWords(asked).some((w) => aboutWords(q).includes(w)) ? j : -1;
+      if (!follows) return -1;
+    }
+    return -1;
+  }
+
+  /**
+   * The options of the source list just before a question that it asks after, when it names them: Qube's "Which QRT
+   * campus event did you attend?" for "I attended a QRT campus event", Hypersonica's "Where did you see our branded
+   * vehicle?" for "Company branded vehicle". Null when it names none. Two words an option has and no other option does.
+   */
+  function sourceNamed(desc, list) {
+    const q = aboutWords(questionText(desc));
+    const options = (list.options || []).map((o) => aboutWords(o.text));
+    const named = options.map((words) => {
+      const own = words.filter((w) => q.includes(w) && options.filter((o) => o.includes(w)).length === 1);
+      return own.length > 1;
+    });
+    const picked = (list.options || []).filter((o, k) => named[k]).map((o) => norm(o.text));
+    return picked.length ? picked : null;
+  }
   const PLACE_TYPES = ['location', 'address.city'];
   // Controls that offer a list (a react-select search box too).
   const LIST_KINDS = ['select', 'radio', 'combo', 'combobox', 'checkboxes'];
@@ -1773,7 +1913,10 @@
 
     // A form that asks for your employer means the same job by its title.
     const employed = results.some(
-      (r, i) => r?.type === 'job.currentCompany' && /\bemployer\b/.test(norm(questionText(descs[i]))),
+      (r, i) =>
+        r?.type === 'job.currentCompany' &&
+        /\bemployer\b/.test(norm(questionText(descs[i]))) &&
+        !F().societiesCount(norm(helpText(descs[i]))),
     );
     // Headlands' "Current job title", under it "If currently a student, please list 'Student' and under Current Company,
     // please list the school name.": so do the two of them.
@@ -1833,10 +1976,34 @@
         Object.assign(r, { follows: i - 1, part: 'otherLocations' });
     });
 
-    // "Please list subjects studied and grades achieved." under "Do you hold a minimum of 7 GCSEs…?": those.
+    // "Please list subjects studied and grades achieved." under "Do you hold a minimum of 7 GCSEs…?": those. Menzies asks
+    // it three times over before its A-level question, each of them about the GCSEs.
     results.forEach((r, i) => {
-      if (r?.type === 'edu.resultsList' && results[i - 1]?.type === 'edu.resultsMet')
-        r.about = norm(questionText(descs[i - 1]));
+      if (r?.type !== 'edu.resultsList') return;
+      const list = results.slice(0, i).findLastIndex((x) => x?.type !== 'edu.resultsList');
+      if (list >= 0 && results[list]?.type === 'edu.resultsMet') r.about = norm(questionText(descs[list]));
+    });
+
+    results.forEach((r, i) => {
+      if (r?.type === 'consent') r.type = consentTo(descs[i]);
+    });
+
+    // "Name" beside another name box is the rest of it: the surname right after Roxel's "First name" ("Nom"), and all of it
+    // for Leathes Prior's only box, which says "First Name" inside.
+    results.forEach((r, i) => {
+      if (!/^name\.(full|first)$/.test(r?.type) || r.part || norm(questionText(descs[i])) !== 'name') return;
+      const mine = results.filter((x, k) => x && k !== i && descs[k].formIndex === descs[i].formIndex);
+      if (mine.some((x) => x.type === 'name.last' || (x.type === 'name.full' && r.type === 'name.full'))) return;
+      const first = results[i - 1]?.type === 'name.first' && scopes[i - 1] === scopes[i];
+      if (r.type === 'name.first') r.type = mine.some((x) => x.type === 'name.first') ? r.type : 'name.full';
+      else if (first) r.type = 'name.last';
+    });
+
+    // "Where is your hometown?" then "State/Province/Region" and "Country" (TransMarket): the town's, not your address's.
+    results.forEach((r, i) => {
+      if (r?.type !== 'address.hometown' || r.part) return;
+      for (let k = i + 1; k < i + 3 && /^address\.(state|country)$/.test(results[k]?.type); k++)
+        results[k] = { ...results[k], type: 'address.hometown', part: results[k].type.slice(8), index: 0 };
     });
 
     // "Title" just before the name boxes is Mr / Ms, not a job title.
@@ -1887,7 +2054,14 @@
       const q = norm(questionText(descs[i]));
       // Carlsquare's "Additional Details (e.g., Referrer's Name/Event)" after "How did you hear…?" is that list's box
       // for the answer it lacks, whatever its example names.
-      const details = /^(additional|more|further|other) (details|information)\b/.test(q);
+      // DRW's "Please provide additional detail if appropriate." too, and GP Bullhound's "Enter the name" of the "other".
+      const details =
+        /^(please )?((provide|give|add|share) )?(any )?(additional|more|further|other) (details?|information)\b/.test(
+          q,
+        ) ||
+        /^(please )?(enter|give|provide|specify|state) (the|its) name( of (the )?(source|site|website|platform|job board|publication|other))?$/.test(
+          q,
+        );
       if (prev < 0 || (r && r.type && !details)) return;
       const at = Math.max(0, i - 2) + prev;
       // Never the box for one named answer ("If you selected 'A friend or relative', please put their full name").
@@ -1911,6 +2085,44 @@
         /^(which one|which|please (select|specify)|specify|source)$/.test(q)
       )
         results[i] = { type: 'job.referralSource', part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
+    });
+
+    // Qube's "Which QRT campus event did you attend?… Please enter N/A if not applicable." and Hypersonica's "Where did you
+    // see our branded vehicle?" after "How did you hear about us?": asked of those who picked that one of its answers, and
+    // never your own university for the one it "…Please specify which university…" of the event.
+    results.forEach((r, i) => {
+      const list = [i - 1, i - 2].find(
+        (j) => results[j]?.type === 'job.referralSource' && LIST_KINDS.includes(descs[j].kind),
+      );
+      if (list == null || /^job\.referr/.test(r?.type) || descs[i].formIndex !== descs[list].formIndex) return;
+      const only =
+        /^(which|where|what|when|who)\b/.test(norm(questionText(descs[i]))) && sourceNamed(descs[i], descs[list]);
+      if (only) results[i] = { ...r, type: null, follows: list, onlyAfter: only };
+    });
+
+    // "If yes, please explain" and "If yes, please provide your visa type and expiration date." after a list about
+    // sponsorship (Norwest, ATLAS SP, DV Trading): why you need it, once that is a Yes.
+    results.forEach((r, i) => {
+      if ((r && r.type) || !TEXT_KINDS.has(descs[i].kind)) return;
+      const q = norm(questionText(descs[i]));
+      if (
+        !/^if (yes|so)\b/.test(q) ||
+        !/^if (yes|so) (please )?(explain|elaborate|specify|(give|provide|share|enter|add) (any |more |further |additional )?(details?|information)|clarify)\b|\b(visa|sponsorship|work (permit|authori[sz]ation)|immigration)\b/.test(
+          q,
+        )
+      )
+        return;
+      const on = hangsOn(descs, results, i);
+      if (on >= 0 && results[on]?.type === 'job.sponsorship')
+        results[i] = {
+          type: 'job.sponsorshipDetails',
+          part: null,
+          about: norm(questionText(descs[on])),
+          score: 1,
+          source: 'follow-up',
+          follows: on,
+          sectionScope: scopes[i],
+        };
     });
 
     // "If Other, Please Specify" right after any other list the profile answers (CTC's "State (If N/A, Select Other)",
@@ -2018,6 +2230,13 @@
         };
     });
 
+    // Every other follow-up: the list it hangs on, whose answer says whether it is asked of you (decide.conditionFails).
+    results.forEach((r, i) => {
+      if ((r && r.follows != null) || !HANGS.test(norm(questionText(descs[i])))) return;
+      const on = hangsOn(descs, results, i);
+      if (on >= 0) results[i] = Object.assign(r || { type: null }, { follows: on });
+    });
+
     // "If you selected a response to the prior question other than "none of the above"…" right after a sanctions
     // question (its options unseen in a closed dropdown): that question's follow-up.
     results.forEach((r, i) => {
@@ -2114,8 +2333,11 @@
       if (nearJob) return;
       if (q !== 'title') {
         const { section, group } = descs[i].signals || {};
-        if (PERSONAL_SECTION_RE.test(norm(section)) || PERSONAL_SECTION_RE.test(norm(group)))
-          Object.assign(r, { type: 'page', dropped: 'exp.title' });
+        const own = [section, group].some((t) => PERSONAL_SECTION_RE.test(norm(t)));
+        const jobs =
+          SECTION_HEADINGS.exp.test(norm(section)) ||
+          results.some((x) => x && x !== r && /^(exp\.|job\.currentCompany)/.test(x.type));
+        if (own || !jobs) Object.assign(r, { type: 'job.applyingFor', index: 0, entry: false });
         return;
       }
       const nearPersonal =
@@ -2142,9 +2364,9 @@
     }
 
     const state = {
-      edu: { index: -1, seen: new Set(), run: new Set() },
-      exp: { index: -1, seen: new Set(), run: new Set() },
-      lang: { index: -1, seen: new Set(), run: new Set() },
+      edu: { index: -1, seen: new Set(), run: new Set(), labels: new Set() },
+      exp: { index: -1, seen: new Set(), run: new Set(), labels: new Set() },
+      lang: { index: -1, seen: new Set(), run: new Set(), labels: new Set() },
     };
     let prev = null;
     let detached = null; // the section of a run of one-off questions, all about the first entry
@@ -2318,6 +2540,7 @@
       // answer the list didn't have, never the next entry. Capgemini's "Please state your exact degree title" after its
       // list of degrees asks for more than the list did, of the same degree.
       const before = results[i - 1];
+      const qNorm = norm(questionText(descs[i]));
       if (
         st.seen.has(key) &&
         before &&
@@ -2341,6 +2564,12 @@
         r.type = null;
         continue;
       }
+      if (detached !== g && graduationAsked(st, r, key, qNorm)) {
+        if (st.index === 0) st.labels.add(qNorm);
+        r.index = 0;
+        prev = g;
+        continue;
+      }
       // "Full degree title" in a box a few fields after the degree's list (Lloyds: type, subject area, then the
       // title) is more of the same degree, wherever it comes in the entry: never the next entry.
       if (
@@ -2362,15 +2591,13 @@
       // it starts the way the first one did and goes on for more than one field.
       // "Please re-confirm the university you currently attend" among the screening questions is about the same
       // entry; a second "School" box starts the next one.
-      const sameLabel =
-        norm(questionText(descs[i])) === st.leadLabel || norm(questionText(descs[i])).split(' ').length <= 3;
+      const sameLabel = qNorm === st.leadLabel || qNorm.split(' ').length <= 3;
       // So is a question of its own after the entries, even one the last entry hasn't had: "What year will you / did
       // you graduate from your most recent study?" among Phenom's screening questions is your degree's, not the school
       // entry's above them.
       // Chicago Trading Co's "What is your expected graduation month?" after Greenhouse's education block (an
       // unrecognised "Alternate Email" between them) asks again what the entry had: still your degree, not a new entry.
       // Lever's "What is your current degree program?" after an earlier degree question also asks about entry 0.
-      const qNorm = norm(questionText(descs[i]));
       const qLen = qNorm.split(' ').length;
       // Tower's "Current University", "Expected Graduation Date" and "Major(s)" after Greenhouse's education block: a
       // "current" the block's own boxes don't say, about what it had.
@@ -2411,10 +2638,11 @@
         st.run = new Set([key]);
         if (st.index === 0) {
           st.lead = key;
-          st.leadLabel = norm(questionText(descs[i]));
+          st.leadLabel = qNorm;
         }
       }
       st.seen.add(key);
+      if (st.index === 0) st.labels.add(qNorm);
       r.index = st.index;
       // One of an entry's boxes (iCIMS's "Did You Graduate?" after its School, Degree and Major), not a question of its
       // own about the section.
@@ -2614,9 +2842,25 @@
             ? 'questionnaire'
             : 'general';
 
+    // The offices chosen on this form, as its lists hold them now or as your preferred places will fill them: where you
+    // would work, for the questions about your right to (fields-work.js jobCountries).
+    const offices = results
+      .map((r, i) => (r?.type === 'job.locations' && !r.part && OFFICE_CHOSEN(norm(questionText(descs[i]))) ? i : -1))
+      .filter((i) => i >= 0);
+    const officesChosen = () =>
+      offices.flatMap((i) => {
+        const held = pageOpts.holds ? pageOpts.holds(i) : '';
+        if (held) return [held];
+        const v =
+          profile && F().resolve('job.locations', profile, JTF.decide.contextOf(descs[i], results[i], { jobContext }));
+        const picked = v ? JTF.decide.picks(descs[i], v) : [];
+        return picked ? picked.map((k) => descs[i].options[k].text) : v ? [v.text] : [];
+      });
+
     const context = {
       formKind,
       pageTitle,
+      officesChosen,
       jobContext,
       checkoutContext,
       accountContext,
@@ -2672,9 +2916,9 @@
       return 'no';
     if (/\bi am\b|\bi have\b|\bi identify\b|\bi do\b|\bi will\b|\bi can\b|\bi m\b|\bi agree\b/.test(t)) return 'yes';
     // Acknowledgement answers: "I confirm", "Acknowledged", "I accept", "Accept", "Agree".
-    // "Acknowledge/Confirm", "Acknowledge & agree", "Understood".
+    // "Acknowledge/Confirm", "Acknowledge & agree", "Understood", Bridgewater's one "Ok" under "Privacy Policy".
     if (
-      /^i (confirm|acknowledge|accept|consent|understand|certify|agree)\b|^(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent)( (and )?(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent))*$/.test(
+      /^(ok|okay)$|^i (confirm|acknowledge|accept|consent|understand|certify|agree)\b|^(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent)( (and )?(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent))*$/.test(
         t,
       )
     )
@@ -3486,7 +3730,13 @@
     const spellings = cands.map((c) => U.tokens(c)).filter((t) => t.length >= 2);
     let best = null;
     let generic = null;
+    // "Non-Economics degree" is for every other subject, and never the nearest to Economics.
+    const outside = opts.find((o) => /^non \w/.test(o.n));
+    const its =
+      outside && U.tokens(outside.n.replace(/^non /, '').replace(/ (related |based )?(degree|subject|major)s?$/, ''));
+    if (outside && !cands.some((c) => its.every((w) => U.tokens(c).includes(w)))) return outside.i;
     for (const o of opts) {
+      if (o === outside) continue;
       let score = 0;
       for (const c of cands) score = Math.max(score, textScore(o, c));
       // Every word of a spelling, with others between: "Computer and Information Science" for Computer Science
@@ -3656,6 +3906,13 @@
     if (!v) return [];
     if (v.skillList) return skillPicks(options, v);
     if (JUDGED.has(v.kind)) return judgedPicks(optionList(options), v, true);
+    // Optiver's "…when would you be available to start? Please select all options that apply.": every one from then on.
+    if (v.onwards && v.date) {
+      const from = v.date.year * 12 + (v.date.month || 1) - 1;
+      return optionList(options)
+        .filter((o) => (optionSpan(o.text) || [])[0] >= from)
+        .map((o) => o.i);
+    }
     // These are single answers even on a checklist. Splitting on commas loses the guards on the value.
     if (v.kind === 'relocation' || v.kind === 'school' || v.genericOther || v.about || v.earliest) {
       const i = matchOption(options, v);
@@ -4041,19 +4298,17 @@
     }
 
     const cands = [...new Set((v.candidates || [v.text]).map(norm).filter(Boolean))];
-    for (const c of cands) {
+    // An option that names the value ("Job Board / LinkedIn", "Social Media (LinkedIn, Instagram…)") over broader ones.
+    const named = v.named ? opts.filter((o) => v.named.test(o.n)) : [];
+    for (const c of named.length ? cands.slice(0, 1) : cands) {
       const fc = fold(c);
       const hit =
         opts.find((o) => (o.n === c || fold(o.text) === fc) && !o.signed) ||
         opts.find((o) => (o.nv === c || (o.value && fold(o.value) === fc)) && !o.signed);
       if (hit) return hit.i;
     }
-    // An option that names the value ("Job Board / LinkedIn", "Social Media (LinkedIn, Instagram…)") over broader ones.
-    if (v.named) {
-      const named = opts.filter((o) => v.named.test(o.n));
-      if (named.length === 1) return named[0].i;
-      if (named.length > 1) return bestText(named, cands, v).i;
-    }
+    if (named.length === 1) return named[0].i;
+    if (named.length > 1) return bestText(named, cands, v).i;
     // Options this value only takes when they name it exactly ("Campus job board" for another job site; a test of
     // the option itself for a parent's degree).
     if (v.avoid) {
@@ -4135,7 +4390,18 @@
       });
       // Falling back to the original list here can assert the opposite of the applicant's answer.
       if (!aligned.length) return -1;
-      const kept = aligned.filter((o) => needs(o.n) === (v.sponsor === 'yes'));
+      let kept = aligned.filter((o) => needs(o.n) === (v.sponsor === 'yes'));
+      // Optiver's "I currently require sponsorship to work in the US" / "I will require sponsorship in the future…": the
+      // second is for someone who may work there today.
+      if (v.sponsor === 'yes' && v.about === 'sponsorship' && kept.length > 1) {
+        const later = kept.filter(
+          (o) => /\b(future|later)\b/.test(o.n) && !/\b(now|current(ly)?|immediate(ly)?)\b/.test(o.n),
+        );
+        const when =
+          v.authorized === 'no' ? kept.filter((o) => !later.includes(o)) : v.authorized === 'yes' ? later : [];
+        if (when.length === 1) return when[0].i;
+        if (when.length) kept = when;
+      }
       if (kept.length === 1 && (/\bsponsor/.test(kept[0].n) || /^(yes|no)\b/.test(kept[0].n))) return kept[0].i;
       // Base Power's list has a line for each visa ("I currently hold OPT and will require H-1B sponsorship…"), and "I am
       // not currently authorized to work in the U.S.": which visa it would take isn't known, that one is.

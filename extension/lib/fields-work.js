@@ -15,7 +15,9 @@
     countryVal,
     dateVal,
     listVal,
+    listedOr,
     notApplicable,
+    nothingToList,
     numberVal,
     optionTexts,
     otherwiseVal,
@@ -106,7 +108,10 @@
           'None',
         ],
       });
-    const specific = rightsStatements(p, ctx) || elsewhere(p, ctx, 'authorized') || workStatus(p, ctx);
+    const stated = rightsStatements(p, ctx);
+    const differ = !stated && placesDiffer(p, ctx);
+    if (differ) return differsSentence(p, ctx, differ);
+    const specific = stated || elsewhere(p, ctx, 'authorized') || workStatus(p, ctx);
     if (specific) return specific;
     const v = sponsorAware(val(p.job.authorized), p, 'authorized');
     const q = ctx.question || '';
@@ -137,6 +142,14 @@
       ? ['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', 'ASAP', '0']
       : [];
     return val(text, { kind: 'notice', weeks, candidates: [String(text).trim(), ...extra] });
+  }
+
+  /** The Financial Times' "What is your current notice period in weeks?" in a box: the number of them, 0 for "None". */
+  function noticeIn(v, ctx) {
+    const unit = /\b(?:in|number of|how many) (day|week)s\b/.exec(ctx.question || '')?.[1];
+    if (!unit || v?.weeks == null || CHOICE.includes(ctx.kind)) return v;
+    const n = Math.round(v.weeks * (unit === 'day' ? 7 : 1));
+    return val(String(n), { kind: 'number', number: n });
   }
 
   /**
@@ -192,10 +205,15 @@
     return { codes, all: false };
   }
 
+  // Words of the right to work, for a country only the help under a question names.
+  const ABOUT_RIGHT = /\b(sponsor\w*|authori[sz]\w*|right to work|visas?|work permits?)\b/;
+
   /**
    * A question that names no country ("…in the country where this role is based?", "Will you require sponsorship?")
-   * is about where the job is: its location when known, else the one country the form's other work questions name.
-   * Never for "the country you live in".
+   * is about where the job is: the offices you chose on this form (matcher's officesChosen: Headlands' "Location
+   * Preference" on London and NYC), those the job is in where they are among them, else its location, else the one country
+   * the form's other work questions name. Headlands' "Sponsorship" names its own in the help: "If you selected a US
+   * location: Will you now… require sponsorship…". Never for "the country you live in".
    */
   function jobCountries(ctx) {
     if (
@@ -204,10 +222,48 @@
       )
     )
       return [];
-    const there = JTF.geo.countriesIn(ctx.jobLocation || '');
+    const job = JTF.geo.countriesIn(ctx.jobLocation || '');
+    const chosen = [...new Set((ctx.officesChosen ? ctx.officesChosen() : []).flatMap((t) => JTF.geo.countriesIn(t)))];
+    const both = chosen.filter((c) => job.includes(c));
+    const there = both.length ? both : chosen.length ? chosen : job;
+    const help = ABOUT_RIGHT.test(ctx.help || '') ? countriesAsked(ctx.help, null).codes : [];
+    const meant = there.length ? there.filter((c) => help.includes(c)) : help;
+    if (meant.length) return meant;
     const form = ctx.formCountries || [];
     // A job in "Dallas, TX / London" whose form asks "…the right to work in the United States?": the US.
-    return !there.length || (there.length > 1 && form.length && there.includes(form[0])) ? form : there;
+    return !there.length || (there.length > 1 && !chosen.length && form.length && there.includes(form[0]))
+      ? form
+      : there;
+  }
+
+  /**
+   * A job in several countries, where you may work in some and not in others ("London; New York" for a British student):
+   * those lists, { yes, no }, when the question names none of them. "Will you require sponsorship?" has no one answer
+   * there, and a No would be untrue of New York. Null when the answer is the same everywhere.
+   */
+  function placesDiffer(p, ctx) {
+    if (countriesAsked(ctx.question, ctx.options, ctx.jobLocation).codes.length) return null;
+    const mine = workCountries(p);
+    const asked = mine.length ? jobCountries(ctx) : [];
+    const rights = JTF.geo.workRights(mine);
+    const yes = asked.filter((c) => rights.has(c));
+    return yes.length && yes.length < asked.length ? { yes, no: asked.filter((c) => !rights.has(c)) } : null;
+  }
+
+  /** A country as a sentence names it: "the United Kingdom", "Germany". */
+  const countryName = (code) => {
+    const row = code === 'EU' ? null : JTF.geo.COUNTRIES.find((r) => r[0] === code);
+    return code === 'EU' ? 'the EU' : row ? (code === 'US' || code === 'GB' ? 'the ' : '') + row[2] : 'that country';
+  };
+
+  /** What such a job's box for your right to work gets: which places you may work in and which not. */
+  function differsSentence(p, ctx, { yes, no }) {
+    const names = (codes) => codes.map(countryName).join(' and ');
+    return LONG_TEXT.includes(ctx.kind)
+      ? val(`I have the right to work in ${names(yes)}, and would need visa sponsorship to work in ${names(no)}.`, {
+          canonical: null,
+        })
+      : null;
   }
 
   /**
@@ -224,11 +280,7 @@
     const ok = all ? asked.every((c) => rights.has(c)) : asked.some((c) => rights.has(c));
     if (ok) return null;
     const code = asked.find((c) => !rights.has(c));
-    const row = code === 'EU' ? null : JTF.geo.COUNTRIES.find((r) => r[0] === code);
-    return {
-      code,
-      name: code === 'EU' ? 'the EU' : row ? (code === 'US' || code === 'GB' ? 'the ' : '') + row[2] : 'that country',
-    };
+    return { code, name: countryName(code) };
   }
 
   /** Not authorised there, so sponsorship needed: for options like "No, I will require sponsorship" too. */
@@ -596,6 +648,86 @@
     return val(said, { candidates: [said, `${m[1]} ${unit}${+m[1] === 1 ? '' : 's'}`, `${m[1]}-${unit}`] });
   }
 
+  // What a job is called, in the singular: "Cambridge Associates" and "Cambridge Consultants" are employers.
+  const ROLE_WORD =
+    /\b(intern|internship|analyst|engineer|developer|programmer|associate|trainee|graduate|apprentice|apprenticeship|placement|scientist|researcher|trader|consultant|manager|assistant|programme|scheme|officer|specialist|designer|accountant|auditor|solicitor|paralegal|administrator|advis[eo]r|coordinator|technician|clerk|executive|representative|fellow)\b/;
+
+  /** The job a page's title names: "Audit Intern Summer 2027 | Lumsden McCormick CPA", "Job Application for X at Y". */
+  function roleOf(title) {
+    const parts = String(title || '')
+      .replace(/^\s*((job )?application( form)? (for|to)|apply (for|to|now for))( the)?\b/i, '')
+      .split(/\s+[|–—·-]\s+|\s+(?:at|@)\s+/)
+      .map((t) => t.trim());
+    const is = (t) => ROLE_WORD.test(U.normalize(t)) && !/\b(careers|jobs|vacancies|opportunities|apply)\b/i.test(t);
+    const at = parts.map((t, i) => (is(t) ? i : -1)).filter((i) => i >= 0);
+    const role = at.length ? parts.slice(at[0], at.at(-1) + 1).join(' - ') : '';
+    return role.length <= 120 ? role : '';
+  }
+
+  /** "Position You Are Applying For": the page's own job, or the option of a list that its title names; else yours. */
+  function applyingFor(p, ctx) {
+    const title = ` ${U.normalize(ctx.pageTitle || '')} `;
+    const list = (ctx.options || []).filter((o) => !JTF.matcher.isPlaceholder(U.normalize(o.text)));
+    if (!list.length) return val(roleOf(ctx.pageTitle));
+    const named = list
+      .filter((o) => / /.test(U.normalize(o.text)) && title.includes(` ${U.normalize(o.text)} `))
+      .sort((a, b) => b.text.length - a.text.length);
+    return named.length ? val(named[0].text) : null;
+  }
+
+  /** The page is an internship's: its own title, or the question, says so. */
+  const internship = (ctx) =>
+    /\b(intern(ship)?|placement|summer (analyst|associate)|spring week|off cycle)s?\b/.test(
+      `${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`,
+    );
+
+  /**
+   * "Which intake would you be looking to join?" [January intake | September intake] (Menzies), "Which cohort are you
+   * applying for?" [Spring 2027 | Summer 2027 | …] (Onyx): the first one from the date you can start, within half a year of it.
+   * A job that isn't an internship also waits for your degree. Yours where the job's own title is of another year, or the list
+   * says "Not applicable" and nothing says what you applied for (Beltways' "INTERNSHIP COHORT").
+   */
+  function intake(p, ctx) {
+    const start = U.parseDate(p.job.startDate);
+    if (!start?.month || !CHOICE.includes(ctx.kind)) return null;
+    const list = (ctx.options || []).filter((o) => !JTF.matcher.isPlaceholder(U.normalize(o.text)));
+    if (!list.length) return Object.assign(dateVal(p.job.startDate, null, 9), { earliest: true });
+    const month = (d) => d.year * 12 + (d.month || 6) - 1;
+    const intern = internship(ctx);
+    if (!intern && list.some((o) => /^(not applicable|n a|none)$/.test(U.normalize(o.text)))) return null;
+    const ends = (p.education || []).map((e) => U.parseDate(e.endDate)).filter(Boolean);
+    const from = Math.max(month(start), ...(intern ? [] : ends.map(month)));
+    const spans = list.map((o) => {
+      const t = U.normalize(o.text);
+      const span = JTF.matcher.optionSpan(o.text);
+      if (span || /\d/.test(t)) return { o, span };
+      // A month and no year: the next one there is.
+      const named = JTF.matcher.optionSpan(`${t.replace(/\b(intake|cohort|start|starters?|term)\b/g, '').trim()} 2000`);
+      if (!named) return { o };
+      const late = Math.ceil((from - named[1]) / 12) * 12;
+      return { o, span: [named[0] + late, named[1] + late] };
+    });
+    const said = (U.normalize(ctx.pageTitle || '').match(/\b20\d\d\b/g) || []).map(Number);
+    if (said.length && !said.includes(Math.floor(from / 12))) return null;
+    const open = spans
+      .filter(({ span }) => span && span[1] >= from && span[0] <= from + 6)
+      // One that has begun by a day it names ("Summer 2027 (May 10th - August 20th, 2027)") is too early.
+      .filter(({ span }) => !span.day || span[0] > from || (span[0] === from && span.day >= (start.day || 1)))
+      .sort((a, b) => Math.max(a.span[0], from) - Math.max(b.span[0], from) || a.span[1] - b.span[1]);
+    return open.length ? val(open[0].o.text) : null;
+  }
+
+  /** "12 weeks" from the day you can start, as a date; null without both. */
+  function internshipEnd(p, ctx) {
+    const start = U.parseDate(p.job.startDate);
+    const m = U.normalize(p.job.internshipLength).match(/^(\d+) ?(week|month|year)s?$/);
+    if (!start?.day || !m) return null;
+    const last = new Date(Date.UTC(start.year, start.month - 1, start.day - (m[2] === 'week' ? 3 : 1)));
+    if (m[2] === 'week') last.setUTCDate(last.getUTCDate() + 7 * m[1]);
+    else last.setUTCMonth(last.getUTCMonth() + m[1] * (m[2] === 'year' ? 12 : 1));
+    return dateVal(last.toISOString().slice(0, 10), ctx.part);
+  }
+
   // OCU's "Do you have a valid UK driving licence or do you plan on obtaining one before you start?", Curtins' "…or are
   // you working towards obtaining one?" [Yes | Currently learning | No].
   const LEARNER = /\b(learning|learner|provisional|working towards|taking lessons)\b/;
@@ -761,6 +893,27 @@
         return where && home && home[0] !== where.code ? val('No') : null;
       },
     },
+    // FT Partners' "Do you hold one of the following:" [US Citizen | H-1B | Green Card | TN Visa | … | Other]: your
+    // citizenship where it is listed, else the "Other", never a visa you don't have. Which one someone with the right to
+    // work there holds isn't in the profile. The box after its "Other" explains.
+    'job.statusHeld': {
+      label: 'Citizenship or visa held',
+      get(p, ctx) {
+        const v = P.DEFS.nationality.get(p);
+        if (!v) return null;
+        if (LONG_TEXT.includes(ctx.kind)) {
+          const demonym = (JTF.geo.demonyms(v.iso2 || '')[0] || '').replace(/^./, (c) => c.toUpperCase());
+          const why = elsewhere(p, { ...ctx, question: 'please explain', options: null }, 'authorized');
+          return demonym ? val([`${demonym} citizen.`, why && why.text].filter(Boolean).join(' ')) : null;
+        }
+        const there = [...new Set(optionTexts(ctx).flatMap((t) => JTF.geo.nationalitiesNamed(t)))].map((x) =>
+          Array.isArray(x) ? x[0] : x,
+        );
+        const mine = JTF.geo.workRights(workCountries(p));
+        const own = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
+        return there.some((c) => mine.has(c) && !own.includes(c)) ? null : v;
+      },
+    },
     // Both carry whether you need sponsorship, for options like "Yes, will require sponsorship".
     // A question naming a country you can't work in gets "No" / "Yes, I'd need sponsorship", whatever you said for home.
     // A question naming no country is about the job's ("…in the country where this role is based?").
@@ -772,13 +925,34 @@
     'job.sponsorship': {
       label: 'Requires sponsorship',
       path: 'job.sponsorship',
-      get: (p, ctx) =>
-        elsewhere(p, ctx, 'sponsorship') ||
-        workStatus(p, ctx) ||
-        sponsorAware(val(p.job.sponsorship), p, 'sponsorship'),
+      get(p, ctx) {
+        const differ = placesDiffer(p, ctx);
+        if (differ) return differsSentence(p, ctx, differ);
+        return (
+          elsewhere(p, ctx, 'sponsorship') ||
+          workStatus(p, ctx) ||
+          sponsorAware(val(p.job.sponsorship), p, 'sponsorship')
+        );
+      },
     },
     'job.visa': { label: 'Holds a visa (yes/no)', get: visaHeld },
     'job.permanentRight': { label: 'Can stay permanently', get: permanentRight, derived: true },
+    // "If yes, please explain" after "Will you require sponsorship?": the sentence, for a job where you have no right to
+    // work. What else a Yes could mean (a visa that runs out) your profile's other answers say, not this.
+    'job.sponsorshipDetails': {
+      label: 'Why you need sponsorship',
+      get: (p, ctx) => elsewhere(p, { ...ctx, question: `please explain ${ctx.about || ''}` }, 'sponsorship'),
+      derived: true,
+    },
+    // Bridgewater's "…would require you to depart the United States…? If no, write N/A": bound by nothing where you hold
+    // no visa. One you do hold is yours to speak for.
+    'job.visaConditions': {
+      label: 'Visa conditions',
+      get(p, ctx) {
+        const held = visaHeld(p, { ...ctx, options: null });
+        return held && held.canonical === 'no' ? otherwiseVal(ctx) || held : null;
+      },
+    },
     'job.visaDetails': { label: 'Visa details', get: visaDetails, derived: true },
     'job.workCountries': {
       label: 'Countries with the right to work',
@@ -849,6 +1023,21 @@
       path: 'job.internshipLength',
       get: internshipLength,
     },
+    'job.applyingFor': { label: 'Job applied for', get: applyingFor, derived: true },
+    'job.intake': { label: 'Intake or cohort', path: 'job.startDate', get: intake },
+    'job.internshipEnd': { label: 'Internship end date', path: 'job.internshipLength', get: internshipEnd },
+    // Ashton Fire's "What dates are you looking to complete your internship?": from the day you can start, to the end of
+    // your length of one when you gave it.
+    'job.internshipDates': {
+      label: 'Internship dates',
+      path: 'job.startDate',
+      get(p, ctx) {
+        const month = (d) => U.monthName(d.month).replace(/^./, (c) => c.toUpperCase());
+        const words = (v) => v?.date?.month && `${v.date.day || ''} ${month(v.date)} ${v.date.year}`.trim();
+        const [from, to] = [dateVal(p.job.startDate), internshipEnd(p, {})].map(words);
+        return from ? val(to ? `${from} to ${to}` : `From ${from}`) : null;
+      },
+    },
     'job.drivingLicence': { label: 'Driving licence', path: 'job.drivingLicence', get: drivingLicence },
     'job.adjustments': simple('Adjustments needed in the recruitment process', 'job.adjustments'),
     'job.relocate': { label: 'Willing to relocate', path: 'job.relocate', get: relocation },
@@ -889,7 +1078,7 @@
           ctx.question || '',
         ) &&
           dateVal(p.job.startDate, ctx.part)) ||
-        noticeVal(p.job.noticePeriod),
+        noticeIn(noticeVal(p.job.noticePeriod), ctx),
     },
     'job.nonCompete': {
       label: 'Non-compete / notice period',
@@ -898,6 +1087,9 @@
         // "Non-compete/Notice period comments" asks for both in one box.
         const nonCompete = String(p.job.nonCompete || '').trim();
         const notice = /\bnotice\b/.test(ctx.question || '') ? String(p.job.noticePeriod || '').trim() : '';
+        // Xantium's "If applicable, please share any Notice Period, Garden Leave, and/or Non-Compete lengths…".
+        const some = [nonCompete, notice].filter((a) => a && !nothingToList(a, ctx));
+        if (!some.length && nonCompete) return listedOr(nonCompete, ctx);
         if (nonCompete && notice && LONG_TEXT.includes(ctx.kind))
           return val(`${nonCompete.replace(/[.\s]+$/, '')}. Notice period: ${notice}`);
         return val(nonCompete || notice);
@@ -961,9 +1153,13 @@
         // FDM's "Which FDM Location…?" [Canada | Ireland | UK | USA | None]: London's country when the list has no
         // city of yours (its own nation only: never "Scotland" for London).
         if (v && CHOICE.includes(ctx.kind)) {
-          const limit = (ctx.question || '').match(/\b(?:up to|at most|maximum of) (\d+|one|two|three|four|five)\b/);
+          // …and Tudor's "Choose one of our office locations." under a list that would take several.
+          const limit = `${ctx.question || ''} ${ctx.help || ''}`.match(
+            /\b(?:(?:up to|at most|maximum of) (\d+|one|two|three|four|five)|(?:choose|select|pick|tick)(?: only| just)? (one|two|three))\b(?! or (?:more|several))/,
+          );
           v.places = true;
-          if (limit) v.maxChoices = { one: 1, two: 2, three: 3, four: 4, five: 5 }[limit[1]] || +limit[1];
+          const most = limit && (limit[1] || limit[2]);
+          if (most) v.maxChoices = { one: 1, two: 2, three: 3, four: 4, five: 5 }[most] || +most;
           const places = v.items.flatMap((item) => JTF.geo.placesIn(item)).filter((pl) => pl.type === 'metro');
           const nations = /^(England|Scotland|Wales|Northern Ireland)$/;
           v.fallback = [
@@ -1039,9 +1235,29 @@
         return v;
       },
     },
-    'job.otherOffers': simple('Other offers / deadlines', 'job.otherOffers'),
+    'job.otherOffers': {
+      label: 'Other offers / deadlines',
+      path: 'job.otherOffers',
+      get: (p, ctx) => listedOr(p.job.otherOffers, ctx),
+    },
     // "Approximately when do you expect to begin full time employment?": once the degree you are on ends, or from the
     // start date you gave when that is later.
+    // Whether you are in process for another of their roles, and which of their other dates suit you: nothing the profile
+    // holds. Said so by name (decide.field's `why`), not as a declaration to confirm.
+    'job.otherApplications': {
+      label: 'Another application with this employer',
+      get: () => null,
+      leave: true,
+      why: 'applications',
+      derived: true,
+    },
+    'job.alternativeDates': {
+      label: 'Which of their dates suit you',
+      get: () => null,
+      leave: true,
+      why: 'dates',
+      derived: true,
+    },
     'job.fullTimeStart': {
       label: 'Full-time employment start',
       get(p, ctx) {
@@ -1054,13 +1270,21 @@
           .sort((a, b) => months(b.d) - months(a.d));
         const start = U.parseDate(p.job.startDate);
         const later = ends.length && !(start && months(start) >= months(ends[0].d));
+        // Every start of a list that is past both your studies and the date you can start (Optiver's "…Please select all
+        // options that apply." [September 2027 | February 2028 | …]).
+        if (ctx.kind === 'checkboxes' && (later || start))
+          return Object.assign(dateVal(later ? ends[0].raw : p.job.startDate, null, 9), { onwards: true });
         // On an internship's form (Squarepoint, Cloudflare) the date you gave is the internship's: the job after it starts
         // later, when is yours to say. Unless it asks for the time you graduate ("…upon graduation, what is your earliest
         // available start date?").
         const done = /\b(upon|after|following|once you) graduat|\bcompleted with your (schooling|studies)\b/.test(
           ctx.question || '',
         );
-        if (!later && !done && /\bintern(ship)?s?\b/.test(`${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`))
+        if (
+          !later &&
+          !done &&
+          /\bintern(ship)?s?\b|\breturn offer\b/.test(`${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`)
+        )
           return null;
         const raw = later ? ends[0].raw : p.job.startDate;
         return dateVal(raw, ctx.part, 9);
@@ -1133,11 +1357,10 @@
               if (named === label && !/^job ?(board|site)$/.test(label) && named !== mine?.[0]) return true;
             }
             const bare = U.normalize(String(o.text).replace(/\([^)]*\)|\b(e\.?g\.?|such as|i\.?e\.?)\b.*$/gi, ' '));
-            const site = SOURCE_KINDS[0][0].exec(bare) || /\blinked ?in\b/.exec(bare);
-            return (
-              NOT_A_JOB_SITE.test(bare) ||
-              (!!site && !/^job ?(board|site)$/.test(site[0]) && (!mine || site[0] !== mine[0]))
-            );
+            // "Job Board - LinkedIn" beside DRW's "Job Board - Other" is another site's.
+            const name = bare.replace(/\bjob ?(board|site)s?\b/g, ' ');
+            const site = SOURCE_KINDS[0][0].exec(name) || /\blinked ?in\b/.exec(name);
+            return NOT_A_JOB_SITE.test(bare) || (!!site && (!mine || site[0] !== mine[0]));
           };
         }
         // An option that names it wins over broader ones: "Job Board / LinkedIn", "Social Media (LinkedIn, …)".
@@ -1203,6 +1426,7 @@
     NEEDS_SPONSOR,
     WITHOUT_SPONSOR,
     countriesAsked,
+    placesDiffer,
     referred,
     workCountries,
   });

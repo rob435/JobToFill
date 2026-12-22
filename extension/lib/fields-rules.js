@@ -167,6 +167,21 @@
   // "…a national of any country subject to US embargo?" asks about sanctions, not a second passport.
   const SANCTIONED_NATIONS = /\bsanction|\bembargo|\bcomprehensively\b|\bfollowing\b|\blisted\b/;
 
+  /** A list of GPA bands: "A | 3.6 to 4.0 GPA", "3.5+ GPA". */
+  const gpaBands = (options) => {
+    const said = (options || []).filter((o) => /\d/.test(o.text || ''));
+    return said.length > 1 && said.every((o) => /\bgpa\b/i.test(o.text) && /\d\.\d/.test(o.text));
+  };
+
+  /** A list of the statuses people hold in a country: a citizen, and visas or a green card by name. */
+  const statusList = (options) => {
+    const said = (options || []).map((o) => U.normalize(o.text));
+    return (
+      said.some((n) => /\b(citizen(ship)?|national)\b/.test(n)) &&
+      said.filter((n) => /\bvisa\b|\bh ?1 ?b\b|\bgreen card\b|\bpermanent resident\b|\b(opt|cpt|ead)\b/.test(n))
+        .length > 1
+    );
+  };
   /** Does a question ask whether you need sponsoring, whatever the heading and the note around it say? */
   const needsSponsor = (desc) => P.NEEDS_SPONSOR.test(U.normalize(JTF.matcher.questionText(desc)));
 
@@ -358,6 +373,12 @@
       /\b(do|does|have|are) you (currently )?(hold|have|possess|been granted)\b.*\bclearance\b|\bclearance (level|status|held)\b|\b(current|active|existing) (security )?clearance\b|\bwhat (level of |type of )?(security )?clearance\b|^(security )?clearance$|\bnational security vetting\b/,
       { not: /\b(eligib|willing|prepared|obtain|undergo)/ },
     ),
+    // FT Partners' "Do you hold one of the following:" [US Citizen | H-1B | Green Card | … | Other].
+    R(
+      'job.statusHeld',
+      /\b(hold|have|are|is) (any |either )?(one |any )?of (the following|these)( (statuses|visas|options|status))?$|^(current )?(work|visa|immigration|residency|legal) status$/,
+      { kinds: ['select', 'radio', 'combo', 'combobox'], test: (desc) => statusList(desc.options) },
+    ),
     // Crédit Agricole's "If your eligibility for employment in the United States is based on a visa, state the type of
     // visa and expiration date…", Osborne Clarke's "Visa / Permit details": the visa itself, never "Yes".
     R(
@@ -378,6 +399,13 @@
       kinds: CHOICE,
       test: (desc) => hasYesNoOptions(desc) || !(desc.options || []).length,
     }),
+    // Bridgewater's "Are you subject to any conditions, whether or not tied to your current visa status, that would require
+    // you to depart the United States for a certain period of time in the future (e.g., J visa foreign residency…)?".
+    R(
+      'job.visaConditions',
+      /\b(conditions?|requirements?|obligations?|restrictions?)\b.{0,100}\brequir\w* you to (leave|depart|return to)\b|\b(foreign|home country|two year) (residen\w*|physical presence) requirement\b/,
+      { kinds: CHOICE.concat(LONG_TEXT) },
+    ),
     R(
       'job.sponsorship',
       /sponsor|\bfile an? (\w+ )?petition\b|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,
@@ -728,10 +756,11 @@
     ),
     // Asked on an internship's form of the job after it: Squarepoint's "When will you be available to start a permanent,
     // full-time graduate role?", Anthelion's "If offered a full-time position upon graduation, what is your earliest
-    // available start date?", Cloudflare's "If you were to receive a full-time offer, when would you be available to start?".
+    // available start date?", Cloudflare's "If you were to receive a full-time offer, when would you be available to start?",
+    // Optiver's "If you were to receive a return offer for a full-time position at Optiver following the program, when…".
     R(
       'job.fullTimeStart',
-      /\b(start|begin|commence|join)\w* (in )?(an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job)\b|\b(offered|receive|given|lead(ing|s)? to|result in) (an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job|offer)\b.*\b(start|begin|join)\b/,
+      /\b(start|begin|commence|join)\w* (in )?(an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job)\b|\b(offered|receive|given|lead(ing|s)? to|result in) (an? )?((return )?offer (for|of) (an? )?)?((permanent|full ?time|graduate) ){1,3}(role|position|job|offer)\b.*\b(start|begin|join)\b/,
       {
         kinds: CHOICE.concat(TEXTISH),
         not: /^(are|will|would|can|could) you (currently |be )?(able|available|free|ready|willing|open) to\b/,
@@ -754,6 +783,37 @@
       'job.visitorVisa',
       /\bvisitor visa\b|\b(visa|eta|electronic travel authori[sz]ation) to (enter|visit|travel to)\b/,
       { kinds: CHOICE },
+    ),
+    // Lumsden McCormick's "Position You Are Applying For", Ensis' "Job Applying For", Beltways' "Select the job you want to
+    // apply for": the page's own.
+    R(
+      'job.applyingFor',
+      /^(please )?((select|choose|state|enter|specify|indicate|name|which|what|the|your|is|s) ){0,3}(job|position|role|vacancy|post)( title)?( (that|which))? (you (are|re) (applying|interested in)|you (want|wish|would like) to apply|(are|do|would) you (applying|want to apply|wish to apply|like to apply)|(being )?(applying|applied))( (for|to))?( (at|with) .+)?$/,
+      { kinds: CHOICE.concat(TEXTISH) },
+    ),
+    // Menzies' "Which intake would you be looking to join?", Onyx's "Which cohort are you applying for?", Beltways'
+    // "INTERNSHIP COHORT": the one your dates allow.
+    R(
+      'job.intake',
+      /^(please )?((select|choose|indicate|state|which|what|your|the|is|an?) ){0,4}((preferred|desired|internship|programme|program|training|graduate|start) ){0,2}(intake|cohort|(work|internship|placement) term)\b(?! availability)/,
+      { kinds: CHOICE, not: /\b(did|were|was|previous\w*|graduat(ed|ing) (with|in)|joined|attended)\b/ },
+    ),
+    // Astranis' "When do you plan on ending your internship?", Ashton Fire's "What dates are you looking to complete your
+    // internship?".
+    R(
+      'job.internshipEnd',
+      /\bwhen (do|will|would|can) you (\w+ ){0,2}(to |on )?(end|ending|finish|finishing|complete|completing) (your|the|this) (internship|placement)\b|^(preferred |desired |expected )?(internship|placement) end (date|month)\b/,
+    ),
+    R(
+      'job.internshipDates',
+      /^(what|which) dates (are|would|do|will|can) you\b.*\b(internship|placement)\b|^(preferred|desired|proposed|expected) (internship|placement) dates\b/,
+      { kinds: LONG_TEXT, not: /\binterview|\bstart\b/ },
+    ),
+    // Dedalus Labs' "When can you work onsite in San Francisco?".
+    R(
+      'job.startDate',
+      /^when (can|could|would|will) you (be able to )?(start )?work(ing)? (on ?site|in ([a-z]+ )?(the |our |an? )?([a-z]+ )?(office|person))\b/,
+      { kinds: TEXTISH },
     ),
     R(
       'job.startDate',
@@ -827,8 +887,8 @@
     ),
     R(
       'job.studentMembership',
-      /^are you (currently )?a member of (any )?(university|college|student) (organi[sz]ations?|clubs?|societies)( such as clubs or societies)?$/,
-      { kinds: CHOICE },
+      /^(are you (currently )?(a member of|part of|involved (in|with))|do you (currently )?belong to) (any )?((university|college|student) )+(organi[sz]ations?|clubs?|societies|associations?)( (such as|or|and)( (student|university))? (clubs|societies|associations|organi[sz]ations)( (or|and) (clubs|societies))?)*( (if (yes|so) )?(please )?(which|list|name|specify|state)( (them|ones?( s)?|which( ones?)?))?)?$/,
+      { kinds: CHOICE.concat(LONG_TEXT) },
     ),
     // "How many years have you lived here?" and "…with Python?" cannot use your total years of work.
     R(
@@ -944,9 +1004,16 @@
     ),
     // Lincoln's "Please provide your standardized test score information (ACT and/or SAT).", Stripe's "…we invite you to
     // share your SAT or ACT score if you feel comfortable."
-    R('edu.testScores', /\bstandardi[sz]ed test scores?\b|\b(sat|act) (and |or |and or )?(sat|act) (test )?scores?\b/, {
-      kinds: LONG_TEXT,
-    }),
+    // Weiss's "Which test scores will you submit?" [SAT | ACT | GRE | GMAT | None | Other], then "Math/Quantitative Reasoning
+    // Score", "Reading/Verbal Reasoning Score" and "If you are only able to provide scores from a test not listed above…".
+    R(
+      'edu.testScores',
+      /\bstandardi[sz]ed test scores?\b|\b(sat|act) (and |or |and or )?(sat|act) (test )?scores?\b|\b(provide|submit|report|share)\b.{0,20}\btest scores?\b|\btest scores?\b.{0,20}\b(provide|submit|report|share)\b|\bscores? from an?( \w+)? test\b|^(math\w*|quantitative|reading|verbal|writing)( \w+){0,3} (reasoning|section|ability|sat|act|gre|gmat) score$/,
+      {
+        kinds: LONG_TEXT.concat(CHOICE, 'number'),
+        not: /\b(ielts|toefl|pte|english|language|coding|hackerrank|numerical|(do|did|have|will|can) you (take|taken|have))\b/,
+      },
+    ),
     R(
       'edu.actScore',
       /^(what (is|was) your |your )?act (total |composite )?score( out of 36)?$|^(provide |enter |what (is|was) )?your best (result|score) (on|in) (the )?act$/,
@@ -1660,6 +1727,9 @@
       // "What is your cumulative GPA on the scale used by your local school/university?" asks for the GPA.
       { not: /\bon an? \d|\bout of\b|\bnormali[sz]ed\b|\bon (the|a|your) (\w+ )?scale\b/ },
     ),
+    // Optiver's "Undergraduate Academic Performance Rating (US)" [A | 3.6 to 4.0 GPA, B | 3.0 to 3.5 GPA…]: bands of GPAs are
+    // a grade, whatever the list is called.
+    R('edu.gpa', /\w/, { kinds: CHOICE, test: (desc) => gpaBands(desc.options) }),
     R(
       'edu.gpa',
       /\bgpa\b|grade point|\bcgpa\b|cumulative (grade|average)|grade average|\bgrades?\b/,

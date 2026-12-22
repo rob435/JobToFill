@@ -102,7 +102,7 @@ test('Trackr’s forms: a question that only shares a word with your profile nev
       'Are you subject to any conditions, whether or not tied to your current visa status, that would require you to depart the United States for a certain period of time in the future?',
       'textarea',
       null,
-      'AI',
+      'No',
     ],
     [
       'Undergraduate degree GPA (or current GPA if currently enrolled in undergrad).',
@@ -666,7 +666,7 @@ test('Trackr’s forms: names, where you live, pay and offers', () => {
       'Do you have a preferred name, other than the name indicated above? If yes, please indicate that name below.',
       'text',
       null,
-      'left',
+      'No',
     ],
     ['Personal email address - not a university or school email', 'text', null, 'ada@example.com'],
     ['College Email Address (must end in .edu)', 'text', null, 'left'],
@@ -2126,7 +2126,7 @@ test('Studies: a scale of GPAs has no 2:1, New England is not England, and a deg
       'Please select the region your college / university is located in.',
       'combobox',
       ['NY Metro / New England', 'DC Metro / Pennsylvania', 'Mid-West / West Coast', 'South'],
-      'AI',
+      'left',
     ],
     // Battery, Markel (an apprenticeship)
     [
@@ -2272,7 +2272,7 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   assert.equal(answer('Do you know anyone at First Analysis?', 'radio', YN, {}, known), 'Yes');
   known.compliance.relatives = 'No';
   assert.equal(answer('Do any of your relatives work at First Analysis?', 'radio', YN, {}, known), 'No');
-  // Bridgewater: nothing to elaborate until you have answered; the same words after a question the AI may answer.
+  // Bridgewater: nothing to elaborate until you have answered, nor until the AI has (it is asked again then).
   const elaborate = [
     'If "Yes", please elaborate, including if your organization has any current interface.',
     'textarea',
@@ -2280,7 +2280,7 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   const political =
     'Are you, a relative*, partner, or member of your household: (a) currently employed by, having prior employment history with, and/or having any past or present affiliation with an: asset management firm, broker or dealer; or (b) a senior political leader?';
   assert.deepEqual(page([[political, 'combobox', null], elaborate], p), ['left', 'left']);
-  assert.deepEqual(page([['Have you built a trading strategy?', 'combobox', null], elaborate], p), ['AI', 'AI']);
+  assert.deepEqual(page([['Have you built a trading strategy?', 'combobox', null], elaborate], p), ['AI', 'left']);
   // Softwire's other vacancies.
   assert.equal(
     answer(

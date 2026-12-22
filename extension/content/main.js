@@ -1690,6 +1690,7 @@
           state: held ? 'kept' : was,
           type: (r && r.type) || null,
           label: label || '',
+          ...(d && d.why ? { why: d.why } : {}),
         });
         if (res && res.options) noteOptions(field.el, res.options, res.multi);
       };
@@ -3861,6 +3862,9 @@
    * a list's periods (Pinterest's), and a referee's details are nobody's to know.
    */
   function whyLeft(field, r, def, profile, context, payload) {
+    // What the rules said of it when they left it (decide.field): "London; New York", and an answer for each.
+    const said = (state.outcomes.get(field.el) || {}).why;
+    if (said) return said;
     const type = (r && r.type) || null;
     if (def && def.consent) return 'consent';
     if (type === 'optIn') return 'optin';

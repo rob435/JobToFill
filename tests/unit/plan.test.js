@@ -169,7 +169,7 @@ test('value resolution', () => {
   const p = sample();
   const ctx = (extra) => Object.assign({ jobContext: true, index: 0 }, extra);
   assert.equal(fields.resolve('name.full', p).text, 'Ada Lovelace');
-  assert.equal(fields.resolve('name.preferred', p).text, 'Ada Lovelace', 'full legal name by default');
+  assert.equal(fields.resolve('name.preferred', p).text, 'Ada', 'the legal first name by default');
   assert.equal(fields.resolve('phone', p, ctx()).text, '+44 20 7946 0958');
   assert.equal(fields.resolve('phone', p, ctx({ hasCountryCodeField: true })).text, '20 7946 0958');
   assert.equal(fields.resolve('location', p).text, 'London, United Kingdom');
@@ -1828,7 +1828,7 @@ test('nickname-style boxes always get the legal name, never the profile preferre
   const p = sample();
   p.personal.preferredName = 'Countess';
   const name = (question) => fields.resolve('name.preferred', p, { question: util.normalize(question) }).text;
-  assert.equal(name('Preferred name'), 'Ada Lovelace');
+  assert.equal(name('Preferred name'), 'Ada');
   assert.equal(name('Preferred full name'), 'Ada Lovelace');
   assert.equal(name('Display name'), 'Ada Lovelace');
   assert.equal(name('Preferred first name'), 'Ada');
@@ -2437,8 +2437,10 @@ test('live survey: US work questions that name no country by name — visa words
   const visa = 'Will you require any Visa sponsorship now or in the future?';
   assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Chicago' }), 'Yes');
   assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Amsterdam, North Holland, Netherlands' }), 'Yes');
-  // A job in London or New York: the London answer stands.
-  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, New York' }), 'No');
+  // A job in London or New York: no one answer is true of both, so it's left (Marshall Wace's "London; New York").
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, New York' }), null);
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, Leeds' }), 'No');
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Chicago, New York' }), 'Yes');
   assert.equal(choose(p, 'job.sponsorship', visa, yn), 'No');
   // "…the country you live in" is about home, wherever the job is.
   const home = 'Are you authorized to work in the country where you live?';
@@ -3127,8 +3129,11 @@ test('"Overall Result (GPA)": your class when the page takes your own grading sy
   assert.equal(gpa('GPA', SHELL_HELP).text, '2:1', 'the page says another system is fine');
   assert.equal(gpa('GPA', 'If your university does not use GPA, enter your degree classification').text, '2:1');
   assert.equal(gpa('Overall Result (GPA)').text, '2:1', 'as before, with nothing else said');
+  // A plain box headed "GPA" takes the class as written, "cumulative" or not (Tidal Partners, PDT, Xantium).
+  assert.equal(gpa('GPA').text, '2:1');
+  assert.equal(gpa('What is your cumulative undergraduate GPA?').text, '2:1');
   // Boxes that want a GPA number never get "2:1" or a converted number.
-  assert.equal(gpa('GPA'), null);
+  assert.equal(gpa('GPA', '', { kind: 'number' }), null);
   assert.equal(gpa('Cumulative GPA (out of 4.0)'), null);
   assert.equal(gpa('Overall Result (GPA)', 'Enter your GPA on a 0-4.0 scale.'), null, 'only a GPA on that scale');
   assert.equal(gpa('Overall Result (GPA)', SHELL_HELP, { kind: 'number' }), null, 'a number box');
@@ -3530,7 +3535,7 @@ test('round-up from the survey: code samples, AI disclosures, ranked lists, relo
   // The city alone where only the city is asked.
   for (const label of ['Current city', 'Which city are you based in?'])
     assert.equal(ask(p, type(label), label, { kind: 'text' }).text, 'Glasgow', label);
-  assert.equal(ask(p, 'location', 'Current location', { kind: 'text' }).text, 'Glasgow, Scotland');
+  assert.equal(ask(p, 'location', 'Current location', { kind: 'text' }).text, 'Glasgow, United Kingdom');
   // "State (If N/A, Select Other)" on a US list for someone in Scotland.
   const states = ['AL', 'AK', 'AZ', 'CA', 'NY', 'TX', 'WA', 'Other'];
   const na = 'State (If N/A, Select Other)';

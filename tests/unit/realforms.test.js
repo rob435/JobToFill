@@ -312,12 +312,12 @@ test('real forms: a follow-up whose condition the list before it rules out never
     decided([school, unlisted]).map((x) => x !== 'ai'),
     [true, true],
   );
-  // Nothing chosen says nothing: the AI may still answer it.
+  // Nothing chosen yet: it waits for that, and is asked once it is a yes.
   const unknown = desc(
     { label: 'Have you worked here before?' },
     { kind: 'select', options: opts('Option A', 'Option B') },
   );
-  assert.equal(decided([unknown, deadline])[1], 'ai');
+  assert.notEqual(decided([unknown, deadline])[1], 'ai');
 });
 
 test('real forms: a link asked for in so many words, and what the box is called', () => {

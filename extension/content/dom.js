@@ -1475,7 +1475,10 @@
       if (th.row) return th.row;
     }
     if (shared) return shared.question;
-    const start = members.length > 1 ? commonAncestor(members) : first;
+    // (A lone radio's own words are its option: Lever's "I have read this" under "Please provide your employment history
+    // below. If you have not had 5 employers… write "N/A"…", D.A. Davidson.)
+    const start =
+      members.length > 1 ? commonAncestor(members) : labelsOf(first).find((l) => l.contains(first)) || first;
     if (!start) return '';
     const memberLabels = memberLabelSet(members);
     const skip = (n) =>

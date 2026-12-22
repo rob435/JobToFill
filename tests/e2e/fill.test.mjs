@@ -523,8 +523,8 @@ test('Pinpoint custom questions: Yes/No inside a page-wide fieldset, school vs d
   assert.equal(await value(page, '#answers_3_text'), '', 'an Abitur grade is not your degree GPA');
   assert.equal(await value(page, '#answers_4_text'), '3.9');
   assert.equal(await value(page, '#answers_5_text'), 'Analytical Engines Inc');
-  assert.equal(await checked(page, '#process_information'), false, 'acknowledgements are left for you by default');
-  assert.equal(r.consents, 1, '"Allow us to process your personal information" is an acknowledgement');
+  assert.equal(await checked(page, '#process_information'), false);
+  assert.equal(r.consents, 0, 'its own words above say it is for contacting you with future jobs: an opt-in, yours');
   await page.close();
 });
 
@@ -1230,7 +1230,7 @@ test('Oracle-style country comboboxes and nickname boxes: aliases, mouse-only an
     ]);
     assert.deepEqual(await picked('country-b'), ['United Kingdom (GB)', 'United Kingdom (GB)']);
     assert.deepEqual(await picked('country-c'), ['Great Britain', 'Great Britain']);
-    assert.equal(await value(page, '#preferred-name'), 'Ada Lovelace', 'legal name, never the profile nickname');
+    assert.equal(await value(page, '#preferred-name'), 'Ada', 'legal name, never the profile nickname');
     assert.equal(await value(page, '#preferred-full'), 'Ada Lovelace');
     assert.equal(await value(page, '#legal-first'), 'Ada');
     await page.close();
