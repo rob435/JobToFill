@@ -23,6 +23,16 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 - **“JobToFill was updated. Reopen this panel.”**: close the panel and open it again. Reload the application too if _Fill this page_ then does nothing.
 - A box is missing from the list: _Show the page map_, at the bottom, has every control on the page, hidden ones included, and why each was left out.
 
+## Last look says something is wrong and it isn’t
+
+- Press _It’s right_: it is gone for this application, unless you change the answer. _Undo_ brings it back.
+- **“Your profile says …”**: _Last look_ sets the form against your profile. If the profile is the one that is wrong, correct it on the settings page.
+- **“This application is to …”** with the wrong employer: JobToFill read the wrong name off the page. Tell us with a snapshot, as below.
+- **It named a firm you meant to name**: it knows only the firms in your application log and your saved letters, and speaks up when one is where you say why you want this job.
+- **“JobToFill doesn’t know whose application this is”**: the page’s title, its address and the job’s posting don’t name the employer, so it says nothing of other firms’ names or files. Check those yourself on this one.
+- **“Step 1 wasn’t seen”**: JobToFill wasn’t open on that step, so what is on it wasn’t checked. Go back to it on the page and it is read.
+- Wrong all the same? _Save a snapshot for a bug report_ at the bottom of the popup, and say in the issue what _Last look_ said.
+
 ## A field is wrong or left empty
 
 - Toolbar → _Show detected fields_ labels every field: green means ready, amber means your profile lacks it, grey means JobToFill doesn’t know the question. Toolbar → _Page map_ lists every field with what it was taken for: “✗ no value” means your profile has no answer, “(none: for AI)” that no rule knows the question. A box JobToFill left alone is on it too, under _Hidden_ or _Left alone_, with why.
