@@ -31,6 +31,8 @@ extension/
     application.js     shared application identity, job aliases, attachment and answer eligibility
     applied.js         was the application sent: the recruiting systems' confirmation addresses and boxes, the words, and the
                        same words that mean something else
+    record.js          the copy of what an application sent: what goes in it and what never does, whose words each answer
+                       is, the question asked once, and the person's own wording put before the AI's draft
     sheets.js          the form as it stands, for the panel and what is built on it: the frames' rows as one list, the
                        steps left behind (kept with the tab, in memory), nothing kept back let through
     applied-tabs.js    which tab holds which application of the log, and what its page reported checked again
@@ -96,7 +98,8 @@ extension/
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
   tracker/jobs.*       Find jobs, public list controls, search and the local shortlist
   tracker/             the Applications page: every application, what it needs next and how far it got, the funnel, where
-                       you're being cut, the emails to sort, the old attempts, stages set by hand and notes
+                       you're being cut, the emails to sort, the old attempts, stages set by hand and notes;
+                       record.js draws what you sent, in a row's More and for the search box
   studio/              the cover letter page: find the job, write, check, preview, attach, tailor the CV
   discover/            Discover internships page: the Overview, search, careers and contact checks, email
                        drafts, the Review queue, outreach with replies sorted, watchlist
@@ -147,8 +150,9 @@ tests/
                        never sent; discover-home.html,
                        discover-team.html and discover-careers.html: a small firm's site, for Discover's contact and
                        careers checks);
-                       sent/ the pages recruiting systems show once an application is sent, near misses, and an
-                       application whose last button does what its address says;
+                       sent/ the pages recruiting systems show once an application is sent, near misses, an
+                       application whose last button does what its address says, and one in two steps as far as
+                       its confirmation (steps.html), for the copy kept of it;
                        docs/ CVs in many PDF/Word flavours (make.mjs rebuilds them), jobs/ trimmed
                        real job pages and ATS API replies, letters/ an application and its job posting
 scripts/               build, release (signing for Firefox, the GitHub release), static checks, icons, the firms registry,
@@ -168,6 +172,7 @@ Sizes are of the JSON, measured in December 2026 (on records like the tests’, 
 | `kit:<id>`                                                  | Notes, example letters, layout, the CV's text                              | About 50 KB                                | 5 MB an example file                                                                                            | Until deleted                                                                                                                           |
 | `passwords`, `aiKeys`, `finderKeys`, `nylas`                | Logins, cards and keys                                                     | Under 0.2 KB each                          | None: one a site                                                                                                | Until deleted                                                                                                                           |
 | `history`                                                   | The application log                                                        | 0.3 KB an attempt, 1.8 KB with five emails | 2,000: old attempts go first, then attempts, then ended applications, oldest first; one still going is the last | An attempt never sent: old after 7, 14 or 30 days (2 for a box or two, or this machine), deleted 60 days later. The rest: until removed |
+| `record:<id>`                                               | A copy of what the application sent (`lib/record.js`)                      | About 15 KB, 25 KB with a long posting     | 500: over it, the oldest of ended applications (then of the rest) lose the posting's text, then go              | With its application in the log, moving with it when two are joined; an orphan goes at the daily tidy                                   |
 | `shortlist:<id>`                                            | Saved roles, stars and notes                                               | 0.4 KB a role                              | 1,000 a profile, then _Save_ says it is full                                                                    | Closed (or no deadline and saved 180 days ago): 30 more days, unless starred, noted or applied to                                       |
 | `letters`                                                   | Letters and tailored CVs with their PDFs                                   | 10 KB, and 65 KB a PDF                     | 25, then `oldLetters`                                                                                           | Until 25 newer ones                                                                                                                     |
 | `oldLetters`                                                | What `letters` pushed out, a letter's PDF left to be laid out again        | 10 KB a letter                             | 100                                                                                                             | 180 days on the shelf                                                                                                                   |
@@ -181,9 +186,10 @@ Sizes are of the JSON, measured in December 2026 (on records like the tests’, 
 | `quickApply`, `quickStatus`                                 | Quick apply's one result, where there is no session storage                | Under 0.2 MB                               | 1                                                                                                               | Until the browser next starts                                                                                                           |
 | `tidy`                                                      | When housekeeping ran; when you were asked about what was there before     | Bytes                                      | 1                                                                                                               |                                                                                                                                         |
 
-In `storage.session` (memory only, gone when the browser closes): `trail:`, `tabjob:`, `sent:`, `run:`, `pilotEnded:`, `quickFirst:`, `flow:`, `secrets:`, `sheet:`, `airun:` with the tab's number, each removed as the tab closes; `otpUsed` (100 ids) and `otpClaims` (5 minutes each).
+In `storage.session` (memory only, gone when the browser closes): `trail:`, `tabjob:`, `sent:`, `run:`, `pilotEnded:`, `quickFirst:`, `flow:`, `secrets:`, `sheet:`, `airun:` with the tab's number, each removed as the tab closes; `copy:<application>` (below); `otpUsed` (100 ids) and `otpClaims` (5 minutes each).
 
 - `sheet:<tab>`: the panel's record of an application, `{ profileId, appId, url, company, role, at, steps, fine }`. What each step held when it was left: 15 steps of 160 rows, 400,000 characters (about 0.2 KB a row; the oldest steps go first, as Chrome before 112 has 1 MB for all of session storage). It starts afresh when the tab goes on to another application.
+- `copy:<application>`: the same copy before you said whether to keep any, `{ at, copy, next, revise }`: 12 applications, 2 MB together (600 KB before Chrome 112), the oldest going first, until you answer. Once copies are kept, only `next`: what was read of a form again more than a minute after it was sent, which takes the copy's place if it is sent too.
 - `airun:<tab>`: the AI's last run once it is over (its answers, what they rest on, the doubts), so it is there when Chromium has stopped the background worker: 200,000 characters (about 1.5 KB an answer; what the answers rest on goes first, then the oldest). Not shown on another application, whose own run takes its place.
 
 **When storage is full.** The extension has `unlimitedStorage`, so the browser's 10 MB doesn't apply and only a full disk stops a write. `store.js` then lets go of what a page fetches again when asked (`jobsCache`, and `discoverCache` but its queue and typed addresses) and tries once more. If that fails too, the page that was saving says so and keeps what was typed, as before.

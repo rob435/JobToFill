@@ -510,9 +510,7 @@
       }
       if (best >= 0.34) scored.push({ ...b, score: best + same });
     }
-    // Of two answers to one question, their own words before a draft, however new it is.
-    const own = (b) => (b.own ? 1 : 0);
-    return scored.sort((a, b) => b.score - a.score || own(b) - own(a) || (b.at || 0) - (a.at || 0)).slice(0, 6);
+    return scored.sort((a, b) => b.score - a.score || (b.at || 0) - (a.at || 0)).slice(0, 6);
   }
 
   // The candidate's example letters (Settings › Cover letters & AI) for a batch with written answers: how they write,

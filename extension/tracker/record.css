@@ -1,1 +1,134 @@
-/* What you sent, on Applications. */
+/* What you sent, on Applications: a document to be read, in a row's More. */
+#copies p {
+  max-width: 80ch;
+}
+
+/* Under a role: what a search found in what was sent, and the way to it. */
+.copy-link {
+  margin-top: 2px;
+}
+.copy-link .found {
+  margin: 0 0 2px;
+  overflow-wrap: anywhere;
+}
+.found mark,
+.copy mark {
+  background: var(--warn-weak);
+  color: inherit;
+  box-shadow: 0 1.5px 0 var(--warn);
+}
+
+.copy {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.copy > summary {
+  padding: 10px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.copy > summary > .small {
+  margin-left: 4px;
+}
+.copy-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 14px 14px;
+}
+.copy-body p,
+.copy-body ul {
+  margin: 0;
+}
+.copy article header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 16px;
+  max-width: 80ch;
+}
+.copy h3 {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.copy .prose {
+  max-width: 80ch;
+  margin-top: 3px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.copy .doubt {
+  max-width: 80ch;
+  margin-top: 4px;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.copy .doubt::before {
+  content: '⚠\FE0E\2002';
+}
+
+/* The rest of it, folded until it is wanted. */
+.copy .part > summary {
+  width: max-content;
+  max-width: 100%;
+  cursor: pointer;
+  font-weight: 600;
+}
+.copy .part[open] > summary {
+  margin-bottom: 6px;
+}
+.copy .part > :not(summary) {
+  margin-left: 16px;
+}
+.copy .part > ul {
+  max-width: 80ch;
+  padding-left: 16px;
+}
+.copy .part > a {
+  display: inline-block;
+  margin-top: 8px;
+}
+.copy h4 {
+  margin: 10px 0 2px;
+  font-size: 12.5px;
+}
+.copy summary + h4 {
+  margin-top: 0;
+}
+.copy dl {
+  display: grid;
+  gap: 4px;
+  max-width: 80ch;
+  margin: 0;
+}
+.copy dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 0 16px;
+}
+.copy dt {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.copy dd {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .copy dl {
+    gap: 8px;
+  }
+  .copy dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .copy .part > :not(summary) {
+    margin-left: 0;
+  }
+}

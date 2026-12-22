@@ -343,7 +343,13 @@
 
   /* ------------------------------------------------------------ in words */
 
-  const line = (a) => `${a.section && norm(a.section) !== norm(a.question) ? `${a.section}: ` : ''}${a.question}`;
+  /** How a copy names its answers: by the question, and by its section too where the form asked the same in another. */
+  function namer(record) {
+    const times = new Map();
+    for (const a of record.answers) times.set(norm(a.question), (times.get(norm(a.question)) || 0) + 1);
+    const twice = (a) => a.section && norm(a.section) !== norm(a.question) && times.get(norm(a.question)) > 1;
+    return (a) => (twice(a) ? `${a.section}: ${a.question}` : a.question);
+  }
 
   /** The whole copy as plain text, for Copy all: `name`: the employer and the role, `when`: when it went. */
   function text(record, { name = '', when = '' } = {}) {
@@ -351,6 +357,7 @@
     const rest = record.answers.filter((a) => !isWritten(a));
     const { letter, cv, posting, files = [] } = record;
     const part = (title, body) => (body ? `${title}\n\n${body}` : '');
+    const line = namer(record);
     return [
       [name, when].filter(Boolean).join('\n'),
       ...written.map((a) => part(line(a), a.value)),
@@ -381,10 +388,12 @@
    */
   function find(record, sought) {
     const list = sought.map((w) => String(w).toLowerCase()).filter(Boolean);
+    const line = namer(record);
     const places = [
       ...record.answers.map((a) => ({ where: line(a), text: a.value })),
       { where: 'Cover letter', text: (record.letter || {}).text || '' },
-      ...record.answers.map((a) => ({ where: '', text: line(a) })),
+      ...record.answers.map((a) => ({ where: a.section, text: a.question })),
+      ...record.answers.map((a) => ({ where: '', text: a.section })),
       { where: 'Files', text: [(record.cv || {}).name, ...(record.files || [])].filter(Boolean).join(', ') },
     ];
     let best = null;
@@ -413,9 +422,10 @@
 
   const ASK = {
     title: 'Keep a copy of what you send?',
-    text: 'Your answers, the letter and the job’s description stay in this browser, to read before an interview. Never diversity, health or ID answers.',
+    text: 'Your answers and letter, what was changed in your CV, and the job’s description if JobToFill read it: in this browser and your backup file, to read before an interview. Never diversity, health, legal or ID answers.',
   };
-  const KEPT = 'Copies are kept from now on. Read them on the Applications page, under “What you sent”.';
+  const KEPT = 'Kept with this application, and from now on. Read it on the Applications page, under “What you sent”.';
+  const KEPT_HERE = 'Copies are kept from now on: look for “What you sent” under the role.';
   const NOT_KEPT = 'No copies are kept. You can switch them on in Settings › Application log.';
 
   // A page read this long after its application was sent is the form opened again. (One read as it went, and put down a
@@ -623,6 +633,6 @@
     };
   }
 
-  JTF.record = { create, build, revisions, text, words, find, line, isWritten, ASK, KEPT, NOT_KEPT };
+  JTF.record = { create, build, revisions, text, words, find, namer, isWritten, ASK, KEPT_HERE, NOT_KEPT };
   if (typeof module === 'object' && module.exports) module.exports = JTF.record;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

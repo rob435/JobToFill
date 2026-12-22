@@ -673,17 +673,6 @@ test('answers: a claim the person deleted from a draft is doubted for the next e
   );
 });
 
-test('answers: of two answers to one question, the person’s own comes before a newer draft', () => {
-  const question = 'Why do you want to work here?';
-  const words = 'I like the detail of credit work, and I check a model until it ties, every time.';
-  const bank = [
-    { question, answer: `Draft. ${words}`, company: 'A', at: 9 },
-    { question, answer: `Mine. ${words}`, company: 'B', at: 1, own: true },
-  ];
-  const [first] = A.relevantPrevious([{ question, kind: 'textarea' }], bank, 'Acme');
-  assert.equal(first.company, 'B');
-});
-
 test('withheld: security-vetting history needs answer guidance', () => {
   const w = (question) => A.withheld({ question, kind: 'select' }, '');
   assert.equal(w('Have you been continually resident in the UK for the last 5 years?'), 'guidance');

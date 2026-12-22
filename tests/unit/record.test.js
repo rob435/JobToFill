@@ -264,8 +264,19 @@ test('record: Copy all is the whole of it, in the order it is read', () => {
   assert.equal(
     text,
     `Acme, Trader\nSent 3 December 2026\n\n\n${WHY}\n\nIt is a short walk. ${HIS} I wrote a Rust engine too.\n\n\n` +
-      'Details and choices\n\nEducation: University: UCL\n\n\nThe job as it was advertised\n\nYou will trade. Haskell is a plus.',
+      'Details and choices\n\nUniversity: UCL\n\n\nThe job as it was advertised\n\nYou will trade. Haskell is a plus.',
   );
+});
+
+test('record: the heading is said only where the form asked the same under two', () => {
+  const copy = R.build([
+    step([
+      row('School', 'UCL', { section: 'University' }),
+      row('School', 'Hills Road', { section: 'Sixth form' }),
+      row('Subject', 'Physics', { section: 'University' }),
+    ]),
+  ]);
+  assert.deepEqual(copy.answers.map(R.namer(copy)), ['University: School', 'Sixth form: School', 'Subject']);
 });
 
 test('record: a search finds the sentence that was sent, and not what only the job said', () => {
@@ -362,7 +373,7 @@ test('record: until the person has said, nothing of it is on the disk; their yes
   await say();
   await records.sent({ tabId: 7, appId: 'app1' });
   assert.equal(toasts.length, 1);
-  assert.match(toasts[0].message, /^Keep a copy of what you send\? .+Never diversity, health or ID answers\.$/);
+  assert.match(toasts[0].message, /^Keep a copy of what you send\? .+Never diversity, health, legal or ID answers\.$/);
   assert.deepEqual(
     toasts[0].opts.actions.map((a) => a.label),
     ['Keep copies', 'No thanks'],

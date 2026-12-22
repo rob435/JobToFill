@@ -1264,15 +1264,17 @@
 
   /** The log emptied, and with it every copy of what its applications sent. */
   const clearHistory = exclusive(async function clearHistory() {
-    await area().set({ history: [] });
     await dropRecords(await recordKeys());
     await forgetCopies();
+    await area().set({ history: [] });
   });
 
   /* ----------------------------------------- what was sent (lib/record.js) */
 
   const recordKey = (id) => `record:${id}`;
   const recordKeys = async () => (await storedKeys()).filter((k) => k.startsWith('record:'));
+  /** Which applications have a copy kept, one removed today among them (its copy goes with the daily tidy). */
+  const recordIds = async () => (await recordKeys()).map((k) => k.slice('record:'.length));
   const dropRecords = async (keys) => keys.length && area().remove(keys);
 
   /** The copies in memory, from before the person said whether to keep any: { [application id]: … }. */
@@ -1327,7 +1329,7 @@
   /** Delete the copies of these applications, or 'all' of them; their entries in the log stay. → how many went. */
   const removeRecords = exclusive(async function removeRecords(ids) {
     const all = ids === 'all';
-    const keys = (await recordKeys()).filter((k) => all || ids.includes(k.slice('record:'.length)));
+    const keys = (await recordIds()).filter((id) => all || ids.includes(id)).map(recordKey);
     const history = await getHistory();
     const has = (a) => a.copy && (all || ids.includes(a.id));
     if (history.some(has)) await area().set({ history: history.map((a) => (has(a) ? unmarked(a) : a)) });
@@ -2041,6 +2043,7 @@
     clearHistory,
     getCopies,
     forgetCopies,
+    recordIds,
     getRecord,
     getRecords,
     saveRecord,

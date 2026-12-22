@@ -23,6 +23,13 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 - **“JobToFill was updated. Reopen this panel.”**: close the panel and open it again. Reload the application too if _Fill this page_ then does nothing.
 - A box is missing from the list: _Show the page map_, at the bottom, has every control on the page, hidden ones included, and why each was left out.
 
+## There’s no copy of an application
+
+- **Nothing under the role**: copies are made from the day you press _Keep copies_ (or switch on _Keep a copy of what I send_, under Settings › _Application log_), so an application sent before that has none. Nor has one JobToFill filled nothing in, or one filled while _Keep an application log_ was off.
+- **It says _What’s in it so far_**: no page or email said it was sent. If it was, press _I sent it_.
+- **An answer isn’t in it**: diversity, health, legal and ID answers, declarations, your street address and your date of birth never are; the copy says how many it left out. A page is read when you leave it with its own button or for another page, so what you typed on one and then closed with its tab isn’t in it either.
+- **The job’s description isn’t in it**: JobToFill keeps the one it had read, to answer a question with AI or write the letter, and fetches nothing for the copy.
+
 ## A field is wrong or left empty
 
 - Toolbar → _Show detected fields_ labels every field: green means ready, amber means your profile lacks it, grey means JobToFill doesn’t know the question. Toolbar → _Page map_ lists every field with what it was taken for: “✗ no value” means your profile has no answer, “(none: for AI)” that no rule knows the question. A box JobToFill left alone is on it too, under _Hidden_ or _Left alone_, with why.
