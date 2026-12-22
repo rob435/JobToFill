@@ -237,10 +237,16 @@
       .map((a) => idPattern(a.answer))
       .filter(Boolean);
 
-  /** An answer typed or shown on the page, however it says it back: as it is, and as a date, a phone or an ID number. */
+  /** A number as a page may write it: "52,250" for 52250. */
+  const sumPattern = (text) => (/^\d{4,9}$/.test(text) ? text.replace(/\B(?=(\d{3})+$)/g, "[,.\\s'’]?") : null);
+
+  /**
+   * An answer typed or shown on the page, however it says it back: as it is, and as a sum, a date, a phone or an ID
+   * number.
+   */
   const givenPatterns = (text) =>
     [
-      literal(text),
+      sumPattern(text) || literal(text),
       datePattern(text),
       (text.match(/\d/g) || []).length >= 8 && !/\p{L}/u.test(text) ? phonePattern(text) : null,
       idPattern(text),
@@ -449,7 +455,7 @@
   // (Every length has a bound: an attribute can hold a hundred thousand characters without a space.)
   const ANY_EMAIL = /[\p{L}\p{N}._%+-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,64}(?:\.[\p{L}\p{N}-]{1,64})+/giu;
   // A web address with a query ("https://…/continue?email=…&token=…"), or a path with one ("/continue?token=…").
-  const QUERY = /((?:https?:\/\/|\/)[^\s"'<>?#]{0,300})\?[^\s"'<>]+/gi;
+  const QUERY = /((?:https?:\/\/|\/)[^\s"'<>?#]{0,300})\?[^\s"'<>)]+/gi;
 
   /** Text without anyone's email address, or what an address in it carries after its path (a magic link's token). */
   const noAddresses = (s) =>
@@ -469,6 +475,6 @@
   /** Text without the names of the documents in it. */
   const noFiles = (s) => (A_FILE.test(s) ? s.replace(FILE_LINE, '$1[file]').replace(FILE_NAME, '[file]') : s);
 
-  JTF.redact = { redactor, literal, privateAs, privateFields, noAddresses, noFiles };
+  JTF.redact = { redactor, literal, privateAs, privateFields, givenPatterns, noAddresses, noFiles };
   if (typeof module === 'object' && module.exports) module.exports = JTF.redact;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

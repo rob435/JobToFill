@@ -541,7 +541,7 @@ test('card PANs, CVCs, billing address and extended profile fields are redacted 
 const REVIEW = {
   // prettier-ignore
   gone: [
-    '7946', '3 March 1991', 'QQ', '912345678', '812345679', '712345670', 'Female', 'female', 'Epilepsy', 'Bisexual',
+    '7946', '3 March 1991', '14 March', '1991-03', 'QQ', '912345678', '812345679', '712345670', 'Female', 'female', 'Epilepsy', 'Bisexual',
     '078-05', 'caution', '52,250', 'Quaker', 'dyslexi', 'Civil partner', 'Mixed', 'mixed', 'Shoplifting', 'Bertram',
     'Somerville', 'protected veteran', 'grace%40', 's3cr3t', 'eyJ', 'Grace-Passport',
   ],
@@ -609,6 +609,12 @@ test('a review page: what it shows of your answers as text is in neither the cop
     '[value]',
     '[ID number]',
     '[value]',
+  ]);
+  assert.deepEqual(await copy.$$eval('#asked td', (els) => els.map((n) => n.textContent)), [
+    'Do you have any unspent convictions?',
+    '[private answer]',
+    'What is your religion?',
+    '[private answer]',
   ]);
   assert.equal(await copy.$$eval('#cards .card', (cards) => cards.length), 5);
   await copy.close();

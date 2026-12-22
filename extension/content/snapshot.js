@@ -100,7 +100,7 @@
   ]);
   // …and where a custom dropdown shows the answer itself, its text and the attributes that repeat it (but not the
   // options' own text).
-  const SHOWN_VALUE_ATTRS = new Set(['aria-label', 'title', 'aria-valuetext', 'aria-description', 'value']);
+  const SHOWN_VALUE_ATTRS = new Set(['aria-label', 'title', 'aria-valuetext', 'aria-description', 'value', 'datetime']);
   const OPTION = 'option, optgroup, [role="option"]';
   const OPTION_TEXT = `${OPTION}, [role="listbox"]`;
   // What a box typed into says it holds: Workday's date boxes are role="spinbutton" with aria-valuetext="December".
@@ -179,7 +179,9 @@
     );
     return ctx.r
       .strict(out)
-      .replace(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|url\([^)]*\)/g, (m) => ctx.r.ident(m));
+      .replace(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|url\([^)]*\)/g, (m) =>
+        ctx.r.ident(m.includes('?') ? m : JTF.redact.noAddresses(m)),
+      );
   }
 
   /** The rules of a style sheet the page built through the CSSOM (CSS-in-JS libraries leave the <style> empty). */
@@ -270,8 +272,8 @@
         // Style sheets keep their query (usually a version), so they still load.
         else if (el.localName === 'link') value = ctx.g.redact.text(v);
         else value = ctx.r.text(cleanHref(v, !html));
-      } else if (lower === 'style') value = cleanCss(value, ctx);
-      else if (IDENT_ATTRS.has(lower)) value = ctx.r.ident(value);
+      } else if (lower === 'style') value = cleanCss(JTF.redact.noAddresses(value), ctx);
+      else if (IDENT_ATTRS.has(lower)) value = ctx.r.ident(JTF.redact.noAddresses(value));
       else if (lower === 'placeholder')
         value = ctx.g.redact.text(value); // the site's own example ("name@example.com")
       else if (JWT.test(value) || (KEY_NAME.test(lower) && isToken(value.trim()))) value = '[id]';
@@ -305,7 +307,9 @@
       const parent = node.parentElement;
       // A custom dropdown's shown answer goes; its options (native or in a listbox) are the list itself and stay.
       if (ctx.blank && !(parent && parent.closest(OPTION_TEXT))) return;
-      const data = ctx.g.text.has(node) ? ctx.g.text.get(node) : node.data || '';
+      // (A drawing's words are no line of the page: each is read as a name is.)
+      const said = parent && !isHtml(parent) ? ctx.g.shows(node.data || '') : node.data || '';
+      const data = ctx.g.text.has(node) ? ctx.g.text.get(node) : said;
       out.push(escText(/\S/.test(data) ? ctx.r.text(data) : data));
     }
     // Comments (server templates leave all sorts in them), processing instructions: left out.

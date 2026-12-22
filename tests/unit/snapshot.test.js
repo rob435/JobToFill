@@ -506,3 +506,18 @@ test('what a web component, a date box or a page’s own state holds of you is l
     'id=d',
   ]);
 });
+
+test('an answer in a template, a time’s own date, a frame’s name, a style’s address or a drawing’s title goes too', () => {
+  const { document } = parseHTML(
+    `<html><body><template id="t"><p>Gender: Female</p></template><p>Date of birth: <time datetime="1991-03-14">14 March 1991</time></p>
+     <iframe id="f" name="user=grace@navy.example"></iframe><i id="s" style="background:url(/p?token=s3cr3t);color:red"></i>
+     <svg id="v"><title>Gender: Female</title></svg><style>i::after{content:"grace@navy.example"}@import "/a.css?family=Inter";</style></body></html>`,
+  );
+  const html = JTF.snapshot.serialize(document, { profile: {} });
+  assert.match(html, /<template id="t"><p>Gender: \[private answer\]<\/p><\/template>/);
+  assert.match(html, /Date of birth: <time>\[date of birth\]<\/time>/);
+  assert.match(html, /<iframe id="f" name="user=\[email\]">/);
+  assert.match(html, /<title>Gender: \[private answer\]<\/title>/);
+  assert.match(html, /content:"\[email\]"\}@import "\/a\.css\?family=Inter"/);
+  assert.match(html, /style="background:url\(\/p\?\[query\]\);color:red"/);
+});

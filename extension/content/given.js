@@ -17,7 +17,7 @@
   // Never text: what runs or styles, drawings, and the lists to choose from.
   // prettier-ignore
   const NEVER = new Set([
-    'script', 'style', 'noscript', 'template', 'svg', 'math', 'head', 'option', 'optgroup', 'datalist', 'object',
+    'script', 'style', 'noscript', 'svg', 'math', 'head', 'option', 'optgroup', 'datalist', 'object',
     'embed', 'iframe', 'frame', 'video', 'audio', 'canvas',
   ]);
   // What runs on in a line of text; anything else starts a line of its own.
@@ -80,8 +80,9 @@
   const tidy = (s) => s.replace(/\s+/g, ' ').trim();
   const typeOf = (el) => (el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '');
 
-  /** A pattern that finds an answer in text, as whole words, however it is spaced. */
-  const finder = (value) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${JTF.redact.literal(value)})(?![\\p{L}\\p{N}])`, 'giu');
+  /** A pattern that finds an answer in text, as whole words, however the page writes it. */
+  const finder = (value) =>
+    new RegExp(`(?<![\\p{L}\\p{N}])(?:${JTF.redact.givenPatterns(value).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
 
   /** What stands in an answer's place: by the kind of question, else by what the rules take the question for. */
   function placeholder(privacy, type, question) {
@@ -204,6 +205,12 @@
       const tag = el.localName;
       if (tag === 'br' || tag === 'hr') return end();
       if (NEVER.has(tag) || el.hasAttribute('data-jtf-ui')) return;
+      if (tag === 'template') {
+        // What a page keeps in one is in the copy too.
+        end();
+        walk(el.content ? el.content.childNodes : [], { el, cell: null, li: null, bound: null, press: false });
+        return end();
+      }
       if (isBox(el)) {
         end();
         const type = typeOf(el);
@@ -297,12 +304,13 @@
       if (l.box || l.bound || taken.has(l)) return;
       const both = cut(l.text, ask);
       if (both) return add(both.ask, l.cell || l.el.parentElement || l.el, [{ line: l, from: both.from }]);
-      // "<b>Gender</b> Female": the question set apart in its line, without a colon.
+      // "<b>Gender</b> Female", "Gender <b>Female</b>": the question or its answer set apart in the line, without a colon.
       const [first, ...more] = l.parts.filter((p) => alnum(p.node.data));
-      if (more.length && first.node.parentElement !== l.el && !/^\s*\p{Ll}/u.test(more[0].node.data)) {
+      const [one, two] = [first, more[0]].map((p) => p && p.node.parentElement);
+      if (two && one !== two && !two.closest('a') && !/^\s*\p{Ll}/u.test(more[0].node.data)) {
         const it = ask(first.node.data);
         const rest = l.text.slice(more[0].from);
-        if (it && it.privacy && answers(rest))
+        if (it && it.privacy && !TOPIC.test(it.question) && answers(rest))
           return add(it, l.el.parentElement || l.el, [{ line: l, from: more[0].from }]);
       }
       if (l.cell && l.cell.matches('dt, [role="term"]')) {
@@ -342,10 +350,16 @@
     for (const table of tables) {
       const rows = Array.from(table.querySelectorAll('tr, [role="row"]')).map((r) => Array.from(r.children));
       const heads = rows[0] && rows[0].length > 1 && rows[0].every((c) => c.matches(HEAD)) ? rows[0] : null;
+      // Heads that name no detail ("Question", "Your answer") leave it to each row's first cell to ask.
+      const names = heads && labelIn(heads[0]);
+      const byRow = (row) => {
+        const it = labelIn(row[0]);
+        return !(names && (names.type || names.privacy)) && !!it && (it.asks || it.colon || !!it.type || !!it.privacy);
+      };
       for (const row of heads ? rows.slice(1) : rows) {
-        if (heads && row.length === heads.length)
+        if (heads && row.length === heads.length && !byRow(row))
           row.forEach((c, n) => !c.matches(HEAD) && add(labelIn(heads[n]), table, valuesIn(c)));
-        else if (row.length === 2 || (row.length > 2 && row[0].matches(HEAD)))
+        else if (row.length === 2 || (row.length > 2 && (heads || row[0].matches(HEAD))))
           add(labelIn(row[0]), table, row.slice(1).flatMap(valuesIn));
       }
     }

@@ -119,7 +119,16 @@ test('a review’s answers, in each way pages lay them out', () => {
       '<p>Marital status: Civil partner<br>City: San Francisco</p>',
       'Marital status: [private answer]|City: San Francisco',
     ],
+    'a table under “Question” and “Your answer”': [
+      '<table><thead><tr><th>Question</th><th>Your answer</th></tr></thead><tbody><tr><td>Do you have any unspent convictions?</td><td>Yes, shoplifting</td></tr><tr><td>Why us?</td><td>The research</td></tr></tbody></table>',
+      'Question|Your answer|Do you have any unspent convictions?|[private answer]|Why us?|[value]',
+    ],
+    'a table under the names of details': [
+      '<table><tr><th>Name</th><th>Religion</th></tr><tr><td>Grace Hopper</td><td>Quaker</td></tr></table>',
+      'Name|Religion|[name]|[private answer]',
+    ],
     'the label in bold': ['<p><b>Gender</b> Female</p>', 'Gender|[private answer]'],
+    'the answer in bold': ['<p>Gender <strong>Female</strong></p>', 'Gender|[private answer]'],
     'a card': [
       '<div class="card"><div class="label">Ethnicity</div><div>Mixed White and Asian</div></div>',
       'Ethnicity|[private answer]',
@@ -170,6 +179,12 @@ test('the page’s own words stay: prose, benefits, headings, a form’s questio
     const lines = [...plain.querySelectorAll('p, h2, h3, li')].map((n) => n.textContent).join('|');
     assert.equal(said(html).text, lines, html);
   }
+  for (const [html, text] of [
+    ['<p>Gender <em>(optional)</em></p>', 'Gender|(optional)'],
+    ['<p>Disability <a href="#">Read more</a></p>', 'Disability|Read more'],
+    ['<p>Health <b>Insurance</b></p>', 'Health|Insurance'],
+  ])
+    assert.equal(said(html).text, text);
   assert.equal(
     said(
       '<div><label for="g">Gender</label><p>As on your passport</p><select id="g"><option value="">Select</option><option>Female</option></select></div>',
@@ -186,6 +201,14 @@ test('a message that repeats what was typed says there was a value; the options 
     said(box('97', '97 is too long. Please enter at most 26.'), { fields: [['a', 'Notice period in weeks']] }).text,
     'Notice period in weeks|[value] is too long. Please enter at most 26.',
   );
+  assert.equal(
+    said('<div><input id="n" value="52250"><p>You entered £52,250. Our range ends at 50,000.</p></div>', {
+      fields: [['n', 'Salary expectation']],
+    }).text,
+    'You entered £[value]. Our range ends at 50,000.',
+  );
+  const far = '<main><p>Salary expectation</p><input id="n" value="52250"><i></i><input id="x" value=""></main>';
+  assert.equal(said(`${far}<p>We budget 52,250 at most.</p>`).text, 'Salary expectation|We budget [value] at most.');
   // Far from the box, only what could be nobody else's: a number, an address, never one plain word.
   const { text } = said(
     '<p>Hello hopper@navy.example, you chose Python. Learn Python with us.</p><input id="m" value="hopper@navy.example"><div><input id="p" value="Python"></div>',
