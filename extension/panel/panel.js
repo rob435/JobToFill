@@ -4,8 +4,30 @@
  * (?tab=12), or by the browser's own button, when it follows the tab you are on and reads none you haven't had filled
  * or asked it to read. It writes nothing on the page itself: Fill this page, a row's box shown, an answer changed.
  */
-import { $, api, el, plural, requestAiConsent, requestSiteAccess } from '../ui/common.js';
-import { coming, groups, liveLine, restsOn, shown, twice, unreadLine, verdict, WHO } from './groups.js';
+import {
+  $,
+  api,
+  el,
+  NOT_ASKED,
+  NOT_SETTINGS,
+  plural,
+  requestAiConsent,
+  requestSiteAccess,
+  tell,
+} from '../ui/common.js';
+import {
+  coming,
+  doubtsOf,
+  groups,
+  liveLine,
+  pieces,
+  restsOn,
+  shown,
+  twice,
+  unreadLine,
+  verdict,
+  WHO,
+} from './groups.js';
 import { renderLook } from './look.js';
 import { openRework, reworkable } from './rework.js';
 
@@ -126,8 +148,8 @@ async function read() {
       tab.asked = true;
       if (!view.busy) tab.filling = tab.pressed || false;
     }
-    // A fill at work before its page was ever read here has no rows to give: what is shown stays.
-    if (!(view.busy && !view.rows.length && tab.view)) tab.view = view;
+    // A fill at work before its page was ever read has no rows to give: what is shown stays.
+    if (!(view.busy && !view.rows.length && tab.view && (tab.view.rows || []).length)) tab.view = view;
     if (view.busy) tab.filling = true;
   }
   if (tab === now) draw();
@@ -182,16 +204,23 @@ async function fill() {
   await consent.catch(() => false);
   const r = (await ask({ type: 'jtf:fill', tabId: tab.id, check: true, ai: true, toast: true })) || {};
   Object.assign(tab, { filling: false, pressed: false });
-  const n = r.ai && r.ai.status === 'setup' ? r.ai.asked : 0;
-  if (r.error) tab.notice = { text: r.error };
-  else if (n)
-    tab.notice = {
-      text: `${plural(n, 'question')} ${n === 1 ? 'is' : 'are'} for the AI: connect a model with your own key, and it answers them from your CV and the job.`,
-      tone: '',
-      action: { name: 'Set it up', go: () => openTab('options/options.html#letters') },
-    };
+  tab.notice = r.error ? { text: r.error } : notAsked(r.ai);
   if (tab === now) drawHead();
   await refresh();
+}
+
+const aiSettings = (textContent) => ({ textContent, onclick: () => openTab('options/options.html#letters') });
+
+/** Questions the AI could have answered, had it been set up or allowed: a line saying so, with what puts it right. */
+function notAsked(run) {
+  const words = run && run.asked && NOT_ASKED[run.status];
+  if (!words) return null;
+  const action = {
+    setup: aiSettings('Set up AI answers'),
+    consent: { textContent: 'Allow', onclick: fill },
+    'opt-in-required': aiSettings('Open AI settings'),
+  }[run.status];
+  return { text: `${plural(run.asked, 'question')} still empty. ${words}`, tone: '', action };
 }
 
 /** Open one of the extension's pages beside the application (in a window that may not hold it: in another). */
@@ -236,17 +265,18 @@ function drawHead() {
   set($('#where'), quiet || !view ? '' : [view.company || hostOf(view.url), step].filter(Boolean).join(' · '));
   const button = $('#fill');
   const rows = known && view.rows.length;
-  const busy = now.filling || running();
+  const busy = !!rows && (now.filling || running());
   button.hidden = quiet || !view;
   if (!button.hidden) {
-    const what = !known ? 'Read this page' : rows ? (now.filling ? 'Filling…' : 'Fill this page') : 'Read it again';
-    set(button, what);
-    button.disabled = !!rows && busy;
-    button.classList.toggle('busy', !!rows && busy);
+    set(button, !known ? 'Read this page' : !rows ? 'Read it again' : busy ? 'Filling…' : 'Fill this page');
+    button.disabled = busy;
+    button.classList.toggle('busy', busy);
     button.onclick = !known ? readThis : rows ? fill : () => refresh({ fresh: true });
   }
   $('#more').hidden = quiet || !known;
   $('#head').hidden = quiet || !view;
+  document.body.classList.toggle('bare', quiet || !view); // nothing but a line of words: in the middle
+  if (ALONE) document.title = `${$('#what').textContent || 'JobToFill'} · beside the page`;
   drawLive();
 }
 
@@ -266,18 +296,13 @@ function drawLive() {
   box.dataset.as = as;
   if (!say) return box.replaceChildren();
   box.className = say.busy ? 'busy' : say.tone || '';
-  const more = [];
-  if (say.url) {
-    const name = (ai.linkName && ai.linkName(say.url)) || hostOf(say.url);
-    more.push(' ', el('a', { href: say.url, target: '_blank', rel: 'noopener', textContent: name }));
-  }
-  if (say.action) more.push(' ', press(say.action.name, say.action.go, 'link'));
+  // Trouble with no page of the provider's to put it right on (a key turned down): the AI settings.
+  const ours = say.code != null && !say.url && !NOT_SETTINGS.has(say.code) ? aiSettings('Open AI settings') : null;
+  const words = el('p', {});
+  tell(words, el('span', { className: 'words', textContent: say.text }), { url: say.url, action: say.action || ours });
   const close = press('×', () => (now.lines.add(say.key), drawLive()), 'icon close');
   close.setAttribute('aria-label', 'Close this message');
-  box.replaceChildren(
-    el('p', {}, el('span', { className: 'words', textContent: say.text }), ...more),
-    ...(say.stop ? [press('Stop', () => ask({ type: say.stop }))] : say.key ? [close] : []),
-  );
+  box.replaceChildren(words, ...(say.stop ? [press('Stop', () => ask({ type: say.stop }))] : say.key ? [close] : []));
 }
 
 /* ----------------------------------------------------------------- the rows */
@@ -289,12 +314,23 @@ const press = (textContent, onclick, className = 'small') =>
   el('button', { type: 'button', className, textContent, onclick });
 const line = (className, textContent) => (textContent ? el('p', { className, textContent }) : null);
 
+/** An answer in full, what is doubted of it marked where it stands. */
+const answer = (row, item) =>
+  el(
+    'p',
+    { className: 'full' },
+    ...pieces(shown(row), item).map((p) => (p.doubted ? el('mark', { textContent: p.text }) : p.text)),
+  );
+
 /** What an open row says besides its question: the value in full, the page's help, the profile's word, the quotes. */
 function factsOf({ row, item, group }) {
   const quotes = restsOn(item);
+  const full = row.state === 'filled';
+  // Said where it helps: the page holds something else, or had no place for it (“LinkedIn”, not on its list).
+  const mine = row.expected && (full ? row.agrees === false : group !== 'waiting');
   return [
-    row.state === 'filled' ? line('full', shown(row)) : group === 'waiting' ? line('full', coming(row)) : null,
-    row.agrees === false && row.expected ? line('help', `Your profile says “${row.expected}”.`) : null,
+    full ? answer(row, item) : group === 'waiting' ? line('full', coming(row)) : null,
+    mine ? line('help', `Your profile says “${row.expected}”.`) : null,
     line('help', row.help),
     quotes.length ? line('from', 'It rests on your own words:') : null,
     ...quotes.map((t) => el('blockquote', { textContent: t })),
@@ -352,7 +388,7 @@ function rowNode() {
     draw(e) {
       entry = e;
       const { row, item, group } = e;
-      const doubts = (item && item.warnings) || [];
+      const doubts = doubtsOf(item);
       const can = reworkable(row, now.view);
       const as = JSON.stringify([row, doubts, item && item.evidence, e.why, group, e.seen, e.twin, can]);
       if (as === drawn) return;
@@ -363,7 +399,8 @@ function rowNode() {
       parts.q.hidden = false;
       parts.q.replaceChildren(
         row.question || 'A box with no question',
-        ...(row.required
+        // The star is for what is still wanted: on a box with an answer in it, it says nothing.
+        ...(row.required && !full && group !== 'waiting'
           ? [
               el('span', { className: 'star', textContent: ' *', attrs: { 'aria-hidden': 'true' } }),
               el('span', { className: 'visually-hidden', textContent: ' (required)' }),
@@ -377,7 +414,7 @@ function rowNode() {
       set(parts.v, full ? shown(row) : group === 'waiting' ? coming(row) : '');
       set(parts.why, e.why);
       parts.why.classList.toggle('bad', !!row.said);
-      set(parts.doubt, doubts.join(' · '));
+      set(parts.doubt, doubts);
       facts.replaceChildren(...factsOf(e));
       acts.replaceChildren(show, ...(can ? [change] : []));
     },
@@ -429,7 +466,7 @@ function section(name) {
   if (groupsDrawn[name]) return groupsDrawn[name];
   const list = el('ul', { id: `g-${name}`, className: 'rows' });
   const title = el('span', { className: 'name', textContent: NAMES[name] || '' });
-  const count = el('span', { className: 'count' });
+  const count = el('span', { className: 'count', hidden: true });
   const attrs = { 'aria-controls': list.id };
   const head = el('button', { type: 'button', className: 'fold', attrs }, title, count, chevron());
   head.addEventListener('click', () => {
@@ -439,6 +476,7 @@ function section(name) {
   });
   const top = name === 'optional' ? head : el('h2', {}, head);
   const box = el('section', { className: `group ${name}` }, top, list);
+  if (name === 'needs') head.title = 'Press N for the next one';
   if (name === 'waiting') list.before(el('p', { className: 'hint', textContent: 'Fill this page puts these in.' }));
   return (groupsDrawn[name] = { box, head, title, count, list });
 }
@@ -452,9 +490,10 @@ function place(parent, want) {
   });
 }
 
-const headings = new Map(); // a section of the page, with its place -> its heading in Filled
-const heading = (name, at) => {
-  const key = `${at}:${name}`;
+const SECTIONED = new Set(['filled', 'waiting']); // long lists of facts: under the page's own headings
+const headings = new Map(); // a group, a section of the page and its place -> its heading there
+const heading = (group, name, at) => {
+  const key = `${group}:${at}:${name}`;
   if (!headings.has(key)) headings.set(key, el('li', { className: 'sec' }, el('h3', { textContent: name })));
   return headings.get(key);
 };
@@ -477,7 +516,7 @@ function drawList() {
       const node = nodes.get(id);
       const stays = node && node.group && (isOpen(id) || id === now.here);
       const group = stays ? node.group : name;
-      lists[group].push({ ...e, group, twin: twins.has(id) && group !== 'filled' });
+      lists[group].push({ ...e, group, twin: twins.has(id) && !SECTIONED.has(group) });
     }
   const order = [];
   for (const [name, list] of Object.entries(lists)) {
@@ -497,9 +536,9 @@ function drawList() {
       node.draw(e);
       node.open(isOpen(e.row.id));
       node.li.classList.toggle('here', e.row.id === now.here);
-      if (name === 'filled' && e.row.section !== under) {
+      if (SECTIONED.has(name) && e.row.section !== under) {
         under = e.row.section;
-        if (under) lis.push(heading(under, lis.length));
+        if (under) lis.push(heading(name, under, lis.length));
       }
       lis.push(node.li);
     }

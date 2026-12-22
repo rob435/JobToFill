@@ -7,6 +7,8 @@ import {
   fillShortcut,
   hasAiConsent,
   hasSiteAccess,
+  NOT_ASKED,
+  NOT_SETTINGS,
   plural,
   requestAiConsent,
   requestSiteAccess,
@@ -318,21 +320,6 @@ const STAGES = {
   checking: 'Checking every fact…',
   fixing: 'Fixing what didn’t pass the checks…',
   filling: 'Filling them in…',
-};
-
-// Trouble the AI settings have no part in: it passes by itself (a busy provider, a connection that dropped), was asked
-// for (Stop), or is put right elsewhere (Allow, above; a page JobToFill can't run on).
-const NOT_SETTINGS = new Set(['stopped', 'network', 'timeout', 'rate', 'overloaded', 'access', 'page']);
-
-// Why the AI answered nothing, when nothing was asked of it yet.
-const NOT_ASKED = {
-  setup:
-    'Connect an AI model with your own key (Claude, OpenRouter, DeepSeek or another provider) and it answers questions like these from your CV and the job.',
-  off: 'AI answers are switched off in Settings › Cover letters & AI. You can still have these answered once.',
-  consent: 'JobToFill needs your permission to send your CV and the job to your AI provider.',
-  'opt-in-required':
-    'This doesn’t look like a job application. To have the AI answer other forms too, switch on “Answer open questions on any form” in Settings › Cover letters & AI.',
-  'blocked-form-kind': 'JobToFill never uses AI on sign-in, sign-up and checkout pages.',
 };
 
 function aiButton(text, onclick, primary) {

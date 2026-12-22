@@ -274,11 +274,12 @@ test('the page is scanned again only when it drew something, never into a fill, 
   }
 });
 
-test('a watched page says once that it changed, waits for a fill to end, and stops by itself', () => {
+test('a watched page says once that it changed, says when a fill starts, waits for its end, and stops by itself', () => {
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   try {
     const { page, sheet, read } = form([box('First name'), box('Email')]);
-    const told = () => page.sent.filter((m) => m.type === 'jtf:sheet-changed').length;
+    const told = () => page.sent.filter((m) => m.type === 'jtf:sheet-changed' && !m.busy).length;
+    const begun = () => page.sent.filter((m) => m.type === 'jtf:sheet-changed' && m.busy).length;
     read();
     sheet.follow(60e3);
     for (let i = 0; i < 30; i++) page.fire('input');
@@ -291,15 +292,23 @@ test('a watched page says once that it changed, waits for a fill to end, and sto
     page.filling = true;
     page.fire('change');
     mock.timers.tick(5000);
-    assert.equal(told(), 1);
+    assert.deepEqual([told(), begun()], [1, 1], 'a fill at work is said once, and nothing is asked for');
     page.filling = false;
     mock.timers.tick(500);
     assert.equal(told(), 2);
     read();
+    // One that put nothing in, from the shortcut: the panel is told it is over all the same.
+    page.filling = true;
+    mock.timers.tick(3000);
+    page.filling = false;
+    for (let i = 0; i < 3; i++) mock.timers.tick(500);
+    assert.deepEqual([told(), begun()], [3, 2]);
+    read();
     mock.timers.tick(60e3);
     page.fire('input');
+    page.filling = true;
     mock.timers.tick(5000);
-    assert.equal(told(), 2, 'nobody asked for a minute');
+    assert.deepEqual([told(), begun()], [3, 2], 'nobody asked for a minute');
   } finally {
     mock.timers.reset();
   }

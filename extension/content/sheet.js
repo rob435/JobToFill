@@ -283,6 +283,16 @@
       }, TELL);
     }
 
+    /** Has a fill begun (told at once: the panel says so, and reads nothing) or ended, or the page drawn something? */
+    function glance() {
+      if (!watch) return;
+      const busy = !!page.busy();
+      const turned = busy !== watch.busy;
+      watch.busy = busy;
+      if (busy) return void (turned && page.send({ type: 'jtf:sheet-changed', busy }));
+      if (turned || (last && watch.dirty.isDirty() && !tooSoon())) changed();
+    }
+
     /** Say which row you are in (id '': none of them): your own move from box to box, never a fill's. */
     function at(id) {
       if (!watch || page.busy() || watch.at === id) return;
@@ -314,11 +324,11 @@
     /** Say when something changes, for `ms`: asked again and again while a panel shows this tab, over by itself when not. */
     function follow(ms) {
       if (!watch) {
-        watch = { dirty: page.watcher(), soon: 0, told: false, at: null };
+        watch = { dirty: page.watcher(), soon: 0, told: false, at: null, busy: page.busy() };
         for (const t of ['input', 'change']) document.addEventListener(t, changed, true);
         document.addEventListener('focusin', focused, true);
         document.addEventListener('focusout', blurred, true);
-        watch.every = setInterval(() => watch && last && watch.dirty.isDirty() && !tooSoon() && changed(), LOOK);
+        watch.every = setInterval(glance, LOOK);
       }
       clearTimeout(watch.end);
       watch.end = setTimeout(stop, Math.min(60e3, Number(ms) || 30e3));

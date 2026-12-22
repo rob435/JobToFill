@@ -167,6 +167,31 @@ test('the AI’s writing, and whatever it wasn’t sure of, is to be read; opene
   assert.deepEqual(names(again).read, ['Tell us about a project']);
 });
 
+test('what is doubted of an answer is said in a line, and marked where it stands', async () => {
+  const { doubtsOf, pieces } = await parts;
+  const value = 'I built a scheduler. I led a team of 40 to test it. It works.';
+  const item = { warnings: ['check this is true: “I led a team of 40 to test it.”', 'shortened to fit the limit'] };
+  assert.equal(doubtsOf(item), 'Check this is true: “I led a team of 40 to test it.” · Shortened to fit the limit');
+  assert.deepEqual(pieces(value, item), [
+    { text: 'I built a scheduler. ', doubted: false },
+    { text: 'I led a team of 40 to test it.', doubted: true },
+    { text: ' It works.', doubted: false },
+  ]);
+  const whole = [{ text: value, doubted: false }];
+  assert.deepEqual(pieces(value, null), whole);
+  assert.deepEqual(pieces(value, { warnings: ['check this is true: “You changed this since.”'] }), whole);
+  // Two doubts about the same words, and the marked pieces still make the answer.
+  const both = { warnings: [...item.warnings, 'check this is true: “a team of 40 to test it. It works.”'] };
+  assert.equal(pieces(value, both).filter((p) => p.doubted).length, 1);
+  assert.equal(
+    pieces(value, both)
+      .map((p) => p.text)
+      .join(''),
+    value,
+  );
+  assert.equal(doubtsOf(null), '');
+});
+
 test('an AI answer is matched by question and value, and refused when two rows share both', async () => {
   const { itemOf } = await parts;
   const item = (question, value, more) => ({ question, value, filled: true, warnings: ['w'], evidence: [], ...more });
@@ -261,10 +286,12 @@ test('the same question asked twice is two rows, each with its section', async (
 test('with nothing left, the panel speaks only of what it could read', async () => {
   const { groups, verdict, unreadLine } = await parts;
   const say = (v) => verdict(v, groups(v, null));
+  assert.equal(say(view([])), '', 'a page with no boxes is spoken of elsewhere');
   const rows = [full('Email', 'ada@example.com')];
   assert.equal(say(view(rows)), 'Nothing on this page needs you.');
   assert.equal(say(view(rows, { unread: 1 })), 'Nothing left on what could be read.');
   assert.equal(say(view(rows, { more: true })), 'Nothing left on what could be read.');
+  assert.equal(say(view(rows, { busy: true })), '', 'a fill at work: too soon to say');
   assert.equal(say(view([...rows, row('Name', { required: true })])), '');
   assert.equal(unreadLine(0), '');
   assert.equal(unreadLine(1), 'One part of this page couldn’t be read.');
@@ -299,6 +326,7 @@ test('the live line: what is being done, with the message that stops it, and wha
     text: 'AI answers: No credit left.',
     tone: 'bad',
     url: 'https://example.com/billing',
+    code: '',
     key: 'ai9',
   });
   assert.equal(liveLine({ ai: { status: 'error', error: 'Stopped.' } }), null, 'you stopped it: no news');

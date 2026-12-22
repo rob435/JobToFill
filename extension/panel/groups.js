@@ -105,9 +105,9 @@ export function groups(view, run, { check = null, ai = false, seen = new Map() }
   return out;
 }
 
-/** What the panel says when nothing is left for you: only of what it could read, and nothing before a fill. */
+/** What the panel says when nothing is left for you: only of what it could read, and nothing before or during a fill. */
 export function verdict(view, g) {
-  if (g.needs.length || g.waiting.length) return '';
+  if (!view.rows.length || view.busy || g.needs.length || g.waiting.length) return '';
   return view.unread || view.more ? 'Nothing left on what could be read.' : 'Nothing on this page needs you.';
 }
 
@@ -126,6 +126,23 @@ export function coming(row) {
   if (!row.fills) return 'The AI answers it from your CV and the job';
   if (row.kind === 'file') return 'Your saved file';
   return row.expected || 'Your answer, not shown here';
+}
+
+/** What is doubted of an answer, in one line: “Check this is true: “I led a team of 40” · Shortened to fit the limit”. */
+export const doubtsOf = (item) => ((item && item.warnings) || []).map(capital).join(' · ');
+
+/** An answer in pieces, the words a doubt quotes told from the rest: [{ text, doubted }]. */
+export function pieces(value, item) {
+  const quoted = ((item && item.warnings) || []).flatMap((w) => [...w.matchAll(/“([^”]{8,})”/g)].map((m) => m[1]));
+  const spans = quoted.map((q) => [value.indexOf(q), q.length]).filter(([at]) => at >= 0);
+  const out = [];
+  let from = 0;
+  for (const [at, length] of spans.sort((a, b) => a[0] - b[0])) {
+    if (at < from) continue; // inside the one before
+    out.push({ text: value.slice(from, at), doubted: false }, { text: value.slice(at, at + length), doubted: true });
+    from = at + length;
+  }
+  return [...out, { text: value.slice(from), doubted: false }].filter((p) => p.text);
 }
 
 /** The words of yours an answer rests on, as quotes. */
@@ -169,7 +186,13 @@ export function liveLine({ filling, busy, run, ai, notice }) {
   if (notice) return { tone: 'bad', ...notice, key: notice.key || notice.text };
   const from = (x) => x.finishedAt || x.startedAt || 0;
   if (ai && ai.status === 'error' && ai.error && ai.code !== 'stopped' && !/^stopped\.?$/i.test(ai.error))
-    return { text: `AI answers: ${ai.error}`, tone: 'bad', url: ai.url || '', key: `ai${from(ai)}` };
+    return {
+      text: `AI answers: ${ai.error}`,
+      tone: 'bad',
+      url: ai.url || '',
+      code: ai.code || '',
+      key: `ai${from(ai)}`,
+    };
   // What a plain fill left is the list below, not a line above it.
   if (run && (run.state === 'error' || auto) && run.message)
     return {

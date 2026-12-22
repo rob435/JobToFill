@@ -1,6 +1,10 @@
 /* JobToFill — the panel beside the page: one column, 320 px and up. */
+:root {
+  --side: 16px; /* the one margin everything keeps to */
+}
 body {
   min-width: 0;
+  min-height: 100vh;
   font-size: 13.5px;
   overflow-wrap: anywhere;
 }
@@ -9,37 +13,44 @@ body {
 #head {
   position: sticky;
   top: 0;
-  z-index: 2;
-  padding: 14px 16px 12px;
+  z-index: 3;
+  padding: 13px var(--side) 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+}
+#what,
+#where {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #what {
   font-size: 15.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 #where {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   font-size: 12.5px;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 #do {
   position: relative;
   display: flex;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 11px;
 }
 #fill {
   flex: 1;
-  padding: 9px 12px;
+  padding: 8px 12px;
   font-size: 14px;
+}
+/* Filling: busy, not unavailable, so it keeps its colour (as in the popup). */
+#fill.busy:disabled {
+  background: var(--primary);
+  border: 1px solid var(--primary);
+  color: var(--primary-text);
+  cursor: progress;
 }
 button.icon {
   display: grid;
@@ -49,8 +60,12 @@ button.icon {
   padding: 0;
   color: var(--muted);
 }
-button.icon:hover {
+button.icon:hover,
+#more[aria-expanded='true'] {
   color: var(--text);
+}
+#more[aria-expanded='true'] {
+  background: var(--surface-2);
 }
 button.icon svg {
   width: 18px;
@@ -62,9 +77,9 @@ button.icon svg {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 3;
+  z-index: 4;
   display: grid;
-  min-width: 190px;
+  min-width: 180px;
   padding: 5px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -72,7 +87,7 @@ button.icon svg {
   box-shadow: 0 10px 30px rgba(10, 8, 24, 0.22);
 }
 #menu button {
-  padding: 8px 10px;
+  padding: 7px 10px;
   border: 0;
   border-radius: 6px;
   background: none;
@@ -83,13 +98,13 @@ button.icon svg {
   background: var(--surface-2);
 }
 
-/* The live line. */
+/* The live line: what is being done, or what came of it. */
 #live {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 9px;
   margin-top: 10px;
-  padding: 8px 8px 8px 12px;
+  padding: 6px 6px 6px 11px;
   border-radius: 8px;
   background: var(--surface-2);
   font-size: 12.5px;
@@ -98,10 +113,15 @@ button.icon svg {
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding: 3px 0;
+  padding: 4px 0;
 }
 #live .small {
   flex: none;
+}
+#live .link,
+#live a {
+  font-size: inherit;
+  font-weight: 550;
 }
 #live .icon.close {
   width: 26px;
@@ -119,7 +139,7 @@ button.icon svg {
   flex: none;
   width: 12px;
   height: 12px;
-  margin-top: 6px;
+  margin-top: 7px;
   border: 2px solid var(--primary);
   border-right-color: transparent;
   border-radius: 50%;
@@ -140,60 +160,85 @@ button.icon svg {
 /* What stands in the list's place. */
 #note {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   justify-items: start;
-  padding: 16px;
+  padding: 16px var(--side);
   color: var(--muted);
 }
 #note p {
   margin: 0;
 }
+#note button:not(.primary) {
+  color: var(--text);
+}
 #note strong {
   color: var(--text);
+  font-size: 14.5px;
+}
+/* Nothing but a line of words (a tab that is gone, a page it can't work on): in the middle, under the icon. */
+.bare #note {
+  justify-items: center;
+  max-width: 300px;
+  margin: 0 auto;
+  padding: 24vh var(--side) 24px;
+  text-align: center;
+  text-wrap: balance;
+}
+.bare #note::before {
+  content: '';
+  width: 40px;
+  height: 40px;
+  background: url('../icons/icon48.png') center / contain no-repeat;
 }
 #look:empty {
   display: none;
 }
-.calm {
-  margin: 0;
-  padding: 14px 16px;
-  color: var(--ok);
-  font-weight: 550;
+/* On its way to another page: what is listed is the one before, until this one is read. */
+main {
+  transition: opacity 0.15s;
+}
+.loading:not(.bare) main {
+  opacity: 0.5;
 }
 
-/* The groups. */
+/* The groups. Each keeps its name in sight while its rows go by. */
 .group {
-  margin-top: 10px;
+  margin-bottom: 8px;
   background: var(--surface);
-  border: solid var(--border);
-  border-width: 1px 0;
+  border-bottom: 1px solid var(--border);
 }
-#list > .group:first-child {
-  margin-top: 0;
-  border-top: 0;
+.group + .group {
+  border-top: 1px solid var(--border);
 }
-.calm + .group {
-  margin-top: 0;
+.group h2 {
+  position: sticky;
+  top: var(--head, 112px);
+  z-index: 1;
+  background: inherit;
 }
 .fold {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 11px 16px;
+  padding: 10px var(--side);
   border: 0;
   border-radius: 0;
   background: none;
   text-align: left;
+}
+.fold:focus-visible {
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 .fold .name {
   font-size: 13.5px;
   font-weight: 650;
 }
 .fold svg {
-  width: 16px;
-  height: 16px;
-  margin-left: auto;
+  width: 15px;
+  height: 15px;
+  margin: 0 -2px 0 auto;
   flex: none;
   fill: none;
   stroke: var(--muted);
@@ -207,12 +252,13 @@ button.icon svg {
 }
 .count {
   min-width: 21px;
-  padding: 1px 7px;
+  padding: 0 7px;
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--muted);
   font-size: 12px;
   font-weight: 650;
+  line-height: 19px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -220,28 +266,43 @@ button.icon svg {
   background: var(--warn-weak);
   color: var(--warn);
 }
+.waiting .fold[aria-expanded='true'] {
+  padding-bottom: 2px;
+}
 .hint {
-  margin: -5px 0 0;
-  padding: 0 16px 8px;
+  margin: 0;
+  padding: 0 var(--side) 6px;
   font-size: 12.5px;
   color: var(--muted);
 }
-.fold[aria-expanded='false'] ~ .hint,
 h2:has(.fold[aria-expanded='false']) + .hint {
   display: none;
 }
 /* Optional boxes: a line under Needs you, not a group of its own. */
-.group.optional {
-  margin-top: 0;
-  border-top: 0;
+.group.needs:has(+ .optional) {
+  margin-bottom: 0;
+  border-bottom: 0;
 }
 .group.optional .fold {
-  padding-block: 9px;
+  padding-block: 8px;
 }
 .group.optional .name {
   font-size: 12.5px;
   font-weight: 450;
   color: var(--muted);
+}
+
+/* “Nothing on this page needs you.” */
+.calm {
+  margin: 0;
+  padding: 13px var(--side);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-weight: 550;
+}
+.calm + .group:not(.optional) {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
 }
 
 .rows {
@@ -250,27 +311,27 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   padding: 0;
 }
 .sec h3 {
-  padding: 12px 16px 5px;
-  font-size: 11.5px;
+  padding: 11px var(--side) 4px;
+  font-size: 12px;
   font-weight: 650;
-  color: var(--muted);
+}
+.sec:first-child h3 {
+  padding-top: 2px;
 }
 
 /* A row: the question, who put its answer in at the right, and what it holds under it. */
 .ask-row {
   position: relative;
   border-top: 1px solid var(--border);
-  scroll-margin: calc(var(--head, 120px) + 8px) 0 12px;
-}
-.sec + .ask-row {
-  border-top: 0;
+  scroll-margin: calc(var(--head, 112px) + 46px) 0 12px;
 }
 .ask {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 12px;
+  gap: 1px 12px;
+  align-items: baseline;
   width: 100%;
-  padding: 9px 16px 10px;
+  padding: 9px var(--side) 10px;
   border: 0;
   border-radius: 0;
   background: none;
@@ -281,7 +342,7 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   outline-offset: -2px;
   border-radius: 4px;
 }
-.ask > span:not(.who) {
+.ask > span {
   grid-column: 1 / -1;
 }
 .ask > .q {
@@ -292,6 +353,9 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.ask > .q:has(+ .who[hidden]) {
+  grid-column: 1 / -1;
+}
 .star {
   color: var(--danger);
 }
@@ -299,25 +363,26 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   font-weight: 400;
   color: var(--muted);
 }
-.who {
+.ask > .who {
   grid-column: 2;
   font-size: 11.5px;
-  line-height: 19.5px;
   color: var(--muted);
   white-space: nowrap;
 }
-.who.ai {
+/* The AI's, in the colour of its outline on the page. */
+.ask > .who.ai {
   color: var(--warn);
   font-weight: 600;
 }
-.v {
+.v,
+.doubt {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  color: var(--text);
 }
-.why {
+.why,
+.doubt {
   font-size: 12.5px;
   color: var(--muted);
 }
@@ -325,12 +390,23 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   color: var(--danger);
 }
 .doubt {
-  font-size: 12.5px;
+  margin-top: 2px;
   color: var(--warn);
 }
-/* What is in: the question steps back, the answer is what you check. */
-.filled .ask > .q,
-.waiting .ask > .q {
+.doubt::before {
+  content: '⚠\FE0E\2002';
+}
+/* What is in, or will be: the question steps back, the answer is what you check; close together, no rules between. */
+:is(.filled, .waiting) > .rows {
+  padding-bottom: 6px;
+}
+:is(.filled, .waiting) .ask-row {
+  border-top: 0;
+}
+:is(.filled, .waiting) .ask {
+  padding-block: 5px 6px;
+}
+:is(.filled, .waiting) .ask > .q {
   font-weight: 400;
   font-size: 12.5px;
   color: var(--muted);
@@ -347,8 +423,9 @@ h2:has(.fold[aria-expanded='false']) + .hint {
 .ask-row.open .ask:hover {
   background: none;
 }
-.ask-row.open .ask > .q {
-  -webkit-line-clamp: none;
+.ask-row.open .ask > .q,
+.ask-row.open .doubt {
+  display: block;
 }
 .ask-row.open .v {
   display: none;
@@ -365,8 +442,8 @@ h2:has(.fold[aria-expanded='false']) + .hint {
 }
 .body {
   display: grid;
-  gap: 10px;
-  padding: 0 16px 14px;
+  gap: 11px;
+  padding: 0 var(--side) 13px;
 }
 .facts {
   display: grid;
@@ -383,6 +460,12 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   white-space: pre-line;
   line-height: 1.5;
 }
+/* The words a doubt is about, where they stand. */
+.full mark {
+  background: var(--warn-weak);
+  color: inherit;
+  box-shadow: 0 1.5px 0 var(--warn);
+}
 .help,
 .from,
 .said {
@@ -390,8 +473,8 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   color: var(--muted);
   white-space: pre-line;
 }
-.from {
-  margin-bottom: -3px !important;
+.body .from {
+  margin-bottom: -3px;
 }
 .body blockquote {
   margin: 0;
@@ -407,7 +490,7 @@ h2:has(.fold[aria-expanded='false']) + .hint {
 }
 
 #foot {
-  padding: 14px 16px 22px;
+  padding: 8px var(--side) 24px;
   font-size: 12.5px;
   color: var(--muted);
 }
@@ -427,11 +510,8 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   max-width: 680px;
   margin: 0 auto;
 }
-.alone #head {
+.alone :is(#head, .group, .calm) {
   border-inline: 1px solid var(--border);
-}
-.alone .group {
-  border-inline-width: 1px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -439,8 +519,5 @@ h2:has(.fold[aria-expanded='false']) + .hint {
     animation: none;
     border-right-color: var(--primary);
     opacity: 0.6;
-  }
-  .fold svg {
-    transition: none;
   }
 }
