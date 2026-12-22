@@ -831,6 +831,22 @@ test('descriptionUrls: the job page behind each kind of application step', () =>
     'https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo&nl=1',
   );
   assert.deepEqual(jp.descriptionUrls('https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo&nl=1'), []);
+  // …whose page is an empty shell: the form's own frame leads to the page with the words.
+  const shell = 'https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo%2Fapply&nl=1';
+  const frames = [shell, 'https://jobs.jobvite.com/hnicareers/job/oCSAAfwo/apply?nl=1', 'https://x.test/ad'];
+  const framed = (ctx) => jp.candidates({ url: shell, links: [], frames, ...ctx }).map((c) => c.url);
+  assert.ok(framed().includes('https://jobs.jobvite.com/hnicareers/job/oCSAAfwo?nl=1'), framed().join('\n'));
+  // (Never another job's.)
+  const other = [shell, 'https://jobs.jobvite.com/hnicareers/job/oOTHERxx/apply?nl=1'];
+  assert.ok(!framed({ frames: other }).some((u) => /oOTHERxx/.test(u)));
+  // Live Vacancies (Husco): both are one page's, by what follows the #, whatever Trackr adds before it.
+  for (const query of ['', '?utm_source=Trackr'])
+    assert.equal(
+      first(`https://husco.livevacancies.co.uk/${query}#/applicant/194`),
+      'https://husco.livevacancies.co.uk/#/job/details/194',
+    );
+  const husco = jp.ats('https://husco.livevacancies.co.uk/#/job/details/194');
+  assert.deepEqual([husco.name, husco.jobId, husco.stage], ['livevacancies', '194', 'description']);
   // Avature on Bain's own domain, by job folder.
   assert.equal(
     first('https://careers.bain.com/jobs/EEOQuestions?folderId=109373'),
@@ -3069,6 +3085,26 @@ test('related: the employer’s own pages, from the job page’s links, history 
     },
   );
   assert.equal(none.extra.filter((x) => x.kind === 'employer').length, 0);
+});
+
+test('Live Vacancies: a job page with no heading, one step back from its form behind the #', async () => {
+  // Husco's form names no job ("Pre application form"), and nothing led to the page before it.
+  const page = 'https://husco.livevacancies.co.uk/#/job/details/194';
+  const p = jp.fromHtml(html('livevacancies-job.html'), page);
+  assert.equal(p.title, '12 Month Industrial Placement - Engineering (2027-28)');
+  assert.deepEqual([p.company, p.location], ['Husco', 'Runcorn, England']);
+  assert.match(p.description, /^Role overview\n\nHusco designs[\s\S]*placement year in September 2027/);
+  const form = 'https://husco.livevacancies.co.uk/?utm_source=Trackr#/applicant/194';
+  const ctx = {
+    url: form,
+    ats: jp.ats(form),
+    title: 'Pre application form',
+    company: 'Husco',
+    jobIds: ['194'],
+    links: [],
+  };
+  assert.equal(jp.candidates(ctx)[0].url, page);
+  assert.equal(jp.compare(ctx, p).verdict, 'same');
 });
 
 test('PageUp: the advert inside the site’s search form, and the apply page’s way back to it', () => {

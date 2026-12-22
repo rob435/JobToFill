@@ -129,8 +129,9 @@
   function urlKey(url) {
     const u = parseUrl(url);
     if (!u) return String(url || '');
-    u.hash = '';
-    return (u.origin + u.pathname.replace(/\/+$/, '') + u.search).toLowerCase();
+    // (A site drawn by one page keeps its pages' addresses after the #: Husco's "#/applicant/194", "#/job/details/194".)
+    const route = /^#!?\/./.test(u.hash) ? u.hash.replace(/\/+$/, '') : '';
+    return (u.origin + u.pathname.replace(/\/+$/, '') + u.search + route).toLowerCase();
   }
 
   function compact(s) {
@@ -776,6 +777,12 @@
       const stage = id ? (has('applications', 'apply') ? 'application' : 'description') : 'unknown';
       return set('pinpoint', host.split('.')[0], id, stage);
     }
+    // Live Vacancies (hireful): husco.livevacancies.co.uk/#/applicant/194, the job a page before it at #/job/details/194.
+    if (/\.livevacancies\.co\.uk$/.test(host)) {
+      const at = u.hash.match(/^#\/(?:!\/)?(applicant|job\/details)\/(\w+)/) || [];
+      const stage = !at[1] ? 'unknown' : at[1] === 'applicant' ? 'application' : 'description';
+      return set('livevacancies', host.split('.')[0], at[2] || null, stage);
+    }
     if (host === 'ats.rippling.com') {
       const j = lower.indexOf('jobs');
       const id = j >= 0 && UUID_RE.test(parts[j + 1] || '') ? parts[j + 1].toLowerCase() : null;
@@ -1083,6 +1090,9 @@
           v.searchParams.set('p', `job/${a.jobId}`);
           add(v.href, 'the job page');
         }
+        break;
+      case 'livevacancies':
+        if (a.stage === 'application') add(`${u.origin}/#/job/details/${a.jobId}`, 'the job page');
         break;
       case 'recruitee':
         if (a.stage === 'application') add(cut(/\/c\/new\/?$/i), 'the Recruitee job page');
@@ -1660,6 +1670,7 @@
     { ats: 'jobvite', title: ['.jv-header'], company: [], location: ['.jv-job-detail-meta'], description: ['.jv-job-detail-description'] },
     // (The firm's name over Paylocity's form, hidden where it has a logo.)
     { ats: 'paylocity', title: [], company: ['#LayoutLogoName'], location: [], description: [] },
+    { ats: 'livevacancies', title: ['.jk-title-wrapper.my-3 .jk--widget-header-text'], company: [], location: ['.jk-title-wrapper .v-chip [title]'], description: ['.job-advert-layout'] },
     { ats: 'breezy', title: ['.banner h1', '.position-header h1'], company: [], location: ['.location'], description: ['.description'] },
     { ats: null, title: ['[itemprop="title"]', '.job-title', '.jobTitle', '.posting-title'], company: [], location: ['.job-location', '.location'], description: ['.job-description', '.jobDescription', '#job-description', '#jobDescription', '.job-details', '.job-detail', '.job-content', '.posting-description', '.vacancy-description', '[class*="JobDescription"]'] },
   ];
@@ -3509,7 +3520,13 @@
       const prev = out.get(key);
       if (!prev || prev.weight < weight) out.set(key, { url: u.href, reason, weight, ...(extra || {}) });
     };
-    const pages = uniq([ctx.pasted, ctx.url, ctx.canonical]);
+    // (A form drawn from its board into an empty page of the employer's leads to the job page on that board: HNI's
+    // Jobvite.aspx?p=job/oCSAAfwo/apply, around jobs.jobvite.com/hnicareers/job/oCSAAfwo/apply.)
+    const framed = (ctx.frames || []).filter((url) => {
+      const { stage, jobId } = ats(url);
+      return stage === 'application' && jobId && (!ctxAts.jobId || idsMatch(ctxAts.jobId, jobId));
+    });
+    const pages = uniq([ctx.pasted, ctx.url, ctx.canonical, ...framed]);
     if (ctx.pasted) {
       for (const r of apiRequests(ctx.pasted))
         add(r.url, 'the job board’s data for the address you gave', 1, { request: r, structural: true });
