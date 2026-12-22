@@ -651,6 +651,41 @@ test('Your course: accredited in the UK, over by the internship, in the subject 
   assert.equal(degree(['BSc Economics', 'BSc Mathematics']), 'BSc Economics');
 });
 
+test('“BSc” is a degree of any kind only where the option says no more than that', () => {
+  const { matcher } = globalThis.JTF;
+  const bsc = (...texts) => {
+    const i = matcher.matchOption(opts(...texts), fields.resolve('edu.degree', student(), { index: 0 }));
+    return i < 0 ? null : texts[i];
+  };
+  // Oxford Economics, its menu still closed when the question was read: none of these is a level, so the list is read
+  // again as what the degree is in, and "Economics" is there.
+  const theirs = [
+    'Economics',
+    'Applied / Quantitative Economics',
+    'Economics combined with another subject',
+    'Mathematics / Statistics / Data Science',
+    'Other Economics-related degree',
+    'My degree is not related to Economics or a relevant quantitative subject',
+  ];
+  assert.equal(bsc(...theirs), null);
+  assert.equal(alone('What degree are you currently studying?', 'combobox', theirs), 'Economics');
+  assert.equal(bsc('Law degree', 'Non-law degree'), null);
+  assert.equal(
+    alone('What degree are you currently studying?', 'combobox', ['Law degree', 'Non-law degree']),
+    'Non-law degree',
+  );
+  // Qualifications a BSc is not, and the one it is.
+  const levels = ['GCSE', 'A-level', 'College-Apprenticeship or Technical degree', 'Below degree level'];
+  assert.equal(bsc(...levels), null);
+  assert.equal(
+    bsc(...levels, 'University-Degree/Undergrad or equivalent'),
+    'University-Degree/Undergrad or equivalent',
+  );
+  assert.equal(bsc('Engineering Degree', 'Degree or equivalent'), 'Degree or equivalent');
+  for (const any of ['Degree level or above', 'University degree', 'First degree (or higher)', 'Degree'])
+    assert.equal(bsc('No degree', any), any);
+});
+
 test('Where you study is never one of another country’s regions', () => {
   // ATLAS SP, all of them American; Optiver, whose Europe is the EU.
   const atlas = ['NY Metro / New England', 'DC Metro / Pennsylvania', 'Mid-West', 'West Coast', 'South'];

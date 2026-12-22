@@ -1039,6 +1039,7 @@
   // a UK security clearance… Are you a British Citizen?"). What is shown and sent is cut later (matcher.questionText).
   const WHOLE = 900;
   const wholeLabel = (t) => cleanLabel(t, WHOLE);
+  const CHOICES = new Set(['checkbox', 'checkboxes', 'radio', 'select', 'combo', 'combobox']);
 
   /** `outside`: only what lies outside the control: select2's combobox is "labelled" by its own selection ("Italy"). */
   function explicitLabel(el, outside) {
@@ -1115,8 +1116,14 @@
   }
 
   // The only choice under a question of its own: what is agreed to is over it (Belvedere's "Your application will be
-  // reviewed for one position at a time…", "I Understand"). Its name for you (`desc.asks`), never what it is taken for.
-  const BARE_ACK = /^(yes )?(i )?(acknowledged?|understood|understand|agreed?|accept(ed)?|confirm(ed)?|consent)$/;
+  // reviewed for one position at a time…", "I Understand"). Its name for you (`desc.asks`) and what decides whose it is
+  // to agree to (decide.agreedTo: Aprio's "…I confirm that I will not be enrolled in academic courses during the
+  // internship period", "Acknowledgement"), never what it is taken for.
+  const AN_ACK =
+    '(acknowledg(ed?|e?ments?)|understood|understand|agree(d|ment)?|accept(ed|ance)?|confirm(ed|ation)?|consent)';
+  const BARE_ACK = new RegExp(
+    `^(yes )?(i )?(have read (this )?and )?${AN_ACK}( (and |or )?${AN_ACK})?( (to |with )?(this|(the )?(above|following))( statements?)?)?$`,
+  );
 
   // Beside a box and no words of the page's: Broadfield's form opens with its own <style>.
   const NEVER_READ = /^(style|script|noscript|template)$/;
@@ -1134,16 +1141,16 @@
     return '';
   }
 
-  function previousText(node) {
+  function previousText(node, max = 200) {
     let sib = node.previousSibling;
     for (let i = 0; sib && i < 4; i++, sib = sib.previousSibling) {
       if (sib.nodeType === 3) {
         const t = sib.nodeValue.trim();
-        if (t) return cleanLabel(t, 200);
+        if (t) return cleanLabel(t, max);
       } else if (sib.nodeType === 1 && !NEVER_READ.test(sib.localName)) {
         if (sib.matches(CONTROL_SELECTOR) || sib.querySelector(CONTROL_SELECTOR)) return '';
         const t = textOf(sib);
-        if (t) return cleanLabel(t, 200);
+        if (t) return cleanLabel(t, max);
       }
     }
     return '';
@@ -1380,9 +1387,9 @@
   /**
    * Label for a control without a proper <label>: walk up to the largest
    * ancestor that contains no other control and use its text, else the text
-   * just before it. Labels belonging to `members` (radio options) are ignored.
+   * just before it. Labels belonging to `members` (radio options) are ignored. `max`: how much of it.
    */
-  function contextLabel(start, members, skipNode) {
+  function contextLabel(start, members, skipNode, max = 200) {
     // What a dropdown shows as its choice ("Italy") is its value, not its label.
     const shown = members.size === 1 ? shownValue(start) : null;
     const memberLabels = memberLabelSet(members);
@@ -1401,7 +1408,7 @@
       const parent = parentOf(node);
       if (!parent || parent === body) break;
       if (foreignControls(parent, members) > 0) {
-        const prev = previousText(node);
+        const prev = previousText(node, max);
         if (prev && !isKeyBadges(prev) && !CURRENCY.test(prev)) return prev;
         if (members.size === 1) {
           const th = tableHeaders(start);
@@ -1413,12 +1420,12 @@
       const t = shown && parent === shown.box ? '' : textOf(parent, pastHeadings(parent, node, skip));
       // "Optional" alone under a box (Oppenheimer's "Mobile Phone") is no name either.
       if (t && !placeholderish(t) && !isKeyBadges(t) && !TEXT_PROMPT.test(normalize(t))) {
-        if (!isUploadBoilerplate(t)) return cleanLabel(t, 200);
+        if (!isUploadBoilerplate(t)) return cleanLabel(t, max);
         boilerplate = boilerplate || cleanLabel(t, 200);
       }
       node = parent;
     }
-    const prev = previousText(node);
+    const prev = previousText(node, max);
     if (prev && !isKeyBadges(prev)) return prev;
     if (members.size === 1) {
       const th = tableHeaders(start);
@@ -1642,11 +1649,14 @@
     return ref && !containsAcross(ref, el) ? textOf(ref) : '';
   }
 
-  /** The help a control points to (aria-describedby) or that is written for it, else what is set between its label and it. */
-  function describedBy(el) {
+  /**
+   * The help a control points to (aria-describedby) or that is written for it, else what is set between its label and it:
+   * the first `max` of it.
+   */
+  function describedBy(el, max = 200) {
     const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
     const own = ids.includes(`${el.id}-description`) ? '' : ownNote(el);
-    if (!ids.length && !own) return hintAfterLabel(el);
+    if (!ids.length && !own) return hintAfterLabel(el, max);
     return ids
       .map((id) => {
         const ref = byId(el, id);
@@ -1655,7 +1665,7 @@
       .concat(own)
       .join(' ')
       .trim()
-      .slice(0, 200);
+      .slice(0, max);
   }
 
   /**
@@ -1663,14 +1673,14 @@
    * "Please indicate the earliest date you would be available to start with us.", then the date box. Empty when a
    * field comes between them, or the label comes after the control (a checkbox's) or wraps it.
    */
-  function hintAfterLabel(el) {
+  function hintAfterLabel(el, max = 200) {
     const label = el.labels && el.labels[0];
     if (!label || label.contains(el)) return '';
     const parts = [];
     for (let node = el, depth = 0; node && depth < 3; node = node.parentElement, depth++) {
       if (node !== el && node.contains(label)) return '';
       for (let c = node.previousElementSibling; c; c = c.previousElementSibling) {
-        if (c === label || c.contains(label)) return cleanLabel(parts.reverse().join(' '), 200);
+        if (c === label || c.contains(label)) return cleanLabel(parts.reverse().join(' '), max);
         if (c.matches(CONTROL_SELECTOR) || c.querySelector(CONTROL_SELECTOR)) return '';
         if (!SKIP_TEXT_TAGS.has(c.localName) && shown(c)) parts.push(visibleText(c));
       }
@@ -1681,9 +1691,9 @@
   /**
    * The legend of the small fieldset or ARIA group a control sits in: "Phone" around a
    * country picker and a number box, "Cover Letter" around an "Attach" button, or the
-   * question above a lone "Acknowledge/Confirm" checkbox. Big sections don't count.
+   * question above a lone "Acknowledge/Confirm" checkbox. Big sections don't count. `max`: how much of it.
    */
-  function groupLabel(el) {
+  function groupLabel(el, max = 200) {
     const GROUP = 'fieldset, [role="group"], [role="radiogroup"]';
     let group = closestAcross(el, GROUP);
     // Workday's "YYYY" box sits in a group named "current value is YYYY", inside the fieldset whose legend says "From".
@@ -1695,7 +1705,7 @@
     let t = '';
     if (group.localName === 'fieldset') t = fieldsetTitle(group);
     if (!t) t = explicitLabel(group) || group.getAttribute('aria-label') || '';
-    return cleanLabel(t, 200);
+    return cleanLabel(t, max);
   }
 
   function countedIn(node) {
@@ -3036,10 +3046,12 @@
       }
       if (kind === 'checkbox') {
         if (!s.label && isAriaChoice(el)) s.label = cleanLabel(textOf(el));
-        if (!s.question && BARE_ACK.test(normalize(s.label || s.aria))) {
-          const box = labelsOf(el).find((l) => l.contains(el)) || el;
-          desc.asks = contextLabel(box, new Set([el]), box);
-        }
+        // All of the statement over it, where that is its question too (the start of it): a promise may come at its end.
+        const box = labelsOf(el).find((l) => l.contains(el)) || el;
+        const bare = bareYes || BARE_ACK.test(normalize(s.label || s.aria));
+        const over =
+          group && s.question ? groupLabel(el, WHOLE) : bare ? contextLabel(box, new Set([el]), box, WHOLE) : '';
+        if (over.length > (s.question || '').length) desc.asks = over;
         desc.options = [{ text: s.label || s.aria || '', value: optionValue(el) }];
       }
       // A dropdown widget offers the options of the <select> it stands in for (read without opening it), and takes
@@ -3081,13 +3093,17 @@
       .join(' ');
     s.ancestors = ancestorHints(el);
     s.describedby = describedBy(el) || (asked ? asked.help : '');
+    // …and all of a list's or a tick box's: Point72's "Privacy" says what you agree to past the cut ("…to deliver
+    // advertisements or direct messages…"). For what a "Yes" lets them do (matcher.consentTo), never what it is taken for.
+    const note = CHOICES.has(kind) ? describedBy(el, WHOLE) : '';
+    if (note.length > s.describedby.length) desc.note = note;
     // The rest of a long question read line by line: what surrounds the ask, never what the field is taken for.
     if (asked && asked.preamble) s.preamble = asked.preamble;
     if (kind === 'radio' || kind === 'checkboxes') s.preamble = s.preamble || groupNote(members, s.question);
     // A heading over a list whose note asks the question (Warburg Pincus' "Work Authorization", then "Will you now, or in
     // the future, require sponsorship to legally work in the US?"): the note's question, the heading beside it.
-    const note = /^(select|combo|combobox)$/.test(kind) && s.label && !s.question ? ownNote(el) : '';
-    const inNote = note && JTF.matcher && JTF.matcher.asksInNote ? JTF.matcher.asksInNote(s.label, note) : '';
+    const its = /^(select|combo|combobox)$/.test(kind) && s.label && !s.question ? ownNote(el) : '';
+    const inNote = its && JTF.matcher && JTF.matcher.asksInNote ? JTF.matcher.asksInNote(s.label, its) : '';
     if (inNote) {
       s.question = cleanLabel(inNote, 300);
       if (s.label.length > 60) s.preamble = s.preamble || cleanLabel(s.label, WHOLE);

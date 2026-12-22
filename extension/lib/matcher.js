@@ -9,7 +9,8 @@
  * A "descriptor" is a plain object built by content/dom.js (or by a unit test):
  *   { kind, inputType, autocomplete, maxLength, placeholderRaw,
  *     options: [{ text, value }], signals: { label, question, aria, nearby,
- *     placeholder, attrs, name, id, title, group, ancestors, describedby } }
+ *     placeholder, attrs, name, id, title, group, ancestors, describedby },
+ *     asks, note }   what a lone "Acknowledge" is over, and a list's help where describedby is cut short: whole
  */
 (function (root) {
   'use strict';
@@ -1120,11 +1121,14 @@
    * What a question read as a declaration really asks: 'optIn' where the words beside it say it is for hearing from them
    * again (Pinpoint's "(Required) Allow us to process your personal information."); whether you have another application
    * with them, or which of their dates suit you (Akuna's "…In the event that the August sessions fill… please select"),
-   * where its options say that and agree to nothing; else 'consent'.
+   * where its options say that and agree to nothing; else 'consent'. The words beside it are read whole (desc.note, where
+   * the help was cut short: Point72's comes to adverts after 240 characters), and so is the statement over a lone
+   * "Acknowledge" (desc.asks).
    */
   function consentTo(desc, own) {
     const s = desc.signals || {};
-    const beside = [s.describedby, s.preamble, own && s.sectionHelp].filter(Boolean).join('\n');
+    if (F().isOptIn(desc.asks || '')) return 'optIn';
+    const beside = [desc.note || s.describedby, s.preamble, own && s.sectionHelp].filter(Boolean).join('\n');
     if (ASKS_LEAVE.test(norm(beside)) && beside.split(/[.!?;]\s|\n/).some((t) => hearAgain(norm(t)))) return 'optIn';
     const said = (desc.options || []).map((o) => norm(o.text)).filter((n) => !isPlaceholder(n));
     if (said.length < 2) return 'consent';
@@ -3180,6 +3184,13 @@
     return best;
   }
 
+  // An option that is a degree of any kind ("Degree level or above", "University-Degree/Undergrad or equivalent"): nothing
+  // in it says which. Never one that names a subject or another qualification, or says there is none: Oxford Economics'
+  // "Other Economics-related degree" beside its "Economics", "Law degree", "College-Apprenticeship or Technical degree",
+  // "Below degree level".
+  const ANY_DEGREE =
+    /^(?:(?:yes|i|have|hold|am|with|a|an|any|the|my|your|of|in|to|or|and|at|for|over|above|higher|more|minimum|least|full|time|part|first|[34]|three|four|years?|universit(?:y|ies)|college|uni|undergrad(?:uate)?|academic|accredited|recogni[sz]ed|honou?rs|hons|degrees?|level|standard|education|educated|qualifications?|programmes?|programs?|courses?|holder|equivalents?|similar|current(?:ly)?|enrolled|studying|pursuing|towards|ongoing|progress|completed?|completing|achieved|obtained|awarded|expected|predicted)(?: |$))+$/;
+
   function bestText(opts, cands, v) {
     const wantDegree = v.kind === 'degree' ? degreeGroup(cands[0] || '') : null;
     const mine = wantDegree === 'highschool' ? schoolQualifications(cands[0] || '') : [];
@@ -3199,12 +3210,12 @@
         const theirs = field.length ? disciplines(o.n) : [];
         if (theirs.length) score += theirs.some((d) => field.includes(d)) ? 6 : -6;
       }
-      // A degree of any kind ("Degree level or above", "University degree") for one you hold, below a closer match.
+      // A degree of any kind for one you hold, below a closer match.
       else if (
         ['bachelor', 'master', 'doctorate'].includes(wantDegree) &&
         !degreeGroup(o.n) &&
         /\bdegree\b/.test(o.n) &&
-        !/\b(no|some|without|partial)\b/.test(o.n)
+        ANY_DEGREE.test(o.n)
       )
         score = Math.max(score, 70);
       // "Integrated Masters Degree" for an MEng, "Masters Degree" for an MSc.

@@ -74,9 +74,16 @@
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
   const LISTS = new Set(['select', 'radio', 'combo', 'combobox']);
 
+  /**
+   * What a box or a list has you agree to, whole: the statement over a lone "Acknowledge" (desc.asks, from dom.js: Aprio's
+   * "I acknowledge that Aprio internships are a full-time commitment… and I confirm that I will not be enrolled in academic
+   * courses during the internship period."), else its own question.
+   */
+  const agreedTo = (desc) => U.normalize(desc.asks || M().wholeQuestion(desc));
+
   /** Is a notice addressed to the applicants of a place you don't live in ("MASSACHUSETTS APPLICANTS ONLY: …")? */
   function forOthers(desc, profile) {
-    const m = U.normalize(M().questionText(desc)).match(
+    const m = agreedTo(desc).match(
       /^(?:(?:for|note to) )?(?:(\w+(?: \w+){0,3}) (?:applicants|candidates|residents)(?: only)?|(?:applicants|candidates|residents) (?:in|from|of) (\w+(?: \w+){0,3}) only)\b/,
     );
     const places = m ? JTF.geo.placesNamed(m[1] || m[2]) : [];
@@ -310,9 +317,10 @@
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     if (def?.consent) {
       const options = (desc.options || []).filter((o) => !o.disabled);
-      if (YOUR_PROMISE.test(ctx.question) || options.some((o) => YOUR_PROMISE.test(U.normalize(o.text))))
+      const agreed = agreedTo(desc);
+      if ([agreed, ...options.map((o) => U.normalize(o.text))].some((t) => YOUR_PROMISE.test(t)))
         return { action: 'leave' };
-      if (JTF.sensitive.setApart(ctx.question, desc.required)) return { action: 'leave' };
+      if (JTF.sensitive.setApart(agreed, desc.required)) return { action: 'leave' };
       // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
       // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
       if (
@@ -687,6 +695,8 @@
   function humanOnly(desc) {
     const s = desc.signals || {};
     return [
+      desc.asks,
+      desc.note,
       s.question,
       s.label,
       s.aria,
