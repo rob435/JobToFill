@@ -298,7 +298,7 @@ node scripts/churn.mjs quick workday-prompts.html          # Fill + letter & CV
 node scripts/churn.mjs auto workday-steps.html --json      # Apply for me, every change with its time
 ```
 
-`tests/e2e/steady.test.mjs` holds a spread of fixtures to it (`steady()` in `tests/e2e/churn.mjs`), and tests that what went in stays in with `late-parser.html`, a site that reads the CV long after the fill (`?late=6000`), once or again and again (`&wipes=9`).
+`tests/e2e/steady.test.mjs` holds a spread of fixtures to it (`steady()` in `tests/e2e/churn.mjs`), and tests that what went in stays in with `late-parser.html`, a site that reads the CV long after the fill (`?late=6000`), once or again and again (`&wipes=9`). `tests/e2e/emptied.test.mjs` tells the page’s doing from yours: each test empties boxes as a site does (or you do, with _Add_, a list’s × or your keys) and looks at what goes back in and what is said (`emptied.html`, whose parts `?with=` picks). `tests/e2e/leaving.test.mjs` leaves pages in the middle of their fill.
 
 ### Is every control seen?
 
