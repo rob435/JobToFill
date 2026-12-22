@@ -1,1 +1,73 @@
-/* Dates, on Applications. */
+/* JobToFill — an application's dates, on Applications: under what's next, and in a row's More. */
+.date-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 6px 0 4px;
+}
+.date-row[hidden] {
+  display: none;
+}
+/* The link and the site it leads to stay together, and so do the calendar and Done. */
+.date-pair {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+/* From 24 hours before. (The words are tracker.js's: they turn with what is under them.) */
+td.latest:has(.date-soon) .need {
+  color: var(--warn);
+}
+a.date-open {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--primary);
+  color: var(--primary-text);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-decoration: none;
+}
+a.date-open:hover {
+  background: var(--primary-hover);
+}
+
+.dates {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.date-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.date-list li,
+.date-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.date-list blockquote {
+  flex-basis: 100%;
+}
+.date-form {
+  gap: 8px;
+}
+.date-form select,
+.date-form input {
+  width: auto;
+  max-width: 100%;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+.date-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+}
+.date-error:empty {
+  display: none;
+}

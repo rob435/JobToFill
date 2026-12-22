@@ -55,6 +55,7 @@ before(async () => {
     requests.push(url);
     const one = url.pathname.match(/\/messages\/([^/]+)$/);
     const pick = (m) => (one ? m : { id: m.id, subject: m.subject, from: m.from, date: m.date, snippet: m.snippet });
+    if (one && !MAIL.some((m) => m.id === one[1])) return route.fulfill({ status: 404, body: '{}' });
     const data = one ? pick(MAIL.find((m) => m.id === one[1])) : MAIL.map(pick);
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ request_id: 'r', data }) });
   });
@@ -507,6 +508,436 @@ test('what needs doing comes first; unsent ones are said to be, and old attempts
   await until(h.bg, async () => (await globalThis.JTF.store.getSettings()).tidyAttempts === 0);
   await page.waitForFunction(() => /stay until you delete them/.test(document.querySelector('#old-text').textContent));
   await settings.close();
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+/* --------------------------------------------------------------- dates */
+
+const LINK = 'https://www.hackerrank.com/test/4k2j/login?b=eyJ1';
+const HACKERRANK = [{ name: 'HackerRank', email: 'support@hackerrankforwork.com' }];
+/** Midday `n` days from now where the browser is (the tests' machine). */
+const midday = (n, h = 12, m = 0) => {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, h, m);
+};
+const written = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+/** "Fri 4 Dec", as the page writes a day. */
+const short = (d) =>
+  d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const sent = (id, company, days, over = {}) =>
+  entry(id, days, {
+    company,
+    role: 'Software Engineer Intern',
+    stage: 'applied',
+    manual: { stage: 'applied', at: Date.now() - days * DAY },
+    ...over,
+  });
+const email = (id, subject, body, over = {}) => ({
+  id,
+  subject,
+  from: HACKERRANK,
+  date: now - 3600,
+  snippet: '',
+  body,
+  ...over,
+});
+/** The inbox holds these, and is looked at; the log these. */
+async function inbox(mail, history, tracker = {}) {
+  MAIL.splice(0, MAIL.length, ...mail);
+  await h.setSettings({ trackApplications: true });
+  await seed(history, { tracker: { checkedAt: Date.now() - DAY, seen: [], unsorted: [], datesRead: 1, ...tracker } });
+  requests = [];
+  const run = await h.bg(() => globalThis.JTFBackground.checkApplications());
+  const page = await openExt('tracker/tracker.html');
+  await page.waitForSelector('#apps tr.app');
+  const row = (id) => page.locator(`#apps tr[data-id="${id}"]`);
+  const need = (id) => row(id).locator('.latest > div').first().textContent();
+  return { run, page, row, need };
+}
+/** Wait for the page to say `text` in a row's What's next. */
+const says = (page, id, text) =>
+  page.waitForFunction(
+    ([i, t]) => (document.querySelector(`#apps tr[data-id="${i}"] .latest`) || {}).textContent?.includes(t),
+    [id, text],
+    { timeout: 5000 },
+  );
+
+test('a test’s email puts its day, its link and a calendar file on What’s next, and Done takes it off', async () => {
+  const due = midday(9, 23, 59);
+  const mail = email(
+    'm-imc',
+    'IMC Trading: coding test invitation',
+    `<p>Hi Ada,</p><p>IMC invites you to complete a coding test. You applied on 3 March 2026.</p>
+     <p>The link expires on <b>${written(due)}, 23:59</b>.</p><p><a href="${LINK}&amp;c=1">Start the test</a></p>
+     <p>We’ll be in touch by ${written(midday(20))}.</p>
+     <p><a href="https://www.hackerrank.com/unsubscribe">Unsubscribe</a> <a href="https://support.hackerrank.com/start">Help</a></p>`,
+  );
+  // The same from a firm never applied to: it waits to be sorted, with neither its date nor its link kept.
+  const stray = email(
+    'm-stray',
+    'Rocket Widgets: coding test invitation',
+    `<p>Rocket Widgets invites you to complete a coding test by ${written(due)}.</p><p><a href="${LINK}2">Start the test</a></p>`,
+  );
+  const { run, page, row, need } = await inbox([mail, stray], [sent('imc', 'IMC', 9)]);
+  assert.deepEqual([run.matched, run.unsorted], [1, 1]);
+  assert.equal(await need('imc'), `Do the coding test: due ${short(due)}, 23:59`);
+  const link = row('imc').locator('a.date-open');
+  assert.equal(await link.textContent(), 'Open the test');
+  assert.equal(await link.getAttribute('href'), `${LINK}&c=1`);
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+  assert.match(await row('imc').locator('.latest').textContent(), /hackerrank\.com/);
+  const kept = JSON.stringify(await h.bg(() => globalThis.JTF.store.getTracker()));
+  assert.ok(kept.includes('m-stray') && !kept.includes('4k2j') && !kept.includes('"at":0,"ends"'), kept);
+
+  // The calendar file.
+  let file = page.waitForEvent('download');
+  await row('imc').locator('button:has-text("Add to calendar")').click();
+  const download = await file;
+  assert.equal(download.suggestedFilename(), 'jobtofill-imc-coding-test.ics');
+  const ics = readFileSync(await download.path(), 'utf8').replace(/\r\n /g, '');
+  const stamp = due.toISOString().replace(/[-:]|\.\d+/g, '');
+  assert.match(ics, new RegExp(`DTEND:${stamp}\\r\\nSUMMARY:IMC: coding test due 23:59\\r\\n`));
+  assert.ok(ics.includes(`URL:${LINK}&c=1\r\n`), ics);
+  assert.match(ics, /TRIGGER:-P1D/);
+
+  // In More: the sentence that said it, and who.
+  await row('imc').locator('.more button').click();
+  const detail = page.locator('#detail-imc .dates');
+  assert.match(await detail.textContent(), /Coding test: .*, 23:59from HackerRank’s email of /);
+  assert.equal(await detail.locator('blockquote').textContent(), `“The link expires on ${written(due)}, 23:59.”`);
+
+  // The exported list has the day, never the link.
+  file = page.waitForEvent('download');
+  await page.click('#export');
+  const csv = readFileSync(await (await file).path(), 'utf8');
+  assert.ok(csv.split('\n')[0].endsWith('"Test due","Interview on","Offer to answer by","Form closes"'), csv);
+  assert.ok(csv.includes(`${due.toLocaleDateString('en-CA')} 23:59`), csv);
+  assert.ok(!csv.includes('hackerrank.com/test'), csv);
+
+  // Done, taken back, and done.
+  await row('imc').locator('button:has-text("Done")').click();
+  await says(page, 'imc', 'Coding test done, waiting to hear');
+  assert.equal((await stored('imc')).dates[0].link, '');
+  await page.click('#note button:has-text("Undo")');
+  await says(page, 'imc', 'Do the coding test: due');
+  assert.equal((await stored('imc')).dates[0].link, `${LINK}&c=1`);
+  await row('imc').locator('button:has-text("Done")').click();
+  await says(page, 'imc', 'waiting to hear');
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('two dates in one email are asked about; neither opens the date box, and yours is asked about when an email since says another', async () => {
+  const [a, b, mine] = [midday(8), midday(11), midday(9)];
+  const mail = email(
+    'm-two',
+    'Citadel: online assessment',
+    `<p>Citadel invites you to complete an online assessment by ${written(a)}.</p><p>The link expires on ${written(b)}.</p>`,
+  );
+  const { page, row, need } = await inbox([mail], [sent('citadel', 'Citadel', 9), sent('later', 'Akuna', 9)]);
+  assert.equal(await need('citadel'), 'Two dates in the email: which is it?');
+  assert.deepEqual(await row('citadel').locator('.date-row button').allTextContents(), [short(a), short(b), 'Neither']);
+  await row('citadel').locator('.date-row button').nth(1).click();
+  await says(page, 'citadel', `Do the online test: due ${short(b)}`);
+  await page.click('#note button:has-text("Undo")');
+  await says(page, 'citadel', 'which is it?');
+
+  await row('citadel').locator('button:has-text("Neither")').click();
+  const day = page.locator('#detail-citadel input[type="date"]');
+  await day.waitFor();
+  await page.waitForFunction(() => document.activeElement.type === 'date');
+  await day.fill(midday(-1).toLocaleDateString('en-CA'));
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /That day has gone/.test(document.querySelector('.date-error').textContent));
+  await day.fill(mine.toLocaleDateString('en-CA'));
+  await page.keyboard.press('Enter');
+  await says(page, 'citadel', `Do the online test: due ${short(mine)}`);
+  assert.deepEqual(
+    (await stored('citadel')).dates.map((d) => [d.by, d.kind, !!d.ask]),
+    [['you', 'test', false]],
+  );
+
+  // A newer email with another day.
+  MAIL.push(
+    email(
+      'm-new',
+      'Citadel: your online assessment',
+      `<p>Your online assessment for Citadel is now due by ${written(b)}.</p>`,
+      { date: now + 60 },
+    ),
+  );
+  await h.bg(() => globalThis.JTFBackground.checkApplications());
+  await says(page, 'citadel', `A new email says ${short(b)}. Use it?`);
+  await row('citadel')
+    .locator(`button:has-text("Keep ${short(mine)}")`)
+    .click();
+  await says(page, 'citadel', `Do the online test: due ${short(mine)}`);
+  assert.match(await page.textContent('#detail-citadel .date-list'), /not used: you set the date yourself/);
+  await page.click('#note button:has-text("Undo")');
+  await says(page, 'citadel', 'Use it?');
+  await row('citadel').locator('button:has-text("Use it")').click();
+  await says(page, 'citadel', `Do the online test: due ${short(b)}`);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('a date set by hand with the keyboard alone, and no inbox', async () => {
+  await h.setSettings({ trackApplications: false });
+  await seed([sent('acme', 'Acme', 3), entry('globex', 3)]);
+  const page = await openExt('tracker/tracker.html');
+  await page.waitForSelector('#apps tr.app');
+  const key = () => page.evaluate(() => document.activeElement.dataset.key || '');
+  await page.focus('[data-key="more:acme"]');
+  await page.keyboard.press('Enter');
+  const tabTo = async (wanted) => {
+    for (let i = 0; i < 12 && (await key()) !== wanted; i++) await page.keyboard.press('Tab');
+    assert.equal(await key(), wanted);
+  };
+  await tabTo('date-kind:acme');
+  await page.keyboard.type('Int');
+  await page.keyboard.press('Tab');
+  // (The browser's own box, in its own order: this one is the American.)
+  const day = midday(12);
+  const two = (n) => String(n).padStart(2, '0');
+  await page.keyboard.type(`${two(day.getMonth() + 1)}${two(day.getDate())}${day.getFullYear()}`);
+  assert.equal(await page.inputValue('#detail-acme input[type="date"]'), day.toLocaleDateString('en-CA'));
+  await tabTo('date-time:acme');
+  await page.keyboard.type('0230PM');
+  await page.keyboard.press('Enter');
+  await says(page, 'acme', `Interview ${short(day)}, 14:30`);
+  assert.equal(await page.textContent('#apps tr[data-id="acme"] .pill'), 'Interview');
+  assert.match(await page.textContent('#note'), new RegExp(`Acme: interview ${short(day)}, 14:30\\.`));
+  assert.equal(await key(), 'date-save:acme', 'the keyboard keeps its place');
+  // Another day for it, then none.
+  await page.click('#detail-acme .date-list button:has-text("Change")');
+  await page.waitForFunction(() => document.activeElement.type === 'date');
+  assert.equal(await page.inputValue('#detail-acme input[type="time"]'), '14:30');
+  await page.fill('#detail-acme input[type="date"]', midday(13).toLocaleDateString('en-CA'));
+  await page.keyboard.press('Enter');
+  await says(page, 'acme', `Interview ${short(midday(13))}, 14:30`);
+  await page.click('#detail-acme .date-list button:has-text("Remove")');
+  await says(page, 'acme', 'Waiting to hear');
+
+  // A form not sent yet: when it closes.
+  await page.click('[data-key="more:globex"]');
+  assert.equal(await page.inputValue('#detail-globex .date-form select'), 'close');
+  await page.fill('#detail-globex input[type="date"]', midday(1).toLocaleDateString('en-CA'));
+  await page.click('#detail-globex .date-form button[type="submit"]');
+  await says(page, 'globex', 'Send it: closes tomorrow');
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('the last fortnight’s tests are read again for their dates, once', async () => {
+  const due = midday(8);
+  const event = (id, days, kind = 'test') => ({
+    kind,
+    at: Date.now() - days * DAY,
+    detail: 'coding',
+    messageId: id,
+    subject: 'Coding test',
+    from: 'HackerRank <support@hackerrankforwork.com>',
+    quote: '',
+  });
+  const mail = email(
+    'm-old',
+    'IMC: coding test',
+    `<p>Please complete the coding test by ${written(due)}.</p><p><a href="${LINK}">Start the test</a></p>`,
+    { date: now - 3 * 86400 },
+  );
+  const { page, need } = await inbox(
+    [mail],
+    [
+      sent('imc', 'IMC', 20, { events: [event('m-old', 3)] }),
+      sent('gone', 'Akuna', 20, { events: [event('m-deleted', 4)] }),
+      sent('long', 'Optiver', 40, { events: [event('m-long', 20)] }),
+      sent('thanks', 'Acme', 20, { events: [event('m-thanks', 2, 'received')] }),
+      sent('over', 'Globex', 20, { events: [event('m-over', 5), event('m-no', 1, 'rejected')] }),
+    ],
+    { datesRead: undefined, seen: ['m-old'] },
+  );
+  const read = () =>
+    requests.filter((u) => /\/messages\/[^/]+$/.test(u.pathname)).map((u) => u.pathname.split('/').pop());
+  assert.deepEqual(read(), ['m-deleted', 'm-old'], 'only those, and one deleted since is passed over');
+  assert.equal(await need('imc'), `Do the coding test: due ${short(due)}`);
+  assert.equal((await stored('imc')).dates[0].link, LINK);
+  requests = [];
+  await h.bg(() => globalThis.JTFBackground.checkApplications());
+  assert.deepEqual(read(), []);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('a posting’s closing day is said for an application on no shortlist, and what the clock changes is said again', async () => {
+  const day = (n) => midday(n).toLocaleDateString('en-CA');
+  const at = Date.now() + 2 * 3600000 + 20000;
+  const e = {
+    kind: 'interview',
+    at: Date.now() - DAY,
+    messageId: 'm-i',
+    subject: 'Interview',
+    from: 'Grace <grace@initech.com>',
+    detail: '',
+    quote: '',
+  };
+  await h.setSettings({ trackApplications: false });
+  await seed([
+    entry('acme', 3, { closes: day(1) }),
+    entry('globex', 3, { closes: day(0) }),
+    sent('initech', 'Initech', 9, {
+      events: [e],
+      dates: [{ id: 'm-i', kind: 'interview', at, ends: 0, allDay: false, by: 'email', set: e.at, done: 0 }],
+    }),
+  ]);
+  const page = await openExt('tracker/tracker.html');
+  await page.waitForSelector('#apps tr.app');
+  const text = (id) => page.textContent(`#apps tr[data-id="${id}"] .latest > div`);
+  assert.deepEqual([await text('acme'), await text('globex')], ['Send it: closes tomorrow', 'Send it: closes today']);
+  assert.match(await text('initech'), /^Interview at \d\d:\d\d, in 2 hours$/);
+  const colour = (id) => page.$eval(`#apps tr[data-id="${id}"] .need`, (n) => getComputedStyle(n).color);
+  assert.notEqual(await colour('globex'), await colour('acme'), 'amber on its last day');
+  assert.equal(await colour('initech'), await colour('globex'));
+  // Two minutes on, by the page's own clock.
+  await page.close();
+  const later = await h.context.newPage();
+  await later.clock.install();
+  await later.goto(h.extUrl('tracker/tracker.html'));
+  await later.waitForSelector('#apps tr.app');
+  await later.clock.runFor(2 * 60000);
+  await says(later, 'initech', 'in 1 hour');
+  await later.close();
+  assert.deepEqual(errors, []);
+});
+
+test('what each date says, by the clock, and in that order; an email put on an application by hand asks for its date', async () => {
+  const [Y, M] = [2026, 11];
+  const t = (day, hh = 12, mm = 0) => new Date(Y, M, day, hh, mm).getTime(); // Tuesday 1 December 2026, 10:00
+  const start = t(1, 10);
+  const event = (kind, detail = '') => ({
+    kind,
+    detail,
+    at: t(1, 8),
+    subject: 'News',
+    from: 'Grace <grace@x.com>',
+    quote: '',
+  });
+  const app = (id, e, date, over = {}) => ({
+    ...sent(id, id, 0),
+    date: t(1) - 9 * DAY,
+    manual: undefined,
+    stage: e.kind,
+    events: [{ ...e, messageId: id }],
+    dates: [
+      {
+        id,
+        kind: e.kind,
+        detail: e.detail,
+        at: 0,
+        ends: 0,
+        allDay: false,
+        approx: false,
+        by: 'email',
+        from: e.from,
+        set: e.at,
+        done: 0,
+        link: '',
+        quote: '',
+        ...date,
+      },
+    ],
+    ...over,
+  });
+  const test = (detail) => event('test', detail);
+  const close = (id, at, allDay) => ({
+    ...entry(id, 0),
+    date: t(1) - DAY,
+    dates: [{ id: 'you:1', kind: 'close', at, allDay, by: 'you', set: 1, done: 0 }],
+  });
+  const rows = [
+    ['live', app('live', event('interview'), { at: t(1, 9, 30) }), 'Interview: began at 09:30'],
+    ['minutes', app('minutes', test('coding'), { at: t(1, 10, 41) }), 'Do the coding test: due in 40 minutes'],
+    ['call', app('call', event('interview'), { at: t(1, 12, 1) }), 'Interview at 12:01, in 2 hours'],
+    ['hours', app('hours', test('game'), { at: t(1, 12, 59) }), 'Do the game-based test: due in 2 hours'],
+    ['tonight', app('tonight', test('coding'), { at: t(1, 23, 59) }), 'Do the coding test: due today 23:59'],
+    ['day', app('day', test('assessment'), { at: t(1), allDay: true }), 'Do the online test: due today'],
+    ['offer', app('offer', event('offer'), { at: t(2, 17) }), 'Reply to the offer: by tomorrow 17:00'],
+    [
+      'centre',
+      app('centre', event('interview', 'assessment centre'), { at: t(2), allDay: true }),
+      'Assessment centre tomorrow',
+    ],
+    ['soon', close('soon', t(3), true), 'Send it: closes in 2 days'],
+    ['friday', app('friday', test('coding'), { at: t(4, 23, 59) }), 'Do the coding test: due Friday 23:59'],
+    ['shuts', close('shuts', t(5, 17), false), 'Send it: closes Saturday 17:00'],
+    [
+      'about',
+      app('about', test('assessment'), { at: t(6, 8), approx: true, words: 'within 5 days', mail: true }),
+      'Do the online test: due about Sun 6 Dec',
+    ],
+    ['week', app('week', test('video'), { at: t(8, 17) }), 'Record the video interview: due Tue 8 Dec, 17:00'],
+    ['new year', app('new year', event('interview'), { at: t(40, 14) }), 'Interview Sat 9 Jan, 14:00'],
+    ['gone', app('gone', test('coding'), { at: t(1, 8, 30) }), 'The coding test was due today at 08:30'],
+    ['lapsed', app('lapsed', test('assessment'), { at: t(-1, 17) }), 'The online test was due on 29 Nov'],
+    ['done', app('done', test('coding'), { at: t(4), done: t(1, 9) }), 'Coding test done, waiting to hear'],
+    ['over', app('over', event('interview'), { at: t(1, 7) }), 'Waiting to hear'],
+    ['long', app('long', test('assessment'), { at: t(-9, 17) }), 'The online test was due on 21 Nov'],
+  ];
+  await h.setSettings({ trackApplications: false });
+  await seed(rows.map(([, a]) => a).reverse(), {
+    tracker: {
+      checkedAt: 0,
+      unsorted: [
+        {
+          messageId: 'm-hand',
+          at: t(1, 8),
+          from: 'Grace <grace@x.com>',
+          subject: 'Your coding test',
+          kind: 'test',
+          detail: 'coding',
+          quote: '',
+          why: '',
+          apps: ['sorted'],
+        },
+      ],
+    },
+  });
+  await h.bg((a) => globalThis.JTF.store.updateHistory((list) => [...list, a]), {
+    ...sent('sorted', 'Sorted', 0),
+    date: t(1) - DAY,
+    manual: { stage: 'applied', at: t(1) - DAY },
+  });
+  const page = await h.context.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.clock.install({ time: start });
+  await page.goto(h.extUrl('tracker/tracker.html'));
+  await page.waitForSelector('#apps tr.app');
+  const said = await page.$$eval('#apps tr.app', (trs) =>
+    trs.map((tr) => [tr.dataset.id, tr.querySelector('.latest > div').textContent]),
+  );
+  const words = Object.fromEntries(said);
+  assert.deepEqual(
+    rows.map(([id]) => [id, words[id]]),
+    rows.map(([id, , w]) => [id, w]),
+  );
+  assert.deepEqual(
+    said.map(([id]) => id).filter((id) => !/^(?:gone|lapsed|done|over|long|sorted)$/.test(id)),
+    rows.slice(0, 14).map(([id]) => id),
+  );
+  assert.match(
+    await page.textContent('#apps tr[data-id="about"] .latest'),
+    /The email says “within 5 days”\. Open it from the email\./,
+  );
+
+  // What you put on an application yourself is no surer of its date: you are asked for it.
+  await page.selectOption('#unsorted-list select', 'sorted');
+  await page.click('#unsorted-list button.primary');
+  await says(page, 'sorted', 'Do the coding test');
+  await page.click('#apps tr[data-id="sorted"] button:has-text("Set a date")');
+  await page.waitForSelector('#detail-sorted input[type="date"]:focus');
+  await page.fill('#detail-sorted input[type="date"]', '2099-12-04');
+  await page.keyboard.press('Enter');
+  await says(page, 'sorted', 'Do the coding test: due Fri 4 Dec 2099');
   await page.close();
   assert.deepEqual(errors, []);
 });

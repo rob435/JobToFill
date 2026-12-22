@@ -809,6 +809,7 @@ function toCsv(apps) {
     'Fields filled',
     'Profile',
     'Notes',
+    ...dates.COLUMNS,
   ];
   const rows = apps.map((a) => {
     const e = employer(a);
@@ -831,6 +832,7 @@ function toCsv(apps) {
       a.filled,
       a.profile,
       a.notes,
+      ...dates.cells(a, page),
     ];
   });
   return [header, ...rows].map((r) => r.map(cell).join(',')).join('\n');
@@ -922,7 +924,7 @@ function busy(done) {
     active &&
     active !== done &&
     active.matches &&
-    active.matches('textarea, input[type="text"], select') &&
+    active.matches('textarea, input:is([type="text"], [type="date"], [type="time"]), select') &&
     active.closest('#apps, #unsorted');
   return state.pressing || !!typing;
 }

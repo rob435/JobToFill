@@ -785,7 +785,7 @@
   ];
   // An automatic or recorded interview, a test of its own: HireVue's, Sonru's, "complete a video interview".
   const RECORDED =
-    /\b(hirevue|sonru|modern ?hire|willo|spark hire|one[- ]way|pre[- ]recorded|recorded (video )?interview|on[- ]demand (video )?interview|async(hronous)? (video )?interview|digital interview|video interview platform|(complete|record|submit) (a |an |your |the )?(digital |online |recorded )?video (interview|assessment|questions))\b/i;
+    /\b(hirevue|sonru|modern ?hire|willo|spark hire|one[- ]way|pre[- ]recorded|recorded (video )?interview|on[- ]?demand (video )?interview|async(hronous)? (video )?interview|digital interview|video interview platform|(complete|record|submit) (a |an |your |the )?(digital |online |recorded )?video (interview|assessment|questions))\b/i;
   const TEST_NOUN =
     /\b((online|digital|coding|technical|numerical|verbal|logical|inductive|deductive|abstract|diagrammatic|situational judg(e)?ment|game[- ]based|psychometric|cognitive|aptitude|personality|behavioural|behavioral|reasoning|work style|job simulation|immersive|virtual)\s+(assessments?|tests?|challenges?|exercises?|questionnaires?|games?|tasks?|simulations?)|hackerrank|codility|codesignal|hirevue|shl|pymetrics|arctic shores|cappfinity|sova|talogy|watson[- ]glaser|test ?gorilla|criteria (corp|cognitive)|cut-e|amcat|mettl|harver|saville|kenexa|talent ?q|clevry|tazio|wonderlic|vervoe|karat|coderpad|assessments?|tests?|coding (challenge|exercise|task)|take[- ]home)\b/i;
   const TEST_ACTION =

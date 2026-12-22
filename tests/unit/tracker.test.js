@@ -49,6 +49,7 @@ test('tracker: confirmations, tests, interviews, offers and rejections, in the e
       'Congratulations! You have been invited to complete a HireVue video interview. Please complete it by Friday.',
       'test',
     ],
+    ['Citadel: your video interview', 'Citadel would like you to complete an OnDemand video interview.', 'test'],
     [
       'Invitation: Codility test from Citadel',
       'Citadel has invited you to take a Codility test. You have 7 days to start it.',
