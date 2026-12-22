@@ -847,6 +847,10 @@ test('Offices, desks and pay in the places you gave', () => {
     'Regional Desk Preference We operate across three core desks - Asia, Europe, & the Americas - and your working hours will shift to match that region’s timezone.';
   const desks = ['APAC (e.g. 6am-3pm)', 'Europe (e.g. 7am-4pm)', 'Americas (e.g. 11am-8pm)'];
   assert.equal(alone(desk, 'combobox', desks), desks[1]);
+  const typed = (q, kind, options) =>
+    globalThis.JTF.matcher.classify(desc({ question: q }, { kind, options: options ? opts(...options) : null }))?.type;
+  assert.equal(typed('Desk preference', 'select', ['Equities', 'Rates', 'FX']), undefined);
+  assert.equal(typed('Where would you prefer to work: the office, home or hybrid?', 'text'), undefined);
   const us = student((p) => (p.job.locations = 'New York, London'));
   assert.equal(alone('Preferred desk', 'combobox', desks, {}, { p: us }), desks[2]);
   // The Financial Times.

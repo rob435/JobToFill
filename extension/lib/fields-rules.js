@@ -589,7 +589,7 @@
       // Netcraft's "Please confirm the length of role you're looking for and your preferred location" asks more, and CTC's
       // "On a scale from 0 to 100, how strongly do you prefer one location over the other?" for a number.
       {
-        not: /^if your (current )?location\b|\brelocation plans?\b|\bon a scale\b|\bhow strongly\b|\bonly (be |able to )?consider(ed)? (you |your application )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
+        not: /^if your (current )?location\b|\brelocation plans?\b|\bon a scale\b|\bhow strongly\b|\b(home|hybrid|remote(ly)?)\b.*\bor\b|\bor\b.*\b(home|hybrid|remote(ly)?)\b|\bonly (be |able to )?consider(ed)? (you |your application )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
         test: (desc) => !hasYesNoOptions(desc),
       },
     ),
@@ -598,7 +598,7 @@
       'job.locations',
       /^where (would|do) you (be |like |want |prefer |hope )(most )?(interested in |to |open to )?(be )?(work(ing)?|based)\b/,
       {
-        not: /\bfrom home\b/,
+        not: /\b(home|hybrid|remote(ly)?|years?)\b/,
       },
     ),
     // Chicago Trading's "On a scale from 0 to 100, how strongly do you prefer one location over the other?" [0: I am only
@@ -610,6 +610,9 @@
       /^(region(al)?( desk)?|desk( region)?) preferences?\b|^preferred (desk|region(al)? desk|desk region)\b/,
       {
         kinds: CHOICE,
+        test: (desc) =>
+          !desc.options?.length ||
+          desc.options.some((o) => /^(the )?(emea|apac|amer(icas?)?|asia|europe|north america)\b/i.test(o.text)),
       },
     ),
     // Teamtailor's "Locations" [Ashbourne | Birmingham | Derby] boxes in the application: which of the offices.
@@ -676,7 +679,7 @@
     // The Financial Times' "Please select the currency of your salary expectations." [AUD ($) | … | GBP (£) | …].
     R(
       'job.salaryCurrency',
-      /\b(salary|pay|compensation|remuneration)\b.*\bcurrency\b|\bcurrency\b.*\b(salary|pay|compensation|remuneration)\b/,
+      /\b(salary|pay|paid|compensation|remuneration)\b.*\bcurrency\b|\bcurrency\b.*\b(salary|pay|paid|compensation|remuneration)\b/,
       {
         kinds: CHOICE,
         test: (desc, text) =>
