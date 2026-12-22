@@ -49,7 +49,12 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 
 ## “This is a list of jobs” or “This page describes the job”
 
-There is no application form on the page: only a search, filters, or a sign-up for job alerts, which JobToFill leaves alone. Open the job, press its _Apply_ button, then press the same JobToFill button on the form.
+There is no application form on the page: only a search, filters, or a sign-up for job alerts, which JobToFill leaves alone. Open the job, press its _Apply_ button, then press the same JobToFill button on the form. If it is wrong about the page, right-click a box › _Insert from profile_ still fills that box.
+
+## “The form is gone” or “the page couldn’t take the file”
+
+- **The form is gone.** The site took its form away after it was filled, often because an upload failed (“Sorry, an unknown error occurred”). Reload the page, then press the same button again.
+- **The page couldn’t take the file.** The site turned your CV or letter down twice (“Upload failed. Please try again.”). Attach it yourself; if that fails too, the trouble is the site’s, or the file’s type or size.
 
 ## The cover letter can’t find the job
 
