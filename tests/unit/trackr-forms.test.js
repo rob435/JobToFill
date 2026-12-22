@@ -1603,3 +1603,109 @@ test('Marshall Wace’s “What Masters degree qualification…” is the degree
   p.education.unshift({ ...p.education[0], degree: 'MSc', startDate: '2027-09', endDate: '2028-09' });
   assert.equal(answer(q, 'combobox', list, undefined, p), 'MSc');
 });
+
+/** What one page of several forms gets: [form index, question, kind, options, signals] each. */
+function forms(rows, p = student()) {
+  const descs = rows.map(([formIndex, question, kind = 'text', options = null, signals = {}]) =>
+    desc({ question, ...signals }, { kind, formIndex, options: options ? opts(...options) : null }),
+  );
+  return decide
+    .page(descs, p, {
+      docs: { 'file.resume': true, 'file.coverLetter': true },
+      context: { today: TODAY, jobContext: true, jobLocation: 'London, United Kingdom' },
+      withheld: (item) => answers.withheld(item, ''),
+    })
+    .map((e) => (e.action === 'upload' ? e.type : e.action === 'fill' ? e.text : e.ai && !e.withheld ? 'AI' : 'left'));
+}
+
+test('A form beside the application is left empty as a whole: job alerts, a newsletter, a talent network, refer a friend', () => {
+  const under = (section, sectionHelp = '') => ({ section, sectionHelp });
+  // Laing O'Rourke: the application, "Job Alerts" and "Refer a Friend", three forms of one page.
+  const alerts = under('Job Alerts', 'Sign up to receive alerts when we advertise new vacancies');
+  const refer = under('Refer a Friend', 'Enter your details below and we will send you a referral link for this job');
+  assert.deepEqual(
+    forms([
+      [0, 'First Name (required)', 'text', null, under('Apply Now')],
+      [0, 'Email (required)', 'email', null, under('Apply Now')],
+      [1, 'First Name (required)', 'text', null, alerts],
+      [1, 'Email (required)', 'email', null, alerts],
+      [1, 'Phone number', 'tel', null, alerts],
+      [1, 'Departments', 'combobox', null, alerts],
+      [2, 'First Name (required)', 'text', null, refer],
+      [2, 'Email (required)', 'email', null, refer],
+      [2, 'Mobile', 'tel', null, refer],
+    ]),
+    ['Ada', 'ada@example.com', ...Array(7).fill('left')],
+  );
+  // Cargill's alerts begin under a heading of their own, Dornan's network takes a CV and a consent.
+  assert.deepEqual(
+    forms([
+      [1, 'Job Category', 'select', ['COMMERCIAL MANAGEMENT', 'ENGINEERING'], under('Interested In')],
+      [1, 'Location', 'combobox', null, under('Interested In')],
+      [1, 'First Name', 'text', null, under('Sign up for job alerts')],
+      [1, 'Email Address', 'email', null, under('Sign up for job alerts')],
+      [2, 'Last Name (required)', 'text', null, under('Join Our Talent Network!')],
+      [2, 'Department (required)', 'select', ['Administration', 'BIM'], under('Join Our Talent Network!')],
+      [2, 'Please feel free to add your CV', 'file', null, under('Join Our Talent Network!')],
+    ]),
+    Array(7).fill('left'),
+  );
+  for (const [question, section, help] of [
+    ['Email address', 'Get notified for similar jobs', 'Sign up to receive job alerts'],
+    ['Enter Email address', 'Get notified for similar jobs', 'You’ll receive updates once a week'],
+    ['Email', 'Get Notified of Open Positions!', 'Sign up to receive emails when AQR posts open positions'],
+    ['Email Address', 'Industry insights to your inbox', 'Subscribe to our newsletters for Clearsight announcements'],
+    ['Enter your email', 'Stay up to date', 'Subscribe to our newsletter'],
+  ])
+    assert.deepEqual(forms([[0, question, 'email', null, under(section, help)]]), ['left'], section);
+  // Engineering Power Solutions' lone "Enter Your Work Email", over "Subscribe >"; beside other boxes it is yours.
+  assert.deepEqual(forms([[0, 'Enter Your Work Email', 'email']]), ['left']);
+  assert.deepEqual(
+    forms([
+      [0, 'Full name', 'text'],
+      [0, 'Work Email', 'email'],
+    ]),
+    ['Ada Lovelace', 'ada@example.com'],
+  );
+  // A page that is all one form keeps its application; so does an application for a firm's talent pool.
+  assert.deepEqual(
+    forms([
+      [0, 'First Name', 'text', null, under('About you')],
+      [0, 'Email', 'email', null, under('About you')],
+      [0, 'Email', 'email', null, under('Sign up for job alerts')],
+    ]),
+    ['Ada', 'ada@example.com', 'left'],
+  );
+  assert.deepEqual(forms([[0, 'Email', 'email', null, under('Talent Pool – Quantitative Trading')]]), [
+    'ada@example.com',
+  ]);
+});
+
+test('A job search’s own boxes are the page’s, whatever they are called', () => {
+  assert.deepEqual(
+    forms([
+      [0, 'Search for Job Title', 'combobox'],
+      [0, 'Enter Location', 'combobox'],
+      [1, 'Search job title or keyword', 'combobox'],
+      [1, 'Choose a career area', 'combobox'],
+      [1, 'Enter your town/city', 'combobox'],
+      [2, 'Keyword', 'text'],
+      [2, 'Postcode', 'text'],
+      [2, 'Distance', 'select', ['10 miles', '20 miles']],
+      [null, 'Search by Keyword', 'text'],
+      [null, 'Job level', 'combobox'],
+      [null, 'Country', 'combobox'],
+      [3, 'United States. Choose your country', 'combo'],
+    ]),
+    Array(12).fill('left'),
+  );
+  // A search box in the page's header says nothing about the questions under it.
+  assert.deepEqual(
+    forms([
+      [null, 'Search', 'text'],
+      [null, 'Country', 'combobox'],
+      [null, 'Do you require sponsorship?', 'combobox', YN],
+    ]),
+    ['left', 'United Kingdom', 'No'],
+  );
+});

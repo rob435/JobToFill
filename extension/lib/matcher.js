@@ -304,6 +304,8 @@
     `^(?:select|choose|change|switch) (?:the |your )?(?:display |site |page )?language\\b|^${LANGUAGE_NAME} (?:uk|us|gb|united kingdom|united states|international)(?: ${LANGUAGE_NAME}(?: (?:uk|us|gb|united kingdom|united states|international))?)?$`,
   );
 
+  // A site's own country picker, named by the country it stands on: Stripe's footer "United States. Choose your country".
+  const COUNTRY_PICKER = /^(.{2,40}) (choose|select|change) your (country|region)( or (country|region))?$/;
   // Teamtailor's "Already working at Isio? Let’s recruit together and find your next colleague." under the form: the
   // colleagues' own sign-in ("Email address without domain").
   const EMPLOYEE_CORNER = /^already (working|work) (at|for|with)\b/;
@@ -339,6 +341,22 @@
   // What the sign-up under a job advert sends you ("Sign up for job alerts" over Categories, Employment Type, Locations),
   // Exxon's "Select how often (in days) to receive an alert": yours to choose, and no part of the application.
   const JOB_ALERTS = /^((sign ?up|subscribe|register) (for|to) )?((receive|get|create|set up) )?(an? )?job alerts?$/;
+  // The heading of a form beside the application that signs you up for something else, or sends a friend: Laing
+  // O'Rourke's "Job Alerts" and "Refer a Friend", Dornan's "Join Our Talent Network!", Brevan Howard's "Get notified for
+  // similar jobs", AQR's "Get Notified of Open Positions!", Binnies' "Sign up to our newsletter".
+  const SIGN_UP_HEADING =
+    /\b(job|vacancy|career) alerts?\b|^get notified\b|^(join|sign up (to|for)|register (for|with)) .{0,30}\btalent (network|community|pool)\b|^(our )?talent (network|community|pool)$|^refer a friend\b|\b(newsletters?|mailing list)\b/;
+  // …or what it says under it: Clearsight's "Industry insights to your inbox — Subscribe to our newsletters for…",
+  // Semgrep's "Stay up to date — Subscribe to our newsletter", "…we will send you a referral link for this job".
+  const SIGN_UP_HELP =
+    /^(sign up|subscribe|join our)\b.{0,60}\b(alerts?|newsletters?|mailing list|e ?mails? when|talent (network|community|pool))\b|\bsend you a referral link\b/;
+  // An address asked for on its own, for a firm's marketing (Engineering Power Solutions' "Enter Your Work Email" over
+  // "Subscribe >"): an application's e-mail box never comes alone, nor wants your work address.
+  const LONE_WORK_EMAIL = /^(enter )?(your )?(work|business|company|corporate) e ?mail( address)?$/;
+  // What stands beside the keywords in a job search: Leonardo's "Enter Location", Slaughter and May's "Postcode" and
+  // "Distance", Balfour Beatty's "Choose a career area" and "Enter your town/city", RSM's "Job level" and "Country".
+  const SEARCH_BESIDE =
+    /^(select |choose |enter |any |all )?(an? |your |the )?(job |career |employment |work |contract |experience |business )?(areas?|categor(y|ies)|levels?|types?|locations?|countr(y|ies)|regions?|town|city|town city|town or city|post ?code|zip( code)?|distance|radius|teams?|departments?|disciplines?|sectors?|functions?|divisions?|offices?|salary|experience|programmes?)$/;
   // Arctic Lake's "Security Check * 2 × 4 =": a sum that keeps robots out, yours to do.
   const SUM_CHECK =
     /^(security|anti ?spam|spam|captcha) (check|question|sum)( \d+)*$|^what (is|s) \d+ (plus |minus |times |x )?\d+$/;
@@ -417,6 +435,55 @@
     return false;
   }
 
+  /** Does this control sit under the heading of a sign-up beside the application (job alerts, a newsletter…)? */
+  function underSignUp(desc) {
+    const s = desc.signals || {};
+    return (
+      [s.section, s.group].some((t) => SIGN_UP_HEADING.test(norm(t).slice(0, 80))) ||
+      SIGN_UP_HELP.test(norm(s.sectionHelp))
+    );
+  }
+
+  /**
+   * The fields of the forms beside the application, left empty as a whole: a sign-up for job alerts, a newsletter or a
+   * talent network, "Refer a Friend" (your e-mail in it signs you up), and the rest of a job search's bar. `forms`: the
+   * indexes of each form's fields. Marks `results` in place.
+   */
+  function setAsideForms(descs, results, forms) {
+    for (const [form, idxs] of forms) {
+      const left = (list, type) =>
+        list.forEach((i) => {
+          if (descs[i].kind !== 'password' && (!results[i] || results[i].type !== 'page'))
+            results[i] = { type, part: null, score: 1, source: 'section' };
+        });
+      const signUp = idxs.filter((i) => underSignUp(descs[i]));
+      const mail = (i) => descs[i].kind === 'email' || (results[i] && results[i].type === 'email');
+      // A page that is all one form (ASP.NET's) keeps the application its other e-mail box belongs to; a long form
+      // under such a heading is an application of its own.
+      if (signUp.length && signUp.length <= 14) {
+        const whole = form !== '__single__' && idxs.length <= 14 && !idxs.some((i) => mail(i) && !signUp.includes(i));
+        left(whole ? idxs : signUp, 'optIn');
+      } else if (idxs.length === 1 && mail(idxs[0]) && LONE_WORK_EMAIL.test(norm(questionText(descs[idxs[0]]))))
+        left(idxs, 'optIn');
+      const isPage = (i) => !!results[i] && results[i].type === 'page';
+      const search = idxs.filter((i) => {
+        const said = norm(questionText(descs[i]));
+        return (
+          isPage(i) &&
+          (SITE_SEARCH.test(said) || /^keywords?\b/.test(said) || searchBar(descs[i], descs[i].signals || {}))
+        );
+      });
+      if (!search.length) continue;
+      const others = idxs.filter((i) => !isPage(i));
+      const filters = idxs.length - others.length - search.length > 0;
+      const beside = (i) =>
+        !descs[i].required &&
+        !['file', 'textarea', 'email', 'tel', 'password'].includes(descs[i].kind) &&
+        (SEARCH_BESIDE.test(norm(questionText(descs[i]))) || (filters && descs[i].kind === 'checkbox' && !results[i]));
+      if (others.length && others.every(beside)) left(others, 'page');
+    }
+  }
+
   /** Classify one control. Returns { type, part, score, source } or null. */
   function classify(desc) {
     const s = desc.signals || {};
@@ -429,6 +496,7 @@
     if (
       SITE_SEARCH.test(said) ||
       LANGUAGE_PICKER.test(said) ||
+      JTF.geo.findCountry((said.match(COUNTRY_PICKER) || [])[1] || '') ||
       EMPLOYEE_CORNER.test(norm(s.section || '')) ||
       searchBar(desc, s)
     )
@@ -1526,6 +1594,15 @@
       return classify(desc);
     });
 
+    // Group indices by formIndex so card context, signup detection, and mirror bindings stay scoped per <form>.
+    const formGroups = new Map();
+    for (let i = 0; i < descs.length; i++) {
+      const fKey = descs[i].formIndex != null ? descs[i].formIndex : '__single__';
+      if (!formGroups.has(fKey)) formGroups.set(fKey, []);
+      formGroups.get(fKey).push(i);
+    }
+    setAsideForms(descs, results, formGroups);
+
     // Section scope pass ('shipping' | 'billing' | 'otherPerson' | 'default').
     const scopes = computeSectionScopes(descs, results);
     for (let i = 0; i < results.length; i++) {
@@ -1537,14 +1614,6 @@
         }
       }
       if (results[i]) results[i].sectionScope = scopes[i];
-    }
-
-    // Group indices by formIndex so card context, signup detection, and mirror bindings stay scoped per <form>.
-    const formGroups = new Map();
-    for (let i = 0; i < descs.length; i++) {
-      const fKey = descs[i].formIndex != null ? descs[i].formIndex : '__single__';
-      if (!formGroups.has(fKey)) formGroups.set(fKey, []);
-      formGroups.get(fKey).push(i);
     }
 
     // Card-context gating & promotion per form (and hosted payment iframe host).
