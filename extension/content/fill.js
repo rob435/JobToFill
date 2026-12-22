@@ -463,9 +463,12 @@
 
   /** The one number an answer in words gives ("3" of "3rd year", "30000" of "£30,000 a year"), or ''. */
   function itsNumber(text) {
-    const all = /\p{L}/u.test(text) ? text.match(/\d[\d,]*(?:\.\d+)?/g) || [] : [];
+    const all = /[\p{L}\p{Sc}]/u.test(text) ? text.match(/\d[\d,]*(?:\.\d+)?/g) || [] : [];
     return all.length === 1 ? all[0].replace(/,/g, '') : '';
   }
+
+  // "1st" is no GPA of 1, nor "2:1" one of 2.1.
+  const isGrade = (v) => !!v && /^(class|grade)$/.test(v.kind);
 
   /** Note whether the box kept its answer; the figures it made of one in words say something else, so they go. */
   function noteKept(el, text, kept) {
@@ -481,9 +484,16 @@
   const NUMERIC = /\bnumeric\b|\bmust be a (valid )?number\b|\bonly (numbers|digits)\b|\b(numbers|digits) only\b/;
   const isNumber = (text) => /^\s*[-+]?[\d., ]*\d[\d., ]*%?\s*$/.test(text);
 
-  /** Take out an answer the page says must be a number and that isn't one: it would only stop the form being sent. */
-  async function clearUnfit(el, text, said) {
+  /**
+   * An answer the page says must be a number, and that isn't one: the number in it ("3" of "3 years"), else taken out, as
+   * it would only stop the form being sent. True when nothing is left of it.
+   */
+  async function clearUnfit(el, text, said, v) {
     if (!NUMERIC.test(JTF.util.normalize(said)) || isNumber(text)) return false;
+    if (!isGrade(v) && itsNumber(text) && (await writeText(el, itsNumber(text))) >= 0) {
+      await sleep(150);
+      if (!complaint(el)) return false;
+    }
     figuresOnly.add(el);
     refusedIn.set(el, text);
     await writeText(el, '');
@@ -3636,7 +3646,8 @@
           // country picker follows it ("+33" -> "+44 7700 900123").
           if (v.kind === 'phone' && v.international && /^\+\d{1,4}$/.test((el.value || '').trim()))
             text = M().formatForText(Object.assign({}, v, { text: v.international }), desc);
-          if (!text || (figuresOnly.has(el) && !isNumber(text))) return { status: 'nomatch' };
+          if (!text || (figuresOnly.has(el) && !isNumber(text) && (isGrade(v) || !itsNumber(text))))
+            return { status: 'nomatch' };
           history.push({ el, kind, prev: textIn(el) });
           // Readonly datepicker (Flatpickr, Bootstrap/Air/MUI/Ant): pick via calendar first so JS state updates.
           if (el.readOnly && v.date && isCalendarBox(el)) {
@@ -3683,7 +3694,7 @@
             way = await writeText(el, (wrote = ways[i]), strict);
           if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), strict);
           // A box that takes figures only, given an answer in words with one number in it: that number.
-          if (way < 0 && itsNumber(wrote) && onlyFigures(el, wrote))
+          if (way < 0 && !isGrade(v) && itsNumber(wrote) && onlyFigures(el, wrote))
             way = await writeText(el, (wrote = itsNumber(wrote)), strict);
           if (way >= 0 && before && v.kind === 'date' && v.date && v.date.day) {
             wrote = await keepDate(el, v.date, ways, wrote, before);
@@ -3871,8 +3882,9 @@
           break;
         }
       }
-      const unfit = !fixed && (await clearUnfit(el, check.ways[0], first.refused));
-      if (!fixed && !unfit && textIn(el) !== shown) await writeText(el, check.ways[0], check.strict);
+      const unfit = !fixed && (await clearUnfit(el, check.ways[0], first.refused, v));
+      if (!fixed && !unfit && !complaint(el)) check.text = textIn(el);
+      else if (!fixed && !unfit && textIn(el) !== shown) await writeText(el, check.ways[0], check.strict);
       if (before) await closePopups(el, before);
       if (unfit) return { ok: false, unfit, refused: first.refused };
     }

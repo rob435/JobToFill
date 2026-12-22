@@ -174,8 +174,45 @@ test('Paylocity: every box of a job or a school goes with its own entry, whateve
   };
   await withProfile({ ...(await h.profile()), education }, async () => {
     await run('');
+  });
+  // A first is no GPA of 1.
+  education[0].gpa = '1st';
+  await withProfile({ ...(await h.profile()), education }, async () => {
     await run('&reads=0');
   });
+});
+
+test('a box that says it takes only a number keeps the one number an answer has, never one made of a grade', async () => {
+  const page = await h.open('paylocity.html?history&open');
+  await fill(page);
+  const tab = await h.tabId(page);
+  const put = (answer) =>
+    h.bg(
+      async ([tabId, said]) => {
+        const [res] = await globalThis.JTF.api.scripting.executeScript({
+          target: { tabId },
+          args: [said],
+          func: async (v) => {
+            const { dom, fill: F } = globalThis.JTF;
+            const field = dom.collect(document).find((f) => f.el.id === 'educationHistory.gpa.0');
+            const res = await F.apply(field, v, { overwrite: true, history: [] });
+            if (res.check) await F.repair(field, v, res.check, {});
+            return field.el.value;
+          },
+        });
+        return res.result;
+      },
+      [tab, answer],
+    );
+  assert.equal(await put({ text: '3 years', kind: 'text', candidates: ['3 years'] }), '3');
+  assert.equal(await put({ text: '£30,000', kind: 'text', candidates: ['£30,000'] }), '30000');
+  assert.equal(await put({ text: '1st', kind: 'class', candidates: ['1st'] }), '');
+  assert.equal(
+    await put({ text: '4 years', kind: 'text', candidates: ['4 years'] }),
+    '4',
+    'whatever it turned down before',
+  );
+  await page.close();
 });
 
 test('Paylocity: what the site reads in your CV takes the rows’ place, and each entry of yours still ends up in it once', async () => {
