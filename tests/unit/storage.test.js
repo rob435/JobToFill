@@ -643,6 +643,43 @@ test('AI answers are kept per application: never reused for another job in the s
   );
 });
 
+test('an AI answer the person changes in the form is remembered as theirs, and as the AI’s again when they put it back', async () => {
+  const { store } = load();
+  await chrome.storage.local.clear();
+  const url = 'https://job-boards.greenhouse.io/figma/jobs/5555501';
+  const draft = 'I built a tool that 200 people use, and won a prize for it.';
+  const evidence = [{ quote: 'a tool', from: 'material' }];
+  await store.saveAnswers({
+    profileId: 'p',
+    url,
+    tabId: 7,
+    company: 'Figma',
+    items: [
+      { key: 'proj#', question: 'Describe a project', kind: 'essay', value: draft, evidence, warnings: ['short'] },
+      { key: 'how#', question: 'How did you hear?', kind: 'choice', value: 'LinkedIn' },
+    ],
+  });
+  const bank = async () => (await store.answerBank('p')).map((b) => [b.answer, b.own]);
+  assert.deepEqual(await bank(), [[draft, false]], 'the AI’s draft');
+  const where = { profileId: 'p', tabId: 7, url };
+  const edit = (value, key = 'proj#') => store.editAnswer(where, { key, value });
+
+  const mine = 'I built a tool that 200 people use.';
+  assert.equal(await edit(mine), true);
+  assert.deepEqual(await bank(), [[mine, true]], 'without the claim they took out');
+  const [item] = await store.answersFor(where);
+  assert.deepEqual([item.value, item.draft, item.evidence, item.warnings], [mine, draft, undefined, []]);
+
+  assert.equal(await edit(draft.replace(', and', ',\n and')), true);
+  assert.equal((await bank())[0][1], false, 'put back as the AI wrote it');
+  assert.equal(await edit('Indeed', 'how#'), false, 'a choice is a choice');
+  assert.equal(await edit('x', 'gone#'), false);
+  assert.equal(
+    await store.editAnswer({ ...where, url: url.replace('5555501', '7777702') }, { key: 'proj#', value: 'x' }),
+    false,
+  );
+});
+
 test('store: quick apply keeps its results for now, the latest first, in session memory, never in a backup', async () => {
   assert.equal(await store.getQuickApply(), null);
   await store.saveQuickApply({

@@ -855,7 +855,12 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
             { className: 'answers-list' },
             (e.items || []).flatMap((i) => [
               el('dt', { textContent: i.question }),
-              el('dd', { textContent: Array.isArray(i.value) ? i.value.join('; ') : i.value }),
+              el(
+                'dd',
+                {},
+                Array.isArray(i.value) ? i.value.join('; ') : String(i.value),
+                i.draft != null ? el('small', { textContent: ' (as you changed it)' }) : null,
+              ),
             ]),
           ),
         ),

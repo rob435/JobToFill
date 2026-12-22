@@ -5042,6 +5042,13 @@ const HANDLERS = {
   },
   // What the fills put in was taken back, from the popup or the page's own toast.
   'jtf:undone': async (msg, sender) => ({ ok: await appliedTabs.undone(sender.tab.id) }),
+  // A written answer of the AI's was changed in the form: it is remembered as the person left it.
+  'jtf:answer-edited': async (msg, { tab }) => {
+    const { profile } = await store.getActive();
+    const where = { profileId: profile.id, tabId: tab.id, url: tab.url, pageTitle: tab.title };
+    where.trail = await readTrail(tab.id);
+    return { ok: await store.editAnswer(where, { key: String(msg.key), value: String(msg.value) }) };
+  },
   // The page went on emptying boxes a fill had filled, and they were given up (content/keep.js).
   'jtf:emptied': (msg, sender) => pageEmptied(sender.tab.id, msg.fields),
   // An upload sent the page away to be read, during a fill (see refill).
@@ -5070,7 +5077,7 @@ const ACTION_TYPES = {
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
   'jtf:sent-press', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
-  'jtf:emptied', 'jtf:card-action',
+  'jtf:emptied', 'jtf:answer-edited', 'jtf:card-action',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);

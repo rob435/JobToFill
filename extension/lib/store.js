@@ -1044,7 +1044,36 @@
     await area().set({ answers: (await getAnswers()).filter((e) => e.id !== id) });
   });
 
-  /** Written answers from every application, for the model to reuse: [{ question, answer, company, at }]. */
+  /**
+   * A written answer the person changed in the form, remembered as they left it. It is their own word from then on:
+   * `draft` keeps what the AI had written, and goes again when they put that back.
+   */
+  const editAnswer = exclusive(async function editAnswer(where, { key, value }) {
+    const list = await getAnswers();
+    const now = Date.now();
+    const item = list
+      .filter((e) => JTF.application.matches(e, where, now))
+      .flatMap((e) => e.items || [])
+      .find((i) => i.key === key && i.kind === 'essay');
+    if (!item || item.value === value) return false;
+    const draft = item.draft ?? item.value;
+    const words = (t) => String(t).replace(/\s+/g, ' ').trim();
+    item.value = value;
+    if (words(value) === words(draft)) delete item.draft;
+    else {
+      item.draft = draft;
+      // What the draft rested on, and what was said about it, no longer speak for these words.
+      delete item.evidence;
+      item.warnings = [];
+    }
+    await area().set({ answers: list });
+    return true;
+  });
+
+  /**
+   * Written answers from every application, for the model to reuse: [{ question, answer, company, at, own }]. `own`:
+   * the person wrote or changed it; otherwise it is the AI's draft, never proof of what it says.
+   */
   async function answerBank(profileId) {
     return (await getAnswers())
       .filter((e) => !profileId || e.profileId === profileId)
@@ -1056,7 +1085,13 @@
               typeof i.value === 'string' &&
               !(i.warnings || []).some((w) => /^check this is true/i.test(w)),
           )
-          .map((i) => ({ question: i.question, answer: i.value, company: e.company || '', at: e.at })),
+          .map((i) => ({
+            question: i.question,
+            answer: i.value,
+            company: e.company || '',
+            at: e.at,
+            own: i.draft != null,
+          })),
       );
   }
 
@@ -1715,6 +1750,7 @@
     answersFor,
     saveAnswers,
     removeAnswers,
+    editAnswer,
     answerBank,
     getTabJob,
     setTabJob,

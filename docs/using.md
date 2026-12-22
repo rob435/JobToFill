@@ -77,7 +77,7 @@ Without an AI key, JobToFill fills from your profile alone. With one, it also an
 
 **Give it more to write about.** Your CV is one page. Settings › _Your story_ takes the rest: projects with their numbers, achievements, why you want this kind of work, two or three moments that show how you work, and life outside work. Letters, tailored CVs, Discover emails and answers all draw on it, and with two or three moments to choose from, a form that asks five questions doesn’t get the same story five times.
 
-**Check what each answer rests on.** Under a written answer in the popup are the words of yours it rests on. If they aren’t the ones you would have picked, change the answer on the page; if something is missing, add it to _Your story_ for the next form.
+**Check what each answer rests on.** Under a written answer in the popup are the words of yours it rests on. If they aren’t the ones you would have picked, change the answer on the page (JobToFill remembers your version, not the AI’s); if something is missing, add it to _Your story_ for the next form.
 
 **Help it answer.** Settings › _Cover letters & AI_ › _Answer guidance_ holds facts and rules the AI may rely on for questions your CV doesn’t settle (“I have no criminal convictions and no regulatory history.”), and Settings › _Skills & writing_ › _Extra details_ anything else an application might ask. Diversity questions, declarations and ID numbers are held back from the AI, and legal and health questions until you’ve written answer guidance, unless you switch them on under _Questions the AI may also answer_ (see the [settings reference](settings.md)).
 
