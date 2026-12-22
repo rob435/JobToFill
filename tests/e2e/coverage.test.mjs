@@ -26,6 +26,7 @@ const NOT_FIELDS = {
     disability: 'greyed out, as the ethnicity above',
     veteran: 'greyed out, as the ethnicity above',
   },
+  'review-layouts.html': { ul: 'what was picked, as Workday lists it on its review page: there is nothing to open' },
   'pagemap.html': { trap: 'a honeypot, kept from screen readers: “Leave this empty”' },
 };
 // controls.html is made of such controls: tests/e2e/controls.test.mjs says what each one is.
