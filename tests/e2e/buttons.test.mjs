@@ -881,6 +881,37 @@ test('A firm’s contact form is no application: no letter, nothing filled for o
   }
 });
 
+test('popup: a contact form’s page has a button that opens the application it links to', playwright, async () => {
+  const page = await open('contact-page.html?form=full&popup=1');
+  const popup = await h.context.newPage();
+  const ways = async () =>
+    popup.$$eval('button', (els) => els.map((b) => b.textContent).filter((t) => /^Open “/.test(t)));
+  try {
+    await applyForMe(page);
+    await popup.goto(h.extUrl(`popup/popup.html?tab=${await h.tabId(page)}`));
+    await popup.waitForSelector('#run .pill');
+    assert.deepEqual(await ways(), ['Open “Apply now”']);
+    // (No application here: the two job buttons wait behind “Job tools”.)
+    if (await popup.isVisible('#job-tools-toggle')) await popup.click('#job-tools-toggle');
+    await popup.click('#quick-apply');
+    await until(
+      async () => /writing to the employer/.test(await popup.textContent('#quick-status')),
+      null,
+      null,
+      20000,
+    );
+    assert.equal(await popup.isVisible('#quick-actions button'), true);
+    const [opened] = await Promise.all([h.context.waitForEvent('page'), popup.click('#quick-actions button')]);
+    await opened.waitForURL(/apply-elsewhere/);
+    assert.equal(opened.url(), h.url('apply-elsewhere.html?job=1164'));
+    assert.deepEqual(await inContact(page), {}, 'and the page itself is as it was');
+    await opened.close();
+  } finally {
+    if (!popup.isClosed()) await popup.close();
+    await page.close();
+  }
+});
+
 test('Fill this page on a contact form fills it as any form, and says that it isn’t the application', async () => {
   const from = ai.calls.length;
   const page = await open('contact-page.html?form=team');

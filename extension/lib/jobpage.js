@@ -2180,7 +2180,7 @@
   // too ("Dayforce HCM" is the tab of jobs.dayforcehcm.com). They hire as well: `sure` says that it is the employer.
   // prettier-ignore
   const VENDOR =
-    /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)\s*$/i;
+    /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)(,? (inc|ltd|limited|llc|gmbh)\.?)?\s*$/i;
   // Atlassian's jobs on careers-americas.icims.com are "Americas (External)"'s.
   const A_REGION = /^\s*(the )?((north|latin|south) america|americas|emea|apac|amer|latam|europe|asia( pacific)?)\s*$/i;
   const NO_COMPANY =
@@ -2221,9 +2221,10 @@
   function cleanCompany(s, sure = false) {
     const none = (t) => NO_COMPANY.test(t) || A_REGION.test(t) || (!sure && VENDOR.test(t));
     if (none(String(s || ''))) return '';
-    // "Insight Partners - Internal Recruiting", "Search Jobs and Careers at Cargill": the name, without the rest.
+    // "Insight Partners - Internal Recruiting", "Search Jobs and Careers at Cargill", "Graduate Group at Brevan Howard":
+    // the name, without the rest.
     const said = firmName(field(s, 300)).replace(
-      /^.*\b(careers?|jobs?|work(ing)?|life|vacancies|opportunities|roles)\s+(at|with|for)\s+/i,
+      /^.*\b((careers?|jobs?|work(ing)?|life|vacancies|opportunities|roles)\s+(at|with|for)|(group|team|recruit(ing|ment)|talent|graduates?|students?)\s+at)\s+/i,
       '',
     );
     const [first, ...rest] = said.split(/\s+[|–—:-]+\s+/);

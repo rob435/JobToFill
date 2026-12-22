@@ -3464,6 +3464,16 @@ const named = (title, url, body = '', head = '') => {
 };
 
 test('whose job: the employer from the tab, the board or the address, without what a site puts round it', () => {
+  // Lloyds' job once Workday has taken it down: the page's foot is all it says.
+  const lloyds = 'https://lbg.wd3.myworkdayjobs.com/en-US/Undergraduate_careers/details/Consumer-Internship_164876';
+  const foot =
+    '<p>The page you are looking for doesn’t exist.</p><footer>© 2026 Workday, Inc. All rights reserved.</footer>';
+  assert.equal(named('Workday', lloyds, foot), '');
+  // The name on Brevan Howard's own postings (Phenom's JSON-LD).
+  const posting = { '@type': 'JobPosting', title: '2027 Summer Internship Program', description: PARAGRAPH };
+  posting.hiringOrganization = { name: 'Graduate Group at Brevan Howard' };
+  const data = `<html><head><script type="application/ld+json">${JSON.stringify(posting)}</script></head></html>`;
+  assert.equal(jp.fromHtml(data, 'https://careers.brevanhoward.com/gb/en/job/JR101594').company, 'Brevan Howard');
   // Each a live form of the trial, with the name its letter and its files' names were given beside it.
   const cases = [
     // "offers, offices and team"

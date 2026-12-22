@@ -689,6 +689,22 @@ test('no letter, but the rest is in: what is left is said by name, then why ther
   assert.deepEqual([actions, bad], [[], false]);
 });
 
+test('Paylocity: no letter without the job, but your details are in behind its “Apply with resume” dialog', async () => {
+  // Advantage Capital and CCK Strategies: "it couldn’t find this job’s description, so it wrote nothing", and every box
+  // was left empty too, the country at the page's "United States".
+  const page = await application('paylocity.html');
+  const done = await quickApply(page);
+  assert.equal(done.state, 'error', done.message);
+  const card = await says(page, /couldn’t find this job’s description/);
+  assert.match(card.message, /^Your details are in \(\d+ fields\)\./);
+  const held = (id) => page.$eval(`[id="${id}"]`, (el) => el.value);
+  assert.equal(await held('info.firstName'), 'Ada');
+  assert.equal(await held('info.lastName'), 'Lovelace');
+  assert.match(await held('info.cellPhone'), /^\+1/);
+  assert.equal(await page.$eval('#force', (el) => !!el), true, 'no CV has gone in: that is yours to choose');
+  assert.deepEqual(card.actions, ['Paste the description', 'Try again', 'Attach my usual CV']);
+});
+
 test('an employer that rules out AI: your details and usual CV go in, and the questions left are named', async () => {
   // Talos Trading: stopped by design, with the two essays, the GPA and the rest still to answer, none of them named.
   const page = await application('letters/questions-apply.html?own=1');
