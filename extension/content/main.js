@@ -59,6 +59,10 @@
     // field -> what you had put in it from the panel (writeOne): yours, whoever typed it.
     yours: new WeakMap(),
     undoneAt: 0,
+    // What a fill said that is as true once the check after it has been: a date a form has no way to take.
+    standsStill: new Set(),
+    // The rows a section's "Add" drew for your entries ("edu.1").
+    rowsMade: new Set(),
   };
 
   // A page that asks for a letter, wherever it is to go: Roxel's "Please follow the application process below to send us
@@ -763,13 +767,17 @@
   const tookUp = (field, type) =>
     JTF.fill.timesSent(field.el) > 0 || sentInto.some((u) => u.type === type && !u.el.isConnected);
 
+  // Not BambooHR's “Please try uploading again” (All Options), said once it has failed.
+  const UPLOADING =
+    /(?<!\b(?:try|retry|before|when|while|after|by|for|failed|error|problem|trouble|issues?) )\buploading\b(?! (?:\S+ ){0,2}(?:again|failed)\b)/i;
+
   /**
    * The document an upload is still taking: Access Capital's lets go of the file (its box is made anew) and says
    * “Uploading…” until its server has it. It isn't empty then, and is not to be given its file again. '' for none.
    */
   function underWay(field, type) {
     const given = sentInto.filter((u) => u.el === field.el || (u.type === type && !u.el.isConnected)).pop();
-    return given && /\buploading\b/i.test(uploadBox(field.el).textContent || '') ? given.name : '';
+    return given && UPLOADING.test(uploadBox(field.el).textContent || '') ? given.name : '';
   }
 
   const UPLOADS_FOR = 10e3; // how long the check waits for them
@@ -1428,7 +1436,8 @@
     // press does. The options a closed list offered are kept whoever fills: its menu need not be opened to be read a
     // second time.
     if (!payload.only) Object.assign(state, { outcomes: new WeakMap(), ruled: true });
-    if (!payload.only && !payload.again) Object.assign(state, { looked: new WeakMap(), missed: new WeakSet() });
+    if (!payload.only && !payload.again)
+      Object.assign(state, { looked: new WeakMap(), missed: new WeakSet(), standsStill: new Set() });
     let currentScan = await scanWhenDrawn(profile);
     // A list of jobs, or the job's own page: its search, filters and sign-up for alerts aren't yours to answer. The
     // background says what the page is (nowhereIn), and asks again (`anyway`) when it is neither. Not wondered about
@@ -1448,15 +1457,23 @@
     // Room for each of your education and job entries first: a section's own "Add" (Workday's My Experience starts
     // with none; Workable's opens an editor, filled and saved here), then the page is read again.
     const entryTally = { detected: 0, filled: 0, notes: [] };
-    if (!payload.only && currentScan.context.jobContext) {
-      const put = (scope, kind, index) =>
-        fillEntry(scope, kind, index, { profile, settings, history, tally: entryTally });
-      const entries = await JTF.flow.addEntries(profile, () => scan(profile), put);
+    let entries = null;
+    /** Make that room: the notes of the last time go, as it is another try. True once there is more, or more to say. */
+    const roomForEntries = async () => {
+      for (const note of entryTally.notes.splice(0)) state.standsStill.delete(note);
+      entries = await JTF.flow.addEntries(
+        profile,
+        () => scan(profile),
+        (scope, kind, index) => fillEntry(scope, kind, index, { profile, settings, history, tally: entryTally }),
+      );
       entryTally.notes.push(...entries.notes);
-      if (entries.added || entries.notes.length) {
-        await settle(1500, 300);
-        currentScan = scan(profile);
-      }
+      for (const { kind, index } of entries.made) state.rowsMade.add(`${kind}.${index}`);
+      for (const note of entryTally.notes) if (note !== entries.banner) state.standsStill.add(note);
+      return entries.added > 0 || entries.notes.length > 0;
+    };
+    if (!payload.only && currentScan.context.jobContext && (await roomForEntries())) {
+      await settle(1500, 300);
+      currentScan = scan(profile);
     }
     const { fields, results, context } = currentScan;
     const untouched = unbegun(currentScan);
@@ -1479,7 +1496,9 @@
       password: results.some((r) => r && r.type && r.type.startsWith('account.pass')),
       card: results.some((r) => r && r.type && r.type.startsWith('cc.')),
     };
-    const notes = extraEntries(fields, results, profile).concat(entryTally.notes);
+    const notes = extraEntries(fields, results, profile);
+    for (const note of notes) state.standsStill.add(note);
+    notes.push(...entryTally.notes);
     let secrets = null;
     if (needs.password || needs.card) {
       secrets = await send({
@@ -2244,6 +2263,16 @@
         currentScan = scan(profile);
         watcher.watchFields(currentScan.fields);
       }
+      // A dialog that asks for your CV before anything else (Paylocity's) stood over the sections' "Add": now that it has
+      // closed on it, your entries get their room, and the rounds below fill them.
+      if (uploaded && entries && entries.covered && !leave.gone()) {
+        const { detected, filled, notes: said } = { ...entryTally, notes: [...entryTally.notes] };
+        await roomForEntries();
+        report.detected += entryTally.detected - detected;
+        report.filled += entryTally.filled - filled;
+        report.notes = [...report.notes.filter((n) => !said.includes(n)), ...entryTally.notes];
+        unseen = unseen || entries.added > 0;
+      }
 
       /** What this fill has read of a list, forgotten: it is to be looked at as if for the first time. */
       const forgetList = (el) => {
@@ -2753,6 +2782,17 @@
     // Corient's "First Name" under "References" is a referee's, not yours.
     const whose = r && r.type === 'referee' && (field.desc.signals || {}).section;
     return U.cleanLabel(whose && !U.normalize(asks).includes(U.normalize(whose)) ? `${whose}: ${asks}` : asks, 200);
+  };
+
+  /**
+   * The same, for what is left in a list of what is: a box of a further entry by the entry ("School (second education
+   * entry)"), and an employer's own address, which reads as yours does, by its job (Paylocity's "Address Line 1").
+   */
+  const askingIn = (field, r) => {
+    const asks = askingOf(field, r);
+    const kind = r && r.entry && r.index > 0 ? (/^(edu|exp)\./.exec(r.type || '') || [])[1] : '';
+    const of = (r && r.of) || (kind ? { kind, index: r.index } : null);
+    return of ? `${U.cleanLabel(asks, 160)} (${JTF.flow.entryName(of.kind, of.index)})` : asks;
   };
 
   // Keep the original instructions, not just a normalised label ("C#" and "C++" would compare equal).
@@ -3411,6 +3451,7 @@
       held: own ? JTF.fill.valueIn(field.el) : null,
       shows: JTF.fill.currentValue(field),
       label: labelFor(field, r),
+      says: askingIn(field, r),
       is(f, fr) {
         if (f.kind !== field.kind) return false;
         // The very same box, asking in the same words, whatever else on the page has the rules read it otherwise now.
@@ -3548,7 +3589,7 @@
       'check',
       state.settings,
     );
-    send({ type: 'jtf:emptied', fields: list.map((e) => ({ question: askingOf(e.field), why: e.given })) });
+    send({ type: 'jtf:emptied', fields: list.map((e) => ({ question: e.says, why: e.given })) });
   }
 
   /** Can a box be written to? `off`: or could it, were it switched on? */
@@ -3661,9 +3702,9 @@
     /^(?:error |sorry |we (?:are|were) )*(?:unable to upload|failed to upload|upload (?:has )?failed|could(?:n t| not) upload)\b|\b(?:failed to upload|could(?:n t| not) be uploaded)$/;
 
   // …and in the upload's own box, in whatever language the form's maker speaks: Tally's "Oups, nous n'avons pas pu
-  // joindre le serveur. Veuillez réessayer."
+  // joindre le serveur. Veuillez réessayer.", BambooHR's "Please try uploading again" under "No file selected".
   const TRY_AGAIN =
-    /\b(?:(?:please )?(?:try again|retry)|(?:veuillez )?r[ée]essaye[rz]|(?:bitte )?(?:erneut|noch einmal) versuchen|versuchen sie es (?:erneut|noch einmal)|(?:int[ée]nt[ae]lo|vuelve a intentarlo)( de nuevo)?|riprova|probeer (?:het )?opnieuw)\b/i;
+    /\b(?:(?:please )?(?:try (?:(?:(?:re-?)?upload|attach|add)ing (?:(?:it|them|the|this|your) ?(?:file|document|resume|cv)? )?)?again|retry)|(?:veuillez )?r[ée]essaye[rz]|(?:bitte )?(?:erneut|noch einmal) versuchen|versuchen sie es (?:erneut|noch einmal)|(?:int[ée]nt[ae]lo|vuelve a intentarlo)( de nuevo)?|riprova|probeer (?:het )?opnieuw)\b/i;
 
   /** What the page says of files it couldn't take, wherever it says it: upload box -> its words. */
   function refusedFiles(fields) {
@@ -3787,7 +3828,7 @@
         const box = field.kind === 'file' ? uploadBox(field.el) : null;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
         const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
-        const sending = empty && !!box && !!underWay(field, type);
+        const sending = empty && !!box && !refused.has(field.el) && !!underWay(field, type);
         // (A hidden one emptied after its document went in took it, though it may not say so by name: only what the page
         // says of it counts then.)
         // (A star alone on “Address 2”, as Moorepay's form has on every label, asks nothing of an address with one line.)
@@ -3802,7 +3843,14 @@
         if (right && right.length)
           outlineRight(field, right, fieldValue(field, r, profile, context, payload), settings);
         const short = !said && required && !empty && wantsMore(field);
-        if (!said && !(required && empty) && !lost && !short && !apart) continue;
+        // An entry JobToFill made room for, without the school or employer it was made for: a box you never saw empty is
+        // yours to finish or remove, required or not (Pinterest's list of schools, none of them your second).
+        const half =
+          empty &&
+          /^(edu\.school|exp\.company)$/.test(type || '') &&
+          state.rowsMade.has(`${type.slice(0, 3)}.${r.index || 0}`) &&
+          /^(nomatch|failed)$/.test((state.outcomes.get(field.el) || {}).state || '');
+        if (!said && !(required && empty) && !lost && !short && !apart && !half) continue;
         // One of the pair is all it takes, and the pair is said once.
         const pair = empty && eitherOf(field, fields);
         if (pair && (JTF.fill.hasValue(pair) || fields.indexOf(pair) < i)) continue;
@@ -3817,7 +3865,7 @@
               ? `The box kept nothing of “${U.cleanLabel(dropped, 60)}”: it may take only a number.`
               : '';
         const label = labelFor(field, r);
-        const asking = r && r.language ? label : askingOf(field, r);
+        const asking = r && r.language ? label : askingIn(field, r);
         const item = {
           label,
           // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”. An
@@ -3831,7 +3879,7 @@
           value,
           mine: !empty && putInByUs(field),
           fix: 'yours',
-          why: lost || (apart ? 'apart' : short ? 'short' : pair ? 'either' : ''),
+          why: lost || (apart ? 'apart' : short ? 'short' : pair ? 'either' : half && !required ? 'half' : ''),
         };
         if (apart) item.message = 'your CV without your letter';
         if (item.why) {
@@ -3921,7 +3969,8 @@
               const follows = askedBefore({ fields, results }, i, allow);
               item.ai = aiQuestion(field, r, asked, { said, message, value, follows, required });
             } else if (!empty) item.why = 'rules';
-            else item.why = missed || (open && !asked) ? 'nomatch' : whyLeft(field, r, def, profile, context, payload);
+            else if (missed || (open && !asked)) item.why = half ? 'half' : 'nomatch';
+            else item.why = whyLeft(field, r, def, profile, context, payload);
           }
         }
         items.push(item);
@@ -3932,7 +3981,10 @@
     items.push(...foldedSections(rest, fields));
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
     const now = JTF.flow.standing({ fields, results, context });
-    return { items, errors, rewrote, ...now, veiled: underVeil(found, rest), undoable: state.history.length > 0 };
+    return {
+      ...{ items, errors, rewrote, notes: [...state.standsStill], ...now },
+      ...{ veiled: underVeil(found, rest), undoable: state.history.length > 0 },
+    };
   }
 
   const HEADS = ':is(h1, h2, h3, h4, h5, h6, legend, button, [role="button"], [role="heading"])';
@@ -4778,6 +4830,7 @@
         state.written = new WeakMap();
         answered = new WeakMap();
         state.undoneAt = Date.now();
+        state.standsStill.clear();
         state.userEdits.clear();
         state.filledValues = new WeakMap();
         JTF.fill.clearHighlights();

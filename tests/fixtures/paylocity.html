@@ -6,13 +6,19 @@
   <!-- Modelled on recruiting.paylocity.com/Recruiting/Jobs/Apply/{id}: a dialog over the page that asks for the resume first
        and closes once one has gone up, wherever it was put; labels tied to no box; a phone number checked against the
        site's own pattern (no space inside the number once it has a +), what is wrong with it said in a plain note and only
-       its row marked "form-error"; address boxes named for the country chosen ("Administrative Area" outside America). -->
+       its row marked "form-error"; address boxes named for the country chosen ("Administrative Area" outside America).
+       ?history: Advantage Capital's and CCK's two sections, "Work History" and "Education History", each titled by a <div> and
+       started by an "Add" of no type; every job has its employer's own address, under the same labels as yours. -->
   <style>
     body { font: 14px system-ui; max-width: 760px; margin: 24px auto; }
     .form-group { margin: 10px 0; display: grid; gap: 4px; max-width: 360px; }
     .form-error input { border: 2px solid #c1121f; }
     .form-error .show { color: #c1121f; }
     .hidden { display: none; }
+    .section-heading { font-size: 18px; font-weight: 600; }
+    .rw-dropdownlist { position: relative; border: 1px solid #ccc; padding: 6px; cursor: pointer; }
+    .rw-popup-container { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid #ccc; }
+    .rw-list { list-style: none; margin: 0; padding: 0; }
     .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 500; }
     .modal.in { position: fixed; inset: 120px 0 auto; margin: auto; width: 400px; background: #fff; z-index: 505; padding: 20px; }
   </style>
@@ -50,6 +56,7 @@
       <label><input type="radio" name="heard" value="other"> Other</label>
     </fieldset>
     <div class="form-group"><label>Referred by</label><input data-automation-id="referredBy" data-for="Referred by" id="referredBy" type="text"></div>
+    <div id="history"></div>
   </div>
   <pre id="state"></pre>
   <script>
@@ -61,7 +68,7 @@
       const digits = t.replace(/\D/g, '');
       return !t || (digits.length >= 10 && (digits.length === 10 ? NATIONAL : ABROAD).test(t));
     };
-    const state = { phones: [], resume: '' };
+    const state = { phones: [], resume: '', adds: [], deletes: 0 };
     const render = () => ($('state').textContent = JSON.stringify(state));
     $('info.cellPhone').addEventListener('change', (e) => {
       const ok = phoneOk(e.target.value);
@@ -79,13 +86,14 @@
       Canada: ['City', 'Province', 'Postal Code'],
       'United Kingdom': ['Locality', 'Administrative Area', 'Postal Code'],
     };
-    const row = (id, label, must = true) =>
-      `<div class="form-group"><label for="public-site-address-${id}"><span>${label}</span>${must ? '' : ' (optional)'}</label>
-        <input data-automation-id="public-site-address-${id}" id="public-site-address-${id}" type="text" ${must ? 'required' : ''}></div>`;
-    const draw = () => {
-      const [city, area, code] = names[$('country').value];
-      $('address').innerHTML = row('line-1', 'Address Line 1') + row('line-2', 'Address Line 2', false) + row('city', city) + row('admin-area', area) + row('postal-code', code);
+    const row = (id, label, must = true, of = 'public-site-address') =>
+      `<div class="form-group"><label for="${of}-${id}"><span>${label}</span>${must ? '' : ' (optional)'}</label>
+        <input data-automation-id="${of}-${id}" id="${of}-${id}" type="text" ${must ? 'required' : ''}></div>`;
+    const rows = (country, of) => {
+      const [city, area, code] = names[country];
+      return row('line-1', 'Address Line 1', true, of) + row('line-2', 'Address Line 2', false, of) + row('city', city, true, of) + row('admin-area', area, true, of) + row('postal-code', code, true, of);
     };
+    const draw = () => ($('address').innerHTML = rows($('country').value));
     $('country').addEventListener('change', draw);
     draw();
     for (const b of document.querySelectorAll('button[data-automation-id]')) b.addEventListener('click', () => $(b.dataset.automationId).click());
@@ -94,6 +102,50 @@
         state.resume = e.target.files[0] ? e.target.files[0].name : '';
         setTimeout(() => { $('force').remove(); render(); }, 150);
       });
+    // The two histories, as React draws them: an entry's boxes, its own "Delete" and, last, the section's "Add".
+    const box = (id, label, extra = '') => `<div class="form-group${extra ? ' form-required' : ''}"><label>${label}${extra}</label><input data-for="${label}" id="${id}" placeholder="" type="text" value=""><div class="type-footnote hidden"></div></div>`;
+    const must = '<span><em> (required)</em></span>';
+    const list = (id, label, items) => `<div class="form-group"><label>${label}</label><div data-for="${label}" id="${id}" role="combobox" aria-owns="${id}__listbox" aria-expanded="false" aria-haspopup="true" aria-busy="false" aria-live="polite" aria-autocomplete="list" aria-disabled="false" aria-readonly="false" tabindex="0" class="rw-dropdownlist rw-widget" data-items="${items}"><span tabindex="-1" title="open dropdown" aria-label="open dropdown" class="rw-dropdownlist-picker rw-select rw-btn"><span aria-hidden="true" class="rw-i rw-i-caret-down"></span></span><div class="rw-input">${items.split('|')[0]}</div></div><div class="type-footnote hidden"></div></div>`;
+    const month = (id, label) => `<div class="form-group"><label>${label}</label><div><div><input data-automation-id="txt-${id}" id="txt-${id}" placeholder="MM/YYYY" type="text" value=""></div><div><button class="css-1lsl3bv" type="button" aria-controls="${id}.picker-flyout" aria-haspopup="dialog" aria-expanded="false"><i aria-label="Calendar" aria-hidden="true" class="pcty-icon icon-calendar size-xsmall" role="img"></i></button><div aria-hidden="true" id="${id}.picker-flyout" role="dialog"></div></div></div><div class="type-footnote hidden"></div></div>`;
+    const title = (words) => `<div class="col-xs-12"><div class="section-heading">${words}</div></div>`;
+    const drop = (what) => `<div class="col-xs-12"><button class="button branding-button-outline-color" data-delete="${what}"><i class="icon-delete"></i> Delete This ${what}</button></div>`;
+    const work = (i) => {
+      const of = `public-candidate-work-history-address-${i}`;
+      return `<div class="col-xs-12 work-history-group no-horizontal-padding">${title(`Work History ${i + 1}`)}<div class="col-sm-6 col-xs-12">${box(`workHistory.companyName.${i}`, 'Company Name', must)}${box(`workHistory.position.${i}`, 'Position')}</div>
+        <div class="col-sm-6 col-xs-12">${box(`workHistory.companyUrl.${i}`, 'Company Website')}${box(`workHistory.companyPhone.${i}`, 'Company Phone Number')}</div>
+        <div class="col-xs-12"><div class="form-group"><label>Responsibilities</label><textarea data-for="Responsibilities" id="workHistory.responsibilities.${i}" rows="4"></textarea><div class="type-footnote hidden"></div></div></div>
+        <div class="col-xs-12 section-wrapper section-top-border" data-automation-id="${of}"><div class="form-group"><label for="${of}-country"><span>Country</span></label><select id="${of}-country" required><option>United States</option><option>Canada</option><option>United Kingdom</option></select></div><div class="parts">${rows('United States', of)}</div></div>
+        <div class="col-xs-12 section-wrapper section-top-border">${month(`workHistory-startDate-${i}`, 'Start Date')}${month(`workHistory-endDate-${i}`, 'End Date')}${box(`workHistory.reasonForLeaving.${i}`, 'Reason for Leaving')}<div class="col-xs-12"><input class="config-app-checkbox" id="workHistory.currentlyWorkingHere.${i}" type="checkbox"><label for="workHistory.currentlyWorkingHere.${i}"> Currently Working Here</label></div></div>${drop('Work History')}</div>`;
+    };
+    const study = (i) => `<div class="col-xs-12 education-history-group no-horizontal-padding">${title(`Education History ${i + 1}`)}<div class="col-sm-6 col-xs-12">${box(`educationHistory.name.${i}`, 'School Name', must)}${box(`educationHistory.areaOfStudy.${i}`, 'Area of Study')}</div>
+        <div class="col-sm-6 col-xs-12">${list(`educationHistory.type.${i}`, 'School Type', '--|Unspecified|High School|Community College|Vocational College|College / University|Graduate School|Specialized|Other')}${box(`educationHistory.gpa.${i}`, 'GPA')}</div>
+        <div class="col-xs-12 no-horizontal-padding"><div class="col-sm-6 col-xs-12">${list(`educationHistory.didYouGraduate.${i}`, 'Did you Graduate?', '--|Yes|No')}</div></div>
+        <div class="col-xs-12 section-wrapper section-top-border">${list(`educationHistory.country.${i}`, 'Country', 'UNITED STATES|CANADA|UNITED KINGDOM')}${box(`educationHistory.city.${i}`, 'City')}${box(`educationHistory.state.${i}`, 'State')}</div>${drop('Education History')}</div>`;
+    if (new URLSearchParams(location.search).has('history')) {
+      const section = (id, words, name, add) => `<div class="col-xs-12 section-wrapper" id="pcty-wr-apply-${id}"><div class="col-xs-12 no-horizontal-padding">${title(words)}</div><div class="entries"></div><div class="col-xs-12 no-horizontal-padding"><div class="col-xs-12"><button class="button form-button full-width branding-button-color" data-automation-id="${name}"><i class="icon-add"></i> ${add}</button></div></div></div><div class="col-xs-12 page-divider"></div>`;
+      $('history').innerHTML = section('workhistory', 'Work History', 'btnAddWorkHistory', 'Add Work History') + section('education', 'Education History', 'btnAddEducationHistory', 'Add Education');
+      for (const [id, name, entry] of [['workhistory', 'btnAddWorkHistory', work], ['education', 'btnAddEducationHistory', study]])
+        document.querySelector(`[data-automation-id="${name}"]`).addEventListener('click', () => {
+          const into = document.querySelector(`#pcty-wr-apply-${id} .entries`);
+          state.adds.push(id);
+          const html = entry(into.children.length);
+          setTimeout(() => (into.insertAdjacentHTML('beforeend', html), render()), 60);
+        });
+      $('history').addEventListener('change', (e) => {
+        if (e.target.localName === 'select') e.target.closest('[data-automation-id]').querySelector('.parts').innerHTML = rows(e.target.value, e.target.id.replace(/-country$/, ''));
+      });
+      $('history').addEventListener('click', (e) => {
+        if (e.target.closest('[data-delete]')) state.deletes++, render();
+        const rw = e.target.closest('.rw-dropdownlist');
+        if (!rw) return;
+        const option = e.target.closest('[role="option"]');
+        if (option) rw.querySelector('.rw-input').textContent = option.textContent;
+        const open = !option && rw.getAttribute('aria-expanded') !== 'true';
+        rw.setAttribute('aria-expanded', String(open));
+        rw.querySelector('.rw-popup-container')?.remove();
+        if (open) rw.insertAdjacentHTML('beforeend', `<div class="rw-popup-container"><div class="rw-popup rw-widget"><ul id="${rw.id}__listbox" tabindex="-1" class="rw-list" role="listbox" aria-labelledby="${rw.id}">${rw.dataset.items.split('|').map((t, k) => `<li role="option" tabindex="-1" aria-selected="${t === rw.querySelector('.rw-input').textContent}" class="rw-list-option" id="${rw.id}__listbox__option__${k}">${t}</li>`).join('')}</ul></div></div>`);
+      });
+    }
     render();
   </script>
 </body>

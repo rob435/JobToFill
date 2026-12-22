@@ -4767,6 +4767,51 @@ test('iCIMS (AMD’s Candidate Profile): each Education and job entry’s own bo
   assert.equal(fields.leftEmpty('edu.school', p, { entry: true, index: 0, question: 'school' }), false, 'none: AI may');
 });
 
+test('Paylocity (Advantage Capital, CCK): an employer’s address under a title that is no heading is never yours', () => {
+  // The rows of "Work History 1", under a <div>: only their ids say whose "Address Line 1" it is.
+  const p = glasgow();
+  Object.assign(p.address, { line1: '12 Castle Street', city: 'Inverness', state: 'Highland', postalCode: 'IV2 3EG' });
+  p.experience = [Object.assign(fields.blankExperience(), { company: 'Calder Partners', title: 'Intern' })];
+  const box = (label, id, extra) => desc({ label, id }, extra);
+  const own = 'public-site-address';
+  const job = 'public-candidate-work-history-address-0';
+  const { results: plan } = matcher.plan(
+    [
+      box('Last Name', 'info.lastName'),
+      box('Address Line 1', `${own}-address-1`),
+      box('Zip Code', `${own}-zip`),
+      box('Company Name', 'workHistory.companyName.0'),
+      box('Position', 'workHistory.position.0'),
+      box('Address Line 1', `${job}-address-1`, { kind: 'combobox' }),
+      box('Address Line 2 (optional)', `${job}-address-2`),
+      box('City', `${job}-city`),
+      box('State', `${job}-us-state`, { kind: 'combobox' }),
+      box('Zip Code', `${job}-zip`),
+      box('School Name', 'educationHistory.name.0'),
+    ],
+    p,
+  );
+  assert.deepEqual(
+    plan.map((r) => r.type),
+    [
+      'name.last',
+      'address.line1',
+      'address.postalCode',
+      'exp.company',
+      'exp.title',
+      null,
+      null,
+      'exp.location',
+      null,
+      null,
+      'edu.school',
+    ],
+  );
+  // …and whose it is, for the list of what is left: “Address Line 1 (first job entry)”.
+  for (const i of [5, 6, 8, 9]) assert.deepEqual(plan[i].of, { kind: 'exp', index: 0 });
+  assert.equal(plan[1].of, undefined);
+});
+
 test('iCIMS: a school its list hasn’t got goes into the box after it; a list that took yours leaves the box', () => {
   const p = glasgow();
   const page = [desc('School', { kind: 'combo' }), desc('If your school is not listed, enter it here')];

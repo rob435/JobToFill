@@ -1597,6 +1597,16 @@
     exp: /\b(work|employment|experience|career|jobs?|professional|employers?)\b/,
     lang: /\blanguages?\b/,
   };
+  // The history a box says it is part of by its id, under a title that is no heading: Paylocity's "Address Line 1" of an
+  // employer is "public-candidate-work-history-address-0-address-1".
+  const ENTRY_IDS = {
+    edu: /\b(education|academic|school) ?(history|background)\b/,
+    exp: /\b(work|employment|job) ?(history|experience)\b/,
+  };
+  const partOf = (group, desc) => {
+    const { id, name } = desc.signals || {};
+    return ENTRY_IDS[group].test(norm(`${id || ''} ${name || ''}`));
+  };
   // A section about the job applied for, not a history.
   const ROLE_SECTION =
     /\b(the|this|your) (role|position|job|vacancy|opportunity|internship|placement|programme|program)\b|\bavailability\b/;
@@ -2547,18 +2557,16 @@
         r.type = host + '.country';
       } else if (host && ['address.state', 'address.postalCode'].includes(r.type)) {
         // The school's or employer's state, not yours.
-        r.dropped = r.type;
-        r.type = null;
+        Object.assign(r, { dropped: r.type, type: null, of: { kind: host, index: Math.max(0, state[host].index) } });
         continue;
       } else if (
         host &&
         ['address.line1', 'address.line2'].includes(r.type) &&
-        SECTION_HEADINGS[host].test(norm((descs[i].signals || {}).section))
+        (SECTION_HEADINGS[host].test(norm((descs[i].signals || {}).section)) || partOf(host, descs[i]))
       ) {
         // iCIMS's "Address" in "Professional Experience (1)", under "Work Experience": the employer's street, not
         // yours (an address after the section, under a heading of its own, is still yours).
-        r.dropped = r.type;
-        r.type = null;
+        Object.assign(r, { dropped: r.type, type: null, of: { kind: host, index: Math.max(0, state[host].index) } });
         continue;
       }
       // Capgemini's "Is your postgraduate degree completed or still predicted?", then "If you selected Predicted Status,

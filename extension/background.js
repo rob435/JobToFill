@@ -3566,6 +3566,7 @@ const LEFT_WHY = {
   legal: 'job forms get your legal name: type the name you go by if you want them to use it',
   grade: 'grades are never converted from one system to another: write it as the form asks',
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
+  half: 'JobToFill couldn’t find yours in its list: choose the nearest, or remove this entry, which JobToFill added',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
   digits: 'the box takes only a number, and your profile’s answer isn’t one: write it as the form asks',
   nodegree: 'your profile has no degree or school at that level: leave it, or add yours in Settings',
@@ -3601,7 +3602,8 @@ const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field'
  * `refused`: the step was just sent and turned down, so each message now is the page's verdict on what is there.
  * `elsewhere()`: whether the tab shows another page by now, asked before anything is read or put in ({ moved: true } then).
  * Returns { fixed, items (what is still wrong, with who could put it right), errors (the page's banners), left, gone (the
- * form isn't there any more: { said, the page's words for why }), veiled (most of it is still kept out of sight) }.
+ * form isn't there any more: { said, the page's words for why }), veiled (most of it is still kept out of sight), notes
+ * (what a fill of the page said that is still so: a date it has no way to take) }.
  */
 async function checkAndFix(
   tabId,
@@ -3635,7 +3637,7 @@ async function checkAndFix(
   };
   noteSkipped(aiRuns.get(tabId));
   const moved = async () => !!elsewhere && (await elsewhere());
-  const nothing = (why) => ({ fixed, items: [], errors: [], left: [], waiting: [], unsure, ...why });
+  const nothing = (why) => ({ fixed, items: [], errors: [], left: [], waiting: [], notes: [], unsure, ...why });
   let fixed = 0;
   // Filled again or answered by this check, by field: what still stands in the end was not put right.
   const tried = new Set();
@@ -3745,7 +3747,8 @@ async function checkAndFix(
   // Written again the way the page asks, and the page still says the same: its verdict, or one it gives only when the
   // step is sent. Apply for me presses to find out; a check with no press to follow lists them.
   const waiting = items.filter((it) => it.fix === 'waiting').map(leftOf);
-  return { fixed, items, errors, left, waiting, unsure, gone, veiled: frames.some((f) => f.veiled) };
+  const notes = [...new Set(frames.flatMap((f) => f.notes || []))];
+  return { fixed, items, errors, left, waiting, unsure, gone, veiled: frames.some((f) => f.veiled), notes };
 }
 
 /**
@@ -3853,12 +3856,14 @@ function checkAfter(
     const fixed = check.fixed ? `Put right ${plural(check.fixed, 'field')} the page still wanted. ` : '';
     // All in is not all right: a school its list guessed, another firm's name in “Why us?” (lib/lastlook.js).
     const wrong = left.length ? '' : await lastLook.line(tabId).catch(() => '');
-    const message = `${fixed}${left.length ? lines.join(' ') : wrong || 'Everything the page asks for is in.'}`;
+    // (Its notice takes the place of the fill's own: Workable's calendar without your degree's end was said there alone.)
+    const said = `${fixed}${left.length ? lines.join(' ') : wrong || 'Everything the page asks for is in.'}`;
+    const message = [said, ...check.notes].join(' ');
     const { settings } = await store.getActive();
     if (settings.toast !== false && (check.fixed || left.length || wrong)) {
       // It takes the place of the fill's own: what that said of a CV left to you, and its buttons, stay.
       const last = await card(tabId);
-      await showToast(tabId, [`${intro} ${message}`.trim(), ...(last ? [last.text] : [])].join('\n'), {
+      await showToast(tabId, [`${intro} ${said}`.trim(), ...check.notes, ...(last ? [last.text] : [])].join('\n'), {
         duration: last ? 60000 : 15000,
         actions: last && cardActions(last.actions),
       }).catch(() => {});
@@ -3868,6 +3873,7 @@ function checkAfter(
       fixed: run.fixed + check.fixed,
       left,
       problems: check.items,
+      notes: check.notes,
     });
   })().catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
   return run;
@@ -3904,7 +3910,7 @@ async function pageEmptied(tabId, fields) {
     if (!runs.has(tabId)) runs.set(tabId, run);
     const all = [...(run.left || []).filter((x) => !left.some((l) => l.question === x.question)), ...left];
     const auto = run.kind === 'auto';
-    const lines = checkLines({ left: all }).join(' ');
+    const lines = [...checkLines({ left: all }), ...((!auto && run.notes) || [])].join(' ');
     reportRun(tabId, run, {
       left: all,
       code: run.code === 'ready' ? 'missing' : run.code,
@@ -4299,6 +4305,7 @@ async function pilotRun(tabId, run) {
       run.fixed += check.fixed;
       doubted.push(...unsureOf(summary.ai), ...(check.unsure || []));
       reportRun(tabId, run, { left: check.left, problems: check.items });
+      for (const note of check.notes) if (!notes.includes(note)) notes.push(note);
       if (choose) {
         const others = check.left.filter((x) => x.why !== LEFT_WHY.choice);
         const also = others.length ? ` Also left for you: ${fieldList(others)}.` : '';

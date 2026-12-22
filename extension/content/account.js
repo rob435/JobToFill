@@ -822,17 +822,23 @@
   /**
    * press(), and once more after a cookie banner that covered it is turned down with its own "Decline all"
    * (Workable's consent stands over the whole form on a backdrop until it is answered): { ok, declined } or press()'s
-   * refusal. The banner's button is pressed only when nothing covers it in turn.
+   * refusal. The banner's button is pressed only when nothing covers it in turn. `held`: no form goes by the press.
    */
-  async function pressPast(el, same) {
-    const res = press(el, same);
+  async function pressPast(el, same, held = false) {
+    const go = () => {
+      let res = null;
+      JTF.fill.unsent(el, () => (res = press(el, same)));
+      return res;
+    };
+    const once = held ? go : () => press(el, same);
+    const res = once();
     if (res.ok || res.reason !== 'covered') return res;
     const decline = cookieDecline();
     if (!decline || !press(decline.el, () => false).ok) return res;
     let again = res;
     for (let waited = 0; waited < 3000 && again.reason === 'covered'; waited += 250) {
       await sleep(250);
-      again = press(el, same);
+      again = once();
     }
     return again.ok ? { ok: true, declined: decline.text } : again;
   }
@@ -1106,8 +1112,11 @@
     lang: /^(?:languages?|language skills?|language proficienc(?:y|ies))$/,
   };
   const SECTION_HEADING = 'h1, h2, h3, h4, h5, h6, [role="heading"], legend';
-  // A section's own title that is no heading: Workable's <p>Education <small>(Optional)</small></p> beside its "+ Add".
-  const SECTION_LABEL = 'p, label, span';
+  // A section's own title that is no heading: Workable's <p>Education <small>(Optional)</small></p> beside its "+ Add",
+  // Paylocity's <div class="section-heading">Work History</div> over its "Add Work History".
+  const SECTION_LABEL = 'p, label, span, div';
+  // What a box of text alone may hold beside its words: any other child makes it a part of the page.
+  const WORDS = 'span, small, em, i, b, strong, sup, abbr';
   const FIELDS =
     'input:not([type="hidden"]), textarea, select, [role="checkbox"], [role="combobox"], [contenteditable="true"]';
   const ENTRY_ITEM = 'li, [role="listitem"]';
@@ -1124,10 +1133,13 @@
 
   /**
    * The titles in `root` that `re` names: its headings, and the short texts that title a section without being a
-   * heading (a <p> or <span>, or a <label> of no field), never a field's own label or a button's words.
+   * heading (a <p>, <span> or <div> of words alone, or a <label> of no field), never a field's own label, what a list
+   * shows chosen (an Industry of "Education") or a button's words.
    */
   function sectionTitles(root, re) {
     return queryAllDeep(root, `${SECTION_HEADING}, ${SECTION_LABEL}`).filter((el) => {
+      const bare = el.localName === 'div' && !el.matches(SECTION_HEADING);
+      if (bare && !Array.from(el.children).every((c) => c.matches(WORDS))) return false;
       if (el.textContent.length > 80 || !re.test(unmarked(el.textContent))) return false;
       if (!el.matches(SECTION_HEADING)) {
         // A saved entry's own words (Workable's card: a job whose Industry is "Education") title nothing.
@@ -1136,6 +1148,8 @@
         if (!own || fieldsIn(el).length) return false;
         const up = parentAcrossShadow(el);
         if (up && closestAcrossShadow(up, `label, ${SECTION_HEADING}, ${CLICKABLE}`)) return false;
+        if (bare && (closestAcrossShadow(el, '[role="combobox"], [role="listbox"]') || fieldsIn(up).length === 1))
+          return false;
       }
       return shown(el) && re.test(unmarked(dom().textOf(el)));
     });
@@ -1169,10 +1183,11 @@
     for (const h of sectionTitles(document, ENTRY_SECTIONS[kind])) {
       let head = h;
       for (let a = parentAcrossShadow(h), i = 0; a && a !== document.body && i < 4; a = parentAcrossShadow(a), i++) {
-        if (holdsOther(a)) {
+        const next = sectionTitles(a, others);
+        if (next.length) {
           const parts = [head];
           for (let n = head.nextElementSibling; n && !n.matches(SECTION_HEADING); n = n.nextElementSibling) {
-            if (n.querySelector(SECTION_HEADING)) break;
+            if (n.querySelector(SECTION_HEADING) || next.some((t) => containsAcrossShadow(n, t))) break;
             parts.push(n);
           }
           if (parts.flatMap(addsIn).length === 1) return { el: a, parts };
@@ -1322,6 +1337,9 @@
   /** "first", "second"… for the entries a note names. */
   const ordinal = (n) => ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'][n - 1] || `${n}th`;
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const ENTRY_NOUNS = { edu: 'education', exp: 'job', lang: 'language' };
+  /** An entry of a section by its place in it ("second education entry"), for a note. */
+  const entryName = (kind, index) => `${ordinal(index + 1)} ${ENTRY_NOUNS[kind]} entry`;
   /** “Job title”, “School”, for a note. */
   const quoted = (labels) => labels.map((l) => `“${l}”`).join(', ');
 
@@ -1333,7 +1351,9 @@
    * `fillEntry(editor, kind, index)` (main.js, the rules alone: resolves to { filled, empty, required }, the fields put
    * in, the required ones left empty and what those ask for) and saved, before the next "Add", which waits for an
    * entry with what the last editor required; an editor already open and typed in is left. A button that opens a
-   * dialog instead is closed again and left alone. `scanner()` reads the page afresh. Resolves to { added, notes }.
+   * dialog instead is closed again and left alone. `scanner()` reads the page afresh. Resolves to { added, notes, made
+   * (the rows an "Add" drew: { kind, index }), banner (the one of the notes that is over and done with), covered (an
+   * "Add" had something else over it) }.
    */
   async function addEntries(profile, scanner, fillEntry) {
     const want = {
@@ -1341,9 +1361,9 @@
       exp: (profile.experience || []).filter((e) => e && (e.company || e.title)).length,
       lang: JTF.fields.languageEntries(profile).length,
     };
-    const nouns = { edu: 'education', exp: 'job', lang: 'language' };
     let added = 0;
-    const notes = [];
+    let banner = '';
+    const [notes, made] = [[], []];
     let covered = false;
     for (const kind of ['edu', 'exp', 'lang']) {
       // One section's "Add" under a cookie banner means every section's is: said once.
@@ -1358,7 +1378,7 @@
         if (editor && typedIn(editor)) break;
         const before = savedIn(section) + (editor ? 0 : entriesIn(section, kind, scanner()));
         if (before >= want[kind]) break;
-        const what = `your ${ordinal(before + 1)} ${nouns[kind]} entry`;
+        const what = `your ${entryName(kind, before)}`;
         const at = nextEntry(section, kind, profile, before);
         const lacks =
           at == null
@@ -1378,8 +1398,10 @@
           const dialogs = new Set(shownDialogs());
           const saves = new Set(savesIn(section.el).map((c) => c.el));
           if (!add) break;
-          const pressed = await pressPast(add.el, sameStepControl);
-          if (pressed.declined) notes.push(`The cookie banner over the form was turned down (“${pressed.declined}”).`);
+          // (Paylocity's "Add Work History" is a button of no type, which in a <form> would send it.)
+          const pressed = await pressPast(add.el, sameStepControl, true);
+          if (pressed.declined) banner = `The cookie banner over the form was turned down (“${pressed.declined}”).`;
+          if (pressed.declined) notes.push(banner);
           if (!pressed.ok) {
             // Workable's cookie banner over the form until it is answered: a click there would land on the banner.
             covered = pressed.reason === 'covered';
@@ -1398,6 +1420,7 @@
           }
           if (grew) {
             added++;
+            made.push({ kind, index: before });
             continue;
           }
           if (!editor) {
@@ -1434,7 +1457,7 @@
         added++;
       }
     }
-    return { added, notes };
+    return { added, notes, made, banner, covered };
   }
 
   /* ------------------------------------------------------------- waiting */
@@ -1499,6 +1522,7 @@
     stepState,
     advance,
     addEntries,
+    entryName,
     entryIndexes,
     wait,
     stopWait,
