@@ -240,7 +240,9 @@
         answered: all.length,
         filled,
         items: all.map((a) => ({
+          id: a.id,
           question: byId.get(a.id).question,
+          about: answers.category(byId.get(a.id)) || '',
           value: a.value,
           basis: a.basis,
           warnings: a.warnings || [],

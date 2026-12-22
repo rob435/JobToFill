@@ -46,6 +46,7 @@ Firefox updates JobToFill by itself. In Chrome, unzip a newer release over the s
 | Fill a page, AI answers and all       | **Alt+Shift+F**, or the JobToFill button › _Fill this page_ |
 | Get the letter, CV and form in one go | JobToFill button › _Fill + letter & CV_                     |
 | Go through every step, up to _Submit_ | JobToFill button › _Apply for me_                           |
+| See every question                    | **Alt+Shift+K**, or the button › _Open beside the page_     |
 | Undo a fill                           | _Undo_ in the popup, or in the message on the page          |
 | Write a cover letter                  | JobToFill button › _Write cover letter_                     |
 | Remember answers you typed            | JobToFill button › _Learn from this page_                   |

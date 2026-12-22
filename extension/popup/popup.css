@@ -56,6 +56,21 @@ button.big {
   border-radius: 10px;
 }
 
+/* Beside the main button, not against it: full width, no more than its words and an edge. */
+button.quiet {
+  width: 100%;
+  margin-top: -4px;
+  padding: 7px;
+  font-size: 13px;
+  border-color: var(--border);
+  color: var(--text);
+  background: transparent;
+}
+button.quiet:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
 button.letter {
   display: flex;
   align-items: center;

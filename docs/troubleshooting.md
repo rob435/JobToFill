@@ -9,6 +9,20 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 - **“JobToFill can’t run on this page”**: browser pages (`chrome://`, `about:`) and the extension stores are off-limits to every extension.
 - **The shortcut is taken.** If another extension or the browser already uses Alt+Shift+F, Settings › _Settings_ › _Keyboard shortcut_ may show “not set”. Pick another one: _change shortcut_ opens the browser’s shortcut settings. The toolbar button and right-click › _Fill this page_ work whatever the shortcut.
 
+## Nothing happens when I press Alt+Shift+K
+
+- Use the toolbar button → _Open beside the page_, or right-click the page → _Open JobToFill beside the page_.
+- **The shortcut is taken or not set.** Open `chrome://extensions/shortcuts` (in Firefox: `about:addons`, ⚙, **Manage Extension Shortcuts**) and set _Open JobToFill beside the page_ there. A browser keeps no shortcut for an extension when another one already has the same keys.
+
+## The panel beside the page is empty
+
+- **“No form found on this page”**: the form may only be drawn after a button (“Apply”, “Apply manually”). Press that, and the panel lists it by itself; _Read it again_ looks once more.
+- **“JobToFill can’t work on this page”**: browser pages (`chrome://`, `about:`) and the extension stores are off-limits to every extension.
+- **Only _Read this page_**: the panel is on a tab you haven't asked it to read. Press the button: it lists the questions, and fills and sends nothing.
+- **“Two parts of this page couldn’t be read”**: a frame on the page is closed to extensions. What is in it isn't listed, so check that part on the page itself.
+- **“JobToFill was updated. Reopen this panel.”**: close the panel and open it again. Reload the application too if _Fill this page_ then does nothing.
+- A box is missing from the list: _Show the page map_, at the bottom, has every control on the page, hidden ones included, and why each was left out.
+
 ## A field is wrong or left empty
 
 - Toolbar → _Show detected fields_ labels every field: green means ready, amber means your profile lacks it, grey means JobToFill doesn’t know the question. Toolbar → _Page map_ lists every field with what it was taken for: “✗ no value” means your profile has no answer, “(none: for AI)” that no rule knows the question. A box JobToFill left alone is on it too, under _Hidden_ or _Left alone_, with why.

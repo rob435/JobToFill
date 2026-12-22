@@ -1964,12 +1964,15 @@ const sheets = globalThis.JTF.sheets.create({
   api,
   store,
   callFrames,
+  execute,
   readTrail,
   appliedTabs,
   area: () => sessionArea(),
+  worked: async (tabId) => !!((await runStatus(tabId)) || aiRuns.get(tabId) || (await keptAiRun(tabId))),
   hosts: (url) => initialApplicationHosts(url),
   jobOf: knownTabJob,
   why: (code) => LEFT_WHY[code],
+  cantRead: (tabId) => explainError('Missing host permission', tabId),
 });
 
 // The last look before you send (lib/lastlook.js).
@@ -2155,6 +2158,59 @@ const runView = (run) => {
 
 function broadcast(tabId, run) {
   api.runtime.sendMessage({ type: 'jtf:ai-progress', tabId, run: runView(run) }).catch(() => {});
+  if (run.status !== 'running') keepAiRun(tabId, run).catch(() => {});
+}
+
+// A tab's last AI run once it is over, in session storage: this worker's memory goes when it is stopped for being idle,
+// and what the answers rest on, and the doubts about them, with it.
+const aiRunKey = (tabId) => `airun:${tabId}`;
+const AI_RUN_SIZE = 200e3; // characters
+
+/**
+ * The page a run is for, and what earlier runs answered on the same application (a check that asks one question more
+ * forgets none of their doubts), put on the run itself: `page`, `earlier`.
+ */
+async function placeAiRun(tabId, run) {
+  const tab = await api.tabs.get(tabId);
+  const kept = await sessionGet(aiRunKey(tabId), null);
+  const same = kept && !application.otherJob(kept.page, tab.url);
+  run.page = tab.url;
+  run.earlier = !same
+    ? []
+    : kept.startedAt === run.startedAt
+      ? kept.earlier || []
+      : [...(kept.items || []), ...(kept.earlier || [])].slice(0, 120);
+}
+
+/** An AI answer as it is kept: one to a diversity, health, legal or ID question only as answered, and as doubted. */
+const keptItem = (item) => {
+  if (!item.about || !sheets.keepsBack(item.about)) return item;
+  const warnings = item.warnings && item.warnings.length ? ['check this one on the page'] : [];
+  return { ...item, value: 'Answered, not shown here', warnings, evidence: [] };
+};
+
+/** Keep a run that is over; past AI_RUN_SIZE what its answers rest on goes first, then the oldest answers. */
+async function keepAiRun(tabId, run) {
+  await placeAiRun(tabId, run);
+  const view = {
+    ...runView(run),
+    items: (run.items || []).map(keptItem),
+    earlier: [...run.earlier],
+    finishedAt: run.finishedAt || Date.now(),
+  };
+  const over = () => JSON.stringify(view).length > AI_RUN_SIZE;
+  const bare = (list) => list.map((i) => ({ ...i, evidence: [] }));
+  if (over()) Object.assign(view, { items: bare(view.items), earlier: bare(view.earlier) });
+  while (over() && view.earlier.length) view.earlier.pop();
+  while (over() && view.items.length) view.items.shift();
+  if (aiRuns.get(tabId) === run) await sessionArea().set({ [aiRunKey(tabId)]: view });
+}
+
+/** The AI run kept for a tab, once this worker has forgotten it: while its application is still on the tab, else null. */
+async function keptAiRun(tabId) {
+  const kept = await sessionGet(aiRunKey(tabId), null);
+  const tab = kept && (await api.tabs.get(tabId).catch(() => null));
+  return tab && !application.otherJob(kept.page, tab.url) ? kept : null;
 }
 
 // Chromium's service worker has no DOMParser, which reading a job page's HTML needs: an offscreen document
@@ -2384,6 +2440,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
     toast: !!opts.toast,
   };
   aiRuns.set(tabId, run);
+  placeAiRun(tabId, run).catch(() => {});
   // A run another one replaced (Fill or "Answer with AI" pressed again) finishes on its own: it no longer speaks for
   // the tab, nor lets go of the page's keep-alive the new run is using.
   const current = () => aiRuns.get(tabId) === run;
@@ -3149,6 +3206,11 @@ function startRun(tabId, kind) {
     controller: new AbortController(),
   };
   runs.set(tabId, run);
+  // The page it was for: a panel open on the tab doesn't say of the next application what was left on this one.
+  api.tabs.get(tabId).then(
+    (tab) => (run.page = tab.url),
+    () => {},
+  );
   reportRun(tabId, run);
   return run;
 }
@@ -4802,7 +4864,7 @@ api.tabs.onRemoved.addListener((tabId) => {
   runs.delete(tabId);
   pilots.delete(tabId);
   sessionArea()
-    .remove(runKey(tabId))
+    .remove([runKey(tabId), aiRunKey(tabId)])
     .catch(() => {});
 });
 
@@ -5398,9 +5460,10 @@ const HANDLERS = {
   'jtf:attach': (msg) => attachLetter(msg.tabId, msg.letterId, msg.confirmedUrl),
   'jtf:keep': keepEdits,
   'jtf:letter-pdf': letterPdf,
+  // (A run this worker holds is told at once: only one it has forgotten has to be fetched.)
   'jtf:ai-status': (msg) => {
     const run = aiRuns.get(msg.tabId);
-    return { run: run ? runView(run) : null };
+    return run ? { run: runView(run) } : keptAiRun(msg.tabId).then((kept) => ({ run: kept }));
   },
   'jtf:ai-answer': (msg) => answerPage(msg.tabId, { toast: !!msg.toast }),
   'jtf:ai-stop': (msg) => {
@@ -5542,7 +5605,24 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 /* --------------------------------------------------- shortcuts and menus */
 
-api.commands.onCommand.addListener(async (command) => {
+/**
+ * Open the panel beside a page. The browser allows it only within the press that asked, so nothing is waited for first.
+ * Chrome's panel is that tab's own; Firefox's sidebar is the window's, and follows the tab you are on; a Chrome whose
+ * panel can't be opened from here (before 116) gets a small window. (The popup's own: panel/open.js.)
+ */
+function openPanel(tab) {
+  const failed = (err) => console.warn('JobToFill: could not open the panel:', err);
+  if (api.sidebarAction) return void api.sidebarAction.open().catch(failed);
+  if (!tab || tab.id == null) return;
+  const path = `panel/panel.html?tab=${tab.id}`;
+  if (api.sidePanel && api.sidePanel.open) {
+    api.sidePanel.setOptions({ tabId: tab.id, path, enabled: true }).catch(failed);
+    api.sidePanel.open({ tabId: tab.id }).catch(failed);
+  } else api.windows.create({ type: 'popup', width: 400, height: 760, url: api.runtime.getURL(path) }).catch(failed);
+}
+
+api.commands.onCommand.addListener(async (command, tab) => {
+  if (command === 'open-panel') return openPanel(tab);
   const tabId = await activeTabId();
   if (tabId != null && command === 'fill-page') await fillTab(tabId, { toast: true, flow: true });
 });
@@ -5556,6 +5636,7 @@ function createMenus() {
       const { profile } = await store.getActive().catch(() => ({ profile: null }));
       const add = (props) => api.contextMenus.create(props);
       add({ id: 'jtf-fill', title: 'Fill this page', contexts: ['page', 'editable', 'frame'] });
+      add({ id: 'jtf-panel', title: 'Open JobToFill beside the page', contexts: ['page', 'editable', 'frame'] });
       add({ id: 'jtf-insert', title: 'Insert from profile', contexts: ['editable'] });
       const types = [...INSERT_TYPES];
       const b = profile && profile.billing;
@@ -5588,6 +5669,7 @@ function createMenus() {
 }
 
 api.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'jtf-panel') return openPanel(tab);
   handleMenuClick(info, tab).catch((err) => console.warn('JobToFill menu action failed:', err));
 });
 
@@ -5685,6 +5767,8 @@ api.runtime.onStartup.addListener(async () => {
 
 // For debugging from the background console, and for the end-to-end tests.
 globalThis.JTFBackground = {
+  aiRuns,
+  openPanel,
   fillTab,
   answerWithAi,
   answerPage,

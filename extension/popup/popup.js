@@ -7,11 +7,14 @@ import {
   fillShortcut,
   hasAiConsent,
   hasSiteAccess,
+  NOT_ASKED,
+  NOT_SETTINGS,
   plural,
   requestAiConsent,
   requestSiteAccess,
   tell,
 } from '../ui/common.js';
+import * as beside from '../panel/open.js';
 
 const { store, util, ai, fields, passwords } = globalThis.JTF;
 
@@ -323,21 +326,6 @@ const STAGES = {
   checking: 'Checking every fact…',
   fixing: 'Fixing what didn’t pass the checks…',
   filling: 'Filling them in…',
-};
-
-// Trouble the AI settings have no part in: it passes by itself (a busy provider, a connection that dropped), was asked
-// for (Stop), or is put right elsewhere (Allow, above; a page JobToFill can't run on).
-const NOT_SETTINGS = new Set(['stopped', 'network', 'timeout', 'rate', 'overloaded', 'access', 'page']);
-
-// Why the AI answered nothing, when nothing was asked of it yet.
-const NOT_ASKED = {
-  setup:
-    'Connect an AI model with your own key (Claude, OpenRouter, DeepSeek or another provider) and it answers questions like these from your CV and the job.',
-  off: 'AI answers are switched off in Settings › Cover letters & AI. You can still have these answered once.',
-  consent: 'JobToFill needs your permission to send your CV and the job to your AI provider.',
-  'opt-in-required':
-    'This doesn’t look like a job application. To have the AI answer other forms too, switch on “Answer open questions on any form” in Settings › Cover letters & AI.',
-  'blocked-form-kind': 'JobToFill never uses AI on sign-in, sign-up and checkout pages.',
 };
 
 function aiButton(text, onclick, primary) {
@@ -774,6 +762,17 @@ function openPageMap() {
   window.close();
 }
 
+/** The list that stays open beside the page (panel/): opened first thing in the click, or the browser refuses. */
+function openPanel() {
+  beside.open(tab).then(
+    () => window.close(),
+    (err) => {
+      $('#page-note').textContent = `The panel couldn’t be opened: ${err.message || err}`;
+      $('#page-note').hidden = false;
+    },
+  );
+}
+
 /**
  * Discover: firms that keep a low profile, and the watchlist. A Discover tab already open is brought forward rather
  * than a second opened: the Review queue works in one tab at a time, and a second would show it as open elsewhere.
@@ -1170,6 +1169,7 @@ async function init() {
   if (offPage) {
     for (const id of [
       '#fill',
+      '#open-panel',
       '#inspect',
       '#learn',
       '#pagemap',
@@ -1183,6 +1183,9 @@ async function init() {
     $('#fill').setAttribute('aria-describedby', 'page-note');
   }
 
+  // Told now which page the panel is for: the click itself may only open it.
+  if (!offPage) beside.ready(tab).catch(() => {});
+  $('#open-panel').addEventListener('click', openPanel);
   $('#job-tools-toggle').addEventListener('click', () => {
     jobToolsOpen = !jobToolsOpen;
     renderContext();

@@ -4,17 +4,50 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>JobToFill beside the page</title>
+    <link rel="icon" href="../icons/icon32.png" />
     <link rel="stylesheet" href="../ui/theme.css" />
     <link rel="stylesheet" href="panel.css" />
     <link rel="stylesheet" href="look.css" />
     <link rel="stylesheet" href="rework.css" />
   </head>
   <body>
-    <header id="head"><h1 id="what">This page</h1></header>
+    <header id="head">
+      <h1 id="what"></h1>
+      <p id="where"></p>
+      <div id="do">
+        <button id="fill" class="primary" type="button" hidden></button>
+        <button
+          id="more"
+          class="icon"
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded="false"
+          aria-controls="menu"
+          aria-label="More"
+          title="More"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z" />
+          </svg>
+        </button>
+        <div id="menu" role="menu" aria-label="More" hidden>
+          <button id="open-map" role="menuitem" type="button" tabindex="-1">Show page map</button>
+          <button id="open-page" role="menuitem" type="button" tabindex="-1">Open as a page</button>
+          <button id="open-settings" role="menuitem" type="button" tabindex="-1">Settings</button>
+        </div>
+      </div>
+      <div id="live" role="status" aria-live="polite" hidden></div>
+    </header>
     <main>
-      <p id="state" role="status" aria-live="polite"></p>
-      <section id="look"></section>
-      <ul id="rows"></ul>
+      <div id="note" hidden></div>
+      <section id="look" aria-label="Last look"></section>
+      <div id="list"></div>
+      <footer id="foot" hidden>
+        <p id="unread" hidden></p>
+        <p id="over" hidden></p>
+        <p>Something missing? <button id="foot-map" class="link" type="button">Show the page map</button></p>
+      </footer>
     </main>
     <script src="../lib/util.js"></script>
     <script src="../lib/geo.js"></script>
