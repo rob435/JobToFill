@@ -93,8 +93,12 @@
     'man arm one block square apple amazon meta oracle shell visa ford target next three via bank capital'.split(' '),
   );
   // Recruiting and assessment systems that send employers' emails for them: the employer is named in the email.
-  const SYSTEMS =
-    /(^|\.)(greenhouse\.io|greenhouse-mail\.io|lever\.co|ashbyhq\.com|myworkday\.com|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|sapsf\.(com|eu)|oraclecloud\.com|taleo\.net|jobvite\.com|workable\.com|workablemail\.com|teamtailor\.com|teamtailor-mail\.com|personio\.(de|com)|recruitee\.com|bamboohr\.com|breezy\.hr|pinpointhq\.com|beapplied\.com|eightfold\.ai|phenompeople\.com|avature\.net|tal\.net|oleeo\.com|cezanneondemand\.com|dayforcehcm\.com|ultipro\.com|ukg\.com|jazzhr\.com|rippling\.com|hibob\.com|gem\.com|goodtime\.io|hackerrank\.com|hackerrankforwork\.com|codility\.com|codesignal\.com|hirevue\.com|shl\.com|pymetrics\.(ai|com)|arcticshores\.com|cappfinity\.com|sovaassessment\.com|talogy\.com|testgorilla\.com|karat\.(com|io)|mettl\.com|harver\.com|cut-e\.com|wonderlic\.com|criteriacorp\.com|vervoe\.com|sonru\.com|modernhire\.com|tazio\.co\.uk|clevry\.com|aon\.com|amcat\.com|myamcat\.com|coderpad\.io|calendly\.com)$/i;
+  const RECRUITING =
+    /(^|\.)(greenhouse\.io|greenhouse-mail\.io|lever\.co|ashbyhq\.com|myworkday\.com|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|sapsf\.(com|eu)|oraclecloud\.com|taleo\.net|jobvite\.com|workable\.com|workablemail\.com|teamtailor\.com|teamtailor-mail\.com|personio\.(de|com)|recruitee\.com|bamboohr\.com|breezy\.hr|pinpointhq\.com|beapplied\.com|eightfold\.ai|phenompeople\.com|avature\.net|tal\.net|oleeo\.com|cezanneondemand\.com|dayforcehcm\.com|ultipro\.com|ukg\.com|jazzhr\.com|rippling\.com|hibob\.com|gem\.com|goodtime\.io|calendly\.com)$/i;
+  // The assessment systems among them, where a test is taken (when.js opens a link to one of these).
+  const TESTS =
+    /(^|\.)(hackerrank\.com|hackerrankforwork\.com|codility\.com|codesignal\.com|hirevue\.com|shl\.com|pymetrics\.(ai|com)|arcticshores\.com|cappfinity\.com|sovaassessment\.com|talogy\.com|testgorilla\.com|karat\.(com|io)|mettl\.com|harver\.com|cut-e\.com|wonderlic\.com|criteriacorp\.com|vervoe\.com|sonru\.com|modernhire\.com|tazio\.co\.uk|clevry\.com|aon\.com|amcat\.com|myamcat\.com|coderpad\.io)$/i;
+  const SYSTEMS = new RegExp(`${RECRUITING.source}|${TESTS.source}`, 'i');
   // Hosts that are a recruiting system's, where the employer is the first label or the path's first part.
   const ATS_SLUG = [
     [/(^|\.)greenhouse\.io$/i, (u) => u.searchParams.get('for') || part(u, 0, /^(embed|jobs)$/)],
@@ -692,6 +696,8 @@
       s = s
         .replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, ' ')
         .replace(/<blockquote\b[\s\S]*?<\/blockquote\s*>/gi, ' ')
+        // A line broken in the source ("complete the test by\n4 December") is no line of the email.
+        .replace(/\s*\n\s*/g, /<pre\b|white-space:\s*pre/i.test(s) ? '\n' : ' ')
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<\/(p|div|li|tr|h[1-6]|table)\s*>/gi, '\n')
         .replace(/<[^>]+>/g, ' ');
@@ -758,6 +764,8 @@
     /\b(super ?day|assessment (centre|center|day)|final[- ]round interview|first[- ]round interview|phone screen|recruiter (call|screen)|hiring manager (interview|call))\b/i,
     /\b(availability|available) (for|to) (an? )?(interview|call|chat|speak)\b/i,
     /\bschedule a call with\b|\bcalendly\.com\b|\bgoodtime\.io\b/i,
+    // "Your interview for Roblox is scheduled for Tuesday", "Your interview has been moved to 10 December".
+    /\byour (?:[\w-]+ ){0,3}interview\b[^.!?\n]{0,60}(?:['’]s| is| has been| will be| will take)(?: now)? (?:confirmed|scheduled(?! to (?:close|expire))|booked|arranged|moved|rescheduled|brought forward|postponed|held|place|tomorrow|today|on (?:mon|tue|wed|thu|fri|sat|sun|\d))/i,
     /\b(speak|talk|chat) (with|to) you (about|regarding) (your application|the (role|position|opportunity))\b/i,
   ];
   // Generic progress: an interview only when no test is named ("You have progressed to the next stage").
@@ -1204,6 +1212,7 @@
     roleKey,
     stageWords,
     slugOf,
+    TESTS,
     fromSystem,
     worth,
     plainText,

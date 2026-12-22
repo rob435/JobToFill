@@ -156,6 +156,27 @@ test('tracker: an email’s body as text, without the thread it quotes', () => {
   const text = T.plainText(html);
   assert.equal(text, 'Dear Ada,\nUnfortunately we won’t be progressing your application.');
   assert.equal(kind('Re: your application', text), 'rejected');
+  // A line broken in the source is no line of the email, unless it is laid out by them.
+  assert.equal(
+    T.plainText('<p>Please complete the test by\n   4 December.</p>\n<p>Good luck</p>'),
+    'Please complete the test by 4 December.\nGood luck',
+  );
+  assert.equal(T.plainText('<pre>Date: 4 December\nTime: 14:00</pre>'), 'Date: 4 December\nTime: 14:00');
+});
+
+test('tracker: an interview’s date being set or moved is an interview, a recorded one’s closing is a test', () => {
+  for (const said of [
+    'Your interview for Acme is scheduled for Tuesday, December 8, 2026 at 2:00 PM GMT.',
+    'Your interview is confirmed for Tuesday 8 December at 14:00.',
+    'Your first-round interview has been moved to Thursday 10 December.',
+    'Your interview will take place on 8 December.',
+  ])
+    assert.equal(kind('Hello', said), 'interview', said);
+  assert.equal(kind('Hello', 'Your HireVue interview is scheduled to close on Friday. Please complete it.'), 'test');
+  assert.equal(
+    kind('Hello', 'Your interview was on Monday, and unfortunately we will not be progressing.'),
+    'rejected',
+  );
 });
 
 /* ----------------------------------------------------------------- match */
