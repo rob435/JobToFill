@@ -378,10 +378,15 @@
       set,
       follow,
       leaving,
-      /** A fill has just been through this frame: from now on leaving it is told. */
+      /**
+       * A fill has just been through this frame: from now on leaving it is told. It is read once the page is at rest, so
+       * the press that leaves it isn't held up by the first read, the slowest.
+       */
       filled: (payload) => {
         paid = payload;
         due = true;
+        if (globalThis.requestIdleCallback)
+          requestIdleCallback(() => due && !page.busy() && look(paid), { timeout: 3000 });
       },
     };
   }

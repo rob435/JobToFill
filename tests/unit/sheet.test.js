@@ -468,6 +468,32 @@ test('a page that is no application, or has nothing in it, is left without a wor
   assert.equal(lefts(empty.page).length, 0);
 });
 
+test('a form filled is read once the page is at rest, so the first press isn’t the one that waits for it', () => {
+  const idle = [];
+  globalThis.requestIdleCallback = (fn) => idle.push(fn);
+  try {
+    const f = form([box('First name', 'Ada')]);
+    f.page.slow = 0;
+    f.sheet.filled({ profile: ada() });
+    assert.equal(f.page.scans, 0, 'never in the way of the fill itself');
+    idle.shift()();
+    assert.equal(f.page.scans, 1);
+    // Pressed before the page came to rest: read then, and not again after.
+    f.sheet.filled({ profile: ada() });
+    f.page.press('Next');
+    const before = f.page.scans;
+    idle.shift()();
+    assert.equal(f.page.scans, before);
+    // A fill at work is never read into.
+    f.sheet.filled({ profile: ada() });
+    f.page.filling = true;
+    idle.shift()();
+    assert.equal(f.page.scans, before);
+  } finally {
+    delete globalThis.requestIdleCallback;
+  }
+});
+
 test('a press is never held up: a form slow to read is told from the fields already known', () => {
   let now = 0;
   const f = form([box('First name', 'Ada')]);

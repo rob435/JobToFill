@@ -76,7 +76,9 @@
     (el && el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) ||
     '';
 
-  document.addEventListener(
+  // On the window, so before anything else hears the press: reading the form it sends (content/sheet.js) can take a while,
+  // and the page may be gone by then.
+  window.addEventListener(
     'click',
     (e) => {
       if (!e.isTrusted || state.done) return;
@@ -97,7 +99,7 @@
   );
   // Sent with the Enter key, or by a last button whose words say little ("Done"): the form's own submit. A step's "Next"
   // or "Save and Continue", which JobToFill may press for you, is a submit in some portals too, and never this.
-  document.addEventListener(
+  window.addEventListener(
     'submit',
     (e) => {
       if (!e.isTrusted || state.done || pressed()) return;

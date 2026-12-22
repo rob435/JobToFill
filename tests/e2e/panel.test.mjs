@@ -390,7 +390,7 @@ test('a form in a frame is one list with the page around it; a frame nothing can
 test('no form yet: it says so, and lists one as soon as the page draws it', async () => {
   const page = await h.open('beside.html?later');
   const p = await panel(page);
-  const s = await p.once((x) => x.note, 'said there is no form');
+  const s = await p.once((x) => x.note && !/^Reading/.test(x.note), 'said there is no form');
   assert.match(s.note, /^No form found on this page\. If it opens after a button \(“Apply”\), press that/);
   assert.deepEqual([s.button, s.calm], ['Read it again', '']);
   await page.click('#apply');
