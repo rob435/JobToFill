@@ -600,7 +600,18 @@
     // says first / given / short / nick, otherwise the full legal name. The profile's preferredName is never filled
     // into job forms.
     'name.pronunciation': { label: 'How your name is said', get: () => null, leave: true, derived: true },
-    'name.legalIfDifferent': { label: 'Legal name, if different', get: () => null, leave: true, derived: true },
+    // Yours is in the form's own name boxes, so nothing, unless the page insists (DRW stars its "Legal First Name (if
+    // different from preferred name)").
+    'name.legalIfDifferent': {
+      label: 'Legal name, if different',
+      get(p, ctx) {
+        if (!ctx?.required) return null;
+        const part = (ctx.question || '').match(/\b(first|given|last|family)\b|\bsurname\b/);
+        if (!part) return val(fullName(p));
+        return val(/first|given/.test(part[0]) ? p.personal.firstName : p.personal.lastName);
+      },
+      derived: true,
+    },
     'name.suffix': { label: 'Name suffix (Jr, III)', get: () => null, leave: true, derived: true },
     'name.preferred': {
       label: 'Preferred name',
@@ -1072,7 +1083,16 @@
     'job.strongestLanguage': simple('Strongest coding language', 'job.strongestLanguage', exactChoice),
     'job.interviewLanguage': simple('Interview language', 'job.interviewLanguage', exactChoice),
     'job.achievements': simple('Two accomplishments', 'job.achievements'),
-    'job.employmentType': simple('Desired employment', 'job.employmentType', exactChoice),
+    // Headlands' "Desired Employment" [Full-time | Internship]: yours, else what the job's own title says it is.
+    'job.employmentType': {
+      ...simple('Desired employment', 'job.employmentType', exactChoice),
+      get(p, ctx) {
+        if (!U.isBlank(p.job?.employmentType)) return exactChoice(p.job.employmentType);
+        const title = U.normalize(ctx?.pageTitle || '');
+        if (/\b(intern|internships?|placement|co op)\b/.test(title)) return exactChoice('Internship');
+        return /\b(new grads?|graduates?|full time|permanent)\b/.test(title) ? exactChoice('Full-time') : null;
+      },
+    },
     'job.technicalStrengths': {
       label: 'Technical strengths',
       get(p) {

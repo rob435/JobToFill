@@ -1428,7 +1428,7 @@
     if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
       return !U.isBlank(p.job && p.job.over18);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
-    if (type === 'edu.testScores') return true;
+    if (type === 'edu.testScores' || type === 'name.legalIfDifferent') return true;
     if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;
     // Cambridge Consultants' "Would you be willing to obtain security clearance and support some of our defence & security
     // projects?": being able to get one says nothing of wanting that work.

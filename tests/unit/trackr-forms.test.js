@@ -2366,3 +2366,56 @@ test('A second pass over Trackr: the study region, a visa’s details for a job 
   const save = 'Save my progress and resume later'; // IntoUniversity
   assert.equal(matcher.classify(desc({ label: save }, { kind: 'checkbox', options: opts(save) })).type, 'page');
 });
+
+test('Starred boxes about a case that isn’t yours take “N/A”, and only starred ones', () => {
+  // Capula's application, word for word.
+  const other = "If you have selected 'Other' from the options in the question above, please enter your school below";
+  const referred = 'If you were referred by a Capula employee, please give their name below';
+  const details = 'If yes, please give details';
+  const rows = (required) =>
+    [
+      ['What school are you currently attending?', 'select', ['University College London', 'Other']],
+      [other],
+      ['Have you worked for Capula before?', 'select', YN],
+      [details, 'textarea'],
+      [referred],
+      ['How did you hear about this vacancy?'],
+    ].map(([question, kind = 'text', options = null]) =>
+      desc({ question }, { kind, required, options: options ? opts(...options) : null }),
+    );
+  const answers = (required, p = student()) =>
+    decide.page(rows(required), p, { context: { today: TODAY, jobContext: true } }).map((r) => r.text || r.action);
+  const p = student();
+  p.job.referralSource = 'Trackr';
+  assert.deepEqual(answers(true, p), ['University College London', 'N/A', 'No', 'N/A', 'N/A', 'Trackr']);
+  assert.deepEqual(
+    [1, 3, 4].map((i) => answers(false, p)[i] === 'N/A'),
+    [false, false, false],
+  );
+  // A school the list hasn't got, or a friend who works there: the boxes are about you after all.
+  p.education[0].school = 'University of Nowhere';
+  p.job.referralSource = 'Employee referral';
+  const [school, name, , , who] = answers(true, p);
+  assert.deepEqual([school, name], ['Other', 'University of Nowhere']);
+  assert.notEqual(who, 'N/A');
+});
+
+test('DRW’s starred legal names, and the kind of job Headlands asks after', () => {
+  const legal = (part, required) =>
+    decide.page(
+      [desc({ question: `Legal ${part} (if different from preferred name)` }, { kind: 'textarea', required })],
+      student(),
+      { context: { today: TODAY, jobContext: true } },
+    )[0];
+  assert.deepEqual(
+    ['First Name', 'Last Name', 'Name'].map((n) => legal(n, true).text),
+    ['Ada', 'Lovelace', 'Ada Lovelace'],
+  );
+  assert.equal(legal('First Name', false).action, 'leave');
+  assert.ok(!legal('First Name', false).ai);
+  const kind = (pageTitle) =>
+    page([['Desired Employment', 'select', ['Full-time', 'Internship']]], student(), { pageTitle })[0];
+  assert.equal(kind('Quantitative Researcher – New Grad'), 'Full-time');
+  assert.equal(kind('Quantitative Trading Intern – Summer 2027'), 'Internship');
+  assert.equal(kind('Quantitative Researcher'), 'left');
+});

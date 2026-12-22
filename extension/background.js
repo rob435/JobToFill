@@ -158,9 +158,12 @@ function fillInProgress(sender) {
 /**
  * The child frames a turned-down injection says are gone: "Frame with ID 118 was removed." (the only one asked for),
  * "No frame with id 118 in tab with id 5." or Firefox's "Invalid frame IDs: [118, 120]" (nothing has run in the rest).
+ * Firefox says "Missing host permission for the tab" of frames none of which has a page to answer from any more (each
+ * just replaced by another); of the page itself, the first frame, it means what it says.
  */
 function goneFrames(err, frameIds) {
   const said = String((err && err.message) || err);
+  if (/^missing host permission/i.test(said) && !frameIds.includes(0)) return frameIds;
   const [, ids] = /(?:^|\b)(?:frame with id|no frame with id|invalid frame ids:) \[?([\d, ]+)/i.exec(said) || [];
   const named = (ids || '').match(/\d+/g) || [];
   return frameIds.filter((id) => id !== 0 && named.includes(String(id)));

@@ -2177,6 +2177,23 @@
           break;
       }
 
+      // Last, once every list has had its turn: the starred boxes about a case that isn't yours.
+      for (const [i, field] of only || leave.gone() ? [] : currentScan.fields.entries()) {
+        const na = field.el.isConnected && !JTF.fill.hasValue(field) && !state.userEdits.has(field.el);
+        const v = na ? spareAt(i, currentScan, profile, context) : null;
+        if (!v) continue;
+        const r = currentScan.results[i]?.type ? currentScan.results[i] : { type: 'na' };
+        const was = state.outcomes.get(field.el);
+        const res = await JTF.fill.apply(field, v, { history });
+        traceStep(field, r, v, res, 0, 'not yours');
+        if (res.status !== 'filled') continue;
+        if (was?.counted && was.state === 'unknown') report.unknown = Math.max(0, report.unknown - 1);
+        mark(field, r, { action: 'fill', value: v }, res, labelFor(field, r));
+        report.filled++;
+        keepIn([keepsake(field, v, r)]);
+        noteFilledHighlight(field.el);
+      }
+
       const checked = await recheck(written, { profile, settings, history, watcher });
       // What each field the rules filled holds now, read back once the page has had its say (see putInByUs).
       for (const f of filledNow) if (f.el.isConnected) state.leftBy.set(f.el, JTF.fill.currentValue(f));
@@ -3419,7 +3436,9 @@
           item.why = 'secret';
         } else {
           // The rules first: the profile's answer, written the way the page asks, or put in where the box is empty.
-          const v = type && def ? fieldValue(field, r, profile, context, payload) : null;
+          const v =
+            (type && def ? fieldValue(field, r, profile, context, payload) : null) ||
+            (empty ? spareAt(i, { fields, results }, profile, context) : null);
           const text = v && TEXT_LIKE.has(field.kind) ? nextWay(field, v, message, value, !!payload.fix) : '';
           if (!empty && text) {
             item.fix = 'rules';
@@ -3535,6 +3554,13 @@
     } catch (err) {
       return null;
     }
+  }
+
+  /** "N/A" for a starred box about a case that isn't yours (decide.spare), by what the list it hangs on holds now. */
+  function spareAt(i, { fields, results }, profile, context) {
+    const on = JTF.decide.conditionOn(results[i], i);
+    const before = fields[on] ? JTF.decide.beforeOf(fields[on].desc, JTF.fill.currentValue(fields[on])) : null;
+    return JTF.decide.spare(fields[i].desc, results[i], before, profile, context);
   }
 
   /** The next way of writing `v` that the page's message asks for and no fix has tried on this field yet. */

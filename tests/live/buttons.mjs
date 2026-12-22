@@ -4,7 +4,7 @@
 // answered, what the check put right and what it left, what the page still wants, and a full-page screenshot.
 //
 // Nothing is ever sent. JobToFill never submits; on top of that every request that leaves this machine and isn't a
-// read (GET, HEAD, OPTIONS) is aborted at the browser, and counted. The few reads some boards make as POSTs (Ashby's
+// read (GET, HEAD, OPTIONS) is aborted at the browser, and counted (an upload to a file store is answered there instead). The few reads some boards make as POSTs (Ashby's
 // GraphQL queries, Phenom's widgets) go through only when they carry none of the applicant's details. Presses of
 // buttons that read like Submit, form submissions and pages that look like a confirmation are flagged.
 //
@@ -87,6 +87,41 @@ function readPost(req) {
   return false;
 }
 
+/**
+ * What a file store answers an upload with, said here in its place: the file never leaves, and the page carries on as it
+ * would (Workable shows "Sorry, an unknown error occurred." in place of its form when its upload is refused). An upload to
+ * Amazon's S3, and Pinpoint's two steps (where to put it, then the file). Null for any other request.
+ */
+function storeAnswers(req, url) {
+  const headers = {
+    'access-control-allow-origin': req.headers().origin || '*',
+    'access-control-allow-credentials': 'true',
+    'access-control-expose-headers': 'ETag, Location',
+  };
+  if (/(^|\.)s3[.-][\w.-]*amazonaws\.com$/.test(url.hostname))
+    return { status: 204, headers: { ...headers, etag: '"stand-in"', location: `${url.origin}/stand-in` } };
+  if (!/\/active_storage\/direct_uploads$/.test(url.pathname)) return null;
+  let blob = {};
+  try {
+    blob = JSON.parse(req.postData() || '{}').blob || {};
+  } catch {
+    // Not the JSON it always is: an answer without the file's name does.
+  }
+  const direct = {
+    url: 'https://stand-in.s3.amazonaws.com/upload',
+    headers: { 'Content-Type': blob.content_type || '' },
+  };
+  const body = {
+    ...blob,
+    id: 1,
+    key: 'stand-in',
+    signed_id: 'stand-in',
+    attachable_sgid: 'stand-in',
+    direct_upload: direct,
+  };
+  return { status: 200, headers, contentType: 'application/json', body: JSON.stringify(body) };
+}
+
 /** Abort every request off this machine that isn't a read; `tally()` is the current run's record of them. */
 async function guard(context, tally) {
   await context.route('**/*', async (route) => {
@@ -110,6 +145,8 @@ async function guard(context, tally) {
       return route.continue().catch(() => {});
     }
     t.blocked.push(line + (personal(req) ? ' [applicant data]' : ''));
+    const answer = storeAnswers(req, url);
+    if (answer) return route.fulfill(answer).catch(() => {});
     return route.abort('blockedbyclient').catch(() => {});
   });
 }

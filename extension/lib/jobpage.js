@@ -57,6 +57,9 @@
   const JOB_HEADING_INTL =
     /(stellenbeschreibung|ihre aufgaben|deine aufgaben|aufgabengebiet|ihr profil|dein profil|das bringst du mit|das bringen sie mit|was (dich|sie) erwartet|anforderungen|qualifikationen|wir bieten|das bieten wir|was wir bieten|description (du|de) poste|descriptif du poste|vos missions|votre mission|missions? principales|le poste|profil recherché|votre profil|le profil|compétences (requises|recherchées)|qualifications requises|ce que nous offrons|nous vous offrons|pourquoi nous rejoindre|responsabilità|requisiti|descrizione (del ruolo|della posizione)|cosa offriamo|il tuo profilo|responsabilidades|requisitos|funciones|ofrecemos|tu perfil|functieomschrijving|wat ga je doen|wat vragen wij|wat bieden wij)/i;
   const isJobHeading = (t) => JOB_HEADING.test(t) || JOB_HEADING_INTL.test(t);
+  // An insight event's or spring week's page, a line of its own (G-Research's "Eligibility", "Event details").
+  const EVENT_HEADING =
+    /^\W*(eligibility( criteria| requirements)?|who (can|should) apply\??|am i eligible\??|(event|programme|program) (details|overview|outline|dates))\W*$/im;
   // Other headings a job advert's sections have (only used to find the advert's extent on a page).
   const SECTION_HEADING =
     /^(your (mission|tasks|team|day|future)|why (us|join|work)|about (us|the company|[\w&.' -]{2,40})$|who we are|our (offer|team|culture)|we offer|perks|tasks|ihre aufgaben|ihr profil|wir bieten|missions?|profil)/i;
@@ -448,6 +451,9 @@
       const stage = lower[2] === 'apply' ? 'application' : id && !lower[2] ? 'description' : 'unknown';
       return set('lever', parts[0], id, stage);
     }
+    // An employer's own form for a Lever job: careers.veeva.com/gv-form/?id={uuid}&lever-source=Trackr
+    if (qp.has('lever-source') && UUID_RE.test(qp.get('id') || ''))
+      return set('lever', companyFromHost(host), qp.get('id').toLowerCase(), 'application');
 
     // Ashby: jobs.ashbyhq.com/{org}/{uuid}[/application]; company sites with ?ashby_jid=
     if (host === 'jobs.ashbyhq.com') {
@@ -721,6 +727,14 @@
       const id = c >= 0 && /^\d+$/.test(parts[c + 1] || '') ? parts[c + 1] : qp.get('id');
       const stage = id ? (has('apply') ? 'application' : 'description') : 'unknown';
       return set('bamboohr', host.split('.')[0], id, stage);
+    }
+
+    // Dayforce: jobs.dayforcehcm.com[/{lang}]/{client}/{site}/jobs/{id}[/apply[/manualApplication]] (Corient)
+    if (host === 'jobs.dayforcehcm.com') {
+      const j = lower.indexOf('jobs');
+      const id = j >= 2 && /^\d+$/.test(parts[j + 1] || '') ? parts[j + 1] : null;
+      const stage = id ? (has('apply') ? 'application' : 'description') : 'unknown';
+      return set('dayforce', j >= 2 ? parts[j - 2] : null, id, stage);
     }
 
     // Jobvite: jobs.jobvite.com/{co}/job/{id}[/apply]
@@ -1048,6 +1062,7 @@
         if (a.stage === 'application') add(cut(/\/(apply|application|form|register|login)(\/.*)?$/i), 'the job page');
         break;
       case '50skills':
+      case 'dayforce':
         if (a.stage === 'application') add(cut(/\/apply(\/.*)?$/i), 'the job page');
         break;
       case 'teamtailor':
@@ -1229,7 +1244,7 @@
   // prettier-ignore
   const JOB_SECTIONS = [
     /responsibilit|what you('|’)?ll (do|be doing|work on)|what you will (do|work on)|your (role|impact|tasks|mission|day)|the role\b|role overview|about the (role|job|position|programme|program|internship|training contract|scheme)|job (description|summary|purpose)|key (duties|accountabilities)|duties|seats?\b|rotations?\b|ihre aufgaben|deine aufgaben|aufgaben|vos missions|missions?\b|le poste|descriptif du poste/i,
-    /requirements?|qualifications?|what (we('|’)?re|we are) looking for|what we look for|who you are|about you|your profile|skills (and|&) experience|experience (and|&) skills|essential|desirable|nice to have|ihr profil|dein profil|profil recherché|votre profil|compétences|you have\b|you('|’)?ll (need|bring)|you will (need|bring)/i,
+    /requirements?|qualifications?|what (we('|’)?re|we are) looking for|what we look for|who you are|about you|your profile|skills (and|&) experience|experience (and|&) skills|essential|desirable|nice to have|ihr profil|dein profil|profil recherché|votre profil|compétences|you have\b|you('|’)?ll (need|bring)|you will (need|bring)|\beligib(le|ility)\b/i,
     /benefits|what we offer|wir bieten|perks|salary|compensation|avantages|nous offrons|why join/i,
     /\b(apply|application|deadline|closing date|start date|duration|full[- ]time|part[- ]time|contract|internship|graduate|candidates?|bewerbung|candidature|stage)\b/i,
   ];
@@ -1273,7 +1288,7 @@
     const n = words(text);
     if (n < (strict ? 80 : 40)) return false;
     if (isLegalText(text)) return false;
-    if (isJobHeading(text)) return true;
+    if (isJobHeading(text) || EVENT_HEADING.test(text)) return true;
     if (strict) return false;
     const hits = (
       String(text).match(
@@ -1773,7 +1788,7 @@
     let best = null;
     let bestScore = 0;
     let seen = 0;
-    const walk = (node, depth) => {
+    const walk = (node, depth, parent) => {
       if (!node || typeof node !== 'object' || depth > 14 || ++seen > 30000) return;
       if (Array.isArray(node)) {
         for (const n of node.slice(0, 500)) walk(n, depth + 1);
@@ -1787,14 +1802,18 @@
           else if (TITLE_KEYS.test(k) && !title && v.length < 200) title = v;
         }
       }
-      if (desc.length >= 300) {
-        const score = Math.min(desc.length, 20000) + (title ? 5000 : 0);
+      // Dayforce keeps the text in a part of its own ({ jobTitle, jobPostingContent: { jobDescription } }), and beside it
+      // the board's "Job Applicant Privacy Notice", as long as any advert.
+      const of = title || !parent ? { node, title } : parent;
+      if (desc.length >= 300 && !/\b(privacy|cookies?|terms (of|and))\b/i.test(title)) {
+        const score = Math.min(desc.length, 20000) + (of.title ? 5000 : 0);
         if (score > bestScore) {
           bestScore = score;
-          best = { node, desc, title };
+          best = { node: of.node, desc, title: of.title };
         }
       }
-      for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v, depth + 1);
+      for (const v of Object.values(node))
+        if (v && typeof v === 'object') walk(v, depth + 1, title ? { node, title } : null);
     };
     walk(json, 0);
     if (!best) return null;
@@ -1808,7 +1827,13 @@
           if (item && typeof item === 'object')
             extras.push({ title: item.text || item.title, html: item.content || item.text || '' });
     }
-    const loc = node.location || node.locationName || node.jobLocation || node.city || node.PrimaryLocation;
+    const loc =
+      node.location ||
+      node.locationName ||
+      node.jobLocation ||
+      node.city ||
+      node.PrimaryLocation ||
+      ((node.postingLocations || [])[0] || {}).formattedAddress;
     return {
       title: htmlToText(best.title),
       description: joinParts([{ html: best.desc }, ...extras]),
@@ -1819,7 +1844,7 @@
             ? asText(loc.name || loc.city || loc.fullLocation || loc.label)
             : '',
       company: asText(node.companyName || node.company_name || node.company || node.hiringOrganization || ''),
-      id: node.id || node.jobId || node.reqId || node.requisitionId || node.Id || null,
+      id: node.id || node.jobId || node.jobPostingId || node.reqId || node.requisitionId || node.Id || null,
     };
   }
 
@@ -2047,10 +2072,10 @@
   /* --------------------------------------------------------- page headings */
 
   const GENERIC_TITLE =
-    /^(apply|application|apply now|apply for this (job|position|role)|job application|(candidate |application )?(form|questionnaire|survey)$|start your application|my information|personal (information|details)|sign in|log in|login|create (an )?account|already (have an account|registered)|new users? register|choose your sign ?in option|log ?in(to)? (to )?your account|returning (users?|candidates?)|careers?|jobs?|job search|search jobs|welcome|home|current vacancies|open positions|join us|thank you|are you still with us\??|work summary|job application form|candidate (home|experience)|review|submit|resume|cv|error\s*\d*\b|\d{3}\b|internal server error|access denied|forbidden|too many requests|just a moment|attention required|page not found|listings|search results|current openings|(\w+ )?candidate portal|(join )?(our |the [\w&'’ .-]{1,40} )?talent (community|network|pool)|sign up|your personal space|who we are|my (profile|account|applications?)|dashboard|create (a |your )?profile|register|your privacy|privacy (policy|notice|statement|settings|preferences|cent(er|re))|(your )?cookies?( (policy|settings|preferences|notice|consent|declaration|choices))?|(vacancy|job|role|position|opportunity) details|details|manage (cookies|consent|preferences)|we (use|value) (cookies|your privacy)|terms (of use|and conditions)|legal (notice|information)|disclaimer|imprint|impressum|datenschutz\w*|mentions légales|politique de confidentialité|view this (site|page) in|(choose|select|change) (your )?(language|country|region|location)|.{0,60}\bequal (employment )?opportunit(y|ies)\b.*|.{0,40}\bis an? (equal|e-verify)\b.*)\b/i;
+    /^(apply|application|manual application|apply now|apply for this (job|position|role)|job application|(candidate |application )?(form|questionnaire|survey)$|start your application|my information|personal (information|details)|sign in|log in|login|create (an )?account|already (have an account|registered)|new users? register|choose your sign ?in option|log ?in(to)? (to )?your account|returning (users?|candidates?)|careers?|jobs?|job search|search jobs|welcome|home|current vacancies|open positions|join us|thank you|are you still with us\??|work summary|job application form|candidate (home|experience)|review|submit|resume|cv|error\s*\d*\b|\d{3}\b|internal server error|access denied|forbidden|too many requests|just a moment|attention required|page not found|listings|search results|current openings|(\w+ )?candidate portal|(join )?(our |the [\w&'’ .-]{1,40} )?talent (community|network|pool)|sign up|your personal space|who we are|my (profile|account|applications?)|dashboard|create (a |your )?profile|register|your privacy|privacy (policy|notice|statement|settings|preferences|cent(er|re))|(your )?cookies?( (policy|settings|preferences|notice|consent|declaration|choices))?|(vacancy|job|role|position|opportunity) details|details|manage (cookies|consent|preferences)|we (use|value) (cookies|your privacy)|terms (of use|and conditions)|legal (notice|information)|disclaimer|imprint|impressum|datenschutz\w*|mentions légales|politique de confidentialité|view this (site|page) in|(choose|select|change) (your )?(language|country|region|location)|.{0,60}\bequal (employment )?opportunit(y|ies)\b.*|.{0,40}\bis an? (equal|e-verify)\b.*)\b/i;
   const notGeneric = (t) => !GENERIC_TITLE.test(t);
   const SITE_PIECE =
-    /^(workday|careers?|jobs?|job board|lever|greenhouse|ashby|smartrecruiters|workable|icims|taleo|avature|eightfold|oracle|apply|application|home|(job|vacancy|role|position) details?|job description|careers? (site|page|portal)|kernel ats|d[ée]tails? (du poste|de l['’]offre)|candidate experience( page)?)$/i;
+    /^(workday|dayforce( jobs)?|careers?|jobs?|job board|lever|greenhouse|ashby|smartrecruiters|workable|icims|taleo|avature|eightfold|oracle|apply|application|home|(job|vacancy|role|position) details?|job description|careers? (site|page|portal)|kernel ats|d[ée]tails? (du poste|de l['’]offre)|candidate experience( page)?)$/i;
 
   const NOT_A_FIRM =
     /^((jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|spring|summer|autumn|fall|winter)\s+(19|20)\d\d|(19|20)\d\d(\s*[-/]\s*(19|20)?\d\d)?(\s+(start|intake|entry|cohort))?|\d+\s*[- ]?\s*(weeks?|months?|years?)|full[- ]time|part[- ]time|permanent|temporary|internships?|graduates?)$/i;
@@ -2060,7 +2085,7 @@
 
   function cleanCompany(s) {
     if (
-      /^\s*(false|true|null|undefined|none|n\/a|company( name| logo)?|your company|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|greenhouse|lever|workday|ashby|smartrecruiters|workable|icims|taleo|successfactors|oracle|avature|eightfold|phenom|jobvite|recruitee|personio|teamtailor|bamboohr|pinpoint|breezy|allhires|candidats|ambertrack|vacancy filler|apply4law|oleeo|cezanne|eploy|tribepad|hireful|jobtrain|networx|webitrent|hibob|zoho recruit|50skills|kernel( ats)?|pageup( people)?|pageuppeople|general data protection regulation( \(gdpr\))?|gdpr|cloudflare|privacy( policy| notice)?|cookies?( policy)?)\s*$/i.test(
+      /^\s*(false|true|null|undefined|none|n\/a|company( name| logo)?|your company|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|greenhouse|lever|workday|ashby|smartrecruiters|workable|icims|taleo|successfactors|oracle|avature|eightfold|phenom|jobvite|recruitee|personio|teamtailor|bamboohr|dayforce( jobs)?|fillout|typeform|jotform|tally|airtable|hubspot|google forms|microsoft forms|pinpoint|breezy|allhires|candidats|ambertrack|vacancy filler|apply4law|oleeo|cezanne|eploy|tribepad|hireful|jobtrain|networx|webitrent|hibob|zoho recruit|50skills|kernel( ats)?|pageup( people)?|pageuppeople|general data protection regulation( \(gdpr\))?|gdpr|cloudflare|privacy( policy| notice)?|cookies?( policy)?)\s*$/i.test(
         String(s || ''),
       )
     )
@@ -2133,6 +2158,9 @@
       .trim();
     return s.length <= 4 && !/\s/.test(s) ? s.toUpperCase() : s.replace(/(^|\s)\p{Ll}/gu, (c) => c.toUpperCase());
   }
+
+  /** The employer as a board's address names it. Dayforce's is a code of its own ("stonefleming" for Corient). */
+  const slugFirm = (a) => (a.company && a.name !== 'dayforce' ? slugTitle(a.company) : '');
 
   /** Title and company from document.title patterns, cross-checked with the page's headings. */
   function titleParts(docTitle, headings) {
@@ -2330,12 +2358,7 @@
     if (!posting.company) {
       const og = cleanCompany(metaContent(doc, ['og:site_name', 'application-name']));
       const texts = [doc.title, og, heads.join(' '), posting.description.slice(0, 3000)];
-      posting.company =
-        (a.company && companyInText(a.company, texts)) ||
-        parts.company ||
-        og ||
-        (a.company ? slugTitle(a.company) : '') ||
-        '';
+      posting.company = (a.company && companyInText(a.company, texts)) || parts.company || og || slugFirm(a) || '';
     }
     if (!posting.location) {
       for (const rule of DOM_RULES)
@@ -2871,7 +2894,7 @@
       named.find((c) => slugKey && (compact(c).includes(slugKey) || slugKey.includes(compact(c)))) ||
       spelled ||
       named[0] ||
-      (a.company ? slugTitle(a.company) : '') ||
+      slugFirm(a) ||
       headingFirm(context.title, shown) ||
       '';
     context.location = placeWithoutCompany(
@@ -4908,12 +4931,12 @@
         : best.cmp.reasons;
     return withHint({ posting: best.posting, verdict: best.verdict, reasons, source: best.c.url, tried });
 
-    /** The Trackr hint goes with the answer; it also names the company when the posting only guessed it. */
+    /** The Trackr hint goes with the answer; it also names the company when the posting doesn't, or only guessed. */
     function withHint(out) {
       if (!hint) return out;
       if (
         out.posting &&
-        out.posting.companyGuessed &&
+        (out.posting.companyGuessed || !out.posting.company) &&
         hint.company &&
         companyMatch(out.posting.company, hint.company) !== true
       )

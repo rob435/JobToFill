@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Global Macro Internship 2027 – Capula Investment Management – Application</title></head>
+  <body>
+    <main>
+      <h1>Global Macro Internship 2027</h1>
+      <!-- Capula's form on Workable: starred boxes about cases that aren't yours, which the page won't be sent without. -->
+      <form id="form">
+        <p><label for="first"><strong>*</strong> First name</label><input id="first" name="firstname" required /></p>
+        <p><label for="email"><strong>*</strong> Email</label><input id="email" name="email" type="email" required /></p>
+        <p><label for="school"><strong>*</strong> What school are you currently attending?</label>
+          <select id="school" name="school" required><option value="">Select</option><option>University of Cambridge</option><option>University of Oxford</option><option>Other</option></select></p>
+        <p><label for="other"><strong>*</strong> If you have selected 'Other' from the options in the question above, please enter your school below</label><input id="other" name="CA_29007" required /></p>
+        <fieldset><legend><strong>*</strong> Have you previously worked for Capula?</legend>
+          <label><input type="radio" name="before" value="yes" required /> Yes</label><label><input type="radio" name="before" value="no" /> No</label></fieldset>
+        <p><label for="details"><strong>*</strong> If yes, please give details</label><textarea id="details" name="QA_1" required></textarea></p>
+        <p><label for="more">If yes, which team?</label><input id="more" name="QA_2" /></p>
+        <p><label for="referred"><strong>*</strong> If you were referred by a Capula employee, please give their name below</label><textarea id="referred" name="QA_11628459" required></textarea></p>
+        <p><label for="heard"><strong>*</strong> How did you hear about this vacancy?</label><input id="heard" name="QA_3" required /></p>
+        <button>Submit application</button>
+      </form>
+    </main>
+    <script>document.querySelector('#form').addEventListener('submit', (e) => { e.preventDefault(); window.sent = true; });</script>
+  </body>
+</html>

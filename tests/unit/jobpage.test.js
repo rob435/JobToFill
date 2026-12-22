@@ -2750,6 +2750,50 @@ test('an application step’s own text is no job: Dayforce’s privacy notice; t
   assert.deepEqual([r.verdict, r.reasons[1]], ['likely', 'the job’s own page didn’t confirm it']);
 });
 
+test('Dayforce’s application step on its own: the job’s page is asked, and its advert read from the page’s data', async () => {
+  const JOB = 'https://jobs.dayforcehcm.com/en-US/stonefleming/CANDIDATEPORTAL/jobs/911';
+  const APPLY = `${JOB}/apply/manualApplication?applicationSource=Manual`;
+  assert.deepEqual(jp.ats(APPLY), { name: 'dayforce', company: 'stonefleming', jobId: '911', stage: 'application' });
+  // Opened straight from Trackr: no job page in the tab before it, and a step that calls itself "Manual Application".
+  const step = '<title>Manual Application | Dayforce Jobs</title><h1>Manual Application</h1><form><input></form>';
+  const ctx = jp.applicationContext(parseHTML(`<!doctype html><html><body>${step}</body></html>`).document, APPLY);
+  assert.deepEqual([ctx.title, ctx.company], ['', '']);
+  const routes = { [`${JOB}?applicationSource=Manual`]: html('dayforce-data.html') };
+  const found = await jp.find(ctx, { fetch: mockFetch(routes) });
+  assert.deepEqual(
+    [found.verdict, found.posting.title, found.posting.location],
+    ['same', '2027 Corient UK Wealth Management Summer Intern Programme', 'London, UK'],
+  );
+  assert.match(found.posting.description, /Support Wealth Advisors/);
+  assert.doesNotMatch(found.posting.description, /privacy notice/i);
+  assert.notEqual(found.posting.company, 'Stonefleming');
+});
+
+test('an insight week told and applied for in one form (G-Research on HubSpot): the page’s own words, no question', async () => {
+  const URL_ = 'https://share-eu1.hsforms.com/1zMPdeUlqRmmsRkIiUE4NjA2b8apt';
+  const ctx = jp.applicationContext(doc('hubspot-event.html'), URL_);
+  assert.equal(ctx.title, 'Spring into Quant Finance 2027');
+  assert.match(ctx.posting.description, /interactive workshops[\s\S]+Eligibility[\s\S]+graduate in 2028/);
+  assert.doesNotMatch(ctx.posting.description, /First Name|Expected Graduation Date/);
+  const found = await jp.find(ctx, { fetch: mockFetch({}) });
+  assert.deepEqual([found.verdict, found.source], ['likely', URL_]);
+  assert.equal(jp.completeness(found.posting.description), 'thin');
+});
+
+test('an employer’s own form for a Lever job: Lever is asked for the job (Veeva)', () => {
+  const FORM = 'https://careers.veeva.com/gv-form/?id=ae310551-4c21-4c6e-aec5-05da7e29c0e0&lever-source=Trackr';
+  assert.deepEqual(jp.ats(FORM), {
+    name: 'lever',
+    company: 'veeva',
+    jobId: 'ae310551-4c21-4c6e-aec5-05da7e29c0e0',
+    stage: 'application',
+  });
+  assert.equal(
+    jp.apiRequests(FORM)[0].url,
+    'https://api.lever.co/v0/postings/veeva/ae310551-4c21-4c6e-aec5-05da7e29c0e0',
+  );
+});
+
 test('Cornerstone OnDemand (Eurazeo): the tenant names the firm, the requisition the job, and its application step', () => {
   const JOB = 'https://eurazeo.csod.com/ux/ats/careersite/1/home/requisition/202?c=eurazeo';
   const APPLY =

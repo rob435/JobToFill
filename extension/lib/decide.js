@@ -169,6 +169,7 @@
         fieldSignup: r.signup,
         hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,
+        required: !!desc.required,
         answer: r.answer,
         question: r.focus || U.normalize(M().questionText(desc)),
         // All of it, past the length shown: StepStone's criteria end "…graduating from December 2026 through June 2027".
@@ -384,6 +385,23 @@
 
   /** The field a follow-up's condition is on: the list the plan says it follows, else the field before it. */
   const conditionOn = (r, i) => (r && r.follows != null ? r.follows : i - 1);
+
+  /**
+   * What a starred box about a case that isn't yours takes, as anyone would type it: "N/A". Capula's "If you have selected
+   * 'Other' from the options in the question above, please enter your school below" after a list that had your school, and
+   * its "If you were referred by a Capula employee, please give their name below" when you heard elsewhere; a "If yes,
+   * please give details" after a No. Null where it may apply, or where the page doesn't insist. `before`: as
+   * conditionFails() takes it.
+   */
+  function spare(desc, r, before, profile, context) {
+    if (!desc.required || !['text', 'textarea'].includes(desc.kind)) return null;
+    if (desc.inputType && !/^(text|textarea)$/.test(desc.inputType)) return null;
+    if (desc.maxLength > 0 && desc.maxLength < 3) return null;
+    const unreferred =
+      !!r && r.type === 'job.referrer' && F().leftEmpty(r.type, profile || {}, contextOf(desc, r, context));
+    if (!unreferred && (before == null || !conditionFails(desc, r, before))) return null;
+    return F().val('N/A', { otherwise: true, canonical: null });
+  }
 
   /** Does `allow` (settings.aiSensitive) let the AI answer a field of this type the rules left empty? */
   const allows = (allow, type) =>
@@ -645,11 +663,13 @@
           else Object.assign(entry, seen);
         }
       }
+      const on = conditionOn(r, i);
+      const before = on >= 0 && out[on] ? beforeOf(descs[on], out[on].text) : null;
+      const na = !['fill', 'upload'].includes(entry.action) && spare(desc, r, before, profile, ctx);
+      if (na) Object.assign(entry, { action: 'fill', text: na.text });
       // What a fill leaves empty goes to the AI, when it may.
       if (!['fill', 'upload'].includes(entry.action)) {
         const prev = i > 0 && results[i - 1] ? results[i - 1].type : null;
-        const on = conditionOn(r, i);
-        const before = on >= 0 && out[on] ? beforeOf(descs[on], out[on].text) : null;
         const tried = outcome(r, d, entry.action === 'nomatch' ? { status: 'nomatch' } : null);
         const ai = forAi(desc, r, profile, ctx, prev, before, opts.allow, tried);
         const last = descs[i - 1];
@@ -676,6 +696,7 @@
     field,
     picks,
     preview,
+    spare,
     forAi,
     aiItem,
     humanOnly,

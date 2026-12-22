@@ -305,3 +305,21 @@ test('saved screening facts drive both preview and fill, with no guess for an om
     await h.setProfile({ personal: original.personal, contact: original.contact, job: original.job });
   }
 });
+
+test('starred boxes about a case that isn’t yours take “N/A”: Capula’s “If you have selected ‘Other’…”', async () => {
+  const original = await h.profile();
+  await h.setProfile({ ...PROFILE, compliance: { ...PROFILE.compliance, previouslyEmployed: 'No' } });
+  try {
+    const page = await h.open('not-yours.html');
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined);
+    assert.equal(await value(page, '#school'), 'University of Cambridge');
+    for (const box of ['#other', '#details', '#referred']) assert.equal(await value(page, box), 'N/A', box);
+    assert.equal(await value(page, '#more'), '', 'a box the page doesn’t insist on is left alone');
+    assert.equal(await value(page, '#heard'), 'LinkedIn');
+    assert.equal(r.emptyRequiredCount, 0);
+    await page.close();
+  } finally {
+    await h.setProfile(original);
+  }
+});
