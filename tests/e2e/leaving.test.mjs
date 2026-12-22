@@ -58,7 +58,8 @@ test('a page left in the middle of its fill doesn’t hold up the next page’s'
   await until(ended, 'next', undefined, 10000).catch(() => {});
   assert.deepEqual(await ended('next'), { filled: 3, error: '' });
   assert.equal(await value(page, '#first'), 'Ada');
-  // The fill of the page that was left is over too, and says why.
+  // The fill of the page that was left is over too, and says why (once it has made sure no upload sent the page away).
+  await until(ended, 'left', undefined, 5000).catch(() => {});
   assert.match(((await ended('left')) || {}).error || '', /^The page changed/);
   await page.close();
 });

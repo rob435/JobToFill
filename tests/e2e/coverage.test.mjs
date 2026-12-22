@@ -21,6 +21,11 @@ const NOT_FIELDS = {
   'smart-checkout.html': { q: 'the shop’s own search' },
   'jobs-list.html': { query: 'the job list’s own search' },
   'janestreet.html': { 'timeline-details': 'greyed out until the recruiting timelines question is a Yes' },
+  'kept-answers.html': {
+    ethnicity: 'greyed out: answered in an earlier application, and kept by the site',
+    disability: 'greyed out, as the ethnicity above',
+    veteran: 'greyed out, as the ethnicity above',
+  },
   'pagemap.html': { trap: 'a honeypot, kept from screen readers: “Leave this empty”' },
 };
 // controls.html is made of such controls: tests/e2e/controls.test.mjs says what each one is.
