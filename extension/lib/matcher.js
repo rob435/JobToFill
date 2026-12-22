@@ -51,7 +51,7 @@
     /\b(degree|universit\w*|higher education|occupation|earner|aged? 14|government|official|politically|employed|work(s|ing)? (at|for)|carer|caring|free school meals)\b/;
   const TEXT_KINDS = new Set(['text', 'textarea']);
   const NEVER_YES_NO =
-    /^(name\.|edu\.(school|degree|field|gpa|classification|location|country)|exp\.(company|title|location|country)|address\.|location$|email$|phone|links\.|nationality$|pronouns$|account\.|job\.current(Company|Title)$)/;
+    /^(name\.(?!hasPreferred)|edu\.(school|degree|field|gpa|classification|location|country)|exp\.(company|title|location|country)|address\.|location$|email$|phone|links\.|nationality$|pronouns$|account\.|job\.current(Company|Title)$)/;
   // "Are you related to anyone working here? If yes, list their name": a yes/no question, whatever the box.
   // "Could you please provide your degree classification?" is a request, not a yes/no question.
   const YES_NO_QUESTION =
@@ -125,14 +125,18 @@
       all.some((t) => NOTE_LINE.test(norm(t)) || INSTRUCTION.test(norm(t)));
     if (all.length < 2 || (raw.split(/\s+/).length < 20 && !hasAskAndNote)) return '';
     // An instruction or "Please note…" disclaimer after the question is not what it asks.
-    const said = all.filter((t) => !INSTRUCTION.test(norm(t)) && !NOTE_LINE.test(norm(t)));
+    // Nor Squarepoint's "(Optional Question)" at its end.
+    const said = all.filter((t) => !INSTRUCTION.test(norm(t)) && !NOTE_LINE.test(norm(t)) && !bracketed(t.trim()));
     const sentences = said.length ? said : all;
     // A statement to agree to that ends it is what it asks ("…What do we mean by disability? The Equality Act 2010
     // describes… I have read and understood").
     const end = norm(sentences[sentences.length - 1]);
     if (ACK_LINE.test(end)) return end;
     const asks = sentences.filter((t) => /\?\s*\*?$/.test(t.trim()));
-    return norm(asks.length ? asks[asks.length - 1] : sentences[sentences.length - 1]);
+    // Pinterest's "Please select your country of residence from the list below. Pinterest typically requires…": with no
+    // question mark, the sentence that asks for something, not the last one explaining it.
+    const told = asks.length ? asks : sentences.filter((t) => ASKED_FOR.test(norm(t)));
+    return norm((told.length ? told : sentences).at(-1));
   }
 
   // What to do with a list, not what it asks: "If yours is not listed, select other", "Select all that apply". Nor
@@ -151,6 +155,7 @@
   // "Please confirm whether…", "Tell us about a time…".
   const INDIRECT_ASK =
     /\b(need|like|want|wish) to know (if|whether|your|the|what|which|how)\b|^(please )?(confirm|indicate|tell us|let us know|state|specify|select|choose|provide|enter|describe|explain|outline|list|give|answer)\b/;
+  const ASKED_FOR = /^(please )?(indicate|tell us|let us know|state|specify|select|choose|provide|enter)\b/;
   const WH_ASK = /^(what|which|when|where|who|whom|whose|how|why)\b/;
   // A follow-up on the answer, after the question on its line: "If yes, please give details."
   const CONDITIONAL =
@@ -480,20 +485,31 @@
       // And the place you studied (Capgemini's "Which university did you attend or are currently attending for your
       // undergraduate degree?").
       const nameAsked = /^(which|what) (university|school|college|institution)\b/.test(hitText);
+      // And where you heard (Mountain Warehouse's "How did you hear about our Year in Industry placement opportunity? If
+      // you saw the vacancy advertised through your university, please specify…"), when that is all it asks.
+      const sourceAsked =
+        rule.type === 'job.referralSource' &&
+        /^(how|where) did you (first )?(hear|find|learn)\b/.test(hitText) &&
+        !/\b(why|what (interests?|attract\w*|makes?|motivat\w*|do you))\b/.test(hitText);
       // And Lever Zoox's "What is your preferred first name and last name? If your legal ... you do not need to respond."
-      const askWords = (rule.type === 'name.preferred' && hitFocus ? hitFocus : hitText).split(' ').length;
+      // Akuna's "What is your legal first name? (Please also ensure that you input…)", and its "Do you have a preferred
+      // name, other than the name indicated above? If yes, please indicate that name below.".
+      const askWords = (/^name\./.test(rule.type) && hitFocus ? hitFocus : hitText)
+        .replace(rule.type === 'name.preferred' ? / if (yes|so) .*$/ : '', '')
+        .split(' ').length;
       if (
         desc.kind === 'textarea' &&
         SHORT_VALUE.test(rule.type) &&
         askWords > 12 &&
         !gradeAsked &&
         !linkAsked &&
-        !nameAsked
+        !nameAsked &&
+        !sourceAsked
       )
         continue;
       // "Inizio offers a full suite of services… have you interviewed with another agency? If so, provide agency
       // name" is never your name, whatever the box.
-      if (/^name\./.test(rule.type) && askWords > 14) continue;
+      if (/^name\.(?!pronunciation)/.test(rule.type) && askWords > 14) continue;
       // "…please outline your current right to work status, visa type and expiry date" wants more than "No".
       if (desc.kind === 'textarea' && YES_NO_TYPES.test(rule.type) && EXPLAIN.test(hitText)) continue;
       const linkBox = LINK_TYPE.test(rule.type) && !desc.options && LINK_KINDS.includes(desc.kind);

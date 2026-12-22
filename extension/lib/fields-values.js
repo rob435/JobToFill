@@ -236,7 +236,7 @@
     )
       return null;
     if (
-      !/\bavailab|\bstart|\bready\b|\bcommence|\bjoin|\bsuit(s|able)?\b|\bconvenient\b|\bwork for (me|you)\b|\bable to work\b|\bfree to\b/.test(
+      !/\bavailab|\bstart|\bready\b|\bcommence|\bjoin|\bsuit(s|able)?\b|\bconvenient\b|\bwork for (me|you)\b|\bable to (work|commit)\b|\bfree to\b/.test(
         q,
       )
     )
@@ -279,13 +279,15 @@
     const head = q.slice(0, year.index + 4);
     const range = q.match(/\bfrom (.+?) (?:to|until|till|through) /);
     const phrase = range
-      ? range[1] + ' ' + year[0]
-      : head.replace(/^.*?\b(from|on|by|in|for|around|before|as of)\b /, '');
+      ? range[1].replace(year[0], '') + ' ' + year[0]
+      : head.replace(/^.*?\b(from|on|by|in|for|around|before|as of|over|during|between)\b /, '');
     const span = JTF.matcher.optionSpan(
       phrase.replace(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/g, ''),
     );
     if (!span) return null;
-    let ok = at <= (range ? span[0] : span[1]);
+    // CFC's "…commit to 9 weeks over June - August 2027?": early enough to fit them in.
+    const weeks = !range && span[1] > span[0] && q.match(/\b(\d{1,2}) weeks?\b/);
+    let ok = at <= (range ? span[0] : span[1] - (weeks ? Math.floor(+weeks[1] / 4.35) : 0));
     const dm = phrase.match(DAY_MONTH);
     if (ok && dm && start.day && span[0] === span[1] && at === span[0]) ok = start.day <= +(dm[1] || dm[4]);
     return val(ok ? 'Yes' : 'No');

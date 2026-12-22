@@ -31,6 +31,15 @@
   const or3 = (list) => (list.includes(true) ? true : list.includes(null) ? null : false);
   const and3 = (a, b) => (a === false || b === false ? false : a === true && b === true ? true : null);
 
+  /** Does a question name this employer ("Lidl GB" in "Are you currently directly employed by Lidl?")? */
+  function employerNamed(company, question) {
+    const name = U.normalize(String(company).replace(/\([^)]*\)/g, ' '))
+      .replace(/\b(ltd|limited|plc|llp|llc|inc|gmbh|group|holdings|uk|gb)\b/g, ' ')
+      .replace(/ +/g, ' ')
+      .trim();
+    return name.length > 2 && ` ${question} `.includes(` ${name} `);
+  }
+
   /** What sanctions statements are judged by: your nationalities, where you live (and its region), relocation. */
   function sanctionFacts(p) {
     const nations = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
@@ -159,14 +168,24 @@
       label: 'Worked here before',
       path: 'compliance.previouslyEmployed',
       get(p, ctx) {
+        const q = ctx.question || '';
         const v = val(p.compliance.previouslyEmployed);
+        // Your work history settles it: Lidl among your jobs is a Yes to "Have you ever worked for Lidl?", whatever you
+        // said of other employers, and no job at all now a No to "Are you an internal applicant?".
+        const current =
+          /^(do|are) you (currently |presently )?(directly )?(work|working|employed)\b|^are you (a |an )?(current|existing|internal)\b|^i am a current\b/.test(
+            q,
+          );
+        const jobs = (p.experience || []).filter((e) => e && !U.isBlank(e.company));
+        const here = jobs.filter((e) => employerNamed(e.company, q));
+        if (here.length && current) return val(here.some((e) => e.current) ? 'Yes' : 'No');
+        if (here.length && /\b(worked|employed|(employee|intern|contractor) (of|at|with|for))\b/.test(q))
+          return val('Yes');
+        if (!v && current && jobs.length && !jobs.some((e) => e.current)) return val('No');
         // FDM's "Do you currently work for us?": someone who worked here before may not now, so only a No answers it.
         // Nor does a Yes say you are re-joining after a career break, were made redundant there or took part in one
         // of its programmes (Lloyds).
-        const now =
-          /^(do|are) you (currently |presently )?(work|working|employed)\b|^i am a current (employee|staff member|worker|contractor)\b|^are you re ?joining\b|\bmade redundant by\b|\b(taken part|participated) in\b/.test(
-            ctx.question || '',
-          );
+        const now = current || /^are you re ?joining\b|\bmade redundant by\b|\b(taken part|participated) in\b/.test(q);
         return v && now && v.canonical !== 'no' ? null : v;
       },
     },
@@ -193,7 +212,7 @@
         // "You, any member of your household, or any business partner…": a statement about you and them.
         const self =
           !family ||
-          (/^you\b|\b(you or|you and|yourself|are you (a|an|currently|now|ever|or)|have you (ever )?(been|held|worked)|were you)\b/.test(
+          (/^you\b|\b(you or|you and|yourself|are you (a|an|currently|now|ever|or)\b(?! (immediate |close )?(family|relative))|have you (ever )?(been|held|worked)|were you)\b/.test(
             q,
           ) &&
             !/\bare you related\b/.test(q));

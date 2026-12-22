@@ -44,10 +44,11 @@ function student() {
   p.languages = 'English, Spanish';
   Object.assign(p.job, {
     ...{ authorized: 'Yes', sponsorship: 'No', startDate: '2027-06-28', locations: 'London, New York' },
-    ...{ noticePeriod: 'None', nonCompete: 'No', yearsExperience: '1', relocate: 'Yes' },
+    ...{ noticePeriod: 'None', nonCompete: 'No', yearsExperience: '1', relocate: 'Yes', onsite: 'Yes' },
   });
   Object.assign(p.eeo, { gender: 'Male', race: 'White – British' });
-  for (const k of ['criminal', 'previouslyEmployed', 'relativesAtCompany']) p.compliance[k] = 'No';
+  for (const k of ['criminal', 'previouslyEmployed', 'relatives', 'governmentOfficial', 'familyGovernmentOfficial'])
+    p.compliance[k] = 'No';
   return p;
 }
 
@@ -384,6 +385,304 @@ test('Trackr’s forms: where you are in your studies answers what they ask abou
         'No',
       ],
       ['Is your cumulative undergraduate GPA at or above a 3.5?', 'combobox', null, 'Yes'],
+    ],
+    p,
+  );
+});
+
+test('Trackr’s forms: the right to live there for good, a student visa, another nationality', () => {
+  const permanent = 'By the time this role commences, will you have the right to live and work permanently in the UK?';
+  const visa = 'Do you currently hold a student visa which will allow you to work in the country you are applying for?';
+  const expires =
+    'If you have a current work authorization/status, when does it expire? (Please enter N/A if you do not require work authorization.)';
+  const another = 'Are you, or have you ever been, a Citizen or National of any country besides the UK?';
+  const example =
+    'Will you now or in the future require sponsorship for employment visa status (e.g., H-1B, E-3, TN visa status)?';
+  const residency = 'Do you have Permanent Residency in the United Kingdom?';
+  check([
+    ['Do you have the right to live and work in the UK?', 'combobox', null, 'Yes'], // Actica
+    [permanent, 'radio', YN, 'Yes'], // Volcore
+    [residency, 'radio', YN, 'Yes'], // Armstrong Watson
+    [visa, 'select', ['Select an option', 'Yes', 'No', 'N/A'], 'N/A'], // Squarepoint
+    [expires, 'text', null, 'N/A'], // Akuna
+    [another, 'radio', YN, 'left'], // Actica: a nationality you used to have isn't in your profile
+    [example, 'combobox', null, 'No'], // William Blair, London: the H-1B is only its example
+  ]);
+  // The same H-1B on a job in the US is no example.
+  assert.equal(answer(example, 'radio', YN, {}, student(), { jobLocation: 'Chicago, IL' }), 'Yes');
+
+  // On a visa: the right to work now, and nothing in the profile that says for how long.
+  const visaHolder = student();
+  visaHolder.personal.nationality = 'Indian';
+  check(
+    [
+      ['Do you have the right to live and work in the UK?', 'combobox', null, 'Yes'],
+      [permanent, 'radio', YN, 'AI'],
+      [residency, 'radio', YN, 'AI'],
+      [visa, 'select', ['Select an option', 'Yes', 'No', 'N/A'], 'AI'],
+      [another, 'radio', YN, 'Yes'],
+    ],
+    visaHolder,
+  );
+  Object.assign(visaHolder.job, { authorized: 'No', sponsorship: 'Yes', workCountries: 'India' });
+  check(
+    [
+      [permanent, 'radio', YN, 'No'],
+      [residency, 'radio', YN, 'No'],
+    ],
+    visaHolder,
+  );
+});
+
+test('Trackr’s forms: working there now, people you know there and who referred you', () => {
+  const lidl = 'Are you currently directly employed by Lidl?';
+  const internal = 'Are you an internal applicant?';
+  check([
+    [lidl, 'combobox', null, 'No'],
+    [internal, 'radio', YN, 'No'], // Armstrong Watson
+    ['Are you a current OCU Group Employee?', 'radio', YN, 'No'],
+    ['Do you know anybody who works for SMBC?', 'text', null, 'No'],
+    [
+      'Were you referred to this role by a current Tower Research Capital employee? If so, please provide their name.',
+      'text',
+      null,
+      'No',
+    ],
+    [
+      'Are you or have you been entrusted with a position or function in any government, international organization (such as the UN or World Bank), or state-controlled or state-owned bank, brokerage firm, or other enterprise?',
+      'combobox',
+      null,
+      'No',
+    ], // Tower
+    [
+      'Are you an immediate family member of someone holding such a position? An Immediate family member is a parent, sibling, spouse or domestic partner, child, or in-law.',
+      'combobox',
+      null,
+      'No',
+    ],
+    ['Who is your current or previous employer?', 'text', null, 'Finch & Partners'], // Stripe
+    ['What is your current or previous job title?', 'text', null, 'Summer Analyst'],
+  ]);
+  const found = student();
+  found.job.referralSource = 'Trackr';
+  check(
+    [
+      [
+        'Did a current Lidl employee refer you to this vacancy? If so, please provide their full name.',
+        'text',
+        null,
+        'No',
+      ],
+      // Nobody told you about Akuna: nothing to give.
+      ['If you heard about Akuna through an Akuna employee, please list their name', 'text', null, 'left'],
+      ['If referred by a StepStone employee, please list their full name below.', 'text', null, 'left'],
+      [
+        'How did you hear about our Year in Industry placement opportunity? If you saw the vacancy advertised through your university, please specify the university name and where you saw the advert (e.g. careers portal, university email, placement team or careers fair).',
+        'textarea',
+        null,
+        'Trackr',
+      ], // Mountain Warehouse
+      [
+        'How did you hear about us, and why do you want to spend your summer working with our team here?',
+        'textarea',
+        null,
+        'AI',
+      ],
+    ],
+    found,
+  );
+  // Your work history comes before what you said of employers in general.
+  const there = student();
+  there.experience.push({
+    company: 'Lidl GB',
+    title: 'Customer Assistant',
+    startDate: '2023-09',
+    endDate: '',
+    current: true,
+  });
+  check(
+    [
+      [lidl, 'combobox', null, 'Yes'],
+      ['Have you ever worked for Lidl?', 'radio', YN, 'Yes'],
+      ['Have you ever worked for Aldi?', 'radio', YN, 'No'],
+      ['Are you currently directly employed by Aldi?', 'combobox', null, 'No'],
+    ],
+    there,
+  );
+  // …and with nothing said of employers, no job now is a No, a job somewhere is for you to say.
+  there.compliance.previouslyEmployed = '';
+  assert.equal(answer(internal, 'radio', YN, {}, there), 'AI');
+  there.experience.pop();
+  assert.equal(answer(internal, 'radio', YN, {}, there), 'No');
+});
+
+test('Trackr’s forms: dates, how long an internship lasts and what comes after it', () => {
+  const whole =
+    'Are you available for the full duration of the internship programme, from Monday 28 June to Friday 20 August 2027?';
+  const nine =
+    'Are you able to commit to 9 weeks over June - August 2027? (You will get pro rata annual leave for time off)';
+  const blair =
+    'The internship is a 9 week placement running from 21 June to 20 August 2027 . Can you confirm that you are available to work on a full-time basis for the duration of the internship with no other obligations (e.g. academic or professional)?';
+  const year = 'Will you be available to work full-time from 1 July 2027 to 1 July 2028?';
+  const after = 'Will you be available for a full-time role immediately post-internship?';
+  check([
+    [whole, 'radio', ['YES', 'NO'], 'YES'], // Control Risks
+    [nine, 'radio', YN, 'Yes'], // CFC
+    [blair, 'combobox', null, 'No'], // from 28 June, a week late
+    [year, 'radio', YN, 'Yes'], // Oxford Economics: his degree ends that June
+    [after, 'combobox', null, 'Yes'], // Qube RT
+    ['Internship Start Date (MM/YYYY)', 'text', null, '06/2027'],
+    ['Internship Duration', 'combobox', null, 'AI'],
+  ]);
+  const second = student();
+  second.education[0].endDate = '2028-06';
+  second.job.startDate = '2027-06-14';
+  check(
+    [
+      [blair, 'combobox', null, 'Yes'],
+      [year, 'radio', YN, 'AI'], // open only to a course with a placement year
+      [after, 'combobox', null, 'No'],
+      ['Are you able to commit to 12 weeks over July - August 2027?', 'radio', YN, 'Yes'],
+    ],
+    second,
+  );
+  second.job.startDate = '2027-08-02';
+  check([[nine, 'radio', YN, 'No']], second);
+
+  second.job.internshipLength = '6 months';
+  check(
+    [
+      ['Internship Duration', 'combobox', null, '6 months'],
+      [
+        'Please indicate your preferred internship duration',
+        'select',
+        ['Select an option', '3 months', '4 months', '6 months', '6 months+'],
+        '6 months',
+      ], // Squarepoint
+      ['For how many months could you join? (a minimum of 4 is required; 5 or 6 is preferred)', 'text', null, '6'], // DN Capital
+      ['Can you commit to a 6 or 12 month internship within your course?', 'text', null, 'Yes'], // Cambridge Associates
+    ],
+    second,
+  );
+});
+
+test('Trackr’s forms: a driving licence and marital status, once you say', () => {
+  const ocu = 'Do you have a valid UK driving licence or do you plan on obtaining one before you start?';
+  const curtins =
+    'Driving licence Do you hold a full UK (or Ireland if applying for Dublin) driving licence, or are you working towards obtaining one?';
+  const car =
+    'This position requires a driving licence and travel to clients sites. Do you currently own a vehicle, or do you plan on acquiring one if you are to be successful in securing a role?';
+  const levels = ['Yes', 'Currently learning', 'No'];
+  const drives = (said, rows) => {
+    const p = student();
+    p.job.drivingLicence = said;
+    check(
+      rows.map(([q, options, want]) => [q, 'radio', options, want]),
+      p,
+    );
+  };
+  drives('', [
+    [ocu, YN, 'AI'],
+    [curtins, levels, 'AI'],
+  ]);
+  drives('Full', [
+    [ocu, YN, 'Yes'],
+    [curtins, levels, 'Yes'],
+    [car, YN, 'AI'],
+  ]);
+  drives('Provisional', [
+    [ocu, YN, 'Yes'],
+    [curtins, levels, 'Currently learning'],
+    ['Do you hold a full UK driving licence?', YN, 'No'],
+  ]);
+  drives('No', [
+    [ocu, YN, 'left'], // whether you plan to get one is yours to say
+    [curtins, levels, 'No'],
+    ['Do you hold a full UK driving licence?', YN, 'No'],
+  ]);
+
+  // Monitoring data: nothing until you give it, and never the AI's.
+  const statuses = ['Single', 'Married / Civil Partnership', 'Co-habiting', 'Divorced', 'Prefer not to say'];
+  const p = student();
+  assert.equal(answer('Marital Status', 'select', statuses, {}, p), 'left');
+  const picks = {
+    Single: 0,
+    Married: 1,
+    'In a civil partnership': 1,
+    'Living with a partner': 2,
+    'Prefer not to say': 4,
+  };
+  for (const [said, i] of Object.entries(picks)) {
+    p.eeo.maritalStatus = said;
+    assert.equal(answer('Marital Status', 'select', statuses, {}, p), statuses[i], said);
+  }
+});
+
+test('Trackr’s forms: names, where you live, pay and offers', () => {
+  check([
+    [
+      'We care about addressing everyone correctly. To help us get it right, please write out how your name is pronounced phonetically to share with the hiring team.',
+      'text',
+      null,
+      'left', // it used to get the phone number
+    ],
+    ['Name Pronunciation ? Feel free to include the pronunciation of your name.', 'text', null, 'left'],
+    ['Suffix', 'select', ['Jr.', 'Sr.', 'IV'], 'left'],
+    ['Mobile/Alternate Phone', 'text', null, 'left'],
+    ['I have a preferred name', 'select', ['Please Select', 'Yes', 'No'], 'No'],
+    [
+      'What is your legal first name? (Please also ensure that you input your legal first name in the *first name* field above).',
+      'text',
+      null,
+      'Ada',
+    ], // Akuna
+    [
+      'Do you have a preferred name, other than the name indicated above? If yes, please indicate that name below.',
+      'text',
+      null,
+      'left',
+    ],
+    ['Personal email address - not a university or school email', 'text', null, 'ada@example.com'],
+    ['College Email Address (must end in .edu)', 'text', null, 'left'],
+    [
+      'Please select your country of residence from the list below. Pinterest typically requires employees to work and reside in the country of their employment. Certain geographies may also have provincial requirements.',
+      'combobox',
+      null,
+      'United Kingdom',
+    ],
+    ['Please select your current age category', 'select', ['16 to 24', '25 to 29'], 'left'],
+    [
+      'Can you write in fluent English to communicate complex business terms effectively without hesitation?',
+      'radio',
+      YN,
+      'Yes',
+    ],
+    ['Please provide your standardized test score information (ACT and/or SAT).', 'text', null, 'left'], // Lincoln
+    ['Are you able to work full-time in our London office?', 'radio', ['YES', 'NO'], 'YES'], // Burford
+    [
+      'This role requires regular attendance at the office location you have applied to. Are you able to meet this requirement from the start date?',
+      'radio',
+      YN,
+      'Yes',
+    ], // Armstrong Watson
+  ]);
+  const p = student();
+  Object.assign(p.job, { salary: '45000', otherOffers: 'Yes, Acme, deadline 1 November', satScore: '1500/1600' });
+  check(
+    [
+      [
+        'To ensure our compensation is aligned with your expectations, please indicate your compensation expectations (base and bonus). this can be a range or a fixed figure. (Optional Question)',
+        'text',
+        null,
+        '45000',
+      ], // Squarepoint
+      [
+        'Do you currently have an offer? If so, what is your deadline to make a decision by?',
+        'text',
+        null,
+        'Yes, Acme, deadline 1 November',
+      ],
+      ['Please provide your standardized test score information (ACT and/or SAT).', 'text', null, 'SAT: 1500/1600'],
     ],
     p,
   );

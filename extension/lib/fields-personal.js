@@ -536,10 +536,15 @@
     // Nickname-style boxes ("Preferred name", "Known as") always get the LEGAL name: the first name when the label
     // says first / given / short / nick, otherwise the full legal name. The profile's preferredName is never filled
     // into job forms.
+    'name.pronunciation': { label: 'How your name is said', get: () => null, leave: true, derived: true },
+    'name.suffix': { label: 'Name suffix (Jr, III)', get: () => null, leave: true, derived: true },
     'name.preferred': {
       label: 'Preferred name',
       get(p, ctx) {
         const q = U.normalize((ctx && ctx.question) || '');
+        // Akuna's "Do you have a preferred name, other than the name indicated above? If yes, please indicate that name
+        // below.": forms get your legal name, so nothing.
+        if (NAME_OTHER_THAN.test(q)) return null;
         const full =
           /\b(full|legal|complete|whole|entire|surname|last|passport|official|nom complet|nombre completo)\b/.test(q);
         // OC&C's "Known As": the name you go by, so your first name.
@@ -625,7 +630,7 @@
         // "Email (university address preferred)" still takes yours.
         if (
           /\b(university|college|school|student|academic|institutional|edu) e ?mail\b/.test(q) &&
-          !/\bprefer/.test(q) &&
+          !/\bprefer|^(your )?personal\b/.test(q) &&
           !ACADEMIC_EMAIL.test(email)
         )
           return val(p.contact.schoolEmail);
@@ -1203,7 +1208,10 @@
     },
   });
 
+  const NAME_OTHER_THAN = /\bpreferred name\b.*\b(other than|different (from|to|than)) (the|your) (name|legal|one)\b/;
+
   Object.assign(P, {
+    NAME_OTHER_THAN,
     billingResolve,
     cardBrand,
     hasHonorificOptions,

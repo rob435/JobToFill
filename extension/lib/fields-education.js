@@ -1291,6 +1291,12 @@
     if ((type === 'edu.enrolled' || type === 'edu.enrolmentSummary') && /\baccredited\b/.test(q)) return true;
     // One nationality and a list of countries for another: nothing to pick.
     if (type === 'personal.dualNationality' && !U.isBlank(p.personal && p.personal.nationality)) return true;
+    if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
+    // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
+    if (type === 'job.referrer' && /^if\b/.test(q) && P.referred(p) === false) return true;
+    // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
+    if (type === 'edu.testScores') return true;
+    if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;
     // Northern Ireland's community background is yours to give, wherever you are applying.
     if (type === 'eeo.community') return true;
     // Never substitute the primary email or guess facts and preferences the applicant hasn't given.
@@ -1727,6 +1733,15 @@
     'edu.furtherEducation': { label: 'Further education plans', get: furtherEducation },
     'edu.satScore': testScore('SAT'),
     'edu.actScore': testScore('ACT'),
+    'edu.testScores': {
+      label: 'SAT / ACT scores',
+      derived: true,
+      get(p) {
+        const given = ['SAT', 'ACT'].map((exam) => [exam, String(p.job?.[exam.toLowerCase() + 'Score'] || '').trim()]);
+        const taken = given.filter(([, score]) => /\d/.test(score)).map(([exam, score]) => `${exam}: ${score}`);
+        return val(taken.join(', ') || (given.some(([, score]) => score) ? 'Did not take' : ''));
+      },
+    },
     'edu.studyStatus': { label: 'Higher education status', get: studyStatus, derived: true },
     'edu.awardsAtGraduation': {
       label: 'Degrees by graduation',

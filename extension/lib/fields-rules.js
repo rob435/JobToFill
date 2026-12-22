@@ -111,7 +111,7 @@
 
   // Expiry dates of passports, visas, licences, coupons, certificates and subscriptions are not card expiry dates.
   const NOT_ID_DOCUMENT =
-    /passport|visa|permit|licen[cs]e|certif|document|\bid\b|coupon|voucher|promo|discount|gift|offer|subscription|membership|warranty|insurance|badge|contract|policy|domain|token|session|trial/;
+    /passport|visa|permit|licen[cs]e|certif|document|\bid\b|coupon|voucher|promo|discount|gift|offer|subscription|membership|warranty|insurance|badge|contract|policy|domain|token|session|trial|authori[sz]ation|clearance/;
 
   // Non-job everyday dates that must never match dob or job.startDate.
   const NON_JOB_DATE =
@@ -155,6 +155,9 @@
       return true;
     return (desc.options || []).some((o) => subjectsNamed(U.normalize(o && o.text)).length > 0);
   }
+
+  // "…a national of any country subject to US embargo?" asks about sanctions, not a second passport.
+  const SANCTIONED_NATIONS = /\bsanction|\bembargo|\bcomprehensively\b|\bfollowing\b|\blisted\b/;
 
   // The whole number, its code included: "Mobile number (inc. country code)", "Telephone number (with international
   // dialling code)", "Phone number, including country and area code", "Mobile (incl. dialling code)", "Mobile phone
@@ -341,8 +344,15 @@
     // visa and expiration date…", Osborne Clarke's "Visa / Permit details": the visa itself, never "Yes".
     R(
       'job.visaDetails',
-      /\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b/,
+      /\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b|^if you have an? (current )?(work (authori[sz]ation|permit)|visa)\b.*\bexpir\w*\b/,
       { kinds: LONG_TEXT },
+    ),
+    // Armstrong Watson's "Do you have Permanent Residency in the United Kingdom?", Volcore's "By the time this role
+    // commences, will you have the right to live and work permanently in the UK?".
+    R(
+      'job.permanentRight',
+      /^(do|will|are) you (currently )?(have|hold|be)?( an?)? ?permanent resid\w+\b|\bright to (live|stay|remain|work)( and work)? (permanently|indefinitely)\b|\bpermanent right to (live|work)\b|\bindefinite leave to remain\b/,
+      { kinds: CHOICE, not: /\bcitizens?\b|\bnationals?\b|\bgreen card\b|\bsponsor|\bvisa\b/ },
     ),
     R('job.authorized', P.WITHOUT_SPONSOR),
     R(
@@ -361,7 +371,7 @@
     ),
     R(
       'job.authorized',
-      /\b(authori[sz]ed|eligible|entitled|permitted|allowed) to (lawfully |legally )?work|work (authori[sz]ation|permit|eligibility)|employment (authori[sz]ation|eligibility)|eligib(le|ility) (for|to) (employment|work)|authori[sz]ation to work|rights? to work|legal rights? to|legally (work|employed)|\bimmigration status\b/,
+      /\b(authori[sz]ed|eligible|entitled|permitted|allowed) to (lawfully |legally )?work|work (authori[sz]ation|permit|eligibility)|employment (authori[sz]ation|eligibility)|eligib(le|ility) (for|to) (employment|work)|authori[sz]ation to work|rights? to (live (and|or) )?work|legal rights? to|legally (work|employed)|\bimmigration status\b/,
       // "Will you in the future require authorization to work in the US?" asks whether you need sponsoring; "Will you
       // rely on a UK Graduate Route visa for your right to work…?" whether you hold a visa.
       {
@@ -370,11 +380,16 @@
     ),
     // Cloudflare's "Are you able to work in our London office 3–5 days a week?" needs both a place you can
     // work in and your willingness to work on site. A named office alone says nothing about work permits.
-    R('job.workIn', /\b(able|available) to work (in|at) (our |the )?([a-z]+ ){1,4}office\b/, {
-      kinds: CHOICE,
-      not: /\b(commut\w*|relocat\w*|remotely|legally|shifts?|weekends?|overtime)\b/,
-      test: (desc, text) => JTF.geo.placesNamed(text).some((place) => place.type === 'metro'),
-    }),
+    // CFC's "I can commit to being based in our London office for the duration of the scheme" too, asked with a Yes and a No.
+    R(
+      'job.workIn',
+      /\b((able|available) to work (full ?time )?(in|at)|can commit to (being based|working|work) (in|at|from)) (our |the )?([a-z]+ ){1,4}office\b/,
+      {
+        kinds: CHOICE,
+        not: /\b(commut\w*|relocat\w*|remotely|legally|shifts?|weekends?|overtime)\b/,
+        test: (desc, text) => JTF.geo.placesNamed(text).some((place) => place.type === 'metro'),
+      },
+    ),
     // "Are you able to work in the UK?" is about permission; "able to work on-site 5 days a week" is not.
     // Nor "…you will be able to work as of 22 February 2027 on a full-time basis…", which asks when you can start.
     R('job.authorized', /\bable to (lawfully |legally )?work\b/, {
@@ -393,8 +408,17 @@
     // G-Research's "…please indicate if you hold any additional passports", Jump's "Have you ever held a non-UK passport?".
     R(
       'personal.dualNationality',
-      /\b(any |an )?(other|another|second|additional|multiple) passports?\b|\bdual (nationality|nationalities|citizenship)\b|\b(any |an )?(other|another|second|additional|multiple) (\(dual\) |dual )?(nationalit(y|ies)|citizenships?)\b|\bcitizenship (of|for|in) (any )?other countr/,
-      { kinds: CHOICE.concat(LONG_TEXT) },
+      /\b(any |an )?(other|another|second|additional|multiple) passports?\b|\bdual (nationality|nationalities|citizenship)\b|\b(any |an )?(other|another|second|additional|multiple) (\(dual\) |dual )?(nationalit(y|ies)|citizenships?)\b|\bcitizenship (of|for|in) (any )?other countr|\bnon (uk|british|us|american) passport\b|\b(citizen|national)( or (citizen|national))? of (any|another)( other)? countr(y|ies)\b/,
+      { kinds: CHOICE.concat(LONG_TEXT), not: SANCTIONED_NATIONS },
+    ),
+    // Squarepoint's "Do you currently hold a student visa which will allow you to work in the country you are applying
+    // for?" [Yes | No | N/A].
+    R(
+      'job.visa',
+      /^(do|are) you (currently )?(hold|have|on|in possession of) an? (valid |current )?(student|tier 4) visa\b/,
+      {
+        kinds: CHOICE,
+      },
     ),
     R(
       'job.visa',
@@ -424,7 +448,9 @@
     // Chicago office 5 days a week?" (job.onsite leaves offices somewhere in particular to this).
     R(
       'job.workIn',
-      /^are you able to work at the (designated|specified|listed) office location and follow the required (hybrid |in office |hybrid in office )schedule$/,
+      // Armstrong Watson's "This role requires regular attendance at the office location you have applied to. Are you able
+      // to meet this requirement from the start date?".
+      /^are you able to work at the (designated|specified|listed) office location and follow the required (hybrid |in office |hybrid in office )schedule$|\battendance at the office( location)? (that )?you (have |ve )?(applied|are applying) (to|for)\b.*\bare you able to\b/,
       { kinds: CHOICE },
     ),
     R(
@@ -457,6 +483,11 @@
           desc.options.filter((o) => JTF.geo.placesNamed(U.normalize(o.text)).length > 0).length >= 2
         ),
     }),
+    // Never its number or its points, nor an upload of it.
+    R('job.drivingLicence', /\bdriv(ing|er s?|ers) licen[cs]e\b/, {
+      kinds: CHOICE.concat(LONG_TEXT),
+      not: /\b(number|no|expir\w*|issued?|issuing|categor(y|ies)|class|points|endorsements?|suspended|revoked|disqualified|convict\w*|upload|own a (vehicle|car))\b/,
+    }),
     R(
       'job.over18',
       /\b(18|eighteen)\b.*\b(years|older|age)\b|\b(at least|over|above|older than) (the age of )?(18|eighteen)\b|legal (working )?age|age of majority/,
@@ -485,7 +516,7 @@
     ),
     R(
       'job.referrer',
-      /^referred by\b|\bwho referred you\b|\b(name|names|details|team)\b.{0,40}\breferr(er|al)s?\b|\breferr(ed|al)\b.{0,80}\b(name|names)\b|\breferr(er|al) s? (name|full name)\b|\b(name|names) of (the )?(person|people|employee|colleague|team member|individual)s? who referred you\b/,
+      /^referred by\b|\bwho referred you\b|\breferr(ed|er) (you )?to this (role|job|position|vacancy)\b.*\bif (yes|so)\b.*\bname\b|^did .{0,60}\brefer you\b.*\bif (yes|so)\b.*\bname\b|^if you heard (about|of) .{0,60}\bemployee\b.*\bname\b|\b(name|names|details|team)\b.{0,40}\breferr(er|al)s?\b|\breferr(ed|al)\b.{0,80}\b(name|names)\b|\breferr(er|al) s? (name|full name)\b|\b(name|names) of (the )?(person|people|employee|colleague|team member|individual)s? who referred you\b/,
       { kinds: LONG_TEXT, not: /\bhow did you\b|\bsource\b/ },
     ),
     // The list that follows "How did you first hear about BNY?" (Job Board → "Please select the specific source").
@@ -517,7 +548,7 @@
     ),
     R(
       'job.otherOffers',
-      /\b(other|competing|outstanding|existing|pending) (job |internship |employment )?offers?\b|\boffers? (from|at|with) (other|another|any other) (firms?|compan|employers?|organi)|\boffers? (and|or|&) deadlines?|\bdeadlines? (we|that we) should\b|\bany (other )?(offers|deadlines)\b|\bexploding offer|\b(upcoming|pending|current|any) (offer )?deadlines?\b|\boffer deadlines?\b|\bdecision (deadlines?|timelines?)\b|\brecruiting timelines?\b|\btimelines? (we|that we) should\b|\baccepted an? (\w+ ){0,3}offer\b|\b(holding|hold) any (\w+ )?offers?\b|\b(other )?(processes|interviews) (and |or )?(offers|timelines)\b/,
+      /\b(other|competing|outstanding|existing|pending) (job |internship |employment )?offers?\b|\boffers? (from|at|with) (other|another|any other) (firms?|compan|employers?|organi)|\boffers? (and|or|&) deadlines?|\bdeadlines? (we|that we) should\b|\bany (other )?(offers|deadlines)\b|\bexploding offer|\b(upcoming|pending|current|any) (offer )?deadlines?\b|\boffer deadlines?\b|\bdecision (deadlines?|timelines?)\b|\brecruiting timelines?\b|\btimelines? (we|that we) should\b|\baccepted an? (\w+ ){0,3}offer\b|\b(holding|hold) any (\w+ )?offers?\b|^do you (currently )?have an? (\w+ )?offer\b|\b(other )?(processes|interviews) (and |or )?(offers|timelines)\b/,
       // Nominal's "Do you have any pending offers or deadlines we should know about? If so, what companies and dates?"
       // in one box takes your answer; a box of its own that starts "If so…" is the follow-up.
       { not: /^if (yes|so)\b|^(which|what) (firm|company)\b/ },
@@ -621,6 +652,31 @@
       new RegExp(`\\bfrom (\\d{1,2}(st|nd|rd|th)? )?(${MONTH_RE})\\b.*\\b(to|until|till|through)\\b.*\\bavailab`),
       { not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`) },
     ),
+    // Control Risks' "Are you available for the full duration of the internship programme, from Monday 28 June to Friday 20
+    // August 2027?", William Blair's "The internship is a 9 week placement running from 21 June to 20 August 2027. Can you
+    // confirm that you are available to work on a full-time basis for the duration of the internship…?", CFC's "Are you
+    // able to commit to 9 weeks over June - August 2027?", Oxford Economics' "Will you be available to work full-time from
+    // 1 July 2027 to 1 July 2028?": your start date against theirs.
+    R(
+      'job.startDate',
+      /\bavailable (to work )?(on a full ?time basis )?for the (full |whole |entire )?(duration|length|period)\b|\b(able|available) to commit to (the |a )?\d{1,2} (weeks?|months?)\b|\bavailable to work full ?time from\b/,
+      { kinds: CHOICE, test: (desc) => !!availableAnswer('2027-01-01', U.normalize(JTF.matcher.questionText(desc))) },
+    ),
+    // Qube RT's "Internship Start Date (MM/YYYY)": the one you can start on.
+    R('job.startDate', /^(preferred |desired )?(internship|placement) start (date|month)\b/),
+    // Its "Internship Duration", Squarepoint's "Please indicate your preferred internship duration" [3 months | …], DN
+    // Capital's "For how many months could you join?", Cambridge Associates' "Can you commit to a 6 or 12 month
+    // internship within your course?".
+    R(
+      'job.internshipLength',
+      /^((please (indicate|select|state) )?(your |the )?)?(preferred |desired )?(internship|placement) (duration|length)\b|\bpreferred (duration|length) of (your |the )?(internship|placement)\b|^(for )?how many (months|weeks) (could|can|would) you (like to )?(join|intern|work)\b|^can you commit to an? \d+ or \d+ (month|week) (internship|placement)\b/,
+    ),
+    // Qube RT's "Will you be available for a full-time role immediately post-internship?".
+    R(
+      'job.afterInternship',
+      /\bfull ?time (role|position|job|employment|work)\b.{0,40}\b(post|after|following|at the end of|upon (completing|completion of)) (the |your |this )?(summer )?internship\b/,
+      { kinds: CHOICE, not: /\b(interested|consider|convert|conversion|return offer|offered)\b/ },
+    ),
     // "I confirm that the listed dates are suitable for me; 14th June – 22nd August": dates to check your start date
     // against (availableAnswer), not an acknowledgement. Without dates it stays one.
     R('job.startDate', /\bdates?\b.*\b(suits?|suitable|convenient|work for (me|you))\b/, {
@@ -658,11 +714,11 @@
     ),
     R(
       'job.currentCompany',
-      /\b(current|present|most recent|latest) (job |role |position )(company|employer|organi[sz]ation)\b|current (company|employer|organi[sz]ation|workplace)|\b(which|what) (company|firm|organi[sz]ation|employer)\b.*\b(do you|you) (currently )?work (for|at)\b|present (company|employer)|most recent (company|employer)|^org$|latest employer|\b(employer|company|organi[sz]ation) (or (employer|company|organi[sz]ation) )?of your (most recent|current|latest)\b/,
+      /\b(current|present|most recent|latest) (job |role |position )(company|employer|organi[sz]ation)\b|current (company|employer|organi[sz]ation|workplace)|\b(which|what) (company|firm|organi[sz]ation|employer)\b.*\b(do you|you) (currently )?work (for|at)\b|present (company|employer)|most recent (company|employer)|^org$|latest employer|\b(employer|company|organi[sz]ation) (or (employer|company|organi[sz]ation) )?of your (most recent|current|latest)\b|\b(current|present) or (most recent|previous|last|former) (employer|company)\b/,
     ),
     R(
       'job.currentTitle',
-      /current (job )?(title|position|role|designation|occupation)|present (title|position|role)|most recent (job )?(title|position|role)|^headline$|professional headline|\b(title|position) of your (most recent|current|latest)\b|\bwhat is your (current )?(job )?(role|title|position|occupation)( or (role|title|position))?\b/,
+      /current (job )?(title|position|role|designation|occupation)|present (title|position|role)|most recent (job )?(title|position|role)|^headline$|professional headline|\b(title|position) of your (most recent|current|latest)\b|\bwhat is your (current )?(job )?(role|title|position|occupation)( or (role|title|position))?\b|\b(current|present) or (most recent|previous|last|former) (job )?(title|role|position)\b/,
       // Pharus' "Most Recent Role Company" asks for the company.
       { not: /\b(role|position|job) (company|employer|organi[sz]ation)\b/ },
     ),
@@ -706,7 +762,7 @@
     // secondary Phone Number if you have one.", plus LBG's "Phone Extension".
     R(
       'contact.other',
-      /^(fax|pager|telex)( (number|no))?$|^(phone|telephone|tel|work|office)? ?ext(ension)?( (number|no))?$|^(phone|telephone|tel) (number )?ext(ension)?\b|^(alternate|alternative|secondary|additional|backup|second|other) (e ?mail|email address|phone|phone number|telephone|mobile)( number)?$|^secondary e ?mail address\b|\b(include|provide|add|enter|give us) an? (alternate|alternative|secondary|additional|backup|second) (e ?mail( address)?|phone( number)?|telephone( number)?|mobile( number)?)\b/,
+      /^(fax|pager|telex)( (number|no))?$|^(phone|telephone|tel|work|office)? ?ext(ension)?( (number|no))?$|^(phone|telephone|tel) (number )?ext(ension)?\b|^((mobile|cell|home) )?(alternate|alternative|secondary|additional|backup|second|other) (e ?mail|email address|phone|phone number|telephone|mobile)( number)?$|^secondary e ?mail address\b|\b(include|provide|add|enter|give us) an? (alternate|alternative|secondary|additional|backup|second) (e ?mail( address)?|phone( number)?|telephone( number)?|mobile( number)?)\b/,
       { kinds: TEXTISH },
     ),
     R('exp.supervisor', /^(supervisor|line manager|manager|reporting manager)( s)?( name| full name)?$/, {
@@ -736,6 +792,11 @@
     ),
     // Total scores only. A subject test or a maths subscore is a different question.
     R('edu.satScore', /^(what (is|was) your |your )?sat (total |composite )?score( out of (1600|2400))?$/),
+    // Lincoln's "Please provide your standardized test score information (ACT and/or SAT).", Stripe's "…we invite you to
+    // share your SAT or ACT score if you feel comfortable."
+    R('edu.testScores', /\bstandardi[sz]ed test scores?\b|\b(sat|act) (and|or|and or) (sat|act) (test )?scores?\b/, {
+      kinds: LONG_TEXT,
+    }),
     R('edu.actScore', /^(what (is|was) your |your )?act (total |composite )?score( out of 36)?$/),
     R(
       'edu.furtherEducation',
@@ -804,7 +865,7 @@
     // EEO notices ("Government officials engaged in enforcing laws…") are not questions.
     R(
       'compliance.government',
-      /\bgovernment (official|employee|position|role|connection|body|agency|department|entity|minister)s?\b|\bgovernment (or regulatory )?authorit(y|ies)\b|\bpublic (official|office|servant)s?\b|\bpolitically exposed|\bpeps?\b|\bstate ?owned (entit|enterprise|compan|business)|\bforeign (government )?official|\bcivil servant|\binvolved (in|with) (the )?(government|politics)\b|\b(public|political|government) (office|position|appointment)s?\b|\bpublic (function|trust|role|post)s?\b|\bprominent public\b|\bsenior political figure/,
+      /\bgovernment (official|employee|position|role|connection|body|agency|department|entity|minister)s?\b|\bgovernment (or regulatory )?authorit(y|ies)\b|\bpublic (official|office|servant)s?\b|\bpolitically exposed|\bpeps?\b|\bstate ?owned (entit|enterprise|compan|business)|\bforeign (government )?official|\bcivil servant|\binvolved (in|with) (the )?(government|politics)\b|\b(public|political|government) (office|position|appointment)s?\b|\bpublic (function|trust|role|post)s?\b|\bprominent public\b|\bsenior political figure|\b(position|function|role)s? in (any |a |the )?(foreign )?government\b|\bfamily member of (someone|anyone|a person|somebody) (holding|who holds) such an? (position|function|role)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
         not: /\bengaged in enforcing\b|\benforcing (the )?laws?\b|\bequal (employment|opportunity)\b|\bfederal contractor|\bgovernment (contracts?|contractors?|funding|grants?)\b|\bvisa\b|\bsponsor/,
@@ -813,7 +874,7 @@
     // Not about the company's auditors ("…employed by Ernst & Young, that engages in audit work?").
     R(
       'compliance.relatives',
-      /\b(related to|relatives?|family members?|immediate family|spouse|domestic partner|close (personal )?relationship)\b.*\b(work|works|working|worked|employ|employed|employee|employees|staff)\b|\b(know|related to) any ?one (who )?(currently )?(works?|working|employed|at)\b|\b(personal|family|romantic|intimate|close) relationships? with\b.*\b(employees?|employed|staff|work\w*|current|affiliates?|subsidiar\w*|colleagues?)\b|\b(employees?|staff)\b.*\b(with whom )?you have (a |an |any )?(personal|family|romantic|close) relationship\b|\b(connected|connections?) (to|with) (any )?(current |existing )?(employees?|staff)\b/,
+      /\b(related to|relatives?|family members?|immediate family|spouse|domestic partner|close (personal )?relationship)\b.*\b(work|works|working|worked|employ|employed|employee|employees|staff)\b|\b(know|related to) any ?(one|body) (who )?(currently )?(works?|working|employed|at)\b|\b(personal|family|romantic|intimate|close) relationships? with\b.*\b(employees?|employed|staff|work\w*|current|affiliates?|subsidiar\w*|colleagues?)\b|\b(employees?|staff)\b.*\b(with whom )?you have (a |an |any )?(personal|family|romantic|close) relationship\b|\b(connected|connections?) (to|with) (any )?(current |existing )?(employees?|staff)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
         not: /government|public official|politically|referr|refer you|emergency|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
@@ -843,7 +904,7 @@
     ),
     R(
       'compliance.previouslyEmployed',
-      /^(do|are) you (currently |presently )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^(do|are) you (currently |presently )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
+      /^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^are you (a |an )?(current|existing|internal) (\w+ ){0,4}(employee|applicant|candidate|colleague|staff member)$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
         not: /\bapplied\b|\binterview|\brelated|famil|relative|\bin (finance|banking|consulting|the industry|a similar)|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
@@ -886,6 +947,13 @@
       { kinds: CHOICE },
     ),
     R('eeo.lgbt', /\blgbt|\blgbq|\bidentify as (part of the )?(queer|lgb)/, { kinds: CHOICE }),
+    R(
+      'eeo.maritalStatus',
+      /\bmarital (or civil partnership )?status\b|\bcivil partnership status\b|^relationship status$/,
+      {
+        kinds: CHOICE,
+      },
+    ),
     // Northern Ireland's equality monitoring ("…we are legally obliged to gather community data and gender…").
     R('eeo.community', /\bcommunity background\b|\b(roman catholic|protestant) community\b/, { kinds: CHOICE }),
     R('eeo.religion', /\breligio|\bfaith\b|\bbelief\b/, { kinds: CHOICE }),
@@ -990,7 +1058,7 @@
     ),
     R(
       'age',
-      /^(your |current )?age\b(?! of)|\bwhat is your (current )?age\b|\bhow old are you\b|\bage (range|group|bracket|band)\b/,
+      /^(your |current )?age\b(?! of)|\bwhat is your (current )?age\b|\bhow old are you\b|\bage (range|group|bracket|band|category)\b/,
       {
         not: /\b(18|eighteen|16|21)\b|\bover\b|at least|older|minimum|legal/,
       },
@@ -1382,6 +1450,17 @@
       test: (desc, text) =>
         hasHonorificOptions(desc) || /salutation|honorific|prefix|anrede|civilit|\b(mr|mrs|ms|miss|mx)\b/.test(text),
     }),
+    // D. E. Shaw's "Name Pronunciation", "…please let us know how your name is pronounced phonetically": yours to spell
+    // out, never your phone number ("phone" is in "phonetically").
+    R(
+      'name.pronunciation',
+      /\bpronunciation\b|\bphonetic(s|ally)?\b|\bname\b.{0,30}\bpronounced\b|\bpronounce\b.{0,30}\bname\b/,
+      {
+        kinds: LONG_TEXT,
+      },
+    ),
+    // Workday's "Suffix" [Jr | Sr | III]: one few people have and the profile doesn't hold.
+    R('name.suffix', /^(name |legal )?suffix$/, { kinds: CHOICE.concat(TEXTISH) }),
     // LBG Workday's "I have a preferred name" toggle checkbox.
     R(
       'name.hasPreferred',
@@ -1451,7 +1530,8 @@
       /\b(school|universit\w*|college|student|academic|institution(al)?|\.edu)\b.{0,30}\be ?mail\b|\be ?mail\b.{0,20}\b(at|from|of|with) (your )?(school|universit\w*|college|institution)\b/,
       {
         kinds: ['email', 'text'],
-        not: /referr|reference|recruiter|career(s)? (service|office|advis)|advis[eo]r|tutor|professor|lecturer|supervisor|\bcontact\b/,
+        // "Personal email address - not a university or school email" asks for the other one.
+        not: /referr|reference|recruiter|career(s)? (service|office|advis)|advis[eo]r|tutor|professor|lecturer|supervisor|\bcontact\b|\bpersonal e ?mail\b|\bnot (a |an |your )?(\w+ (or|and) )?(school|universit\w*|college|student|academic)\b/,
       },
     ),
     // Confirm / re-enter email (mirrored from primary email field in matcher.plan / decide.js; never OTP codes).
@@ -1502,7 +1582,7 @@
     ),
     R(
       'phone',
-      /phone|mobile|\bmobil(nummer|telefon)?\b|\bcell\b|cellular|telephone|\btel\b|contact (number|no)|telefon|telefono|\bportable\b|\bhandy\b|whats ?app|\bmob\b/,
+      /phone(?!tic)|mobile|\bmobil(nummer|telefon)?\b|\bcell\b|cellular|telephone|\btel\b|contact (number|no)|telefon|telefono|\bportable\b|\bhandy\b|whats ?app|\bmob\b/,
       { not: PHONE_NOT, notAny: OTHER_PHONE, yieldsTo: ['phone.countryCode', 'phone.type'] },
     ),
 
@@ -1657,7 +1737,7 @@
         // "From (Actual)" (Workday) is an entry's date; "Expected start date" is when you could start the job. Oracle's
         // "Veteran First Civilian Start Date" is a veteran's own.
         not: new RegExp(
-          `when (can|could|would) you|availab|earliest|desired|preferred|^expected|\\bexpected (start|to start|from)\\b|can you start|internship|placement|programme|program\\b|\\bveteran|\\bmilitary\\b|\\bcivilian\\b|\\barmed forces\\b|\\bdischarge|${NON_JOB_DATE.source}`,
+          `when (can|could|would) you|availab|earliest|desired|preferred|^expected|\\bexpected (start|to start|from)\\b|can you start|internship|placement|programme|program\\b|\\bveteran|\\bmilitary\\b|\\bcivilian\\b|\\barmed forces\\b|\\bdischarge|\\bfrom the start date\\b|${NON_JOB_DATE.source}`,
         ),
       },
     ),
@@ -1797,7 +1877,7 @@
     }),
     R(
       'languages',
-      /languages? (spoken|you speak|proficienc|known|fluency)|which languages?\b|spoken languages|^languages?$|language skill|languages do you speak|\blanguages?\b.*\b(fluent|fluency|speak|proficient)\b|\bfluent in\b|\b(additional|other|foreign) languages?\b|\b(do|can) you speak\b|\bspeak (\w+ )?(at a |to a )?(fluent|native|business|professional)\b|\b(able to|can you) (fluently )?speak\b|\bfluently speak\b|\b(first|primary|native|main|mother) (language|tongue)\b/,
+      /languages? (spoken|you speak|proficienc|known|fluency)|which languages?\b|spoken languages|^languages?$|language skill|languages do you speak|\blanguages?\b.*\b(fluent|fluency|speak|proficient)\b|\bfluent in\b|\b(additional|other|foreign) languages?\b|\b(do|can) you speak\b|\bspeak (\w+ )?(at a |to a )?(fluent|native|business|professional)\b|\b(able to|can you) (fluently )?speak\b|\b(able to|can you) (read|write|communicate)( (and|or) \w+)?( in)? fluent(ly)?\b|\bfluently speak\b|\b(first|primary|native|main|mother) (language|tongue)\b/,
       { not: /programming|coding|scripting|computer|software/ },
     ),
   ];

@@ -520,8 +520,9 @@ test('contact and identity questions that only look like personal fields', () =>
   assert.equal(ask('Do you hold any other citizenships?', 'select', ['Yes', 'No']), 'personal.dualNationality');
   assert.equal(ask('Dual nationality'), 'personal.dualNationality');
   assert.equal(ask('Pronouns'), 'pronouns');
-  assert.equal(ask('How do you pronounce your name?'), null, 'neither your pronouns nor your name');
-  assert.equal(ask('Name pronunciation'), null);
+  // Neither your pronouns nor your name.
+  assert.equal(ask('How do you pronounce your name?'), 'name.pronunciation');
+  assert.equal(ask('Name pronunciation'), 'name.pronunciation');
   assert.equal(ask('Has a bonding company ever denied you coverage?', 'select', ['Yes', 'No']), null);
   // The box for "Other" is for an answer the profile doesn't have.
   assert.equal(ask('If you selected Other, please specify'), null);

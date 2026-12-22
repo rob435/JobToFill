@@ -144,6 +144,29 @@
     'Other sexual orientation': ['Other', 'I identify in another way', 'Prefer to self-describe'],
   };
 
+  // Marital status as UK monitoring forms list it ("Married / Civil Partnership", "Co-habiting", "Never married").
+  const MARITAL = {
+    Single: ['Single', 'Never married', 'Single (never married)', 'Single / never married', 'Unmarried'],
+    Married: [
+      'Married',
+      'Married / civil partnership',
+      'Married or in a civil partnership',
+      'Married / civil partnered',
+    ],
+    'In a civil partnership': [
+      'In a civil partnership',
+      'Civil partnership',
+      'Civil partner',
+      'Civil partnered',
+      'Married / civil partnership',
+      'Married or in a civil partnership',
+    ],
+    'Living with a partner': ['Living with a partner', 'Cohabiting', 'Co-habiting', 'Living with partner', 'Partnered'],
+    Separated: ['Separated', 'Separated / divorced', 'Divorced / separated'],
+    Divorced: ['Divorced', 'Separated / divorced', 'Divorced / separated'],
+    Widowed: ['Widowed', 'Widow / widower', 'Surviving partner'],
+  };
+
   // Ethnic groups and subgroups as UK (ONS 2001/2011/2021) and US (EEO) forms list them. `words` name the group
   // in an option; each subgroup is [key, settings label, words, Asian region]. A stored answer is free text
   // ("Asian – Chinese", or an older broad "Asian"): parseEthnicity reads answers and options the same way.
@@ -436,6 +459,11 @@
       label: 'Religion or belief',
       path: 'eeo.religion',
       get: (p) => withSpellings(p.eeo.religion, RELIGIONS),
+    },
+    'eeo.maritalStatus': {
+      label: 'Marital status',
+      path: 'eeo.maritalStatus',
+      get: (p) => withSpellings(p.eeo.maritalStatus, MARITAL),
     },
     'eeo.neurodivergent': simple('Neurodivergent', 'eeo.neurodivergent'),
     'eeo.postcodeAt14': simple('Home postcode at age 14', 'eeo.postcodeAt14'),
