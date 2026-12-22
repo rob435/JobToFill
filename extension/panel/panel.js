@@ -135,6 +135,7 @@ async function read() {
     ask({ type: 'jtf:run-status', tabId: tab.id }),
     ask({ type: 'jtf:ai-status', tabId: tab.id }),
   ]);
+  if (tab.closed) return; // a look taken just before it went is no news of it
   if (run && 'run' in run) tab.run = run.run;
   if (aiRun && 'run' in aiRun) tab.ai = aiRun.run;
   const error = !view ? 'It gave no answer.' : view.error;
@@ -793,6 +794,7 @@ api.tabs.onUpdated.addListener((id, change) => {
 api.tabs.onRemoved.addListener((id) => {
   tabs.delete(id);
   if (id !== now.id || !FIXED) return;
+  now.closed = true;
   now.trouble = 'closed';
   draw();
 });

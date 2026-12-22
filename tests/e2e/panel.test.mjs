@@ -168,6 +168,33 @@ test('the whole of a page: what waits before a fill, then what needs you, what t
   await p.close();
 });
 
+test('a tab closed while its list is being read stays closed in the panel', async () => {
+  const page = await h.open('beside.html');
+  const p = await panel(page);
+  await p.once((s) => s.what, 'listed the page');
+  // The next look at the page is taken now, and its answer comes only once the tab has gone.
+  await p.call(() => {
+    const { runtime } = globalThis.JTF.api;
+    const send = runtime.sendMessage.bind(runtime);
+    globalThis.held = 0;
+    runtime.sendMessage = async (m) => {
+      const got = await send(m);
+      if (m.type !== 'jtf:sheet' || got.error) return got;
+      globalThis.held++;
+      return new Promise((done) => (globalThis.let = () => done(got)));
+    };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(p.call, () => globalThis.held > 0, null, 15000);
+  await page.close();
+  await p.once((x) => x.note === 'That tab was closed.', 'said the tab was closed');
+  await p.call(() => globalThis.let());
+  await wait(300);
+  const s = await p.see();
+  assert.deepEqual([s.note, s.what, s.button], ['That tab was closed.', '', '']);
+  await p.close();
+});
+
 test('a row pressed opens and shows its box; a box you are in marks its row; what you type is followed without a scan', async () => {
   const page = await h.open('beside.html?follow');
   const p = await panel(page);
