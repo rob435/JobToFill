@@ -185,6 +185,48 @@ test('A follow-up waits for the question it hangs on, and is nobody’s when tha
   assert.equal(alone(lists[0], 'text', null, {}, { p: bound }), 'Acme, by 1 February');
 });
 
+test('A list whose heading isn’t known still has its follow-up: the heading over the box alone parts nothing', () => {
+  // Greenhouse: the boxes stand under the form's "Apply for this job", and no heading was found for the lists.
+  const box = (q, kind = 'text') => [q, kind, null, { section: 'Apply for this job' }];
+  const list = (q, options = YN) => [q, 'combobox', options];
+  const US = 'I don’t have the right to work in the United States and would need visa sponsorship.';
+  const usa = { place: 'New York, NY' };
+  const norwest = list('Will you now, or in the future, require Norwest to sponsor an employment visa?');
+  assert.deepEqual(form([norwest, box('If yes, please explain')], usa), ['Yes', US]);
+  const trading = list('Do you now or in the future require visa sponsorship to work in the United States?');
+  for (const q of [
+    'If yes, please provide your current visa type and expiration date',
+    'If yes, please provide your visa type and expiration date.',
+  ])
+    assert.deepEqual(form([trading, box(q)], usa), ['Yes', US], q);
+  // Solomon Partners: the last box is about the agreement you haven't got, not the statement you confirm.
+  const details = box('If yes, please give the details');
+  const solomon = [
+    list('Are you currently subject to a confidentiality agreement?'),
+    details,
+    list('Confirm you understand that falsifying information on an employment application is grounds for dismissal'),
+    details,
+  ];
+  assert.deepEqual(form(solomon), ['No', 'left', 'left', 'left']);
+  // Optiver: no other offer, so no timeline.
+  const optiver = [
+    list('Do you currently have any confirmed internship or full-time employment offers?'),
+    list('If yes, please select the firm your offer is from', ['Citadel', 'DRW']),
+    box('If applicable, please share any relevant details, including any timelines you are working to', 'textarea'),
+  ];
+  assert.deepEqual(form(optiver), ['No', 'left', 'left']);
+  // Two headings the page does give are two sections.
+  const apart = [
+    ['Do you now or in the future require visa sponsorship?', 'combobox', YN, { section: 'Right to work' }],
+    ['If yes, please explain', 'text', null, { section: 'Education' }],
+  ];
+  const { results } = globalThis.JTF.matcher.plan(
+    apart.map(([question, kind, o, s]) => desc({ question, ...s }, { kind, options: o && opts(...o) })),
+    student(),
+  );
+  assert.equal(results[1]?.follows, undefined);
+});
+
 test('“If applicable” on its own is no condition on whatever list happens to stand before it', () => {
   const smoker = ['Do you need a parking space?', 'combobox', YN];
   assert.equal(last([smoker, ['If applicable, tell us about your published research.', 'textarea']]), 'AI');
@@ -649,6 +691,41 @@ test('Your course: accredited in the UK, over by the internship, in the subject 
   assert.equal(degree(theirs, maths), 'Non-Economics degree');
   assert.equal(degree(['BA', 'BSc', 'MSc']), 'BSc', 'a list of levels is still the level');
   assert.equal(degree(['BSc Economics', 'BSc Mathematics']), 'BSc Economics');
+});
+
+test('“BSc” is a degree of any kind only where the option says no more than that', () => {
+  const { matcher } = globalThis.JTF;
+  const bsc = (...texts) => {
+    const i = matcher.matchOption(opts(...texts), fields.resolve('edu.degree', student(), { index: 0 }));
+    return i < 0 ? null : texts[i];
+  };
+  // Oxford Economics, its menu still closed when the question was read: none of these is a level, so the list is read
+  // again as what the degree is in, and "Economics" is there.
+  const theirs = [
+    'Economics',
+    'Applied / Quantitative Economics',
+    'Economics combined with another subject',
+    'Mathematics / Statistics / Data Science',
+    'Other Economics-related degree',
+    'My degree is not related to Economics or a relevant quantitative subject',
+  ];
+  assert.equal(bsc(...theirs), null);
+  assert.equal(alone('What degree are you currently studying?', 'combobox', theirs), 'Economics');
+  assert.equal(bsc('Law degree', 'Non-law degree'), null);
+  assert.equal(
+    alone('What degree are you currently studying?', 'combobox', ['Law degree', 'Non-law degree']),
+    'Non-law degree',
+  );
+  // Qualifications a BSc is not, and the one it is.
+  const levels = ['GCSE', 'A-level', 'College-Apprenticeship or Technical degree', 'Below degree level'];
+  assert.equal(bsc(...levels), null);
+  assert.equal(
+    bsc(...levels, 'University-Degree/Undergrad or equivalent'),
+    'University-Degree/Undergrad or equivalent',
+  );
+  assert.equal(bsc('Engineering Degree', 'Degree or equivalent'), 'Degree or equivalent');
+  for (const any of ['Degree level or above', 'University degree', 'First degree (or higher)', 'Degree'])
+    assert.equal(bsc('No degree', any), any);
 });
 
 test('Where you study is never one of another country’s regions', () => {
@@ -1152,4 +1229,247 @@ test('A journey nobody can work out is yours to say', () => {
   const both = (place) => form([[q, 'combobox', says], follow], { place });
   assert.deepEqual(both('Edinburgh, Scotland'), [says[1], follow[2][0]]);
   assert.deepEqual(both('Edinburgh, Scotland; Newbury, England'), ['left', 'left']);
+});
+
+test('“If applicable” with a subject of its own is no follow-up, and a heading that is the question is no section', () => {
+  const box = (q, kind = 'text') => [q, kind, null, { section: 'Apply for this job' }];
+  // Xantium on Greenhouse: "applicable" in both is all they share.
+  const p = student((s) => Object.assign(s.job, { relocate: 'No', noticePeriod: '1 month', nonCompete: 'Yes: 3 months' })); // prettier-ignore
+  const relocate = ['If applicable, are you willing to relocate?', 'combobox', ['Yes', 'No', 'N/A']];
+  const xantium =
+    'If applicable, please share any Notice Period, Garden Leave, and/or Non-Compete lengths that you may have with your current employer.';
+  assert.deepEqual(form([relocate, box(xantium)], { p }), ['No', 'Yes: 3 months. Notice period: 1 month']);
+  assert.deepEqual(form([relocate, box('If applicable, please provide details of your notice period')], { p }), [
+    'No',
+    '1 month',
+  ]);
+  // The list's own details still hang on it, and so does what speaks of what it asked (William Blair).
+  assert.deepEqual(form([relocate, box('If applicable, please provide details')], { p }), ['No', 'left']);
+  const related = ['Are you related to a William Blair employee or client?', 'combobox', ['Employee', 'Client', 'Not Related']]; // prettier-ignore
+  assert.deepEqual(form([related, box('If applicable, please enter employee or client name.')]), [
+    'Not Related',
+    'left',
+  ]);
+  // A form that asks in headings: each question is its own "section".
+  const asked = (q, kind, options) => [q, kind, options, { section: q }];
+  const visa = asked('Will you now, or in the future, require visa sponsorship?', 'combobox', YN);
+  const usa = { place: 'New York, NY' };
+  const need = 'I don’t have the right to work in the United States and would need visa sponsorship.';
+  assert.deepEqual(form([visa, asked('If yes, please explain', 'text', null)], usa), ['Yes', need]);
+});
+
+test('A degree of any kind is told however a list words it, and one under way from one completed', () => {
+  const { matcher } = globalThis.JTF;
+  const pick = (type, p, ...texts) => {
+    const i = matcher.matchOption(
+      opts(...texts),
+      fields.resolve(type, p, { index: 0, today: new Date('2026-12-21'), question: '', kind: 'select' }),
+    );
+    return i < 0 ? null : texts[i];
+  };
+  const holder = (degree, endDate) =>
+    student((p) => (p.education = [{ school: 'University of Leeds', degree, field: 'Physics', startDate: '2022-09', endDate }])); // prettier-ignore
+  const bsc = holder('BSc', '2025-06');
+  for (const list of [
+    ['A-levels (Level 3)', 'Degree (Level 6)', 'Masters (Level 7)'],
+    ['Leaving Certificate', 'Primary Degree', 'Masters Degree'],
+    ['GCSEs', 'Degree / Professional Qualification', 'None'],
+    ['Not degree qualified', 'Degree qualified'],
+    ['No degree', 'Degree in any subject'],
+    ['Graduate degree', 'Undergraduate degree'],
+    ['Higher Degree', 'First Degree'],
+    ['Foundation Degree', 'Honours Degree'],
+  ])
+    assert.equal(pick('edu.degree', bsc, ...list), list[1]);
+  assert.equal(
+    pick('edu.degree', holder('MSc', '2025-06'), 'Undergraduate degree', 'Graduate degree'),
+    'Graduate degree',
+  );
+  assert.equal(pick('edu.degree', holder('MSc', '2025-06'), 'First Degree', 'Higher Degree'), 'Higher Degree');
+  // Which of two: by when yours ends, and neither where that isn't said.
+  for (const [going, done] of [
+    ['Working towards a degree', 'Completed a degree'],
+    ['I am in my final year of a degree', 'I have completed my degree'],
+  ]) {
+    assert.equal(pick('edu.degree', bsc, going, done, 'No degree'), done);
+    assert.equal(pick('edu.degree', holder('BSc', '2028-06'), going, done, 'No degree'), going);
+    assert.equal(pick('edu.degree', holder('BSc', ''), going, done, 'No degree'), null);
+  }
+  // No degree of yours, and none said of anyone else's (CFC, Five Rings).
+  for (const other of [
+    'Neither parent completed a University degree',
+    'I have committed to another degree after my current program',
+    'Degree Apprenticeship',
+    'Economics degree',
+  ])
+    assert.equal(pick('edu.degree', bsc, 'High school', other), null, other);
+});
+
+test('Whether you need a visa, and another exam’s score, are not what Bridgewater’s questions ask', () => {
+  const usa = { place: 'New York, NY' };
+  // The visas are only examples of what you would need.
+  for (const q of [
+    'Do you require work authorization such as an H-1B, TN (Canada and Mexico) or E-3 (Australia) visa to work in the US?',
+    'Will you require immigration support (for example H-1B, TN – Canada/Mexico, E-3 – Australia) to work in the United States?',
+  ])
+    assert.equal(alone(q, 'combobox', YN, {}, usa), 'Yes', q);
+  assert.equal(
+    alone('Are you eligible for a TN (Canada/Mexico), E-3 (Australia) or H-1B1 (Chile/Singapore) visa?', 'combobox', YN, {}, usa), // prettier-ignore
+    'No',
+  );
+  // Britain has a treaty of its own with the United States (E-1, E-2): never No by the few a question names.
+  for (const some of ['e.g., TN (Canada), E-3 (Australia)', 'i.e., E-2, E-3 (Australia), TN (Canada)'])
+    assert.equal(
+      alone(`Are you eligible for any visa based on a treaty between your home country and the United States (${some})?`, 'combobox', YN, {}, usa), // prettier-ignore
+      'left',
+      some,
+    );
+
+  // What each list says you didn't take is another test than Bridgewater's.
+  const classes = ['First', '2:1', '2:2', 'I have not taken my final exams'];
+  assert.equal(alone('What is your overall score?', 'combobox', classes), '2:1');
+  assert.equal(alone('Reading score', 'combobox', ['7', '8', '9', 'I did not take IELTS']), 'AI');
+  assert.equal(
+    alone('Please select one standardised test you have taken', 'combobox', ['TOEFL', 'IELTS', 'PTE', 'None']),
+    'AI',
+  );
+
+  // DRW's "if applicable" is about a visa you may not have; these ask first whether you need one, or may work there.
+  const expiry = 'Please include visa status and expiration if applicable.';
+  assert.equal(alone(`Are you authorized to work in the US? ${expiry}`, 'text', null, {}, usa), 'No');
+  assert.equal(alone('Do you require a visa? If so, please state visa type and expiry date', 'text', null, {}, usa), 'Yes'); // prettier-ignore
+  assert.match(
+    alone('What is your current visa status and expiration date?', 'text', null, {}, usa),
+    /would need visa/,
+  );
+  // Pinterest's box stays empty for someone who needs no support; a list has its "No", or its "None".
+  const london = { place: 'London, UK' };
+  assert.equal(
+    alone('If you require sponsorship to work in the UK, please select Yes', 'select', YN, {}, london),
+    'No',
+  );
+  assert.equal(
+    alone('If you will require visa sponsorship, please indicate the type', 'select', ['Skilled Worker', 'Graduate', 'None'], {}, london), // prettier-ignore
+    'None',
+  );
+});
+
+test('A box that says you don’t is never ticked by a Yes', () => {
+  const box = (text, opts) => alone(text, 'checkbox', [text], {}, opts);
+  const usa = { place: 'New York, NY' };
+  for (const no of [
+    'I confirm that I do not require visa sponsorship now or in the future.',
+    'I do not require sponsorship',
+  ])
+    assert.equal(box(no, usa), 'left', no);
+  assert.equal(box('I require visa sponsorship', usa), 'I require visa sponsorship');
+  // Cleveland Research Company's says what its Yes does.
+  const robot = desc({ label: 'I’m not a robot' }, { kind: 'checkbox', options: opts('I’m not a robot') });
+  assert.deepEqual(decide.picks(robot, fields.val('Yes')), [0]);
+  assert.equal(box('I do not have the right to work in the UK', { place: 'London, UK' }), 'left');
+  assert.equal(
+    box('I have the right to work in the UK', { place: 'London, UK' }),
+    'I have the right to work in the UK',
+  );
+});
+
+test('A plain “Citizen” is of the country the job is in', () => {
+  const list = ['Citizen', 'Permanent resident', 'Visa holder'];
+  assert.equal(alone('Immigration status', 'select', list, {}, { place: 'London, UK' }), 'Citizen');
+  assert.equal(alone('Immigration status', 'select', list, {}, { place: 'New York, NY' }), 'left');
+});
+
+test('Test scores by percentile, visas by treaty and the status of a US person: what your profile settles', () => {
+  const usa = { place: 'New York, NY' };
+  // Bridgewater: the test, then each score by percentile, for someone schooled in the UK with no score given.
+  const bands = [
+    '>97th Percentile',
+    '95th to 97th Percentile',
+    '1st to 49th Percentile',
+    'Did not take any of these tests',
+  ];
+  const test =
+    'Please select one standardized test you have taken and would like to report. (If other, please specify type of test on the next question)';
+  const scores = ['What was your Composite Score?', 'Math/Quant Score', 'Verbal/Critical Reasoning Score'];
+  assert.deepEqual(
+    form(
+      [
+        [test, 'combobox', ['SAT', 'ACT', 'GMAT', 'GRE', 'None of the above']],
+        ...scores.map((q) => [q, 'combobox', bands]),
+      ],
+      usa,
+    ),
+    ['None of the above', ...scores.map(() => 'Did not take any of these tests')],
+  );
+  // The words alone say no test: a school's own grade, a game's.
+  assert.equal(alone('Math score', 'combobox', ['A', 'B', 'C']), 'AI');
+  const taken = student((p) => (p.job.satScore = '1520'));
+  assert.equal(alone(test, 'combobox', ['SAT', 'ACT', 'None of the above'], {}, { p: taken }), 'SAT');
+  assert.notEqual(alone(scores[0], 'combobox', bands, {}, { p: taken }), 'Did not take any of these tests');
+
+  // Bridgewater: three visas, and the five countries they are for.
+  const treaty =
+    'Are you eligible for any visa classification based on an agreement between your home country and the United States (i.e., E-3 (Australia), TN (Canada and Mexico) or H-1B1 (Chile and Singapore) visas)';
+  const from = (nationality) => ({ ...usa, p: student((p) => Object.assign(p.personal, { nationality })) });
+  assert.equal(alone(`${treaty} If yes, please explain, if no, write N/A.`, 'textarea', null, {}, usa), 'N/A');
+  assert.equal(alone(treaty, 'combobox', YN, {}, usa), 'No');
+  for (const nationality of ['Australian', 'British, Canadian', 'Mexican', 'Singaporean', ''])
+    assert.equal(alone(treaty, 'combobox', YN, {}, from(nationality)), nationality ? 'left' : 'AI', nationality);
+  // One that names no visa may mean another treaty (the UK's own E-1 and E-2).
+  const unnamed = 'Are you eligible for a visa under a treaty between your home country and the United States?';
+  assert.equal(alone(unnamed, 'combobox', YN, {}, usa), 'left');
+
+  // DRW: a visa he hasn't got has no status and no expiry, and the box above it said so already.
+  const drw = 'Please provide visa status and expiration if applicable.';
+  assert.equal(alone(drw, 'text', null, {}, usa), 'left');
+  assert.equal(alone(drw, 'text', null, {}, { place: 'London' }), 'left');
+  assert.equal(alone(drw, 'text', null, { required: true }, usa), 'N/A');
+  const there = student((p) => (p.job.workCountries = 'United Kingdom, United States'));
+  assert.equal(alone(drw, 'text', null, {}, { ...usa, p: there }), 'AI', 'on some visa there: only you know which');
+  // Pinterest, in Dublin: what support you need, of someone who needs none.
+  const sponsor = ['Will you require sponsorship to work in the country this role is in?', 'combobox', YN];
+  const support =
+    'If you do require employee sponsorship or assistance for work authorization, please list the type of support you may require.';
+  assert.deepEqual(form([sponsor, [support]], { place: 'Dublin, Ireland' }), ['No', 'left']);
+  assert.match(last([sponsor, [support]], usa), /would need visa sponsorship/);
+  assert.match(last([sponsor, [support, 'text', null, { required: true }]], { place: 'London' }), /do not need/);
+
+  // General Matter: none of the three is true of him, so it is his to say, not the AI's; an American's is there.
+  const person = ['US Citizen', 'Lawful Permanent Resident', 'Qualifying Asylee'];
+  const controlled =
+    'This job requires access to export-controlled information, a condition of which, absent certain exceptions, is US person status. Please confirm whether you are a (1) US Citizen, (2) Lawful Permanent Resident, or (3) Qualifying Asylee.';
+  assert.equal(alone(controlled, 'radio', person, { required: true }, usa), 'left');
+  assert.equal(alone(controlled, 'radio', [...person, 'None of the above'], {}, usa), 'None of the above');
+  assert.equal(alone(controlled, 'radio', person, {}, from('American')), 'US Citizen');
+  assert.equal(alone(controlled, 'radio', person, {}, { ...usa, p: there }), 'left');
+});
+
+test('A second address, and how pay is counted, are read for what they are', () => {
+  // Insight Partners: the help says the label again.
+  const help = { describedby: 'Please provide an alternative email address' };
+  const { results } = globalThis.JTF.matcher.plan(
+    [
+      desc({ question: 'Alternative Email', ...help }, { kind: 'text' }),
+      desc({ question: 'Secondary email address', describedby: 'please include a secondary email address' }, { kind: 'textarea' }), // prettier-ignore
+      desc(
+        { question: 'Alternative phone', describedby: 'Please provide an alternative phone number' },
+        { kind: 'text' },
+      ),
+    ],
+    student(),
+  );
+  assert.deepEqual(
+    results.map((r) => r.type),
+    ['email.alternate', 'contact.other', 'contact.other'],
+  );
+  // Advantage Capital: beside two amounts left for you, and never the AI's either.
+  for (const q of [
+    'Desired Salary Type',
+    'Pay Frequency',
+    'Salary Expectation Period',
+    'What is your desired pay rate type?',
+    'Expected pay basis (hourly / annual)',
+  ])
+    assert.equal(alone(q, 'select', ['Hourly', 'Salary', 'Commission']), 'left', q);
+  assert.equal(alone('Employment type', 'select', ['Permanent', 'Contract', 'Apprenticeship']), 'AI');
 });

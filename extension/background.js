@@ -3566,6 +3566,7 @@ const LEFT_WHY = {
   legal: 'job forms get your legal name: type the name you go by if you want them to use it',
   grade: 'grades are never converted from one system to another: write it as the form asks',
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
+  untrue: 'none of its choices is true of you, by what your profile says: check before you choose one',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
   digits: 'the box takes only a number, and your profile’s answer isn’t one: write it as the form asks',
   nodegree: 'your profile has no degree or school at that level: leave it, or add yours in Settings',

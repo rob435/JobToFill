@@ -438,10 +438,33 @@
     ['legal', /судимост|犯罪|前科|범죄/iu],
   ];
 
-  /** What a question is by its own words and type, whatever it follows (see kindOf). */
+  /**
+   * A question's words with nothing cut from them. One too long to show whole goes with all of it as its context
+   * (dom.js), and what gives it away may stand past the cut: Solomon Partners' "We ask candidates to respond to the below…
+   * As set forth in [their] Equal Employment Opportunity policy…" was cut at "Equal Employ…".
+   */
+  function wholeOf(item) {
+    const question = String(item.question || '');
+    const head = question.split('…')[0].trim();
+    const context = String(item.context || '');
+    return head.length > 100 && head.length < question.length && context.startsWith(head) ? context : question;
+  }
+
+  // How firmly a kind is kept back: never sent, sent only once the person switches it on, sent with guidance.
+  const FIRM = { optin: 3, secret: 3, consent: 2, identity: 2, eeo: 2, legal: 1, health: 1 };
+
+  /** What a question is by its own words and type, whatever it follows (see kindOf): the firmer of what is shown and all. */
   function ownKind(item) {
+    const said = kindIn(item, item.question);
+    const whole = wholeOf(item);
+    if (whole === String(item.question || '')) return said;
+    const all = kindIn(item, whole);
+    return (FIRM[all.kind] || 0) > (FIRM[said.kind] || 0) ? all : said;
+  }
+
+  function kindIn(item, words) {
     // Numbered as on Microsoft Forms ("18. I have uploaded my CV…"): the question is what follows the number.
-    const raw = String(item.question || '').replace(/^\s*\d{1,3}\s*[.)]\s+/, '');
+    const raw = String(words || '').replace(/^\s*\d{1,3}\s*[.)]\s+/, '');
     const question = norm(raw);
     // With the rest of a long question (`context`): "Criminal convictions" over a paragraph and "Do you have any to
     // declare?" is still a legal question.

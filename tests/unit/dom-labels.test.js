@@ -42,14 +42,14 @@ function read(html, host = 'example.com') {
 }
 const questions = (html) => read(html).map((f) => f.q);
 /** What a fill makes of a page: [type, what goes in or why nothing does]. */
-const filled = (html, profile = {}) => {
+const filled = (html, profile = {}, context = {}) => {
   const p = JTF.fields.upgradeProfile(Object.assign(JTF.fields.createProfile(), profile));
   const docs = { 'file.resume': true, 'file.coverLetter': true };
   return JTF.decide
     .page(
       read(html).map((f) => f.desc),
       p,
-      { docs, context: { today: new Date('2026-12-21'), jobContext: true } },
+      { docs, consents: !!context.consents, context: { today: new Date('2026-12-21'), jobContext: true, ...context } },
     )
     .map((e) => [e.type, e.action === 'fill' || e.action === 'upload' ? e.text : e.action]);
 };
@@ -296,4 +296,226 @@ test('A lone “I Understand” is said by what is agreed to over it', () => {
   // One that says itself what it is keeps its own words.
   const own = 'I agree to the processing of my personal data for this application';
   assert.deepEqual(names(lever('Privacy', own)), [[own, undefined]]);
+});
+
+test('What a lone “Acknowledge” agrees to decides whether it is yours to tick (Aprio on Lever)', () => {
+  const lever = (asks, option, star = '') => `<li class="application-question custom-question"><div><div
+    class="application-label full-width multiple-select"><div class="text">${asks}${star}</div></div><div
+    class="application-field full-width"><ul data-qa="checkboxes"><li><label><input type="checkbox"
+    name="cards[${option}]" value="${option}"${star && ' required'}><span
+    class="application-answer-alternative">${option}</span></label></li></ul></div></div></li>`;
+  const required = '<span class="required">✱</span>';
+  const home = { address: { city: 'London', country: 'United Kingdom' } };
+  const said = (html, person = home) => filled(html, person, { consents: true })[0].slice(0, 2);
+  const maryland =
+    'MARYLAND APPLICANTS ONLY: Under Maryland law, an employer may not require or demand, as a condition of employment, prospective employment, or continued employment, that an individual submit to or take, a lie detector or similar test. An employer who violates this law is guilty of misdemeanor and subject to a fine not exceeding $100.';
+  const massachusetts =
+    'MASSACHUSETTS APPLICANTS ONLY: It is unlawful in Massachusetts to require or administer a lie detector test as a condition of employment or continued employment.';
+  assert.deepEqual(said(lever(maryland, 'Acknowledge')), ['consent', 'leave']);
+  assert.deepEqual(said(lever(massachusetts, 'Acknowledge')), ['consent', 'leave']);
+  const there = { address: { city: 'Baltimore', state: 'MD', country: 'United States' } };
+  assert.deepEqual(said(lever(maryland, 'Acknowledge'), there), ['consent', 'Acknowledge']);
+  // The promise comes last, and one longer than a label is shown is still read to its end.
+  const aprio =
+    'I acknowledge that Aprio internships are a full‑time commitment, standard business hours, and I confirm that I will not be enrolled in academic courses during the internship period.';
+  assert.deepEqual(said(lever(aprio, 'Acknowledgement', required)), ['consent', 'leave']);
+  assert.equal(read(lever(aprio, 'Acknowledgement', required))[0].desc.asks, aprio);
+  const long = aprio.replace('standard', 'which begin on the first Monday of June and end on the first Friday of August, standard'); // prettier-ignore
+  assert.ok(long.length > 230);
+  for (const caption of ['Acknowledgement', 'I understand and agree', 'Acknowledge/Confirm', 'I agree to the above'])
+    assert.deepEqual(said(lever(long, caption, required)), ['consent', 'leave'], caption);
+  // Over a legend the same (Greenhouse's checkboxes), and an offer to write to you, or no AI, is yours to agree to too.
+  const legend = (asks) => `<fieldset><legend>${asks}</legend><input type="checkbox" id="q" required><label
+    for="q">Acknowledge/Confirm</label></fieldset>`;
+  assert.deepEqual(said(legend(long)), ['consent', 'leave']);
+  const ads = 'We may keep your details on file and contact you about future opportunities at Aprio.';
+  assert.deepEqual(said(lever(ads, 'I agree')), ['optIn', 'leave']);
+  assert.deepEqual(said(lever('Please do not use AI to write this application.', 'Acknowledged', required)), [
+    'consent',
+    'leave',
+  ]);
+  // What everyone accepts is still ticked.
+  for (const everyone of [
+    'Your application will be reviewed for one position at a time.', // Belvedere
+    'I certify that the information in this application is true and complete.',
+  ])
+    assert.deepEqual(said(lever(everyone, 'I Understand', required)), ['consent', 'I Understand'], everyone);
+});
+
+test('A privacy notice over a lone “I agree” is still ticked, whatever it says it won’t do; a promise under a heading isn’t', () => {
+  const over = (...statement) =>
+    `<form><div>${statement.map((t) => `<p>${t}</p>`).join('')}<label><input type="checkbox" required> I agree</label></div></form>`;
+  const said = (html) => filled(html, {}, { consents: true })[0].slice(0, 2);
+  const notice =
+    'We take the protection of your personal data seriously. The information you give us in this form is used by our recruitment team to assess your application and is stored securely in the European Economic Area for twelve months.';
+  for (const more of [
+    'We will never use it for marketing or share it with third parties for advertising.',
+    'If you are unsuccessful we may, with your separate consent, keep your details in our talent pool.',
+    'We keep records for as long as we must to meet all legal requirements.',
+    'You can change your preference at any time by writing to us.',
+  ])
+    assert.deepEqual(said(over(`${notice} ${more}`)), ['consent', 'I agree'], more);
+  // What it does ask for is yours to give, whatever else it promises.
+  for (const more of [
+    'We will also keep your details in our talent pool and contact you about future opportunities.',
+    'We will not sell your details but may contact you about future roles.',
+    'We will never sell your data, and I agree to receive marketing emails.',
+  ])
+    assert.deepEqual(said(over(`${notice} ${more}`)), ['optIn', 'leave'], more);
+  for (const mine of [
+    'I am able to meet these requirements: weekend work and travel.',
+    'I acknowledge that this role is my top preference.',
+  ])
+    assert.deepEqual(said(over(mine)), ['consent', 'leave'], mine);
+  // Aprio's promise in a paragraph under a legend that is only a heading.
+  const headed = `<form><fieldset><legend>Acknowledgement</legend><p>I acknowledge that internships are full time and I
+    confirm that I will not be enrolled in academic courses during the internship period.</p><label><input
+    type="checkbox" required> I acknowledge</label></fieldset></form>`;
+  assert.deepEqual(said(headed), ['consent', 'leave']);
+});
+
+test('What a statement has you say of yourself over a lone “Acknowledge” is ticked only where it is so', () => {
+  const over = (statement) =>
+    `<form><div><p>${statement}</p><label><input type="checkbox" required> Acknowledge</label></div></form>`;
+  const p = { job: { authorized: 'Yes', sponsorship: 'No', over18: 'Yes', relocate: 'Yes' }, personal: { nationality: 'British' } }; // prettier-ignore
+  Object.assign(p, { address: { city: 'London', country: 'United Kingdom' } });
+  const said = (statement) =>
+    filled(over(statement), p, { consents: true, jobLocation: 'New York, NY' })[0].slice(0, 2);
+  // The very words a box of its own is left with.
+  for (const no of [
+    'I confirm that I do not require visa sponsorship now or in the future.',
+    'I confirm that I have the right to work in the United States.',
+    'I certify that I have not used AI in this application.',
+    'I confirm that I have not worked for Aprio before.',
+  ])
+    assert.deepEqual(said(no), ['consent', 'leave'], no);
+  for (const yes of [
+    'I confirm I am over 18 years of age.',
+    'I certify that I have not knowingly withheld any information that might affect my application.',
+    'I acknowledge that I am not guaranteed an interview.',
+    'I certify that the information I have given is true. I have not omitted any material fact.',
+    'We may help some candidates obtain a work visa.', // Cirrus Logic
+  ])
+    assert.deepEqual(said(yes), ['consent', 'Acknowledge'], yes);
+});
+
+test('A dropdown and the box under it stand under one heading, however deep the widget goes (Norwest on Greenhouse)', () => {
+  const list = (id, label) => `<div class="field-wrapper"><div class="select"><div class="select__container"><label
+    id="${id}-label" for="${id}" class="label select__label">${label}<span aria-hidden="true">*</span></label><div
+    class="select-shell"><span class="a11yText"></span><div><div class="select__control"><div
+    class="select__value-container"><div class="select__placeholder" id="react-select-${id}-placeholder">Select...</div>
+    <div class="select__input-container"><input id="${id}" type="text" role="combobox" aria-haspopup="true"
+    aria-expanded="false" aria-labelledby="${id}-label"></div></div></div></div></div></div></div></div>`;
+  const box = (
+    id,
+    label,
+  ) => `<div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label
+    id="${id}-label" for="${id}">${label}</label><input id="${id}" type="text"></div></div></div>`;
+  const form = (...fields) => `<div class="application--container"><div class="application--header"><div><h2
+    class="section-header">Apply for this job</h2></div></div><form id="application-form"><div
+    class="application--questions">${fields.slice(0, 1).join('')}</div><div class="application--questions">${fields.slice(1).join('')}</div></form></div>`;
+  const page = form(
+    box('first_name', 'First Name'),
+    list('question_1', 'Will you now, or in the future, require Norwest to sponsor an employment visa?'),
+    box('question_2', 'If yes, please explain'),
+  );
+  assert.deepEqual(
+    read(page).map((f) => f.desc.signals.section),
+    Array(3).fill('Apply for this job'),
+  );
+  const abroad = { job: { authorized: 'Yes', sponsorship: 'No' }, personal: { nationality: 'British' } };
+  Object.assign(abroad, { address: { city: 'London', country: 'United Kingdom' } });
+  const got = filled(page, abroad, { jobLocation: 'New York, NY' });
+  assert.deepEqual(got[2], [
+    'job.sponsorshipDetails',
+    'I don’t have the right to work in the United States and would need visa sponsorship.',
+  ]);
+  // A heading of its own over the list and the box together is still theirs.
+  const [own, under] = read(`<div><h2>Apply for this job</h2><form>${box('a', 'City')}<div><h3>Your visa</h3>
+    ${list('b', 'Do you need sponsorship?')}${box('c', 'If yes, please explain')}</div></form></div>`)
+    .slice(1)
+    .map((f) => f.desc.signals.section);
+  assert.deepEqual([own, under], ['Your visa', 'Your visa']);
+});
+
+test('A list’s help is read whole for what a “Yes” lets them do (Point72 on Greenhouse)', () => {
+  const point72 = (
+    note,
+  ) => `<form><div class="field-wrapper"><div class="select__container"><label id="question_1-label"
+    for="question_1" class="label select__label">Privacy<span aria-hidden="true">*</span></label><div><div
+    class="select__control"><div class="select__placeholder" id="react-select-question_1-placeholder">Select...</div>
+    <div class="select__input-container"><input id="question_1" type="text" role="combobox" aria-haspopup="true"
+    aria-labelledby="question_1-label" aria-required="true"
+    aria-describedby="react-select-question_1-placeholder question_1-error"></div></div></div></div><div
+    class="body body__secondary"><div id="question_1-description" class="question-description"><p>${note}</p>
+    <p><br>I accept:</p></div></div></div></form>`;
+  const ads =
+    'By selecting “Yes” below, you consent to Point72 collecting contact information from your candidate application in accordance with our Privacy Policy. As stated in the Privacy Policy, Point72 may use and share this contact information to deliver advertisements or direct messages either directly or indirectly through third party services, including social media. Please review our Privacy Policy <a href="https://point72.com/global-privacy-policy/">here</a> for additional information.';
+  assert.deepEqual(filled(point72(ads), {}, { consents: true }), [['optIn', 'leave']]);
+  const [privacy] = read(point72(ads));
+  assert.ok(privacy.help.length <= 200, 'what the field is taken for hears no more than before');
+  assert.match(privacy.desc.note, /to deliver advertisements or direct messages/);
+  const plain =
+    'By selecting “Yes” below, you confirm that you have read our Privacy Policy, which says how the information in your application is collected, used and kept while your application is being considered, and whom to ask about it.';
+  assert.deepEqual(filled(point72(plain), {}, { consents: true }), [['consent', 'Yes']]);
+});
+
+test('A field asks the same once it is filled: what it holds is no part of its question', () => {
+  const same = (what, html) => {
+    const [before] = read(html(''));
+    const [after] = read(html('filled'));
+    assert.equal(after.q, before.q, what);
+    return [before.q, after.desc.required];
+  };
+  // All Options on BambooHR: the button is named after its label and its choice, over the <select> the label is for.
+  const bamboo = (chosen) => `<form><div class="MuiFormControl-root"><div><label for="fab-select111">Country<span
+    aria-hidden="true"> *</span></label></div><div class="MuiBox-root"><div class="fab-Select"><div><div><button
+    type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Country ${chosen ? 'United Kingdom' : '–Select–'}"><div
+    class="fab-SelectToggle__guts"><div>${chosen ? 'United Kingdom' : '–Select–'}</div></div></button></div></div><select
+    class="held" aria-hidden="true" id="fab-select111" name="countryId.value" required><option value=""></option></select>
+    </div></div></div></form>`;
+  assert.deepEqual(same('All Options', bamboo), ['Country', true]);
+  // Advantage Capital on Paylocity: the <label> goes round the whole dropdown.
+  const paylocity = (chosen) => `<form><label for="address-country"><span>Country</span><div><div
+    class="pcty-input-select-full-container" aria-haspopup="listbox"><div class="pcty-input-select-input-container"><div
+    class="css-n6sh4p"><div class="input-select-input-single-value css-rve0pv">${chosen ? 'United Kingdom' : 'United States'}</div><div
+    class="pcty-input-select__input"><input aria-autocomplete="list" id="address-country" type="text"></div></div></div></div>
+    </div></label></form>`;
+  assert.equal(same('Advantage Capital', paylocity)[0], 'Country');
+  // CCK Strategies on Paylocity: a label tied to nothing over a box of chips.
+  const chip = (t) => `<span class="react-tagsinput-tag">${t}<a class="react-tagsinput-remove"></a></span>`;
+  const skills = (chosen) =>
+    `<form><div class="form-group"><label>Skills</label><div class="react-tagsinput"><span>${
+      chosen ? ['Python', 'Excel', 'SQL', 'Financial modelling'].map(chip).join('') : ''
+    }<input type="text" class="react-tagsinput-input" placeholder="Type a skill and press enter" id="info.skills"></span></div></div></form>`;
+  assert.equal(same('CCK Strategies', skills)[0], 'Skills');
+  // Hypersonica on Lever: the upload's button says the file's name.
+  for (const file of ['alex_morgan_cover_letter_hypersonica.pdf', 'Alex Morgan – Letter.docx']) {
+    const upload = (
+      chosen,
+    ) => `<ul><li><div><div class="application-label file-upload"><div class="text">Feel free to upload a
+      cover letter here</div></div><div class="application-field"><a href="#" class="upload-file-overlay"><span
+      class="filename">${chosen ? file : ''}</span><span class="default-label">Upload file</span><input type="file"
+      class="application-file-input" name="cards[39af2c45][field4]"></a></div></div></li></ul>`;
+    assert.equal(same('Hypersonica', upload)[0], 'Feel free to upload a cover letter here', file);
+  }
+  // With its size, or a picture; what a page says to call a file is its question before and after.
+  const drop = (words) => (chosen) => `<form><div class="field"><div class="q">${words}</div><div class="drop"><span
+    class="name">${chosen ? 'alex_morgan_portfolio.png' : ''}</span><small>${chosen ? '120 KB' : ''}</small><input
+    type="file"></div></div></form>`;
+  assert.equal(same('a portfolio', drop('Anything else to share?'))[0], 'Anything else to share?');
+  const named = 'Please name it Lastname_Firstname_CV.pdf';
+  assert.match(same('a file’s name to be', drop(named))[0], /name it Lastname_Firstname_CV\.pdf/);
+});
+
+test('A list keeps its star with a second one for small screens beside it (Oxford Economics on Pinpoint)', () => {
+  const country = (star) => `<form><div id="address-country"><label class="external-form__label${star}">Country</label>
+    <div class="react-select css-b62m3t-container"><div class="react-select__control"><div class="react-select__value-container">
+    <div class="react-select__placeholder" id="react-select-2-placeholder">Country</div><div class="react-select__input-container">
+    <input class="react-select__input" id="application_form[application][country]" type="text" role="combobox"
+    aria-haspopup="true" aria-autocomplete="list" aria-describedby="react-select-2-placeholder"></div></div></div></div>
+    <select class="hide-at-sm-block held"><option>Select...</option><option>France</option></select></div>
+    <div><label for="city">City</label><input id="city"></div></form>`;
+  assert.equal(read(country(' external-form__label--required'))[0].desc.required, true);
+  assert.equal(read(country(''))[0].desc.required, false);
 });

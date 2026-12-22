@@ -20,6 +20,16 @@
 
   // "If you said yes above, please tell us more": only worth filling when the answer was yes.
   const FOLLOW_UP = /^if (yes|so|you (said|answered|selected|chose|checked|ticked) yes)\b/;
+  // Pinterest's "If you do require employee sponsorship or assistance for work authorization, please list the type of
+  // support you may require.": nothing to say for someone who needs none, unless it is starred. (A list may still have its
+  // "No": "If you require sponsorship to work in the UK, please select Yes".)
+  const IF_NEEDED = /^if you (do |will |would |may |might |currently |now )*(require|need)\b/;
+  const notNeeded = (desc, v, q) =>
+    v?.sponsor === 'no' &&
+    !v.otherwise &&
+    !desc.required &&
+    IF_NEEDED.test(q) &&
+    !(CHOICE_KINDS.has(desc.kind) && picks(desc, v)?.length);
   // Agreeing to instructions cannot establish a candidate's study plans during a placement, nor what only you can say:
   // Akuna's "I acknowledge that this role is my top preference and I will not be considered for other full-time Trading
   // roles", StepStone's "Please confirm that you understand the following and meet this criteria: …", Dedalus' "I chose this
@@ -29,13 +39,16 @@
   // role/location at a time…", Maven's "…Please only submit an application for your first preference.", AWE's "…I confirm I
   // am eligible to work at AWE".
   const YOUR_PROMISE =
-    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
+    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|(?<!\b(change|update|manage|amend|withdraw|record|exercise|respect|of|at) )\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|(?<!\b(we|us|our|must|shall|(?<!able )to) )\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations, interview slots, the day an internship ends, who you know there and whether you could commute
   // too: left for you when your profile can't tell.
   const NOT_FOR_AI =
     /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary(Currency)?$|job\.(placeScale|deskRegion)$|location\.commute$|compliance\.sanctions$|job\.availability$|job\.internshipEnd$|compliance\.relatives)/;
+  // Advantage Capital's "Desired Salary Type" [Hourly | Salary…] beside its two empty amounts: as much yours as those.
+  const PAY_BASIS =
+    /^(what (is|are) )?(your )?((desired|expected|preferred|target|current) )?((salary|pay|compensation|wage|rate)( (expectations?|rate))?) (type|basis|unit|period|frequency|interval)( ((or|per|hourly|daily|weekly|monthly|yearly|annual(ly)?|annum|salar(y|ied)|hour|day|week|month|year)( |$))+)?$/;
   // Boxes the AI never writes in.
   const NO_AI_KINDS = new Set(['file', 'password', 'email', 'tel', 'url']);
   // Local work-history notes never become model input, including as the answer before another question.
@@ -74,9 +87,51 @@
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
   const LISTS = new Set(['select', 'radio', 'combo', 'combobox']);
 
+  /**
+   * What a box or a list has you agree to, whole: the statement over a lone "Acknowledge" (desc.asks, from dom.js: Aprio's
+   * "I acknowledge that Aprio internships are a full-time commitment… and I confirm that I will not be enrolled in academic
+   * courses during the internship period."), else its own question.
+   */
+  const agreedTo = (desc) => U.normalize(desc.asks || M().wholeQuestion(desc));
+
+  // A box to tick for its opposite: a Yes to needing sponsorship never ticks "I do not require visa sponsorship". ("I'm not
+  // a robot" is what its Yes says.)
+  const DENIES =
+    /^(i (hereby )?(confirm|certify|declare|attest|affirm|acknowledge|state)( that)? )?i (do not|don t|am not|m not|will not|won t|have not|haven t|cannot|can t)\b(?! a (robot|bot|machine)\b)/;
+  // What a statement has you say of yourself: "I confirm that I do not require visa sponsorship now or in the future."
+  const OF_YOU =
+    /^(by [^,]{3,60}, )?i (hereby |also )*(confirm|certify|declare|attest|affirm|acknowledge|warrant|state|have|am|do|don t|will|can)\b/;
+  // "I certify that I have not used AI in this application": only you know, unlike what every declaration says of itself
+  // ("I have not knowingly withheld any information") or of the process ("I am not guaranteed an interview").
+  const NOT_DONE = /\bi (have|am|do|did|was|will|haven|don|didn|wasn|won) (not|never|t)\b/;
+  const EVERYONES =
+    /\b(knowingly|withh[eo]ld\w*|omit\w*|misrepresent\w*|falsif\w*|mislead\w*|guaranteed|(have|need|required|obliged) to|object|entitled)\b/;
+  /**
+   * Is something the statement over a lone "Acknowledge" (desc.asks) has you say of yourself not so, by your profile, or
+   * not known? Each such sentence is judged as the box would be with those words of its own.
+   */
+  function notYours(desc, profile, context, opts) {
+    if (desc.kind !== 'checkbox' || !desc.asks || !desc.options?.length) return false;
+    return desc.asks.split(/(?<=[.!?;])\s+|\n+/).some((said) => {
+      if (!OF_YOU.test(U.normalize(said))) return false;
+      const own = {
+        ...desc,
+        asks: undefined,
+        signals: { ...desc.signals, label: said, question: said, aria: '', preamble: '' },
+        options: [{ ...desc.options[0], text: said }],
+      };
+      const r = M().plan([own], profile).results[0];
+      if (!r || !F().DEFS[r.type]) return false;
+      const t = U.normalize(said);
+      if (F().DEFS[r.type].consent) return NOT_DONE.test(t) && !EVERYONES.test(t);
+      const e = field(own, r, profile, context, opts);
+      return e.action !== 'fill' || !picks(own, e.value)?.length;
+    });
+  }
+
   /** Is a notice addressed to the applicants of a place you don't live in ("MASSACHUSETTS APPLICANTS ONLY: …")? */
   function forOthers(desc, profile) {
-    const m = U.normalize(M().questionText(desc)).match(
+    const m = agreedTo(desc).match(
       /^(?:(?:for|note to) )?(?:(\w+(?: \w+){0,3}) (?:applicants|candidates|residents)(?: only)?|(?:applicants|candidates|residents) (?:in|from|of) (\w+(?: \w+){0,3}) only)\b/,
     );
     const places = m ? JTF.geo.placesNamed(m[1] || m[2]) : [];
@@ -310,9 +365,11 @@
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     if (def?.consent) {
       const options = (desc.options || []).filter((o) => !o.disabled);
-      if (YOUR_PROMISE.test(ctx.question) || options.some((o) => YOUR_PROMISE.test(U.normalize(o.text))))
+      const agreed = agreedTo(desc);
+      if ([agreed, ...options.map((o) => U.normalize(o.text))].some((t) => YOUR_PROMISE.test(t)))
         return { action: 'leave' };
-      if (JTF.sensitive.setApart(ctx.question, desc.required)) return { action: 'leave' };
+      if (JTF.sensitive.setApart(agreed, desc.required)) return { action: 'leave' };
+      if (notYours(desc, profile, context, opts)) return { action: 'leave' };
       // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
       // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
       if (
@@ -382,6 +439,7 @@
       return { action: 'leave' };
     if (v && r.type !== 'custom' && FOLLOW_UP.test(ctx.question) && !F().followUpAnswer(v, desc.kind))
       return { action: 'skip' };
+    if (notNeeded(desc, v, ctx.question)) return { action: 'skip' };
     // A custom answer naming several of the options ("Technology, Quantitative Research") picks each of them where
     // the question takes several.
     if (v && r.type === 'custom' && takesSeveral(desc)) v = listAnswer(v, desc) || v;
@@ -426,7 +484,8 @@
       }
       case 'checkbox':
         if (options[0]?.disabled) return [];
-        return (many ? M().matchAll(options, v).length > 0 : v.canonical === 'yes') ? [0] : [];
+        if (many) return M().matchAll(options, v).length ? [0] : [];
+        return v.canonical === 'yes' && !DENIES.test(U.normalize(options[0]?.text)) ? [0] : [];
       default:
         if (!options.length) return null;
         return desc.multiple && many ? M().matchAll(options, v) : one(M().matchOption(options, v));
@@ -627,6 +686,7 @@
     if (before != null && conditionFails(desc, r, before)) return null;
     const allowedFact = !!allow && Object.values(allow).includes(true) && PRIVATE_FACT.test(q);
     if (!allowedFact && yoursToTell(desc, r, q)) return null;
+    if (PAY_BASIS.test(q)) return null;
     let guess = null;
     if (r && r.type === 'custom') guess = { type: 'custom', value: r.answer };
     else if (r && r.type && r.type !== 'na') {
@@ -670,6 +730,7 @@
       )
         return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;
+      if (notNeeded(desc, v, q)) return null;
       // A sanctions answer the rules couldn't settle ("It depends") is no answer to pass on. Nor is a yes or no read
       // only from what stands around the field (a fieldset's legend, a wrapper's id): the question itself may ask the
       // opposite ("…legal right to work in the UK without requiring a visa or sponsorship?" under a paragraph on
@@ -687,6 +748,8 @@
   function humanOnly(desc) {
     const s = desc.signals || {};
     return [
+      desc.asks,
+      desc.note,
       s.question,
       s.label,
       s.aria,

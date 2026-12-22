@@ -335,7 +335,8 @@ test('a conditional N/A needs a preceding No in the same form and section', () =
   }
   assert.equal(page(p, year)[0].text, undefined);
   assert.equal(page(p, previous, { ...year, formIndex: 2 })[1].text, undefined);
-  assert.equal(page(p, previous, { ...year, signals: { ...year.signals, section: 'Education' } })[1].text, undefined);
+  const under = (d, section) => ({ ...d, signals: { ...d.signals, section } });
+  assert.equal(page(p, under(previous, 'Employment'), under(year, 'Education'))[1].text, undefined);
   assert.equal(page(p, previous, desc('If yes, what was your last year of employment?'))[1].text, undefined);
 });
 

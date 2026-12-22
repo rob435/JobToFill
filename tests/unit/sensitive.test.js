@@ -1031,3 +1031,21 @@ test('a tailored CV is written without the personal details of the one it comes 
   assert.match(sent.join('\n'), /English, French/);
   assert.match(JTF.letter.cvText(r.cv), /Date of birth: 4 May 2005\nNationality: British/, 'your CV keeps them');
 });
+
+test('a question too long to show whole is judged by all of it (Solomon Partners on Greenhouse)', () => {
+  const kind = (label, k = 'combobox', options = YES_NO) =>
+    A.withheld(D.aiItem(desc({ label, preamble: label }, { kind: k, options: options && opts(...options) }), null), '');
+  const solomon = (first) =>
+    `We ask candidates to respond to the below optional ${first} Completion of the following questions is entirely voluntary. Whatever your decision, it will not be considered in the hiring process or thereafter. As set forth in Solomon Partners - Students & Graduates’s Equal Employment Opportunity policy, we do not discriminate on the basis of any protected group status under any applicable law.`;
+  assert.equal(kind(solomon('self-identification questions.')), 'eeo');
+  // With nothing in the 300 characters shown to say what it is: that stands in the middle, where it was cut.
+  const plain = solomon(
+    'questions. Nobody who reads your application is told what you chose, or whether you chose anything at all.',
+  );
+  assert.doesNotMatch(D.aiItem(desc({ label: plain, preamble: plain }, { kind: 'text' }), null).question, /Equal/);
+  assert.equal(kind(plain), 'eeo');
+  // Read whole, an ordinary question is still one.
+  const why =
+    'We read every application ourselves, and the team you would join works closely with engineers and traders in all of our offices on the systems that everything here depends on, from the first research idea to the last line of production code, so take your time and tell us plainly. We look forward to it. Why us?';
+  assert.equal(kind(why, 'textarea', null), null);
+});

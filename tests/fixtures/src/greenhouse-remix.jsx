@@ -138,8 +138,9 @@ const RELOCATION = opts([
   'Sydney',
 ]);
 
-// ?followups adds questions that hang on the list above them, as Solomon Partners, DV Trading, FT Partners and Menzies ask
-// them: [id, question, its options or null for a text box, required].
+// ?followups adds questions that hang on the list above them, as Solomon Partners, DV Trading, FT Partners, Menzies and
+// Norwest ask them, and two whose lists say what is asked once they are open (Oxford Economics' degree is a subject, General
+// Matter's status none of someone British's): [id, question, its options or null for a text box, required].
 const YES_NO = ['Yes', 'No'];
 const FOLLOW_UPS = !new URLSearchParams(location.search).has('followups')
   ? []
@@ -165,6 +166,27 @@ const FOLLOW_UPS = !new URLSearchParams(location.search).has('followups')
         'intake',
         'Which intake would you be looking to join?',
         ['January 2027', 'September 2027', 'January 2028'],
+        true,
+      ],
+      ['employer', 'Will you now, or in the future, require Norwest to sponsor an employment visa?', YES_NO, true],
+      ['explain', 'If yes, please explain', null, false],
+      [
+        'studying',
+        'What degree are you currently studying?',
+        [
+          'Economics',
+          'Applied / Quantitative Economics',
+          'Economics combined with another subject',
+          'Mathematics / Statistics / Data Science',
+          'Other Economics-related degree',
+          'My degree is not related to Economics or a relevant quantitative subject',
+        ],
+        true,
+      ],
+      [
+        'person',
+        'This job requires access to export-controlled information, a condition of which, absent certain exceptions, is US person status. Please confirm whether you are a (1) US Citizen, (2) Lawful Permanent Resident, or (3) Qualifying Asylee.',
+        ['US Citizen', 'Lawful Permanent Resident', 'Qualifying Asylee'],
         true,
       ],
     ];
@@ -373,6 +395,7 @@ function App() {
   };
   return (
     <>
+      {FOLLOW_UPS.length > 0 && <h2 className="section-header">Apply for this job</h2>}
       <form id="application-form" className="application--form" onSubmit={(e) => e.preventDefault()}>
         <div className="application--questions">
           <Text

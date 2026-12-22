@@ -352,7 +352,7 @@
     if (instead && (citizen || !/\b(currently )?on a visa\b|\b(hold|have) a visa\b/.test(q))) return instead;
     if (citizen && /\bvisa type\b|\btype of visa\b/.test(q)) return citizen;
     // Sentences, not a "No": a box's "If you do not require a visa, please type N/A" is for citizens only (above).
-    const say = (text) => val(text, { canonical: null });
+    const say = (text) => val(text, { canonical: null, ...(sponsor === 'no' ? { sponsor: 'no' } : {}) });
     if (ok === 'yes' && sponsor === 'no') return say('I have the right to work and do not need visa sponsorship.');
     if (ok === 'yes' && sponsor === 'yes') return say('I have the right to work now but will need visa sponsorship.');
     if (ok === 'no' || sponsor === 'yes') return say('I will need visa sponsorship to work in this role.');
@@ -454,8 +454,33 @@
    */
   function visaDetails(p, ctx) {
     const citizen = rightType(p, ctx);
-    if (!citizen && !visaHeld(p, { ...ctx, options: null })) return null;
+    if (noVisaToGive(p, ctx) || (!citizen && !visaHeld(p, { ...ctx, options: null }))) return null;
     return (!/\bif\b/.test(ctx.question || '') && citizen) || otherwiseVal(ctx) || val('N/A');
+  }
+
+  /** An optional box for a visa "if applicable" (DRW's "…visa status and expiration if applicable."), of someone without. */
+  function noVisaToGive(p, ctx) {
+    if (ctx.required || P.saysNa(ctx) || !/\bif (applicable|any|relevant)\b/.test(ctx.question || '')) return false;
+    return !!rightType(p, ctx) || visaHeld(p, { ...ctx, options: null })?.canonical === 'no';
+  }
+
+  // Who the US gives a visa of their own by an agreement with their country: E-3, TN and H-1B1.
+  const TREATY = { e3: ['AU'], tn: ['CA', 'MX'], h1b1: ['CL', 'SG'] };
+
+  /**
+   * "Are you eligible for any visa classification based on an agreement between your home country and the United States
+   * (i.e., E-3 (Australia), TN (Canada and Mexico) or H-1B1…)": No for a nationality none of those named is for ("N/A" where
+   * the box says to write it). Null where one may be, or where the question names none, or only some as examples ("e.g. TN"):
+   * other countries have treaties too (a British or German one the E-1 and E-2).
+   */
+  function treatyVisa(p, ctx) {
+    const q = (ctx.whole || ctx.question || '').replace(/\be 3\b/g, 'e3').replace(/\bh ?1 ?b ?1\b/g, 'h1b1');
+    const named = Object.keys(TREATY).filter((visa) => new RegExp(`\\b${visa}\\b`).test(q));
+    const own = JTF.geo.nationalities(p.personal.nationality).map((row) => row && row[0]);
+    if (/\be g\b|\bsuch as\b|\bfor example\b|\blike\b|\be ?[12]\b/.test(q)) return null;
+    if (!named.length || !own.length || own.some((c) => !c || named.some((visa) => TREATY[visa].includes(c))))
+      return null;
+    return otherwiseVal(ctx) || val('No');
   }
 
   /** Is your address in any of `places`? true, false, or null when it can't tell (a town that isn't listed). */
@@ -1002,9 +1027,16 @@
         const mine = JTF.geo.workRights(workCountries(p));
         const own = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
         if (there.some((c) => mine.has(c) && !own.includes(c))) return null;
+        // A plain "Citizen" beside "Permanent resident" and "Visa holder" is the job's country's.
+        const asked = countriesAsked(ctx.question, null).codes;
+        const at = asked.length ? asked : jobCountries(ctx);
+        const plain = optionTexts(ctx).find((t) => /^(i am |yes i am )?(a |an )?citizen$/.test(t));
+        if (plain && at.length === 1 && own.includes(at[0])) return val(plain);
         // "Visa status" over [US Citizen | Green Card | F-1 OPT | H-1B | Not authorized], for someone with no right there.
         const none = ['Not authorized', 'Not authorised', 'No work authorization', 'None of these', 'None'];
-        return noRightIn(p, ctx) ? { ...v, fallback: [...none, ...v.fallback] } : v;
+        // (…or over statuses of a country you have no right in, wherever the job is.)
+        const notThere = mine.size > 0 && there.length > 0 && !there.some((c) => mine.has(c));
+        return notThere || noRightIn(p, ctx) ? { ...v, fallback: [...none, ...v.fallback] } : v;
       },
     },
     // Both carry whether you need sponsorship, for options like "Yes, will require sponsorship".
@@ -1047,6 +1079,7 @@
       },
     },
     'job.visaDetails': { label: 'Visa details', get: visaDetails, derived: true },
+    'job.treatyVisa': { label: 'Visas open to your nationality', get: treatyVisa, derived: true },
     'job.workCountries': {
       label: 'Countries with the right to work',
       path: 'job.workCountries',
@@ -1562,6 +1595,7 @@
     NEEDS_SPONSOR,
     WITHOUT_SPONSOR,
     countriesAsked,
+    noVisaToGive,
     placesDiffer,
     referred,
     workCountries,
