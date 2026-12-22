@@ -729,7 +729,7 @@
         return false;
       }
       if (m.type === 'attributes') {
-        if (m.attributeName === 'style' && m.target && m.target.hasAttribute && m.target.hasAttribute('data-jtf-hl'))
+        if (m.attributeName === 'style' && m.target && m.target.hasAttribute && JTF.fill.outlined(m.target))
           return false;
         if (m.attributeName === 'aria-invalid') return true;
         return isFormRelevant(m.target);

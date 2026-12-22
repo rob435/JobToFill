@@ -78,11 +78,13 @@
         if (big(f.clientWidth, f.clientHeight)) shown.push(f.src || '');
       }
     };
+    const chromeDom = globalThis.chrome && globalThis.chrome.dom;
     const within = (root) => {
       for (const n of root.querySelectorAll('*')) {
-        // (A closed one is only given to an extension: Chrome's by a call, Firefox's on the element.)
-        const own = globalThis.chrome && chrome.dom && n.localName.includes('-');
-        const inner = n.shadowRoot || (own ? chrome.dom.openOrClosedShadowRoot(n) : n.openOrClosedShadowRoot);
+        // (A closed one is only given to an extension: Firefox's on the element, Chrome's by a call, which takes nothing
+        // but HTML: SVG has a <font-face>.)
+        const own = chromeDom && n instanceof HTMLElement && n.localName.includes('-');
+        const inner = n.shadowRoot || (own ? chromeDom.openOrClosedShadowRoot(n) : n.openOrClosedShadowRoot);
         if (!inner) continue;
         look(inner);
         within(inner);

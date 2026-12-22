@@ -183,17 +183,20 @@ test('a row pressed opens and shows its box; a box you are in marks its row; wha
   assert.match(open.read[0].body, /I am keen to learn from the team at Northmoor Capital\./);
   assert.equal(await p.call(() => document.querySelector('.read mark').textContent.startsWith('I want to join')), true);
 
-  // Focused on the page: its row is marked, its group unfolded while you are there, and nothing is opened.
+  // Focused on the page: its row is marked, its group unfolded while you are there, and nothing is opened. (Going into
+  // a box takes the fill's outline off it: our own doing, and not the page drawing something to be scanned for.)
+  await wait(1200);
+  const before = await readsOf(p.tab);
   await page.focus('#email');
   const at = await p.once((s) => rowOf(s, 'Email').here, 'marked the row');
   assert.deepEqual([rowOf(at, 'Email').shown, rowOf(at, 'Email').body], [true, '']);
   assert.equal(await p.call(() => document.querySelectorAll('.ask-row.here').length), 1);
 
   // Thirty letters: the row says what the box says, it is yours now, and the page was not scanned for it.
-  await wait(1500);
-  const before = await readsOf(p.tab);
-  for (let i = 1; i <= 30; i++) await typeInto(page, '#email', `${'a'.repeat(i)}@example.org`);
-  const typed = await p.once((s) => rowOf(s, 'Email').v === `${'a'.repeat(30)}@example.org`, 'followed the typing');
+  await page.type('#email', 'a'.repeat(30));
+  const holds = await value(page, '#email');
+  assert.ok(holds.includes('a'.repeat(30)), holds);
+  const typed = await p.once((s) => rowOf(s, 'Email').v === holds, 'followed the typing');
   assert.equal(rowOf(typed, 'Email').who, 'you');
   assert.deepEqual(await readsOf(p.tab), before);
 
@@ -207,7 +210,7 @@ test('a row pressed opens and shows its box; a box you are in marks its row; wha
   // Typed into, a box that needed you stays where it is until you leave it: it doesn’t go from under your hands.
   await page.focus('#college_school');
   await p.once((s) => rowOf(s, 'School', 0).here, 'marked the empty school');
-  await typeInto(page, '#college_school', 'Camden School');
+  await page.type('#college_school', 'Camden School');
   const here = await p.once((s) => rowOf(s, 'School').v === 'Camden School', 'followed the school');
   assert.deepEqual([asked(here.needs).includes('School'), rowOf(here, 'School').who], [true, 'you']);
   await page.focus('#email');

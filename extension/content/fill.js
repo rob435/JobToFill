@@ -3648,6 +3648,17 @@
   /* --------------------------------------------------------- highlight */
 
   const highlighted = [];
+  const unlit = new WeakSet(); // boxes whose outline was taken off this very moment
+
+  /** Is what just changed on this box its outline, not the page's doing? Known until its watchers have heard of it. */
+  const outlined = (el) => el.hasAttribute('data-jtf-hl') || unlit.has(el);
+
+  function unmark(target) {
+    target.removeAttribute('data-jtf-hl');
+    unlit.add(target);
+    setTimeout(() => unlit.delete(target), 0);
+  }
+
   // How many of the frame's turns (a fill, the AI's answers, a check) are driving the page's fields right now.
   let driving = 0;
 
@@ -3764,7 +3775,7 @@
         target.style.outline = was.outline;
         target.style.outlineOffset = was.offset;
         target.style.boxShadow = was.shadow;
-        if (!was.hl && !highlighted.some((h) => h.target === target)) target.removeAttribute('data-jtf-hl');
+        if (!was.hl && !highlighted.some((h) => h.target === target)) unmark(target);
       }, 1600);
     }
     return true;
@@ -3776,7 +3787,7 @@
     const h = highlighted[i];
     h.target.style.outline = h.outline;
     h.target.style.outlineOffset = h.offset;
-    h.target.removeAttribute('data-jtf-hl');
+    unmark(h.target);
     highlighted.splice(i, 1);
   }
 
@@ -3849,6 +3860,7 @@
     whileDriving,
     clearHighlights,
     scrollAndFlash,
+    outlined,
     typeValue,
     peekOptions,
     openAndRead,
