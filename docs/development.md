@@ -185,7 +185,8 @@ npm run lint          # ESLint, Prettier, file checks, and Mozilla's add-on lint
 npm run format        # Prettier + ESLint fixes
 npm run test:unit     # fast, no browser
 npm run test:resilience # targeted form, storage, writing and listing regressions (offline Chromium)
-npm run test:e2e      # the extension in headless Chromium (HEADED=1 to watch)
+npm run test:e2e      # the extension in headless Chromium (HEADED=1 to watch; KEEPS_PAGES=1 keeps the page you leave for
+                      # Back, frozen, as the browser people use does)
 npm run test:firefox  # the same fill and page tests in Firefox (FIREFOX_BIN=/path/to/firefox if it isn't on PATH)
 npm run build         # dist/: zips for the Chrome Web Store and Firefox Add-ons, and one to load unpacked (keeps the key)
 npm run release       # a release: the signed .xpi, the Chrome zip and updates.json in dist/release/ (needs AMO API keys,

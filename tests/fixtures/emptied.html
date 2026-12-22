@@ -12,7 +12,8 @@
   <body>
     <!-- A form whose boxes the page can empty at any moment, for what a fill put in and the page, or the person, takes
          out again. `?late=` empties the person's details so long (ms) after a file goes in, as a site that reads the CV
-         does; the tests call `empty('email', …)` themselves for the rest. `?with=` keeps the parts named (the others
+         does; the tests call `empty('email', …)` themselves for the rest. `?sends=` has a file that goes in send the
+         page off to be read: it comes back empty. `?with=` keeps the parts named (the others
          are taken out): friday (a choice for the AI), place (a country whose choice fetches the states after `?slow=`
          ms), study (an entry's boxes, moved to a list by the button `?add=` names, which empties them), notes (a
          long answer), fold (a section folded to nothing) and shut (one that isn't drawn at all until it is opened). -->
@@ -99,6 +100,7 @@ globalThis.empty = (...ids) => {
   globalThis.emptied++;
 };
 if (query.get('late')) by('resume').addEventListener('change', () => setTimeout(empty, Number(query.get('late'))));
+if (query.get('sends')) by('resume').addEventListener('change', () => setTimeout(() => location.reload(), 150));
 if (by('country')) {
   const STATES = { US: ['California', 'New York', 'Texas'], GB: ['Greater London', 'Kent'] };
   const draw = (country) => {

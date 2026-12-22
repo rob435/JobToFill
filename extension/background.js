@@ -201,15 +201,70 @@ async function ensureInjected(tabId, frameIds, opts) {
   if (missing.length) await execute(tabId, missing, { files: CONTENT_FILES });
 }
 
+// tabId -> what waits on the page in it (whenLeft).
+const pageWaits = new Map();
+const PAGE_LEFT = 'The page changed before JobToFill had finished with it: try again on this one.';
+/** Did a call fail because its page was left: in our words, or the browser's ("Frame with ID 0 was removed.")? */
+const pageLeft = (err) => /^The page changed before|\bframe with id 0\b/i.test(String((err && err.message) || err));
+
+/** Which page a tab shows, told from any other it comes to show: when it started. null when no script can run in it. */
+const pageIn = (tabId) =>
+  api.scripting
+    .executeScript({
+      target: { tabId, frameIds: [0] },
+      injectImmediately: true,
+      func: () => performance.timeOrigin,
+    })
+    .then(
+      ([r]) => (r && r.result) || null,
+      () => null,
+    );
+
+/** Run `gone`, once, when the page a tab shows is left for another: { page, end() }, `page` the one it shows now. */
+function whenLeft(tabId, gone) {
+  const waits = pageWaits.get(tabId) || new Set();
+  const end = () => {
+    waits.delete(wait);
+    if (!waits.size && pageWaits.get(tabId) === waits) pageWaits.delete(tabId);
+  };
+  // Not answered yet when the next page has (undefined): the one asked is frozen, and never will.
+  const wait = { page: undefined, gone, end };
+  pageIn(tabId).then((page) => (wait.page = page));
+  pageWaits.set(tabId, waits.add(wait));
+  return wait;
+}
+
+api.tabs.onUpdated.addListener(async (tabId, info) => {
+  const waits = pageWaits.get(tabId);
+  if (!waits || (!info.status && !info.url)) return;
+  const asked = [...waits];
+  // A frame that loads and an address a script changes say so too: only another page is one that was left.
+  const now = await pageIn(tabId);
+  for (const wait of asked) if (wait.page !== null && wait.page !== now && waits.delete(wait)) wait.gone();
+});
+
+/**
+ * A call into a tab's page, turned down once the page is left. A browser keeps that page, frozen, for its Back button
+ * and never answers for it.
+ */
+function whileThere(tabId, call) {
+  return new Promise((resolve, reject) => {
+    const wait = whenLeft(tabId, () => reject(new Error(PAGE_LEFT)));
+    call.then(resolve, reject).finally(wait.end);
+  });
+}
+
 /**
  * Call globalThis.__jtf[method](...args) in the content script of each frame.
  * Warm frames execute in a single executeScript roundtrip (probe + dispatch combined). Cold frames without
  * interactive controls (blank/ad/tracker child iframes) skip injecting CONTENT_FILES unless opts.allFrames or
- * explicit frameIds are given. A frame whose call threw answers { frameId, error }.
+ * explicit frameIds are given. A frame whose call threw answers { frameId, error }; one that went away during it,
+ * { frameId, gone: true }. The page itself going away ends the call (PAGE_LEFT).
  */
 async function callFrames(tabId, method, args, frameIds, opts) {
   const allFrames = !!(opts && opts.allFrames) || !!frameIds;
-  const results = await execute(tabId, frameIds, {
+  const run = (...what) => whileThere(tabId, execute(tabId, ...what));
+  const results = await run(frameIds, {
     func: async (name, params, forceAll) => {
       if (globalThis.__jtf?.version === 1 && globalThis.__jtf.ready) {
         try {
@@ -256,25 +311,25 @@ async function callFrames(tabId, method, args, frameIds, opts) {
     }
   }
   if (coldIds.length) {
-    await execute(tabId, coldIds, { files: CONTENT_FILES });
+    await run(coldIds, { files: CONTENT_FILES });
     const dispatch = {
       func: async (name, params) => {
         if (!globalThis.__jtf?.ready) return { incompleteLoad: true };
         try {
-          return await globalThis.__jtf[name](...params);
+          return { value: await globalThis.__jtf[name](...params) };
         } catch (err) {
-          return { error: String((err && err.message) || err) };
+          return { value: { error: String((err && err.message) || err) } };
         }
       },
       args: [method, args || []],
     };
-    const ran = await execute(tabId, coldIds, dispatch);
+    const ran = await run(coldIds, dispatch);
     // Retry an incomplete installation once, only in frames where the method never ran.
     // Replaying a fill or a click after dispatch could repeat a real action.
     const partial = ran.filter((r) => r.result?.incompleteLoad).map((r) => r.frameId);
     if (partial.length) {
-      await execute(tabId, partial, { files: CONTENT_FILES });
-      ran.push(...(await execute(tabId, partial, dispatch)));
+      await run(partial, { files: CONTENT_FILES });
+      ran.push(...(await run(partial, dispatch)));
     }
     for (const r of ran) {
       merged.set(r.frameId, {
@@ -282,10 +337,14 @@ async function callFrames(tabId, method, args, frameIds, opts) {
         ...(r.error ? { error: String(r.error.message || r.error) } : {}),
         ...(r.result?.incompleteLoad
           ? { error: 'The form tools could not finish loading. Reload this page and try again.' }
-          : r.result || {}),
+          : (r.result && r.result.value) || {}),
       });
     }
+    results.push(...ran);
   }
+  // Every frame answers something: one that didn't has no page to answer from any more.
+  for (const r of results) if (!r.result && !r.error) merged.set(r.frameId, { frameId: r.frameId, gone: true });
+  if ((merged.get(0) || {}).gone) throw new Error(PAGE_LEFT);
   return [...merged.values()];
 }
 
@@ -300,6 +359,7 @@ const NEEDS_ACCESS =
 async function explainError(err, tabId) {
   const msg = String((err && err.message) || err);
   if (/cannot access|cannot be scripted|extensions gallery|webstore|privileged/i.test(msg)) return CANT_RUN;
+  if (pageLeft(err)) return PAGE_LEFT;
   if (!/permission/i.test(msg)) return msg;
   const tab = tabId == null ? null : await api.tabs.get(tabId).catch(() => null);
   if (!tab || !/^(https?|file):/.test(tab.url || '')) return CANT_RUN;
@@ -405,11 +465,12 @@ function aiAllowedForKind(formKind, settings, anyForm = false) {
   return { ok: true };
 }
 
-// tabId -> the fill running in that tab: { plain, done }. Two at once would each take the other's changes for the
+// tabId -> the fill running in that tab: { plain, page, done }. Two at once would each take the other's changes for the
 // page's own, and Undo would put back nothing. The same plain fill asked for again (the shortcut pressed twice, Fill
 // during an auto-advance) joins the running one; any other (Quick apply's letter and CV, a letter attached) waits for
-// it, then runs. The account flow's own fills don't wait: it takes one look at a time itself (flowBusy), and a sign-in
-// filled again with another password runs inside the click step of the fill that asked for it.
+// it, then runs. A fill whose page was left has nothing to do with the next page's, which starts at once. The account
+// flow's own fills don't wait: it takes one look at a time itself (flowBusy), and a sign-in filled again with another
+// password runs inside the click step of the fill that asked for it.
 const tabFills = new Map();
 const FILL_QUEUE_WAIT = 5 * 60e3; // the longest a fill waits for the one before (which may wait for the AI's answers)
 
@@ -427,14 +488,38 @@ function fillTab(tabId, options) {
   const opts = { toast: false, ...options };
   const plain = !opts.only && !opts.replace && !opts.hold && !opts.quick && !opts.auto && !opts.consents;
   const running = tabFills.get(tabId);
-  if (running && plain && running.plain) return running.done;
-  const before = running && !opts.auto ? Promise.race([running.done.catch(() => {}), sleep(FILL_QUEUE_WAIT)]) : null;
-  const entry = { plain };
-  entry.done = (before || Promise.resolve()).then(() => fillOnce(tabId, opts));
+  const entry = { plain, page: followPage(tabId) };
+  entry.done = (async () => {
+    if (running && (await running.page.here())) {
+      if (plain && running.plain) return running.done;
+      if (!opts.auto) await Promise.race([running.done.catch(() => {}), sleep(FILL_QUEUE_WAIT)]);
+    }
+    return fillOnce(tabId, opts);
+  })();
   tabFills.set(tabId, entry);
-  const clear = () => tabFills.get(tabId) === entry && tabFills.delete(tabId);
+  const clear = () => {
+    entry.page.end();
+    if (tabFills.get(tabId) === entry) tabFills.delete(tabId);
+  };
   entry.done.then(clear, clear);
   return entry.done;
+}
+
+/** The page a tab's fill is for: { here(), end() }. One its own upload sends away to be read comes back (refill). */
+function followPage(tabId) {
+  const away = () => (pageReloads.get(tabId) || {}).frameId === 0;
+  let left = false;
+  let wait;
+  const follow = () => (wait = whenLeft(tabId, () => (away() ? follow() : (left = true))));
+  follow();
+  return {
+    end: () => wait.end(),
+    /** Has the tab shown it all along? Gone back to since, it is filled anew. */
+    async here() {
+      const now = await pageIn(tabId);
+      return !left && (away() || wait.page === null || wait.page === now);
+    },
+  };
 }
 
 /** One fill of a tab (fillTab runs them one at a time). */
@@ -730,9 +815,24 @@ function orReload(tabId, call) {
   return new Promise((resolve, reject) => {
     const watch = () => setTimeout(() => resolve([]), RELOAD_GRACE);
     reloadWatch.set(tabId, watch);
-    call.then(resolve, reject).finally(() => {
-      if (reloadWatch.get(tabId) === watch) reloadWatch.delete(tabId);
-    });
+    // The page that went away says so in a message of its own (jtf:reloading), which can come a moment later.
+    const told = async () => {
+      for (const by = Date.now() + 300; Date.now() < by && !pageReloads.has(tabId);) await sleep(20);
+    };
+    const answer = async () => {
+      const frames = await call;
+      if (frames.some((f) => f.gone)) await told();
+      return frames;
+    };
+    answer()
+      .catch(async (err) => {
+        if (pageLeft(err)) await told();
+        throw err;
+      })
+      .then(resolve, reject)
+      .finally(() => {
+        if (reloadWatch.get(tabId) === watch) reloadWatch.delete(tabId);
+      });
   });
 }
 
@@ -742,9 +842,11 @@ function orReload(tabId, call) {
  * from the CV gives way to your profile's answers whatever Overwrite says: the site wrote it, not you.
  */
 async function refill(tabId, opts, payload, letter, aiReady, reload) {
+  // Said until it is back: the page that goes away meanwhile is this fill's own doing (fillTab).
+  pageReloads.set(tabId, reload);
+  const back = await frameBack(tabId, reload);
   pageReloads.delete(tabId);
-  if (!(await frameBack(tabId, reload)))
-    return { error: 'The page reloaded once your CV went in, and hasn’t come back: press Fill when it has.' };
+  if (!back) return { error: 'The page reloaded once your CV went in, and hasn’t come back: press Fill when it has.' };
   const docs = [...new Set([...(payload.attached || []), ...reload.docs])];
   const tab = await api.tabs.get(tabId).catch(() => null);
   const again = {
@@ -763,13 +865,14 @@ async function refill(tabId, opts, payload, letter, aiReady, reload) {
  */
 async function frameBack(tabId, { frameId, loadedAt }) {
   const look = () =>
-    api.scripting
-      .executeScript({
+    whileThere(
+      tabId,
+      api.scripting.executeScript({
         target: { tabId, frameIds: [frameId] },
         func: (was) => document.readyState === 'complete' && performance.timeOrigin > was,
         args: [Number(loadedAt) || 0],
-      })
-      .catch(() => []);
+      }),
+    ).catch(() => []);
   for (const until = Date.now() + 30e3; Date.now() < until;) {
     await sleep(300);
     if (!(await api.tabs.get(tabId).catch(() => null))) return false;
