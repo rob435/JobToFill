@@ -1863,6 +1863,7 @@
       rows: optionsKey(currentOptions(el)),
       box: boxText(el),
       state: shownState(el, typed),
+      open: el.getAttribute('aria-expanded') === 'true',
       native,
       picks: native ? nativePicks(native).map((t) => JTF.util.normalize(t)) : [],
     };
@@ -1904,6 +1905,8 @@
     for (let i = 0; ; i++) {
       await sleep(FAST_WAIT[i] ?? 50);
       const list = listboxFor(el);
+      // Closed by its own word, though its menu is still sliding out of sight (Ant Design's takes 300 ms and more).
+      const shut = !list || (seen.open && el.getAttribute('aria-expanded') === 'false');
       const row = rowFor(el, option, was);
       // The <select> a widget stands in for has the option: registered, whatever the widget shows (chosen's menu
       // stays in place, clipped, once closed).
@@ -1922,7 +1925,7 @@
       }
       // A menu that stays open ticks the item itself (Teamtailor shows "a, b, c, +2" once there are more than three).
       if (selectionShows(el, text, typed)) return text;
-      if (!list && (news || !saysPick(el, typed, want))) return text;
+      if (shut && (news || (!list && !saysPick(el, typed, want)))) return text;
       // A chip beside the box while the menu stays open for the next pick, the row gone from it: a multi-select
       // (`kept`), though its list never said so.
       if (chipAdded(seen.box, boxText(el), text)) {

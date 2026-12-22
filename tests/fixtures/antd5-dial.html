@@ -47,7 +47,7 @@
       const select = row.querySelector('.ant-select');
       const input = select.querySelector('input');
       const wrap = select.querySelector('.ant-select-selection-wrap');
-      let menu = null, picked = null, active = 0, rows = [];
+      let leaving = 0, menu = null, picked = null, active = 0, rows = [];
       state.opened[name] = 0;
       const draw = () => {
         const q = input.value.trim().toLowerCase();
@@ -65,6 +65,7 @@
           menu.addEventListener('click', (e) => { const o = e.target.closest('[data-iso]'); if (o) pick(o.dataset.iso); });
         }
         const at = select.getBoundingClientRect();
+        clearTimeout(leaving);
         menu.className = 'ant-select-dropdown';
         menu.style.cssText = `left:${at.left + scrollX}px;top:${at.bottom + scrollY}px`;
         active = 0;
@@ -73,7 +74,8 @@
         draw();
         show();
       };
-      const close = () => { if (!menu) return; menu.className = 'ant-select-dropdown ant-select-dropdown-hidden'; input.setAttribute('aria-expanded', 'false'); input.value = ''; input.removeAttribute('aria-activedescendant'); };
+      // The menu slides out for 400 ms once the list says it is closed.
+      const close = () => { if (!menu || input.getAttribute('aria-expanded') === 'false') return; clearTimeout(leaving); leaving = setTimeout(() => (menu.className = 'ant-select-dropdown ant-select-dropdown-hidden'), 400); input.setAttribute('aria-expanded', 'false'); input.value = ''; input.removeAttribute('aria-activedescendant'); };
       const pick = (iso) => {
         const [, flag, code] = CODES.find((c) => c[0] === iso);
         picked = state.codes[name] = iso;
