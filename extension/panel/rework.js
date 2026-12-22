@@ -298,9 +298,8 @@ export function openRework(host, row, ctx) {
     draw();
     halt.focus();
     const late = () => closed || mine !== turn;
-    const allowed = await consent.catch(() => false);
+    await consent.catch(() => false); // whether it may is the background's to say (`reason: 'consent'`), as for a fill
     if (late()) return;
-    if (!allowed) return edited({ kind: 'trouble', words: NOT_ASKED.consent, action: allow(kind, wish, again) });
     hold();
     const value = st.text.trim();
     const r =

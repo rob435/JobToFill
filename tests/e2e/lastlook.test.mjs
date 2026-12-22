@@ -218,7 +218,7 @@ test('an old email the site read off a CV and the fill left alone is said, and y
   assert.equal(await held(page, 'email'), 'ada@example.com', 'the form’s own value');
   // Typed by you, it is yours to say: another of your addresses, on purpose.
   await page.click('#email');
-  await page.keyboard.press('Control+A');
+  await page.$eval('#email', (el) => el.select());
   await page.keyboard.type('ada.lovelace@work.example');
   await wait(1500);
   const typed = await p.see();

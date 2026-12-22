@@ -82,9 +82,9 @@ function ended(tab, mode) {
   return until(
     h.bg,
     async ([tabId, kind]) => {
-      const run = await globalThis.JTFBackground.runStatus(tabId);
-      if (run && run.kind === kind && run.state !== 'running') return run;
       const quick = kind === 'quick' ? await globalThis.JTF.store.getQuickStatus() : null;
+      const run = await globalThis.JTFBackground.runStatus(tabId);
+      if (run && run.kind === kind && run.state !== 'running') return { ...run, quick };
       const over = quick && quick.state === 'error' && quick.tabId === tabId && quick.first;
       return over ? { state: 'stopped', quick } : null;
     },

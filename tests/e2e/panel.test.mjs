@@ -31,6 +31,9 @@ after(async () => {
   if (ai) await ai.close();
 });
 
+/** The page's tab in front, as beside a real panel: Firefox tells a page in a tab behind nothing of where its focus is. */
+const inFront = (page) => (isFirefox ? page.bringToFront() : null);
+
 /** The panel for a page's tab: { tab, call, close, see(), press(question), until(fn, arg) }. */
 async function panel(page, { more = '' } = {}) {
   const tab = page ? await h.tabId(page) : 0;
@@ -191,6 +194,7 @@ test('a row pressed opens and shows its box; a box you are in marks its row; wha
     before = await readsOf(p.tab);
     await wait(1200);
   } while ((await readsOf(p.tab)).reads !== before.reads);
+  await inFront(page);
   await page.focus('#email');
   const at = await p.once((s) => rowOf(s, 'Email').here, 'marked the row');
   assert.deepEqual([rowOf(at, 'Email').shown, rowOf(at, 'Email').body], [true, '']);

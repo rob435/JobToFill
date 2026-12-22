@@ -251,6 +251,8 @@
       // Focused first: going into a box a fill outlined takes that outline off, and the one that shows it with it.
       if (focus) el.focus({ preventScroll: true });
       JTF.fill.scrollAndFlash(el);
+      // A press in the panel leaves the panel with the focus: the page's box is in line for it, and no event says so.
+      if (focus) at(String(id));
       return { ok: true };
     }
 

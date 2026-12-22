@@ -141,8 +141,9 @@ npm run test:e2e    # every e2e file (minutes); CI also runs the Firefox list in
 Done means: `npm run lint` clean, `npm run test:unit` green, the e2e files for every area you touched green (all of
 them for changes to `dom.js`, `fill.js`, `matcher.js` or `fields*.js`), and the docs updated for any behaviour a
 person would notice: `docs/features.md` for what it does, `docs/settings.md` for a new setting, `docs/privacy.md` for a
-new data flow. Firefox isn't installed in cloud sessions; CI covers it, so keep tests to what both drivers share (see
-`tests/e2e/harness.mjs`).
+new data flow. Firefox isn't installed in cloud sessions; CI covers it (to debug one of its failures, unpack
+a build from archive.mozilla.org outside the repository and set `FIREFOX_BIN`), so keep tests to what both drivers share
+(see `tests/e2e/harness.mjs`).
 
 ## Style
 
