@@ -587,10 +587,17 @@
     return !!s && !M().isPlaceholder(JTF.util.normalize(s));
   };
 
+  // What the page had chosen already and a fill found to be your answer: a list's option, a radio button. It looks like
+  // the page's default still, and a check would ask for it again (Pinpoint's required "Country code", on "United
+  // Kingdom (+44)" from the start).
+  const settled = new WeakMap();
+  const optionSays = (opt) => (opt ? `${opt.value}\n${JTF.util.normalize(opt.text)}` : '');
+
   function isUntouchedSelect(el) {
     const opt = el.options[el.selectedIndex];
     if (!opt) return true;
     if (M().isPlaceholder(JTF.util.normalize(opt.text)) || opt.value === '') return true;
+    if (settled.get(el) === optionSays(opt)) return false;
     const defaults = Array.from(el.options).filter((o) => o.defaultSelected);
     return defaults.length ? defaults.includes(opt) : el.selectedIndex === 0;
   }
@@ -784,7 +791,7 @@
       case 'radio':
         // Every member's default is noted at the first look, not only those checked then.
         members.forEach(pageDefault);
-        return members.some((m) => isChecked(m) && !pageDefault(m));
+        return members.some((m) => isChecked(m) && (!pageDefault(m) || settled.has(m)));
       case 'checkboxes':
         members.forEach(pageDefault);
         return members.some((m) => isChecked(m) !== pageDefault(m));
@@ -3250,6 +3257,7 @@
           history.push(previous);
           if (many) indices.forEach((i) => (el.options[i].selected = true));
           else el.selectedIndex = indices[0];
+          settled.set(el, optionSays(el.options[indices[0]]));
           fire(el, 'input');
           fire(el, 'change');
           focusOut(el);
@@ -3259,7 +3267,10 @@
           const [idx] = JTF.decide.picks(desc, v);
           if (idx == null || !enabledRow(members[idx])) return { status: 'nomatch' };
           // Already your answer (a page that writes the checked attribute makes every choice look like its default).
-          if (isChecked(members[idx])) return { status: 'skipped', reason: 'has value' };
+          if (isChecked(members[idx])) {
+            settled.set(members[idx], true);
+            return { status: 'skipped', reason: 'has value' };
+          }
           members.forEach(pageDefault);
           history.push({ el, kind, members, prev: members.map(isChecked) });
           await setChecked(members[idx], true);
@@ -3649,6 +3660,7 @@
         const was = heldNow(h);
         if (h.after !== undefined && h.after !== was) continue;
         const before = ticks(h);
+        settled.delete(h.el);
         if (h.menu) {
           if (!(await unpick(h.el, h.prev))) continue;
         } else if (h.kind === 'select') {

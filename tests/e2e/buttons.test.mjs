@@ -829,6 +829,33 @@ test('A form that goes away is said to have gone, with the page’s words, never
 
 /* --------------------------------------------------------- Fill this page */
 
+test('Fill this page: an answer the page had chosen already is in, not asked for again', async () => {
+  // CFC (Pinpoint): “Country code”, required, on "United Kingdom (+44)" from the start, was put in three times and left
+  // for you as "your profile has no answer the page takes". +44 is the United Kingdom's, never Jersey's, wherever it
+  // stands in the list.
+  const original = await h.profile();
+  try {
+    await h.setProfile({
+      contact: { ...original.contact, phoneCountryCode: '+44', phone: '07386 526574' },
+      address: { ...original.address, country: 'United Kingdom' },
+      job: { ...original.job, authorized: 'Yes', sponsorship: 'No' },
+    });
+    for (const at of ['GB', 'US']) {
+      const page = await open(`pinpoint-phone.html?at=${at}`);
+      await fillThisPage(page);
+      const run = await runEnds(page, 'fill');
+      assert.equal(run.state, 'done', told(run));
+      assert.deepEqual(run.left, []);
+      assert.equal(await value(page, '#application_form_application_phone_iso2'), 'GB', at);
+      assert.equal(await page.$eval('[name=sponsor][value=no]', (el) => el.checked), true);
+      await nothingSent(page);
+      await page.close();
+    }
+  } finally {
+    await h.setProfile(original);
+  }
+});
+
 test('Fill this page: the AI’s answers, then a check of the page (a run of kind “fill”), and no step pressed', async () => {
   await forgetAnswers();
   const from = ai.calls.length;

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <title>Summer Analyst – Pinpoint phone row</title>
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 32px auto; max-width: 640px; }
+      label { display: block; margin-top: 12px; }
+    </style>
+  </head>
+  <body>
+    <!-- CFC on Pinpoint: the phone's country has a list of its own, its label hidden and marked required, already on the
+         visitor's country, in no order. ?at=US starts it on another. The Yes / No below starts on an answer too. -->
+    <form id="application" action="#">
+      <label for="first" class="external-form__label external-form__label--required">First Name</label>
+      <input id="first" name="application_form[application][first_name]" required />
+      <label for="last" class="external-form__label external-form__label--required">Last Name</label>
+      <input id="last" name="application_form[application][last_name]" required />
+      <label for="email" class="external-form__label external-form__label--required">Email</label>
+      <input id="email" type="email" name="application_form[application][email]" required />
+      <div class="frow">
+        <label class="external-form__label external-form__label--required" style="display: none" for="application_form_application_phone_iso2">Country code</label>
+        <select name="application_form[application][phone_iso2]" id="application_form_application_phone_iso2">
+          <option value="TJ">Tajikistan (+992)</option>
+          <option value="JE">Jersey (+44)</option>
+          <option value="IM">Isle of Man (+44)</option>
+          <option value="GB">United Kingdom (+44)</option>
+          <option value="GG">Guernsey (+44)</option>
+          <option value="CA">Canada (+1)</option>
+          <option value="US">United States (+1)</option>
+        </select>
+        <input required type="tel" name="application_form[application][phone]" id="application_form_application_phone" aria-label="Phone" />
+      </div>
+      <fieldset>
+        <legend>Will you now or in the future require visa sponsorship to work in the UK? *</legend>
+        <label><input type="radio" name="sponsor" value="yes" required /> Yes</label>
+        <label><input type="radio" name="sponsor" value="no" required checked /> No</label>
+      </fieldset>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      const at = new URLSearchParams(location.search).get('at') || 'GB';
+      document.querySelector(`option[value="${at}"]`).setAttribute('selected', '');
+    </script>
+  </body>
+</html>
