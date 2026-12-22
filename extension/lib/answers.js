@@ -1932,35 +1932,37 @@
     return [norm(item.question), (item.options || []).map(norm).join('|'), norm(item.section)].join('#');
   }
 
-  // A box that means nothing without the question above it: "If yes, please explain", "Please give details".
-  const GOES_WITH =
-    /^(if\b|((please )?(specify|explain|describe|state|give|provide|elaborate|comment)|details?|reasons?|other)\b( \S+){0,4}$)/;
+  /**
+   * The question a follow-up goes with, and the one that goes with in turn, or '': Norwest has "If yes, please explain"
+   * three times, under "Do you own your own business?", "Do you have any fiduciary appointments…" and "If you are currently
+   * employed…". Any other question ("Describe your trading experience") is itself whatever stands above it.
+   */
+  function goesWith(item) {
+    const on = item.follows;
+    if (!on || !JTF.sensitive.refersBack(item.question)) return '';
+    return [norm(on.question), goesWith(on)].filter(Boolean).join('#');
+  }
 
   /**
-   * The question a follow-up goes with, or '': Norwest has "If yes, please explain" three times, under "Do you own your own
-   * business?", "Do you have any fiduciary appointments…" and "If you are currently employed…". Any other question is
-   * itself whatever stands above it.
+   * A question's identity on the page as it is, and an answer's among those saved: its key, and for a follow-up the
+   * question it goes with.
    */
-  const goesWith = (item) => (GOES_WITH.test(norm(item.question)) ? norm(item.follows && item.follows.question) : '');
-
-  /** A question's identity on the page as it is: its key, with the question a follow-up goes with. */
-  const askedKey = (item) => `${questionKey(item)}#${goesWith(item)}`;
+  const askedKey = (item) => [questionKey(item), goesWith(item)].filter(Boolean).join('#');
 
   /**
    * Answers already written for this application (a refill, the next step of the same form): { reused, rest }.
-   * `saved`: [{ key, under, value, kind, basis, warnings, evidence }]. Questions that can't be told apart here (the same
-   * words, options and heading twice on the page) are each asked anew: one saved answer never goes into two fields, nor a
-   * follow-up's (`under`: the question it went with) into one under another question.
+   * `saved`: [{ key (askedKey()), value, kind, basis, warnings, evidence }]. Questions that can't be told apart here (the
+   * same words, options and heading twice on the page, under the same question or none) are each asked anew: one saved
+   * answer never goes into two fields, nor a follow-up's into one under another question.
    */
   function reuse(items, saved) {
     const byKey = new Map((saved || []).map((s) => [s.key, s]));
     const count = new Map();
-    for (const item of items) count.set(questionKey(item), (count.get(questionKey(item)) || 0) + 1);
+    for (const item of items) count.set(askedKey(item), (count.get(askedKey(item)) || 0) + 1);
     const reused = [];
     const rest = [];
     for (const item of items) {
-      const same = count.get(questionKey(item)) === 1 ? byKey.get(questionKey(item)) : null;
-      const hit = same && (same.under == null || same.under === goesWith(item)) ? same : null;
+      const hit = count.get(askedKey(item)) === 1 ? byKey.get(askedKey(item)) : null;
       if (hit && !humanOnly(item) && !(hit.warnings || []).some((w) => /^check this is true/i.test(w)))
         reused.push({
           id: item.id,

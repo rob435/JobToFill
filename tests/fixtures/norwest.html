@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- Norwest's application on Greenhouse: a dozen questions in a row, each with the same optional box under it, "If yes, please
-     explain". Which question it goes with is only in the order of the page. -->
+     explain". Which question it goes with is only in the order of the page. ?must: each of those boxes is
+     drawn once its question is answered "Yes", and required then; ?must&turns: and so is the next question, five in all. -->
 <html lang="en">
 <head><meta charset="utf-8"><title>Job Application for Growth Equity Summer Analyst at Norwest</title>
 <style> body { font: 14px sans-serif; } form { width: 640px; margin: 0 auto; } .field-wrapper { margin: 14px 0; } label { display: block; } textarea { width: 100%; }</style></head>
@@ -12,16 +13,30 @@
 <script>
   const state = { submits: 0 };
   const show = () => (document.querySelector('#state').textContent = JSON.stringify(state));
+  const query = new URLSearchParams(location.search);
+  const must = query.has('must');
+  const turns = query.has('turns');
   const form = document.querySelector('#application-form');
   const text = (id, label, must) => `<div class="field-wrapper"><label id="${id}-label" for="${id}">${label}${must ? '<span aria-hidden="true">*</span>' : ''}</label><input id="${id}" type="text" aria-required="${!!must}"></div>`;
+  const why = (id) => `<div class="field-wrapper"><label id="${id}-why-label" for="${id}-why">If yes, please explain${must ? '<span aria-hidden="true">*</span>' : ''}</label><textarea id="${id}-why" aria-required="${must}"></textarea></div>`;
   const ask = (id, label) => `<div class="field-wrapper"><label id="${id}-label" for="${id}">${label}<span aria-hidden="true">*</span></label><select id="${id}" aria-required="true"><option value="">Select...</option><option>Yes</option><option>No</option></select></div>
-    <div class="field-wrapper"><label id="${id}-why-label" for="${id}-why">If yes, please explain</label><textarea id="${id}-why" aria-required="false"></textarea></div>`;
+    ${must ? '' : why(id)}`;
+  const questions = [
+    ask('question_age', 'Are you 18 years of age or older?'),
+    ask('question_business', 'Do you own your own business?'),
+    ask('question_boards', 'Do you have any fiduciary appointments or board of directors positions?'),
+    ask('question_continue', 'If you are currently employed, do you plan to continue that employment if you accept a job at Norwest?'),
+    ...(turns ? [ask('question_offers', 'Are you currently expecting any competing internship offers within the next month?')] : []),
+  ];
   form.innerHTML = text('first_name', 'First Name', true) + text('last_name', 'Last Name', true) + text('email', 'Email', true) +
-    ask('question_age', 'Are you 18 years of age or older?') +
-    ask('question_business', 'Do you own your own business?') +
-    ask('question_boards', 'Do you have any fiduciary appointments or board of directors positions?') +
-    ask('question_continue', 'If you are currently employed, do you plan to continue that employment if you accept a job at Norwest?') +
+    questions.splice(0, turns ? 1 : 9).join('') +
     '<button type="submit">Submit application</button>';
+  if (must)
+    form.addEventListener('change', (e) => {
+      const { id, value, localName, parentElement } = e.target;
+      if (localName !== 'select' || value !== 'Yes' || document.getElementById(`${id}-why`)) return;
+      parentElement.insertAdjacentHTML('afterend', why(id) + questions.splice(0, 1).join(''));
+    });
   form.addEventListener('submit', (e) => (e.preventDefault(), state.submits++, show()));
   show();
 </script>

@@ -1427,7 +1427,6 @@ test('answer: a batch whose call fails leaves only its own questions; stopped or
   await assert.rejects(A.answer(stop, input, items, { signal: controller.signal }), /not valid JSON/);
 });
 
-// Lloyds' Workday questionnaire: twenty dropdowns that once all read "Select One Required", their steps at one address.
 test('a follow-up is another question under another question (Norwest’s “If yes, please explain”, three times)', () => {
   const under = (id, question) => ({
     id,
@@ -1446,12 +1445,41 @@ test('a follow-up is another question under another question (Norwest’s “If 
     A.askedKey({ ...why, follows: { question: 'If yes, please explain' } }),
     A.askedKey({ ...why, follows: { question: 'Do you own your own business?' } }),
   );
-  // What was written for one is never put under the other.
-  const saved = [{ key: A.questionKey(business), under: A.goesWith(business), value: 'I tutor maths.', kind: 'essay' }];
+  // Nor is one that begins like a follow-up: the box above it was filled or drawn meanwhile, and the model has declined it.
+  for (const question of [
+    'Describe your trading experience',
+    'If you could work on any desk, which would it be?',
+    'Please provide your GitHub URL',
+    'Reason for applying to Norwest',
+    'State your expected salary',
+  ])
+    assert.equal(
+      A.askedKey({ question, follows: { question: 'Notice period' } }),
+      A.askedKey({ question, follows: null }),
+      question,
+    );
+  // A form in German asks it so too, and "When was this?" under "Please explain" goes with the question above them both.
+  const german = (question) => ({ question: 'Falls ja, bitte erläutern', follows: { question } });
+  assert.notEqual(A.askedKey(german('Haben Sie Nebentätigkeiten?')), A.askedKey(german('Sind Sie vorbestraft?')));
+  const when = (on) => ({ question: 'Please give details', follows: on });
+  assert.notEqual(A.askedKey(when(business)), A.askedKey(when(boards)));
+  // What was written for one is never put under the other, nor what was kept without saying which it was for.
+  const saved = [{ key: A.askedKey(business), value: 'I tutor maths.', kind: 'essay' }];
   assert.deepEqual(A.reuse([boards], saved).reused, []);
   assert.equal(A.reuse([business], saved).reused[0].value, 'I tutor maths.');
+  assert.deepEqual(A.reuse([boards], [{ ...saved[0], key: A.questionKey(business) }]).reused, []);
+  // Each has its own back when all of them are empty again.
+  const both = [...saved, { key: A.askedKey(boards), value: 'A school’s governor.', kind: 'essay' }];
+  assert.deepEqual(
+    A.reuse([business, boards], both).reused.map((r) => [r.id, r.value]),
+    [
+      ['1', 'I tutor maths.'],
+      ['2', 'A school’s governor.'],
+    ],
+  );
 });
 
+// Lloyds' Workday questionnaire: twenty dropdowns that once all read "Select One Required", their steps at one address.
 test('questions that can’t be told apart never share an answer, a follow-up link or a key', () => {
   const understood = (id, section, context) => ({
     id,

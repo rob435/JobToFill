@@ -3654,7 +3654,8 @@ async function checkAndFix(
     const rewrote = frames.reduce((n, f) => n + (f.rewrote || 0), 0);
     fixed += rewrote;
     const fills = items.filter((it) => it.fix === 'fill');
-    const key = (it) => `${it.frameId}|${it.question}|${it.message}|${it.value}`;
+    // (A follow-up by the question it goes with too: “If yes, please explain” is another one under another.)
+    const key = (it) => [it.frameId, it.question, it.message, it.value, answers.goesWith(it.ai)].join('|');
     const toAi = ai ? items.filter((it) => it.fix === 'ai' && it.ai && !asked.has(key(it))) : [];
     const filling = fills.length && fill && round === 0;
     if (!filling && !toAi.length && !rewrote) {

@@ -191,7 +191,7 @@
           .filter((a) => frameOf(a.id) === frameId)
           .map((a) => {
             const it = byId.get(a.id);
-            const out = { ...a, id: localId(a.id), question: it.question, key: answers.questionKey(it) };
+            const out = { ...a, id: localId(a.id), question: it.question, key: answers.askedKey(it) };
             // A fix: it may take the place of the answer JobToFill put there, and the field then waits for the page.
             if (it.said != null)
               Object.assign(out, { overwrite: !!it.overwrite, said: it.said, pageError: it.pageError });
@@ -222,13 +222,12 @@
             items: kept.map((a) => {
               const it = byId.get(a.id);
               return {
-                key: answers.questionKey(it),
+                key: answers.askedKey(it),
                 question: it.question,
                 kind: a.kind,
                 value: a.value,
                 basis: a.basis,
                 warnings: a.warnings,
-                ...(answers.goesWith(it) ? { under: answers.goesWith(it) } : {}),
                 ...(a.evidence ? { evidence: a.evidence } : {}),
               };
             }),
