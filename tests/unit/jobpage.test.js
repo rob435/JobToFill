@@ -3094,6 +3094,18 @@ test('a page is a list of jobs by the jobs it links to and its address, never on
     ['/en/graduate-programme-markets', 'Graduate Programme - Markets'],
   ]);
   assert.equal(jp.listsJobs(natixis, 'https://recrutement.natixis.com/en/our-job-offers'), true);
+  // Oracle draws its jobs late and PwC's search shows none yet: a list by its address, on a board or a careers site.
+  for (const url of [
+    'https://eofe.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/BNY-Careers/jobs?utm_source=x',
+    'https://jobs.pwc.co.uk/earlycareers/uk/en/search-results?keywords=audit',
+    'https://morganstanley.tal.net/vx/lang-en-GB/mobile-0/brand-2/candidate/jobboard/vacancy/1/adv/',
+  ])
+    assert.equal(jp.listsJobs(page([]), url), true, url);
+  assert.equal(jp.listsJobs(page([]), 'https://shop.example.com/search?q=chairs'), false);
+  assert.equal(
+    jp.listsJobs(page([]), 'https://pkfsmithcooper.teamtailor.com/jobs/8832270-technology-internship'),
+    false,
+  );
   // The same links under a programme's page, a news story or a shop's: nobody can tell, so it isn't said.
   for (const url of [
     'https://zeuscapital.co.uk/news/zeus-2027-internship/',

@@ -2793,21 +2793,27 @@
     return out;
   }
 
-  // The last word of an address that is a list's though LIST_PAGE doesn't know it: Natixis's "/our-job-offers", Azets's
-  // "/current-opportunities-uk", Squarepoint's "/open-opportunities".
-  const LIST_NAME = /[/-](jobs|vacancies|opportunities|openings|positions|roles|job-?offers)(-[a-z]+)?\/?$/i;
+  // An address that is a list's though LIST_PAGE doesn't know it: Natixis's "/our-job-offers", Azets's
+  // "/current-opportunities-uk", Squarepoint's "/open-opportunities", Oleeo's "/jobboard/vacancy/1/adv/".
+  const LIST_NAME =
+    /[/-](jobs|vacancies|opportunities|openings|positions|roles|job-?offers)(-[a-z]+)?\/?$|\/job[-_]?board(\/|$)/i;
+  const OF_JOBS = /(^|[./_-])(jobs?|careers?|vacanc(y|ies)|recruit(ing|ment)?|recrutement)([./_-]|$)/i;
 
   /**
    * Is this page a list of jobs to choose from? Three links or more that each go to one job by their addresses, or on
-   * a page whose own address is a list's or a search's; never a page that is one job by its own data (similar jobs are
-   * listed under it).
+   * a page whose own address is a list's or a search's; or a list by its address on a job board or a careers site
+   * (Oracle draws its jobs late, a search may find two). Never a page that is one job by its own data (similar jobs
+   * are listed under it).
    */
   function listsJobs(doc, url) {
     const u = parseUrl(url);
+    if (!u || ownPosting(doc, url)) return false;
+    const named = LIST_PAGE.test(u.pathname + u.search) || LIST_NAME.test(u.pathname);
+    const at = ats(url);
+    if (named && at.stage === 'unknown' && (at.name || OF_JOBS.test(u.hostname + u.pathname))) return true;
     const listed = listedJobs(doc, url);
-    if (!u || listed.length < 3 || ownPosting(doc, url)) return false;
-    const named = listed.filter((l) => looksLikeJobPage(l.url) || ats(l.url).jobId);
-    return named.length >= 3 || LIST_PAGE.test(u.pathname + u.search) || LIST_NAME.test(u.pathname);
+    if (listed.length < 3) return false;
+    return named || listed.filter((l) => looksLikeJobPage(l.url) || ats(l.url).jobId).length >= 3;
   }
 
   /** Does a page say in its own data (JSON-LD, microdata) that it is one job? */
