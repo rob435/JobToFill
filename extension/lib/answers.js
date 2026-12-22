@@ -1127,6 +1127,43 @@
     return a;
   }
 
+  // Lists of names with nothing in the profile to hold them to: a third "School" of a form when the profile has two, a
+  // question the rules don't know ("Which university do you attend?"), the board that set the exams.
+  const AWARDING = /\b(awarding (body|bodies|organisation|organization)|exam(s|ination|ining)? (board|body))\b/;
+  const NAMES_SCHOOL =
+    /^(name of )?(your |the )?(current )?(school|university|college|institution)( name)?$|\b(which|what|name of)( \w+){0,2} (university|college|school|institution)\b/;
+  const INSTITUTION = /\b(universit(y|ies|a|e|at|aet|as)|college|school|institut\w*|academy|polytechnic)\b/;
+  // Words that name no school or firm by themselves: "University undergraduate", "High School", "Not applicable".
+  const NO_NAME =
+    /^(university|universities|college|colleges|school|schools|institute|institution|academy|high|secondary|primary|middle|sixth|form|undergraduate|postgraduate|graduate|student|students|year|years|first|second|third|final|penultimate|level|degree|the|of|and|or|at|in|a|an|not|no|none|n|na|applicable|yes|currently|other|i|have|am|did|attend|\d\w*)$/;
+
+  /**
+   * Is an option somebody else's school, employer or awarding body: a name in a list that asks for yours, when the
+   * profile has nothing for the question and your own material never says it?
+   */
+  function anothersName(option, item, ctx) {
+    const q = norm(item.question);
+    const type = (item.guess && item.guess.type) || item.type || '';
+    if ((item.guess && item.guess.value) || M().isOther(option)) return false;
+    const telling = norm(option)
+      .split(' ')
+      .filter((w) => w.length > 1 && !NO_NAME.test(w));
+    if (!telling.length) return false;
+    const own = ` ${norm(ctx.own != null ? ctx.own : ctx.mine)} `;
+    const says = (t) => !!t && own.includes(` ${t} `);
+    // "Pearson Edexcel" where the material says "Edexcel".
+    if (AWARDING.test(q)) return !telling.some(says);
+    const named =
+      /^(edu\.school|exp\.company|job\.currentCompany)$/.test(type) ||
+      (!type && NAMES_SCHOOL.test(q) && INSTITUTION.test(norm(option)));
+    if (!named) return false;
+    // "Smith School of Business (Queen's University)", "McGill University / Desautels": any of its names.
+    const names = [option, ...String(option).split(/\s*[/()|;]\s*|\s+[-–]\s+/)].map((t) =>
+      norm(t).replace(/^the /, ''),
+    );
+    return !names.some((n) => n.split(' ').some((w) => !NO_NAME.test(w)) && says(n));
+  }
+
   /**
    * Turn the model's reply for one question into an answer the page can take: { id, value, kind, basis,
    * warnings, errors, severe, evidence? } or { id, skip: true, reason }.
@@ -1166,11 +1203,18 @@
     if (!examAnswerSupported(item.question, say(parts[0]), own))
       return { id: item.id, skip: true, reason: 'add your exam result or testing history to your profile' };
     const unknownId = (t) => sort === 'identity' && !inMaterial(t, own);
-    const unknownOption = (o) => optIn(o) || (/\d/.test(o) && unknownId(o));
+    const unknownOption = (o) => optIn(o) || (/\d/.test(o) && unknownId(o)) || anothersName(o, item, ctx);
+    // A school, an employer, a subject or a degree the profile names is that one, whatever the AI picked.
+    const texts = options.map((o) => ({ text: o, value: o }));
+    const yours = (i) => (i < 0 ? i : M().keepTo(texts, i, item.guess));
     if (kind === 'choice') {
       const answer = Array.isArray(raw.answer) ? raw.answer[0] : raw.answer;
-      const idx = optionIndex(options, say(answer));
-      if (idx < 0) return { id: item.id, skip: true, reason: `“${say(answer).slice(0, 60)}” isn’t one of the options` };
+      const said = optionIndex(options, say(answer));
+      if (said < 0)
+        return { id: item.id, skip: true, reason: `“${say(answer).slice(0, 60)}” isn’t one of the options` };
+      const idx = yours(said);
+      if (idx < 0)
+        return { id: item.id, skip: true, reason: `“${String(item.guess.value).slice(0, 60)}” isn’t in its list` };
       if (optIn(options[idx])) return { id: item.id, skip: true, reason: 'a marketing opt-in' };
       if (unknownOption(options[idx]))
         return { id: item.id, skip: true, reason: `${options[idx]} isn’t in your material` };
@@ -1178,7 +1222,7 @@
     }
     if (kind === 'multi') {
       const list = (Array.isArray(raw.answer) ? raw.answer : String(raw.answer).split(/\s*;\s*|\n/)).map(say);
-      const picked = [...new Set(list.map((a) => optionIndex(options, a)).filter((i) => i >= 0))]
+      const picked = [...new Set(list.map((a) => yours(optionIndex(options, a))).filter((i) => i >= 0))]
         .map((i) => options[i])
         .filter((o) => !unknownOption(o));
       if (!picked.length) return { id: item.id, skip: true, reason: 'none of the options' };

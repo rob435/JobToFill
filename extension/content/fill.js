@@ -1107,6 +1107,13 @@
   const NO_RESULTS =
     /^(no (results?|matches|options|items|data)( found)?|nothing found|loading|searching|type to search)/i;
 
+  /** Does an open list say it has nothing for what was typed ("No options" in react-select's menu)? */
+  function saysNone(el) {
+    const lb = listboxFor(el);
+    const said = lb ? (dom().textOf(lb) || '').trim() : '';
+    return /^no|^nothing/i.test(said) && NO_RESULTS.test(said);
+  }
+
   /** The rows of a list, however the widget marks them up (ARIA roles first, then <li>, then class names). */
   function optionsIn(lb) {
     // A row announced to screen readers is a message ("Please enter 2 or more characters" in select2), not a choice.
@@ -1314,7 +1321,9 @@
         if (!opts.length && !loading && staleList !== undefined) {
           const list = listboxFor(el);
           if (list && (list !== staleList || (answers && sawLoading)) && ++empty >= 2) return opts;
-        }
+        } else if (!opts.length && !loading && sawLoading && saysNone(el) && ++empty >= 2)
+          // "No options" once "Loading…" is gone: the server's answer (Greenhouse's schools). No use waiting for more.
+          return opts;
 
         if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) return opts;
         if (elapsed >= (loading ? loadingCap : loadingBail)) return opts;
@@ -1402,7 +1411,7 @@
     return waitForOptions(el, waitMs);
   }
 
-  async function openMenu(el, searchable, preferOpen) {
+  async function openMenu(el, searchable, preferOpen, suggests) {
     let opts = currentOptions(el);
     if (opts.length) return opts;
     // Already marked open with a visible listbox: wait briefly instead of double-triggering (avoids React #185 loops).
@@ -1429,7 +1438,7 @@
     }
     // Search-only inputs only list matches after typing: skip second click wait unless we specifically want unfiltered
     // options first (e.g. EEO "Decline to answer" whose site wording is often "Prefer not to say").
-    if (isInput && searchable && order[1] === 'click' && !hint && !preferOpen) return opts;
+    if (isInput && searchable && !preferOpen && (suggests || (order[1] === 'click' && !hint))) return opts;
     if (!opts.length && !listboxFor(el)) {
       opts = await tryOpen(el, order[1], OPEN_FALLBACK_WAIT);
       if (opts.length) setOpenerHint(doc, kindKey, order[1]);
@@ -2035,10 +2044,11 @@
    */
   async function pickOne(el, v, searchable, already, asyncSuggest) {
     const isDecline = v && (v.canonical === 'decline' || (M().canonicalOf && M().canonicalOf(v.text) === 'decline'));
-    // A Workday prompt or async Places/Mapbox location autocomplete lists nothing before typing: go straight to typing.
-    const straight = searchable && (searchesOnEnter(el) || (asyncSuggest && !el.value)) && !v.many && !isDecline;
+    // A Workday prompt lists nothing before typing: go straight to it. So does a Places autocomplete, but it is opened
+    // first: "Where are you currently based?" may be a closed list of countries, to be read and not searched by city.
+    const straight = searchable && searchesOnEnter(el) && !v.many && !isDecline;
     if (straight) el.focus({ preventScroll: true });
-    let opts = straight ? [] : await openMenu(el, searchable, isDecline);
+    let opts = straight ? [] : await openMenu(el, searchable, isDecline, asyncSuggest);
     // The menu offered options when it opened, though a search may find none later.
     const offered = opts.length > 0;
     // What it listed then, before anything was typed, with every row in the page (see `listed` below).
@@ -2046,6 +2056,9 @@
     const multi = isMulti(el);
     // A dropdown button whose menu has a search box of its own (select2, Choices): typing goes there.
     const box = searchable ? el : menuSearchBox(el);
+    // Is that all it has? A list that opens on a page of a longer one isn't: Greenhouse's 2,466 schools and Tudor's 360
+    // subjects show the first hundred.
+    let complete = whole.length > 0 && !(box && opts.length >= 10 && opts.length % 5 === 0);
     const pick = (value = v) => {
       const listed = describeOptions(opts);
       // A multi-select takes every slot or statement that fits, one per call, judged with the ones it took already
@@ -2066,8 +2079,25 @@
     const prompt = isPrompt(el);
     const virtual = !searchable && !v.many ? virtualScroller(listboxFor(el), opts, el) : null;
     const yours = (virtual || prompt) && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
+    // What stands in for yours where the list hasn't got it: the value's own fallback, or a school's "Other", as in a
+    // <select> (fields-education leaves that one out of a search box, whose matches may still be on their way).
+    const instead =
+      yours !== v
+        ? v
+        : v.kind === 'school' && !v.fallback
+          ? Object.assign({}, v, { fallback: ['Other'], genericOther: true })
+          : null;
     let idx = pick(yours);
     if (idx < 0 && virtual && !box) ({ opts, idx } = await findInVirtualList(el, virtual, v, already));
+    // On the first page of a longer list, one only like yours is kept until yours was searched for: "Applied Economics"
+    // is in Tudor's first hundred, "Economics" isn't.
+    const same = (text) => (v.candidates || []).some((c) => JTF.util.normalize(c) === JTF.util.normalize(text));
+    let spare = '';
+    if (idx >= 0 && box && whole.length && !complete && /^(school|subject)$/.test(v.kind)) {
+      spare = dom().textOf(opts[idx]);
+      if (same(spare)) spare = '';
+      else idx = -1;
+    }
     let picksItself = false;
     /**
      * Type `query` and wait for its results, leaving them in `opts` and yours in `idx`. Returns the choice a prompt made
@@ -2110,12 +2140,24 @@
       return took;
     };
     const itsOwn = (took) => ({ chosen: took, opts: [], multi, offered: true, listed: [] });
-    // Statements and slots are judged against the whole list as it opened: typing would only hide some.
-    if (idx < 0 && box && !v.many) {
+    // The list as it opened, once what was typed is taken out again.
+    const unfilter = async () => {
+      if (!box || !box.value) return;
+      const before = optionsKey(opts);
+      clearQuery(box);
+      opts = await waitForOptions(el, 900, before);
+    };
+    // Has the list had its say on yours: what it has, or that it has nothing? Not while it is still loading.
+    let answered = complete;
+    // Statements and slots are judged against the whole list as it opened: typing would only hide some. So it would of
+    // any list that shows all it has (Maven's countries, searched for "London", "London, Greater London"…); one of
+    // schools or of things to add may show only a few to start with, so it gets one search.
+    const readWhole = complete && !v.skillList && !/^(school|list)$/.test(v.kind);
+    if (idx < 0 && box && !v.many && !readWhole) {
       const { full, narrow } = searchQueries(v);
       let sawAny = false;
       let unheard = 0;
-      for (const query of narrow ? [...full, narrow] : full) {
+      for (const query of complete ? full.slice(0, 1) : narrow ? [...full, narrow] : full) {
         // A single word is a last resort: when the full spelling already listed options, they were all
         // judged above, and a vaguer query would only invite the wrong pick.
         if (query === narrow && sawAny) break;
@@ -2123,6 +2165,10 @@
         if (took) return itsOwn(took);
         if (opts.length) sawAny = true;
         if (idx >= 0) break;
+        answered = !isLoading(el) && (opts.length > 0 || saysNone(el));
+        // Typing only hid some of what it showed: that was all it has, and none of it is yours.
+        complete = complete || (opts.length > 0 && offeredTexts(describeOptions(opts)).every((t) => whole.includes(t)));
+        if (complete) break;
         // No suggestions at all: not a dropdown (one that asks a server for them gets a second search to show some).
         if (!opts.length && !listboxFor(el) && !picksItself && (!asyncSuggest || ++unheard > 1)) break;
       }
@@ -2146,12 +2192,21 @@
         }
       }
     }
-    // Yours isn't in it: the option for that, searched for by its name ("Other").
-    for (const query of idx < 0 && yours !== v && box.isConnected ? v.fallback.slice(0, prompt ? 1 : 2) : []) {
-      const took = await search(query, v);
-      if (took) return itsOwn(took);
-      if (idx >= 0) break;
+    if (idx < 0 && spare) {
+      await unfilter();
+      idx = opts.findIndex((o) => dom().textOf(o) === spare);
     }
+    // Yours isn't in it: the option for that, among all it has, or searched for by its name ("Other").
+    if (idx < 0 && instead && complete) {
+      await unfilter();
+      idx = pick(instead);
+    } else if (idx < 0 && instead && box && (answered || yours !== v))
+      for (const query of instead.fallback.slice(0, prompt ? 1 : 2)) {
+        if (!box.isConnected) break;
+        const took = await search(query, instead);
+        if (took) return itsOwn(took);
+        if (idx >= 0) break;
+      }
     // `listed`: the options read when none was yours, for whoever answers the question next (see fillCombo).
     if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole };
     let chosen = await choose(el, opts[idx]);

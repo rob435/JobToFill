@@ -257,6 +257,75 @@ for (const [mode, forms] of Object.entries(FORMS))
       await page.close();
     });
 
+// Two education entries, as nine live Greenhouse forms had them: the school your profile names or the list's "Other",
+// never what the AI would sooner pick ("Aalborg University", the first of the hundred the list opens on).
+const STUDENT = {
+  education: [
+    {
+      school: 'University College London',
+      degree: 'BSc',
+      field: 'Economics',
+      gpa: '2:1',
+      location: 'London',
+      startDate: '2024-09',
+      endDate: '2027-06',
+    },
+    {
+      school: 'Highbury Grove School',
+      degree: 'A-levels',
+      field: 'Mathematics, Economics',
+      gpa: 'A*A',
+      location: 'London',
+      startDate: '2022-09',
+      endDate: '2024-06',
+    },
+  ],
+  address: { city: 'London', state: '', country: 'United Kingdom', line1: '1 High St', postalCode: 'N1 1AA' },
+};
+
+test(
+  'Greenhouse’s schools and subjects: yours or “Other”, each list opened once, whatever the AI says',
+  only,
+  async () => {
+    const was = await h.profile();
+    await h.setProfile(STUDENT);
+    try {
+      const { page } = await done('greenhouse-education.html', 'fill');
+      const s = JSON.parse(await page.textContent('#state'));
+      assert.deepEqual(s, {
+        'school--0': 'UCL (University College London)',
+        'degree--0': "Bachelor's Degree",
+        'discipline--0': 'Economics', // not "Applied Economics", in the hundred the list opens on
+        'school--1': 'Other',
+        'degree--1': 'High School',
+        'discipline--1': 'Mathematics',
+        question_1: 'United Kingdom', // read, not searched for by spelling
+        // question_2: ten North American schools, none of them yours and no "Other": left for you, never "Concordia".
+      });
+      const churn = await churnOf(page);
+      steady(churn);
+      assert.deepEqual(await page.evaluate(() => globalThis.searches), [
+        'school: University College London',
+        'discipline: Economics',
+        'school: Highbury Grove School',
+        'school: Highbury Grove',
+        'school: Other',
+        'discipline: Mathematics, Economics',
+        'discipline: Mathematics',
+      ]);
+      await page.close();
+
+      // A server too slow to say what it has: left for you, never "Other" for a school it may well list.
+      const slow = await done('greenhouse-education.html?slow=9000&entries=1', 'fill');
+      const t = JSON.parse(await slow.page.textContent('#state'));
+      assert.equal(t['school--0'], undefined);
+      await slow.page.close();
+    } finally {
+      await h.setProfile({ education: was.education, address: was.address });
+    }
+  },
+);
+
 for (const [format, typed] of [
   ['MM/dd/yyyy', '11/02/2026'],
   ['dd/MM/yyyy', '02/11/2026'],

@@ -2420,6 +2420,29 @@
       context: answerContext(field),
       url: location.href,
       edited: lastEdit.get(field.el),
+      guess: item.guess,
+    });
+  }
+
+  /**
+   * Is there anything for the AI to say to a question about what your profile names (a school, an employer, a subject, a
+   * degree)? Not where the list has neither yours nor an "Other": that one is yours to choose.
+   */
+  const takesAnswer = (item, tried) =>
+    JTF.matcher.canTake(
+      item.options && item.options.map((text) => ({ text, value: text })),
+      item.guess,
+      LIST_KINDS.has(item.kind) && tried === 'nomatch',
+    );
+
+  /** Does an AI answer keep to what your profile names there? Checked once more on the page's own list. */
+  function keepsTo(field, a, guess) {
+    const options = field.desc.options || state.options.get(field.el) || [];
+    return [].concat(a.value).every((text) => {
+      const i = options.findIndex((o) => U.normalize(o.text) === U.normalize(text));
+      return i >= 0
+        ? JTF.matcher.keepTo(options, i, guess) === i
+        : JTF.matcher.keepTo([{ text: String(text), value: '' }], 0, guess) === 0;
     });
   }
 
@@ -2495,11 +2518,13 @@
         if (seen && seen.multi) item.multiple = true;
         if (seen) rememberOptions(field.el, seen.options, seen.multi);
       }
+      if (!takesAnswer(item, tried)) continue;
       const id = `${RUN}-${++state.asked}`;
       awaitAnswer(id, field, item);
       items.push({
         id,
         ...item,
+        type: (r && r.type) || null,
         required: JTF.dom.isRequired(field),
         follows:
           prev && !JTF.decide.humanOnly(prev.field.desc)
@@ -2669,6 +2694,7 @@
           results.push({ id: a.id, status: 'skipped' });
           continue;
         }
+        const { guess } = state.pending.get(String(a.id)) || {};
         const field = answerField(a, fresh);
         if (!field) {
           results.push({ id: a.id, status: 'gone' });
@@ -2682,15 +2708,19 @@
           continue;
         }
         const v = answerValue(a);
+        // A school is only ever that school in a list searched by typing, not the nearest name to it.
+        if (guess && guess.type === 'edu.school') v.kind = 'school';
         const started = Date.now();
         // The list was searched for this very answer already (the rules', or the AI's before it): it hasn't got it.
-        const res = lookedFor(field, v)
-          ? { status: 'nomatch', reason: 'as before' }
-          : await JTF.fill.apply(field, v, {
-              overwrite: again,
-              comboboxes: settings.comboboxes !== false,
-              history,
-            });
+        const res = !keepsTo(field, a, guess)
+          ? { status: 'nomatch', reason: 'not what your profile names' }
+          : lookedFor(field, v)
+            ? { status: 'nomatch', reason: 'as before' }
+            : await JTF.fill.apply(field, v, {
+                overwrite: again,
+                comboboxes: settings.comboboxes !== false,
+                history,
+              });
         traceStep(field, { type: 'ai' }, v, res, started, 'AI answer');
         noteLook(field, v, res);
         if (res.status === 'nomatch' && LIST_KINDS.has(field.kind)) state.missed.add(field.el);
@@ -3164,16 +3194,17 @@
             // the rules put in from your profile (your legal answers, a contact detail), which stays the rules' own.
             const missed = empty && state.missed.has(field.el);
             const ownAnswer = forJob && state.aiFilled.has(field.el) && item.mine;
-            const asked =
+            const open =
               forJob &&
               (empty || ownAnswer) &&
               !missed &&
               JTF.decide.forAi(field.desc, r, profile, context, prevType, null, allow, tried);
+            const asked = open && takesAnswer(JTF.decide.aiItem(field.desc, open.guess), tried) ? open : null;
             if (asked || ownAnswer) {
               item.fix = 'ai';
               item.ai = aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required });
             } else if (!empty && v && TEXT_LIKE.has(field.kind)) item.why = 'rules';
-            else item.why = missed ? 'nomatch' : whyLeft(type, def);
+            else item.why = missed || (open && !asked) ? 'nomatch' : whyLeft(type, def);
           }
         }
         items.push(item);
@@ -3238,6 +3269,7 @@
     return {
       id,
       ...item,
+      type: (r && r.type) || null,
       required: required || !!message,
       // Only a message that says something about what to write: "is required" is in `required` already.
       pageError: message && !ONLY_REQUIRED.test(message.trim()) ? message : '',

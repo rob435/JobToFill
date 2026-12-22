@@ -2141,6 +2141,15 @@ test('a school picks the same institution from a list, never a similarly named o
     pick('London School of Economics', 'London School of Economics and Political Science', 'London Business School'),
     'London School of Economics and Political Science',
   );
+  // Ashby's search says each one's country and web address after its name (Insight Partners).
+  const ashby = [
+    'University College London Qatar Qatar ucl.ac.uk',
+    'Unity University College Ethiopia uu.edu.et',
+    'University of London United Kingdom london.ac.uk',
+    'University College London United Kingdom ucl.ac.uk',
+  ];
+  assert.equal(pick('University College London', ...ashby), ashby[3]);
+  assert.equal(pick('University of Leeds', 'Leeds Beckett University United Kingdom leedsbeckett.ac.uk'), null);
 });
 
 test('"Degree Type" (Alloyed): an MEng is an integrated master’s, an MSc a master’s, a Scottish MA (Hons) a bachelor’s', () => {

@@ -1690,3 +1690,83 @@ test('a request for a human answer survives long labels, settings, earlier AI an
   assert.ok(!JTF.util.applicationDisallowsAi('Please do not use AI for this question on your application.'));
   assert.ok(!JTF.util.applicationDisallowsAi('Application process. Why this company? Please don’t use AI.'));
 });
+
+test('a school, employer, subject or degree the profile names is that one in a list, “Other”, or left for you', () => {
+  const choice = (question, type, value, options) => ({
+    id: 'q',
+    question,
+    kind: 'combo',
+    options,
+    guess: { type, value },
+  });
+  const said = (item, answer, ctx = CTX) => A.validate({ answer }, item, ctx);
+  // Agentis Capital's list, which has no university outside North America: it went in as Concordia.
+  const agentis = choice(
+    'Which university are you currently enrolled in, or from which institution did you receive your most recent degree?',
+    'edu.school',
+    'University College London',
+    ['Concordia University / John Molson', 'McGill University / Desautels', 'University of Toronto / Rotman', 'Other'],
+  );
+  const wrong = said(agentis, 'Concordia University / John Molson');
+  assert.equal(wrong.skip, true);
+  assert.match(wrong.reason, /University College London/);
+  assert.equal(said(agentis, 'Other').value, 'Other');
+  // Greenhouse's list, in its own spelling.
+  const uk = choice('School', 'edu.school', 'University College London', [
+    'University of Cambridge',
+    'UCL (University College London)',
+  ]);
+  assert.equal(said(uk, 'UCL (University College London)').value, 'UCL (University College London)');
+  assert.equal(said(uk, 'University of Cambridge').value, 'UCL (University College London)', 'the list has yours');
+  const tudor = choice('School', 'edu.school', 'Highbury Grove School', [
+    'Aalborg University',
+    'Abilene Christian University',
+    'School Not Listed',
+  ]);
+  assert.equal(said(tudor, 'Aalborg University').skip, true);
+  assert.equal(said(tudor, 'School Not Listed').value, 'School Not Listed');
+
+  const subject = choice('Discipline', 'edu.field', 'Economics', [
+    'Applied Mathematics and Economics',
+    'Economics',
+    'Finance',
+    'Other',
+  ]);
+  assert.equal(said(subject, 'Finance').value, 'Economics', 'never a neighbour of yours');
+  assert.equal(said(subject, 'Applied Mathematics and Economics').value, 'Economics', 'the list has yours by name');
+  assert.equal(said(subject, 'Other').value, 'Economics', 'nor “Other”');
+  const none = choice('Discipline', 'edu.field', 'Economics', ['Engineering', 'Law', 'Other']);
+  assert.equal(said(none, 'Law').skip, true);
+  assert.equal(said(none, 'Other').value, 'Other');
+  const several = choice('Subjects', 'edu.field', 'Mathematics, Economics', ['Mathematics', 'Economics', 'Physics']);
+  assert.deepEqual(
+    A.validate({ answer: ['Mathematics', 'Economics', 'Physics'] }, { ...several, multiple: true }, CTX).value,
+    ['Mathematics', 'Economics'],
+  );
+  const degree = choice('Degree', 'edu.degree', 'BSc', ['Associate’s Degree', 'Bachelor’s Degree', 'Master’s Degree']);
+  assert.equal(said(degree, 'Master’s Degree').value, 'Bachelor’s Degree');
+  const employer = choice('Company', 'exp.company', 'Finch & Partners', ['Barclays', 'Goldman Sachs', 'Not listed']);
+  assert.equal(said(employer, 'Goldman Sachs').skip, true);
+  assert.equal(said(employer, 'Not listed').value, 'Not listed');
+});
+
+test('a list of schools, employers or awarding bodies takes only a name your own material gives', () => {
+  const own =
+    'Education: University of Leeds, BSc Economics. A-levels (AQA, Edexcel) at Highbury Grove School. Work: Finch & Partners.';
+  const said = (question, answer, options, extra) =>
+    A.validate({ answer }, { id: 'q', question, kind: 'select', options, guess: null, ...extra }, { ...CTX, own });
+  const boards = ['AQA', 'OCR', 'Pearson Edexcel', 'WJEC', 'Other'];
+  assert.equal(said('Awarding body', 'AQA', boards).value, 'AQA');
+  assert.equal(said('Awarding body', 'Pearson Edexcel', boards).value, 'Pearson Edexcel');
+  assert.equal(said('A-level exam board', 'OCR', boards).skip, true);
+  assert.equal(said('Awarding body', 'Other', boards).value, 'Other');
+  // A third education entry: nothing in the profile for it, so nothing but what the CV says of it.
+  const schools = ['Aalborg University', 'University of Leeds', 'Other'];
+  assert.equal(said('School', 'Aalborg University', schools, { type: 'edu.school' }).skip, true);
+  assert.equal(said('School', 'University of Leeds', schools, { type: 'edu.school' }).value, 'University of Leeds');
+  assert.equal(said('Which university do you attend?', 'Aalborg University', schools).skip, true);
+  // Not a list of names: the AI's to answer as before.
+  const level = ['High School', 'University undergraduate', 'University postgraduate'];
+  assert.equal(said('What level of school or university are you at?', level[1], level).value, level[1]);
+  assert.equal(said('Did you attend university?', 'Yes', ['Yes', 'No']).value, 'Yes');
+});
