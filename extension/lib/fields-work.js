@@ -648,6 +648,33 @@
     return val(said, { candidates: [said, `${m[1]} ${unit}${+m[1] === 1 ? '' : 's'}`, `${m[1]}-${unit}`] });
   }
 
+  // What a job is called, in the singular: "Cambridge Associates" and "Cambridge Consultants" are employers.
+  const ROLE_WORD =
+    /\b(intern|internship|analyst|engineer|developer|programmer|associate|trainee|graduate|apprentice|apprenticeship|placement|scientist|researcher|trader|consultant|manager|assistant|programme|scheme|officer|specialist|designer|accountant|auditor|solicitor|paralegal|administrator|advis[eo]r|coordinator|technician|clerk|executive|representative|fellow)\b/;
+
+  /** The job a page's title names: "Audit Intern Summer 2027 | Lumsden McCormick CPA", "Job Application for X at Y". */
+  function roleOf(title) {
+    const parts = String(title || '')
+      .replace(/^\s*((job )?application( form)? (for|to)|apply (for|to|now for))( the)?\b/i, '')
+      .split(/\s+[|–—·-]\s+|\s+(?:at|@)\s+/)
+      .map((t) => t.trim());
+    const is = (t) => ROLE_WORD.test(U.normalize(t)) && !/\b(careers|jobs|vacancies|opportunities|apply)\b/i.test(t);
+    const at = parts.map((t, i) => (is(t) ? i : -1)).filter((i) => i >= 0);
+    const role = at.length ? parts.slice(at[0], at.at(-1) + 1).join(' - ') : '';
+    return role.length <= 120 ? role : '';
+  }
+
+  /** "Position You Are Applying For": the page's own job, or the option of a list that its title names; else yours. */
+  function applyingFor(p, ctx) {
+    const title = ` ${U.normalize(ctx.pageTitle || '')} `;
+    const list = (ctx.options || []).filter((o) => !JTF.matcher.isPlaceholder(U.normalize(o.text)));
+    if (!list.length) return val(roleOf(ctx.pageTitle));
+    const named = list
+      .filter((o) => / /.test(U.normalize(o.text)) && title.includes(` ${U.normalize(o.text)} `))
+      .sort((a, b) => b.text.length - a.text.length);
+    return named.length ? val(named[0].text) : null;
+  }
+
   /** The page is an internship's: its own title, or the question, says so. */
   const internship = (ctx) =>
     /\b(intern(ship)?|placement|summer (analyst|associate)|spring week|off cycle)s?\b/.test(
@@ -996,6 +1023,7 @@
       path: 'job.internshipLength',
       get: internshipLength,
     },
+    'job.applyingFor': { label: 'Job applied for', get: applyingFor, derived: true },
     'job.intake': { label: 'Intake or cohort', path: 'job.startDate', get: intake },
     'job.internshipEnd': { label: 'Internship end date', path: 'job.internshipLength', get: internshipEnd },
     // Ashton Fire's "What dates are you looking to complete your internship?": from the day you can start, to the end of
@@ -1004,7 +1032,8 @@
       label: 'Internship dates',
       path: 'job.startDate',
       get(p, ctx) {
-        const words = (v) => v?.date?.month && `${v.date.day || ''} ${U.monthName(v.date.month)} ${v.date.year}`.trim();
+        const month = (d) => U.monthName(d.month).replace(/^./, (c) => c.toUpperCase());
+        const words = (v) => v?.date?.month && `${v.date.day || ''} ${month(v.date)} ${v.date.year}`.trim();
         const [from, to] = [dateVal(p.job.startDate), internshipEnd(p, {})].map(words);
         return from ? val(to ? `${from} to ${to}` : `From ${from}`) : null;
       },

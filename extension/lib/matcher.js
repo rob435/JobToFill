@@ -1907,7 +1907,10 @@
 
     // A form that asks for your employer means the same job by its title.
     const employed = results.some(
-      (r, i) => r?.type === 'job.currentCompany' && /\bemployer\b/.test(norm(questionText(descs[i]))),
+      (r, i) =>
+        r?.type === 'job.currentCompany' &&
+        /\bemployer\b/.test(norm(questionText(descs[i]))) &&
+        !F().societiesCount(norm(helpText(descs[i]))),
     );
     // Headlands' "Current job title", under it "If currently a student, please list 'Student' and under Current Company,
     // please list the school name.": so do the two of them.
@@ -2324,8 +2327,11 @@
       if (nearJob) return;
       if (q !== 'title') {
         const { section, group } = descs[i].signals || {};
-        if (PERSONAL_SECTION_RE.test(norm(section)) || PERSONAL_SECTION_RE.test(norm(group)))
-          Object.assign(r, { type: 'page', dropped: 'exp.title' });
+        const own = [section, group].some((t) => PERSONAL_SECTION_RE.test(norm(t)));
+        const jobs =
+          SECTION_HEADINGS.exp.test(norm(section)) ||
+          results.some((x) => x && x !== r && /^(exp\.|job\.currentCompany)/.test(x.type));
+        if (own || !jobs) Object.assign(r, { type: 'job.applyingFor', index: 0, entry: false });
         return;
       }
       const nearPersonal =

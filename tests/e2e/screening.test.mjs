@@ -339,3 +339,36 @@ test('starred boxes about a case that isn’t yours take “N/A”: Capula’s �
     await h.setProfile(original);
   }
 });
+
+test('Lever (D.A. Davidson): five employers wanted of someone with two, "N/A" in the rest as the form says', async () => {
+  const original = await h.profile();
+  const job = (company, title, startDate, endDate, current) => ({
+    ...{ company, title, startDate, endDate, current, location: 'London, UK', description: 'Sector notes.' },
+    ...{ employerPhone: '', reasonForLeaving: '' },
+  });
+  await h.setProfile({
+    experience: [
+      job('Finch & Partners', 'Summer Analyst Intern', '2025-07', '2025-08', false),
+      job('Economics Society', 'Treasurer', '2025-09', '', true),
+    ],
+  });
+  try {
+    const page = await h.open('lever-employment.html');
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined);
+    const card = (n) => `[name="cards[980aae51-27b1-4928-ab12-3b6d14769972][field${n}]"]`;
+    const rows = await page.evaluate(
+      (names) => names.map((q) => (document.querySelector(`${q}:checked`) || document.querySelector(q)).value),
+      Array.from({ length: 46 }, (_, n) => card(n)),
+    );
+    assert.equal(rows[1], 'Finch & Partners');
+    assert.equal(rows[10], 'Economics Society');
+    assert.equal(rows[15], 'Present', 'a job you still have');
+    assert.deepEqual([rows[2], rows[9], rows[11], rows[18]], ['', '', '', ''], 'theirs to know: yours to add');
+    for (const from of [19, 28, 37])
+      assert.deepEqual(rows.slice(from, from + 9), ['N/A', 'N/A', 'No', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A']);
+    await page.close();
+  } finally {
+    await h.setProfile(original);
+  }
+});

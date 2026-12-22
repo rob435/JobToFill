@@ -699,3 +699,79 @@ test('No notice is "0" in a box of weeks', () => {
   assert.equal(alone(q, 'text', null, {}, { p: month }), '4');
   assert.equal(alone('What is your notice period?', 'text', null, {}, { p: month }), '1 month');
 });
+
+test('The job you are applying for is the page’s own, never your last one', () => {
+  const at = (title, q, kind = 'text', options = null, extra = {}) =>
+    alone(q, kind, options, extra, { pageTitle: title });
+  // Lumsden McCormick.
+  const lumsden = 'Audit Intern Summer 2027 | Lumsden McCormick CPA';
+  assert.equal(at(lumsden, 'Position You Are Applying For'), 'Audit Intern Summer 2027');
+  assert.equal(at('Audit Trainee - Autumn 2027 - Cambridge Associates', 'Role applied for'), 'Audit Trainee');
+  assert.equal(at('Job Application for Data Analyst at Acme', 'Which role are you applying for?'), 'Data Analyst');
+  // Arctic Lake: a bare "Position" beside your own name.
+  const arctic = 'Graduate Software Engineer (High Performance Systems) - Arctic Lake';
+  const roles = ['FPGA Engineer', 'Software Engineer Intern', 'Graduate Software Engineer (High Performance Systems)'];
+  const personal = { section: 'Personal Details' };
+  assert.equal(at(arctic, 'Position', 'combobox', roles, personal), roles[2]);
+  assert.equal(at(arctic, 'Position', 'combobox', roles), roles[2]);
+  const job = [['Company'], ['Position'], ['Start date']].map((r) => [
+    ...r,
+    'text',
+    null,
+    { section: 'Work experience' },
+  ]);
+  assert.deepEqual(form(job, { pageTitle: arctic }).slice(0, 2), ['Finch & Partners', 'Summer Analyst Intern']);
+  // Ensis: a page of several, whose title says none of them.
+  const ensis = [
+    '2028 Summer Analyst - Restructuring',
+    '2028 Summer Associate - Restructuring',
+    '2027 Full Time Associate',
+  ];
+  assert.equal(at('Careers - Ensis Partners', 'Job Applying For', 'select', ensis), 'left');
+  assert.equal(
+    at('Careers - Ensis Partners', 'Position you are applying for', 'text', null, { required: true }),
+    'left',
+  );
+});
+
+test('Societies count where the form says so, and the ones you are in are named', () => {
+  // Five Rings.
+  const p = student((x) => {
+    x.experience = [
+      { company: 'Finch & Partners', title: 'Summer Analyst Intern', startDate: '2025-07', endDate: '2025-08' },
+      {
+        company: 'University College London Economics Society',
+        title: 'Treasurer',
+        startDate: '2025-09',
+        current: true,
+      },
+    ];
+  });
+  const society = p.experience[1].company;
+  const latest = (help) =>
+    form(
+      [
+        [
+          'Please indicate the employer or organization of your most recent working experience.',
+          'text',
+          null,
+          { describedby: help },
+        ],
+        ['Indicate the title of your most recent work experience, if applicable.'],
+      ],
+      { p },
+    );
+  const wide = 'This can include experiences with extracurricular or academic organizations.';
+  assert.deepEqual(latest(wide), [society, 'Treasurer']);
+  assert.deepEqual(latest(''), ['Finch & Partners', 'Summer Analyst Intern']);
+  // William Blair.
+  const q = 'Do you belong to any university student societies or student associations ? If yes, which one(s)?';
+  assert.equal(alone(q, 'text', null, { required: true }, { p }), `Yes: ${society} (Treasurer)`);
+  assert.equal(alone('Are you part of any student societies?', 'radio', YN, {}, { p }), 'Yes');
+  assert.equal(
+    alone('Do you belong to any student clubs or societies? Please list them.', 'textarea', null, {}, { p }),
+    `Yes: ${society} (Treasurer)`,
+  );
+  const none = student((x) => (x.experience = []));
+  assert.equal(alone(q, 'text', null, { required: true }, { p: none }), 'AI');
+});

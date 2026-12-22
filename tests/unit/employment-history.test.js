@@ -70,8 +70,12 @@ test('saved employer details stay with their job and do not use the applicant’
   );
   assert.deepEqual(
     rows.slice(6, 11).map((r) => r.text),
-    [current.company, current.employerPhone, 'Yes', undefined, undefined],
+    [current.company, current.employerPhone, 'Yes', 'Present', undefined],
   );
+  // A box that isn't required, or takes the date in parts, is left as it is.
+  assert.equal(ds[9].signals.label, 'Employment End Date (MM/YYYY)');
+  ds[9].required = false;
+  assert.equal(page(p, ds)[9].text, undefined);
   delete p.experience[0].employerPhone;
   delete p.experience[0].reasonForLeaving;
   const upgraded = fields.upgradeProfile(p);

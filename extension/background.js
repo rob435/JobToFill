@@ -3339,6 +3339,7 @@ const LEFT_WHY = {
   elsewhere: 'a notice for applicants who live somewhere else',
   applications: 'a statement about your other applications there: yours to make',
   dates: 'which of their dates suit you: yours to choose',
+  role: 'which of their jobs you want: the page doesn’t say clearly enough',
   edu: 'it asks for an address ending in “.edu”, and yours ends another way',
   legal: 'job forms get your legal name: type the name you go by if you want them to use it',
   grade: 'grades are never converted from one system to another: write it as the form asks',

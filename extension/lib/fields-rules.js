@@ -784,6 +784,13 @@
       /\bvisitor visa\b|\b(visa|eta|electronic travel authori[sz]ation) to (enter|visit|travel to)\b/,
       { kinds: CHOICE },
     ),
+    // Lumsden McCormick's "Position You Are Applying For", Ensis' "Job Applying For", Beltways' "Select the job you want to
+    // apply for": the page's own.
+    R(
+      'job.applyingFor',
+      /^(please )?((select|choose|state|enter|specify|indicate|name|which|what|the|your|is|s) ){0,3}(job|position|role|vacancy|post)( title)?( (that|which))? (you (are|re) (applying|interested in)|you (want|wish|would like) to apply|(are|do|would) you (applying|want to apply|wish to apply|like to apply)|(being )?(applying|applied))( (for|to))?( (at|with) .+)?$/,
+      { kinds: CHOICE.concat(TEXTISH) },
+    ),
     // Menzies' "Which intake would you be looking to join?", Onyx's "Which cohort are you applying for?", Beltways'
     // "INTERNSHIP COHORT": the one your dates allow.
     R(
@@ -880,8 +887,8 @@
     ),
     R(
       'job.studentMembership',
-      /^are you (currently )?a member of (any )?(university|college|student) (organi[sz]ations?|clubs?|societies)( such as clubs or societies)?$/,
-      { kinds: CHOICE },
+      /^(are you (currently )?(a member of|part of|involved (in|with))|do you (currently )?belong to) (any )?((university|college|student) )+(organi[sz]ations?|clubs?|societies|associations?)( (such as|or|and)( (student|university))? (clubs|societies|associations|organi[sz]ations)( (or|and) (clubs|societies))?)*( (if (yes|so) )?(please )?(which|list|name|specify|state)( (them|ones?( s)?|which( ones?)?))?)?$/,
+      { kinds: CHOICE.concat(LONG_TEXT) },
     ),
     // "How many years have you lived here?" and "…with Python?" cannot use your total years of work.
     R(

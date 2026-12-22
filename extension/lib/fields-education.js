@@ -1142,6 +1142,10 @@
   const inSociety = (e) => SOCIETY.test(U.normalize(e.company)) && SOCIETY_ROLE.test(U.normalize(e.title));
   // "Current or most recent employer", "Who is your current or previous employer?".
   const EMPLOYER_ASKED = /\bemployers?\b|\bemployed\b/;
+  // Five Rings' "…the employer or organization of your most recent working experience." with "This can include experiences with
+  // extracurricular or academic organizations." under it: a society counts.
+  const SOCIETIES_COUNT =
+    /\b(includ(e|es|ing)|count)\b.{0,60}\b(extra ?curricular|societ(y|ies)|clubs?|volunt\w+|student (groups?|organi[sz]ations?))\b/;
 
   /**
    * The job you have, else your latest. Asked for an employer (`ctx.employed`: this form does somewhere, so its box for
@@ -1149,7 +1153,8 @@
    */
   function currentJob(p, ctx = {}) {
     const all = p.experience || [];
-    const list = ctx.employed || EMPLOYER_ASKED.test(ctx.question || '') ? all.filter((e) => !inSociety(e)) : all;
+    const work = ctx.employed || EMPLOYER_ASKED.test(ctx.question || '');
+    const list = work && !P.societiesCount(ctx.help) ? all.filter((e) => !inSociety(e)) : all;
     return list.find((e) => e.current) || list[0] || null;
   }
 
@@ -1474,6 +1479,8 @@
       return true;
     // None of their dates fits yours, or it isn't clear that it does: never the AI's "January intake" (Menzies).
     if (/^job\.(intake|internshipDates)$/.test(type)) return !U.isBlank(p.job && p.job.startDate);
+    // Which of their jobs you want, where the page's own title doesn't say (Ensis' "Careers"): the AI said "Yes."
+    if (type === 'job.applyingFor') return true;
     // Another name you go by, for a box that asks for one; an address the box won't take (SMBC's ".edu").
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
     if (type === 'email.school') return !U.isBlank(p.contact && p.contact.schoolEmail);
@@ -1544,6 +1551,7 @@
   function leftWhy(type, p, ctx) {
     if (type === 'email.school') return 'edu';
     if (type === 'job.intake') return 'dates';
+    if (type === 'job.applyingFor') return 'role';
     if (type === 'name.preferred') return 'legal';
     return /^job\.(authorized|sponsorship)$/.test(type) && P.placesDiffer(p, ctx || {}) ? 'places' : '';
   }
@@ -1666,7 +1674,9 @@
         )
           return null;
         if (kind === 'date') {
-          if (key === 'endDate' && e.current) return null;
+          // D.A. Davidson's required "Employment End Date (MM/YYYY)" of a job you still have, in a text box: "Present".
+          if (key === 'endDate' && e.current)
+            return list === 'experience' && ctx.required && ctx.kind === 'text' && !ctx.part ? val('Present') : null;
           // D.A. Davidson asks for “Present” in place of a future end date, explicitly for an ongoing course.
           if (
             list === 'education' &&
@@ -1855,7 +1865,7 @@
           .join('');
         return acronym.length >= 3 ? [school, acronym] : [school];
       });
-    const member = startedRoles(p, ctx).some((e) => {
+    const mine = startedRoles(p, ctx).filter((e) => {
       const title = U.normalize(e.title);
       const organisation = U.normalize(e.company);
       const { end, nowM } = jobPeriod(e, ctx.today);
@@ -1867,7 +1877,11 @@
         schools.some((school) => (' ' + organisation + ' ').includes(' ' + school + ' '))
       );
     });
-    return member ? val('Yes') : null;
+    if (!mine.length) return null;
+    // William Blair's "Do you belong to any university student societies…? If yes, which one(s)?" in one box.
+    return val(
+      LONG_TEXT.includes(ctx.kind) ? `Yes: ${mine.map((e) => `${e.company} (${e.title})`).join('; ')}` : 'Yes',
+    );
   }
 
   // What each type of field is filled with.
@@ -2044,6 +2058,7 @@
     levelsOf,
     listsSubjects,
     qualsOf,
+    societiesCount: (help) => SOCIETIES_COUNT.test(help || ''),
     subjectsNamed,
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
