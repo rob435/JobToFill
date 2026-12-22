@@ -59,7 +59,6 @@ function form(boxes, more = {}) {
   globalThis.location = { href: 'https://jobs.example.com/apply' };
   JTF.dom = { isRequired: (f) => !!f.el.required, isVisible: (el) => !el.unseen };
   JTF.fill = {
-    timesSent: () => (globalThis.document.sent ? 1 : 0),
     hasValue: (f) => !!f.el.value,
     currentValue: (f) => f.el.value,
     scrollAndFlash: (el) => (page.shown = el),
@@ -105,6 +104,7 @@ function form(boxes, more = {}) {
     mine: (f) => page.by.get(f.el) || '',
     why: (f, r, def, has) => (has ? '' : r && r.type ? 'missing' : 'unknown'),
     files: (f) => f.el.files || [],
+    took: (f) => !!f.el.sent,
     secret: (f, q) => (/one-time code/i.test(q) ? 'secret' : /criminal/i.test(q) ? 'private' : ''),
     captcha: (el) => !!el.captcha,
     outcome: (el) => page.outcomes.get(el) || '',
@@ -148,11 +148,12 @@ test('what a box holds, and whether your profile says the same', () => {
 
 test('a hidden upload that is empty again once your CV has gone in isn’t asked for twice', () => {
   // A form that takes the file from its input and clears it, showing only "Uploaded.".
-  const { read } = form([box('Resume/CV', '', { kind: 'file', required: true, unseen: true })]);
-  const asks = () => read().rows[0].required;
-  assert.equal(asks(), true, 'nothing has been sent yet');
-  globalThis.document.sent = true;
-  assert.equal(asks(), false);
+  const cv = box('Resume/CV', '', { kind: 'file', required: true, unseen: true });
+  const { read } = form([cv, box('Transcript', '', { kind: 'file', required: true, unseen: true })]);
+  const asks = () => read().rows.map((r) => r.required);
+  assert.deepEqual(asks(), [true, true], 'nothing has been sent yet');
+  cv.el.sent = true;
+  assert.deepEqual(asks(), [false, true], 'and the transcript beside it is still wanted');
 });
 
 test('a list left on its way out is no disagreement, and one without your answer offers none', () => {

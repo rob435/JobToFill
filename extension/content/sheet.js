@@ -41,7 +41,7 @@
    * context, payload)`, the profile's value for a field or null; `label(field, r)`; `said(field)` the page's complaint;
    * `mine(field)` 'you' | 'ai' | 'rules' | '' who put in what it holds; `why(field, r, def, has)` why an empty one was
    * left (`has`: your profile or documents have an answer for it);
-   * `files(field)` the names an upload shows; `secret(field, question)` 'secret' | 'private' | ''; `captcha(el)`;
+   * `files(field)` the names an upload shows; `took(field, type)` whether it was given its document, however empty now; `secret(field, question)` 'secret' | 'private' | ''; `captcha(el)`;
    * `outcome(el)`; `watcher()` a structural watcher; `write(field, v)` puts an answer in and makes it yours;
    * `yours()` the page is scrolled for the person; `send(message)`.
    */
@@ -131,7 +131,7 @@
         required:
           (starred || JTF.dom.isRequired(field)) &&
           !(r && r.beside) &&
-          !(kind === 'file' && !JTF.dom.isVisible(el) && JTF.fill.timesSent()),
+          !(kind === 'file' && !JTF.dom.isVisible(el) && page.took(field, type)),
         maxLength: desc.maxLength || 0,
         state: full ? 'filled' : 'empty',
         value,

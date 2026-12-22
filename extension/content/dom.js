@@ -24,9 +24,12 @@
   // Toggle buttons: Ashby's Yes/No, and Oracle Recruiting Cloud's multiple-choice pills, a <ul role="list"> of
   // <li><button aria-pressed> that carry no aria-pressed at all until one is picked.
   const TOGGLE = 'button[aria-pressed], .cx-select-pills-container[role="list"] > li > button';
+  // Tick boxes drawn with plain divs, their row's class saying which are on: Jane Street's Pronouns ("she/her/hers",
+  // "he/him/his", "they/them/theirs"), whose page hears a click on their words.
+  const DRAWN = '.pronouns-option > .label-text';
   // Choices built from ARIA widgets instead of <input>s: Radix/Headless UI radios, toggle-button
   // groups, custom checkboxes and switches.
-  const ARIA_CHOICE = `[role="radio"], [role="checkbox"], [role="switch"], ${TOGGLE}`;
+  const ARIA_CHOICE = `[role="radio"], [role="checkbox"], [role="switch"], ${TOGGLE}, ${DRAWN}`;
   // Rich-text editors (Quill, ProseMirror/TipTap, Lexical, CKEditor): the element that holds the contenteditable.
   const EDITOR = '[contenteditable]:not([contenteditable="false"])';
   // A date typed in parts that aren't inputs: MUI X's and React Aria's date fields show "MM" "DD" "YYYY" as
@@ -683,6 +686,9 @@
    */
   function isCompanionInput(c) {
     if (!c || c.localName !== 'input') return false;
+    // The box behind Jane Street's drawn pronouns: the page writes the ticked ones into it, and typing there ticks
+    // "self-describe, please specify:".
+    if (c.matches('.pronouns-input') && c.parentElement.querySelector(DRAWN)) return true;
     if ((c.getAttribute('type') || 'text').toLowerCase() !== 'text') return false;
     if (c.getAttribute('role') || c.hasAttribute('aria-haspopup') || c.hasAttribute('aria-autocomplete')) return false;
     const p = c.parentElement;
@@ -1962,6 +1968,11 @@
   }
 
   const isAriaChoice = (el) => el.localName !== 'input' && el.matches(ARIA_CHOICE);
+  /** Is a choice that is no <input> on: by its ARIA state, or its drawn row's class? */
+  const isChosen = (el) =>
+    el.matches(DRAWN)
+      ? el.parentElement.classList.contains('checked')
+      : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
 
   // A date part's accessible name: "Month" (MUI X), "month" (React Aria), and a few languages' words for them.
   const PART_NAMES = [
@@ -2088,6 +2099,7 @@
       // A wrapper around a real input is handled through the input, and empty icon shims beside radios (Jobvite) are skipped.
       if (el.querySelector('input[type="radio"], input[type="checkbox"]') || isAriaIconShim(el)) return null;
       if (el.matches(TOGGLE)) return pressedGroup(el).length ? (inListItem(el) ? 'checkbox' : 'radio') : null;
+      if (el.matches(DRAWN)) return 'checkbox';
       return el.getAttribute('role') === 'radio' ? 'radio' : 'checkbox';
     }
     if (tag === 'select') return 'select';
@@ -2532,6 +2544,7 @@
   function ariaMembers(el, kind) {
     let list;
     if (el.matches(TOGGLE)) list = pressedGroup(el);
+    else if (el.matches(DRAWN)) list = Array.from(el.parentElement.parentElement.querySelectorAll(DRAWN));
     else {
       const role = el.getAttribute('role');
       // Google Forms groups multi-select [role="checkbox"] options under [role="list"] (never an outer page-wide list
@@ -3109,6 +3122,8 @@
     vCalendar,
     menuSearchOf,
     suggestsBeside,
+    isComboInput,
+    isChosen,
     isRequired,
     dateSegments,
     shownValue,

@@ -445,6 +445,25 @@
   // Sites choose these for you (Workday, Shopify, WooCommerce): one that isn't yours is put right.
   const CORRECTED = new Set(['address.country', 'billing.country', 'billing.sameAsShipping', 'phone.countryCode']);
 
+  // An address some sites work out from where your connection seems to be, before you have touched the form: Workable's
+  // "Columbus, United States of America". And what you, or an account of yours, would have put in the form first.
+  const GUESSED = /^(location|address\.(line1|full|street|city|state|postalCode))$/;
+  const BEGUN = /^(name\.|email$|phone$|links\.)/;
+  /** Has nobody begun this form: its name, e-mail and phone boxes empty, or as JobToFill left them? */
+  function unbegun({ fields, results }) {
+    const own = fields.filter((_, i) => BEGUN.test((results[i] && results[i].type) || ''));
+    return own.length > 0 && !own.some((f) => JTF.fill.hasValue(f) && !putInByUs(f));
+  }
+
+  /** Is what an address box holds the site's guess at where you are: not your doing, and nothing of your address in it? */
+  function guessedPlace(field, r, profile) {
+    if (!GUESSED.test(r.type) || !JTF.fill.hasValue(field)) return false;
+    if (state.yours.has(field.el) || typedByYou(field.el) || JTF.fill.editedByHand(field.el)) return false;
+    const held = ` ${U.normalize(JTF.fill.currentValue(field))} `;
+    const { city, postalCode, line1 } = (profile && profile.address) || {};
+    return ![city, postalCode, line1].some((part) => part && held.includes(` ${U.normalize(part)} `));
+  }
+
   // Answers worked out from where the job is. Quick apply's first fill can come before that is known.
   const BY_PLACE =
     /^(job\.(authorized|sponsorship|visa|permanentRight|visaDetails|rightType|visitorVisa|clearanceEligible|workIn|onsite|relocate)|location\.commute)$/;
@@ -683,6 +702,16 @@
     }
     return box;
   }
+
+  // The uploads documents went into, and which ({ el, type }): some pages clear the box once they have the file.
+  const sentInto = [];
+  /**
+   * Was an upload given its document, though its box is empty again: one that reads your CV and clears itself, or is made
+   * anew? By its own file or one of its type, never by any at all: with your CV in, "Please upload your most recent
+   * transcript.*" (Five Rings) went unsaid under "Everything the page asks for is in".
+   */
+  const tookUp = (field, type) =>
+    JTF.fill.timesSent(field.el) > 0 || sentInto.some((u) => u.type === type && !u.el.isConnected);
 
   /** Does an upload's box show this document as taken (by its name, as a drop zone lists what it uploaded)? */
   function shows(text, doc) {
@@ -986,11 +1015,11 @@
       JTF.fill.highlightBatch(unique, true);
       return;
     }
-    for (const el of unique) {
-      if (el.setAttribute) el.setAttribute('data-jtf-hl', '1');
-      JTF.fill.highlight(el, how);
-    }
+    for (const el of unique) JTF.fill.highlight(el, how);
   }
+
+  /** What a fill's result (fill.apply) put an answer in: every box it ticked, a radio's choice, else the field itself. */
+  const boxesLit = (res, field) => res.targets || [res.target || field.el];
 
   /**
    * The required fields on the page still to be filled: never inside CAPTCHAs, nor in a form beside the application's
@@ -1279,6 +1308,12 @@
           if (!isSensitiveControl(field.el))
             state.filledValues.set(field.el, JTF.fill.currentValue(field) || d.value.text);
         }
+        // Workable's calendar has no month after this one: a degree still going keeps its start alone.
+        const { year, month } = d.value.date || {};
+        if (year && !JTF.fill.hasValue(field) && new Date(year, (month || 1) - 1) > new Date())
+          tally.notes.push(
+            `The form takes no date still to come: “${label}” (${U.monthName(month || 1)} ${year}) isn’t in it.`,
+          );
       }
       state.outcomes.set(field.el, { state: JTF.decide.outcome(r, d, res), type: r.type, label });
     }
@@ -1329,13 +1364,14 @@
       const put = (scope, kind, index) =>
         fillEntry(scope, kind, index, { profile, settings, history, tally: entryTally });
       const entries = await JTF.flow.addEntries(profile, () => scan(profile), put);
-      entryTally.notes = entries.notes;
+      entryTally.notes.push(...entries.notes);
       if (entries.added || entries.notes.length) {
         await settle(1500, 300);
         currentScan = scan(profile);
       }
     }
     const { fields, results, context } = currentScan;
+    const untouched = unbegun(currentScan);
     if (!payload.only) keeper.renew(currentScan);
     context.jobLocation = jobLocation(payload);
     const hosts = { applicationHosts: payload.applicationHosts };
@@ -1585,7 +1621,7 @@
         for (const t of put) report.docs[t] = res.status === 'filled' ? 'filled' : report.docs[t] || res.status;
         if (res.status === 'filled') {
           state.attached.set(el, Object.assign({}, before, ...put.map((t) => ({ [t]: docs[t].name }))));
-          put.forEach((t) => attached.add(t) && ourFiles.add(docs[t].name));
+          put.forEach((t) => attached.add(t) && ourFiles.add(docs[t].name) && sentInto.push({ el, type: t }));
           report.filled++;
           uploaded = true;
           noteFilledHighlight(res.target || el);
@@ -1818,6 +1854,7 @@
           (settings.overwrite && !state.yours.has(field.el)) ||
           payload.force ||
           (replace && replace.has(r.type)) ||
+          (untouched && guessedPlace(field, r, profile)) ||
           (field.kind === 'file' && givesWay(field.el, r.type, payload))
         );
         let res;
@@ -1846,6 +1883,7 @@
           if (field.kind === 'file') {
             uploaded = true;
             attached.add(r.type);
+            sentInto.push({ el: field.el, type: r.type });
             if (JTF.decide.lacksLetter(field.desc, r, uploadTypes))
               notes.push('An upload here asks for your CV and cover letter in one file: only your CV is in it.');
             if (v.document) ourFiles.add(v.document.name);
@@ -1858,7 +1896,7 @@
             keepIn([keepsake(field, v, r)]);
           }
           if (res.check) written.push({ field, v, check: res.check, label, key: keyOf(r, question) });
-          noteFilledHighlight(res.target || field.el);
+          boxesLit(res, field).forEach(noteFilledHighlight);
         } else if (res.status === 'skipped') {
           report.skipped++;
           if (field.kind !== 'file' && res.reason === 'has value') {
@@ -2289,7 +2327,7 @@
         mark(field, r, { action: 'fill', value: v }, res, labelFor(field, r));
         report.filled++;
         keepIn([keepsake(field, v, r)]);
-        noteFilledHighlight(field.el);
+        boxesLit(res, field).forEach(noteFilledHighlight);
       }
 
       const checked = await recheck(written, { profile, settings, history, watcher });
@@ -2306,7 +2344,11 @@
       await waitFadingPopups();
 
       // Batch all fill highlights in one pass (tagged data-jtf-hl="1" so observers ignore them).
-      applyHighlights(hlFilled, false, settings);
+      applyHighlights(
+        hlFilled.filter((el) => !checked.red.has(el)),
+        false,
+        settings,
+      );
 
       report.cascadeChanged = anyCascadeChanged;
       report.hasIframes = document.querySelectorAll('iframe').length > 0;
@@ -2429,7 +2471,7 @@
    * way. What is still wrong is outlined in red and listed (`check`), with what the page says when it says something.
    */
   async function recheck(written, { profile, settings, history, watcher }) {
-    const out = { check: [], failedIds: new Set(), repaired: 0, restored: 0, scanned: null };
+    const out = { check: [], red: new Set(), failedIds: new Set(), repaired: 0, restored: 0, scanned: null };
     if (!written.length) return out;
     if (needsRecheckSettle(written, watcher)) {
       if (watcher) await watcher.settle(400, 60, { force: true });
@@ -2468,7 +2510,7 @@
         if (again.status !== 'filled') continue;
         state.leftBy.set(field.el, JTF.fill.currentValue(field));
         out.restored++;
-        applyHighlights([again.target || field.el], false, settings);
+        applyHighlights(boxesLit(again, field), false, settings);
         if (!again.check) continue;
         await settle(400, 60);
         if (corrected(field)) continue;
@@ -2491,7 +2533,9 @@
       if (res.gone) continue;
       const said = res.refused && !/^(marked invalid|not accepted)$/.test(res.refused) ? res.refused : '';
       out.check.push(said ? `${w.label} (“${U.cleanLabel(said, 80)}”)` : w.label);
-      applyHighlights([w.check.targets ? w.check.targets[0] : field.el], 'check', settings);
+      const red = w.check.targets || [field.el];
+      red.forEach((el) => out.red.add(el));
+      applyHighlights(red, 'check', settings);
     }
     out.scanned = fresh;
     return out;
@@ -2770,7 +2814,7 @@
           if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
           state.userEdits.delete(field.el);
           keepIn([keepsake(field, d.value, r)]);
-          applyHighlights([res.target || field.el], false, settings);
+          applyHighlights(boxesLit(res, field), false, settings);
         }
       }
     } finally {
@@ -2909,7 +2953,7 @@
           keepIn([keepsake(field, v, null, { ai: true })]);
           if (a.said != null && (a.pageError || a.overwrite || a.said))
             answered.set(field.el, { message: a.said, value: JTF.fill.currentValue(field) });
-          applyHighlights([res.target || field.el], true, settings);
+          applyHighlights(boxesLit(res, field), true, settings);
           if (res.check)
             written.push({ field, v, check: res.check, id: a.id, label: U.cleanLabel(a.question, 60), key: null });
         }
@@ -3212,9 +3256,7 @@
   }
 
   const isTicked = (el) =>
-    el.localName === 'input'
-      ? el.checked
-      : ['aria-checked', 'aria-pressed', 'aria-selected'].some((a) => el.getAttribute(a) === 'true');
+    el.localName === 'input' ? el.checked : JTF.dom.isChosen(el) || el.getAttribute('aria-selected') === 'true';
 
   /** Tell the keeper what went into these boxes: never a password's, a card's or an upload's. */
   function keepIn(list) {
@@ -3270,7 +3312,7 @@
         const targets = membersOf(field).filter((_, i) => e.ticked.includes(words[i]));
         history.push(JTF.fill.snapshot(field));
         if (targets.length && (await JTF.fill.repair(field, v, { targets }, opts)).ok)
-          res = { status: 'filled', target: targets[0] };
+          res = { status: 'filled', target: targets[0], targets };
       } else {
         res = await JTF.fill.apply(field, v, opts);
         // Read back once: a page that undoes what a script sets gets it typed the next way.
@@ -3303,7 +3345,7 @@
     if (e.ai) state.aiFilled.set(field.el, holds);
     else state.leftBy.set(field.el, holds);
     state.outcomes.set(field.el, { ...state.outcomes.get(field.el), state: 'filled', type: e.type, label: e.label });
-    applyHighlights([res.target || field.el], e.ai, settings);
+    applyHighlights(boxesLit(res, field), e.ai, settings);
     return true;
   }
 
@@ -3460,23 +3502,21 @@
       for (let i = 0; i < fields.length && items.length < MAX_PENDING; i++) {
         const field = fields[i];
         const r = results[i];
-        // An upload's own box is hidden more often than not, behind its button or drop zone: that is what you see.
-        const hidden = !JTF.dom.isVisible(field.el);
-        const box = field.kind === 'file' ? uploadBox(field.el) : null;
-        const around = box ? [field.el.parentElement, ...(field.el.labels || [])] : [];
         // A newsletter's or job alerts' own form under the application: sent without it, whatever it requires.
-        if (r && r.beside) continue;
-        if (JTF.flow.inCaptcha(field.el) || (hidden && !around.some((a) => a && JTF.dom.isVisible(a)))) continue;
+        if ((r && r.beside) || JTF.flow.inCaptcha(field.el)) continue;
+        const type = (r && r.type) || null;
+        const hidden = !JTF.dom.isVisible(field.el);
+        if (hidden && !JTF.fill.onShow(field)) continue;
+        const box = field.kind === 'file' ? uploadBox(field.el) : null;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
         const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
-        // (A hidden one emptied after a document went in took it, though it may not say so by name: only what the page
+        // (A hidden one emptied after its document went in took it, though it may not say so by name: only what the page
         // says of it counts then.)
-        const required = JTF.dom.isRequired(field) && !(hidden && JTF.fill.timesSent());
+        const required = JTF.dom.isRequired(field) && !(box && hidden && tookUp(field, type));
         const said = complaintOf(field);
         // A box the page emptied and that can't be put back is said (each with why), though the page may not require it.
         const lost = empty && keeper.lost(field.el);
         if (!said && !(required && empty) && !lost) continue;
-        const type = (r && r.type) || null;
         const def = type ? JTF.fields.DEFS[type] : null;
         // Never a password's, a card's or a bank detail's: nothing below needs it.
         const value = empty || (def && def.secret) ? '' : U.cleanLabel(JTF.fill.currentValue(field), 300);
@@ -4232,7 +4272,7 @@
       state.yours.set(el, JTF.fill.currentValue(field));
       state.outcomes.set(el, { type: null, label: '', ...state.outcomes.get(el), state: 'kept' });
       keepIn([keepsake(field, v, null)]);
-      applyHighlights([res.target || el], false, state.settings || {});
+      applyHighlights(boxesLit(res, field), false, state.settings || {});
       return true;
     } finally {
       state.filling = false;
@@ -4252,6 +4292,7 @@
     mine: putInBy,
     why: whyEmpty,
     files: shownFiles,
+    took: tookUp,
     secret: (field, question) =>
       field.kind !== 'file' && isSensitiveControl(field.el)
         ? 'secret'

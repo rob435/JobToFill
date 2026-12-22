@@ -517,6 +517,8 @@
   const ERROR_ID = /error|alert|invalid/i;
   const errorNode = (n) =>
     ERROR_CLASS.test(dom().marksOf(n)) || ERROR_ID.test(n.getAttribute('data-automation-id') || '');
+  // Workable's classes are hashes: its message is named by its id alone (<span id="phone_error">The phone number is invalid.</span>).
+  const NAMED_ERROR = /(^|[_-])(error|invalid)([_-]|$)|[a-z]Error$/;
 
   // Paylocity marks the row, not its note: <div class="form-group form-error">… <div class="type-footnote show">Invalid
   // phone number format</div>.
@@ -612,9 +614,11 @@
     for (const id of (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)) {
       const ref = byId(id);
       if (!ref || !dom().isVisible(ref)) continue;
-      const errorish = [ref, ...ref.querySelectorAll('[class], [role], [data-automation-id]')].some(
-        (n) => n.getAttribute('role') === 'alert' || errorNode(n),
-      );
+      const errorish =
+        NAMED_ERROR.test(id) ||
+        [ref, ...ref.querySelectorAll('[class], [role], [data-automation-id]')].some(
+          (n) => n.getAttribute('role') === 'alert' || errorNode(n),
+        );
       if (errorish || marked) said.push(dom().textOf(ref));
     }
     for (let a = el.parentElement, i = 0; a && i < 4; a = a.parentElement, i++) {
@@ -634,10 +638,19 @@
     return marked ? 'marked invalid' : '';
   }
 
+  /** Has the person changed this box, before JobToFill was in the page too? The browser remembers that much. */
+  function editedByHand(el) {
+    try {
+      return el.matches(':user-valid, :user-invalid');
+    } catch (err) {
+      return false; // Chrome before 119
+    }
+  }
+
   /** Checked state of a native radio/checkbox or an ARIA one (role="radio", aria-pressed buttons). */
   function isChecked(el) {
     if (el.localName === 'input') return el.checked;
-    return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
+    return dom().isChosen(el);
   }
 
   /**
@@ -1005,7 +1018,7 @@
   };
 
   const LISTBOX_LIKE =
-    '[role="listbox"], ul[class*="listbox" i], ul[class*="result" i], ul[class*="option" i], ul[class*="dropdown" i], ul[class*="suggest" i], ul[class*="autocomplete" i], ul.iti__country-list, [class*="listbox-results" i], [class*="listbox-drop" i], [class*="dropdown-menu" i], [class*="dropdown-results" i], [class*="select-menu" i], [class*="cx-select" i][class*="list" i], [class*="select__menu" i]';
+    '[role="listbox"], ul[class*="listbox" i], ul[class*="result" i], ul[class*="option" i], ul[class*="dropdown" i], ul[class*="suggest" i], ul[class*="autocomplete" i], ul.iti__country-list, [class*="listbox-results" i], [class*="listbox-drop" i], [class*="dropdown-menu" i], [class*="dropdown-results" i], [class*="select-menu" i], [class*="cx-select" i][class*="list" i], [class*="select__menu" i], .v-menu__content';
 
   /**
    * The row of chips a Workday prompt shows for what was picked ("Italy (+39)"), or any list of nothing but picked
@@ -1221,7 +1234,8 @@
         const t = (dom().textOf(o) || o.getAttribute('aria-label') || '').trim();
         return t && !NO_RESULTS.test(t) && !o.matches('[role="alert"], [role="status"], [aria-live]');
       });
-    for (const sel of [OPTION_ROLES, MENUITEM_ROLES, '[data-testid^="searchSelect-option-"]']) {
+    // (Vuetify 1's rows are links in a role="list": Husco's "Yes" and "No".)
+    for (const sel of [OPTION_ROLES, MENUITEM_ROLES, '[data-testid^="searchSelect-option-"]', '.v-list__tile']) {
       const found = Array.from(lb.querySelectorAll(sel));
       // Rows kept for screen readers only, none of them on screen (Ant Design's 0×0 role="listbox" naming the
       // highlighted row and its neighbours): the rows people see and click are the other ones, whatever they carry.
@@ -2843,9 +2857,8 @@
 
   // upload -> how often the same documents were put into it: a page that couldn't take them twice is left alone.
   const sent = new WeakMap();
-  let sendings = 0;
-  /** How often this upload was given the documents it was given last (with no upload named: any, on this page). */
-  const timesSent = (el) => (el ? (sent.get(el) || { times: 0 }).times : sendings);
+  /** How often this upload was given the documents it was given last. */
+  const timesSent = (el) => (sent.get(el) || { times: 0 }).times;
 
   /**
    * Put one document or several (in that order) into a file box. `keep`: after the files it already holds, but for
@@ -2856,7 +2869,6 @@
     const names = files.map((f) => f.name).join('\n');
     const before = sent.get(el);
     sent.set(el, { names, times: before && before.names === names ? before.times + 1 : 1 });
-    sendings++;
     const gone = new Set([...files.map((f) => f.name), ...((keep && keep.except) || [])]);
     const dt = new DataTransfer();
     if (keep) for (const f of Array.from(el.files || [])) if (!gone.has(f.name)) dt.items.add(f);
@@ -2864,6 +2876,23 @@
     el.files = dt.files;
     fire(el, 'input');
     fire(el, 'change');
+  }
+
+  /**
+   * Show an upload kept folded away until you say how you'll give your CV, once the file is in it: JazzHR's "Attach
+   * resume or Paste resume" stood there as before, with nothing to say your CV was attached.
+   */
+  function unfold(el) {
+    let fold = null;
+    for (let a = el.parentElement, i = 0; a && i < 4 && !fold; a = a.parentElement, i++)
+      if (getComputedStyle(a).display === 'none') fold = a;
+    if (!fold || !fold.parentElement || getComputedStyle(el).display === 'none') return;
+    const opens = Array.from(
+      fold.parentElement.querySelectorAll('button, a[href="#"], a:not([href]), [role="button"]'),
+    );
+    const way = opens.filter((b) => dom().isVisible(b) && !fold.contains(b)).map((b) => ({ b, text: triggerText(b) }));
+    const attach = way.find(({ text }) => UPLOAD_TRIGGER.test(text) && !CLOUD_OPTION.test(text));
+    if (attach) pointerClick(attach.b);
   }
 
   /* ------------------------------------------------------ upload menus */
@@ -3417,7 +3446,8 @@
           if (!picks.length || picks.some((i) => !enabledRow(members[i]))) return { status: 'nomatch' };
           history.push({ el, kind, members, prev: members.map(isChecked) });
           for (const i of picks) await setChecked(members[i], true);
-          return { status: 'filled', target: members[picks[0]], check: { targets: picks.map((i) => members[i]) } };
+          const targets = picks.map((i) => members[i]);
+          return { status: 'filled', target: targets[0], targets, check: { targets } };
         }
         case 'checkbox': {
           // One option of a checklist ("London" under "Which offices…?"), or a yes/no box.
@@ -3433,6 +3463,7 @@
           if (!docs.length) return { status: 'nomatch' };
           history.push({ el, kind, prev: el.files });
           setFile(el, docs, v.keep);
+          unfold(el);
           const hadFiles = !!(el.files && el.files.length > 0);
           return { status: 'filled', check: { count: docs.length, names: docs.map((d) => d.name), hadFiles } };
         }
@@ -3891,35 +3922,113 @@
     }
   }
 
-  function highlightTarget(el) {
-    if (!el) return null;
-    return el.type === 'radio' || el.type === 'checkbox'
-      ? (el.labels && el.labels[0]) || el
-      : el.type === 'file'
-        ? el.parentElement || el
-        : el;
+  // What holds more than one control and its words: an outline round it would say nothing of which box is meant.
+  const NOT_A_BOX = 'html, body, form, fieldset, label, main, section, table, tr, td';
+  const NAMES_BOX = 'label, legend, h1, h2, h3, h4, h5, h6, [role="heading"]';
+  const LEAST = { width: 24, height: 14 };
+
+  /** Is there enough of it on show for an outline to go round: not react-select's 2px input, nor a hidden upload's empty wrapper? */
+  function hasSize(el) {
+    const r = el.getBoundingClientRect();
+    return r.width >= LEAST.width && r.height >= LEAST.height && dom().inSight(el) && !clippedAway(el);
   }
 
-  function applyHighlightNow(el, how) {
-    const target = highlightTarget(el);
+  /** Does an element draw the box its control sits in: a border, a ring of shadow (Element Plus), MUI's notched outline? */
+  function drawsBox(el) {
+    const s = getComputedStyle(el);
+    const clear = /^transparent$|, 0\)$/;
+    if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !clear.test(s.borderBottomColor))
+      return true;
+    if (s.boxShadow !== 'none' && !/^(rgba\([^)]*, 0\)[^,]*,?\s*)+$/.test(s.boxShadow)) return true;
+    return !!el.querySelector(':scope > fieldset[aria-hidden="true"]');
+  }
+
+  /** What is around a control and nothing else of the form, nearest first: up to its label, its row or another field. */
+  function wrappersOf(el) {
+    const out = [];
+    const file = el.type === 'file';
+    const own = Array.from(el.labels || []);
+    const others = (a) =>
+      file
+        ? Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some((c) => c !== el)
+        : holdsOthers(a, el);
+    for (let a = dom().parentOf(el), i = 0; a && i < 7; a = dom().parentOf(a), i++) {
+      if (a.matches(NOT_A_BOX) || others(a)) break;
+      // (A hidden upload's own label is its button.)
+      if (Array.from(a.querySelectorAll(NAMES_BOX)).some((n) => !(file && own.includes(n)))) break;
+      out.push(a);
+    }
+    return out;
+  }
+
+  /** The button that opens a hidden upload kept elsewhere on the page (Breezy's "Upload Resume *"), when only one can be it. */
+  function uploadButton(el) {
+    const role = uploadRole([el.name, el.id, ...Array.from(el.labels || [], (l) => dom().textOf(l))].join(' '));
+    const found = dom()
+      .queryAllDeep(el.form || el.ownerDocument, TRIGGERS)
+      .filter((b) => {
+        const text = triggerText(b);
+        if (!UPLOAD_TRIGGER.test(text) || CLOUD_OPTION.test(text) || uploadRole(text) !== role) return false;
+        return hasSize(b) && !(b.parentElement || b).querySelector('input[type="file"]');
+      });
+    return found.length === 1 ? found[0] : null;
+  }
+
+  /**
+   * What a person sees of a field, for its outline: a dropdown's own box, not the bare input in it, which react-select
+   * hides once an option is chosen (Greenhouse, Pinpoint) or leaves a few pixels wide beside the chips; a tick box's
+   * words; the button or drop zone of a hidden upload. Null when nothing of it shows (a wrapper with no height would be
+   * a line across the page: Breezy's "Upload Resume").
+   */
+  function highlightTarget(el) {
+    if (!el) return null;
+    const labels = Array.from(el.labels || []);
+    if (el.type === 'radio' || el.type === 'checkbox') {
+      const words = labels.find((l) => dom().textOf(l) && hasSize(l));
+      return words || (dom().isVisible(el) ? el : wrappersOf(el).find(hasSize)) || labels[0] || el;
+    }
+    if (el.type === 'file') {
+      if (hasSize(el)) return el;
+      const around = wrappersOf(el);
+      return around.find(hasSize) || labels.find((l) => hasSize(l) && !holdsOthers(l, el)) || uploadButton(el) || null;
+    }
+    // (chosen's search box draws one of its own, in a menu that is closed; select2's is a bare <textarea>.)
+    const typed = el.localName === 'input' || el.localName === 'textarea';
+    const inside = typed && (dom().isComboInput(el) || !!dom().standsFor(el));
+    if (hasSize(el) && !(inside && !drawsBox(el))) return el;
+    const around = wrappersOf(el).filter(hasSize);
+    return around.find(drawsBox) || (hasSize(el) ? el : around[0]) || el;
+  }
+
+  /** Is a field on show though its own box is hidden: a round button by its words (Workable), an upload by its button? */
+  function onShow({ el, kind, members }) {
+    const drawn = kind === 'file' ? [el.parentElement, ...(el.labels || [])] : [];
+    if (/^(radio|checkbox|checkboxes|file)$/.test(kind)) drawn.push(...(members || [el]).map(highlightTarget));
+    return drawn.some((n) => n && dom().isVisible(n));
+  }
+
+  const COLOURS = { fill: HIGHLIGHT, ai: AI_HIGHLIGHT, check: CHECK_HIGHLIGHT };
+  const hueOf = (how) => (how === 'check' ? 'check' : how === true || how === 'ai' ? 'ai' : 'fill');
+
+  function applyHighlightNow(el, how, target = highlightTarget(el)) {
     if (!target || !target.style) return;
-    // A field to check takes the place of its fill outline.
-    if (how === 'check') clearOne(target);
-    if (highlighted.some((h) => h.target === target)) return;
-    const ai = how === true || how === 'ai';
-    highlighted.push({ target, outline: target.style.outline, offset: target.style.outlineOffset });
+    const hue = hueOf(how);
+    // A field to check takes the place of its fill outline, and one put right (or answered again by someone else) of that.
+    const lit = highlighted.find((h) => h.target === target || h.el === el);
+    if (lit && lit.target === target && lit.hue === hue) return;
+    if (lit) clearOne(lit.target);
+    highlighted.push({ target, el, hue, outline: target.style.outline, offset: target.style.outlineOffset });
     target.setAttribute('data-jtf-hl', '1');
-    target.style.outline = `2px ${ai ? 'dashed' : 'solid'} ${how === 'check' ? CHECK_HIGHLIGHT : ai ? AI_HIGHLIGHT : HIGHLIGHT}`;
+    target.style.outline = `2px ${hue === 'ai' ? 'dashed' : 'solid'} ${COLOURS[hue]}`;
     target.style.outlineOffset = '1px';
     // Gone once the person goes into the box: never for a fill going back to it, which would only draw it again.
     const clear = (e) => {
       if (!e.isTrusted || (e.type === 'focus' && driving)) return;
-      target.removeEventListener('focus', clear);
-      target.removeEventListener('mousedown', clear);
+      for (const type of ['focus', 'mousedown']) target.removeEventListener(type, clear, true);
       clearOne(target);
     };
-    target.addEventListener('focus', clear);
-    target.addEventListener('mousedown', clear);
+    // (Caught on the way in: the focus goes to the input inside a dropdown's box.)
+    for (const type of ['focus', 'mousedown']) target.addEventListener(type, clear, true);
   }
 
   /** Outline a filled field: solid purple, dashed orange for the AI's answers (`how`: true or 'ai'), red to check. */
@@ -3947,10 +4056,10 @@
         .map((item) => {
           const el = item && item.nodeType === 1 ? item : item && item.el;
           const how = item && item.nodeType !== 1 && item.how !== undefined ? item.how : on === true ? false : on;
-          return el ? { el, how } : null;
+          return el ? { el, how, target: highlightTarget(el) } : null;
         })
         .filter(Boolean);
-      for (const { el, how } of resolved) applyHighlightNow(el, how);
+      for (const { el, how, target } of resolved) applyHighlightNow(el, how, target);
     };
     if (typeof requestAnimationFrame === 'function') {
       return new Promise((resolve) => {
@@ -3968,7 +4077,7 @@
 
   /** Smoothly scroll `el` into view and briefly flash a purple reveal ring (Contract 2: "Jump to next required"). */
   function scrollAndFlash(el) {
-    const target = highlightTarget(el);
+    const target = highlightTarget(el) || (el && el.parentElement);
     if (!target || !target.isConnected) return false;
     const win = target.ownerDocument && target.ownerDocument.defaultView;
     const still = win && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -4009,6 +4118,9 @@
     unmark(h.target);
     highlighted.splice(i, 1);
   }
+
+  /** Is this field outlined as one to check? */
+  const inRed = (el) => highlighted.some((h) => h.hue === 'check' && (h.el === el || h.target === highlightTarget(el)));
 
   function clearHighlights() {
     while (highlighted.length) clearOne(highlighted[0].target);
@@ -4074,6 +4186,7 @@
     valueIn,
     complaint,
     problemOf,
+    editedByHand,
     undo,
     hasValue,
     currentValue,
@@ -4083,6 +4196,8 @@
     clearHighlights,
     scrollAndFlash,
     outlined,
+    inRed,
+    onShow,
     typeValue,
     peekOptions,
     openAndRead,

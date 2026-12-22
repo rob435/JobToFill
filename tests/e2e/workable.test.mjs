@@ -3,7 +3,7 @@
 // order, and never submits. Chromium or Firefox.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PROFILE, RESUME_PDF, launch, text, typeInto, value } from './harness.mjs';
+import { PROFILE, RESUME_PDF, isFirefox, launch, text, typeInto, value } from './harness.mjs';
 
 let h;
 
@@ -93,6 +93,52 @@ test('one fill adds and saves each school and job in its editor, the rest of the
   assert.equal(again.experience.length, 2);
   assert.equal(again.submits, 0, 'the application is never submitted');
   await page.close();
+});
+
+test('a degree still going: its editor takes no end date to come, and that is said', async () => {
+  // Ccaventus, Control Risks: "Period September 2024" for a degree that ends in June 2027, and not a word about it.
+  const end = `${new Date().getFullYear() + 1}-06`;
+  await h.setProfile({ education: [{ ...PROFILE.education[0], startDate: '2024-09', endDate: end }] });
+  try {
+    const page = await h.open('workable.html');
+    const r = await h.fill(page);
+    const [degree] = (await state(page)).education;
+    assert.deepEqual([degree.start_date, degree.end_date], ['09/2024', '']);
+    assert.ok(
+      r.notes.some((n) => /takes no date still to come: “[^”]+” \(June \d{4}\)/.test(n)),
+      JSON.stringify(r.notes),
+    );
+    await page.close();
+  } finally {
+    await h.setProfile(PROFILE);
+  }
+});
+
+test('the address Workable guesses from your connection gives way to yours; one you typed is kept', async () => {
+  // Ccaventus, Onyx, Capula, Civic: "Columbus, United States of America" in the Address of someone in London.
+  const guessed = await h.open('workable.html?geo');
+  await h.fill(guessed);
+  assert.match(await value(guessed, '#address'), /^1 Market St/);
+  await guessed.close();
+
+  // In a form nobody has begun, but typed there: the browser says so, though JobToFill wasn't in the page yet.
+  if (!isFirefox) {
+    const typed = await h.open('workable.html');
+    await typed.click('#address');
+    await typed.keyboard.type('Paris, France');
+    await typed.click('#headline');
+    await h.fill(typed);
+    assert.equal(await value(typed, '#firstname'), 'Ada');
+    assert.equal(await value(typed, '#address'), 'Paris, France');
+    await typed.close();
+  }
+
+  // An account's saved details came with a name: its address is a real one.
+  const saved = await h.open('workable.html?geo');
+  await saved.$eval('#firstname', (el) => (el.value = 'Augusta'));
+  await h.fill(saved);
+  assert.equal(await value(saved, '#address'), 'Columbus, United States of America');
+  await saved.close();
 });
 
 test('a job without the title the editor requires is not added, and the form says why', async () => {
