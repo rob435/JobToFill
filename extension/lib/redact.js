@@ -166,6 +166,8 @@
    *   text(s)    page text and attribute values
    *   ident(s)   class names, ids and CSS: names only as whole tokens, placeholders without spaces
    *   strict(s)  serialized HTML: only the details that can't be mistaken for markup (no names: "Mark" is a tag)
+   *   page(s)    a page's words the AI is to read: only the details no job advert has (`own`: email, phone, date of
+   *              birth, address), never a word it may use (the name "Will", an employer, the year-like postcode "2000")
    */
   function redactor(profile, extra) {
     const p = profile || {};
@@ -174,7 +176,7 @@
     const address = p.address || {};
     const billing = p.billing || {};
     const more = extra || {};
-    // { source, label, word (needs EDGES), strict (also in serialized HTML), long (written answers) }
+    // { source, label, word (needs EDGES), strict (also in serialized HTML), long (written answers), own (see page) }
     const terms = [];
     const add = (source, label, flags) => source && terms.push(Object.assign({ source, label }, flags));
 
@@ -206,7 +208,10 @@
     // Your email and your university's.
     for (const email of [clean(contact.email), clean(contact.schoolEmail), clean(contact.alternateEmail)]) {
       if (!email.includes('@')) continue;
-      add(`(?<![\\p{L}\\p{N}._%+-])${exact(email).replace('@', '(?:@|%40)')}${AFTER}`, '[email]', { strict: true });
+      add(`(?<![\\p{L}\\p{N}._%+-])${exact(email).replace('@', '(?:@|%40)')}${AFTER}`, '[email]', {
+        strict: true,
+        own: true,
+      });
       // "Signed in as ada.lovelace90": the part before the @ when it is distinctive enough.
       const local = email.split('@')[0];
       if (local.length >= 4 && (local.length >= 6 || /[._\d-]/.test(local)))
@@ -266,21 +271,23 @@
       }
     }
     if (clean(personal.hometown).length >= 3) add(literal(clean(personal.hometown)), '[hometown]', { word: true });
-    add(phonePattern(contact.phone, contact.phoneCountryCode), '[phone]', { strict: true });
-    add(phonePattern(billing.phone, contact.phoneCountryCode), '[phone]', { strict: true });
-    add(datePattern(personal.dob), '[date of birth]', { strict: true });
+    add(phonePattern(contact.phone, contact.phoneCountryCode), '[phone]', { strict: true, own: true });
+    add(phonePattern(billing.phone, contact.phoneCountryCode), '[phone]', { strict: true, own: true });
+    add(datePattern(personal.dob), '[date of birth]', { strict: true, own: true });
+    const house = (line) => ({ word: true, strict: true, own: /\d/.test(line) });
     if (clean(address.line1).length >= 3)
-      add(`${literal(address.line1, '[\\s,]+')}\\.?`, '[address]', { word: true, strict: true });
+      add(`${literal(address.line1, '[\\s,]+')}\\.?`, '[address]', house(address.line1));
     if (clean(address.line2).length >= 3)
       add(`${literal(address.line2, '[\\s,]+')}\\.?`, '[address line 2]', { word: true, strict: true });
     if (clean(billing.line1).length >= 3)
-      add(`${literal(billing.line1, '[\\s,]+')}\\.?`, '[billing address]', { word: true, strict: true });
+      add(`${literal(billing.line1, '[\\s,]+')}\\.?`, '[billing address]', house(billing.line1));
     if (clean(billing.line2).length >= 3)
       add(`${literal(billing.line2, '[\\s,]+')}\\.?`, '[billing address]', { word: true, strict: true });
     for (const rawPc of [address.postalCode, billing.postalCode]) {
       const postcode = clean(rawPc).replace(/[\s-]+/g, '');
+      const own = postcode.length > 4 && /\d/.test(postcode);
       if (postcode.length >= 3)
-        add(Array.from(postcode, escapeChar).join('[\\s-]?'), '[postcode]', { word: true, strict: true });
+        add(Array.from(postcode, escapeChar).join('[\\s-]?'), '[postcode]', { word: true, strict: true, own });
     }
     for (const e of [...(p.experience || []).map((x) => x && x.company), p.job && p.job.currentCompany])
       for (const name of employerNames(e)) add(literal(name), '[employer]', { word: true });
@@ -306,6 +313,10 @@
       ),
       strict: build(
         terms.filter((t) => t.strict),
+        'text',
+      ),
+      page: build(
+        terms.filter((t) => t.own),
         'text',
       ),
       size: terms.length,

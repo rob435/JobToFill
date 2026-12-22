@@ -279,7 +279,7 @@ test('answers: each comes with the quotes it rests on, and one the material does
   assert.match(good.of('check')[0].user, /\[q1\]\nAt Northwind [^\n]+\nRests on: “cut duplicate invoices”/);
 });
 
-test('answers: a choice or a number with a quote that isn’t there only loses the quote', async () => {
+test('answers: a choice or a number that rests only on a quote that isn’t there is asked again once, then doubted', async () => {
   const r = recorder({
     answers: answersFrom((q) => ({
       evidence: q.options ? ['Knows Python very well indeed'] : ['graduating in 2027 with honours'],
@@ -296,11 +296,19 @@ test('answers: a choice or a number with a quote that isn’t there only loses t
   assert.deepEqual(
     out.answers.map((a) => [a.value, a.warnings, a.evidence]),
     [
-      ['Yes', [], undefined],
-      ['2027', [], undefined],
+      [
+        'Yes',
+        ['check this is true: it rests on “Knows Python very well indeed”, which isn’t in your material'],
+        undefined,
+      ],
+      [
+        '2027',
+        ['check this is true: it rests on “graduating in 2027 with honours”, which isn’t in your material'],
+        undefined,
+      ],
     ],
   );
-  assert.equal(r.calls.length, 1);
+  assert.equal(r.calls.length, 2);
 });
 
 test('answers: any shape a provider without schemas sends is read, and what can’t be read is left for the person', async () => {

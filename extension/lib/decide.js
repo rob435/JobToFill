@@ -408,6 +408,26 @@
   }
 
   /**
+   * The question before one for the AI, as it goes with it: { question, context, answer }, or null when only the person
+   * may answer it. `context`: all of its words, which tell answers.withheld() whose it is and go in no prompt. `value`:
+   * what that field holds, '' in `answer` where it is kept from the AI (hidesAnswer), and never left in the words: a
+   * list may name itself with both (Workday's "Veteran status I am a protected veteran Required").
+   */
+  function follows(desc, type, value, allow) {
+    if (humanOnly(desc)) return null;
+    const said = U.cleanLabel(value, 600);
+    const words = (text, max) => {
+      const bare = U.cleanLabel(text, 1200).replace(/\s+(required|optional)$/i, '');
+      return U.cleanLabel(said && ` ${bare}`.endsWith(` ${said}`) ? bare.slice(0, -said.length) : text, max);
+    };
+    return {
+      question: words(M().questionText(desc), 200),
+      context: words(M().wholeQuestion(desc), 900),
+      answer: hidesAnswer(type, allow) ? '' : String(value || '').slice(0, 200),
+    };
+  }
+
+  /**
    * Does a field the fill left empty go to the AI? Null when not (an upload, contact details, diversity answers, what
    * the profile leaves empty on purpose, a follow-up whose condition the list before it rules out), else { guess }: what
    * the rules would have put there (a choice none of whose options matched it), or null. `prevType`: the type of the
@@ -662,6 +682,7 @@
     asks,
     forJob,
     hidesAnswer,
+    follows,
     beforeOf,
     conditionOn,
     carriedBy,

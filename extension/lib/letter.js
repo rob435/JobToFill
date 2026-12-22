@@ -77,9 +77,14 @@
     return lang === 'en-US' ? `${m} ${d.getDate()}, ${d.getFullYear()}` : `${d.getDate()} ${m} ${d.getFullYear()}`;
   }
 
-  /** Numbers as written ("5,000", "2:1", "3.8") reduced to a comparable form ("5000", "2:1", "3.8"). */
+  /**
+   * Numbers as written ("5,000", "2:1", "3.8") reduced to a comparable form ("5000", "2:1", "3.8"), leading zeros aside:
+   * the profile's "2026-09-01" is a draft's "1 September 2026".
+   */
   function numbers(s) {
-    return (String(s || '').match(/\d+(?:[.,:]\d+)*/g) || []).map((n) => n.replace(/,(?=\d{3}\b)/g, ''));
+    return (String(s || '').match(/\d+(?:[.,:]\d+)*/g) || []).map((n) =>
+      n.replace(/,(?=\d{3}\b)/g, '').replace(/^0+(?=\d)/, ''),
+    );
   }
 
   // The same digits can name a count, an estimate or a measured percentage. Keep the unit and direction.
@@ -403,14 +408,13 @@
 
   // A quote's words and numbers as they are compared: case, quote marks, dashes, spacing and thousands commas aside.
   // "C++" and "C", "45" and "45%" stay apart.
+  const QUOTE_TOKEN = /\d+(?:[.,:]\d+)*[%+]?|[\p{L}\p{N}]+(?:['’‘`´]\p{L}+)*[+#]*/gu;
+  const quoteToken = (t) => t.replace(/[’‘`´]/g, "'").replace(/,(?=\d{3}\b)/g, '');
   const quoteTokens = (s) =>
-    (
-      decodeEntities(s)
-        .normalize('NFKC')
-        .toLowerCase()
-        .replace(/[’‘`´]/g, "'")
-        .match(/\d+(?:[.,:]\d+)*[%+]?|[\p{L}\p{N}]+(?:'\p{L}+)*[+#]*/gu) || []
-    ).map((t) => t.replace(/,(?=\d{3}\b)/g, ''));
+    (decodeEntities(s).normalize('NFKC').toLowerCase().match(QUOTE_TOKEN) || []).map(quoteToken);
+
+  // A quote is matched either side of an "…".
+  const QUOTE_GAP = /\s*(?:\[…\]|…|\.{3})\s*/;
 
   /**
    * A quote looked up in `text`: (quote) => the words to show for it, or '' when the text doesn't say it. Word for word
@@ -422,7 +426,7 @@
     let lines = null;
     return (quote) => {
       const parts = String(quote || '')
-        .split(/\s*(?:\[…\]|…|\.{3})\s*/)
+        .split(QUOTE_GAP)
         .map(quoteTokens)
         .filter((p) => p.length);
       let from = 0;
@@ -445,6 +449,46 @@
       );
       return hit ? clip(hit.line.replace(/^[-•*]\s*/, ''), 200) : '';
     };
+  }
+
+  /**
+   * A fact check's quote as the draft writes it, so that the person finds the words on the page: word for word but for
+   * case, quote marks, dashes, spacing and an "…" ("led the firm's team - in Python"); copied more loosely, the sentence
+   * that has half of its words or more; '' when the draft says nothing like it.
+   */
+  function inDraft(text, quote) {
+    const draft = String(text || '');
+    const words = Array.from(draft.matchAll(QUOTE_TOKEN), (m) => ({
+      token: quoteToken(m[0].normalize('NFKC').toLowerCase()),
+      from: m.index,
+      to: m.index + m[0].length,
+    }));
+    const parts = String(quote || '')
+      .split(QUOTE_GAP)
+      .map(quoteTokens)
+      .filter((p) => p.length);
+    if (!parts.length) return '';
+    const spans = [];
+    let next = 0;
+    for (const p of parts) {
+      const at = words.findIndex((w, i) => i >= next && p.every((t, k) => words[i + k] && words[i + k].token === t));
+      if (at < 0) break;
+      next = at + p.length;
+      spans.push([words[at].from, words[next - 1].to]);
+    }
+    if (spans.length === parts.length) {
+      const [from] = spans[0];
+      const [, to] = spans[spans.length - 1];
+      // ("£2m" starts at its sign.)
+      return draft.slice(/[\p{Sc}~≈<>≤≥]/u.test(draft[from - 1] || '') ? from - 1 : from, to);
+    }
+    const said = [...new Set(parts.flat().filter((t) => t.length > 3 || /\d/.test(t)))];
+    const near = draft
+      .split(/\n+|(?<=[.!?])\s+/)
+      .map((line) => ({ line: line.trim(), has: new Set(quoteTokens(line)) }))
+      .map(({ line, has }) => ({ line, hits: said.filter((t) => has.has(t)).length }))
+      .sort((a, b) => b.hits - a.hits)[0];
+    return near && near.hits >= Math.max(2, said.length / 2) ? near.line : '';
   }
 
   /**
@@ -816,6 +860,29 @@
   };
   S.strings = S.list(S.str);
 
+  // The job's own number in an address ("?gh_jid=7012001", "&jobId=R-1234").
+  const JOB_PARAM =
+    /^(gh_jid|ashby_jid|jid|jk|[lns]?(job|req|requisition|posting|vacancy|position|opportunity)_?id|(career_)?job_?req_?id)$/i;
+  // A part of its path that is the person's: an email, or a way in to their application (Greenhouse's emailed
+  // "/application_form/9f8e7d…"). A job's own long number is a UUID, all digits, or spelt out with its title.
+  const OWN_PATH = /\/(?:[^/]*(?:@|%40)[^/]*|(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{20,})(?=\/|$)/gi;
+
+  /**
+   * A page's address as a prompt gives it: where the job is and its number, never the rest of the query or what follows
+   * a #, where some portals put an email or a token ("/apply/step4?email=ada%40example.com&token=8f3a").
+   */
+  function jobAddress(address) {
+    let u;
+    try {
+      u = new URL(String(address || ''));
+    } catch (err) {
+      return '';
+    }
+    const ids = [...u.search.matchAll(/[?&]([^=&]+)=([\w-]{1,40})(?=&|$)/g)].filter((m) => JOB_PARAM.test(m[1]));
+    const path = u.pathname.replace(/;.*$/, '').replace(OWN_PATH, '/…');
+    return `${u.origin}${path}${ids.map((m, i) => `${i ? '&' : '?'}${m[1]}=${m[2]}`).join('')}`;
+  }
+
   /**
    * The job as every prompt gives it: what analyse() read (a brief), or what the page says when nobody has read it yet.
    * job: { company, title, location, url, summary }.
@@ -832,7 +899,7 @@
       (a.location || j.location) && `Location: ${a.location || j.location}`,
       a.start && `Starts: ${a.start}`,
       a.level && `Level: ${a.level}`,
-      !brief && j.url && `Address: ${j.url}`,
+      !brief && jobAddress(j.url) && `Address: ${jobAddress(j.url)}`,
       (a.summary || j.summary) && `What it is: ${a.summary || j.summary}`,
       bullets('What they would do:', a.responsibilities),
       a.screens && a.screens.length
@@ -947,7 +1014,10 @@
     const each = Math.max(2000, Math.floor(maxChars / list.length));
     return [
       MORE_HEADING,
-      ...list.map((r) => `--- ${r.title || 'Untitled'}${r.url ? ` (${r.url})` : ''} ---\n${clip(r.text, each)}`),
+      ...list.map(
+        (r) =>
+          `--- ${r.title || 'Untitled'}${jobAddress(r.url) ? ` (${jobAddress(r.url)})` : ''} ---\n${clip(r.text, each)}`,
+      ),
     ].join('\n');
   }
 
@@ -957,7 +1027,7 @@
       posting.company && `Company: ${posting.company}`,
       posting.location && `Location: ${posting.location}`,
       context && context.company && !posting.company && `Company (from the application page): ${context.company}`,
-      posting.url && `Address: ${posting.url}`,
+      jobAddress(posting.url) && `Address: ${jobAddress(posting.url)}`,
     ].filter(Boolean);
     const more = relatedBlock(posting);
     const parts = [
@@ -1334,7 +1404,7 @@
   /**
    * A second, independent read of the draft: which statements about the candidate does their material
    * not support? Catches claims the rule checks can't see ("I deploy software daily" lifted from the posting).
-   * ctx: letterContext()'s.
+   * ctx: letterContext()'s. Returns [{ quote, problem }], each quote in the letter's own words, '' for one that isn't in it.
    */
   async function audit(chat, letter, ctx, { signal } = {}) {
     const letters = (ctx.samples || [])
@@ -1374,14 +1444,13 @@
     );
     const list = r.json && r.json.unsupported;
     if (!Array.isArray(list)) throw new Error('The fact check returned no verdict.');
-    const body = letter.paragraphs.join(' ');
-    const claims = list
-      .map((c) => ({
-        quote: String((c && c.quote) || '').trim(),
-        problem: String((c && c.problem) || 'not in the material').trim(),
-      }))
-      .filter((c) => c.quote && body.includes(c.quote.slice(0, 40)));
-    if (claims.length !== list.length) throw new Error('The fact check did not match the letter.');
+    // Paragraph by paragraph: a quote runs over no paragraph's end.
+    const said = (quote) => letter.paragraphs.map((p) => inDraft(p, quote)).find(Boolean) || '';
+    const claims = list.map((c) => ({
+      quote: said(c && c.quote),
+      problem: String((c && c.problem) || 'not in the material').trim(),
+    }));
+    if (list.length && !claims.some((c) => c.quote)) throw new Error('The fact check did not match the letter.');
     return claims.slice(0, 6);
   }
 
@@ -1440,9 +1509,15 @@
     }
     if (onAudit) onAudit();
     try {
-      const claims = await audit(chat, letter, ctx, { signal });
+      const doubts = await audit(chat, letter, ctx, { signal });
       signal?.throwIfAborted();
+      const claims = doubts.filter((c) => c.quote);
+      const [lost] = doubts.filter((c) => !c.quote);
       check.unsupported = claims;
+      if (lost) {
+        check.auditFailure = `The second fact check also doubts something it didn’t quote as the letter has it (${lost.problem}), so read every claim about you carefully.`;
+        check.warnings.push(check.auditFailure);
+      }
       check.severe += claims.length;
       for (const c of claims)
         check.errors.push(
@@ -1595,8 +1670,8 @@
       `Employer: ${p.company || c.company || 'unknown'}`,
       `Job title: ${p.title || c.title || 'unknown'}`,
       (p.location || c.location) && `Location: ${p.location || c.location}`,
-      `Address of the page the person is on: ${c.url || p.url || 'unknown'}`,
-      p.url && p.url !== c.url && `Address of its posting: ${p.url}`,
+      `Address of the page the person is on: ${jobAddress(c.url || p.url) || 'unknown'}`,
+      p.url && p.url !== c.url && `Address of its posting: ${jobAddress(p.url)}`,
       ((c.jobIds && c.jobIds.length) || (p.jobIds && p.jobIds.length)) &&
         `Job IDs: ${[...new Set([...(c.jobIds || []), ...(p.jobIds || [])])].slice(0, 4).join(', ')}`,
       p.description && `What its posting says (it says little about the work):\n${clip(p.description, 1200)}`,
@@ -1647,16 +1722,19 @@
   ].join('\n');
   const SAME_JOB_SCHEMA = { name: 'same_job', schema: S.of({ reason: S.str, same: S.bool, confidence: S.num }) };
 
-  /** When the deterministic check is unsure, ask the model whether two pages are the same job. */
+  /**
+   * When the deterministic check is unsure, ask the model whether two pages are the same job. Of the application it gets
+   * what names the job, never the page's own text: a step may show who is signed in and what they answered.
+   */
   async function sameJob(chat, context, posting, { signal } = {}) {
-    const side = (x, label, text) =>
+    const side = (x) =>
       [
-        `Address: ${x.url}`,
+        `Address: ${jobAddress(x.url)}`,
         x.title && `Title: ${x.title}`,
         x.company && `Company: ${x.company}`,
         x.location && `Location: ${x.location}`,
         x.jobIds && x.jobIds.length && `Job IDs: ${x.jobIds.join(', ')}`,
-        `${label}: ${clip(text, 2500)}`,
+        x.description && `Description: ${clip(x.description, 2500)}`,
       ]
         .filter(Boolean)
         .join('\n');
@@ -1667,9 +1745,9 @@
           role: 'user',
           content: [
             'THE APPLICATION PAGE',
-            section('page', side(context, 'Page text', context.pageText)),
+            section('page', side(context)),
             'THE JOB POSTING',
-            section('job_posting', side(posting, 'Description', posting.description)),
+            section('job_posting', side(posting)),
           ].join('\n'),
         },
       ],
@@ -2724,6 +2802,7 @@
     clip,
     unbackedSkills,
     quoteFinder,
+    inDraft,
     readEvidence,
     missingSaid,
     GROUND_RULES,

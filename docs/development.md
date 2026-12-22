@@ -26,7 +26,8 @@ extension/
     account.js         job-portal accounts: the click allow/deny-list, "already exists" messages, shared-host employers
     geo.js             countries (ISO codes + aliases) and US/CA/AU regions
     passwords.js       saved logins and cards, password generator and page password rules
-    redact.js          your details taken out of text, for bug-report snapshots and redacted page maps
+    redact.js          your details taken out of text, for bug-report snapshots, redacted page maps and what the
+                       AI reads of a page
     application.js     shared application identity, job aliases, attachment and answer eligibility
     applied.js         was the application sent: the recruiting systems' confirmation addresses and boxes, the words, and the
                        same words that mean something else
@@ -53,7 +54,8 @@ extension/
                        limits, errors in words, fallback; a reply that searches the web first, with its sources
     letter.js          cover letter and CV prompts, and the checks every draft must pass
     cvtex.js           your CV as LaTeX: read into a model the tailoring edits, and written back as .tex
-    answers.js         AI answers to the questions a fill leaves empty: what may be sent, limits, prompt, checks
+    answers.js         AI answers to the questions a fill leaves empty: what may be sent (withheld(), sendable(),
+                       fromPage() for a page's own words), limits, prompt, checks
     answer-session.js  apply and remember answers, checking for changes while the model works
     jobs.js            five public sources, listing identity, status, ranking and advert checks
     jobpage.js         job postings: extraction, ATS APIs, finding the description, same-job validation
@@ -133,7 +135,9 @@ tests/
                        sharing an id; controls.html: every kind of control and every way to hide one, sealed web
                        components, follow-ups, folded sections, honeypots; editor-frames.html: TinyMCE and CKEditor 4 in
                        frames of their own; sealed-frame.html: a frame whose boxes are all in a closed shadow root;
-                       label-sources.html: every place a form keeps a box's question; discover-home.html,
+                       label-sources.html: every place a form keeps a box's question; unsent-*.html: an
+                       application half filled in, its answers shown every way a page shows them, for what the AI is
+                       never sent; discover-home.html,
                        discover-team.html and discover-careers.html: a small firm's site, for Discover's contact and
                        careers checks);
                        sent/ the pages recruiting systems show once an application is sent, near misses, and an

@@ -1925,11 +1925,15 @@ async function pageMapMarks(tabId, on, opts = {}) {
 // Only needed for cover letters, so it isn't injected with every fill.
 const JOB_FILE = 'lib/jobpage.js';
 
-/** Call the in-page jobContext() in each frame, adding the job page reader where it's missing. */
+/**
+ * Call the in-page jobContext() in each frame, adding the job page reader where it's missing. What the pages show of the
+ * person stays out of it: an AI may read the rest (answers.fromPage).
+ */
 async function readJobPages(tabId, frameIds) {
   await ensureInjected(tabId, frameIds, { allFrames: true });
   await addJobReader(tabId, frameIds);
-  return callFrames(tabId, 'jobContext', [], frameIds, { allFrames: true });
+  const pages = await callFrames(tabId, 'jobContext', [], frameIds, { allFrames: true });
+  return pages.map(globalThis.JTF.answers.fromPage((await store.getActive()).profile).page);
 }
 
 /** Put the job page reader in the frames that haven't got it. */

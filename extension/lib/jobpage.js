@@ -8,14 +8,16 @@
  *   htmlToText(html)              → plain text: paragraphs, "• " bullets, entities decoded
  *   apiRequests(url)              → [{ url, method, headers, body, kind, page }] public ATS JSON endpoints
  *   fromApi(kind, json, url)      → posting | null   (url: the job page the request was made for)
- *   applicationContext(doc, url)  → { url, host, ats, title, company, location, jobIds, referrer, canonical,
- *                                     links: [{ url, text }], posting, pageText }   JSON-serialisable
+ *   applicationContext(doc, url, fields) → { url, host, ats, title, company, location, jobIds, referrer, canonical,
+ *                                     links: [{ url, text }], posting, pageText }   JSON-serialisable; pageText without
+ *                                     the page's form (`fields`: its fields' elements), as posting is
  *   candidates(context)           → [{ url, reason, weight, request? }] best first
  *   historyQuery(context, now?)   → [{ text, startTime, maxResults }] for chrome.history.search
  *   rankHistory(context, items)   → candidates from history items { url, title, lastVisitTime, visitCount }
  *   compare(context, posting)     → { score: 0..1, verdict: 'same'|'different'|'unsure', reasons: [] }
  *   openTabCandidates(context, tabs) → [{ id, url, reason, weight }] the browser's other tabs that may show the job
  *   completeness(text)            → 'full' | 'partial' | 'thin' | 'none': how much of the job a description gives
+ *   advert(text)                  → does a page's text read as a job's advert, not as a form or a review of one?
  *   safeFetch(url, init)          → fetch for reading job pages: no cookies, nothing that looks like an action
  *   find(context, { fetch, historySearch, items, read, now, budget, timeout, trackrTimeout, related, site, onHistory })
  *                                 → Promise<{ posting, verdict, reasons, source, tried: [{ url, outcome }], hint? }>
@@ -300,6 +302,108 @@
       return [];
     }
   }
+
+  /* ---------------------------------------------- the page without its form */
+
+  // What asks the person something. (Sesame's advert is itself a role="textbox", one nobody can type in.)
+  const ASKS = [
+    `input${['submit', 'button', 'reset', 'image', 'search', 'hidden'].map((t) => `:not([type="${t}"])`).join('')}`,
+    'select',
+    'textarea',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[aria-haspopup="listbox"]',
+    ...['combobox', 'listbox', 'textbox', 'radiogroup', 'radio', 'checkbox', 'switch', 'spinbutton'].map(
+      (role) => `[role="${role}"]:not([contenteditable="false"])`,
+    ),
+  ].join();
+
+  /**
+   * A page's words without its form, as the AI may have them. A page read after a fill shows "Gender Female" and "Yes, I
+   * have a disability" in its dropdowns, and some in a plain box nothing says is one, so every question goes with the
+   * words around it, and of the text between questions only what reads as an advert stays (readsAsAdvert). `fields`:
+   * the elements the fill's own reader takes for fields (content/dom.js), which knows more kinds of them than ASKS.
+   * → { body, twin(el), of(el) }: a copy of the page's body, an element's copy there (null when it went), and the element
+   * to read its words from: itself when it asks nothing, else that copy.
+   */
+  function withoutForm(doc, fields) {
+    // (A field inside a component stands for the component, whose options may be the page's own: Shoelace's <sl-select>.)
+    const onPage = (el) => (!el || doc.body.contains(el) ? el : onPage(el.getRootNode().host));
+    const asks = [...new Set([...qa(doc.body, ASKS), ...(fields || []).map(onPage).filter(Boolean)])];
+    if (!asks.length) return asItIs(doc);
+    const body = doc.body.cloneNode(true);
+    const copies = qa(body, '*');
+    const twins = new Map(qa(doc.body, '*').map((el, i) => [el, copies[i]]));
+    const boxes = asks.map((el) => twins.get(el)).filter(Boolean);
+    for (const el of boxes) if (el.tagName !== 'INPUT') el.textContent = '';
+    /** The most around one question that is still about it: its label, its help and what it shows. */
+    const blockOf = (box) => {
+      let block = box;
+      for (let el = box.parentNode; el && el !== body; el = el.parentNode) {
+        const n = words(el.textContent);
+        if (n > 60 || (n > 25 && boxes.some((other) => other !== box && el.contains(other)))) break;
+        block = el;
+      }
+      return block;
+    };
+    const blocks = new Set(boxes.filter((el) => body.contains(el)).map(blockOf));
+    // The text between one question and the next, a line at a time.
+    const stretches = [[]];
+    let line = null;
+    const walk = (node, item) => {
+      if (node.nodeType === 3 && node.textContent.trim()) {
+        if (!line) stretches[stretches.length - 1].push((line = { nodes: [], item }));
+        line.nodes.push(node);
+      }
+      if (node.nodeType !== 1 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/i.test(node.tagName)) return;
+      const inline = INLINE_TAG.test(node.tagName) || node.tagName === 'A';
+      if (!inline) line = null;
+      // A form starts a part of its own, but not one around the page and its heading, as ASP.NET's are.
+      const form = node.tagName === 'FORM' && !q(node, 'h1') && boxes.some((box) => node.contains(box));
+      if (blocks.has(node) || form) stretches.push([]);
+      if (!blocks.has(node)) node.childNodes.forEach((n) => walk(n, item || node.tagName === 'LI'));
+      if (!inline) line = null;
+    };
+    walk(body, false);
+    const parts = stretches.map((lines, i) => {
+      for (const l of lines) l.text = clean(l.nodes.map((n) => n.textContent).join(' '), 5000);
+      // A question's own heading and label come just before it.
+      let end = lines.length;
+      if (i < stretches.length - 1) while (end && !lines[end - 1].item && words(lines[end - 1].text) < 12) end--;
+      return lines.slice(0, end);
+    });
+    // With no advert, the words the page opens with ("Thank you for your interest in Addepar").
+    const adverts = parts.filter(readsAsAdvert);
+    const kept = new Set((adverts.length ? adverts : parts.slice(0, 1)).flat());
+    for (const l of stretches.flat()) if (!kept.has(l)) for (const text of l.nodes) text.remove();
+    for (const block of blocks) block.remove();
+    const twin = (el) => (body.contains(twins.get(el) || null) ? twins.get(el) : null);
+    return { body, twin, of: (el) => (asks.some((ask) => el.contains(ask)) ? twin(el) : el) };
+  }
+
+  /** The same reading of a page that shows nothing of the person: one fetched without their cookies, or with no form. */
+  const asItIs = (doc) => ({ body: doc.body, twin: (el) => el, of: (el) => el });
+
+  // A job advert's heading, and a form's too ("About you", over your name and email).
+  const FORM_HEADING = /^(about you|your (profile|experience)|who you are)\b/i;
+
+  /** Do these lines ([{ text, item: a list's }]) read as part of a job's advert, not as a form's words? */
+  function readsAsAdvert(lines) {
+    const says = lines.filter((l) => !/\?\s*$/.test(l.text)).map((l) => ({ ...l, n: words(l.text) }));
+    const sum = (list) => list.reduce((n, l) => n + l.n, 0);
+    const headed = says.some((l) => l.n <= 10 && isJobHeading(l.text) && !FORM_HEADING.test(l.text));
+    const enough =
+      sum(says.filter((l) => l.n >= 12)) >= 150 || (headed && sum(says.filter((l) => l.n >= (l.item ? 5 : 12))) >= 25);
+    return enough && !isLegalText(lines.map((l) => l.text).join('\n'));
+  }
+
+  /** The same of a text, a line at a time: a page's words that may be sent as the job's description. */
+  const advert = (text) =>
+    readsAsAdvert(
+      String(text || '')
+        .split('\n')
+        .filter((l) => l.trim())
+        .map((l) => ({ text: l.replace(/^•\s*/, ''), item: /^•/.test(l) })),
+    );
 
   /* --------------------------------------------------------------- ATS URLs */
 
@@ -747,6 +851,8 @@
       'reqid',
     ]) {
       const v = u.searchParams.get(key);
+      // (Greenhouse's token is the job's number; another site's is a way in: "&token=8f3a-…".)
+      if (key === 'token' && !/^\d+$/.test(v || '')) continue;
       if (v && /\d/.test(v) && v.length <= 40 && !/^(19|20)\d\d$/.test(v)) ids.push(v);
     }
     // The same names in another case ("ReqId=751069" on SAP's easy-apply pages).
@@ -1403,7 +1509,7 @@
     return best && !aboutAnotherJob(best, url, heading, docTitle, pageStart) ? best : null;
   }
 
-  function fromMicrodata(doc, url) {
+  function fromMicrodata(doc, url, read) {
     const scope = q(doc, '[itemtype*="JobPosting"]');
     if (!scope) return null;
     const prop = (name) => {
@@ -1426,7 +1532,7 @@
       });
       location = uniq(bits).join(', ') || shortText(locEl, 120);
     }
-    const description = descEl ? elText(descEl) : '';
+    const description = descEl ? elText(read.of(descEl)) : '';
     if (!description) return null;
     return makePosting({
       url,
@@ -1503,7 +1609,8 @@
     return '';
   }
 
-  function fromAtsDom(doc, url, name) {
+  function fromAtsDom(doc, url, name, read) {
+    const part = (el) => ({ html: (read.of(el) || {}).innerHTML || '' });
     for (const rule of DOM_RULES) {
       if (rule.ats && rule.ats !== name) continue;
       let description = '';
@@ -1511,14 +1618,12 @@
         const els = [];
         for (const s of rule.description)
           for (const el of qa(doc, s)) if (!els.some((e) => e.contains(el) || el.contains(e))) els.push(el);
-        description = joinParts(
-          els.filter((el) => !(rule.skip && el.matches && el.matches(rule.skip))).map((el) => ({ html: el.innerHTML })),
-        );
+        description = joinParts(els.filter((el) => !(rule.skip && el.matches && el.matches(rule.skip))).map(part));
       } else {
         for (const s of rule.description) {
           // each: a description split over several blocks of the same kind (Avature's collapsible sections).
           const el = rule.each ? null : q(doc, s);
-          const t = rule.each ? joinParts(qa(doc, s).map((e) => ({ html: e.innerHTML }))) : el ? elText(el) : '';
+          const t = rule.each ? joinParts(qa(doc, s).map(part)) : el ? elText(read.of(el)) : '';
           if (words(t) >= 40) {
             description = t;
             break;
@@ -1615,9 +1720,9 @@
   }
 
   /** A SuccessFactors classic job page's posting: the description sits in its form, in .joqReqDescription. */
-  function fromSfClassic(doc, url) {
+  function fromSfClassic(doc, url, read) {
     const el = q(doc, '.joqReqDescription') || q(doc, '.externalPosting');
-    const description = el ? elText(el) : '';
+    const description = el ? elText(read.of(el)) : '';
     if (words(description) < 40) return null;
     const sf = sfClassic(doc);
     const tenant = ats(url).company || sf.company;
@@ -1792,18 +1897,21 @@
     return false;
   }
 
-  function genericPosting(doc, url) {
-    const body = doc.body;
-    if (!body) return null;
-    const clone = body.cloneNode(true);
-    // An accordion's toggle buttons are its section headings ("Vos missions", "Profil recherché").
-    for (const b of qa(clone, 'button[aria-controls], button[aria-expanded], [class*="accordion"] > button')) {
+  /** An accordion's toggle buttons are its section headings ("Vos missions", "Profil recherché"). */
+  function headAccordions(root) {
+    for (const b of qa(root, 'button[aria-controls], button[aria-expanded], [class*="accordion"] > button')) {
       const t = clean(b.textContent, 80);
       if (!t || !b.ownerDocument) continue;
       const h = b.ownerDocument.createElement('h3');
       h.textContent = t;
       b.replaceWith(h);
     }
+  }
+
+  function genericPosting(doc, url, read) {
+    if (!read.body) return null;
+    const clone = read.body.cloneNode(true);
+    headAccordions(clone);
     // (A read-only "form" with no fields is how some boards lay out the advert itself, e.g. Oleeo's form-view, and so
     // is one around the page's heading: ASP.NET sites put the whole page in one, Talentsoft's form#aspnetForm.
     // Collapsed sections — accordions, "Read more" — are hidden until clicked but are the advert's own text.)
@@ -2159,8 +2267,11 @@
       .some((h) => GONE.test(clean(h.textContent, 200)));
   }
 
-  /** The job posting on this page (best structured source first), or null. */
-  function fromDocument(doc, url) {
+  /**
+   * The job posting on this page (best structured source first), or null. `read`: the page without its form
+   * (withoutForm()), for one that may show what the person put in it; a page fetched without their cookies is as it is.
+   */
+  function fromDocument(doc, url, read = doc && asItIs(doc)) {
     if (!doc) return null;
     const pageUrl = url || (doc.location && doc.location.href) || '';
     const a = ats(pageUrl);
@@ -2168,14 +2279,14 @@
     for (const step of [
       fromJsonLd,
       fromMicrodata,
-      (d, u) => (a.name === 'successfactors' ? fromSfClassic(d, u) : null),
-      (d, u) => fromAtsDom(d, u, a.name),
+      (d, u) => (a.name === 'successfactors' ? fromSfClassic(d, u, read) : null),
+      (d, u) => fromAtsDom(d, u, a.name, read),
       fromEmbeddedJson,
       genericPosting,
     ]) {
       let p;
       try {
-        p = step(doc, pageUrl);
+        p = step(doc, pageUrl, read);
       } catch (err) {
         p = null;
       }
@@ -2520,6 +2631,7 @@
   const LINK_TEXT =
     /\b(view|see|read|show|open|back to|return to|full|original)\b.{0,25}\b(job|posting|position|role|description|details|vacancy|opportunity|advert|listing)\b|\bjob (description|details|posting|summary|advert)\b|\bposition (description|details)\b|\bview (the )?(full )?(job|description)\b/i;
 
+  /** All a page shows, its form and the person's answers included: to look for a name or a place in, never for the AI. */
   function visibleText(doc) {
     const body = doc.body;
     if (!body) return '';
@@ -2531,6 +2643,34 @@
     }
     if (!t) t = htmlToText(body.innerHTML || '');
     return tidy(t).slice(0, 20000);
+  }
+
+  /**
+   * What a page shows of the job, for the AI when nothing better is found: `read` (withoutForm()) without what is out of
+   * sight and the site's own header, menus and footer ("Signed in as Ada Lovelace"); '' when it is all a form.
+   */
+  function pageWords(doc, read) {
+    const view = doc.defaultView;
+    const clone = read.body.cloneNode(true);
+    if (view && typeof view.getComputedStyle === 'function') {
+      const copies = qa(clone, '*');
+      const at = new Map(qa(read.body, '*').map((el, i) => [el, copies[i]]));
+      const drop = (el) => {
+        for (const child of el.children) {
+          const copy = at.get(read.twin(child));
+          if (!copy) continue;
+          const { display, visibility } = view.getComputedStyle(child);
+          if (display === 'none') copy.remove();
+          else drop(child);
+          if (visibility === 'hidden') for (const n of [...copy.childNodes]) if (n.nodeType === 3) n.remove();
+        }
+      };
+      drop(doc.body);
+    }
+    for (const el of qa(clone, 'header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
+      if (!q(el, 'h1, main, article') && !el.closest('main, article, [role="main"]')) el.remove();
+    headAccordions(clone);
+    return htmlToText(clone.innerHTML).slice(0, 20000);
   }
 
   function pageLinks(doc, url, context) {
@@ -2578,8 +2718,11 @@
       .map(({ url: href, text }) => ({ url: href, text }));
   }
 
-  /** Everything this page says about the job being applied for (runs in the page; JSON-serialisable). */
-  function applicationContext(doc, url) {
+  /**
+   * Everything this page says about the job being applied for (runs in the page; JSON-serialisable). `fields`: the
+   * elements the fill's reader takes for fields, whose words are the person's (see withoutForm).
+   */
+  function applicationContext(doc, url, fields) {
     const pageUrl = url || (doc && doc.location && doc.location.href) || '';
     const u = parseUrl(pageUrl);
     let a = ats(pageUrl);
@@ -2611,14 +2754,17 @@
     const canon = attr(doc, 'link[rel="canonical"]', 'href') || metaContent(doc, ['og:url']);
     const cu = canon && parseUrl(canon, pageUrl);
     context.canonical = cu && urlKey(cu.href) !== urlKey(pageUrl) ? cu.href : '';
-    context.pageText = visibleText(doc);
+    const shown = visibleText(doc);
 
-    let posting;
-    try {
-      posting = fromDocument(doc, pageUrl);
-    } catch (err) {
-      posting = null;
-    }
+    let posting = null;
+    if (doc.body)
+      try {
+        const read = withoutForm(doc, fields);
+        context.pageText = pageWords(doc, read);
+        posting = fromDocument(doc, pageUrl, read);
+      } catch (err) {
+        posting = null;
+      }
     // Only a real description counts; a generic block of text on an application form doesn't, nor a privacy notice
     // in the page's data (Dayforce's "Job Applicant Privacy Notice").
     if (
@@ -2718,7 +2864,7 @@
     const named = [posting && posting.source !== 'page-text' && posting.company, atsCompany, parts.company, og, logoAlt]
       .map(cleanCompany)
       .filter((c) => c && norm(c) !== norm(context.title) && !GENERIC_TITLE.test(c));
-    const texts = [doc.title, og, logoAlt, ogTitle, heads.join(' '), context.pageText.slice(0, 4000)];
+    const texts = [doc.title, og, logoAlt, ogTitle, heads.join(' '), shown.slice(0, 4000)];
     const spelled = a.company ? companyInText(a.company, texts) : '';
     const slugKey = a.company ? compact(a.company) : '';
     context.company =
@@ -2726,13 +2872,10 @@
       spelled ||
       named[0] ||
       (a.company ? slugTitle(a.company) : '') ||
-      headingFirm(context.title, context.pageText) ||
+      headingFirm(context.title, shown) ||
       '';
     context.location = placeWithoutCompany(
-      field(
-        (posting && posting.location) || atsLocation || fieldLocation(doc) || textLocation(context.pageText) || '',
-        200,
-      ),
+      field((posting && posting.location) || atsLocation || fieldLocation(doc) || textLocation(shown) || '', 200),
       context.company,
     );
     plainFields(context);
@@ -2748,7 +2891,7 @@
       a.jobId,
       ...urlJobIds(pageUrl),
       ...(context.canonical ? urlJobIds(context.canonical) : []),
-      ...textJobIds(`${doc.title || ''}\n${context.pageText.slice(0, 6000)}`),
+      ...textJobIds(`${doc.title || ''}\n${shown.slice(0, 6000)}`),
       ...(posting ? posting.jobIds : []),
     ]).slice(0, 12);
     context.links = pageLinks(doc, pageUrl, context);
@@ -3272,8 +3415,8 @@
 
   /**
    * The browser's other open tabs ([{ id, url, title }]) that may show this job's page, best first: one with its number
-   * or its title, or a job page on the same site or by the same employer. They are read as they stand (a page that needs
-   * scripts or signing in is already there), so only these are.
+   * or its title, or a job page on the same site or by the same employer that doesn't say which job it is. They are read
+   * as they stand (a page that needs scripts or signing in is already there), so only these are, never another job's.
    */
   function openTabCandidates(context, tabs) {
     const ctx = context || {};
@@ -3285,6 +3428,12 @@
         continue;
       if (ats(u.href).stage === 'application') continue;
       const sig = visitSignals(ctx, u.href, tab.title);
+      // Another of the employer's jobs: another number on the same board, or a title that names another ("Payroll
+      // Manager" beside a trading internship).
+      const [mine, theirs] = [ctx.ats || ats(ctx.url || ''), ats(u.href)].map((a) => a.jobId);
+      const numbered = sig.sameAts && !!mine && !!theirs && !idsMatch(mine, theirs);
+      const titled = sig.ts != null && sig.ts < 0.3 && namesJob(ctx) && namesJob(tab);
+      if (!sig.idHit && (numbered || titled)) continue;
       const near = sig.jobPage && (sig.sameSite || sig.companyHit);
       // Its address says it is a job's page, or the employer's own (acme.com/careers/summer-analyst): never an email
       // about it ("Operations Analyst - Gmail").
@@ -4794,6 +4943,7 @@
     safeFetch,
     thin,
     completeness,
+    advert,
     related,
     readPage,
     siblingRequest,

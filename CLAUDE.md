@@ -15,8 +15,10 @@ detail. Keep the README short: only what everyone needs.
   entry editor it opened, a plain button inside that editor once it holds what the fill put in; with the opt-in
   setting, a step's "Next" / "Save and Continue", never anything `submits()` names); when a cookie banner covers one
   of those, the banner's own "Decline all" (`declinesCookies()`), never its "Accept". Other code only drives a
-  field's own widget (a dropdown, a calendar's arrows, a chip's ×, an upload tile's "From Device", a dialog's Close)
-  and never presses anything that would submit a form (`fill.js`'s submit check).
+  field's own widget (a dropdown, a calendar's arrows, a chip's ×, an upload tile's "From Device", a dialog's Close;
+  an upload's own "Remove" or "Delete" for a file JobToFill put there, and the site's "Remove this file?", when the
+  tailored one takes its place: `fill.takenFiles()`) and never presses anything that would submit a form (`fill.js`'s
+  submit check).
 - **Nothing leaves the browser** except to the AI provider the person chose (with their key) and Nylas for codes.
   `docs/privacy.md` is a promise: a new data flow needs an opt-in and a line there.
 - **What the AI never sees** (`lib/answers.js` `withheld()`): passwords, card and bank details, and marketing /
@@ -28,7 +30,10 @@ detail. Keep the README short: only what everyone needs.
   option, never an inference; legal and health questions are answered, where the material says nothing, as someone
   with nothing to declare; an ID is used only as the material writes it (`inMaterial()`). With nothing switched on
   the prompts are byte for byte the ones the eval measured (`tests/unit/answers.test.js` hashes them). A withheld
-  question's answer never rides along as the question before another (`decide.hidesAnswer`, `questionJson`). A fact
+  question's answer never rides along as the question before another (`decide.follows`, `questionJson`), among saved
+  or earlier answers (`sendable()`), or in what a page shows: a page filled in reads "Gender Female", so its words are
+  taken without its form (`jobpage.withoutForm()`), what is left goes through `answers.fromPage()`, and an address goes
+  as `letter.jobAddress()` (no email or token from its query). `tests/e2e/unsent.test.mjs` reads the requests. A fact
   the material doesn't give (a number, an ID, a test score asked on its own) is skipped, never guessed; a written
   answer, letter or tailored CV the fact checks doubt still goes in, the doubt said beside it, never a stop. Grades are never converted between systems (a 2:1 never
   becomes a GPA, nor a GPA a class); the one thing worked out is a UK or Irish university's class from the average

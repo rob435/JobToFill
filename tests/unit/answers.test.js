@@ -145,7 +145,9 @@ test('limits: words, characters and sentences as questions write them', () => {
   );
   const chars = l('Tell us something about yourself that we can’t find on your resume. (255 char limit)');
   assert.equal(chars.maxChars, 255);
-  assert.ok(chars.maxWords > 30 && chars.maxWords < 45);
+  // The words that fit are for the prompt to aim at: the form sets no limit in words.
+  assert.ok(chars.aimWords > 30 && chars.aimWords < 45);
+  assert.equal(chars.maxWords, 0);
   assert.equal(l('In 1,000 characters or fewer, describe a project').maxChars, 1000);
   assert.equal(l('Briefly (2-4 sentences) describe why').sentences, 4);
   assert.equal(l('Why us?', { maxLength: 500 }).maxChars, 500);

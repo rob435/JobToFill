@@ -408,7 +408,8 @@ function renderAi(run) {
         className: 'result-list',
         textContent: (STAGES[run.stage] || 'Working…') + (run.company ? ` (${run.company})` : ''),
       }),
-      el('p', { className: 'result-list ai-doing', textContent: run.doing || '' }),
+      // Never read out: "1,240 characters so far" would talk over the stage above, the fill's result and Stop.
+      el('p', { className: 'result-list ai-doing', textContent: run.doing || '', attrs: { 'aria-live': 'off' } }),
     );
   } else if (NOT_ASKED[run.status]) {
     head.append(el('h2', { textContent: run.asked ? `${plural(run.asked, 'question')} still empty` : 'AI answers' }));
