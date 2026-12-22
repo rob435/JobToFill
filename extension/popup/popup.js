@@ -11,6 +11,7 @@ import {
   requestAiConsent,
   requestSiteAccess,
 } from '../ui/common.js';
+import * as beside from '../panel/open.js';
 
 const { store, util, ai, fields, passwords } = globalThis.JTF;
 
@@ -755,6 +756,17 @@ function openPageMap() {
   window.close();
 }
 
+/** The list that stays open beside the page (panel/): opened first thing in the click, or the browser refuses. */
+function openPanel() {
+  beside.open(tab).then(
+    () => window.close(),
+    (err) => {
+      $('#page-note').textContent = `The panel couldn’t be opened: ${err.message || err}`;
+      $('#page-note').hidden = false;
+    },
+  );
+}
+
 /**
  * Discover: firms that keep a low profile, and the watchlist. A Discover tab already open is brought forward rather
  * than a second opened: the Review queue works in one tab at a time, and a second would show it as open elsewhere.
@@ -1140,6 +1152,7 @@ async function init() {
   if (offPage) {
     for (const id of [
       '#fill',
+      '#open-panel',
       '#inspect',
       '#learn',
       '#pagemap',
@@ -1153,6 +1166,9 @@ async function init() {
     $('#fill').setAttribute('aria-describedby', 'page-note');
   }
 
+  // Told now which page the panel is for: the click itself may only open it.
+  if (!offPage) beside.ready(tab).catch(() => {});
+  $('#open-panel').addEventListener('click', openPanel);
   $('#job-tools-toggle').addEventListener('click', () => {
     jobToolsOpen = !jobToolsOpen;
     renderContext();

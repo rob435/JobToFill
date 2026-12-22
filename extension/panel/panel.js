@@ -1,56 +1,735 @@
 /*
- * JobToFill — the panel beside the page (its first shape: a plain list, for the parts that draw into it). It shows the
- * tab in its address (?tab=12), asks the background for that page's sheet, and asks again when the page says it changed.
+ * JobToFill — the panel beside the page: every question on it, what went in, who put it there, and what is left for
+ * you. It reads the page's sheet (lib/sheets.js) and asks again when the page says it changed. Opened for one tab
+ * (?tab=12), or by the browser's own button, when it follows the tab you are on and reads none you haven't had filled
+ * or asked it to read. It writes nothing on the page itself: Fill this page, a row's box shown, an answer changed.
  */
-import { $, api, el } from '../ui/common.js';
+import { $, api, el, plural, requestAiConsent, requestSiteAccess } from '../ui/common.js';
+import { coming, groups, liveLine, restsOn, shown, twice, unreadLine, verdict, WHO } from './groups.js';
 import { renderLook } from './look.js';
 import { openRework, reworkable } from './rework.js';
 
-const FOLLOW = 30e3; // the page tells of changes this long; asked again before it is over
-const tabId = Number(new URLSearchParams(location.search).get('tab'));
-const send = (message) => api.runtime.sendMessage({ tabId, ...message });
+const { store, ai, application } = globalThis.JTF;
+
+const FOLLOW = 45e3; // the page tells of changes this long after it was last asked
+const AGAIN = 20e3; // asked again this often, while the panel can be seen
+const PATIENCE = 30e3; // the longest an answer is waited for: a page still loading holds its own up
+const query = new URLSearchParams(location.search);
+const FIXED = Number(query.get('tab')) || 0; // the tab it was opened for; 0: the one you are on
+const ALONE = query.has('page'); // a page of its own, in a tab
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* ---------------------------------------------------------- what it knows */
+
+/** What is known of a tab. Kept while the panel is open, so going back to a tab shows it at once. */
+const blank = (id) => ({
+  id,
+  asked: !!FIXED,
+  view: null, // the sheet, as last read
+  trouble: '', // 'closed' | 'off' | 'access' | the words of what went wrong
+  run: null, // the last fill's check, or Apply for me
+  ai: null, // the AI's last run
+  notice: null, // what this panel's own Fill had to say
+  filling: false, // Fill was pressed, here or elsewhere, and the page isn't settled yet
+  loading: false,
+  open: null, // the row that is open
+  here: '', // the row whose box you are in on the page
+  seen: new Map(), // rows opened and left: id -> the value read
+  lines: new Set(), // ended lines you closed
+});
+
+const tabs = new Map();
+let now = blank(FIXED);
+let aiReady = false; // an AI model is connected: Fill this page asks it too
+
+/** Say something to the background: once more when its worker was asleep, and plainly when the extension went away. */
+async function ask(message) {
+  for (let i = 0; ; i++) {
+    try {
+      return await api.runtime.sendMessage({ tabId: now.id, ...message });
+    } catch (err) {
+      if (!api.runtime.id || /context invalidated/i.test(err.message)) return { error: 'gone' };
+      if (i) return { error: String(err.message || err) };
+      await sleep(500);
+    }
+  }
+}
 
 /** What the parts are given: the sheet as last read, and what they may ask for. */
 const ctx = {
-  tabId,
-  view: null,
-  send,
-  refresh,
-  go: (row) => send({ type: 'jtf:sheet-go', frameId: row.frameId, id: row.id }),
-  set: (row, change) => send({ type: 'jtf:sheet-set', frameId: row.frameId, id: row.id, was: row.value, ...change }),
+  get tabId() {
+    return now.id;
+  },
+  get view() {
+    return now.view;
+  },
+  send: ask,
+  refresh: () => refresh(),
+  go,
+  set: (row, change) => ask({ type: 'jtf:sheet-set', frameId: row.frameId, id: row.id, was: row.value, ...change }),
 };
 
-function render() {
-  const { view } = ctx;
-  $('#what').textContent = [view.role, view.company].filter(Boolean).join(' at ') || view.title;
-  $('#rows').replaceChildren(
-    ...view.rows.map((row) => {
-      const slot = el('div');
-      return el(
-        'li',
-        { dataset: { id: row.id, frame: row.frameId } },
-        el('button', { type: 'button', className: 'link', textContent: row.question, onclick: () => ctx.go(row) }),
-        el('p', { textContent: row.hidden ? 'Answered, not shown here' : row.value || row.whyWords || '' }),
-        reworkable(row, view)
-          ? el('button', { type: 'button', textContent: 'Change it here', onclick: () => openRework(slot, row, ctx) })
-          : null,
-        slot,
-      );
-    }),
-  );
-  renderLook($('#look'), ctx);
+/* ---------------------------------------------------------------- reading */
+
+let going = null; // the read under way
+let next = null; // the one that follows it
+let afresh = false; // whoever asked last wants the page scanned again, changed or not
+
+/** Read the page again: one read at a time, and one more after it for whatever changed meanwhile. */
+function refresh({ fresh = false } = {}) {
+  afresh = afresh || fresh;
+  if (!going) {
+    const mine = Promise.race([read(), sleep(PATIENCE)]).finally(() => {
+      if (going === mine) going = null;
+    });
+    return (going = mine);
+  }
+  if (!next) {
+    const after = going.then(() => {
+      if (next !== after) return null; // another tab's by now
+      next = null;
+      return refresh();
+    });
+    next = after;
+  }
+  return next;
 }
 
-async function refresh() {
-  const view = await send({ type: 'jtf:sheet', watch: FOLLOW });
-  $('#state').textContent = (view && view.error) || '';
-  if (!view || view.error) return;
-  ctx.view = view;
-  render();
+async function read() {
+  const tab = now;
+  const fresh = afresh;
+  afresh = false;
+  if (!tab.id) return;
+  const how = tab.asked ? { asked: true } : { known: true };
+  const [view, run, aiRun] = await Promise.all([
+    ask({ type: 'jtf:sheet', tabId: tab.id, watch: FOLLOW, fresh, ...how }),
+    ask({ type: 'jtf:run-status', tabId: tab.id }),
+    ask({ type: 'jtf:ai-status', tabId: tab.id }),
+  ]);
+  if (run && 'run' in run) tab.run = run.run;
+  if (aiRun && 'run' in aiRun) tab.ai = aiRun.run;
+  const error = !view ? 'It gave no answer.' : view.error;
+  tab.loading = false;
+  if (error) {
+    tab.trouble = view && view.closed ? 'closed' : told(error);
+    // A page swapped under the question ("Frame with ID 0 was removed"): asked once more before anything is said.
+    if (tab === now && !tab.retried && !/^(closed|off|access|gone)$/.test(tab.trouble)) {
+      tab.retried = true;
+      setTimeout(() => refresh(), 1000);
+      return;
+    }
+  } else {
+    tab.trouble = '';
+    tab.retried = false;
+    if (view.asked !== false) {
+      tab.asked = true;
+      if (!view.busy) tab.filling = tab.pressed || false;
+    }
+    // A fill at work before its page was ever read here has no rows to give: what is shown stays.
+    if (!(view.busy && !view.rows.length && tab.view)) tab.view = view;
+    if (view.busy) tab.filling = true;
+  }
+  if (tab === now) draw();
+}
+
+/** What an error of the background's is to the panel. */
+function told(error) {
+  if (error === 'gone') return 'gone';
+  if (/can’t run on this page/.test(error)) return 'off';
+  if (/access to this site/.test(error)) return 'access';
+  if (/tab was closed|no tab with id/i.test(error)) return 'closed';
+  return error;
+}
+
+/** Follow the tab you are on (a panel opened by the browser's own button): what is known of it at once, then read. */
+async function follow(tabId) {
+  let id = tabId;
+  if (!id) id = ((await api.tabs.query({ active: true, currentWindow: true }))[0] || {}).id;
+  if (!id || id === now.id) return;
+  if (now.id) tabs.set(now.id, now);
+  now = tabs.get(id) || blank(id);
+  now.here = '';
+  going = next = null; // what was being asked was about the other tab
+  draw();
+  refresh();
+}
+
+/* ------------------------------------------------------------- what it does */
+
+/** Show a row's box on the page. One the page has drawn again since: say so, and read the page once more. */
+async function go(row) {
+  const r = await ask({ type: 'jtf:sheet-go', frameId: row.frameId, id: row.id, ...(ALONE ? { front: true } : {}) });
+  const node = nodes.get(row.id);
+  if (r && r.ok) return r;
+  if (r && r.reason === 'closed') {
+    now.trouble = 'closed';
+    draw();
+  } else if (node) {
+    node.say('The page redrew this. Reading it again…');
+    await refresh({ fresh: true });
+    node.say('');
+  }
+  return r || { ok: false, reason: 'gone' };
+}
+
+/** Fill this page, as the popup does: the rules, the AI's answers, then a check. The page's own toast has Undo. */
+async function fill() {
+  const consent = aiReady ? requestAiConsent() : Promise.resolve(false); // Firefox asks only straight from the click
+  const tab = now;
+  Object.assign(tab, { filling: true, pressed: true, notice: null });
+  drawHead();
+  await consent.catch(() => false);
+  const r = (await ask({ type: 'jtf:fill', tabId: tab.id, check: true, ai: true, toast: true })) || {};
+  Object.assign(tab, { filling: false, pressed: false });
+  const n = r.ai && r.ai.status === 'setup' ? r.ai.asked : 0;
+  if (r.error) tab.notice = { text: r.error };
+  else if (n)
+    tab.notice = {
+      text: `${plural(n, 'question')} ${n === 1 ? 'is' : 'are'} for the AI: connect a model with your own key, and it answers them from your CV and the job.`,
+      tone: '',
+      action: { name: 'Set it up', go: () => openTab('options/options.html#letters') },
+    };
+  if (tab === now) drawHead();
+  await refresh();
+}
+
+/** Open one of the extension's pages beside the application (in a window that may not hold it: in another). */
+async function openTab(path, beside) {
+  const url = api.runtime.getURL(path);
+  const tab = beside && (await api.tabs.get(now.id).catch(() => null));
+  const at = tab ? { windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id } : {};
+  await api.tabs.create({ url, ...at }).catch(() => api.tabs.create({ url }));
+}
+
+const openMap = () => openTab(`map/map.html?tab=${now.id}`, true);
+
+/* ----------------------------------------------------------------- the head */
+
+const running = () => (now.run && now.run.state === 'running') || (now.ai && now.ai.status === 'running');
+
+/** The run this page's, not one of the application the tab showed before. */
+const runHere = () => (now.run && now.view && application.otherJob(now.run.page, now.view.url) ? null : now.run);
+
+function set(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+  node.hidden = !text;
+}
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch (err) {
+    return '';
+  }
+};
+
+/** What the page is, what to press, and the one line about what is being done. */
+function drawHead() {
+  const { view } = now;
+  const quiet = !!now.trouble;
+  const known = view && view.asked !== false;
+  const p = known && view.progress;
+  const step = p && p.total ? `step ${p.step} of ${p.total}` : '';
+  set($('#what'), quiet ? '' : view ? view.role || view.title || 'This page' : '');
+  $('#what').title = $('#what').textContent;
+  set($('#where'), quiet || !view ? '' : [view.company || hostOf(view.url), step].filter(Boolean).join(' · '));
+  const button = $('#fill');
+  const rows = known && view.rows.length;
+  const busy = now.filling || running();
+  button.hidden = quiet || !view;
+  if (!button.hidden) {
+    const what = !known ? 'Read this page' : rows ? (now.filling ? 'Filling…' : 'Fill this page') : 'Read it again';
+    set(button, what);
+    button.disabled = !!rows && busy;
+    button.classList.toggle('busy', !!rows && busy);
+    button.onclick = !known ? readThis : rows ? fill : () => refresh({ fresh: true });
+  }
+  $('#more').hidden = quiet || !known;
+  $('#head').hidden = quiet || !view;
+  drawLive();
+}
+
+function readThis() {
+  now.asked = true;
+  refresh();
+}
+
+/** The live line, changed only where it says something else: Stop stays under the pointer. */
+function drawLive() {
+  const line = liveLine({ ...now, run: runHere(), busy: !!(now.view && now.view.busy) });
+  const box = $('#live');
+  const say = line && !(line.key && now.lines.has(line.key)) ? line : null;
+  box.hidden = !say;
+  const as = say ? JSON.stringify([say.stop, say.url, say.tone, say.key, !!say.action]) : '';
+  if (box.dataset.as === as) return void (say && set($('.words', box), say.text));
+  box.dataset.as = as;
+  if (!say) return box.replaceChildren();
+  box.className = say.busy ? 'busy' : say.tone || '';
+  const more = [];
+  if (say.url) {
+    const name = (ai.linkName && ai.linkName(say.url)) || hostOf(say.url);
+    more.push(' ', el('a', { href: say.url, target: '_blank', rel: 'noopener', textContent: name }));
+  }
+  if (say.action) more.push(' ', press(say.action.name, say.action.go, 'link'));
+  const close = press('×', () => (now.lines.add(say.key), drawLive()), 'icon close');
+  close.setAttribute('aria-label', 'Close this message');
+  box.replaceChildren(
+    el('p', {}, el('span', { className: 'words', textContent: say.text }), ...more),
+    ...(say.stop ? [press('Stop', () => ask({ type: say.stop }))] : say.key ? [close] : []),
+  );
+}
+
+/* ----------------------------------------------------------------- the rows */
+
+const nodes = new Map(); // row id -> its node on the panel, the same for as long as the page keeps the box
+
+const words = (className, textContent = '') => el('span', { className, textContent, hidden: !textContent });
+const press = (textContent, onclick, className = 'small') =>
+  el('button', { type: 'button', className, textContent, onclick });
+const line = (className, textContent) => (textContent ? el('p', { className, textContent }) : null);
+
+/** What an open row says besides its question: the value in full, the page's help, the profile's word, the quotes. */
+function factsOf({ row, item, group }) {
+  const quotes = restsOn(item);
+  return [
+    row.state === 'filled' ? line('full', shown(row)) : group === 'waiting' ? line('full', coming(row)) : null,
+    row.agrees === false && row.expected ? line('help', `Your profile says “${row.expected}”.`) : null,
+    line('help', row.help),
+    quotes.length ? line('from', 'It rests on your own words:') : null,
+    ...quotes.map((t) => el('blockquote', { textContent: t })),
+    item && item.reused ? line('help', 'Written earlier for this application.') : null,
+  ].filter(Boolean);
+}
+
+/** A row's node, the same for as long as the page keeps its box: { li, button, row, group, draw(entry), open(yes) … }. */
+function rowNode() {
+  const parts = { q: words('q'), who: words('who'), v: words('v'), why: words('why'), doubt: words('doubt') };
+  const button = el(
+    'button',
+    { type: 'button', className: 'ask', tabIndex: -1, attrs: { 'aria-expanded': 'false' } },
+    ...Object.values(parts),
+  );
+  const facts = el('div', { className: 'facts' });
+  const note = el('p', { className: 'said', hidden: true, attrs: { role: 'status' } });
+  const acts = el('div', { className: 'acts' });
+  const slot = el('div', { className: 'slot' });
+  const body = el('div', { className: 'body', hidden: true }, facts, note, acts, slot);
+  const li = el('li', { className: 'ask-row' }, button, body);
+  let entry = null;
+  let drawn = '';
+  let close = null; // the editor's, while an answer is being changed here
+
+  const editing = () => !!close && slot.childElementCount > 0;
+  function shut() {
+    if (close) close();
+    close = null;
+    change.setAttribute('aria-expanded', 'false');
+  }
+  const change = press('Change it here', () => {
+    if (editing()) return shut();
+    close = openRework(slot, entry.row, ctx) || (() => slot.replaceChildren());
+    change.setAttribute('aria-expanded', 'true');
+  });
+  const show = press('Go to it', () => go(entry.row));
+  button.addEventListener('click', () => toggle(entry.row.id));
+
+  return {
+    li,
+    button,
+    group: '',
+    get row() {
+      return entry.row;
+    },
+    editing,
+    say: (text) => set(note, text),
+    open(yes) {
+      if (!yes) shut();
+      body.hidden = !yes;
+      li.classList.toggle('open', yes);
+      button.setAttribute('aria-expanded', String(yes));
+    },
+    draw(e) {
+      entry = e;
+      const { row, item, group } = e;
+      const doubts = (item && item.warnings) || [];
+      const can = reworkable(row, now.view);
+      const as = JSON.stringify([row, doubts, item && item.evidence, e.why, group, e.seen, e.twin, can]);
+      if (as === drawn) return;
+      drawn = as;
+      const full = row.state === 'filled';
+      Object.assign(li.dataset, { id: row.id, frame: row.frameId, group });
+      li.classList.toggle('private', !!row.hidden && full);
+      parts.q.hidden = false;
+      parts.q.replaceChildren(
+        row.question || 'A box with no question',
+        ...(row.required
+          ? [
+              el('span', { className: 'star', textContent: ' *', attrs: { 'aria-hidden': 'true' } }),
+              el('span', { className: 'visually-hidden', textContent: ' (required)' }),
+            ]
+          : []),
+        ...(e.twin && row.section ? [el('span', { className: 'under', textContent: ` ${row.section}` })] : []),
+      );
+      const by = group === 'waiting' ? (row.fills ? 'rules' : 'ai') : row.by;
+      parts.who.className = `who ${by}`;
+      set(parts.who, WHO[by] ? WHO[by] + (e.seen ? ', read' : '') : '');
+      set(parts.v, full ? shown(row) : group === 'waiting' ? coming(row) : '');
+      set(parts.why, e.why);
+      parts.why.classList.toggle('bad', !!row.said);
+      set(parts.doubt, doubts.join(' · '));
+      facts.replaceChildren(...factsOf(e));
+      acts.replaceChildren(show, ...(can ? [change] : []));
+    },
+  };
+}
+
+/** Is this row open? One whose answer is being changed stays so while you look at others. */
+const isOpen = (id) => id === now.open || (nodes.has(id) && nodes.get(id).editing());
+
+/** Press a row: it opens and the page goes to its box; pressed again, it closes. */
+function toggle(id) {
+  const node = nodes.get(id);
+  const was = isOpen(id);
+  if (was) node.open(false);
+  leave();
+  if (was) return draw();
+  now.open = id;
+  draw();
+  node.li.scrollIntoView({ block: 'nearest' });
+  go(node.row);
+}
+
+/** Leave the open row: one of the AI's to read has been read. */
+function leave() {
+  const node = now.open && nodes.get(now.open);
+  if (node && node.row.state === 'filled') now.seen.set(node.row.id, node.row.value);
+  now.open = null;
+}
+
+/* --------------------------------------------------------------- the groups */
+
+const NAMES = { needs: 'Needs you', read: 'Read these', waiting: 'Not filled yet', filled: 'Filled' };
+const folds = { needs: true, read: true, waiting: true, filled: false, optional: false };
+let peek = ''; // a closed group opened for the row you are in on the page, and closed again after it
+const groupsDrawn = {}; // name -> its section, made once
+
+const chevron = () => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M9 5.5 15.5 12 9 18.5');
+  svg.append(path);
+  return svg;
+};
+
+/** A group's section, or the fold of optional boxes: { box, head, name, count, list }. */
+function section(name) {
+  if (groupsDrawn[name]) return groupsDrawn[name];
+  const list = el('ul', { id: `g-${name}`, className: 'rows' });
+  const title = el('span', { className: 'name', textContent: NAMES[name] || '' });
+  const count = el('span', { className: 'count' });
+  const attrs = { 'aria-controls': list.id };
+  const head = el('button', { type: 'button', className: 'fold', attrs }, title, count, chevron());
+  head.addEventListener('click', () => {
+    folds[name] = !(folds[name] || peek === name);
+    peek = '';
+    draw();
+  });
+  const top = name === 'optional' ? head : el('h2', {}, head);
+  const box = el('section', { className: `group ${name}` }, top, list);
+  if (name === 'waiting') list.before(el('p', { className: 'hint', textContent: 'Fill this page puts these in.' }));
+  return (groupsDrawn[name] = { box, head, title, count, list });
+}
+
+/** Put `want` in `parent`, in order, moving only what is out of place. */
+function place(parent, want) {
+  const keep = new Set(want);
+  for (const n of [...parent.children]) if (!keep.has(n)) n.remove();
+  want.forEach((n, i) => {
+    if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null);
+  });
+}
+
+const headings = new Map(); // a section of the page, with its place -> its heading in Filled
+const heading = (name, at) => {
+  const key = `${at}:${name}`;
+  if (!headings.has(key)) headings.set(key, el('li', { className: 'sec' }, el('h3', { textContent: name })));
+  return headings.get(key);
+};
+
+/**
+ * The groups, each with the page's order kept. A row that is open, or whose box you are in on the page, stays where it
+ * was until you leave it: it doesn't move away while you type the answer it wanted.
+ */
+function drawList() {
+  const { view } = now;
+  const g = groups(view, now.ai, { check: runHere(), ai: aiReady, seen: now.seen });
+  const twins = twice(view.rows);
+  const at = new Map(view.rows.map((r, i) => [r.id, i]));
+  for (const id of [...nodes.keys()]) if (!at.has(id)) nodes.delete(id);
+  if (now.open && !at.has(now.open)) now.open = null;
+  const lists = { needs: [], optional: [], read: [], waiting: [], filled: [] };
+  for (const [name, list] of Object.entries(g))
+    for (const e of list) {
+      const { id } = e.row;
+      const node = nodes.get(id);
+      const stays = node && node.group && (isOpen(id) || id === now.here);
+      const group = stays ? node.group : name;
+      lists[group].push({ ...e, group, twin: twins.has(id) && group !== 'filled' });
+    }
+  const order = [];
+  for (const [name, list] of Object.entries(lists)) {
+    const s = section(name);
+    const n = g[name].length;
+    const shut = !(folds[name] || peek === name);
+    s.head.setAttribute('aria-expanded', String(!shut));
+    s.list.hidden = shut;
+    if (name === 'optional') s.title.textContent = `${n} optional ${n === 1 ? 'box is' : 'boxes are'} empty`;
+    else set(s.count, n ? String(n) : '');
+    const lis = [];
+    let under = '';
+    for (const e of list.sort((a, b) => at.get(a.row.id) - at.get(b.row.id))) {
+      let node = nodes.get(e.row.id);
+      if (!node) nodes.set(e.row.id, (node = rowNode()));
+      node.group = name;
+      node.draw(e);
+      node.open(isOpen(e.row.id));
+      node.li.classList.toggle('here', e.row.id === now.here);
+      if (name === 'filled' && e.row.section !== under) {
+        under = e.row.section;
+        if (under) lis.push(heading(under, lis.length));
+      }
+      lis.push(node.li);
+    }
+    place(s.list, lis);
+    if (list.length) order.push(s.box);
+  }
+  const said = verdict(view, g);
+  if (said && !lists.needs.length) order.unshift(quiet(said));
+  place($('#list'), order);
+}
+
+let calm = null;
+/** “Nothing on this page needs you.” */
+function quiet(text) {
+  calm = calm || el('p', { className: 'calm' });
+  set(calm, text);
+  return calm;
+}
+
+/** What stands in the list's place: a page with no form, one it can't work on, a tab that is gone. */
+function noteFor() {
+  const { trouble, view } = now;
+  if (trouble === 'closed') return ['That tab was closed.'];
+  if (trouble === 'off') return ['JobToFill can’t work on this page.'];
+  if (trouble === 'gone') return ['JobToFill was updated. Reopen this panel.'];
+  if (trouble === 'access')
+    return [
+      el('strong', { textContent: 'Allow JobToFill on websites' }),
+      'Needed once, so it can read and fill forms, including ones embedded from other sites.',
+      press('Allow', () => requestSiteAccess().then((yes) => yes && refresh()), 'primary'),
+    ];
+  if (trouble)
+    return [
+      'The page didn’t answer. If it is still loading, wait for it, then read it again.',
+      press('Read it again', () => refresh({ fresh: true }), ''),
+    ];
+  if (!view) return slow ? ['Reading this page…'] : [];
+  if (view.asked === false) return ['Lists every question here. Nothing is filled or sent.'];
+  if (view.rows.length || view.busy) return [];
+  if (now.loading) return ['Reading this page…'];
+  return ['No form found on this page. If it opens after a button (“Apply”), press that, then Read it again.'];
+}
+
+function draw() {
+  drawHead();
+  const { view, trouble } = now;
+  const note = noteFor();
+  const box = $('#note');
+  const as = JSON.stringify(note.map((n) => (typeof n === 'string' ? n : n.textContent)));
+  if (box.dataset.as !== as) {
+    box.dataset.as = as;
+    box.replaceChildren(...note.map((n) => (typeof n === 'string' ? el('p', { textContent: n }) : n)));
+  }
+  box.hidden = !note.length;
+  const known = !trouble && !!view && view.asked !== false;
+  const has = document.activeElement;
+  $('#list').hidden = !known;
+  if (known) drawList();
+  $('#look').hidden = !known;
+  $('#foot').hidden = !known;
+  if (known) {
+    set($('#unread'), unreadLine(view.unread));
+    set($('#over'), view.more ? 'The page has more than fits here: see the page map.' : '');
+    renderLook($('#look'), ctx);
+  }
+  document.body.classList.toggle('loading', now.loading);
+  // A row moved to another group takes the keyboard with it.
+  if (has && has !== document.body && has !== document.activeElement && has.isConnected && has.offsetParent)
+    has.focus({ preventScroll: true });
+  rove();
+}
+
+/* ----------------------------------------------------------------- the keys */
+
+const buttons = () => [...document.querySelectorAll('.ask-row > .ask')].filter((b) => b.offsetParent);
+let stop = null; // the one row Tab comes to
+
+/** One tab stop for the whole list: where you were, else the first row. */
+function rove(to) {
+  const all = buttons();
+  if (to) stop = to;
+  if (!all.includes(stop)) stop = all[0] || null;
+  for (const b of all) b.tabIndex = b === stop ? 0 : -1;
+}
+
+function toRow(button) {
+  if (!button) return;
+  rove(button);
+  button.focus();
+}
+
+const typing = (n) => !!n && (/^(input|textarea|select)$/i.test(n.localName) || n.isContentEditable);
+
+document.addEventListener('focusin', (e) => e.target.matches('.ask-row > .ask') && rove(e.target));
+document.addEventListener('keydown', (e) => {
+  if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || !$('#menu').hidden) return;
+  const all = buttons();
+  const i = all.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!all.length) return;
+    e.preventDefault();
+    toRow(i < 0 ? stop || all[0] : all[i + (e.key === 'ArrowDown' ? 1 : -1)]);
+  } else if (e.key.toLowerCase() === 'n' && !e.repeat) {
+    const at = i < 0 ? -1 : i;
+    if (groupsDrawn.needs && !folds.needs) {
+      folds.needs = true;
+      draw();
+    }
+    const mine = buttons().filter((b) => b.closest('.needs'));
+    toRow(mine.find((b) => buttons().indexOf(b) > at) || mine[0]);
+  }
+});
+
+/* ----------------------------------------------------------------- the menu */
+
+const menu = $('#menu');
+const items = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((b) => !b.hidden);
+
+function openMenu(yes, back) {
+  menu.hidden = !yes;
+  $('#more').setAttribute('aria-expanded', String(yes));
+  if (yes) items()[0].focus();
+  else if (back) $('#more').focus();
+}
+$('#more').addEventListener('click', () => openMenu(menu.hidden, true));
+menu.addEventListener('keydown', (e) => {
+  const all = items();
+  const i = all.indexOf(document.activeElement);
+  const to = { ArrowDown: i + 1, ArrowUp: i - 1 + all.length, Home: 0, End: all.length - 1 }[e.key];
+  if (to != null) {
+    e.preventDefault();
+    all[to % all.length].focus();
+  } else if (e.key === 'Escape') openMenu(false, true);
+  else if (e.key === 'Tab') openMenu(false);
+});
+menu.addEventListener('click', () => openMenu(false));
+document.addEventListener('pointerdown', (e) => !menu.hidden && !e.target.closest('#do') && openMenu(false));
+$('#open-map').addEventListener('click', openMap);
+$('#foot-map').addEventListener('click', openMap);
+$('#open-page').addEventListener('click', () => openTab(`panel/panel.html?tab=${now.id}&page=1`, true));
+$('#open-page').hidden = ALONE;
+$('#open-settings').addEventListener('click', () => openTab('options/options.html'));
+
+/* -------------------------------------------------------------- what it hears */
+
+/** The box you are in on the page: its row marked and brought into view, never while you are typing here. */
+function mark(id) {
+  if (now.here === id) return;
+  now.here = id;
+  if (!now.view || !now.view.rows) return;
+  draw();
+  const node = nodes.get(id);
+  const wants = node && !folds[node.group] ? node.group : '';
+  if (wants !== peek) {
+    peek = wants;
+    draw();
+  }
+  if (node && !typing(document.activeElement)) node.li.scrollIntoView({ block: 'nearest' });
 }
 
 api.runtime.onMessage.addListener((msg, sender) => {
-  if (msg && msg.type === 'jtf:sheet-changed' && sender.tab && sender.tab.id === tabId) refresh();
+  if (!msg) return;
+  const from = sender.tab && sender.tab.id;
+  if (msg.type === 'jtf:sheet-changed' && from === now.id) {
+    if (msg.busy) {
+      now.filling = true;
+      drawHead();
+    } else refresh();
+  } else if (msg.type === 'jtf:sheet-focus' && from === now.id) mark(String(msg.id || ''));
+  else if (msg.type === 'jtf:run-progress' && msg.tabId === now.id) heard({ run: msg.run }, msg.run.state);
+  else if (msg.type === 'jtf:ai-progress' && msg.tabId === now.id)
+    heard({ ai: { ...msg.run, earlier: (now.ai && now.ai.earlier) || [] } }, msg.run.status);
 });
-setInterval(refresh, FOLLOW - 10e3);
-refresh();
+
+/** A run's news: its line at once; the page read when the run is over, or was never read here (a fill from the popup). */
+function heard(news, state) {
+  const first = !now.asked;
+  Object.assign(now, news, { asked: true });
+  drawHead();
+  if (first || state !== 'running') refresh();
+}
+
+api.tabs.onUpdated.addListener((id, change) => {
+  if (id !== now.id) return;
+  if (change.status === 'loading') {
+    now.loading = true;
+    now.here = '';
+    document.body.classList.add('loading');
+  }
+  if (change.status === 'complete' || change.url || change.title) refresh();
+});
+api.tabs.onRemoved.addListener((id) => {
+  tabs.delete(id);
+  if (id !== now.id || !FIXED) return;
+  now.trouble = 'closed';
+  draw();
+});
+if (!FIXED)
+  api.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
+    const here = await api.windows.getCurrent().catch(() => null);
+    if (!here || here.id === windowId) follow(tabId);
+  });
+
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh());
+setInterval(() => document.visibilityState === 'visible' && refresh(), AGAIN);
+
+/* ------------------------------------------------------------------ opening */
+
+// The head stays in sight: a row brought into view stops below it.
+new ResizeObserver(() => document.documentElement.style.setProperty('--head', `${$('#head').offsetHeight}px`)).observe(
+  $('#head'),
+);
+document.documentElement.classList.toggle('alone', ALONE);
+
+/** Is an AI model connected (then a question the rules can't answer waits for Fill, and isn't yours yet)? */
+async function lookForAi() {
+  const settings = await store.getSettings().catch(() => null);
+  aiReady = !!settings && !ai.problem(await store.aiConfig().catch(() => null));
+}
+api.storage.onChanged.addListener(async (_, area) => {
+  if (area !== 'local') return;
+  await lookForAi();
+  if (now.view && now.view.rows) draw();
+});
+
+let slow = false; // the first read is taking long enough to say so
+setTimeout(() => {
+  slow = true;
+  if (!now.view && !now.trouble) draw();
+}, 400);
+await lookForAi();
+if (FIXED) refresh();
+else follow();
