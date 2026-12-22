@@ -80,7 +80,7 @@
         ${field('project', 'Describe a project you are proud of, and what you would do differently', essay('project', true), { required: true })}
         ${field('pods', 'Which of our research pods interests you most?', list('pods', ['Rates', 'Commodities', 'Volatility'], true), { required: true })}
         ${field('relocate', 'Are you willing to relocate?', list('relocate', ['Yes', 'No']))}
-        ${field('source', 'How did you hear about us?', list('source', ['University careers service', 'A friend', 'An event']), { required: false })}
+        ${field('source', 'How did you hear about us?', list('source', ['University careers service', 'LinkedIn', 'A friend', 'An event']), { required: false })}
         ${Array.from({ length: Number(query.get('more')) || 0 }, (_, i) => field(`extra_${i}`, `Module ${i + 1} and the mark you got for it`)).join('')}
       </section>
       <section aria-labelledby="h5"><h2 id="h5">Equal opportunities</h2>

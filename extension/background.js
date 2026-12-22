@@ -3343,7 +3343,7 @@ const LEFT_WHY = {
   defence: 'whether you would work on defence projects: yours to say',
   commute: 'whether you could travel there each day: yours to say',
   role: 'which of their jobs you want: the page doesn’t say clearly enough',
-  edu: 'it asks for an address ending in “.edu”, and yours ends another way',
+  edu: 'it takes only an address with another ending than yours (“.edu”, say)',
   legal: 'job forms get your legal name: type the name you go by if you want them to use it',
   grade: 'grades are never converted from one system to another: write it as the form asks',
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
