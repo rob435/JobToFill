@@ -92,6 +92,8 @@ test('private in other words: work words, a slang word or another language make 
     Heb je ooit in de gevangenis gezeten?
     Gebruikt u medicijnen?
     Hebben je ouders gestudeerd?
+    Which of these conditions affect you? Tick all that apply.
+    Do you have any condition that limits you day to day?
     Har du ett brottsregister?
     Czy jest Pani w ciąży?`);
   assert.deepEqual(
@@ -191,6 +193,8 @@ test('ordinary questions that only share a word with a private one are the AI’
   const open = list(`
     Tell us about a breakdown in communication you fixed
     Country phone code
+    Which market conditions affect your trading most?
+    Quel genre de poste recherchez-vous ?
     What is your current immigration status in the United Kingdom?
     Please select your immigration status (Singapore and Hong Kong applicants only)
     What is your view on interest rates after the election?

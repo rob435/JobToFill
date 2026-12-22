@@ -1494,7 +1494,8 @@
       not: /adjustments?\b|accommodat/,
       test: (desc, text) => /^(do|would|are|have|is)\b/.test(text),
     }),
-    R('eeo.gender', /\bgender\b|\bsex\b|geschlecht|\bgenre\b|\bsexo\b/, {
+    // (French "Quel genre de poste recherchez-vous ?" is "what kind of".)
+    R('eeo.gender', /\bgender\b|\bsex\b|geschlecht|\bgenre\b(?! (de|d|of)\b)|\bsexo\b/, {
       not: /orientation|transgender|same as|(registered|assigned) at birth|\bpronouns?\b/,
     }),
     // UK social-mobility monitoring
@@ -2365,7 +2366,7 @@
       'exp.title',
       /job ?title|\btitle\b|\bposition\b|\brole\b|designation|occupation|job name|berufsbezeichnung|\bpuesto\b|\bposte\b|job ?function/,
       {
-        not: /^if you answered\b|\boffers?\b|appl(y|ied|ying)|current|present|most recent|interest|desired|preferred|preference|seeking|looking|\blevel\b|\btype\b|salary|why|how|which|what|referr|for this|\bopen\b|vacancy|\bdo you\b|have you|are you|did you|\bcourse\b|book|song|thesis|project|paper|publication|prefix|salutation|honorific|description|summary|responsibilit|duties|\b(this|the) (position|role) (requires|involves|is|will|may)\b|\bthis is a (position|role)\b|export control|\bmodules?\b|\b(mr|mrs|ms|miss|mx)\b/,
+        not: /^if you answered\b|\boffers?\b|appl(y|ied|ying)|current|present|most recent|interest|desired|preferred|preference|seeking|looking|recherch|souhait|\bgenre de\b|\blevel\b|\btype\b|salary|why|how|which|what|referr|for this|\bopen\b|vacancy|\bdo you\b|have you|are you|did you|\bcourse\b|book|song|thesis|project|paper|publication|prefix|salutation|honorific|description|summary|responsibilit|duties|\b(this|the) (position|role) (requires|involves|is|will|may)\b|\bthis is a (position|role)\b|export control|\bmodules?\b|\b(mr|mrs|ms|miss|mx)\b/,
         // "Module title" (id "mod_title_1"), "Dissertation title": not a job.
         notAny: /\bmodules?\b|\bdissertation\b|\bthesis\b/,
         // Pinpoint's "2nd preference" / "3rd preference" job-alert comboboxes are not your job history.

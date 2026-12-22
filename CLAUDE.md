@@ -21,7 +21,8 @@ detail. Keep the README short: only what everyone needs.
   submit check).
 - **Nothing leaves the browser** except to the AI provider the person chose (with their key) and Nylas for codes.
   `docs/privacy.md` is a promise: a new data flow needs an opt-in and a line there.
-- **What the AI never sees** (`lib/answers.js` `withheld()`): passwords, card and bank details, and marketing /
+- **What the AI never sees** (`lib/answers.js` `withheld()`, by the one list of what is private, in six languages:
+  `lib/sensitive.js` `category()`): passwords, card and bank details, and marketing /
   talent-pool / SMS opt-ins, whatever the settings. Unless the person switches that kind on (Settings › _Cover
   letters & AI_ › _Questions the AI may also answer_, `settings.aiSensitive`, all off by default): diversity /
   equal-opportunity questions (any language), declarations and consents, ID numbers and the date of birth; legal,
@@ -34,7 +35,8 @@ detail. Keep the README short: only what everyone needs.
   or earlier answers (`sendable()`), or in what a page shows: a page filled in reads "Gender Female", so its words are
   taken without its form (`jobpage.withoutForm()`), what is left goes through `answers.fromPage()`, and an address goes
   as `letter.jobAddress()` (no email or token from its query). `tests/e2e/unsent.test.mjs` reads the requests. A fact
-  the material doesn't give (a number, an ID, a test score asked on its own) is skipped, never guessed; a written
+  the material doesn't give (a number, an ID, a test score asked on its own) is skipped, never guessed; nor is a yes or no about the
+  person's life that no list knows (“Do you hear voices?”) kept unless their own words settle it (`ownLife()`). A written
   answer, letter or tailored CV the fact checks doubt still goes in, the doubt said beside it, never a stop. Grades are never converted between systems (a 2:1 never
   becomes a GPA, nor a GPA a class); the one thing worked out is a UK or Irish university's class from the average
   mark the person gives ("68%" is a 2:1), as those universities award classes by it (`markClass()` in

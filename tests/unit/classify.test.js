@@ -2143,6 +2143,8 @@ test('Trackr’s forms: what each misread question really asks', () => {
     ['Primary Location of Interest', 'combobox', null, 'job.locations'], // William Blair
     ['Sex Assigned at Birth (required for health benefits)', 'combobox', null, 'eeo.gender'],
     ['What is the gender you were assigned at birth?', 'combobox', null, 'eeo.gender'], // mthree
+    ['Genre', 'combobox', null, 'eeo.gender'],
+    ['Quel genre de poste recherchez-vous ?', 'text', null, null], // "what kind of job"
     [
       'Undergraduate degree GPA (or current GPA if currently enrolled in undergrad).',
       'select',
