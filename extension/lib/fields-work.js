@@ -830,10 +830,13 @@
           v = listVal(
             v.items.filter((item) => (only.length ? same(at(item), only) : !same(at(item), besides))).join(', '),
           );
-        // Ashton Fire's "Please indicate your first / second choice office location": that one of yours, or nothing.
-        const nth = ['first', 'second', 'third', 'fourth'].findIndex((w, i) =>
+        // Ashton Fire's "Please indicate your first / second choice office location": that one of yours, or nothing. A
+        // "Primary Location of Interest" or "your top location preference" is your first.
+        const top = /\b(primary|top) (location|office|choice|preference)\b/.test(ctx.question || '');
+        const ranked = ['first', 'second', 'third', 'fourth'].findIndex((w, i) =>
           new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference|preferred)\\b`).test(ctx.question || ''),
         );
+        const nth = ranked < 0 && top ? 0 : ranked;
         if (v && nth >= 0) v = v.items[nth] ? listVal(v.items[nth]) : null;
         // Qube's "Are you open to considering other locations?" after your first and second: not your first again.
         else if (

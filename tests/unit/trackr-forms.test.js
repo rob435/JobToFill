@@ -1530,3 +1530,12 @@ test('How to answer is not the question, nor a currency the salary', () => {
   assert.notEqual(typeOf(currency, 'combobox', ['Euro', 'Pound Sterling', 'US Dollar']), 'job.salary');
   assert.equal(typeOf(currency, 'text'), 'job.salary');
 });
+
+test('Your primary or top location is the first you prefer; a question about several takes them all', () => {
+  const p = fields.createProfile();
+  p.job.locations = 'London, New York';
+  assert.equal(answer('Primary Location of Interest', 'text', null, undefined, p), 'London');
+  assert.equal(answer('What is your top location preference?', 'text', null, undefined, p), 'London');
+  assert.equal(answer('Second Preferred Location', 'text', null, undefined, p), 'New York');
+  assert.equal(answer('What are your preferred locations?', 'text', null, undefined, p), 'London, New York');
+});
