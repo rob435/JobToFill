@@ -784,6 +784,30 @@
       /\bvisitor visa\b|\b(visa|eta|electronic travel authori[sz]ation) to (enter|visit|travel to)\b/,
       { kinds: CHOICE },
     ),
+    // Menzies' "Which intake would you be looking to join?", Onyx's "Which cohort are you applying for?", Beltways'
+    // "INTERNSHIP COHORT": the one your dates allow.
+    R(
+      'job.intake',
+      /^(please )?((select|choose|indicate|state|which|what|your|the|is|an?) ){0,4}((preferred|desired|internship|programme|program|training|graduate|start) ){0,2}(intake|cohort|(work|internship|placement) term)\b(?! availability)/,
+      { kinds: CHOICE, not: /\b(did|were|was|previous\w*|graduat(ed|ing) (with|in)|joined|attended)\b/ },
+    ),
+    // Astranis' "When do you plan on ending your internship?", Ashton Fire's "What dates are you looking to complete your
+    // internship?".
+    R(
+      'job.internshipEnd',
+      /\bwhen (do|will|would|can) you (\w+ ){0,2}(to |on )?(end|ending|finish|finishing|complete|completing) (your|the|this) (internship|placement)\b|^(preferred |desired |expected )?(internship|placement) end (date|month)\b/,
+    ),
+    R(
+      'job.internshipDates',
+      /^(what|which) dates (are|would|do|will|can) you\b.*\b(internship|placement)\b|^(preferred|desired|proposed|expected) (internship|placement) dates\b/,
+      { kinds: LONG_TEXT, not: /\binterview|\bstart\b/ },
+    ),
+    // Dedalus Labs' "When can you work onsite in San Francisco?".
+    R(
+      'job.startDate',
+      /^when (can|could|would|will) you (be able to )?(start )?work(ing)? (on ?site|in ([a-z]+ )?(the |our |an? )?([a-z]+ )?(office|person))\b/,
+      { kinds: TEXTISH },
+    ),
     R(
       'job.startDate',
       /\bwhich terms?( s)? are you available to intern\b|when (can|could|would) you (like to |be able to )?(start|begin|join)|when (are|will) you (be )?(able|available) to (start|begin|join)|available (start|to start|to begin|from|since)|\bavailability\b|earliest (possible )?(start|date)|date (you are )?available|(desired|preferred|target|anticipated) start|expected start|join(ing)? date|how soon|start (date|dates) (for|of) (the|this|your) (internship|placement|programme|program|role|position|job)|\bdate (that )?you (could|can|would|will) (start|begin|join)\b|\b(ready|available) for (full ?time )?(employment|work)\b|\beintritt\w*|\bdisponibilit[ea]\b|\bdate de debut\b|\b(will|would|could|can) (you )?be (able|available) to (start|begin|commence|join)\b|\b(what|which) date\b.*\bavailab|\bwhen (are|will|would) you (be )?available\b|\b(best|ideal|preferred|desired|earliest|possible|likely|proposed|target|anticipated) start (date|time)\b|\b(free|ready|able) to (start|begin|commence|join)\b|\bwhen (are|do|would|will) you (aiming|planning|hoping|looking|intending|expecting|want|like) to (start|begin|join)\b|\bable to work (as of|from|starting( on| from)?|by) |\bable to work on (the )?\d/,

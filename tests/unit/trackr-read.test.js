@@ -644,3 +644,58 @@ test('Links to your work are your GitHub where you have no website', () => {
   assert.equal(box('Link to your best project'), 'https://github.com/alexmorgan');
   assert.equal(box('Website'), 'left');
 });
+
+test('Intakes, cohorts and the dates of an internship go by the day you can start, or are left', () => {
+  // Menzies (its list says "January intake"), then a list that hasn't one you can make.
+  const menzies = 'Which intake would you be looking to join?';
+  const months = ['January intake', 'September intake'];
+  assert.equal(alone(menzies, 'combobox', months), 'September intake');
+  const starts = (day) => student((p) => (p.job.startDate = day));
+  assert.equal(alone(menzies, 'combobox', months, {}, { p: starts('2027-11-01') }), 'January intake');
+  assert.equal(alone(menzies, 'combobox', ['January 2027', 'February 2027']), 'left');
+  assert.equal(alone(menzies, 'combobox', ['January 2027', 'September 2027', 'January 2028']), 'September 2027');
+  // Someone with a year of their degree to go can't join a graduate intake before it, but an internship they can.
+  const third = student((p) => (p.education[0].endDate = '2028-06'));
+  const years = ['September 2027', 'September 2028'];
+  assert.equal(alone(menzies, 'combobox', years, {}, { p: third }), 'September 2028');
+  assert.equal(alone(menzies, 'combobox', years, {}, { p: third, pageTitle: 'Audit Intern' }), 'September 2027');
+  // Onyx, with a posting of another year.
+  const onyx = 'Which cohort are you applying for? (Please check corresponding dates listed on application page)';
+  const terms = ['Spring 2027', 'Summer 2027', 'Autumn 2027', 'Winter 2027'];
+  assert.equal(alone(onyx, 'checkboxes', terms), 'Summer 2027');
+  assert.equal(alone(onyx, 'checkboxes', terms, {}, { pageTitle: 'Summer Internship 2028' }), 'left');
+  // Beltways: whether you are an intern at all isn't said.
+  const beltways = ['Not applicable', 'Spring 2027', 'Summer 2027', 'Fall 2027'];
+  assert.equal(alone('INTERNSHIP COHORT', 'select', beltways), 'Summer 2027');
+  assert.equal(alone('Cohort', 'select', beltways), 'left');
+  assert.equal(alone('Which cohort did you join?', 'select', terms), 'AI');
+  // Base Power: both have begun by 28 June.
+  const base = ['Spring 2027 (January 11th - April 30th, 2027)', 'Summer 2027 (May 10th - August 20th, 2027)'];
+  assert.equal(alone('Work Term Availability', 'checkboxes', base), 'left');
+});
+
+test('An internship’s own dates, in words', () => {
+  const weeks = (n) => student((p) => (p.job.internshipLength = n));
+  // Ashton Fire.
+  const dates = 'What dates are you looking to complete your internship?';
+  assert.equal(alone(dates), 'From 28 June 2027');
+  assert.equal(alone(dates, 'text', null, {}, { p: weeks('10 weeks') }), '28 June 2027 to 3 September 2027');
+  assert.equal(alone(dates, 'text', null, {}, { p: weeks('3 months') }), '28 June 2027 to 27 September 2027');
+  // Astranis: a one-line box that got the AI's paragraph.
+  const end = 'When do you plan on ending your internship?';
+  assert.equal(alone(end, 'text', null, { required: true }), 'left');
+  assert.equal(alone(end, 'text', null, { required: true }, { p: weeks('12 weeks') }), '17 September 2027');
+  // Dedalus Labs.
+  assert.equal(alone('When can you work onsite in San Francisco?'), '28 June 2027');
+  assert.equal(alone('When could you start working in our London office?'), '28 June 2027');
+});
+
+test('No notice is "0" in a box of weeks', () => {
+  const q = 'What is your current notice period in weeks?'; // the Financial Times, whose list has "Immediately available"
+  assert.equal(alone(q), '0');
+  assert.equal(alone(q, 'number'), '0');
+  assert.equal(alone(q, 'combobox', ['Immediately available', '1', '2', '13+']), 'Immediately available');
+  const month = student((p) => (p.job.noticePeriod = '1 month'));
+  assert.equal(alone(q, 'text', null, {}, { p: month }), '4');
+  assert.equal(alone('What is your notice period?', 'text', null, {}, { p: month }), '1 month');
+});

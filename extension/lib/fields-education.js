@@ -1472,6 +1472,8 @@
       !U.isBlank(p.personal && p.personal.nationality)
     )
       return true;
+    // None of their dates fits yours, or it isn't clear that it does: never the AI's "January intake" (Menzies).
+    if (/^job\.(intake|internshipDates)$/.test(type)) return !U.isBlank(p.job && p.job.startDate);
     // Another name you go by, for a box that asks for one; an address the box won't take (SMBC's ".edu").
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
     if (type === 'email.school') return !U.isBlank(p.contact && p.contact.schoolEmail);
@@ -1541,6 +1543,7 @@
    */
   function leftWhy(type, p, ctx) {
     if (type === 'email.school') return 'edu';
+    if (type === 'job.intake') return 'dates';
     if (type === 'name.preferred') return 'legal';
     return /^job\.(authorized|sponsorship)$/.test(type) && P.placesDiffer(p, ctx || {}) ? 'places' : '';
   }

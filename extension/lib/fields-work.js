@@ -144,6 +144,14 @@
     return val(text, { kind: 'notice', weeks, candidates: [String(text).trim(), ...extra] });
   }
 
+  /** The Financial Times' "What is your current notice period in weeks?" in a box: the number of them, 0 for "None". */
+  function noticeIn(v, ctx) {
+    const unit = /\b(?:in|number of|how many) (day|week)s\b/.exec(ctx.question || '')?.[1];
+    if (!unit || v?.weeks == null || CHOICE.includes(ctx.kind)) return v;
+    const n = Math.round(v.weeks * (unit === 'day' ? 7 : 1));
+    return val(String(n), { kind: 'number', number: n });
+  }
+
   /**
    * The countries you have the right to work in (ISO codes): as listed, else your nationality and, when you said
    * you're authorised, the country you live in. Without a nationality it isn't known: then nothing (your answers
@@ -640,6 +648,59 @@
     return val(said, { candidates: [said, `${m[1]} ${unit}${+m[1] === 1 ? '' : 's'}`, `${m[1]}-${unit}`] });
   }
 
+  /** The page is an internship's: its own title, or the question, says so. */
+  const internship = (ctx) =>
+    /\b(intern(ship)?|placement|summer (analyst|associate)|spring week|off cycle)s?\b/.test(
+      `${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`,
+    );
+
+  /**
+   * "Which intake would you be looking to join?" [January intake | September intake] (Menzies), "Which cohort are you
+   * applying for?" [Spring 2027 | Summer 2027 | …] (Onyx): the first one from the date you can start, within half a year of it.
+   * A job that isn't an internship also waits for your degree. Yours where the job's own title is of another year, or the list
+   * says "Not applicable" and nothing says what you applied for (Beltways' "INTERNSHIP COHORT").
+   */
+  function intake(p, ctx) {
+    const start = U.parseDate(p.job.startDate);
+    if (!start?.month || !CHOICE.includes(ctx.kind)) return null;
+    const list = (ctx.options || []).filter((o) => !JTF.matcher.isPlaceholder(U.normalize(o.text)));
+    if (!list.length) return Object.assign(dateVal(p.job.startDate, null, 9), { earliest: true });
+    const month = (d) => d.year * 12 + (d.month || 6) - 1;
+    const intern = internship(ctx);
+    if (!intern && list.some((o) => /^(not applicable|n a|none)$/.test(U.normalize(o.text)))) return null;
+    const ends = (p.education || []).map((e) => U.parseDate(e.endDate)).filter(Boolean);
+    const from = Math.max(month(start), ...(intern ? [] : ends.map(month)));
+    const spans = list.map((o) => {
+      const t = U.normalize(o.text);
+      const span = JTF.matcher.optionSpan(o.text);
+      if (span || /\d/.test(t)) return { o, span };
+      // A month and no year: the next one there is.
+      const named = JTF.matcher.optionSpan(`${t.replace(/\b(intake|cohort|start|starters?|term)\b/g, '').trim()} 2000`);
+      if (!named) return { o };
+      const late = Math.ceil((from - named[1]) / 12) * 12;
+      return { o, span: [named[0] + late, named[1] + late] };
+    });
+    const said = (U.normalize(ctx.pageTitle || '').match(/\b20\d\d\b/g) || []).map(Number);
+    if (said.length && !said.includes(Math.floor(from / 12))) return null;
+    const open = spans
+      .filter(({ span }) => span && span[1] >= from && span[0] <= from + 6)
+      // One that has begun by a day it names ("Summer 2027 (May 10th - August 20th, 2027)") is too early.
+      .filter(({ span }) => !span.day || span[0] > from || (span[0] === from && span.day >= (start.day || 1)))
+      .sort((a, b) => Math.max(a.span[0], from) - Math.max(b.span[0], from) || a.span[1] - b.span[1]);
+    return open.length ? val(open[0].o.text) : null;
+  }
+
+  /** "12 weeks" from the day you can start, as a date; null without both. */
+  function internshipEnd(p, ctx) {
+    const start = U.parseDate(p.job.startDate);
+    const m = U.normalize(p.job.internshipLength).match(/^(\d+) ?(week|month|year)s?$/);
+    if (!start?.day || !m) return null;
+    const last = new Date(Date.UTC(start.year, start.month - 1, start.day - (m[2] === 'week' ? 3 : 1)));
+    if (m[2] === 'week') last.setUTCDate(last.getUTCDate() + 7 * m[1]);
+    else last.setUTCMonth(last.getUTCMonth() + m[1] * (m[2] === 'year' ? 12 : 1));
+    return dateVal(last.toISOString().slice(0, 10), ctx.part);
+  }
+
   // OCU's "Do you have a valid UK driving licence or do you plan on obtaining one before you start?", Curtins' "…or are
   // you working towards obtaining one?" [Yes | Currently learning | No].
   const LEARNER = /\b(learning|learner|provisional|working towards|taking lessons)\b/;
@@ -935,6 +996,19 @@
       path: 'job.internshipLength',
       get: internshipLength,
     },
+    'job.intake': { label: 'Intake or cohort', path: 'job.startDate', get: intake },
+    'job.internshipEnd': { label: 'Internship end date', path: 'job.internshipLength', get: internshipEnd },
+    // Ashton Fire's "What dates are you looking to complete your internship?": from the day you can start, to the end of
+    // your length of one when you gave it.
+    'job.internshipDates': {
+      label: 'Internship dates',
+      path: 'job.startDate',
+      get(p, ctx) {
+        const words = (v) => v?.date?.month && `${v.date.day || ''} ${U.monthName(v.date.month)} ${v.date.year}`.trim();
+        const [from, to] = [dateVal(p.job.startDate), internshipEnd(p, {})].map(words);
+        return from ? val(to ? `${from} to ${to}` : `From ${from}`) : null;
+      },
+    },
     'job.drivingLicence': { label: 'Driving licence', path: 'job.drivingLicence', get: drivingLicence },
     'job.adjustments': simple('Adjustments needed in the recruitment process', 'job.adjustments'),
     'job.relocate': { label: 'Willing to relocate', path: 'job.relocate', get: relocation },
@@ -975,7 +1049,7 @@
           ctx.question || '',
         ) &&
           dateVal(p.job.startDate, ctx.part)) ||
-        noticeVal(p.job.noticePeriod),
+        noticeIn(noticeVal(p.job.noticePeriod), ctx),
     },
     'job.nonCompete': {
       label: 'Non-compete / notice period',
