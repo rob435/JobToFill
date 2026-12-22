@@ -636,7 +636,7 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
     assert.equal(now.choice, 'claude-sonnet-5-6');
     assert.match(now.note, /Recommended/);
     assert.deepEqual([now.fast.shown, now.fast.enabled], [true, false], 'Sonnet has no fast mode');
-    assert.match(now.fast.note, /Only Claude Opus 5\.5 and Claude Fable 5\.2 have a fast mode/);
+    assert.match(now.fast.note, /Of the current Claude models, only Fable 5\.2 has a fast mode/);
     await type('ai-model-choice', 'claude-opus-5-6');
     now = await read();
     assert.match(now.note, /Anthropic keeps what it’s sent for 30 days/);

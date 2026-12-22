@@ -892,7 +892,7 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
           el('small', {
             className: 'muted',
             textContent:
-              'Uses your API key above. When it’s off, the popup still offers “Answer them with AI” for one page.',
+              'Uses your API key above. When it’s off, the shortcut and right-click fill without the AI; the popup’s buttons still answer with it.',
           }),
         ),
       ),

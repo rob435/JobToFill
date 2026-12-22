@@ -123,8 +123,8 @@
 
   class AIError extends Error {
     /**
-     * code: 'setup', 'key', 'workspace', 'credit', 'model', 'rate', 'overloaded', 'timeout', 'network', 'json' or
-     * 'refusal'.
+     * code: 'setup', 'key', 'workspace', 'credit', 'model', 'rate', 'overloaded', 'timeout', 'network', 'access',
+     * 'json' or 'refusal'.
      */
     constructor(message, { status, retry, code, detail, url } = {}) {
       super(message);
@@ -595,8 +595,17 @@
     );
   }
 
-  /** A request that never got through: offline, or something on the way to the provider's address blocking it. */
-  function unreachable(c, err) {
+  /**
+   * May this browser's JobToFill reach other sites at all? Firefox leaves it to the person (Allow in the popup), and a
+   * request to a provider whose own server doesn't let a browser in then fails like a lost connection.
+   */
+  async function sitesAllowed() {
+    const permissions = root.JTF.api?.permissions;
+    return !permissions || (await permissions.contains({ origins: ['<all_urls>'] }).catch(() => true));
+  }
+
+  /** A request that never got through: offline, not allowed out, or something on the way to the provider blocking it. */
+  async function unreachable(c, err) {
     const offline = root.navigator && root.navigator.onLine === false;
     let host = c.base;
     try {
@@ -604,6 +613,11 @@
     } catch (e) {
       /* as typed */
     }
+    if (!offline && !(await sitesAllowed()))
+      return new AIError(
+        `JobToFill can’t reach ${c.label}: your browser hasn’t allowed it on websites yet. Press Allow at the top of the JobToFill popup or of Settings, then try again.`,
+        { code: 'access' },
+      );
     return new AIError(
       offline
         ? 'You’re offline. Connect to the internet, then try again.'
@@ -1081,7 +1095,7 @@
         return await work();
       } catch (err) {
         if (controller.signal.aborted) throw controller.signal.reason;
-        throw err instanceof AIError ? err : otherwise(err);
+        throw err instanceof AIError ? err : await otherwise(err);
       }
     };
     try {
@@ -1395,13 +1409,13 @@
   }
 
   // Problems another provider doesn't share: out of credit, rate-limited, down, unreachable, too slow.
-  const PROVIDER_TROUBLE = new Set(['credit', 'rate', 'overloaded', 'network', 'timeout']);
+  const PROVIDER_TROUBLE = new Set(['credit', 'rate', 'overloaded', 'network', 'access', 'timeout']);
 
   /**
    * One chat completion (its messages and options: see the top of this file). Returns { text, json, usage, model },
    * usage { prompt_tokens, completion_tokens, cached_tokens, thinking_tokens, cost } as far as the provider says. When
    * the provider has trouble of its own and `config.fallback` names another provider with a key, that one answers
-   * instead, and the result says so in `fallback: { from, to, reason }`, as it does when another model stood in.
+   * instead, and the result says so in `fallback: { from, to, reason, url }`, as it does when another model stood in.
    */
   async function chat(config, options) {
     try {
@@ -1417,7 +1431,10 @@
           err.message += ` ${resolve(backup).label}, which stands in for it, couldn’t either: ${second.message}`;
         throw second instanceof AIError ? err : second;
       });
-      return { ...r, fallback: { from: resolve(config).label, to: resolve(backup).label, reason: err.message } };
+      return {
+        ...r,
+        fallback: { from: resolve(config).label, to: resolve(backup).label, reason: err.message, url: err.url },
+      };
     }
   }
 
@@ -1613,7 +1630,7 @@
         credentials: 'omit',
       });
     } catch (err) {
-      throw unreachable(c, err);
+      throw await unreachable(c, err);
     }
     if (!res.ok) throw explain(res.status, await res.text().catch(() => ''), c);
     const data = await res.json();

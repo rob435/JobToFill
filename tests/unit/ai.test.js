@@ -1226,6 +1226,7 @@ test('ai: another provider stands in when one is out of credit or down, not when
   assert.equal(fetch.seen[1].body.reasoning, undefined, 'OpenRouter’s reasoning setting stays with OpenRouter');
   assert.deepEqual([r.fallback.from, r.fallback.to], ['OpenRouter', 'DeepSeek']);
   assert.match(r.fallback.reason, /out of credit/);
+  assert.equal(r.fallback.url, 'https://openrouter.ai/settings/credits', 'where to put that right, while it stands in');
 
   // Down after its retries.
   fetch = scripted([...[1, 2, 3].map(() => ({ status: 503, body: {} })), reply('ok')]);
@@ -1252,6 +1253,55 @@ test('ai: another provider stands in when one is out of credit or down, not when
 });
 
 /* ------------------------------------------------------------ keys and the settings page */
+
+test('ai: a request that never got through says why: offline, not allowed out, or something in the way', async (t) => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const online = (onLine) => Object.defineProperty(globalThis, 'navigator', { value: { onLine }, configurable: true });
+  const allowed = (yes) => (globalThis.chrome.permissions = { contains: async () => yes });
+  t.after(() => {
+    delete globalThis.chrome.permissions;
+    if (had) Object.defineProperty(globalThis, 'navigator', had);
+  });
+  const failed = async () => {
+    const fetch = async () => {
+      throw new TypeError('NetworkError when attempting to fetch resource.');
+    };
+    const config = { provider: 'deepseek', apiKey: 'sk-1' };
+    const err = await ai.chat(config, { messages: [{ role: 'user', content: 'Hi' }], fetch, retries: 0 }).then(
+      () => assert.fail('it can’t have worked'),
+      (e) => e,
+    );
+    return [err.code, err.message];
+  };
+  online(true);
+  allowed(true);
+  let [code, message] = await failed();
+  assert.equal(code, 'network');
+  assert.match(message, /^Couldn’t reach DeepSeek .* isn’t blocking api\.deepseek\.com\.$/);
+  // Firefox, before "Allow JobToFill on websites": DeepSeek's server lets no other site's page in.
+  allowed(false);
+  [code, message] = await failed();
+  assert.equal(code, 'access');
+  assert.match(message, /your browser hasn’t allowed it on websites yet\. Press Allow/);
+  online(false);
+  [code, message] = await failed();
+  assert.deepEqual([code, message], ['network', 'You’re offline. Connect to the internet, then try again.']);
+});
+
+test('ai: the page an error points to has a plain name for its link', () => {
+  const { anthropic, openrouter, deepseek } = ai.PROVIDERS;
+  const names = [
+    [anthropic.creditUrl, 'Add credit'],
+    [deepseek.creditUrl, 'Add credit'],
+    [anthropic.keyUrl, 'Open your API keys'],
+    [openrouter.limitUrl, 'Open your API keys'],
+    [anthropic.limitUrl, 'Change the spending limit'],
+    [ai.WORKSPACES_URL, 'Find the workspace’s ID'],
+    ['https://platform.claude.com/data-controls/retention', 'Turn on data retention'],
+    ['https://ai.example/help', 'Open ai.example'],
+  ];
+  for (const [url, name] of names) assert.equal(ai.linkName(url), name, url);
+});
 
 test('ai: a key is taken as it was pasted, and one in the wrong box is recognised', () => {
   for (const pasted of [

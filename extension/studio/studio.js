@@ -83,6 +83,17 @@ async function chat(messages, options = {}) {
   return counted(r);
 }
 
+/**
+ * The profile, settings and AI key as they are now: what stopped a letter (a key, a name, credit on another provider) is
+ * put right in Settings, in another tab, before "Try again" is pressed here.
+ */
+async function freshen() {
+  const { all, settings } = await store.getActive();
+  state.settings = settings;
+  state.profile = all.profiles[state.profile.id] || state.profile;
+  state.config = await store.aiConfig();
+}
+
 /** Runs a call to the AI with what it's doing now shown under the steps (the letter's and the CV's as one line). */
 function watched(call) {
   if (state.watching?.config !== state.config) {
@@ -113,7 +124,7 @@ function counted(r) {
   if (state.tokens) parts.push(`${state.tokens.toLocaleString()} tokens`);
   if (state.fast) parts.push('fast mode');
   if (state.fallback) parts.push(`${state.fallback.to} stood in: ${state.fallback.reason}`);
-  $('#cost').textContent = parts.join(' · ');
+  tell($('#cost'), parts.join(' · '), { url: state.fallback?.url });
   return r;
 }
 
@@ -171,12 +182,12 @@ const SECTIONS = [
   ['Experience', 'experience'],
 ];
 
-/** The section of the first "Settings › …" a message names, or 'letters' for a problem with the AI key. */
-function sectionIn(message) {
+/** The section of the first "Settings › …" a message names, or 'letters' for a problem with the AI's key or model. */
+function sectionIn(message, code) {
   const named = (message.match(/Settings › ([^.,:;)]+)/) || [])[1];
   const hit = named && SECTIONS.find(([start]) => named.startsWith(start));
   if (hit) return hit[1];
-  return /api key|credit|model/i.test(message) ? 'letters' : null;
+  return /^(setup|key|workspace|credit|model)$/.test(code || '') ? 'letters' : null;
 }
 
 const openSettings = (section) =>
@@ -188,11 +199,11 @@ function fail(err, stepId) {
   const box = $('#error');
   const message = String((err && err.message) || err);
   box.hidden = false;
-  box.textContent = message;
+  tell(box, message, { url: err && err.url });
   $('#retry').hidden = false;
   $('#stop').hidden = true;
   // What the message asks for is a click away.
-  const section = sectionIn(message);
+  const section = sectionIn(message, err && err.code);
   $('#error-settings').hidden = !section;
   $('#error-settings').onclick = () => openSettings(section);
 }
@@ -1000,6 +1011,7 @@ async function tailorCv() {
   const signal = state.cvController.signal;
   const analysis = state.analysis;
   try {
+    await freshen();
     const built = await buildTailoredCv({ instructions: $('#instructions').value, signal });
     if (signal.aborted || analysis !== state.analysis) return;
     showTailoredCv(built);
@@ -1007,7 +1019,7 @@ async function tailorCv() {
     if (state.result) await saveEntry(cvExtra());
   } catch (err) {
     if (err.name !== 'AbortError') {
-      $('#cv-error').textContent = err.message;
+      tell($('#cv-error'), err.message, { url: err.url });
       $('#cv-error').hidden = false;
     }
   } finally {
@@ -1162,10 +1174,12 @@ async function run(from = 'job', again = false) {
   const ORDER = ['job', 'cv', 'analyse', 'write'];
   const at = (id) => ORDER.indexOf(id) >= ORDER.indexOf(from);
   try {
+    await freshen();
     if (at('job')) {
       current = 'job';
       step('job', 'active');
       const found = await findJob({ again });
+      if (!found.posting && navigator.onLine === false) throw new Error(OFFLINE);
       renderJob();
       if (!found.posting || found.verdict === 'different') {
         step('job', 'warn', found.posting ? 'that page looks like a different job' : 'not found');
@@ -1314,6 +1328,8 @@ function phase(id, message) {
   return quickStatus(message);
 }
 
+const OFFLINE = 'You’re offline, so the job’s page can’t be read. Connect to the internet, then try again.';
+
 /** Quick apply can't go on without the job: said before anything is written, with what the person can do. */
 const noJob = (message) => Object.assign(new Error(message), { paste: true });
 
@@ -1336,6 +1352,7 @@ async function quickJob(desk) {
     return state.job;
   }
   const job = await findJob();
+  if (!job.posting && navigator.onLine === false) throw new Error(OFFLINE);
   const page = job.posting && job.verdict !== 'different';
   if (!page) throw noJob('it couldn’t find this job’s description, so it wrote nothing rather than guess at the job');
   if (!job.fits)
@@ -1545,6 +1562,7 @@ async function quickApply() {
       ...(wants.letter ? { letter: letterOut.err ? 'failed' : 'ready' } : {}),
       ...(wants.cv ? { cv: made ? 'ready' : noCv ? 'none' : 'failed' } : {}),
       reason,
+      fixUrl: (errors.length && errors[0].url) || '',
     });
     const about = jobDoubt(job);
     const failure = reason && `${letterOut && letterOut.err ? 'No cover letter' : 'CV not tailored'}: ${reason}`;
@@ -1593,6 +1611,7 @@ async function quickApply() {
       message,
       usual: !!err.usual,
       paste: !!err.paste,
+      url: err.url || '',
     }).catch(() => {});
     fail(err, current);
   }
@@ -1680,12 +1699,19 @@ async function boot() {
     const button = $('#job-web');
     button.disabled = true;
     button.textContent = 'Searching the web…';
+    const failed = $('#job-web-error');
+    failed.hidden = true;
+    // Stopped before, it is asked for again: the letter's own controller would stop the search at once.
+    if (state.controller?.signal.aborted) state.controller = new AbortController();
     const before = !!(state.job && state.job.posting && state.job.verdict !== 'different');
     try {
+      await freshen();
       await searchOnline(state.job);
     } catch (err) {
       state.job.tried.push({ url: 'web search', outcome: `failed: ${err.message}` });
-      state.job.searched = true;
+      failed.hidden = false;
+      tell(failed, err.message, { url: err.url });
+      return renderJob();
     } finally {
       button.disabled = false;
       button.textContent = 'Search the web for it';

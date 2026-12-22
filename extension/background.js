@@ -2223,9 +2223,17 @@ async function answerWithAi(tabId, pending, opts = {}) {
     if (run.toast && current()) await showToast(tabId, aiSummaryText(run), { undo: total.filled > 0 });
     return runView(run);
   } catch (err) {
-    const error = err && err.name === 'AbortError' ? 'Stopped.' : String((err && err.message) || err);
-    report({ status: 'error', stage: 'done', error });
-    if (run.toast && current() && error !== 'Stopped.') await showToast(tabId, aiSummaryText(run));
+    const stopped = !!err && err.name === 'AbortError';
+    const error = stopped ? 'Stopped.' : String((err && err.message) || err);
+    // With where it's put right (the provider's own page), and the kind of trouble it was.
+    report({
+      status: 'error',
+      stage: 'done',
+      error,
+      code: stopped ? 'stopped' : err?.code || '',
+      url: err?.url || '',
+    });
+    if (run.toast && current() && !stopped) await showToast(tabId, aiSummaryText(run));
     return runView(run);
   } finally {
     clearInterval(beat);
@@ -2648,10 +2656,16 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note 
  * employer asks for applicants' own words, so there is nothing to wait for: your usual CV and letter go in, and that
  * is said.
  */
-async function quickFail(tabId, runId, reason, { usual = false, paste = false } = {}) {
+async function quickFail(tabId, runId, reason, { usual = false, paste = false, url = '' } = {}) {
   const old = await store.getQuickStatus(tabId);
   if (!old || (runId && old.id !== runId)) return { attached: false };
-  const desk = await store.patchQuickStatus(tabId, old.id, { ...desks.failed(old, reason), usual, noJob: paste });
+  const desk = await store.patchQuickStatus(tabId, old.id, {
+    ...desks.failed(old, reason),
+    usual,
+    noJob: paste,
+    // (The record's own `url` is the application's page.)
+    fixUrl: url,
+  });
   const first = await quickFirstOf(desk);
   const tab = await deskTab(desk);
   // (Apply for me, going through the application, says it on the step that has the uploads.)
@@ -2755,6 +2769,8 @@ async function deskView(tabId) {
     desk: { state: desk.state, message: desk.message, only: desk.only, at: desk.at, found: desk.found || null },
     text: card ? card.text : desk.state === 'queued' ? desks.heldNote(desk).text : '',
     actions: card ? cardActions(card.actions) : [],
+    // Where what stopped it is put right: the AI provider's page for adding credit, say.
+    url: card ? desk.fixUrl || '' : '',
   };
 }
 
