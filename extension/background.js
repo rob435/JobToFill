@@ -175,12 +175,65 @@ function goneFrames(err, frameIds) {
   return frameIds.filter((id) => id !== 0 && named.includes(String(id)));
 }
 
+/** The frames of a tab that a script can run in, each with when the page in it started. null when none can say. */
+const framesNow = (tabId) =>
+  Promise.race([
+    api.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      injectImmediately: true,
+      func: () => performance.timeOrigin,
+    }),
+    sleep(2000).then(() => null),
+  ]).then(
+    (found) => found && new Map(found.map((r) => [r.frameId, r.result])),
+    () => null,
+  );
+
+/**
+ * execute() for Firefox, which never answers for a frame that goes away while a script runs in it (an advert changed for
+ * the next one, a CAPTCHA done with), nor then for any other frame in the call: a fill would never end. So each frame is
+ * asked on its own, and one that no longer holds the page it was asked about, looked at twice, answers { frameId }.
+ */
+async function executeApart(tabId, frameIds, details) {
+  const began = (await framesNow(tabId)) || new Map();
+  const ids = frameIds || [...new Set([0, ...began.keys()])];
+  const waiting = new Map(); // child frame -> { missed, gone() }
+  const ask = async (frameId) => {
+    try {
+      return await api.scripting.executeScript({ ...details, target: { tabId, frameIds: [frameId] } });
+    } catch (err) {
+      if (goneFrames(err, [frameId]).length) return [{ frameId }];
+      if (frameIds || !frameId) throw err;
+      return [{ frameId, error: err }];
+    }
+  };
+  const calls = ids.map((frameId) => {
+    if (!frameId || !began.has(frameId)) return ask(frameId);
+    const left = new Promise((resolve) => waiting.set(frameId, { missed: 0, gone: () => resolve([{ frameId }]) }));
+    return Promise.race([ask(frameId).finally(() => waiting.delete(frameId)), left]);
+  });
+  const watch = async () => {
+    for (let wait = 250; waiting.size; wait = Math.min(1000, wait * 1.5)) {
+      await sleep(wait);
+      const now = waiting.size ? await framesNow(tabId) : null;
+      if (!now) continue;
+      for (const [frameId, one] of waiting) {
+        one.missed = now.get(frameId) === began.get(frameId) ? 0 : one.missed + 1;
+        if (one.missed > 1 && waiting.delete(frameId)) one.gone();
+      }
+    }
+  };
+  watch();
+  return (await Promise.all(calls)).flat();
+}
+
 /**
  * Run a script injection in every frame of a tab (or the given frames). A frame that has gone away since it was seen (an
- * ad's, a CAPTCHA's, an upload's) answers { frameId } and no result: the page is still there. Firefox rejects the whole call when any frame
- * is off-limits, so fall back to the top frame in that case.
+ * ad's, a CAPTCHA's, an upload's) answers { frameId } and no result: the page is still there.
  */
 async function execute(tabId, frameIds, details) {
+  if (util.isFirefox() && !(frameIds && frameIds.every((id) => id === 0)))
+    return executeApart(tabId, frameIds, details);
   if (frameIds)
     try {
       return await api.scripting.executeScript({ ...details, target: { tabId, frameIds } });
@@ -6405,6 +6458,7 @@ api.runtime.onStartup.addListener(async () => {
 
 // For debugging from the background console, and for the end-to-end tests.
 globalThis.JTFBackground = {
+  execute,
   aiRuns,
   openPanel,
   fillTab,

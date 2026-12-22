@@ -60,7 +60,20 @@ for (const trigger of document.querySelectorAll('[start-opened] .form-select')) 
       box.placeholder = 'Search';
       menu.append(box);
       box.focus();
-      box.oninput = () => draw(/44|United Kingdom/i.test(box.value) ? ['United Kingdom +44'] : []);
+      // The live one keeps its rows for half a second, says "No results", and only then has its server's answer.
+      const lag = new URLSearchParams(location.search).get('lag');
+      const found = () => /44|United Kingdom/i.test(box.value) ? ['United Kingdom +44'] : [];
+      let asked = 0;
+      box.oninput = () => {
+        if (!lag) return draw(found());
+        clearTimeout(asked);
+        asked = setTimeout(() => {
+          draw([]);
+          list.textContent = 'No results';
+          const rows = found();
+          setTimeout(() => { list.textContent = ''; draw(rows); }, +lag);
+        }, 500);
+      };
     }
     menu.append(list);
     draw(dial ? ['Afghanistan +93','Albania +355'] : ['Social media','LinkedIn','Other']);

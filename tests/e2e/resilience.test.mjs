@@ -95,6 +95,36 @@ test('a frame that goes away is said to be gone, and the run carries on with the
   }
 });
 
+test('frames that come and go while they are read never keep a call waiting for good', async (t) => {
+  // Adverts taking turns: Firefox sometimes never answers for a frame that goes while a script runs in it, so that a
+  // fill never ended. One time in three here, so it is asked often.
+  const page = await form(t);
+  await page.evaluate(() =>
+    setInterval(() => {
+      document.querySelector('iframe')?.remove();
+      document.body.appendChild(document.createElement('iframe')).srcdoc = '<label>Search <input name="q"></label>';
+    }, 30),
+  );
+  const answered = await h.bg(
+    async (id) => {
+      const slow = async () => {
+        await new Promise((done) => setTimeout(done, 60));
+        return location.href;
+      };
+      const ask = () => globalThis.JTFBackground.execute(id, null, { func: slow });
+      const said = [];
+      for (let i = 0; i < 12; i++) {
+        const got = await Promise.race([ask(), new Promise((done) => setTimeout(() => done(null), 6000))]);
+        said.push(!!got && got.some((r) => r.frameId === 0 && r.result));
+        if (!got) break;
+      }
+      return said;
+    },
+    await h.tabId(page),
+  );
+  assert.deepEqual(answered, Array(12).fill(true));
+});
+
 test('a question that has its answer isn’t asked again box by box: Lever’s “Custom” beside your pronouns', async (t) => {
   // jobs.lever.co (Woven by Toyota): ticking "Custom" unticks the pronouns already given.
   const pronoun = (v) =>

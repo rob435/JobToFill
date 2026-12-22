@@ -1412,6 +1412,13 @@
       .map((o) => o.textContent)
       .join('|');
 
+  // A list whose rows outlive a search by this much asks its site for the answer, whatever it says meanwhile: Sesame's
+  // dialling codes keep "Afghanistan +93" for half a second, say "No results", then list "United Kingdom +44" 0.5 s later.
+  const ASKS_SITE = 200;
+  // How long such lists are given in all, each, for searches that come to nothing. Rows give the time back.
+  const PATIENCE = 4000;
+  const patience = new WeakMap();
+
   /**
    * MutationObserver-backed option waiter: confirms immediately after 1 rAF (~16ms) once options are present with no
    * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading. A search
@@ -1474,6 +1481,7 @@
     let elapsed = 0;
     let broughtOut = false;
     const answers = staleList !== undefined && isPrompt(el);
+    let emptied = -1; // when the rows from before the search went, or -1
     const staleRow = answers ? currentOptions(el)[0] : null;
     try {
       while (true) {
@@ -1487,10 +1495,15 @@
         // If an open menu still holds its pre-query options, give debounced remote searches (e.g. iCIMS 500ms keyup)
         // up to 900ms before bailing, while keeping 350ms fast-bail for empty/unopened lists.
         const awaitingDebounce = previous != null && opts.length > 0 && !fresh;
+        if (emptied < 0 && previous && !opts.length) emptied = elapsed;
+        const asks = !answers && previous != null && !opts.length && (emptied >= ASKS_SITE || patience.has(el));
+        if (asks && !patience.has(el)) patience.set(el, PATIENCE);
+        const slow = asks && listboxFor(el) ? Math.max(0, emptied) + patience.get(el) : 0;
+        const most = timeout >= SEARCH_WAIT ? Math.max(timeout, slow) : timeout;
         const noSpinnerBail = answers
           ? PROMPT_WAIT
-          : Math.min(timeout, Math.max(awaitingDebounce ? 900 : 350, minNoSpinnerWait || 0));
-        const loadingBail = answers ? PROMPT_WAIT : Math.max(timeout, 900);
+          : Math.min(most, Math.max(awaitingDebounce ? 900 : 350, minNoSpinnerWait || 0, slow));
+        const loadingBail = answers ? PROMPT_WAIT : Math.max(most, 900);
         const loadingCap = answers ? PROMPT_BUSY_WAIT : Math.max(timeout * 2, 1400);
 
         // Options present, fresh, and no spinner: confirm after 1 rAF (~16ms).
@@ -1498,7 +1511,10 @@
           await nextFrame();
           if (done && done()) return [];
           const again = currentOptions(el);
-          if (again.length && optionsKey(again) === key && !isLoading(el)) return again;
+          if (again.length && optionsKey(again) === key && !isLoading(el)) {
+            if (patience.has(el)) patience.set(el, PATIENCE);
+            return again;
+          }
           if (Date.now() - start >= loadingCap * BUSY_PAGE) return [];
           continue;
         }
@@ -1517,7 +1533,10 @@
           // "No options" once "Loading…" is gone: the server's answer (Greenhouse's schools). No use waiting for more.
           return opts;
 
-        if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) return opts;
+        if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) {
+          if (asks) patience.set(el, Math.max(0, patience.get(el) - elapsed));
+          return opts;
+        }
         if (elapsed >= (loading ? loadingCap : loadingBail)) return opts;
 
         const targetWait = loading ? loadingCap : sawLoading ? loadingBail : noSpinnerBail;

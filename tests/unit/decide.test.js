@@ -267,6 +267,21 @@ test('forAi: a list the rules misread goes without their guess; a dropdown’s o
   );
   assert.deepEqual(decide.forAi(asked, county, p, ctx, null, null, null, 'nomatch'), { guess: null });
   assert.equal(decide.forAi(asked, county, p, ctx, null, null, null, 'missing'), null);
+  // One that does list countries, or their codes, was read right: yours is further down, and nobody else picks one.
+  const codes = desc(
+    { question: 'Prefix' },
+    { kind: 'combo', options: opts('Afghanistan +93', 'Åland Islands +358', 'Albania +355', 'Algeria +213') },
+  );
+  const code = { type: 'phone.countryCode', score: 0.9, source: 'rule' };
+  assert.equal(decide.forAi(codes, code, p, ctx, null, null, null, 'nomatch'), null);
+  const bare = desc({ question: 'Prefix' }, { kind: 'combo', options: opts('+93', '+358', '+355') });
+  assert.equal(decide.forAi(bare, code, p, ctx, null, null, null, 'nomatch'), null);
+  const named = desc({ question: 'Country' }, { kind: 'combo', options: opts('Afghanistan', 'Albania', 'Algeria') });
+  const country = { type: 'address.country', score: 0.9, source: 'rule' };
+  assert.equal(decide.forAi(named, country, p, ctx, null, null, null, 'nomatch'), null);
+  const rest = desc({ question: 'Country' }, { kind: 'combo', options: opts('Spain', 'Italy', 'Rest of the world') });
+  assert.deepEqual(decide.forAi(rest, country, p, ctx, null, null, null, 'nomatch'), { guess: null });
+  assert.deepEqual(decide.forAi(asked, code, p, ctx, null, null, null, 'nomatch'), { guess: null });
   // Never a diversity question or an acknowledgement, whatever its options.
   assert.equal(
     decide.forAi(asked, { type: 'eeo.gender', score: 1, source: 'rule' }, p, ctx, null, null, null, 'nomatch'),

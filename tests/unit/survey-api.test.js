@@ -91,7 +91,7 @@ test('survey: a blank need not be eligible for a draft, and a human-only prompt 
 test('survey: draft choices exclude disabled options and only include safe guesses from the rules', async () => {
   const questions = [
     desc('How did you hear about us?', { kind: 'select', options: opts('LinkedIn', 'Indeed') }),
-    desc('Country of residence', { kind: 'select', options: opts('Spain', 'Italy') }),
+    desc('Country of residence', { kind: 'select', options: opts('Spain', 'Italy', 'Rest of the world') }),
     desc(
       { question: 'Which desk interests you most?', preamble: 'Pick one or more.' },
       {

@@ -262,6 +262,20 @@
   // Contact details read into a question that isn't one: what a list none of whose options fits them hands back to
   // the AI as a question nobody recognised. Never a diversity question, a consent, an upload or a secret.
   const MISREAD = /^(name\.|address\.|phone|links\.)/;
+  const COUNTRY_LIST = /^(phone\.countryCode|address\.country)$/;
+
+  /**
+   * Is a list one of countries, as the rules took it, though yours isn't among the options read (Sesame's dialling codes
+   * open on the first 20, "Afghanistan +93" to "Bahrain +973")? Then nothing was misread, and nobody else may pick one,
+   * unless the list has a choice for the rest ("Spain", "Italy", "Rest of the world").
+   */
+  function listsCountries(options, type) {
+    if (!COUNTRY_LIST.test(type) || options.some((o) => /\b(other|rest of|elsewhere|outside|none|not)\b/i.test(o.text)))
+      return false;
+    const named = (t) =>
+      !!JTF.geo.findCountry(t.replace(/[\s(+-]*\d[\d\s-]*\)?\s*$/, '')) || /^\W*\+?\d[\d\s-]*$/.test(t);
+    return options.filter((o) => named(o.text)).length * 2 > options.length;
+  }
 
   /** What a field's value is worked out from: the plan's entry and part, the question, the page's help, the options. */
   function contextOf(desc, r, context, extra) {
@@ -715,7 +729,13 @@
       // A list the rules took for a contact detail, none of whose options is it (Lloyds' "Do you have four or more
       // County Court Judgements…?" read as a county, over Yes and No): they misread it, and it is the AI's as a
       // question nobody recognised, without their guess.
-      if (tried === 'nomatch' && MISREAD.test(r.type) && (desc.options || []).length) return { guess: null };
+      if (
+        tried === 'nomatch' &&
+        MISREAD.test(r.type) &&
+        (desc.options || []).length &&
+        !listsCountries(desc.options, r.type)
+      )
+        return { guess: null };
       // So too a school read only from what stands around the question (MNI's "…win new institutional clients. Which
       // pathway do you feel best aligns with your skillset?"), over a list that names none.
       if (tried === 'nomatch' && r.score < 0.6 && M().listsNone(desc.options, r.type))
