@@ -18,6 +18,10 @@
      * clicked "Apply" on is often the only way back to the posting, and this works without the history
      * permission. Only pages that look job related are kept, at most a dozen for a few hours, in session
      * storage: in memory only, gone when the browser closes, never sent anywhere.
+     *
+     * Each says where the tab went from there, so that a page reached straight from an application is told from one
+     * reached by way of somewhere else: `next`, the site that followed it, sign-in pages aside; `opened`, that a link on
+     * it opened this tab.
      */
     const TRAIL_MAX = 12;
     const TRAIL_AGE = 3 * 3600e3;
@@ -82,10 +86,16 @@
       const url = application.pageUrl(tab.url);
       const at = Date.now();
       const title = withTitle && tab.title && tab.title !== tab.url ? String(tab.title).slice(0, 200) : '';
+      const host = new URL(url).hostname;
+      if (!application.signInHost(host))
+        editTrail(tab.id, ([last, ...rest]) =>
+          last && !last.next && new URL(last.url).hostname !== host ? [{ ...last, next: host }, ...rest] : null,
+        );
       if (!JOBBY.test(url) && !JOBBY.test(title)) return;
       editTrail(tab.id, (list) => {
         const old = list.find((t) => t.url === url);
-        if (old && old.title === (title || old.title) && Date.now() - old.at < 60e3 && list[0] === old) return null;
+        const same = old && list[0] === old && !old.next && old.title === (title || old.title);
+        if (same && Date.now() - old.at < 60e3) return null;
         const entry = { url, title: title || (old && old.title) || '', at };
         return [entry, ...list.filter((t) => t.url !== url)];
       });
@@ -109,8 +119,11 @@
         if (opener == null || opener === tab.id) return null;
         const openers = [opener, ...(await readOpeners(opener))].slice(0, 5);
         await trailArea().set({ [openersKey(tab.id)]: openers });
-        const from = await readTrail(opener);
-        return from.length ? [...list, ...from.filter((t) => !list.some((x) => x.url === t.url))] : null;
+        const from = (await readTrail(opener)).filter((t) => !list.some((x) => x.url === t.url));
+        const shown = application.pageUrl((await api.tabs.get(opener).catch(() => ({}))).url);
+        // (The page the link was on, unless that one is no job's: Trackr's list, a search.)
+        if (from.length && !list.length) from[0] = { ...from[0], next: '', opened: from[0].url === shown };
+        return from.length ? [...list, ...from] : null;
       });
     });
     api.tabs.onRemoved.addListener((tabId) => {

@@ -70,10 +70,18 @@ test('desk: a fill that met those boxes says what they wait for', () => {
     /next in the queue \(JobToFill writes for 3 applications at a time\)/,
   );
   assert.match(desk.heldNote({ state: 'queued', only: 'cv' }).text, /^Your tailored CV is next in the queue/);
-  const unsure = desk.heldNote({ state: 'done', posting: { title: 'Analyst', company: 'Acme' } }, true);
+  const unsure = desk.heldNote({ state: 'done', startedAt: 1, posting: { title: 'Analyst', company: 'Acme' } }, true);
   assert.match(unsure.text, /tailored your CV for “Analyst at Acme” in this tab/);
   assert.deepEqual(unsure.actions, ['here', 'usual']);
-  for (const id of [...unsure.actions, 'retry', 'tailor', 'paste']) assert.ok(desk.ACTIONS[id]);
+  // A letter alone, used in this tab: the CV's box is none of its business.
+  const letter = { id: 'l', letter: {}, text: 'Dear…', posting: { title: 'Analyst', company: 'Acme' } };
+  const alone = desk.heldNote(letter, true);
+  assert.match(alone.text, /wrote a cover letter for “Analyst at Acme”.*The cover letter’s box is left for you/);
+  assert.deepEqual(alone.actions, ['letterHere']);
+  assert.deepEqual(desk.doubted(letter), desk.LETTER);
+  assert.deepEqual(desk.doubted({ ...letter, useCv: true, cv: {} }), desk.DOCS);
+  assert.deepEqual(desk.doubted({ startedAt: 1, only: 'cv' }), ['file.resume']);
+  for (const id of [...unsure.actions, ...alone.actions, 'retry', 'tailor', 'paste']) assert.ok(desk.ACTIONS[id]);
 });
 
 test('desk: three applications at a time, the oldest asked next, and one gone quiet gives up its place', () => {

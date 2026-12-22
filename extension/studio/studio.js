@@ -1433,8 +1433,8 @@ async function saveQuick(id, before) {
 async function quickApply() {
   state.controller = new AbortController();
   const signal = state.controller.signal;
-  const desk = (await store.getQuickStatus(deskId)) || {};
-  if (desk.id !== runId) return closeSelf();
+  const desk = await store.getQuickRun(deskId, runId);
+  if (!desk) return closeSelf();
   const wants = { letter: desk.only !== 'cv', cv: desk.only !== 'letter' };
   const before = desk.letterId ? (await store.getLetters()).find((l) => l.id === desk.letterId) : null;
   const letterId = before ? before.id : util.uid();
@@ -1552,6 +1552,7 @@ async function quickApply() {
     const r = await send({
       type: 'jtf:quick-fill',
       tabId: deskId,
+      run: runId,
       letterId,
       letter: !!(letterOut && letterOut.made),
       cv: !!state.cv,

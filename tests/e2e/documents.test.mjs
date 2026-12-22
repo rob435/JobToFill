@@ -149,9 +149,8 @@ const settled = async (page) =>
     60000,
   );
 const quickApply = async (page) => (await quick(page), settled(page));
-const autopilot = async (page) => {
-  await h.handler('jtf:autopilot', page);
-  return until(
+const runEnds = async (page) =>
+  until(
     h.bg,
     async (id) => {
       const r = await globalThis.JTFBackground.runStatus(id);
@@ -160,6 +159,16 @@ const autopilot = async (page) => {
     await h.tabId(page),
     90000,
   );
+const runSays = async (page, re) =>
+  until(
+    h.bg,
+    async ([id, re]) => new RegExp(re).test(((await globalThis.JTFBackground.runStatus(id)) || {}).message),
+    [await h.tabId(page), re.source],
+    40000,
+  );
+const autopilot = async (page) => {
+  await h.handler('jtf:autopilot', page);
+  return runEnds(page);
 };
 const letters = () => h.bg(async () => (await globalThis.JTF.store.getLetters()).length);
 /** The studio tabs now open: each writes for one application. */
@@ -375,7 +384,180 @@ test('a tab that has gone to another job since is never given this one’s lette
   assert.equal(await page.$eval('#cover-text', (el) => el.value), '');
 });
 
+/* -------------------------------------------------- whose form is it, when it doesn’t say */
+
+const documents = () => h.url('letters/step-documents.html', '127.0.0.1');
+const list = (go) => h.url(`letters/programmes.html?go=${encodeURIComponent(go)}`, 'tracker.localhost');
+/** Put a link on a page that opens in a new tab, which isn’t told where it came from. */
+const link = (page, href) =>
+  page.evaluate((href) => {
+    const a = Object.assign(document.createElement('a'), { href, target: '_blank', rel: 'noreferrer', id: 'go' });
+    document.body.append(Object.assign(a, { textContent: 'Apply' }));
+  }, href);
+/** Click a link that opens a new tab, and return its page. */
+async function opened(page, sel) {
+  const [tab] = await Promise.all([h.context.waitForEvent('page'), page.click(sel)]);
+  open.push(tab);
+  await tab.waitForSelector('#resume');
+  await listen(tab);
+  return tab;
+}
+
+test('another employer’s form in the same tab gets nothing written for the last one', async () => {
+  const page = await application('letters/apply.html?job=R-1234');
+  assert.equal((await quickApply(page)).state, 'done');
+  await page.goto(h.url('letters/step-globex.html', 'globex.localhost'));
+  await listen(page);
+  const filled = await h.fill(page);
+  assert.equal(await page.$eval('#cover-text', (el) => el.value), PROFILE.coverLetter);
+  assert.deepEqual(await files(page, '#resume'), [USUAL], 'an application of its own');
+  assert.deepEqual(filled.actions, [{ id: 'tailor', label: 'Tailor it for this job' }]);
+});
+
+test('…nor while it is still being written, with nothing pressed there', async () => {
+  const gate = latch();
+  const before = ai.seen('letter');
+  ai.rules.letter = { hold: gate.hold };
+  const page = await application('letters/apply.html?job=R-1234');
+  await quick(page);
+  await until(async () => ai.seen('letter') > before, null, null, 30000);
+  await page.goto(h.url('letters/step-globex.html', 'globex.localhost'));
+  await listen(page);
+  gate.open();
+  await until(async () => !studios().length, null, null, 60000);
+  assert.deepEqual(await files(page, '#resume'), []);
+  assert.deepEqual(await page.$$eval('#first, #cover-text', (els) => els.map((el) => el.value)), ['', '']);
+});
+
+test('a form that says nothing, opened from a list of programmes in the application’s tab: the card asks', async () => {
+  const page = await application('letters/apply.html?job=R-1234');
+  assert.equal((await quickApply(page)).state, 'done');
+  await page.goto(list(h.url('letters/step-globex.html?title=Your+application', 'globex.localhost')));
+  const form = await opened(page, '#go');
+  const filled = await h.fill(form);
+  assert.equal(await form.$eval('#first', (el) => el.value), 'Ada');
+  assert.deepEqual(await files(form, '#resume'), []);
+  assert.equal(await form.$eval('#cover-text', (el) => el.value), '');
+  assert.match(filled.notes.join(' '), /doesn’t say whether it is still that one/);
+  // It is that application after all, and is not asked about again.
+  assert.deepEqual(filled.actions[0], { id: 'here', label: 'Use the tailored CV here' });
+  await h.handler('jtf:card', form, { press: 'here' });
+  assert.deepEqual(await files(form, '#resume'), [TAILORED]);
+  assert.match(await form.$eval('#cover-text', (el) => el.value), /Acme Capital/);
+  assert.doesNotMatch((await h.fill(form)).notes.join(' '), /doesn’t say whether/);
+});
+
+test('the same application is known without asking: the posting’s Apply link in a new tab, a sign-in on the way', async () => {
+  const page = await application('letters/apply.html?job=R-1234');
+  assert.equal((await quickApply(page)).state, 'done');
+  await link(page, documents());
+  const form = await opened(page, '#go');
+  await h.fill(form);
+  assert.deepEqual(await files(form, '#resume'), [TAILORED]);
+  // The same tab, by way of the sign-in’s own site.
+  const via = h.url(`letters/signin.html?next=${encodeURIComponent(documents())}`, 'login.localhost');
+  const steps = await application(`letters/step-details.html?job=R-1234&tab=b&next=${encodeURIComponent(via)}`);
+  assert.equal((await quickApply(steps)).state, 'done');
+  await steps.click('#onward');
+  await steps.waitForURL(/signin/);
+  await carryOn(steps);
+  const filled = await h.fill(steps);
+  assert.deepEqual(await files(steps, '#resume'), [TAILORED], filled.notes.join(' '));
+});
+
+test('the next job started from the first tab leaves the one whose form is open in another its letter and CV', async () => {
+  const gate = latch();
+  const before = ai.seen('letter');
+  ai.rules.letter = { hold: gate.hold };
+  const first = await application('letters/posting.html?id=R-1234');
+  await quick(first);
+  await until(async () => ai.seen('letter') > before, null, null, 30000);
+  await link(first, h.url('letters/apply.html?job=R-1234'));
+  const form = await opened(first, '#go');
+  assert.match((await h.fill(form)).notes.join(' '), /puts them in when they’re ready/);
+  await first.goto(h.url('letters/apply-full.html?job=R-9876'));
+  await quick(first);
+  await until(async () => studios().length === 2);
+  gate.open();
+  await until(async () => (await files(form, '#resume'))[0] === TAILORED, null, null, 60000);
+  assert.deepEqual(await files(form, '#cover'), [LETTER]);
+  const second = await settled(first);
+  assert.equal(second.state, 'done', second.message);
+  // Each is one of the last few, whichever tab it was asked for in.
+  assert.equal(await h.bg(async () => (await globalThis.JTF.store.getQuickResults()).length), 2);
+  assert.deepEqual((await h.fill(form)).notes, []);
+  assert.deepEqual(await files(form, '#resume'), [TAILORED]);
+});
+
+/* ------------------------------------------- a page opened while it was still at work */
+
+const typed = (page) => page.$$eval('input:not([type="file"]), textarea', (els) => els.map((el) => el.value).join(''));
+
+test('the check after a fill is for the page that was filled, never one opened while the AI answered', async () => {
+  const gate = latch();
+  ai.rules.answers = { hold: gate.hold };
+  const page = await application('letters/apply-question.html?job=R-1234');
+  await h.handler('jtf:fill', page);
+  await until(async () => ai.seen('answers') > 0, null, null, 30000);
+  await page.goto(h.url('letters/enquiry.html', 'brochures.localhost'));
+  gate.open();
+  const run = await runEnds(page);
+  assert.equal(await typed(page), '');
+  assert.deepEqual([run.state, run.message], ['stopped', 'The page changed: press Fill here.']);
+});
+
+test('Apply for me stops when the tab goes to another employer’s form while it waits, and fills nothing there', async () => {
+  const gate = latch();
+  const before = ai.seen('letter');
+  ai.rules.letter = { hold: gate.hold };
+  const page = await application('letters/apply.html?job=R-1234');
+  await h.handler('jtf:autopilot', page);
+  await until(async () => ai.seen('letter') > before, null, null, 40000);
+  await runSays(page, /waiting for your cover letter and tailored CV/);
+  await page.goto(h.url('letters/step-globex.html', 'globex.localhost'));
+  gate.open();
+  const run = await runEnds(page);
+  assert.equal(await typed(page), '');
+  assert.deepEqual(await files(page, '#resume'), []);
+  assert.match(run.message, /^The tab went to another page, so it stopped/);
+});
+
+test('Apply for me pressed again straight after Stop: one run, and each document put in once', async () => {
+  const page = await application('letters/apply-full.html?job=R-1234');
+  await page.evaluate(() => {
+    window.put = [];
+    for (const id of ['resume', 'cover'])
+      document.getElementById(id).addEventListener('change', () => window.put.push(id));
+  });
+  await h.handler('jtf:autopilot', page);
+  await runSays(page, /filling in your details/);
+  await h.handler('jtf:run-stop', page);
+  assert.deepEqual(await h.handler('jtf:autopilot', page), { ok: true });
+  assert.equal((await runEnds(page)).state, 'done');
+  await until(async () => !studios().length);
+  assert.deepEqual((await page.evaluate(() => window.put)).sort(), ['cover', 'resume']);
+  const told = (await said(page)).map((t) => t.message);
+  assert.ok(!told.some((m) => /stopped/i.test(m)), told.join('\n'));
+});
+
 /* ------------------------------------------------------- the usual CV, and after */
+
+for (const [name, start] of [
+  ['Quick apply', async (page) => (await quickApply(page)).message],
+  ['Apply for me', async (page) => (await autopilot(page)).message],
+])
+  test(`your usual CV in its box from an earlier Fill is said to be there when ${name} can’t tailor one`, async () => {
+    const page = await application('letters/apply-full.html?job=R-1234');
+    await h.fill(page);
+    assert.deepEqual(await files(page, '#resume'), [USUAL]);
+    ai.rules.cv = { status: 400, message: 'too long' };
+    await start(page);
+    const card = await says(page, /couldn’t tailor your CV/);
+    assert.match(card.message, /Your usual CV is still in its box/);
+    assert.doesNotMatch(card.message, /not filled with your usual CV/);
+    assert.ok(!card.actions.includes('Attach my usual CV'), card.actions.join());
+    assert.deepEqual(await files(page, '#resume'), [USUAL]);
+  });
 
 for (const box of ['many', 'single'])
   test(`the tailored CV takes the usual one’s place in an upload that lists its files (${box})`, async () => {

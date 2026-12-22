@@ -724,6 +724,37 @@ test('store: the last five Quick applies are kept, one an application, each with
   assert.equal((await store.getQuickStatus(0)).state, 'running');
 });
 
+test('store: a second application in the same tab leaves the first one’s letter and CV; one written again takes its place', async () => {
+  const board = 'https://boards.greenhouse.io';
+  const write = async (id, tabUrl, more) => {
+    await store.saveLetter({ id, quick: true, text: `letter ${id}`, useCv: true, cv: { name: `${id}.pdf` } });
+    await store.setQuickStatus({ id: `run ${id}`, tabId: 7, state: 'done', letterId: id, url: tabUrl });
+    await store.saveQuickApply({ tabId: 7, letterId: id, tabUrl, ...more });
+    await store.sweepQuickLetters();
+  };
+  const kept = async () => [
+    (await store.getQuickResults()).map((r) => r.letterId),
+    (await store.getLetters()).map((l) => l.id).sort(),
+  ];
+  const acme = { company: 'Acme', role: 'Analyst' };
+  await write('a', `${board}/acme/jobs/1111111`, acme);
+  await write('b', `${board}/globex/jobs/2222222`, { company: 'Globex', role: 'Trader' });
+  assert.deepEqual(await kept(), [
+    ['b', 'a'],
+    ['a', 'b'],
+  ]);
+  // Its own number, whatever step the tab is on; and one address for every job, told apart by the job.
+  await write('a2', `${board}/acme/jobs/1111111?step=2`, { company: 'Acme Capital', role: 'Analyst, London' });
+  await write('c', 'https://apply.careers.acme.example/', acme);
+  await write('d', 'https://apply.careers.acme.example/', { company: 'Acme', role: 'Trader' });
+  await write('d2', 'https://apply.careers.acme.example/', { company: 'Acme', role: 'Trader' });
+  assert.deepEqual(await kept(), [
+    ['d2', 'c', 'a2', 'b'],
+    ['a2', 'b', 'c', 'd2'],
+  ]);
+  await store.clearQuickApply();
+});
+
 test('store: a tab’s job is kept for the application, a failed lookup only for minutes, and goes with the tab', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-12T09:00:00Z') });
   const job = { company: 'Acme', title: 'Analyst', location: 'London', description: 'Reconcile trades every day.' };

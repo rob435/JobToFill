@@ -886,9 +886,16 @@
 
   const saveQuickApply = exclusive(async function saveQuickApply(record) {
     const entry = Object.assign({ id: JTF.util.uid(), createdAt: Date.now() }, record);
-    // One written again for the same application takes the place of the one before.
-    const again = (r) =>
-      (entry.letterId && r.letterId === entry.letterId) || (entry.tabId != null && r.tabId === entry.tabId);
+    // One written again for the same application takes the place of the one before; another application's, asked for in
+    // the same tab, stays.
+    const { jobIdentity, otherJob } = JTF.application;
+    const said = (r) => JTF.util.normalize(`${r.company || ''} | ${r.role || ''}`);
+    const again = (r) => {
+      if (entry.letterId && r.letterId === entry.letterId) return true;
+      if (entry.tabId == null || r.tabId !== entry.tabId || otherJob(r.tabUrl, entry.tabUrl)) return false;
+      const { id } = jobIdentity(entry.tabUrl);
+      return (!!id && id === jobIdentity(r.tabUrl).id) || said(r) === said(entry);
+    };
     await setQuickResults([entry, ...(await getQuickResults()).filter((r) => !again(r))].slice(0, QUICK_RESULTS));
     return entry;
   });
@@ -929,11 +936,27 @@
   const setQuickStatus = (status) =>
     editQuickStatus((all) => (all[status.tabId] = Object.assign({}, status, { at: Date.now() })));
 
+  // A run's record: the tab's own, or one that went on in another tab since (moveQuickStatus), as its studio knows it.
+  const runOf = (all, tabId, id) =>
+    all.find((s) => s.id === id && (s.tabId === tabId || (s.was || []).includes(tabId))) || null;
+
+  /** The record of the run `id` asked for in a tab, wherever its application is now; null once it was replaced. */
+  const getQuickRun = async (tabId, id) => runOf(await getQuickStatuses(), tabId, id);
+
   /** Add to a tab's record, when it is still the same run (`id`): a late word from one replaced since says nothing. */
   const patchQuickStatus = (tabId, id, patch) =>
     editQuickStatus((all) => {
+      const old = runOf(Object.values(all), tabId, id);
+      return old && Object.assign(old, patch, { at: Date.now() });
+    });
+
+  /** A record goes on as another tab's, which has none of its own: the first tab is for another application now. */
+  const moveQuickStatus = (tabId, to) =>
+    editQuickStatus((all) => {
       const old = all[tabId];
-      return old && old.id === id ? Object.assign(old, patch, { at: Date.now() }) : null;
+      if (!old || all[to]) return null;
+      delete all[tabId];
+      return (all[to] = { ...old, tabId: to, formTab: null, was: [...(old.was || []), tabId] });
     });
 
   const removeQuickStatus = (tabId) => editQuickStatus((all) => delete all[tabId]);
@@ -1726,7 +1749,9 @@
     getQuickStatus,
     getQuickStatuses,
     setQuickStatus,
+    getQuickRun,
     patchQuickStatus,
+    moveQuickStatus,
     removeQuickStatus,
     getTonight,
     sweepQuickLetters,

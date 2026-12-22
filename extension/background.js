@@ -420,8 +420,9 @@ const FILL_QUEUE_WAIT = 5 * 60e3; // the longest a fill waits for the one before
  * (false: no AI answers), aiToast (say on the page when the AI answers are in), waitAi, quick (a fill
  * Quick apply makes itself), flow (a fill the person started: on a sign-in or sign-up page it may sign in or
  * create the account, see accountStep), auto (a fill the account flow made itself, after one of its clicks),
- * advance (the next step's fill, after auto-advance clicked "Next"), announce (async (summary, lines) => true when it
- * said on the page what happened, before any click, in place of the fill's own toast).
+ * advance (the next step's fill, after auto-advance clicked "Next"), page (the address it is for: none other is
+ * filled), announce (async (summary, lines) => true when it said on the page what happened, before any click, in place
+ * of the fill's own toast).
  */
 function fillTab(tabId, options) {
   const opts = { toast: false, ...options };
@@ -442,6 +443,7 @@ async function fillOnce(tabId, opts) {
   const { payload, letter, here, tab, sourceProfile } = await fillPayload(tabId);
   if (opts.expectedLetter && letter?.id !== opts.expectedLetter)
     return { error: 'The application or selected document changed. No document was attached.' };
+  if (opts.page && opts.page !== application.pageUrl(tab?.url)) return { error: 'The page changed.' };
   if (opts.consents) payload.settings = { ...payload.settings, consents: true };
   // A fill JobToFill makes itself, after your press (the check's, Apply for me's later ones): never over what you typed
   // since, whatever Overwrite says.
@@ -452,7 +454,7 @@ async function fillOnce(tabId, opts) {
   if (opts.cardId) payload.cardId = String(opts.cardId);
   // A letter and CV asked for this application that are still being written, or couldn't be: every fill leaves their
   // uploads alone, so your usual CV never goes in unsaid (lib/desk.js). Not one that puts in just those, asked for.
-  const waits = opts.only ? [] : here.unsure ? desks.DOCS : desks.holds(here.desk, letter);
+  const waits = opts.only ? [] : here.unsure ? desks.doubted(here.unsure) : desks.holds(here.desk, letter);
   const hold = [...new Set([...(opts.hold || []), ...waits])];
   if (hold.length) payload.hold = hold;
   // With AI answers on, the page opens custom dropdowns it left empty to read their options for the model.
@@ -679,6 +681,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
   if (opts.check && !summary.error && !flowLines.length && !stepLines.length && summary.detected && isApplication)
     summary.checking = !!checkAfter(tabId, opts.quick ? 'quick' : 'fill', {
       settle,
+      url: opts.sourceUrl,
       hosts: stepHosts(payload, frames),
       // Quick apply's second fill leaves the AI to the run its first started: the check may still ask it.
       ai: aiReady.ok || (!!opts.quick && (await aiAvailable(settings)).ok),
@@ -696,6 +699,14 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
  * tailored one could go.
  */
 async function documentsCard(tabId, summary, letter, { desk, unsure } = {}) {
+  // Its CV's box, left for the tailored one, may hold your usual one from the fill before: what is said of it later.
+  if (desk && desks.holds(desk, letter).includes('file.resume')) {
+    const inBox = summary.standing['file.resume'] || '';
+    const { resume } = await store.docInfo(desk.profileId);
+    const inPlace = !!inBox && !!resume && inBox === resume.name;
+    desk = { ...desk, inPlace, inBox };
+    await store.patchQuickStatus(desk.tabId, desk.id, { inPlace, inBox });
+  }
   if (summary.held && (desk || unsure)) {
     if (desk && desks.working(desk) && (desk.formTab ?? desk.tabId) !== tabId)
       await store.patchQuickStatus(desk.tabId, desk.id, { formTab: tabId });
@@ -951,6 +962,8 @@ function mergeReports(frames) {
     wantsLetter: false,
     ticked: 0,
     held: 0,
+    // What the uploads a fill left alone hold already, by type (content/main.js standing).
+    standing: {},
     passwordSource: null,
     // Upload fields by type: 'filled' when any frame put the document in, else how it went.
     docs: {},
@@ -963,6 +976,7 @@ function mergeReports(frames) {
     // prettier-ignore
     for (const key of ['filled', 'detected', 'skipped', 'failed', 'unknown', 'consents', 'restored', 'revealed', 'repaired', 'ticked', 'held', 'emptyRequiredCount', 'pendingEditsCount'])
       summary[key] = (summary[key] || 0) + (f[key] || 0);
+    Object.assign(summary.standing, f.standing);
     for (const [type, status] of Object.entries(f.docs || {}))
       if (summary.docs[type] !== 'filled') summary.docs[type] = status;
     for (const key of ['missing', 'missingTypes', 'unmatched', 'check', 'notes']) summary[key].push(...(f[key] || []));
@@ -2352,7 +2366,10 @@ async function applicationHere(tabId, tab, profileId) {
   let desk = kept && kept.profileId === profileId ? kept : null;
   let unsure = null;
   if (desk) {
-    const whose = await is(desk, desk.startedAt);
+    // (`sure`: when the person last said a page was this application's. Apply for me, going through the tab, took it to
+    // this one itself.)
+    const said = await is(desk, desk.sure || desk.startedAt);
+    const whose = said === 'unknown' && desk.state === 'wanted' ? 'same' : said;
     const also = whose === 'same' && application.carriedOn(desk, url);
     if (also) desk = (await store.patchQuickStatus(desk.tabId, desk.id, { also })) || desk;
     if (whose === 'unknown' && !desk.usual) unsure = desk;
@@ -2361,6 +2378,9 @@ async function applicationHere(tabId, tab, profileId) {
   const letters = all.filter((l) => l.profileId === profileId);
   let letter = (desk && desk.letterId && letters.find((l) => l.id === desk.letterId)) || null;
   if (!letter) letter = application.chooseLetter(letters, { profileId, url, trail });
+  // (Its address and tab say so; the page may name another job: "acme.com/careers/trader".)
+  if (letter && (!desk || letter.id !== desk.letterId) && (await is(letter, letter.attachedAt)) !== 'same')
+    letter = null;
   // One used in this tab: the application carried on where its address doesn't say so (the employer's own portal).
   if (!letter) {
     const used = letters.filter(
@@ -2380,12 +2400,36 @@ async function applicationHere(tabId, tab, profileId) {
 
 const LETTER_IN_TAB = 6 * 3600e3; // how long a letter used in a tab is asked after on the pages that follow there
 
-/** A tab's application record, in place of the one it had: a studio still writing for that one has nothing left to do. */
-async function putDesk(desk) {
+/**
+ * A tab's application record, in place of the one it had. `old`: that one, when it is of the same application; another's
+ * goes on in the tab that has its form ("Apply" in a new tab). Else a studio still writing for it has nothing left to do.
+ */
+async function putDesk(desk, old) {
   const before = await store.getQuickStatus(desk.tabId);
+  const to = before && before.id !== (old && old.id) ? await otherTab(before, desk.tabId) : null;
+  const moved = to != null && (await store.moveQuickStatus(before.tabId, to));
+  if (moved && quickFirst.has(before.tabId)) {
+    quickFirst.set(to, quickFirst.get(before.tabId));
+    quickFirst.delete(before.tabId);
+  }
   await store.setQuickStatus(desk);
-  if (before && before.studioTabId != null && desks.working(before))
+  if (!moved && before && before.studioTabId != null && desks.working(before))
     await api.tabs.remove(before.studioTabId).catch(() => {});
+}
+
+/**
+ * Another tab an application is open in than `not`, which it has left: the one its uploads were last left waiting in, or
+ * one opened from its own that shows it, or may. Null when there is none.
+ */
+async function otherTab(d, not) {
+  const opened = [];
+  for (const tab of await api.tabs.query({}))
+    if (tab.id !== not && (tab.id === d.formTab || (await readOpeners(tab.id)).includes(d.tabId))) opened.push(tab);
+  for (const tab of opened.sort((a, b) => (b.id === d.formTab) - (a.id === d.formTab))) {
+    const { desk, unsure } = await applicationHere(tab.id, tab, d.profileId);
+    if ([desk, unsure].some((x) => x && x.id === d.id)) return tab.id;
+  }
+  return null;
 }
 
 /** A new record for the application a tab shows. */
@@ -2425,12 +2469,14 @@ async function quickStart(tabId, opts = {}) {
     pilot: !!opts.pilot,
     only,
     paste: !!opts.paste,
-    inPlace: !!opts.inPlace,
+    // What the CV's box was last seen to hold.
+    inPlace: !!(opts.inPlace || (old && old.inPlace)),
+    inBox: (old && old.inBox) || '',
     // Written beside what this application has already: one entry holds its letter and its CV.
     letterId: only && letter ? letter.id : null,
     also: old ? [...new Set([old.url, ...(old.also || [])])].slice(0, 6) : [],
   });
-  await putDesk(desk);
+  await putDesk(desk, old);
   if (opts.again) await closeStudio(old);
   await pumpDesks();
   if (!opts.pilot && !only) quickFirst.set(tabId, quickFirstFill(tabId, desk.id));
@@ -2547,19 +2593,23 @@ async function quickFirstOf(desk) {
  * application, and go in on the next Fill there (`elsewhere`).
  */
 async function quickFill(tabId, letterId, options) {
-  const { cv: withCv = false, letter: withLetter = true, note = '' } = options || {};
-  const kept = await store.getQuickStatus(tabId);
+  const { cv: withCv = false, letter: withLetter = true, note = '', run } = options || {};
+  const kept = run ? await store.getQuickRun(tabId, run) : await store.getQuickStatus(tabId);
   const desk = kept && (await store.patchQuickStatus(tabId, kept.id, { letterId, note: String(note) }));
   const tab = desk && (await deskTab(desk));
   if (!tab) return { filled: 0, detected: 0, elsewhere: true };
   const here = await applicationHere(tab.id, tab, desk.profileId);
-  if (!here.desk || here.desk.id !== desk.id) return { filled: 0, detected: 0, elsewhere: true };
+  if (!here.desk || here.desk.id !== desk.id) {
+    if (here.unsure && here.unsure.id === desk.id && !pilots.has(tab.id)) await askWhose(tab.id, desk);
+    return { filled: 0, detected: 0, elsewhere: true };
+  }
   const { error } = await selectLetter(tab.id, letterId, null, true);
   if (error) return { error };
   // Apply for me is going through the application: it puts them in, on the step that has their uploads.
   if (pilots.has(tab.id)) return { filled: 0, detected: 0, letter: withLetter, cv: withCv, deferred: true };
   const replace = [...(withLetter ? desks.LETTER : []), ...(withCv ? ['file.resume'] : [])];
-  const failure = desk.cv === 'failed' || desk.letter === 'failed' ? desks.failedNote(desk) : null;
+  const failing = (d) => (d.cv === 'failed' || d.letter === 'failed' ? desks.failedNote(d) : null);
+  let failure = failing(desk);
   // Only the documents were asked for (Apply for me ended, or was stopped, before they were ready; a fill's “Tailor it
   // for this job”): they go into their uploads, and nothing else is filled, ticked or pressed.
   if (desk.pilot || desk.only) {
@@ -2579,6 +2629,8 @@ async function quickFill(tabId, letterId, options) {
     return { filled: (put && put.filled) || 0, detected: (put && put.detected) || 0, letter: letterIn, cv: cvIn };
   }
   const first = await quickFirstOf(desk);
+  // (What that fill saw in the CV's box is on the record by now.)
+  failure = failing((await store.getQuickRun(desk.tabId, desk.id)) || desk);
   // AI answers the first fill started carry on (and say when they're in): a new run would start them over.
   const prior = aiRuns.get(tab.id);
   const busy = !!prior && prior.status === 'running';
@@ -2621,6 +2673,14 @@ async function quickFill(tabId, letterId, options) {
     cv: done.cv,
     ticked: summary.ticked + (first.ticked || 0),
   };
+}
+
+/** Written, and the tab shows uploads that may or may not be that application's: the page asks, and nothing goes in yet. */
+async function askWhose(tabId, desk) {
+  const uploads = () => !!document.querySelector('input[type="file"]');
+  if (!(await execute(tabId, undefined, { func: uploads }).catch(() => [])).some((f) => f.result)) return;
+  const card = desks.heldNote(desk, true);
+  await showToast(tabId, card.text, { duration: 60000, actions: cardActions(card.actions) });
 }
 
 const CV_BY_HAND =
@@ -2676,8 +2736,8 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note 
  * is said.
  */
 async function quickFail(tabId, runId, reason, { usual = false, paste = false } = {}) {
-  const old = await store.getQuickStatus(tabId);
-  if (!old || (runId && old.id !== runId)) return { attached: false };
+  const old = await (runId ? store.getQuickRun(tabId, runId) : store.getQuickStatus(tabId));
+  if (!old) return { attached: false };
   const desk = await store.patchQuickStatus(tabId, old.id, { ...desks.failed(old, reason), usual, noJob: paste });
   const first = await quickFirstOf(desk);
   const tab = await deskTab(desk);
@@ -2692,7 +2752,7 @@ async function quickFail(tabId, runId, reason, { usual = false, paste = false } 
     await showToast(tab.id, `Quick apply stopped: ${reason}${said}`, { duration: 20000 });
     return { attached };
   }
-  const card = deskCard({ ...desk, first });
+  const card = deskCard({ ...desk, ...(await store.getQuickRun(desk.tabId, desk.id)), first });
   await showToast(tab.id, card.text, { duration: 60000, actions: mine ? cardActions(card.actions) : [] });
   return { attached: false };
 }
@@ -2726,7 +2786,7 @@ async function cardAction(tabId, action) {
   const run = await runStatus(tabId);
   const pilot = !!run && run.kind === 'auto' && run.state === 'stopped' && !!run.card;
   // (What was only for the uploads stays so: Apply for me stopped, and the page is the person's.)
-  const again = { again: true, pilot: !!(here.desk && here.desk.pilot), inPlace: !!(here.desk && here.desk.inPlace) };
+  const again = { again: true, pilot: !!(here.desk && here.desk.pilot) };
   if (action === 'retry') return pilot ? autopilot(tabId) : quickStart(tabId, again);
   if (action === 'paste') return quickStart(tabId, { ...again, paste: true });
   if (action === 'tailor') {
@@ -2735,7 +2795,7 @@ async function cardAction(tabId, action) {
     await showToast(tabId, said, { duration: 12000 });
     return r;
   }
-  if (action === 'here') return documentsHere(tabId, tab, here);
+  if (action === 'here' || action === 'letterHere') return documentsHere(tabId, tab, here);
   if (action !== 'usual') return { error: 'JobToFill doesn’t know that button.' };
   // This application's record says so from now on: its later steps get the usual CV too.
   await closeStudio(here.desk);
@@ -2762,7 +2822,7 @@ async function documentsHere(tabId, tab, { unsure }) {
   if (!unsure) return { error: 'There’s no tailored CV waiting for this page.' };
   const letterId = unsure.letterId || (unsure.letter !== undefined && unsure.id);
   const also = [...(unsure.also || []), application.pageUrl(tab.url)].slice(-6);
-  if (unsure.startedAt) await store.patchQuickStatus(unsure.tabId, unsure.id, { also });
+  if (unsure.startedAt) await store.patchQuickStatus(unsure.tabId, unsure.id, { also, sure: Date.now() });
   if (!letterId) return { error: 'The tailored CV isn’t ready yet: it goes in here when it is.' };
   await store.saveLetter({ id: letterId, also }, { existingOnly: true });
   return attachLetter(tabId, letterId, tab.url);
@@ -2797,9 +2857,7 @@ api.tabs.onRemoved.addListener(async (tabId) => {
 async function leaveDesk(d, closed) {
   let left = [d.tabId, d.formTab].find((id) => id != null && id !== closed);
   if (left != null && !(await api.tabs.get(left).catch(() => null))) left = null;
-  if (left == null)
-    for (const tab of await api.tabs.query({}))
-      if (tab.id !== closed && (await readOpeners(tab.id)).includes(d.tabId)) left = tab.id;
+  if (left == null) left = await otherTab(d, closed);
   if (left != null) return store.patchQuickStatus(d.tabId, d.id, { formTab: left });
   await store.removeQuickStatus(d.tabId);
   if (desks.working(d) && d.studioTabId != null) await api.tabs.remove(d.studioTabId).catch(() => {});
@@ -2820,10 +2878,11 @@ async function leaveDesk(d, closed) {
 // problems, final (reached the step that submits), lines (what it said on the page), startedAt, finishedAt }.
 const runs = new Map();
 const runKey = (tabId) => `run:${tabId}`;
-// The tabs Apply for me is going through. The letter and CV it asked for are on the application's record: when it has
-// ended (stopped, or done, or this worker was restarted) before they are ready, they go into their uploads and nothing
-// else is filled or pressed on a page the person has taken back (quickFill).
-const pilots = new Set();
+// tabId -> the run of Apply for me going through that tab (one started again takes the place of one still stopping). The
+// letter and CV it asked for are on the application's record: when it has ended (stopped, or done, or this worker was
+// restarted) before they are ready, they go into their uploads and nothing else is filled or pressed on a page the
+// person has taken back (quickFill).
+const pilots = new Map();
 
 const PILOT_STEPS = 15; // steps pressed through at most
 const PILOT_TRIES = 3; // presses of one step the page may turn down before it stops
@@ -2949,9 +3008,10 @@ const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field'
  * an answer to, the value written again the way the page's message asks), then the AI for the questions it may answer,
  * told what the page said and what it turned down. `fill()` makes the rules' fill (its options are the caller's);
  * `refused`: the step was just sent and turned down, so each message now is the page's verdict on what is there.
+ * `gone()`: whether the tab shows another page by now, asked before anything is read or put in ({ moved: true } then).
  * Returns { fixed, items (what is still wrong, with who could put it right), errors (the page's banners), left }.
  */
-async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused = false, fill = null } = {}) {
+async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused = false, fill = null, gone } = {}) {
   const { profile, settings } = await store.getActive();
   const sourceTab = ai && (await api.tabs.get(tabId).catch(() => null));
   const s = { ...settings, consents: true };
@@ -2979,14 +3039,16 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
       if (x.question && x.reason) reasons.set(keyOf(x.question), { reason: x.reason, withheld: !!x.withheld });
   };
   noteSkipped(aiRuns.get(tabId));
+  const moved = async () => !!gone && (await gone());
+  const nothing = (why) => ({ fixed, items: [], errors: [], left: [], waiting: [], unsure, ...why });
   let fixed = 0;
   let stands = null;
   for (let round = 0; round < CHECK_ROUNDS; round++) {
     if (run && run.controller.signal.aborted) break;
+    if (await moved()) return nothing({ moved: true });
     const frames = await look(true, refused && round === 0);
     // Undo pressed since this check began: what it put back stays put back.
-    if (frames.some((f) => f.undone))
-      return { fixed, items: [], errors: [], left: [], waiting: [], unsure, undone: true };
+    if (frames.some((f) => f.undone)) return nothing({ undone: true });
     if (signal && signal.aborted) break;
     const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
     const rewrote = frames.reduce((n, f) => n + (f.rewrote || 0), 0);
@@ -3000,6 +3062,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
       stands = frames;
       break;
     }
+    if (await moved()) return nothing({ moved: true });
     if (filling) {
       if (run) reportRun(tabId, run, { stage: 'fixing', message: 'putting in what your profile answers…' });
       const r = await fill().catch(() => null);
@@ -3013,6 +3076,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
           message: `asking the AI about ${plural(toAi.length, 'field')} the page still wants…`,
         });
       if (signal && signal.aborted) break;
+      if (await moved()) return nothing({ moved: true });
       const out = await answerWithAi(
         tabId,
         toAi.map((it) => ({ ...it.ai, frameId: it.frameId })),
@@ -3024,6 +3088,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
       if (run) run.ai += (out && out.filled) || 0;
     }
   }
+  if (await moved()) return nothing({ moved: true });
   const frames = stands || (await look(false, false));
   const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
   const errors = [...new Set(frames.flatMap((f) => f.errors || []))];
@@ -3057,7 +3122,7 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
 async function uploadsLeft(tabId, profileId) {
   const tab = await api.tabs.get(tabId).catch(() => null);
   const { desk, letter, unsure } = tab ? await applicationHere(tabId, tab, profileId) : {};
-  const held = unsure ? desks.DOCS : desks.holds(desk, letter);
+  const held = unsure ? desks.doubted(unsure) : desks.holds(desk, letter);
   return { held, why: desks.working(desk) ? LEFT_WHY.coming : LEFT_WHY.choice };
 }
 
@@ -3078,13 +3143,19 @@ function checkLines(check) {
 
 /**
  * The check after Fill this page or Quick apply: once the AI's answers are in (`settle`), the page is checked and what
- * it still wants put right. Runs in the background; its run says how it went. Returns the run.
+ * it still wants put right. Runs in the background; its run says how it went. Returns the run. `url`: the page that was
+ * filled: one opened in the tab since (while the AI answered) was not asked to be, and nothing is put in there.
  */
-function checkAfter(tabId, kind, { settle, hosts, ai }) {
+function checkAfter(tabId, kind, { settle, url, hosts, ai }) {
   if (pilots.has(tabId)) return null;
   const run = startRun(tabId, kind);
   reportRun(tabId, run, { stage: 'answering', message: 'the AI is answering the questions left…' });
   const stopped = () => runs.get(tabId) !== run || run.controller.signal.aborted;
+  const page = application.pageUrl(url);
+  const gone = async () => {
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    return !!page && application.pageUrl(tab && (tab.pendingUrl || tab.url)) !== page;
+  };
   run.done = (async () => {
     if (settle) await settle();
     if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped before checking the page.');
@@ -3093,9 +3164,11 @@ function checkAfter(tabId, kind, { settle, hosts, ai }) {
       hosts,
       ai,
       run,
+      gone,
       // Never over what you typed since you pressed, whatever Overwrite says.
-      fill: () => fillTab(tabId, { pilot: true, ai: false, keep: true, applicationHosts: hosts }),
+      fill: () => fillTab(tabId, { pilot: true, ai: false, keep: true, applicationHosts: hosts, page }),
     });
+    if (check.moved) return finishRun(tabId, run, 'stopped', 'The page changed: press Fill here.');
     if (check.undone) return finishRun(tabId, run, 'stopped', 'Undone: the check stopped there.');
     if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped.');
     const left = [...check.left, ...check.waiting];
@@ -3240,7 +3313,7 @@ async function documentsReady(desk, { until, signal, say }) {
   while (desks.working(now) && Date.now() < until && !signal.aborted) {
     say(now);
     await sleep(1000);
-    now = await settledDesk(await store.getQuickStatus(desk.tabId));
+    now = await settledDesk(await store.getQuickRun(desk.tabId, desk.id));
   }
   return now;
 }
@@ -3273,12 +3346,23 @@ function withDoubts(line, questions) {
   return [line, questions.length ? doubtLine(questions) : ''].filter(Boolean).join(' ');
 }
 
+/** Has a tab gone from `from` to another site, or to another job's page there? `desk`: the application's record, if any. */
+async function wentElsewhere(tabId, from, desk, since) {
+  const tab = await api.tabs.get(tabId).catch(() => null);
+  const url = tab && (tab.pendingUrl || tab.url);
+  if (!url || application.pageUrl(url) === application.pageUrl(from)) return false;
+  if (hostOf(url) !== hostOf(from)) return true;
+  const { posting, jobIds } = desk || {};
+  const page = await jobContext(tabId).catch(() => null);
+  return application.relation({ url: from, posting, jobIds }, { url, page }, since) === 'other';
+}
+
 /** Apply for me's run: see autopilot(). */
 async function pilotRun(tabId, run) {
   const { profile, settings } = await store.getActive();
   const signal = run.controller.signal;
   const started = Date.now();
-  pilots.add(tabId);
+  pilots.set(tabId, run);
   const say = (stage, message) => reportRun(tabId, run, { stage, message });
   const where = () => (run.total ? ` (step ${run.step} of ${run.total})` : '');
   const notes = [];
@@ -3305,7 +3389,7 @@ async function pilotRun(tabId, run) {
     if (run.ai) lines.push(`The AI answered ${plural(run.ai, 'question')} (dashed orange outline): read them first.`);
     if (doubted.length) lines.push(doubtLine(doubted));
     const actions = card ? cardActions(card.actions) : [];
-    if (settings.toast !== false)
+    if (settings.toast !== false && runs.get(tabId) === run)
       await showToast(tabId, `Apply for me: ${lines.join('\n')}`, {
         duration: actions.length ? 60000 : 30000,
         actions,
@@ -3363,9 +3447,25 @@ async function pilotRun(tabId, run) {
   let passes = 0;
   // What was on the page when Next was last pressed: the control, the dialogs over the step, whether the step was in one.
   let pressed = null;
+  // The page it is at, and whether a press or a sign-in of its own may be taking the tab on from there. Any other move is
+  // yours (another employer's form, opened while the letter was written): it fills nothing it wasn't started on.
+  let at = '';
+  let own = true;
+  const strayed = async () => {
+    if (!own && (await wentElsewhere(tabId, at, await store.getQuickStatus(tabId), started))) return true;
+    at = ((await api.tabs.get(tabId).catch(() => null)) || {}).url || at;
+    return false;
+  };
   try {
     for (;;) {
       if (signal.aborted) return done('stopped', 'stopped. What’s filled in stays: carry on yourself.');
+      if (await strayed())
+        return done(
+          'stopped',
+          'the tab went to another page, so it stopped. To fill that one, press Apply for me there.',
+        );
+      const led = own;
+      own = false;
       if (Date.now() - started > PILOT_TOTAL) return done('stopped', 'stopped after 25 minutes: carry on yourself.');
       // The page that keeps this worker awake is a new one after each step (and the AI's runs let go of it).
       await within(callFrames(tabId, 'hold', [PILOT_TOTAL], [0]), 15e3, signal);
@@ -3401,6 +3501,7 @@ async function pilotRun(tabId, run) {
       if (signal.aborted) continue;
       if (summary.error) {
         // The page was going away under the fill (a step saving, a redirect): it is read again once it has loaded.
+        own = led;
         if (lookFails++ < 2) {
           await tabSettled(tabId, signal);
           continue;
@@ -3413,9 +3514,11 @@ async function pilotRun(tabId, run) {
       // A sign-in or sign-up page: the account flow (Settings › Sign in and create job-portal accounts for me) acts,
       // and the application is carried on with once it is there; one it can't get through is yours.
       const account = summary.account || { lines: [], clicked: [] };
+      if (account.clicked && account.clicked.length) own = true;
       if ((await getFlow(tabId)) && flowWaits < 8) {
         // Signing in or creating the account is under way (a click, an emailed code): carried on once it's done.
         flowWaits++;
+        own = true;
         say('account', account.lines[0] || 'signing you in…');
         for (const until = Date.now() + 90e3; Date.now() < until && !signal.aborted;) {
           await sleep(1500);
@@ -3447,7 +3550,7 @@ async function pilotRun(tabId, run) {
                 : `waiting for your cover letter and tailored CV to go in${where()}… (${d.message.replace(/[….]+$/, '')})`,
             ),
         });
-        if (signal.aborted || desks.working(now)) continue;
+        if (signal.aborted || desks.working(now) || (await strayed())) continue;
         const replace = [
           ...(now && now.letter === 'ready' ? desks.LETTER : []),
           ...(now && now.cv === 'ready' ? ['file.resume'] : []),
@@ -3477,11 +3580,12 @@ async function pilotRun(tabId, run) {
         ai: ready.ok,
         run,
         refused,
+        gone: strayed,
         fill: () =>
           fillTab(tabId, { pilot: true, consents: true, ai: false, keep: true, signal, applicationHosts: hosts }),
       });
       if (check.undone) return done('stopped', 'undone: Apply for me stopped there.');
-      if (signal.aborted) continue;
+      if (signal.aborted || check.moved) continue;
       refused = false;
       run.fixed += check.fixed;
       doubted.push(...unsureOf(summary.ai), ...(check.unsure || []));
@@ -3582,11 +3686,12 @@ async function pilotRun(tabId, run) {
           'stopped',
           `the page now offers “${page.next}” where it offered “${pressed.next}”${where()}: carry on yourself.`,
         );
-      // Stopped meanwhile (a fill or the AI's answers were under way): nothing more is pressed.
-      if (signal.aborted) continue;
+      // Stopped meanwhile (a fill or the AI's answers were under way), or gone elsewhere: nothing more is pressed.
+      if (signal.aborted || (await strayed())) continue;
       // Press the step's own Next: banners already answered by the fixes above don't hold it back.
       stale = page.errors;
       pressed = { next: page.next, dialogs: page.dialogs || [], inDialog: !!page.inDialog };
+      own = true;
       say('next', `pressing “${page.next}”${where()}…`);
       const [res] = await within(
         callFrames(tabId, 'advance', [page.next, { profile, applicationHosts: hosts, stale }], [page.frameId]),
@@ -3630,17 +3735,20 @@ async function pilotRun(tabId, run) {
       say('fixing', `the page turned the step down${where()}: reading what it says…`);
     }
   } finally {
-    pilots.delete(tabId);
-    // Only promised, never started (it ended on a sign-in page): nothing waits for it any more.
-    const left = await store.getQuickStatus(tabId).catch(() => null);
-    if (left && left.state === 'wanted') await store.removeQuickStatus(tabId).catch(() => {});
-    // Stopped: a sign-in the run started goes no further either.
-    if (signal.aborted) {
-      clearTimeout(flowTimers.get(tabId));
-      flowTimers.delete(tabId);
-      endFlow(tabId).catch(() => {});
+    // (Started again while this one was stopping: the marks on the tab are the new run's.)
+    if (pilots.get(tabId) === run) {
+      pilots.delete(tabId);
+      // Only promised, never started (it ended on a sign-in page): nothing waits for it any more.
+      const left = await store.getQuickStatus(tabId).catch(() => null);
+      if (left && left.state === 'wanted') await store.removeQuickStatus(tabId).catch(() => {});
+      // Stopped: a sign-in the run started goes no further either.
+      if (signal.aborted) {
+        clearTimeout(flowTimers.get(tabId));
+        flowTimers.delete(tabId);
+        endFlow(tabId).catch(() => {});
+      }
+      callFrames(tabId, 'release', [], [0]).catch(() => {});
     }
-    callFrames(tabId, 'release', [], [0]).catch(() => {});
   }
 }
 

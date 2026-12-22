@@ -652,6 +652,20 @@
   const givesWay = (el, t, payload) =>
     !lastEdit.has(el) && stepsAside(payload, t).some((n) => Array.from(el.files || []).some((f) => f.name === n));
 
+  /** What the uploads this fill leaves alone hold already, of the documents JobToFill puts in: { [type]: file name }. */
+  function standing(payload) {
+    const out = {};
+    for (const t of (payload.hold || []).filter((t) => JTF.fields.DEFS[t].file)) {
+      const names = (payload.ours || {})[t] || [];
+      const held = JTF.dom
+        .queryAllDeep(document, 'input[type="file"]')
+        .flatMap((el) => Array.from(el.files || [], (f) => f.name));
+      const name = names.find((n) => held.includes(n)) || (JTF.fill.takenFiles(document, names)[0] || {}).name;
+      if (name) out[t] = name;
+    }
+    return out;
+  }
+
   /**
    * Take out the document another is about to take the place of (the tailored CV, your usual one's), with its upload's own
    * Remove: a drop zone adds to its list, and Greenhouse's box is gone while it holds a file. Never one you chose, nor
@@ -1271,6 +1285,7 @@
       consents: 0,
       ticked: 0,
       held: 0,
+      standing: standing(payload),
       docs: {},
       wantsLetter: false,
       passwordSource: (secrets && secrets.credential && secrets.credential.source) || null,

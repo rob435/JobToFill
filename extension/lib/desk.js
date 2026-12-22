@@ -42,6 +42,16 @@
     ];
   }
 
+  /**
+   * The uploads left alone on a page that may or may not be the application something was written for: `entry`, the record
+   * or the letter it was written as, one with no CV tailored to it having no say over the CV's box.
+   */
+  function doubted(entry) {
+    const { only } = entry;
+    const cv = only ? only === 'cv' : entry.startedAt ? true : !!(entry.useCv && entry.cv);
+    return [...(cv ? ['file.resume'] : []), ...(only === 'cv' ? [] : LETTER)];
+  }
+
   /** The record of a run that stopped: what it hadn't written by then failed. */
   const failed = (desk, reason) => ({
     state: 'error',
@@ -63,14 +73,15 @@
 
   /**
    * What a fill says of the uploads it left (`unsure`: it couldn't tell whether this page is still that application), with
-   * what to press: { text, actions: ['retry' | 'usual' | 'here'] }.
+   * what to press: { text, actions: ['retry' | 'usual' | 'here' | 'letterHere'] }.
    */
   function heldNote(desk, unsure) {
     if (unsure) {
       const job = jobName(desk);
+      const cv = doubted(desk).includes('file.resume');
       return {
-        text: `JobToFill tailored your CV for ${job ? `“${job}”` : 'an application'} in this tab, but this page doesn’t say whether it is still that one. The CV box is left for you: choose which goes in.`,
-        actions: ['here', 'usual'],
+        text: `JobToFill ${cv ? 'tailored your CV' : 'wrote a cover letter'} for ${job ? `“${job}”` : 'an application'} in this tab, but this page doesn’t say whether it is still that one. ${cv ? 'The CV box is left for you: choose which goes in.' : 'The cover letter’s box is left for you.'}`,
+        actions: cv ? ['here', 'usual'] : ['letterHere'],
       };
     }
     const one = !!desk.only;
@@ -113,10 +124,15 @@
     };
   }
 
-  /** What stands in the box of a document that couldn't be written (`inPlace`: a fill had put your usual CV in it). */
+  /**
+   * What stands in the box of a document that couldn't be written (`inPlace`: a fill had put your usual CV in it; `inBox`:
+   * the file's name, one tailored before included).
+   */
   function leftText(desk, cv, boxes) {
     if (!cv) return 'The cover letter’s box is left for you: try again, or write one yourself.';
     if (desk.inPlace) return 'Your usual CV is still in its box.';
+    if (desk.inBox)
+      return `“${desk.inBox}”, tailored before, is still in its box: try again, attach your usual one, or put one in yourself.`;
     return boxes
       ? 'The CV box is left for you, not filled with your usual CV: try again, attach the usual one, or put one in yourself.'
       : 'Your usual CV won’t go into this application unless you say so.';
@@ -127,6 +143,7 @@
     retry: 'Try again',
     usual: 'Attach my usual CV',
     here: 'Use the tailored CV here',
+    letterHere: 'Use that letter here',
     tailor: 'Tailor it for this job',
     paste: 'Paste the description',
   };
@@ -149,6 +166,7 @@
     working,
     stale,
     holds,
+    doubted,
     failed,
     heldNote,
     failedNote,

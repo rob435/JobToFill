@@ -60,7 +60,12 @@ function readFrom(found) {
   const line = $('#read');
   line.hidden = !found || !found.url;
   if (line.hidden) return;
-  const host = URL.canParse(found.url) ? new URL(found.url).hostname : found.url;
+  let host = found.url;
+  try {
+    host = new URL(found.url).hostname;
+  } catch (err) {
+    /* shown as it is */
+  }
   const link = el('a', { href: found.url, target: '_blank', rel: 'noopener', textContent: host });
   line.replaceChildren('The job was read from ', link, ` (${found.words} words)`);
 }

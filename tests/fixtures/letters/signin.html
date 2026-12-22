@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- A sign-in page on a host of its own, between two steps of an application (?next=). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Signing you in…</title>
+  </head>
+  <body>
+    <a id="onward">Continue</a>
+    <script>
+      document.querySelector('#onward').href = new URLSearchParams(location.search).get('next');
+    </script>
+  </body>
+</html>

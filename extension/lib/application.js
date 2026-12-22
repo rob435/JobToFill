@@ -26,6 +26,18 @@
     }
   }
 
+  // One address for everybody's forms: only the form's own number tells one employer's Google Form from another's.
+  const FORM_BUILDERS = [
+    [/^docs\.google\.com$/, (u) => /^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?([\w-]+)/.exec(u.pathname)?.[1]],
+    [
+      /^forms\.(?:office|microsoft|cloud\.microsoft)(?:\.com)?$/,
+      (u) => u.searchParams.get('id') || (/^\/[re]\/(\w+)/.exec(u.pathname) || [])[1],
+    ],
+    [/(?:^|\.)typeform\.com$/, (u) => /^\/to\/(\w+)/.exec(u.pathname)?.[1]],
+    [/^airtable\.com$/, (u) => /\b((?:shr|pag)\w+)/.exec(u.pathname)?.[1]],
+    [/^tally\.so$/, (u) => /^\/[re]\/(\w+)/.exec(u.pathname)?.[1]],
+  ];
+
   // Public posting identity. Prefer a board's own requisition number and tenant over shared portal
   // IDs, campaign numbers and other tracking parameters. Some single-page sites route under a hash.
   function jobIdentity(url) {
@@ -43,6 +55,7 @@
     let id = board && a?.jobId;
     const hash = routeOf(u);
     const path = hash.startsWith('/') ? hash.split('?')[0] : u.pathname;
+    if (!id) id = FORM_BUILDERS.find(([host]) => host.test(u.hostname))?.[1](u);
     if (!id) {
       const queryKey =
         /^(?:job|[lns]?job_?id|currentjobid|jobreqid|gh_jid|ashby_jid|req|req_?id|requisition_?id|posting_?id|jobpostingid|career_job_req_id|vacancy_?id|position_?id|opportunity_?id|folderid|jid|jk)$/i;
@@ -185,7 +198,8 @@
     // (Or a tab it opened: "Apply" in a new tab.)
     if (tabId == null || ![tabId, ...(where.openers || [])].includes(entry.tabId) || !(now - at < TAB_TTL))
       return false;
-    return !movedOn(entry, trail, at);
+    // (One address for every job, apply.careers.hsbc.com/: another posting opened since is all that tells them apart.)
+    return !movedOn(entry, trail, at) && !((entry.posting || entry.job) && openedAnother(entry, trail, at, url));
   }
 
   const hostOf = (url) => {
@@ -211,43 +225,135 @@
     });
   }
 
+  // What a firm's name has beside the name itself.
+  const FIRM_FILLER =
+    /^(?:the|and|of|inc|llc|llp|lp|ltd|limited|plc|corp|corporation|co|company|group|holdings?|gmbh|ag|sa|international|global|uk|us|usa|europe|emea|careers?|jobs?)$/;
+  const firmWords = (name) => JTF.util.tokens(name || '').filter((w) => !FIRM_FILLER.test(w));
+
   /**
-   * Is the page a tab shows still the application `entry` (a letter, a Quick apply, the job found) was made for? 'same',
-   * 'other', or 'unknown' when its address can't say: an application carries on at another host ("careers.acme.com" to
-   * acme.wd3.myworkdayjobs.com), under another number, or at an address that names no job. `page`, the page's own
-   * applicationContext, then decides: the job it names, or, when it names none ("Your documents"), whether it was
-   * reached from the application with no other job opened in between.
+   * Are two names one employer's? null when that can't be told: a word in common is not enough ("Jane Street", "State
+   * Street"; "J.P. Morgan", "Morgan Stanley"), nor always the first of several ("Royal London", "Royal Mail").
    */
-  function relation(entry, { url, trail, page }, since) {
+  function sameFirm(a, b) {
+    const said = JTF.jobpage.companyMatch(a, b);
+    if (said !== true) return said;
+    const [x, y] = [firmWords(a), firmWords(b)];
+    const has = (p, q) => p.join('').includes(q.join('')) || q.every((w) => p.includes(w));
+    if (!x.some((w) => y.includes(w)) || has(x, y) || has(y, x)) return true;
+    return x[0] === y[0] ? null : false;
+  }
+
+  /** Does a host carry the employer's name ("acme.apply-portal.com", "careers.acme.com" for Acme Capital)? */
+  function hostNames(host, company) {
+    const name = firmWords(company).join('');
+    const labels = host.split('.').slice(0, -1);
+    return labels
+      .map((label) => label.replace(/-/g, ''))
+      .some((l) => Math.min(l.length, name.length) >= 4 && (name.startsWith(l) || l.startsWith(name)));
+  }
+
+  // A sign-in page between an application and its next step ("login.microsoftonline.com") is no page of its own.
+  const SIGN_IN =
+    /^(?:login|log-?on|sign-?in|sso|auth|oauth|passport|accounts?|id|idp|identity)\.|(?:^|\.)(?:okta(?:preview)?|onelogin|auth0|b2clogin|pingidentity|pingone)\.(?:com|eu)$/i;
+
+  // A programme named without the word for a job ("Spring Insight Week 2027").
+  const PROGRAMME =
+    /\b(?:spring|summer|winter|insight|off-?cycle|industrial|graduate|apprentice\w*)\b.*\b(?:weeks?|programmes?|programs?|schemes?|insight|placements?|experience)\b/i;
+
+  const signInHost = (host) => SIGN_IN.test(host || '');
+
+  /**
+   * How the tab came to the site it shows: { ours, followed }. `ours`: straight from the application's own page (sign-ins
+   * aside), as its trail has it (lib/tab-jobs.js); that says nothing of an address typed there. `followed`: by a link, as
+   * the page's referrer says (that page, or a sign-in after it), or because the link opened this tab. `doubt`: another
+   * job was opened since.
+   */
+  function arrival(entry, { trail, page }, host, doubt) {
+    const job = entry.posting || entry.job || {};
+    const known = [...addressesOf(entry), job.url].filter(Boolean);
+    const from = hostOf(page.referrer);
+    const before = (Array.isArray(trail) ? trail : []).find((v) => {
+      const at = hostOf(v?.url);
+      return at && at !== host && !signInHost(at);
+    });
+    const near = (h) => known.some((k) => hostOf(k) === h) || hostNames(h, job.company);
+    let own = false;
+    if (before) {
+      const its = jobIdentity(before.url);
+      own =
+        known.some((k) => pageUrl(k) === pageUrl(before.url)) ||
+        (!!its.id && idsFor(entry).has(its.id)) ||
+        // A page of the application's site whose address names no job.
+        (!doubt && near(its.host) && !its.id && !its.slug);
+    }
+    const ours = own && before.next === host;
+    if (!from || from === host) return { ours, followed: ours && !!before.opened };
+    if (signInHost(from) && ours) return { ours, followed: true };
+    const seen = !!before && hostOf(before.url) === from;
+    return { ours, followed: near(from) && (own || (!seen && !doubt)) };
+  }
+
+  /**
+   * Is the page a tab shows still the application `entry` (a letter, a Quick apply) was made for? 'same', 'other', or
+   * 'unknown' when nothing shows it: an application carries on at another host ("careers.acme.com" to
+   * acme.wd3.myworkdayjobs.com), under another number, or at an address that names no job. The address is asked first;
+   * then `page`, the page's own applicationContext (left out: not read yet; null: it couldn't be): the employer and the
+   * job it names; then how the tab came to it. One that names neither and wasn't reached from the application is never
+   * taken for it: a letter to one employer must not go into another's form.
+   */
+  function relation(entry, where, since) {
+    const { url, trail, page } = where;
+    const J = JTF.jobpage;
     const now = jobIdentity(url);
     if (!now.host) return 'unknown';
-    const moved = movedOn(entry, trail, since);
+    const job = entry.posting || entry.job || {};
+    const ids = idsFor(entry);
+    const doubt = movedOn(entry, trail, since) || openedAnother(entry, trail, since, url);
     let other = false;
+    let here = false; // the application was at this very site
+    let step = null; // …at an address that names no job, or this one doesn't
     for (const from of addressesOf(entry)) {
       const then = jobIdentity(from);
-      const near = then.host === now.host;
-      if (near && conflict(then, now)) other = true;
-      else if (near && compatible({ ...entry, url: from }, url, then, now)) {
-        if (!moved || (then.id && then.id === now.id) || (then.slug && then.slug === now.slug)) return 'same';
-      } else if (!near && then.board && then.board === now.board && conflict(then, now)) other = true;
+      if (then.host === now.host) {
+        here = true;
+        if (conflict(then, now)) other = true;
+        else if (compatible({ ...entry, url: from }, url, then, now)) {
+          if (now.id || (then.slug && then.slug === now.slug)) return 'same';
+          step = step || from;
+        }
+      } else if (then.board && then.board === now.board && conflict(then, now)) other = true;
     }
-    if (now.id && idsFor(entry).has(now.id)) return 'same';
+    // (A short number is any employer's: 12345 at Globex isn't Acme's 12345.)
+    const numbered = !!now.id && ids.has(now.id);
+    if (numbered && (here || now.id.length > 6 || hostNames(now.host, job.company))) return 'same';
     if (other) return 'other';
-    if (!page || !JTF.jobpage) return 'unknown';
-    const job = entry.posting || entry.job || {};
-    const cmp = JTF.jobpage.compare(page, { ...job, jobIds: [...idsFor(entry)] });
-    const names = JTF.jobpage.namesJob(page);
-    if (cmp.verdict === 'same') return 'same';
-    if (
-      cmp.verdict === 'different' &&
-      (names || cmp.reasons.some((r) => /^(different job ID|another employer|company differs)/.test(r)))
-    )
-      return 'other';
-    if (names)
-      return cmp.reasons.includes('title matches') && !cmp.reasons.includes('company differs') ? 'same' : 'unknown';
-    const from = hostOf(page.referrer);
-    const known = [...addressesOf(entry), job.url, url].map(hostOf);
-    return !moved && (!from || known.includes(from)) && !openedAnother(entry, trail, since, url) ? 'same' : 'unknown';
+    const known = step && !doubt;
+    if (known && addressesOf(entry).some((from) => pageUrl(from) === pageUrl(url))) return 'same';
+    if (!page || !J) return known && page === null ? 'same' : 'unknown';
+
+    const cmp = J.compare(page, { ...job, jobIds: [...ids] });
+    const says = (re) => cmp.reasons.some((r) => re.test(r));
+    const names = J.namesJob(page);
+    const firm = sameFirm(page.company, job.company);
+    // The next step of the form, unless it is another job's own page there ("acme.com/careers/trader"), or another
+    // employer's form on the portal both use, reached from somewhere else.
+    if (known) {
+      const seen = trail?.find((v) => hostOf(v?.url) === now.host && pageUrl(v.url) !== pageUrl(url));
+      if (!names || !says(/^title differs/)) return firm === false && seen?.next ? 'unknown' : 'same';
+      if (/json-ld|microdata|page-data/.test(page.posting?.source) || (firm === false && step === entry.url))
+        return 'other';
+      return firm === false || page.posting ? 'unknown' : 'same';
+    }
+    const theirs = firm === true || hostNames(now.host, job.company);
+    const { ours, followed } = arrival(entry, where, now.host, doubt);
+    const likely = followed || (theirs && ours);
+    if (says(/^(different job ID|another employer)/)) return 'other';
+    if (firm === false && !theirs) return followed ? 'unknown' : 'other';
+    if (names && cmp.verdict === 'different') return likely ? 'unknown' : 'other';
+    if (numbered || says(/^same job ID/)) return 'same';
+    if (names || cmp.verdict === 'same' || PROGRAMME.test(page.title || ''))
+      return (theirs || followed) && (!job.title || says(/^title matches/)) ? 'same' : 'unknown';
+    return likely ? 'same' : 'unknown';
   }
 
   /** `entry`'s other addresses with `url` among them, when it is on a host the application wasn't known at; else null. */
@@ -284,6 +390,7 @@
     relation,
     carriedOn,
     chooseLetter,
+    signInHost,
   };
   JTF.application = application;
   if (typeof module === 'object' && module.exports) module.exports = application;
