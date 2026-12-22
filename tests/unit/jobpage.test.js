@@ -3683,6 +3683,8 @@ test('whose job: a form anybody can make names nobody, whatever its address and 
     named('Account | Y Combinator', yc, '<img class="logo" alt="Y Combinator"><p>Log in to Y Combinator</p>'),
     '',
   );
+  const trackr = 'https://app.the-trackr.com/account/login?r=%2Fjob%2F1a984cd8';
+  assert.equal(named('Login | Trackr', trackr, '<h1>Log in to Trackr</h1><img class="logo" alt="Trackr">'), '');
   // Where the form itself says whose it is, twice over, that is the employer.
   const acme = form('Acme Capital Summer Internship', 'Thank you for your interest in joining Acme Capital.');
   assert.equal(named('Summer Internship - Acme Capital', google, acme), 'Acme Capital');

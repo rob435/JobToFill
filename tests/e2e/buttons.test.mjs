@@ -968,6 +968,13 @@ test('Fill this page on a contact form fills it as any form, and says that it is
     const one = await open('contact-page.html?form=team&of=wording');
     await how(one);
     assert.equal(await where(one), is, await one.$eval('main', (el) => el.innerText.slice(0, 200)));
+    const done = await fillThisPage(one);
+    assert.equal((await inContact(one)).n, 'Ada Lovelace');
+    assert.equal(done.jobContext, !is, 'and it is filled as what it is');
+    if (!is) {
+      assert.doesNotMatch(done.notes.join(' '), /writing to the employer/);
+      await runEnds(one, 'fill');
+    }
     await one.close();
   }
   await page.close();
