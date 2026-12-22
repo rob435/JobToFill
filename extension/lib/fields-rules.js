@@ -87,8 +87,9 @@
       `\\b(happy|like|want|willing|agree|consent|ok|okay|permission|allow) (for )?(?!(you|i|me|to)\\b)\\w+( \\w+)? to (${TO_YOU}|share|pass|forward|add|see|view|${HOLD}) (you|your|me|my)\\b`,
       `\\b(shar(e|ing|ed)|pass(ing|ed)?( on)?|forward(ing|ed)?|disclos(e|ing|ed)|sell(ing)?|transfer(ring|red)?) ${YOURS}\\b`,
       `\\b${HOLD} ${YOURS}\\b(?! (for|and|to) (the )?(next|form|below|continue))|\\b(kept|held|stored|retained) (on file|on record|for (up to )?(\\d+|future|longer))\\b|\\bon file\\b`,
-      // Eurazeo's "Subject to your consent, your CV will be retained for a period of two years".
-      `\\b(subject to|with|on|by|given|only (if|with)) (your|my) (\\w+ )?(consent|permission|agreement)\\b.{0,60}\\b(retain|kept|keep|stor|held|hold)\\w*|\\b(retain|kept|stor|held)\\w*\\b.{0,60}\\b(subject to|with) (your|my) (\\w+ )?(consent|permission|agreement)\\b`,
+      // Eurazeo's "Subject to your consent, your CV will be retained for a period of two years" (never "stored", as every
+      // privacy notice says).
+      '\\b(subject to|with|on|given|only (if|with)) (your|my) (\\w+ )?(consent|permission|agreement)\\b.{0,60}\\b(retain\\w*|kept|keep)\\b|\\b(retain\\w*|kept)\\b.{0,60}\\b(subject to|with) (your|my) (\\w+ )?(consent|permission|agreement)\\b',
       '\\b(contacted|called|messaged) by (?!e ?mail|phone|telephone|post)|(?<!\\b(?:you|candidates?|applicants?) (?:will|may|might) )\\b(be|get|being|getting) (notified|alerted|informed|contacted|invited|updated)\\b|\\b(stay|keep|remain) (connected|in touch|in contact|up to date)\\b|\\b(get(ting)?|be) in (touch|contact)\\b|\\breach(ing)? out\\b',
       '\\b(jobs?|roles?|positions?|vacanc(y|ies)|openings?|opportunit(y|ies)) like this\\b|\\b(future|similar|relevant|suitable|matching) jobs?\\b',
       '\\b(hear(ing)?|know|informed|notified|e ?mails?|invited|invitations?) (more )?(about|from|of|to) (\\w+ ){0,4}(events?|insight (days?|weeks?)|webinars?|workshops?|partners?|third part(y|ies)|jobs?|roles?|openings?|vacanc(y|ies)|opportunit(y|ies))\\b|\\b(like|love|want|interested in|open to) (to )?hear(ing)? (more )?(from|about)\\b(?! (the|this|my|our) (role|team|position|programme|application))',
@@ -1131,7 +1132,7 @@
     // Freeform's "Other Student Group(s)" after its own list of them.
     R(
       'job.studentMembership',
-      /^(any )?other (student|university|college|campus) (groups?|societ(y|ies)|clubs?|organi[sz]ations?)( s)?$/,
+      /^(any )?other (student|university|college|campus) (groups?|societ(y|ies)|clubs?|organi[sz]ations?)( s)?( names?)?( (that )?you (belong to|are (in|part of|a member of)))?( if (applicable|any))?$/,
       { kinds: LONG_TEXT },
     ),
     // "How many years have you lived here?" and "…with Python?" cannot use your total years of work.
@@ -2527,6 +2528,14 @@
     // Nor Ashby Notion's numeric rating "rank your proficiency in Swift from 1 - 10", Lever Veeva's "Which part of the
     // tech stack are you most interested in", or Wikipedia's nav checkbox "Tools".
     // Nor Squarepoint's "Please select the track that you feel best aligns with your skills and interests".
+    // ("Skills and experience" over a list to tick is still a list of skills.)
+    R(
+      'skills',
+      /^((your|key|relevant|technical|professional) ){0,2}(skills and experiences?|experiences? and skills)$/,
+      {
+        kinds: CHOICE,
+      },
+    ),
     R('skills', /\bskills?\b|technologies|tech(nical|nology)? stack|competenc|expertise|\btools\b|proficienc(y|ies)/, {
       kinds: ['text', 'textarea', 'select', 'radio', 'checkboxes', 'combo', 'combobox'],
       notAny: CODE_EXERCISE,

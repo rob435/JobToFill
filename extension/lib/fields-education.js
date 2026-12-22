@@ -1521,7 +1521,7 @@
     if (type === 'job.locations' && (P.rankAsked(q) > 0 || P.jobTowns(ctx).length > 1))
       return !U.isBlank(p.job && p.job.locations);
     // No notice to give, and a list or a question that has it mean you could start today.
-    if (type === 'job.noticePeriod') return CHOICE.includes(ctx?.kind) && P.freeLater(p, ctx);
+    if (type === 'job.noticePeriod') return P.noticeMisleads(p, ctx);
     // Squarepoint's "When will you be available to start a permanent, full-time graduate role?" on an internship's form:
     // the AI wrote an essay where a date goes. (Cloudflare's list, "Immediately after the internship ends", it can read.)
     if (type === 'job.fullTimeStart')

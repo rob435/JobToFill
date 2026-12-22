@@ -1575,13 +1575,19 @@
     return -1;
   }
 
+  // "Phone (without country code)", "Mobile number (excluding +44)".
+  const NO_DIAL_CODE =
+    /\b(without|excluding|exclude|omit|not including|no) (the |your )?((country|dial\w*|international) (code|prefix)|\d{1,3}$)/;
+
   /**
    * The options of the source list just before a question that it asks after, when it names them: Qube's "Which QRT
    * campus event did you attend?" for "I attended a QRT campus event", Hypersonica's "Where did you see our branded
    * vehicle?" for "Company branded vehicle". Null when it names none. Two words an option has ("attended" is "attend"),
-   * and no option has those and more: not Qube's "Word of mouth on campus" or "Previous QRT event or programme".
+   * and no option has those and more: not Qube's "Word of mouth on campus" or "Previous QRT event or programme". Never
+   * for a question about you, whatever you picked: "Which company events have you attended in the last year?".
    */
   function sourceNamed(desc, list) {
+    if (/\b(are|do|have|would|will|can) you\b/.test(norm(questionText(desc)))) return null;
     const about = (text) => [...new Set(aboutWords(text).map((w) => w.replace(/(ed|ing|e?s)$/, '')))];
     const q = about(questionText(desc));
     const shared = (list.options || []).map((o) => about(o.text).filter((w) => q.includes(w)));
@@ -1959,17 +1965,17 @@
       });
 
     // The profile has one phone number. Corient's "Home Phone Number" beside its "Mobile Phone Number" is for another
-    // (and the "Country dialing code" before it); a required "Mobile/Alternate Phone" (Corient again) takes it a second
-    // time.
+    // (and the "Country dialing code" before it, where the mobile has its own); a required "Mobile/Alternate Phone"
+    // (Corient again) takes it a second time.
     const isPhone = (r) => /^phone(\.national)?$/.test(r?.type || '');
     results.forEach((r, i) => {
       const q = norm(questionText(descs[i]));
       if (isPhone(r) && /\bhome\b/.test(q) && !/\b(mobile|cell)\b/.test(q)) {
         const main = results.some((x, j) => isPhone(x) && j !== i && !/\bhome\b/.test(norm(questionText(descs[j]))));
         if (!main) return;
-        const code = results[i - 1];
-        for (const x of code?.type === 'phone.countryCode' && !isPhone(results[i - 2]) ? [code, r] : [r])
-          Object.assign(x, { type: 'contact.other', part: null });
+        const codes = results.filter((x) => x?.type === 'phone.countryCode');
+        const own = codes.length > 1 && codes.includes(results[i - 1]) && !isPhone(results[i - 2]);
+        for (const x of own ? [results[i - 1], r] : [r]) Object.assign(x, { type: 'contact.other', part: null });
       } else if (r?.type === 'contact.other' && descs[i].required && /\b(mobile|cell)\b.*\bphone\b/.test(q))
         r.type = 'phone';
     });
@@ -2169,11 +2175,17 @@
     // Qube's "Which QRT campus event did you attend?… Please enter N/A if not applicable." and Hypersonica's "Where did you
     // see our branded vehicle?" after "How did you hear about us?": asked of those who picked that one of its answers, and
     // never your own university for the one it "…Please specify which university…" of the event.
+    // ("Which university did you attend?" is still yours, though one of the answers is "I attended a university event".)
     results.forEach((r, i) => {
       const list = [i - 1, i - 2].find(
         (j) => results[j]?.type === 'job.referralSource' && LIST_KINDS.includes(descs[j].kind),
       );
       if (list == null || /^job\.referr/.test(r?.type) || descs[i].formIndex !== descs[list].formIndex) return;
+      if (
+        /^edu\./.test(r?.type) &&
+        !/\b(events?|fairs?|talks?|presentations?|society)\b/.test(norm(questionText(descs[i])))
+      )
+        return;
       const only =
         /^(which|where|what|when|who)\b/.test(norm(questionText(descs[i]))) && sourceNamed(descs[i], descs[list]);
       if (only) results[i] = { ...r, type: null, follows: list, onlyAfter: only };
@@ -2780,12 +2792,18 @@
     // A country-code box speaks for the number box beside it (Workday's "Country Phone Code" then "Phone Number",
     // react-phone-number-input's country menu then its number box): that one takes the number without its code. A
     // phone box elsewhere on the page takes the whole number (a "+{44} 0000 000000" mask makes "07386…" a wrong one).
-    // So does one marked "tel-national" with no such box (Molson Coors' "Phone": "7700 900123" is nobody's number).
+    // So does one marked "tel-national" with no such box before or after it (Molson Coors' "Phone": "7700 900123" is
+    // nobody's number), unless it asks for the number "without country code".
     const codeBoxes = results.map((r, i) => (r && r.type === 'phone.countryCode' ? i : -1)).filter((i) => i >= 0);
     results.forEach((r, i) => {
       if (!isPhone(r) || r.part) return;
-      const beside = codeBoxes.some((c) => Math.abs(c - i) <= 2 && descs[c].formIndex === descs[i].formIndex);
-      if (r.type === 'phone.national' ? !beside : codeBoxes.length)
+      const national = r.type === 'phone.national';
+      const near = (c) =>
+        national ? !results.slice(Math.min(c, i) + 1, Math.max(c, i)).some(isPhone) : Math.abs(c - i) <= 2;
+      const beside =
+        codeBoxes.some((c) => near(c) && descs[c].formIndex === descs[i].formIndex) ||
+        NO_DIAL_CODE.test(norm(questionText(descs[i])));
+      if (national ? !beside : beside || codeBoxes.length)
         Object.assign(r, { type: 'phone', part: beside ? 'national' : 'whole' });
     });
 
@@ -2968,6 +2986,7 @@
     const context = {
       formKind,
       pageTitle,
+      pageUrl,
       officesChosen,
       jobContext,
       checkoutContext,
@@ -3587,11 +3606,17 @@
     // "White - British/Irish" is a Briton's above "White", and nobody else's: "White - Roma/Gypsy/Traveller".
     if (w.sub && o.subs.includes(w.sub)) return 90;
     if (o.only) return 0;
-    if (o.people === 'elsewhere') return 0;
+    if (o.not.includes(w.sub)) return 0;
+    // (Of the option's own group: "White Hispanic" is a Hispanic's as it was.)
+    const people = o.group === w.group ? o.people : null;
+    if (people === 'elsewhere') return 0;
     // A Briton is European where the list has no "British"; whether anybody else is isn't known.
-    if (o.people === 'europe') return alone || (w.sub && !w.other) ? 55 : 0;
+    if (people === 'europe') return alone || (w.sub && !w.other) ? 55 : 0;
     // "Asian - British": you may not be, so after "Asian - Other".
-    if (o.people === 'british') return 30;
+    if (people === 'british') return 30;
+    // "Asian American", where the list has nothing else for you (never a Briton's "White American").
+    if (people === 'american')
+      return w.sub === 'africanamerican' ? 100 : alone && !(w.group === 'white' && w.sub) ? 30 : 0;
     if (o.sub === 'whiteblack') return /^whiteblack/.test(w.sub || '') ? 85 : 0; // Maven's "White and Black "
     if (o.sub) {
       if (o.sub !== w.sub) return 0;

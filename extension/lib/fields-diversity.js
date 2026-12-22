@@ -201,7 +201,7 @@
       label: 'Black / African / Caribbean / Black British',
       words: /\bblack\b|\bof african descent\b/,
       subs: [
-        ['africanamerican', 'African American', /\bafrican american\b|\bblack american\b|^american$/],
+        ['africanamerican', 'African American', /\bafrican american\b/],
         ['african', 'African', /(?<!\bnorth )\bafrican\b(?! (american|descent))/],
         ['caribbean', 'Caribbean', /\bcarr?ib+ean\b|\bwest indian\b/],
       ],
@@ -295,32 +295,38 @@
   // US EEO's broad categories: a group, whatever subgroup words they contain.
   const US_BROAD = /^(black or african american|african american or black|hispanic or latin[aox]+|white|asian)$/;
 
+  const WHITE_SUBS = ETHNIC_GROUPS.find((g) => g.key === 'white').subs.map(([key]) => key);
+
   // What an option's words come to beside its group's name: where a people is from ("North American", "New Zealander").
-  const FILLER = /^(white|caucasian|black|asian|and|or|ethnicity|heritage|backgrounds?|descent|origins?)$/;
-  const COMPASS = /^(north|south|east|west|central|northern|southern|eastern|western|new)$/;
-  const DEMONYM = /(an|ish|ese|der|ch|ic)$/;
+  const FILLER =
+    /^(white|caucasian|black|asian|pacific|islanders?|and|or|ethnicity|heritage|backgrounds?|descent|origins?)$/;
+  const COMPASS = /^(north|south|east|west|central|middle|northern|southern|eastern|western|new)$/;
+  const DEMONYM = /(an|ish|ese|der|ch|ic)$|^(eu|eea)$/;
+  const EUROPE = /(?<!\b(east|eastern|south|southern|central) )\beuropean\b/;
 
   /**
-   * Where an option that names none of the group's own peoples says it is of: 'europe' (Mountain Warehouse's "White -
-   * European"), 'british' ("Black - British"), 'elsewhere' ("White - North American", "Eastern European"). Null when it
-   * names the group alone ("White or European", "White/Caucasian", "Asian - please specify").
+   * Where an Asian, Black or White option that names none of the group's own peoples says it is of: 'europe' (Mountain
+   * Warehouse's "White - European"), 'british' ("Black - British"), 'american' ("Asian American"), 'elsewhere' ("White -
+   * North American", "Eastern European"). Null when it names the group alone ("White or European", "White/Caucasian",
+   * "Asian and Asian British", "Asian - please specify").
    */
-  function peopleOf(raw, tail, parts) {
-    if (parts < 2 && /[/,;(]|\bor\b/i.test(raw)) return null;
+  function peopleOf(group, raw, tail, parts) {
+    if (!['asian', 'black', 'white'].includes(group)) return null;
+    if (parts < 2 && /[/,;]|\b(or|and)\b/i.test(raw)) return null;
     const words = tail.split(' ').filter((w) => !FILLER.test(w));
-    if (!words.length || words.every((w) => COMPASS.test(w))) return null;
+    const said = words.join(' ');
+    if (!words.length || (said !== 'middle eastern' && words.every((w) => COMPASS.test(w)))) return null;
     if (!words.every((w) => COMPASS.test(w) || DEMONYM.test(w))) return null;
-    if (/^((west|north)(ern)? )?european$/.test(words.join(' ')))
-      return parts < 2 && tail === 'european' ? null : 'europe';
-    return words.join(' ') === 'british' ? 'british' : 'elsewhere';
+    if (EUROPE.test(said)) return parts < 2 && tail === 'european' ? null : 'europe';
+    return /^(british|american)$/.test(said) ? said : 'elsewhere';
   }
 
   /**
-   * What an ethnicity answer or option names: { group, groups, sub, subs, people, region, other } — "Asian or Asian
+   * What an ethnicity answer or option names: { group, groups, sub, subs, people, region, other, not } — "Asian or Asian
    * British - Other Asian background" is { group: 'asian', other: true }, "Chinese - Chinese" { group: 'asian', sub:
    * 'chinese' }, "Asian (Not Hispanic or Latinx)" { group: 'asian' }, "White - British/Irish" { group: 'white', subs:
-   * ['british', 'irish'] }, "White - North American" { group: 'white', people: 'elsewhere' }. Null when it names no
-   * group (or declines).
+   * ['british', 'irish'] }, "White - North American" { group: 'white', people: 'elsewhere' }, "White (non-British)" {
+   * group: 'white', other: true, not: ['british'] }. Null when it names no group (or declines).
    */
   function parseEthnicity(text) {
     const raw = String(text || '')
@@ -337,7 +343,14 @@
     const tail = parts.length > 1 ? U.normalize(parts.slice(1).join(' ')) : all;
     let groups = ETHNIC_GROUPS.filter((g) => g.words.test(head)).map((g) => g.key);
     if (groups.includes('mixed')) groups = ['mixed']; // "White and Black African" is one mixed group
-    const other = /\b(any |an)?other\b|\bnot listed\b/.test(tail) && !/\bother pacific islander\b/.test(tail);
+    // "White (non-British)" is for the others, "White - Non European" for none of these; the Scottish census's "White -
+    // Other British" is a Briton's.
+    const non = groups[0] === 'white' && tail.match(/\bnon (british|uk|european)\b( (or )?irish\b)?/);
+    const not = !non ? [] : non[1] === 'european' ? WHITE_SUBS : ['british', ...(non[2] ? ['irish'] : [])];
+    const other =
+      !!non ||
+      (/\b(any |an)?other\b(?! (white )?british\b)|\bnot listed\b/.test(tail) &&
+        !/\bother pacific islander\b/.test(tail));
     let sub = null;
     let subs = [];
     let subGroup = null;
@@ -380,9 +393,10 @@
       people:
         sub || subs.length || region || other || !named || US_BROAD.test(all)
           ? null
-          : peopleOf(raw, tail, parts.length),
+          : peopleOf(group, raw, tail, parts.length),
       region: region || null,
       other: !sub && other,
+      not,
     };
   }
 

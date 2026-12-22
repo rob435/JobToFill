@@ -220,8 +220,12 @@
    */
   function yoursToTell(desc, r, q, profile) {
     if (!/^text(area)?$/.test(desc.kind) || desc.required || (r && (r.type || r.follows != null))) return false;
-    const another = /^(any )?(other|another|additional|second|previous) /.test(q);
-    if (desc.kind === 'textarea' && !(another && / if applicable$/.test(q))) return false;
+    // (Never "Previous internships (if applicable)", which a CV tells.)
+    const study =
+      /^(any )?(other|another|additional|second|previous) .*\b(university|school|college)\b.*\b(degree|grade)\b/.test(
+        q,
+      );
+    if (desc.kind === 'textarea' && !(study && / if applicable$/.test(q))) return false;
     if (/^(with )?whom?\b/.test(q)) return !/\bwhy\b/.test(q);
     const bare = q
       .replace(/^(what (is|s|are|was) |please )?((enter|provide|state|give|confirm) )?(your |the |an? )?/, '')
@@ -233,7 +237,7 @@
         .entryLevels(e)
         .some((l) => l !== 'highschool');
     const degrees = ((profile && profile.education) || []).filter(degreeLevel);
-    if (another && entry && degrees.length > 1) return false;
+    if (study && degrees.length > 1) return false;
     if (/^(if|or|and)\b/.test(q) || ASKING.test(bare) || (TELLS.test(bare) && !entry)) return false;
     return bare.split(' ').length <= (/ if applicable$/.test(q) ? 12 : 6);
   }

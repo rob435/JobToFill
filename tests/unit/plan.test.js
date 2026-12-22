@@ -1476,6 +1476,32 @@ test('ethnicity: an option that names other people is never yours, however the l
   assert.equal(race('Asian – Chinese', ['Asian British', 'Black British', 'White British']), 'Asian British');
 });
 
+test('ethnicity: a group named in American words, or named twice, is still the group; “non-British” is not', () => {
+  const british = 'White – British';
+  // Deliveroo and Cambridge Consultants list "Hispanic"; US lists say "Asian American" for the whole group.
+  assert.equal(race('Hispanic / Latino', ['Hispanic', 'White', 'Black', 'Asian']), 'Hispanic');
+  assert.equal(race('Hispanic – Mexican', ['Hispanic', 'White', 'Black', 'Asian']), 'Hispanic');
+  const american = ['White American', 'Black American', 'Asian American', 'Hispanic American', 'Other'];
+  assert.equal(race('Asian – Chinese', american), 'Asian American');
+  assert.equal(race('Black – African American', american), 'Black American');
+  assert.equal(race('Hispanic / Latino', american), 'Hispanic American');
+  assert.equal(race(british, american), null, 'a Briton is not a White American');
+  assert.equal(race('Asian – Chinese', ['Asian American', 'Asian - Other']), 'Asian - Other');
+  assert.equal(race('Asian – Chinese', ['White', 'Black', 'Asian Pacific Islander']), 'Asian Pacific Islander');
+  assert.equal(race('Black – African American', ['American', 'British', 'Black']), 'Black', 'a nationality, no group');
+  const twice = ['Asian and Asian British', 'Black and Black British', 'White', 'Asian - Other'];
+  assert.equal(race('Asian – Chinese', twice), 'Asian and Asian British');
+  // Those a Briton is not, wherever they stand in the list.
+  assert.equal(race(british, ['White European (non-British)', 'White British']), 'White British');
+  assert.equal(race('White – Irish', ['White British', 'White (non-British)']), 'White (non-British)');
+  assert.equal(race(british, ['White - Non European', 'White - European']), 'White - European');
+  for (const other of ['White - EU', 'White - Middle Eastern', 'White (North American)', 'White Hispanic'])
+    assert.equal(race(british, [other, 'White - Other']), 'White - Other', other);
+  // Scotland's census: "British" is among the others there.
+  const scotland = ['White - Scottish', 'White - Other British', 'White - Irish', 'White - Polish', 'White - Other'];
+  assert.equal(race(british, scotland), 'White - Other British');
+});
+
 test('ethnicity: old broad answers keep filling as before', () => {
   assert.equal(race('Asian', ETH.us), 'Asian');
   assert.equal(race('White', ETH.us), 'White');

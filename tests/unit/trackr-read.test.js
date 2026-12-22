@@ -1500,6 +1500,19 @@ test('No notice to give is no promise to start now, where your start date is mon
   assert.equal(at('Do you have a notice period?', YN), 'No');
   const why = 'If yes, please outline notice period details or restrictions on your availability to start.';
   assert.equal(last([[blair, 'combobox', YN, { required: true }], [why]]), 'left');
+  assert.equal(
+    at('Please give your notice period or other restrictions on your availability to start', null, undefined, 'text'),
+    'left',
+  );
+  // The same lists in German and French: "Keine" and "Aucun" are none, "Sofort verfügbar" is today.
+  const german = ['Sofort verfügbar', '1 Monat', '3 Monate'];
+  assert.equal(at('Kündigungsfrist', german), 'left');
+  assert.equal(at('Kündigungsfrist', german, soon), 'Sofort verfügbar');
+  assert.equal(at('Kündigungsfrist', ['Keine', ...german]), 'Keine');
+  assert.equal(at('Préavis', ['Disponible immédiatement', '1 mois', '3 mois']), 'left');
+  assert.equal(at('Préavis', ['Disponible immédiatement', 'Aucun', '1 mois']), 'Aucun');
+  // A list with neither says nothing untrue: the AI may read it.
+  assert.equal(at('Notice period', ['Student, no job to leave', '1 month']), 'AI');
 });
 
 test('A second or later choice of office is yours, and one job in two towns is not one of them', () => {
@@ -1519,6 +1532,10 @@ test('A second or later choice of office is yours, and one job in two towns is n
   assert.equal(alone(q, 'combobox', ['Edinburgh, Scotland', 'Newbury, England'], {}, both), 'left');
   assert.equal(alone(q, 'combobox', ['Edinburgh', 'Newbury', 'Either of the above'], {}, both), 'Either of the above');
   assert.equal(alone(q, 'combobox', ['Edinburgh', 'Newbury'], {}, { place: 'Edinburgh, Scotland' }), 'Edinburgh');
+  // A job in New York is not in York too.
+  const leeds = student((p) => (p.job.locations = 'Leeds'));
+  const york = { place: 'New York, NY', p: leeds };
+  assert.equal(alone(q, 'combobox', ['York', 'New York', 'Leeds'], {}, york), 'New York');
   // Marshall Wace, whose list of all you would consider comes before it.
   const which =
     'If you selected more than one location that you would consider, which is your preferred location? (You do not need to answer this question if you only selected one previously)';
@@ -1555,6 +1572,14 @@ test('A question about their event gets N/A where the list before it says you ca
     ]),
     'N/A',
   );
+  // Asked of you, whatever you picked: your university, and what you have been to.
+  const after = (q, options) => last([['How did you hear about us?', 'combobox', options], [q]]);
+  const attended = ['LinkedIn', 'I attended a university event', 'Other'];
+  const uni = 'Which university did you attend? Please enter N/A if not applicable';
+  assert.equal(after(uni, attended), 'University College London');
+  assert.equal(after('Which university event did you attend? Please enter N/A if not applicable', attended), 'N/A');
+  const company = ['LinkedIn', 'Attended a company event', 'Company website', 'Other'];
+  assert.equal(after('Which company events have you attended in the last year?', company), 'AI');
 });
 
 test('Another university, where you have one, is yours to add', () => {
@@ -1564,6 +1589,8 @@ test('Another university, where you have one, is yours to add', () => {
     p.education.push({ school: 'University of Leeds', degree: 'MSc', field: 'Finance', location: 'Leeds, UK' }),
   );
   assert.equal(alone(q, 'textarea', null, {}, { p: two }), 'AI');
+  // What a CV tells is still the AI's to say.
+  assert.equal(alone('Previous internships (if applicable)', 'textarea'), 'AI');
 });
 
 test('A licence held with a regulator is a legal question, one to drive or for software is not', () => {
@@ -1573,6 +1600,9 @@ test('A licence held with a regulator is a legal question, one to drive or for s
     'Have you ever maintained any licenses or registrations (e.g. Series 7, Series 63)? This excludes CPA/CFA. Please answer even if your licenses have expired/lapsed.',
     'Have you ever been licensed in the insurance or securities industry?',
     'If "Yes" to above, are you actively maintaining any security licenses?',
+    'Are you a licensed insurance agent?',
+    'Do you hold a Series 3 license?',
+    'Are you registered with the SRA?',
   ];
   for (const q of legal) {
     assert.equal(globalThis.JTF.sensitive.category({ question: q }), 'legal', q);
@@ -1600,6 +1630,17 @@ test('A phone box marked national takes your whole number where nothing carries 
   const dial = () => desc({ aria: 'Country dialing code' }, { kind: 'combobox', options: null });
   const two = got(dial(), national('Home Phone Number'), dial(), national('Mobile Phone Number'));
   assert.deepEqual(two, ['left', 'left', '+44', '7700 900123']);
+  // One code box for both numbers is the mobile's.
+  const shared = got(dial(), national('Home Phone Number'), national('Mobile Phone Number'));
+  assert.deepEqual(shared, ['+44', 'left', '7700 900123']);
+  // Asked for without its code, or with the code two boxes away.
+  assert.equal(got(national('Phone number (without country code)'))[0], '7700 900123');
+  assert.equal(got(national('Mobile (excluding +44)'))[0], '7700 900123');
+  const extension = desc({ question: 'Phone extension' }, { kind: 'text' });
+  assert.equal(
+    got(code(opts('France (+33)', 'United Kingdom (+44)')), extension, type, national('Phone'))[3],
+    '7700 900123',
+  );
 });
 
 test('What the page says of the job answers where it is, which it is and which season it is for', () => {
@@ -1615,19 +1656,37 @@ test('What the page says of the job answers where it is, which it is and which s
   ])
     assert.notEqual(titled(title), 'No', title);
   assert.notEqual(titled('Register - Royal Bank of Canada'), 'No');
+  // "HR" is no Croatia, "IT" no Italy, and a firm can be called what a city is.
+  const right = 'Do you have the right to work in the country where this role is based?';
+  const may = (title, url) => alone(right, 'radio', YN, { required: true }, { planOpts: { title, url } });
+  for (const team of ['HR', 'IT', 'AI', 'QA', 'PR', 'PM']) assert.equal(may(`Internship – ${team}`), 'Yes', team);
+  assert.equal(may('Summer Internship 2027 | Zurich', 'https://careers.zurich.example/job/12'), 'Yes');
+  assert.equal(may('Summer Internship 2027 | Phoenix', 'https://jobs.lever.co/phoenixgroup/12'), 'Yes');
+  assert.equal(may('Zurich | Intern', 'https://boards.greenhouse.io/embed/job_app?for=zurich&token=1'), 'Yes');
+  assert.equal(may('Summer Internship 2027 | Zurich', 'https://jobs.lever.co/acme/internship-zurich'), 'No');
+  assert.equal(may('Summer Internship | Zurich', 'https://acme.example/summer-internship-zurich'), 'No');
+  assert.equal(may('Internship – US'), 'No');
   // Beltways' list of its jobs, the page's address saying which.
   const jobs = [
     ...['None', 'Marketing Intern', 'Mechanical Engineer Intern', 'Mechanical Engineer III', 'Product Designer Intern'],
     ...['Software Engineer Intern', 'Software Engineer III', 'Other'],
   ];
-  const beltways = {
-    pageTitle: 'Beltways | Software Engineer',
-    pageUrl: 'https://www.beltways.example/careers/software-engineer-intern',
-  };
+  // (As the page itself says it: what the fill reads is the plan's own context.)
+  const page = (title, url) => ({ planOpts: { title, url } });
+  const beltways = page(
+    'Beltways | Software Engineer',
+    'https://www.beltways.example/careers/software-engineer-intern',
+  );
   assert.equal(
     alone('Select the job you want to apply for', 'select', jobs, { required: true }, beltways),
     'Software Engineer Intern',
   );
+  // The address of an internship, or a senior job, is not their plain "Software Engineer".
+  const plain = ['Software Engineer', 'Product Designer Intern', 'Mechanical Engineer'];
+  for (const slug of ['software-engineer-intern', 'senior-software-engineer']) {
+    const at = page('Beltways', `https://www.beltways.example/careers/${slug}`);
+    assert.equal(alone('Select the job you want to apply for', 'select', plain, { required: true }, at), 'left', slug);
+  }
   // Astranis.
   const season = 'Please confirm the season you are applying for.';
   const intern = { pageTitle: 'Flight Software Intern (Summer 2027)' };
@@ -1645,10 +1704,12 @@ test('Experience and skills asked for together are more than your list of skills
   };
   assert.equal(alone('', 'textarea', null, { required: true, ...box }), 'AI');
   assert.equal(alone('List your relevant skills', 'textarea'), 'Python, Excel, SQL');
+  assert.equal(alone('Skills and experience', 'checkboxes', ['Python', 'Java', 'Excel']), 'Python; Excel');
 });
 
 test('Other student groups are the societies you are in now', () => {
   assert.equal(alone('Other Student Group(s)'), 'UCL Economics & Finance Society'); // Freeform
+  assert.equal(alone('Other student group name (if applicable)'), 'UCL Economics & Finance Society', 'never your name');
   const none = student((p) => p.experience.pop());
   assert.equal(alone('Other Student Group(s)', 'text', null, {}, { p: none }), 'AI');
 });
@@ -1665,5 +1726,9 @@ test('A CV kept in their database is an opt-in, whatever the box itself says', (
   };
   assert.equal(boxed(asks), 'leave');
   assert.equal(boxed('Subject to your consent, your CV will be retained for a period of two years.'), 'leave');
+  assert.equal(
+    boxed('We store and use the data you give us with your consent. You may withdraw it at any time.'),
+    'fill',
+  );
   assert.equal(boxed('Processing of your personal data. We use your CV to assess your application.'), 'fill');
 });

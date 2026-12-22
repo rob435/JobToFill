@@ -138,7 +138,18 @@
     const none = /^(none|no notice|nil|immediate(ly)?( available)?|0|zero|n a)$/.test(t);
     const weeks = none ? 0 : m ? (words[m[1]] || parseFloat(m[1])) * { day: 1 / 7, week: 1, month: 4.345 }[m[2]] : null;
     const extra = none
-      ? ['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', 'ASAP', '0']
+      ? [
+          ...['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', 'ASAP', '0'],
+          ...['Keine', 'Keine Kündigungsfrist', 'Sofort', 'Sofort verfügbar', 'Ab sofort'],
+          ...[
+            'Aucun',
+            'Aucun préavis',
+            'Sans préavis',
+            'Immédiat',
+            'Immédiatement disponible',
+            'Disponible immédiatement',
+          ],
+        ]
       : [];
     return val(text, { kind: 'notice', weeks, candidates: [String(text).trim(), ...extra] });
   }
@@ -159,7 +170,7 @@
 
   // What says you could start today, where only your notice was asked for: the Financial Times' "Immediately available".
   const START_NOW =
-    /\b(immediate(ly)?|now|asap|soon as possible)\b.*\b(availab\w*|start\w*|join\w*)\b|\b(availab\w*|start\w*|join\w*)\b.*\b(immediate(ly)?|now|asap|soon as possible|(straight|right) away)\b|^(asap|as soon as possible)$/;
+    /\b(immediate(ly)?|now|asap|soon as possible)\b.*\b(availab\w*|start\w*|join\w*)\b|\b(availab\w*|start\w*|join\w*)\b.*\b(immediate(ly)?|now|asap|soon as possible|(straight|right) away)\b|^(asap|as soon as possible)$|\bab sofort\b|\bsofort\b.*\b(verfugbar|einsetzbar|start\w*)\b|\bimmediatement\b.*\bdisponible\b|\bdisponible\b.*\b(immediatement|de suite)\b/;
   // William Blair's "Do you have a notice period with your current employer or other restrictions on your availability to
   // start?".
   const START_RESTRICTED =
@@ -174,19 +185,24 @@
     return day - ((ctx && ctx.today) || new Date()) > 31 * 864e5;
   }
 
+  const startNow = (o) => START_NOW.test(U.normalize(o.text));
+
+  /** Would no notice, said in this list or to this question, say you could start before you can? */
+  const noticeMisleads = (p, ctx) =>
+    (START_RESTRICTED.test(ctx?.question || '') ||
+      (CHOICE.includes(ctx?.kind) && (ctx.options || []).some(startNow))) &&
+    freeLater(p, ctx);
+
   /**
-   * Your notice, for a list: none is never "Immediately available" while you can only start in June. Null where that is
-   * all the list has for it, or the question is about when you can start too: yours to say.
+   * Your notice: none is never a list's "Immediately available" while you can only start in June. Null where that is all
+   * the list has for it, or the question is about when you can start too: yours to say.
    */
   function noticeChoice(v, p, ctx) {
-    if (!v || !CHOICE.includes(ctx.kind) || !freeLater(p, ctx)) return v;
+    if (!v || !noticeMisleads(p, ctx)) return v;
     if (START_RESTRICTED.test(ctx.question || '')) return null;
-    const now = (o) => START_NOW.test(U.normalize(o.text));
-    const other = Object.assign({}, v, {
-      candidates: v.candidates.filter((text) => !now({ text })),
-      avoid: now,
-    });
-    return (ctx.options || []).some(now) && JTF.matcher.matchOption(ctx.options, other) < 0 ? null : other;
+    const candidates = v.candidates.filter((text) => !startNow({ text }));
+    const other = Object.assign({}, v, { candidates, avoid: startNow });
+    return JTF.matcher.matchOption(ctx.options, other) < 0 ? null : other;
   }
 
   /**
@@ -277,7 +293,7 @@
     const meant = there.length ? there.filter((c) => help.includes(c)) : help;
     if (meant.length) return meant;
     const form = ctx.formCountries || [];
-    if (!there.length && !form.length) return titleCountry(ctx.pageTitle);
+    if (!there.length && !form.length) return titleCountry(ctx.pageTitle, ctx.pageUrl);
     // A job in "Dallas, TX / London" whose form asks "…the right to work in the United States?": the US.
     return !there.length || (there.length > 1 && !chosen.length && form.length && there.includes(form[0]))
       ? form
@@ -286,15 +302,29 @@
 
   /**
    * The one country a job's title is in, by a part of it that is a place and nothing else (Eurazeo's "INTERNSHIP –
-   * INFRASTRUCTURE – LONDON – S2 2026"; never the firm's own: "Boston Consulting Group", "Bank of England"), as a list.
+   * INFRASTRUCTURE – LONDON – S2 2026"), as a list. Never by a code ("Internship – HR" is not in Croatia, nor "– IT" in
+   * Italy), nor the firm's own name: "Boston Consulting Group", or "Internship | Zurich" at zurich.example.
    */
-  function titleCountry(title) {
-    const parts = String(title || '').split(/[,;/|()[\]]|\s[-–—]\s/);
-    const rows = parts.flatMap((part) => {
-      const row = JTF.geo.findCountry(part.trim());
-      const name = U.normalize(part);
-      return row ? [row[0]] : JTF.geo.placesIn(part).flatMap((pl) => (pl.metro === name ? [pl.country] : []));
-    });
+  function titleCountry(title, url) {
+    const [, host = '', path = ''] =
+      String(url || '')
+        .toLowerCase()
+        .match(/^\w+:\/\/([^/]*)(.*)/) || [];
+    const tenant = [path.split(/[/?#]/)[1], path.match(/[?&](?:for|company)=([^&#]+)/)?.[1]].map((x) =>
+      String(x || '').replace(/[^a-z]|^the\b/g, ''),
+    );
+    const firm = (name) => {
+      const run = name.replace(/ /g, '');
+      return host.includes(run) || tenant.some((x) => x.startsWith(run));
+    };
+    const rows = String(title || '')
+      .split(/[,;/|()[\]]|\s[-–—]\s/)
+      .flatMap((part) => {
+        const name = U.normalize(part);
+        if (!name || (name.length > 3 && firm(name))) return [];
+        const row = (name.length > 3 || /^(uk|usa?|uae)$/.test(name)) && JTF.geo.findCountry(name);
+        return row ? [row[0]] : JTF.geo.placesIn(part).flatMap((pl) => (pl.metro === name ? [pl.country] : []));
+      });
     const codes = [...new Set(rows)];
     return codes.length === 1 ? codes : [];
   }
@@ -762,19 +792,18 @@
    * England" names both of its [Edinburgh | Newbury | Either of the above], known to the map of cities or not.
    */
   function jobTowns(ctx) {
-    const line = ` ${U.normalize((ctx && ctx.jobLocation) || '')} `;
+    let line = ` ${U.normalize((ctx && ctx.jobLocation) || '')} `;
     const towns = new Map();
-    for (const o of (ctx && ctx.options) || []) {
-      const town = U.normalize(String(o.text || '').split(/[,(]/)[0]);
-      if (
-        town.length < 3 ||
-        !line.includes(` ${town} `) ||
-        /\b(remote|hybrid|office|on ?site|home|other|any)\b/.test(town)
-      )
-        continue;
+    const read = ((ctx && ctx.options) || []).map((o) => [U.normalize(String(o.text || '').split(/[,(]/)[0]), o]);
+    // The longest first, each read once: a job in New York is not in York.
+    for (const [town, o] of read.sort((a, b) => b[0].length - a[0].length)) {
+      if (town.length < 3 || /\b(remote|hybrid|office|on ?site|home|other|any)\b/.test(town)) continue;
       const known = JTF.geo.placesNamed(town);
       const city = known.find((pl) => pl.type === 'metro');
-      if (!known.length || city) towns.set(city ? `${city.country} ${city.metro}` : town, o);
+      const key = city ? `${city.country} ${city.metro}` : town;
+      if (towns.has(key) || !line.includes(` ${town} `)) continue;
+      line = line.split(` ${town} `).join(' | ');
+      if (!known.length || city) towns.set(key, o);
     }
     return [...towns.values()];
   }
@@ -784,6 +813,9 @@
     (w, i) => new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference|preferred)\\b`),
   );
   const rankAsked = (q) => RANKS.findIndex((re) => re.test(q || ''));
+
+  const JOB_LEVEL =
+    /\b(intern(ship)?s?|placement|apprentice(ship)?|trainee|graduate|junior|senior|sr|jr|lead|principal|staff|head|director|manager|associate|i{2,3}|iv|v|part time)\b/;
 
   /**
    * "Position You Are Applying For": the page's own job, or the option of a list that its title names, else its address
@@ -804,9 +836,13 @@
       .replace(/^\w+:\/\/[^/]*|[?#].*$/g, '')
       .split('/')
       .filter(Boolean);
-    const placed = namedIn(path.slice(-2).join(' / '));
-    const one = placed.every((o) => U.normalize(placed[0].text).includes(U.normalize(o.text)));
-    return placed.length && one ? val(placed[0].text) : null;
+    const slug = path.slice(-2).join(' / ');
+    const placed = namedIn(slug);
+    if (!placed.length) return null;
+    // "/senior-software-engineer" is not their "Software Engineer", nor is "/software-engineer-intern".
+    const name = U.normalize(placed[0].text);
+    const more = JOB_LEVEL.test(` ${U.normalize(slug)} `.replace(` ${name} `, ' '));
+    return !more && placed.every((o) => name.includes(U.normalize(o.text))) ? val(placed[0].text) : null;
   }
 
   // What a list calls each currency, by the countries that use it.
@@ -1686,9 +1722,9 @@
     NEEDS_SPONSOR,
     WITHOUT_SPONSOR,
     countriesAsked,
-    freeLater,
     jobTowns,
     noVisaToGive,
+    noticeMisleads,
     placesDiffer,
     rankAsked,
     referred,
