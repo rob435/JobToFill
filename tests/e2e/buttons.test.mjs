@@ -858,6 +858,21 @@ test('Fill this page: an answer the page had chosen already is in, not asked for
   }
 });
 
+test('Fill this page: a list taken for one of schools that names none is still the AI’s to answer', async () => {
+  // MNI: "…win new institutional clients. Which pathway do you feel best aligns with your skillset?" was read as your
+  // school once its choices had been seen, and left as a list without yours.
+  const page = await open('pinpoint.html?ask=pathway');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  const chosen = JSON.parse(await text(page, '#state'));
+  const answer = (n) => chosen[`application_form_application_answers_attributes_${n}_text_answer`];
+  assert.match(answer(13) || '', /^(Account Management|New Business)$/, told(run));
+  assert.match(answer(14) || '', /^(Education|Finance|Government)$/, told(run));
+  assert.deepEqual(run.left, []);
+  await nothingSent(page);
+  await page.close();
+});
+
 test('Fill this page: an upload the page couldn’t take is tried once more, then said, never called done', async () => {
   // Pinpoint: "Upload failed. Please try again." under an empty box, while the run said "Everything the page asks for
   // is in."

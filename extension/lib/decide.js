@@ -405,6 +405,10 @@
       // County Court Judgements…?" read as a county, over Yes and No): they misread it, and it is the AI's as a
       // question nobody recognised, without their guess.
       if (tried === 'nomatch' && MISREAD.test(r.type) && (desc.options || []).length) return { guess: null };
+      // So too a school read only from what stands around the question (MNI's "…win new institutional clients. Which
+      // pathway do you feel best aligns with your skillset?"), over a list that names none.
+      if (tried === 'nomatch' && r.score < 0.6 && M().listsNone(desc.options, r.type))
+        return { guess: null, misread: true };
       if (!allowed && (NOT_FOR_AI.test(r.type) || def.leave)) return null;
       const ctx = contextOf(desc, r, context);
       // A grade your profile holds is the rules' to give (or to leave, as a class in a GPA box that wants a number):

@@ -2098,3 +2098,13 @@ test('a long question flattened into one label still asks its last question, pas
   ])
     assert.equal(typeOf(desc(q, { kind: 'select', options: opts('Yes', 'No') })), 'job.authorized', q);
 });
+
+test('"institutional clients" names no school; "Institutional affiliation" does', () => {
+  const channel =
+    'Preferred Channel Our team works across two channels: Account Management, where you will help expand relationships with existing accounts, and New Business, where you will prospect and win new institutional clients. Which pathway do you feel best aligns with your skillset?';
+  const list = { kind: 'combobox', options: opts('Account Management', 'New Business') };
+  assert.equal(typeOf(desc(channel, list)), null);
+  assert.equal(typeOf(desc('Which institutional clients have you worked with?')), null);
+  for (const q of ['Institution', 'Name of institution', 'Educational institution', 'Institutional affiliation'])
+    assert.equal(typeOf(desc(q)), 'edu.school', q);
+});

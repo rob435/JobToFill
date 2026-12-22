@@ -3422,6 +3422,18 @@
   /** Is an option a list's "Other / not listed": "Other", "7) Other (please specify)", "School Not Listed"? */
   const isOther = (text) => NOT_LISTED.test(norm(text).replace(/^(\d{1,2}|[a-h]) /, ''));
 
+  // What tells a list of schools, or of degrees, from any other: words in its options.
+  const LISTS = {
+    'edu.school': (text) => INSTITUTION.test(text.replace(/\binstitutional\b/gi, '')), // not "Institutional Sales"
+    'edu.degree': (text) => !!degreeGroup(norm(text)),
+  };
+
+  /** Is a list, once read, not one of what its question was taken to ask for: a list of schools that names none? */
+  function listsNone(options, type) {
+    const lists = LISTS[type];
+    return !!lists && !!options && options.length > 0 && !options.some((o) => lists(o.text) || isOther(o.text));
+  }
+
   /** The value of a fact the profile names, as the fill matches it against a list, or null for any other question. */
   function namedValue(guess) {
     const [list, key, type] = NAMED[(guess && guess.type) || ''] || [];
@@ -4050,6 +4062,7 @@
     matchAll,
     keepTo,
     canTake,
+    listsNone,
     isOther,
     schoolQueries,
     optionSpan,

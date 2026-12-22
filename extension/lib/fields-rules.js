@@ -1153,7 +1153,8 @@
     // "University Course" is what you study there, not the university.
     R(
       'edu.school',
-      /\bschool\b|universit|college|institut(e|ion)|alma mater|academy|hochschule|\becole\b|universidad/,
+      // MNI's "win new institutional clients" names no institution of yours.
+      /\bschool\b|universit|college|institut(e|ion(?!al (?!affiliation)))|alma mater|academy|hochschule|\becole\b|universidad/,
       {
         not: /high school (diploma|graduate|completion)|degree|major|minor|gpa|\byear\b|\bdates?\b|\bstart|\bend\b|(?<!\b(under|post ?))graduat|\blocation\b|\bcity\b|(?<!\b(please|kindly) )\bstate\b|country|^(did|have|has|are|do|does|were|was|will|would|can|is) you\b|e ?mail|address|transcript|meals|type of school|school type|kind of school|fee paying|state school|grammar school|grading|\bscale\b|\bcourses?\b|\bevents?\b|\bfairs?\b|\bsociet(y|ies)\b|tech(nical|nology)? stack|work school|programming|frameworks?|child s|son s|daughter s|dependent|emergency/,
       },

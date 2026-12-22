@@ -2580,7 +2580,7 @@
       items.push({
         id,
         ...item,
-        type: (r && r.type) || null,
+        type: (!asked.misread && r && r.type) || null,
         required: JTF.dom.isRequired(field),
         follows:
           prev && !JTF.decide.humanOnly(prev.field.desc)
@@ -3343,7 +3343,7 @@
     return {
       id,
       ...item,
-      type: (r && r.type) || null,
+      type: (!(asked && asked.misread) && r && r.type) || null,
       required: required || !!message,
       // Only a message that says something about what to write: "is required" is in `required` already.
       pageError: message && !ONLY_REQUIRED.test(message.trim()) ? message : '',

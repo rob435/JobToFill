@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load, desc, opts } = require('./helpers');
 
-const { fields, decide } = load();
+const { fields, decide, matcher } = load();
 
 /** A UCL economics student with a CV, as the survey applicant. */
 function student() {
@@ -273,6 +273,27 @@ test('forAi: a list the rules misread goes without their guess; a dropdown’s o
   assert.deepEqual(decide.forAi(rightToWork, around, p, ctx, null), { guess: null });
   const own = { type: 'job.sponsorship', score: 1, source: 'rule' };
   assert.deepEqual(decide.forAi(rightToWork, own, p, ctx, null), { guess: { type: 'job.sponsorship', value: 'No' } });
+});
+
+test('forAi: a school read from the words around a question, over a list that names none, is no school', () => {
+  const p = student();
+  const ctx = { today: new Date(2026, 10, 13) };
+  const around = (text) =>
+    `${text} and gets to know it well over the length of the programme. Which pathway do you feel best aligns with your skillset?`;
+  const q = around('Each of our teams looks after one kind of client, a bank, a council or a college,');
+  const list = (...texts) => desc(q, { kind: 'combobox', options: opts(...texts) });
+  const ask = (d, r) => decide.forAi(d, r, p, ctx, null, null, null, 'nomatch');
+  const teams = list('Education', 'Finance', 'Institutional Sales');
+  const read = matcher.classify(teams);
+  assert.deepEqual([read.type, read.score < 0.6], ['edu.school', true]);
+  assert.deepEqual(ask(teams, read), { guess: null, misread: true });
+  // A list of schools, or one with an "Other", is what it was taken for; so is a question that asks for yours itself.
+  const school = { type: 'edu.school', value: p.education[0].school };
+  assert.deepEqual(ask(list('University of Leeds', 'Durham University'), read), { guess: school });
+  assert.deepEqual(ask(list('Education', 'Other'), read), { guess: school });
+  assert.deepEqual(ask(teams, { type: 'edu.school', score: 1, source: 'rule' }), { guess: school });
+  // Not read yet: what its options are isn't known.
+  assert.deepEqual(ask(desc(q, { kind: 'combobox', options: null }), read), { guess: school });
 });
 
 test('page: Lloyds’ questionnaire, each field as a fill leaves it', () => {
