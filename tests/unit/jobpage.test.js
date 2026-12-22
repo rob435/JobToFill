@@ -3140,6 +3140,31 @@ test('openTabCandidates: the job’s own page among the browser’s tabs, never 
   assert.deepEqual(jp.openTabCandidates(context, null), []);
 });
 
+test('openTabCandidates: the same employer’s other jobs are never read, by their number on one board or their title', () => {
+  const context = {
+    url: 'https://job-boards.greenhouse.io/acme/jobs/7012001',
+    title: 'Trading Intern',
+    company: 'Acme',
+    location: 'London',
+    jobIds: ['7012001'],
+  };
+  const board = 'https://job-boards.greenhouse.io/acme/jobs/';
+  const workday = 'https://acme.wd3.myworkdayjobs.com/en-US/Careers/job/London/';
+  const read = (url, title, more) =>
+    jp.openTabCandidates({ ...context, ...more }, [{ id: 1, url, title }]).length === 1;
+  assert.equal(read(`${board}7099999`, 'Job Application for Senior Counsel at Acme'), false);
+  assert.equal(read(`${board}7099999`, 'Job Application for Trading Intern at Acme'), false, 'another number');
+  assert.equal(read(`${workday}Payroll-Manager_R-55`, 'Payroll Manager'), false);
+  // The same job on the employer's other board, under its number there; one whose title doesn't say; one with the number.
+  assert.equal(read(`${workday}Trading-Internship_R-77`, 'Trading Internship 2027'), true);
+  assert.equal(read(`${workday}Trading-Internship_R-77`, 'Acme Careers'), true);
+  assert.equal(read(`${workday}Trading-Internship_R-77`, 'Job details'), true);
+  assert.equal(read(`${board}7012001?gh_src=x`, 'Markets Analyst'), true);
+  // An application that says neither its job nor its number: any of the employer's may be the one.
+  const unnamed = { url: 'https://boards.acme.com/apply/step-2', title: 'Your documents', jobIds: [] };
+  assert.equal(read(`${board}7099999`, 'Job Application for Senior Counsel at Acme', unnamed), true);
+});
+
 test('find: a teaser that is surely the job gives way to the whole description elsewhere', async () => {
   const ctx = {
     url: 'https://careers.acme.example/apply/77',

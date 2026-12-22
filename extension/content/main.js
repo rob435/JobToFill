@@ -2523,14 +2523,7 @@
         id,
         ...item,
         required: JTF.dom.isRequired(field),
-        follows:
-          prev && !JTF.decide.humanOnly(prev.field.desc)
-            ? {
-                question: U.cleanLabel(JTF.matcher.questionText(prev.field.desc), 200),
-                // Never a date of birth, a password or a diversity answer the AI isn't answering itself.
-                answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(prev.field).slice(0, 200),
-              }
-            : null,
+        follows: prev && JTF.decide.follows(prev.field.desc, prevType, JTF.fill.currentValue(prev.field), allow),
       });
     }
     for (const id of state.pending.keys()) {
@@ -3273,13 +3266,7 @@
       overwrite: !!value,
       // What the page said, word for word, so the field waits for its verdict once answered (see `answered`).
       said: said || '',
-      follows:
-        before && !JTF.decide.humanOnly(before.desc)
-          ? {
-              question: U.cleanLabel(JTF.matcher.questionText(before.desc), 200),
-              answer: JTF.decide.hidesAnswer(prevType, allow) ? '' : JTF.fill.currentValue(before).slice(0, 200),
-            }
-          : null,
+      follows: before && JTF.decide.follows(before.desc, prevType, JTF.fill.currentValue(before), allow),
     };
   }
 
@@ -3740,11 +3727,12 @@
     humanApplication: U.applicationDisallowsAi(document.body && document.body.innerText),
   });
 
-  /** What this page says about the job being applied for (see JTF.jobpage.applicationContext). */
+  /** What this page says about the job being applied for, its form left out (see JTF.jobpage.applicationContext). */
   function jobContext() {
     const out = { url: location.href, top: isTop(), title: document.title, ...writingPolicy() };
     try {
-      return Object.assign(out, JTF.jobpage.applicationContext(document, location.href));
+      const fields = JTF.dom.collect(document).flatMap((f) => [f.el, ...(f.members || [])]);
+      return Object.assign(out, JTF.jobpage.applicationContext(document, location.href, fields));
     } catch (err) {
       out.error = String((err && err.message) || err);
       return out;

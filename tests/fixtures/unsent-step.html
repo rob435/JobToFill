@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Summer Analyst, Technology - Acme Capital</title>
+<style>
+  .field { margin: 14px 0 } .select__control, .dd-face, .plain { border: 1px solid #999; padding: 6px; width: 320px }
+  .dd-list { display: none } .dd.open .dd-list { display: block }
+</style>
+</head>
+<body>
+<!-- application.html as a step of an application whose job is on a page of its own, much the same in name. -->
+<header class="site"><a href="/">Acme Capital careers</a> <span>Signed in as Ada Lovelace, ada@example.com</span></header>
+<form id="application" onsubmit="return false">
+<main>
+<h1>Summer Analyst, Technology</h1>
+<p>Acme Capital</p>
+<h2>Voluntary self-identification</h2>
+<!-- React Select -->
+<div class="field"><label for="ethnicity">Ethnicity</label>
+<div class="select__control"><div class="select__value-container"><div class="select__single-value">Black or African American</div>
+<div><input id="ethnicity" role="combobox" aria-autocomplete="list" aria-expanded="false" type="text" value=""></div></div></div></div>
+<!-- A listbox button (Radix, Headless UI): the fill picks its option. -->
+<div class="field"><label id="gender-label">Gender</label>
+<button type="button" id="gender" aria-haspopup="listbox" aria-expanded="false" aria-controls="gender-list" aria-labelledby="gender-label gender">Select...</button>
+<ul id="gender-list" role="listbox" hidden><li role="option">Male</li><li role="option">Female</li><li role="option">Decline to answer</li></ul></div>
+<!-- No ARIA at all, only a hidden input the form submits (Jane Street). -->
+<div class="field"><span class="q">Do you have a disability?</span>
+<div class="dd"><div class="dd-face"><input type="hidden" name="disability" value="yes"><span class="shown">Yes, I have a disability</span></div>
+<ul class="dd-list"><li data-value="yes">Yes, I have a disability</li><li data-value="no">No, I do not have a disability</li></ul></div></div>
+<!-- Nothing that says it is a field. -->
+<div class="field"><div class="q">Sexual orientation</div><div class="plain">Bisexual</div></div>
+<!-- Workday's button, whose name holds the answer. -->
+<div class="field"><label>Veteran status</label>
+<button type="button" aria-haspopup="listbox" id="veteran" aria-label="Veteran status I am a protected veteran Required">I am a protected veteran</button></div>
+<h2>Questions</h2>
+<div class="field"><label for="why">Why do you want to join Acme Capital? (120 words max)</label><textarea id="why" name="why"></textarea></div>
+<div class="field"><label for="dob">Date of birth</label><input id="dob" name="dob" value="10/12/1990"></div>
+<div class="field"><label for="problem">Tell us about a hard problem you solved</label><textarea id="problem" name="problem"></textarea></div>
+<h2>Your details</h2>
+<div class="field"><label for="first">First name</label><input id="first" name="first_name"></div>
+<div class="field"><label for="last">Last name</label><input id="last" name="last_name"></div>
+<div class="field"><label for="email">Email</label><input id="email" type="email" name="email"></div>
+<div class="field"><label for="cv">Resume/CV</label><input id="cv" type="file" name="resume"></div>
+<h2>Already on file</h2>
+<dl><dt>National Insurance number</dt><dd>QQ 12 34 56 C</dd><dt>Religion or belief</dt><dd>Quaker</dd><dt>Contact</dt><dd>ada@example.com</dd></dl>
+<div>Have you ever been convicted of a criminal offence?</div><div>Yes, a caution in 2019</div>
+<button type="submit">Submit application</button>
+</main>
+</form>
+<script>
+  const list = document.getElementById('gender-list');
+  const gender = document.getElementById('gender');
+  gender.onclick = () => { list.hidden = !list.hidden; gender.setAttribute('aria-expanded', String(!list.hidden)); };
+  for (const o of list.children) o.onclick = () => { gender.textContent = o.textContent; list.hidden = true; gender.setAttribute('aria-expanded', 'false'); };
+  const dd = document.querySelector('.dd');
+  dd.querySelector('.dd-face').onclick = () => dd.classList.toggle('open');
+</script>
+</body>
+</html>

@@ -1744,13 +1744,17 @@ async function pageMapMarks(tabId, on, opts = {}) {
 // Only needed for cover letters, so it isn't injected with every fill.
 const JOB_FILE = 'lib/jobpage.js';
 
-/** Call the in-page jobContext() in each frame, adding the job page reader where it's missing. */
+/**
+ * Call the in-page jobContext() in each frame, adding the job page reader where it's missing. What the pages show of the
+ * person stays out of it: an AI may read the rest (answers.fromPage).
+ */
 async function readJobPages(tabId, frameIds) {
   await ensureInjected(tabId, frameIds, { allFrames: true });
   const probe = await execute(tabId, frameIds, { func: () => !!(globalThis.JTF && globalThis.JTF.jobpage) });
   const missing = probe.filter((r) => !r.result).map((r) => r.frameId);
   if (missing.length) await execute(tabId, missing, { files: [JOB_FILE] });
-  return callFrames(tabId, 'jobContext', [], frameIds, { allFrames: true });
+  const pages = await callFrames(tabId, 'jobContext', [], frameIds, { allFrames: true });
+  return pages.map(globalThis.JTF.answers.fromPage((await store.getActive()).profile).page);
 }
 
 // A tab's navigation trail, job lookup and cache share one boundary. Register listeners synchronously

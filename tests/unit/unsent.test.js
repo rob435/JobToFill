@@ -3,12 +3,16 @@
 // prompt (tests/e2e/unsent.test.mjs reads the requests themselves).
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
+const { parseHTML } = require('linkedom');
 const { load, flat } = require('./helpers');
 
 const JTF = load();
-for (const f of ['ai', 'letter', 'answers']) require(path.join(__dirname, '..', '..', 'extension', 'lib', f + '.js'));
+for (const f of ['ai', 'letter', 'answers', 'jobpage'])
+  require(path.join(__dirname, '..', '..', 'extension', 'lib', f + '.js'));
 const A = JTF.answers;
+const FIXTURES = path.join(__dirname, '..', 'fixtures');
 const TODAY = new Date('2026-10-02').getTime();
 
 function profile() {
@@ -16,10 +20,10 @@ function profile() {
   Object.assign(p.personal, {
     firstName: 'Ada',
     lastName: 'Lovelace',
-    email: 'ada@example.com',
-    phone: '+44 7700 900123',
     dob: '1990-12-10',
   });
+  Object.assign(p.contact, { email: 'ada@example.com', phone: '7700 900123', phoneCountryCode: '+44' });
+  Object.assign(p.address, { line1: '12 Sussex Gardens', city: 'London', postalCode: 'W2 1UL' });
   Object.assign(p.eeo, { gender: 'Female', race: 'Black or African American', disability: 'Yes, I have a disability' });
   return p;
 }
@@ -94,4 +98,178 @@ test('earlier answers: one to a question the AI is never sent isn’t offered as
   assert.match(on, /Extra time, for epilepsy/);
   // Nor does anything of them count as the candidate's material for a check.
   assert.ok(!on.includes(WITHHELD.legal[1]));
+});
+
+/* ------------------------------------------------- the page's own text */
+
+const page = (name) => parseHTML(fs.readFileSync(path.join(FIXTURES, name), 'utf8')).document;
+// What tests/fixtures/unsent-*.html show in their forms and above them.
+const ON_THE_PAGE =
+  /Black or African American|I have a disability|Bisexual|protected veteran|Quaker|QQ 12|caution in 2019|ada@example|Signed in/;
+
+test('a page’s words: the job above a half-filled form, and nothing the form or the site’s header shows', () => {
+  for (const address of [
+    'https://careers.example.com/jobs/trading-intern/apply',
+    'https://globalcampus-acme.icims.com/jobs/93128/trading-intern/questions',
+  ]) {
+    const context = JTF.jobpage.applicationContext(page('unsent-application.html'), address);
+    assert.match(context.pageText, /^Trading Intern\n\nAbout the role\n\nOur desk trades listed options/);
+    assert.match(context.pageText, /Applications close when places are filled\.$/);
+    assert.equal(JTF.jobpage.completeness(context.pageText), 'full');
+    assert.doesNotMatch(JSON.stringify(context), ON_THE_PAGE);
+    assert.equal(context.title, 'Trading Intern');
+    if (context.posting) assert.match(context.posting.description, /Our desk trades[\s\S]*places are filled\.$/);
+  }
+  const step = JTF.jobpage.applicationContext(page('unsent-step.html'), 'https://careers.example.com/apply/step-2');
+  assert.doesNotMatch(JSON.stringify(step), ON_THE_PAGE);
+});
+
+test('a page’s words: an advert around or below a form’s own questions keeps its prose', () => {
+  const about = page('unsent-job.html').querySelector('.about').innerHTML;
+  const read = (html) => JTF.jobpage.applicationContext(parseHTML(html).document, 'https://x.example.com/jobs/1');
+  const search =
+    '<label>Search <input name="q"></label><label>City <select><option>London</option><option>Leeds</option></select></label>';
+  // PageUp's filters and advert in one form; a "Save job" box in the middle of one; a sign-up under it.
+  const cut = about.indexOf('<h2>What you will do');
+  for (const html of [
+    `<html><body><form><div>${search}</div><h1>Trading Intern</h1><div>${about}</div></form></body>`,
+    `<html><body><h1>Trading Intern</h1>${about.slice(0, cut)}<label><input type="checkbox"> Save job</label>${about.slice(cut)}</body>`,
+    `<html><body><h1>Trading Intern</h1><div>${about}</div><form><label>Job alerts by email <input type="email"></label></form></body>`,
+  ]) {
+    const context = read(html);
+    for (const part of [
+      /Our desk trades/,
+      /Lead one project from start/,
+      /People who ask questions/,
+      /places are filled/,
+    ])
+      for (const text of [context.pageText, context.posting && context.posting.description]) assert.match(text, part);
+    assert.doesNotMatch(context.pageText, /Leeds|Save job|Job alerts/);
+  }
+});
+
+test('a page’s words: a field the fill’s reader knows, in a component too, goes with what is around it', () => {
+  const { document } = parseHTML(
+    `<html><body><h1>Trading Intern</h1><p id="a">Pronouns <b id="odd">she/her</b></p><p>Ethnicity <x-list id="host"><i>Asian</i></x-list></p></body></html>`,
+  );
+  const inside = { getRootNode: () => ({ host: document.getElementById('host') }) };
+  const read = (fields) => JTF.jobpage.applicationContext(document, 'https://x.example.com/jobs/1', fields).pageText;
+  assert.match(read(), /she\/her[\s\S]*Asian/, 'nothing else says these are fields');
+  assert.doesNotMatch(read([document.getElementById('odd'), inside]), /she|Asian/);
+});
+
+/* ------------------------------------- what is left of it all the same */
+
+test('fromPage: the person’s own details and answers go, whatever let them in; an advert stays as it is', () => {
+  const p = profile();
+  p.customAnswers = [
+    { question: 'National Insurance number', answer: 'QQ 12 34 56 C' },
+    { question: 'Religion or belief', answer: 'Quaker' },
+    { question: 'T-shirt size', answer: 'Medium' },
+  ];
+  const { text, own, page: clean } = A.fromPage(p);
+  assert.equal(
+    text(
+      [
+        'Applying as ADA@example.com, +44 (0)7700 900 123 (NI QQ123456C, born 10 December 1990)',
+        'Living at 12 Sussex Gardens, W2 1UL',
+        'Gender Female',
+        'Female',
+        'Veteran status',
+        'Religion or belief: Quaker *',
+        'Medium',
+      ].join('\n'),
+    ),
+    [
+      'Applying as (withheld), (withheld) (NI (withheld), born (withheld))',
+      'Living at (withheld), (withheld)',
+      'Gender',
+      'Veteran status',
+      'Religion or belief:',
+      'Medium',
+    ].join('\n'),
+  );
+  const advert = [
+    'About the role',
+    'We welcome everyone, whatever their gender, ethnicity, religion or disability. Female founders led our last three investments.',
+    '• Work with Quaker Oats, Medium and other clients in London',
+    'Diversity and inclusion matter here.',
+    'Contact careers@example.com or 020 7946 0000 by 10 December 2026',
+  ].join('\n');
+  assert.equal(text(advert), advert);
+  assert.equal(own(advert), advert);
+  // A plain box nothing says is a field, holding what no profile says.
+  assert.equal(
+    own('About the role\n\nDo you have a disability?\n\nI would rather not say\n\nYou will build models.'),
+    'About the role\n\n\n\nYou will build models.',
+  );
+  // The review of an application is no description of a job, however much of one it shows.
+  assert.equal(own(`${advert}\nEmail ada@example.com\nPostcode W2 1UL`), '');
+  const posting = { title: 'Analyst', source: 'page-text', description: 'Email ada@example.com\nPostcode W2 1UL' };
+  assert.equal(clean({ url: 'https://a.example', posting, pageText: '' }).posting, null);
+  const listed = clean({ title: 'Analyst', pageText: '', posting: { title: 'Analyst', description: advert } });
+  assert.deepEqual(listed.posting, { title: 'Analyst', description: advert });
+});
+
+test('answers: a question’s own words never say what the person answered, the question before it included', async () => {
+  const p = profile();
+  p.eeo.veteran = 'I am a protected veteran';
+  const items = [
+    {
+      id: 'a',
+      question: 'Why do you want to work here?',
+      kind: 'textarea',
+      help: 'We will write to ada@example.com.',
+      follows: { question: 'Veteran status I am a protected veteran Required', answer: '' },
+    },
+  ];
+  const job = { company: 'Acme', title: 'Analyst', description: 'A desk that trades bonds.\nGender Female' };
+  const sent = await sentBy({ profile: p, job }, items);
+  assert.match(sent, /"follows": \{ ?"question": "Veteran status"/);
+  assert.match(sent, /We will write to \(withheld\)\./);
+  assert.match(sent, /A desk that trades bonds\.\nGender\n/);
+  assert.doesNotMatch(sent.replace(/<candidate_material>[\s\S]*?<\/candidate_material>/g, ''), /ada@example|Female/);
+});
+
+test('a page’s address says where the job is, never who is applying', async () => {
+  const L = JTF.letter;
+  const signed =
+    'https://ada:pw@jobs.acme.com/apply/step4;jsessionid=A1?email=ada%40example.com&jobId=R-12&token=8f3a#t=9';
+  const context = {
+    url: signed,
+    title: 'Analyst',
+    company: 'Acme',
+    location: 'London',
+    jobIds: ['R-12'],
+    pageText: 'Signed in as Ada Lovelace\nGender Female',
+  };
+  const posting = { url: signed, title: 'Analyst', description: 'A desk that trades bonds.' };
+  const sent = [];
+  const chat = async (messages) => {
+    sent.push(
+      flat(messages)
+        .map((m) => m.content)
+        .join('\n'),
+    );
+    return { json: { same: true, confidence: 0.9, reason: 'same title' } };
+  };
+  await L.sameJob(chat, context, posting);
+  assert.match(
+    sent[0],
+    /<page>\nAddress: https:\/\/jobs\.acme\.com\/apply\/step4\?jobId=R-12\nTitle: Analyst\nCompany: Acme\nLocation: London\nJob IDs: R-12\n<\/page>/,
+  );
+  assert.match(sent[0], /Description: A desk that trades bonds\./);
+  const items = [{ id: 'a', question: 'Why do you want to work here?', kind: 'textarea' }];
+  sent.push(await sentBy({ job: posting }, items));
+  await L.analyse(chat, { ...posting, description: 'A desk that trades bonds. '.repeat(10) }, context);
+  // …and a web search for it.
+  await L.findOnline(chat, { context, posting });
+  assert.equal(sent.length, 4);
+  for (const s of sent) {
+    assert.match(s, /https:\/\/jobs\.acme\.com\/apply\/step4\?jobId=R-12\b/);
+    assert.doesNotMatch(s, /email=|8f3a|jsessionid|:pw@|t=9|Gender Female/);
+  }
+  const ids = (url) => JTF.jobpage.applicationContext(parseHTML('<html><body></body></html>').document, url).jobIds;
+  assert.deepEqual(ids('https://jobs.acme.com/apply?token=8f3a-1234'), []);
+  assert.deepEqual(ids('https://boards.greenhouse.io/embed/job_app?for=acme&token=7012001'), ['7012001']);
 });

@@ -211,6 +211,84 @@
   const sendable = (list, guidance, allow) =>
     (list || []).filter((a) => a && !withheld({ question: a.question }, guidance, allowed(allow)));
 
+  /* ------------------------------------------ what a page shows of the person */
+
+  // What redact.js puts for a detail that is only ever a person's own, and what stands for an ID number.
+  const DETAIL = /\[(?:email|phone|date of birth|(?:billing )?address|postcode|ID number)\]/g;
+
+  /**
+   * A page's words as they may go in a prompt: without what they show of the person. What a prompt holds of a page comes
+   * through here, whichever kinds of question the AI may answer (their profile tells it what it may know of those): the
+   * job as a tab's page gives it (readJobPages in background.js: the letter, the tailored CV, the same-job check and the
+   * answers all have it from there), and in answer() the job, the questions and the page's name.
+   *   text(s)  takes out their email, phone, address, date of birth and ID numbers wherever they are, and their answer
+   *            to a question the AI is never sent, alone on a line or after its label ("Gender Female")
+   *   own(s)   the same of a page's own text, which part of a form may have got into: also each such question it asks,
+   *            with the short line under it ("Do you have a disability?", "Yes, I have a disability"), and '' for one
+   *            that shows several of those details, as the review of an application does
+   *   page(c)  what a page says of its job (content/main.js jobContext()), by those two
+   */
+  function fromPage(profile) {
+    const p = profile || {};
+    const kinds = ['eeo', 'identity', 'legal', 'health'];
+    const saved = (p.customAnswers || []).filter((a) => a && kinds.includes(category({ question: a.question })));
+    const given = [...Object.values(p.eeo || {}), ...saved.map((a) => a.answer)]
+      .filter((v) => !U.isBlank(v))
+      .map(String);
+    const answers = [...new Set(given.map(norm))].filter((v) => v && !/^(yes|no|none|n a)$/.test(v));
+    // An ID number, however it is spaced ("QQ 12 34 56 C", "QQ123456C").
+    const ids = given.map((v) => v.replace(/[\s-]+/g, '')).filter((v) => /^[a-z\d]{6,20}$/i.test(v) && /\d{4}/.test(v));
+    const id = new RegExp(`(?<![a-z\\d])(?:${ids.map((v) => [...v].join('[\\s-]?')).join('|')})(?![a-z\\d])`, 'gi');
+    const redact = JTF.redact.redactor(p).page;
+    const marked = (s) => (ids.length ? redact(s).replace(id, '[ID number]') : redact(s));
+    const monitors = (s) => ['eeo', 'identity'].includes(category({ question: s }));
+    const each = (s, line) =>
+      String(s || '')
+        .split('\n')
+        .map(line)
+        .filter((l) => l !== null)
+        .join('\n');
+
+    const text = (s) =>
+      each(s, (line) => {
+        const out = marked(line).replace(DETAIL, '(withheld)');
+        // (Workday's list names itself with its question and what it holds: "Veteran status I am a protected veteran
+        // Required".)
+        const said = norm(out).replace(/ (required|optional)$/, '');
+        if (!said || /\?\s*$/.test(out)) return out;
+        if (answers.includes(said)) return null;
+        const after = answers.find((v) => said.endsWith(` ${v}`) && monitors(said.slice(0, -v.length)));
+        if (!after) return out;
+        let label = out;
+        while (norm(label).length >= said.length - after.length) label = label.replace(/\s*\S+\s*$/, '');
+        return label;
+      });
+
+    const own = (s) => {
+      if (new Set(marked(String(s || '')).match(DETAIL)).size > 1) return '';
+      let under = false;
+      return each(text(s), (line) => {
+        const n = norm(line).split(' ').filter(Boolean).length;
+        if (!n) return line;
+        const question = /\?\s*$/.test(line) && kinds.includes(category({ question: line }));
+        const asks = question || (n <= 8 && !/[.!]\s*$/.test(line) && monitors(line));
+        const answer = under && n <= 12 && !/^•/.test(line);
+        under = asks;
+        return asks || answer ? null : line;
+      });
+    };
+
+    const words = (o, keys) => Object.fromEntries(keys.filter((k) => o[k]).map((k) => [k, text(o[k])]));
+    const named = ['title', 'company', 'location'];
+    const page = (c) => {
+      const p = c.posting;
+      const description = p && (p.source === 'page-text' ? own : text)(p.description);
+      const posting = p && (description || !p.description) ? { ...p, ...words(p, named), description } : null;
+      return { ...c, ...words(c, named), pageText: own(c.pageText), posting };
+    };
+    return { text, own, page, words };
+  }
+
   /* --------------------------------------------------------------- limits */
 
   const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
@@ -686,7 +764,7 @@
         : [];
     const before = same.length === 1 ? same[0] : null;
     // Its answer only where the question before is one the model may see itself: never a date of birth, an NI number
-    // or a password typed in a box the rules didn't recognise (content/main.js blanks those it did, decide.hidesAnswer).
+    // or a password typed in a box the rules didn't recognise (decide.follows blanks those they did).
     const said = item.follows && item.follows.answer;
     const hidden = said && withheld({ question: item.follows.question }, guidance, may);
     if (before) q.follows = { id: before.id };
@@ -1424,12 +1502,19 @@
     const may = allowed(inp.allow != null ? inp.allow : inp.settings && inp.settings.aiSensitive);
     const skipped = [];
     const ask = [];
+    const seen = fromPage(inp.profile);
+    const shown = (o, keys) => ({ ...o, ...seen.words(o, keys) });
     for (const item of list) {
       const why = withheld(item, guidance, may);
       if (why) skipped.push({ id: item.id, reason: WITHHELD_REASONS[why], withheld: why });
-      else ask.push(item);
+      else {
+        const it = shown(item, ['question', 'help', 'context', 'section', 'placeholder', 'pageError']);
+        ask.push(it.follows ? { ...it, follows: shown(it.follows, ['question']) } : it);
+      }
     }
     if (!ask.length) return { answers: [], skipped, calls: 0 };
+    if (inp.job) inp.job = shown(inp.job, ['title', 'company', 'location', 'description', 'summary', 'companyNotes']);
+    if (inp.page) inp.page = shown(inp.page, ['title']);
 
     const savedAnswers = general ? savedAnswersText(inp.profile, pageHostOf(inp), guidance, may) : '';
     inp.bank = sendable(inp.bank, guidance, may);
@@ -1783,6 +1868,7 @@
     applicationFacts,
     candidateText,
     eeoAnswers,
+    fromPage,
     standingAnswers,
     inMaterial,
     relevantPrevious,

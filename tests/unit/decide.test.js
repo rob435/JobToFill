@@ -139,6 +139,17 @@ test('hidesAnswer: the field before a question for the AI never passes on a priv
     assert.equal(decide.hidesAnswer(type), false, String(type));
 });
 
+test('follows: the question before one for the AI, without what its list shows', () => {
+  const veteran = desc({ aria: 'Veteran status I am a protected veteran Required' }, { kind: 'combo' });
+  assert.deepEqual(decide.follows(veteran, 'eeo.veteran', 'I am a protected veteran'), {
+    question: 'Veteran status',
+    answer: '',
+  });
+  const office = desc('Which office?', { kind: 'select' });
+  assert.deepEqual(decide.follows(office, null, 'London'), { question: 'Which office?', answer: 'London' });
+  assert.deepEqual(decide.follows(office, null, ''), { question: 'Which office?', answer: '' });
+});
+
 test('forAi: what the rules leave empty goes to the AI for the kinds the candidate allows, and only those', () => {
   const p = student();
   const ALL = { eeo: true, consent: true, legal: true, health: true, identity: true };

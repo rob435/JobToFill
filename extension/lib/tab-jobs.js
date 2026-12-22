@@ -340,14 +340,15 @@
     /**
      * The application page's own text as the job, when nothing better was found (many put the description above the form):
      * only one that reads as a description, never a form, a privacy notice or a teaser; nor, unless it is whole, an
-     * application step's text (Greencore's "Question Summary").
+     * application step's text (Greencore's "Question Summary"). (A page that is all a form keeps only the words it opens
+     * with, which name the employer at best: jobpage.advert says which it is.)
      */
     function ownText(context) {
       const step = !!(context.ats && context.ats.stage === 'application');
       const own = !step && context.posting;
       if (own && jobpage.words(own.description) > 120 && jobpage.completeness(own.description) !== 'none') return own;
       const text = String(context.pageText || '');
-      if (jobpage.words(text) < 150 || jobpage.completeness(text) !== 'full') return null;
+      if (jobpage.words(text) < 150 || jobpage.completeness(text) !== 'full' || !jobpage.advert(text)) return null;
       const { url, title, company, location } = context;
       return { url, title, company, location, description: text.slice(0, 15000), jobIds: [], source: 'page-text' };
     }

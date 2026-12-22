@@ -54,6 +54,7 @@ function load() {
     'matcher',
     'decide',
     'account',
+    'redact',
     'passwords',
     'application',
     'housekeeping',
