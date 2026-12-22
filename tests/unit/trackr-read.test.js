@@ -547,7 +547,6 @@ test('A short fact nothing of yours holds, asked in an optional box, is left as 
   // What your CV tells, or a view in your own words, is the AI's in the shortest box…
   const its = [
     'Clubs/Organizations',
-    'Other Student Group(s)',
     'Relevant coursework',
     '(Optionally) include a short description of the work you’re proudest of',
     'What excites you about this role?',
@@ -907,7 +906,6 @@ test('No notice is "0" in a box of weeks', () => {
   const q = 'What is your current notice period in weeks?'; // the Financial Times, whose list has "Immediately available"
   assert.equal(alone(q), '0');
   assert.equal(alone(q, 'number'), '0');
-  assert.equal(alone(q, 'combobox', ['Immediately available', '1', '2', '13+']), 'Immediately available');
   const month = student((p) => (p.job.noticePeriod = '1 month'));
   assert.equal(alone(q, 'text', null, {}, { p: month }), '4');
   assert.equal(alone('What is your notice period?', 'text', null, {}, { p: month }), '1 month');
@@ -1472,4 +1470,200 @@ test('A second address, and how pay is counted, are read for what they are', () 
   ])
     assert.equal(alone(q, 'select', ['Hourly', 'Salary', 'Commission']), 'left', q);
   assert.equal(alone('Employment type', 'select', ['Permanent', 'Contract', 'Apprenticeship']), 'AI');
+});
+
+test('No notice to give is no promise to start now, where your start date is months away', () => {
+  const soon = student((p) => (p.job.startDate = '2027-01-11'));
+  const undated = student((p) => (p.job.startDate = ''));
+  const month = student((p) => (p.job.noticePeriod = '1 month'));
+  const now = student((p) => (p.job.noticePeriod = 'Immediately available'));
+  const at = (q, options, p, kind = 'combobox') => alone(q, kind, options, { required: true }, p && { p });
+  // The Financial Times and Mountain Warehouse: the list's only answer for no notice says he is free today.
+  const weeks = ['What is your current notice period in weeks?', ['Immediately available', '1', '2', '13+']];
+  const warehouse = ['What is your current Notice Period?', ['Immediately available', '1 week', '1 month', '3 months']];
+  for (const [q, options] of [weeks, warehouse]) {
+    assert.equal(at(q, options), 'left', q);
+    assert.equal(at(q, options, soon), 'Immediately available', q);
+    assert.equal(at(q, options, undated), 'Immediately available', q);
+    assert.equal(at(q, options, now), 'Immediately available', 'your own words');
+  }
+  assert.equal(at(warehouse[0], warehouse[1], month), '1 month');
+  // A list that has a word for none keeps it.
+  assert.equal(at('Notice period', ['None', 'Immediately available', '1 month']), 'None');
+  assert.equal(at('Notice period', ['Available immediately', '< 1 month', '1-3 months']), '< 1 month');
+  // William Blair's, which asks for more than the notice.
+  const blair =
+    'Do you have a notice period with your current employer or other restrictions on your availability to start?';
+  assert.equal(at(blair, YN), 'left');
+  assert.equal(at(blair, YN, soon), 'No');
+  assert.equal(at(blair, YN, month), 'AI');
+  assert.equal(at('Do you have a notice period?', YN), 'No');
+  const why = 'If yes, please outline notice period details or restrictions on your availability to start.';
+  assert.equal(last([[blair, 'combobox', YN, { required: true }], [why]]), 'left');
+});
+
+test('A second or later choice of office is yours, and one job in two towns is not one of them', () => {
+  // Ashton Fire (BambooHR), Qube and Point72: the profile's second place is none of theirs.
+  const ashton = ['London', 'Birmingham', 'Manchester', 'Edinburgh', 'Glasgow', 'Ireland (Buncrana)'];
+  assert.equal(
+    last([
+      ['Please indicate your first choice office location', 'radio', ashton],
+      ['Please indicate your second choice office location', 'radio', ashton],
+    ]),
+    'left',
+  );
+  assert.equal(alone('Third choice office location', 'combobox', []), 'left');
+  // Cirrus Logic: the job is in both, and which he would rather is his to say, unless he need not.
+  const q = 'Please select your preferred location.';
+  const both = { place: 'Edinburgh, Scotland; Newbury, England' };
+  assert.equal(alone(q, 'combobox', ['Edinburgh, Scotland', 'Newbury, England'], {}, both), 'left');
+  assert.equal(alone(q, 'combobox', ['Edinburgh', 'Newbury', 'Either of the above'], {}, both), 'Either of the above');
+  assert.equal(alone(q, 'combobox', ['Edinburgh', 'Newbury'], {}, { place: 'Edinburgh, Scotland' }), 'Edinburgh');
+  // Marshall Wace, whose list of all you would consider comes before it.
+  const which =
+    'If you selected more than one location that you would consider, which is your preferred location? (You do not need to answer this question if you only selected one previously)';
+  assert.equal(alone(which, 'combobox', ['London', 'New York']), 'London');
+});
+
+test('Open to other locations means other than the one chosen before it, not than a second choice', () => {
+  // Qube RT, its boxes in their order.
+  const offices = ['Paris', 'London', 'Zurich', 'Dubai', 'Geneva', 'Amsterdam', 'Wroclaw'];
+  const others = ['Dubai', 'Geneva', 'Hong Kong', 'London', 'Paris', 'Singapore', 'None of above'];
+  const got = form([
+    ['First Preferred Location', 'combobox', offices, { required: true }],
+    ['Second Preferred Location', 'combobox', offices],
+    ['How did you hear about QRT?', 'combobox', ['LinkedIn', 'QRT careers website', 'Other'], { required: true }],
+    ['Are you open to considering other locations?', 'checkboxes', others, { required: true }],
+  ]);
+  assert.deepEqual(got, ['London', 'left', 'Other', 'None of above']);
+});
+
+test('A question about their event gets N/A where the list before it says you came another way', () => {
+  // Qube RT: "Word of mouth on campus" and "Previous QRT event or programme" share a word with it, and are no such event.
+  const sources = [
+    ...['Word of mouth on campus', 'I attended a QRT campus event', 'University careers service / careers fair'],
+    ...['University society or student group', 'QRT employee referral / recommendation', 'Friend or colleague'],
+    ...['LinkedIn', 'QRT careers website', 'Online job board', 'Online search', 'Social media'],
+    ...['Previous QRT event or programme', 'Other'],
+  ];
+  const event =
+    'Which QRT campus event did you attend? Please specify which university and the name of the event. Please enter N/A if not applicable.';
+  assert.equal(
+    last([
+      ['How did you hear about QRT?', 'combobox', sources, { required: true }],
+      [event, 'textarea', null, { required: true }],
+    ]),
+    'N/A',
+  );
+});
+
+test('Another university, where you have one, is yours to add', () => {
+  const q = 'Other university attended, degree studied, and grade achieved (if applicable)'; // Acturis, a tall box
+  assert.equal(alone(q, 'textarea'), 'left');
+  const two = student((p) =>
+    p.education.push({ school: 'University of Leeds', degree: 'MSc', field: 'Finance', location: 'Leeds, UK' }),
+  );
+  assert.equal(alone(q, 'textarea', null, {}, { p: two }), 'AI');
+});
+
+test('A licence held with a regulator is a legal question, one to drive or for software is not', () => {
+  const YES_NO = ['radio', YN, { required: true }];
+  const legal = [
+    // William Blair, D.A. Davidson, Chicago Trading Company.
+    'Have you ever maintained any licenses or registrations (e.g. Series 7, Series 63)? This excludes CPA/CFA. Please answer even if your licenses have expired/lapsed.',
+    'Have you ever been licensed in the insurance or securities industry?',
+    'If "Yes" to above, are you actively maintaining any security licenses?',
+  ];
+  for (const q of legal) {
+    assert.equal(globalThis.JTF.sensitive.category({ question: q }), 'legal', q);
+    assert.equal(alone(q, ...YES_NO), 'left', q);
+  }
+  for (const q of [
+    'Do you have a driving licence or registration document?',
+    'Do you manage software licences and registrations?',
+    'Have you worked with time series 7 days apart?',
+    'Have you worked in the insurance or securities industry?',
+    'Please list and certifications or licenses you have earned.', // Battery
+  ])
+    assert.equal(globalThis.JTF.sensitive.category({ question: q }), null, q);
+});
+
+test('A phone box marked national takes your whole number where nothing carries the code', () => {
+  const national = (question) => desc({ question, label: question }, { kind: 'text', autocomplete: 'tel-national' });
+  const code = (options) => desc({ question: 'Country Phone Code' }, { kind: 'select', options });
+  const got = (...descs) =>
+    decide.page(descs, student(), { context: { today: TODAY } }).map((e) => (e.action === 'fill' ? e.text : 'left'));
+  const type = desc({ question: 'Phone Type' }, { kind: 'select', options: opts('Home Phone', 'Cell/Mobile') });
+  assert.equal(got(national('Phone'), type)[0], '+44 7700 900123'); // Molson Coors
+  assert.equal(got(code(opts('France (+33)', 'United Kingdom (+44)')), national('Phone number'))[1], '7700 900123');
+  // Corient's two, each with its "Country dialing code": the one number is the mobile's.
+  const dial = () => desc({ aria: 'Country dialing code' }, { kind: 'combobox', options: null });
+  const two = got(dial(), national('Home Phone Number'), dial(), national('Mobile Phone Number'));
+  assert.deepEqual(two, ['left', 'left', '+44', '7700 900123']);
+});
+
+test('What the page says of the job answers where it is, which it is and which season it is for', () => {
+  // Eurazeo's title is the only place its form names.
+  const nation = 'Do you have the nationality of the country in which the role will be performed?';
+  const titled = (title) => alone(nation, 'radio', YN, { required: true }, { pageTitle: title });
+  assert.equal(titled('Apply for INTERNSHIP – INFRASTRUCTURE – LONDON – S2 2026 | Application'), 'Yes');
+  assert.equal(titled('Internship – Private Equity – Paris | Application'), 'No');
+  for (const title of [
+    'Associate | Boston Consulting Group',
+    'Analyst - Paris or London',
+    'Register - Bank of England',
+  ])
+    assert.notEqual(titled(title), 'No', title);
+  assert.notEqual(titled('Register - Royal Bank of Canada'), 'No');
+  // Beltways' list of its jobs, the page's address saying which.
+  const jobs = [
+    ...['None', 'Marketing Intern', 'Mechanical Engineer Intern', 'Mechanical Engineer III', 'Product Designer Intern'],
+    ...['Software Engineer Intern', 'Software Engineer III', 'Other'],
+  ];
+  const beltways = {
+    pageTitle: 'Beltways | Software Engineer',
+    pageUrl: 'https://www.beltways.example/careers/software-engineer-intern',
+  };
+  assert.equal(
+    alone('Select the job you want to apply for', 'select', jobs, { required: true }, beltways),
+    'Software Engineer Intern',
+  );
+  // Astranis.
+  const season = 'Please confirm the season you are applying for.';
+  const intern = { pageTitle: 'Flight Software Intern (Summer 2027)' };
+  assert.equal(alone(season, 'combobox', ['Summer 2027'], { required: true }, intern), 'Summer 2027');
+  assert.equal(alone(season, 'combobox', ['Winter 2026', 'Spring 2027'], { required: true }, intern), 'left');
+});
+
+test('Experience and skills asked for together are more than your list of skills', () => {
+  // Beltways' box, whose heading only stands near it.
+  const box = {
+    nearby: 'LIST RELEVANT EXPERIENCE AND SKILLS',
+    placeholder: 'List relevant experiences and skills that match the job description.',
+    ...{ name: 'Relevant-skills-and-experiences', id: 'Relevant-skills-and-experiences' },
+    attrs: 'Relevant skills and experiences.',
+  };
+  assert.equal(alone('', 'textarea', null, { required: true, ...box }), 'AI');
+  assert.equal(alone('List your relevant skills', 'textarea'), 'Python, Excel, SQL');
+});
+
+test('Other student groups are the societies you are in now', () => {
+  assert.equal(alone('Other Student Group(s)'), 'UCL Economics & Finance Society'); // Freeform
+  const none = student((p) => p.experience.pop());
+  assert.equal(alone('Other Student Group(s)', 'text', null, {}, { p: none }), 'AI');
+});
+
+test('A CV kept in their database is an opt-in, whatever the box itself says', () => {
+  // Eurazeo's "I agree", its notice above it.
+  const asks =
+    'Processing of your personal data Your personal data are processed by Eurazeo, acting as data controller. This processing is carried out for the purposes of managing the recruitment of new employees and creating a CV database. The collection of personal data from candidates applying for a position within Eurazeo is based, on the one hand, on Eurazeo’s legitimate interest in identifying relevant profiles, pre-selecting candidates and contacting them, and on the other hand, on the candidate’s consent to the inclusion of their CV in a CV database.';
+  const boxed = (text) => {
+    const d = desc({ question: 'I agree' }, { kind: 'checkbox', required: true, asks: text });
+    const { results } = globalThis.JTF.matcher.plan([d], student());
+    const ctx = { ctx: { consents: true } };
+    return decide.field(d, results[0], student(), { jobContext: true, today: TODAY }, ctx).action;
+  };
+  assert.equal(boxed(asks), 'leave');
+  assert.equal(boxed('Subject to your consent, your CV will be retained for a period of two years.'), 'leave');
+  assert.equal(boxed('Processing of your personal data. We use your CV to assess your application.'), 'fill');
 });

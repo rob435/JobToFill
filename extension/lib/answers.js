@@ -1091,7 +1091,7 @@
       else wrong(m);
     }
 
-    const claimed = L().unbackedSkills(text, ctx.mine, ctx.role);
+    const claimed = L().unbackedSkills(text, ctx.mine, ctx.role, ctx.company);
     if (claimed.length)
       doubt(
         `The candidate’s material doesn’t mention ${claimed.join(', ')}; don’t claim it.`,

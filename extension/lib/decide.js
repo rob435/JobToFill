@@ -214,16 +214,26 @@
   /**
    * Is an optional one-line box asking for a fact on its own that nothing you gave holds? RBC's "Address Line 3", the
    * "Division / Dept." of a job (Corient), "What’s your Myers-Briggs (MBTI) type?" (Dedalus Labs), "Who have you spoken
-   * with at Tidal?", "Other university attended, degree studied, and grade achieved (if applicable)" (Acturis). The
-   * rules know what the profile holds of such things, so it is only yours to tell, and left as it is: the AI said "Yes."
+   * with at Tidal?", "Other university attended, degree studied, and grade achieved (if applicable)" (Acturis, in a box
+   * of several lines, which only another entry is asked in). The rules know what the profile holds of such things, so it
+   * is only yours to tell, and left as it is: the AI said "Yes."
    */
-  function yoursToTell(desc, r, q) {
-    if (desc.kind !== 'text' || desc.required || (r && (r.type || r.follows != null))) return false;
+  function yoursToTell(desc, r, q, profile) {
+    if (!/^text(area)?$/.test(desc.kind) || desc.required || (r && (r.type || r.follows != null))) return false;
+    const another = /^(any )?(other|another|additional|second|previous) /.test(q);
+    if (desc.kind === 'textarea' && !(another && / if applicable$/.test(q))) return false;
     if (/^(with )?whom?\b/.test(q)) return !/\bwhy\b/.test(q);
     const bare = q
       .replace(/^(what (is|s|are|was) |please )?((enter|provide|state|give|confirm) )?(your |the |an? )?/, '')
       .replace(/ if applicable$/, '');
     const entry = /\b(university|school|college|employer|company)\b.*\b(degree|grade|job)\b/.test(bare);
+    // (Two universities in the profile: the other one can be told.)
+    const degreeLevel = (e) =>
+      F()
+        .entryLevels(e)
+        .some((l) => l !== 'highschool');
+    const degrees = ((profile && profile.education) || []).filter(degreeLevel);
+    if (another && entry && degrees.length > 1) return false;
     if (/^(if|or|and)\b/.test(q) || ASKING.test(bare) || (TELLS.test(bare) && !entry)) return false;
     return bare.split(' ').length <= (/ if applicable$/.test(q) ? 12 : 6);
   }
@@ -685,7 +695,7 @@
     if (q.length < 3 || PROMPT_ONLY.test(q)) return null;
     if (before != null && conditionFails(desc, r, before)) return null;
     const allowedFact = !!allow && Object.values(allow).includes(true) && PRIVATE_FACT.test(q);
-    if (!allowedFact && yoursToTell(desc, r, q)) return null;
+    if (!allowedFact && yoursToTell(desc, r, q, profile)) return null;
     if (PAY_BASIS.test(q)) return null;
     let guess = null;
     if (r && r.type === 'custom') guess = { type: 'custom', value: r.answer };

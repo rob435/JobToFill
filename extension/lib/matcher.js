@@ -70,7 +70,7 @@
   // graduation is not listed, please specify.", "If latest field of study is not listed…" (IMC), "If residing in
   // another country, please specify.": the box for an answer the list didn't have.
   const OTHER_FOLLOW_UP =
-    /^(if|when) (you )?(selected|chose|answered|picked|ticked|checked) other\b|^(if|when) you (have )?(selected|chose|picked|ticked|checked) (?!yes\b|predicted\b|expected\b)|\bif (you (selected|chose|answered|picked|ticked|checked) )?other\b.*\b(specify|state|tell|describe|provide|enter|give)|\b(specify|state|describe)\b.*\bif (you )?(selected|chose|answered|picked) other\b|^other please specify$|^if other\b|\bif (it|yours|your \w+( \w+)?) (is|was) not (listed|shown|in the list|found|available)\b|\bif (\w+ ){1,6}?(is|are|was|were) not (listed|shown|in (the|this|our) (list|options|dropdown))\b|\bif (\w+ ){1,6}?(isn t|aren t|wasn t|weren t) (listed|shown|in (the|this) list)\b|\bif (\w+ ){1,6}?(does not|doesn t|do not|don t) (appear|show up)\b|\bif (\w+ ){1,6}?not in (the|this) list\b|\bif (residing|living|based|located|studying) (in |at )?(another|a different) \w+\b|\bnot listed (above|below)\b.*\b(specify|enter|type|provide|state)\b|\bif not (listed|shown|in the list|found|available)\b|^(any )?other (university|school|college|institution|degree|subject|major|course)\b|\b(university|school|college|institution|degree|subject|major|course) (name )?other$/;
+    /^(if|when) (you )?(selected|chose|answered|picked|ticked|checked) other\b|^(if|when) you (have )?(selected|chose|picked|ticked|checked) (?!yes\b|predicted\b|expected\b|more than one\b)|\bif (you (selected|chose|answered|picked|ticked|checked) )?other\b.*\b(specify|state|tell|describe|provide|enter|give)|\b(specify|state|describe)\b.*\bif (you )?(selected|chose|answered|picked) other\b|^other please specify$|^if other\b|\bif (it|yours|your \w+( \w+)?) (is|was) not (listed|shown|in the list|found|available)\b|\bif (\w+ ){1,6}?(is|are|was|were) not (listed|shown|in (the|this|our) (list|options|dropdown))\b|\bif (\w+ ){1,6}?(isn t|aren t|wasn t|weren t) (listed|shown|in (the|this) list)\b|\bif (\w+ ){1,6}?(does not|doesn t|do not|don t) (appear|show up)\b|\bif (\w+ ){1,6}?not in (the|this) list\b|\bif (residing|living|based|located|studying) (in |at )?(another|a different) \w+\b|\bnot listed (above|below)\b.*\b(specify|enter|type|provide|state)\b|\bif not (listed|shown|in the list|found|available)\b|^(any )?other (university|school|college|institution|degree|subject|major|course)\b|\b(university|school|college|institution|degree|subject|major|course) (name )?other$/;
   // "…please specify here or write N/A if you selected another answer": N/A unless the list above is on "Other".
   const NA_UNLESS_OTHER =
     /\b(write|enter|type|put|input) (n a|na|none|not applicable)\b.*\bif (you (have )?(selected|chose|picked|answered|gave) )?(another|a different|any other) (answer|option|response)\b|\bif (you (have )?(selected|chose|picked|answered|gave) )?(another|a different) (answer|option|response)\b.*\b(write|enter|type|put|input) (n a|na|none|not applicable)\b/;
@@ -1578,15 +1578,15 @@
   /**
    * The options of the source list just before a question that it asks after, when it names them: Qube's "Which QRT
    * campus event did you attend?" for "I attended a QRT campus event", Hypersonica's "Where did you see our branded
-   * vehicle?" for "Company branded vehicle". Null when it names none. Two words an option has and no other option does.
+   * vehicle?" for "Company branded vehicle". Null when it names none. Two words an option has ("attended" is "attend"),
+   * and no option has those and more: not Qube's "Word of mouth on campus" or "Previous QRT event or programme".
    */
   function sourceNamed(desc, list) {
-    const q = aboutWords(questionText(desc));
-    const options = (list.options || []).map((o) => aboutWords(o.text));
-    const named = options.map((words) => {
-      const own = words.filter((w) => q.includes(w) && options.filter((o) => o.includes(w)).length === 1);
-      return own.length > 1;
-    });
+    const about = (text) => [...new Set(aboutWords(text).map((w) => w.replace(/(ed|ing|e?s)$/, '')))];
+    const q = about(questionText(desc));
+    const shared = (list.options || []).map((o) => about(o.text).filter((w) => q.includes(w)));
+    const more = (a, b) => b.length > a.length && a.every((w) => b.includes(w));
+    const named = shared.map((words) => words.length > 1 && !shared.some((x) => more(words, x)));
     const picked = (list.options || []).filter((o, k) => named[k]).map((o) => norm(o.text));
     return picked.length ? picked : null;
   }
@@ -1958,15 +1958,18 @@
           r.type = 'name.full';
       });
 
-    // The profile has one phone number. Corient's "Home Phone Number" after its "Mobile Phone Number" is for another; a
-    // required "Mobile/Alternate Phone" (Corient again) takes it a second time.
+    // The profile has one phone number. Corient's "Home Phone Number" beside its "Mobile Phone Number" is for another
+    // (and the "Country dialing code" before it); a required "Mobile/Alternate Phone" (Corient again) takes it a second
+    // time.
+    const isPhone = (r) => /^phone(\.national)?$/.test(r?.type || '');
     results.forEach((r, i) => {
       const q = norm(questionText(descs[i]));
-      if (r?.type === 'phone' && /\bhome\b/.test(q) && !/\b(mobile|cell)\b/.test(q)) {
-        const main = results.some(
-          (x, j) => x?.type === 'phone' && j !== i && !/\bhome\b/.test(norm(questionText(descs[j]))),
-        );
-        if (main) Object.assign(r, { type: 'contact.other', part: null });
+      if (isPhone(r) && /\bhome\b/.test(q) && !/\b(mobile|cell)\b/.test(q)) {
+        const main = results.some((x, j) => isPhone(x) && j !== i && !/\bhome\b/.test(norm(questionText(descs[j]))));
+        if (!main) return;
+        const code = results[i - 1];
+        for (const x of code?.type === 'phone.countryCode' && !isPhone(results[i - 2]) ? [code, r] : [r])
+          Object.assign(x, { type: 'contact.other', part: null });
       } else if (r?.type === 'contact.other' && descs[i].required && /\b(mobile|cell)\b.*\bphone\b/.test(q))
         r.type = 'phone';
     });
@@ -2014,13 +2017,18 @@
         };
     }
 
-    // Link adjacent preferences to what the first field actually holds, including a manual choice.
+    // Link preferences to what the first field actually holds, including a manual choice.
     results.forEach((r, i) => {
-      if (!['job.locations', 'job.departments'].includes(r?.type) || results[i - 1]?.type !== r.type) return;
-      if (descs[i].formIndex !== descs[i - 1].formIndex || scopes[i] !== scopes[i - 1]) return;
-      if (!LIST_KINDS.includes(descs[i - 1].kind) || descs[i - 1].multiple || descs[i - 1].kind === 'checkboxes')
-        return;
+      if (!['job.locations', 'job.departments'].includes(r?.type)) return;
+      const chosenAt = (j) =>
+        results[j]?.type === r.type &&
+        descs[i].formIndex === descs[j].formIndex &&
+        scopes[i] === scopes[j] &&
+        LIST_KINDS.includes(descs[j].kind) &&
+        !descs[j].multiple &&
+        descs[j].kind !== 'checkboxes';
       if (r.type === 'job.departments') {
+        if (!chosenAt(i - 1)) return;
         const second = norm(questionText(descs[i]));
         if (
           /\bsecond choice$/.test(second) &&
@@ -2032,8 +2040,11 @@
       }
       if (
         /\b(other|additional|alternative) (\w+ ){0,2}(locations?|cities|offices?)\b/.test(norm(questionText(descs[i])))
-      )
-        Object.assign(r, { follows: i - 1, part: 'otherLocations' });
+      ) {
+        // Qube asks where you heard of it in between, and for a second choice: the first is the one never said again.
+        const at = descs.findLastIndex((d, j) => j < i && chosenAt(j) && F().rankAsked(norm(questionText(d))) < 1);
+        if (at >= 0) Object.assign(r, { follows: at, part: 'otherLocations' });
+      }
     });
 
     // "Please list subjects studied and grades achieved." under "Do you hold a minimum of 7 GCSEs…?": those. Menzies asks
@@ -2769,14 +2780,14 @@
     // A country-code box speaks for the number box beside it (Workday's "Country Phone Code" then "Phone Number",
     // react-phone-number-input's country menu then its number box): that one takes the number without its code. A
     // phone box elsewhere on the page takes the whole number (a "+{44} 0000 000000" mask makes "07386…" a wrong one).
+    // So does one marked "tel-national" with no such box (Molson Coors' "Phone": "7700 900123" is nobody's number).
     const codeBoxes = results.map((r, i) => (r && r.type === 'phone.countryCode' ? i : -1)).filter((i) => i >= 0);
-    if (codeBoxes.length)
-      results.forEach((r, i) => {
-        if (r && r.type === 'phone' && !r.part)
-          r.part = codeBoxes.some((c) => Math.abs(c - i) <= 2 && descs[c].formIndex === descs[i].formIndex)
-            ? 'national'
-            : 'whole';
-      });
+    results.forEach((r, i) => {
+      if (!isPhone(r) || r.part) return;
+      const beside = codeBoxes.some((c) => Math.abs(c - i) <= 2 && descs[c].formIndex === descs[i].formIndex);
+      if (r.type === 'phone.national' ? !beside : codeBoxes.length)
+        Object.assign(r, { type: 'phone', part: beside ? 'national' : 'whole' });
+    });
 
     // Per-form signup detection (so dual Login+Signup pages like Hacker News never mark Login as signup, and
     // change-password forms with "Current password" never generate a new password), plus hasSeparateEmail and mirrorOf.

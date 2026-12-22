@@ -634,11 +634,14 @@
 
   /**
    * Tools, languages and qualifications `text` claims for the candidate that their own material (`mine`) never
-   * mentions. Wanting to learn one, the programme's own qualification and the job's title ("applying for the
-   * Python Developer Internship") aren't claims.
+   * mentions. Wanting to learn one, the programme's own qualification, the job's title ("applying for the
+   * Python Developer Internship") and the firm's name ("PAI PARTNERS SAS") aren't claims.
    */
-  function unbackedSkills(text, mine, role) {
-    const sentences = String(text || '').split(/(?<=[.?!])\s+/);
+  function unbackedSkills(text, mine, role, company) {
+    // (A firm of one word isn't told from what it makes: "I used Bloomberg every day".)
+    const firm = String(company || '').trim();
+    const named = /\s/.test(firm) && new RegExp(firm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    const sentences = (named ? String(text || '').replace(named, ' ') : String(text || '')).split(/(?<=[.?!])\s+/);
     const job = String(role || '');
     return SKILL_RES.filter(
       ([name, re]) =>
@@ -776,7 +779,7 @@
     }
 
     const mine = [ctx.sources, (ctx.samples || []).map((s) => s.text || s).join('\n')].join('\n');
-    const claimed = unbackedSkills(body, mine, ctx.role);
+    const claimed = unbackedSkills(body, mine, ctx.role, ctx.company);
     if (claimed.length) {
       // As the letter writes them ("VBA", not the list's "vba").
       const written = claimed.map((name) => {

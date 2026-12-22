@@ -89,6 +89,18 @@ test('letter: invented numbers, unclaimed skills and the wrong company are caugh
   assert.ok(check.severe >= 3);
 });
 
+test('letter: a legal form in the firm’s own name is no claim to a tool', () => {
+  // PAI Partners, "PAI PARTNERS SAS" on its page.
+  const named = structuredClone(good);
+  named.paragraphs[3] = 'I would welcome the chance to join PAI PARTNERS SAS next summer.';
+  const check = (letter) => L.checkLetter(letter, { ...ctx, company: 'PAI PARTNERS SAS' }).errors.join('\n');
+  assert.doesNotMatch(check(named), /sas/i);
+  named.paragraphs[2] = 'I report in SAS every week.';
+  assert.match(check(named), /doesn’t mention sas/);
+  // A firm of one word is named as its product is.
+  assert.deepEqual(L.unbackedSkills('I used Bloomberg every day.', '', '', 'Bloomberg'), ['bloomberg']);
+});
+
 test('letter: placeholders, markdown, dashes, stock phrases and a missing company', () => {
   const bad = {
     salutation: 'Dear Hiring Team,',
