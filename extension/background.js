@@ -3510,7 +3510,7 @@ async function checkAndFix(
   };
   const leftOf = (it) => {
     const why = it.fix === 'ai' && !it.why && said(it);
-    const still = it.fix === 'waiting' && pageSays(it);
+    const verdict = it.fix === 'waiting' && pageSays(it);
     const code = it.fix === 'fill' && uploads && uploads.none.includes(it.type) ? 'nofile' : it.why || it.fix;
     return {
       question: problemName(it),
@@ -3522,7 +3522,7 @@ async function checkAndFix(
         : uploads && uploads.held.includes(it.type)
           ? uploads.why
           : byPage(it) ||
-            (still && LEFT_WHY.waiting.replace('says so', `says “${still}”`)) ||
+            (verdict && LEFT_WHY.waiting.replace('says so', `says “${verdict}”`)) ||
             LEFT_WHY[code] ||
             LEFT_WHY.unknown,
     };
@@ -3555,7 +3555,7 @@ async function uploadsLeft(tabId, profileId) {
 /** A list of fields, as a sentence: “A”, “B” and 2 more. */
 function fieldList(left, max = 3) {
   const names = [...new Set(left.map((x) => `“${x.question}”`))];
-  return joinList(names.slice(0, max)) + (names.length > max ? ` and ${names.length - max} more` : '');
+  return joinList(names.slice(0, max)) + (names.length > max ? ` and ${plural(names.length - max, 'more')}` : '');
 }
 
 /** What a run's check found, as lines for the page and the popup. */
@@ -3794,7 +3794,7 @@ const unsureOf = (ai) =>
 /** Those questions as a line to read when a run ends: in, outlined, and yours to check. Never a reason to stop. */
 function doubtLine(questions) {
   const names = [...new Set(questions.map((q) => `“${util.cleanLabel(q, 80)}”`))];
-  const list = joinList(names.slice(0, 3)) + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+  const list = joinList(names.slice(0, 3)) + (names.length > 3 ? ` and ${plural(names.length - 3, 'more')}` : '');
   return `Check what the AI wrote for ${list}: its fact check couldn’t confirm all of it.`;
 }
 
