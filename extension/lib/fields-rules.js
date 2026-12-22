@@ -595,7 +595,10 @@
         // The currency and pay-period pickers next to the amount ("salaryCurrency", "Desired Salary Type"), not "What is your
         // base pay expectation? (Please provide in currency where this role is based in…)".
         not: /(?<!\bin (the |your )?(local )?)currenc|\bperiod\b|frequency|\b(salary|pay) (type|basis|unit)\b/,
-        test: (desc) => !looksLikeMoneyUnits(desc.options),
+        // BNY's "Salary Expectation in Local Currency" over a list of currencies: until it is opened, nothing says which.
+        test: (desc, text) =>
+          !looksLikeMoneyUnits(desc.options) &&
+          !(CHOICE.includes(desc.kind) && !(desc.options || []).length && /currenc/.test(text)),
       },
     ),
     R(

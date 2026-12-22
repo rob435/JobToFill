@@ -156,7 +156,9 @@
   // "Please confirm whether…", "Tell us about a time…".
   const INDIRECT_ASK =
     /\b(need|like|want|wish) to know (if|whether|your|the|what|which|how)\b|^(please )?(confirm|indicate|tell us|let us know|state|specify|select|choose|provide|enter|describe|explain|outline|list|give|answer)\b/;
-  const ASKED_FOR = /^(please )?(indicate|tell us|let us know|state|specify|select|choose|provide|enter)\b/;
+  // Lloyds' "Please select yes if that is the case and we will get in touch." says how to answer; it asks nothing.
+  const ASKED_FOR =
+    /^(please )?(indicate|tell us|let us know|state|specify|select|choose|provide|enter)\b(?! (yes|no|y|n)\b)/;
   const WH_ASK = /^(what|which|when|where|who|whom|whose|how|why)\b/;
   // A follow-up on the answer, after the question on its line: "If yes, please give details."
   const CONDITIONAL =

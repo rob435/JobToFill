@@ -1508,3 +1508,25 @@ test('Driving licence, marital status and internship length: an older profile ga
   // Unanswered, they are left for you; marital status never reaches the AI by default.
   assert.equal(answer('Marital Status', 'combobox', ['Single', 'Married'], undefined, now), 'left');
 });
+
+test('How to answer is not the question, nor a currency the salary', () => {
+  const typeOf = (question, kind, options) =>
+    matcher.classify(desc({ question }, { kind, options: options ? opts(...options) : null }))?.type;
+  const p = fields.createProfile();
+  Object.assign(p.job, { adjustments: 'No', salary: '45000' });
+  // Lloyds: the sentence that says when to pick Yes isn't the one asking, so it is still about adjustments.
+  const lloyds =
+    'Neurodiversity covers a whole range of conditions but is not limited to Autism, Asperger’s Syndrome, ADHD, Dyslexia, ' +
+    'Dyscalculia, Dyspraxia. If you have not selected any of the adjustments above or if none of the adjustments shown are ' +
+    'relevant we would welcome a further discussion with you regarding the assessment process and what adjustments you feel ' +
+    'would be appropriate. Please select yes if that is the case and we will get in touch. Please do not complete the first ' +
+    'stage assessment until we have spoken. There is no obligation to disclose this in order to request adjustments for the ' +
+    'recruitment process.';
+  assert.equal(typeOf(lloyds, 'combobox', ['Yes', 'No']), 'job.adjustments');
+  assert.equal(answer(lloyds, 'combobox', ['Yes', 'No'], undefined, p), 'No');
+  // BNY: a list of currencies, before it is opened and after; a box asking for the amount in one is still the salary.
+  const currency = 'Salary Expectation in Local Currency';
+  assert.notEqual(typeOf(currency, 'combobox'), 'job.salary');
+  assert.notEqual(typeOf(currency, 'combobox', ['Euro', 'Pound Sterling', 'US Dollar']), 'job.salary');
+  assert.equal(typeOf(currency, 'text'), 'job.salary');
+});
