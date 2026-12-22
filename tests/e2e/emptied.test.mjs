@@ -202,6 +202,21 @@ for (const add of ['Add', 'Hinzufügen'])
     await page.close();
   });
 
+test('a step that asks for nothing but entries takes each one you “Hinzufügen” without a word', only, async () => {
+  const page = await h.open('emptied.html?with=study&add=Hinzuf%C3%BCgen');
+  await page.evaluate(() => {
+    for (const field of document.querySelectorAll('#form > .field')) field.remove();
+  });
+  await fillAndCheck(page);
+  const before = await card(page);
+  assert.equal((await values(page, ['school'])).school, 'University of Cambridge');
+  await page.click('#add');
+  await sleep(8500);
+  assert.deepEqual(await values(page, ['school', 'degree', 'major']), { school: '', degree: '', major: '' });
+  assert.deepEqual(await card(page), before, 'nothing is said of the boxes the button emptied');
+  await page.close();
+});
+
 /* ------------------------------------------------------ what you did elsewhere */
 
 test('a choice the AI’s answer ticks is no reason to let another box go', only, () =>

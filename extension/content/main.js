@@ -2811,17 +2811,26 @@
   /** Something done in a box's own widget (its ×, Backspace in a list): it may empty that box, and no other. */
   const didIn = (el, at) => acts.push({ at, until: at + TAKES, why: 'theirs', takes: (e) => isOneOf(el, e.field) });
 
+  const pageText = () => (document.body && document.body.innerText) || '';
+
   /**
    * A button or link they pressed, in any language: "Add" ("Hinzufügen") moves an entry's boxes to a list, so what is
-   * emptied beside it is their doing. One of the whole form takes them all when it clears or sends it; any other
-   * ("Preview") may only have been pressed as the page emptied them by itself: that is said, not passed over.
+   * emptied beside it is their doing. One of the whole form takes them all when it clears or sends it, or when what a box
+   * held is written on the page since (`before`: its text as they pressed); any other ("Preview") may only have been
+   * pressed as the page emptied them by itself: that is said, not passed over.
    */
   function didPress(button, at) {
     const words = (button.value || button.getAttribute('aria-label') || button.textContent || '').slice(0, 60);
     const [clears, moves] = [CLEARS.test(words), MOVES_ON.test(words)];
     const { has, all } = placeOf(button);
-    const why = clears || moves || !all ? 'theirs' : 'swept';
-    acts.push({ at, until: at + (moves ? SENT_TAKES : TAKES), why, takes: (e) => clears || has(e.field.el) });
+    const act = { at, until: at + (moves ? SENT_TAKES : TAKES), takes: (e) => clears || has(e.field.el) };
+    acts.push(clears || moves || !all ? { ...act, why: 'theirs' } : { ...act, why: 'swept', before: pageText() });
+  }
+
+  /** Did a press put this box's answer on the page, in a list of entries? Then it took the boxes emptied with it too. */
+  function listedBy(act, { shows }) {
+    if (act.before == null || !shows || act.before.includes(shows) || !pageText().includes(shows)) return;
+    act.why = 'theirs';
   }
 
   /**
@@ -2919,8 +2928,9 @@
     // Empty as they left it; else the page has taken out what they put in.
     if (changedSince(e))
       return boxesOf(e.field).some((el) => touched.get(el) === JTF.fill.valueIn(el)) ? 'theirs' : 'swept';
-    const did = acts.filter((a) => a.at <= e.gone && a.until > e.seen && a.takes(e)).map((a) => a.why);
-    if (did.length) return did.includes('theirs') ? 'theirs' : 'swept';
+    const did = acts.filter((a) => a.at <= e.gone && a.until > e.seen && a.takes(e));
+    for (const a of did) listedBy(a, e);
+    if (did.length) return did.some((a) => a.why === 'theirs') ? 'theirs' : 'swept';
     const at = document.hasFocus() ? JTF.dom.deepActiveElement(document) : null;
     return at && at !== document.body && isOneOf(at, e.field) && (wentIn.get(at) || 0) > e.at ? 'in it' : '';
   }
