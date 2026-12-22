@@ -26,20 +26,22 @@
     const r = row || {};
     const question = str(r.question, 600);
     const type = str(r.type, 60);
-    const about =
-      JTF.answers.category({
-        question,
-        help: str(r.help, 900),
-        section: str(r.section, 120),
-        kind: r.kind,
-        options: Array.isArray(r.options) ? r.options.slice(0, 24).map((o) => str(o, 60)) : [],
-        guess: type ? { type } : null,
-      }) || '';
-    const back = !!r.hidden || keepsBack(about);
+    const asked = {
+      question,
+      help: str(r.help, 900),
+      section: str(r.section, 120),
+      kind: r.kind,
+      options: Array.isArray(r.options) ? r.options.slice(0, 24).map((o) => str(o, 60)) : [],
+    };
+    const about = JTF.answers.category({ ...asked, guess: type ? { type } : null }) || '';
+    // The page hid it by the same rule, and took the answer out of what it says about it too.
+    const privacy = r.hidden || JTF.redact.privateAs({ ...asked, type });
+    const back = !!privacy || keepsBack(about);
+    const known = back && !r.hidden; // by what the page didn't see, so it told the answer
     const out = {
       id: str(r.id, 40),
       question,
-      help: str(r.help, 900),
+      help: known ? JTF.redact.withoutAnswers(asked.help, [str(r.value, VALUE)], '…', question) : asked.help,
       placeholder: str(r.placeholder, 120),
       section: str(r.section, 120),
       kind: str(r.kind, 20),
@@ -49,11 +51,11 @@
       maxLength: Number(r.maxLength) || 0,
       state: r.state === 'filled' ? 'filled' : 'empty',
       value: back ? '' : str(r.value, VALUE),
-      hidden: r.hidden === 'secret' || about === 'secret' ? 'secret' : back ? 'private' : '',
+      hidden: privacy === 'secret' ? 'secret' : back ? 'private' : '',
       about,
       by: /^(rules|ai|you|page)$/.test(r.by) ? r.by : '',
       files: (Array.isArray(r.files) ? r.files : []).slice(0, 5).map((f) => str(f, 160)),
-      said: str(r.said, 300),
+      said: known ? '' : str(r.said, 300),
       why: str(r.why, 20),
       outcome: str(r.outcome, 20),
       fills: !!r.fills, // empty, and a fill would put your answer in (only that it has one, for a private question)

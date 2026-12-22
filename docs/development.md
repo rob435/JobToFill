@@ -29,7 +29,8 @@ extension/
     geo.js             countries (ISO codes + aliases) and US/CA/AU regions
     passwords.js       saved logins and cards, password generator and page password rules
     redact.js          your details taken out of text, for bug-report snapshots, redacted page maps and what the
-                       AI reads of a page
+                       AI reads of a page; and which answers are private (privateAs()), the one rule for snapshots,
+                       maps and the panel
     application.js     shared application identity, job aliases, attachment and answer eligibility
     applied.js         was the application sent: the recruiting systems' confirmation addresses and boxes, the words, and the
                        same words that mean something else
@@ -102,6 +103,9 @@ extension/
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     census.js          every other control on the page, for the map: what it is and why a fill leaves it alone
+    review.js          which of a page's words are answers to what it asks, on a review page or beside a form
+    given.js           the answers a page says back (a review, an error that repeats a value), for snapshots and
+                       redacted maps to replace
     snapshot.js        "Save a snapshot for a bug report": the frame's form with your details taken out, and a trace
     applied.js         after a fill, in that tab: your press of the button that sends it, and the page's word that it went
     otp.js             the code-box watcher, injected on its own into secure pages once Nylas is connected
@@ -348,7 +352,7 @@ node scripts/pagemap.mjs <page> --json map.json            # the whole map as JS
 node scripts/pagemap.mjs <page> --max-chars 8000 --wait 3000 --headed
 ```
 
-It runs the real extension in Chromium, as the end-to-end tests do, with their test profile, and never clicks or submits anything (`--fill` fills the way the Fill button does). A map says what is picked in a field, never what is typed in it, and not which answer an equal-opportunity question has; `--values redacted` also turns your details into placeholders everywhere, as snapshots do, and `--values full` shows what is typed too (for test profiles). Passwords, file names and hidden inputs' values are never on a map. Bug-report snapshots carry the redacted map as `pageMap` in their `jtf-trace` JSON. The popup’s _Page map_ shows the same map in `map/map.html?tab=<id>` (made with `values: 'state'`, budget 60,000 characters). Clicking a line sends `jtf:pagemap-reveal` (`{ tabId, frameId, ref }`), which brings the tab forward and calls `__jtf.pageMapReveal(localRef)` in that frame to scroll the element to the middle and outline it for two seconds. _Copy for an AI chat_ and _Save as text_ use `values: 'redacted'`, whose text the background also clears of the site’s saved logins. The page map's walker (`content/pagemap.js`) goes into a page only when a map is asked for (the background's `jtf:pagemap` message), never with a fill.
+It runs the real extension in Chromium, as the end-to-end tests do, with their test profile, and never clicks or submits anything (`--fill` fills the way the Fill button does). A map says what is picked in a field, never what is typed in it, and not which answer a private question has (`redact.privateAs()`: diversity, health, legal, ID); `--values redacted` also turns your details, and the answers the page shows back (`content/given.js`), into placeholders everywhere, as snapshots do, and `--values full` shows what is typed too (for test profiles). Passwords, file names and hidden inputs' values are never on a map. Bug-report snapshots carry the redacted map as `pageMap` in their `jtf-trace` JSON. The popup’s _Page map_ shows the same map in `map/map.html?tab=<id>` (made with `values: 'state'`, budget 60,000 characters). Clicking a line sends `jtf:pagemap-reveal` (`{ tabId, frameId, ref }`), which brings the tab forward and calls `__jtf.pageMapReveal(localRef)` in that frame to scroll the element to the middle and outline it for two seconds. _Copy for an AI chat_ and _Save as text_ use `values: 'redacted'`, whose text the background also clears of the site’s saved logins. The page map's walker (`content/pagemap.js`) goes into a page only when a map is asked for (the background's `jtf:pagemap` message), never with a fill.
 
 ### Watching a fill for fidgeting
 

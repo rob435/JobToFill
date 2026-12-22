@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Your details - Trading Intern - Acme Capital</title>
+    <style>
+      .error { color: #b00020; }
+      .grow::after { content: attr(data-replicated-value); visibility: hidden; }
+    </style>
+  </head>
+  <body>
+    <!-- A step the site sent back: its messages repeat what was typed (ASP.NET's "The value '31/12/1990' is not valid for
+         Date of birth."), and so do a control's name, a segment's ARIA value, a counter's mirror and a summary. -->
+    <h1>Trading Intern</h1>
+    <h2>Application at Acme Capital</h2>
+    <div id="summary" role="alert" class="error-summary">
+      <p>Please correct the following:</p>
+      <ul>
+        <li>The value '31/12/1990' is not valid for Date of birth.</li>
+        <li>QQ123456 is not a valid National Insurance number.</li>
+      </ul>
+    </div>
+    <form id="form" onsubmit="return false">
+      <p><label for="first_name">First name</label><input id="first_name" name="first_name" /></p>
+      <p><label for="email">Email</label><input id="email" name="email" type="email" value="grace.at.example.org" aria-invalid="true" aria-describedby="email-error" /><span id="email-error" class="error">grace.at.example.org is not an email address.</span></p>
+      <p>
+        <label for="dob">Date of birth</label>
+        <input id="dob" name="dob" value="31/12/1990" aria-invalid="true" aria-describedby="dob-error" />
+        <span id="dob-error" role="alert" class="error">The value '31/12/1990' is not valid for Date of birth.</span>
+      </p>
+      <p>
+        <label for="nin">National Insurance number</label>
+        <input id="nin" name="nin" value="QQ123456" title="QQ123456" aria-label="National Insurance number QQ123456" aria-invalid="true" aria-describedby="nin-error" />
+        <span id="nin-error" role="alert" class="error">QQ123456 is not a valid National Insurance number.</span>
+      </p>
+      <p>
+        <label for="notice">Notice period in weeks</label>
+        <input id="notice" name="notice" value="97" aria-invalid="true" aria-describedby="notice-error" />
+        <span id="notice-error" class="error">97 is too long. Please enter at most 26.</span>
+      </p>
+      <div role="group" aria-labelledby="start-label">
+        <span id="start-label">Earliest start date</span>
+        <input id="start-day" role="spinbutton" aria-label="Day" aria-valuenow="23" aria-valuetext="23" aria-valuemin="1" aria-valuemax="31" value="23" />
+        <input id="start-year" role="spinbutton" aria-label="Year" aria-valuenow="2027" aria-valuetext="2027" value="2027" />
+      </div>
+      <div>
+        <label for="about">Anything else we should know?</label>
+        <div class="grow" data-replicated-value="My uncle Bertram works there"><textarea id="about" aria-describedby="about-count">My uncle Bertram works there</textarea></div>
+        <span id="about-count">29 of 500 characters: “My uncle Bertram works there”</span>
+      </div>
+      <p>
+        <label for="conv">Do you have any unspent convictions?</label>
+        <select id="conv" name="conv" aria-invalid="true" aria-describedby="conv-error"><option value="">Select</option><option selected>Yes</option><option>No</option></select>
+        <span id="conv-error" class="error">Please give details of “Yes” below.</span>
+      </p>
+      <fieldset>
+        <legend>Do you have a medical condition we should know about?</legend>
+        <label class="pill pill--on"><input type="radio" name="med" value="y" checked /> Yes</label>
+        <label class="pill"><input type="radio" name="med" value="n" /> No</label>
+      </fieldset>
+      <div class="field">
+        <button type="button" id="veteran" aria-haspopup="listbox" aria-label="Veteran status I am a protected veteran Required">I am a protected veteran</button>
+      </div>
+      <p>
+        <label for="source">How did you hear about us?</label>
+        <select id="source"><option value="">Select</option><option selected>LinkedIn</option><option>A friend</option></select>
+      </p>
+      <p><label for="city">City</label><input id="city" name="city" value="Leeds" aria-invalid="true" /><span class="error">Leeds is not in the list.</span></p>
+      <button type="submit">Next</button>
+    </form>
+  </body>
+</html>

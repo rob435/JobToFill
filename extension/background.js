@@ -100,8 +100,11 @@ const CONTENT_FILES = [
   'lib/decide.js',
   'lib/account.js',
   'lib/redact.js',
+  'lib/answers.js', // which questions are private (category()): redact.privateAs()
   'content/dom.js',
   'content/fill.js',
+  'content/review.js',
+  'content/given.js',
   'content/snapshot.js',
   'content/account.js',
   'content/keep.js',
@@ -1757,10 +1760,11 @@ const localTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const snapshotNote = (version, when) =>
   `Redacted snapshot made by JobToFill ${version} on ${localDate(when)} ${localTime(when)}: form values and your personal details are removed. Send it with your bug report.
 
-  Taken out: whatever is typed into fields, your name, email, phone, address, postcode, date of birth, links,
-  file names, employers and longer answers (they read [first name], [email]…), scripts, images and hidden tokens.
+  Taken out: whatever is typed into fields, your name, email, phone, address, postcode, date of birth, ID numbers,
+  links, file names, employers and longer answers (they read [first name], [email]…), the answers a review page or
+  an error message shows back ([value], [private answer]), scripts, images and hidden tokens.
   Kept: city, country, school and degree names (forms list them as options), and which options are ticked or
-  picked, except in equal-opportunity (diversity) questions.
+  picked, except in diversity, health, legal and ID questions.
   The page's other frames follow it in <template data-frame-url> blocks; what JobToFill saw and did is in the
   jtf-trace JSON at the end, with the page map (the page as an outline of its text, fields and buttons) in pageMap.
   The Content-Security-Policy at the top keeps anything in the page from running.`;
