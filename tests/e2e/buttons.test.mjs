@@ -277,6 +277,50 @@ test('Fill this page: Undo while the AI answers stops the check, and nothing com
   }
 });
 
+test('Fill this page: Paylocity’s phone error is on its row alone, and the county is no street address', async () => {
+  const before = await h.profile();
+  const from = ai.calls.length;
+  await h.setProfile({
+    contact: { ...before.contact, phone: '7700 900123', phoneCountryCode: '+44' },
+    address: {
+      ...before.address,
+      line1: '12 Gower Street',
+      line2: '',
+      city: 'London',
+      state: 'Greater London',
+      postalCode: 'WC1E 6BT',
+      country: 'United Kingdom',
+    },
+    job: { ...before.job, referralSource: 'Trackr' },
+  });
+  const page = await open('paylocity.html');
+  try {
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    const s = await state(page);
+    const held = (id) => page.$eval(`[id="${id}"]`, (el) => el.value);
+    assert.equal(await held('public-site-address-line-1'), '12 Gower Street');
+    assert.equal(await held('public-site-address-city'), 'London');
+    assert.equal(await held('public-site-address-admin-area'), 'Greater London', 'it once said “12 Gower Street”');
+    assert.equal(await held('public-site-address-postal-code'), 'WC1E 6BT');
+    // "Invalid phone number format", in a row marked form-error: written the next way, and said once at most.
+    assert.equal(await held('info.cellPhone'), '+447700900123');
+    assert.deepEqual(s.phones, ['+44 7700 900123', '+447700900123']);
+    assert.equal(await page.$eval('#cell', (el) => el.className), 'form-group');
+    assert.deepEqual([run.state, run.left], ['done', []], told(run));
+    // Nobody referred you when you heard of it from a job site: never the AI's to answer.
+    assert.equal(await held('referredBy'), '');
+    assert.ok(!askedSince(from).some((q) => /Referred by/.test(q.question)));
+    // The dialog over the page closes once the CV is in.
+    assert.equal(s.resume, 'ada_cv.pdf');
+    assert.equal(await page.$('#force'), null);
+    await nothingSent(page);
+  } finally {
+    await h.setProfile({ contact: before.contact, address: before.address, job: before.job });
+    await page.close();
+  }
+});
+
 test('Apply for me: every step of a Workday application that checks each one, up to Review, never Submit', async () => {
   const from = ai.calls.length;
   const page = await open('workday-validate.html?t=a');

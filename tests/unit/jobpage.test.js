@@ -820,6 +820,16 @@ test('descriptionUrls: the job page behind each kind of application step', () =>
     first('https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4479180?source=Trackr'),
     'https://recruiting.paylocity.com/Recruiting/Jobs/Details/4479180?source=Trackr',
   );
+  // Jobvite, on its own site and drawn into an employer's page (HNI).
+  assert.equal(
+    first('https://jobs.jobvite.com/hnicareers/job/oCSAAfwo/apply?__jvsd=Trackr'),
+    'https://jobs.jobvite.com/hnicareers/job/oCSAAfwo?__jvsd=Trackr',
+  );
+  assert.equal(
+    first('https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo%2Fapply&nl=1'),
+    'https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo&nl=1',
+  );
+  assert.deepEqual(jp.descriptionUrls('https://www.hnicareers.com/jobsearch/Jobvite.aspx?p=job%2FoCSAAfwo&nl=1'), []);
   // Avature on Bain's own domain, by job folder.
   assert.equal(
     first('https://careers.bain.com/jobs/EEOQuestions?folderId=109373'),

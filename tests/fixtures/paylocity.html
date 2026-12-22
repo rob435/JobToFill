@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tax Intern - Summer 2028 | CCK Internship Opportunities</title>
+  <!-- Modelled on recruiting.paylocity.com/Recruiting/Jobs/Apply/{id}: a dialog over the page that asks for the resume first
+       and closes once one has gone up, wherever it was put; labels tied to no box; a phone number checked against the
+       site's own pattern (no space inside the number once it has a +), what is wrong with it said in a plain note and only
+       its row marked "form-error"; address boxes named for the country chosen ("Administrative Area" outside America). -->
+  <style>
+    body { font: 14px system-ui; max-width: 760px; margin: 24px auto; }
+    .form-group { margin: 10px 0; display: grid; gap: 4px; max-width: 360px; }
+    .form-error input { border: 2px solid #c1121f; }
+    .form-error .show { color: #c1121f; }
+    .hidden { display: none; }
+    .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 500; }
+    .modal.in { position: fixed; inset: 120px 0 auto; margin: auto; width: 400px; background: #fff; z-index: 505; padding: 20px; }
+  </style>
+</head>
+<body>
+  <div id="force">
+    <div class="backdrop"></div>
+    <div class="modal in" role="dialog" aria-hidden="false">
+      <h2>Apply with resume</h2>
+      <p>Upload your resume and we'll automatically fill out your application</p>
+      <input accept=".doc,.docx,.pdf" id="btn-forceResume" type="file" style="display: none;">
+      <button class="button full-width" data-automation-id="btn-forceResume"><span>Upload Resume</span></button>
+    </div>
+  </div>
+  <h1>Tax Intern - Summer 2028</h1>
+  <div id="app">
+    <div class="form-group">
+      <input accept=".doc,.docx,.pdf" id="btn-resume" type="file" style="display: none;">
+      <button class="button" data-automation-id="btn-resume"><span>Select Resume</span></button>
+      <div><input type="checkbox" id="useResume" checked><label for="useResume">Fill out application with my resume</label></div>
+    </div>
+    <h2>Information</h2>
+    <div class="form-group form-required"><label>First Name<span><em> (required)</em></span></label><input data-automation-id="infoFirstName" data-for="First Name" id="info.firstName" type="text"></div>
+    <div class="form-group form-required"><label>Last Name<span><em> (required)</em></span></label><input data-automation-id="infoLastName" data-for="Last Name" id="info.lastName" type="text"></div>
+    <div class="form-group form-required"><label>Email Address<span><em> (required)</em></span></label><input data-automation-id="infoEmail" data-for="Email Address" id="info.email" type="text"></div>
+    <div class="form-group" id="cell"><label>Mobile Number</label><input data-automation-id="infoCellPhone" data-for="Mobile Number" id="info.cellPhone" type="text"><div class="type-footnote help">For international numbers, start with a + and then the country code (e.g., +57 for Colombia)</div><div class="type-footnote hidden"></div></div>
+    <div class="form-group"><label for="country"><span>Country</span></label><select id="country" required><option>United States</option><option>Canada</option><option>United Kingdom</option></select></div>
+    <div id="address"></div>
+    <h2>Other</h2>
+    <fieldset class="form-group"><legend>How did you hear about us? (optional)</legend>
+      <label><input type="radio" name="heard" value="board"> Online Job Board</label>
+      <label><input type="radio" name="heard" value="site"> Company Website</label>
+      <label><input type="radio" name="heard" value="friend"> Friend or Family Member</label>
+      <label><input type="radio" name="heard" value="staff"> Current Employee</label>
+      <label><input type="radio" name="heard" value="other"> Other</label>
+    </fieldset>
+    <div class="form-group"><label>Referred by</label><input data-automation-id="referredBy" data-for="Referred by" id="referredBy" type="text"></div>
+  </div>
+  <pre id="state"></pre>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    // The site's own checks, word for word.
+    const NATIONAL = /^([\d]{3}[\s-]?[\d]{3}[\s-]?[\d]{4})|(\([\d]{3}\)[\s-]?[\d]{3}[\s-]?[\d]{4})$/;
+    const ABROAD = /^\+\s?[\d]{1,3}[\s-]?(\s\()?[\d]{3}(\)\s?)?[\s-]?[\d]{3}[\s-]?[\d]{4}$/;
+    const phoneOk = (t) => {
+      const digits = t.replace(/\D/g, '');
+      return !t || (digits.length >= 10 && (digits.length === 10 ? NATIONAL : ABROAD).test(t));
+    };
+    const state = { phones: [], resume: '' };
+    const render = () => ($('state').textContent = JSON.stringify(state));
+    $('info.cellPhone').addEventListener('change', (e) => {
+      const ok = phoneOk(e.target.value);
+      state.phones.push(e.target.value);
+      $('cell').className = 'form-group' + (ok ? '' : ' form-error');
+      $('cell').querySelector('.help').classList.toggle('hidden', !ok);
+      const note = $('cell').lastElementChild;
+      note.className = 'type-footnote ' + (ok ? 'hidden' : 'show');
+      note.textContent = ok ? '' : 'Invalid phone number format';
+      render();
+    });
+    // The address is drawn anew for each country.
+    const names = {
+      'United States': ['City', 'State', 'Zip Code'],
+      Canada: ['City', 'Province', 'Postal Code'],
+      'United Kingdom': ['Locality', 'Administrative Area', 'Postal Code'],
+    };
+    const row = (id, label, must = true) =>
+      `<div class="form-group"><label for="public-site-address-${id}"><span>${label}</span>${must ? '' : ' (optional)'}</label>
+        <input data-automation-id="public-site-address-${id}" id="public-site-address-${id}" type="text" ${must ? 'required' : ''}></div>`;
+    const draw = () => {
+      const [city, area, code] = names[$('country').value];
+      $('address').innerHTML = row('line-1', 'Address Line 1') + row('line-2', 'Address Line 2', false) + row('city', city) + row('admin-area', area) + row('postal-code', code);
+    };
+    $('country').addEventListener('change', draw);
+    draw();
+    for (const b of document.querySelectorAll('button[data-automation-id]')) b.addEventListener('click', () => $(b.dataset.automationId).click());
+    for (const id of ['btn-forceResume', 'btn-resume'])
+      $(id).addEventListener('change', (e) => {
+        state.resume = e.target.files[0] ? e.target.files[0].name : '';
+        setTimeout(() => { $('force').remove(); render(); }, 150);
+      });
+    render();
+  </script>
+</body>
+</html>

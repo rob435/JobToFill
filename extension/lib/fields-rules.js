@@ -1911,7 +1911,8 @@
     ),
     R(
       'address.state',
-      /\bstate\b|\bprovince\b|\bregion\b|\bcounty\b|\bterritory\b|prefecture|bundesland|\bestado\b|\bprovincia\b|address level 1/,
+      // Paylocity's "Administrative Area", outside America: a county or a region.
+      /\bstate\b|\bprovince\b|\bregion\b|\bcounty\b|\bterritory\b|\badministrative area\b|\badmin area\b|prefecture|bundesland|\bestado\b|\bprovincia\b|address level 1/,
       {
         // "State (If N/A, Select Other)" is the box; "State if you have…" asks you to say something. "Country/Region of
         // Residence" and "Country / Territory" are countries (Workday's "countryRegion" id is not).

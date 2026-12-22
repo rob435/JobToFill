@@ -1434,7 +1434,8 @@
     if (type === 'personal.dualNationality' && !U.isBlank(p.personal && p.personal.nationality)) return true;
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
     // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
-    if (type === 'job.referrer' && /^if\b/.test(q) && P.referred(p) === false) return true;
+    if (type === 'job.referrer' && /^(if\b|referred by\b|who referred you\b)/.test(q) && P.referred(p) === false)
+      return true;
     if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
       return !U.isBlank(p.job && p.job.over18);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.

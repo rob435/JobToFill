@@ -761,6 +761,10 @@
       return set('jobvite', j > 0 ? parts[0] : host.split('.')[0], id, stage);
     }
 
+    // Jobvite's board drawn into an employer's own page, which its query says: HNI's Jobvite.aspx?p=job%2FoCSAAfwo%2Fapply.
+    const jv = (qp.get('p') || '').match(/^\/?job\/(o\w{5,})(\/apply)?\/?$/);
+    if (jv) return set('jobvite', null, jv[1], jv[2] ? 'application' : 'description');
+
     // A few more hosted boards that have a job page and a separate apply step.
     if (/\.breezy\.hr$/.test(host) && lower[0] === 'p' && parts[1]) {
       const id = parts[1].split('-')[0];
@@ -1069,6 +1073,15 @@
             (core.match(/(\d{3,}[A-Z]{0,3})$/) || [])[1],
           ]).slice(0, 2);
           for (const id of ids) add(`${u.origin}${a.base}/job/${id}`, 'the job page');
+        }
+        break;
+      case 'jobvite':
+        if (a.stage === 'application' && /\/apply/i.test(u.pathname))
+          add(cut(/\/apply\/?.*$/i), 'the Jobvite job page');
+        else if (a.stage === 'application') {
+          const v = new URL(u.href);
+          v.searchParams.set('p', `job/${a.jobId}`);
+          add(v.href, 'the job page');
         }
         break;
       case 'recruitee':

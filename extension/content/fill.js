@@ -518,6 +518,17 @@
   const errorNode = (n) =>
     ERROR_CLASS.test(dom().marksOf(n)) || ERROR_ID.test(n.getAttribute('data-automation-id') || '');
 
+  // Paylocity marks the row, not its note: <div class="form-group form-error">… <div class="type-footnote show">Invalid
+  // phone number format</div>.
+  const ERROR_ROW = /(^|\s)([\w-]+-)?(error|invalid)(\s|$)/i;
+  /** The notes in a box's row that is itself marked as in error. */
+  function notesIn(row, el) {
+    if (!ERROR_ROW.test(dom().marksOf(row))) return [];
+    return Array.from(row.querySelectorAll('div, p, span, small, li'))
+      .filter((n) => !n.children.length && !n.contains(el) && !n.closest('label, button') && dom().isVisible(n))
+      .map((n) => dom().textOf(n));
+  }
+
   /**
    * True when Constraint Validation reports a genuine mismatch: ignores patternMismatch caused by an empty
    * pattern="" attribute (Shopify PCI's "Name on card" iframe, where empty pattern fails every non-empty string).
@@ -572,6 +583,7 @@
         if (n.querySelector('input, select, textarea') || !dom().isVisible(n)) continue;
         said.push(dom().textOf(n));
       }
+      said.push(...notesIn(a, el));
     }
     const text = said.map((t) => JTF.util.cleanLabel(t, 160)).find((t) => ERROR_TEXT.test(JTF.util.normalize(t)));
     if (text) return text;
@@ -612,6 +624,7 @@
         if (n.querySelector('input, select, textarea') || !dom().isVisible(n)) continue;
         said.push(dom().textOf(n));
       }
+      said.push(...notesIn(a, el));
     }
     if (v && v.customError && el.validationMessage) said.push(el.validationMessage);
     const text = said
