@@ -288,6 +288,9 @@ test('a form half filled in by hand: every ordinary question is asked, and none 
   );
   for (const id of ['disd2', 'illd', 'jaild', 'sante2', 'chgd', 'abld', 'warnd', 'prisd', 'str', 'uni', 'best'])
     assert.equal(await page.$eval(`#${id}`, (el) => el.value), '');
+  // A yes or no about your life in words no list has: what the AI makes of it is a guess, and stays out.
+  assert.ok('Do you sleep well?' in said);
+  assert.equal(await page.$eval('#sleep', (el) => el.value), '');
   // What no list knows for private: the AI is told that it was answered, not what with.
   assert.equal(said['If so, how could we make it easier?'].answer, '(answered)');
   // A question that needs the answer before it has it.

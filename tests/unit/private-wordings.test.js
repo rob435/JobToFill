@@ -190,6 +190,9 @@ test('a list is as private as its options, whatever it is called', () => {
 test('ordinary questions that only share a word with a private one are the AI’s to answer', () => {
   const open = list(`
     Tell us about a breakdown in communication you fixed
+    Country phone code
+    What is your current immigration status in the United Kingdom?
+    Please select your immigration status (Singapore and Hong Kong applicants only)
     What is your view on interest rates after the election?
     Tell us about a security flaw you found
     What attracted you to people analytics?
@@ -548,6 +551,61 @@ test('sameTopic: a saved answer is for a question about the same thing', () => {
     ['What is your blood type?', 'What type of ticket would you like?'],
   ])
     assert.ok(!S.sameTopic(a, b), `${a} | ${b}`);
+});
+
+test('ofYourLife: a yes or no no list knows that names nothing of the job; the AI’s answer needs your own words', async () => {
+  const life = list(`
+    Do you sleep well?
+    Have you been a victim of domestic abuse?
+    Do you celebrate Christmas?
+    Do you gamble?
+    Glauben Sie an Gott?
+    Haben Sie Schlafprobleme?
+    Croyez-vous en Dieu ?
+    ¿Cree en Dios?
+    Gelooft u in God?`);
+  assert.deepEqual(
+    wrong(life, (q) => !S.ofYourLife({ question: q }) && !kept(q)),
+    [],
+  );
+  const job = list(`
+    Do you have a driving licence?
+    Do you know anyone at First Analysis?
+    Do you use AI?
+    Have you ever used Sentry before?
+    Do you own your own business?
+    Are you open to considering other locations?
+    Do you play competitive chess, poker, or computer games?
+    Can you commit to a 6 or 12-month internship within your course?
+    Do you have reliable transportation for client visits?
+    What gets you up in the morning?
+    Haben Sie Erfahrung mit SAP?
+    Können Sie im September beginnen, oder brauchen Sie mehr Wochen?
+    Avez-vous le permis B ?
+    Parlez-vous anglais ?
+    ¿Está dispuesto a viajar?
+    ¿Habla inglés?
+    È disponibile a lavorare su turni?
+    Heb je ervaring met Python?`);
+  assert.deepEqual(
+    wrong(job, (q) => S.ofYourLife({ question: q })),
+    [],
+  );
+  // One the rules know is theirs.
+  assert.ok(!S.ofYourLife({ question: 'Do you smoke indoors?', type: 'job.other' }));
+
+  const cv = 'Ada Lovelace. I sleep well on trains and read Dickens. Built a reconciliation tool in Python for a bank.';
+  const says = async (question, evidence, allow) => {
+    const json = { answers: [{ id: 'q1', evidence, posting: [], answer: 'Yes', basis: 'material', skip: null }] };
+    const input = { profile: F.createProfile('Test'), kit: {}, cvText: cv, job: {}, today: Date.now(), allow };
+    const item = { id: 'a', question, kind: 'select', options: ['Yes', 'No'] };
+    return (await A.answer(async () => ({ json }), input, [item])).answers.map((a) => a.value);
+  };
+  assert.deepEqual(await says('Do you sleep well?', []), []);
+  assert.deepEqual(await says('Do you sleep well?', ['I never sleep']), []);
+  assert.deepEqual(await says('Do you sleep well?', ['I sleep well on trains']), ['Yes']);
+  assert.deepEqual(await says('Do you have a driving licence?', []), ['Yes']);
+  assert.deepEqual(await says('Do you sleep well?', [], ALL), ['Yes']);
 });
 
 test('asksYesNo: a yes or no about you that no rule knows is not to be saved unasked', () => {

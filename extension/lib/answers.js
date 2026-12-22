@@ -1210,7 +1210,18 @@
    * Turn the model's reply for one question into an answer the page can take: { id, value, kind, basis,
    * warnings, errors, severe, evidence? } or { id, skip: true, reason }.
    */
-  const validate = (raw, item, ctx) => withEvidence(readAnswer(raw, item, ctx), raw, item, ctx);
+  const validate = (raw, item, ctx) => ownLife(withEvidence(readAnswer(raw, item, ctx), raw, item, ctx), item, ctx);
+
+  /**
+   * An answer to a yes or no about the person's own life that no rule and no list knows ("Do you get panic attacks?"), which
+   * nothing they wrote settles: a guess about them, and theirs to say. Not where they switched every such kind on.
+   */
+  function ownLife(a, item, ctx) {
+    if (a.skip || a.kind === 'essay' || !ctx.find || !JTF.sensitive.ofYourLife(item)) return a;
+    if (['eeo', 'legal', 'health'].every((k) => ctx.may[k])) return a;
+    if ((a.evidence || []).some((e) => e.from === 'material')) return a;
+    return { id: item.id, skip: true, reason: 'about you, and not in your material' };
+  }
 
   function readAnswer(raw, item, ctx) {
     if (
@@ -1581,6 +1592,7 @@
           : L().quoteFinder(L().jobPart({ ...job, description: '' }, briefOf(job)) + '\n' + (job.description || '')),
     };
     ctx.standing = standing;
+    ctx.may = may;
     const own = { facts, guidance: guidance.trim(), eeo: may.eeo ? eeo : null, previous };
     // One system message for the whole form, so that every batch and its fixes share it. The example letters go only
     // when a question wants a written answer to sound like the candidate (voiceSamples).

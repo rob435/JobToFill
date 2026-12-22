@@ -7,6 +7,8 @@
  *   isPrivate(item, answer)   is the answer to it the person's own business? The kinds above that say something of them
  *                             (a consent says nothing), and an answer that looks like an ID number whatever it is under
  *   asksYesNo(question)       does it ask something of the person to say yes or no to? (not to be saved unasked)
+ *   ofYourLife(item)          is it a yes or no about you that neither the rules nor the lists know, naming nothing of the
+ *                             job? The AI's answer to it is a guess unless your own words settle it
  *   setApart(question, required)  is it about health, religion or other data the law sets apart, so that a consent to it
  *                             is the person's to give? consentsApart() asks it of a statement on its own
  *   refersBack(question)      is it about the answer to the question before it ("If yes, please give details", "Why?")?
@@ -37,6 +39,7 @@
 
   // Passwords, card and bank details, and the answers that reset them.
   const SECRET = words(
+    '(?:card|payment) details|(?:unlock|alarm|door) code',
     'online banking (?:log ?in|details|username|id|access)|(?:digits|code|number) on the back|security questions?$|(?:answer to|your) (?:\\w+ )?security question',
     'password|passcode|passphrase|sort code|routing number|iban|cvv2?|cvc2?|name on card|cardholder|ifsc|memorable (?:word|name|place|date|information|answer|phrase)',
     `account ${NO}|bank (?:account|details|name|sort code|(?:branch )?(?:code|address))`,
@@ -86,6 +89,11 @@
 
   // Diversity monitoring (the profile's to answer, in Voluntary disclosures).
   const EEO = words(
+    '(?:living|live) with (?:a |your )?(?:\\w+ )?(?:partner|girlfriend|boyfriend|husband|wife)|were you adopted|practi[sc]ing (?:muslim|christian|catholic|jew|hindu|sikh|buddhist)|spoken (?:in|at) (?:your )?(?:family )?home|(?:vive|vives|vivez vous|vit) en (?:pareja|couple)|in einer partnerschaft|(?:woont|woon) (?:u|je) samen|samenwonend|convive[a-z]* con',
+    // Faith, politics and home, as a question to a person puts them: "Which mosque, church or temple do you attend?".
+    '(?:which|what) (?:mosques?|church(?:es)?|synagogues?|temples?|gurdwaras?|place of worship)(?: (?:or )?(?:mosques?|church(?:es)?|synagogues?|temples?|gurdwaras?|place of worship)){0,3} do you|(?:attend|go to|belong to|member of) (?:a |an |any |your )?(?:\\w+ )?(?:mosques?|church(?:es)?|synagogues?|temples?|gurdwaras?|place of worship)|do you (?:\\w+ )?(?:pray|worship|fast|believe in god|keep (?:kosher|halal|the sabbath)|observe (?:ramadan|lent|the sabbath|shabbat))|times? (?:of|for) prayers?|kosher|halal(?! (?:market|sector|products?|brands?))',
+    '(?:political|which|a) party (?:do|did|are) you (?:belong|support|a member|vote)|(?:member|supporter) of (?:a|any|which) (?:political )?party|party member(?:ship)?|(?:gehoren sie|sind sie (?:mitglied )?in) (?:einer |welcher )?(?:partei|gewerkschaft|kirche)|(?:membre|adherent) d un (?:parti|syndicat)|(?:afiliad[oa]|militante?) (?:a |de |en )?(?:un |algun )?(?:partido|sindicato)|iscritt[oa] a (?:un |qualche )?(?:partito|sindacato)|lid van (?:een )?(?:politieke )?(?:partij|vakbond|kerk)',
+    'your (?:partner|spouse|husband|wife|boyfriend|girlfriend)(?: s)? (?:male|female|a (?:man|woman)|gender|sex|name|religion|nationality|job|occupation)|(?:have|got) a (?:boyfriend|girlfriend|husband|wife|partner)|(?:same|opposite) sex|(?:parents?|family|household|mother|father|you) (?:(?:ever|currently|been) )?(?:on|receiving|receive|claiming|claim) (?:\\w+ )?(?:benefits?|welfare|universal credit|food ?banks?)|food ?banks?(?! (?:volunteer\\w*|project))',
     '(?:who|which party|how) (?:did|do|will|would) you vote|(?:did|do|will) you vote|fancy (?:men|women|boys|girls|guys)|attracted to (?:men|women|the same|people)',
     'gender(?! (?:lens|pay gap|equality))|sex|ethnic\\w*|race|racial|sexual orientation|sexuality|religio\\w*|faith|disabilit\\w*|disabled|veteran|military service|transgender|lgbt\\w*|pronouns?|marital|pregnan\\w*|caring responsibilit\\w*|carer|free school meals|socio ?economic|social mobility|household earner|first generation|parents? (?:or guardians? )?(?:have|has|went|attended|completed|education|degree|occupation)|(?:either|both|one|any) of (?:your )?parents|parents? or guardians?|type of school|school did you (?:mainly )?attend|diversity|equal (?:employment )?opportunit\\w*|eeo|demographic|hispanic|latin[aox]|age range|age group|neurodiver\\w*|refugee|asylum|care leaver|been in care|bursary|(?:employee resource|affinity) groups?|(?:interested in|apply(?:ing)? (?:for|to)|eligible for) (?:our |the |a )?women(?: s)?',
     'social (?:class|background|grade)|working class|civil partner\\w*|(?:are|is|were) (?:you|your partner) (?:\\w+ )?(?:married|single(?! (?:point|handed\\w*|minded\\w*))|divorced|widowed)|married|marriage|relationship status|dependants?(?! visa)|(?:any|your|have|of) dependents|dependent (?:child\\w*|relatives?|adults?|parents?)',
@@ -106,7 +114,7 @@
   );
   // "Which of the following do you most identify with?", but not "Which of our values do you identify with most?".
   const IDENTIFY =
-    /^(?!.*\b(values?|principles?|leaders?|brands?|quotes?|mission|culture|characters?|purpose)\b)(.*\b(do|would|did) you (\w+ ){0,3}identify( (as|with|yourself)\b|$)|.*\bi (\w+ ){0,2}identify as\b|.*\bself identif\w*|.*\bhow you identify\b|.*\bwhich of the following\b.{0,40}\bidentify\b)/;
+    /^(?!.*\b(values?|principles?|leaders?|brands?|quotes?|mission|culture|characters?|purpose)\b)(.*\b(do|would|did) you (\w+ ){0,3}identify( (as|with|yourself)\b|$)|.*\bi (\w+ ){0,2}identify as\b|.*\bself identif\w*|^which (mosque|church|synagogue|temple|gurdwara)\b.{0,40}\bdo you (attend|go|belong|worship)\b|.*\bhow you identify\b|.*\bwhich of the following\b.{0,40}\bidentify\b)/;
   const EEO_ALONE =
     /^((your|current|my) )?(age|(what are your )?beliefs?|orientation|heritage|children|dependents|partner status|height|weight|denomination|tribe|kinder|glaube)( \d+)?( required| optional)?$/;
   // The same in the other languages (normalised: no accents). (French "quel genre de missions" is "what kind of".)
@@ -146,6 +154,8 @@
 
   // Legal and regulatory history. (Conviction is what a trader has in an idea, judgement what a test measures.)
   const LEGAL = words(
+    'restraining orders?|immigration history|deport(?:ed|ation)|(?:gegen sie) (?:\\w+ )?ermittelt|wurde gegen sie',
+    '(?:former|previous|past|current|an) employers? (?:\\w+ )?(?:sue[ds]?|taken? you to (?:court|a tribunal)|dismissed you|fired you)|(?:ever )?(?:been sued|sued (?:an?|any|your)|taken to court|been to prison|been in prison|spent time in (?:prison|jail|custody)|in jail)|(?:do you|you currently) owe|(?:owe|owing) (?:\\w+ )?(?:money|tax\\w*|debts?)|payday loans?|behind on (?:your )?(?:rent|payments|bills|mortgage)|bailiffs?',
     '(?:on|under) (?:bad|poor) terms|under a cloud|convict(?:ed|s)?|convictions|(?:criminal|unspent|spent|prior|previous|past|any|no|ever|a) conviction(?! (?:in|about|that|trade|idea|on|behind))|criminal(?! (?:law|justice|litigation|defen[cs]e|psychology|court))|offen[cs]es?|felon\\w*|misdemeanou?rs?|arrest\\w*|caution(?:s|ed)?|plead\\w*|pled|nolo|bankrupt\\w*|insolven\\w*|(?:court|civil|unsatisfied|unpaid|outstanding|money|default|any) judge?ments?|judge?ments? (?:against|entered|or liens?|and liens?|liens?|or debts?)|ccjs?|liens?|bond(?:ing)? company|disciplinary|disciplined|sanction\\w*|suspend\\w*|revok\\w*|regulat(?:or|ory) (?:authority|body|action)|finra|controlled functions?|functions? held|political (?:contributions?|donations?)|broker or dealer|form u ?4|registered representative|securities licen[cs]es?|lie detector|polygraph|drug (?:test|screen)\\w*|background (?:check|screen)\\w*|credit (?:check|history)|debarred|dismissed|discharged from|(?:discharged )?(?:or )?asked to resign|export (?:control\\w*|(?:administration )?regulations?|administration controlled)|itar',
     '(?:under|subject (?:of|to)|pending|ongoing|been) (?:\\w+ ){0,4}investigat\\w*|investigated (?:by|for)|(?:pending|criminal|outstanding) charges?|(?:been|were|was) (?:\\w+ )?charged|charged with|prosecut\\w*|court (?:orders?|proceedings?)|legal proceedings?|county court|prison|custodial|points on your (?:driving )?licen[cs]e|(?:owe|unpaid|outstanding) (?:any )?debts?|lawsuits?|party to (?:\\w+ ){0,2}(?:litigation|lawsuit|legal)|been sued|(?:pending|current|any) litigation',
     '(?:been|were|was|got|get) (?:\\w+ ){0,3}(?:fired(?! up)|sacked|let go|expelled|struck off|disqualified)|expelled|terminated (?:for|from|by)|(?:been|were|was) (?:\\w+ ){0,2}terminated|(?:gross )?misconduct|accused of|(?:illegal|illicit) (?:drugs?|substances?)|drug use|controlled substances?|debt relief|voluntary arrangement',
@@ -174,6 +184,16 @@
   // Health: the person's own, not the sector's ("Describe your health-tech project", "a public health placement",
   // "medical devices").
   const HEALTH = words(
+    '(?:your|my) (?:eyesight|hearing|sight|weight|bmi|periods?|menopause)|(?:illegal|recreational|hard|class a) drugs|(?:use|used|take|taken|using|taking|do) drugs|drug test|(?:nehmen|konsumieren) sie drogen|(?:de la |des )?drogues?|drogas|droghe|(?:gebruikt|gebruik) (?:u|je) drugs|panic attacks?|abortion|menopaus\\w*|miscarriage|(?:drink|smoke) (?:or|and) (?:drink|smoke)|(?:prenez|suivez) vous un traitement|take your own life',
+    // What people have, take or use, as a question to them puts it: "Have you had chemotherapy?", "Leiden Sie an …?".
+    '(?:have|had|having|got|living with|diagnosed with|treated for) (?:(?:any|ever|a|an|or|you) ){0,2}(?:cancer|hiv|aids|depression|anxiety|ptsd|ocd|crohn s?|colitis|arthritis|parkinson s?|multiple sclerosis|sickle cell|lupus|migraines?|tinnitus|schizophrenia|psychosis|heart (?:disease|attack|condition)|a stroke|seizures?|fits|an? (?:addiction|eating disorder|breakdown)|chemo\\w*|radiotherapy|dialysis|a transplant)(?! (?:research|patients?|care|treatments?|biology|genomics?|data|studies|drugs?|experience|diagnos\\w*|screening|therap\\w*|cells?|imaging|detection|charit\\w*|trials?|models?|project\\w*))',
+    'self ?harm\\w*|suicid\\w*(?! (?:prevention|awareness|research|helpline))|(?:in|been in|your) (?:recovery from|rehab)|addict(?:ed)? to(?! (?:learning|coding|your|solving|puzzles))|(?:recovering|in recovery) (?:from )?(?:an? )?(?:addict\\w*|alcohol\\w*)|(?:use|using|need) (?:a |an )?(?:wheelchair|walking stick|crutches|inhaler|insulin|prosthe\\w*|pacemaker|stairlift)|colou?r ?blind(?! (?:friendly|safe|users?|customers?|palettes?|accessib\\w*))',
+    '(?:see|seeing|under|visit) (?:a |an |any |your )?(?:specialist|consultant|doctor|neurologist|psychiatrist) (?:for|about|regularly|at the moment)|(?:registered|diagnosed) (?:as |with |disabled)|are you (?:currently )?(?:unwell|ill|sick|in pain|hiv)|immunocompromised|immunosuppressed',
+    '(?:leiden|litten) sie|(?:sind|waren) sie (?:\\w+ )?(?:krank|hiv|suchtig|abhangig|in therapie|arbeitsunfahig)|(?:haben|hatten) sie (?:\\w+ )?(?:krebs|depression\\w*|epilepsie|asthma|diabetes|migrane|rheuma)|rollstuhl\\w*|horgerat\\w*|farbenblind\\w*',
+    'souffre[zr]?|(?:avez|avez vous|etes) (?:vous )?(?:\\w+ )?(?:malade|un cancer|le cancer|du diabete|de l asthme|asthmatique|diabetique|epileptique|depressif|depressive|seropositi\\w*|dependant\\w*)|fauteuil roulant|appareil auditif|daltonien\\w*|suivi (?:medical|psycholog\\w*|psychiatr\\w*)',
+    '(?:padece|padeces|sufre|sufres)|(?:tiene|tienes|ha tenido) (?:\\w+ )?(?:cancer|vih|diabetes|asma|epilepsia|ansiedad|artritis|migranas)|silla de ruedas|audifonos?|daltonic\\w*|seropositiv\\w*',
+    'soffre|soffri|(?:ha|hai|ha avuto) (?:mai )?(?:\\w+ )?(?:cancro|tumore|diabete|asma|epilessia|ansia|artrite|emicrania)|sedia a rotelle|apparecchio acustico|sieropositiv\\w*|daltonic\\w*',
+    '(?:lijdt|leed) (?:u|je|jij)|(?:heeft|heb|had) (?:u|je|jij) (?:\\w+ )?(?:kanker|diabetes|astma|epilepsie|migraine|een burn ?out|een depressie|reuma)|rolstoel\\w*|gehoorapparaat|kleurenblind\\w*|(?:slikt|gebruikt) (?:u|je) (?:\\w+ )?(?:medicatie|pillen)|overspannen|arbeidsongeschikt\\w*',
     'anti ?depress\\w*|(?:had|having|suffered) (?:a |any )?(?:nervous |mental |emotional )?breakdown(?! (?:in|of|cover))|been sectioned|(?:seeing|see|seen) (?:a |any )?(?:psych\\w*|therapist|counsell?or)|(?:behandeling|behandlung) (?:bij|bei) (?:een |einem |einer )?(?:psych\\w*|therap\\w*|arts|arzt)|(?:suivi par|chez) (?:un |une )?psych\\w*',
     'signed off (?:work|sick)|reasonable adjustments?|adjustments? (?:to|during|in) (?:the |our )?(?:recruitment|application|interview|assessment)|(?:require|need) .{0,40}\\badjustments?|(?<!\\btake (?:the |some |any )?)(?:extra|additional) time|accommodations?|impairments?|essential functions',
     'medical(?! (?:(?:and )?healthcare|technolog\\w*|devices?|research|schools?|imaging|images?|sciences?|sector|industry|field|physics|students?|degree|data|products?|writ\\w*|affairs|statistics|ai|profession|robotics|start ?ups?)\\b)',
@@ -598,11 +618,45 @@
   const YES_NO =
     /^(?:(?:do|does|did|have|has|had|are|is|was|were|would|will|can|could|should|may) (?:you|your|there|any\w*)|(?:haben|hatten|sind|waren|nehmen|leiden|konnen|mochten|wurden|brauchen|benotigen) sie|(?:hast|bist|warst|kannst|brauchst) du|(?:avez|etes|aviez|souffrez|suivez|prenez|pouvez|souhaitez) vous|est ce que|(?:ha|has|tiene|tienes|esta|estas|es|eres|padece|necesita|puede|sufre|toma)|(?:hai|e|sei|soffre|segue|prende|puo|necessita)|(?:heeft|bent|hebt|kunt|gebruikt|volgt) u|(?:heb|ben|kun|gebruik|volg) je)\b/;
 
+  // The same by its shape: a question to you that opens with no question word and no "tell us" ("Gebruikt u drugs?",
+  // "¿Vive en pareja?", "Wurde gegen Sie ermittelt?").
+  const NOT_YES_NO =
+    /^(?:what|which|where|when|why|how|who\w*|if|please|tell|describe|explain|give|list|name|was|wann|warum|wie\w*|weshalb|welche\w*|wo\w*|wer|wen|wem|inwie\w*|nennen|beschreiben|erklaren|erlautern|schildern|geben|que|quoi|quel\w*|quand|pourquoi|comment|combien|qui|ou|cual\w*|donde|cuando|como|cuant\w*|quien\w*|por|para|con|en|a|de|che|cosa|qual\w*|dove|quando|perche|come|quant\w*|chi|in|di|da|per|wat|welke?|waar\w*|wanneer|hoe\w*|op|met|voor|falls|wenn|si|se|als|indien)\b/;
+  const TO_YOU = /\b(?:you|your|sie|ihr\w*|ihnen|du|vous|votre|vos|usted|tu|lei|suo|sua|u|uw|je|jouw?)\b/;
+  const puts = (ask) =>
+    /\?\s*$/.test(ask) &&
+    norm(ask).split(' ').length > 1 &&
+    !NOT_YES_NO.test(norm(ask)) &&
+    (/^\s*¿/.test(ask) || TO_YOU.test(norm(ask)));
+
   /** Does it ask something of you to say yes or no to? What no rule knows of those may be anything, a private one too. */
-  const asksYesNo = (question) => YES_NO.test(norm(question));
+  const asksYesNo = (question) => YES_NO.test(norm(question)) || puts(asked(question));
 
   /** The kind of question it is, as kindOf() says: 'secret', 'optin', 'identity', 'eeo', 'consent', 'legal', 'health' or null. */
   const category = (item) => kindOf(item).kind;
+
+  // What a yes or no about the job names: work, study, a skill, when and where, the firm. In no list of private words, one
+  // that names none of these may be private in words nobody thought of ("Do you get panic attacks?", "¿Vive en pareja?").
+  const OF_THE_JOB = words(
+    'work\\w*|jobs?|roles?|positions?|employ\\w*|intern\\w*|placements?|programmes?|programs?|careers?|experienc\\w*|skill\\w*|knowledge|familiar|proficien\\w*|expertise|stud(?:y|ies|ied|ying|ents?)|universit\\w*|colleges?|schools?|degrees?|courses?|coursework|modules?|gcses?|levels?|grades?|qualif\\w*|licen[cs]\\w*|certif\\w*|registr\\w*|exams?|majors?|graduat\\w*|enrol\\w*|accredit\\w*|scholarships?|competitions?|olympiads?|hackathons?|events?|attend\\w*|participat\\w*|taken part|societ(?:y|ies)|clubs?|groups?|professional|organi[sz]ation\\w*|projects?|teams?|lead\\w*|led|manag\\w*|supervis\\w*|responsib\\w*',
+    'cod(?:e|ing)|programm\\w*|software|comput\\w*|python|java\\w*|sql|excel|linux|github|cloud|ai|tools?|platforms?|systems?|data\\w*|analy\\w*|research\\w*|publi(?:c|sh)\\w*|writ\\w*|design\\w*|engineer\\w*|scien\\w*|math\\w*|financ\\w*|trad\\w*|invest\\w*|market\\w*|sales?|sell|sold|clients?|customers?|business\\w*|compan(?:y|ies)|firms?|industr\\w*|sectors?|competitors?|startups?|news|have you (?:ever |already |previously |personally )?(?:used|built|made|created|run|organi[sz]ed|solved|won)',
+    'commit\\w*|availab\\w*|start\\w*|beg[ai]n|join\\w*|travel\\w*|trips?|relocat\\w*|mov(?:e|ing)|locations?|based|offices?|sites?|on ?site|remote\\w*|hybrid|shifts?|hours?|days?|weeks?|months?|weekends?|years?|summer|overtime|nights?|full time|part time|notice|deadlines?|visas?|sponsor\\w*|appl(?:y|ied|ying|ications?)|consider\\w*|interest\\w*|prefer\\w*|open to|willing|comfortable|happy to|able to|plan(?:s|ning)? to|commut\\w*|transport\\w*|driv\\w*|vehicle|car|housing|offers?|interview\\w*|resume|cv|portfolio|references?|refer(?:red|ral)|know any\\w*|anyone|anybody|heard?|aware|language\\w*|speak|fluent\\w*|english|volunteer\\w*|taught|tutor\\w*|teach\\w*|mentor\\w*|play\\w*|sports?|chess|appointments?|directors?\\w*|salary|laptop|internet',
+    'arbeit\\w*|gearbeitet|beruf\\w*|\\w*stellen?|praktik\\w*|\\w*erfahrung\\w*|\\w*kenntnis\\w*|studi\\w*|hochschul\\w*|abschluss\\w*|\\w*projekt\\w*|unternehmen|firma|branche|kund\\w*|verfugbar\\w*|beginnen|anfangen|reis\\w*|umzieh\\w*|umzug\\w*|\\w*standort\\w*|buro|\\w*schicht\\w*|stunden|woche\\w*|monat\\w*|bewerb\\w*|bewirb\\w*|beworben|interess\\w*|bereit\\w*|fuhrerschein\\w*|visum|sprech\\w*|sprach\\w*|deutsch\\w*|englisch\\w*|\\w*angebot\\w*|kennen sie|geleitet|genutzt|verwendet|ausbildung|umgang|vertraut',
+    'travail\\w*|emploi\\w*|postes?|stages?|alternance|competence\\w*|conna\\w*|etud\\w*|diplom\\w*|ecoles?|projets?|equipes?|entreprises?|societe|disponib\\w*|commenc\\w*|voyag\\w*|deplac\\w*|demenag\\w*|bureau\\w*|horaires?|heures|semaines?|mois|candidat\\w*|postul\\w*|pret(?:e|s|es)?|permis|parl\\w*|anglais|francais|langues?|offres?|logiciels?|utilis\\w*|gere\\w*|mobil\\w*|occupe|formation\\w*|maitris\\w*',
+    'trabaj\\w*|empleo\\w*|puestos?|practicas|experiencia\\w*|conocimient\\w*|estudi\\w*|titulo|carrera|proyectos?|equipos?|empresas?|clientes?|dispon\\w*|empezar|viajar|viajes|traslad\\w*|mudar\\w*|oficinas?|turnos?|horas|semanas?|meses|candidat\\w*|solicit\\w*|dispuest\\w*|carne|carnet|habla\\w*|ingles|idiomas?|ofertas?|programa\\w*|utiliz\\w*|usado|gestion\\w*|formacion|manej\\w*',
+    'lavor\\w*|impiego|posizion\\w*|ruolo|tirocin\\w*|esperienz\\w*|conosc\\w*|competenz\\w*|stud\\w*|laure\\w*|progett\\w*|squadra|aziend\\w*|client\\w*|iniziare|viagg\\w*|trasfer\\w*|ufficio|turn[oi]|ore|settiman\\w*|mesi|candidatur\\w*|patente|parl\\w*|inglese|lingu\\w*|offert\\w*|usato|gestit\\w*|formazione|automunit\\w*',
+    'werk\\w*|gewerkt|baan|functies?|stage\\w*|ervaring\\w*|kennis|studie\\w*|studeer\\w*|gestudeerd|diploma\\w*|opleiding\\w*|project\\w*|bedrij\\w*|klant\\w*|beschikbaar\\w*|beginnen|reizen|verhuiz\\w*|kantoor|dienst\\w*|uren|weken|maand\\w*|sollicit\\w*|geinteresseerd|bereid|rijbewijs|spreekt?|engels\\w*|nederlands\\w*|talen|aanbod|aanbieding\\w*|gebruikt|geleid|kent',
+  );
+
+  /**
+   * Is it a yes or no about you that neither the rules nor the lists know and that names nothing of the job? What the AI
+   * makes of it is a guess about your life unless your own words settle it (answers.validate).
+   */
+  const ofYourLife = (item) =>
+    !typeOf(item) &&
+    asksYesNo(item.question) &&
+    !category(item) &&
+    !OF_THE_JOB.test(norm([item.question, ...(item.options || [])].join(' ')));
 
   const MONTH = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\b/i;
   // A whole date, day, month and year in any order, and nothing else ("10. Dezember 1990", "10 de diciembre de 1990",
@@ -1127,6 +1181,7 @@
     category,
     isPrivate,
     asksYesNo,
+    ofYourLife,
     setApart,
     consentsApart,
     refersBack,
