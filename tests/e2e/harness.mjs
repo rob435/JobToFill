@@ -110,13 +110,20 @@ const headless = !process.env.HEADED;
 
 /* ---------------------------------------------------------------- drivers */
 
-async function chromiumDriver({ keepsPages = !!process.env.KEEPS_PAGES } = {}) {
+// Playwright's switches that keep a hidden tab, or a covered window, as quick as the one in front.
+const NEVER_SLOW = [
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+];
+
+async function chromiumDriver({ keepsPages = !!process.env.KEEPS_PAGES, slowsHidden = false } = {}) {
   const { chromium } = await import('playwright');
   const profileDir = await mkdtemp(path.join(os.tmpdir(), 'jtf-e2e-'));
   const context = await chromium.launchPersistentContext(profileDir, {
     channel: 'chromium',
     headless,
-    ignoreDefaultArgs: keepsPages ? ['--disable-back-forward-cache'] : [],
+    ignoreDefaultArgs: [...(keepsPages ? ['--disable-back-forward-cache'] : []), ...(slowsHidden ? NEVER_SLOW : [])],
     args: [
       `--disable-extensions-except=${EXTENSION}`,
       `--load-extension=${EXTENSION}`,
@@ -230,7 +237,8 @@ async function backgroundReady(driver) {
 
 /**
  * `keepsPages` (KEEPS_PAGES=1 for a whole run): Chromium keeps the page you leave, frozen, for its Back button, as the
- * browser people use does (Playwright switches that off). Firefox always does.
+ * browser people use does (Playwright switches that off). Firefox always does. `slowsHidden`: it slows hidden tabs too
+ * (scripts/hidden-tabs.mjs).
  */
 export async function launch(options) {
   const server = await serve(0);

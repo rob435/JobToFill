@@ -155,6 +155,10 @@ button.letter svg {
   border-width: 2px;
   font-weight: 650;
 }
+/* Tonight's list, under the two: as far from them as they are from each other. */
+#tonight-add {
+  margin-top: 0;
+}
 
 /* What the latest run did: Fill this page's check, Fill + letter & CV's, Apply for me's steps. */
 .card.run {

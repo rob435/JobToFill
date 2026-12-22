@@ -337,6 +337,9 @@ test('Apply for me’s end card says it too, from a step behind it, and stops at
   await h.handler('jtf:autopilot', page);
   const run = await ended(page, 'auto');
   assert.equal(await page.evaluate(() => window.pressed), 1, JSON.stringify(run));
+  assert.equal(run.state, 'stopped');
+  assert.match(run.message, /^Everything the page asks for is in.*but something looks wrong/);
+  assert.doesNotMatch(run.message, /ready to submit/i);
   assert.match(
     run.message,
     /Last look: School says “Concordia University”, your profile says University College London\. Open JobToFill beside the page to put it right\./,

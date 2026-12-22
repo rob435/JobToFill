@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Application</title>
+  <style>
+    body { font: 14px system-ui; max-width: 720px; margin: 24px auto; }
+    .field { margin: 10px 0; display: grid; gap: 4px; }
+    #words { height: 60px; overflow: auto; border: 1px solid #ccc; padding: 6px; }
+    #state { background: #f4f4f4; padding: 8px; font-size: 12px; white-space: pre-wrap; }
+  </style>
+  <!--
+    One employer's application each time, for Tonight's list: ?job=1001&firm=IMC&role=Trading%20Intern names it, and ?kind=
+    says what stands in the way of sending it:
+    - posting: the job alone; its "Apply now" leads to the form;
+    - ready: nothing, once your details, the CV and the letter are in;
+    - tick: a first step whose "Save and continue" waits for terms, whose box takes no tick until they are scrolled to
+      their end, then a last one;
+    - wants: "Expected graduation" is required;
+    - signin: the job, and the site's sign-in form where its application will be;
+    - account: the site's sign-in page, with no job on it, and a "Create account" that leads nowhere.
+    #state counts what was put in each box, and the presses of Submit (submitted: never by JobToFill).
+  -->
+</head>
+<body>
+  <main></main>
+  <pre id="state"></pre>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const [firm, role, kind] = [params.get('firm') || 'Acme', params.get('role') || 'Analyst Intern', params.get('kind') || 'ready'];
+    const state = { step: 1, submitted: 0, puts: {} };
+    const show = () => (document.getElementById('state').textContent = JSON.stringify(state));
+    const main = document.querySelector('main');
+    const field = (id, text, input = `<input id="${id}" name="${id}">`, star = true) =>
+      `<div class="field"><label for="${id}">${text}${star ? ' <span class="asterisk">*</span>' : ''}</label>${input}</div>`;
+
+    const about = `<h1>${role}</h1><section class="about"><h2>About the role</h2>
+      <p>${firm} is hiring a ${role} for its London office. You will work with experienced engineers and traders on pricing
+      models from your first week, analyse market data, and build small tools in Python and SQL that make the team's daily
+      checks faster and more reliable. You will present what you built at the end of the summer.</p>
+      <h2>What we look for</h2><ul><li>A degree in mathematics, computer science or another subject with a lot of problem
+      solving, and some experience of working with data that is not already clean</li><li>Python, and people who ask
+      questions, explain their thinking and enjoy working with others on hard problems</li></ul>
+      <p>The internship runs for ten weeks in London, full time, from June 2027. Your mentor reads what you write with you,
+      and the team uses it the same week. Applications close when places are filled.</p></section>`;
+    const you = field('first_name', 'First Name') + field('last_name', 'Last Name') + field('email', 'Email') +
+      field('phone', 'Phone');
+    const files = field('resume', 'Resume/CV', '<input type="file" id="resume" name="resume" required>') +
+      field('cover_letter', 'Cover Letter', '<input type="file" id="cover_letter" name="cover_letter">', false);
+    const linkedin = field('linkedin', 'LinkedIn Profile', '<input id="linkedin" name="linkedin">', false);
+    const send = '<button type="submit">Submit Application</button>';
+
+    function draw() {
+      if (kind === 'signin' || kind === 'account') {
+        document.title = kind === 'account' ? 'Sign in' : `Sign in to apply for ${role} at ${firm}`;
+        main.innerHTML = `${kind === 'account' ? '' : about}<h1>Sign in to your account</h1><form id="login"><div class="field"><label for="user">Email address</label>
+          <input id="user" name="username" type="email" autocomplete="username"></div><div class="field"><label for="pass">Password</label>
+          <input id="pass" name="password" type="password" autocomplete="current-password"></div><button type="submit">Sign In</button>
+          ${kind === 'account' ? '<p>New here? <a href="#create">Create account</a></p>' : ''}</form>`;
+      } else if (kind === 'posting') {
+        document.title = `${role} - ${firm}`;
+        const to = new URLSearchParams(location.search);
+        to.set('kind', 'ready');
+        main.innerHTML = `${about}<p><a id="apply" href="?${to}">Apply now</a></p>`;
+      } else {
+        document.title = `Job Application for ${role} at ${firm}`;
+        const terms = `<div id="words" tabindex="0">${'<p>What you send us is kept for twelve months, and read by the people who hire for this role.</p>'.repeat(6)}</div>
+          <div class="field"><label><input type="checkbox" id="terms" name="terms" required> I have read and agree to the
+          terms of ${firm}’s careers site</label></div>`;
+        const steps = kind === 'tick';
+        main.innerHTML = about + `<form id="application">` + (steps && state.step === 1
+          ? `<h2>Step 1 of 2: Your details</h2>${you}${files}${terms}<button type="button" id="next">Save and continue</button>`
+          : steps ? `<h2>Step 2 of 2: Links</h2>${linkedin}${send}`
+          : you + (kind === 'wants' ? field('graduation', 'Expected graduation', '<input id="graduation" name="graduation" required>') : '') + files + linkedin + send) + '</form>';
+        const box = document.getElementById('terms');
+        if (box) {
+          const words = document.getElementById('words');
+          let read = false;
+          words.onscroll = () => (read = read || words.scrollTop + words.clientHeight >= words.scrollHeight - 2);
+          box.onclick = (e) => read || e.preventDefault();
+          box.onchange = () => (box.checked = box.checked && read);
+        }
+        const next = document.getElementById('next');
+        if (next) next.onclick = () => document.getElementById('terms').checked && ((state.step = 2), draw());
+      }
+      show();
+    }
+    document.addEventListener('change', (e) => {
+      const id = e.target.id;
+      const value = e.target.type === 'file' ? [...e.target.files].map((f) => f.name).join() : e.target.value;
+      if (id && value) (state.puts[id] = state.puts[id] || []).push(value);
+      show();
+    });
+    document.addEventListener('submit', (e) => { e.preventDefault(); state.submitted++; show(); });
+    if (kind !== 'account') {
+      const ld = document.createElement('script');
+      ld.type = 'application/ld+json';
+      ld.textContent = JSON.stringify({ '@context': 'https://schema.org', '@type': 'JobPosting', title: role, hiringOrganization: { '@type': 'Organization', name: firm }, jobLocation: { '@type': 'Place', address: { addressLocality: 'London' } } });
+      document.head.append(ld);
+    }
+    draw();
+  </script>
+</body>
+</html>

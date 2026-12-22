@@ -9,12 +9,15 @@
 // --ai answers the questions the rules leave with AI (OPENROUTER_API_KEY, or a mock with --ai=mock).
 // HEADED=1 shows the browser.
 import { writeFile, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { launch } from '../e2e/harness.mjs';
 import { SURVEY_CV, SURVEY_PROFILE } from './profile.mjs';
 import { trackrTargets } from './trackr.mjs';
+
+const formAddress = createRequire(import.meta.url)('../../extension/lib/form-address.js');
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a, i, all) => {
@@ -54,22 +57,6 @@ export async function cvPdf() {
 /* ------------------------------------------------------------ browsing */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** The application form's address on job boards that keep it on its own page. */
-export function formUrl(url) {
-  const u = new URL(url);
-  if (/jobs\.(eu\.)?lever\.co$/.test(u.hostname) && !/\/apply\/?$/.test(u.pathname))
-    u.pathname = u.pathname.replace(/\/$/, '') + '/apply';
-  else if (/jobs\.ashbyhq\.com$/.test(u.hostname) && !/\/application\/?$/.test(u.pathname))
-    u.pathname = u.pathname.replace(/\/$/, '') + '/application';
-  else if (/apply\.workable\.com$/.test(u.hostname) && /\/j\/[^/]+\/?$/.test(u.pathname))
-    u.pathname = u.pathname.replace(/\/?$/, '/apply/');
-  // Breezy's posting links to its form with "Apply To Position": …/p/<id>-<slug>/apply.
-  else if (/\.breezy\.hr$/.test(u.hostname) && /^\/p\/[^/]+\/?$/.test(u.pathname))
-    u.pathname = u.pathname.replace(/\/?$/, '/apply');
-  else return url;
-  return u.href;
-}
 
 /** Count the visible form controls in every frame. */
 export async function controlCount(page) {
@@ -119,7 +106,7 @@ export async function clickApply(page) {
 
 /** Open a posting and follow its Apply link (twice at most) until a form is on the page; returns that page. */
 export async function reachForm(page, url) {
-  await page.goto(formUrl(url), { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.goto(formAddress.of(url), { waitUntil: 'domcontentloaded', timeout: 45000 });
   await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
   await sleep(1500);
   for (let hop = 0; hop < 2 && (await controlCount(page)) < 5; hop++) {

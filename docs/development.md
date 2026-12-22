@@ -39,6 +39,11 @@ extension/
     housekeeping.js    what is put away and later removed by itself (see "What is kept, and for how long")
     tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
     tab-jobs.js        the one posting finder: a tab's trail and openers, other tabs, history, what was found (read once)
+    night.js           Tonight's rules (pure): which group an item is in and what it says, what "ready" takes, whose
+                       turn it is to be opened or filled
+    night-run.js       Tonight worked a tab at a time: opened behind, its letter and CV written, filled in view, "one
+                       after another"; every step from the stored list, as the worker can stop at any moment
+    form-address.js    the address of a posting's own form on Lever, Ashby, Workable and Breezy
     desk.js            whether an application's CV and letter uploads wait, what is said of them, and the queue
     profile-edits.js   merge profile edits by field and persistent row ID
     store.js           profiles, settings, documents, history, backups, cover letter material and letters
@@ -103,8 +108,9 @@ extension/
                        group a question is in and the words, look.js the last look at its top, open.js opens it from the
                        popup, rework.js changes one written answer in its row
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
-  tracker/jobs.*       Find jobs, public list controls, search and the local shortlist
+  tracker/jobs.*       Find jobs, public list controls, search and the local shortlist, with the roles to get ready
   tracker/dates.*      What's next with its day: the test's link, the calendar file, Done, which of two dates, Set a date
+  tracker/tonight.*    Tonight, at the top of Applications: the list drawn, and its buttons
   tracker/             the Applications page: every application, what it needs next and how far it got, the funnel, where
                        you're being cut, the emails to sort, the old attempts, stages set by hand and notes
   studio/              the cover letter page: find the job, write, check, preview, attach, tailor the CV
@@ -141,6 +147,8 @@ tests/
                        beside.html: a one-page application of the usual length for the panel (?steps, ?frame, ?sealed, ?later, ?more=N);
                        last-look.html: two steps that take anything (?one, ?short a list without UCL, ?parsed a school
                        the site read wrongly, before the fill), and what the form itself registered;
+                       tonight.html: one of an evening's applications (?kind=: ready, posting, tick, wants, signin or account),
+                       with what was put in each box and how often it was sent in #state;
                        msforms.html: Microsoft Forms' question notes and date picker; eploy.html:
                        an upload in a dialog of its own; workday-steps.html: an application in four steps, its
                        sections' own "Add" and the Review step's "Submit"; workday-validate.html: an application in
@@ -181,6 +189,7 @@ Sizes are of the JSON, measured in December 2026 (on records like the tests’, 
 | `passwords`, `aiKeys`, `finderKeys`, `nylas`                | Logins, cards and keys                                                     | Under 0.2 KB each                          | None: one a site                                                                                                | Until deleted                                                                                                                           |
 | `history`                                                   | The application log                                                        | 0.3 KB an attempt, 3 KB with emails, dates | 2,000: old attempts go first, then attempts, then ended applications, oldest first; one still going is the last | An attempt never sent: old after 7, 14 or 30 days (2 for a box or two, or this machine), deleted 60 days later. The rest: until removed |
 | `shortlist:<id>`                                            | Saved roles, stars and notes                                               | 0.4 KB a role                              | 1,000 a profile, then _Save_ says it is full                                                                    | Closed (or no deadline and saved 180 days ago): 30 more days, unless starred, noted or applied to                                       |
+| `tonight:<id>`                                              | Tonight's list: addresses, where each stands, what it waits for            | 1.3 KB an item                             | 40 a profile: the oldest whose tab was closed goes first, then the oldest filled by hand                        | Until sent, taken off, or 3 days after its last change; goes with its profile, and is in no backup                                      |
 | `letters`                                                   | Letters and tailored CVs with their PDFs                                   | 10 KB, and 65 KB a PDF                     | 25, then `oldLetters`                                                                                           | Until 25 newer ones                                                                                                                     |
 | `oldLetters`                                                | What `letters` pushed out, a letter's PDF left to be laid out again        | 10 KB a letter                             | 100                                                                                                             | 180 days on the shelf                                                                                                                   |
 | `answers`                                                   | The AI's answers, by application                                           | 7 KB an application                        | 80, then `oldAnswers`                                                                                           | Until 80 newer ones                                                                                                                     |
@@ -200,6 +209,7 @@ In `storage.session` (memory only, gone when the browser closes): `trail:`, `tab
 - `aiLearned`: what each model of your provider turned out not to take (a setting it refuses), so it isn't tried again.
 
 - `sheet:<tab>`: the panel's record of an application, `{ profileId, appId, url, company, role, at, steps, fine }`. What each step held when it was left: 15 steps of 160 rows, 400,000 characters (about 0.2 KB a row; the oldest steps go first, as Chrome before 112 has 1 MB for all of session storage). It starts afresh when the tab goes on to another application.
+- `nightWalk`: where _Fill them one after another_ is, `{ windowId, tabId, home, paused }`, only while it runs.
 - `airun:<tab>`: the AI's last run once it is over (its answers, what they rest on, the doubts), so it is there when Chromium has stopped the background worker: 200,000 characters (about 1.5 KB an answer; what the answers rest on goes first, then the oldest). Not shown on another application, whose own run takes its place.
 
 **When storage is full.** The extension has `unlimitedStorage`, so the browser's 10 MB doesn't apply and only a full disk stops a write. `store.js` then lets go of what a page fetches again when asked (`jobsCache`, and `discoverCache` but its queue and typed addresses) and tries once more. If that fails too, the page that was saving says so and keeps what was typed, as before.
@@ -341,6 +351,23 @@ node scripts/churn.mjs auto workday-steps.html --json      # Apply for me, every
 ```
 
 `tests/e2e/steady.test.mjs` holds a spread of fixtures to it (`steady()` in `tests/e2e/churn.mjs`), and tests that what went in stays in with `late-parser.html`, a site that reads the CV long after the fill (`?late=6000`), once or again and again (`&wipes=9`). `tests/e2e/emptied.test.mjs` tells the page’s doing from yours: each test empties boxes as a site does (or you do, with _Add_, a list’s × or your keys) and looks at what goes back in and what is said (`emptied.html`, whose parts `?with=` picks). `tests/e2e/leaving.test.mjs` leaves pages in the middle of their fill.
+
+### What a hidden tab costs
+
+`scripts/hidden-tabs.mjs` runs _Apply for me_ (no AI) on a fixture in the tab in front, in one behind another, and in one that has been behind for a while, in a real window whose hidden tabs Chrome slows down as it does for people. Playwright switches that off twice over, with three switches and by telling every page that it is in view, so `launch({ slowsHidden: true })` drops the switches and the script takes the rest back, then checks what the page itself says (`document.visibilityState`).
+
+```bash
+xvfb-run -a node scripts/hidden-tabs.mjs greenhouse-remix.html workday-validate.html --wait 330
+```
+
+Seconds from the press to the end, two runs, December 2026, on four cores that were busy with other work:
+
+| Fixture                                      | In front | Behind     | Behind for 330 s first | Filled                  |
+| -------------------------------------------- | -------- | ---------- | ---------------------- | ----------------------- |
+| `greenhouse-remix.html` (react-select lists) | 9.9, 6.7 | 27.6, 26.5 | 790, 737               | 14 boxes each time      |
+| `workday-validate.html` (three steps)        | 9.3, 10  | 16.7, 16   | 15.8, 17               | 20 boxes and 2 steps on |
+
+What goes in is the same; how long it takes is not. Chrome runs a hidden page's timers once a second, and those that set one another going once a minute when it has been hidden for five. Which of a form's waits meet that rule wasn't looked into: by these times the first form's do many times over, and the second's never. As nobody can tell beforehand, Tonight only fills a form in view.
 
 ### Is every control seen?
 

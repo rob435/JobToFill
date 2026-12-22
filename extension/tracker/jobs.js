@@ -1,6 +1,6 @@
 /* JobToFill — find and shortlist opportunities. No network request until Load listings or Refresh. */
-import { $, $$, api, el, plural } from '../ui/common.js';
-const { jobs: J, store, discover: D, housekeeping: H } = globalThis.JTF;
+import { $, $$, api, el, plural, requestAiConsent } from '../ui/common.js';
+const { jobs: J, store, discover: D, housekeeping: H, night, formAddress } = globalThis.JTF;
 const size = 30;
 let profile,
   key,
@@ -41,6 +41,14 @@ function syncSaved(items) {
   updateCounts();
   if (showingSaved) rerank();
   else for (const button of $$('#roles .save')) paintSaved(button, button.roleInfo);
+}
+
+/** Tonight's list changed: drawn again only when another role joined it or left it, not for each thing one says. */
+async function syncTonight() {
+  const on = () => ranked.filter((r) => showingSaved && listed(r)).map((r) => r.key);
+  const before = on().join();
+  tonight = await store.getTonight(profile.id);
+  if (on().join() !== before) render(false);
 }
 
 // Roles taken off the shortlist while it is open stay in their place until it is left: Save puts one back as it was,
@@ -233,6 +241,104 @@ function checkButton(r, info) {
   return button;
 }
 
+/* ------------------------------------------------- got ready together */
+
+const ticked = new Set(); // roles of the shortlist picked to be got ready, by their keys
+let tonight = []; // what is on tonight's list already
+let plan = null; // what getting them ready comes to: { ai: '' or why no letters are written, cv }
+
+/** Where a role stands on tonight's list, or null: one whose tab was closed is there to be asked for again. */
+const listed = (r) => {
+  const item = night.find(tonight, { key: r.key, url: r.url, form: formAddress.of(r.url) });
+  return item && !night.over(item) ? item : null;
+};
+/** Can a role be got ready? One of the shortlist, open, with a page of its own, not applied to and not on the list. */
+const canGetReady = (r) =>
+  showingSaved &&
+  saved.has(r.key) &&
+  !r.shut &&
+  !r.board &&
+  r.state !== 'Upcoming' &&
+  !(r.app && r.app.sent) &&
+  !listed(r);
+
+/** The employer and place of a role, with the box that picks it. */
+function tickOf(r, words) {
+  const box = el('input', {
+    type: 'checkbox',
+    checked: ticked.has(r.key),
+    attrs: { 'aria-label': 'Get ready · ' + r.title + ' at ' + r.company },
+    onchange: () => {
+      ticked[box.checked ? 'add' : 'delete'](r.key);
+      said = '';
+      renderBar();
+    },
+  });
+  return el('label', { className: 'check employer tick' }, box, el('span', { textContent: words }));
+}
+
+const PLAN = {
+  ai: (n) => 'Writes ' + plural(n, 'letter') + ' and ' + plural(n, 'CV') + ' with your AI key.',
+  cv: () => 'No AI key: each form is filled with your usual CV.',
+  bare: () => 'No AI key, and your profile has no CV: each form is filled from the rest of it.',
+};
+const planned = () => (!plan || plan.ai === '' || plan.ai === 'consent' ? 'ai' : plan.cv ? 'cv' : 'bare');
+const DONE = {
+  ai: 'JobToFill opens each one and writes its cover letter and CV. A form is filled when you open its tab. Nothing is sent.',
+  cv: 'JobToFill opens each one. A form is filled, with your usual CV, when you open its tab. Nothing is sent.',
+  bare: 'JobToFill opens each one. A form is filled when you open its tab. Nothing is sent.',
+};
+let said = ''; // what the last press did, until something else is ticked
+
+/** The bar under the shortlist, while anything on it is ticked, and what the last press did. */
+function renderBar() {
+  const able = new Map(ranked.filter(canGetReady).map((r) => [r.key, r]));
+  for (const k of ticked) if (!able.has(k)) ticked.delete(k);
+  const n = ticked.size;
+  const shown = new Set($$('#roles .tick input:checked').map((e) => e.closest('.posting').dataset.key));
+  const unseen = [...ticked].filter((k) => !shown.has(k)).length;
+  $('#ready-bar').hidden = !showingSaved || (!n && !said);
+  $('#ready-row').hidden = !n;
+  $('#ready-count').textContent = plural(n, 'role') + (unseen ? ' (' + unseen + ' not shown)' : '');
+  $('#ready').textContent = n === 1 ? 'Get it ready' : 'Get these ready';
+  const words = n ? (plan ? PLAN[planned()](n) : '') : said;
+  if ($('#ready-said').textContent !== words) $('#ready-said').textContent = words;
+  $('#ready-list').hidden = !said;
+  if (n && !plan) askPlan();
+}
+
+async function askPlan() {
+  plan = await api.runtime.sendMessage({ type: 'jtf:night-plan' }).catch(() => null);
+  if (plan && !plan.error) renderBar();
+  else plan = null;
+}
+
+/** Put the ticked roles on tonight's list: each is opened in its turn, and its letter and CV written. */
+async function getReady() {
+  const consent = plan && plan.ai === 'consent' ? requestAiConsent() : null; // straight from the press, or Firefox refuses
+  const roles = ranked
+    .filter((r) => ticked.has(r.key))
+    .map(({ url, company, title, closes, key }) => ({ url, company, role: title, closes, key }));
+  $('#ready').disabled = true;
+  if (consent) await consent;
+  const r = await api.runtime.sendMessage({ type: 'jtf:night-add', roles }).catch((err) => ({ error: err.message }));
+  $('#ready').disabled = false;
+  if (!r || r.error)
+    return warning('Couldn’t get them ready' + (r && r.error ? ': ' + r.error : '. Please try again.'));
+  await askPlan();
+  said = [
+    r.added ? DONE[planned()] : '',
+    r.full ? 'Tonight’s list is full: ' + plural(r.full, 'role was', 'roles were') + ' left out.' : '',
+    !r.added && !r.full ? 'They are on tonight’s list already.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  ticked.clear();
+  tonight = await store.getTonight(profile.id);
+  render(false);
+  $('#ready-list').focus({ preventScroll: true });
+}
+
 function row(r) {
   const title = el('a', {
     className: 'title',
@@ -252,6 +358,7 @@ function row(r) {
       r.app.sent ? 'Applied ' + shortDate(r.app.at) : 'Filled ' + shortDate(r.app.at) + ', not sent',
       r.app.sent ? 'sent' : 'unsent',
     );
+  if (showingSaved && listed(r)) chip('On tonight’s list', 'sent');
   if (r.shut) chip('Closed', 'warn');
   else if (r.state !== 'Listed') chip(r.state, r.state === 'Upcoming' ? '' : 'warn');
   if (r.board) chip('Search page');
@@ -267,10 +374,11 @@ function row(r) {
         : 'No deadline listed';
   const places = J.displayLocations(r.locations);
   const location = places.slice(0, 3).join(' · ') + (places.length > 3 ? ' +' + (places.length - 3) : '');
+  const where = [r.company, location].filter(Boolean).join('  ·  ');
   const info = el(
     'div',
     { className: 'info' },
-    line([r.company, location].filter(Boolean).join('  ·  '), 'employer'),
+    canGetReady(r) ? tickOf(r, where) : line(where, 'employer'),
     title,
     line([r.kind, r.sources.join(' + '), new URL(r.url).hostname].join('  ·  ')),
     badges.length ? el('div', { className: 'badges' }, badges) : null,
@@ -279,7 +387,7 @@ function row(r) {
   );
   return el(
     'li',
-    { className: 'posting' + (showingSaved && !saved.has(r.key) ? ' gone' : '') },
+    { className: 'posting' + (showingSaved && !saved.has(r.key) ? ' gone' : ''), dataset: { key: r.key } },
     info,
     el(
       'div',
@@ -337,6 +445,7 @@ function render(reset = true) {
   $('#closed').hidden = !shut.length;
   $('#closed-title').textContent = 'Closed (' + number(shut.length) + ')';
   $('#closed-roles').replaceChildren(...shut.map(row));
+  renderBar();
 }
 function rerank() {
   const available = new Map(jobs.map((j) => [j.key, j]));
@@ -360,6 +469,8 @@ function view(savedOnly) {
   }
   showingSaved = savedOnly;
   removed.clear();
+  ticked.clear();
+  said = '';
   $('.layout').classList.toggle('on-shortlist', savedOnly);
   $('#results').setAttribute('aria-pressed', String(!savedOnly));
   $('#saved').setAttribute('aria-pressed', String(savedOnly));
@@ -488,6 +599,7 @@ async function init() {
   $('#profile').textContent = profile.name;
   const [data, log] = await Promise.all([api.storage.local.get([key, prefs]), store.getHistory()]);
   history = log;
+  tonight = await store.getTonight(profile.id);
   saved = readSaved(data[key]);
   updateCounts();
   if (Array.isArray(data[prefs])) for (const e of $$('#interests input')) e.checked = data[prefs].includes(e.value);
@@ -505,6 +617,12 @@ async function init() {
   $('#refresh').onclick = () => load(true);
   $('#results').onclick = () => view(false);
   $('#saved').onclick = () => view(true);
+  $('#ready').onclick = getReady;
+  $('#ready-none').onclick = () => {
+    for (const box of $$('#roles .tick input:checked')) box.checked = false;
+    ticked.clear();
+    renderBar();
+  };
   $('#more').onclick = () => {
     limit += size;
     render(false);
@@ -517,6 +635,8 @@ async function init() {
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes[key]) syncSaved(changes[key].newValue);
+    if (changes.settings || changes.aiKeys) plan = null; // asked for again with the next tick
+    if (changes['tonight:' + profile.id]) syncTonight();
     if (changes.settings?.newValue?.activeProfileId && changes.settings.newValue.activeProfileId !== profile.id) {
       location.reload();
       return;

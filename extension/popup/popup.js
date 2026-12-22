@@ -13,6 +13,7 @@ import {
   requestAiConsent,
   requestSiteAccess,
   tell,
+  sectionFor,
 } from '../ui/common.js';
 import * as beside from '../panel/open.js';
 
@@ -44,25 +45,6 @@ const send = (message) => api.runtime.sendMessage({ tabId: tab.id, ...message })
 function openOptions(section) {
   api.tabs.create({ url: api.runtime.getURL('options/options.html') + (section ? '#' + section : '') });
   window.close();
-}
-
-/** The settings section that holds the data for a field type. */
-function sectionFor(type) {
-  if (!type) return 'personal';
-  const prefixes = {
-    'links.': 'links',
-    'job.': 'work',
-    'compliance.': 'work',
-    'edu.': 'education',
-    'exp.': 'experience',
-    'eeo.': 'eeo',
-    'file.': 'documents',
-    'cc.': 'passwords',
-    'account.': 'passwords',
-    'billing.': 'personal',
-  };
-  for (const [prefix, section] of Object.entries(prefixes)) if (type.startsWith(prefix)) return section;
-  return ['skills', 'languages', 'summary', 'coverLetter'].includes(type) ? 'writing' : 'personal';
 }
 
 /* ----------------------------------------------------- context & cards */
@@ -97,6 +79,50 @@ function renderContext() {
   toggle.setAttribute('aria-expanded', String(jobToolsOpen));
   toggle.querySelector('.chev').textContent = jobToolsOpen ? '▾' : '▸';
   row.hidden = tuck && !jobToolsOpen;
+  renderTonight();
+}
+
+// Where this page is on tonight's list (night-run.js onList), once it is known.
+let onTonight = null;
+
+/** Offered on a page that isn't on tonight's list; one put there for later says so, and leads to the list. */
+function renderTonight() {
+  const later = !!onTonight && onTonight.on && /^(waiting|opening|writing|prepared)$/.test(onTonight.state);
+  const button = $('#tonight-add');
+  button.hidden = offPage || $('#letter-row').hidden || !onTonight || (onTonight.on && !later);
+  button.textContent = later ? 'On tonight’s list ✓' : 'Get this ready for later';
+  button.title = later
+    ? 'See it on Applications'
+    : aiSetUp
+      ? 'Writes its cover letter and CV while you do something else, and fills the form when you come back to this tab. It never presses Submit.'
+      : 'Fills the form when you come back to this tab. It never presses Submit.';
+}
+
+const readTonight = async () => {
+  if (offPage || !tab) return;
+  onTonight = await send({ type: 'jtf:night-on' }).catch(() => null);
+  renderTonight();
+};
+
+/** Put this page on tonight's list: its letter and CV are written now, and its form filled when you come back to the tab. */
+async function addTonight() {
+  if (onTonight && onTonight.on) return openPage('tracker/tracker.html');
+  const consent = aiSetUp ? requestAiConsent() : null; // straight from the press
+  const button = $('#tonight-add');
+  button.disabled = true;
+  if (consent) await consent;
+  const r = await send({ type: 'jtf:night-add' }).catch((err) => ({ error: String(err.message || err) }));
+  button.disabled = false;
+  const said = $('#tonight-said');
+  said.classList.toggle('error', !!r.error);
+  said.textContent =
+    r.error ||
+    (aiSetUp
+      ? 'JobToFill is writing its cover letter and CV. The form is filled when you come back to this tab.'
+      : 'The form is filled when you come back to this tab.');
+  said.hidden = false;
+  await readTonight();
+  button.focus();
 }
 
 /** Show inline saved-card pills on checkout pages when more than one card is stored. */
@@ -1190,6 +1216,7 @@ async function init() {
     jobToolsOpen = !jobToolsOpen;
     renderContext();
   });
+  $('#tonight-add').addEventListener('click', addTonight);
   $('#write-letter').addEventListener('click', writeLetter);
   $('#quick-apply').addEventListener('click', () => quickApply().catch((err) => showQuickError(err)));
   $('#autopilot').addEventListener('click', () =>
@@ -1254,6 +1281,7 @@ async function init() {
     renderQuick(),
     renderWatchNews(),
     renderEarlier(),
+    readTonight(),
   ]);
   applyPageState(st);
 }

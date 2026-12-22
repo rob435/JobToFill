@@ -23,6 +23,25 @@ export function el(tag, props, ...children) {
   return node;
 }
 
+/** The settings section that holds the data for a field type. */
+export function sectionFor(type) {
+  if (!type) return 'personal';
+  const prefixes = {
+    'links.': 'links',
+    'job.': 'work',
+    'compliance.': 'work',
+    'edu.': 'education',
+    'exp.': 'experience',
+    'eeo.': 'eeo',
+    'file.': 'documents',
+    'cc.': 'passwords',
+    'account.': 'passwords',
+    'billing.': 'personal',
+  };
+  for (const [prefix, section] of Object.entries(prefixes)) if (type.startsWith(prefix)) return section;
+  return ['skills', 'languages', 'summary', 'coverLetter'].includes(type) ? 'writing' : 'personal';
+}
+
 /* ---------------------------------------------------------- AI models */
 
 const ANOTHER = '\u0000another';

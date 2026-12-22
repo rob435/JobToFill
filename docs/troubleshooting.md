@@ -63,6 +63,17 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 
 The popup (and the message on the page) says why and what to do: the field and the reason, such as “Fill in “Gender” (step 4 of 5) (a question JobToFill leaves to you…), then press Apply for me again”. Do that, then press _Apply for me_ again: it carries on from the step you’re on. It stops on purpose at the step that submits (“Ready to submit…”): check the application and press _Submit_ yourself. If it stops with “the page still says …” after three tries, the site is turning the step down for something JobToFill can’t see in a field: read the site’s message on the page. An answer you typed yourself is never changed, even when the site turns it down: correct it, then press _Apply for me_ again.
 
+## A form on Tonight’s list didn’t fill
+
+- Bring its tab to the front: a form is filled when you open its tab, never behind another one. “It fills when you open it” means it is waiting for that.
+- It fills by itself once. If you stopped it, or it stopped, press _Try again_ on the list, or _Apply for me_ in the popup.
+- Leave the window in view while it fills. A tab that is covered or behind another is slowed down by the browser, and can take minutes.
+- “Press the site’s own Apply button”: the page only describes the job. Press its _Apply_, and the form it leads to is filled by itself.
+- “Its tab went on to another page”: _Open again_ opens the application afresh and leaves your tab as it is.
+- “The page didn’t load”: check your connection and press _Try again_.
+- “It opened a list of jobs”: the address in the shortlist leads to a list. Open the job itself there, then press _Apply for me_.
+- “Waiting: 20 are ready for you already”: send some of those, or take them off the list, and the next ones are opened.
+
 ## Firefox removed JobToFill when it restarted
 
 That was a temporary install from `about:debugging`. Install the signed `jobtofill.xpi` from the [latest release](https://github.com/rob435/JobToFill/releases/latest) instead: it stays installed and updates itself. Your details come back from the backup file (see below).
