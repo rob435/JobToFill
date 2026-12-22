@@ -213,6 +213,43 @@
     return `data:${type};base64,${btoa(bin)}`;
   }
 
+  // The words of a page's own way to its application: "Apply now" (Cripps), "Apply Here" (Leathes Prior).
+  const APPLY_WORDS =
+    /^\W*(apply( (now|here|online|today|directly))?( (for|to) (this|the|our) .{3,60})?|(start|begin|complete) (your |an |the )?application|(go|continue|proceed) to (the )?application( form)?|application form)\W*$/i;
+
+  /**
+   * A page's own ways to its application, by what they say: [{ text, url }], `url` '' where a script opens it. Never one
+   * that only goes down the page, to the form at its foot, nor that form's own button.
+   */
+  function applyWays(doc, url) {
+    const seen = (el) => !el.closest('[hidden]') && (!el.getClientRects || el.getClientRects().length > 0);
+    const downPage = (hash) => {
+      const to = hash.length > 1 && doc.getElementById(decodeURIComponent(hash.slice(1)));
+      return !!to && (seen(to) || !to.children.length);
+    };
+    const ways = [];
+    // (Leathes Prior's page has six thousand links and buttons, its "Apply Here"s the last of them.)
+    for (const el of Array.from(doc.querySelectorAll('a[href], button, [role="button"]')).slice(0, 20000)) {
+      const says = String(el.textContent || el.getAttribute('aria-label') || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      // (A button inside a link is that link.)
+      if (!APPLY_WORDS.test(says) || !seen(el) || (el.closest('a[href]') || el) !== el) continue;
+      try {
+        const u = new URL(el.getAttribute('href') || url, url);
+        if (!/^(https?|javascript):$/.test(u.protocol)) continue;
+        // (A single-page site's "#/apply/22" is another page.)
+        const here = u.href.replace(/#.*$/, '') === String(url).replace(/#.*$/, '') && !/^#!?\/\w/.test(u.hash);
+        const presses = u.protocol === 'javascript:' || here;
+        if (presses && (el.closest('form') || downPage(u.hash))) continue;
+        ways.push({ text: says.replace(/^\W+|[^\w)!?]+$/g, ''), url: presses ? '' : u.href });
+      } catch (err) {
+        /* no address */
+      }
+    }
+    return ways;
+  }
+
   /** A list as it's said, a long one by its first few: "“A” and “B”", "“A”, “B”, “C” and 2 more". */
   function sayList(items, max = Infinity) {
     const said = items.length > max ? [...items.slice(0, max), `${items.length - max} more`] : items;
@@ -244,6 +281,7 @@
     isFirefox,
     dataUrl,
     sayList,
+    applyWays,
   };
   JTF.util = util;
 

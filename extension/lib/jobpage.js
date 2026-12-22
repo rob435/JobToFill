@@ -67,7 +67,7 @@
   // (Not one job shown from a search: TikTok's and ByteDance's /search/{id}, Google's /jobs/results/{id}-{slug},
   // Brassring's PageType=JobDetails&jobid=.)
   const LIST_PAGE =
-    /^(?![^#]*([?&]pagetype=jobdetails\b|\/(search|results)\/\d{6,}([-/?#]|$)))[\s\S]*?(([?&](q|query|keywords?|search|k)=)|\/(search|jobs\/?$|careers\/?$|job-search|search-results|results|saved-?jobs|jobs\/search|joblist|(job-|current-|open-)?openings\/?$|(open-)?positions\/?$|open-roles\/?$|(current-)?vacancies\/?$|all-jobs\/?$|find-a-(job|role)\/?$|job-offers\/?$|stellenangebote\/?$|offres(-d-emploi)?\/?$|go\/[^/]+\/\d+\/?$))/i;
+    /^(?![^#]*([?&]pagetype=jobdetails\b|\/(search|results)\/\d{6,}([-/?#]|$)))[\s\S]*?(([?&](q|query|keywords?|search|k)=)|\/(search|jobs\/?$|careers\/?$|job-search|search-results|results|saved-?jobs|jobs\/search|joblist|(job-|current-|open-)?openings\/?$|(open-)?positions\/?$|open-roles\/?$|(current-)?vacancies\/?$|all-jobs\/?$|find-a-(job|role)\/?$|jobs\/all\/[\da-f]{8}-|job-offers\/?$|stellenangebote\/?$|offres(-d-emploi)?\/?$|go\/[^/]+\/\d+\/?$))/i;
   const BOT_WALL =
     /^(attention required|just a moment|access denied|access forbidden|forbidden|request blocked|you have been blocked|are you a robot|security check|checking your browser|performing security verification|403\b)/i;
   const SEARCH_HOST =
@@ -688,6 +688,8 @@
     // Paylocity: recruiting.paylocity.com/Recruiting/Jobs/Details/{id}; apply: …/Jobs/Apply/{id}
     if (host === 'recruiting.paylocity.com' && /^(details|apply)$/.test(lower[2]) && /^\d+$/.test(parts[3] || ''))
       return set('paylocity', null, parts[3], lower[2] === 'details' ? 'description' : 'application');
+    // (An employer's jobs there: …/jobs/All/{the board's own id}/CCK-Internship-Opportunities.)
+    if (host === 'recruiting.paylocity.com' && lower[2] === 'all') return set('paylocity', null, null, 'unknown');
 
     // Moorepay: hr.moorepay.co.uk/hr/recruitment/job/{employer's code}/{id}; apply: …/job-apply/{code}/{id}
     if (host === 'hr.moorepay.co.uk' && /^job(-apply)?$/.test(lower[2]) && /^\d+$/.test(parts[4] || ''))
@@ -3443,39 +3445,17 @@
     return !!posting && /json-ld|microdata/.test(posting.source || '');
   }
 
-  // The words of a page's own way to its application: "Apply now" (Cripps), "Apply Here" (Leathes Prior).
-  const APPLY_WORDS =
-    /^\W*(apply( (now|here|online|today|directly))?( (for|to) (this|the|our) .{3,60})?|(start|begin|complete) (your |an |the )?application|(go|continue|proceed) to (the )?application( form)?|application form)\W*$/i;
-
   /**
-   * The page's own way to its application, by what it says: { text, url }, or null where it has none. Where several go to
+   * The page's own way to its application (util.applyWays): { text, url }, or null where it has none. Where several go to
    * different ones (Leathes Prior's three assessment days, each its own "Apply Here"), or a button opens it, which and
-   * how is yours: { text } alone. Never one that only goes down the page, to the form at its foot.
+   * how is yours: { text } alone.
    */
   function applyLink(doc, url) {
-    const here = urlKey(url);
-    const found = new Map();
-    let text = '';
-    const seen = (el) => !el.getClientRects || el.getClientRects().length > 0;
-    const downPage = (hash) => {
-      const to = hash.length > 1 && doc.getElementById(safeDecode(hash.slice(1)));
-      return !!to && (seen(to) || !to.children.length);
-    };
-    for (const el of qa(doc, 'a[href], button, [role="button"]').slice(0, 4000)) {
-      const says = clean(el.textContent || el.getAttribute('aria-label') || '', 80);
-      if (!APPLY_WORDS.test(says) || el.closest('[hidden]') || !seen(el)) continue;
-      const href = el.getAttribute('href') || '';
-      const u = parseUrl(href || url, url);
-      if (!u || !/^(https?|javascript):$/.test(u.protocol)) continue;
-      const presses = !href || u.protocol === 'javascript:' || urlKey(u.href) === here;
-      // (A form's own "Apply" sends that form.)
-      if (presses && (el.closest('form') || downPage(u.hash))) continue;
-      text = text || says.replace(/^\W+|[^\w)!?]+$/g, '');
-      found.set(presses ? '' : urlKey(u.href) + u.hash, presses ? '' : u.href);
-    }
-    if (!found.size) return null;
-    const [to] = found.values();
-    return found.size === 1 && to ? { text, url: to } : { text };
+    const ways = U.applyWays(doc, url);
+    if (!ways.length) return null;
+    const [{ text, url: to }] = ways;
+    const one = to && ways.every((w) => w.url && urlKey(w.url) === urlKey(to));
+    return one ? { text, url: to } : { text };
   }
 
   /** A list page's context for comparing a job it names: without its own title, and its company only if the site's. */

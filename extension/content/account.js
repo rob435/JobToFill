@@ -436,6 +436,22 @@
   // apply": the form is the application then, whatever it asks.
   const BY_FORM =
     /\b(apply|applying|application|cv)\b.{0,80}\b(form below|below form|this form|following form|details below)\b|\b(form|details)\b.{0,60}\bto apply\b|\bapply below\b/;
+  const HOW_TO_APPLY =
+    /\b(to apply|apply (now|here|by|using|via|online|today|for)|your application|your (cv|resume)|(send|submit) (us )?(a|an) (cv|resume|application))\b/;
+  /**
+   * Is the form on this page how it takes applications: it is a job's posting, or speaks of applying, and has no "Apply"
+   * to press anywhere else? (Broadfield's never does; Cripps's has its "Apply now".)
+   */
+  function appliesHere() {
+    const posting =
+      document.querySelector('[itemtype*="schema.org/JobPosting"]') ||
+      queryAllDeep(document, 'script[type="application/ld+json"]').some((s) => /"JobPosting"/.test(s.textContent));
+    return (
+      (!!posting || HOW_TO_APPLY.test(U.normalize(document.body.innerText))) &&
+      !U.applyWays(document, location.href).length
+    );
+  }
+
   /** Is this frame's only form one to write to the firm with, never the application (accounts.contactForm)? */
   function contact({ fields, results, context = {} }, opts) {
     const hosts = (opts && opts.applicationHosts) || [];
@@ -458,7 +474,7 @@
     const words = [...forms].flatMap((form) => (form ? says(form) : []));
     const heads = inPage.map(({ f }) => (f.desc.signals || {}).section);
     const named = [...words, ...heads, document.title.split(/\s[|–—-]\s/)[0]].join(' ');
-    return A().contactForm(rows, named) && !BY_FORM.test(U.normalize(document.body.innerText));
+    return A().contactForm(rows, named) && !BY_FORM.test(U.normalize(document.body.innerText)) && !appliesHere();
   }
 
   /** Is it a box to write in at length? Alone in a frame of its own, it is a chat's. */
@@ -1472,6 +1488,7 @@
     formKindOf,
     hasForm,
     contact,
+    appliesHere,
     standing,
     queryAllDeep,
     parentAcrossShadow,

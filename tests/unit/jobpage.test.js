@@ -3259,6 +3259,13 @@ test('a careers site’s front page is a list of jobs too, and an employer’s o
   const none = '<p>Sorry! No data found.</p>';
   const at = 'https://www.johnsonlambert.com/open-positions/?search=%22summer+2028%22&utm_source=Trackr';
   assert.equal(lists(none, at), true);
+  // CCK Strategies' jobs on Paylocity, under the board's own long id: it was taken for one job's page, and a letter was
+  // written for it.
+  const cck =
+    'https://recruiting.paylocity.com/recruiting/jobs/All/15392739-e8a7-4858-a8bb-07f4efbce077/CCK-Internship-Opportunities';
+  assert.deepEqual([jp.ats(cck).stage, jp.looksLikeJobPage(cck)], ['unknown', false]);
+  const row = (id, job) => `<a href="/Recruiting/Jobs/Details/${id}">${job} Intern - Summer 2028</a>`;
+  assert.equal(lists(`<h2>2 of 2 Job Opportunities</h2>${row(4530592, 'Tax')}${row(4530600, 'Audit')}`, cck), true);
   // One job, by its address; a careers site's front page that shows no way to its jobs; a firm's own front page.
   assert.equal(lists(aqr, 'https://careers.aqr.com/?gh_jid=7012345'), false);
   assert.equal(lists(aqr, 'https://careers.aqr.com/#/job/4521'), false);
@@ -3277,6 +3284,7 @@ test('a page’s own way to its application is named, and given where there is o
   // Leathes Prior: three days, each its own application. Which is yours is for you to say.
   const days = ['VLRNyE', 'ODpEgp', 'NpEqZb'].map((id) => `<a href="https://tally.so/r/${id}">Apply Here</a>`).join('');
   assert.deepEqual(link(days), { text: 'Apply Here' });
+  assert.deepEqual(link('<button>Filter</button>'.repeat(6000) + days), { text: 'Apply Here' }, 'on a long page');
   assert.equal(link('<a href="mailto:jobs@x.com">Apply</a><a href="/how-to-apply">How to apply</a>'), null);
   // What a script opens is named, without an address to give: a button, a link to "#".
   assert.deepEqual(link('<button type="button">Apply now</button>'), { text: 'Apply now' });
@@ -3286,6 +3294,8 @@ test('a page’s own way to its application is named, and given where there is o
   assert.equal(link('<a href="#join">Apply now</a><section id="join"><form><input></form></section>'), null);
   assert.equal(link('<form><input><button>Apply now</button></form>'), null);
   assert.deepEqual(link('<a href="/apply/22">Apply for this role</a>').url, 'https://www.cripps.co.uk/apply/22');
+  const within = link('<a href="/apply/22"><button>Apply now</button></a>');
+  assert.deepEqual(within, { text: 'Apply now', url: 'https://www.cripps.co.uk/apply/22' });
 });
 
 test('prose under a widget’s class name is still the page’s text; a real filter, or a place, is not (Willkie)', () => {
