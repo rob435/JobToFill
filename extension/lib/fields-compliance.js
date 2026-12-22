@@ -23,7 +23,7 @@
   const PERMANENT_RESIDENT = /\bpermanent(ly)? residen\w*|\bgreen card\b/;
   const RESIDENT_WORDS = /\b(residen\w*|reside|resided|residing|live|lives|lived|living|located|based|domiciled)\b/;
   // "…a comprehensively sanctioned country", "subject to US embargo (E:1/E:2 countries)": the usual list.
-  const KNOWS_ANYONE = /\b(do|did) you (personally )?know (an?|any\w*)\b/;
+  const KNOWS_ANYONE = /\b(do|did) you (personally )?know (an?|any\w*|some\w*)\b|\bfriends?\b/;
   const ANY_SANCTIONED = /\bsanction\w*|\bembargo\w*|\bofac\b|\be [12]\b|\bcountry group e\b/;
   // The US as the authority ("U.S. sanctions", "subject to US embargo"), not a place you could be from.
   const SANCTIONING =

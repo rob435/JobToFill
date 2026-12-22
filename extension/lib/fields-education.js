@@ -184,6 +184,9 @@
   // "GPA (out of 4.0)", "Grade point average": a number, never "2:1". "What is your cumulative undergraduate GPA?" (Xantium)
   // is the same question as "What is your undergraduate GPA?" (PDT).
   const NUMERIC_GPA = /\b(4 0|4 point|5 0|10 0|out of|scale|grade point|cgpa|numeric|decimal)\b/;
+  // …and a box that says so beside it: "Please enter a number between 0 and 4", "e.g. 3.75".
+  const A_NUMBER =
+    /\b(numbers? (only|between|from)|numeric|digits only|decimals?|(e ?g|for example|such as) (?!2 [12]\b|\d( \d+)* or\b)[0-5] \d{1,2}|0( 0)? (and|to) (4|5|10))\b/;
   // "If your school/university uses a GPA system, enter your GPA on a 0- 4.0 scale. Otherwise, provide your overall
   // result in your school/university's grading system" (Shell's Workday): a result in your own grading system is
   // welcome too, whatever scale the GPA is on.
@@ -240,7 +243,8 @@
     if (LONG_TEXT.includes(ctx.kind) && GRADE_AND_SCALE.test(U.normalize(ctx.asked || q)))
       return gradeOnScale(e, ctx, p);
     const ownSystem = OWN_SYSTEM.test(q) || OWN_SYSTEM.test(help);
-    const scaled = NUMERIC_GPA.test(q) || (/\b(gpa|grade point)\b/.test(help) && NUMERIC_GPA.test(help));
+    const scaled =
+      NUMERIC_GPA.test(q) || A_NUMBER.test(help) || (/\b(gpa|grade point)\b/.test(help) && NUMERIC_GPA.test(help));
     const numeric = ctx.kind === 'number' || (scaled && !ownSystem);
     const gpaOnly = /\bgpa\b/.test(q) && !/\b(grades?|class|classification|results?)\b/.test(q) && !ownSystem;
     const markAsked = MARK_ASKED.test(q) || MARK_ASKED.test(help) || /%/.test(ctx.asked || '');
@@ -630,7 +634,8 @@
   /**
    * Menzies' "Please list subjects and grades", which names no qualification: each school entry's ("A-levels: Mathematics
    * A*, …" and "GCSEs: Mathematics 9, …"), never the degree's class. Of the qualification it names, or the question
-   * before did (`ctx.about`), only those: nothing for GCSEs your profile hasn't got.
+   * before did (`ctx.about`), only those: nothing for GCSEs your profile hasn't got. Said by name where it could be about
+   * another question's (`ctx.unsure`): two such questions in a row, then two of these boxes.
    */
   function schoolGrades(p, ctx) {
     const named = qualsOf(ctx?.question || '');
@@ -640,7 +645,7 @@
       .map((e) => [e.degree, resultsText(e)])
       .filter(([, text]) => text);
     if (!lines.length) return null;
-    if (asked.length && lines.length === 1) return val(lines[0][1], { canonical: null });
+    if (asked.length && lines.length === 1 && !ctx?.unsure) return val(lines[0][1], { canonical: null });
     const text = lines.length > 1 ? lines.map((l) => l.join(': ')).join('\n') : lines[0].join(': ');
     return val(text, { canonical: null });
   }
@@ -1507,7 +1512,8 @@
     if (type === 'location.commute') return !U.isBlank(p.address && p.address.city);
     // Another name you go by, for a box that asks for one; an address the box won't take (SMBC's ".edu").
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
-    if (type === 'email.school') return !U.isBlank(p.contact && p.contact.schoolEmail);
+    if (type === 'email.school' || (type === 'email' && /\b(edu|ac uk)\b/.test(q)))
+      return !U.isBlank(p.contact && p.contact.schoolEmail);
     // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
     if (type === 'job.referrer' && /^(if\b|referred by\b|who referred you\b)/.test(q) && P.referred(p) === false)
       return true;
@@ -1573,7 +1579,7 @@
    * so, 'legal' for another name you go by. '' for the usual reasons.
    */
   function leftWhy(type, p, ctx) {
-    if (type === 'email.school') return 'edu';
+    if (type === 'email.school' || type === 'email') return 'edu';
     if (type === 'job.intake') return 'dates';
     if (type.startsWith('compliance.')) return 'people';
     if (type === 'job.clearanceEligible') return 'defence';

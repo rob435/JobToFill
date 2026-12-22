@@ -138,6 +138,37 @@ const RELOCATION = opts([
   'Sydney',
 ]);
 
+// ?followups adds questions that hang on the list above them, as Solomon Partners, DV Trading, FT Partners and Menzies ask
+// them: [id, question, its options or null for a text box, required].
+const YES_NO = ['Yes', 'No'];
+const FOLLOW_UPS = !new URLSearchParams(location.search).has('followups')
+  ? []
+  : [
+      ['right', 'Are you legally authorized to work in the United States for any employer?', YES_NO, true],
+      [
+        'sponsor',
+        'If you answered yes to the above, will you now or in the future require sponsorship for an employment-authorized visa status?',
+        YES_NO,
+        true,
+      ],
+      ['firm', 'Do you have relevant internship experience at a proprietary trading firm?', YES_NO, true],
+      ['which', 'If yes, select your most recent proprietary trading firm experience', ['Jane Street', 'DRW'], false],
+      ['details', 'If other, please specify', null, false],
+      ['held', 'Do you hold one of the following:', ['US Citizen', 'H-1B', 'Green Card', 'TN Visa', 'Other'], true],
+      [
+        'status',
+        "If you answered 'Other' to the previous question, please explain your work authorization status",
+        null,
+        false,
+      ],
+      [
+        'intake',
+        'Which intake would you be looking to join?',
+        ['January 2027', 'September 2027', 'January 2028'],
+        true,
+      ],
+    ];
+
 // Greenhouse wraps the control in a div that opens the menu on keyup and toggles it on mouseup.
 function Control(props) {
   const { onShellKeyUp, onShellMouseUp } = props.selectProps;
@@ -337,6 +368,7 @@ function App() {
     source: label(s.source),
     offices: label(s.offices),
     relocation: s.relocation.map((v) => RELOCATION.find((o) => o.value === v).label),
+    ...Object.fromEntries(FOLLOW_UPS.map(([id, , list]) => [id, list ? label(s[id]) : s[id] || null])),
     ...(DATABRICKS ? { sanctions: label(s.sanctions), sanctionsFollowUp: label(s.sanctionsFollowUp) } : {}),
   };
   return (
@@ -519,6 +551,14 @@ function App() {
             </>
           )}
         </div>
+        {FOLLOW_UPS.map(([id, question, list, required], i) => {
+          const common = { key: id, id: `question_20${i}`, label: question, required, onChange: set(id) };
+          return list ? (
+            <GhSelect {...common} options={opts(list)} value={s[id] || null} />
+          ) : (
+            <Text {...common} value={s[id]} />
+          );
+        })}
         <button type="submit" className="btn btn--pill">
           Submit application
         </button>

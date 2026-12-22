@@ -63,6 +63,31 @@ test('Pinpoint’s Singleselect and Multiselect: "How did you hear…?" and inte
   await page.close();
 });
 
+test('A follow-up waits for the list above it, its menu closed until it is asked', async () => {
+  const original = await h.profile();
+  const british = {
+    personal: { nationality: 'British' },
+    job: { workCountries: 'United Kingdom', startDate: '2027-07-01' },
+  };
+  await h.setProfile(british);
+  try {
+    const page = await h.open('greenhouse-remix.html?followups');
+    await page.waitForSelector('#question_207');
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined);
+    const s = await state(page);
+    assert.deepEqual([s.right, s.sponsor], ['No', 'Yes'], 'a starred list with no “N/A” asks everyone');
+    assert.deepEqual([s.firm, s.which, s.details], [null, null, null], 'nobody has answered the one they hang on');
+    assert.equal(s.held, 'Other');
+    assert.match(s.status, /^British citizen\. I don’t have the right to work in the United States/);
+    assert.equal(s.intake, 'September 2027');
+    assert.equal(await page.$$eval('.select__menu', (menus) => menus.length), 0, 'every menu closed again');
+    await page.close();
+  } finally {
+    await h.setProfile({ personal: original.personal, job: original.job });
+  }
+});
+
 test('Accenture on Pinpoint: degree results from an average mark, "Other" for a GPA, the age question', async () => {
   const original = await h.profile();
   // A British second-year at UCL who needs no sponsor, wrote "68%" as their grade and no class, and (to tell the two
