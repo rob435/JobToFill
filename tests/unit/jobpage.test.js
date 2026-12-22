@@ -3317,3 +3317,43 @@ test('find: what other tabs and the browser’s history hold is compared like an
   const s = await jp.find(ctx, { fetch: none, parse, read: other, related: false });
   assert.ok(!s.posting || s.verdict === 'different');
 });
+
+/* --------------------------------------------------------- closing dates */
+
+test('posting: the day its form closes, never a default, one gone by or one that can’t be read', () => {
+  const now = new Date(2026, 11, 1, 10).getTime();
+  const day = (closes, posted) => jp.closingDay(closes, posted, now);
+  assert.equal(day('2027-01-15'), '2027-01-15');
+  assert.equal(day('2027-01-15T00:00:00Z', '2026-11-20'), '2027-01-15', 'midnight is the day as written');
+  assert.equal(day('2027-01-15 17:00'), '2027-01-15');
+  assert.equal(day('2026-12-01', '2026-11-20'), '2026-12-01', 'today');
+  const small = new Date(2027, 0, 1, 4, 59, 59).toISOString();
+  assert.equal(day(small), '2026-12-31', 'the end of the 31st, further west');
+  // So many days after it was posted is the site's own guess.
+  for (const guess of ['2026-12-20', '2027-01-19T09:00:00Z', '2027-02-18', '2027-11-20'])
+    assert.equal(day(guess, '2026-11-20T09:00:00Z'), '', guess);
+  // Also to the last minute of that day, and posted in what are the small hours somewhere.
+  assert.equal(day('2026-12-20T23:59:59Z', '2026-11-20T05:00:00Z'), '');
+  assert.equal(day('2026-12-21', '2026-11-20'), '2026-12-21');
+  for (const bad of ['2026-11-30', '2028-02-01', '2027-02-31', '15/01/2027', 'soon', '', null, '2027'])
+    assert.equal(day(bad), '', String(bad));
+  assert.equal(day('2026-12-04', '2026-12-05'), '', 'before it was posted');
+});
+
+test('posting: validThrough is kept from JSON-LD and microdata, and nothing is said without one', () => {
+  const soon = new Date(Date.now() + 25 * 86400000).toISOString().slice(0, 10);
+  const work = 'You will build tools for traders, with a team of engineers who will teach you how. '.repeat(8);
+  const ld = (o) =>
+    jp.fromHtml(
+      `<html><head><script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', title: 'Software Engineer Intern', description: work, hiringOrganization: { name: 'Acme' }, ...o })}</script></head><body></body></html>`,
+      'https://acme.example/jobs/1',
+    );
+  assert.equal(ld({ validThrough: `${soon}T12:00:00` }).closes, soon);
+  assert.equal('closes' in ld({}), false);
+  assert.equal('closes' in ld({ validThrough: '2020-01-01' }), false);
+  const micro = jp.fromHtml(
+    `<html><body><main itemscope itemtype="http://schema.org/JobPosting"><h1 itemprop="title">Analyst Intern</h1><meta itemprop="validThrough" content="${soon}"><div itemprop="description">${work}</div></main></body></html>`,
+    'https://acme.example/jobs/2',
+  );
+  assert.equal(micro.closes, soon);
+});

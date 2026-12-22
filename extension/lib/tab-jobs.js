@@ -473,6 +473,7 @@
         title: a.role || p.title || '',
         location: a.location || p.location || '',
         url: p.url || url,
+        closes: p.closes || '',
         source: p.source || { url: p.url || '', title: p.title || '' },
         brief: a,
         summary: [
@@ -487,6 +488,9 @@
           .join('\n'),
       };
     }
+
+    /** A closing date still to come, or '': one on Trackr's list that has gone by was last year's. */
+    const open = (day) => (day && Date.parse(`${day}T23:59`) >= Date.now() ? day : '');
 
     /** What the AI's answers are told of a job found: only a posting that is this one's, else what the page says. */
     function jobOf(context, found, url) {
@@ -506,6 +510,8 @@
           .filter(Boolean)
           .join('\n\n'),
         companyNotes: (hint && hint.about) || '',
+        // The day its form closes: the posting's own, else Trackr's.
+        closes: (posting && posting.closes) || (hint && open(hint.deadline)) || '',
         source: sourceOf(posting ? found : null),
       };
     }

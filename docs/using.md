@@ -52,6 +52,13 @@ If the form changes while an answer is being written, check the current question
 
 ### When an application changes
 
+_Applications_ (toolbar button) shows what each one needs next, with its day: “Do the coding test: due Friday 23:59”.
+
+- With _Follow my applications in my inbox_ ticked, the day and the link come from the employer’s email. Press _Open the test_, _Add to calendar_ (it downloads a file your calendar opens), then _Done_ once you’ve done it.
+- “Two dates in the email: which is it?”: press the right one, or _Neither_ and type it.
+- Without your inbox, or when an email gave no date: _More_ › _Set a date_. Choose test, interview or closing date, type the day (and the time, if there is one) and press Enter. Yours is kept over any email’s.
+- “Send it: closes tomorrow” is a form you filled and haven’t sent.
+
 If you switch jobs or profiles, edit your profile or revoke an AI permission during drafting, an answer can be left out. Check the intended profile and application, then press _Fill_ again. Your saved Studio drafts are still available. When you explicitly choose a different destination for a letter, the confirmation covers only that page.
 
 On forms with more work history boxes than you have jobs, the extension checks the employer’s instructions. It can write “N/A” in required text fields for unused numbered jobs if the employer explicitly requests that answer. A partly completed row is left alone. Check the order and dates before submitting.

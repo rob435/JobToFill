@@ -38,8 +38,8 @@
  * employer's own careers and programme pages the page links to) and listed (on a page that is no one job, the jobs it
  * links to: the one its search, its address or Trackr's programme names is followed).
  *
- * A posting is { url, title, company, location, jobIds, description, source, ats, datePosted,
- * employmentType, confidence }; description is plain text with blank-line paragraphs and "• " bullets.
+ * A posting is { url, title, company, location, jobIds, description, source, ats, datePosted, closes (the day its form
+ * closes, where its page says one), employmentType, confidence }; description is plain text with blank-line paragraphs and "• " bullets.
  */
 (function (root) {
   'use strict';
@@ -1230,7 +1230,41 @@
       .join(' / ');
   }
 
+  // The closing dates a site's software puts on every job when nobody gave one: so many days after it was posted.
+  const DEFAULT_CLOSES = [30, 60, 90, 180, 365];
+
+  /**
+   * The day a posting says its form closes ("validThrough"), as "2027-01-15", or '' when it can't be meant: no date, one
+   * gone by (the form is open in front of you) or over 400 days off, one before it was posted, or one of the defaults
+   * above. A midnight is the day as written; the small hours ("2027-01-01T04:59:59Z", New York's 31 December) are the
+   * end of the day before. The day it was posted is the day written, wherever you are: "2026-11-20T09:00:00Z" is still
+   * the 20th at four in the morning in New York.
+   */
+  function closingDay(value, posted = '', now = Date.now()) {
+    const dayIn = (v, written) => {
+      const m = String(v || '')
+        .trim()
+        .replace(/([+-]\d\d)(\d\d)$/, '$1:$2')
+        .match(/^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?\s*(?:Z|[+-]\d\d:\d\d)?)?$/);
+      const at = m && new Date(+m[1], m[2] - 1, +m[3], 12);
+      if (!at || at.getMonth() !== m[2] - 1 || at.getDate() !== +m[3]) return null;
+      const t = !written && m[4] && m[4] + m[5] !== '0000' ? new Date(m[0].replace(' ', 'T')) : null;
+      if (!t || isNaN(t)) return at;
+      return new Date(t.getFullYear(), t.getMonth(), t.getDate() - (t.getHours() < 7 ? 1 : 0), 12);
+    };
+    const day = dayIn(value);
+    if (!day) return '';
+    const from = (t, d = day) => Math.round((d - new Date(t).setHours(12, 0, 0, 0)) / 86400000);
+    if (from(now) < 0 || from(now) > 400) return '';
+    const since = dayIn(posted, true);
+    const guess = (d) => DEFAULT_CLOSES.includes(from(since, d));
+    if (since && (from(since) <= 0 || guess(day) || guess(dayIn(value, true)))) return '';
+    const two = (n) => String(n).padStart(2, '0');
+    return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+  }
+
   function makePosting(fields) {
+    const closes = closingDay(fields.closes, fields.datePosted);
     const p = {
       url: fields.url || '',
       title: field(fields.title, 200),
@@ -1243,6 +1277,7 @@
       datePosted: fields.datePosted ? String(fields.datePosted).slice(0, 40) : null,
       employmentType: fields.employmentType ? clean(fields.employmentType, 80) : null,
       confidence: fields.confidence || 0.5,
+      ...(closes ? { closes } : {}),
     };
     if (p.url) for (const id of urlJobIds(p.url)) if (!p.jobIds.includes(id)) p.jobIds.push(id);
     p.location = placeWithoutCompany(p.location, p.company);
@@ -1391,6 +1426,7 @@
       description,
       source: 'json-ld',
       datePosted: asText(o.datePosted),
+      closes: asText(o.validThrough),
       employmentType: asText(o.employmentType),
       confidence: 0.95,
     });
@@ -1577,6 +1613,7 @@
       description,
       source: 'microdata',
       datePosted: prop('datePosted'),
+      closes: prop('validThrough'),
       employmentType: prop('employmentType'),
       confidence: 0.9,
     });
@@ -4994,6 +5031,7 @@
     namedLink,
     listNames,
     // Exposed for the unit tests (and the eval's dataset builder: descriptionUrls).
+    closingDay,
     descriptionUrls,
     words,
     jobStructure,

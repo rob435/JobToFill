@@ -83,6 +83,31 @@ test('housekeeping: a fill of a box or two, or of a page on this machine, is the
   );
 });
 
+test('housekeeping: a form still open isn’t given up on before the day after it closes', () => {
+  const list = [app('a', 20, { closes: '2026-12-03' }), app('b', 20, { closes: '2026-12-01' }), app('c', 20)];
+  assert.deepEqual(
+    H.applications(list, { now: NOW }).list.map((a) => !!a.old),
+    [false, true, true],
+  );
+  assert.equal(H.applications([list[0]], { now: NOW + 2 * DAY }).old, 1);
+});
+
+test('housekeeping: the link to a test goes once it is done, or two weeks after', () => {
+  const date = (over) => ({
+    id: 'm',
+    kind: 'test',
+    at: NOW,
+    link: 'https://www.hackerrank.com/test/1',
+    set: NOW,
+    ...over,
+  });
+  const list = [app('a', 1, { stage: 'test', manual: { stage: 'test', at: NOW }, dates: [date()] })];
+  assert.equal(H.applications(list, { now: NOW + 13 * DAY }).list, list, 'nothing to write');
+  const after = H.applications(list, { now: NOW + 15 * DAY }).list;
+  assert.equal(after[0].dates[0].link, '');
+  assert.equal(H.applications(after, { now: NOW + 15 * DAY }).list, after);
+});
+
 test('housekeeping: after an update, what was there before gets its full time', () => {
   const list = [app('a', 300), app('b', 300, { filled: 1 })];
   const since = NOW - DAY;

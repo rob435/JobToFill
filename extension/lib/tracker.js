@@ -12,6 +12,10 @@
  *   takeBack(apps, { was, now })    → the log with one change undone, and all that has happened since kept
  *   real(app), weak(app)            → any sign it is a real application; a fill that was hardly one
  *   next(app, { now, closes })      → what it needs from you now: a test to do, one to send, one to chase
+ *   takeDate(app, event)            → the application with the date an email gave (event.date, when.read) put in
+ *   setDate, doneDate, dropDate, answerDate → a date set by hand, done, removed, chosen of those an email gives
+ *   dateState(app, date, now)       → what a date is now: 'due', 'past', 'done', 'ask', 'new', 'instead' or 'aside'
+ *   settleDates(app, now)           → the links of tests done and calls long over removed
  *   sentAt(app)                     → when it was sent, as far as is known (0: no sign it was)
  *   worth(message, apps, { me })    → is a message listed without its body worth reading in full?
  *   plainText(html)                 → an email's body as text, without the thread it quotes
@@ -25,7 +29,10 @@
  *
  * An application is a log entry (store.addHistory): { id, date (first filled), url, host, title, filled, profile,
  * company, role, location, jobUrl, ats, jobId, events: [{ at, kind, detail, subject, from, quote, messageId }],
- * manual: { stage, at } (set by hand), stage, reached, stageAt, notes, old: { at } (put with the old attempts: filled,
+ * manual: { stage, at } (set by hand), stage, reached, stageAt, notes, closes (the day the posting or Trackr says its
+ * form closes), dates: [{ id (the email's messageId, or "you:…"), kind: 'test'|'interview'|'offer'|'close', detail, at,
+ * ends, allDay, approx, by: 'you'|'email', quote, link, from, set (when it was said), done, ask (the dates it could be),
+ * words (how the email put it), mail (its link is in the email), uid (what its calendar file is known by) }], old: { at } (put with the old attempts: filled,
  * and no sign it was ever sent, see housekeeping.js; `again`: the id of a later entry for the same role, `into`: this
  * is the copy of an entry merged into that one), kept (taken back out of them by hand) }. Stages go filled →
  * applied → test → interview → offer; 'rejected' and 'withdrawn' end one, keeping how far it got in `reached`. An event
@@ -56,7 +63,8 @@
     offer: 'offer',
     rejected: 'rejected',
   };
-  const DAY = 24 * 3600 * 1000;
+  const HOUR = 3600 * 1000;
+  const DAY = 24 * HOUR;
   // No reply this long after applying (and nothing since) is likely a silent rejection, counted apart.
   const SILENT_DAYS = 30;
   // Where you're being cut is said only once this many applications have an outcome.
@@ -93,8 +101,12 @@
     'man arm one block square apple amazon meta oracle shell visa ford target next three via bank capital'.split(' '),
   );
   // Recruiting and assessment systems that send employers' emails for them: the employer is named in the email.
-  const SYSTEMS =
-    /(^|\.)(greenhouse\.io|greenhouse-mail\.io|lever\.co|ashbyhq\.com|myworkday\.com|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|sapsf\.(com|eu)|oraclecloud\.com|taleo\.net|jobvite\.com|workable\.com|workablemail\.com|teamtailor\.com|teamtailor-mail\.com|personio\.(de|com)|recruitee\.com|bamboohr\.com|breezy\.hr|pinpointhq\.com|beapplied\.com|eightfold\.ai|phenompeople\.com|avature\.net|tal\.net|oleeo\.com|cezanneondemand\.com|dayforcehcm\.com|ultipro\.com|ukg\.com|jazzhr\.com|rippling\.com|hibob\.com|gem\.com|goodtime\.io|hackerrank\.com|hackerrankforwork\.com|codility\.com|codesignal\.com|hirevue\.com|shl\.com|pymetrics\.(ai|com)|arcticshores\.com|cappfinity\.com|sovaassessment\.com|talogy\.com|testgorilla\.com|karat\.(com|io)|mettl\.com|harver\.com|cut-e\.com|wonderlic\.com|criteriacorp\.com|vervoe\.com|sonru\.com|modernhire\.com|tazio\.co\.uk|clevry\.com|aon\.com|amcat\.com|myamcat\.com|coderpad\.io|calendly\.com)$/i;
+  const RECRUITING =
+    /(^|\.)(greenhouse\.io|greenhouse-mail\.io|lever\.co|ashbyhq\.com|myworkday\.com|myworkdayjobs\.com|workday\.com|smartrecruiters\.com|icims\.com|successfactors\.(com|eu)|sapsf\.(com|eu)|oraclecloud\.com|taleo\.net|jobvite\.com|workable\.com|workablemail\.com|teamtailor\.com|teamtailor-mail\.com|personio\.(de|com)|recruitee\.com|bamboohr\.com|breezy\.hr|pinpointhq\.com|beapplied\.com|eightfold\.ai|phenompeople\.com|avature\.net|tal\.net|oleeo\.com|cezanneondemand\.com|dayforcehcm\.com|ultipro\.com|ukg\.com|jazzhr\.com|rippling\.com|hibob\.com|gem\.com|goodtime\.io|calendly\.com)$/i;
+  // The assessment systems among them, where a test is taken (when.js opens a link to one of these).
+  const TESTS =
+    /(^|\.)(hackerrank\.com|hackerrankforwork\.com|codility\.com|codesignal\.com|hirevue\.com|shl\.com|pymetrics\.(ai|com)|arcticshores\.com|cappfinity\.com|sovaassessment\.com|talogy\.com|testgorilla\.com|karat\.(com|io)|mettl\.com|harver\.com|cut-e\.com|wonderlic\.com|criteriacorp\.com|vervoe\.com|sonru\.com|modernhire\.com|tazio\.co\.uk|clevry\.com|aon\.com|amcat\.com|myamcat\.com|coderpad\.io)$/i;
+  const SYSTEMS = new RegExp(`${RECRUITING.source}|${TESTS.source}`, 'i');
   // Hosts that are a recruiting system's, where the employer is the first label or the path's first part.
   const ATS_SLUG = [
     [/(^|\.)greenhouse\.io$/i, (u) => u.searchParams.get('for') || part(u, 0, /^(embed|jobs)$/)],
@@ -447,7 +459,7 @@
       if (!w || !n) return a;
       const b = { ...a };
       for (const k of new Set([...Object.keys(w), ...Object.keys(n)]))
-        if (k !== 'old' && k !== 'events' && !same(w[k], n[k]) && same(a[k], n[k])) {
+        if (k !== 'old' && k !== 'events' && k !== 'dates' && !same(w[k], n[k]) && same(a[k], n[k])) {
           if (k in w) b[k] = w[k];
           else delete b[k];
         }
@@ -455,12 +467,22 @@
       const added = new Set((n.events || []).map(canon).filter((e) => !had.has(e)));
       if (added.size) b.events = (a.events || []).filter((e) => !added.has(canon(e)));
       if (!(b.events || []).length && !w.events) delete b.events;
+      if (w.dates || n.dates) putDates(b, datesBack(a.dates || [], w.dates || [], n.dates || []));
       const back = settle(b);
       if (w.old && !n.old && !a.old && (!real(back) || real(w))) back.old = w.old;
       return back;
     });
     const gone = [...before.values()].filter((a) => !left.has(a.id) && !here.has(a.id));
     return gone.length ? [...out, ...gone].sort((x, y) => (y.date || 0) - (x.date || 0)) : out;
+  }
+
+  /** An application's dates (`here`) with one change to them undone: each it touched back as it was, unless changed since. */
+  function datesBack(here, was, now) {
+    const of = (list, id) => list.find((d) => d.id === id);
+    const alike = (x, y) => canon(x || null) === canon(y || null);
+    const touched = new Set([...was, ...now].map((d) => d.id).filter((id) => !alike(of(was, id), of(now, id))));
+    const back = [...touched].filter((id) => alike(of(here, id), of(now, id)));
+    return [...here.filter((d) => !back.includes(d.id)), ...was.filter((d) => back.includes(d.id))];
   }
 
   const pageOf = (url) => (JTF.application && JTF.application.pageUrl(url)) || url;
@@ -504,6 +526,12 @@
     if (events.size) out.events = [...events.values()].sort((x, y) => y.at - x.at).slice(0, MAX_EVENTS);
     if (notes.length) out.notes = notes.join('\n');
     if (manual) out.manual = manual;
+    putDates(out, unionDates(a.dates, b.dates));
+    // The earlier of two closing dates: the posting's, or its list's. (One that had passed when it was filled again was
+    // last year's.)
+    const closes = [a, b].map((e) => str(e.closes)).filter(Boolean);
+    const open = closes.filter((day) => day >= dayKey(b.date || 0));
+    if (closes.length) out.closes = (open.length ? open : closes).sort()[0];
     if (a.kept || b.kept) out.kept = Math.max(a.kept || 0, b.kept || 0);
     if (!a.added || !b.added) delete out.added;
     if (a.old && b.old && !real(out)) out.old = { at: Math.max(a.old.at || 0, b.old.at || 0) };
@@ -561,8 +589,8 @@
   /* ----------------------------------------------- was it real, was it sent */
 
   /**
-   * Any sign that an entry is an application, not an attempt: the page or an email said it was sent, a stage or a note
-   * set by hand, news of any kind, put in from an email, or taken back out of the old attempts.
+   * Any sign that an entry is an application, not an attempt: the page or an email said it was sent, a stage, a note or
+   * a date set by hand, news of any kind, put in from an email, or taken back out of the old attempts.
    */
   function real(a) {
     return !!(
@@ -571,6 +599,7 @@
         str(a.notes) ||
         a.kept ||
         a.added ||
+        (a.dates || []).some((d) => d.by === 'you') ||
         (a.events || []).some((e) => !e.ignored) ||
         (a.stage && a.stage !== 'filled'))
     );
@@ -615,6 +644,15 @@
     };
   }
 
+  /**
+   * How a one-word name is written where it is a name: "Man"; "PwC", as the log has it; and in capitals throughout, unless
+   * it is an everyday word ("IMC invites you to a coding test", never "MAN" for Man Group).
+   */
+  function written(c, e) {
+    const own = (e.company.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => fold(w) === c && /\p{Lu}.*\p{Lu}/u.test(w));
+    return [c[0].toUpperCase() + c.slice(1), ...own, ...(COMMON.has(c) ? [] : [c.toUpperCase()])].join('|');
+  }
+
   /** How strongly a message names an employer: 3 its sender, 2 its subject, 1 its text, 0 not at all. */
   function names(p, e) {
     let best = 0;
@@ -630,9 +668,7 @@
     }
     const said = (hay) => e.forms.some((f) => has(hay, f));
     const capped = (raw) =>
-      e.caps.some((c) =>
-        new RegExp(`(^|[^\\p{L}\\p{N}])${c[0].toUpperCase()}${c.slice(1)}(?![\\p{L}\\p{N}])`, 'u').test(raw),
-      );
+      e.caps.some((c) => new RegExp(`(^|[^\\p{L}\\p{N}])(?:${written(c, e)})(?![\\p{L}\\p{N}])`, 'u').test(raw));
     if (best < 3 && (said(p.name) || capped(p.senders.map((s) => s.name).join(' ')))) best = 3;
     if (best < 2 && (said(p.subject) || capped(str(p.raw.split('\n')[0])))) best = 2;
     if (best < 1 && (said(p.text) || capped(p.raw))) best = 1;
@@ -692,6 +728,9 @@
       s = s
         .replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, ' ')
         .replace(/<blockquote\b[\s\S]*?<\/blockquote\s*>/gi, ' ')
+        // A line broken in the source ("complete the test by\n4 December") is no line of the email.
+        .replace(/[^\S\n]+/g, ' ')
+        .replace(/ ?\n\s*/g, /<pre\b|white-space:\s*pre/i.test(s) ? '\n' : ' ')
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<\/(p|div|li|tr|h[1-6]|table)\s*>/gi, '\n')
         .replace(/<[^>]+>/g, ' ');
@@ -746,7 +785,7 @@
   ];
   // An automatic or recorded interview, a test of its own: HireVue's, Sonru's, "complete a video interview".
   const RECORDED =
-    /\b(hirevue|sonru|modern ?hire|willo|spark hire|one[- ]way|pre[- ]recorded|recorded (video )?interview|on[- ]demand (video )?interview|async(hronous)? (video )?interview|digital interview|video interview platform|(complete|record|submit) (a |an |your |the )?(digital |online |recorded )?video (interview|assessment|questions))\b/i;
+    /\b(hirevue|sonru|modern ?hire|willo|spark hire|one[- ]way|pre[- ]recorded|recorded (video )?interview|on[- ]?demand (video )?interview|async(hronous)? (video )?interview|digital interview|video interview platform|(complete|record|submit) (a |an |your |the )?(digital |online |recorded )?video (interview|assessment|questions))\b/i;
   const TEST_NOUN =
     /\b((online|digital|coding|technical|numerical|verbal|logical|inductive|deductive|abstract|diagrammatic|situational judg(e)?ment|game[- ]based|psychometric|cognitive|aptitude|personality|behavioural|behavioral|reasoning|work style|job simulation|immersive|virtual)\s+(assessments?|tests?|challenges?|exercises?|questionnaires?|games?|tasks?|simulations?)|hackerrank|codility|codesignal|hirevue|shl|pymetrics|arctic shores|cappfinity|sova|talogy|watson[- ]glaser|test ?gorilla|criteria (corp|cognitive)|cut-e|amcat|mettl|harver|saville|kenexa|talent ?q|clevry|tazio|wonderlic|vervoe|karat|coderpad|assessments?|tests?|coding (challenge|exercise|task)|take[- ]home)\b/i;
   const TEST_ACTION =
@@ -758,6 +797,8 @@
     /\b(super ?day|assessment (centre|center|day)|final[- ]round interview|first[- ]round interview|phone screen|recruiter (call|screen)|hiring manager (interview|call))\b/i,
     /\b(availability|available) (for|to) (an? )?(interview|call|chat|speak)\b/i,
     /\bschedule a call with\b|\bcalendly\.com\b|\bgoodtime\.io\b/i,
+    // "Your interview for Roblox is scheduled for Tuesday", "Your interview has been moved to 10 December".
+    /\byour (?:[\w-]+ ){0,3}interview\b[^.!?\n]{0,60}(?:['’]s| is| has been| will be| will take)(?: now)? (?:confirmed|scheduled(?! to (?:close|expire))|booked|arranged|moved|rescheduled|brought forward|postponed|held|place|tomorrow|today|on (?:mon|tue|wed|thu|fri|sat|sun|\d))/i,
     /\b(speak|talk|chat) (with|to) you (about|regarding) (your application|the (role|position|opportunity))\b/i,
   ];
   // Generic progress: an interview only when no test is named ("You have progressed to the next stage").
@@ -955,6 +996,253 @@
 
   /* ----------------------------------------------------------------- stages */
 
+  /* ----------------------------------------------------------------- dates */
+
+  const DATE_KINDS = ['test', 'interview', 'offer', 'close'];
+  const MAX_DATES = 8;
+  const LINK_DAYS = 14; // how long after a date its link is kept
+  const LAPSED_DAYS = 7; // how long a test whose day has gone is still said
+  const ON_HOURS = 2; // an interview is over this long after it began, when its end wasn't given
+
+  /** A moment's day where the person is: "2026-12-04". */
+  const dayKey = (t) => {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const dayEnd = (t) => new Date(t).setHours(23, 59, 59, 999);
+  /** When a date runs out: its moment, or the end of its day. */
+  const dueAt = (d) => (d.at && d.allDay ? dayEnd(d.at) : d.at || 0);
+  /** When a date is behind you: an interview two hours after it began, one worked out ("within 5 days") with its day. */
+  function overAt(d) {
+    if (d.ask && d.ask.length) return Math.max(...d.ask.map((o) => overAt({ ...o, kind: d.kind })));
+    if (!d.at) return 0;
+    if (d.kind === 'interview' && !d.allDay) return Math.max(d.at + ON_HOURS * HOUR, d.ends || 0);
+    return d.approx ? dayEnd(d.at) : dueAt(d);
+  }
+
+  /** Can two dates (or a date and an email) be about the same thing? "Assessment" may be any test, a video isn't a coding one. */
+  const akin = (x, y) => {
+    const plain = (d) => !str(d.detail) || (d.kind === 'test' && d.detail === 'assessment') || d.kind !== 'test';
+    return x.kind === y.kind && (plain(x) || plain(y) || x.detail === y.detail);
+  };
+  /** Do two say the same day (the recruiter's "4 December", the testing system's "4 Dec, 23:59"; "within 5 days", then the day)? */
+  const sameWhen = (x, y) =>
+    [].concat(x.ask || x).some((p) =>
+      [].concat(y.ask || y).some((q) => {
+        if (!p.at || !q.at) return false;
+        if (dayKey(p.at) === dayKey(q.at)) return !!(p.allDay || q.allDay || p.approx || q.approx || p.at === q.at);
+        return !p.approx !== !q.approx && Math.abs(p.at - q.at) <= DAY;
+      }),
+    );
+  const address = (from) => ((str(from).match(/[^\s<>,"]+@[^\s<>,"]+/) || [])[0] || flat(from)).toLowerCase();
+  const sameSender = (x, y, moved) => {
+    const [p, q] = [address(x), address(y)];
+    // ("Your interview has been moved", from a colleague.)
+    return p === q || (moved && p.includes('@') && p.split('@')[1] === q.split('@')[1]);
+  };
+
+  /** Put a list of dates on an application, eight at most: those done or past go first, then the oldest. */
+  function putDates(a, dates) {
+    const latest = Math.max(0, ...dates.map((d) => d.set || 0));
+    const worth = (d) => (d.done || overAt(d) < latest ? 0 : 1);
+    const keep = new Set(
+      [...dates].sort((x, y) => worth(y) - worth(x) || (y.set || 0) - (x.set || 0)).slice(0, MAX_DATES),
+    );
+    if (dates.length) a.dates = dates.filter((d) => keep.has(d));
+    else delete a.dates;
+    return a;
+  }
+
+  /** The dates of two entries of one application: each once, done if it was on either. */
+  function unionDates(x = [], y = []) {
+    const out = new Map();
+    for (const d of [...(x || []), ...(y || [])]) {
+      const had = out.get(d.id);
+      if (!had || (!had.done && (d.done || (d.set || 0) > (had.set || 0)))) out.set(d.id, d);
+    }
+    return [...out.values()];
+  }
+
+  const without = (o, ...keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+  const changeDate = (app, id, change) =>
+    putDates(
+      { ...app },
+      ((app && app.dates) || []).flatMap((d) => (d.id === id ? change(d) : [d])),
+    );
+
+  /**
+   * The application with the date an email gave put in, once per message. Another email from the same sender about the
+   * same thing takes the earlier one's place (a reminder, an interview moved), never the other way round when they are
+   * read out of order; one that says the same day as a date already there adds what it knows (the time, the link).
+   */
+  function takeDate(app, event) {
+    const said = event && event.date;
+    const id = str(event && event.messageId);
+    const dates = (app && app.dates) || [];
+    if (!said || !id || !DATE_KINDS.includes(event.kind) || dates.some((d) => d.id === id)) return app;
+    const date = {
+      id,
+      kind: event.kind,
+      detail: str(event.detail),
+      at: said.at || 0,
+      ends: said.ends || 0,
+      allDay: !!said.allDay,
+      approx: !!said.approx,
+      by: 'email',
+      quote: flat(said.quote).slice(0, QUOTE + 2),
+      link: str(said.link),
+      from: flat(event.from).slice(0, 160),
+      set: Number(event.at) || Date.now(),
+      done: 0,
+      ...(said.words ? { words: said.words } : {}),
+      ...(said.mail ? { mail: true } : {}),
+      ...(said.ask ? { ask: said.ask } : {}),
+    };
+    const kin = dates.filter((d) => akin(d, date));
+    const twin = kin.find((d) => sameWhen(d, date));
+    if (twin) {
+      // The one that says more: a day before one worked out, a time before a day, one day before two.
+      const says = (d) => (d.ask ? 0 : d.approx ? 1 : d.allDay ? 2 : 3);
+      const when = says(date) > says(twin) ? date : twin;
+      const one = {
+        ...without(twin, 'ask', 'words'),
+        ...Object.fromEntries(['at', 'ends', 'allDay', 'approx'].map((k) => [k, when[k]])),
+        ...(when.ask ? { ask: when.ask } : {}),
+        ...(when.words ? { words: when.words } : {}),
+        quote: when.quote || twin.quote || date.quote,
+        link: twin.done ? '' : twin.link || date.link,
+        set: Math.max(twin.set || 0, twin.by === 'you' ? 0 : date.set),
+      };
+      return changeDate(app, twin.id, () => [one]);
+    }
+    const told = kin.filter((d) => d.by !== 'you' && sameSender(d.from, date.from, said.moved));
+    if (told.some((d) => (d.set || 0) > date.set)) return app;
+    // (A first interview that is over isn't what the second one moves.)
+    const gone = told.filter((d) => !d.done && !(d.kind === 'interview' && overAt(d) <= date.set));
+    if (gone.length) {
+      date.uid = gone[0].uid || gone[0].id;
+      if (!date.link && !date.mail) date.link = (gone.find((d) => d.link) || {}).link || '';
+    }
+    return putDates({ ...app }, [...dates.filter((d) => !gone.includes(d)), date]);
+  }
+
+  /**
+   * What a date is now: 'aside' (its email was put aside), 'done', 'ask' (one of several, yours to say), 'new' (an email
+   * since says another day than the one you set), 'instead' (the one you set is used), 'past' or 'due'.
+   */
+  function dateState(app, d, now = Date.now()) {
+    if (((app && app.events) || []).some((e) => e.ignored && e.messageId === d.id)) return 'aside';
+    if (d.done) return 'done';
+    const over = overAt(d) <= now;
+    if (d.by !== 'you') {
+      const yours = app.dates.filter((h) => h.by === 'you' && h.at && akin(h, d));
+      // The day you set counts over what an email said before you did; an interview's, until that interview is over.
+      const later = yours.some((h) => (h.set || 0) >= (d.set || 0) && !(h.kind === 'interview' && overAt(h) <= now));
+      if (later) return 'instead';
+      if (!over && !d.ask && yours.some((h) => !h.done && overAt(h) > now)) return 'new';
+    }
+    return over ? 'past' : d.ask ? 'ask' : 'due';
+  }
+
+  /**
+   * A date set by hand: a new one, or (`id`) another day for one there is. It keeps the link of the email's date it is
+   * used in place of: the test is the same test.
+   */
+  function setDate(app, { id = '', kind, detail = '', at, allDay = false } = {}, now = Date.now()) {
+    const dates = (app && app.dates) || [];
+    const had = dates.find((d) => d.id === id);
+    if (!DATE_KINDS.includes(kind) || !(Number(at) > 0)) return app;
+    const date = { kind, detail: str(detail) || (had && had.kind === kind ? had.detail : '') || '' };
+    const other =
+      had || dates.find((d) => d.by !== 'you' && akin(d, date) && ['due', 'ask'].includes(dateState(app, d, now)));
+    Object.assign(date, {
+      id: (had && had.id) || str(id) || `you:${now}`,
+      at: Number(at),
+      ends: 0,
+      allDay: !!allDay,
+      approx: false,
+      by: 'you',
+      quote: '',
+      link: (other && other.kind === kind && other.link) || '',
+      from: '',
+      // (After every email there is, also one a mail server's clock dates a minute from now.)
+      set: Math.max(now, ...dates.filter((d) => d.by !== 'you' && akin(d, date)).map((d) => d.set || 0)),
+      done: 0,
+      ...(other && other.mail ? { mail: true } : {}),
+      ...(other ? { uid: other.uid || other.id } : {}),
+    });
+    // (A form closes once.)
+    const rest = dates.filter((d) => d !== had && !(kind === 'close' && d.kind === 'close'));
+    const next = putDates({ ...app }, [...rest, date]);
+    delete next.old;
+    return settle(next);
+  }
+
+  /**
+   * A test done, an interview had, an offer answered (or not, after all); its link goes. `id`: the date's, or the email's
+   * that gave none ("Do the coding test"), or 'you:test' for a stage set by hand.
+   */
+  function doneDate(app, id, on = true, now = Date.now()) {
+    const dates = (app && app.dates) || [];
+    const had = dates.find((d) => d.id === id);
+    // (One that never had a date is only its being done.)
+    if (had && !on && !had.at && !had.ask) return dropDate(app, id);
+    if (had) {
+      // (An email since with another day was about the same test.)
+      const same = (d) => on && had.by === 'you' && akin(d, had) && dateState(app, d, now) === 'new';
+      const next = dates.map((d) => (d === had || same(d) ? { ...d, done: on ? now : 0, link: on ? '' : d.link } : d));
+      return settle(putDates({ ...app }, next));
+    }
+    const e = ((app && app.events) || []).find((x) => x.messageId && x.messageId === id);
+    const kind = e ? e.kind : str(id).replace(/^you:/, '');
+    if (!on || !['test', 'interview', 'offer'].includes(kind)) return app;
+    const date = { id, kind, detail: (e && e.detail) || '', at: 0, ends: 0, allDay: false, approx: false };
+    Object.assign(date, {
+      by: e ? 'email' : 'you',
+      quote: '',
+      link: '',
+      from: (e && e.from) || '',
+      set: now,
+      done: now,
+    });
+    return settle(putDates({ ...app }, [...dates, date]));
+  }
+
+  const dropDate = (app, id) => settle(changeDate(app, id, () => []));
+
+  /**
+   * Which it is, said by the person: of the days an email gives, `at`; of an email's and the one they set, the email's
+   * (`at`), or theirs (0).
+   */
+  function answerDate(app, id, at, now = Date.now()) {
+    const d = ((app && app.dates) || []).find((x) => x.id === id);
+    if (!d) return app;
+    const yours = (h) => h.by === 'you' && h.at && !h.done && akin(h, d) && h !== d;
+    if (!at)
+      return settle(
+        putDates(
+          { ...app },
+          app.dates.map((h) => (yours(h) ? { ...h, set: Math.max(now, d.set || 0) } : h)),
+        ),
+      );
+    const chosen = d.ask ? d.ask.find((o) => o.at === at) : d;
+    if (!chosen) return app;
+    const next = app.dates.filter((h) => !yours(h) || overAt(h) <= now);
+    return settle(
+      putDates(
+        { ...app },
+        next.map((x) => (x === d ? { ...without(d, 'ask', 'words'), ...chosen } : x)),
+      ),
+    );
+  }
+
+  /** An application whose links have had their day: gone once the test is done, or a fortnight after. The same when none has. */
+  function settleDates(app, now = Date.now()) {
+    const stale = (d) => d.link && (d.done || now > overAt(d) + LINK_DAYS * DAY);
+    if (!((app && app.dates) || []).some(stale)) return app;
+    return { ...app, dates: app.dates.map((d) => (stale(d) ? { ...d, link: '' } : d)) };
+  }
+
   /**
    * The stage, how far it got, and since when, from the events and a stage set by hand: an email never moves an
    * application backwards ("Thank you for applying" after an interview invitation changes nothing), a rejection ends
@@ -973,7 +1261,11 @@
       } else reached = m.stage;
       since = m.at || since;
     }
-    const events = (a.events || []).filter((e) => !e.ignored && (!m || e.at > m.at)).sort((x, y) => x.at - y.at);
+    // An interview whose date you set is an interview, whatever its email said, or if there was none.
+    const yours = (a.dates || []).filter((d) => d.by === 'you' && d.at).map((d) => ({ kind: d.kind, at: d.set || 0 }));
+    const events = [...(a.events || []), ...yours]
+      .filter((e) => !e.ignored && (!m || e.at > m.at))
+      .sort((x, y) => x.at - y.at);
     for (const e of events) {
       const t = TARGET[e.kind];
       if (t === 'rejected') {
@@ -992,7 +1284,7 @@
     return Object.assign(a, { stage: outcome || reached, reached, stageAt: since });
   }
 
-  /** The application with an email's event recorded (once per message) and its stage worked out again. */
+  /** The application with an email's event recorded (once per message), the date it gave, and its stage worked out again. */
   function advance(app, event) {
     const a = { ...app, events: [...((app && app.events) || [])] };
     if (!event || !TARGET[event.kind]) return settle(a);
@@ -1009,7 +1301,7 @@
     a.events.sort((x, y) => y.at - x.at);
     a.events = a.events.slice(0, MAX_EVENTS);
     delete a.old; // it was sent after all
-    return settle(a);
+    return settle(takeDate(a, event));
   }
 
   /** The stage set by hand (it wins over the emails before it; later ones still move it on), or cleared with null. */
@@ -1048,27 +1340,88 @@
   const NEWS_DAYS = 14; // an invitation this old was answered, or is past answering
 
   /**
-   * What an application needs from you now: { need, group, due }. `need`: 'offer', 'interview' or 'test' (one that
-   * came in the last fortnight), 'send' (never sent; `days` to its deadline where the shortlist has one), 'late' (its
-   * deadline passed first), 'chase' (no reply for SILENT_DAYS), or '' (nothing). `group` and `due` put a list in that
-   * order: what has a day to it, what was never sent, what to chase, what is waiting, what is over.
+   * What an application needs from you now: { need, group, due }. `need`: 'offer', 'interview' or 'test' (one with a
+   * date, or that came in the last fortnight), 'ask' (an email's dates to choose from), 'lapsed' (a test whose day has
+   * gone, for a week), 'send' (never sent; `days` to its deadline where there is one), 'late' (its deadline passed first),
+   * 'chase' (no reply for SILENT_DAYS), or '' (nothing). `group` and `due` put a list in that order: what has a day to
+   * it, what was never sent, what to chase, what is waiting, what is over; `due` is in days from now, by the clock.
+   * With dates of its own: `date` the one it is about, `at` its moment, `also` the others still to come, and `event` the
+   * email of one that has none.
    */
   function next(app, { now = Date.now(), closes = '' } = {}) {
     const a = settle({ ...app });
     if (a.old || OUTCOMES.includes(a.stage)) return { need: '', group: 4, due: 0 };
-    if (a.stage === 'filled') {
-      if (!closes) return { need: 'send', group: 1, due: 500 };
-      const today = new Date(now);
-      const from = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-      const days = Math.round((Date.parse(closes) - from) / DAY);
-      if (days < 0) return { need: 'late', group: 1, due: 1000, days };
-      return { need: 'send', group: days <= 7 ? 0 : 1, due: days, days };
+    if (a.stage === 'filled') return toSend(a, now, closes);
+    const live = liveDates(a, now);
+    const all = [...live, ...undated(a, now)].sort((x, y) => x.group - y.group || x.due - y.due);
+    if (all.length) {
+      const also = live.filter((x) => x !== all[0] && x.group === 0 && x.need !== 'ask').map((x) => x.date);
+      return also.length ? { ...all[0], also } : all[0];
     }
-    const order = { offer: 0, interview: 1, test: 2 };
-    if (a.stage in order && now - (a.stageAt || 0) < NEWS_DAYS * DAY)
-      return { need: a.stage, group: 0, due: order[a.stage] };
     if (silent(a, now)) return { need: 'chase', group: 2, due: 0 };
-    return { need: '', group: 3, due: 0 };
+    // Done and waiting, or gone by: the last of them says which.
+    const past = (a.dates || []).filter((d) => d.kind === a.stage && /^(?:done|past)$/.test(dateState(a, d, now)));
+    const last = past.sort((x, y) => (y.done || overAt(y)) - (x.done || overAt(x)))[0];
+    return { need: '', group: 3, due: 0, ...(last ? { date: last } : {}) };
+  }
+
+  /** An application never sent: by when to send it. A closing date set by hand wins over the shortlist's and the posting's. */
+  function toSend(a, now, said) {
+    const date = (a.dates || []).find((d) => d.kind === 'close' && d.by === 'you' && d.at);
+    const closes = date ? dayKey(date.at) : said;
+    const more = date ? { at: date.at, date } : {};
+    if (!closes) return { need: 'send', group: 1, due: 500 };
+    const days = Math.round((Date.parse(closes) - Date.parse(dayKey(now))) / DAY);
+    if (days < 0 || (date && !date.allDay && date.at < now))
+      return { need: 'late', group: 1, due: 1000, days, ...more };
+    const due = date && !date.allDay ? (date.at - now) / DAY : days;
+    return { need: 'send', group: days <= 7 ? 0 : 1, due, days, ...more };
+  }
+
+  /** What an application's dates need of you: each { need, group, due, at, date }. */
+  function liveDates(a, now) {
+    const states = new Map((a.dates || []).map((d) => [d, dateState(a, d, now)]));
+    const days = (t) => (t - now) / DAY;
+    // The one you set isn't said while an email since puts it in doubt: which it is comes first.
+    const asks = (d) => /^(?:ask|new)$/.test(states.get(d));
+    const inDoubt = (d) => d.by === 'you' && [...states.keys()].some((x) => asks(x) && akin(x, d));
+    return [...states].flatMap(([date, state]) => {
+      if (date.kind === 'close') return [];
+      if (state === 'due')
+        return inDoubt(date) ? [] : [{ need: date.kind, group: 0, due: days(dueAt(date)), at: date.at, date }];
+      if (asks(date)) {
+        const open = (date.ask || [date]).filter((o) => overAt({ ...o, kind: date.kind }) > now);
+        const yours = [...states.keys()].filter((d) => d.by === 'you' && states.get(d) === 'due' && akin(d, date));
+        const at = Math.min(...[...open, ...yours].map(dueAt));
+        return [{ need: 'ask', group: 0, due: days(at), at, date }];
+      }
+      // A test whose day has gone, unless it was plainly done (an interview followed) or has another day now.
+      const since = -days(overAt(date));
+      const moved =
+        rank(a.stage) > rank(date.kind) ||
+        a.dates.some((d) => d !== date && d.at && akin(d, date) && (d.set || 0) > (date.set || 0));
+      if (state !== 'past' || date.ask || date.kind === 'interview' || moved || since > LAPSED_DAYS) return [];
+      return [{ need: 'lapsed', group: 1, due: since, at: date.at, date }];
+    });
+  }
+
+  /**
+   * The test, interview or offer an application stands at, when its email gave no date and nothing says it was done: one
+   * that came in the last fortnight. An offer first, then an interview, then a test, after what is due tonight.
+   */
+  function undated(a, now) {
+    const due = { offer: 1, interview: 1.9, test: 3 }[a.stage];
+    if (!due || now - (a.stageAt || 0) >= NEWS_DAYS * DAY) return [];
+    const item = { need: a.stage, group: 0, due };
+    if (!(a.dates || []).length) return [item];
+    // An email is answered by its own date, or by one for the same thing that was still to come, or done, after it.
+    const until = (d) => Math.max(d.set || 0, d.done || 0, overAt(d));
+    const events = (a.events || []).filter((e) => !e.ignored && e.kind === a.stage);
+    const said = events.length ? events : [{ kind: a.stage, detail: '', at: a.stageAt || 0 }];
+    const open = said.find(
+      (e) => !a.dates.some((d) => d.kind === e.kind && (d.id === e.messageId || (akin(d, e) && until(d) >= e.at))),
+    );
+    return open ? [{ ...item, event: open }] : [];
   }
 
   /**
@@ -1201,9 +1554,20 @@
     weak,
     sentAt,
     next,
+    takeDate,
+    setDate,
+    doneDate,
+    dropDate,
+    answerDate,
+    settleDates,
+    dateState,
+    dueAt,
+    overAt,
+    dayKey,
     roleKey,
     stageWords,
     slugOf,
+    TESTS,
     fromSystem,
     worth,
     plainText,

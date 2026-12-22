@@ -5063,6 +5063,9 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
     jobId: String(ats.jobId || (p.jobIds || [])[0] || ''),
     atsCompany: ats.company || '',
   };
+  // When its form closes, as the posting or Trackr says. (None says nothing: a date known before stays.)
+  const closes = k.closes || (p.posting && p.posting.closes) || '';
+  if (closes) fill.closes = closes;
   const entry = await store.addHistory(fill, { sameTab, trail });
   const made = entry.date === entry.updatedAt;
   await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
@@ -5094,10 +5097,68 @@ const senderLine = (from) =>
     .filter(Boolean)
     .join(', ');
 
+/** The date an email gives for a test, an interview or an offer, with its link (when.js): read once it is known whose it is. */
+const dateIn = (n, app) =>
+  globalThis.JTF.when.read({
+    kind: n.kind,
+    subject: n.subject,
+    text: n.text,
+    html: n.html,
+    sentAt: n.at,
+    from: n.fromList,
+    employer: globalThis.JTF.tracker.employerOf(app),
+  });
+
+// How far back, and how many, of the emails seen before their dates were read are read again for them.
+const DATES_BACK = 14 * 24 * 3600 * 1000;
+const DATES_READ = 30;
+
+/**
+ * Once, at the first look at the inbox after reading dates came: the tests, interviews and offers of the last fortnight
+ * still going, read again for the dates their emails gave. An email deleted since is passed over; an inbox that can't
+ * be reached leaves it for the next look.
+ */
+async function readDates(config) {
+  const { tracker } = globalThis.JTF;
+  if ((await store.getTracker()).datesRead) return;
+  const since = Date.now() - DATES_BACK;
+  const dated = (a, e) => (a.dates || []).some((d) => d.id === e.messageId);
+  const emails = (await store.getHistory())
+    .filter((a) => !a.old && !tracker.OUTCOMES.includes(tracker.settle({ ...a }).stage))
+    .flatMap((a) => (a.events || []).map((e) => ({ app: a, e })))
+    .filter(({ app, e }) => /^(?:test|interview|offer)$/.test(e.kind) && !e.ignored && e.at >= since && !dated(app, e))
+    .filter(({ e }) => e.messageId)
+    .sort((x, y) => x.e.at - y.e.at)
+    .slice(-DATES_READ);
+  const found = [];
+  for (const { app, e } of emails) {
+    let full;
+    try {
+      full = await nylas.message(config, e.messageId);
+    } catch (err) {
+      if (err && err.status === 404) continue;
+      return;
+    }
+    const text = tracker.plainText(full.body || full.snippet);
+    const n = { ...e, subject: full.subject, text, html: full.body, fromList: full.from };
+    found.push({ id: app.id, event: { ...e, date: dateIn(n, app) } });
+  }
+  if (found.some(({ event }) => event.date))
+    await store.updateHistory((list) => {
+      for (const { id, event } of found) {
+        const to = tracker.keeper(list, id);
+        if (to) list[list.indexOf(to)] = tracker.settle({ ...tracker.takeDate(to, event) });
+      }
+      return list;
+    });
+  await store.setTracker({ datesRead: Date.now() });
+}
+
 /**
  * One look at the inbox (Settings › Application log › "Follow my applications in my inbox"): the messages since the
  * last look, listed without their bodies; those from a recruiting system or naming an employer applied to read in
- * full; each one sorted (tracker.classify) and put on its application (tracker.match, tracker.advance). One that is
+ * full; each one sorted (tracker.classify) and put on its application (tracker.match, tracker.advance), with the date it
+ * gives for a test, an interview or an offer (when.read). One that is
  * news but could be no application or several waits under "Unsorted" for you. Nothing is sent, moved, marked or
  * deleted, and nothing goes to the AI. → { read, looked, news, matched, unsorted, more, error }.
  */
@@ -5107,6 +5168,7 @@ async function runTracker() {
   if (!settings.trackApplications) return { off: true };
   const config = await otpReady();
   if (!config) return { error: 'Connect your inbox first (Settings › Email codes).' };
+  await readDates(config);
   const state = await store.getTracker();
   const apps = await store.getHistory();
   const now = Date.now();
@@ -5178,6 +5240,7 @@ async function runTracker() {
       fromList: full.from,
       subject: full.subject || m.subject,
       text,
+      html: full.body,
       ...what,
     });
   }
@@ -5190,7 +5253,8 @@ async function runTracker() {
     for (const n of news) {
       const hit = tracker.match({ from: n.fromList, subject: n.subject, text: n.text, at: n.at }, list);
       if (hit && hit.id && byId.has(hit.id)) {
-        const next = tracker.advance(byId.get(hit.id), { ...n, why: hit.why });
+        const app = byId.get(hit.id);
+        const next = tracker.advance(app, { ...n, why: hit.why, date: dateIn(n, app) });
         byId.set(hit.id, next);
         list[list.findIndex((a) => a.id === hit.id)] = next;
         matched++;
@@ -5243,12 +5307,42 @@ async function runTracker() {
 }
 
 /**
+ * A date of an application changed on the tracker page: set by hand ('date-set', msg.date), done or not after all
+ * ('date-done'), removed ('date-drop'), or which one it is of those an email gives ('date-answer', msg.at).
+ */
+async function editDates(msg) {
+  const { tracker } = globalThis.JTF;
+  const now = Date.now();
+  const CHANGES = {
+    'date-set': (a) => tracker.setDate(a, { ...msg.date, id: (msg.date && msg.date.id) || `you:${util.uid()}` }, now),
+    'date-done': (a) => tracker.doneDate(a, msg.dateId, msg.on !== false, now),
+    'date-drop': (a) => tracker.dropDate(a, msg.dateId),
+    'date-answer': (a) => tracker.answerDate(a, msg.dateId, Number(msg.at) || 0, now),
+  };
+  if (!Object.hasOwn(CHANGES, msg.action)) return { ok: false };
+  const undo = { was: [], now: [] };
+  await store.updateHistory((list) => {
+    const to = tracker.keeper(list, msg.id);
+    return list.map((a) => {
+      const next = a === to ? CHANGES[msg.action](a) : a;
+      if (next !== a) {
+        undo.was.push(a);
+        undo.now.push(next);
+      }
+      return next;
+    });
+  });
+  return { ok: undo.now.length > 0, undo };
+}
+
+/**
  * The tracker page's changes, made here so they never cross a look at the inbox writing the log: a stage set by hand
  * (or cleared), notes, an application removed; applications you say you sent (`ids`), old attempts restored or
  * deleted, and any of these taken back (`undo`: what the change gave back, { was, now }: tracker.takeBack); an unsorted
  * email put on an application, added as a new one, or set aside.
  */
 async function editApplications(msg) {
+  if (/^date-/.test(msg.action)) return editDates(msg);
   const { tracker } = globalThis.JTF;
   const now = Date.now();
   if (msg.action === 'put-back') {

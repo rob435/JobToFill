@@ -61,6 +61,15 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 - Codes are only filled on secure (`https://`) pages, and only from an email that comes from the site asking: the same domain, the same job portal (a Workday page and a Workday email, naming the same employer when the page names one: Acme’s code isn’t typed into another employer’s page on that portal), or an email that links back to the page. A code from anyone else is offered with a _Use it_ button instead.
 - With _Fill codes by themselves_ off, codes only go in when you fill the page. Right-click the box › _Insert verification code from email_ takes the newest code, whoever sent it.
 
+## A test’s date is wrong or missing
+
+- Open _Applications_ › _More_ on that row: it shows each date with the sentence it was read from. _Change_ puts it right, and yours is kept from then on; _Remove_ takes it off.
+- **No date.** The email said none JobToFill could be sure of (“as soon as possible”), its date is a picture or in an attachment, or it came more than 14 days before JobToFill first looked for dates. An email you put on an application yourself brings none either. Press _Set a date_.
+- **“due about…”** was worked out from words like “within 5 days”, counted from when the email was sent. The test’s own page has the exact time.
+- **The time is an hour or more out.** Times are shown in your computer’s time zone. An email that names none is taken to mean yours: check it if the employer is in another country.
+- **No _Open the test_.** The email had two links that could be it, or one on a site that is neither a known test system’s, the sender’s nor the employer’s. Open it from the email.
+- **A closing date is wrong.** It came from the posting, Trackr’s list or your shortlist. _Change_ sets your own.
+
 ## “This is a list of jobs” or “This page describes the job”
 
 There is no application form on the page: only a search, filters, or a sign-up for job alerts, which JobToFill leaves alone. Open the job, press its _Apply_ button, then press the same JobToFill button on the form. If it is wrong about the page, right-click a box › _Insert from profile_ still fills that box.

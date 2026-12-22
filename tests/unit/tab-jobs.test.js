@@ -504,3 +504,23 @@ test('the answers don’t wait for a look that takes long, and what it finds is 
   assert.equal((await looked).found.posting.title, first);
   assert.deepEqual([(await f.jobFor(1)).title, f.calls.length], [first, 1]);
 });
+
+test('a job closes when its posting says, else when Trackr does, and never on a day gone by', async () => {
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const closes = async (posting, hint) => {
+    const f = await fixture({
+      findPosting: async ({ url }) => ({
+        verdict: 'same',
+        posting: { url, company: 'Acme', title: 'Engineer', description: 'The right listing.', ...posting },
+        hint,
+      }),
+    });
+    return (await f.jobFor(1)).closes;
+  };
+  const trackr = (deadline) => ({ source: 'Trackr', company: 'Acme', programme: 'Engineer', deadline });
+  assert.equal(await closes({ closes: day(9) }, trackr(day(5))), day(9));
+  assert.equal(await closes({}, trackr(day(5))), day(5));
+  assert.equal(await closes({}, trackr(day(-300))), '', 'last year’s');
+  assert.equal(await closes({}, trackr(null)), '');
+  assert.equal(await closes({}, null), '');
+});
