@@ -7,6 +7,7 @@
  *
  *   findings(view, ctx)  → [Finding], what to put right first before what is only worth a look
  *   covered(view, ctx)   → what was checked and what wasn't, counted and in words
+ *   whose(view, posting) → the employer this application is to, or '' where nothing bears out the name read off the page
  *   create({ … })        → { look(tabId), line(tabId), handlers }, for the background
  *
  * A Finding: { id (its kind, its question and its value: another value is looked at again), level: 'first' | 'check',
@@ -121,7 +122,7 @@
   ];
   // Not a firm, whatever a page's title made of it: "Careers", "Summer Internship 2027", "London".
   const NO_FIRM =
-    /^(?:the|and|of|at|for|in|to|a|my|your|our|us|uk|usa|eu|careers?|jobs?|job board|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|graduates?|programmes?|programs?|schemes?|insight|weeks?|days?|years?|students?|early|talent|opportunit\w+|vacanc\w+|positions?|roles?|applications?|apply|forms?|online|portal|login|sign|information|details|home|page|step|software|engineer\w*|analysts?|developers?|data|scien\w+|quant\w*|trad\w+|research\w*|finance|financial|banking|investment|technology|business|management|consult\w+|university|college|school|company|group|team|recruit\w*|london|manchester|edinburgh|new|york|hong|kong|singapore|dublin|amsterdam|paris|europe|emea|limited|ltd|plc|\d+)$/;
+    /^(?:the|and|of|at|for|in|to|a|my|your|our|us|uk|usa|eu|join|global|candidate|survey|questionnaire|careers?|jobs?|job board|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|graduates?|programmes?|programs?|schemes?|insight|weeks?|days?|years?|students?|early|talent|opportunit\w+|vacanc\w+|positions?|roles?|applications?|apply|forms?|online|portal|login|sign|information|details|home|page|step|software|engineer\w*|analysts?|developers?|data|scien\w+|quant\w*|trad\w+|research\w*|finance|financial|banking|investment|technology|business|management|consult\w+|university|college|school|company|group|team|recruit\w*|london|manchester|edinburgh|new|york|hong|kong|singapore|dublin|amsterdam|paris|europe|emea|limited|ltd|plc|\d+)$/;
 
   // What is left of a longer name when it is a place: "Oxford" of Oxford Capital, "Boston" of Boston Consulting.
   const A_PLACE =
@@ -129,6 +130,67 @@
   // The end of a name people leave off that tracker.employerOf() keeps: "IMC Trading", "Point72 Asset Management".
   const TAIL =
     / (?:trading|markets|(?:asset|investment|wealth|fund) management|(?:corporate|investment) bank(?:ing)?)(?: (?:group|llc|llp|lp|ltd|limited|inc|plc|bv)\.?)?$/i;
+
+  // What a page's title can leave stuck to a name: "Marshall Wace Internship Programmes", "Acme Early Careers".
+  const BOARD =
+    /(?: (?:and|&|careers?|jobs?|recruitment|early talent|talent|campus|internships?(?: programm?e?s?)?|(?:internship|graduate|placement|student|insight|apprentice(?:ship)?)s? (?:programmes?|programs?|schemes?|roles?)))+$/i;
+  // A role or a page taken for a firm: "Private Equity Analyst Application", "Global Markets Americas Yello Enterprise",
+  // "London or Glasgow at mthree".
+  const A_ROLE =
+    /\b(?:applications?|analysts?|interns?|internships?|engineer|developer|roles?|vacanc\w+|start date|advertised|yello enterprise|talent (?:community|pool|network)|at)\b/i;
+  // Whose form it is on, not whose application it is.
+  const VENDOR =
+    /^(?:dayforce|ceridian|workday|greenhouse|lever|ashby|smart ?recruiters|icims|taleo|oracle|sap|success ?factors|workable|bamboo ?hr|pinpoint|teamtailor|eploy|oleeo|tal\.?net|phenom|avature|yello|job ?vite|paylocity|ukg|ultipro|adp|rippling|breezy|recruitee|personio|jazz ?hr|tally|typeform|survey ?monkey|google forms?|microsoft forms?|hirevue|handshake|linkedin|indeed|trackr)\b/i;
+
+  /** A company's name without what a page put round it, or '' for what is no firm's: "down", "Join Our", "2026 Survey". */
+  function firmName(company) {
+    const [first, ...rest] = flat(company).split(/ (?:[-–—|]|::?) /);
+    // "Marshall Wace - Graduate & Associate roles", "CTC Campus - External, Not Advertised".
+    const cut = rest.length && rest.every((p) => A_ROLE.test(p) || BOARD.test(` ${p}`));
+    const name = (cut ? first : flat(company)).replace(BOARD, '');
+    if (!/[\p{Lu}\p{Lo}\d]/u.test(name) || A_ROLE.test(name) || VENDOR.test(name)) return '';
+    return norm(name)
+      .split(' ')
+      .every((w) => NO_FIRM.test(w))
+      ? ''
+      : name;
+  }
+
+  const squash = (s) => norm(s).replace(/ /g, '');
+  /** What a name shortens to: "RBC" of Royal Bank of Canada, "KBRA" of Kroll Bond Rating Agency. '' for one too short. */
+  function initials(name) {
+    const letters = norm(name)
+      .split(' ')
+      .filter((w) => !/^(?:of|the|and|for)$/.test(w))
+      .map((w) => w[0]);
+    return letters.length > 2 ? letters.join('') : '';
+  }
+
+  /**
+   * Whose application this is, or '' when nothing else bears the name out. What is read off a page that says little is
+   * wrong now and then (“down”, a bank's department, the recruiting system itself), and everything said of another
+   * employer rests on it: so the page's address, its title or the posting must have the name too.
+   */
+  function whose(view, posting = '') {
+    const name = firmName(view.company);
+    if (!name) return '';
+    const said = ` ${norm(`${view.title} . ${posting}`)} `;
+    if (said.includes(` ${norm(name)} `)) return name;
+    const [, host = '', path = ''] = String(view.url || '').match(/^https?:\/\/([^/?#]+)([^?#]*)/i) || [];
+    const parts = norm(`${host} ${path}`).split(' ');
+    const address = parts.join('');
+    const words = norm(name)
+      .split(' ')
+      .filter((w) => w !== 'the');
+    const [one, two] = [words[0], words.slice(0, 2).join('')];
+    const short = initials(name);
+    const borne =
+      address.includes(squash(name)) ||
+      (words.length > 1 && two.length > 5 && address.includes(two)) ||
+      (!NO_FIRM.test(one) && (parts.includes(one) || (one.length > 3 && address.includes(one)))) ||
+      (!!short && (parts.includes(short) || said.includes(` ${short} `)));
+    return borne ? name : '';
+  }
 
   const NAMED = new Map(); // a log's employers, each worked out once: a panel that is watching asks every second
   /** An employer to look for: tracker.employerOf(), with the other names it goes by. */
@@ -156,9 +218,24 @@
   function isSame(a, b) {
     if (JTF.application.sameFirm(a.company, b.company) === true) return true;
     if (a.also.some((n) => b.also.includes(n))) return true;
-    const squash = (s) => norm(s).replace(/ /g, '');
     const [x, y] = [a, b].map((e) => [squash(e.company), e.slug, ...e.domains.map((d) => d.split('.')[0])]);
-    return x.some((n) => n && n.length > 2 && y.includes(n));
+    if (x.some((n) => n && n.length > 2 && y.includes(n))) return true;
+    // "CTC Campus" and Chicago Trading Company, "FT Partners" and Financial Technology Partners.
+    const cut = (e) => {
+      const w = norm(e.company)
+        .split(' ')
+        .filter((t) => !/^(?:of|the|and|for)$/.test(t));
+      return w.slice(1).map(
+        (_, i) =>
+          w
+            .slice(0, i + 2)
+            .map((t) => t[0])
+            .join('') + w.slice(i + 2).join(''),
+      );
+    };
+    const starts = (e) => [squash(e.company), norm(e.company).split(' ')[0]];
+    const by = (p, q) => cut(p).some((n) => n.length > 2 && starts(q).includes(n));
+    return by(a, b) || by(b, a);
   }
 
   // Wanting to work somewhere: what a sentence about another employer mustn't say on this one's form.
@@ -278,7 +355,7 @@
     }
     const wrote = letters.filter((l) => l.files.includes(name));
     if (!wrote.length || docs.has(name)) return null;
-    const theirs = wrote.map((l) => l.company && employer(l.company));
+    const theirs = wrote.map((l) => firmName(l.company)).map((name) => name && employer(name));
     return theirs.every((e) => e && !isSame(e, ours)) ? { name: theirs[0].company, how: 'written' } : null;
   }
 
@@ -366,7 +443,7 @@
 
   // Somebody else's name or number, asked for in the same words as yours.
   const ANOTHERS =
-    /\b(?:emergency|next of kin|refer\w+|referee|manager|supervisor|parents?|guardians?|mother|father|spouse|partner|colleague|recruiter|tutor|teacher|contact person)\b/i;
+    /\b(?:emergency|next of kin|refer\w+|manager|supervisor|parents?|guardians?|carer|mother|father|spouse|partner|relatives?|friend|colleague|recruiter|tutor|teacher|lecturer|professor|contact (?:person|name))\b/i;
 
   /**
    * A fact of yours put in otherwise than your profile has it (never one you typed yourself), or null. A page's own
@@ -501,7 +578,18 @@
   const echoes = (row) => !!norm(row.said) && norm(`${row.question} ${row.help}`).includes(norm(row.said));
   const complained = (row) =>
     !!row.said && !echoes(row) && !(ONLY_REQUIRED.test(row.said) && (filled(row) || row.required));
-  const lacking = (row) => row.required && !filled(row);
+  const IF_SO = /^(?:if\b|other\b.*\b(?:type|specify|state|enter|give|details)\b)/i;
+  const ONE_WAY = /\b(?:do|don t|not|no|yes|dis(?=agree))\b|\bdis(?=agree)/g;
+  const choice = (row) => `${norm(row.section)}|${norm(row.question).replace(ONE_WAY, ' ').replace(/ +/g, ' ').trim()}`;
+  /**
+   * Is a required box empty? Not the other half of a choice you have made: Thales marks both “…I agree to the recruiter
+   * being assisted by an AI-enabled tool” and “…I do not agree…” required, and only one of them can be ticked.
+   */
+  function lacking(row, rows) {
+    if (!row.required || filled(row)) return false;
+    const ticks = (r) => r !== row && r.kind === 'checkbox' && filled(r) && choice(r) === choice(row);
+    return row.kind !== 'checkbox' || !rows.some(ticks);
+  }
 
   /* ---------------------------------------------------- the AI's own doubt */
 
@@ -657,19 +745,15 @@
     rows,
     { profile, names = [], letters = [], docs = [], mine = '', posting = '', run = null } = {},
   ) {
-    const ours = view.company ? named(view.company, { url: view.url, role: view.role }) : null;
+    const firm = whose(view, posting);
+    const ours = firm ? named(firm, { url: view.url, role: view.role }) : null;
     const texts = rows
       .filter(filled)
       .flatMap((r) => (r.kind === 'file' ? r.files.map(asTitle) : written(r) ? [r.value] : []));
     const pool = texts.join('\n');
     const text = aboutYou(profile, mine);
-    const firm = (name) =>
-      name &&
-      !norm(name)
-        .split(' ')
-        .every((w) => NO_FIRM.test(w));
-    const others = (ours && pool ? [...new Set(names)] : [])
-      .filter(firm)
+    const others = (ours && pool ? [...new Set(names.map(firmName))] : [])
+      .filter(Boolean)
       .map((name) => employer(name))
       .filter((e) => JTF.tracker.namedIn(pool, e) && !isSame(e, ours) && !isYours(e, profile, text));
     const person = (profile && profile.personal) || {};
@@ -807,21 +891,27 @@
       );
 
     // Empty or turned down: one line for all of them, for the list under it has each. (A step you could leave was taken.)
-    const here = (view.rows || []).filter((r) => complained(r) || lacking(r));
+    const wanted = (view.rows || []).filter((r) => complained(r) || lacking(r, view.rows));
+    // “I want to be considered for other Job Opportunities. *”: starred or not, whether to is yours to say. And a box
+    // that hangs on another answer (“If you selected “No”, please…”, Oleeo's “other: type in your answer”) may not be wanted.
+    const optin = (r) => r.about === 'optin' && r.kind === 'checkbox' && !complained(r);
+    const hangs = (r) => IF_SO.test(flat(r.question)) && !complained(r);
+    const here = wanted.filter((r) => !optin(r) && !hangs(r));
+    // (Two boxes of one name, a phone's "Country" and an address's, are said once.)
+    const words = (list) => [...new Set(list.map((r) => quote(called(r, 48))))];
+    const three = (list) => {
+      const all = words(list);
+      return joined([...all.slice(0, 3), ...(all.length > 3 ? [`${all.length - 3} more`] : [])]);
+    };
     if (here.length) {
       const empty = here.filter((r) => !filled(r));
       const refused = here.filter(filled);
-      // (Two boxes of one name, a phone's "Country" and an address's, are said once.)
-      const words = (list) => [...new Set(list.map((r) => quote(called(r, 48))))];
-      const three = (list) => {
-        const all = words(list);
-        return joined([...all.slice(0, 3), ...(all.length > 3 ? [`${all.length - 3} more`] : [])]);
-      };
-      const said = refused.find((r) => r.said && !r.hidden && r.said !== 'marked invalid');
+      const said =
+        refused.length === 1 && !refused[0].hidden && refused[0].said !== 'marked invalid' && refused[0].said;
       const saw = [
         empty.length ? `${three(empty)} ${words(empty).length > 1 ? 'are' : 'is'} required and empty.` : '',
         refused.length
-          ? `The page turns down ${three(refused)}${said && refused.length === 1 ? `: ${quote(flat(said.said).replace(/\.$/, ''))}` : ''}.`
+          ? `The page turns down ${three(refused)}${said ? `: ${quote(flat(said).replace(/\.$/, ''))}` : ''}.`
           : '',
       ].filter(Boolean);
       add(
@@ -836,6 +926,25 @@
         },
       );
     }
+    const maybe = (list, not, should) =>
+      list.length &&
+      add(
+        'blank',
+        'check',
+        { row: list[0], step: null },
+        {
+          saw: `${three(list)} ${words(list).length > 1 ? `are marked required and aren’t ${not}` : `is marked required and isn’t ${not}`}.`,
+          should,
+          value: list.map((r) => keys.get(r)).join('|'),
+          right: 'Leave as it is',
+        },
+      );
+    maybe(wanted.filter(optin), 'ticked', 'Whether to tick is up to you.');
+    maybe(
+      wanted.filter((r) => hangs(r) && !optin(r)),
+      'answered',
+      'Answer it if it applies to you.',
+    );
     // The page's own order; the boxes still empty are last of what to put right (the list under it has them too).
     const rank = (f) => (f.level === 'first' ? (f.kind === 'blank' ? 1 : 0) : 2);
     return out.sort((a, b) => rank(a) - rank(b));
@@ -852,7 +961,7 @@
    * What was looked at: { answers, steps: [first, last] | null, said ("Checked 34 answers on steps 2 to 5."), unseen (what
    * wasn't, each a sentence) }. Private answers aren't looked into, so they aren't counted.
    */
-  function covered(view, { names = [] } = {}) {
+  function covered(view, { names = [], posting = '' } = {}) {
     const earlier = view.earlier || [];
     const looked = (rows) => (rows || []).filter((r) => filled(r) && !r.hidden).length;
     const here = looked(view.rows);
@@ -874,7 +983,7 @@
       );
     if (view.unread) unseen.push(`${view.unread > 1 ? 'Parts' : 'Part'} of this page couldn’t be read.`);
     if (view.more) unseen.push('This page has more boxes than JobToFill reads.');
-    if (!view.company && names.length)
+    if (!whose(view, posting) && names.length)
       unseen.push('JobToFill doesn’t know whose application this is, so it didn’t look for other employers’ names.');
     return {
       answers,
@@ -954,7 +1063,7 @@
       const said = all.filter(
         (f) => !fine.has(f.id) && (shown === 'last' || (f.level === 'first' && f.kind !== 'blank')),
       );
-      const seen = covered(page, { names });
+      const seen = covered(page, { names, posting });
       return {
         tabId,
         appId: view.appId,
@@ -988,6 +1097,6 @@
     return { look, line, handlers: { 'jtf:look': (msg) => look(msg.tabId) } };
   }
 
-  JTF.lastlook = { create, findings, covered };
+  JTF.lastlook = { create, findings, covered, whose };
   if (typeof module === 'object' && module.exports) module.exports = JTF.lastlook;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

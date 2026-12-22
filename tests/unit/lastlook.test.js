@@ -248,7 +248,11 @@ test('a firm it is right to name is no finding', () => {
     profile: { ...PROFILE, experience: [{ company: 'Citadel LLC', title: 'Intern', description: '' }] },
   });
   quiet('your CV says so', { mine: 'Finalist, Citadel Datathon 2026' });
-  quiet('the form is theirs, under its longer name', {}, { company: 'Citadel Securities' });
+  quiet(
+    'the form is theirs, under its longer name',
+    {},
+    { company: 'Citadel Securities', title: 'Citadel Securities' },
+  );
   quiet('the page itself names it', {}, { title: 'Citadel and IMC: joint programme' });
   quiet('the posting does', { posting: 'Our traders came from Citadel and elsewhere.' });
   quiet('no employer is known for this form', {}, { company: '' });
@@ -297,7 +301,10 @@ test('what students write of firms they use, met or studied is never wrong on it
 
 test('one employer under two names is one employer', () => {
   const text = 'I want to join PwC because of its graduate scheme and the people I met.';
-  assert.deepEqual(look([essay(WHY, text)], {}, { company: 'PricewaterhouseCoopers' }), []);
+  assert.deepEqual(
+    look([essay(WHY, text)], {}, { company: 'PricewaterhouseCoopers', title: 'Careers at PricewaterhouseCoopers' }),
+    [],
+  );
   // And by the part of its name people use.
   const short = 'I am excited to join IMC and Point72 alike, for the people and the training.';
   assert.deepEqual(
@@ -308,8 +315,62 @@ test('one employer under two names is one employer', () => {
   assert.deepEqual(look([essay(WHY, place)], { names: ['Oxford Capital', 'Boston Trading'] }), []);
   const bank = 'I am excited to join J.P. Morgan and its markets team in London this summer.';
   const ctx = { names: ['JPMorgan Chase & Co.', 'Morgan Stanley'] };
-  assert.deepEqual(look([essay(WHY, bank)], ctx, { company: 'J.P. Morgan' }), []);
-  assert.deepEqual(kinds(look([essay(WHY, bank)], ctx, { company: 'Morgan Stanley' })), ['first employer']);
+  assert.deepEqual(look([essay(WHY, bank)], ctx, { company: 'J.P. Morgan', title: 'J.P. Morgan | Apply' }), []);
+  assert.deepEqual(
+    kinds(look([essay(WHY, bank)], ctx, { company: 'Morgan Stanley', title: 'Morgan Stanley | Apply' })),
+    ['first employer'],
+  );
+});
+
+test('a name nothing else on the page bears out is nobody’s: read off real forms that say little', () => {
+  const text = 'I would be excited to join Optiver’s trading floor this summer.';
+  const at = (company, title, url) => look([essay(WHY, text)], {}, { company, title, url }).map((f) => f.should);
+  for (const [company, title, url] of [
+    ['down', 'Apply', 'https://www.balfourbeatty.com/careers/job-search/details/apply/?jobId=PD'],
+    ['Private Equity Analyst Application', 'Advantage Capital Management - Private Equity Analyst Application', ''],
+    ['Global Markets Americas Yello Enterprise', 'SMBC | Global Markets Americas Yello Enterprise', ''],
+    ['Join Our', 'Job Application for Intern at Join Our Talent Community', 'https://job-boards.greenhouse.io/axon'],
+    ['2026 Survey', 'Future Leaders Program Application - 2026 Survey', 'https://www.surveymonkey.com/r/FCSQNP8'],
+    ['Dayforce', 'Manual Application | Dayforce Jobs', 'https://jobs.dayforcehcm.com/en-US/acme/apply'],
+    ['Oliver Wyman Group', 'Applying for a job | Marsh careers', 'https://careers.marsh.com/global/en/apply'],
+  ])
+    assert.deepEqual(at(company, title, url), [], company);
+  for (const [company, title, url, name] of [
+    ['Marshall Wace Internship Programmes', 'Intern - London at Marshall Wace', '', 'Marshall Wace'],
+    ['Marshall Wace - Graduate & Associate roles', 'Quant Developer at Marshall Wace', '', 'Marshall Wace'],
+    [
+      'Octopus Energy Group',
+      'Octopus Energy Group - Investment Intern',
+      'https://jobs.lever.co/octoenergy/1/apply',
+      '',
+    ],
+    ['Royal Bank of Canada', 'Applying Job.. | Jobs at RBC', 'https://jobs.rbc.com/ca/en/apply', ''],
+  ])
+    assert.deepEqual(at(company, title, url), [`This application is to ${name || company}.`], company);
+  assert.deepEqual(at('EY', 'Apply', 'https://careers.ey.com/apply/1'), ['This application is to EY.']);
+  assert.deepEqual(at('Ordnance Survey', '', 'https://jobs.ordnancesurvey.co.uk/1'), [
+    'This application is to Ordnance Survey.',
+  ]);
+  // The posting it came from has the name, where the form has none.
+  const bare = { company: 'G-Research', title: 'Form', url: 'https://share-eu1.hsforms.com/1zMPde' };
+  assert.deepEqual(look([essay(WHY, text)], {}, bare), []);
+  assert.equal(look([essay(WHY, text)], { posting: 'G-Research is a research firm in London.' }, bare).length, 1);
+});
+
+test('a firm and the letters it goes by are one', () => {
+  for (const [ours, theirs] of [
+    ['CTC Campus - External, Not Advertised', 'Chicago Trading Company'],
+    ['FT Partners', 'Financial Technology Partners'],
+    ['RBC Capital Markets', 'Royal Bank of Canada'],
+    ['KBRA', 'Kroll Bond Rating Agency'],
+  ]) {
+    const text = `I would love to join ${theirs} because of the people I met at its open evening.`;
+    assert.deepEqual(
+      look([essay(WHY, text)], { names: [theirs] }, { company: ours, title: `Intern at ${ours}` }),
+      [],
+      ours,
+    );
+  }
 });
 
 test('an everyday word is an employer’s name only where the sentence makes it one', () => {
@@ -456,6 +517,36 @@ test('what must be answered and isn’t, and what the page turns down, in one fi
   const empty = (question, more) => row(question, '', { required: true, ...more });
   const [g] = look([empty('Country'), empty('Country'), empty('text', { label: 'text' }), empty('Select One')]);
   assert.equal(g.saw, '“Country” and “a box with no question” are required and empty.');
+});
+
+test('a choice of two ticks is made with one, and a sign-up marked required is yours to say', () => {
+  // Thales: both halves required, and only one of them can be ticked.
+  const tick = (question, value, more) => row(question, value, { kind: 'checkbox', required: true, ...more });
+  const [yes, no] = [
+    'I have read the Privacy Notice and I agree to the use of AI.',
+    'I have read the Privacy Notice and I do not agree to the use of AI.',
+  ];
+  assert.deepEqual(look([tick(yes, ''), tick(no, 'Yes', { by: 'you' })]), []);
+  assert.deepEqual(kinds(look([tick(yes, ''), tick(no, '')])), ['first blank'], 'neither ticked');
+  assert.deepEqual(kinds(look([tick(yes, 'Yes', { by: 'you' }), tick('I agree to the terms', '')])), ['first blank']);
+  const other = 'I want to be considered for other Job Opportunities.';
+  const [f] = look([tick(other, '', { about: 'optin', hidden: 'private' })]);
+  assert.equal(
+    `${f.level} ${f.saw}`,
+    'check “I want to be considered for other Job…” is marked required and isn’t ticked.',
+  );
+  assert.equal(f.should, 'Whether to tick is up to you.');
+  // Marked required by the page, and asked only of some.
+  const [g] = look([row('If you selected “No”, please give your current immigration status', '', { required: true })]);
+  assert.equal(g.level, 'check');
+  assert.match(g.saw, /^“If you selected “No”, please give your current…” is marked required and isn’t answered\.$/);
+  assert.equal(g.should, 'Answer it if it applies to you.');
+  const said = { required: true, said: 'Tell us your status.' };
+  assert.deepEqual(
+    kinds(look([row('If not, your immigration status', '', said)])),
+    ['first blank'],
+    'the page asks for it',
+  );
 });
 
 test('the AI’s own doubt, while what it doubts is still there', () => {

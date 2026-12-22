@@ -202,6 +202,30 @@ test('its list hasn’t got yours: both sides, and no button that would only gue
   await page.close();
 });
 
+test('what the site puts in after the fill, out of your CV: the wrong email is said, and yours put back', async () => {
+  const page = await h.open('last-look.html?one');
+  await fill(page);
+  const p = await panel(page);
+  await p.once((s) => /Checked/.test(s.said), 'looked');
+  await page.evaluate(() => window.parse('email', 'a.lovelace@old-school.example'));
+  const s = await p.once(about('old-school'), 'said the email is wrong');
+  const f = s.finds.find((x) => /old-school/.test(x.saw));
+  assert.equal(f.saw, 'Email says “a.lovelace@old-school.example”.');
+  assert.equal(f.should, 'Your profile says ada@example.com.');
+  assert.equal(f.at, 'About you · put there by the page');
+  assert.equal(f.buttons[0], 'Change it to ada@example.com');
+  await p.press('Change it to ada@');
+  await p.once((x) => x.done.length && !about('old-school')(x), 'changed it');
+  assert.equal(await held(page, 'email'), 'ada@example.com', 'the form’s own value');
+  // Typed by you, it is yours to say: another of your addresses, on purpose.
+  await typeInto(page, '#email', 'ada.lovelace@work.example');
+  await wait(1500);
+  assert.ok(!about('Email')(await p.see()));
+  await sent(page);
+  await p.close();
+  await page.close();
+});
+
 test('another employer typed into the essay is said within two seconds; “It’s right” holds, and Undo takes it back', async () => {
   const page = await h.open('last-look.html?one');
   await fill(page);
