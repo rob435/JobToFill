@@ -110,6 +110,76 @@ export function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** A link to another site, in a tab of its own. */
+const away = (href, textContent) => el('a', { href, target: '_blank', rel: 'noopener', textContent });
+
+/**
+ * What came of asking the AI, in `at`: the words, then where it's put right as a link with a plain name (AIError's
+ * `url`: “Add credit”), or a button (`action`: its properties).
+ */
+export const tell = (at, words, { url = '', action } = {}) =>
+  at.replaceChildren(
+    words,
+    ...(url ? [' ', away(url, globalThis.JTF.ai.linkName(url))] : []),
+    ...(action ? [' ', el('button', { type: 'button', className: 'link', ...action })] : []),
+  );
+
+/**
+ * The box for the workspace an Anthropic key is used in. Only a key for a whole organisation needs one, so it is
+ * hidden until a request has said so, or while it has something in it. `sync(provider, key)` shows or hides it → is it
+ * needed and still empty? `check()` tidies what was pasted → can it be sent? `say(words)` puts a note under it.
+ */
+export function workspaceBox({ name, value = '', onChange = () => {} }) {
+  const { ai } = globalThis.JTF;
+  const box = el('input', {
+    type: 'text',
+    name,
+    value,
+    placeholder: 'wrkspc_…',
+    autocomplete: 'off',
+    spellcheck: false,
+  });
+  const note = el('small', { id: `${name}-note`, className: 'error', attrs: { role: 'alert' } });
+  const field = el(
+    'label',
+    { className: 'field wide', id: `${name}-field`, hidden: true },
+    el('span', { textContent: 'Workspace ID' }),
+    box,
+    note,
+    el(
+      'small',
+      {},
+      'In the ID column at ',
+      away(ai.WORKSPACES_URL, ai.WORKSPACES_URL.replace(/^https:\/\//, '')),
+      '. A key made inside a workspace needs none.',
+    ),
+  );
+  let asked = '';
+  const say = (words) => note.replaceChildren(words);
+  box.addEventListener('change', () => onChange());
+  return {
+    field,
+    say,
+    focus: () => box.focus(),
+    get value() {
+      return box.value.trim();
+    },
+    async sync(provider, apiKey) {
+      const now = (asked = `${provider} ${apiKey}`);
+      const needed = provider === 'anthropic' && (await ai.needsWorkspace({ provider, apiKey }));
+      if (now !== asked) return false; // another provider or key since
+      field.hidden = provider !== 'anthropic' || !(needed || box.value.trim());
+      return needed && !box.value.trim();
+    },
+    check() {
+      box.value = ai.cleanWorkspace(box.value);
+      const trouble = ai.workspaceTrouble(box.value);
+      say(trouble);
+      return !trouble;
+    },
+  };
+}
+
 /** "1 firm", "3 firms"; "2 people" with the plural given. */
 export const plural = (n, word, many) => `${n} ${n === 1 ? word : many || `${word}s`}`;
 

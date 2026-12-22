@@ -335,6 +335,7 @@ CV_WITH_ERROR.sections[0].entries[0].bullets.push('Used VBA to build a dashboard
  * the model's first written answer is one sentence, however long the question asks for (it writes enough once the
  * form's message says how much). `letterDoubt`: the letter's fact check doubts its “I built a reconciliation tool”
  * every time. `cvError`: every tailored CV adds a figure the CV doesn't have ("8765 users"), so its checks fail.
+ * `replies`: what it says to a kind of request instead ({ cv: {…}, letter: (first, job) => ({…}) }).
  */
 export function mockAi({
   delay = 0,
@@ -343,6 +344,7 @@ export function mockAi({
   doubt = false,
   letterDoubt = false,
   cvError = false,
+  replies = {},
 } = {}) {
   const calls = [];
   const fail = { status: 0 };
@@ -376,7 +378,9 @@ export function mockAi({
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       let reply;
       const first = users[0] || '';
-      if (kind === 'analyse') {
+      if (kind === 'letter' && gate.letter) await gate.letter;
+      if (replies[kind]) reply = typeof replies[kind] === 'function' ? replies[kind](first, job) : replies[kind];
+      else if (kind === 'analyse') {
         job.company = firstLine(first, 'Company') || firstLine(first, 'Company \\(from the application page\\)');
         job.role = firstLine(first, 'Title');
         const posting = first.toLowerCase();
@@ -388,10 +392,8 @@ export function mockAi({
           requirements: [],
           isPosting: true,
         };
-      } else if (kind === 'letter') {
-        if (gate.letter) await gate.letter;
-        reply = letterFor(first, job);
-      } else if (kind === 'answers-audit' && doubt) {
+      } else if (kind === 'letter') reply = letterFor(first, job);
+      else if (kind === 'answers-audit' && doubt) {
         // The first written answer's first sentence, doubted: "check this is true: …".
         const m = /\[([^\]]+)\]\n([^\n]+)/.exec(first.split('ANSWERS:')[1] || '');
         const quote = m ? (m[2].match(/^[^.?!]+[.?!]/) || [m[2]])[0] : '';
