@@ -312,6 +312,13 @@ test('Sponsorship and the right to work are about the offices you chose, and you
   // Headlands: which of the offices it means is in the help below.
   const help =
     'If you selected a US location: Will you now, or will you in the future, require sponsorship for employment visa status to legally work for our company in the US?';
+  // Oxford Economics: one office, from a list nobody has opened, is not both of the places you prefer.
+  const oxford = [
+    ['What is your preferred office location?', 'combobox'],
+    ['Do you currently have the right to work in the UK?', 'radio', YN],
+    ['Will you now or in the future require visa sponsorship?', 'radio', YN],
+  ];
+  assert.deepEqual(form(oxford).slice(1), ['Yes', 'No']);
   const headlands = ['Location Preference', 'checkboxes', ['Amsterdam', 'Austin', 'Chicago', 'London', 'NYC']];
   assert.deepEqual(form([headlands, ['Sponsorship', 'combobox', YN, { describedby: help }]]), ['London; NYC', 'Yes']);
   // Tudor: one office is asked for, so one is chosen, and the answer is that one's.

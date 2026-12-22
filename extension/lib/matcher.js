@@ -2848,7 +2848,10 @@
         const v =
           profile && F().resolve('job.locations', profile, JTF.decide.contextOf(descs[i], results[i], { jobContext }));
         const picked = v ? JTF.decide.picks(descs[i], v) : [];
-        return picked ? picked.map((k) => descs[i].options[k].text) : v ? [v.text] : [];
+        if (picked) return picked.map((k) => descs[i].options[k].text);
+        // A list nobody has opened yet holds one office, and nothing says which of yours (Oxford Economics' "What is your
+        // preferred office location?" beside "Do you currently have the right to work in the UK?").
+        return v && !/^(select|combo|combobox)$/.test(descs[i].kind) ? [v.text] : [];
       });
 
     const context = {
