@@ -12,6 +12,11 @@
   const clean = (s, max = 200) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, max) : '');
   const list = (arr) => (Array.isArray(arr) ? unique(arr.map((s) => clean(s, 90))) : []);
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  /** The day it is where the person is ("2026-12-03"), which a deadline's own day is held against. */
+  const localDay = (ms) => {
+    const d = new Date(ms);
+    return day(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  };
   const dated = (s) => {
     const text = clean(s, 10);
     const ms = Date.parse(text);
@@ -236,7 +241,7 @@
   // plausible deadline. An implausible interval is more likely a stale card than a year-long window.
   function cardWindow(open, close, now) {
     const months = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
-    const today = day(now);
+    const today = localDay(now);
     const year = Number(today.slice(0, 4));
     function read(text, opening) {
       const m = /^(\d{1,2}) ([a-z]{3})$/i.exec(text);
@@ -376,7 +381,7 @@
   }
 
   function status(r, now = Date.now()) {
-    const today = day(now);
+    const today = localDay(now);
     if (r.closes && r.closes < today) return 'Closed';
     if (r.opens && r.opens > today) return 'Upcoming';
     if (r.conflict || r.check || r.board || (!r.closes && r.opens && now - Date.parse(r.opens) > 90 * DAY))
@@ -585,7 +590,7 @@
           reasons.push(...focus);
         }
         const state = status(r, now);
-        const due = r.closes ? Math.round((Date.parse(r.closes) - Date.parse(day(now))) / DAY) : null;
+        const due = r.closes ? Math.round((Date.parse(r.closes) - Date.parse(localDay(now))) / DAY) : null;
         if (due != null && due >= 0 && due <= 7) score += 2;
         if (r.rolling) score++;
         if ((r.opens || r.posted) && now - Date.parse(r.opens || r.posted) < 7 * DAY) score++;
@@ -749,6 +754,7 @@
     merge,
     rank,
     status,
+    localDay,
     feeds,
     load,
   };

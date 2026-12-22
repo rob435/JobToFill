@@ -455,6 +455,24 @@ test('a date or description from a different job on the same board is never used
   );
 });
 
+test('a deadline is held against the day it is where the person is', () => {
+  const zone = process.env.TZ;
+  const r = role({ closingDate: '2026-12-11' });
+  try {
+    // Eight in the evening of the 11th in Los Angeles, the 12th in London.
+    process.env.TZ = 'America/Los_Angeles';
+    const evening = Date.parse('2026-12-12T04:00:00Z');
+    assert.equal(J.status(r, evening), 'Listed', 'there is still tonight');
+    assert.equal(J.rank([r], { now: evening })[0].due, 0);
+    // Seven in the morning of the 12th in Tokyo, the 11th in London.
+    process.env.TZ = 'Asia/Tokyo';
+    assert.equal(J.status(r, Date.parse('2026-12-11T22:00:00Z')), 'Closed');
+  } finally {
+    if (zone == null) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
 test('a saved role’s deadline is found for the application of the same job, by its posting or its form', () => {
   const post = 'https://boards.greenhouse.io/acme/jobs/4412345';
   const saved = [
