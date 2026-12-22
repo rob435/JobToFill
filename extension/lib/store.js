@@ -11,7 +11,8 @@
  *                 events, manual, stage, reached, stageAt, notes, old, kept }]
  *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups, each
  *                 with what the person put on it: { savedAt, star, note } and when it was first seen closed (closedAt)
- *   tidy          housekeeping (tidyUp): { since (what was there before starts its clocks then), ranAt }
+ *   tidy          housekeeping (tidyUp): { since (what was there before starts its clocks then), ranAt, asked (when
+ *                 Applications first asked which from before `since` were sent), answered, hinted (the popup said so) }
  *   tracker       the application tracker's own state: { checkedAt (mail read up to), seen: [message id], unsorted:
  *                 [{ messageId, at, from, subject, quote, kind, detail, apps: [id], why }], lastRun }; never in a backup
  *   passwords     saved logins, your default password and payment cards, plain JSON (passwords.js); in backups
@@ -1115,18 +1116,17 @@
 
   /**
    * Log an application. A fill of one already in the log (another step, a refill, the form opened again, the posting's
-   * address and the form's: JTF.tracker.sameApplication) updates its entry with the richest of both, keeping the date
-   * it was first filled. `sameTab`: the id of the application the tab was already filling. → the entry.
+   * address and the form's: JTF.tracker.findApplication) updates its entry with the richest of both, keeping the date
+   * it was first filled. `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has
+   * been. → the entry.
    */
-  const addHistory = exclusive(async function addHistory(entry, { sameTab = '' } = {}) {
+  const addHistory = exclusive(async function addHistory(entry, { sameTab = '', trail = [] } = {}) {
     const history = await getHistory();
     const now = Date.now();
     const T = JTF.tracker;
-    const same = T
-      ? (h) => T.sameApplication(h, entry, now, { sameTab: !!sameTab && h.id === sameTab })
-      : (h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000;
-    let i = sameTab ? history.findIndex((h) => h.id === sameTab && same(h)) : -1;
-    if (i < 0) i = history.findIndex(same);
+    const i = T
+      ? T.findApplication(history, entry, now, { sameTab, trail })
+      : history.findIndex((h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000);
     if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
     else if (T) history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
     else {
@@ -1197,6 +1197,13 @@
     return record(t) ? t : { since: 0, ranAt: 0 };
   }
 
+  /** Note on it when the person was asked about the applications from before, and answered (housekeeping.js earlier). */
+  const setTidy = exclusive(async function setTidy(patch) {
+    const next = { ...(await getTidy()), ...patch };
+    await area().set({ tidy: next });
+    return next;
+  });
+
   const TIDY_EVERY = 20 * 3600000;
 
   /**
@@ -1215,7 +1222,7 @@
     const keys = local().getKeys ? await local().getKeys() : Object.keys(await local().get(null));
     const set = {};
     const history = await getHistory();
-    const apps = H.applications(history, { now, since, days: H.tidyDays(settings) });
+    const apps = H.applications(history, { now, since, days: H.tidyDays(settings), asked: tidy.asked });
     if (apps.list !== history) set.history = withinLimit(apps.list);
     if (keys.includes('tracker')) {
       const t = await getTracker();
@@ -1245,7 +1252,7 @@
     const watched = new Set((await getWatchlist()).map((w) => `watch:${w.id}`));
     const orphans = keys.filter((k) => k.startsWith('watch:') && !watched.has(k));
     if (orphans.length) await area().remove(orphans);
-    await area().set({ ...set, tidy: { since, ranAt: now } });
+    await area().set({ ...set, tidy: { ...tidy, since, ranAt: now } });
     return { old: apps.old, removed: apps.removed, merged: Object.keys(apps.moved).length, roles };
   });
 
@@ -1623,7 +1630,13 @@
     const profiles = {};
     for (const id of order) profiles[id] = JTF.fields.upgradeProfile({ ...data.profiles[id], id });
     const set = { profiles, profileOrder: order, settings: withDefaults(data.settings) };
-    if (data.history) set.history = data.history;
+    if (data.history) {
+      set.history = data.history;
+      // News the restored log hasn't got was read already: the next look at the inbox reads it again, from the oldest
+      // application still open.
+      const { tracker } = await area().get('tracker');
+      if (tracker) set.tracker = { ...tracker, checkedAt: 0, seen: [], windows: [], lastRun: null };
+    }
     if (Array.isArray(data.answers)) {
       set.answers = data.answers.filter((e) => !e.old);
       set.oldAnswers = data.answers.filter((e) => e.old);
@@ -1739,6 +1752,7 @@
     getShortlist,
     updateShortlist,
     getTidy,
+    setTidy,
     tidyUp,
     getTracker,
     setTracker,
