@@ -964,17 +964,28 @@ test('Fill this page on a contact form fills it as any form, and says that it is
     // (An "Apply now" that opens elsewhere, by a script of the page's: the form is still for writing.)
     ['contact', says('<p>Our window is open. <button type="button">Apply now</button></p>')],
     ['contact', says('<p>We take on six trainees a year.</p>')],
+    // (Its question is yours to write, though the page is about an internship.)
+    [
+      'contact',
+      (p) =>
+        p.evaluate(() => {
+          document.title = 'Summer Internship | Harrow LLP';
+          document.querySelector('h1').textContent = 'Summer Internship';
+          document.querySelector('label[for="m"]').textContent = 'How can we help you?';
+        }),
+    ],
   ]) {
     const one = await open('contact-page.html?form=team&of=wording');
     await how(one);
     assert.equal(await where(one), is, await one.$eval('main', (el) => el.innerText.slice(0, 200)));
     const done = await fillThisPage(one);
     assert.equal((await inContact(one)).n, 'Ada Lovelace');
-    assert.equal(done.jobContext, !is, 'and it is filled as what it is');
-    if (!is) {
-      assert.doesNotMatch(done.notes.join(' '), /writing to the employer/);
-      await runEnds(one, 'fill');
-    }
+    const other = /writing to the employer, not the application/.test(done.notes.join(' '));
+    assert.equal(other, !!done.apply, 'and said to be something else only where there is something else');
+    if (!is) assert.equal(done.apply, undefined);
+    else
+      assert.deepEqual([done.jobContext, done.pending], [false, 0], 'nothing asked of the AI, no application logged');
+    if (done.checking) await runEnds(one, 'fill');
     await one.close();
   }
   await page.close();
