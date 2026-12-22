@@ -237,8 +237,7 @@
       const text = U.cleanLabel(dom().textOf(n), 240);
       if (!text) return;
       const alert = n.getAttribute('role') === 'alert' || n.getAttribute('aria-live') === 'assertive';
-      if (!sure && !((alert || ERROR_CLASS.test(n.getAttribute('class') || '')) && ERROR_TEXT.test(U.normalize(text))))
-        return;
+      if (!sure && !((alert || ERROR_CLASS.test(dom().marksOf(n))) && ERROR_TEXT.test(U.normalize(text)))) return;
       w.errors.set(n, fi);
       if (!said.includes(text)) said.push(text);
     };

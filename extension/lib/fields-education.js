@@ -1091,8 +1091,11 @@
     return Object.assign(degreeVal((school || list[0]).degree), { named: SOME_COLLEGE });
   }
 
+  /** A degree or school qualification; school ones are "Other" on a list of degrees (Squarepoint's "Bachelor | … | Other"). */
   function degreeVal(text) {
-    return val(text, { kind: 'degree' });
+    const v = val(text, { kind: 'degree' });
+    if (v && JTF.matcher.degreeGroup(U.normalize(v.text)) === 'highschool') v.fallback = ['Other'];
+    return v;
   }
 
   // A role in a student society, never a job with an employer: "Treasurer" of the "UCL Economics & Finance Society".

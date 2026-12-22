@@ -348,6 +348,12 @@
     return null;
   }
 
+  /**
+   * The class names that say what an element is now. Tailwind's variants say what it would be: "group-data-[invalid]:
+   * text-red" stands on every label of a form (Squarepoint's), whose "Please select the region…" is no complaint.
+   */
+  const marksOf = (n) => (n.getAttribute('class') || '').replace(/\S*:\S*/g, '');
+
   /* ------------------------------------------------------------ visibility */
 
   function isVisible(el, opts) {
@@ -3038,6 +3044,7 @@
     isUsable,
     kindOf,
     isVisible,
+    marksOf,
     inSight,
     clippedBy,
     lurks,

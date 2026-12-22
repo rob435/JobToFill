@@ -44,3 +44,40 @@ test('typed, pasted, reformatted, re-made and refused boxes', async () => {
     'the box to check is outlined in red',
   );
 });
+
+test('lists a page hides until their box is on screen: brought into view once, and the page left where you had it', async () => {
+  const school = {
+    school: 'Hillhead High School',
+    degree: 'A-levels',
+    field: 'Mathematics',
+    gpa: 'AAB',
+    location: 'UK',
+  };
+  await h.setProfile({
+    ...PROFILE,
+    education: [PROFILE.education[0], { ...school, startDate: '2006-09', endDate: '2012-06' }],
+  });
+  const page = await h.open('hidden-lists.html');
+  await h.fill(page);
+  const state = JSON.parse(await page.$eval('#state', (el) => el.textContent));
+  assert.equal(state.location, 'San Francisco, California, United States of America');
+  assert.equal(state['school-0'], 'University of Cambridge');
+  assert.equal(state['school-1'], 'Other', 'a school the list hasn’t got');
+  assert.deepEqual([state['degree-0'], state['degree-1']], ['Bachelor', 'Other'], 'A-levels on a list of degrees');
+  assert.equal(state.region, 'AMER');
+  const opened = await page.evaluate(() => window.opened);
+  assert.deepEqual(opened, { location: 1, 'school-0': 1, 'school-1': 1 }, 'each list opened once');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(await page.evaluate(() => Math.round(scrollY)), 0);
+  // "Please select the region…" is that field's name, in a class that would colour it red were it wrong.
+  const checked = await h.bg(
+    async (id) => {
+      const { profile, settings } = await globalThis.JTF.store.getActive();
+      const [f] = await globalThis.JTFBackground.callFrames(id, 'problems', [{ profile, settings }], [0]);
+      return f.items.map((it) => it.question);
+    },
+    await h.tabId(page),
+  );
+  assert.deepEqual(checked, []);
+  await h.setProfile(PROFILE);
+});

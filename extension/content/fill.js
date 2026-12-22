@@ -448,7 +448,7 @@
   // Workday marks a field's message by its automation id ("errorMessage", "inputAlert"), not a class.
   const ERROR_ID = /error|alert|invalid/i;
   const errorNode = (n) =>
-    ERROR_CLASS.test(n.getAttribute('class') || '') || ERROR_ID.test(n.getAttribute('data-automation-id') || '');
+    ERROR_CLASS.test(dom().marksOf(n)) || ERROR_ID.test(n.getAttribute('data-automation-id') || '');
 
   /**
    * True when Constraint Validation reports a genuine mismatch: ignores patternMismatch caused by an empty
@@ -1239,6 +1239,24 @@
     return /^(loading|searching)/i.test(txt);
   }
 
+  /**
+   * Bring a box into view whose open list is hidden for want of it: Squarepoint's menus (Floating UI's `hide`) are
+   * display: none while their box is off screen, whatever they found. The page goes back to its place once the fill is
+   * over (main.js inPlace). Returns whether it did.
+   */
+  function bringOut(el) {
+    if (el.getAttribute('aria-expanded') !== 'true') return false;
+    const ids = `${el.getAttribute('aria-controls') || ''} ${el.getAttribute('aria-owns') || ''}`.trim();
+    const root = el.getRootNode();
+    const lb = ids && ids.split(/\s+/).reduce((n, id) => n || root.getElementById?.(id), null);
+    if (!lb || dom().isVisible(lb)) return false;
+    const { top, bottom } = el.getBoundingClientRect();
+    const high = el.ownerDocument.defaultView.innerHeight;
+    if (top >= 0 && bottom <= high) return false;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return true;
+  }
+
   const optionsKey = (opts) =>
     opts.length +
     '|' +
@@ -1307,6 +1325,7 @@
     let sawLoading = false;
     let empty = 0;
     let elapsed = 0;
+    let broughtOut = false;
     const answers = staleList !== undefined && isPrompt(el);
     const staleRow = answers ? currentOptions(el)[0] : null;
     try {
@@ -1334,6 +1353,12 @@
           const again = currentOptions(el);
           if (again.length && optionsKey(again) === key && !isLoading(el)) return again;
           if (Date.now() - start >= loadingCap * BUSY_PAGE) return [];
+          continue;
+        }
+
+        // Open, and still nothing to see: hidden until its box is in view? Then it has its time from there.
+        if (!opts.length && !broughtOut && elapsed >= 60 && (broughtOut = bringOut(el))) {
+          elapsed = 0;
           continue;
         }
 
