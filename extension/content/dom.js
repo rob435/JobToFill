@@ -3036,8 +3036,13 @@
         if (r && r.host && countedIn(r).length <= 1) s.aria = r.host.getAttribute('aria-label') || '';
       }
       // intl-tel-input names its button "Change country for phone number, currently selected United States (+1)":
-      // strip the current selection so the classifier sees the phone country picker label cleanly.
-      if (isItiCountryButton(el) && s.aria) s.aria = s.aria.replace(/,\s*(currently\s+)?selected\b.*$/i, '').trim();
+      // strip the current selection so the classifier sees the phone country picker label cleanly. Newer ones say only
+      // "Change country" (SMBC's), which is still the number's code, not where you live.
+      if (isItiCountryButton(el) && s.aria)
+        s.aria = s.aria
+          .replace(/,\s*(currently\s+)?selected\b.*$/i, '')
+          .trim()
+          .replace(/^change country$/i, '$& for phone number');
       // BambooHR names its button after the label and the choice ("Country United States"): the choice is no question.
       const shown = held ? cleanLabel(visibleText(el)) : '';
       if (shown && s.aria.length > shown.length && s.aria.endsWith(shown))

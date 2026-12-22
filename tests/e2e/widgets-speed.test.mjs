@@ -463,3 +463,21 @@ test('Widget speed upgrades & Contract 2 APIs (openAndRead, highlightBatch, scro
 
   await page.close();
 });
+
+test('intl-tel-input’s “Change country” (SMBC) is the number’s code, chosen once, and the number goes in once without it', async () => {
+  const page = await h.open('iti-dialog.html');
+  await h.setProfile({
+    ...TEST_PROFILE,
+    contact: { ...TEST_PROFILE.contact, phoneCountryCode: '+44', phone: '07386 526574' },
+    address: { ...TEST_PROFILE.address, country: 'United Kingdom' },
+  });
+  const r = await h.fill(page);
+  assert.equal(r.error, undefined);
+  const s = JSON.parse(await text(page, '#state'));
+  assert.equal(s.country, 'gb');
+  assert.equal(s.opened, 1, 'its list opened once');
+  assert.equal(s.took.length, 1, `the number written once, not ${s.took.join(' then ')}`);
+  assert.doesNotMatch(s.took[0], /^\+/);
+  assert.equal(s.submitted, 0);
+  await page.close();
+});
