@@ -1230,7 +1230,7 @@ test('Oracle-style country comboboxes and nickname boxes: aliases, mouse-only an
     ]);
     assert.deepEqual(await picked('country-b'), ['United Kingdom (GB)', 'United Kingdom (GB)']);
     assert.deepEqual(await picked('country-c'), ['Great Britain', 'Great Britain']);
-    assert.equal(await value(page, '#preferred-name'), 'Ada Lovelace', 'legal name, never the profile nickname');
+    assert.equal(await value(page, '#preferred-name'), 'Ada', 'legal name, never the profile nickname');
     assert.equal(await value(page, '#preferred-full'), 'Ada Lovelace');
     assert.equal(await value(page, '#legal-first'), 'Ada');
     await page.close();

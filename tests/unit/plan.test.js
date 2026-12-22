@@ -169,7 +169,7 @@ test('value resolution', () => {
   const p = sample();
   const ctx = (extra) => Object.assign({ jobContext: true, index: 0 }, extra);
   assert.equal(fields.resolve('name.full', p).text, 'Ada Lovelace');
-  assert.equal(fields.resolve('name.preferred', p).text, 'Ada Lovelace', 'full legal name by default');
+  assert.equal(fields.resolve('name.preferred', p).text, 'Ada', 'the legal first name by default');
   assert.equal(fields.resolve('phone', p, ctx()).text, '+44 20 7946 0958');
   assert.equal(fields.resolve('phone', p, ctx({ hasCountryCodeField: true })).text, '20 7946 0958');
   assert.equal(fields.resolve('location', p).text, 'London, United Kingdom');
@@ -1828,7 +1828,7 @@ test('nickname-style boxes always get the legal name, never the profile preferre
   const p = sample();
   p.personal.preferredName = 'Countess';
   const name = (question) => fields.resolve('name.preferred', p, { question: util.normalize(question) }).text;
-  assert.equal(name('Preferred name'), 'Ada Lovelace');
+  assert.equal(name('Preferred name'), 'Ada');
   assert.equal(name('Preferred full name'), 'Ada Lovelace');
   assert.equal(name('Display name'), 'Ada Lovelace');
   assert.equal(name('Preferred first name'), 'Ada');
@@ -3535,7 +3535,7 @@ test('round-up from the survey: code samples, AI disclosures, ranked lists, relo
   // The city alone where only the city is asked.
   for (const label of ['Current city', 'Which city are you based in?'])
     assert.equal(ask(p, type(label), label, { kind: 'text' }).text, 'Glasgow', label);
-  assert.equal(ask(p, 'location', 'Current location', { kind: 'text' }).text, 'Glasgow, Scotland');
+  assert.equal(ask(p, 'location', 'Current location', { kind: 'text' }).text, 'Glasgow, United Kingdom');
   // "State (If N/A, Select Other)" on a US list for someone in Scotland.
   const states = ['AL', 'AK', 'AZ', 'CA', 'NY', 'TX', 'WA', 'Other'];
   const na = 'State (If N/A, Select Other)';

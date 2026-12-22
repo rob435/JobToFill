@@ -599,9 +599,8 @@
       path: 'personal.lastName',
       get: (p, ctx) => val(ctx && ctx.sectionScope === 'billing' ? billingResolve(p, 'lastName') : p.personal.lastName),
     },
-    // Nickname-style boxes ("Preferred name", "Known as") always get the LEGAL name: the first name when the label
-    // says first / given / short / nick, otherwise the full legal name. The profile's preferredName is never filled
-    // into job forms.
+    // Nickname-style boxes ("Preferred name", "Known as") always get the LEGAL name: the first name, or the whole of it
+    // where the label says full / legal / surname. The profile's preferredName is never filled into job forms.
     'name.pronunciation': { label: 'How your name is said', get: () => null, leave: true, derived: true },
     // Yours is in the form's own name boxes, so nothing, unless the page insists (DRW stars its "Legal First Name (if
     // different from preferred name)").
@@ -621,17 +620,17 @@
       get(p, ctx) {
         const q = U.normalize((ctx && ctx.question) || '');
         // Akuna's "Do you have a preferred name, other than the name indicated above? If yes, please indicate that name
-        // below.": forms get your legal name, so nothing.
-        if (NAME_OTHER_THAN.test(q)) return null;
+        // below.": No when you go by the first name above. Another one of yours is left: forms get your legal name.
+        if (NAME_OTHER_THAN.test(q)) {
+          const own = U.normalize(p.personal.preferredName);
+          const same = !own || [p.personal.firstName, fullName(p)].map(U.normalize).includes(own);
+          return same && !U.isBlank(p.personal.firstName) ? val('No') : null;
+        }
+        // SMBC's "Preferred Name" beside First Name and Last Name, OC&C's "Known As": the name you go by, so the first.
+        // "Preferred first name and last name" wants both.
         const full =
-          /\b(full|legal|complete|whole|entire|surname|last|passport|official|nom complet|nombre completo)\b/.test(q);
-        // OC&C's "Known As": the name you go by, so your first name.
-        // Isio's "Do you have a name you would prefer to use?" too.
-        const first =
-          /\b(first|given|short|nick ?name|forename|known as|goes by|go by|would prefer|prefer to (use|be called)|prenom|vorname|nombre|nome)\b/.test(
-            q,
-          );
-        return val(first && !full ? p.personal.firstName : fullName(p));
+          /\b(full|legal|complete|whole|entire|surname|last|passport|official|display|nom complet|nom d usage|nombre completo)\b/;
+        return val(full.test(q) ? fullName(p) : p.personal.firstName);
       },
     },
     // General-form public display name ("Display name", "Screen name", "Public name"); job apps & checkouts still use
@@ -718,20 +717,29 @@
     'address.hometown': {
       label: 'Hometown',
       path: 'personal.hometown',
-      get: (p) => val(p.personal.hometown),
+      // TransMarket's "State/Province/Region" and "Country" after it (matcher's `part`): that town's, as far as it says.
+      get(p, ctx) {
+        if (!ctx?.part) return val(p.personal.hometown);
+        const town = JTF.geo.placesIn(p.personal.hometown || '').find((pl) => pl.country);
+        const [iso2] = town ? [town.country] : JTF.geo.countriesIn(p.personal.hometown || '');
+        const row = iso2 && JTF.geo.findCountry(iso2);
+        if (ctx.part === 'country') return row ? countryVal(row[2]) : null;
+        const region = town?.region && JTF.geo.findRegion(town.region, row?.[2]);
+        return region ? val(region[1]) : val(town?.region);
+      },
     },
+    // Yours, else your school's (Insight Partners, Chicago Trading Co): never the one the form's own email box gets.
     'email.alternate': {
       label: 'Alternate email',
       path: 'contact.alternateEmail',
       get(p) {
-        const email = p.contact.alternateEmail?.trim();
-        if (
-          !email ||
-          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-          email.toLowerCase() === p.contact.email?.trim().toLowerCase()
-        )
-          return null;
-        return val(email);
+        const main = String(p.contact.email || '')
+          .trim()
+          .toLowerCase();
+        const other = [p.contact.alternateEmail, p.contact.schoolEmail]
+          .map((x) => String(x || '').trim())
+          .find((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) && x.toLowerCase() !== main);
+        return other ? val(other) : null;
       },
     },
     // "Your primary college/university/school email": the one you gave for it, or your email when it is a school's
@@ -739,10 +747,12 @@
     'email.school': {
       label: 'University / school email',
       path: 'contact.schoolEmail',
-      get(p) {
-        const school = val(p.contact.schoolEmail);
-        if (school) return school;
-        return ACADEMIC_EMAIL.test(String(p.contact.email || '').trim()) ? val(p.contact.email) : null;
+      get(p, ctx) {
+        const own = String(p.contact.email || '').trim();
+        const school = String(p.contact.schoolEmail || '').trim() || (ACADEMIC_EMAIL.test(own) ? own : '');
+        // SMBC's "College Email Address (must end in .edu)": nothing when yours ends in ".ac.uk".
+        const edu = /\b(end(s|ing)? (in|with)|only) (an? )?edu\b|\bedu (address|e ?mail|domain) (only|required)\b/;
+        return edu.test(`${ctx?.question || ''} ${ctx?.help || ''}`) && !/\.edu$/i.test(school) ? null : val(school);
       },
     },
     'email.confirm': {
@@ -969,12 +979,16 @@
       label: 'Location (city, state)',
       get(p, ctx) {
         const a = addressOf(p, ctx);
-        const parts = [a.city, a.state || a.country].filter((s) => !U.isBlank(s));
+        const q = (ctx && ctx.question) || '';
+        const country = JTF.geo.findCountry(a.country);
+        // "San Francisco, CA" says where that is; "London, Greater London" says it twice and no country (Tower, Dedalus
+        // Labs, Aquatic), so elsewhere the country, unless the box asks for the state.
+        const byState = !country || /^(US|CA|AU)$/.test(country[0]) || /\b(state|province|county|region)\b/.test(q);
+        const parts = [a.city, byState ? a.state || a.country : a.country].filter((s) => !U.isBlank(s));
         if (!parts.length) return null;
         // Location autocompletes list "San Francisco, California, United States" next to
         // "San Francisco, Cebu, Philippines": spell the state and country out so the right one wins.
         const region = JTF.geo.findRegion(a.state, a.country || JTF.geo.regionCountry(a.state, a.city));
-        const country = JTF.geo.findCountry(a.country);
         const state = region ? region[1] : a.state;
         const countryName = country ? country[2] : a.country;
         const spelled = [
@@ -984,7 +998,6 @@
         ].map((list) => list.filter((s) => !U.isBlank(s)).join(', '));
         const candidates = [parts.join(', '), ...spelled].concat(a.city && parts.length > 1 ? [a.city] : []);
         // "Current city", "Which city are you based in?": the city alone.
-        const q = (ctx && ctx.question) || '';
         const cityOnly = /\bcity\b/.test(q) && !/\b(state|country|region|province|county|location|address)\b/.test(q);
         let text = cityOnly && a.city ? a.city : parts.join(', ');
         const withCountry =
@@ -1050,7 +1063,13 @@
     'links.website': {
       label: 'Website',
       path: 'links.website',
-      get: (p) => linkVal(p.links.website || p.links.portfolio),
+      // "Please share links to your most relevant technical work." (Dedalus Labs, whose help asks for GitHub first).
+      get: (p, ctx) =>
+        linkVal(
+          p.links.website ||
+            p.links.portfolio ||
+            (/\blinks?\b.*\b(work|projects?|code|repositor\w*)\b/.test(ctx?.question || '') ? p.links.github : ''),
+        ),
     },
     'links.twitter': {
       label: 'Twitter / X',

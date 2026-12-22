@@ -120,10 +120,10 @@ test('a location text box can ask for the country instead of, or alongside, the 
   assert.equal(ask(p, 'Location (City, Country)').text, 'London, United Kingdom');
   assert.equal(ask(p, 'Current city and country of residence', 'textarea').text, 'London, United Kingdom');
   assert.equal(ask(p, 'City, State and Country').text, 'London, Greater London, United Kingdom');
-  assert.equal(ask(p, 'Location').text, 'London, Greater London');
+  assert.equal(ask(p, 'Location').text, 'London, United Kingdom');
   assert.equal(ask(p, 'Current city').text, 'London');
   assert.equal(ask(p, 'Location (City, State)').text, 'London, Greater London');
-  assert.equal(ask(p, 'Location (City, Country)', 'combobox').text, 'London, Greater London');
+  assert.equal(ask(p, 'Location (City, Country)', 'combobox').text, 'London, United Kingdom');
   assert.equal(ask(p, 'Location (City, Country)', 'select', opts('London, Canada', 'London, UK')).text, 'London, UK');
   Object.assign(p.address, { city: 'Glasgow', state: 'Glasgow City' });
   assert.equal(ask(p, q).text, 'Glasgow, Scotland');

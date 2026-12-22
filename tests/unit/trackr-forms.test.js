@@ -666,7 +666,7 @@ test('Trackr’s forms: names, where you live, pay and offers', () => {
       'Do you have a preferred name, other than the name indicated above? If yes, please indicate that name below.',
       'text',
       null,
-      'left',
+      'No',
     ],
     ['Personal email address - not a university or school email', 'text', null, 'ada@example.com'],
     ['College Email Address (must end in .edu)', 'text', null, 'left'],

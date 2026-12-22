@@ -553,5 +553,94 @@ test('Every start past your studies suits a job after a return offer', () => {
   assert.equal(alone(q, 'checkboxes', starts), 'September 2027; February 2028; July 2028');
   const later = student((p) => (p.education[0].endDate = '2028-06'));
   assert.equal(alone(q, 'checkboxes', starts, {}, { p: later }), 'July 2028');
-  assert.equal(alone(q), 'left', 'which one, in a box, is yours to say');
+});
+
+test('Names: a "Name" beside a first name is the surname, the only "Name" is all of it, and a preferred one is short', () => {
+  // Roxel, an Anglo-French firm; then with a surname box of its own.
+  assert.deepEqual(form([['First name'], ['Name'], ['Email', 'email']]).slice(0, 2), ['Alex', 'Morgan']);
+  assert.deepEqual(form([['First name'], ['Last name'], ['Name']]), ['Alex', 'Morgan', 'Alex Morgan']);
+  // Leathes Prior: the site's own placeholder is wrong.
+  const only = [
+    ['Name', 'text', null, { placeholder: 'First Name', name: 'Name' }],
+    ['Email Address', 'email'],
+  ];
+  assert.equal(form(only)[0], 'Alex Morgan');
+  // SMBC, beside First Name and Last Name.
+  assert.equal(alone('Preferred Name'), 'Alex');
+  assert.equal(alone('Preferred Full Name'), 'Alex Morgan');
+  // Akuna. A name of yours that differs is yours to add: job forms get the legal one.
+  const other =
+    'Do you have a preferred name, other than the name indicated above? If yes, please indicate that name below.';
+  const called = (name) => student((p) => (p.personal.preferredName = name));
+  assert.equal(alone(other), 'No');
+  assert.equal(alone(other, 'text', null, {}, { p: called('') }), 'No');
+  assert.equal(alone(other, 'text', null, {}, { p: called('Lex') }), 'left');
+  assert.equal(alone('Do you have a preferred name different from your legal name?', 'radio', YN), 'No');
+});
+
+test('A second email box gets the other address, and one that must end in .edu only such an address', () => {
+  const school = 'alex.morgan.24@students.example.com';
+  const p = (change) => student((x) => ((x.contact.schoolEmail = school), change && change(x)));
+  const box = (question, change, extra) => alone(question, 'text', null, extra, { p: p(change) });
+  // SMBC.
+  assert.equal(box('College Email Address (must end in .edu)'), 'left');
+  assert.equal(
+    box('School email', null, { describedby: 'Only .edu addresses are accepted. Must end with .edu' }),
+    'left',
+  );
+  assert.equal(box('College Email Address'), school);
+  const edu = (x) => (x.contact.schoolEmail = 'am24@nyu.edu');
+  assert.equal(box('College Email Address (must end in .edu)', edu), 'am24@nyu.edu');
+  // Insight Partners, Chicago Trading Company.
+  assert.equal(box('Alternative Email'), school);
+  assert.equal(
+    box('Alternate Email', (x) => (x.contact.alternateEmail = 'am@example.org')),
+    'am@example.org',
+  );
+  assert.equal(
+    box('Alternate Email', (x) => (x.contact.schoolEmail = x.contact.email)),
+    'left',
+    'never the same twice',
+  );
+});
+
+test('Where you are says the country outside the US, Canada and Australia, and a hometown is not your address', () => {
+  // Tower, GP Bullhound, Dedalus Labs, Aquatic.
+  for (const q of [
+    'Where are you currently located?',
+    'Location',
+    'Where are you currently based?',
+    'Current Location',
+  ])
+    assert.equal(alone(q), 'London, United Kingdom', q);
+  assert.equal(alone('City, State'), 'London, Greater London');
+  assert.equal(alone('Which city are you based in?'), 'London');
+  const boston = student((p) => Object.assign(p.address, { city: 'Boston', state: 'MA', country: 'United States' }));
+  assert.equal(alone('Where are you currently located?', 'text', null, {}, { p: boston }), 'Boston, MA');
+  // TransMarket: the three boxes of one question.
+  const town = [
+    ['Where is your hometown?'],
+    ['State/Province/Region'],
+    ['Country', 'combobox', ['Ireland', 'United Kingdom']],
+  ];
+  assert.deepEqual(form(town), ['left', 'left', 'left']);
+  const from = (hometown) => form(town, { p: student((p) => (p.personal.hometown = hometown)) });
+  assert.deepEqual(from('Dublin, Ireland')[2], 'Ireland');
+  assert.deepEqual(from('Leeds, United Kingdom')[2], 'United Kingdom');
+  assert.notEqual(from('Leeds, United Kingdom')[1], 'Greater London');
+  // An address asked for after it is still yours.
+  assert.deepEqual(form([...town, ['City'], ['Country', 'combobox', ['Ireland', 'United Kingdom']]]).slice(3), [
+    'London',
+    'United Kingdom',
+  ]);
+});
+
+test('Links to your work are your GitHub where you have no website', () => {
+  const p = student(
+    (x) => (x.links = { ...x.links, github: 'https://github.com/alexmorgan', website: '', portfolio: '' }),
+  );
+  const box = (q) => alone(q, 'url', null, {}, { p });
+  assert.equal(box('Please share links to your most relevant technical work.'), 'https://github.com/alexmorgan'); // Dedalus
+  assert.equal(box('Link to your best project'), 'https://github.com/alexmorgan');
+  assert.equal(box('Website'), 'left');
 });

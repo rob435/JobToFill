@@ -1979,6 +1979,24 @@
       if (r?.type === 'consent') r.type = consentTo(descs[i]);
     });
 
+    // "Name" beside another name box is the rest of it: the surname right after Roxel's "First name" ("Nom"), and all of it
+    // for Leathes Prior's only box, which says "First Name" inside.
+    results.forEach((r, i) => {
+      if (!/^name\.(full|first)$/.test(r?.type) || r.part || norm(questionText(descs[i])) !== 'name') return;
+      const mine = results.filter((x, k) => x && k !== i && descs[k].formIndex === descs[i].formIndex);
+      if (mine.some((x) => x.type === 'name.last' || (x.type === 'name.full' && r.type === 'name.full'))) return;
+      const first = results[i - 1]?.type === 'name.first' && scopes[i - 1] === scopes[i];
+      if (r.type === 'name.first') r.type = mine.some((x) => x.type === 'name.first') ? r.type : 'name.full';
+      else if (first) r.type = 'name.last';
+    });
+
+    // "Where is your hometown?" then "State/Province/Region" and "Country" (TransMarket): the town's, not your address's.
+    results.forEach((r, i) => {
+      if (r?.type !== 'address.hometown' || r.part) return;
+      for (let k = i + 1; k < i + 3 && /^address\.(state|country)$/.test(results[k]?.type); k++)
+        results[k] = { ...results[k], type: 'address.hometown', part: results[k].type.slice(8), index: 0 };
+    });
+
     // "Title" just before the name boxes is Mr / Ms, not a job title.
     results.forEach((r, i) => {
       if (!r || r.type !== 'exp.title' || norm(questionText(descs[i])) !== 'title') return;

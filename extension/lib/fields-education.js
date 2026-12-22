@@ -1472,7 +1472,9 @@
       !U.isBlank(p.personal && p.personal.nationality)
     )
       return true;
+    // Another name you go by, for a box that asks for one; an address the box won't take (SMBC's ".edu").
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
+    if (type === 'email.school') return !U.isBlank(p.contact && p.contact.schoolEmail);
     // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
     if (type === 'job.referrer' && /^(if\b|referred by\b|who referred you\b)/.test(q) && P.referred(p) === false)
       return true;
@@ -1534,9 +1536,12 @@
 
   /**
    * Why a box leftEmpty() leaves is yours, where there is something particular to say (background.js LEFT_WHY puts the
-   * code into words): 'places' for a job in countries your answer differs between. '' for the usual reasons.
+   * code into words): 'places' for a job in countries your answer differs between, 'edu' for an address that must end
+   * so, 'legal' for another name you go by. '' for the usual reasons.
    */
   function leftWhy(type, p, ctx) {
+    if (type === 'email.school') return 'edu';
+    if (type === 'name.preferred') return 'legal';
     return /^job\.(authorized|sponsorship)$/.test(type) && P.placesDiffer(p, ctx || {}) ? 'places' : '';
   }
 
