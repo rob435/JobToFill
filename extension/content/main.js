@@ -49,6 +49,8 @@
     // field -> what a fill of the rules left in it, read once the fill had settled: a field holding anything else
     // since was changed by someone else (the person, with clicks that fire no trusted event on the field itself).
     leftBy: new WeakMap(),
+    // field -> what you had put in it from the panel (writeOne): yours, whoever typed it.
+    yours: new WeakMap(),
     undoneAt: 0,
   };
 
@@ -997,6 +999,7 @@
       remember(history);
       if (state.leave) state.leave();
       state.leave = null;
+      sheet.filled(payload);
       attachEditTracker();
       keeper.watch(did.uploaded);
     }
@@ -1696,7 +1699,7 @@
         const started = Date.now();
         const same = lookedFor(field, v);
         const overwrite = !!(
-          settings.overwrite ||
+          (settings.overwrite && !state.yours.has(field.el)) ||
           payload.force ||
           (replace && replace.has(r.type)) ||
           (field.kind === 'file' && givesWay(field.el, r.type, payload))
@@ -3725,6 +3728,87 @@
 
   /* ------------------------------------------------- sign-in and sign-up */
 
+  // The form as it stands (content/sheet.js), for the panel, the last look and the copy of what you sent.
+
+  /** Who put in what a field holds: 'you', 'ai', 'rules', or '' (the site, the browser, or before the first fill). */
+  function putInBy(field) {
+    if (field.kind === 'file') {
+      const names = shownFiles(field);
+      return names.some((n) => yourFiles.has(n)) ? 'you' : state.attached.has(field.el) ? 'rules' : '';
+    }
+    const now = JTF.fill.currentValue(field);
+    if (state.yours.get(field.el) === now) return 'you';
+    if (putInByUs(field)) return state.aiFilled.has(field.el) ? 'ai' : 'rules';
+    const ours = state.leftBy.has(field.el) || state.aiFilled.has(field.el);
+    return ours || membersOf(field).some(typedByYou) ? 'you' : '';
+  }
+
+  /** The names of the files an upload shows: its own, else those its box lists once the page has taken them. */
+  function shownFiles(field) {
+    const own = Array.from(field.el.files || [], (f) => f.name);
+    if (own.length) return own;
+    const text = uploadBox(field.el).textContent || '';
+    const known = Object.values(state.attached.get(field.el) || {}).filter((n) => shows(text, { name: n }));
+    const listed = text.match(/[^\s/\\][^/\\\n]{0,80}?\.(?:pdf|docx?|rtf|odt|txt|pages)\b/i);
+    return known.length ? known : listed && FILE_NAME.test(text) ? [listed[0].trim()] : [];
+  }
+
+  /**
+   * Put one answer in its box because you pressed a button for it in the panel (“Use this”, “Change it to University
+   * College London”), over what is there, and read back. From then on it is yours: no fill, fix or AI answer writes over
+   * it, and Undo still gives back what the box held at first.
+   */
+  async function writeOne(field, v) {
+    const history = [];
+    const { el } = field;
+    state.filling = true;
+    try {
+      const res = await JTF.fill.apply(field, v, { overwrite: true, comboboxes: true, history });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      if (res.status !== 'filled' || !JTF.fill.hasValue(field)) return false;
+      for (const map of [state.aiFilled, state.leftBy, state.filledValues, answered]) map.delete(el);
+      state.yours.set(el, JTF.fill.currentValue(field));
+      state.outcomes.set(el, { type: null, label: '', ...state.outcomes.get(el), state: 'kept' });
+      keepIn([keepsake(field, v, null)]);
+      applyHighlights([res.target || el], false, state.settings || {});
+      return true;
+    } finally {
+      state.filling = false;
+      remember(history);
+    }
+  }
+
+  const sheet = JTF.sheet.create({
+    run: RUN,
+    scan: (payload) => accountScan(payload),
+    busy: () => state.filling,
+    step: (scanned, payload) => JTF.flow.stepState(scanned, { applicationHosts: payload.applicationHosts }),
+    place: jobLocation,
+    value: fieldValue,
+    label: labelFor,
+    said: complaintOf,
+    mine: putInBy,
+    why: (field, r, def) =>
+      field.kind === 'file'
+        ? ''
+        : (state.outcomes.get(field.el) || {}).state === 'nomatch'
+          ? 'nomatch'
+          : whyLeft((r && r.type) || '', def),
+    files: shownFiles,
+    secret: (field, question) =>
+      field.kind !== 'file' && isSensitiveControl(field.el)
+        ? 'secret'
+        : LEARN_SENSITIVE_CUSTOM_Q.test(question) || (field.kind !== 'textarea' && LEARN_SENSITIVE_Q.test(question))
+          ? 'private'
+          : '',
+    captcha: (el) => JTF.flow.inCaptcha(el),
+    outcome: (el) => (state.outcomes.has(el) ? state.outcomes.get(el).state : ''),
+    watcher: () => createStructuralWatcher([]),
+    write: writeOne,
+    yours: () => place && (place.yours = true),
+    send,
+  });
+
   // The background drives signing in, creating accounts and moving through an application's steps (and checks
   // every step); these read the page and click its own controls. Every click goes through JTF.flow (click() on
   // sign-in and sign-up pages, advance() for a step's "Next", addEntries() for a section's "Add" and the "Update" of
@@ -3779,6 +3863,7 @@
       ),
     advance: serial(async (label, payload) => {
       keeper.rest();
+      sheet.leaving('next');
       const res = await JTF.flow.advance(accountScan(payload), label, {
         applicationHosts: payload && payload.applicationHosts,
         stale: payload && payload.stale,
@@ -3822,6 +3907,11 @@
     /** Where the job is, as a fill reads it from this page (for the detection benchmark's reading of a saved page). */
     jobLocation: () => ({ jobLocation: jobLocation(null) }),
     inspect,
+    // The form as it stands (content/sheet.js): read without waiting for a turn, written in one.
+    sheet: sheet.read,
+    sheetGo: sheet.go,
+    sheetFollow: sheet.follow,
+    sheetSet: serial(sheet.set),
     jumpNextRequired: serial(jumpNextRequired),
     toast,
     fillActive: serial(fillActive),
@@ -3857,6 +3947,7 @@
         state.pending.clear();
         state.leftBy = new WeakMap();
         state.aiFilled = new WeakMap();
+        state.yours = new WeakMap();
         answered = new WeakMap();
         state.undoneAt = Date.now();
         state.userEdits.clear();

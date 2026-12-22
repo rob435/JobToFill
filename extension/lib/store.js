@@ -321,7 +321,13 @@
     const nextOrder = order.filter((x) => x !== id);
     if (settings.activeProfileId === id) settings.activeProfileId = nextOrder[0];
     await area().set({ profiles, profileOrder: nextOrder, settings });
-    await area().remove([...DOC_TYPES.map((w) => docKey(id, w)), kitKey(id), `shortlist:${id}`, `jobInterests:${id}`]);
+    await area().remove([
+      ...DOC_TYPES.map((w) => docKey(id, w)),
+      kitKey(id),
+      `shortlist:${id}`,
+      `jobInterests:${id}`,
+      `tonight:${id}`,
+    ]);
   });
 
   async function setActive(id) {
@@ -932,10 +938,25 @@
 
   const removeQuickStatus = (tabId) => editQuickStatus((all) => delete all[tabId]);
 
+  /** What is on every profile's list for tonight (lib/night-run.js), whoever's it is. */
+  async function getTonight() {
+    const { profileOrder: ids } = await area().get('profileOrder');
+    const got = (ids || []).length ? await area().get(ids.map((id) => `tonight:${id}`)) : {};
+    return Object.values(got).flatMap((t) => (t && Array.isArray(t.items) ? t.items : []));
+  }
+
   /** Quick apply's letters (flagged `quick`) that no result and no application still at work needs. */
   const sweepQuickLetters = exclusive(async function sweepQuickLetters() {
-    const [letters, results, statuses] = await Promise.all([getLetters(), getQuickResults(), getQuickStatuses()]);
-    const needed = new Set([...results, ...statuses].map((x) => x.letterId).filter(Boolean));
+    const [letters, results, statuses, history, tonight] = await Promise.all([
+      getLetters(),
+      getQuickResults(),
+      getQuickStatuses(),
+      getHistory(),
+      getTonight(),
+    ]);
+    // Nor one that was sent (its application's copy names it), nor one written ahead for Tonight.
+    const sent = history.map((a) => a.copy).filter((c) => c && c.sentAt);
+    const needed = new Set([...results, ...statuses, ...sent, ...tonight].map((x) => x.letterId).filter(Boolean));
     const keep = letters.filter((l) => !l.quick || needed.has(l.id));
     if (keep.length !== letters.length) await area().set({ letters: keep });
   });
@@ -1707,6 +1728,7 @@
     setQuickStatus,
     patchQuickStatus,
     removeQuickStatus,
+    getTonight,
     sweepQuickLetters,
     forgetQuickResults,
     clearQuickApply,

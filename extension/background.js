@@ -39,6 +39,8 @@ if (typeof importScripts === 'function') {
     'lib/doctext.js',
     'lib/otp.js',
     'lib/nylas.js',
+    'lib/when.js',
+    'lib/ics.js',
     'lib/tracker.js',
     'lib/tab-jobs.js',
     'lib/desk.js',
@@ -47,6 +49,13 @@ if (typeof importScripts === 'function') {
     'lib/jobs.js',
     'lib/applied.js',
     'lib/applied-tabs.js',
+    'lib/sheets.js',
+    'lib/lastlook.js',
+    'lib/rework.js',
+    'lib/record.js',
+    'lib/form-address.js',
+    'lib/night.js',
+    'lib/night-run.js',
   );
 }
 
@@ -93,6 +102,7 @@ const CONTENT_FILES = [
   'content/snapshot.js',
   'content/account.js',
   'content/keep.js',
+  'content/sheet.js',
   'content/main.js',
 ];
 
@@ -1751,6 +1761,46 @@ const { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob } = glo
 });
 // Which tab holds which application of the log, until its page says it was sent (lib/applied.js).
 const appliedTabs = globalThis.JTF.appliedTabs.create({ api, store, execute, area: () => sessionArea(), siteOf });
+
+// The form as it stands, for the panel and what is built on it (lib/sheets.js, read by content/sheet.js).
+const sheets = globalThis.JTF.sheets.create({
+  api,
+  store,
+  callFrames,
+  readTrail,
+  appliedTabs,
+  area: () => sessionArea(),
+  hosts: (url) => initialApplicationHosts(url),
+  jobOf: knownTabJob,
+  why: (code) => LEFT_WHY[code],
+});
+
+// The last look before you send (lib/lastlook.js).
+const lastLook = globalThis.JTF.lastlook.create({ store, sheets });
+
+// One written answer said differently (lib/rework.js).
+const reworks = globalThis.JTF.rework.create({
+  api,
+  store,
+  sheets,
+  jobFor,
+  cvTextFor: (...args) => cvTextFor(...args),
+  aiConsent,
+  humanApplication,
+});
+
+// A copy of what you sent (lib/record.js).
+const records = globalThis.JTF.record.create({ api, store, sheets, knownTabJob, area: () => sessionArea() });
+sheets.onLeft(records.left);
+
+// Tonight's list, worked a tab at a time (lib/night-run.js).
+const night = globalThis.JTF.nightRun.create({
+  api,
+  store,
+  lastLook,
+  quickStart: (...args) => quickStart(...args),
+  autopilot: (...args) => autopilot(...args),
+});
 
 function waitForTab(tabId, timeout) {
   return new Promise((resolve) => {
@@ -4936,6 +4986,11 @@ const HANDLERS = {
   'jtf:pagemap': (msg) => pageMapTab(msg.tabId, { values: msg.values, maxChars: msg.maxChars }),
   'jtf:pagemap-marks': (msg) => pageMapMarks(msg.tabId, !!msg.on, { values: msg.values, maxChars: msg.maxChars }),
   'jtf:pagemap-reveal': (msg) => pageMapReveal(msg.tabId, msg.frameId, msg.ref),
+  ...sheets.handlers,
+  ...lastLook.handlers,
+  ...reworks.handlers,
+  ...records.handlers,
+  ...night.handlers,
   'jtf:job-context': (msg) => jobContext(msg.tabId),
   'jtf:find-job': (msg) => findJob(msg.tabId, { pasted: msg.pasted, again: msg.again }),
   'jtf:attach': (msg) => attachLetter(msg.tabId, msg.letterId, msg.confirmedUrl),
@@ -5013,7 +5068,11 @@ const HANDLERS = {
   // The page of an application in the log: the person pressed what sends it, the page says it went, a frame of it
   // loaded again (lib/applied-tabs.js).
   'jtf:sent-press': (msg, sender) => appliedTabs.pressed(msg, sender),
-  'jtf:sent-seen': (msg, sender) => appliedTabs.seen(msg, sender),
+  'jtf:sent-seen': async (msg, sender) => {
+    const r = await appliedTabs.seen(msg, sender);
+    if (r.ok) await records.sent({ tabId: sender.tab.id, appId: r.id }).catch(() => {});
+    return r;
+  },
   'jtf:sent-frame': async (msg, sender) => {
     await appliedTabs.watch(sender.tab.id);
     return { ok: true };
@@ -5048,7 +5107,7 @@ const ACTION_TYPES = {
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
   'jtf:sent-press', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
-  'jtf:emptied', 'jtf:card-action',
+  'jtf:emptied', 'jtf:card-action', 'jtf:sheet-left',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);
@@ -5247,6 +5306,10 @@ globalThis.JTFBackground = {
   checkApplications,
   editApplications,
   appliedTabs,
+  sheets,
+  lastLook,
+  records,
+  night,
   tidyUp,
   handlers: HANDLERS,
 };
