@@ -114,9 +114,13 @@
     // Nor is what you are asked to agree to lost: "…or calling on 0345… I have read and understood".
     const ack = (t) => /^I (have )?(read|reviewed|understood|understand|confirm|agree|accept|acknowledge)\b/.test(t);
     const end = sentences[sentences.length - 1];
+    // What you'd consent to comes first, how to take it back last (Da Vinci's "I consent to Da Vinci retaining my personal
+    // data… I understand that I can withdraw my consent at any time.").
+    const agrees = /^I (hereby )?(consent|agree|give|authori[sz]e|allow)\b/.test(s);
     const ask =
-      (ack(end) && end) ||
+      (ack(end) && !agrees && end) ||
       sentences.filter((t) => /\?$/.test(t)).pop() ||
+      (agrees && sentences[0]) ||
       sentences.filter(ack).pop() ||
       sentences.filter(please).pop();
     // A long ask is kept too, with less of what leads to it, or none.

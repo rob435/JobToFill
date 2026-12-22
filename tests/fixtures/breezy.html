@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- Breezy's application form (T. Capital Partners, Tidal Partners, VetsEZ), its markup as the site writes it: "Work
+     History" and "Education" share one box, each a header, a list and an "+ Add …" one after another, and the upload's
+     own input is hidden, "Upload Resume" being a button elsewhere. AngularJS's part is played by the script below. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Investment Analyst Intern - T. Capital Partners</title>
+<style>
+  body { font: 14px sans-serif; } .ng-hide { display: none !important; } ul { list-style: none; padding: 0; }
+  form { width: 700px; margin: 0 auto; } input:not([type=file]), textarea { width: 660px; height: 34px; border: 0; }
+  .form-divider { height: 1px; background: #ddd; } .file-input-container { height: 0; }
+</style></head>
+<body>
+<h1>Investment Analyst Intern</h1>
+<form name="form" class="apply-form">
+<div class="apply-options"><ul><li><a class="button upload-resume" href=""><span class="polygot">Upload Resume</span><span class="required">*</span></a></li></ul></div>
+<div class="section-header"><input id="resume_required" type="hidden" value="required"><div class="file-input-container type"><input id="main-attachment" name="cResume" style="display:none;" type="file" required accept=".pdf, .doc, .docx, .txt, .rtd, .pages" class="attachment"><div class="error-container ng-hide"><span class="error polygot">A resume is required</span></div><div class="form-divider"></div></div></div>
+<p id="file-name"></p>
+<div class="section"><div class="section-header"><h2 class="polygot">Personal Details</h2></div><h3><span class="polygot">Full Name</span><span class="required" title="Required">*</span></h3><input class="polygot" required placeholder="Full Name" type="text" name="cName"><div class="error-container ng-hide"><span class="error polygot">A full name is required</span></div><div class="form-divider"></div><h3><span class="polygot">Email Address</span><span class="required" title="Required">*</span></h3><input class="email-address polygot" required placeholder="Email Address" type="email" name="cEmail"><div class="error-container ng-hide"><span class="error polygot">An email is required</span></div><div class="form-divider"></div><h3><span class="polygot">Phone Number</span><span class="required" title="Required">*</span></h3><input class="phone-number polygot" required placeholder="Phone Number" type="text" name="cPhoneNumber"><div class="form-divider"></div><div class="desired-salary"><h3><span class="polygot">Desired Salary</span></h3><span class="ng-scope">US Dollar ($)</span><input class="salary-number polygot" placeholder="Desired Salary" type="text" name="cSalary"><select name="" class="salary-details"><option value="hourly">Hourly</option><option value="yearly">Yearly</option></select><div class="form-divider"></div></div></div>
+<div class="section"><div class="section"><div class="section-header"><h2 class="polygot">Experience</h2></div><input id="work_required" type="hidden" value="optional"><div class="section-header"><h3><span class="polygot">Work History</span><span class="required ng-hide" title="Required">*</span></h3></div><ul id="work"></ul><div class="section-footer"><a class="blue bzyLinkColor" href="" data-add="work"><i class="fa fa-plus"></i><span> </span><span class="polygot">Add Position</span></a></div><div class="error-container ng-hide"><span class="error polygot ng-hide">A response is required</span></div><div class="form-divider"></div><input id="education_required" type="hidden" value="optional"><div class="section-header"><h3><span class="polygot">Education</span><span class="required ng-hide" title="Required">*</span></h3></div><ul id="education"></ul><div class="section-footer"><a class="blue bzyLinkColor" href="" data-add="education"><i class="fa fa-plus"></i><span> </span><span class="polygot">Add Education</span></a></div><div class="error-container ng-hide"><span class="error polygot ng-hide">A response is required</span></div><div class="form-divider"></div><input id="summary_required" type="hidden" value="optional"><div class="section-header"><h3><span class="polygot">Experience Summary</span></h3></div><textarea name="cSummary" class="description" placeholder=""></textarea><div class="form-divider"></div></div></div>
+<div class="apply-buttons"><button type="submit" class="button bzyButtonColor"><span class="polygot">Submit Application</span></button></div>
+</form>
+<pre id="state"></pre>
+<script>
+  // An entry of each list, as ng-repeat draws it: no names, and every date box's placeholder left at "Company".
+  const date = (label, model) => `<span class="polygot date-label">${label}</span><input class="polygot input-date" ng-model="${model}" placeholder="Company" type="date" name=""><div class="form-divider"></div>`;
+  const text = (placeholder, model) => `<input class="polygot" ng-model="${model}" placeholder="${placeholder}" type="text" name=""><div class="form-divider"></div>`;
+  const entry = {
+    work: () => text('Company', 'company_name') + text('Title', 'title'),
+    education: () => text('School', 'school_name') + text('Field of Study', 'field_of_study'),
+  };
+  const state = { adds: { work: 0, education: 0 }, submits: 0 };
+  const read = (id) => [...document.querySelectorAll(`#${id} > li`)].map((li) => Object.fromEntries([...li.querySelectorAll('[ng-model]')].map((el) => [el.getAttribute('ng-model'), el.value])));
+  const show = () => {
+    document.querySelector('#state').textContent = JSON.stringify({ ...state, work: read('work'), education: read('education'), file: document.querySelector('#file-name').textContent });
+  };
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    e.preventDefault();
+    if (a.dataset.add) {
+      state.adds[a.dataset.add]++;
+      const li = document.createElement('li');
+      li.className = 'experience ng-scope';
+      li.innerHTML = `${entry[a.dataset.add]()}<textarea name="" class="polygot" ng-model="summary" placeholder="Summary"></textarea><div class="form-divider"></div>${date('Start date', 'date_start')}${date('End date', 'date_end')}<a href="" class="blue bzyLinkColor polygot date-label del-pos">Delete</a><div class="form-divider"></div>`;
+      document.getElementById(a.dataset.add).append(li);
+    } else if (a.matches('.del-pos')) a.closest('li').remove();
+    show();
+  });
+  document.querySelector('#main-attachment').addEventListener('change', (e) => {
+    document.querySelector('#file-name').textContent = e.target.files[0] ? e.target.files[0].name : '';
+    show();
+  });
+  document.querySelector('form').addEventListener('submit', (e) => (e.preventDefault(), state.submits++, show()));
+  document.addEventListener('input', show);
+  show();
+</script>
+</body>
+</html>

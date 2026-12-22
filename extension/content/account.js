@@ -258,11 +258,18 @@
     return out;
   }
 
+  // Word's own marks, pasted with an advert: "mmWave" in <span class="SpellingErrorV2Themed"> (Cambridge Consultants).
+  const SPELLING = '[class*="SpellingError"], [class*="GrammarError"], [class*="GrammarAndSpellingError"]';
+
   /** Visible error and notice texts (a validation message, "An account with this email already exists"). */
   function messages(doc, selector) {
+    // hCaptcha keeps its own "Please try again." in its frame, transparent until it needs it (PAI Partners, Cirrus Logic).
+    if (A().isCaptchaFrame(location.href)) return [];
     const els = queryAllDeep(doc || document, selector).filter(
       (el) =>
-        shown(el) &&
+        // (Fillout's role="alert" under each question is transparent too, its question's words in it.)
+        dom().isVisible(el) &&
+        !el.matches(SPELLING) &&
         !closestAcrossShadow(el, '[data-jtf-ui]') &&
         !el.querySelector('input:not([type="hidden"]), select, textarea'),
     );
@@ -1093,10 +1100,15 @@
       (el) => shown(el) && !closestAcrossShadow(el, '[data-jtf-ui]') && A().stepIntent(controlText(el)) === 'add',
     );
 
+  /** Is `el` in this section: in its box, and between its title and the next one when that box holds both? */
+  const inSection = (section, el) => (section.parts || [section.el]).some((part) => containsAcrossShadow(part, el));
+  const controlsOf = (section) => controls(section.el).filter((c) => inSection(section, c.el));
+
   /**
    * The section titled "Education", "Work Experience" or "Languages" (`kind` edu / exp / lang) that has its own "Add":
    * { el } or null. A title and an "Add" alone in a header (Workable's "Education (Optional)  + Add") head the box
-   * around them, whose list holds the entries.
+   * around them, whose list holds the entries. Breezy's "Work History" and "Education" share a box, one after the
+   * other: what lies between a title and the next is its section ({ el: the box, parts }).
    */
   function entrySection(kind) {
     const others = new RegExp(
@@ -1108,8 +1120,18 @@
     // Never as far as the page around this section and another.
     const holdsOther = (a) => sectionTitles(a, others).length > 0;
     for (const h of sectionTitles(document, ENTRY_SECTIONS[kind])) {
+      let head = h;
       for (let a = parentAcrossShadow(h), i = 0; a && a !== document.body && i < 4; a = parentAcrossShadow(a), i++) {
-        if (holdsOther(a)) break;
+        if (holdsOther(a)) {
+          const parts = [head];
+          for (let n = head.nextElementSibling; n && !n.matches(SECTION_HEADING); n = n.nextElementSibling) {
+            if (n.querySelector(SECTION_HEADING)) break;
+            parts.push(n);
+          }
+          if (parts.flatMap(addsIn).length === 1) return { el: a, parts };
+          break;
+        }
+        head = a;
         const adds = addsIn(a);
         if (!adds.length) continue;
         const up = parentAcrossShadow(a);
@@ -1130,8 +1152,7 @@
     const seen = new Set();
     scan.fields.forEach((f, i) => {
       const r = scan.results[i];
-      if (containsAcrossShadow(section.el, f.el) && r && r.type && r.type.startsWith(kind + '.'))
-        seen.add(r.index || 0);
+      if (inSection(section, f.el) && r && r.type && r.type.startsWith(kind + '.')) seen.add(r.index || 0);
     });
     return seen.size;
   }
@@ -1140,7 +1161,7 @@
    * How many entries a section keeps as cards, each with its own "Edit": Workable's saved "University of Cambridge"
    * with "Edit University of Cambridge" and "Delete University of Cambridge".
    */
-  const savedIn = (section) => controls(section.el).filter((c) => /^edit\b/.test(U.normalize(c.text))).length;
+  const savedIn = (section) => controlsOf(section).filter((c) => /^edit\b/.test(U.normalize(c.text))).length;
 
   // What an entry needs before a section that puts each new one on top is given it: Workable's "School*" and "Title*".
   const KEY_TYPE = { edu: 'edu.school', exp: 'exp.title' };
@@ -1178,7 +1199,7 @@
    * were). Never the section itself: a "Save" under rows of fields is no entry's editor.
    */
   function entryEditor(section, before) {
-    if (!before && controls(section.el).some((c) => A().stepIntent(c.text) === 'add')) return null;
+    if (!before && controlsOf(section).some((c) => A().stepIntent(c.text) === 'add')) return null;
     for (const save of savesIn(section.el)) {
       if (before && before.has(save.el)) continue;
       for (let a = parentAcrossShadow(save.el); a && a !== section.el; a = parentAcrossShadow(a)) {
@@ -1304,7 +1325,7 @@
           break;
         }
         if (!editor) {
-          const add = controls(section.el)
+          const add = controlsOf(section)
             .filter((c) => A().stepIntent(c.text) === 'add' && !A().denied(c.text))
             .pop();
           const dialogs = new Set(shownDialogs());

@@ -915,6 +915,22 @@
     }
   }
 
+  /** What a list's box shows as chosen: its chips, else the words it keeps beside its input. */
+  function chosenIn(el) {
+    const chips = chipsOf(el)
+      .map((c) => dom().textOf(c))
+      .filter(isRealText);
+    if (chips.length) return chips;
+    return [...new Set([...keptChips(el), ...shownChoices(el), besideText(el)].filter(isRealText))];
+  }
+
+  /** How many of its choices a field that takes several holds. */
+  function choicesHeld({ el, kind, members }) {
+    if (kind === 'checkboxes') return members.filter(isChecked).length;
+    if (kind === 'select') return Array.from(el.selectedOptions).filter((o) => o.value !== '').length;
+    return kind === 'combobox' ? chosenIn(el).length : 1;
+  }
+
   /**
    * Does what the control already shows say the same as `v`? A country the site picked from where your connection
    * seems to be ("Italy" on Workday, a chip "Italy (+39)") doesn't, for a profile in the United Kingdom.
@@ -963,12 +979,7 @@
       }
       case 'combobox': {
         const val = el.value.trim();
-        if (isRealText(val)) return val;
-        const chips = chipsOf(el)
-          .map((c) => dom().textOf(c))
-          .filter(isRealText);
-        if (chips.length) return chips.join(', ');
-        return [...new Set([...keptChips(el), ...shownChoices(el), besideText(el)].filter(isRealText))].join(', ');
+        return isRealText(val) ? val : chosenIn(el).join(', ');
       }
       default: {
         const shown = partsValue(el);
@@ -2563,6 +2574,11 @@
     }
   }
 
+  // A list that takes several, by its box's class: react-select's "react-select__value-container--is-multi", Ant Design's
+  // mode="multiple" ("ant-select-multiple"), with no aria-multiselectable.
+  const SEVERAL = '[class*="is-multi" i], [class*="isMulti" i], [class*="--multi" i], [class*="select-multiple" i]';
+  const saysSeveral = (el) => !!dom().closestAcross(el, SEVERAL);
+
   function isMulti(el) {
     if (takesSeveral.has(el)) return true;
     const vl = dom().valueList(el);
@@ -2575,11 +2591,7 @@
     // A menu of ticks ("How did you hear about us?" on Teamtailor) takes several.
     if (lb && lb.querySelector('[role="menuitemcheckbox"]')) return true;
     if (el.getAttribute('aria-multiselectable') === 'true') return true;
-    // Ant Design's mode="multiple" says so only in its class ("ant-select-multiple"): no aria-multiselectable.
-    return !!dom().closestAcross(
-      el,
-      '[class*="is-multi" i], [class*="isMulti" i], [class*="--multi" i], [class*="select-multiple" i]',
-    );
+    return saysSeveral(el);
   }
 
   /* ------------------------------------------------------------ popups */
@@ -4197,6 +4209,9 @@
     scrollAndFlash,
     outlined,
     inRed,
+    agrees,
+    choicesHeld,
+    saysSeveral,
     onShow,
     typeValue,
     peekOptions,

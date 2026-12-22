@@ -1566,6 +1566,11 @@ test('Accenture on Pinpoint: degree results, Degree or equivalent, a postgraduat
   p.eeo.carer = 'Yes';
   assert.equal(pick(), 'Primary carer for a close relative ');
   // A label without a question is cut as before.
+  // Da Vinci: what is agreed to, not how to take it back.
+  const keep =
+    'I consent to Da Vinci retaining my personal data after the recruitment process has ended so that Da Vinci may ' +
+    'contact me about future job opportunities. I understand that I can withdraw my consent at any time.';
+  assert.match(util.cleanLabel(keep, 80), /^I consent to Da Vinci retaining my personal data/);
   assert.equal(util.cleanLabel('word '.repeat(80), 50), 'word '.repeat(10).trim() + '…');
 });
 

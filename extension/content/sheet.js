@@ -39,8 +39,8 @@
    * `run` this copy's mark for its ids; `scan(payload)` { fields, results, context }; `busy()` a fill or an answer is going in;
    * `step(scanned, payload)` JTF.flow.stepState; `place(payload)` the job's place, for `value(field, r, profile,
    * context, payload)`, the profile's value for a field or null; `label(field, r)`; `said(field)` the page's complaint;
-   * `mine(field)` 'you' | 'ai' | 'rules' | '' who put in what it holds; `why(field, r, def, has)` why an empty one was
-   * left (`has`: your profile or documents have an answer for it);
+   * `mine(field)` 'you' | 'ai' | 'rules' | '' who put in what it holds; `why(field, r, def, has, at)` why an empty one
+   * was left (`has`: your profile or documents have an answer for it; `at`: { context, payload });
    * `files(field)` the names an upload shows; `took(field, type)` whether it was given its document, however empty now; `secret(field, question)` 'secret' | 'private' | ''; `captcha(el)`;
    * `outcome(el)`; `watcher()` a structural watcher; `write(field, v)` puts an answer in and makes it yours;
    * `yours()` the page is scrolled for the person; `send(message)`.
@@ -92,7 +92,7 @@
 
     /** What a field asks, as a person reads it: without its star or its upload's button, one box of a date by the date. */
     function asked(field, r) {
-      let raw = JTF.matcher.questionText(field.desc);
+      let raw = field.desc.asks || JTF.matcher.questionText(field.desc);
       const { label, question } = field.desc.signals || {};
       const starred = field.desc.required || [raw, label, question].some((words) => STARRED.test(words || ''));
       // "Sixth form or college: School" (questionText) stands under its section here.
@@ -155,7 +155,7 @@
       if (!full) {
         // Before a fill nothing is "missing" that your profile has: a fill puts it in.
         const has = def && def.file ? !!(payload.docs || {})[def.file] : !!v && !!v.text;
-        out.why = page.why(field, r, def, has) || '';
+        out.why = page.why(field, r, def, has, { context, payload }) || '';
         out.fills = has && !out.why && !/^(filled|kept|skipped|left)$/.test(out.outcome);
       }
       if (light || hidden || !v || !v.text || (def && def.consent) || type === 'optIn') return out;

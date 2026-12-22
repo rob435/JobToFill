@@ -848,9 +848,13 @@
     );
   };
 
+  /** An icon drawn by its font from its name: Husco's "check_box_outline_blank" beside its "I agree". */
+  const isIcon = (n) => n.matches('.material-icons, [class*="material-symbols"]');
+
   /** An element whose text is no part of a label: a control, a script, something hidden, a required mark. */
   const unread = (n, skip) =>
     SKIP_TEXT_TAGS.has(n.localName) ||
+    isIcon(n) ||
     // What is written in an editor is an answer, not part of anyone's label.
     isEditor(n) ||
     n.hidden ||
@@ -1059,6 +1063,9 @@
     for (let i = 0; group && i < 6 && count(group) < 2; i++) group = parentOf(group);
     const own = group ? count(group) : 0;
     if (!group || group === body || own > 3) return '';
+    // HubSpot names the group: "Expected Graduation Date (Select)" over "If exact date is unknown, please select 1st…".
+    const named = group.getAttribute('role') === 'group' ? explicitLabel(group) : '';
+    if (named) return named;
     for (let node = group, i = 0; node && i < 3; node = parentOf(node), i++) {
       const t = previousText(node);
       if (t) return t;
@@ -1068,6 +1075,10 @@
     return '';
   }
 
+  // The only choice under a question of its own: what is agreed to is over it (Belvedere's "Your application will be
+  // reviewed for one position at a time…", "I Understand"). Its name for you (`desc.asks`), never what it is taken for.
+  const BARE_ACK = /^(yes )?(i )?(acknowledged?|understood|understand|agreed?|accept(ed)?|confirm(ed)?|consent)$/;
+
   // Beside a box and no words of the page's: Broadfield's form opens with its own <style>.
   const NEVER_READ = /^(style|script|noscript|template)$/;
 
@@ -1075,7 +1086,7 @@
     let sib = el.nextSibling;
     for (let i = 0; sib && i < 3; i++, sib = sib.nextSibling) {
       if (sib.nodeType === 3 && sib.nodeValue.trim()) return cleanLabel(sib.nodeValue);
-      if (sib.nodeType === 1 && !NEVER_READ.test(sib.localName)) {
+      if (sib.nodeType === 1 && !NEVER_READ.test(sib.localName) && !isIcon(sib)) {
         if (sib.matches(CONTROL_SELECTOR)) return '';
         const t = textOf(sib);
         if (t) return cleanLabel(t);
@@ -1139,7 +1150,8 @@
     if (group && group.localName === 'fieldset' && !legend && foreignControls(group, set) === 0)
       labels.push(...[...group.children].filter(asks));
     else if (field.kind === 'combobox' && !labels.length)
-      for (let a = el.parentElement, i = 0; a && i < 4 && foreignControls(a, set) === 0; a = a.parentElement, i++)
+      // (Five boxes deep in react-select: Pinpoint's "Country *".)
+      for (let a = el.parentElement, i = 0; a && i < 6 && foreignControls(a, set) === 0; a = a.parentElement, i++)
         labels.push(...[...a.children].filter(asks));
     // A group asked by a label or heading in the box around it, not a legend of its own (Pinpoint's <label
     // class="external-form__label"><span class="external-form__label--required">Have you been dismissed…</span>), in a
@@ -1194,12 +1206,16 @@
   }
 
   /**
-   * The choice a single-choice box shows as bare text beside its search input, in the box that names it in its
-   * title (Ant Design: `<div title="Italy">Italy<input role="combobox"></div>`): { box, text }, or null.
+   * The choice a single-choice box shows as bare text beside its search input: { box, text }, or null. In the box that
+   * names it in its title (Ant Design: `<div title="Italy">Italy<input role="combobox"></div>`), or one of its own just
+   * before the input's (react-select's "single-value": Pinpoint's "Country" asked “United Kingdom” once it held that).
    */
   function shownValue(el) {
     const box = el.parentElement;
     if (!box || box.localName === 'label') return null;
+    const own = box.previousElementSibling;
+    if (own && own.matches('[class*="single-value" i], [class*="singleValue" i]'))
+      return { box: own, text: textOf(own) };
     const text = Array.from(box.childNodes)
       .filter((n) => n.nodeType === 3)
       .map((n) => n.nodeValue)
@@ -1289,6 +1305,9 @@
     return last ? (n) => skip(n) || (!n.contains(last) && !!(n.compareDocumentPosition(last) & 4)) : skip;
   }
 
+  // The money a box is in, written beside it: Breezy's "US Dollar ($)" between "Desired Salary" and its box.
+  const CURRENCY = /^[\p{L} ]*\(?\p{Sc}\)?$/u;
+
   /**
    * Label for a control without a proper <label>: walk up to the largest
    * ancestor that contains no other control and use its text, else the text
@@ -1314,7 +1333,7 @@
       if (!parent || parent === body) break;
       if (foreignControls(parent, members) > 0) {
         const prev = previousText(node);
-        if (prev && !isKeyBadges(prev)) return prev;
+        if (prev && !isKeyBadges(prev) && !CURRENCY.test(prev)) return prev;
         if (members.size === 1) {
           const th = tableHeaders(start);
           if (th.col) return th.col;
@@ -2247,10 +2266,14 @@
 
   /** Also read the group. A disabled optgroup disables its options even when option.disabled is false. */
   function selectOptions(list) {
-    return Array.from(list.options, (o) => ({
+    // What a list that must be answered shows before it is ("Job Applying For" at Ensis Partners) is no answer to it.
+    const must = !list.multiple && (list.required || list.getAttribute('aria-required') === 'true');
+    const unset = (o, i) => i === 0 && must && o.getAttribute('value') === '';
+    return Array.from(list.options, (o, i) => ({
       text: o.text,
       value: o.value,
-      disabled: o.matches(':disabled, [aria-disabled="true"]') || !!o.closest('optgroup[aria-disabled="true"]'),
+      disabled:
+        o.matches(':disabled, [aria-disabled="true"]') || !!o.closest('optgroup[aria-disabled="true"]') || unset(o, i),
       group: o.parentElement?.localName === 'optgroup' ? o.parentElement.label : '',
     }));
   }
@@ -2913,6 +2936,10 @@
       }
       if (kind === 'checkbox') {
         if (!s.label && isAriaChoice(el)) s.label = cleanLabel(textOf(el));
+        if (!s.question && BARE_ACK.test(normalize(s.label || s.aria))) {
+          const box = labelsOf(el).find((l) => l.contains(el)) || el;
+          desc.asks = contextLabel(box, new Set([el]), box);
+        }
         desc.options = [{ text: s.label || s.aria || '', value: optionValue(el) }];
       }
       // A dropdown widget offers the options of the <select> it stands in for (read without opening it), and takes
@@ -2930,7 +2957,13 @@
       const prompt = kind === 'select' && list.options && list.options[0];
       if (prompt && !prompt.value && !s.label && !s.aria && !s.nearby && !s.question) {
         const t = cleanLabel(prompt.textContent);
-        if (/\p{L}{3}/u.test(t) && !placeholderish(t)) s.nearby = t;
+        // (Menzies' "Date of Birth" over lists that start "Day", "Month" and "Year".)
+        const date = /^(day|month|year)$/i.test(t) ? datePartsQuestion(el) : '';
+        if (date) s.question = date;
+        if (/\p{L}{3}/u.test(t) && !placeholderish(t)) {
+          s.nearby = t;
+          desc.options[0].disabled = true;
+        }
       }
     }
     // The heading over a "Select one" is its question, not its section: that is the one over the list of questions.

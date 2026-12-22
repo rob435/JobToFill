@@ -243,6 +243,7 @@
           id: a.id,
           question: byId.get(a.id).question,
           about: answers.category(byId.get(a.id)) || '',
+          type: byId.get(a.id).type || '',
           value: a.value,
           basis: a.basis,
           warnings: a.warnings || [],
