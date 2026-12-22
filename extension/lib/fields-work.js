@@ -651,17 +651,21 @@
     );
   }
 
+  const OVER_18 =
+    /\b(at least|over|above|reached|older than) (the age of )?(18|eighteen)\b|\b(18|eighteen) (years )?(old |of age )?(or|and) (over|above|older)\b/;
+
   /**
    * "Are you over 18?", and "Are you under 18?" the other way round. Atlas SP's "If you are under the age of 18, please
    * state your age" asks nothing of anyone older; "Will you be 18 or over by April 2027?" of someone who isn't yet is
-   * their birthday's to say.
+   * their birthday's to say. Accenture's "For individuals under the age of 18, we have to confirm that they are legally
+   * entitled to work. Are you at least 18 years of age?" asks the second.
    */
   function over18(p, ctx) {
     const v = val(p.job.over18);
     const q = ctx.question || '';
     if (!v || (v.canonical !== 'yes' && v.canonical !== 'no')) return v;
     if (/^if you (are|re) (under|below|not)\b/.test(q)) return null;
-    if (/\b(under|below|younger than|less than) (the age of )?(18|eighteen)\b/.test(q))
+    if (!OVER_18.test(q) && /\b(under|below|younger than|less than) (the age of )?(18|eighteen)\b/.test(q))
       return val(v.canonical === 'yes' ? 'No' : 'Yes');
     return v.canonical === 'no' && /\bwill you\b/.test(q) ? null : v;
   }

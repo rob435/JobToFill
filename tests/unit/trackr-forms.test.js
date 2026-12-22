@@ -1288,6 +1288,9 @@ test('Trackr’s forms: 18 or over, asked either way round', () => {
   p.job.over18 = 'Yes';
   assert.equal(answer('Are you 18 or over?', 'combobox', YN, undefined, p), 'Yes');
   assert.equal(answer('Are you under 18 years of age?', 'combobox', YN, undefined, p), 'No');
+  const accenture =
+    'For individuals under the age of 18, we have to confirm that they are legally entitled to work. Are you at least 18 years of age?';
+  assert.equal(answer(accenture, 'combobox', YN, undefined, p), 'Yes');
   p.job.over18 = 'No';
   assert.equal(answer('Are you under the age of 18?', 'combobox', YN, undefined, p), 'Yes');
   assert.notEqual(answer('Will you be 18 or over by April 2027?', 'combobox', YN, undefined, p), 'No');
