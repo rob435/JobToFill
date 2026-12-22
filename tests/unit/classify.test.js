@@ -1575,6 +1575,14 @@ test('Accenture on Pinpoint: degree results, Degree or equivalent, a postgraduat
     'Please select the top 3 teams that you would prefer to be placed with during the programme. You will spend the ' +
     'year with one of the teams. Please select at least 3 up to a maximum of 3';
   assert.match(util.cleanLabel(teams, 80), /^Please select the top 3 teams/);
+  // Where the count comes with what is chosen, or taking it back with what is agreed to, it is the ask.
+  const offices = 'We have offices in London, Paris, Milan, New York, Chicago, Singapore, Tokyo and in Sydney. ';
+  const upTo = 'Please select up to 3 locations you would like to work in.';
+  assert.ok(util.cleanLabel(offices + upTo, 100).endsWith(upTo));
+  const texts = 'I agree to receive text messages about future roles and can opt out at any time.';
+  assert.ok(
+    util.cleanLabel(`We may write to you about other roles, by e-mail or by text. ${texts}`, 100).endsWith(texts),
+  );
   // A label without a question is cut as before.
   assert.equal(util.cleanLabel('word '.repeat(80), 50), 'word '.repeat(10).trim() + '…');
 });

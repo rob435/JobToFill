@@ -54,14 +54,20 @@ test('what is left is named and given its true reason; labels, a spelling mark a
     'Please select the top 3 teams that you would prefer to be placed with during the…':
       'the form asks for more choices than it has: choose the rest yourself',
     'What is the earliest date you can start?': 'its list hasn’t got your answer: choose the nearest yourself',
-    'Would you like to be considered for other positions now or in the future… Inc.?':
+    'Would you like to be considered for other positions now or in the future at Oppe…':
       'an opt-in (talent pool, keeping your data, marketing): always yours',
     'I have read the Privacy Notice and I agree to the recruiter being assisted by an…':
       'two boxes, one of them to tick: the choice is yours',
     'References: First Name': yours,
     'References: Email': yours,
+    'Referee: Last Name': yours,
   });
   assert.equal(await value(page, '#newsletter'), '');
+  assert.equal(
+    await page.$eval('#cv', (el) => el.files.length),
+    1,
+    '“Surname_First name_CV.pdf” is no file there already',
+  );
   assert.deepEqual(summary.missing, [], 'you have no other offers: nothing to add to your profile');
   assert.equal((await state(page)).submits, 0);
   await page.close();
@@ -72,13 +78,30 @@ test('an upload the page turned down is said in its words, wherever it says them
     ['fails', 'Unable to upload resume. Choose another.'],
     ['tile', 'Unable to upload resume. Choose another.'],
     ['toast', 'ada_cv.pdf failed to upload'],
+    ['mute', ''],
   ]) {
     const page = await h.open(`left.html?upload=${how}`);
     const { run } = await fill(page);
-    assert.equal(left(run).Resume, `the page says “${words}”: attach it yourself`, how);
+    const why = words
+      ? `the page says “${words}”: attach it yourself`
+      : 'the page couldn’t take the file: attach it yourself';
+    assert.equal(left(run).Resume, why, how);
     assert.doesNotMatch(run.message, /Put right/, how);
     await page.close();
   }
+});
+
+test('an upload taken the second time is counted as put right, a transcript you haven’t got beside it or not', async () => {
+  const page = await h.open('left.html?upload=once');
+  const { run } = await fill(page);
+  assert.equal((await state(page)).uploads, 2);
+  assert.match(run.message, /Put right 1 field\b/);
+  const why = left(run);
+  // (Solomon Partners: "…saved in the file format (Last name, First name_School Transcript.pdf)" lists no file.)
+  const asks = 'Please provide an unofficial or official transcript saved in the file format (La…';
+  assert.equal(why[asks], 'your profile has no file for it: add one in Settings, or attach it here');
+  assert.equal(why.Resume, undefined);
+  await page.close();
 });
 
 test('Phenom: “Enter valid phone number” still under the number is said, never “Everything the page asks for is in”', async () => {
@@ -86,7 +109,16 @@ test('Phenom: “Enter valid phone number” still under the number is said, nev
   const { run } = await fill(page);
   const phone = run.left.find((x) => x.question === 'Mobile Number');
   assert.equal(phone && phone.message, 'Enter valid phone number', JSON.stringify(run.left));
-  assert.match(phone.why, /^the page says “Enter valid phone number”|the page still says so: check it$/);
+  assert.match(phone.why, /the page (still )?says “Enter valid phone number”/);
+  assert.doesNotMatch(run.message, /Put right/, 'written again, and the page says so still');
+  await page.close();
+});
+
+test('one message said of the dial code and the number after it is the number’s (Squarepoint)', async () => {
+  const page = await h.open('left.html?phone=pair');
+  const { run } = await fill(page);
+  const said = run.left.filter((x) => x.message === 'Enter a valid phone number').map((x) => x.question);
+  assert.deepEqual(said, ['Phone Number']);
   await page.close();
 });
 
@@ -138,13 +170,16 @@ test('a dropdown is outlined round the box you see, in every library; no sliver,
   ]) {
     const page = await h.open(file);
     await h.fill(page);
+    await page.waitForTimeout(400); // (Ant Design has whatever changes on a list's box fade in.)
     const seen = await page.$eval(
       'body',
       (body, [box, chosen]) => {
         const all = [...body.querySelectorAll('[data-jtf-hl]')];
         const small = all.filter((el) => el.offsetWidth < 13 || el.offsetHeight < 13).map((el) => el.outerHTML);
         const picked = [...body.querySelectorAll(box)].filter((el) => el.querySelector(chosen) || el.matches(chosen));
-        return { small, picked: picked.length, bare: picked.filter((el) => !el.matches('[data-jtf-hl]')).length };
+        // (Drawn, not only asked for: react-select's own box says "outline: 0 !important".)
+        const drawn = (el) => el.matches('[data-jtf-hl]') && getComputedStyle(el).outlineWidth === '2px';
+        return { small, picked: picked.length, bare: picked.filter((el) => !drawn(el)).length };
       },
       [box, chosen],
     );
@@ -216,6 +251,9 @@ test('Breezy: “Add Position” and “Add Education”, in one box, each get y
     [['University of Cambridge', 'Mathematics']],
   );
   assert.deepEqual(s.adds, { work: 2, education: 1 });
+  // Tidal Partners' own "School *", "Graduation Year *" and "Major *", after the entries: yours, no second school's.
+  const own = await page.$$eval('.questionnaire-section input', (els) => els.map((el) => el.value));
+  assert.deepEqual(own, ['University of Cambridge', '2016', 'Mathematics']);
   assert.equal(s.file, 'ada_cv.pdf');
   assert.equal(s.submits, 0);
   assert.equal(run.state, 'done', JSON.stringify(run.left));

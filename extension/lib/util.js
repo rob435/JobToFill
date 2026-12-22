@@ -105,25 +105,27 @@
     const instruction = noAiInstruction(s);
     if (instruction && instruction.length < max - 2 && !noAiInstruction(s.slice(0, max)))
       return s.slice(0, max - instruction.length - 2).trim() + '… ' + instruction;
-    // "(e.g. Masters, PhD)" ends no sentence.
+    // "(e.g. Masters, PhD)" ends no sentence, nor does "Oppenheimer & Co. Inc. that pertain to your job application?".
     const sentences = s.split(
-      /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)\s+(?=["“'(]?[A-Z])/,
+      /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)\s+(?!(?:Inc|Ltd|LLC|LLP|Corp|Limited)\b)(?=["“'(]?[A-Z])/,
     );
-    // "Please note…" asks nothing, nor does "Please select at least 3 up to a maximum of 3" (Oxford Economics).
-    const please = (t) =>
-      /^please\b(?! (note|be aware|bear in mind|remember|(select|choose|tick|pick) (at least|up to|a (min|max)imum))\b)/i.test(
-        t,
-      );
-    // Nor is what you are asked to agree to lost: "…or calling on 0345… I have read and understood".
-    const ack = (t) => /^I (have )?(read|reviewed|understood|understand|confirm|agree|accept|acknowledge)\b/.test(t);
+    // "Please note…" asks nothing, nor does "Please select at least 3 up to a maximum of 3" (Oxford Economics); "Please
+    // select up to 3 locations you'd like to be considered for" does.
+    const count =
+      /^please (select|choose|tick|pick) (at least|up to|exactly|a (min|max)imum of) \w+( (options?|choices?|answers?))?( (and |up )?to a maximum of \w+)?\W*$/i;
+    const please = (t) => /^please\b(?! (note|be aware|bear in mind|remember)\b)/i.test(t) && !count.test(t);
+    // Nor is what you are asked to agree to lost: "…or calling on 0345… I have read and understood". But how to take it
+    // back is not what you'd agree to (Da Vinci's "I consent to Da Vinci retaining my personal data… I understand that I
+    // can withdraw my consent at any time.").
+    const takesBack =
+      /^I (also )?(understand|acknowledge|accept|agree|confirm) (that )?I (can|may|could|am able|have the right|am free)\b.{0,40}\b(withdraw|revoke|unsubscribe|opt out)\b/;
+    const ack = (t) =>
+      /^I (have )?(read|reviewed|understood|understand|confirm|agree|accept|acknowledge)\b/.test(t) &&
+      !takesBack.test(t);
     const end = sentences[sentences.length - 1];
-    // What you'd consent to comes first, how to take it back last (Da Vinci's "I consent to Da Vinci retaining my personal
-    // data… I understand that I can withdraw my consent at any time.").
-    const agrees = /^I (hereby )?(consent|agree|give|authori[sz]e|allow)\b/.test(s);
     const ask =
-      (ack(end) && !agrees && end) ||
+      (ack(end) && end) ||
       sentences.filter((t) => /\?$/.test(t)).pop() ||
-      (agrees && sentences[0]) ||
       sentences.filter(ack).pop() ||
       sentences.filter(please).pop();
     // A long ask is kept too, with less of what leads to it, or none.

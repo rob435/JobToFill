@@ -449,10 +449,15 @@
   // "Columbus, United States of America". And what you, or an account of yours, would have put in the form first.
   const GUESSED = /^(location|address\.(line1|full|street|city|state|postalCode))$/;
   const BEGUN = /^(name\.|email$|phone$|links\.)/;
-  /** Has nobody begun this form: its name, e-mail and phone boxes empty, or as JobToFill left them? */
+  /**
+   * Has nobody begun this form: its name, e-mail and phone boxes empty, or as JobToFill left them? One that asks neither
+   * your name nor your e-mail address has them already, and the address with them (a step of an account's form).
+   */
   function unbegun({ fields, results }) {
-    const own = fields.filter((_, i) => BEGUN.test((results[i] && results[i].type) || ''));
-    return own.length > 0 && !own.some((f) => JTF.fill.hasValue(f) && !putInByUs(f));
+    const typeOf = (i) => (results[i] && results[i].type) || '';
+    const own = fields.filter((_, i) => BEGUN.test(typeOf(i)));
+    const asksWho = fields.some((_, i) => /^(name\.|email$)/.test(typeOf(i)));
+    return asksWho && !own.some((f) => JTF.fill.hasValue(f) && !putInByUs(f));
   }
 
   /** Is what an address box holds the site's guess at where you are: not your doing, and nothing of your address in it? */
@@ -701,6 +706,20 @@
       box = a;
     }
     return box;
+  }
+
+  // "Please provide an official transcript saved in the file format (Last name, First name_School Transcript.pdf)."
+  // (Solomon Partners) says what to call it, and an address of a notice is no upload.
+  const SPEAKS_OF_FILE =
+    /https?:|\b(please|must|should|format|example|such as|(first|last|full|your) ?name|(named?|called|titled|labell?ed|saved?) (as|it|in|the|your|like))\b|\be\.g\b/i;
+  /** An upload's words around it when they list a file (what the page shows once it has taken one), or ''. */
+  function listing(el) {
+    const words = [];
+    const walker = document.createTreeWalker(uploadBox(el), NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode())
+      if (!FILE_NAME.test(n.data) || !SPEAKS_OF_FILE.test(n.data)) words.push(n.data);
+    const text = words.join('');
+    return FILE_NAME.test(text) ? text : '';
   }
 
   // The uploads documents went into, and which ({ el, type }): some pages clear the box once they have the file.
@@ -1589,10 +1608,10 @@
         const renew = have.filter((t) => settings.overwrite || askedAnew(t));
         const el = field.el;
         const kept = (el.files && el.files.length) || 0;
-        const text = uploadBox(el).textContent || '';
+        const text = listing(el);
         let put = have;
         let keep = false;
-        if (kept || FILE_NAME.test(text)) {
+        if (kept || text) {
           if (kept) {
             put = renew.includes('file.resume') ? have : renew;
             keep = !renew.includes('file.resume');
@@ -2602,8 +2621,11 @@
   /** The same, as it is said to the person: a lone "I Understand" by what is agreed to. */
   const askingOf = (field, r) => {
     const asks = field.desc.asks || JTF.matcher.questionText(field.desc);
-    // Corient's "First Name" under "References" is a referee's, not yours.
-    const whose = r && r.type === 'referee' && (field.desc.signals || {}).section;
+    // Corient's "First Name" under "References" is a referee's, not yours (each referee's a form of its own there, its id
+    // alone telling: "jobPostingApplication_reference_0_firstName").
+    const { section, id, name } = field.desc.signals || {};
+    const theirs = /\breferee|\breference/.test(U.normalize(`${id} ${name}`)) ? 'Referee' : '';
+    const whose = r && r.type === 'referee' && (section || theirs);
     return U.cleanLabel(whose && !U.normalize(asks).includes(U.normalize(whose)) ? `${whose}: ${asks}` : asks, 200);
   };
 
@@ -3472,10 +3494,16 @@
   // Lists whose list before them was chosen again so the page would draw their options (see problems).
   const redrawn = new WeakSet();
 
-  /** The same answer, whatever the page made of its spaces and signs ("+44 7700 900123" shown as "+447700900123")? */
+  /**
+   * The same answer, whatever the page made of its spaces and signs ("+44 7700 900123" shown as "+447700900123"), or a
+   * number's dial code (TransMarket's "7700 900123", shown as "07700 900123" once its country was in)?
+   */
   function sameAnswer(a, b) {
     const bare = (t) => U.normalize(t).replace(/ /g, '');
-    return a === b || (!!bare(a) && bare(a) === bare(b));
+    const [x, y] = [bare(a), bare(b)];
+    const phone = (t) => (/^[\d\s()+.-]+$/.test(t) ? t.replace(/\D/g, '').replace(/^0+/, '') : '');
+    const [short, long] = [phone(a || ''), phone(b || '')].sort((m, n) => m.length - n.length);
+    return a === b || (!!x && x === y) || (short.length > 7 && long.length - short.length < 5 && long.endsWith(short));
   }
 
   /** Does the field hold what JobToFill put there (the rules or the AI), not changed since by the person? */
@@ -3512,6 +3540,8 @@
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const text = n.data.trim();
       if (!/upload/i.test(text) || text.length > 160 || text.includes('?')) continue;
+      // ("Unable to upload your CV, please email it to us" says what to do if, not that it was.)
+      if (/,[^.]*\b(e-?mail|send|contact|call|post)\b/i.test(text)) continue;
       if (!NOT_TAKEN.test(U.normalize(text)) || !JTF.dom.isVisible(n.parentElement)) continue;
       let box = n.parentElement;
       while (box && !box.querySelector('input[type="file"]')) box = box.parentElement;
@@ -3619,11 +3649,14 @@
         if (hidden && !JTF.fill.onShow(field)) continue;
         const box = field.kind === 'file' ? uploadBox(field.el) : null;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
-        const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
+        const empty = !JTF.fill.hasValue(field) && !(box && listing(field.el));
         // (A hidden one emptied after its document went in took it, though it may not say so by name: only what the page
         // says of it counts then.)
         const required = JTF.dom.isRequired(field) && !(box && hidden && tookUp(field, type));
         const said = refused.get(field.el) || complaintOf(field);
+        // Squarepoint says "Enter a valid phone number" of the dial code and of the number after it: the number's to say.
+        if (said && type === 'phone.countryCode' && !empty && fields[i + 1] && complaintOf(fields[i + 1]) === said)
+          continue;
         // A box the page emptied and that can't be put back is said (each with why), though the page may not require it.
         const lost = empty && keeper.lost(field.el);
         const def = type ? JTF.fields.DEFS[type] : null;
@@ -3650,8 +3683,12 @@
         const item = {
           label,
           // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”. An
-          // upload by what goes in it, not its button's "Choose a File".
-          question: def && def.file && !NAMES_FILE.test(U.normalize(asking)) ? def.label : asking,
+          // upload by what goes in it, not its button's "Choose a File" nor the heading over it (RBC's "Upload options To
+          // make applying fast and easy, we don’t require a cover letter…", of a CV).
+          question:
+            def && def.file && !NAMES_FILE.test(U.normalize(asking).replace(/^upload options.*/, ''))
+              ? def.label
+              : asking,
           kind: field.kind,
           type,
           required,
@@ -3667,6 +3704,8 @@
           continue;
         }
         const done = answered.get(field.el);
+        // Written again by a check (each way counted), and the page complains of it still.
+        item.rewrites = (done && done.times) || 0;
         // What the rules' turn left it as: a list none of whose options was your answer is the AI's to try, not theirs
         // again ("Source" over Phenom's options, none of them "Trackr").
         const o = state.outcomes.get(field.el);
@@ -3705,7 +3744,8 @@
           item.why = byHand(field) ? 'typed' : 'there';
         } else if (field.kind === 'file' || (def && def.file)) {
           // "Upload failed. Please try again." (Pinpoint): once more, then it is said.
-          const unsent = empty && !!message && JTF.fill.timesSent(field.el) >= 2;
+          // (Crédit Agricole's page marks the box invalid, with no word of why.)
+          const unsent = empty && !!said && JTF.fill.timesSent(field.el) >= 2;
           item.fix = empty && def && !unsent ? 'fill' : 'yours';
           item.why = !empty ? 'upload' : unsent ? 'unsent' : def ? '' : 'attach';
         } else if (def && def.secret) {
@@ -3723,7 +3763,12 @@
               traceStep(field, r, v, res, Date.now(), 'fix');
               if (res.status === 'filled') {
                 rewrote++;
-                answered.set(field.el, { message: said, value: JTF.fill.currentValue(field) });
+                item.rewrites++;
+                answered.set(field.el, {
+                  message: said,
+                  value: JTF.fill.currentValue(field),
+                  times: item.rewrites,
+                });
                 state.leftBy.set(field.el, JTF.fill.currentValue(field));
                 state.outcomes.set(field.el, { state: 'filled', type, label: item.label });
                 keepIn([keepsake(field, JTF.fields.val(text), r)]);
@@ -4392,8 +4437,8 @@
     if (own.length) return own;
     const text = uploadBox(field.el).textContent || '';
     const known = [...ourFiles, ...yourFiles].filter((n) => U.normalize(text).includes(U.normalize(n)));
-    const listed = text.match(/[^\s/\\][^/\\\n]{0,80}?\.(?:pdf|docx?|rtf|odt|txt|pages)\b/i);
-    return known.length ? known : listed && FILE_NAME.test(text) ? [listed[0].trim()] : [];
+    const listed = listing(field.el).match(/[^\s/\\][^/\\\n]{0,80}?\.(?:pdf|docx?|rtf|odt|txt|pages)\b/i);
+    return known.length ? known : listed ? [listed[0].trim()] : [];
   }
 
   /**
