@@ -441,7 +441,9 @@ test('Trackr’s forms: working there now, people you know there and who referre
     [lidl, 'combobox', null, 'No'],
     [internal, 'radio', YN, 'No'], // Armstrong Watson
     ['Are you a current OCU Group Employee?', 'radio', YN, 'No'],
-    ['Do you know anybody who works for SMBC?', 'text', null, 'No'],
+    // Someone met at an event counts, which no relatives there says nothing of.
+    ['Do you know anybody who works for SMBC?', 'text', null, 'AI'],
+    ['Do you know anyone at First Analysis?', 'radio', YN, 'AI'],
     [
       'Were you referred to this role by a current Tower Research Capital employee? If so, please provide their name.',
       'text',
@@ -925,7 +927,7 @@ test('Trackr’s forms, read a second time: what a question asks, not a word in 
       'Do you know any current or former employee or consultant of Point72 or any of its affiliates?',
       'combobox',
       YN,
-      'No',
+      'AI',
     ],
     // Where, and which.
     [
@@ -2240,6 +2242,12 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   const drink = 'Are you of required legal drinking age?';
   assert.equal(answer(drink, 'select', YN, {}, p), 'Yes');
   assert.equal(answer(drink, 'select', YN, {}, p, { jobLocation: 'Chicago, Illinois, United States' }), 'No');
+  // A relative there is someone you know.
+  const known = student();
+  Object.assign(known.compliance, { relatives: 'Yes', relativesDetails: 'Grace Hopper (aunt)' });
+  assert.equal(answer('Do you know anyone at First Analysis?', 'radio', YN, {}, known), 'Yes');
+  known.compliance.relatives = 'No';
+  assert.equal(answer('Do any of your relatives work at First Analysis?', 'radio', YN, {}, known), 'No');
   // Bridgewater: nothing to elaborate until you have answered; the same words after a question the AI may answer.
   const elaborate = [
     'If "Yes", please elaborate, including if your organization has any current interface.',

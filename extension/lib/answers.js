@@ -83,7 +83,7 @@
     /\b(reasonable adjustments?|adjustments? (to|during|in) (the |our )?(recruitment|application|interview|assessment)|(require|need)\b.{0,40}\badjustments?|(?<!\btake (the |some |any )?)(extra|additional) time|accommodations?|medical(?! ((and )?healthcare|technolog\w*)\b)|health|impairment|essential functions)\b/;
   // Facts only the candidate knows: answered from their material or guidance, never guessed.
   const HISTORY =
-    /\b(applied (to|for|with|at)\b.*\b(before|previously|in the past)|previously applied|ever applied|applied before|interviewed with|referr(ed|al|er)|who referred|relatives?|related to|family members?|domestic partner|acquainted|know anyone|connected (to|with) any|current or former (employee|intern)|offers?|deadlines?|other (applications|processes)|in (the )?process (for|with))\b/;
+    /\b(applied (to|for|with|at)\b.*\b(before|previously|in the past)|previously applied|ever applied|applied before|interviewed with|referr(ed|al|er)|who referred|relatives?|related to|family members?|domestic partner|acquainted|know any(one|body)|connected (to|with) any|current or former (employee|intern)|offers?|deadlines?|other (applications|processes)|in (the )?process (for|with))\b/;
 
   /**
    * What a question asks: its last sentence that ends in a question mark, past any preamble ("We work from our

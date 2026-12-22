@@ -192,7 +192,13 @@
     'compliance.relatives': {
       label: 'Relatives working here',
       path: 'compliance.relatives',
-      get: (p, ctx) => yesWithDetails(p.compliance.relatives, p.compliance.relativesDetails, ctx),
+      // "Do you know anyone at First Analysis?" asks for more than relatives: someone met at an event counts. A relative
+      // there is a Yes; no relatives there says nothing, so it is yours to answer.
+      get(p, ctx) {
+        const none = JTF.matcher.canonicalOf(p.compliance.relatives) === 'no';
+        if (none && /\b(do|did) you (personally )?know (an?|any\w*)\b/.test(ctx.question || '')) return null;
+        return yesWithDetails(p.compliance.relatives, p.compliance.relativesDetails, ctx);
+      },
     },
     'compliance.relativesDetails': {
       label: 'Relatives working here: details',
