@@ -448,10 +448,16 @@ test('A short fact nothing of yours holds, asked in an optional box, is left as 
   // …and a starred box is still asked about: the page won't go on without it.
   assert.equal(alone('Division / Dept.', 'text', null, { required: true }), 'AI');
   // With nothing else to say of it, a diversity or ID question is the AI's only once you let it answer that kind.
-  const id = desc('National Insurance number');
-  const read = globalThis.JTF.matcher.classify(id);
-  assert.equal(decide.forAi(id, read, student(), { jobContext: true }), null);
-  assert.ok(decide.forAi(id, read, student(), { jobContext: true }, null, null, { identity: true }));
+  for (const [q, kind] of [
+    ['National Insurance number', 'identity'],
+    ['Passport number', 'identity'],
+    ['Signature', 'consent'],
+  ]) {
+    const d = desc(q);
+    const read = globalThis.JTF.matcher.classify(d);
+    assert.equal(decide.forAi(d, read, student(), { jobContext: true }), null, q);
+    assert.ok(decide.forAi(d, read, student(), { jobContext: true }, null, null, { [kind]: true }), q);
+  }
 });
 
 /** What a box to agree to gets with acknowledgements switched on: its answer, or 'left' with the reason's code. */

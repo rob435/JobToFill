@@ -32,7 +32,8 @@
     /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
-  // Sanctions declarations, interview slots, the day an internship ends and who you know there and whether you could commute too: left for you when your profile can't tell.
+  // Sanctions declarations, interview slots, the day an internship ends, who you know there and whether you could commute
+  // too: left for you when your profile can't tell.
   const NOT_FOR_AI =
     /^(name\.|email(\.|$)|phone|address\.|billing\.|links\.|dob$|age$|pronouns$|account\.|otp$|human$|cc\.|file\.|consent$|optIn$|referee$|page$|eeo\.|coverLetter$|job\.salary(Currency)?$|job\.(placeScale|deskRegion)$|location\.commute$|compliance\.sanctions$|job\.availability$|job\.internshipEnd$|compliance\.relatives)/;
   // Boxes the AI never writes in.
@@ -150,9 +151,10 @@
   const TELLS =
     /\b(skills?|technolog\w*|tools?|software|frameworks?|languages?|course ?work|courses?|modules?|classes|subjects?|thesis|dissertation|research|projects?|portfolio|publications?|papers?|awards?|honou?rs?|prizes?|scholarships?|achiev\w*|accompl\w*|certificat\w*|qualifications?|clubs?|societ(y|ies)|groups?|organi[sz]ations?|activit(y|ies)|memberships?|volunteer\w*|leadership|sports?|hobb(y|ies)|interest\w*|passions?|strengths?|weakness\w*|goals?|aspirations?|ambitions?|motivat\w*|experience\w*|expertise|speciali[sz]\w*|background|summary|headline|bio|profile|statement|pitch|message|comments?|notes?|questions?|description|responsibilit\w*|duties|reasons?|details?|information|anything|something|career|work|roles?|positions?|titles?|industr(y|ies)|sectors?|areas?|topics?|themes?|opinions?|views?|thoughts?|ideas?|approach|vision|values|understanding|philosophy|proud\w*|expectations?|plans?|levels?|proficien\w*|answers?|response)\b/;
 
-  // The private kinds of fact a person can let the AI answer (settings.aiSensitive): then "National Insurance number" is its.
+  // The private kinds of fact a person can let the AI answer (settings.aiSensitive): then "National Insurance number" and
+  // a typed "Signature" are its.
   const PRIVATE_FACT =
-    /\b(number|no|status|gender|sex|race|ethnic\w*|religio\w*|belief|orientation|disabilit\w*|veteran|birth|age)\b/;
+    /\b(number|no|signature|passport|national insurance|status|gender|sex|race|ethnic\w*|religio\w*|belief|orientation|disabilit\w*|veteran|birth|age)\b/;
 
   /**
    * Is an optional one-line box asking for a fact on its own that nothing you gave holds? RBC's "Address Line 3", the
