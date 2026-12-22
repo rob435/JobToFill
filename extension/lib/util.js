@@ -102,12 +102,15 @@
       .replace(/(^|[\s,(/])([AD]\*{1,2})[\s:]*$|[\s*✱:]+$/, (m, pre, grade) => (grade ? pre + grade : ''))
       .replace(/^\*+\s*/, '');
     if (s.length <= max) return s;
+    // (Not with next to nothing before it: Optiver's "By submitting this application, you confirm…" in 80 characters was
+    // "By… complete any assessment for Optiver independently and without the use of AI".)
     const instruction = noAiInstruction(s);
-    if (instruction && instruction.length < max - 2 && !noAiInstruction(s.slice(0, max)))
+    if (instruction && max - instruction.length - 2 > 40 && !noAiInstruction(s.slice(0, max)))
       return s.slice(0, max - instruction.length - 2).trim() + '… ' + instruction;
-    // "(e.g. Masters, PhD)" ends no sentence, nor does "Oppenheimer & Co. Inc. that pertain to your job application?".
+    // "(e.g. Masters, PhD)" ends no sentence, nor does "Oppenheimer & Co. Inc. that pertain to your job application?", or
+    // "…require D.A. Davidson Companies to commence…"; "…to work in the U.S. Do you…" does.
     const sentences = s.split(
-      /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)\s+(?!(?:Inc|Ltd|LLC|LLP|Corp|Limited)\b)(?=["“'(]?[A-Z])/,
+      /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)(?<!\b[A-Z]\.[A-Z]\.(?!\s+["“'(]?(?:Are|Do|Does|Did|Have|Has|Is|Was|Were|Will|Would|Can|Could|Should|May|What|Which|When|Where|Who|Why|How|If|Please|This|These|The|There|We|Our|You|Your|It|In|On|For|To|As|At|All|Any|By|No|Note|Applicants|Candidates|I)\b))\s+(?!(?:Inc|Ltd|LLC|LLP|Corp|Limited)\b)(?=["“'(]?[A-Z])/,
     );
     // "Please note…" asks nothing, nor does "Please select at least 3 up to a maximum of 3" (Oxford Economics); "Please
     // select up to 3 locations you'd like to be considered for" does.
@@ -133,6 +136,19 @@
     if (ask && ask !== sentences[0] && ask.length <= max && s.lastIndexOf(ask) + ask.length > max)
       return room > 40 ? s.slice(0, room).trim() + '… ' + ask : ask;
     return s.slice(0, max).trim() + '…';
+  }
+
+  /**
+   * A question's short name, as it is said to the person: cleanLabel's, but never one that follows on from what was cut
+   * away. D.A. Davidson's "Are you presently licensed in the insurance or securities industry? If so, are the disclosures
+   * on your Form U-4 up to date?" goes by what it asks first.
+   */
+  function shortName(input, max) {
+    const name = cleanLabel(input, max);
+    if (!/^if (so|yes|no|not)\b/i.test(name)) return name;
+    const all = cleanLabel(input, 2000);
+    const before = all.slice(0, all.lastIndexOf(name.replace(/…$/, ''))).trim();
+    return before ? cleanLabel(before, max - 1).replace(/…$/, '') + '…' : name;
   }
 
   function tokens(input) {
@@ -274,6 +290,7 @@
     MONTHS,
     normalize,
     cleanLabel,
+    shortName,
     noAiInstruction,
     applicationDisallowsAi,
     NO_AI_REASON,

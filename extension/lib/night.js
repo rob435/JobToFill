@@ -186,7 +186,7 @@
       .length;
 
   /** The row a question left by a run is about (background.js problemName: cut to 80, or the field's label). */
-  const asks = (question) => (r) => [r.question, r.label].some((q) => q && JTF.util.cleanLabel(q, 80) === question);
+  const asks = (question) => (r) => [r.question, r.label].some((q) => q && JTF.util.shortName(q, 80) === question);
 
   /** Is there more of this form after the page a fill was made on? */
   const goesOn = (sheet) =>

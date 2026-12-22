@@ -3594,7 +3594,7 @@ const pageSays = (it) =>
     : util.cleanLabel(it.message, 120);
 
 /** The field a problem is about, as a person reads it. */
-const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field', 80);
+const problemName = (it) => util.shortName(it.question || it.label || 'a field', 80);
 
 /**
  * Check the page and put right what it still wants, a few rounds at most: the rules first (a fill for what they have
