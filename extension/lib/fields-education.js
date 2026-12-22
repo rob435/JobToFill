@@ -1516,6 +1516,16 @@
     if (/^job\.(intake|internshipDates)$/.test(type)) return !U.isBlank(p.job && p.job.startDate);
     // Which of their jobs you want, where the page's own title doesn't say (Ensis' "Careers"): the AI said "Yes."
     if (type === 'job.applyingFor') return true;
+    // Ashton Fire's "…your second choice office location" when its list has one of yours, and Cirrus Logic's job in two
+    // towns, neither of them yours: the AI said London again.
+    if (type === 'job.locations' && (P.rankAsked(q) > 0 || P.jobTowns(ctx).length > 1))
+      return !U.isBlank(p.job && p.job.locations);
+    // No notice to give, and a list or a question that has it mean you could start today.
+    if (type === 'job.noticePeriod') return P.noticeMisleads(p, ctx);
+    // Squarepoint's "When will you be available to start a permanent, full-time graduate role?" on an internship's form:
+    // the AI wrote an essay where a date goes. (Cloudflare's list, "Immediately after the internship ends", it can read.)
+    if (type === 'job.fullTimeStart')
+      return !CHOICE.includes(ctx?.kind) && !U.isBlank(p.job && p.job.startDate) && !P.resolve(type, p, ctx);
     // "Do you know anybody who works for SMBC?" of someone with no relatives there.
     if (type === 'compliance.relatives') return P.KNOWS_ANYONE.test(q) && !U.isBlank(p.compliance?.relatives);
     // An office in a town nobody can place from yours, one of two (Cirrus Logic's "Edinburgh, Scotland; Newbury, England").
@@ -1594,6 +1604,9 @@
   function leftWhy(type, p, ctx) {
     if (type === 'email.school' || type === 'email') return 'edu';
     if (type === 'job.intake') return 'dates';
+    if (type === 'job.locations') return 'nomatch';
+    if (type === 'job.noticePeriod') return 'start';
+    if (type === 'job.fullTimeStart') return 'after';
     if (type.startsWith('compliance.')) return 'people';
     if (type === 'job.clearanceEligible') return 'defence';
     if (type === 'location.commute') return 'commute';
@@ -1941,6 +1954,7 @@
       );
     });
     if (!mine.length) return null;
+    if (/^(any )?other\b/.test(ctx.question || '')) return val(mine.map((e) => e.company).join('; '));
     // William Blair's "Do you belong to any university student societies…? If yes, which one(s)?" in one box.
     return val(
       LONG_TEXT.includes(ctx.kind) ? `Yes: ${mine.map((e) => `${e.company} (${e.title})`).join('; ')}` : 'Yes',

@@ -138,7 +138,18 @@
     const none = /^(none|no notice|nil|immediate(ly)?( available)?|0|zero|n a)$/.test(t);
     const weeks = none ? 0 : m ? (words[m[1]] || parseFloat(m[1])) * { day: 1 / 7, week: 1, month: 4.345 }[m[2]] : null;
     const extra = none
-      ? ['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', 'ASAP', '0']
+      ? [
+          ...['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', 'ASAP', '0'],
+          ...['Keine', 'Keine Kündigungsfrist', 'Sofort', 'Sofort verfügbar', 'Ab sofort'],
+          ...[
+            'Aucun',
+            'Aucun préavis',
+            'Sans préavis',
+            'Immédiat',
+            'Immédiatement disponible',
+            'Disponible immédiatement',
+          ],
+        ]
       : [];
     return val(text, { kind: 'notice', weeks, candidates: [String(text).trim(), ...extra] });
   }
@@ -155,6 +166,45 @@
     const n =
       unit === 'month' ? Math.round((v.weeks / 4.345) * 10) / 10 : Math.round(v.weeks * (unit === 'day' ? 7 : 1));
     return val(String(n), { kind: 'number', number: n });
+  }
+
+  // What says you could start today, where only your notice was asked for: the Financial Times' "Immediately available".
+  const START_NOW =
+    /\b(immediate(ly)?|now|asap|soon as possible)\b.*\b(availab\w*|start\w*|join\w*)\b|\b(availab\w*|start\w*|join\w*)\b.*\b(immediate(ly)?|now|asap|soon as possible|(straight|right) away)\b|^(asap|as soon as possible)$|\bab sofort\b|\bsofort\b.*\b(verfugbar|einsetzbar|start\w*)\b|\bimmediatement\b.*\bdisponible\b|\bdisponible\b.*\b(immediatement|de suite)\b/;
+  // William Blair's "Do you have a notice period with your current employer or other restrictions on your availability to
+  // start?".
+  const START_RESTRICTED =
+    /\b(restrictions?|constraints?|limitations?|commitments?|obligations?)\b.{0,40}\b(availab\w*|start\w*|join\w*)\b/;
+
+  /** Have you no notice to give, though the day you can start is more than a month away? */
+  function freeLater(p, ctx) {
+    const v = noticeVal(p.job && p.job.noticePeriod);
+    const start = U.parseDate(p.job && p.job.startDate);
+    if (!v || v.weeks !== 0 || /\bimmediate/.test(U.normalize(v.text)) || !start?.month) return false;
+    const day = new Date(start.year, start.month - 1, start.day || 1);
+    return day - ((ctx && ctx.today) || new Date()) > 31 * 864e5;
+  }
+
+  const startNow = (o) => START_NOW.test(U.normalize(o.text));
+
+  /** Would no notice, said in this list or to this question, say you could start before you can? */
+  const noticeMisleads = (p, ctx) =>
+    (START_RESTRICTED.test(ctx?.question || '') ||
+      (CHOICE.includes(ctx?.kind) && (ctx.options || []).some(startNow))) &&
+    freeLater(p, ctx);
+
+  /**
+   * Your notice: none is never a list's "Immediately available" while you can only start in June (a closed list's too,
+   * once it is opened: `avoid`). Null where that is all the list has for it, or the question is about when you can start
+   * too: yours to say.
+   */
+  function noticeChoice(v, p, ctx) {
+    if (!v || !freeLater(p, ctx)) return v;
+    if (START_RESTRICTED.test(ctx.question || '')) return null;
+    if (!CHOICE.includes(ctx.kind)) return v;
+    const candidates = v.candidates.filter((text) => !startNow({ text }));
+    const other = Object.assign({}, v, { candidates, avoid: startNow });
+    return noticeMisleads(p, ctx) && JTF.matcher.matchOption(ctx.options, other) < 0 ? null : other;
   }
 
   /**
@@ -245,10 +295,40 @@
     const meant = there.length ? there.filter((c) => help.includes(c)) : help;
     if (meant.length) return meant;
     const form = ctx.formCountries || [];
+    if (!there.length && !form.length) return titleCountry(ctx.pageTitle, ctx.pageUrl);
     // A job in "Dallas, TX / London" whose form asks "…the right to work in the United States?": the US.
     return !there.length || (there.length > 1 && !chosen.length && form.length && there.includes(form[0]))
       ? form
       : there;
+  }
+
+  /**
+   * The one country a job's title is in, by a part of it that is a place and nothing else (Eurazeo's "INTERNSHIP –
+   * INFRASTRUCTURE – LONDON – S2 2026"), as a list. Never by a code ("Internship – HR" is not in Croatia, nor "– IT" in
+   * Italy), nor the firm's own name: "Boston Consulting Group", or "Internship | Zurich" at zurich.example.
+   */
+  function titleCountry(title, url) {
+    const [, host = '', path = ''] =
+      String(url || '')
+        .toLowerCase()
+        .match(/^\w+:\/\/([^/]*)(.*)/) || [];
+    const tenant = [path.split(/[/?#]/)[1], path.match(/[?&](?:for|company)=([^&#]+)/)?.[1]].map((x) =>
+      String(x || '').replace(/[^a-z]|^the\b/g, ''),
+    );
+    const firm = (name) => {
+      const run = name.replace(/ /g, '');
+      return host.includes(run) || tenant.some((x) => x.startsWith(run));
+    };
+    const rows = String(title || '')
+      .split(/[,;/|()[\]]|\s[-–—]\s/)
+      .flatMap((part) => {
+        const name = U.normalize(part);
+        if (!name || (name.length > 3 && firm(name))) return [];
+        const row = (name.length > 3 || /^(uk|usa?|uae)$/.test(name)) && JTF.geo.findCountry(name);
+        return row ? [row[0]] : JTF.geo.placesIn(part).flatMap((pl) => (pl.metro === name ? [pl.country] : []));
+      });
+    const codes = [...new Set(rows)];
+    return codes.length === 1 ? codes : [];
   }
 
   /**
@@ -709,15 +789,62 @@
     return role.length <= 120 ? role : '';
   }
 
-  /** "Position You Are Applying For": the page's own job, or the option of a list that its title names; else yours. */
+  /**
+   * The towns of a list that the job's location line names, one option each: Cirrus Logic's "Edinburgh, Scotland; Newbury,
+   * England" names both of its [Edinburgh | Newbury | Either of the above], known to the map of cities or not.
+   */
+  function jobTowns(ctx) {
+    let line = ` ${U.normalize((ctx && ctx.jobLocation) || '')} `;
+    const towns = new Map();
+    const read = ((ctx && ctx.options) || []).map((o) => [U.normalize(String(o.text || '').split(/[,(]/)[0]), o]);
+    // The longest first, each read once: a job in New York is not in York.
+    for (const [town, o] of read.sort((a, b) => b[0].length - a[0].length)) {
+      if (town.length < 3 || /\b(remote|hybrid|office|on ?site|home|other|any)\b/.test(town)) continue;
+      const known = JTF.geo.placesNamed(town);
+      const city = known.find((pl) => pl.type === 'metro');
+      const key = city ? `${city.country} ${city.metro}` : town;
+      if (towns.has(key) || !line.includes(` ${town} `)) continue;
+      line = line.split(` ${town} `).join(' | ');
+      if (!known.length || city) towns.set(key, o);
+    }
+    return [...towns.values()];
+  }
+
+  // "Your second choice office" (Ashton Fire): which of the ranks a question is about.
+  const RANKS = ['first', 'second', 'third', 'fourth'].map(
+    (w, i) => new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference|preferred)\\b`),
+  );
+  const rankAsked = (q) => RANKS.findIndex((re) => re.test(q || ''));
+
+  const JOB_LEVEL =
+    /\b(intern(ship)?s?|placement|apprentice(ship)?|trainee|graduate|junior|senior|sr|jr|lead|principal|staff|head|director|manager|associate|i{2,3}|iv|v|part time)\b/;
+
+  /**
+   * "Position You Are Applying For": the page's own job, or the option of a list that its title names, else its address
+   * (Beltways' "Software Engineer" at /careers/software-engineer-intern); else yours.
+   */
   function applyingFor(p, ctx) {
-    const title = ` ${U.normalize(ctx.pageTitle || '')} `;
     const list = (ctx.options || []).filter((o) => !JTF.matcher.isPlaceholder(U.normalize(o.text)));
     if (!list.length) return val(roleOf(ctx.pageTitle));
-    const named = list
-      .filter((o) => / /.test(U.normalize(o.text)) && title.includes(` ${U.normalize(o.text)} `))
-      .sort((a, b) => b.text.length - a.text.length);
-    return named.length ? val(named[0].text) : null;
+    const namedIn = (text) => {
+      const words = ` ${U.normalize(text)} `;
+      return list
+        .filter((o) => / /.test(U.normalize(o.text)) && words.includes(` ${U.normalize(o.text)} `))
+        .sort((a, b) => b.text.length - a.text.length);
+    };
+    const [titled] = namedIn(ctx.pageTitle || '');
+    if (titled) return val(titled.text);
+    const path = String(ctx.pageUrl || '')
+      .replace(/^\w+:\/\/[^/]*|[?#].*$/g, '')
+      .split('/')
+      .filter(Boolean);
+    const slug = path.slice(-2).join(' / ');
+    const placed = namedIn(slug);
+    if (!placed.length) return null;
+    // "/senior-software-engineer" is not their "Software Engineer", nor is "/software-engineer-intern".
+    const name = U.normalize(placed[0].text);
+    const more = JOB_LEVEL.test(` ${U.normalize(slug)} `.replace(` ${name} `, ' '));
+    return !more && placed.every((o) => name.includes(U.normalize(o.text))) ? val(placed[0].text) : null;
   }
 
   // What a list calls each currency, by the countries that use it.
@@ -1226,7 +1353,7 @@
           ctx.question || '',
         ) &&
           dateVal(p.job.startDate, ctx.part)) ||
-        noticeIn(noticeVal(p.job.noticePeriod), ctx),
+        noticeChoice(noticeIn(noticeVal(p.job.noticePeriod), ctx), p, ctx),
     },
     'job.nonCompete': {
       label: 'Non-compete / notice period',
@@ -1259,7 +1386,10 @@
         // IMC's "What is your preferred work location?" on its job in Amsterdam: there, where you would move, and yours
         // for its "…any other IMC locations you'd consider?".
         const jobAt = at(ctx.jobLocation || '');
-        const oneCity = jobAt.length > 0 && jobAt.every((pl) => same([pl], [jobAt[0]]));
+        // Cirrus Logic's job is in Edinburgh and in Newbury, which the map doesn't have: which of them is yours to say, or
+        // its "Either of the above" of someone who would move to one.
+        const several = jobTowns(ctx).length > 1;
+        const oneCity = jobAt.length > 0 && !several && jobAt.every((pl) => same([pl], [jobAt[0]]));
         const there =
           v && oneCity && CHOICE.includes(ctx.kind) && !only.length && U.normalize(p.job.relocate) !== 'no'
             ? v.items.find((item) => same(at(item), jobAt)) ||
@@ -1282,9 +1412,7 @@
         // Ashton Fire's "Please indicate your first / second choice office location": that one of yours, or nothing. A
         // "Primary Location of Interest" or "your top location preference" is your first.
         const top = /\b(primary|top) (location|office|choice|preference)\b/.test(ctx.question || '');
-        const ranked = ['first', 'second', 'third', 'fourth'].findIndex((w, i) =>
-          new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference|preferred)\\b`).test(ctx.question || ''),
-        );
+        const ranked = rankAsked(ctx.question);
         const nth = ranked < 0 && top ? 0 : ranked;
         // Counted among those the list has: Point72 has no London, so New York is your first there, and its second is
         // "N/A - Only interested in 1st choice", never New York again.
@@ -1338,6 +1466,7 @@
                 ...JTF.geo.countryCandidates(pl.country).filter((c) => !nations.test(c) && c !== pl.country),
               ]),
             ),
+            ...(several && /^y/i.test(p.job.relocate) ? ['Either of the above', 'Either', 'No preference'] : []),
           ];
         }
         const named = JTF.geo.placesNamed(ctx.question || '').filter((pl) => pl.type === 'metro');
@@ -1595,8 +1724,11 @@
     NEEDS_SPONSOR,
     WITHOUT_SPONSOR,
     countriesAsked,
+    jobTowns,
     noVisaToGive,
+    noticeMisleads,
     placesDiffer,
+    rankAsked,
     referred,
     workCountries,
   });

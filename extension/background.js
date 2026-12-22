@@ -3561,6 +3561,8 @@ const LEFT_WHY = {
   people: 'whether you know someone there, or your family does: yours to say',
   defence: 'whether you would work on defence projects: yours to say',
   commute: 'whether you could travel there each day: yours to say',
+  start: 'you have no notice to give, but your start date is a while away: say what the form should know',
+  after: 'when you could start the job after this one: yours to say',
   role: 'which of their jobs you want: the page doesn’t say clearly enough',
   edu: 'it takes only an address with another ending than yours (“.edu”, say)',
   legal: 'job forms get your legal name: type the name you go by if you want them to use it',

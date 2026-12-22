@@ -1589,9 +1589,13 @@ test('Asked on an internship’s form of the time after it, or of another box, n
   p.education[0].endDate = '2027-06';
   const intern = { pageTitle: 'Software Engineer Intern' };
   assert.equal(at(FULL_TIME[0], 'text'), '28 June 2027');
-  assert.equal(at(FULL_TIME[0], 'text', null, intern), 'AI');
+  // When the job after the internship could start is yours to say, never the AI's essay…
+  assert.equal(at(FULL_TIME[0], 'text', null, intern), 'left');
   assert.equal(at(FULL_TIME[1], 'text', null, intern), '28 June 2027');
-  assert.equal(at(FULL_TIME[2], 'text'), 'AI');
+  assert.equal(at(FULL_TIME[2], 'text'), 'left');
+  // …though a list in words is one it can read.
+  const after = ['Immediately after the internship ends', 'Need to return to school and available upon graduation'];
+  assert.equal(at(FULL_TIME[2], 'combobox', after), 'AI');
   assert.notEqual(at(ENROLLED, 'radio', YN), 'Yes');
   p.education[0].endDate = '2027-05';
   p.job.furtherEducation = 'Considering';
@@ -2089,7 +2093,8 @@ test('Where and when you would work: what you said of moving, never where you li
       'New York, NY',
     ],
     ['What is your Availability and/or Notice Period?', 'textarea', null, '28 June 2027'], // Actica
-    ['What is your notice period?', 'combobox', ['ASAP', '1 week', '2 weeks', '1 month'], 'ASAP'], // Holiday Extras
+    // Holiday Extras: no notice to give, but free only in June.
+    ['What is your notice period?', 'combobox', ['ASAP', '1 week', '2 weeks', '1 month'], 'left'],
     ['Have you received an offer for a summer 2028 internship?', 'combobox', YN, 'AI'], // IMC, nothing said of offers
   ]);
   // PKF Smith Cooper's boxes (Teamtailor), Headlands' short names.
