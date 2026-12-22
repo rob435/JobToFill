@@ -809,6 +809,10 @@ test('People you know there are never the AI’s to name or deny', () => {
   assert.equal(alone(theirs, 'radio', YN), 'No');
   const blank = student((p) => (p.compliance.relatives = ''));
   assert.equal(alone(theirs, 'radio', YN, {}, { p: blank }), 'left');
+  const d = desc({ question: theirs }, { kind: 'radio', options: opts(...YN) });
+  const read = globalThis.JTF.matcher.classify(d);
+  assert.equal(decide.field(d, read, blank, { jobContext: true }).why, 'missing', 'a run says to add it in Settings');
+  assert.equal(decide.forAi(d, read, blank, { jobContext: true }, null, null, { legal: true }), null);
 });
 
 test('Adjustments asked for after the firm’s own statement', () => {

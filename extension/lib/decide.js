@@ -375,7 +375,8 @@
       if (/^exp\./.test(r.type) && FOLLOW_UP.test(ctx.question)) return { action: 'skip' };
       if (r.type === 'job.locations' && r.part === 'otherLocations') return { action: 'skip' };
       const meant = (def && def.secret) || F().leftEmpty(r.type, profile, ctx);
-      const why = meant && F().leftWhy(r.type, profile, ctx);
+      // Family at the employer is never the AI's to deny, whatever it may answer: yours to put in Settings.
+      const why = meant ? F().leftWhy(r.type, profile, ctx) : /^compliance\.relatives/.test(r.type) ? 'missing' : '';
       return { action: meant ? 'leave' : 'missing', unresolved: true, ...(why ? { why } : {}) };
     }
     return { action: 'fill', value: v };
