@@ -727,7 +727,18 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
   if (!opts.only && tab && !tab.incognito && (await otpReady())) watchOtp(tabId).catch(() => {});
 
   const summary = mergeReports(frames);
-  if (nowhere) Object.assign(summary, { nowhere, says: nowhereText(nowhere, 'Fill') });
+  if (nowhere) Object.assign(summary, { nowhere, ...(await nowhereSaid(tabId, nowhere, 'Fill')) });
+  // Filled as the everyday form it is (Fill pressed on Cripps's "Contact us"), and said not to be the application where
+  // the page has its own way to that.
+  if (frames.some((f) => f.contact) && !frames.some((f) => f.detected && !f.contact)) {
+    const apply = await applyLinkOn(tabId);
+    if (apply) {
+      summary.apply = apply;
+      summary.notes.unshift(
+        `This is a form for writing to the employer, not the application: that is under the page’s own “${apply.text}”.`,
+      );
+    }
+  }
   // What went in before the page drew itself again from your CV (see refill).
   if (opts.reloaded) {
     for (const t of opts.reloaded.docs) summary.docs[t] = 'filled';
@@ -1174,11 +1185,33 @@ function mergeReports(frames) {
   return summary;
 }
 
-/** What a page with no application on it is, and what to do: `button`, the one to press on the form. */
-function nowhereText(kind, button) {
-  return kind === 'list'
-    ? `This is a list of jobs. Open the job, press Apply, then press ${button} here.`
-    : `This page describes the job: its application form isn’t on it. Press Apply, then press ${button} here.`;
+/**
+ * What a page with no application on it is told to be, and what to press: a list of jobs, the job's own page, or a form
+ * for writing to the employer (`apply`: the page's own link to its application, jobpage.applyLink).
+ */
+function nowhereText(kind, button, apply) {
+  if (kind === 'list') return `This is a list of jobs. Open the job, press Apply, then press ${button} here.`;
+  if (kind === 'contact')
+    return `The form on this page is for writing to the employer, not for applying. ${apply ? `Press the page’s own “${apply.text}”` : 'Open the application itself'}, then press ${button} there.`;
+  return `This page describes the job: its application form isn’t on it. Press Apply, then press ${button} here.`;
+}
+
+/** The same with the page's own way to its application: { says, apply: { text, url } }, `apply` null where it has none. */
+async function nowhereSaid(tabId, kind, button) {
+  const apply = kind === 'list' ? null : await applyLinkOn(tabId);
+  return { says: nowhereText(kind, button, apply), apply };
+}
+
+/** A tab's page's own "Apply now" link (jobpage.applyLink), or null. */
+async function applyLinkOn(tabId) {
+  try {
+    await addJobReader(tabId, [0]);
+    const func = () => globalThis.JTF.jobpage.applyLink(document, location.href);
+    const [r] = await execute(tabId, [0], { func });
+    return (r && r.result) || null;
+  } catch (err) {
+    return null;
+  }
 }
 
 /**
@@ -1189,21 +1222,27 @@ function nowhereText(kind, button) {
 async function nowhereIn(tabId, { profile, hosts = [], signal = null, looks = null } = {}) {
   const frames =
     looks || (await within(callFrames(tabId, 'hasForm', [{ profile, applicationHosts: hosts }]), 15e3, signal));
-  if (!frames.length || frames.some((f) => f.form || f.error)) return '';
+  if (!frames.length || frames.some((f) => (f.form && !f.contact) || f.error)) return '';
+  const contact = frames.some((f) => f.contact) ? 'contact' : '';
   const tab = await api.tabs.get(tabId).catch(() => null);
   const url = (tab && tab.url) || '';
   const { stage } = jobpage.ats(url);
   if (stage === 'application') return '';
-  if (stage === 'description' || jobpage.looksLikeJobPage(url)) return 'job';
+  if (!contact && (stage === 'description' || jobpage.looksLikeJobPage(url))) return 'job';
   await addJobReader(tabId, [0]);
   const [r] = await execute(tabId, [0], {
     func: () => {
       const page = globalThis.JTF.jobpage;
       if (page.listsJobs(document, location.href)) return 'list';
-      return page.ownPosting(document, location.href) ? 'job' : '';
+      if (!page.ownPosting(document, location.href)) return '';
+      return page.applyLink(document, location.href) ? 'job' : 'job only';
     },
   });
-  return (r && r.result) || '';
+  const kind = (r && r.result) || '';
+  if (kind === 'list') return kind;
+  // Name, Email and Message under a posting that has no "Apply" anywhere may well be how that employer takes applications.
+  if (contact) return kind === 'job only' ? '' : contact;
+  return kind && 'job';
 }
 
 function consentText(n) {
@@ -2778,7 +2817,10 @@ async function quickStart(tabId, opts = {}) {
   // A list of jobs (PKF's, Jane Street's) has no job to write for, and its search and filters aren't yours to answer.
   if (!opts.pilot && !old && !opts.paste) {
     const nowhere = await nowhereIn(tabId, { profile, hosts: initialApplicationHosts(tab.url) }).catch(() => '');
-    if (nowhere === 'list') return { error: nowhereText(nowhere, 'Fill + letter & CV'), nowhere };
+    if (/^(list|contact)$/.test(nowhere)) {
+      const { says, apply } = await nowhereSaid(tabId, nowhere, 'Fill + letter & CV');
+      return { error: says, nowhere, apply };
+    }
   }
   const failed = opts.again && old ? ['cv', 'letter'].filter((k) => old[k] === 'failed') : [];
   const only = opts.only || (failed.length === 1 ? failed[0] : null);
@@ -3935,8 +3977,11 @@ async function pilotRun(tabId, run) {
         const nowhere = await nowhereIn(tabId, { profile, hosts, signal }).catch(() => '');
         const tab = await api.tabs.get(tabId).catch(() => null);
         const described = jobpage.ats((tab && tab.url) || '').stage === 'description';
-        if (nowhere || (described && (await pilotLook(tabId, profile, hosts, 0, [], signal)) === null))
-          return done('stopped', nowhereText(nowhere || 'job', 'Apply for me'));
+        if (nowhere || (described && (await pilotLook(tabId, profile, hosts, 0, [], signal)) === null)) {
+          const { says, apply } = await nowhereSaid(tabId, nowhere || 'job', 'Apply for me');
+          reportRun(tabId, run, { apply });
+          return done('stopped', says);
+        }
       }
       await startLetters();
       if (signal.aborted) continue;

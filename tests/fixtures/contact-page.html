@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- A trainee programme's page with the firm's own contact form at its foot and the application behind "Apply now", after
+     Cripps ("Contact us": Title, names, Email, Phone, Company, About you, Message). ?form=team is Leathes Prior's "get in
+     touch with our recruitment team" (Name, Email Address, Contact Number, Message) under three "Apply Here"s, each its
+     own assessment day; ?form=frame has Broadfield's enquiry form in a frame of its own; ?form=cv is Roxel's application:
+     the same boxes, and a CV. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Trainee Solicitor Programme | Harrow LLP</title>
+  </head>
+  <body>
+    <header><a href="/">Harrow LLP</a> <a href="/people">People</a></header>
+    <main>
+      <h1>Trainee Solicitor Programme</h1>
+      <p id="open">Our recruitment window is open. <a href="/apply-elsewhere.html?job=1164">Apply now</a></p>
+      <p id="days" hidden>
+        Assessment day, 4 March: <a href="/r/VLRNyE">Apply Here</a> Assessment day, 11 March: <a href="/r/ODpEgp">Apply Here</a>
+      </p>
+      <p>Trainees sit in four seats over two years, in our London, Southampton and Tunbridge Wells offices.</p>
+      <h3>When can I apply?</h3>
+      <p>Applications open in October and close at the end of January.</p>
+      <section id="contact">
+        <h2>Contact us</h2>
+        <p>If you have a question or need advice, please let us know how we can help.</p>
+        <form method="post" action="#gf_1" onsubmit="window.sent = (window.sent || 0) + 1; return false">
+          <p class="full"><label for="t">Title*</label> <input id="t" name="input_19" required /></p>
+          <p class="full"><label for="f">First name*</label> <input id="f" name="input_21" required /></p>
+          <p class="full"><label for="l">Last name*</label> <input id="l" name="input_22" required /></p>
+          <p class="short"><label for="n">Name*</label> <input id="n" name="Name" required /></p>
+          <p><label for="e">Email*</label> <input id="e" name="input_5" type="email" required /></p>
+          <p><label for="p">Contact Number</label> <input id="p" name="input_24" type="tel" /></p>
+          <p class="full"><label for="c">Company*</label> <input id="c" name="input_11" required /></p>
+          <p class="full">
+            <label for="a">About you*</label>
+            <select id="a" name="input_6" required>
+              <option value="">About you*</option>
+              <option>I'm an individual</option>
+              <option>I'm a company representative</option>
+              <option>I'm interested in working at Harrow</option>
+            </select>
+          </p>
+          <p><label for="m">Message*</label> <textarea id="m" name="input_12" required></textarea></p>
+          <p class="cv"><label for="cv">Your resume*</label> <input id="cv" name="cv" type="file" required /></p>
+          <button type="submit">Submit</button>
+        </form>
+      </section>
+    </main>
+    <script>
+      const form = new URLSearchParams(location.search).get('form') || 'full';
+      const drop = (sel) => document.querySelectorAll(sel).forEach((el) => el.remove());
+      if (form === 'full') drop('.short, .cv');
+      else drop('.full');
+      if (form !== 'cv') drop('.cv');
+      if (form === 'team') {
+        document.getElementById('days').hidden = false;
+        drop('#open');
+        document.querySelector('h2').textContent = 'Get in touch with our recruitment team';
+      }
+      if (form === 'frame') {
+        const frame = document.createElement('iframe');
+        frame.src = '/contact-frame.html';
+        frame.height = 500;
+        document.getElementById('contact').replaceChildren(frame);
+      }
+    </script>
+  </body>
+</html>

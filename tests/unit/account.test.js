@@ -441,3 +441,68 @@ test('declinesCookies: only a cookie banner\u2019s own way to turn the cookies d
   ])
     assert.ok(!accounts.declinesCookies(t), t);
 });
+
+test('a form to write to the firm with is told from an application by what it asks', () => {
+  const row = (label, type = '', kind = 'text', options = []) => ({ label, type, kind, options });
+  const who = [row('Name', 'name.full'), row('Email', 'email'), row('Phone', 'phone')];
+  const message = row('Message', '', 'textarea');
+  const is = (rows, text) => accounts.contactForm(rows, text);
+  // Cripps, on its trainee programme's page, under "Apply now".
+  const about = [
+    'About you*',
+    "I'm an individual",
+    "I'm a company representative",
+    "I'm interested in working at Cripps",
+  ];
+  const cripps = [
+    row('Title', 'name.prefix'),
+    ...who,
+    row('Company', 'exp.company'),
+    row('About you', '', 'select', about),
+  ];
+  assert.ok(is([...cripps, message], 'Contact us Title* First name* Message* Submit'));
+  // Broadfield's frame, and Leathes Prior's "get in touch with our recruitment team".
+  const heard = row('HOW DID YOU HEAR ABOUT US?', 'job.referralSource', 'radio', ['REFERRAL', 'OTHER']);
+  assert.ok(
+    is([
+      ...who,
+      row('JOB TITLE', 'exp.title'),
+      row('COMPANY', 'exp.company'),
+      message,
+      heard,
+      row('I acknowledge', 'optIn', 'checkbox'),
+    ]),
+  );
+  assert.ok(
+    is(
+      [...who, message],
+      'get in touch with our recruitment team Name* By clicking submit, you agree to our Privacy Policy',
+    ),
+  );
+  for (const label of [
+    'Your message',
+    'Your enquiry',
+    'Questions or comments',
+    'How can we help you?',
+    'Nature of your enquiry',
+  ])
+    assert.ok(is([...who, row(label, '', 'textarea')]), label);
+  // Applications with a "Message" of their own: Roxel's (and a CV), EPS's ("Enquiry type": "Job Application"), Dedalus
+  // Labs' questions, one that says it is one, and one that asks anything of the job.
+  assert.ok(!is([...who, message, row('Your resume', 'file.resume', 'file')]));
+  assert.ok(!is([...who, message, row('Enquiry Type', '', 'select', ['General Enquiry', 'Job Application'])]));
+  assert.ok(!is([...who, message, row('LinkedIn', 'links.linkedin')]));
+  assert.ok(!is([...who, message, row('Which role are you interested in?')]));
+  assert.ok(!is([...who, message], 'Apply for this role Name Email Message Send application'));
+  assert.ok(!is([...who, message], 'Register your interest'));
+  assert.ok(
+    !is([
+      ...who,
+      row('Why this role at Dedalus?', '', 'textarea'),
+      row('Comments or additional info?', '', 'textarea'),
+    ]),
+  );
+  // Nothing to write in, or nowhere to answer it to: a sign-up, a chat.
+  assert.ok(!is(who));
+  assert.ok(!is([message]));
+});

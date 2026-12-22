@@ -844,6 +844,79 @@ test('Fill + letter & CV on a job’s own page writes for the job, and leaves it
   await page.close();
 });
 
+/** What each box of a contact form holds, in the page or in its frame. */
+const inContact = async (page) => {
+  const frame = page.frames().find((f) => /contact-frame/.test(f.url())) || page.mainFrame();
+  return frame.$$eval('form input, form textarea, form select', (els) =>
+    Object.fromEntries(els.filter((e) => e.value && !/^(checkbox|submit)$/.test(e.type)).map((e) => [e.id, e.value])),
+  );
+};
+
+test('A firm’s contact form is no application: no letter, nothing filled for one, and where the application is', async () => {
+  // Cripps, Leathes Prior and Broadfield: their contact forms got "Company: UCL Economics & Finance Society" and "Job
+  // title: Treasurer", a letter and a CV were written, and it was called done.
+  const writes = 'The form on this page is for writing to the employer, not for applying.';
+  for (const [form, link] of [
+    ['full', { text: 'Apply now', url: h.url('apply-elsewhere.html?job=1164') }],
+    ['frame', { text: 'Apply now', url: h.url('apply-elsewhere.html?job=1164') }],
+    ['team', { text: 'Apply Here' }],
+  ]) {
+    const from = ai.calls.length;
+    const page = await open(`contact-page.html?form=${form}`);
+    if (form === 'frame') await page.waitForSelector('iframe');
+    const quick = await h.handler('jtf:quick-start', page);
+    assert.equal(
+      quick.error,
+      `${writes} Press the page’s own “${link.text}”, then press Fill + letter & CV there.`,
+      form,
+    );
+    assert.deepEqual([quick.nowhere, quick.apply], ['contact', link]);
+    const run = await applyForMe(page);
+    assert.equal(run.state, 'stopped', told(run));
+    assert.equal(run.message, `${writes} Press the page’s own “${link.text}”, then press Apply for me there.`);
+    assert.deepEqual(run.apply, link);
+    assert.deepEqual(await inContact(page), {}, form);
+    assert.equal(ai.calls.length, from, 'nothing asked, nothing written');
+    await page.close();
+  }
+});
+
+test('Fill this page on a contact form fills it as any form, and says that it isn’t the application', async () => {
+  const from = ai.calls.length;
+  const page = await open('contact-page.html?form=team');
+  const summary = await fillThisPage(page);
+  assert.deepEqual(await inContact(page), { n: 'Ada Lovelace', e: 'ada@example.com', p: '+1 415 555 0100' });
+  assert.match(summary.notes[0], /^This is a form for writing to the employer, not the application: .*“Apply Here”\.$/);
+  assert.equal(summary.jobContext, false, 'and no application is logged');
+  assert.equal(ai.calls.length, from);
+  // The same boxes and a CV (Roxel): an application, filled as one.
+  const roxel = await open('contact-page.html?form=cv');
+  const filled = await fillThisPage(roxel);
+  assert.equal(filled.apply, undefined);
+  assert.equal((await inContact(roxel)).n, 'Ada Lovelace');
+  assert.ok(await roxel.$eval('#cv', (el) => el.files.length));
+  await runEnds(roxel, 'fill');
+  await roxel.close();
+  // A small firm's posting whose one form is a message, and no "Apply" anywhere: how it takes applications.
+  const small = await open('contact-page.html?form=team&of=small');
+  await small.evaluate(() => {
+    document.getElementById('days').remove();
+    const posting = { '@context': 'https://schema.org', '@type': 'JobPosting', title: 'Trainee Solicitor' };
+    const ld = Object.assign(document.createElement('script'), { type: 'application/ld+json' });
+    ld.textContent = JSON.stringify({
+      ...posting,
+      description: 'Trainees sit in four seats over two years. '.repeat(12),
+    });
+    document.head.append(ld);
+  });
+  const where = (p) =>
+    h.tabId(p).then((id) => h.bg(([t, profile]) => globalThis.JTFBackground.nowhereIn(t, { profile }), [id, PROFILE]));
+  assert.equal(await where(small), '');
+  assert.equal(await where(page), 'contact');
+  await small.close();
+  await page.close();
+});
+
 test('A form that goes away is said to have gone, with the page’s words, never called done', async () => {
   // Workable (Control Risks): "Sorry, an unknown error occurred" in place of the form once its CV upload failed. A
   // chat's box beside it isn't the form.

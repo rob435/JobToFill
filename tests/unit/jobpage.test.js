@@ -3206,6 +3206,48 @@ test('a page is a list of jobs by the jobs it links to and its address, never on
   assert.equal(jp.ownPosting(pkf, 'https://pkfsmithcooper.teamtailor.com/jobs'), false);
 });
 
+test('a careers site’s front page is a list of jobs too, and an employer’s own search for one', () => {
+  const page = (body) => parseHTML(`<html><head></head><body>${body}</body></html>`).document;
+  const lists = (body, url) => jp.listsJobs(page(body), url);
+  // AQR's careers site: a search, places with a number of jobs each, and a sign-up. It was told that "this job's
+  // description" couldn't be found.
+  const aqr =
+    '<h1>Explore Opportunities with AQR</h1><input aria-label="Search all openings &amp; job descriptions" />';
+  assert.equal(lists(aqr, 'https://careers.aqr.com/'), true);
+  // Cargill's: "Search Jobs", a word on its button.
+  assert.equal(
+    lists('<form><label>Keyword</label><input /><button>Search Jobs</button></form>', 'https://careers.cargill.com/en'),
+    true,
+  );
+  // Johnson Lambert's: its search found nothing, so it links to no job.
+  const none = '<p>Sorry! No data found.</p>';
+  const at = 'https://www.johnsonlambert.com/open-positions/?search=%22summer+2028%22&utm_source=Trackr';
+  assert.equal(lists(none, at), true);
+  // One job, by its address; a careers site's front page that shows no way to its jobs; a firm's own front page.
+  assert.equal(lists(aqr, 'https://careers.aqr.com/?gh_jid=7012345'), false);
+  assert.equal(lists(aqr, 'https://careers.aqr.com/#/job/4521'), false);
+  assert.equal(lists(aqr, 'https://careers.aqr.com/early-careers/quant-research-internship'), false);
+  assert.equal(lists(none, 'https://careers.example.com/'), false);
+  assert.equal(lists('<a href="/careers">View jobs</a>', 'https://www.example.com/'), false);
+});
+
+test('a page’s own way to its application is named, and given where there is only one', () => {
+  const link = (html, url = 'https://www.cripps.co.uk/join-us/trainee-solicitor-programme/') =>
+    jp.applyLink(parseHTML(`<html><body>${html}</body></html>`).document, url);
+  const to = 'https://jobs.dayforcehcm.com/en-GB/crippspeople/CRIPPSEMERGINGTALENT/jobs/1164';
+  // Cripps: the same "Apply now" twice, and questions about applying.
+  const twice = `<a href="${to}">Apply now</a><a href="#">When can I apply?</a><a href="${to}"> Apply now » </a><a href="/faq">Can I use AI to help me write my application?</a>`;
+  assert.deepEqual(link(twice), { text: 'Apply now', url: to });
+  // Leathes Prior: three days, each its own application. Which is yours is for you to say.
+  const days = ['VLRNyE', 'ODpEgp', 'NpEqZb'].map((id) => `<a href="https://tally.so/r/${id}">Apply Here</a>`).join('');
+  assert.deepEqual(link(days), { text: 'Apply Here' });
+  assert.equal(
+    link('<a href="#">Apply now</a><a href="mailto:jobs@x.com">Apply</a><a href="/how-to-apply">How to apply</a>'),
+    null,
+  );
+  assert.deepEqual(link('<a href="/apply/22">Apply for this role</a>').url, 'https://www.cripps.co.uk/apply/22');
+});
+
 test('prose under a widget’s class name is still the page’s text; a real filter, or a place, is not (Willkie)', () => {
   const para = (n) =>
     `<p>${'Trainees join our London team for four six-month seats, and you will work with partners on contentious and transactional matters. We look for candidates with strong academic results and the skills to explain hard problems simply. '.repeat(n)}</p>`;

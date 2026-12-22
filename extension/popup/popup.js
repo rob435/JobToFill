@@ -220,12 +220,15 @@ function renderResult(r) {
       el('div', { className: 'result-head' }, el('span', { className: 'pill bad', textContent: 'Can’t fill' })),
       el('p', { className: 'result-list', textContent: explain(r.error) }),
     );
-  // A list of jobs, or the job's own page: what to do instead, in the background's words.
-  if (r.nowhere)
+  // A list of jobs, or the job's own page: what to do instead, in the background's words, and the page's own way there.
+  if (r.nowhere) {
+    const way = applyButton(r.apply);
     return showResult(
       el('div', { className: 'result-head', textContent: 'No application on this page.' }),
       el('p', { className: 'result-list', textContent: r.says }),
+      way.length ? el('div', { className: 'result-actions' }, ...way) : null,
     );
+  }
   // A page of questions none of the rules know (iCIMS's "Job Specific Questions") has fields: the AI's to answer.
   if (!r.detected && !r.unknown)
     return showResult(
@@ -258,6 +261,7 @@ function renderResult(r) {
       : null,
     // What a fill asks about the CV and letter: “Tailor it for this job”, “Try again”, “Attach my usual CV”.
     ...cardButtons(r.actions),
+    ...applyButton(r.apply),
   );
   const emptyReq = Number(r.emptyRequiredCount) || 0;
   const jumpButton = emptyReq
@@ -639,6 +643,23 @@ const cardButtons = (actions) =>
     el('button', { className: 'small', type: 'button', textContent: label, onclick: () => pressCard(id) }),
   );
 
+/** The page's own way to its application (“Apply now”), opened beside it: nothing on the page itself is pressed. */
+const applyButton = (apply) =>
+  apply && apply.url
+    ? [
+        el('button', {
+          className: 'small',
+          type: 'button',
+          textContent: `Open “${apply.text}”`,
+          title: apply.url,
+          onclick: () => {
+            api.tabs.create({ url: apply.url, windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id });
+            window.close();
+          },
+        }),
+      ]
+    : [];
+
 /** A button of the card: the background does it (the AI's permission, in Firefox, asked straight from the click). */
 async function pressCard(press) {
   if (/^(retry|tailor|paste)$/.test(press) && !(await requestAiConsent())) return;
@@ -664,6 +685,9 @@ async function quickApply() {
   if (r && r.error) {
     line.classList.add('error');
     line.textContent = r.error;
+    const way = applyButton(r.apply);
+    $('#quick-actions').replaceChildren(...way);
+    $('#quick-actions').hidden = !way.length;
   } else await renderQuick();
 }
 
@@ -722,7 +746,7 @@ function renderRun(run) {
         )
       : null;
   // replaceChildren writes a null as the text "null": only what there is goes in.
-  const buttons = running ? [] : cardButtons(run.card && run.card.actions);
+  const buttons = running ? [] : [...cardButtons(run.card && run.card.actions), ...applyButton(run.apply)];
   const actions = buttons.length ? el('div', { className: 'result-actions' }, ...buttons) : null;
   card.replaceChildren(...[head, message, left, actions].filter(Boolean));
   card.hidden = false;

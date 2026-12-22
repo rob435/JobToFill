@@ -3287,7 +3287,14 @@
   // "/current-opportunities-uk", Squarepoint's "/open-opportunities", Oleeo's "/jobboard/vacancy/1/adv/".
   const LIST_NAME =
     /[/-](jobs|vacancies|opportunities|openings|positions|roles|job-?offers)(-[a-z]+)?\/?$|\/job[-_]?board(\/|$)/i;
-  const OF_JOBS = /(^|[./_-])(jobs?|careers?|vacanc(y|ies)|recruit(ing|ment)?|recrutement)([./_-]|$)/i;
+  const OF_JOBS =
+    /(^|[./_-])(jobs?|careers?|vacanc(y|ies)|recruit(ing|ment)?|recrutement|(open|current)[_-]?(positions|openings|roles|jobs))([./_-]|$)/i;
+  // The front page of a site that is only for its jobs, and what one has: AQR's "careers.aqr.com/" ("Search all openings
+  // & job descriptions"), Cargill's "careers.cargill.com/en" ("Search Jobs").
+  const JOBS_HOST = /^(www\.)?([a-z]+-?)?(careers?|jobs?|karriere|vacancies|recruitment)[.-]|\.(jobs|careers)$/i;
+  const FRONT_PATH = /^\/?([a-z]{2}([-_][a-z]{2})?\/?){0,2}(home|index)?(\.\w{3,4})?\/?$/i;
+  const JOB_SEARCH =
+    /^\W*(search|find|browse|explore|view|see|filter)\b.{0,25}\b(jobs?|careers?|openings?|roles?|positions?|opportunit(y|ies)|vacanc(y|ies))\b|^\W*(current|open|all|our|latest) (jobs|openings|roles|positions|opportunities|vacancies)\b/i;
 
   /**
    * Is this page a list of jobs to choose from? Three links or more that each go to one job by their addresses, or on
@@ -3301,6 +3308,19 @@
     const named = LIST_PAGE.test(u.pathname + u.search) || LIST_NAME.test(u.pathname);
     const at = ats(url);
     if (named && at.stage === 'unknown' && (at.name || OF_JOBS.test(u.hostname + u.pathname))) return true;
+    const one =
+      at.stage !== 'unknown' ||
+      at.jobId ||
+      /\d/.test(u.hash) ||
+      /[?&]\w*(job|jid|req|vacancy|posting)\w*=/i.test(u.search);
+    if (!one && JOBS_HOST.test(u.hostname) && FRONT_PATH.test(u.pathname))
+      return qa(doc, 'input, button, a[href], label, h1, h2, h3')
+        .slice(0, 3000)
+        .some((el) =>
+          JOB_SEARCH.test(
+            clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.textContent || '', 80),
+          ),
+        );
     const listed = listedJobs(doc, url);
     if (listed.length < 3) return false;
     return named || listed.filter((l) => looksLikeJobPage(l.url) || ats(l.url).jobId).length >= 3;
@@ -3310,6 +3330,30 @@
   function ownPosting(doc, url) {
     const posting = fromDocument(doc, url);
     return !!posting && /json-ld|microdata/.test(posting.source || '');
+  }
+
+  // The words of a page's own way to its application: "Apply now" (Cripps), "Apply Here" (Leathes Prior).
+  const APPLY_WORDS =
+    /^\W*(apply( (now|here|online|today|directly))?( (for|to) (this|the|our) .{3,60})?|(start|begin|complete) (your |an |the )?application|(go|continue|proceed) to (the )?application( form)?|application form)\W*$/i;
+
+  /**
+   * The page's own link to its application, by what it says: { text, url }, or null. Where several go to different ones
+   * (Leathes Prior's three assessment days, each its own "Apply Here"), which is yours to say: { text } alone.
+   */
+  function applyLink(doc, url) {
+    const here = urlKey(url);
+    const found = new Map();
+    let text = '';
+    for (const el of qa(doc, 'a[href]').slice(0, 4000)) {
+      const says = clean(el.textContent || el.getAttribute('aria-label') || '', 80);
+      const u = APPLY_WORDS.test(says) && parseUrl(el.getAttribute('href') || '', url);
+      if (!u || !/^https?:$/.test(u.protocol) || (urlKey(u.href) === here && !/\w{4}/.test(u.hash))) continue;
+      if (el.closest('[hidden]') || (el.getClientRects && !el.getClientRects().length)) continue;
+      text = text || says.replace(/^\W+|[^\w)!?]+$/g, '');
+      found.set(urlKey(u.href) + u.hash, u.href);
+    }
+    if (!found.size) return null;
+    return found.size === 1 ? { text, url: [...found.values()][0] } : { text };
   }
 
   /** A list page's context for comparing a job it names: without its own title, and its company only if the site's. */
@@ -5280,6 +5324,7 @@
     fromApi,
     applicationContext,
     listsJobs,
+    applyLink,
     ownPosting,
     candidates,
     historyQuery,

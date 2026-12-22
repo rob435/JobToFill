@@ -1338,6 +1338,9 @@
     const { fields, results, context } = currentScan;
     if (!payload.only) keeper.renew(currentScan);
     context.jobLocation = jobLocation(payload);
+    // A form to write to the firm with, on a page about its jobs (Cripps's "Contact us"): an everyday form, filled as one.
+    const contact = !payload.only && JTF.flow.contact(currentScan, payload);
+    if (contact) Object.assign(context, { jobContext: false, formKind: 'general' });
     const hosts = { applicationHosts: payload.applicationHosts };
     const page = JTF.flow.analyze({ fields, results, context }, hosts);
     aiScope({ fields, results, context }, page, settings);
@@ -1375,6 +1378,7 @@
       readyAt,
       jobContext: context.jobContext,
       formKind,
+      contact,
       // Open questions on a form that isn't a job's, for the AI with Settings › "Answer open questions on any form".
       anyForm: context.asking === 'any',
       cascadeChanged: false,
@@ -4309,7 +4313,10 @@
     /** Stop watching for the CAPTCHA or terms the flow waited on: the flow has ended (background.js endFlow). */
     accountStop: () => JTF.flow.stopWait(),
     // Whether this frame has a form to fill, before anything is written, asked or filled (nowhereIn).
-    hasForm: async (payload) => ({ form: await hasForm(await scanWhenDrawn(payload.profile), payload) }),
+    hasForm: async (payload) => {
+      const scanned = await scanWhenDrawn(payload.profile);
+      return { form: await hasForm(scanned, payload), contact: JTF.flow.contact(scanned, payload) };
+    },
     // A multi-step application's step (Settings › "Move through multi-step applications for me"): what stands
     // between it and its next, and its own "Next" clicked when nothing does.
     stepState: (payload) =>
