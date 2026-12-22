@@ -441,6 +441,15 @@
   /** Can a person see this control: visible, and neither cut away by a box around it nor parked off the page. */
   const inSight = (el, opts) => !!el && isVisible(el, opts) && !once('away', el, (e) => !!clippedBy(e) || parked(e));
 
+  /** Is a control nobody can see still drawn (moved off the page, see-through, 1px): put there for a robot to find. */
+  function lurks(el) {
+    if (el.checkVisibility && !el.checkVisibility({ checkVisibilityCSS: true })) return false;
+    // Not a section folded to nothing, which keeps its width and its place in the page: that one opens.
+    const box = clippedBy(el);
+    const placed = box && box.ownerDocument.defaultView.getComputedStyle(box).position;
+    return !box || box.getBoundingClientRect().width < 2 || placed === 'absolute' || placed === 'fixed';
+  }
+
   // A box put there to catch robots: its whole label is an order to leave it ("Leave this field blank", Gravity Forms'
   // "This field is for validation purposes and should be left unchanged."), it tells people apart from robots ("If you
   // are human, leave this field blank"), or it is named one (Netlify's "bot-field"). Filling it marks the applicant as a
@@ -3026,6 +3035,7 @@
     isVisible,
     inSight,
     clippedBy,
+    lurks,
     parked,
     cookieBox,
     frameAround,

@@ -725,13 +725,17 @@
     const r = w.results[fi] || null;
     const t = w.t;
     const full = w.values === 'full';
-    const question = U.cleanLabel(JTF.matcher.questionText(desc), 300);
+    // Equal-opportunity answers, pronouns, title, date of birth: which one is picked stays out (as in a snapshot), of
+    // what the field is called too.
+    const withheld = !full && !!(r && snap().isPrivate(r.type));
+    const without = (text) => (withheld && text ? snap().withoutAnswer(f, text) : text);
+    const question = U.cleanLabel(without(JTF.matcher.questionText(desc)), 300);
     const out = { ref: `f${fi + 1}`, kind, inputType: desc.inputType, question: t(question) };
     const error = w.errorText[fi];
     // What else the page says about it, once each, and only what the question doesn't already say.
     const said = [U.normalize(question)];
     const add = (key, text, max) => {
-      const c = U.cleanLabel(text || '', max);
+      const c = U.cleanLabel(without(text) || '', max);
       const n = U.normalize(c);
       if (!n || said.some((x) => x === n || x.includes(n))) return;
       said.push(n);
@@ -756,8 +760,6 @@
       /* a widget that went away */
     }
     out.hasValue = hasValue;
-    // Equal-opportunity answers, pronouns, title, date of birth: which one is picked stays out (as in a snapshot).
-    const withheld = !full && !!(r && snap().isPrivate(r.type));
     const options = optionsOf(f);
     const { picked, texts } = withheld ? { picked: new Set(), texts: [] } : chosenOf(f, options || [], hasValue);
     if (options) {
@@ -860,7 +862,8 @@
     const out = { ref, as: x.as, kind: x.kind, question: '', shows: w.placed.has(ref) };
     for (const key of ['why', 'how']) if (x[key]) out[key] = x[key];
     if (x.desc) {
-      const text = w.t(U.cleanLabel(calledOf(x.desc, JTF.matcher.questionText(x.desc)), 200));
+      const asked = calledOf(x.desc, JTF.matcher.questionText(x.desc));
+      const text = w.t(U.cleanLabel(w.withheld.has(x) ? snap().withoutAnswer(x, asked) : asked, 200));
       if (text) out.question = text;
       else if (x.el.name || x.el.id) out.name = w.t(w.ident((x.el.name || x.el.id).slice(0, 80)));
       const options = x.kind === 'checkbox' && x.members.length < 2 ? [] : x.desc.options || [];
@@ -944,10 +947,14 @@
         : planned.context && planned.context.jobContext
           ? 'job'
           : 'general');
+    // An answer only the person may give (which gender is picked) stays out of a control that is no field too.
+    const asking = others.filter((x) => x.desc);
+    const types = values === 'full' ? [] : snap().typesOf(asking, o.profile);
     const w = {
       doc,
       win,
       values,
+      withheld: new Set(asking.filter((x, i) => types[i] && snap().isPrivate(types[i].type))),
       formKind,
       t: (s) => (s ? (r ? r.text(s) : s).replace(FILE_NAME, '[file]') : ''),
       ident: r ? (s) => r.ident(s) : (s) => s,

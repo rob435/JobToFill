@@ -295,6 +295,54 @@ test('sealed components and what a page hides: in the copy and on the map, witho
   await Promise.all([view.close(), page.close()]);
 });
 
+test('equal-opportunity answers a page hides or greys out are in neither the copy nor the map', async () => {
+  const page = await h.open('kept-answers.html');
+  await h.fill(page);
+  const html = await snapshot(page);
+  const view = await open(html, 'kept-answers.html');
+  const picked = (selector) =>
+    view.$$eval(selector, (all) => all.map((el) => el.outerHTML).filter((x) => / (selected|checked)=/.test(x)));
+  assert.deepEqual(await picked('#gender option, #ethnicity option, [name=hispanic]'), [], 'which one is picked');
+  assert.equal(await view.$$eval('#gender option, #ethnicity option', (all) => all.length), 6, 'the choices stay');
+  // What a hidden list holds is there for the bug report, when it says nothing about who the person is.
+  assert.equal((await picked('#source option')).length, 1);
+  const SAYS = /protected veteran|have a disability|Bisexual/i;
+  assert.doesNotMatch(html, SAYS);
+  assert.match(html, /Disability status/);
+  const t = await trace(view);
+  assert.match(t.pageMap, /"Veteran status(?: Required)?"/, 'the question stays');
+  for (const values of ['redacted', 'state']) {
+    const { map, text } = await h.handler('jtf:pagemap', page, { values });
+    const said = JSON.stringify(map) + text;
+    assert.doesNotMatch(said, SAYS, values);
+    assert.doesNotMatch(text, /chosen "(Female|Yes|Black or African American)"/, values);
+  }
+  await Promise.all([view.close(), page.close()]);
+});
+
+test('a page whose questions can’t be read still gives none of its choices away', async () => {
+  const page = await h.open('kept-answers.html');
+  await h.fill(page);
+  await h.bg(
+    (tabId) =>
+      globalThis.JTF.api.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          globalThis.JTF.matcher.plan = () => {
+            throw new Error('unreadable');
+          };
+        },
+      }),
+    await h.tabId(page),
+  );
+  const html = await snapshot(page);
+  const view = await open(html, 'kept-answers.html');
+  assert.equal((await trace(view)).frames[0].problem, 'unreadable');
+  assert.equal(await view.$$eval('[selected], [checked]', (all) => all.length), 0);
+  assert.doesNotMatch(html, /protected veteran|have a disability|Bisexual/i);
+  await Promise.all([view.close(), page.close()]);
+});
+
 test('what is typed in an editor’s own frame stays out', async () => {
   const page = await h.open('editor-frames.html?snapshot');
   await h.fill(page);

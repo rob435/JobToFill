@@ -110,12 +110,13 @@ const headless = !process.env.HEADED;
 
 /* ---------------------------------------------------------------- drivers */
 
-async function chromiumDriver() {
+async function chromiumDriver({ keepsPages = !!process.env.KEEPS_PAGES } = {}) {
   const { chromium } = await import('playwright');
   const profileDir = await mkdtemp(path.join(os.tmpdir(), 'jtf-e2e-'));
   const context = await chromium.launchPersistentContext(profileDir, {
     channel: 'chromium',
     headless,
+    ignoreDefaultArgs: keepsPages ? ['--disable-back-forward-cache'] : [],
     args: [
       `--disable-extensions-except=${EXTENSION}`,
       `--load-extension=${EXTENSION}`,
@@ -227,20 +228,24 @@ async function backgroundReady(driver) {
   throw new Error('The extension’s background never finished starting.');
 }
 
-export async function launch() {
+/**
+ * `keepsPages` (KEEPS_PAGES=1 for a whole run): Chromium keeps the page you leave, frozen, for its Back button, as the
+ * browser people use does (Playwright switches that off). Firefox always does.
+ */
+export async function launch(options) {
   const server = await serve(0);
   const port = server.address().port;
   let driver = null;
   try {
-    driver = isFirefox ? await firefoxDriver() : await chromiumDriver();
+    driver = isFirefox ? await firefoxDriver() : await chromiumDriver(options);
     await backgroundReady(driver);
     // A fresh Chromium profile opens Settings after the install-time backup check.
     // Chrome can reuse the first blank tab we create and interrupt its navigation.
     // Watch Playwright's pages because Chromium can reuse an existing tab or create one.
     if (!isFirefox) {
-      const options = driver.extUrl('options/options.html');
+      const settings = driver.extUrl('options/options.html');
       const deadline = Date.now() + 15000;
-      while (!driver.context.pages().some((page) => page.url().split('#')[0] === options)) {
+      while (!driver.context.pages().some((page) => page.url().split('#')[0] === settings)) {
         if (Date.now() > deadline) throw new Error('Settings did not open on first install');
         await sleep(50);
       }

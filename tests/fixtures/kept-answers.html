@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Trading Intern - Application - Acme</title>
+  </head>
+  <body>
+    <!-- An application that keeps the answers already given in the page: its first step hidden, others greyed out, and
+         dropdowns whose accessible name repeats the answer (Workday's "Veteran Status I am a protected veteran
+         Required"). None of these is a field to fill, and each still says who the person is. -->
+    <h1>Trading Intern</h1>
+    <form id="application">
+      <section id="step-1" style="display: none">
+        <label for="gender">Gender</label>
+        <select id="gender" name="gender">
+          <option value="">Select</option>
+          <option value="m">Male</option>
+          <option value="f" selected>Female</option>
+        </select>
+        <fieldset>
+          <legend>Are you Hispanic or Latino?</legend>
+          <label><input type="radio" name="hispanic" value="y" checked /> Yes</label>
+          <label><input type="radio" name="hispanic" value="n" /> No</label>
+        </fieldset>
+        <label for="source">How did you hear about us?</label>
+        <select id="source" name="source">
+          <option value="">Select</option>
+          <option value="li" selected>LinkedIn</option>
+        </select>
+      </section>
+      <div class="field">
+        <label for="ethnicity">Ethnicity</label>
+        <select id="ethnicity" name="ethnicity" disabled>
+          <option>White</option>
+          <option selected>Black or African American</option>
+          <option>Asian</option>
+        </select>
+      </div>
+      <div class="field">
+        <span id="disability-label">Disability status</span>
+        <button type="button" id="disability" disabled aria-haspopup="listbox" aria-labelledby="disability-label disability">Yes, I have a disability</button>
+      </div>
+      <div class="field">
+        <button type="button" id="veteran" disabled aria-haspopup="listbox" aria-label="Veteran status I am a protected veteran Required">I am a protected veteran</button>
+      </div>
+      <div class="field">
+        <button type="button" id="orientation" aria-haspopup="listbox" aria-label="Sexual orientation Bisexual Required">Bisexual</button>
+      </div>
+      <div class="field"><label for="first_name">First name</label><input id="first_name" name="first_name" /></div>
+      <div class="field"><label for="last_name">Last name</label><input id="last_name" name="last_name" /></div>
+      <div class="field"><label for="email">Email</label><input id="email" type="email" name="email" /></div>
+    </form>
+  </body>
+</html>

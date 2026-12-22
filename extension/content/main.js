@@ -211,7 +211,7 @@
   const heldText = (field) => (JTF.fill.hasValue(field) ? JTF.fill.currentValue(field) : '');
 
   /** Every field on the page, and what the rules make of each. */
-  const scan = (profile) => planFields(JTF.dom.collect(document), profile);
+  const scan = (profile, rest) => planFields(JTF.dom.collect(document, { rest }), profile);
 
   /** What the rules make of these fields, with what each list offered when it was opened. */
   function planFields(fields, profile) {
@@ -1550,15 +1550,7 @@
         did.uploaded = true;
         if (noted) return;
         noted = true;
-        const kept = currentScan.fields.map((field, i) => [field, currentScan.results[i]]);
-        keepIn(
-          kept
-            .filter(([f]) => f.kind !== 'editor' && !keeper.has(f.el) && JTF.fill.hasValue(f))
-            .map(([f, r]) => {
-              const text = JTF.fill.currentValue(f);
-              return keepsake(f, JTF.fields.val(text, { candidates: [text] }), r, { own: true });
-            }),
-        );
+        keepHeld(currentScan);
       };
       const mark = (field, r, d, res, label) => {
         const was = JTF.decide.outcome(r, d, res);
@@ -2867,14 +2859,28 @@
 
   /* ------------------------------------------------- what went in stays in */
 
-  // The boxes the person has gone into since (a press on one, a key pressed in it), and when they last did something
-  // that has the page empty others: chose from a list (a new country clears its states), or pressed "Clear", "Remove"…
-  let visits = [];
-  let cleared = -Infinity;
+  // What the person did that can leave a box empty, newest last: { at, until, why, takes(entry) }: when, how long after
+  // it the page may take to empty what it takes along, whose doing that is ('theirs' or 'swept', see keep.js), and
+  // which boxes it takes. And when they last went into each box, the last one they went into, and their last key or press.
+  let acts = [];
+  const wentIn = new WeakMap();
+  let lastIn = null;
+  let lastAct = -Infinity;
   const CLEARS = /\b(clear|reset|remove|delete|discard|start (again|over|afresh))\b/i;
   const MOVES_ON =
     /^\W*(submit|send|next|continue|save|apply|finish|complete|review|proceed|confirm|back|previous|sign|log|create|register|join|place|pay)\b/i;
-  const CLEARED_AFTER = 1500;
+  const TAKES = 1500;
+  // A form that is sent, or a step that is saved, is emptied once the site has answered.
+  const SENT_TAKES = 15000;
+  // How long after a key or a press they are still at it.
+  const PAUSE = 2500;
+  const ONE_CONTROL =
+    'input:not([type="hidden"]), select, textarea, button[aria-haspopup], [role="combobox"], [role="textbox"], [role="radio"], [role="checkbox"], [role="switch"], [contenteditable="true"]';
+  const PRESSED =
+    'button, [role="button"], input[type="submit"], input[type="button"], input[type="reset"], a, summary';
+  const AN_OPTION = '[role="option"], [role^="menuitem"], [role="treeitem"]';
+  // The keys that empty the box they are pressed in, or have it take its text as a choice.
+  const EMPTIES = /^(Backspace|Delete|Escape|Enter| )$/;
 
   /** The one control a press landed on: its label, its ×, the face of a dropdown; null for a press on the page at large. */
   function controlPressed(target) {
@@ -2887,57 +2893,175 @@
     }
     return null;
   }
-  const ONE_CONTROL =
-    'input:not([type="hidden"]), select, textarea, button[aria-haspopup], [role="combobox"], [role="textbox"], [role="radio"], [role="checkbox"], [role="switch"], [contenteditable="true"]';
 
-  function visit(el, at) {
-    if (el) visits = [...visits.slice(-40), { el, at }];
+  const boxesOf = (field) => [field.el, ...(field.members || [])];
+  const isOneOf = (el, field) => !!el && boxesOf(field).some((x) => x === el || x.contains(el) || el.contains(x));
+
+  function goIn(el, at) {
+    if (el) wentIn.set((lastIn = el), at);
   }
 
-  /** Follow what the person does while a fill's boxes are watched (keeper), so what they empty is never put back. */
+  /**
+   * Where a control stands among the boxes looked after: the smallest part of the page around it with another of them
+   * (its section, or the form), whether that has them `all`, and the `next` one after it.
+   */
+  function placeOf(el) {
+    const others = keeper.boxes().filter((b) => b !== el && !el.contains(b));
+    let a = others.length ? JTF.dom.parentOf(el) : null;
+    while (a && !others.some((b) => JTF.dom.containsAcross(a, b))) a = JTF.dom.parentOf(a);
+    const has = (b) => !!a && JTF.dom.containsAcross(a, b);
+    const after = (b, from = el) => !!(from.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const later = others.filter((b) => after(b));
+    return { has, after, all: others.every(has), next: later.find((b) => !later.some((c) => after(b, c))) };
+  }
+
+  /** Something done in a box's own widget (its ×, Backspace in a list): it may empty that box, and no other. */
+  const didIn = (el, at) => acts.push({ at, until: at + TAKES, why: 'theirs', takes: (e) => isOneOf(el, e.field) });
+
+  const pageText = () => (document.body && document.body.innerText) || '';
+
+  /**
+   * A button or link they pressed, in any language: "Add" ("Hinzufügen") moves an entry's boxes to a list, so what is
+   * emptied beside it is their doing. One of the whole form takes them all when it clears or sends it, or when what a box
+   * held is written on the page since (`before`: its text as they pressed); any other ("Preview") may only have been
+   * pressed as the page emptied them by itself: that is said, not passed over.
+   */
+  function didPress(button, at) {
+    const words = (button.value || button.getAttribute('aria-label') || button.textContent || '').slice(0, 60);
+    const [clears, moves] = [CLEARS.test(words), MOVES_ON.test(words)];
+    const { has, all } = placeOf(button);
+    const act = { at, until: at + (moves ? SENT_TAKES : TAKES), takes: (e) => clears || has(e.field.el) };
+    acts.push(clears || moves || !all ? { ...act, why: 'theirs' } : { ...act, why: 'swept', before: pageText() });
+  }
+
+  /** Did a press put this box's answer on the page, in a list of entries? Then it took the boxes emptied with it too. */
+  function listedBy(act, { shows }) {
+    if (act.before == null || !shows || act.before.includes(shows) || !pageText().includes(shows)) return;
+    act.why = 'theirs';
+  }
+
+  /**
+   * A choice they made can empty what hangs on it: a list of the same kind (a country's states), what comes after it in
+   * its own section, or the very next box. Not the form around it: a site that reads the CV empties that by itself.
+   */
+  function didChoose(el, at) {
+    const { has, after, all, next } = placeOf(el);
+    const topic = (type) => (type || '').split('.')[0];
+    const own = topic((state.outcomes.get(el) || {}).type);
+    const takes = ({ field, type }) =>
+      !isOneOf(el, field) &&
+      ((!!own && own === topic(type)) || (all ? field.el === next : has(field.el) && after(field.el)));
+    acts.push({ at, until: at + TAKES, why: 'swept', takes });
+  }
+
+  /** The list an option belongs to: the control that names its menu, else the one they were last in. */
+  function listOf(option) {
+    const menu = option.closest('[role="listbox"], [role="menu"], [role="tree"]');
+    const named = menu && menu.id && document.querySelector(`[aria-controls~="${CSS.escape(menu.id)}"]`);
+    return named || lastIn || option;
+  }
+
+  /** Follow what the person does, so what they empty is never put back in its box (keeper). */
   function followPerson() {
     const on = (type, fn) =>
       document.addEventListener(
         type,
         (e) => {
           const target = targetOf(e);
-          if (e.isTrusted && keeper.watching() && target && target.nodeType === 1 && !isOwnUiNode(target))
-            fn(e, target);
+          if (e.isTrusted && target && target.nodeType === 1 && !isOwnUiNode(target)) fn(target, e.timeStamp, e);
         },
         true,
       );
-    on('pointerdown', (e, target) => visit(controlPressed(target), e.timeStamp));
-    on('keydown', (e, target) => {
-      visit(target, e.timeStamp);
+    // What they do matters only while boxes are looked after; which boxes they went into, always.
+    const did = (fn, ...args) => {
+      if (!keeper.watching()) return;
+      acts = acts.slice(-30);
+      fn(...args);
+    };
+    on('pointerdown', (target, at) => {
+      lastAct = at;
+      const control = controlPressed(target);
+      goIn(control, at);
+      // The × of a dropdown acts as it is pressed. A press on the box itself, or on its label, only goes into it.
+      if (control && control !== target && !target.closest('label')) did(didIn, control, at);
+    });
+    on('keydown', (target, at, { key }) => {
+      lastAct = at;
+      goIn(target, at);
+      const open = target.getAttribute('aria-expanded') === 'true';
+      if (open && /^(Enter|Tab)$/.test(key)) did(didChoose, target, at);
+      else if (EMPTIES.test(key)) did(didIn, target, at);
       // The box a Tab goes on to.
-      if (e.key === 'Tab') setTimeout(() => visit(document.activeElement, e.timeStamp));
+      if (key === 'Tab') setTimeout(() => goIn(JTF.dom.deepActiveElement(document), at));
     });
-    on('click', (e, target) => {
-      if (target.closest('[role="option"], [role^="menuitem"], [role="treeitem"]')) cleared = e.timeStamp;
-      const button = target.closest('button, [role="button"], input[type="submit"], input[type="button"], a[href]');
-      if (!button) return;
-      const words = button.value || button.getAttribute('aria-label') || button.textContent || '';
-      if (CLEARS.test(words.slice(0, 60))) cleared = e.timeStamp;
-      else if (MOVES_ON.test(words)) keeper.rest();
+    on('click', (target, at) => {
+      const button = target.closest(PRESSED);
+      const option = target.closest(AN_OPTION);
+      if (option) did(didChoose, listOf(option), at);
+      else if (button && !button.matches(ONE_CONTROL)) did(didPress, button, at);
     });
-    on('change', (e, target) => {
-      if (target.type === 'file') keeper.watch(true);
-      else if (/^(select-one|select-multiple|radio|checkbox)$/.test(target.type)) cleared = e.timeStamp;
+    on('change', (target, at) => {
+      if (/^(select-one|select-multiple|radio|checkbox)$/.test(target.type)) {
+        // JobToFill's own click on a radio button makes a trusted change too: theirs is in the group they went into.
+        const inIt = lastIn && (lastIn === target || (!!lastIn.name && lastIn.name === target.name));
+        if (!state.filling || inIt) did(didChoose, target, at);
+      } else if (target.type === 'file' && keeper.boxes().length) {
+        // A document they put in themselves is read like one of ours.
+        keepHeld(scan(state.profile));
+        keeper.watch(true);
+      }
     });
-    on('reset', (e) => (cleared = e.timeStamp));
-    // The form sent, however (a click, Enter, the account flow's own press): a page that then empties it is done with it.
-    document.addEventListener('submit', () => keeper.rest(), true);
+    // The form cleared, or sent, however (a click, Enter, the account flow's own press): what goes with it is no loss.
+    for (const type of ['reset', 'submit'])
+      document.addEventListener(
+        type,
+        (e) => {
+          const [form, at] = [targetOf(e), e.timeStamp];
+          const takes = ({ field }) => JTF.dom.containsAcross(form, field.el);
+          acts.push({ at, until: at + (type === 'submit' ? SENT_TAKES : TAKES), why: 'theirs', takes });
+        },
+        true,
+      );
   }
 
-  /** Whose a box a fill filled is now: '' the fill's, else why it is the person's (see keep.js). */
+  /** Has the person changed what this entry's box held, since it went in: typed, or picked in the box itself? */
+  function changedSince({ field, at, own, held }) {
+    const changed = (el) => (own ? touched.get(el) !== held : typedByYou(el));
+    return boxesOf(field).some((el) => (touchedAt.get(el) || 0) > at && changed(el));
+  }
+
+  /** Whose doing an empty box is: '' the page's, else why it is the person's (see keep.js). */
   function yoursNow(e) {
-    const els = [e.field.el, ...(e.field.members || [])];
-    const changed = (el) =>
-      (touchedAt.get(el) || 0) > e.at && (e.held == null ? typedByYou(el) : touched.get(el) !== e.held);
-    if (els.some(changed)) return 'edited';
-    if (performance.now() - cleared < CLEARED_AFTER) return 'swept';
-    const went = ({ el, at }) => at > e.at && els.some((x) => x === el || x.contains(el) || el.contains(x));
-    return visits.some(went) ? 'in it' : '';
+    // Empty as they left it; else the page has taken out what they put in.
+    if (changedSince(e))
+      return boxesOf(e.field).some((el) => touched.get(el) === JTF.fill.valueIn(el)) ? 'theirs' : 'swept';
+    const did = acts.filter((a) => a.at <= e.gone && a.until > e.seen && a.takes(e));
+    for (const a of did) listedBy(a, e);
+    if (did.length) return did.some((a) => a.why === 'theirs') ? 'theirs' : 'swept';
+    const at = document.hasFocus() ? JTF.dom.deepActiveElement(document) : null;
+    return at && at !== document.body && isOneOf(at, e.field) && (wentIn.get(at) || 0) > e.at ? 'in it' : '';
+  }
+
+  /** What the person has put in a box since its answer went in, to keep in that answer's place; null when it stands. */
+  function typedSince(e) {
+    const { field, type, label, is } = e;
+    const changed = changedSince(e);
+    if (!changed && !boxesOf(field).some((el) => (wentIn.get(el) || 0) > e.at)) return null;
+    const holds = JTF.fill.hasValue(field);
+    // Typed, and taken out again by the page before this look: their words are still known.
+    const text = holds ? JTF.fill.currentValue(field) : (changed && !e.ticked && touched.get(field.el)) || '';
+    if (!text.trim() || (holds && text === e.shows)) return null;
+    return { ...ownAnswer(field, null, text), type, label, is };
+  }
+
+  /** Are they at a box right now: a key or a press moments ago with the focus in one, its list open, or in an editor's own frame? */
+  function atIt() {
+    const at = document.hasFocus() ? JTF.dom.deepActiveElement(document) : null;
+    if (!at || at === document.body) return false;
+    if (at.localName === 'iframe') return true;
+    return (
+      at.matches(ONE_CONTROL) && (performance.now() - lastAct < PAUSE || at.getAttribute('aria-expanded') === 'true')
+    );
   }
 
   const TICKS = new Set(['radio', 'checkbox', 'checkboxes']);
@@ -2961,12 +3085,14 @@
       ticked,
       type: (r && r.type) || null,
       held: own ? JTF.fill.valueIn(field.el) : null,
+      shows: JTF.fill.currentValue(field),
       label: labelFor(field, r),
-      is: (f, fr) =>
-        f.kind === field.kind &&
-        (key
-          ? !!(fr && fr.type) && keyOf(fr, U.normalize(JTF.matcher.questionText(f.desc))) === key
-          : askedOf(f) === asks),
+      is(f, fr) {
+        if (f.kind !== field.kind) return false;
+        // The very same box, asking in the same words, whatever else on the page has the rules read it otherwise now.
+        if (askedOf(f) === asks && (!key || f.el === this.field.el)) return true;
+        return !!key && !!(fr && fr.type) && keyOf(fr, U.normalize(JTF.matcher.questionText(f.desc))) === key;
+      },
     };
   }
 
@@ -2986,6 +3112,32 @@
     );
   }
 
+  /** The person's own answer in a box, as it shows it (`text`), to keep from a page that empties it. */
+  const ownAnswer = (field, r, text = JTF.fill.currentValue(field)) =>
+    keepsake(field, JTF.fields.val(text, { candidates: [text] }), r, { own: true });
+
+  /** Before a document goes in: what the boxes hold that is not a fill's is kept too, from the page's reading of it. */
+  function keepHeld({ fields, results }) {
+    const yours = (f) => f.kind !== 'editor' && !keeper.has(f.el) && JTF.fill.hasValue(f);
+    keepIn(fields.flatMap((f, i) => (yours(f) ? [ownAnswer(f, results[i])] : [])));
+  }
+
+  /** Where the person is on the page: the box with the focus and its caret. Returns a function that gives both back. */
+  function holdFocus() {
+    const at = document.hasFocus() ? JTF.dom.deepActiveElement(document) : null;
+    if (!at || at === document.body || !at.focus) return () => {};
+    const chosen = at.isContentEditable && getSelection().rangeCount ? getSelection().getRangeAt(0).cloneRange() : null;
+    return (field) => {
+      const now = JTF.dom.deepActiveElement(document);
+      // Gone from it by our own doing only: a box they went into meanwhile keeps them.
+      if (now === at || !at.isConnected || (now && now !== document.body && !isOneOf(now, field))) return;
+      at.focus({ preventScroll: true });
+      if (!chosen) return; // a text box comes back with its caret where it was
+      getSelection().removeAllRanges();
+      getSelection().addRange(chosen);
+    };
+  }
+
   /** Put an answer the page emptied back into its box (keeper): true once it is in. Undo takes it back with the fill. */
   async function putBack(e) {
     const { field, v } = e;
@@ -2995,6 +3147,7 @@
     const opts = { overwrite: false, comboboxes: settings.comboboxes !== false, history };
     state.filling = true;
     const started = Date.now();
+    const giveBack = holdFocus();
     let res = { status: 'failed' };
     try {
       if (e.ticked) {
@@ -3014,6 +3167,7 @@
     } catch (err) {
       /* the box went away meanwhile: the next look finds it again */
     } finally {
+      giveBack(field);
       state.filling = was;
     }
     const ok = JTF.fill.hasValue(field);
@@ -3038,7 +3192,7 @@
     return true;
   }
 
-  /** The boxes the page keeps emptying: outlined in red, and said (the background knows whether a run's card is up). */
+  /** Boxes left empty by the page: outlined in red, and said, each with why (the background knows whether a run's card is up). */
   function givenUp(list) {
     for (const e of list) state.outcomes.set(e.field.el, { state: 'failed', type: e.type, label: e.label });
     applyHighlights(
@@ -3046,16 +3200,24 @@
       'check',
       state.settings,
     );
-    send({ type: 'jtf:emptied', fields: list.map((e) => askingOf(e.field)) });
+    send({ type: 'jtf:emptied', fields: list.map((e) => ({ question: askingOf(e.field), why: e.given })) });
   }
 
+  /** Can a box be written to? `off`: or could it, were it switched on? */
+  const canWrite = ({ el, kind }, off) => JTF.dom.isUsable(el, kind === 'checkboxes' ? 'checkbox' : kind, off);
   // The form's own changes, followed only while its boxes are watched.
   let formWatch = null;
   const keeper = JTF.keep.create({
     scan: () => scan(state.profile),
     holds: (field) => JTF.fill.hasValue(field),
-    open: ({ el, kind }) => JTF.dom.isUsable(el, kind === 'checkboxes' ? 'checkbox' : kind),
+    open: (field) =>
+      canWrite(field) &&
+      // A list of states has none to choose from until its country is in.
+      !(field.kind === 'select' && !JTF.dom.selectOptions(field.el).some((o) => o.value && !o.disabled)),
+    shown: (field) => canWrite(field, true),
     yours: yoursNow,
+    typed: typedSince,
+    typing: atIt,
     place: () => location.pathname,
     now: () => performance.now(),
     busy: () => state.filling,
@@ -3163,7 +3325,8 @@
     if (payload.refused) answered = new WeakMap();
     // What the page emptied since goes back in first: what is said below is what the form holds.
     await keeper.restore();
-    const { fields, results, context } = scan(profile);
+    const rest = [];
+    const { fields, results, context } = scan(profile, rest);
     context.jobLocation = jobLocation(payload);
     // Only a job application's questions go to the AI (never a checkout's or a sign-up page's), as with a fill's.
     const page = JTF.flow.analyze({ fields, results, context }, { applicationHosts: payload.applicationHosts });
@@ -3186,7 +3349,7 @@
         // says of it counts then.)
         const required = JTF.dom.isRequired(field) && !(hidden && JTF.fill.timesSent());
         const said = complaintOf(field);
-        // A box that was filled and that the page won't keep filled is said, though the page may not require it.
+        // A box the page emptied and that can't be put back is said (each with why), though the page may not require it.
         const lost = empty && keeper.lost(field.el);
         if (!said && !(required && empty) && !lost) continue;
         const type = (r && r.type) || null;
@@ -3209,7 +3372,7 @@
           value,
           mine: !empty && putInByUs(field),
           fix: 'yours',
-          why: lost ? 'emptied' : '',
+          why: lost || '',
         };
         if (lost) {
           items.push(item);
@@ -3303,9 +3466,43 @@
     } finally {
       remember(history);
     }
+    items.push(...foldedSections(rest, fields));
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
     const now = JTF.flow.standing({ fields, results, context });
     return { items, errors, rewrote, ...now, undoable: state.history.length > 0 };
+  }
+
+  const HEADS = ':is(h1, h2, h3, h4, h5, h6, legend, button, [role="button"], [role="heading"])';
+  // What opens a part of the form you may do without: "Add a referee", "Or enter it manually", "+ Another job".
+  const OPTIONAL =
+    /^\W*(add|another|new|create|edit|change|or|enter|type|paste|use|i)\b|^\s*\+|\+\s*$|\bmanual(ly)?\b/i;
+
+  /**
+   * Sections of this form that are folded shut with required questions in them, still empty: they aren't filled blind,
+   * so they are said, by their headings ("2. Your address"). Not what an answer, a tab or a menu shows, nor a step
+   * whose heading can't be pressed yet. `rest`: the page's controls that are no fields (JTF.dom.collect).
+   */
+  function foldedSections(rest, fields) {
+    const forms = new Set(fields.map((f) => JTF.dom.closestAcross(f.el, 'form')));
+    const said = new Map();
+    for (const { el, kind, box, by } of rest) {
+      if (!box || !kind || said.has(box) || (by && by.field)) continue;
+      // The page says what opens it, or it is folded to nothing under its heading.
+      const before = box.previousElementSibling;
+      const folded = !by && box !== el && !JTF.dom.lurks(el) && box === JTF.dom.clippedBy(el);
+      const head = by ? by.el : folded && before && (before.matches(HEADS) ? before : before.querySelector(HEADS));
+      if (!head || !JTF.dom.inSight(head) || !forms.has(JTF.dom.closestAcross(el, 'form'))) continue;
+      if (by && !head.matches('summary, [aria-expanded="false"]')) continue;
+      if (head.matches(':disabled, [aria-disabled="true"], [aria-haspopup], [role="tab"]')) continue;
+      if (JTF.dom.closestAcross(box, 'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], nav')) continue;
+      const name = U.cleanLabel(JTF.dom.visibleText(head) || head.getAttribute('aria-label') || '', 80);
+      const members =
+        kind === 'radio' ? rest.flatMap((r) => (r.kind === kind && r.el.name === el.name ? r.el : [])) : [el];
+      const field = { el, kind, members, desc: JTF.dom.describe(el, kind, members) };
+      if (!name || OPTIONAL.test(name) || !JTF.dom.isRequired(field) || JTF.fill.hasValue(field)) continue;
+      said.set(box, { label: name, question: name, kind: 'section', type: null, required: true, empty: true });
+    }
+    return [...said.values()].map((it) => ({ ...it, message: 'folded', value: '', fix: 'yours', why: 'folded' }));
   }
 
   // The kinds of question JobToFill leaves to you unless you let the AI answer them (Settings › Cover letters & AI).

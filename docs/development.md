@@ -75,7 +75,7 @@ extension/
                        shows it
     fill.js            sets values the way frameworks notice, custom dropdowns, files and upload tiles, undo
     account.js         sign-in / sign-up / code pages: what blocks the submit, CAPTCHAs, the allowed clicks
-    keep.js            what a fill put in, watched for a while and put back when the page empties it
+    keep.js            what a fill put in, watched for a while and put back when the page (not you) empties it
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     census.js          every other control on the page, for the map: what it is and why a fill leaves it alone
@@ -185,7 +185,8 @@ npm run lint          # ESLint, Prettier, file checks, and Mozilla's add-on lint
 npm run format        # Prettier + ESLint fixes
 npm run test:unit     # fast, no browser
 npm run test:resilience # targeted form, storage, writing and listing regressions (offline Chromium)
-npm run test:e2e      # the extension in headless Chromium (HEADED=1 to watch)
+npm run test:e2e      # the extension in headless Chromium (HEADED=1 to watch; KEEPS_PAGES=1 keeps the page you leave for
+                      # Back, frozen, as the browser people use does)
 npm run test:firefox  # the same fill and page tests in Firefox (FIREFOX_BIN=/path/to/firefox if it isn't on PATH)
 npm run build         # dist/: zips for the Chrome Web Store and Firefox Add-ons, and one to load unpacked (keeps the key)
 npm run release       # a release: the signed .xpi, the Chrome zip and updates.json in dist/release/ (needs AMO API keys,
@@ -297,7 +298,7 @@ node scripts/churn.mjs quick workday-prompts.html          # Fill + letter & CV
 node scripts/churn.mjs auto workday-steps.html --json      # Apply for me, every change with its time
 ```
 
-`tests/e2e/steady.test.mjs` holds a spread of fixtures to it (`steady()` in `tests/e2e/churn.mjs`), and tests that what went in stays in with `late-parser.html`, a site that reads the CV long after the fill (`?late=6000`), once or again and again (`&wipes=9`).
+`tests/e2e/steady.test.mjs` holds a spread of fixtures to it (`steady()` in `tests/e2e/churn.mjs`), and tests that what went in stays in with `late-parser.html`, a site that reads the CV long after the fill (`?late=6000`), once or again and again (`&wipes=9`). `tests/e2e/emptied.test.mjs` tells the page’s doing from yours: each test empties boxes as a site does (or you do, with _Add_, a list’s × or your keys) and looks at what goes back in and what is said (`emptied.html`, whose parts `?with=` picks). `tests/e2e/leaving.test.mjs` leaves pages in the middle of their fill.
 
 ### Is every control seen?
 
