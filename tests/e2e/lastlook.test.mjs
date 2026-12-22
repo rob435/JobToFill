@@ -217,9 +217,12 @@ test('an old email the site read off a CV and the fill left alone is said, and y
   await p.once((x) => x.done.length && !about('old-school')(x), 'changed it');
   assert.equal(await held(page, 'email'), 'ada@example.com', 'the form’s own value');
   // Typed by you, it is yours to say: another of your addresses, on purpose.
-  await typeInto(page, '#email', 'ada.lovelace@work.example');
+  await page.click('#email');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('ada.lovelace@work.example');
   await wait(1500);
-  assert.ok(!about('Email')(await p.see()));
+  const typed = await p.see();
+  assert.ok(!about('Email')(typed), JSON.stringify(typed.finds));
   await sent(page);
   await p.close();
   await page.close();

@@ -122,7 +122,7 @@
   ];
   // Not a firm, whatever a page's title made of it: "Careers", "Summer Internship 2027", "London".
   const NO_FIRM =
-    /^(?:the|and|of|at|for|in|to|a|my|your|our|us|uk|usa|eu|join|global|candidate|survey|questionnaire|careers?|jobs?|job board|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|graduates?|programmes?|programs?|schemes?|insight|weeks?|days?|years?|students?|early|talent|opportunit\w+|vacanc\w+|positions?|roles?|applications?|apply|forms?|online|portal|login|sign|information|details|home|page|step|software|engineer\w*|analysts?|developers?|data|scien\w+|quant\w*|trad\w+|research\w*|finance|financial|banking|investment|technology|business|management|consult\w+|university|college|school|company|group|team|recruit\w*|london|manchester|edinburgh|new|york|hong|kong|singapore|dublin|amsterdam|paris|europe|emea|limited|ltd|plc|\d+)$/;
+    /^(?:the|and|of|at|for|in|to|a|my|your|our|us|uk|usa|eu|join|global|candidate|survey|questionnaire|careers?|jobs?|job board|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|graduates?|programmes?|programs?|schemes?|insight|weeks?|days?|years?|students?|early|talent|opportunit\w+|vacanc\w+|positions?|roles?|applications?|apply|forms?|online|portal|login|sign|information|details|home|page|step|software|engineer\w*|analysts?|developers?|data|scien\w+|quant\w*|trad\w+|research\w*|finance|financial|banking|investment|technology|business|management|consult\w+|delivery|operations|risk|compliance|audit|tax|legal|marketing|sales|strategy|product|digital|people|division|department|university|college|school|company|group|team|recruit\w*|candidature|candidatura|bewerbung|karriere|solicitud|stage|stagiaire|praktikum|london|manchester|edinburgh|new|york|hong|kong|singapore|dublin|amsterdam|paris|europe|emea|limited|ltd|plc|\d+)$/;
 
   // What is left of a longer name when it is a place: "Oxford" of Oxford Capital, "Boston" of Boston Consulting.
   const A_PLACE =
@@ -147,7 +147,8 @@
     const [first, ...rest] = flat(company).split(/ (?:[-–—|]|::?) /);
     // "Marshall Wace - Graduate & Associate roles", "CTC Campus - External, Not Advertised".
     const cut = rest.length && rest.every((p) => A_ROLE.test(p) || BOARD.test(` ${p}`));
-    const name = (cut ? first : flat(company)).replace(BOARD, '');
+    // "Delivery (Manchester)", BNY's title for one of its teams, is no firm; "Acme (embedded application)" is Acme.
+    const name = (cut ? first : flat(company)).replace(/ \([^()]*\)$/, '').replace(BOARD, '');
     if (!/[\p{Lu}\p{Lo}\d]/u.test(name) || A_ROLE.test(name) || VENDOR.test(name)) return '';
     return norm(name)
       .split(' ')
@@ -177,7 +178,8 @@
     const said = ` ${norm(`${view.title} . ${posting}`)} `;
     if (said.includes(` ${norm(name)} `)) return name;
     const [, host = '', path = ''] = String(view.url || '').match(/^https?:\/\/([^/?#]+)([^?#]*)/i) || [];
-    const parts = norm(`${host} ${path}`).split(' ');
+    // (With what a recruiting system calls it: greenhouse.io/embed/job_app?for=addepar.)
+    const parts = norm(`${host} ${path} ${JTF.tracker.employerOf({ company: '', url: view.url }).slug}`).split(' ');
     const address = parts.join('');
     const words = norm(name)
       .split(' ')

@@ -326,6 +326,12 @@ test('a name nothing else on the page bears out is nobody’s: read off real for
   const text = 'I would be excited to join Optiver’s trading floor this summer.';
   const at = (company, title, url) => look([essay(WHY, text)], {}, { company, title, url }).map((f) => f.should);
   for (const [company, title, url] of [
+    [
+      'Delivery (Manchester)',
+      '2027 BNY Summer Internship Program - Delivery (Manchester)',
+      'https://eofe.fa.oraclecloud.com/1',
+    ],
+    ['candidature', 'Stagiaire – candidature', 'https://acme.recruitee.com/o/1'],
     ['down', 'Apply', 'https://www.balfourbeatty.com/careers/job-search/details/apply/?jobId=PD'],
     ['Private Equity Analyst Application', 'Advantage Capital Management - Private Equity Analyst Application', ''],
     ['Global Markets Americas Yello Enterprise', 'SMBC | Global Markets Americas Yello Enterprise', ''],
@@ -348,6 +354,8 @@ test('a name nothing else on the page bears out is nobody’s: read off real for
   ])
     assert.deepEqual(at(company, title, url), [`This application is to ${name || company}.`], company);
   assert.deepEqual(at('EY', 'Apply', 'https://careers.ey.com/apply/1'), ['This application is to EY.']);
+  const embedded = 'https://job-boards.greenhouse.io/embed/job_app?for=addepar&token=1';
+  assert.deepEqual(at('Addepar', 'Greenhouse | Form', embedded), ['This application is to Addepar.']);
   assert.deepEqual(at('Ordnance Survey', '', 'https://jobs.ordnancesurvey.co.uk/1'), [
     'This application is to Ordnance Survey.',
   ]);
