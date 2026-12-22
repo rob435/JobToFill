@@ -210,11 +210,26 @@ function shortText(q, cand) {
   return 'Yes';
 }
 
+/**
+ * An answer changed as asked (the panel's "Change it here"): what the box holds, cut to the question's length, with what
+ * their line says added to it ("say I led 12 people"); a change that needs an internship at Goldman is left alone.
+ */
+function revised(q, cand) {
+  const { now, change } = q.revise;
+  if (/goldman/i.test(change))
+    return { id: q.id, skip: true, reason: 'your material doesn’t say anything about a Goldman internship' };
+  const said = (/^say (.+)$/i.exec(change) || [])[1];
+  const example = /example/i.test(change) ? ` At ${cand.employer} I used ${cand.skills[0]} too.` : '';
+  const text = said ? `${now} ${said.replace(/[.]?$/, '.')}` : `${now}${example}`;
+  return { id: q.id, answer: fit(text, q.aim ? q.aim.replace('about', 'at most') : q.limit), basis: 'material' };
+}
+
 /** The answers to one batch of questions, as the model would reply; `system`: the system prompt, with the material. */
 export function answerQuestions(prompt, { skipEssays = false, terse = false, system = '' } = {}) {
   const employer = field(prompt, 'Employer');
   const cand = candidateOf(`${system}\n${prompt}`);
   return questionsIn(prompt).map((q) => {
+    if (q.revise) return revised(q, cand);
     const fixing = q.pageError || '';
     if (q.type === 'choice' || (q.options && q.type !== 'multi')) {
       const pick = pickOption(q.question, q.options, q.profileValue);
@@ -329,7 +344,8 @@ CV_WITH_ERROR.sections[0].entries[0].bullets.push('Used VBA to build a dashboard
 
 /**
  * Start the stand-in provider. Returns { server, url (its /v1 base), calls, count(kind), fail, gate, close() }.
- * `fail.status`: answer every request with that HTTP error. `gate.letter`: a promise that holds the letter's reply.
+ * `fail.status`: answer every request with that HTTP error. `gate.letter`: a promise that holds the letter's reply (or any
+ * other kind's).
  * `delay`: milliseconds each reply waits (a slower model). `skipEssays`: the model declines written answers. `doubt`: the
  * fact-check doubts the first written answer's first sentence. `terse`:
  * the model's first written answer is one sentence, however long the question asks for (it writes enough once the
@@ -378,7 +394,7 @@ export function mockAi({
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       let reply;
       const first = users[0] || '';
-      if (kind === 'letter' && gate.letter) await gate.letter;
+      if (gate[kind]) await gate[kind];
       if (replies[kind]) reply = typeof replies[kind] === 'function' ? replies[kind](first, job) : replies[kind];
       else if (kind === 'analyse') {
         job.company = firstLine(first, 'Company') || firstLine(first, 'Company \\(from the application page\\)');

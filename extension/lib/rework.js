@@ -185,12 +185,13 @@
   function create(deps) {
     const { api, store, sheets, callFrames, pickFormKind, aiAllowedForKind, jobFor, knownTabJob } = deps;
     const { cvTextFor, aiConsent, humanApplication, readTrail, hostOf } = deps;
-    const running = new Map(); // tabId -> { controller, page } of the answer being written for it
+    const running = new Map(); // tabId -> { id, controller, page }: the row whose answer is being written, and where
     const route = (url) => JTF.application.pageUrl(url) || url;
 
-    /** End what is being written for a tab, saying why ('stopped', 'gone', 'human'). */
-    function stop(tabId, code = 'stopped', message = 'Stopped.') {
-      const run = running.get(tabId);
+    /** End what is being written for a tab (for one `row` of it only, when given), saying why: 'stopped', 'gone', 'human'. */
+    function stop(tabId, code = 'stopped', message = 'Stopped.', row = '') {
+      const now = running.get(tabId);
+      const run = now && (!row || now.id === row) ? now : null;
       if (run) run.controller.abort(no(code, message));
       return { stopped: !!run };
     }
@@ -231,12 +232,12 @@
     /** May the AI be asked about this row? Throws with why not; else { formKind, anyForm, config }. */
     async function gate(tabId, { row, before }, { settings, profile, guidance, allow }) {
       if (row.hidden) throw no('withheld');
-      // An "If yes, please elaborate" goes the way of the question before it.
-      const { hidesAnswer } = JTF.decide;
+      // An "If yes, please elaborate" goes the way of the question before it. (Only whether that one is answered counts
+      // here: its answer goes nowhere, and a private one isn't known.)
       const follows = before && {
         question: before.question,
         context: [before.question, before.help].filter(Boolean).join(' '),
-        answer: before.hidden || hidesAnswer(before.type, allow) ? '' : before.value,
+        answer: before.hidden ? '' : before.value,
       };
       const why = A().withheld({ ...itemOf(row), type: row.type, ...(follows ? { follows } : {}) }, guidance, allow);
       if (why) throw no(why === 'human' ? 'human' : 'withheld');
@@ -281,7 +282,8 @@
       const m = await material();
       const { formKind, anyForm, config } = await gate(tabId, found, m);
       const page = { url: tab.url || '', title: tab.title || '' };
-      const job = formKind === 'job' ? (await jobFor(tabId).catch(() => null)) || {} : { ...page, company: '' };
+      const job = formKind === 'job' ? { ...(await jobFor(tabId).catch(() => null)) } : { ...page, company: '' };
+      if (formKind === 'job') job.company = job.company || found.view.company || '';
       signal.throwIfAborted();
       if (formKind === 'job' && U.applicationDisallowsAi(job.description)) throw no('human');
       const [cvText, all] = await Promise.all([cvTextFor(m.profile, m.kit), store.answerBank(m.profile.id)]);
@@ -289,9 +291,10 @@
       const asks = normalize(row.question);
       const here = (b) =>
         normalize(b.question) === asks &&
-        (normalize(b.company) === normalize(job.company || found.view.company) ||
-          normalize(b.answer) === normalize(now));
-      const bank = all.filter((b) => !here(b));
+        (normalize(b.company) === normalize(job.company) || normalize(b.answer) === normalize(now));
+      // With no employer known, one their own answer names is taken for this one, never called "another employer".
+      const theirs = (name) => !job.company && !!name && ` ${normalize(now)} `.includes(` ${normalize(name)} `);
+      const bank = all.filter((b) => !here(b)).map((b) => (theirs(b.company) ? { ...b, company: '' } : b));
       const ask = ['shorter', 'example', 'unproven'].includes(msg.ask) ? msg.ask : '';
       const aim = ask === 'shorter' ? target(row, now) : null;
       const said = change(ask, msg.words, aim);
@@ -364,7 +367,7 @@
     async function rework(msg) {
       const { tabId } = msg;
       stop(tabId);
-      const run = { controller: new AbortController(), page: '' };
+      const run = { id: String(msg.id), controller: new AbortController(), page: '' };
       const { signal } = run.controller;
       running.set(tabId, run);
       // The page keeps this worker awake while the AI writes, asked again at each beat, as for a fill's answers.
@@ -410,9 +413,9 @@
       const j = job || {};
       const company = j.company || found.view.company || '';
       const theirs = [j.description, j.summary, j.companyNotes, j.title, company, j.location];
-      const others = [...new Set(bank.map((b) => b.company).filter(Boolean))].filter(
-        (c) => normalize(c) !== normalize(company),
-      );
+      // (Whose application this is isn't always known, and then no name in an answer is known to be the wrong one.)
+      const names = company ? [...new Set(bank.map((b) => b.company).filter(Boolean))] : [];
+      const others = names.filter((c) => normalize(c) !== normalize(company));
       return {
         ...can,
         check: { facts: [mine, ...theirs].filter(Boolean).join('\n'), mine, others, company, role: j.title || '' },
@@ -462,14 +465,15 @@
     });
     // The panel holds a line open while it waits: closed, nobody is left to look at a new version.
     api.runtime.onConnect.addListener((port) => {
-      const [name, tabId] = String(port.name).split(':');
-      if (name === 'jtf-rework') port.onDisconnect.addListener(() => stop(Number(tabId)));
+      const [name, tabId, ...row] = String(port.name).split(':');
+      if (name === 'jtf-rework')
+        port.onDisconnect.addListener(() => stop(Number(tabId), 'stopped', 'Stopped.', row.join(':')));
     });
 
     return {
       handlers: {
         'jtf:rework': rework,
-        'jtf:rework-stop': (msg) => stop(msg.tabId),
+        'jtf:rework-stop': (msg) => stop(msg.tabId, 'stopped', 'Stopped.', msg.id),
         'jtf:rework-ready': (msg) => ready(msg).catch(failed),
         'jtf:rework-used': (msg) => used(msg).catch(() => ({ ok: false, saved: false })),
       },

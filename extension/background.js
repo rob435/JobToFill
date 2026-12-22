@@ -5819,4 +5819,5 @@ globalThis.JTFBackground = {
   night,
   tidyUp,
   handlers: HANDLERS,
+  reworks,
 };

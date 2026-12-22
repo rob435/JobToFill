@@ -6,6 +6,7 @@ const { load, flat } = require('./helpers');
 
 const JTF = load();
 for (const f of ['ai', 'letter', 'answers', 'rework']) require(`../../extension/lib/${f}.js`);
+delete JTF.decide; // the background, where lib/rework.js works, has none
 const { answers: A, rework: R, store } = JTF;
 
 function profile() {
@@ -324,6 +325,7 @@ async function desk({ rows = [row()], answer, audit, fix, human = false, job = J
   const listen = (name) => ({ addListener: (fn) => (on[name] = fn) });
   const tab = { id: 5, url: 'https://boards.example/acme/jobs/123456/apply', title: 'Rates Summer Analyst at Acme' };
   const state = { rows, human, consent: true, tab, calls: m.calls, on, looked: 0, read: 0, held: 0 };
+  state.view = { company: 'Acme Capital', role: 'Rates Summer Analyst' };
   const kinds = [];
   const it = R.create({
     api: {
@@ -338,7 +340,7 @@ async function desk({ rows = [row()], answer, audit, fix, human = false, job = J
     sheets: {
       read: async () => {
         state.read++;
-        return { rows: state.rows, profileId: active.id, company: 'Acme Capital', role: 'Rates Summer Analyst' };
+        return { rows: state.rows, profileId: active.id, ...state.view };
       },
     },
     callFrames: async (tabId, method) => {
@@ -496,9 +498,14 @@ test('rework: stopped, asked again, the page left, the panel closed: nothing is 
   const shut = await hang();
   const seen = shut.d.send('jtf:rework', { ask: 'shorter' });
   await shut.reached;
-  let closed;
-  shut.d.on.connect({ name: 'jtf-rework:5', onDisconnect: { addListener: (fn) => (closed = fn) } });
-  closed();
+  const line = (id) => {
+    let closed;
+    shut.d.on.connect({ name: `jtf-rework:5:${id}`, onDisconnect: { addListener: (fn) => (closed = fn) } });
+    return () => closed();
+  };
+  line('r2')();
+  assert.equal(shut.d.it.running.size, 1, 'another row’s editor');
+  line('r1')();
   assert.equal((await seen).code, 'stopped');
   assert.equal(shut.d.it.running.size, 0);
 });
@@ -530,6 +537,27 @@ test('rework: the draft being changed isn’t given back as an earlier answer, a
   const mine = `${SHORT} I ran a team of 12 people for a term.`;
   const own = await d.send('jtf:rework', { ask: 'example', value: mine });
   assert.deepEqual(own.warnings, []);
+});
+
+test('rework: an employer the page doesn’t name is never called another one', async () => {
+  const NAMES = 'I want to join Northmoor because its desks build careful models.';
+  const d = await desk({ job: null, rows: [row({ value: NAMES, by: 'you' })], answer: () => ({ answer: NAMES }) });
+  d.view.company = '';
+  const key = A.questionKey(row({ question: 'Why us?' }));
+  const items = [{ key, question: 'Why us?', kind: 'essay', value: 'Northmoor builds models.', warnings: [] }];
+  const at = {
+    profileId: d.profileId,
+    url: 'https://other.example/jobs/99999/apply',
+    pageTitle: 'A job',
+    company: 'Northmoor',
+  };
+  await store.saveAnswers({ ...at, items });
+  const r = await d.send('jtf:rework', { words: 'plainer', value: NAMES });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(!r.warnings.some((w) => /another employer/.test(w)), r.warnings.join());
+  assert.deepEqual((await d.send('jtf:rework-ready')).check.others, []);
+  d.view.company = 'Acme Capital';
+  assert.deepEqual((await d.send('jtf:rework-ready')).check.others, ['Northmoor']);
 });
 
 test('rework-ready: can it be asked, and what the panel checks by itself with; nothing is sent or looked up', async () => {
