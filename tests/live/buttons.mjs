@@ -146,6 +146,10 @@ async function guard(context, tally) {
     const line = `${req.method()} ${url.host}${url.pathname}${op ? `?op=${op}` : ''}`.slice(0, 160);
     if (!/^https?:$/.test(url.protocol) || LOCAL.test(url.hostname)) return route.continue().catch(() => {});
     if (READS.has(req.method())) {
+      if (personal(req)) {
+        t.blocked.push(`${line} [applicant data]`);
+        return route.abort('blockedbyclient').catch(() => {});
+      }
       if (req.isNavigationRequest() && CONFIRMATION.test(url.pathname + url.search)) t.confirmations.push(req.url());
       return route.continue().catch(() => {});
     }

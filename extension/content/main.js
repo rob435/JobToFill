@@ -1020,6 +1020,22 @@
     };
   }
 
+  /**
+   * Wait till every box and list has shown the same for `quiet` ms, with the page free all the while (one too busy to let
+   * this look is at work on them); `max` ms at most.
+   */
+  async function stillness(quiet, max) {
+    const shown = () => Array.from(document.querySelectorAll('input, select'), (el) => el.value).join('|');
+    const started = performance.now();
+    let [was, at, since] = [shown(), started, started];
+    while (at - since < quiet && at - started < max) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const [is, now] = [shown(), performance.now()];
+      if (is !== was || now - at > 400) since = now;
+      [was, at] = [is, now];
+    }
+  }
+
   /** If a calendar popup closed during fill (e.g. jQuery UI datepicker) is mid-fadeout, wait for display:none. */
   async function waitFadingPopups() {
     const sel = '.ui-datepicker, .datepicker, .flatpickr-calendar, .pika-single';
@@ -2156,6 +2172,12 @@
       const done = new Set(pass0.map(([field]) => field.el));
       const seen = new Set(fields.map((f) => f.el));
       let moved = false;
+      // The states of the country the page came with, when it came with one: [list, what it offers].
+      const oldStates = pass0.some(([f, r]) => r.type === 'address.country' && (f.el.value || JTF.fill.hasValue(f)))
+        ? fields
+            .filter((f, i) => f.kind === 'select' && results[i]?.type === 'address.state' && f.el.length > 5)
+            .map((f) => [f.el, offers(f.el)])
+        : [];
       const pass0Changed = [];
       for (const [field, r] of pass0) {
         if ((await fillOne(field, r)) === 'filled') {
@@ -2167,6 +2189,15 @@
       if (moved) {
         // Wait for country/billing cascade DOM updates (and XHR option lists).
         await watcher.settle(1200, 120, { initialWait: 500 });
+        // Some pages ask for the new country's fields a while later, and lose what went in meanwhile (RBC's Phenom form:
+        // its lists then came and went with every box typed in). While the old country's states stand, they are to come;
+        // once they have, the page may ask again and put its own copy back (the same form does, for two seconds).
+        const mine = U.normalize(profile.address?.state);
+        const stands = ([el, was]) => el.isConnected && offers(el) === was;
+        const late = oldStates.filter((o) => stands(o) && !(mine && U.normalize(o[1]).includes(mine)));
+        for (let waited = 0; late.some(stands) && waited < 4000; waited += 100)
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        if (late.length && !late.some(stands)) await stillness(1200, 8000);
         let again = scan(profile);
         // Workday hides the whole form for a moment while it draws the new country's address fields: read once back.
         for (let waited = 0; again.fields.length < fields.length / 2 && waited < 8000; waited += 300) {
@@ -2543,6 +2574,8 @@
 
   /** A field's options, to tell when they change. */
   const optionsKey = (field) => (field.desc.options || []).map((o) => o.text).join('|');
+  /** The same for a <select> as it stands now, whatever was read of it before. */
+  const offers = (select) => Array.from(select.options, (o) => o.text).join('|');
 
   /** Does this page only hold another, its form in a frame of its own (an iCIMS portal's outer page)? */
   const holdsAnother = () =>

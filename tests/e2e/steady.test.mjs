@@ -306,6 +306,29 @@ const STUDENT = {
   address: { city: 'London', state: '', country: 'United Kingdom', line1: '1 High St', postalCode: 'N1 1AA' },
 };
 
+// RBC's form comes with the United States chosen, asks for another country's fields once you choose it, and loses what
+// went in before they came.
+for (const late of ['?late=1800', '?static'])
+  test(`a new country’s own fields are waited for before anything else goes in (${late})`, only, async () => {
+    const was = await h.profile();
+    await h.setProfile({ ...STUDENT, personal: { ...was.personal, prefix: 'Ms' } });
+    try {
+      const { page } = await done(`country-late.html${late}`, 'fill');
+      const churn = await churnOf(page);
+      const value = (id) => page.$eval(`#${id}`, (el) => el.value);
+      assert.equal(await value('country'), 'GB');
+      assert.equal(await value('nameTitle'), late === '?static' ? 'Ms._US' : 'Ms._GB');
+      assert.deepEqual(
+        [await value('city'), await value('postalCode'), await value('email')],
+        ['London', 'N1 1AA', 'ada@example.com'],
+      );
+      steady(churn, { except: [/^dial$/] }); // the page changes the dialling code by itself
+      await page.close();
+    } finally {
+      await h.setProfile(was);
+    }
+  });
+
 test(
   'Greenhouse’s schools and subjects: yours or “Other”, each list opened once, whatever the AI says',
   only,

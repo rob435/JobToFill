@@ -256,7 +256,13 @@ const asked = (calls) =>
 test('a form half filled in by hand: every ordinary question is asked, and none says what the one before it holds', async () => {
   const page = await h.open('unsent-half.html');
   const picked = { dis: 'Yes, I have one', mar: 'Yes, married', ill: 'Yes, long-term', jail: 'Yes, once' };
-  for (const [id, option] of Object.entries(picked)) await page.selectOption(`#${id}`, option);
+  await page.evaluate((all) => {
+    for (const [id, option] of Object.entries(all)) {
+      const select = document.getElementById(id);
+      select.value = Array.from(select.options).find((o) => o.text === option).value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }, picked);
   await fillAndWait(page);
   const questions = asked(ai.calls);
   const said = Object.fromEntries(questions.map((q) => [q.question, q.follows]));

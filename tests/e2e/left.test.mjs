@@ -170,7 +170,7 @@ test('a dropdown is outlined round the box you see, in every library; no sliver,
   ]) {
     const page = await h.open(file);
     await h.fill(page);
-    await page.waitForTimeout(400); // (Ant Design has whatever changes on a list's box fade in.)
+    await new Promise((resolve) => setTimeout(resolve, 400)); // (Ant Design has whatever changes on a list's box fade in.)
     const seen = await page.$eval(
       'body',
       (body, [box, chosen]) => {
