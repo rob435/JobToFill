@@ -4716,7 +4716,7 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
     jobId: String(ats.jobId || (p.jobIds || [])[0] || ''),
     atsCompany: ats.company || '',
   };
-  const entry = await store.addHistory(fill, { sameTab });
+  const entry = await store.addHistory(fill, { sameTab, trail });
   const made = entry.date === entry.updatedAt;
   await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
   return entry;
@@ -4836,6 +4836,7 @@ async function runTracker() {
   }
   // Put on their applications, against the log as it is now (a stage set by hand meanwhile stays).
   let matched = 0;
+  const placed = new Set();
   const unsorted = [];
   await store.updateHistory((list) => {
     const byId = new Map(list.map((a) => [a.id, a]));
@@ -4846,6 +4847,7 @@ async function runTracker() {
         byId.set(hit.id, next);
         list[list.findIndex((a) => a.id === hit.id)] = next;
         matched++;
+        placed.add(n.messageId);
       } else if (n.kind !== 'received' || (n.fromList || []).some((f) => tracker.fromSystem(f && f.email))) {
         // News for no application or for several: yours to sort. A bare "Thank you for applying" from a sender no
         // fill names (a newsletter sign-up, a credit card) only when a recruiting system sent it.
@@ -4881,7 +4883,13 @@ async function runTracker() {
     checkedAt: now,
     windows: later.slice(0, 8),
     seen: [...(t.seen || []), ...done],
-    unsorted: [...unsorted, ...(t.unsorted || []).filter((u) => !unsorted.some((x) => x.messageId === u.messageId))],
+    // (An email read again, after a backup brought the log back, may be here already.)
+    unsorted: [
+      ...unsorted,
+      ...(t.unsorted || []).filter(
+        (u) => !placed.has(u.messageId) && !unsorted.some((x) => x.messageId === u.messageId),
+      ),
+    ],
     lastRun: run,
   }));
   return run;
@@ -4890,49 +4898,48 @@ async function runTracker() {
 /**
  * The tracker page's changes, made here so they never cross a look at the inbox writing the log: a stage set by hand
  * (or cleared), notes, an application removed; applications you say you sent (`ids`), old attempts restored or
- * deleted, and any of these taken back (`apps`, as they were); an unsorted email put on an application, added as a new
- * one, or set aside.
+ * deleted, and any of these taken back (`undo`: what the change gave back, { was, now }: tracker.takeBack); an unsorted
+ * email put on an application, added as a new one, or set aside.
  */
 async function editApplications(msg) {
   const { tracker } = globalThis.JTF;
   const now = Date.now();
-  if (msg.action === 'sent' || msg.action === 'restore' || msg.action === 'delete-old' || msg.action === 'put-back') {
-    const ids = new Set([].concat(msg.ids || msg.id || []));
-    await store.updateHistory((list) => {
-      if (msg.action === 'delete-old') return list.filter((a) => !a.old || !ids.has(a.id));
-      if (msg.action === 'put-back') {
-        const back = new Map((msg.apps || []).filter((a) => a && a.id).map((a) => [a.id, a]));
-        return [...list.filter((a) => !back.has(a.id)), ...back.values()].sort((a, b) => (b.date || 0) - (a.date || 0));
-      }
-      return list.map((a) => {
-        if (!ids.has(a.id)) return a;
-        // Your word that it went, as the page's would be: news in emails from before you said so still counts.
-        if (msg.action === 'sent')
-          return tracker.advance(a.manual && a.manual.stage === 'filled' ? { ...a, manual: null } : a, {
-            kind: 'sent',
-            at: a.updatedAt || a.date || now,
-            subject: 'You said you sent it',
-            from: 'you',
-            messageId: `you:${a.id}`,
-          });
-        const back = { ...a, kept: now };
-        delete back.old;
-        return back;
-      });
-    });
+  if (msg.action === 'put-back') {
+    await store.updateHistory((list) => tracker.takeBack(list, msg.undo));
     return { ok: true };
   }
-  if (msg.action === 'stage' || msg.action === 'notes' || msg.action === 'remove') {
-    await store.updateHistory((list) =>
-      msg.action === 'remove'
-        ? list.filter((a) => a.id !== msg.id)
-        : list.map((a) => {
-            if (a.id !== msg.id) return a;
-            if (msg.action === 'notes') return { ...a, notes: String(msg.notes || '').slice(0, 4000) };
-            return tracker.setStage(a, msg.stage || null, now);
-          }),
-    );
-    return { ok: true };
+  // Your word that it went, as the page's would be: news in emails from before you said so still counts.
+  const sentByYou = (a) =>
+    tracker.advance(a.manual && a.manual.stage === 'filled' ? { ...a, manual: null } : a, {
+      kind: 'sent',
+      at: a.updatedAt || a.date || now,
+      subject: 'You said you sent it',
+      from: 'you',
+      messageId: `you:${a.id}`,
+    });
+  const CHANGES = {
+    sent: sentByYou,
+    restore: (a) => tracker.restore(a, now),
+    'delete-old': (a) => (a.old ? null : a),
+    remove: () => null,
+    notes: (a) => ({ ...a, notes: String(msg.notes || '').slice(0, 4000) }),
+    stage: (a) => tracker.setStage(a, msg.stage || null, now),
+  };
+  if (Object.hasOwn(CHANGES, msg.action)) {
+    const undo = { was: [], now: [] };
+    await store.updateHistory((list) => {
+      const ids = new Set([].concat(msg.ids || msg.id || []));
+      // The copy of a merged entry was sent when the one it went into was.
+      if (msg.action === 'sent') for (const id of [...ids]) ids.add((tracker.keeper(list, id) || {}).id);
+      return list.flatMap((a) => {
+        if (!ids.has(a.id) || (msg.action === 'sent' && a.old && a.old.into)) return [a];
+        const next = CHANGES[msg.action](a);
+        if (next !== a) undo.was.push(a);
+        if (next && next !== a) undo.now.push(next);
+        return next ? [next] : [];
+      });
+    });
+    return { ok: true, undo };
   }
   if (msg.action === 'assign' || msg.action === 'dismiss') {
     const t = await store.getTracker();
@@ -4962,7 +4969,8 @@ async function editApplications(msg) {
             ...list,
           ];
         }
-        return list.map((a) => (a.id === msg.id ? tracker.advance(a, event) : a));
+        const to = tracker.keeper(list, msg.id);
+        return list.map((a) => (a === to ? tracker.advance(a, event) : a));
       });
     }
     await store.setTracker((s) => ({
@@ -5182,6 +5190,13 @@ const HANDLERS = {
   // The tracker page: a look at the inbox, and its changes to the log (see editApplications).
   'jtf:tracker-check': () => checkApplications(),
   'jtf:tracker-edit': (msg) => editApplications(msg),
+  // The popup: how many applications from before are waiting for you to say which were sent (housekeeping.js earlier).
+  'jtf:earlier': async () => {
+    const tidy = await store.getTidy();
+    const quiet = tidy.asked || tidy.hinted || !tidy.since;
+    const list = quiet ? [] : globalThis.JTF.housekeeping.earlier(await store.getHistory(), tidy);
+    return { count: list.length, since: tidy.since || 0 };
+  },
   'jtf:watch-badge': async () => ({ fresh: await updateBadge() }),
   'jtf:learn': async (msg) => {
     const tabId = await tabIdOf(msg);
@@ -5240,7 +5255,7 @@ const HANDLERS = {
     return { ok: true };
   },
   // What the fills put in was taken back, from the popup or the page's own toast.
-  'jtf:undone': async (msg, sender) => ({ ok: await appliedTabs.undone(sender.tab.id) }),
+  'jtf:undone': async (msg, sender) => ({ ok: await appliedTabs.undone(sender) }),
   // A written answer of the AI's was changed in the form: it is remembered as the person left it.
   'jtf:answer-edited': async (msg, { tab }) => {
     const { profile } = await store.getActive();

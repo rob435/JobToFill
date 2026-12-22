@@ -811,6 +811,17 @@ async function renderWatchNews() {
   $('#watch-news').hidden = false;
 }
 
+/** Applications from before JobToFill could tell whether one was sent: only you know, and Applications asks. */
+async function renderEarlier() {
+  const { count, since } = (await send({ type: 'jtf:earlier' }).catch(() => null)) || {};
+  if (!count) return;
+  const day = new Date(since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  $('#earlier-text').textContent = `Did you send ${count === 1 ? 'this application' : `these ${count} applications`}?`;
+  $('#earlier-why').textContent =
+    `Filled before ${day}, when JobToFill couldn’t tell yet. None is deleted before you’ve looked.`;
+  $('#earlier').hidden = false;
+}
+
 async function undo() {
   const r = await send({ type: 'jtf:undo' });
   showResult(el('p', { className: 'result-list', textContent: r.error || `Restored ${plural(r.undone, 'field')}.` }));
@@ -1194,6 +1205,11 @@ async function init() {
   $('#applications').addEventListener('click', () => openPage('tracker/tracker.html'));
   $('#pagemap').addEventListener('click', openPageMap);
   $('#watch-news-open').addEventListener('click', () => openDiscover('#watch'));
+  $('#earlier-open').addEventListener('click', () => openPage('tracker/tracker.html'));
+  $('#earlier-later').addEventListener('click', async () => {
+    $('#earlier').hidden = true;
+    await store.setTidy({ hinted: Date.now() });
+  });
   $('#learn-save').addEventListener('click', saveLearned);
   $('#learn-close').addEventListener('click', () => ($('#learn-panel').hidden = true));
   $('#open-options').addEventListener('click', () => openOptions());
@@ -1233,6 +1249,7 @@ async function init() {
     renderAccess(),
     renderQuick(),
     renderWatchNews(),
+    renderEarlier(),
   ]);
   applyPageState(st);
 }

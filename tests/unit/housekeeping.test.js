@@ -211,8 +211,17 @@ test('housekeeping: it runs once a day, starts the clocks of what was there, and
   assert.equal((await store.tidyUp({ now: NOW + 14 * DAY })).old, 2);
   assert.equal((await store.getTidy()).since, NOW, 'the first run’s, for good');
   assert.deepEqual(ids((await store.getHistory()).filter((a) => a.old)), ['new', 'old']);
+  // From before the update, so either may have been sent: neither goes before the person was asked.
+  assert.equal((await store.tidyUp({ now: NOW + 200 * DAY })).removed, 0);
+  await store.setTidy({ asked: NOW + 200 * DAY });
+  assert.equal((await store.tidyUp({ now: NOW + 259 * DAY })).removed, 0);
+  assert.equal((await store.tidyUp({ now: NOW + 260 * DAY })).removed, 2);
+  assert.equal((await store.getTidy()).asked, NOW + 200 * DAY, 'kept by every run');
+  // One filled since goes after its fourteen days and sixty.
+  await local().set({ history: [app('since', 0)] });
+  assert.equal((await store.tidyUp({ now: NOW + 14 * DAY, force: true })).old, 1);
   assert.equal((await store.tidyUp({ now: NOW + 73 * DAY })).removed, 0);
-  assert.equal((await store.tidyUp({ now: NOW + 74 * DAY })).removed, 2);
+  assert.equal((await store.tidyUp({ now: NOW + 74 * DAY })).removed, 1);
   // The computer's clock was wrong and is put back: housekeeping still runs.
   assert.notEqual(await store.tidyUp({ now: NOW }), null);
 });
@@ -231,7 +240,14 @@ test('housekeeping: "Never" keeps every attempt; duplicates are still merged, an
   });
   const done = await store.tidyUp({ now: NOW + 900 * DAY });
   assert.deepEqual([done.merged, done.old], [1, 0]);
-  assert.deepEqual(ids(await store.getHistory()), ['a']);
+  // (The merged one's own copy waits in the old attempts.)
+  assert.deepEqual(
+    (await store.getHistory()).map((a) => [a.id, a.old && a.old.into]),
+    [
+      ['b', 'a'],
+      ['a', undefined],
+    ],
+  );
   await store.tidyUp({ now: NOW, force: true });
   assert.deepEqual((await store.getTracker()).unsorted, []);
 });

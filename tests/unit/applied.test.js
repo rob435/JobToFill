@@ -187,3 +187,72 @@ test('applied: thanks alone count once the form is gone, a finished sentence bes
     null,
   );
 });
+
+test('applied: a page that says it isn’t finished, or couldn’t be saved, never counts', () => {
+  const says = (body) => A.confirmation(html(body), { pressed: true });
+  for (const [name, body] of Object.entries({
+    'a code first':
+      '<h1>Thank you for your application</h1><p>It is not finished yet: we sent a code to ada@example.com. Enter it to send your application to Acme.</p><label>Code <input name="code"></label><button>Verify and send</button>',
+    'an email first':
+      '<h1>Thank you for your application</h1><p>Please verify your email address to complete it.</p><input name="code"><button>Verify</button>',
+    'the last look':
+      '<h1>Your application is complete</h1><p>Check your answers below.</p><dl><dt>Name</dt><dd>Ada</dd></dl><button>Back</button><button>Submit application</button>',
+    'filled in, not sent': '<h2>You have completed your application</h2><p>One more step.</p><button>Submit</button>',
+    'questions first':
+      '<h2>Thank you for applying to Acme</h2><p>Before we can receive your application, please answer the next questions.</p><button>Start</button>',
+    'not saved':
+      '<h1>Something went wrong</h1><p>Thank you for your application, but we could not save it. Please try again.</p>',
+    'said by an alert':
+      '<main><h1>Thank you for your application</h1></main><div role="alert">An error occurred. Your changes were not saved.</div>',
+    'sent back': '<div role="alert">Your application was sent back because the CV could not be read.</div>',
+    'when it will be': '<div role="alert">Your application is submitted only when every required box is filled.</div>',
+    'a draft': '<h1>Your application has been received as a draft</h1><p>You have 24 hours to finish it.</p>',
+    'a closed job': '<h1>Thank you for your application</h1><p>Unfortunately this vacancy has closed.</p>',
+    'a job alert': '<h1>Thank you for your submission</h1><p>We will email you new jobs at Acme.</p>',
+    'in German':
+      '<h1>Vielen Dank für Ihre Bewerbung</h1><p>Ihre Bewerbung ist noch nicht abgeschlossen: bitte bestätigen Sie Ihre E-Mail-Adresse.</p>',
+  }))
+    assert.equal(says(body), null, name);
+  // What confirmations go on to say, and what else is on their pages, is no doubt of them.
+  for (const [name, body] of Object.entries({
+    'the wait':
+      '<h1>Thank you for your application</h1><p>We have received it. If you have not heard from us in two weeks, unfortunately you have not been successful. We cannot reply to everyone.</p>',
+    'kind words': '<h1>Thank you for applying!</h1><p>Thank you for taking the time to complete your application.</p>',
+    'what if':
+      '<h1>Your application has been submitted</h1><p>If something went wrong or you could not upload your CV, email us and try again.</p>',
+    'one long sentence':
+      '<p>Thank you for your application, but please note that we cannot answer each one in person.</p>',
+    'the next job':
+      '<h1>Thank you for applying</h1><button>Submit another application</button><button>Apply now</button><button>Done</button>',
+    'the menu':
+      '<header><button>Submit your application</button></header><h1>Thank you for applying</h1><footer><button>Submit</button></footer>',
+    'a test to come':
+      '<h1>Thank you for applying</h1><p>Next steps: complete the online assessment we emailed you within five days.</p>',
+    'a survey after':
+      '<h1>Your application has been submitted</h1><p>How was it?</p><textarea></textarea><button>Submit</button>',
+    'a hidden error': '<h1>Thank you for applying</h1><p hidden>Something went wrong. Please try again.</p>',
+    'a submission': '<h1>Thank you for your submission</h1><p>We review every application within ten days.</p>',
+  }))
+    assert.equal(says(body)?.how, 'words', name);
+});
+
+test('applied: a button that sends something else, or a step on, sends no application', () => {
+  for (const t of [
+    'Submit alert',
+    'Create job alert',
+    'Submit Profile',
+    'Send me jobs',
+    'Submit your review',
+    'Submit survey',
+    'Send link',
+    'Submit and continue',
+    'Submit & Next',
+  ])
+    assert.equal(A.sends(t), false, t);
+  for (const t of ['Submit and continue', 'Submit & Continue', 'Save & next']) assert.equal(A.carriesOn(t), true, t);
+  for (const t of ['Submit alert', 'Submit payment', 'Submit profile']) assert.equal(A.sendsElse(t), true, t);
+  for (const t of ['Done', 'Submit', 'Review and submit', 'Submit for review', 'Submit CV', 'Finish and submit'])
+    assert.equal(A.sendsElse(t), false, t);
+  for (const t of ['Review and submit', 'Submit for review', 'Submit CV', 'Save and submit'])
+    assert.equal(A.sends(t), true, t);
+});

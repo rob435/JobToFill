@@ -3,6 +3,7 @@
 // Street's rejection, a job alert and a newsletter, and the tracker page puts the rejection on the application.
 import { after, before, test as base } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { isFirefox, launch, until } from './harness.mjs';
 
 // Playwright only routes requests made by service workers with this switched on (read at launch).
@@ -13,6 +14,7 @@ const NYLAS = { apiKey: 'nyk_test_key', region: 'us', grantId: 'grant-123', emai
 
 let h;
 let requests = [];
+let hold = null; // a promise the inbox waits for before it answers
 const DAY = 86400000;
 const now = Math.floor(Date.now() / 1000);
 
@@ -47,7 +49,8 @@ const MAIL = [
 before(async () => {
   if (isFirefox) return;
   h = await launch();
-  await h.context.route('https://api.us.nylas.com/**', (route) => {
+  await h.context.route('https://api.us.nylas.com/**', async (route) => {
+    await hold;
     const url = new URL(route.request().url());
     requests.push(url);
     const one = url.pathname.match(/\/messages\/([^/]+)$/);
@@ -167,19 +170,260 @@ test('with the tracker off, the page explains it and asks; Settings › Applicat
   assert.deepEqual(errors, []);
 });
 
-test('what needs doing comes first; unsent ones are said to be, and old attempts restored, deleted and put back', async () => {
-  const entry = (id, days, over = {}) => ({
-    id,
-    date: Date.now() - days * DAY,
-    updatedAt: Date.now() - days * DAY,
-    url: `https://${id}.example.com/apply`,
-    host: `${id}.example.com`,
-    company: `${id[0].toUpperCase()}${id.slice(1)}`,
-    role: 'Analyst',
-    filled: 12,
-    stage: 'filled',
+/** An entry of the log, last filled `days` ago. */
+const entry = (id, days, over = {}) => ({
+  id,
+  date: Date.now() - days * DAY,
+  updatedAt: Date.now() - days * DAY,
+  url: `https://${id}.example.com/apply`,
+  host: `${id}.example.com`,
+  company: `${id[0].toUpperCase()}${id.slice(1)}`,
+  role: 'Analyst',
+  filled: 12,
+  stage: 'filled',
+  ...over,
+});
+/** The log and what goes with it, the inbox just looked at. */
+const seed = (history, over = {}) =>
+  h.bg((items) => globalThis.JTF.api.storage.local.set(items), {
+    history,
+    tidy: { since: Date.now() - 99 * DAY, ranAt: Date.now() },
+    tracker: { checkedAt: Date.now() - DAY, seen: [], unsorted: [], lastRun: { at: Date.now() } },
     ...over,
   });
+const stored = (id) => h.bg(async (i) => (await globalThis.JTF.store.getHistory()).find((a) => a.id === i) || null, id);
+
+/** Applications with Acme's row open; `press` holds a button down for a moment, as a person does. */
+async function openLog() {
+  await seed([entry('acme', 3), entry('globex', 4), entry('initech', 5)]);
+  const page = await openExt('tracker/tracker.html');
+  await page.click('#apps tr[data-id="acme"] .more button[aria-expanded]');
+  const press = async (selector) => {
+    const button = page.locator(selector);
+    await button.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await button.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(250);
+    await page.mouse.up();
+  };
+  return { page, press, note: '#detail-acme textarea' };
+}
+
+test('a note typed while the inbox is being read stays, and so does the caret in it', async () => {
+  await h.setSettings({ trackApplications: true });
+  const { page, note } = await openLog();
+  let answer;
+  hold = new Promise((resolve) => (answer = resolve));
+  await page.click('#check');
+  await page.click(note);
+  await page.keyboard.type('Rang Grace');
+  answer();
+  hold = null;
+  await page.waitForFunction(() => !document.querySelector('#check').disabled);
+  await page.waitForTimeout(300);
+  await page.keyboard.type(', again on Monday');
+  assert.equal(await page.inputValue(note), 'Rang Grace, again on Monday');
+  assert.match(await page.textContent('#status-text'), /^Looked at your inbox today/);
+  await until(h.bg, async () => /Monday$/.test((await globalThis.JTF.store.getHistory())[0].notes));
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('after typing a note, the next button works at the first press, and the note is saved', async () => {
+  const { page, press, note } = await openLog();
+  await page.click(note);
+  await page.keyboard.type('Rang Grace');
+  await page.waitForTimeout(800); // saved while the box still has the caret: a redraw is waiting
+  await press('#apps tr[data-id="globex"] .more button[aria-expanded]');
+  await page.waitForSelector('#detail-globex', { timeout: 2000 });
+  // Left at once: saved all the same, and removed straight from the box, it comes back with its note.
+  await page.click('#detail-globex textarea');
+  await page.keyboard.type('Referred by Alan');
+  await press('#detail-globex button.danger');
+  await page.waitForFunction(() => !document.querySelector('#apps tr[data-id="globex"]'), null, { timeout: 2000 });
+  await page.click('#note button');
+  await page.waitForSelector('#apps tr[data-id="globex"]');
+  assert.deepEqual([(await stored('acme')).notes, (await stored('globex')).notes], ['Rang Grace', 'Referred by Alan']);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('an email to sort keeps what was chosen for it through a drawing of the page, and can be an old attempt’s', async () => {
+  const u = (id, apps) => ({
+    messageId: id,
+    at: Date.now() - DAY,
+    from: 'Acme Recruiting <no-reply@us.greenhouse-mail.io>',
+    subject: `About ${id}`,
+    kind: 'test',
+    detail: '',
+    quote: 'Please complete the test.',
+    why: 'you applied to Acme 2 times and it doesn’t say which role',
+    apps,
+  });
+  const old = { company: 'Acme', role: 'Trader', old: { at: Date.now() - 3 * DAY } };
+  await seed(
+    [
+      entry('acme', 3),
+      entry('try', 30, old),
+      entry('copy', 31, { ...old, role: 'Copy', old: { at: 1, into: 'acme' } }),
+    ],
+    {
+      tracker: {
+        checkedAt: Date.now() - DAY,
+        seen: [],
+        unsorted: [u('m-one', []), u('m-two', ['try', 'acme'])],
+        lastRun: { at: Date.now() },
+      },
+    },
+  );
+  const page = await openExt('tracker/tracker.html');
+  const one = '#unsorted-list li:nth-child(1)';
+  await page.selectOption(`${one} select`, 'new');
+  await page.fill(`${one} input`, '');
+  await page.click(`${one} input`);
+  await page.keyboard.type('Globex Trading');
+  // A fill is logged meanwhile; then on to the button with the keyboard, and the page is drawn again.
+  await h.bg(() => globalThis.JTF.store.updateHistory((list) => list.map((a) => ({ ...a, filled: 33 }))));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => (document.querySelector('#unsorted-list li').dataset.before = 'yes'));
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => !document.querySelector('#unsorted-list li[data-before]'));
+  assert.equal(await page.inputValue(`${one} input`), 'Globex Trading');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#unsorted-list li').length === 1);
+  assert.equal((await h.bg(async () => (await globalThis.JTF.store.getHistory())[0].company)) || '', 'Globex Trading');
+
+  assert.deepEqual(
+    await page.locator(`${one} optgroup`).evaluateAll((gs) => gs.map((g) => [g.label, g.children.length])),
+    [
+      ['Could be', 2],
+      ['Or', 1],
+    ],
+  );
+  await page.selectOption(`${one} select`, 'try');
+  await page.click(`${one} button.primary`);
+  await page.waitForSelector('#unsorted', { state: 'hidden' });
+  const back = await stored('try');
+  assert.deepEqual([back.old, back.stage], [undefined, 'test'], 'an old attempt with news is an application');
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('a stage chosen in the list shows at once, with the list still focused', async () => {
+  const { page } = await openLog();
+  const stage = '#detail-acme select';
+  await page.focus(stage);
+  await page.selectOption(stage, 'interview');
+  await page.waitForSelector('#apps tr[data-id="acme"] .yours', { timeout: 3000 });
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.key), 'stage:acme');
+  assert.equal(await page.inputValue(stage), 'interview');
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('Undo of “I sent it” takes back that alone: a note and an email since stay', async () => {
+  const { page, press, note } = await openLog();
+  await page.click('#apps tr[data-id="acme"] button:has-text("I sent it")');
+  await page.waitForSelector('#apps tr[data-id="acme"] .pill.sent');
+  await page.click(note);
+  await page.keyboard.type('Rang Grace');
+  await h.bg(() =>
+    globalThis.JTF.store.updateHistory((list) => {
+      const test = { kind: 'test', at: Date.now(), messageId: 'm-test', subject: 'Your test' };
+      return list.map((a) => (a.id === 'acme' ? globalThis.JTF.tracker.advance(a, test) : a));
+    }),
+  );
+  await page.waitForTimeout(800);
+  await press('#note button');
+  await page.waitForFunction(() => !document.querySelector('#note button'));
+  const acme = await stored('acme');
+  assert.deepEqual(
+    [acme.notes, acme.events && acme.events.map((e) => e.messageId), acme.stage],
+    ['Rang Grace', ['m-test'], 'test'],
+  );
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('applications from before are asked about once, in the popup and on the page, before any is deleted', async () => {
+  const before = () =>
+    seed(
+      [
+        entry('acme', 40),
+        entry('globex', 50, { old: { at: Date.now() - 2 * DAY } }),
+        entry('kept', 60, { old: { at: Date.now() - 2 * DAY, into: 'acme' } }),
+        entry('initech', 1),
+      ],
+      { tidy: { since: Date.now() - 20 * DAY, ranAt: Date.now() } },
+    );
+  await before();
+  const later = (days) =>
+    h.bg((ms) => globalThis.JTFBackground.tidyUp({ now: Date.now() + ms, force: true }), days * DAY);
+  assert.equal((await later(300)).removed, 0, 'nobody has been asked');
+  await before();
+
+  const web = await h.open('sent/apply.html');
+  const popup = await openExt(`popup/popup.html?tab=${await h.tabId(web)}`);
+  await popup.waitForSelector('#earlier:not([hidden])');
+  assert.match(await popup.textContent('#earlier'), /Did you send these 2 applications\?/);
+  const opened = h.context.waitForEvent('page');
+  await popup.click('#earlier-open');
+  const page = await opened;
+  await page.waitForSelector('#earlier:not([hidden])');
+  assert.match(await page.textContent('#earlier-text'), /can’t tell whether the 2 applications you filled before/);
+  // The copy of a merged one is said to be that, and isn’t yours to have sent.
+  await page.click('#old-title');
+  assert.match(await page.textContent('#old-list li[data-id="kept"]'), /the same application as Acme/);
+  assert.equal(await page.locator('#old-list li[data-id="kept"] button').count(), 2);
+  // Asked now, so the clock runs; and the popup doesn’t ask again.
+  await until(h.bg, async () => (await globalThis.JTF.store.getTidy()).asked > 0);
+  if (!popup.isClosed()) await popup.close();
+  const again = await openExt(`popup/popup.html?tab=${await h.tabId(web)}`);
+  await again.waitForFunction(() => document.querySelector('#version').textContent);
+  await again.waitForTimeout(300);
+  assert.ok(await again.isHidden('#earlier'));
+  await again.close();
+
+  await page.click('#earlier-none');
+  await page.waitForFunction(() => document.querySelector('#earlier').hidden);
+  await page.click('#note button');
+  await page.waitForSelector('#earlier:not([hidden])');
+  await page.click('#earlier-sent');
+  await page.waitForFunction(() => document.querySelector('#earlier').hidden);
+  assert.equal((await stored('globex')).stage, 'applied');
+  await page.close();
+  await web.close();
+  assert.deepEqual(errors, []);
+});
+
+test('a deadline is the day it says, west of Greenwich too', async () => {
+  const closes = new Date(Date.now() + 12 * DAY).toISOString().slice(0, 10);
+  await h.bg(async (closingDate) => {
+    const { store, api, jobs } = globalThis.JTF;
+    const { profile } = await store.getActive();
+    const [board] = globalThis.JTF.discover.trackrBoards();
+    const role = { name: 'Analyst', company: { name: 'Acme' }, url: 'https://acme.example.com/apply', closingDate };
+    await api.storage.local.set({ ['shortlist:' + profile.id]: jobs.trackr([role], board) });
+  }, closes);
+  await seed([entry('acme', 2)]);
+  const page = await openExt('tracker/tracker.html');
+  const cdp = await h.context.newCDPSession(page);
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+  await page.reload();
+  await page.waitForSelector('#apps tr[data-id="acme"] .latest .need, #apps tr[data-id="acme"] .latest div');
+  const day = new Date(closes).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  assert.match(await page.textContent('#apps tr[data-id="acme"] .latest'), new RegExp(`^Send it by ${day}\\b`));
+  // The export's days are the reader's as well.
+  const file = page.waitForEvent('download');
+  await page.click('#export');
+  const csv = readFileSync(await (await file).path(), 'utf8');
+  const local = await page.evaluate((ms) => new Date(ms).toLocaleDateString('en-CA'), (await stored('acme')).date);
+  assert.ok(csv.split('\n')[1].startsWith(`"${local}","","Acme"`), csv);
+  await page.close();
+});
+
+test('what needs doing comes first; unsent ones are said to be, and old attempts restored, deleted and put back', async () => {
   const invited = { kind: 'interview', at: Date.now() - DAY, messageId: 'm', subject: 'Interview', from: 'x' };
   const received = { kind: 'received', at: Date.now() - 40 * DAY, messageId: 'r', subject: 'Thank you', from: 'x' };
   await h.setProfile({});
@@ -226,11 +470,12 @@ test('what needs doing comes first; unsent ones are said to be, and old attempts
   assert.equal(await page.isVisible('#old-list'), false);
 
   // One from before JobToFill looked for the confirmation: only you know, and you say so with the keyboard.
-  assert.match(await page.textContent('#earlier-text'), /can’t tell whether the application you filled before/);
+  const earlier = () => page.textContent('#earlier-text');
+  assert.match(await earlier(), /can’t tell whether the 3 applications you filled before/, 'two are put away already');
   await page.focus('#apps tr[data-id="borealis"] .more button');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#apps tr[data-id="borealis"] .pill.sent');
-  assert.equal(await page.isHidden('#earlier'), true);
+  assert.match(await earlier(), /the 2 applications you filled before .* are deleted from Old attempts, the first on/);
   assert.equal(
     await page.evaluate(() => document.activeElement.dataset.key),
     'more:borealis',

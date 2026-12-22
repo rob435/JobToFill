@@ -4,6 +4,7 @@
  * applications, and the person's last press of a button that sends one. What a page reports is checked again here:
  * this application (no other job's address), on its own site or its recruiting system's own confirmation, after it was
  * filled, and for words after the press. Then the log's entry becomes "Applied", with the day and the page's own words.
+ * With Settings › "Keep an application log" off, no page is read and nothing is noted.
  */
 (function (root) {
   'use strict';
@@ -39,6 +40,8 @@
       return done;
     }
 
+    const off = async () => (await store.getSettings()).logApplications === false;
+
     const hostOf = (url) => {
       try {
         return new URL(url).hostname;
@@ -73,8 +76,8 @@
           ],
           since: (old && old.since) || Date.now(),
           at: Date.now(),
-          // Made by this fill alone: Undo takes the entry back as well.
-          made: old ? false : made,
+          // Made by this fill alone, on this page: Undo there takes the entry back as well.
+          made: !old && made ? application.pageUrl(url) : '',
           sent: !!old && old.sent,
         };
         rec.apps = [app, ...rec.apps.filter((a) => a.id !== entry.id)].slice(0, KEEP);
@@ -90,7 +93,7 @@
     async function watch(tabId) {
       const rec = await read(tabId);
       const sites = new Set(rec.apps.filter((a) => !a.sent).flatMap((a) => a.hosts.map(siteOf)));
-      if (!sites.size) return;
+      if (!sites.size || (await off())) return;
       const { url = '' } = (await api.tabs.get(tabId).catch(() => null)) || {};
       if (!sites.has(siteOf(hostOf(url))) && !applied.byAddress(url)) return;
       const probe = await execute(tabId, undefined, { func: () => !!globalThis.__jtfApplied });
@@ -114,8 +117,26 @@
         .catch(() => {});
     });
 
+    /** "Keep an application log" was switched off: the pages being read are let go of, and what is known of their tabs. */
+    async function stop() {
+      const keys = Object.keys((await area().get(null)) || {}).filter((k) => k.startsWith(keyFor('')));
+      await area().remove(keys);
+      const func = () => {
+        if (globalThis.__jtfApplied) globalThis.__jtfApplied.stop();
+      };
+      await Promise.all(
+        keys.map((k) => execute(Number(k.slice(keyFor('').length)), undefined, { func }).catch(() => {})),
+      );
+    }
+    api.storage?.onChanged.addListener((changes, where) => {
+      const { oldValue, newValue } = (where === 'local' && changes.settings) || {};
+      if (!newValue || newValue.logApplications !== false || (oldValue && oldValue.logApplications === false)) return;
+      return stop().catch(() => {});
+    });
+
     /** The person pressed a button that sends an application, on one of its own pages. */
     async function pressed(msg, sender) {
+      if (await off()) return { ok: false };
       const url = String(sender.url || msg.url || '');
       const before = (Array.isArray(msg.before) ? msg.before : []).slice(0, 20).map((s) => String(s).slice(0, 160));
       await change(sender.tab.id, (rec) => {
@@ -126,6 +147,7 @@
 
     /** The page says an application was sent: which of this tab's, if any, and written down on it. */
     async function seen(msg, sender) {
+      if (await off()) return { ok: false };
       const tabId = sender.tab.id;
       const url = String(sender.url || msg.url || '');
       const now = Date.now();
@@ -134,13 +156,18 @@
       return change(tabId, async (rec) => {
         const app = whichSent(rec, { url, how: msg.how, now });
         if (!app) return { ok: false };
-        // The log first: the page is asked again if that failed, and an application is sent once however often.
+        // The log first: the page is asked again if that failed, and an application is sent once however often. Its entry
+        // may have been merged into another since (housekeeping), or be gone: then nothing was sent.
+        let id = app.id;
         if (!app.sent)
-          await store.updateHistory((list) =>
-            list.map((a) => (a.id === app.id ? JTF.tracker.advance(a, { ...event, messageId: `page:${app.id}` }) : a)),
-          );
+          await store.updateHistory((list) => {
+            const entry = JTF.tracker.keeper(list, app.id);
+            id = entry && entry.id;
+            return list.map((a) => (a === entry ? JTF.tracker.advance(a, { ...event, messageId: `page:${id}` }) : a));
+          });
+        if (!id) return { ok: false };
         app.sent = true;
-        return { ok: true, id: app.id };
+        return { ok: true, id };
       });
     }
 
@@ -166,13 +193,19 @@
 
     /**
      * What a fill put in was taken back (Undo): an application only that fill logged goes straight to the old attempts,
-     * where it can be restored. The tab keeps its record: filled by hand after all and sent, it is an application.
+     * where it can be restored. Only when the tab still shows the page that fill was on (Undo on another form in it says
+     * nothing of this one), and the person hasn't pressed what sends it. The tab keeps its record: filled by hand after
+     * all and sent, it is an application.
      */
-    async function undone(tabId) {
-      const last = (await read(tabId)).apps[0];
-      if (!last || !last.made || last.sent) return false;
+    async function undone(sender) {
+      const tabId = sender.tab.id;
+      const { apps, press } = await read(tabId);
+      const [last] = apps;
+      if (!last || !last.made || last.sent || (press && press.at >= last.since)) return false;
+      const { url = '' } = (await api.tabs.get(tabId).catch(() => null)) || {};
+      if (application.pageUrl(url) !== last.made) return false;
       await store.updateHistory((list) =>
-        list.map((a) => (a.id === last.id && !JTF.tracker.real(a) ? { ...a, old: { at: Date.now() } } : a)),
+        list.map((a) => (a.id === last.id && !a.old && !JTF.tracker.real(a) ? { ...a, old: { at: Date.now() } } : a)),
       );
       return true;
     }

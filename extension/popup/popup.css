@@ -296,6 +296,10 @@ button.big.busy::after {
 .card.banner strong {
   font-size: 13.5px;
 }
+.card.banner .choices {
+  display: grid;
+  gap: 4px;
+}
 .card.banner.warn {
   background: var(--warn-weak);
   border-color: var(--warn);

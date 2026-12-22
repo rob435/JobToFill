@@ -4,8 +4,12 @@
  *
  *   employerOf(app)                 → { company, role, slug, forms, caps, domains }  who an application is with
  *   sameApplication(a, b, now)      → is `b` (a new fill, or a later entry) the application `a` logged?
+ *   findApplication(apps, b, now)   → which entry a new fill belongs to (its index), the surest first; -1 for none
  *   mergeApps(a, b)                 → two entries of one application as one, with the richest of each
- *   mergeDuplicates(apps, now)      → { list, moved: { [id gone]: id kept } } the log with one entry per application
+ *   mergeDuplicates(apps, now)      → { list, moved: { [id]: id kept }, copies } the log with one entry per application
+ *   keeper(apps, id)                → the entry an id stands for: its own, or the one it was merged into
+ *   restore(app, now)               → an old attempt taken back out by hand, for good
+ *   takeBack(apps, { was, now })    → the log with one change undone, and all that has happened since kept
  *   real(app), weak(app)            → any sign it is a real application; a fill that was hardly one
  *   next(app, { now, closes })      → what it needs from you now: a test to do, one to send, one to chase
  *   sentAt(app)                     → when it was sent, as far as is known (0: no sign it was)
@@ -22,7 +26,8 @@
  * An application is a log entry (store.addHistory): { id, date (first filled), url, host, title, filled, profile,
  * company, role, location, jobUrl, ats, jobId, events: [{ at, kind, detail, subject, from, quote, messageId }],
  * manual: { stage, at } (set by hand), stage, reached, stageAt, notes, old: { at } (put with the old attempts: filled,
- * and no sign it was ever sent, see housekeeping.js), kept (taken back out of them by hand) }. Stages go filled →
+ * and no sign it was ever sent, see housekeeping.js; `again`: the id of a later entry for the same role, `into`: this
+ * is the copy of an entry merged into that one), kept (taken back out of them by hand) }. Stages go filled →
  * applied → test → interview → offer; 'rejected' and 'withdrawn' end one, keeping how far it got in `reached`. An event
  * is an employer's email, or 'sent': the page itself said so after the last button was pressed (applied.js). Pure: no storage, no
  * network; runs in the background, extension pages and Node.
@@ -159,13 +164,16 @@
     return m ? { company: m[1], role: m[2] } : { company: '', role: '' };
   }
 
-  /** An employer's name as its emails could write it: "Jane Street Capital LLC" → ["jane street capital", "jane street"]. */
-  function nameForms(name) {
+  /**
+   * An employer's name as its emails could write it: "Jane Street Capital LLC" → ["jane street capital", "jane street"].
+   * `legal`: the legal endings alone dropped, which leaves an employer's own name ("Citadel Securities" isn't Citadel).
+   */
+  function nameForms(name, { legal = false } = {}) {
     let f = fold(name).replace(/^the /, '');
     const out = [f];
     // One ending at a time: "Lloyds Banking Group" is also "Lloyds Banking" and "Lloyds".
     for (let k = 0; k < 4; k++) {
-      const next = LEGAL.test(f) ? f.replace(LEGAL, '') : f.replace(SOFT, '');
+      const next = legal || LEGAL.test(f) ? f.replace(LEGAL, '') : f.replace(SOFT, '');
       if (next === f || !next) break;
       out.push((f = next));
     }
@@ -214,25 +222,33 @@
   }
 
   /**
-   * Who an entry is with, for telling two apart: { names ("Acme Ltd" and "Acme" share one), tenant (the recruiting
-   * system's name for it), site (its own site's: never enough by itself, two employers' forms are both on google.com) }.
+   * Who an entry is with, for telling two apart: { names ("Acme Ltd" and "Acme" share one), loose (also without the
+   * "Capital" or "Bank" of a name: "Jane Street Capital"), titled (the name is only its page title's first words, which
+   * may be "Application Form"), tenant (the recruiting system's name for it), site (its own site's: never enough by
+   * itself, two employers' forms are both on google.com) }.
    */
   function firmOf(a) {
     const e = employerOf(a);
     const said = flat(a.company) || flat(fromTitle(a.title).company);
+    const strict = nameForms(said, { legal: true });
     return {
-      names: [...new Set([...e.forms, ...e.caps, compact(said)].filter(Boolean))],
+      names: [...new Set([...strict, ...strict.map(compact)])],
+      loose: nameForms(said),
+      titled: !flat(a.company),
       tenant: slugOf(a.url) || slugOf(a.jobUrl) || compact(str(a.atsCompany)),
       site: e.domains.length ? e.domains[0].split('.')[0] : '',
     };
   }
 
-  /** true, false, or null when one of them names no employer and nothing else ties them. */
+  /** true, false, or null when it can't be told: one of them names no employer, or only a page's title says so. */
   function sameFirm(x, y) {
-    if (x.names.some((n) => y.names.includes(n)) || (x.tenant && x.tenant === y.tenant)) return true;
-    if (x.names.length && y.names.length) return false;
-    const ids = (f) => [...f.names, f.tenant, f.site].filter(Boolean);
-    return ids(x).some((n) => ids(y).includes(n)) || null;
+    const share = (p, q) => p.some((n) => q.includes(n));
+    if (x.tenant && x.tenant === y.tenant) return true;
+    const [from, to] = [x, y].map((f) => [f.tenant, f.site].filter(Boolean));
+    if (share(x.names, y.names))
+      return (x.titled || y.titled) && from.length && to.length && !share(from, to) ? null : true;
+    if (x.names.length && y.names.length) return share(x.loose, y.loose) && share(from, to);
+    return share([...x.names, ...from], [...y.names, ...to]) || null;
   }
 
   // Boards whose job numbers are their own across every employer: the same number is the same job, whichever address
@@ -241,23 +257,56 @@
 
   /**
    * The jobs an entry's addresses and recruiting system name: { own: ["greenhouse acmeinc 4412345", "acme.com r-10223"]
-   * (the number where it is used), shared: ["greenhouse 4412345"] (the board's own numbers) }.
+   * (the number where it is used), at: ["greenhouse acmeinc", "acme.com"] (where its form's or its posting's address
+   * gives one), shared: ["greenhouse 4412345"] (the board's own numbers) }.
    */
   function jobKeys(a) {
     const own = new Set();
+    const at = new Set();
     const shared = new Set();
     const add = (board, tenant, host, id) => {
-      if (!id) return;
-      own.add(`${board && tenant ? `${board} ${tenant}` : host} ${id}`.toLowerCase());
+      if (!id) return '';
+      const place = `${board && tenant ? `${board} ${tenant}` : host}`.toLowerCase();
+      own.add(`${place} ${id}`.toLowerCase());
       if (SHARED_IDS.test(board || '')) shared.add(`${board} ${id}`.toLowerCase());
+      return place;
     };
     for (const url of [a.url, a.jobUrl]) {
       const j = JTF.application ? JTF.application.jobIdentity(url) : {};
-      add(j.board, j.tenant, j.host, j.id);
+      const place = add(j.board, j.tenant, j.host, j.id);
+      if (place) at.add(place);
     }
     add(a.ats, a.atsCompany, a.host, str(a.jobId));
     if (a.jobId && a.host) own.add(`${a.host} ${a.jobId}`.toLowerCase());
-    return { own: [...own], shared: [...shared] };
+    return { own: [...own], at: [...at], shared: [...shared] };
+  }
+
+  // Words of a location that are no town: "Remote", "Hybrid (3 days in the office)", "Multiple locations".
+  const WIDE =
+    /^(?:remote|hybrid|office|offices|onsite|site|based|city|greater|area|region|north|south|east|west|central|multiple|various|several|locations?|flexible|anywhere|worldwide|global|europe|emea|apac|united|kingdom|states|days?|week|within|from)$/;
+  /** Where a location is: { towns (the metro areas it names), countries, words (what is left, for a town no map has) }. */
+  function whereOf(location) {
+    const known = whereCache.get(location);
+    if (known) return known;
+    const named = JTF.geo && str(location) ? JTF.geo.placesNamed(location) : [];
+    const of = (k) => [...new Set(named.map((p) => p[k]).filter(Boolean))];
+    const words = fold(location).split(' ');
+    const country = (w) => !!(JTF.geo && JTF.geo.findCountry(w));
+    const where = {
+      towns: of('metro'),
+      countries: of('country'),
+      words: words.filter((w) => w.length > 3 && !/\d/.test(w) && !WIDE.test(w) && !country(w)),
+    };
+    whereCache.set(location, where);
+    return where;
+  }
+  const whereCache = new Map(); // a log names the same few places over and over
+
+  /** Do two locations name different places ("London", "Hong Kong")? Not when one only says it wider ("London", "UK"). */
+  function apart(x, y) {
+    const differ = (k) => x[k].length > 0 && y[k].length > 0 && !x[k].some((v) => y[k].includes(v));
+    if (x.towns.length && y.towns.length) return differ('towns');
+    return differ('countries') || differ('words');
   }
 
   // What comparing two entries needs of each, read once: a log of hundreds is compared with itself every day.
@@ -270,7 +319,9 @@
         jobs: jobKeys(a),
         firm: firmOf(a),
         role: roleKey(e.role),
+        where: whereOf(a.location),
         page: pageOf(a.url),
+        sent: state.stage !== 'filled',
         ended: OUTCOMES.includes(state.stage) ? state.stageAt || 0 : 0,
       });
     }
@@ -283,45 +334,133 @@
   const AGAIN_UNSENT_DAYS = 180;
 
   /**
-   * Is `b` (a new fill, or a later entry) the application `a` logged? One job's address, or its number on the same
-   * recruiting system, says so whenever it is; so do the same page within the hour, the same tab carrying on
-   * (`sameTab`), and within a fortnight (half a year while `a` was never sent) the same employer and role, or the same
-   * page. Another job's number, employer or role never is, nor a new fill after an application ended.
+   * How `b` (a new fill, or a later entry) is known for the application `a` logged: 'job' (one posting's address, or its
+   * number on the same recruiting system, whenever it was), 'name' (the same page within the hour, the same tab carrying
+   * on (`sameTab`), or within a fortnight, half a year while `a` was never sent, the same employer and role), or '' when
+   * it isn't. Another job's number, its form's or its posting's, another employer, role or office never is; nor is a new
+   * fill after an application ended, or the copy of an entry already merged. `trail`: where the tab of the new fill has
+   * been, which tells two jobs apart whose form names neither; `stored`: `b` is in the log already, kept apart from `a`
+   * when it was filled.
    */
-  function sameApplication(a, b, now = Date.now(), { sameTab = false } = {}) {
-    if (!a || !b) return false;
+  function tie(a, b, now, { sameTab = false, trail = [], stored = false } = {}) {
+    if (!a || !b || (a.old && a.old.into) || (b.old && b.old.into)) return '';
     if (a.profileId && b.profileId ? a.profileId !== b.profileId : a.profile && b.profile && a.profile !== b.profile)
-      return false;
+      return '';
     const [x, y] = [facts(a), facts(b)];
     const last = a.updatedAt || a.date || 0;
-    if (x.ended && now - Math.max(x.ended, last) > DAY) return false;
+    if (x.ended && now - Math.max(x.ended, last) > DAY) return '';
     if (a.host && a.host === b.host) {
-      if (a.jobId && b.jobId && String(a.jobId) !== String(b.jobId)) return false;
-      if (a.atsCompany && b.atsCompany && fold(a.atsCompany) !== fold(b.atsCompany)) return false;
-      if (JTF.application?.otherJob(a.url, b.url)) return false;
+      if (a.jobId && b.jobId && String(a.jobId) !== String(b.jobId)) return '';
+      if (a.atsCompany && b.atsCompany && fold(a.atsCompany) !== fold(b.atsCompany)) return '';
+      if (JTF.application?.otherJob(a.url, b.url)) return '';
     }
     const firm = sameFirm(x.firm, y.firm);
-    if (y.jobs.own.some((k) => x.jobs.own.includes(k))) return true;
+    if (y.jobs.own.some((k) => x.jobs.own.includes(k))) return 'job';
+    // Two numbers in one place are two jobs ("Global Banking Summer Internship", London and Hong Kong, whose forms share
+    // apply.careers.hsbc.com: the postings' addresses say it).
+    if (y.jobs.at.some((k) => x.jobs.at.includes(k))) return '';
     if (y.jobs.shared.length && x.jobs.shared.length) {
       const both = y.jobs.shared.some((k) => x.jobs.shared.includes(k));
-      if (both && firm !== false) return true;
+      if (both && firm !== false) return 'job';
       // Two numbers on one board are two jobs ("Software Engineer Intern", London and New York).
       const boards = new Set(x.jobs.shared.map((k) => k.split(' ')[0]));
-      if (!both && y.jobs.shared.some((k) => boards.has(k.split(' ')[0]))) return false;
+      if (!both && y.jobs.shared.some((k) => boards.has(k.split(' ')[0]))) return '';
     }
-    if (a.url && a.url === b.url && now - last < 3600000) return true;
-    if (x.role && y.role && x.role !== y.role) return false;
-    if (firm === false) return false;
-    if (sameTab) return true;
-    if (now - last >= (real(a) ? AGAIN_DAYS : AGAIN_UNSENT_DAYS) * DAY) return false;
-    if (firm && x.role && y.role) return true;
+    const named = !!x.role && !!y.role;
+    if (named && (x.role !== y.role || apart(x.where, y.where))) return '';
+    const here = !stored && !!a.url && a.url === b.url && now - last < 3600000 && !visitedOther(a, trail, last);
+    if (firm === false && !(here && named)) return '';
+    // (Once it was sent, a fill that names a job is another's, unless it is this one's by what follows.)
+    if (here && !(x.sent && (y.role || y.jobs.own.length))) return 'name';
+    if (sameTab) return 'name';
+    if (now - last >= (real(a) ? AGAIN_DAYS : AGAIN_UNSENT_DAYS) * DAY) return '';
     // The same posting by its name ("/jobs/product-designer"), or one page with a title of its own. Never a portal's one
     // address for every job (apply.careers.hsbc.com), which doesn't say which.
-    return !!JTF.application?.matches(
+    const posting = JTF.application?.matches(
       { url: a.url, pageTitle: a.title, at: last },
       { url: b.url, pageTitle: b.title },
       now,
     );
+    if (posting) return 'job';
+    // Each was sent: twice the same role, at two of its offices.
+    return firm && named && !(x.sent && y.sent) ? 'name' : '';
+  }
+
+  /** Has a tab been on another job's posting on the site of `a`'s form since that was last filled, at `last`? */
+  function visitedOther(a, trail, last) {
+    if (!trail.length || !JTF.application) return false;
+    const entry = { url: a.url, jobIds: a.jobId ? [a.jobId] : [], posting: { url: a.jobUrl }, tabId: 0, at: last };
+    return !JTF.application.matches(entry, { url: a.url, tabId: 0, trail }, last);
+  }
+
+  /** Is `b` (a new fill, or a later entry) the application `a` logged? */
+  const sameApplication = (a, b, now = Date.now(), opts) => !!tie(a, b, now, opts);
+
+  /**
+   * The entry of the log a new fill belongs to, by its index: the one its tab was filling (`sameTab`, its id) while it
+   * still fits, else one tied to its job, else one of the same name, and of those one still going before an old attempt.
+   */
+  function findApplication(apps, b, now = Date.now(), { sameTab = '', trail = [] } = {}) {
+    const tab = sameTab && keeper(apps, sameTab);
+    if (tab && tie(tab, b, now, { sameTab: true })) return apps.indexOf(tab);
+    const ties = apps.map((a) => {
+      const t = tie(a, b, now, { trail });
+      return t && (t === 'job' ? 2 : 0) + (a.old ? 1 : 2);
+    });
+    const best = Math.max(0, ...ties.map(Number));
+    return best ? ties.indexOf(best) : -1;
+  }
+
+  /** The entry an id stands for: its own, or the one it was merged into (and that one, once, into another). */
+  function keeper(apps, id) {
+    const find = (x) => (apps || []).find((a) => a.id === x);
+    let a = find(id);
+    for (let k = 0; k < 4 && a && a.old && a.old.into; k++) a = find(a.old.into);
+    return a;
+  }
+
+  /** An old attempt taken back out by hand: an application of its own from now on, never put away or merged again. */
+  function restore(app, now = Date.now()) {
+    const a = { ...app, kept: now };
+    delete a.old;
+    return a;
+  }
+
+  /** A value written the same way whatever the order of its keys (chrome.storage gives them back sorted). */
+  const canon = (value) =>
+    JSON.stringify(value, (k, v) =>
+      v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v,
+    );
+
+  /**
+   * Undo one change to the log, its entries as they `was` before it and as it left them (`now`): each field the change
+   * touched goes back, unless it has changed again since; the events it added go, and any since (an email) stay. One it
+   * removed comes back. An old attempt that has had a note or an email since stays out of the old attempts.
+   */
+  function takeBack(apps, { was = [], now = [] } = {}) {
+    const same = (x, y) => canon(x) === canon(y);
+    const left = new Map(now.map((a) => [a.id, a]));
+    const here = new Set(apps.map((a) => a.id));
+    const before = new Map(was.filter((a) => a && a.id).map((a) => [a.id, a]));
+    const out = apps.map((a) => {
+      const [w, n] = [before.get(a.id), left.get(a.id)];
+      if (!w || !n) return a;
+      const b = { ...a };
+      for (const k of new Set([...Object.keys(w), ...Object.keys(n)]))
+        if (k !== 'old' && k !== 'events' && !same(w[k], n[k]) && same(a[k], n[k])) {
+          if (k in w) b[k] = w[k];
+          else delete b[k];
+        }
+      const had = new Set((w.events || []).map(canon));
+      const added = new Set((n.events || []).map(canon).filter((e) => !had.has(e)));
+      if (added.size) b.events = (a.events || []).filter((e) => !added.has(canon(e)));
+      if (!(b.events || []).length && !w.events) delete b.events;
+      const back = settle(b);
+      if (w.old && !n.old && !a.old && (!real(back) || real(w))) back.old = w.old;
+      return back;
+    });
+    const gone = [...before.values()].filter((a) => !left.has(a.id) && !here.has(a.id));
+    return gone.length ? [...out, ...gone].sort((x, y) => (y.date || 0) - (x.date || 0)) : out;
   }
 
   const pageOf = (url) => (JTF.application && JTF.application.pageUrl(url)) || url;
@@ -373,35 +512,50 @@
   }
 
   /**
-   * The log with one entry per application: { list (newest first), moved: { [id gone]: id kept } }. Each entry is asked
-   * of those before it as if it had just been filled, so what a new fill joins and what is merged here are one rule.
+   * The log with one entry per application: { list (newest first), moved: { [id]: id kept }, copies }. Each entry is
+   * asked of those before it as if it had just been filled. Two of one job (its number, its posting's address) become
+   * one, and the later stays as it was in `copies`, for the old attempts: nothing here removes an entry. Two of one name
+   * only (the same employer and role) are never made one: the earlier, an attempt, goes to the old attempts as it is.
+   * What was taken back out of them by hand is left alone.
    */
-  function mergeDuplicates(apps) {
+  function mergeDuplicates(apps, now = Date.now()) {
     const out = [];
     const moved = {};
+    const copies = [];
+    let put = false;
     // Where each name, job and page was last seen, so an entry is compared only with those it could be.
     const seen = new Map();
     const marks = (a) => {
       const f = facts(a);
       return [
         ...[...f.jobs.own, ...f.jobs.shared].map((k) => `job ${k}`),
-        ...[...f.firm.names, f.firm.tenant, f.firm.site].filter(Boolean).map((k) => `firm ${k}`),
+        ...[...f.firm.names, ...f.firm.loose, f.firm.tenant, f.firm.site].filter(Boolean).map((k) => `firm ${k}`),
         `page ${f.page}`,
       ];
     };
     const mark = (a, i) => marks(a).forEach((k) => seen.set(k, (seen.get(k) || new Set()).add(i)));
     for (const next of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
       const near = [...new Set(marks(next).flatMap((k) => [...(seen.get(k) || [])]))].sort((x, y) => x - y);
-      const i = near.find((n) => sameApplication(out[n], next, next.date || 0));
-      if (i == null) mark(next, out.push(next) - 1);
-      else {
+      const ties = next.kept
+        ? []
+        : near.filter((n) => !out[n].kept).map((n) => [n, tie(out[n], next, next.date || 0, { stored: true })]);
+      const [i] = ties.find(([, t]) => t === 'job') || [];
+      if (i != null) {
         moved[next.id] = out[i].id;
+        copies.push({ ...next, old: { at: now, into: out[i].id } });
         out[i] = mergeApps(out[i], next);
         mark(out[i], i);
+        continue;
       }
+      for (const [n, t] of ties)
+        if (t && !real(out[n]) && !out[n].old && !next.old) {
+          out[n] = { ...out[n], old: { at: now, again: next.id } };
+          put = true;
+        }
+      mark(next, out.push(next) - 1);
     }
-    if (!Object.keys(moved).length) return { list: apps || [], moved };
-    return { list: out.sort((x, y) => (y.date || 0) - (x.date || 0)), moved };
+    if (!copies.length && !put) return { list: apps || [], moved, copies };
+    return { list: out.sort((x, y) => (y.date || 0) - (x.date || 0)), moved, copies };
   }
 
   /* ----------------------------------------------- was it real, was it sent */
@@ -702,18 +856,73 @@
 
   /* ----------------------------------------------------------------- match */
 
+  // What an email says the application was for: "your application for the Software Engineer Intern role", "applying to
+  // the 2027 Summer Analyst Programme at…".
+  const APPLIED_FOR =
+    /\b(?:application|applying|applied|candidacy|considered|interest)(?: \([^)]*\))? (?:for|to|in) (?:the |our |a |an )?(?:(?:position|role|post) of )?(.{3,120}?)(?= (?:role|position|vacancy|opportunity|post)\b| (?:at|with|here|in our|has|was|is|and|we|on)\b|[.,;:!?\n]|$)/gi;
+  const ROLE_WORD =
+    /\b(?:intern|interns|internships?|placement|analyst|engineer\w*|graduate|scheme|programme|program|trainee|apprentice\w*|associate|developer|scientist|manager|assistant|consultant|designer|trader|researcher|officer|advis[eo]r|accountant|solicitor|specialist|administrator|architect|actuar\w*|off ?cycle|spring week)\b/;
+  // Words a firm's every programme shares: "Summer Internship" alone doesn't say which of two.
+  const EVERY =
+    /^(?:intern|graduate|placement|summer|winter|spring|autumn|week|year|off|cycle|full|time|industrial|early|careers?)$/;
+  /** A role as words to compare: "2027 Software Engineering Internship Programme" → ["software", "engineer", "intern"]. */
+  const roleWords = (role) =>
+    fold(role)
+      .replace(/\b(?:19|20)\d\d\b/g, ' ')
+      .split(' ')
+      .filter((w) => w && !/^(?:the|a|an|of|for|and|in|role|position|programme|program|scheme)$/.test(w))
+      .map((w) =>
+        w.replace(/^(intern(?=s$|ships?$)|engineer|analyst|research|trad(?=er|ing)|consult(?=ant|ing)).*$/, '$1'),
+      );
+
+  /** The roles an email says the application was for, each as words without the employer's name: [] when it names none. */
+  function rolesSaid(p, employer) {
+    const firm = new Set(
+      employer.forms.concat(employer.caps).flatMap((f) => f.split(' ').flatMap((w) => [w, `${w}s`])),
+    );
+    return [...p.raw.matchAll(APPLIED_FOR)]
+      .map((m) => m[1])
+      .filter((r) => ROLE_WORD.test(fold(r)))
+      .map((r) => roleWords(r).filter((w) => !firm.has(w)))
+      .filter((w) => w.length);
+  }
+
+  /**
+   * The applications of `best` (one employer's) for the role an email names: null when it names none, [] when it names
+   * another. A role may be written shorter in one ("Summer Analyst", "Summer Analyst, Global Markets"), and of two that
+   * fit the fuller is meant ("Software Engineer Intern", not "Software Engineer").
+   */
+  function forRole(p, best) {
+    const within = (x, y) => x.every((w) => y.includes(w));
+    const words = new Map(best.map((s) => [s, roleWords(s.e.role)]));
+    const full = best.filter((s) => namesRole(p, s.e.role));
+    if (full.length)
+      return full.filter(
+        (s) => !full.some((o) => words.get(o).length > words.get(s).length && within(words.get(s), words.get(o))),
+      );
+    const said = rolesSaid(p, best[0].e);
+    if (!said.length) return null;
+    const fits = best.filter(
+      (s) => roleKey(s.e.role) && said.some((w) => within(w, words.get(s)) || within(words.get(s), w)),
+    );
+    if (fits.length) return fits;
+    // "Your Summer Internship application" says no more than the firm does; else it may be the one whose page named none.
+    return said.some((w) => w.some((x) => !EVERY.test(x))) ? best.filter((s) => !roleKey(s.e.role)) : null;
+  }
+
   /**
    * Which application an email is about: the employer it names (its sender, then its subject, then its text), then,
-   * when you applied to that employer more than once, the role it names. Only applications filled before it (with a
-   * day's slack for clocks) count. Two applications at one firm and no role named is ambiguous: it is never put on the
-   * first. → { id, why } | { ambiguous: [ids], why } | null.
+   * when you applied to that employer more than once, the role it names; only when it names none, the one that isn't an
+   * old attempt. Only applications filled before it (with a day's slack for clocks) count. Two applications at one firm
+   * and no role named, or a role that is neither's, is ambiguous: it is never put on the first.
+   * → { id, why } | { ambiguous: [ids], why } | null.
    */
   function match(message, apps, { slack = DAY } = {}) {
     const p = places(message);
     const at = Number(message.at) || (Number(message.date) || 0) * 1000 || Date.now();
     const scored = [];
     for (const app of apps || []) {
-      if (!app || (app.date || 0) - slack > at) continue;
+      if (!app || (app.old && app.old.into) || (app.date || 0) - slack > at) continue;
       const e = employerOf(app);
       const score = names(p, e);
       if (score) scored.push({ app, e, score, key: fold(e.company) || e.slug });
@@ -729,16 +938,19 @@
         why: `${where} could be ${firms.length} employers you applied to`,
       };
     if (best.length === 1) return { id: best[0].app.id, why: `${best[0].e.company} named in ${where}` };
-    // One of them only an old attempt that was never sent: the email is about the other.
-    const live = best.filter((s) => !s.app.old);
-    if (live.length === 1) return { id: live[0].app.id, why: `${live[0].e.company} named in ${where}` };
-    const roles = best.filter((s) => namesRole(p, s.e.role));
-    if (roles.length === 1)
-      return { id: roles[0].app.id, why: `${roles[0].e.company} named in ${where}, and the role` };
-    return {
-      ambiguous: best.map((s) => s.app.id),
-      why: `you applied to ${best[0].e.company} ${best.length} times and it doesn’t say which role`,
-    };
+    const named = forRole(p, best);
+    // Between two of the role it names, or when it names none: the one that isn't an old attempt, never sent.
+    const could = named || best;
+    const live = could.filter((s) => !s.app.old);
+    const [hit] = could.length === 1 ? could : live.length === 1 ? live : [];
+    const firm = best[0].e.company;
+    if (hit) return { id: hit.app.id, why: `${hit.e.company} named in ${where}${named ? ', and the role' : ''}` };
+    const why = !named
+      ? 'it doesn’t say which role'
+      : named.length
+        ? 'more than one is for the role it names'
+        : 'none is for the role it names';
+    return { ambiguous: best.map((s) => s.app.id), why: `you applied to ${firm} ${best.length} times and ${why}` };
   }
 
   /* ----------------------------------------------------------------- stages */
@@ -979,8 +1191,12 @@
     SILENT_DAYS,
     employerOf,
     sameApplication,
+    findApplication,
     mergeApps,
     mergeDuplicates,
+    keeper,
+    restore,
+    takeBack,
     real,
     weak,
     sentAt,

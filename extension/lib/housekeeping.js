@@ -3,8 +3,9 @@
  * what is stored and the time; store.tidyUp runs them (once a day, on an alarm and as the browser starts), and
  * docs/development.md › "What is kept, and for how long" lists every key with its limit and lifetime.
  *
- *   applications(list, { now, since, days })  → the log: duplicates merged, applications never sent put with the old
- *                                               attempts after `days` and removed OLD_DAYS later
+ *   applications(list, { now, since, days, asked }) → the log: duplicates merged, applications never sent put with the
+ *                                               old attempts after `days` and removed OLD_DAYS later
+ *   earlier(list, { since, answered }) → those from before it was noted whether one was sent: only you know
  *   shortlist(items, { now, since, applied }) → Find jobs' shortlist: closed roles noted, and removed CLOSED_DAYS later
  *   shelve(list, limit, now)                  → { list, over }: what a full list pushes out, for its shelf
  *   shelf(items, { now, since, limit })       → older letters and answers: removed SHELF_DAYS after they were shelved
@@ -12,8 +13,9 @@
  *
  * Nothing the person did or wrote goes without having been shown first where it can be taken back, for at least
  * OLD_DAYS, CLOSED_DAYS or SHELF_DAYS; the clocks of what was there before start with `since` (the first run after an
- * update, or a restored backup). Each rule gives back the very list it was given when nothing is due, so a second run
- * writes nothing.
+ * update, or a restored backup). An application from before `since` may have been sent with nobody noting it: it is
+ * never removed before the Applications page asked which were (`asked`, when it did). Each rule gives back the very list
+ * it was given when nothing is due, so a second run writes nothing.
  */
 (function (root) {
   'use strict';
@@ -44,26 +46,47 @@
     return Math.max(a.updatedAt || 0, a.date || 0, since) + (T.weak(a) ? Math.min(WEAK_DAYS, days) : days) * DAY;
   }
 
-  /** When an old attempt is removed for good, or null (it isn't one, or "Never" is chosen). */
-  const goneFrom = (a, { since = 0, days = DEFAULT_TIDY } = {}) =>
-    days && a && a.old ? Math.max(a.old.at || 0, since) + OLD_DAYS * DAY : null;
+  /**
+   * When an old attempt is removed for good, or null: it isn't one, "Never" is chosen, it is from before `since` and
+   * the person hasn't been asked yet whether it was sent, or it is the copy of a merged one that was sent or noted.
+   */
+  function goneFrom(a, { since = 0, days = DEFAULT_TIDY, asked = 0 } = {}) {
+    if (!days || !a || !a.old || ((a.date || 0) < since && !asked)) return null;
+    if (a.old.into && JTF.tracker.real(a)) return null;
+    return Math.max(a.old.at || 0, since, (a.date || 0) < since ? asked : 0) + OLD_DAYS * DAY;
+  }
+
+  /**
+   * The applications from before it was noted whether one was sent, which only the person can say, those put away since
+   * among them. None once it is answered.
+   */
+  function earlier(list, { since = 0, answered = 0 } = {}) {
+    if (!since || answered) return [];
+    return (list || []).filter((a) => (a.date || 0) < since && !(a.old && a.old.into) && !JTF.tracker.real(a));
+  }
 
   /** The log as it should be now: { list, moved (ids merged into another), old (put away), removed }. */
-  function applications(list, { now = Date.now(), since = 0, days = DEFAULT_TIDY } = {}) {
+  function applications(list, { now = Date.now(), since = 0, days = DEFAULT_TIDY, asked = 0 } = {}) {
     const T = JTF.tracker;
-    const merged = T.mergeDuplicates(list);
-    const out = { list: merged.list, moved: merged.moved, old: 0, removed: 0 };
-    let changed = merged.list !== list;
+    const merged = T.mergeDuplicates(list, now);
+    const all = merged.copies.length
+      ? [...merged.list, ...merged.copies].sort((a, b) => (b.date || 0) - (a.date || 0))
+      : merged.list;
+    const before = new Set((list || []).filter((a) => a.old).map((a) => a.id));
+    const again = merged.list.filter((a) => a.old && !before.has(a.id)).length;
+    const out = { moved: merged.moved, old: again, removed: 0 };
+    let changed = all !== list;
     const next = [];
-    for (const a of merged.list) {
-      if (a.old && T.real(a)) {
+    for (const a of all) {
+      // (The copy of a merged entry has the emails and notes of the one it went into.)
+      if (a.old && !a.old.into && T.real(a)) {
         const back = { ...a };
         delete back.old;
         next.push(back);
         changed = true;
         continue;
       }
-      const gone = goneFrom(a, { since, days });
+      const gone = goneFrom(a, { since, days, asked });
       if (gone != null && now >= gone) {
         out.removed++;
         continue;
@@ -201,6 +224,7 @@
     tidyDays,
     oldFrom,
     goneFrom,
+    earlier,
     applications,
     trim,
     closed,
