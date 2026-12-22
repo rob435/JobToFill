@@ -983,12 +983,27 @@
 
   const removeQuickStatus = (tabId) => editQuickStatus((all) => delete all[tabId]);
 
-  /** What is on every profile's list for tonight (lib/night-run.js), whoever's it is. */
-  async function getTonight() {
+  /** What is on a profile's list for tonight (lib/night-run.js); without one, on everyone's. */
+  async function getTonight(profileId) {
     const { profileOrder: ids } = await area().get('profileOrder');
-    const got = (ids || []).length ? await area().get(ids.map((id) => `tonight:${id}`)) : {};
+    const mine = (ids || []).filter((id) => !profileId || id === profileId);
+    const got = mine.length ? await area().get(mine.map((id) => `tonight:${id}`)) : {};
     return Object.values(got).flatMap((t) => (t && Array.isArray(t.items) ? t.items : []));
   }
+
+  /**
+   * Change a profile's list for tonight: `fn(items)` returns it as it should be, read fresh under the same lock as every
+   * other write (a run ends while the page takes another item off). Null, or the same list, changes nothing.
+   */
+  const updateTonight = exclusive(async function updateTonight(profileId, fn) {
+    const { profileOrder: ids } = await area().get('profileOrder');
+    const before = await getTonight(profileId);
+    const next = (ids || []).includes(profileId) ? await fn(before) : null;
+    if (!next || next === before) return before;
+    if (next.length) await area().set({ [`tonight:${profileId}`]: { items: next } });
+    else await area().remove(`tonight:${profileId}`);
+    return next;
+  });
 
   /** Quick apply's letters (flagged `quick`) that no result and no application still at work needs. */
   const sweepQuickLetters = exclusive(async function sweepQuickLetters() {
@@ -1824,6 +1839,7 @@
     moveQuickStatus,
     removeQuickStatus,
     getTonight,
+    updateTonight,
     sweepQuickLetters,
     forgetQuickResults,
     clearQuickApply,

@@ -1997,9 +1997,31 @@ sheets.onLeft(records.left);
 const night = globalThis.JTF.nightRun.create({
   api,
   store,
+  sheets,
   lastLook,
   quickStart: (...args) => quickStart(...args),
   autopilot: (...args) => autopilot(...args),
+  runStatus,
+  showToast,
+  aiAvailable,
+  humanApplication,
+  readOpeners,
+  jobOf: knownTabJob,
+  area: () => sessionArea(),
+  why: (code) => LEFT_WHY[code],
+  // The letter and CV written, or being written, for the application in a tab.
+  documentsIn: async (tabId) => applicationHere(tabId, await api.tabs.get(tabId), (await store.getActive()).profile.id),
+  attach: (tabId, letterId, url) => selectLetter(tabId, letterId, url, true),
+  nowhere: async (tabId) => {
+    const { url } = await api.tabs.get(tabId);
+    const { profile } = await store.getActive();
+    return nowhereIn(tabId, { profile, hosts: initialApplicationHosts(url) }).catch(() => '');
+  },
+  signInPage: async (tabId) => {
+    const { profile } = await store.getActive();
+    const [state] = await within(callFrames(tabId, 'accountState', [{ profile }], [0]), 15e3);
+    return !!state && /^(login|signup|verify|chooser)$/.test(state.kind || '');
+  },
 });
 
 function waitForTab(tabId, timeout) {
@@ -2875,8 +2897,11 @@ async function quickFill(tabId, letterId, options) {
   }
   const { error } = await selectLetter(tab.id, letterId, null, true);
   if (error) return { error };
-  // Apply for me is going through the application: it puts them in, on the step that has their uploads.
-  if (pilots.has(tab.id)) return { filled: 0, detected: 0, letter: withLetter, cv: withCv, deferred: true };
+  // Apply for me is going through the application, or will when you open its tab (Tonight): it puts them in, on the step
+  // that has their uploads.
+  await night.ready;
+  if (pilots.has(tab.id) || night.waiting(tab.id))
+    return { filled: 0, detected: 0, letter: withLetter, cv: withCv, deferred: true };
   const replace = [...(withLetter ? desks.LETTER : []), ...(withCv ? ['file.resume'] : [])];
   const failing = (d) => (d.cv === 'failed' || d.letter === 'failed' ? desks.failedNote(d) : null);
   let failure = failing(desk);
@@ -3017,8 +3042,10 @@ async function quickFail(tabId, runId, reason, { usual = false, paste = false, u
   });
   const first = await quickFirstOf(desk);
   const tab = await deskTab(desk);
-  // (Apply for me, going through the application, says it on the step that has the uploads.)
-  if (!tab || pilots.has(tab.id)) return { attached: false };
+  // (Apply for me, going through the application, says it on the step that has the uploads; so does one of Tonight's, when
+  // its tab is opened.)
+  await night.ready;
+  if (!tab || pilots.has(tab.id) || night.waiting(tab.id)) return { attached: false };
   const here = await applicationHere(tab.id, tab, desk.profileId);
   const mine = !!here.desk && here.desk.id === desk.id;
   if (usual && mine) {
@@ -3215,9 +3242,15 @@ function startRun(tabId, kind) {
   return run;
 }
 
+/**
+ * A run is over. `patch.code` says why in a word (lib/night.js WORDS has them all), for what shows it in words of its own:
+ * Tonight's list.
+ */
 function finishRun(tabId, run, state, message, patch) {
   if (run.state !== 'running') return reportRun(tabId, run);
-  return reportRun(tabId, run, { ...patch, state, message, stage: 'done', finishedAt: Date.now() });
+  const view = reportRun(tabId, run, { ...patch, state, message, stage: 'done', finishedAt: Date.now() });
+  if (runs.get(tabId) === run) night.ended(tabId, view).catch(() => {});
+  return view;
 }
 
 /** The latest run in a tab (this worker's, else the one kept from before it restarted), or null. */
@@ -3488,7 +3521,7 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false }) {
   };
   run.done = (async () => {
     if (settle) await settle();
-    if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped before checking the page.');
+    if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped before checking the page.', { code: 'stopped' });
     reportRun(tabId, run, { stage: 'checking', message: 'checking the page…' });
     await sleep(Math.max(0, taken - Date.now()));
     const check = await checkAndFix(tabId, {
@@ -3499,13 +3532,13 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false }) {
       // Never over what you typed since you pressed, whatever Overwrite says.
       fill: () => fillTab(tabId, { pilot: true, ai: false, keep: true, applicationHosts: hosts, page }),
     });
-    if (check.moved) return finishRun(tabId, run, 'stopped', 'The page changed: press Fill here.');
-    if (check.undone) return finishRun(tabId, run, 'stopped', 'Undone: the check stopped there.');
-    if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped.');
+    if (check.moved) return finishRun(tabId, run, 'stopped', 'The page changed: press Fill here.', { code: 'other' });
+    if (check.undone) return finishRun(tabId, run, 'stopped', 'Undone: the check stopped there.', { code: 'undone' });
+    if (stopped()) return finishRun(tabId, run, 'stopped', 'Stopped.', { code: 'stopped' });
     if (check.gone) {
       const said = goneText(check.gone, kind === 'quick' ? 'Fill + letter & CV' : 'Fill');
       if ((await store.getActive()).settings.toast !== false) await showToast(tabId, said, { duration: 30000 });
-      return finishRun(tabId, run, 'stopped', said);
+      return finishRun(tabId, run, 'stopped', said, { code: 'errors', about: check.gone.said || '' });
     }
     const left = [...check.left, ...check.waiting];
     const lines = checkLines({ left });
@@ -3521,6 +3554,7 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false }) {
       }).catch(() => {});
     }
     return finishRun(tabId, run, left.length ? 'stopped' : 'done', message, {
+      code: left.length ? 'missing' : 'ready',
       fixed: run.fixed + check.fixed,
       left,
       problems: check.items,
@@ -3563,10 +3597,12 @@ async function pageEmptied(tabId, fields) {
     const lines = checkLines({ left: all }).join(' ');
     reportRun(tabId, run, {
       left: all,
+      code: run.code === 'ready' ? 'missing' : run.code,
       state: auto ? run.state : 'stopped',
       message: auto ? `${run.message} ${lines}` : lines,
       ...(auto ? { lines: [...(run.lines || []), lines] } : {}),
     });
+    night.ended(tabId, reportView(run)).catch(() => {});
   }
   const { settings } = await store.getActive();
   if (settings.toast !== false)
@@ -3719,7 +3755,8 @@ async function pilotRun(tabId, run) {
     const tab = await api.tabs.get(tabId).catch(() => null);
     return tab ? { tab, ...(await applicationHere(tabId, tab, profile.id)) } : { desk: null, letter: null };
   };
-  const done = async (state, line, card) => {
+  /** The run ends: `line` says it here, `code` in a word for what shows it elsewhere, `about` what the page or box is called. */
+  const done = async (state, line, card, code, about = '') => {
     const { desk } = await documents();
     if (desks.working(desk) && desk.state !== 'wanted')
       notes.push(
@@ -3740,7 +3777,8 @@ async function pilotRun(tabId, run) {
         duration: actions.length ? 60000 : 30000,
         actions,
       });
-    return finishRun(tabId, run, state, lines.join(' '), { lines, card: actions.length ? { actions } : null });
+    const patch = { lines, card: actions.length ? { actions } : null, code, about };
+    return finishRun(tabId, run, state, lines.join(' '), patch);
   };
 
   const ready = await aiAvailable(settings, { force: true });
@@ -3804,15 +3842,19 @@ async function pilotRun(tabId, run) {
   };
   try {
     for (;;) {
-      if (signal.aborted) return done('stopped', 'stopped. What’s filled in stays: carry on yourself.');
+      if (signal.aborted)
+        return done('stopped', 'stopped. What’s filled in stays: carry on yourself.', null, 'stopped');
       if (await strayed())
         return done(
           'stopped',
           'the tab went to another page, so it stopped. To fill that one, press Apply for me there.',
+          null,
+          'other',
         );
       const led = own;
       own = false;
-      if (Date.now() - started > PILOT_TOTAL) return done('stopped', 'stopped after 25 minutes: carry on yourself.');
+      if (Date.now() - started > PILOT_TOTAL)
+        return done('stopped', 'stopped after 25 minutes: carry on yourself.', null, 'other');
       // The page that keeps this worker awake is a new one after each step (and the AI's runs let go of it).
       await within(callFrames(tabId, 'hold', [PILOT_TOTAL], [0]), 15e3, signal);
       say('reading', `reading the page${where()}…`);
@@ -3825,7 +3867,7 @@ async function pilotRun(tabId, run) {
         const tab = await api.tabs.get(tabId).catch(() => null);
         const described = jobpage.ats((tab && tab.url) || '').stage === 'description';
         if (nowhere || (described && (await pilotLook(tabId, profile, hosts, 0, [], signal)) === null))
-          return done('stopped', nowhereText(nowhere || 'job', 'Apply for me'));
+          return done('stopped', nowhereText(nowhere || 'job', 'Apply for me'), null, 'noform', nowhere || 'job');
       }
       await startLetters();
       if (signal.aborted) continue;
@@ -3851,7 +3893,7 @@ async function pilotRun(tabId, run) {
           await tabSettled(tabId, signal);
           continue;
         }
-        return done('error', summary.error);
+        return done('error', summary.error, null, 'error');
       }
       run.filled += summary.filled || 0;
       run.ai += (summary.ai && summary.ai.filled) || 0;
@@ -3873,7 +3915,7 @@ async function pilotRun(tabId, run) {
         continue;
       }
       if (account.lines && account.lines.length && !summary.jobContext && !/^Signed in/.test(account.lines[0]))
-        return done('stopped', account.lines.join(' '));
+        return done('stopped', account.lines.join(' '), null, 'signin');
       // The letter and CV go into this step's uploads: it waits for them (they may be ready already: the fill held the
       // uploads while they were still being written).
       let uploads = uploadedIn(summary);
@@ -3916,7 +3958,7 @@ async function pilotRun(tabId, run) {
         if (unsure || (now && now.cv === 'failed' && !now.usual)) {
           const card = unsure ? desks.heldNote(unsure, true) : deskCard(now);
           reportRun(tabId, run, { left: [{ question: 'CV', why: LEFT_WHY.choice }] });
-          return done('stopped', `stopped at the CV${where()}. ${card.text}`, card);
+          return done('stopped', `stopped at the CV${where()}. ${card.text}`, card, 'documents', card.text);
         }
         if (now && now.usual) notes.push(`Your usual CV went in, as this employer asks for your own words.`);
       }
@@ -3932,9 +3974,10 @@ async function pilotRun(tabId, run) {
         fill: () =>
           fillTab(tabId, { pilot: true, consents: true, ai: false, keep: true, signal, applicationHosts: hosts }),
       });
-      if (check.undone) return done('stopped', 'undone: Apply for me stopped there.');
+      if (check.undone) return done('stopped', 'undone: Apply for me stopped there.', null, 'undone');
       if (signal.aborted || check.moved) continue;
-      if (check.gone && summary.detected) return done('stopped', goneText(check.gone, 'Apply for me'));
+      if (check.gone && summary.detected)
+        return done('stopped', goneText(check.gone, 'Apply for me'), null, 'errors', check.gone.said || '');
       refused = false;
       run.fixed += check.fixed;
       doubted.push(...unsureOf(summary.ai), ...(check.unsure || []));
@@ -3945,7 +3988,12 @@ async function pilotRun(tabId, run) {
           await tabSettled(tabId, signal);
           continue;
         }
-        return done('stopped', `the page kept changing while JobToFill read it${where()}: carry on yourself.`);
+        return done(
+          'stopped',
+          `the page kept changing while JobToFill read it${where()}: carry on yourself.`,
+          null,
+          'other',
+        );
       }
       lookFails = 0;
       if (!page) {
@@ -3954,17 +4002,23 @@ async function pilotRun(tabId, run) {
           return done(
             'stopped',
             'this is a sign-in page: sign in (or create your account), then press Apply for me again on the application.',
+            null,
+            'signin',
           );
         if (!summary.detected && !run.steps)
           return done(
             'stopped',
             'there’s no application form on this page: open the application itself, then press Apply for me again.',
+            null,
+            'noform',
           );
         return done(
           check.left.length ? 'stopped' : 'done',
           check.left.length
             ? checkLines(check).join(' ')
             : 'everything on this page is filled in. Check it, then submit it yourself.',
+          null,
+          check.left.length ? 'missing' : 'ready',
         );
       }
       const p = page.progress;
@@ -3977,6 +4031,9 @@ async function pilotRun(tabId, run) {
           return done(
             'stopped',
             `the page opened “${util.cleanLabel(opened[0] || page.inDialog, 90)}”${where()}: answer it yourself (JobToFill never does), then press Apply for me again.`,
+            null,
+            'dialog',
+            opened[0] || page.inDialog,
           );
       }
       const left = check.left;
@@ -3986,11 +4043,15 @@ async function pilotRun(tabId, run) {
           return done(
             'stopped',
             `${run.steps || run.total ? `this is the last step${where()}, but the page still wants` : 'the form still wants'} ${fieldList(left)}: ${left[0].why}. Fill ${left.length === 1 ? 'it' : 'them'} in, then submit it yourself.`,
+            null,
+            'missing',
           );
         const waiting = check.items.filter((it) => it.fix === 'waiting');
         return done(
           'done',
           `ready to submit${where()}: every ${run.steps ? 'step is' : 'field the page asks for is'} filled in and the page shows no errors${waiting.length ? ` (it hasn’t yet said whether it takes ${fieldList(waiting)})` : ''}. Check your application, then press Submit yourself.`,
+          null,
+          'ready',
         );
       }
       if (!page.next)
@@ -3999,21 +4060,25 @@ async function pilotRun(tabId, run) {
           left.length
             ? checkLines(check).join(' ')
             : 'everything on this page is filled in. Check it, then submit it yourself.',
+          null,
+          left.length ? 'missing' : 'ready',
         );
       if (page.blockers.some((b) => b.kind === 'captcha'))
-        return done('stopped', 'complete the “I’m not a robot” check, then press Apply for me again.');
+        return done('stopped', 'complete the “I’m not a robot” check, then press Apply for me again.', null, 'captcha');
       const terms = page.blockers.filter((b) => b.kind === 'terms');
-      if (terms.length)
-        return done(
-          'stopped',
-          `tick ${joinList(terms.map((b) => `“${b.label}”`))} yourself, then press Apply for me again.`,
-        );
+      if (terms.length) {
+        const boxes = joinList(terms.map((b) => `“${b.label}”`));
+        return done('stopped', `tick ${boxes} yourself, then press Apply for me again.`, null, 'terms', boxes);
+      }
       const missing = page.blockers.filter((b) => b.kind === 'missing');
       if (missing.length) {
         const named = left.length ? left : missing.map((b) => ({ question: b.label, why: LEFT_WHY.unknown }));
+        reportRun(tabId, run, { left: named });
         return done(
           'stopped',
           `fill in ${fieldList(named)}${where()} (${named[0].why}), then press Apply for me again.`,
+          null,
+          'missing',
         );
       }
       // A banner on the step counts as answered only once something answered it: this step pressed and turned down, or
@@ -4026,14 +4091,20 @@ async function pilotRun(tabId, run) {
           left.length
             ? `the page says “${real[0]}”${where()}: ${fieldList(left)} ${left.length === 1 ? 'is' : 'are'} yours to put right (${left[0].why}). Then press Apply for me again.`
             : `the page says “${real[0]}”${where()}: fix that, then press Apply for me again.`,
+          null,
+          left.length ? 'missing' : 'errors',
+          real[0],
         );
-      if (run.steps >= PILOT_STEPS) return done('stopped', `stopped after ${PILOT_STEPS} steps: carry on yourself.`);
+      if (run.steps >= PILOT_STEPS)
+        return done('stopped', `stopped after ${PILOT_STEPS} steps: carry on yourself.`, null, 'other');
       // Pressed again only as the same control: what the step offers now isn't what was pressed (a dialog's own
       // "Continue", another button) is yours to judge.
       if (tries > 0 && pressed && page.next !== pressed.next)
         return done(
           'stopped',
           `the page now offers “${page.next}” where it offered “${pressed.next}”${where()}: carry on yourself.`,
+          null,
+          'other',
         );
       // Stopped meanwhile (a fill or the AI's answers were under way), or gone elsewhere: nothing more is pressed.
       if (signal.aborted || (await strayed())) continue;
@@ -4052,9 +4123,12 @@ async function pilotRun(tabId, run) {
         return done(
           'stopped',
           `JobToFill couldn’t press “${page.next}”${res && res.refused ? ` (${res.refused})` : ''}: carry on yourself.`,
+          null,
+          'other',
         );
       const moved = await afterPress(tabId, page, profile, hosts, signal);
-      if (moved === 'gone') return finishRun(tabId, run, 'error', 'The application tab was closed.');
+      if (moved === 'gone')
+        return finishRun(tabId, run, 'error', 'The application tab was closed.', { code: 'closed' });
       if (moved === 'dialog') {
         const now = await pilotLook(tabId, profile, hosts, run.steps, [], signal);
         const opened = ((now && now.dialogs) || []).filter((d) => !pressed.dialogs.includes(d));
@@ -4062,6 +4136,9 @@ async function pilotRun(tabId, run) {
         return done(
           'stopped',
           `the page opened ${words ? `“${util.cleanLabel(words, 90)}”` : 'a dialog'} after “${page.next}”${where()}: answer it yourself (JobToFill never does), then press Apply for me again.`,
+          null,
+          'dialog',
+          words,
         );
       }
       if (moved === 'moved') {
@@ -4079,7 +4156,13 @@ async function pilotRun(tabId, run) {
           now && !now.failed && now.errors.length
             ? `the page still says “${now.errors[0]}”`
             : `the page doesn’t move on after “${page.next}”`;
-        return done('stopped', `${says}${where()}. Check that step, then press Apply for me again.`);
+        return done(
+          'stopped',
+          `${says}${where()}. Check that step, then press Apply for me again.`,
+          null,
+          'errors',
+          (now && !now.failed && now.errors[0]) || '',
+        );
       }
       say('fixing', `the page turned the step down${where()}: reading what it says…`);
     }
@@ -5013,6 +5096,7 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
   const entry = await store.addHistory(fill, { sameTab, trail });
   const made = entry.date === entry.updatedAt;
   await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
+  night.saw(tabId, { entry, url: top.url }).catch(() => {});
   return entry;
 }
 
@@ -5324,7 +5408,7 @@ const HANDLERS = {
       endFlow(tabId).catch(() => {});
     }
     // Said at once, whatever the run was waiting on.
-    finishRun(tabId, run, 'stopped', 'Stopped. What’s filled in stays: carry on yourself.');
+    finishRun(tabId, run, 'stopped', 'Stopped. What’s filled in stays: carry on yourself.', { code: 'stopped' });
     return { stopped: true };
   },
   'jtf:undo': async (msg) => {
@@ -5334,7 +5418,7 @@ const HANDLERS = {
     const run = runs.get(tabId);
     if (run && run.state === 'running') {
       run.controller.abort();
-      finishRun(tabId, run, 'stopped', 'Undone: stopped there.');
+      finishRun(tabId, run, 'stopped', 'Undone: stopped there.', { code: 'undone' });
     }
     return { undone: sum(await callFrames(tabId, 'undo'), 'undone') };
   },
@@ -5474,7 +5558,8 @@ const HANDLERS = {
   'jtf:quick-start': (msg) => quickStart(msg.tabId),
   'jtf:desk': (msg) => deskView(msg.tabId),
   'jtf:card': (msg) => cardAction(msg.tabId, msg.press),
-  'jtf:card-action': (msg, sender) => cardAction(sender.tab.id, msg.press),
+  'jtf:card-action': (msg, sender) =>
+    msg.press === 'stop' ? HANDLERS['jtf:run-stop']({ tabId: sender.tab.id }) : cardAction(sender.tab.id, msg.press),
   'jtf:quick-fill': (msg) => quickFill(msg.tabId, msg.letterId, msg),
   'jtf:quick-fail': (msg) => quickFail(msg.tabId, msg.run, String(msg.message || 'it couldn’t go on'), msg),
   'jtf:toast': async (msg) => (

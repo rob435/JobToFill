@@ -13,6 +13,7 @@ import {
   requestAiConsent,
   requestSiteAccess,
   tell,
+  sectionFor,
 } from '../ui/common.js';
 import * as beside from '../panel/open.js';
 
@@ -44,25 +45,6 @@ const send = (message) => api.runtime.sendMessage({ tabId: tab.id, ...message })
 function openOptions(section) {
   api.tabs.create({ url: api.runtime.getURL('options/options.html') + (section ? '#' + section : '') });
   window.close();
-}
-
-/** The settings section that holds the data for a field type. */
-function sectionFor(type) {
-  if (!type) return 'personal';
-  const prefixes = {
-    'links.': 'links',
-    'job.': 'work',
-    'compliance.': 'work',
-    'edu.': 'education',
-    'exp.': 'experience',
-    'eeo.': 'eeo',
-    'file.': 'documents',
-    'cc.': 'passwords',
-    'account.': 'passwords',
-    'billing.': 'personal',
-  };
-  for (const [prefix, section] of Object.entries(prefixes)) if (type.startsWith(prefix)) return section;
-  return ['skills', 'languages', 'summary', 'coverLetter'].includes(type) ? 'writing' : 'personal';
 }
 
 /* ----------------------------------------------------- context & cards */
