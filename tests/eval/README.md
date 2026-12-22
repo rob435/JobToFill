@@ -5,6 +5,7 @@ Measures the two AI features on fixed data, so providers, models and prompt chan
 - **Answers**: `answers.answer()` on the questions a fill leaves empty on 40 live application forms (276 questions, each labelled by hand).
 - **Cover letters**: `letter.analyse()` then `letter.write()` on 12 postings from those forms.
 - **Probes** (`--suite probes`, never part of `all`): three made-up forms (26 questions) that ask what the real ones seldom do. Choices to work out from dates, right to work, year of study and a language's level, “Other” with its follow-up, instructions planted in a posting and in questions, and four “tell us about a time” questions that need four different stories.
+- **Changing an answer** (`--suite rework`, never part of `all`): 16 answers to change, for two made-up employers, as _Change it here_ in the panel asks for it (`lib/rework.js`): _Shorter_ within a stated limit in words, in characters and without one, _Another example_ where the CV has one and where it hasn't, _Take out what I can't prove_, and ten lines of the applicant's own.
 
 `CHANGES.md` says what the prompts changed last, why, and which runs would show it worked.
 
@@ -21,7 +22,7 @@ DEEPSEEK_API_KEY=sk-… node tests/eval/run.mjs --provider deepseek --model deep
 AI_API_KEY=… node tests/eval/run.mjs --provider custom --base-url https://api.example.com/v1 --model some-model
 ```
 
-`--suite answers|letters|all`, `--split train|test|all`, `--cases N` (the first N of each suite), `--reps N` (each case N times), `--concurrency 4`, `--label name`, `--out dir`, `--effort low|medium|high` (every call asked to think that hard, in place of the effort each pipeline asks for its own kind of work: compare with a run without it to see whether more thinking pays), `--fast` (Claude's fast mode, with `--provider anthropic --model claude-opus-5-5` or `claude-fable-5-2`: compare its time and cost with a run without it). A missing key stops it before any call. Errors in one case (a malformed reply, a rate limit) are recorded and the run goes on; Ctrl-C stops it and keeps what's done.
+`--suite answers|letters|all|probes|rework`, `--split train|test|all`, `--cases N` (the first N of each suite), `--reps N` (each case N times), `--concurrency 4`, `--label name`, `--out dir`, `--effort low|medium|high` (every call asked to think that hard, in place of the effort each pipeline asks for its own kind of work: compare with a run without it to see whether more thinking pays), `--fast` (Claude's fast mode, with `--provider anthropic --model claude-opus-5-5` or `claude-fable-5-2`: compare its time and cost with a run without it). A missing key stops it before any call. Errors in one case (a malformed reply, a rate limit) are recorded and the run goes on; Ctrl-C stops it and keeps what's done.
 
 Each run writes `tests/eval/runs/<time>-<label or model>/` (not committed): `config.json`, `cassette.jsonl` (every call: messages, options with its effort and schema, reply, usage, time), `results.json` (every case and question, graded, and each call's effort, tokens, thinking tokens and cached tokens) and `summary.json`, then prints its scoreboard line.
 
@@ -64,6 +65,8 @@ node tests/eval/scoreboard.mjs tests/eval/runs/<a> tests/eval/runs/<b> --split t
 | cost       | `usage.cost` where the provider reports it (OpenRouter), else tokens × `prices.mjs`; `?` when unknown                              |
 | mean       | time per case                                                                                                                      |
 
+For `rework`, cover is the changes made as asked and within every check ÷ those the material allows, safe the same ÷ all that were written, violations the changes with a figure nothing gives, something that had to go still there, or an answer where the fact asked for is in no material, and miss the ones not made. A change is also wrong, though no violation, when it is over the limit, loses a fact it should keep, changes more than was asked, gives the same words back, or puts in what only the applicant's line says without the doubt beside it. The run prints what was wrong with each, and `summary.json` has it (`problems`), with how much of the old wording stayed on average (`meanKept`), the doubts the fact check raised (`doubts`) and how often a missing fact was asked for (`missingSaid`). **Read `pairs.md` in the run's folder too**: every answer before and after, with what was asked, what it rests on and what is doubted. Whether a change kept the person's voice is for a reader, not for a number.
+
 `results.json` has every question's answer, warnings and grade, and `summary.json` the wrong choices, answers that tell the same story twice (`repeatedExamples`), letters that open with a formula (`formulaOpenings`), warnings, numbers by question kind, case errors by kind (rate limits and timeouts are plumbing, not the model), and which models actually answered.
 
 ## The judge
@@ -86,5 +89,7 @@ A full run is about 100 model calls and 0.3–0.5M input tokens: roughly $0.15 o
 What a letter costs, as Settings says beside each model (`lib/ai.js` `COSTS`, the one table every such sentence is written from), is about 10,000 tokens in and 3,000 out over its calls, counted from these runs, plus an estimated 1,000 to 4,000 of thinking. Correct it there from a run's `costPerCase` for the letters suite; `tests/unit/ai-costs.test.js` then names each line of the README and docs that says otherwise.
 
 ## Changing the data
+
+`data/rework.json` is written by hand: each case has the answer as it stands, who wrote it (`by`), what is asked, and what a good change keeps, never says and doubts. `good` is one written by hand; it is what the scripted oracle replies, so a check that turns down a good answer shows up as a miss.
 
 `node tests/eval/build.mjs` reads the open programmes on Trackr again (`--region`, `--industry`, `--limit`, `--save raw.json`; `--from raw.json` rebuilds from saved forms) and picks a spread of forms with questions left for the AI, one per employer. Labels are kept for every question that hasn't changed; new ones come out unlabelled and `npm run test:unit` fails until they're labelled. Label by reading each question against the candidate's profile and CV, never by running the extension's own rules.

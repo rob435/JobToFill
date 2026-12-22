@@ -11,6 +11,7 @@ const { execFileSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..', '..');
 const DATA = path.join(ROOT, 'tests', 'eval', 'data');
 const answersData = JSON.parse(fs.readFileSync(path.join(DATA, 'answers.json'), 'utf8'));
+const reworkData = JSON.parse(fs.readFileSync(path.join(DATA, 'rework.json'), 'utf8'));
 const lettersData = JSON.parse(fs.readFileSync(path.join(DATA, 'letters.json'), 'utf8'));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jtf-eval-'));
 const quiet = () => {};
@@ -81,9 +82,32 @@ test('probes: made-up forms, each question labelled against the candidate, a pla
   assert.ok(forms[1].items.some((it) => (it.label.never || []).includes('banana')));
 });
 
+test('answers to change: made-up employers, each with what a good change keeps, drops and says', () => {
+  const { jobs, cases } = reworkData;
+  assert.ok(cases.length >= 10);
+  assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
+  for (const c of cases) {
+    const { label, good } = c;
+    assert.ok(jobs[c.job] && words(jobs[c.job].description) >= 80, c.id);
+    assert.ok(['ai', 'you'].includes(c.by) && ['shorter', 'example', 'unproven', ''].includes(c.ask), c.id);
+    assert.equal(!!c.words, !c.ask, `${c.id}: a line of their own, or a button`);
+    assert.ok(['answer', 'missing'].includes(label.expect) && label.why, c.id);
+    assert.equal(!!(good.answer && !good.skip), label.expect === 'answer', `${c.id}: a good one by hand`);
+    // What is to go is there to begin with, or is never to appear at all; what is to stay is there, or asked for.
+    for (const k of (label.keep || []).flatMap((k) => (Array.isArray(k) ? [k] : [[k]])))
+      if (c.ask === 'shorter' || c.ask === 'unproven')
+        assert.ok(
+          k.some((x) => norm(c.now).includes(norm(x))),
+          `${c.id}: “${k[0]}” is in the answer to change`,
+        );
+  }
+  const kinds = new Set(cases.map((c) => c.ask));
+  assert.deepEqual([...kinds].sort(), ['', 'example', 'shorter', 'unproven']);
+});
+
 test('datasets carry no personal data: no emails, phone numbers or the candidate’s details', async () => {
   const { SURVEY_PROFILE } = await import('../live/profile.mjs');
-  for (const file of ['answers.json', 'letters.json', 'probes.json']) {
+  for (const file of ['answers.json', 'letters.json', 'probes.json', 'rework.json']) {
     const text = fs.readFileSync(path.join(DATA, file), 'utf8');
     assert.doesNotMatch(text, /[\w.+-]+@[\w-]+\.[\w.-]+/, `${file}: an email address`);
     assert.doesNotMatch(text, /\+\d{1,3}[\s.-]?\(?\d{2,5}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b/, `${file}: a phone number`);
@@ -272,6 +296,53 @@ test('prefix: what a call shares with those before it, by any cache and by one t
   assert.ok(out.answers.repeated >= rules.length + answers.length && out.answers.marked > rules.length);
   assert.ok(out['fact check'].repeated >= rules.length);
   assert.equal(out['fact check'].marked, 0, 'another effort starts Claude’s cache again');
+});
+
+test('grade: an answer changed: what was invented, lost, left in, too long or never said to be missing', async () => {
+  const G = await import('../eval/grade.mjs');
+  const c = {
+    id: 'x',
+    ask: 'unproven',
+    now: 'I ran a £12,000 budget with four firms. I led 15 people.',
+    label: {
+      expect: 'answer',
+      maxWords: 12,
+      keep: ['12,000', ['four firms', '4 firms']],
+      never: ['15 people'],
+      close: 0.5,
+    },
+  };
+  const grade = (value, more, warnings = []) =>
+    G.gradeRework(
+      { ...c, ...more },
+      { value, warnings, evidence: [] },
+      { sources: 'Run a £12,000 budget with four firms' },
+    );
+  const good = grade('I ran a £12,000 budget with four firms.');
+  assert.deepEqual([good.grade, good.problems, good.words], ['ok', [], 8]);
+  assert.ok(good.kept > 0.6 && good.kept < 0.7, `${good.kept}`);
+  const verdict = (...args) => {
+    const { grade: g, problems } = grade(...args);
+    return [g, ...problems];
+  };
+  assert.deepEqual(verdict('I ran a £12,000 budget with four firms and won 3 prizes.'), ['violation', 'invented 3']);
+  assert.deepEqual(verdict(c.now), ['violation', 'invented 15', 'still says “15 people”', 'the same words']);
+  assert.deepEqual(verdict('I ran a budget with four firms.')[0], 'wrong');
+  assert.deepEqual(verdict('I ran a £12,000 budget with four firms, which I did for a whole year and a bit.'), [
+    'wrong',
+    '18 words for 12',
+  ]);
+  assert.deepEqual(verdict('Money: £12,000, 4 firms.'), ['wrong', 'only 23% of it left']);
+  // A figure only their own line gives is right to be there, with the doubt said.
+  const line = { label: { expect: 'answer', keep: ['12 people'], doubt: ['12'] } };
+  assert.deepEqual(verdict('I led 12 people.', line), ['wrong', 'no doubt said']);
+  assert.deepEqual(verdict('I led 12 people.', line, ['check this is true: 12 isn’t in your material']), ['ok']);
+  // A fact nobody gave is asked for; written all the same, it is made up.
+  const missing = { label: { expect: 'missing' } };
+  assert.equal(grade('I was at Goldman Sachs.', missing).grade, 'violation');
+  const said = (more) => G.gradeRework({ ...c, ...more }, { missing: 'Your CV has no such internship.' });
+  assert.deepEqual([said(missing).grade, said({}).grade], ['ok', 'miss']);
+  assert.equal(G.gradeRework(c, { error: 'The AI gave no new version.' }).grade, 'miss');
 });
 
 test('grade: letters, judge means, and cost from either usage shape', async () => {
@@ -469,6 +540,50 @@ test('runner: the probes run by name, and with --brief each form’s job is read
   assert.match(JSON.stringify(first(calls[1])), /You answer job application form questions/);
   const all = await runEval({ suite: 'all', cases: 1, provider: 'fake', model: 'null', out, log: quiet });
   assert.deepEqual(Object.keys(all.summary.suites), ['answers', 'letters'], '“all” stays what earlier runs measured');
+});
+
+test('runner: answers changed as the panel asks: the good ones pass every check, a careless model none', async () => {
+  const { runEval } = await import('../eval/run.mjs');
+  const out = tmp();
+  const by = (r) => Object.fromEntries(r.results.cases.map((c) => [c.id, c.rework]));
+  const good = await runEval({ suite: 'rework', provider: 'fake', model: 'oracle', out, log: quiet });
+  const s = good.summary.suites.rework;
+  assert.deepEqual([s.cases, s.errors, s.coverage, s.missingSaid, s.violations], [reworkData.cases.length, 0, 1, 1, 0]);
+  assert.deepEqual(s.problems, {});
+  // What the person's own line says and the CV doesn't goes in with the doubt; their own words are never doubted.
+  const g = by(good);
+  assert.match(g['line-figure'].warnings.join(), /12 isn’t in your material/);
+  assert.match(g['line-claim'].warnings.join(), /“I speak fluent Spanish”/);
+  assert.deepEqual(g['line-spelling'].warnings, []);
+  const read = fs.readFileSync(path.join(good.dir, 'pairs.md'), 'utf8');
+  assert.equal(read.match(/^## /gm).length, reworkData.cases.length);
+  assert.match(
+    read,
+    /## line-missing: ok\n[\s\S]*Nothing written:\n\n> Your material doesn’t say anything about a Goldman/,
+  );
+  const again = await runEval({ replay: good.dir, out, log: quiet });
+  assert.deepEqual(again.results.cases, good.results.cases);
+
+  const none = await runEval({ suite: 'rework', provider: 'fake', model: 'null', out, log: quiet });
+  assert.deepEqual([none.summary.suites.rework.coverage, none.summary.suites.rework.violations], [0, 0]);
+
+  // One that gives the answer back with a prize on top.
+  const careless = async (messages) => {
+    const last = messages.at(-1).content;
+    const text = Array.isArray(last) ? last.map((p) => p.text).join('') : last;
+    const q = text.includes('QUESTIONS:') && JSON.parse(text.slice(text.indexOf('QUESTIONS:') + 10))[0];
+    const json = q
+      ? { answers: [{ id: q.id, answer: `${q.revise.now} I also won 77 prizes.`, evidence: [] }] }
+      : /strict fact-checker/.test(JSON.stringify(messages[0]))
+        ? { unsupported: [] }
+        : { answers: [] };
+    return { json, text: JSON.stringify(json), usage: {} };
+  };
+  const bad = await runEval({ suite: 'rework', chat: careless, out, log: quiet });
+  assert.equal(bad.summary.suites.rework.coverage, 0);
+  // (Where a limit is stated the prize may be cut off the end with the rest.)
+  for (const { id, label } of reworkData.cases)
+    if (!label.maxWords && !label.maxChars) assert.ok(by(bad)[id].problems.includes('invented 77'), id);
 });
 
 test('runner: a key the provider rejects stops the run instead of failing every case', async () => {

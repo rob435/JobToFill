@@ -101,3 +101,15 @@ With `--brief`, cover and wrong choices should be no worse than without it and s
 **Round three**: letters 7 of 7, 1.29 attempts (old 1.57), 313 words on average, all in range, the society in five and the Saturday job in one, and every mismatch owned up to. The answers on the **test split** (29 to answer, 10 to leave; nothing was tuned on it): nothing answered that should have been left, against two before (safe 100%, old 92.9%), no wrong choice, and two more left blank than the old prompts left (cover 82.8%, old 89.7%). One repeat: a question or two either way is noise.
 
 The letters on the **test split** (four): all passed, 1.25 attempts (old 1.50), 292 words on average with two just under 280, no stock opening (the old prompts wrote four in four), nothing quoted that isn't there, the society in two and the Saturday job in none, every mismatch owned up to, 5¢ to 7¢ a letter with the reading of the job and the fact check. In one the posting's own rule excludes the applicant: the studio says so beside the job, and the letter is still written, since applying is the person's choice.
+
+## Changing one answer
+
+The panel beside the page can have one written answer changed (`lib/rework.js`). It is the answers call for one question, with `revise` on it (what the box holds, what should change) and one more block in the system prompt, `REVISING` in `lib/answers.js`. **With no answer being changed nothing in any prompt moved**: `tests/unit/answers.test.js` hashes them, so the numbers above stand.
+
+It has not been measured with a model yet, only run on scripted replies (`--provider fake`), which show that the harness and the checks agree with answers written by hand. To measure it:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs --suite rework --provider anthropic --model <id> --reps 3
+```
+
+About 100 calls. Look at the violations first (there should be none), then at `missingSaid` (all of them: the two cases with a fact nobody gave), then read `pairs.md` for whether the rest of each answer was left alone. If more is changed than was asked, the line to say it more plainly in is the block's first, “Change that and keep the rest”; if _Shorter_ comes back long, it is the aim (`target()` in `lib/rework.js`).
