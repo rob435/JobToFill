@@ -103,7 +103,8 @@
       if (!e.isTrusted || state.done || pressed()) return;
       const form = e.composedPath ? e.composedPath()[0] : e.target;
       const by = e.submitter ? String(wording(e.submitter)).replace(/\s+/g, ' ').trim() : '';
-      if (by && (A.carriesOn(by) || A.sends(by))) return; // a step's; or the click above has it already
+      // A step's, or a job alert's; or the click above has it already.
+      if (by && (A.carriesOn(by) || A.sendsElse(by) || A.sends(by))) return;
       if (!form.querySelectorAll || A.boxes(form) < 3) return;
       press(by);
     },

@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- What may follow a step's Submit when nothing has gone yet: ?say=code asks for one, ?say=look is the last look before it is
+     sent, ?say=failed couldn't save it. ?say=enquiry is no application at all: a form of the same site's. -->
+<html lang="en"><head><meta charset="utf-8"><title>Acme Careers</title></head>
+<body><main id="main"></main>
+<script>
+  const field = (label, name, more = '') => `<label>${label} <input name="${name}" ${more}></label> `;
+  document.getElementById('main').innerHTML = {
+    code: `<h1>Thank you for your application</h1><p>It is not finished yet: we sent a code to ada@example.com. Enter it to send your application to Acme.</p>${field('Code', 'code')}<button type="button">Verify and send</button>`,
+    look: '<h1>Your application is complete</h1><p>Check your answers, then press Submit application to send it.</p><button type="button">Back</button> <button type="button">Submit application</button>',
+    failed: '<h1>Something went wrong</h1><p>Thank you for your application, but we could not save it. Please try again later.</p>',
+    enquiry: `<h1>Request a brochure</h1><form>${field('First name', 'first_name', 'required')}${field('Last name', 'last_name', 'required')}${field('Email', 'email', 'type="email" required')}${field('Phone', 'phone', 'type="tel" required')}<button type="submit">Send</button></form>`,
+  }[new URLSearchParams(location.search).get('say')];
+</script></body></html>

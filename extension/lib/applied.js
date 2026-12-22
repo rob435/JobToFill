@@ -5,13 +5,16 @@
  *
  *   byAddress(url)                 → is this a recruiting system's own confirmation page?
  *   sends(text)                    → does a button with this wording send an application ("Submit", "Bewerbung absenden")?
- *   carriesOn(text)                → does it only move on or save ("Next", "Save and Continue")?
+ *   carriesOn(text)                → does it only move on or save ("Next", "Save and Continue", "Submit and continue")?
+ *   sendsElse(text)                → does it send something that is no application (a job alert, a payment)?
  *   statements(doc)                → what the page says about an application having been sent: [{ quote, strong, … }]
  *   confirmation(doc, { url, pressed, before }) → { how: 'address' | 'element' | 'words', quote } | null
  *
  * The same words stand in postings ("Once your application has been submitted…"), privacy notices, hiring steps
  * ("1. Application received") and lists of past applications, so words count only after the person's own press, when
- * they weren't on the page before it (`before`), and said as done, about this application, where a page says its news.
+ * they weren't on the page before it (`before`), and said as done, about this application, where a page says its news,
+ * with nothing beside them that says it isn't finished or couldn't be saved. In doubt it stays "Filled": the person can
+ * say it went.
  * Read-only: nothing here clicks, and nothing leaves the browser. Pure over a document: runs in pages
  * (content/applied.js), the background (addresses, press wording) and the Node unit tests.
  */
@@ -55,21 +58,23 @@
 
   const norm = (s) => JTF.util.normalize(s).slice(0, 80);
   const NOT_AN_APPLICATION =
-    /\b(?:pay|payment|order|purchase|buy|check ?out|donat\w+|code|feedback|message|enquiry|comment)\b/;
+    /\b(?:pay|payment|order|purchase|buy|check ?out|donat\w+|code|feedback|message|enquiry|comment|alerts?|jobs|profile|newsletter|subscri\w+|survey|search|filters?|link|(?:my|your|a) review)\b/;
   // The last button in German, French, Spanish, Italian, Dutch and Portuguese (accents gone, as normalize() leaves them).
   const SENDS =
     /^(?:jetzt |ihre |deine |meine )*(?:bewerbung )?(?:absenden|abschicken|senden|einreichen|bewerben)$|^(?:envoyer|soumettre|transmettre)(?: (?:ma|votre|la) candidature)?$|^postuler(?: maintenant)?$|^(?:enviar|presentar)(?: (?:mi |tu |la |a |minha )?(?:solicitud|candidatura|postulacion))?$|^(?:invia|inviare)(?: (?:la )?(?:mia |tua )?candidatura)?$|^candidati(?: ora)?$|^(?:sollicitatie )?(?:verzenden|versturen|verstuur|indienen)$|^solliciteer(?: nu)?$/;
   const CARRIES_ON =
     /^(?:next|continue|proceed|back|previous|save|search|sign ?in|log ?in|sign ?up|register|create|add|update|upload|filter|cancel|close|delete|remove|verify|go)\b/;
+  const SENDS_A_STEP = /^(?:submit|finish|complete|send) (?:and )?(?:continue|proceed|next)\b/;
 
   /** Does a button with this wording send an application: the press that is always the person's? */
   function sends(text) {
     const t = norm(text);
-    if (!t || NOT_AN_APPLICATION.test(t)) return false;
+    if (!t || NOT_AN_APPLICATION.test(t) || SENDS_A_STEP.test(t)) return false;
     return JTF.accounts.submits(t) || SENDS.test(t) || /^confirm(?: and (?:submit|send|apply))?$/.test(t);
   }
 
-  const carriesOn = (text) => CARRIES_ON.test(norm(text));
+  const carriesOn = (text) => CARRIES_ON.test(norm(text)) || SENDS_A_STEP.test(norm(text));
+  const sendsElse = (text) => NOT_AN_APPLICATION.test(norm(text));
 
   /* ----------------------------------------------------------------- words */
 
@@ -79,7 +84,7 @@
   const STRONG = [
     /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application(?: form)?(?: (?:for|to) [^.!?]{1,140}?)?(?: has| have| was| is|’s|'s)(?: now| successfully| safely)*(?: been)?(?: now| successfully| safely)* (?:submitted|received|sent|lodged)\b/iu,
     /\bwe(?:[’']ve| have)?(?: now| successfully| safely)* received your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
-    /\byou(?:[’']ve| have) (?:now )?(?:successfully )?(?:submitted|sent|completed) your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
+    /\byou(?:[’']ve| have) (?:now )?(?:successfully )?(?:submitted|sent) your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     /\byou(?:[’']ve| have) (?:now )?(?:successfully applied|applied successfully)\b/i,
     /\bthank(?:s| you)[^.!?]{0,20} for submitting your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     /\b(?:ihre|deine) bewerbung(?: (?:für|als|bei) [^.!?]{1,140}?)? (?:wurde|ist)(?: bei uns)?(?: erfolgreich)? (?:übermittelt|abgeschickt|abgesendet|versendet|gesendet|eingereicht|eingegangen)\b/i,
@@ -101,6 +106,7 @@
   const THANKS = [
     /\bthank(?:s| you)[^.!?]{0,20} for (?:applying|(?:your|completing your) (?:(?!interest)[\p{L}\p{N}’'-]+ ){0,5}?application(?! (?:process|page|portal))|your submission)\b/iu,
     /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application is (?:now complete|complete|on its way)\b/iu,
+    /\byou(?:[’']ve| have) (?:now )?(?:successfully )?completed your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     // Workday's "Congratulations! You applied for …", by itself: never "Jobs you applied for" or "You applied to 3 jobs".
     /^(?:congratulations\W+)?you(?:[’']ve| have)?(?: now| successfully)* applied(?: successfully)?(?: (?:for|to) (?!\d)|\W*$)/i,
     /^application completed?[!. ]*$/i,
@@ -119,6 +125,42 @@
   const BEFORE =
     /\b(?:already|previously|ago|last (?:week|month|year))\b|\bon (?:\d|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
 
+  // What follows the words, right after them, and turns them round: "sent back because…", "submitted only when…",
+  // "received as a draft".
+  const TURNED =
+    /^\s*(?:back\b|(?:only )?(?:once|when|if|after|unless|until)\b|(?:only )?(?:as|in) (?:a )?draft\b|pending\b)/i;
+  // …and what a page says beside them when it isn't finished, or went wrong: "It is not finished yet", "Enter the code
+  // to send your application", "we could not save it", "this vacancy has closed".
+  const UNFINISHED = new RegExp(
+    [
+      /\bnot (?:yet |been |quite |fully )*(?:finished|completed?|submitted|sent|saved)\b/,
+      /\b(?:is|has|was)n[’']t (?:yet |been |quite |fully )*(?:finished|completed?|submitted|sent|saved)\b/,
+      /\b(?:could not|couldn[’']t|cannot|can[’']t|unable to|failed to) (?:be )?(?:saved?|submit(?:ted)?|sent|send (?:it|your)|store)\b/,
+      /\b(?:could not|couldn[’']t|unable to|failed to) (?:be )?(?:process(?:ed)?|complete[d]?|receive[d]?) (?:it|you|your)\b/,
+      /\bwent wrong\b|\ban error (?:has )?occurred\b|\btry again\b/,
+      /\bbefore we can (?:receive|accept|submit|send|process)\b/,
+      /\b(?:one|a) (?:more|last|final) step\b|\b(?:almost|nearly) (?:done|there|finished)\b/,
+      /\bto (?:complete|finish|finali[sz]e|submit|send) (?:it|your (?:[\p{L}\p{N}’'-]+ ){0,3}?application)\b/,
+      /\b\d+ (?:minutes|hours|days) to (?:complete|finish|submit)\b/,
+      /\b(?:vacancy|role|position|job|posting)\b[^.!?]{0,30}\b(?:has|is|have)(?: now| already)? (?:closed|expired|been filled|no longer)\b/,
+      /\bnoch nicht (?:abgeschlossen|vollständig|abgeschickt|gesendet|übermittelt)\b|\bkonnte nicht\b|\berneut versuchen\b/,
+      /\bn[’']a pas (?:encore )?(?:été|pu)\b|\bréessayer\b|\bno se ha podido\b|\bint[eé]ntalo de nuevo\b/,
+    ]
+      .map((re) => re.source)
+      .join('|'),
+    'iu',
+  );
+  // …which is no doubt of it when it may never be ("If something went wrong, email us"), or was before ("Thank you for
+  // taking the time to complete your application").
+  const NO_DOUBT = /\b(?:if|in case|should|whether|unless|time|effort|trouble|opportunity|wenn|falls|si)\b[^.!?]*$/i;
+
+  /** Does a text say an application isn't finished, or couldn't be saved? */
+  const unfinished = (text) =>
+    sentences(text).some((s) => {
+      const m = UNFINISHED.exec(s);
+      return !!m && !NO_DOUBT.test(s.slice(0, m.index));
+    });
+
   /** One sentence's claim that an application was sent: { quote, strong } or null. */
   function claim(sentence) {
     const s = flat(sentence);
@@ -135,7 +177,8 @@
         const upTo = m.index + Math.max(0, m[0].search(NOUN));
         if (NOT_YET.test(s.slice(0, upTo))) continue;
         // "A link to finish your application has been sent to your email address."
-        if (/^ to (?:your|the) (?:e-?mail|inbox)/i.test(s.slice(m.index + m[0].length))) continue;
+        const rest = s.slice(m.index + m[0].length);
+        if (/^ to (?:your|the) (?:e-?mail|inbox)/i.test(rest) || TURNED.test(rest) || unfinished(rest)) continue;
         return { quote: s, strong };
       }
     return null;
@@ -193,7 +236,62 @@
     return !!table && (!!table.querySelector('th') || table.querySelectorAll('tr').length > 6);
   }
 
-  /** Everything the page says of an application having been sent: [{ quote, strong, bare, prominent, elsewhere }]. */
+  /** The text an element shows, a sentence to a line: headings and boxes are told apart, what is hidden is left out. */
+  function shownText(top) {
+    const out = [];
+    let last = null;
+    const walker = top.ownerDocument.createTreeWalker(top, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (!flat(n.nodeValue) || !el || el.closest('script, style, noscript, template, [data-jtf-ui]') || !shown(el))
+        continue;
+      const block = el.closest(BLOCK);
+      if (block === last) out[out.length - 1] += n.nodeValue;
+      else out.push(n.nodeValue);
+      last = block;
+    }
+    return out.map((t) => flat(t).replace(/[^.!?…]$/, '$&.')).join(' ');
+  }
+
+  /** What stands beside a statement: the most of the page around it that is still about it, and any alert shown. */
+  function beside(doc, at) {
+    let box = at;
+    let near = '';
+    for (let n = at; n; n = n.parentElement) {
+      const text = shownText(n);
+      if (near && text.length > 1500) break;
+      [box, near] = [n, text];
+    }
+    const alerts = scopes(doc).flatMap((s) => [...s.querySelectorAll('[role="alert"], [role="alertdialog"]')]);
+    return [near, ...alerts.filter((a) => !box.contains(a)).map(shownText)].join(' ');
+  }
+
+  const BUTTONS =
+    'button, input[type="submit"], input[type="button"], input[type="image"], [role="button"], a.button, a.btn';
+  /** What a button says. */
+  const wording = (el) =>
+    flat(
+      (el.tagName === 'INPUT' ? el.value : el.textContent) || el.getAttribute('aria-label') || el.getAttribute('title'),
+    );
+
+  /**
+   * Is a button still there that sends the application: "Submit application", "Verify and send"? Beside thanks alone, a
+   * bare "Submit", "Verify", "Next" or "Start" is one too. Never the menu's, nor the next application's.
+   */
+  function stillToSend(doc, { strong }) {
+    return scopes(doc)
+      .flatMap((s) => [...s.querySelectorAll(BUTTONS)])
+      .some((el) => {
+        const text = wording(el);
+        const t = norm(text);
+        if (!t || /^apply(?: now)?$|\b(?:another|other|similar|new|more)\b/.test(t)) return false;
+        const sending = (sends(text) && NOUN.test(text)) || /^(?:verify|confirm) (?:and )?(?:submit|send)\b/.test(t);
+        const step = !strong && (sends(text) || /^(?:verify|confirm)\b|^(?:next|continue|start|begin)$/.test(t));
+        return (sending || step) && shown(el) && !within(el, 'nav, header, footer, aside, [data-jtf-ui]');
+      });
+  }
+
+  /** Everything the page says of an application having been sent: [{ quote, strong, bare, prominent, elsewhere, at }]. */
   function statements(doc) {
     const out = [];
     const read = new Set();
@@ -213,7 +311,7 @@
         for (const s of sentences(text)) {
           const c = claim(s);
           if (!c || !shown(parent)) continue;
-          out.push({ ...c, prominent: !!within(parent, PROMINENT), elsewhere: elsewhere(parent) });
+          out.push({ ...c, prominent: !!within(parent, PROMINENT), elsewhere: elsewhere(parent), at: parent });
         }
       }
     }
@@ -241,8 +339,9 @@
   /**
    * Does the page say this application was sent? A recruiting system's own confirmation address or box says so by
    * itself; words say so only once `pressed` (the person pressed what sends it), when they weren't there before the
-   * press (`before`: keyOf each statement then), where a page puts its news or once the form is gone. Thanks alone
-   * ("Thank you for applying") needs the form gone, and a heading or a page with little else on it.
+   * press (`before`: keyOf each statement then), where a page puts its news or once the form is gone, and when nothing
+   * there says it isn't finished. Thanks alone ("Thank you for applying") needs the form gone, and a heading or a page
+   * with little else on it.
    */
   function confirmation(doc, { url = '', pressed = false, before = [] } = {}) {
     if (byAddress(url)) {
@@ -262,13 +361,20 @@
     const gone = boxes(doc) < 3;
     const page = doc.body || doc.documentElement;
     const short = () => flat(page.innerText || page.textContent).length < 4000;
+    // "Thank you for your submission": of an application, not of an address for job alerts.
+    const another = (s, near) =>
+      /\byour submission\b/i.test(s.quote) && !/\b(?:appl(?:y|ied|ying|ications?|icants?)|candidates?)\b/i.test(near);
+    const doubted = (s) => {
+      const near = beside(doc, s.at);
+      return unfinished(near) || stillToSend(doc, s) || another(s, near);
+    };
     const hit = fresh.find(
-      (s) => once(s) && (s.strong ? s.prominent || (gone && !s.bare) : gone && (s.prominent || short())),
+      (s) => once(s) && (s.strong ? s.prominent || (gone && !s.bare) : gone && (s.prominent || short())) && !doubted(s),
     );
     return hit ? { how: 'words', quote: hit.quote.slice(0, 200) } : null;
   }
 
-  const applied = { byAddress, sends, carriesOn, claim, statements, keyOf, boxes, confirmation };
+  const applied = { byAddress, sends, carriesOn, sendsElse, claim, statements, keyOf, boxes, confirmation };
   JTF.applied = applied;
   if (typeof module === 'object' && module.exports) module.exports = applied;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
