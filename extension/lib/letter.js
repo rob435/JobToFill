@@ -863,6 +863,9 @@
   // The job's own number in an address ("?gh_jid=7012001", "&jobId=R-1234").
   const JOB_PARAM =
     /^(gh_jid|ashby_jid|jid|jk|[lns]?(job|req|requisition|posting|vacancy|position|opportunity)_?id|(career_)?job_?req_?id)$/i;
+  // A part of its path that is the person's: an email, or a way in to their application (Greenhouse's emailed
+  // "/application_form/9f8e7d…"). A job's own long number is a UUID, all digits, or spelt out with its title.
+  const OWN_PATH = /\/(?:[^/]*(?:@|%40)[^/]*|(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{20,})(?=\/|$)/gi;
 
   /**
    * A page's address as a prompt gives it: where the job is and its number, never the rest of the query or what follows
@@ -876,7 +879,8 @@
       return '';
     }
     const ids = [...u.search.matchAll(/[?&]([^=&]+)=([\w-]{1,40})(?=&|$)/g)].filter((m) => JOB_PARAM.test(m[1]));
-    return `${u.origin}${u.pathname.replace(/;.*$/, '')}${ids.map((m, i) => `${i ? '&' : '?'}${m[1]}=${m[2]}`).join('')}`;
+    const path = u.pathname.replace(/;.*$/, '').replace(OWN_PATH, '/…');
+    return `${u.origin}${path}${ids.map((m, i) => `${i ? '&' : '?'}${m[1]}=${m[2]}`).join('')}`;
   }
 
   /**

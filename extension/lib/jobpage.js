@@ -2658,8 +2658,11 @@
       const drop = (el) => {
         for (const child of el.children) {
           const copy = at.get(read.twin(child));
-          if (copy && view.getComputedStyle(child).display !== 'none') drop(child);
-          else if (copy) copy.remove();
+          if (!copy) continue;
+          const { display, visibility } = view.getComputedStyle(child);
+          if (display === 'none') copy.remove();
+          else drop(child);
+          if (visibility === 'hidden') for (const n of [...copy.childNodes]) if (n.nodeType === 3) n.remove();
         }
       };
       drop(doc.body);

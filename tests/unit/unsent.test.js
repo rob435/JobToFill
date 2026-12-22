@@ -269,6 +269,15 @@ test('a page’s address says where the job is, never who is applying', async ()
     assert.match(s, /https:\/\/jobs\.acme\.com\/apply\/step4\?jobId=R-12\b/);
     assert.doesNotMatch(s, /email=|8f3a|jsessionid|:pw@|t=9|Gender Female/);
   }
+  const inJob = (url) => L.briefText(null, { title: 'Analyst', url }).match(/Address: (.*)/)[1];
+  const [form, uuid] = ['https://app2.greenhouse.io/application_form', '5f2c1d7e-8b1a-4c3d-9e2f-0a1b2c3d4e5f'];
+  assert.equal(inJob(`${form}/9f8e7d6c5b4a39281706f5e4d3c2b1a0`), `${form}/…`);
+  assert.equal(inJob('https://jobs.acme.com/ada%40example.com/apply'), 'https://jobs.acme.com/…/apply');
+  for (const url of [
+    `https://jobs.lever.co/acme/${uuid}`,
+    'https://a.wd3.myworkdayjobs.com/Jobs/job/London/Analyst_R-12',
+  ])
+    assert.equal(inJob(url), url);
   const ids = (url) => JTF.jobpage.applicationContext(parseHTML('<html><body></body></html>').document, url).jobIds;
   assert.deepEqual(ids('https://jobs.acme.com/apply?token=8f3a-1234'), []);
   assert.deepEqual(ids('https://boards.greenhouse.io/embed/job_app?for=acme&token=7012001'), ['7012001']);
