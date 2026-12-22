@@ -4,6 +4,9 @@
 // whole in the page. Agentis Capital's list of ten schools is one of its own. The live React state is in #state.
 // ?slow=9000&entries=1: a server that takes that long to answer a search, and one education entry; ?down=5: one that
 // answers nothing for its first five requests.
+// ?other=School Not Listed: what the list of schools has for one it lacks (Pinterest's has that and no "Other"; ?other=
+// none at all); ?add: the section's own "Add another", as the board draws it. ?race: Harris Associates' Race/Ethnicity, its
+// label inside the box drawn round the list, which is a line taller with an answer in it.
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Select from 'react-select';
@@ -15,6 +18,9 @@ const asked = new URLSearchParams(location.search);
 const DELAY = Number(asked.get('slow')) || 200;
 let down = Number(asked.get('down')) || 0;
 const ENTRIES = Number(asked.get('entries')) || 2;
+const listed = asked.has('other')
+  ? [...schools.filter((s) => s !== 'Other'), asked.get('other')].filter(Boolean)
+  : schools;
 const opts = (labels) => labels.map((label, i) => ({ label, value: 1000 + i }));
 const COUNTRIES = opts(
   'Afghanistan,Albania,Argentina,Australia,Austria,Belgium,Brazil,Canada,Chile,China,Denmark,Egypt,Finland,France,Germany,Ghana,Greece,Hong Kong,India,Ireland,Italy,Japan,Kenya,Malta,Mexico,Nigeria,Norway,Poland,Portugal,Singapore,Spain,United Arab Emirates,United Kingdom,United States'.split(
@@ -39,6 +45,13 @@ const TARGETS = opts([
   'York University / Schulich',
 ]);
 
+const RACES = opts([
+  'Asian (Not Hispanic or Latino): A person having origins in any of the original peoples of the Far East, Southeast Asia or the Indian Subcontinent.',
+  'Black or African American (Not Hispanic or Latino): A person having origins in any of the black racial groups of Africa.',
+  'White (Not Hispanic or Latino): A person having origins in any of the original peoples of Europe, the Middle East or North Africa.',
+  "I don't wish to answer",
+]);
+
 window.searches = [];
 /** The server's answer to a search: the first hundred that have the words in them. */
 const served = (list, name) => (input) =>
@@ -48,7 +61,7 @@ const served = (list, name) => (input) =>
     const has = down-- > 0 ? [] : list.filter((o) => o.label.toLowerCase().includes(q)).slice(0, 100);
     setTimeout(() => resolve(has), input ? DELAY : 50);
   });
-const SCHOOLS = served(opts([...schools].sort((a, b) => a.localeCompare(b))), 'school');
+const SCHOOLS = served(opts([...listed].sort((a, b) => a.localeCompare(b))), 'school');
 const SUBJECTS = served(opts(subjects), 'discipline');
 
 function List({ id, label, options, load, value, onChange }) {
@@ -71,8 +84,61 @@ function List({ id, label, options, load, value, onChange }) {
   );
 }
 
+// As the board measures it: an 18px label and a 53px list, whose chip fills the first line and leaves its input the second.
+const FRAME = {
+  outline: '1px solid rgba(38, 38, 38, 0.3)',
+  borderRadius: 4,
+  paddingTop: 8,
+  width: 600,
+  font: '16px/19px Arial',
+};
+const LIST = {
+  control: (base) => ({
+    ...base,
+    border: 0,
+    boxShadow: 'none',
+    minHeight: 24,
+    padding: '2px 8px 8px 16px',
+    background: 'none',
+  }),
+  valueContainer: (base) => ({ ...base, padding: 0 }),
+  indicatorsContainer: (base) => ({ ...base, height: 24 }),
+  input: (base) => ({ ...base, margin: 0, padding: 0 }),
+  multiValue: (base) => ({ ...base, margin: '1px 2px', height: 22 }),
+};
+
+function Framed({ id, label, options, value, onChange }) {
+  return (
+    <div className="select">
+      <div className="select__container" style={FRAME}>
+        <label
+          id={`${id}-label`}
+          htmlFor={id}
+          className="label select__label"
+          style={{ display: 'block', height: 18, padding: '0 16px' }}
+        >
+          {label}
+        </label>
+        <Select
+          inputId={id}
+          instanceId={id}
+          isMulti
+          classNamePrefix="select"
+          aria-labelledby={`${id}-label`}
+          placeholder=""
+          options={options}
+          value={value || null}
+          onChange={onChange}
+          styles={LIST}
+        />
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [s, set] = useState({});
+  const [rows, setRows] = useState(ENTRIES);
   const at = (id) => ({ id, value: s[id], onChange: (v) => set((p) => ({ ...p, [id]: v })) });
   return (
     <form id="application-form" className="application--form" onSubmit={(e) => e.preventDefault()}>
@@ -82,14 +148,20 @@ function App() {
       <input id="email" autoComplete="email" />
       <div className="education--container">
         <h3>Education</h3>
-        {Array.from({ length: ENTRIES }, (_, i) => (
+        {Array.from({ length: rows }, (_, i) => (
           <div className="education--form" key={i}>
             <List {...at(`school--${i}`)} label="School" load={SCHOOLS} />
             <List {...at(`degree--${i}`)} label="Degree" options={DEGREES} />
             <List {...at(`discipline--${i}`)} label="Discipline" load={SUBJECTS} />
           </div>
         ))}
+        {asked.has('add') && (
+          <button type="button" className="btn btn--tertiary add-another-button" onClick={() => setRows((n) => n + 1)}>
+            Add another
+          </button>
+        )}
       </div>
+      {asked.has('race') && <Framed {...at('question_race')} label="Race/Ethnicity" options={RACES} />}
       <List {...at('question_1')} label="Where are you currently based?" options={COUNTRIES} />
       <List
         {...at('question_2')}
@@ -99,7 +171,13 @@ function App() {
       <label htmlFor="resume">Resume/CV</label>
       <input id="resume" type="file" />
       <button type="submit">Submit application</button>
-      <pre id="state">{JSON.stringify(Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v && v.label])))}</pre>
+      <pre id="state">
+        {JSON.stringify(
+          Object.fromEntries(
+            Object.entries(s).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => x.label) : v && v.label]),
+          ),
+        )}
+      </pre>
     </form>
   );
 }

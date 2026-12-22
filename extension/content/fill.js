@@ -814,14 +814,32 @@
     return picks.filter((t) => box.includes(' ' + JTF.util.normalize(t) + ' '));
   }
 
+  // What a widget draws in its box beside the choice: the mark that empties it (select2's "×").
+  const CLEAR_MARK = /^[×✕✖⨯]$/;
+
+  /** What the box of a widget over a hidden <select> shows as chosen, in words: one, or one per tag of a list of several. */
+  function wordsShown(el, native) {
+    const aside = (n) =>
+      CLEAR_MARK.test((n.textContent || '').trim()) || /placeholder/i.test(String(n.getAttribute('class') || ''));
+    if (!native.multiple)
+      return [el.localName === 'input' ? el.value.trim() : dom().textOf(el, aside)].filter(isRealText);
+    const tags = Array.from(boxOf(el).querySelectorAll('[class*="selection__choice"]'));
+    return tags
+      .filter((t) => !tags.some((o) => o !== t && t.contains(o)))
+      .map((t) => dom().textOf(t, aside))
+      .filter(isRealText);
+  }
+
   /**
-   * What the hidden <select> behind a dropdown widget holds (see dom.standsFor), as option texts: the widget's true
-   * value. Its placeholder ("Select an Option", shown in chosen's box as the box's own value) is no value.
+   * What the hidden <select> behind the dropdown widget `el` holds (see dom.standsFor), as option texts: the widget's
+   * true value. Its placeholder ("Select an Option", shown in chosen's box as the box's own value) is no value. An option
+   * it chose without words of its own is what the box shows: SMBC's select2 is fed `{ id, label }` by its server, reads
+   * `text`, and so keeps a blank option behind its "No".
    */
-  function nativePicks(native) {
-    return Array.from(native.selectedOptions)
-      .filter((o) => o.value !== '' && !M().isPlaceholder(JTF.util.normalize(o.text)))
-      .map((o) => o.text);
+  function nativePicks(native, el) {
+    const chosen = Array.from(native.selectedOptions).filter((o) => o.value !== '');
+    if (chosen.length && !chosen.some((o) => o.text.trim())) return wordsShown(el, native);
+    return chosen.filter((o) => !M().isPlaceholder(JTF.util.normalize(o.text))).map((o) => o.text);
   }
 
   /**
@@ -880,7 +898,7 @@
   function hasValue(field) {
     const { el, kind, members } = field;
     const native = (kind === 'combo' || kind === 'combobox') && dom().standsFor(el);
-    if (native) return nativePicks(native).length > 0;
+    if (native) return nativePicks(native, el).length > 0;
     switch (kind) {
       case 'select':
         return !isUntouchedSelect(el);
@@ -944,7 +962,7 @@
     const native = dom().standsFor(el);
     const chips = kind === 'combobox' && !isRealText(el.value) ? chipsOf(el).map((c) => dom().textOf(c)) : [];
     const shown = native
-      ? nativePicks(native)
+      ? nativePicks(native, el)
       : kind === 'combo'
         ? [comboText(el)]
         : isRealText(el.value)
@@ -957,7 +975,7 @@
   function currentValue(field) {
     const { el, kind, members } = field;
     const native = (kind === 'combo' || kind === 'combobox') && dom().standsFor(el);
-    if (native) return nativePicks(native).join(', ');
+    if (native) return nativePicks(native, el).join(', ');
     switch (kind) {
       case 'select':
         return isUntouchedSelect(el) ? '' : (el.options[el.selectedIndex] || {}).text || '';
@@ -1725,7 +1743,7 @@
     const native = el && dom().standsFor(el);
     if (native) {
       const text = JTF.util.normalize(dom().textOf(option));
-      return nativePicks(native).some((t) => JTF.util.normalize(t) === text);
+      return nativePicks(native, el).some((t) => JTF.util.normalize(t) === text);
     }
     return (
       option.getAttribute('aria-selected') === 'true' &&
@@ -1780,9 +1798,9 @@
    * Did the <select> behind a widget take the row `text`: that option, or, for a row that makes a new one ("Add
    * Machine Learning…" in Tom Select), a new option it names? `before`: what it held before the click.
    */
-  function nativeTook(native, text, before) {
+  function nativeTook(native, el, text, before) {
     const want = JTF.util.normalize(text);
-    return nativePicks(native)
+    return nativePicks(native, el)
       .map((t) => JTF.util.normalize(t))
       .some((t) => t === want || (!!t && !before.includes(t) && want.includes(t)));
   }
@@ -1864,7 +1882,7 @@
       box: boxText(el),
       state: shownState(el, typed),
       native,
-      picks: native ? nativePicks(native).map((t) => JTF.util.normalize(t)) : [],
+      picks: native ? nativePicks(native, el).map((t) => JTF.util.normalize(t)) : [],
     };
     if (option.scrollIntoView) option.scrollIntoView({ block: 'nearest' });
     for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
@@ -1907,7 +1925,7 @@
       const row = rowFor(el, option, was);
       // The <select> a widget stands in for has the option: registered, whatever the widget shows (chosen's menu
       // stays in place, clipped, once closed).
-      if (native && nativeTook(native, text, seen.picks)) return text;
+      if (native && nativeTook(native, el, text, seen.picks)) return text;
       const news = shownState(el, typed) !== seen.state;
       if (list && row && isTicked(row, el)) {
         // A row that ticks its own box while the menu stays open for the next pick: a list that takes several, though
@@ -2244,13 +2262,14 @@
     const virtual = !searchable && !v.many ? virtualScroller(listboxFor(el), opts, el) : null;
     const yours = (virtual || prompt) && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
     // What stands in for yours where the list hasn't got it: the value's own fallback, or a school's "Other", as in a
-    // <select> (fields-education leaves that one out of a search box, whose matches may still be on their way). Not in
-    // a prompt, whose page says when "Others" is the one to pick.
+    // <select> (fields-education leaves that one out of a search box, whose matches may still be on their way): each
+    // name for it is searched for, as Pinterest's list has only "School Not Listed". Not in a prompt, whose page says when
+    // "Others" is the one to pick.
     const instead =
       yours !== v
         ? v
         : v.kind === 'school' && !v.fallback && !prompt
-          ? Object.assign({}, v, { fallback: ['Other'], genericOther: true })
+          ? Object.assign({}, v, { fallback: ['Other', 'Not listed'], genericOther: true })
           : null;
     let idx = pick(yours);
     if (idx < 0 && virtual && !box) ({ opts, idx } = await findInVirtualList(el, virtual, v, already));
@@ -4056,15 +4075,21 @@
 
   /**
    * The box drawn round a control and its label together (Greenhouse's: "First Name" inside the frame, over a bare input,
-   * whose own outline would cut through the label's letters): nearest first, holding no other field and little else.
+   * whose own outline would cut through the label's letters): nearest first, holding no other field and little else. A
+   * list is as tall as the chips in it: Harris Associates' "White (Not Hispanic or Latino): A person having origins in any…"
+   * puts its input on a second line, and only a line under the chip was outlined.
    */
   function frameOf(el) {
-    const tall = (n) => n.getBoundingClientRect().height;
+    const tall = (...nodes) => {
+      const at = nodes.map((n) => n.getBoundingClientRect()).filter((r) => r.height > 0);
+      return at.length ? Math.max(...at.map((r) => r.bottom)) - Math.min(...at.map((r) => r.top)) : 0;
+    };
+    const chips = dom().isComboInput(el) ? chipsOf(el) : [];
     for (let a = dom().parentOf(el), i = 0; a && i < 7; a = dom().parentOf(a), i++) {
       if (a.matches(NOT_A_BOX) || holdsOthers(a, el)) return null;
       if (!drawsBox(a)) continue;
       const label = Array.from(el.labels || []).find((l) => a.contains(l) && dom().isVisible(l));
-      return label && hasSize(a) && tall(a) <= tall(el) + tall(label) + 40 ? a : null;
+      return label && hasSize(a) && tall(a) <= tall(el, ...chips) + tall(label) + 40 ? a : null;
     }
     return null;
   }
