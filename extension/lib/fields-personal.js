@@ -709,9 +709,9 @@
         if (
           /\b(university|college|school|student|academic|institutional|edu) e ?mail\b/.test(q) &&
           !/\bprefer|^(your )?personal\b/.test(q) &&
-          !ACADEMIC_EMAIL.test(email)
+          (!ACADEMIC_EMAIL.test(email) || /\bmust end\b/.test(q))
         )
-          return val(p.contact.schoolEmail);
+          return P.DEFS['email.school'].get(p, ctx);
         return val(email);
       },
     },
