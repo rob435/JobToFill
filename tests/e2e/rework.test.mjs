@@ -383,6 +383,26 @@ test('the page draws the box again: what you typed goes on with it; gone for goo
   await e.close();
 });
 
+test('a page that cuts what it is given: the panel shows what the box holds, and says so', async () => {
+  const page = await h.open('ai-questions.html?cut');
+  await typeInto(page, '#why', 'I like how a rates desk works.');
+  await page.$eval('#why', (el) =>
+    el.addEventListener('input', () => {
+      if (el.value.length > 80) el.value = el.value.slice(0, 80);
+    }),
+  );
+  const e = await editing(page, WHY);
+  await e.type(MINE);
+  await e.press('Put it in the form');
+  const done = await e.once((x) => x.note, 'said what became of it');
+  const held = await value(page, '#why');
+  assert.equal(held, MINE.slice(0, 80));
+  assert.match(done.note, /^In the form, as far as the box takes: its first \d+ characters\. It’s yours now/);
+  assert.equal(done.text, held.trim());
+  await page.close();
+  await e.close();
+});
+
 test('emptied by the page afterwards, the new answer goes back, never the one before it', async () => {
   const page = await h.open('emptied.html?with=notes');
   await h.bg(
