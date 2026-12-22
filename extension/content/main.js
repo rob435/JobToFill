@@ -3302,6 +3302,19 @@
     };
   }
 
+  /**
+   * A box the page drew again (Phenom, once it has your CV) with the answer JobToFill had put in it is still JobToFill's:
+   * who filled it goes with it, and its outline.
+   */
+  function drawnAnew(e, field) {
+    const now = JTF.fill.currentValue(field);
+    if (e.own || !now || !sameAnswer(now, e.shows)) return;
+    if (e.ai) state.aiFilled.set(field.el, now);
+    else state.leftBy.set(field.el, now);
+    const boxes = TICKS.has(field.kind) ? membersOf(field).filter(isTicked) : [field.el];
+    applyHighlights(boxes, e.ai ? 'ai' : false, state.settings);
+  }
+
   /** Put an answer the page emptied back into its box (keeper): true once it is in. Undo takes it back with the fill. */
   async function putBack(e) {
     const { field, v } = e;
@@ -3398,6 +3411,7 @@
       formWatch = null;
     },
     put: putBack,
+    anew: drawnAnew,
     left: givenUp,
   });
   followPerson();
@@ -3470,6 +3484,49 @@
     return '';
   }
 
+  // "Unable to upload resume. Choose another." (Phenom, under its row of tiles), "cv.pdf failed to upload" (Ashby, in a
+  // corner of the page); not "Unable to upload your CV? E-mail us" or "If the upload failed, …".
+  const NOT_TAKEN =
+    /^(?:error |sorry |we (?:are|were) )*(?:unable to upload|failed to upload|upload (?:has )?failed|could(?:n t| not) upload)\b|\b(?:failed to upload|could(?:n t| not) be uploaded)$/;
+
+  /** What the page says of files it couldn't take, wherever it says it: upload box -> its words. */
+  function refusedFiles(fields) {
+    const said = new Map();
+    const uploads = fields.filter((f) => f.kind === 'file');
+    if (!uploads.length) return said;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = n.data.trim();
+      if (!/upload/i.test(text) || text.length > 160 || text.includes('?')) continue;
+      if (!NOT_TAKEN.test(U.normalize(text)) || !JTF.dom.isVisible(n.parentElement)) continue;
+      let box = n.parentElement;
+      while (box && !box.querySelector('input[type="file"]')) box = box.parentElement;
+      const named = uploads.filter((f) => shownFiles(f).some((name) => text.includes(name)));
+      const near = uploads.filter((f) => box && box.contains(f.el));
+      const [own, other] = named.length ? named : near;
+      if (own && !other) said.set(own.el, U.cleanLabel(text, 160));
+    }
+    return said;
+  }
+
+  // "…and I do not agree to…": the other of two boxes, one of which is to be ticked.
+  const plainly = (field) => U.normalize(JTF.matcher.questionText(field.desc)).replace(/\b(?:do not|don t|not) /g, '');
+
+  /**
+   * The other box of a pair that says yes and no to one thing (Thales' "Please select one option": "I agree to the
+   * recruiter being assisted by an AI-enabled tool" and "I do not agree to…"), each marked required. Null for none.
+   */
+  function eitherOf(field, fields) {
+    if (field.kind !== 'checkbox') return null;
+    const said = plainly(field);
+    const own = JTF.matcher.questionText(field.desc);
+    return (
+      fields.find(
+        (f) => f !== field && f.kind === 'checkbox' && plainly(f) === said && JTF.matcher.questionText(f.desc) !== own,
+      ) || null
+    );
+  }
+
   // An upload's own words for what goes in it: "Choose a File" and "2. Profile" (Pinpoint) say nothing of that.
   const NAMES_FILE =
     /\b(resume|cv|curriculum|lebenslauf|lettre|letter|transcripts?|documents?|portfolio|certificates?)\b/;
@@ -3535,6 +3592,7 @@
     const forJob = !!aiScope({ fields, results, context }, page, settings);
     const history = [];
     const items = [];
+    const refused = refusedFiles(fields);
     let rewrote = 0;
     try {
       for (let i = 0; i < fields.length && items.length < MAX_PENDING; i++) {
@@ -3551,7 +3609,7 @@
         // (A hidden one emptied after its document went in took it, though it may not say so by name: only what the page
         // says of it counts then.)
         const required = JTF.dom.isRequired(field) && !(box && hidden && tookUp(field, type));
-        const said = complaintOf(field);
+        const said = refused.get(field.el) || complaintOf(field);
         // A box the page emptied and that can't be put back is said (each with why), though the page may not require it.
         const lost = empty && keeper.lost(field.el);
         const def = type ? JTF.fields.DEFS[type] : null;
@@ -3560,6 +3618,9 @@
           outlineRight(field, right, fieldValue(field, r, profile, context, payload), settings);
         const short = !said && required && !empty && wantsMore(field);
         if (!said && !(required && empty) && !lost && !short) continue;
+        // One of the pair is all it takes, and the pair is said once.
+        const pair = empty && eitherOf(field, fields);
+        if (pair && (JTF.fill.hasValue(pair) || fields.indexOf(pair) < i)) continue;
         // Never a password's, a card's or a bank detail's: nothing below needs it.
         const value = empty || (def && def.secret) ? '' : U.cleanLabel(JTF.fill.currentValue(field), 300);
         // The AI's own answer, in a box that kept nothing of it: said to the AI with the question, and to you.
@@ -3585,9 +3646,9 @@
           value,
           mine: !empty && putInByUs(field),
           fix: 'yours',
-          why: lost || (short ? 'short' : ''),
+          why: lost || (short ? 'short' : pair ? 'either' : ''),
         };
-        if (lost || short) {
+        if (item.why) {
           items.push(item);
           continue;
         }

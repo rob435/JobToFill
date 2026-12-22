@@ -18,6 +18,7 @@ function form(names) {
     now: 1000,
     put: [],
     left: [],
+    anew: [],
     place: '/apply',
     scans: 0,
     dirty: true,
@@ -56,6 +57,7 @@ function form(names) {
       e.field.value = e.v;
       return true;
     },
+    anew: (e, field) => page.anew.push(`${e.label}: ${field.value}`),
     left: (list) => page.left.push(...list.map((e) => `${e.label}: ${e.given}`)),
   });
   keeper.note(

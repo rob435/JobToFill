@@ -3350,6 +3350,7 @@ const LEFT_WHY = {
   digits: 'the box takes only a number, and your profile’s answer isn’t one: write it as the form asks',
   nodegree: 'your profile has no degree or school at that level: leave it, or add yours in Settings',
   referee: 'about somebody else, whose details your profile hasn’t got: type them in',
+  either: 'two boxes, one of them to tick: the choice is yours',
   short: 'the form asks for more choices than it has: choose the rest yourself',
   emptied: 'JobToFill filled it, and the page keeps emptying it: type it in yourself',
   swept: 'the page emptied it when you chose or pressed something else: answer it again',

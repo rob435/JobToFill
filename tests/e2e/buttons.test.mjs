@@ -970,7 +970,7 @@ test('Fill this page: an upload the page couldn’t take is tried once more, the
         {
           question: 'Résumé / CV',
           message: 'Upload failed. Please try again.',
-          why: 'the page couldn’t take the file: attach it yourself',
+          why: 'the page says “Upload failed. Please try again.”: attach it yourself',
         },
       ]);
     }

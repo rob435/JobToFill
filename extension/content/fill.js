@@ -688,6 +688,8 @@
   const optionSays = (opt) => (opt ? `${opt.value}\n${JTF.util.normalize(opt.text)}` : '');
 
   function isUntouchedSelect(el) {
+    // A list that takes several starts with none chosen, its first option included.
+    if (el.multiple) return Array.from(el.options).every((o) => !o.selected || o.defaultSelected);
     const opt = el.options[el.selectedIndex];
     if (!opt) return true;
     if (M().isPlaceholder(JTF.util.normalize(opt.text)) || opt.value === '') return true;
@@ -3936,7 +3938,8 @@
 
   // What holds more than one control and its words: an outline round it would say nothing of which box is meant.
   const NOT_A_BOX = 'html, body, form, fieldset, label, main, section, table, tr, td';
-  const NAMES_BOX = 'label, legend, h1, h2, h3, h4, h5, h6, [role="heading"]';
+  // (Not the <legend> MUI's outline keeps its gap open with.)
+  const NAMES_BOX = ':is(label, legend, h1, h2, h3, h4, h5, h6, [role="heading"]):not([aria-hidden="true"] *)';
   const LEAST = { width: 24, height: 14 };
 
   /** Is there enough of it on show for an outline to go round: not react-select's 2px input, nor a hidden upload's empty wrapper? */

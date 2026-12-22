@@ -141,11 +141,11 @@
     return norm((told.length ? told : sentences).at(-1));
   }
 
-  // What to do with a list, not what it asks: "If yours is not listed, select other", "Select all that apply". Nor
-  // what follows from a No (Accenture's "If you do not agree with this requirement, we will be unable to progress your
-  // application.").
+  // What to do with a list, not what it asks: "If yours is not listed, select other", "Select all that apply", "Please
+  // select at least 3 up to a maximum of 3" (Oxford Economics). Nor what follows from a No (Accenture's "If you do not
+  // agree with this requirement, we will be unable to progress your application.").
   const INSTRUCTION =
-    /^(if|where)\b.*\b(not listed|not shown|not (in|on) (the|this) list|other|n ?a|not applicable)\b|^(please )?(select|choose|tick|pick|check) (all|one|any|only one|as many)\b|^(this|the) (field|question) is (optional|required)\b|^if you (do not|don t|cannot|can t|are unable to|choose not to) (agree|accept|confirm|meet|consent)\b.*\b(unable|not be able|cannot|can t|will not)\b/;
+    /^(if|where)\b.*\b(not listed|not shown|not (in|on) (the|this) list|other|n ?a|not applicable)\b|^(please )?(select|choose|tick|pick|check) (all|one|any|only one|as many)\b|^(please )?(select|choose|tick|pick|check) (at least|up to|a (maximum|minimum) of|no more than|exactly) (\d|two|three|four|five)( (options?|choices?|answers?))?( (and |up )*(to )?a maximum of (\d|three|four|five))?$|^(this|the) (field|question) is (optional|required)\b|^if you (do not|don t|cannot|can t|are unable to|choose not to) (agree|accept|confirm|meet|consent)\b.*\b(unable|not be able|cannot|can t|will not)\b/;
 
   // A line of a rich-text question that asks nothing: "Please note: You may be asked to prove any of your
   // qualifications…", "Important – eligibility requirement" (Lloyds on Workday).
