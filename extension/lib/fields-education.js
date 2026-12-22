@@ -344,6 +344,12 @@
     const own = classFor(e, ctx, p);
     const cls = own && own.cls;
     const named = CLASS_NAMED.filter(([, re]) => re.test(q)).map(([c]) => c);
+    // Lincoln's "Is your cumulative undergraduate GPA at or above a 3.5?": from a GPA, never from a class.
+    const bar = !named.length && /\bgpa\b/.test(q) && String(ctx.asked || '').match(/\b([1-4]\.\d+)\b/);
+    if (bar) {
+      const mine = gpaVal(e.gpa);
+      return mine && mine.gpa && (!mine.scale || mine.scale === 4) ? val(mine.number >= +bar[1] ? 'Yes' : 'No') : null;
+    }
     if (named.length) {
       if (!cls) return null;
       return val(CLASS_RANK[cls] >= Math.min(...named.map((c) => CLASS_RANK[c])) ? 'Yes' : 'No');
@@ -657,8 +663,13 @@
     if (!e || U.isBlank(e.field) || !named.length) return null;
     const mine = subjectVal(e.field).candidates.map(U.normalize);
     if (named.some((row) => row.names.some((n) => mine.includes(U.normalize(n))))) return val('Yes');
-    // Aluna's "…in Finance, Accounting or similar?": whether Economics is similar is yours to say.
-    return /\b(or )?(similar|related|equivalent|relevant)\b/.test(ctx.question || '') ? null : val('No');
+    // Aluna's "…in Finance, Accounting or similar?": whether Economics is similar is yours to say. So is Man Group's "…a
+    // quantitative subject (e.g. Mathematics, Statistics…)?" for a subject it doesn't name.
+    return /\b(or )?(similar|related|equivalent|relevant)\b|\b(e g|eg|such as|for example|including)\b/.test(
+      ctx.question || '',
+    )
+      ? null
+      : val('No');
   }
 
   function subjectVal(text) {
@@ -847,6 +858,37 @@
   // "Are you a final year student?", "Are you in your penultimate year?": yes or no from your year of study.
   const YEAR_ASKED =
     /^(are|is) you\b.*?\b(first|second|third|fourth|fifth|final|penultimate|pre ?final|1st|2nd|3rd|4th|5th) year\b|^are you (currently )?(a )?(freshman|sophomore|junior|senior)( or (a )?(freshman|sophomore|junior|senior))?( student| in an? undergraduate (program(me)?|degree))$/;
+
+  // Plural's "Are you currently in your penultimate or last year of university, or have you already graduated?", Burford's
+  // "…in at least the penultimate year of your university degree (i.e., your second-to-last year or later)?", CFC's "I
+  // confirm I am a 2nd year university student eligible for a year in industry 2027–2028".
+  const YEARS_ASKED =
+    /^are you (currently )?in (at least )?(your |the )?(\w+ or )?\w+ year\b(?=.*\b(at least|or later|graduated|\w+ or \w+ year)\b)|^i confirm (that )?i am (currently )?(a |in my )?\w+ year\b/;
+  const YEAR_WORDS = [
+    ['first', '1st'],
+    ['second', '2nd'],
+    ['third', '3rd'],
+    ['fourth', '4th'],
+    ['fifth', '5th'],
+  ];
+
+  /** …Yes, No, or null for what your year alone doesn't settle ("eligible for a year in industry"). */
+  function yearsAnswer(p, ctx) {
+    const y = studyYear(p, ctx.today);
+    if (!y) return null;
+    const q = ctx.question.replace(/\b(i e|e g)\b.*?(?=\bor have\b|$)/, '');
+    const later = /\bat least\b|\bor later\b/.test(ctx.question);
+    if (!y.year) return val(later || /\bgraduated\b/.test(q) ? 'Yes' : 'No');
+    const said = q.slice(0, q.lastIndexOf(' year'));
+    const years = [
+      ...YEAR_WORDS.flatMap((words, k) => (words.some((w) => said.includes(w)) ? [k + 1] : [])),
+      ...(/\b(final|last)\b/.test(said) ? [y.total] : []),
+      ...(/\b(penultimate|pre ?final)\b/.test(said) ? [y.total - 1] : []),
+    ];
+    if (!years.length) return null;
+    const met = later ? y.year >= Math.min(...years) : years.includes(y.year);
+    return !met ? val('No') : /\beligible\b/.test(q) ? null : val('Yes');
+  }
 
   function yearAnswer(p, ctx) {
     const m = (ctx.question || '').match(YEAR_ASKED);
@@ -1108,6 +1150,15 @@
     const q = ctx.question || '';
     const list = p.education || [];
     if (!list.length) return null;
+    // D. E. Shaw's "Do you have any formal education experience?".
+    if (/\bformal education\b/.test(q)) return val('Yes');
+    // Armstrong Watson's "Are you currently part-way through a Level 7 qualification?": England's levels, a master's 7.
+    const level = q.match(/\blevel ([678])\b/);
+    if (level) {
+      const is = { 6: 'bachelor', 7: 'master', 8: 'doctorate' }[level[1]];
+      const now = list.filter((e) => studyPeriod(e, ctx.today).active);
+      return val(now.some((e) => entryLevels(e).includes(is)) ? 'Yes' : 'No');
+    }
     let asked = levelsOf(q);
     // "…other than a masters degree": a doctorate or another postgraduate qualification.
     if (/\bother than (a |an )?(masters?|msc|ma)\b/.test(q)) asked = ['doctorate'];
@@ -1659,6 +1710,7 @@
       label: 'Year of study',
       get(p, ctx) {
         const q = ctx.question || '';
+        if (YEARS_ASKED.test(q)) return yearsAnswer(p, ctx);
         if (YEAR_ASKED.test(q)) return yearAnswer(p, ctx);
         // Clarity's "School Year completed by the beginning of Summer 2027": the year you are in just before then.
         const by = q.match(/\b(completed|finished) by (?:the )?(?:(beginning|start|end) of )?(.+?(?:19|20)\d{2})\b/);
@@ -1727,6 +1779,7 @@
   });
 
   Object.assign(P, {
+    YEARS_ASKED,
     YEAR_ASKED,
     degreeClassOf,
     eduLevelOf,

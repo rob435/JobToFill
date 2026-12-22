@@ -20,6 +20,7 @@
     TEXTISH,
     TRANSCRIPT_NAMED,
     TWO_SANCTIONED_PLACES,
+    YEARS_ASKED,
     YEAR_ASKED,
     availableAnswer,
     hasHonorificOptions,
@@ -627,9 +628,13 @@
       not: new RegExp(`${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}`),
       test: (desc, text) => DAY_MONTH.test(text) || /\b(19|20)\d{2}\b/.test(text),
     }),
-    R('job.internships', /^how many (prior |previous )?internships have you (had|completed|done)$/, {
-      kinds: CHOICE.concat(['text', 'number']),
-    }),
+    R(
+      'job.internships',
+      /^how many (prior |previous )?internships have you (had|completed|done)$|^(please )?(select|enter|state|indicate) the number of internships (that )?you have (had|completed|done)$/,
+      {
+        kinds: CHOICE.concat(['text', 'number']),
+      },
+    ),
     R(
       'job.leadership',
       /^have you (ever )?held (or do you currently hold )?(any )?leadership (roles?|positions?)( through employment volunteer work or university organi[sz]ations( such as clubs or societies)?)?$/,
@@ -684,7 +689,7 @@
       kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'],
       not: OPT_IN,
       notAny: OPT_IN,
-      yieldsTo: ['edu.end', 'job.startDate'],
+      yieldsTo: ['edu.end', 'edu.year', 'job.startDate'],
     }),
     R('address.hometown', /^(your )?home ?town$|\bwhere is your home ?town$/, { kinds: LONG_TEXT }),
     R(
@@ -1055,9 +1060,10 @@
         // "undergraduate" no longer matches (\b), so "graduation year (undergraduate degrees…)" is still a date.
         // "Graduate Engineer / Summer Internship" is a job for graduates, not a date. "What year did you graduate from
         // high school?" is your school's date (eduLevelOf), "Do you expect to graduate with honours?" about the class,
-        // Akuna's "If you are an undergraduate considering a master's degree…, when is your potential master's
+        // Plural's "Are you currently in your penultimate or last year of university, or have you already graduated?" about
+        // the year, Akuna's "If you are an undergraduate considering a master's degree…, when is your potential master's
         // graduation date?" about a degree you haven't begun.
-        not: /^(did|have) you|^are you (a |an )?(recent |new |high school |college |university )?(graduate|grad|undergrad)s?\b|\b(university|school|college|institution) (that |which |where )?you( ve| have| will| are)? (\w+ ){0,2}graduat|\b(after|before|once) (completing|finishing)\b|\bconsidering (a |an )?(master|m ?sc|post ?grad|ph ?d|doctora|further)|\binterested in\b|\bopportunit|post ?grad|\bgraduate (degree|school|program|student)|\bgraduate (engineer|analyst|scheme|role|position|job|programme|trainee|consultant|developer|intake|associate|internship)s?\b|\bgpa\b|\bgrades?\b|\bwith (first class )?(honou?rs|distinction|merit|a (first|2 ?1|2 ?2))\b/,
+        not: /^are you (currently )?in .{0,60}\byear\b.*\bor have you (already )?graduated\b|^(did|have) you|^are you (a |an )?(recent |new |high school |college |university )?(graduate|grad|undergrad)s?\b|\b(university|school|college|institution) (that |which |where )?you( ve| have| will| are)? (\w+ ){0,2}graduat|\b(after|before|once) (completing|finishing)\b|\bconsidering (a |an )?(master|m ?sc|post ?grad|ph ?d|doctora|further)|\binterested in\b|\bopportunit|post ?grad|\bgraduate (degree|school|program|student)|\bgraduate (engineer|analyst|scheme|role|position|job|programme|trainee|consultant|developer|intake|associate|internship)s?\b|\bgpa\b|\bgrades?\b|\bwith (first class )?(honou?rs|distinction|merit|a (first|2 ?1|2 ?2))\b/,
         // Binary Yes/No questions only match when they name a concrete graduation year for windowAnswer().
         test: (desc, text) => !hasYesNoOptions(desc) || /\b(19|20)\d{2}\b/.test(text),
       },
@@ -1096,7 +1102,12 @@
     R(
       'edu.majorIn',
       /^(are|were|is|do|did) (you|your)\b.*\b(majors?|majoring|degree|studying|pursuing|disciplines?|subjects?|fields?)\b/,
-      { kinds: CHOICE, test: (desc, text) => subjectsNamed(text).length > 0 },
+      {
+        kinds: CHOICE,
+        // Man Group's "…a quantitative subject (e.g. Mathematics, Statistics, Physics…)?": its examples name them.
+        test: (desc, text) =>
+          subjectsNamed(text).length > 0 || subjectsNamed(U.normalize(JTF.matcher.questionText(desc))).length > 0,
+      },
     ),
     R(
       'edu.attended',
@@ -1108,7 +1119,7 @@
     // whose options aren't read yet is taken for one: a list of qualifications has no "No" to pick).
     R(
       'edu.attended',
-      /^are you on (track|course) (to|for)\b.{0,60}\b(degree|qualification|bachelor\w*|master\w*|graduat\w*)\b|\b(achieve|obtain|complete|gain|graduate with),? or (have )?(you )?already (achieved|obtained|completed|gained|graduated)\b|^post ?graduate (qualification|degree)s?$/,
+      /^are you on (track|course) (to|for)\b.{0,60}\b(degree|qualification|bachelor\w*|master\w*|graduat\w*)\b|\b(achieve|obtain|complete|gain|graduate with),? or (have )?(you )?already (achieved|obtained|completed|gained|graduated)\b|^post ?graduate (qualification|degree)s?$|^do you have (any )?formal education\b|\bpart ?way through (a |an )?level [678] qualification\b/,
       {
         kinds: CHOICE,
         // …or one that lists the qualifications and a "No" of its own ("Master's Degree | Doctoral Degree… | No").
@@ -1184,10 +1195,11 @@
         not: /\bgpa\b|\b(return(ing)? to|will return|remain enrolled)\b|(?<!\bpost )\bgraduat(?!e students?\b)|\byear\b|\bdegree subject\b|\bmajor\b|\b(which|what|name of (the|your))\b.{0,25}\b(university|school|college|institution)\b/,
       },
     ),
+    R('edu.year', YEARS_ASKED, { kinds: CHOICE.concat(['checkbox']) }),
     R('edu.year', YEAR_ASKED, { kinds: CHOICE, not: /\bgraduat|\b(19|20)\d{2}\b|\bnext\b|\bwill be\b/ }),
     R(
       'edu.year',
-      /\bdegree status\b|\bstatus of (your )?degree\b|\b(school|academic|study|class) year (you will have )?(completed|finished) by\b|\b(current |academic )?year of (study|studies|university|uni|college|degree|course|your (degree|course|studies|programme|program))\b|\b(what|which) year (of (your )?(study|studies|university|uni|degree|course|programme|program) )?are you (currently )?in\b|\bwhat year of study\b|\bstudy year\b|\bcurrent (school|academic) year\b|\bcurrent year\b.*\b(study|studies|university|degree|course)\b|\byear in (school|university|college)\b|\bgrade level\b|\b(what|which) (is your )?(current )?(academic|school|class) (year|standing|level)\b|\bclass standing\b|\bacademic standing\b/,
+      /\bdegree status\b|\bstatus of (your )?degree\b|\b(school|academic|study|class) year (you will have )?(completed|finished) by\b|\b(current |academic )?year of (study|studies|education|university|uni|college|degree|course|your (degree|course|studies|programme|program))\b|\b(what|which) year (of (your )?(study|studies|university|uni|degree|course|programme|program) )?are you (currently )?in\b|\bwhat year of study\b|\bstudy year\b|\bcurrent (school|academic) year\b|\bcurrent year\b.*\b(study|studies|university|degree|course)\b|\byear in (school|university|college)\b|\bgrade level\b|\b(what|which) (is your )?(current )?(academic|school|class) (year|standing|level)\b|\bclass standing\b|\bacademic standing\b/,
       {
         // "If you are in your first year of studies and yet to receive your results, please type 'N/A'" asks for results.
         not: /graduat|\bstart(?!s? of (summer|spring|autumn|fall|winter))|\bbegan|\bbegin(?!ning of (summer|spring|autumn|fall|winter))|\b(?<!year )complet|\b(?<!year )finish|\bentry|\bentered|high school|secondary|a levels?\b|gcse|\bresults?\b|\bgrades?\b(?! level\b)|\bmarks\b/,
@@ -1302,7 +1314,7 @@
     // graduate with honours?" [Yes / No]: about your class, never the class itself.
     R(
       'edu.classAtLeast',
-      /\b2 (1|i|2|ii)\b|\b(upper|lower) second\b|\bfirst class\b|\b(predicted|achieve|achieved|expect) (a )?(first|1st)\b(?! (year|degree|time))|\bwith (first class )?honou?rs\b/,
+      /\b2 (1|i|2|ii)\b|\b(upper|lower) second\b|\bfirst class\b|\b(predicted|achieve|achieved|expect) (a )?(first|1st)\b(?! (year|degree|time))|\bwith (first class )?honou?rs\b|\bgpa\b.{0,30}\b(at or above|above|over|at least|higher than|minimum)\b.{0,12}\b[1-4] \d/,
       { kinds: CHOICE, test: (desc, text) => !qualsOf(text).length && P.asksYesNo(desc, text) },
     ),
     // Isio's "…achieved an Maths A-Level grade B or higher… Please confirm if you have obtained this.", "Do you have

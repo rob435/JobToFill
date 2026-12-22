@@ -201,7 +201,7 @@
       const a = span(m[1]);
       const b = span(m[2]);
       if (a && b) range = [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
-    } else if ((m = q.match(/\b(before|by|after|in) ((?:[a-z]+ )?(?:19|20)\d{2})\b/))) {
+    } else if ((m = q.match(/\b(before|by|after|in) (?:the )?(?:class of )?((?:[a-z]+ )?(?:19|20)\d{2})\b/))) {
       const a = span(m[2]);
       if (a)
         range =

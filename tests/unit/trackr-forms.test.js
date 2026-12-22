@@ -324,3 +324,67 @@ test('Trackr’s forms: school results your profile doesn’t settle are the AI�
     'Yes',
   );
 });
+
+test('Trackr’s forms: where you are in your studies answers what they ask about it', () => {
+  check([
+    [
+      'Are you currently in your penultimate or last year of university (junior or senior year), or have you already graduated?',
+      'combobox',
+      null,
+      'Yes',
+    ], // Plural
+    [
+      'Are you currently in at least the penultimate year of your university degree (i.e., your second-to-last year or later)?',
+      'radio',
+      ['YES', 'NO'],
+      'YES',
+    ], // Burford
+    ['Are you in Class of 2028?', 'radio', ['YES', 'NO'], 'NO'], // Ccaventus
+    ['I confirm I am a 2nd year university student eligible for a year in industry 2027–2028', 'radio', YN, 'No'], // CFC
+    [
+      'What year of education are you in?',
+      'select',
+      ['Year 12', 'Year 13', '1st year', '2nd year', 'Final year'],
+      'Final year',
+    ],
+    ['Are you currently part-way through a Level 7 qualification?', 'radio', YN, 'No'], // Armstrong Watson
+    ['Do you have any formal education experience?', 'radio', YN, 'Yes'], // D. E. Shaw
+    [
+      'Is your degree in a quantitative subject (e.g. Mathematics, Statistics, Physics, Engineering, Computer Science, Economics, Actuarial Science, Financial Mathematics)?',
+      'combobox',
+      null,
+      'Yes',
+    ], // Man Group
+    ['Is your cumulative undergraduate GPA at or above a 3.5?', 'combobox', null, 'left'], // Lincoln: a 2:1 is no GPA
+  ]);
+  const p = student();
+  Object.assign(p.education[0], { startDate: '2025-09', endDate: '2028-06', field: 'History' });
+  check(
+    [
+      [
+        'Are you currently in your penultimate or last year of university, or have you already graduated?',
+        'combobox',
+        null,
+        'Yes',
+      ],
+      // His year, but whether the course has a year in industry is his to say.
+      ['I confirm I am a 2nd year university student eligible for a year in industry 2027–2028', 'radio', YN, 'left'],
+      ['Are you in Class of 2028?', 'radio', ['YES', 'NO'], 'YES'],
+      ['Is your degree in a quantitative subject (e.g. Mathematics, Statistics, Economics)?', 'combobox', null, 'AI'],
+    ],
+    p,
+  );
+  Object.assign(p.education[0], { startDate: '2026-09', endDate: '2029-06', gpa: '3.8' });
+  check(
+    [
+      [
+        'Are you currently in your penultimate or last year of university, or have you already graduated?',
+        'combobox',
+        null,
+        'No',
+      ],
+      ['Is your cumulative undergraduate GPA at or above a 3.5?', 'combobox', null, 'Yes'],
+    ],
+    p,
+  );
+});
