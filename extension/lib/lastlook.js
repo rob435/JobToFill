@@ -36,14 +36,15 @@
     return n.toString(36);
   }
 
+  // A box that says nothing of what it asks: Workday's "Select One", a search box's "Search", a bare "text".
+  const NO_WORDS = /^(?:select(?: one| an option)?|search|choose(?: one)?|type here|please select|answer|value|text)?$/;
+
   /** What a question is called in a sentence: “Why do you want to work here?”, cut at a word. */
   function called(row, max = 70) {
-    const q = flat(row.question || row.label || 'A box with no question');
+    const q = [row.question, row.label].map(flat).find((t) => !NO_WORDS.test(norm(t))) || 'a box with no question';
     return q.length <= max ? q : `${q.slice(0, max).replace(/\s+\S*$/, '')}…`;
   }
 
-  // A box that says nothing of what it asks: Workday's "Select One", a search box's "Search".
-  const NO_WORDS = /^(?:select(?: one| an option)?|search|choose(?: one)?|type here|please select|answer|value)?$/;
   /** What a fact is called: the page's own word for it (“School”), JobToFill's where the page has none, or a question. */
   function factOf(row) {
     const q = flat(row.question);
@@ -439,36 +440,38 @@
     return kindest(spaced, JTF.letter.words(text));
   }
 
-  /** More than the question's own limit, or less than it asks for at least, or null: { over, saw, should }. */
+  /** More than the question's own limit, or less than it asks for at least, or null: { over (its limit), saw, should }. */
   function wrongLength(row) {
     if (!written(row) && !(filled(row) && !row.hidden && row.kind === 'text')) return null;
     const l = stated(row);
     if (!l) return null;
     const text = row.value.trim();
+    // "Answers are typically 100-300 words" is no rule: well over it is worth a look, and said as what it is.
     const slack = l.loose ? 1.2 : 1;
+    const asks = `the question ${l.loose ? 'suggests' : 'asks for'}`;
     const most = wordsIn(text, Math.min);
     if (l.maxWords && most > l.maxWords * slack + 3)
       return {
-        over: true,
+        over: !l.loose,
         saw: count(most, 'word'),
-        should: `the question asks for ${l.minWords ? `${l.minWords} to ` : ''}${l.maxWords}`,
+        should: `${asks} ${l.minWords ? `${l.minWords} to ` : ''}${l.maxWords}`,
       };
     // A line break is one character here and two to some sites.
     if (l.maxChars && text.length > l.maxChars * slack)
       return {
-        over: true,
+        over: !l.loose,
         saw: count(text.length, 'character'),
-        should: `the question asks for at most ${l.maxChars.toLocaleString('en-GB')}`,
+        should: `${asks} at most ${l.maxChars.toLocaleString('en-GB')}`,
       };
     if (row.kind !== 'textarea') return null;
     const least = wordsIn(text, Math.max);
     if (l.minWords && least < l.minWords / slack - 3)
-      return { over: false, saw: count(least, 'word'), should: `the question asks for at least ${l.minWords}` };
+      return { over: false, saw: count(least, 'word'), should: `${asks} at least ${l.minWords}` };
     if (l.minChars && text.length < l.minChars / slack)
       return {
         over: false,
         saw: count(text.length, 'character'),
-        should: `the question asks for at least ${l.minChars.toLocaleString('en-GB')}`,
+        should: `${asks} at least ${l.minChars.toLocaleString('en-GB')}`,
       };
     return null;
   }
@@ -494,7 +497,10 @@
   // A message that only says a box must hold something: old news once it does.
   const ONLY_REQUIRED =
     /^(error:?\s*)?(this (field|question) is )?(required|mandatory)\b.{0,20}$|^please (fill in|complete|answer) this (field|question)\.?$/i;
-  const complained = (row) => !!row.said && !(ONLY_REQUIRED.test(row.said) && (filled(row) || row.required));
+  // Its own question isn't a complaint (Greenhouse's "Please provide your target start date." describes its own box).
+  const echoes = (row) => !!norm(row.said) && norm(`${row.question} ${row.help}`).includes(norm(row.said));
+  const complained = (row) =>
+    !!row.said && !echoes(row) && !(ONLY_REQUIRED.test(row.said) && (filled(row) || row.required));
   const lacking = (row) => row.required && !filled(row);
 
   /* ---------------------------------------------------- the AI's own doubt */
@@ -805,16 +811,17 @@
     if (here.length) {
       const empty = here.filter((r) => !filled(r));
       const refused = here.filter(filled);
-      const three = (list) =>
-        joined([
-          ...list.slice(0, 3).map((r) => quote(called(r, 48))),
-          ...(list.length > 3 ? [`${list.length - 3} more`] : []),
-        ]);
+      // (Two boxes of one name, a phone's "Country" and an address's, are said once.)
+      const words = (list) => [...new Set(list.map((r) => quote(called(r, 48))))];
+      const three = (list) => {
+        const all = words(list);
+        return joined([...all.slice(0, 3), ...(all.length > 3 ? [`${all.length - 3} more`] : [])]);
+      };
       const said = refused.find((r) => r.said && !r.hidden && r.said !== 'marked invalid');
       const saw = [
-        empty.length ? `${three(empty)} ${empty.length > 1 ? 'are' : 'is'} required and empty.` : '',
+        empty.length ? `${three(empty)} ${words(empty).length > 1 ? 'are' : 'is'} required and empty.` : '',
         refused.length
-          ? `The page turns down ${three(refused)}${said && refused.length === 1 ? `: ${quote(flat(said.said))}` : ''}.`
+          ? `The page turns down ${three(refused)}${said && refused.length === 1 ? `: ${quote(flat(said.said).replace(/\.$/, ''))}` : ''}.`
           : '',
       ].filter(Boolean);
       add(

@@ -400,6 +400,9 @@ test('no limit is made out of a box, a counter, a rough length or somebody else�
   quiet(WHY, 60, { help: '305 / 5000 characters' });
   quiet(WHY, 60, { help: '12 words remaining' });
   quiet(WHY, 330, { help: 'Answers are typically 100-300 words.' });
+  // Well over what is usual is worth a look, and no rule of theirs is made of it.
+  const [f] = look([essay(WHY, words(500), { help: 'Answers are typically 100-300 words.' })]);
+  assert.equal(`${f.level} ${f.saw}`, 'check 500 words, and the question suggests 100 to 300.');
   quiet('What is your typing speed? (words per minute)', 60);
   quiet('Tell us about two projects (100 words each)', 180);
   quiet('Describe yourself in a few sentences', 120);
@@ -443,9 +446,16 @@ test('what must be answered and isn’t, and what the page turns down, in one fi
   assert.equal(rest.length, 0);
   assert.equal(`${f.level} ${f.kind}`, 'first blank');
   assert.equal(f.saw, '“Right to work”, “Date of birth”, “I agree to the terms” and 1 more are required and empty.');
-  assert.equal(f.should, 'The page turns down “Postcode”: “Enter a UK postcode.”.');
+  assert.equal(f.should, 'The page turns down “Postcode”: “Enter a UK postcode”.');
   // A box that was empty when the page complained, and is filled now; and an empty one nobody asks for.
   assert.deepEqual(look([row('City', 'London', { said: 'This field is required' }), row('Middle name', '')]), []);
+  // Greenhouse ties a box's own question to it as if it were an error: no complaint.
+  const own = 'Please provide your target start date.';
+  assert.deepEqual(look([row(own, '01/06/2027', { said: own })]), []);
+  // Two boxes of one name are said once; one with no words of its own goes by what it was taken for, or none.
+  const empty = (question, more) => row(question, '', { required: true, ...more });
+  const [g] = look([empty('Country'), empty('Country'), empty('text', { label: 'text' }), empty('Select One')]);
+  assert.equal(g.saw, '“Country” and “a box with no question” are required and empty.');
 });
 
 test('the AI’s own doubt, while what it doubts is still there', () => {
