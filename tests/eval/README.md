@@ -83,7 +83,7 @@ Every form and posting is in `train` (about 70%) or `test`, by employer. Tune pr
 
 A full run is about 100 model calls and 0.3–0.5M input tokens: roughly $0.15 on DeepSeek V4.1 Flash, $0.10 on Claude Haiku 5.5, $2 on Claude Sonnet 5.6 and $3.50 on Claude Opus 5.6 before their thinking, which they always do and which is billed as output: allow half as much again, and twice for Claude Fable 5.2. These are worked out from the prices and earlier runs' token counts, not measured on these models; `summary.json` says what a run really used (`cost.tokens`: input, cacheRead, cacheWrite, output and, of that, thinking). The train split is about 70% of that. Judging a full run (about 70 pieces) adds roughly $2–4.
 
-What a letter costs, as Settings says beside each model (`ai.js` `CLAUDE`), is about 10,000 tokens in and 3,000 out over its calls, counted from these runs, plus an estimated 1,000 to 4,000 of thinking. Correct it there from a run's `costPerCase` for the letters suite.
+What a letter costs, as Settings says beside each model (`lib/ai.js` `COSTS`, the one table every such sentence is written from), is about 10,000 tokens in and 3,000 out over its calls, counted from these runs, plus an estimated 1,000 to 4,000 of thinking. Correct it there from a run's `costPerCase` for the letters suite; `tests/unit/ai-costs.test.js` then names each line of the README and docs that says otherwise.
 
 ## Changing the data
 
