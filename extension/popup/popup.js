@@ -10,6 +10,7 @@ import {
   plural,
   requestAiConsent,
   requestSiteAccess,
+  tell,
 } from '../ui/common.js';
 
 const { store, util, ai, fields, passwords } = globalThis.JTF;
@@ -324,6 +325,21 @@ const STAGES = {
   filling: 'Filling them in…',
 };
 
+// Trouble the AI settings have no part in: it passes by itself (a busy provider, a connection that dropped), was asked
+// for (Stop), or is put right elsewhere (Allow, above; a page JobToFill can't run on).
+const NOT_SETTINGS = new Set(['stopped', 'network', 'timeout', 'rate', 'overloaded', 'access', 'page']);
+
+// Why the AI answered nothing, when nothing was asked of it yet.
+const NOT_ASKED = {
+  setup:
+    'Connect an AI model with your own key (Claude, OpenRouter, DeepSeek or another provider) and it answers questions like these from your CV and the job.',
+  off: 'AI answers are switched off in Settings › Cover letters & AI. You can still have these answered once.',
+  consent: 'JobToFill needs your permission to send your CV and the job to your AI provider.',
+  'opt-in-required':
+    'This doesn’t look like a job application. To have the AI answer other forms too, switch on “Answer open questions on any form” in Settings › Cover letters & AI.',
+  'blocked-form-kind': 'JobToFill never uses AI on sign-in, sign-up and checkout pages.',
+};
+
 function aiButton(text, onclick, primary) {
   return el('button', { type: 'button', className: primary ? 'small primary' : 'small', textContent: text, onclick });
 }
@@ -334,7 +350,7 @@ async function answerWithAi() {
   if (!(await consent)) return renderAi({ status: 'consent', asked: 0 });
   renderAi({ status: 'running', stage: 'job', asked: 0 });
   const r = await send({ type: 'jtf:ai-answer' });
-  if (r && r.error) renderAi({ status: 'error', error: r.error });
+  if (r && r.error) renderAi({ status: 'error', error: r.error, code: 'page' });
   else if (r) renderAi(r);
 }
 
@@ -372,7 +388,7 @@ function renderAi(run) {
     box.replaceChildren(el('p', { className: 'result-list', textContent: 'No empty questions left on this page.' }));
     return;
   }
-  if (!run || (!run.asked && run.status !== 'running' && run.status !== 'error')) {
+  if (!run || (!run.asked && !NOT_ASKED[run.status] && run.status !== 'running' && run.status !== 'error')) {
     box.hidden = true;
     return;
   }
@@ -394,35 +410,30 @@ function renderAi(run) {
       }),
       el('p', { className: 'result-list ai-doing', textContent: run.doing || '' }),
     );
-  } else if (run.status === 'setup' || run.status === 'off' || run.status === 'consent') {
-    head.append(el('h2', { textContent: `${plural(run.asked, 'question')} still empty` }));
-    const why = {
-      setup:
-        'Connect an AI model with your own key (Claude, OpenRouter, DeepSeek or another provider) and it answers questions like these from your CV and the job.',
-      off: 'AI answers are switched off in Settings › Cover letters & AI. You can still have these answered once.',
-      consent: 'JobToFill needs your permission to send your CV and the job to your AI provider.',
+  } else if (NOT_ASKED[run.status]) {
+    head.append(el('h2', { textContent: run.asked ? `${plural(run.asked, 'question')} still empty` : 'AI answers' }));
+    const act = {
+      setup: () => aiButton('Set up AI answers', () => openOptions('letters'), true),
+      'opt-in-required': () => aiButton('Open AI settings', () => openOptions('letters')),
+      'blocked-form-kind': () => null,
     }[run.status];
-    body.push(
-      el('p', { className: 'result-list', textContent: why }),
-      el(
-        'div',
-        { className: 'result-actions' },
-        run.status === 'setup'
-          ? aiButton('Set up AI answers', () => openOptions('letters'), true)
-          : aiButton('Answer them with AI', answerWithAi, true),
-      ),
-    );
+    const button = act ? act() : aiButton('Answer them with AI', answerWithAi, true);
+    body.push(el('p', { className: 'result-list', textContent: NOT_ASKED[run.status] }));
+    if (button) body.push(el('div', { className: 'result-actions' }, button));
   } else if (run.status === 'error') {
     head.append(el('h2', { textContent: 'AI answers' }), aiButton('Try again', answerWithAi));
-    body.push(
-      el('p', { className: 'result-list', textContent: run.error || 'Something went wrong.' }),
-      // A rejected key, a model that's gone, credit run out: all put right in the AI settings.
-      el(
-        'div',
-        { className: 'result-actions' },
-        aiButton('Open AI settings', () => openOptions('letters')),
-      ),
-    );
+    const said = el('p', { className: 'result-list' });
+    tell(said, run.error || 'Something went wrong.', { url: run.url });
+    body.push(said);
+    // A rejected key, a model that's gone, credit run out: all put right in the AI settings.
+    if (!NOT_SETTINGS.has(run.code))
+      body.push(
+        el(
+          'div',
+          { className: 'result-actions' },
+          aiButton('Open AI settings', () => openOptions('letters')),
+        ),
+      );
   } else {
     const filled = run.filled || 0;
     head.append(
@@ -440,13 +451,11 @@ function renderAi(run) {
             (run.cost ? ` (AI cost: $${run.cost.toFixed(4)})` : ''),
         }),
       );
-    if (filled && run.fallback)
-      body.push(
-        el('p', {
-          className: 'result-list',
-          textContent: `${run.fallback.to} stood in: ${run.fallback.reason.replace(/\.$/, '')}.`,
-        }),
-      );
+    if (filled && run.fallback) {
+      const said = el('p', { className: 'result-list' });
+      tell(said, `${run.fallback.to} stood in: ${run.fallback.reason.replace(/\.$/, '')}.`, { url: run.fallback.url });
+      body.push(said);
+    }
     if (run.job) body.push(el('p', { className: 'result-list small' }, ...jobLine(run.job)));
     const items = (run.items || []).filter((i) => i.filled);
     if (items.length)
@@ -578,12 +587,15 @@ async function renderQuick() {
   line.hidden = !desk;
   line.classList.toggle('error', !!desk && desk.state === 'error');
   if (desk)
-    line.textContent =
+    tell(
+      line,
       view.text ||
-      { running: `Quick apply: ${desk.message}`, done: `Quick apply ${desk.message}. Review before submitting.` }[
-        desk.state
-      ] ||
-      desk.message;
+        { running: `Quick apply: ${desk.message}`, done: `Quick apply ${desk.message}. Review before submitting.` }[
+          desk.state
+        ] ||
+        desk.message,
+      { url: view.url },
+    );
   const buttons = cardButtons(view && view.actions);
   $('#quick-actions').hidden = !buttons.length;
   $('#quick-actions').replaceChildren(...buttons);

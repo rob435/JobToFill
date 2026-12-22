@@ -25,7 +25,9 @@ const NOT_FIELDS = {
 // controls.html is made of such controls: tests/e2e/controls.test.mjs says what each one is.
 const OWN_TEST = new Set(['controls.html']);
 // Where the browser's name for a field isn't on its line of the map, and why the map's is the better one.
+const EDITOR = 'an editor calls itself “Rich Text Area”, whatever it is asked; the label beside it says what it asks';
 const NAMED = {
+  'editor-frames.html': { tinymce: EDITOR, div: EDITOR },
   'dayforce-upload.html': {
     jobPostingApplication_files_resume: '“Attachment:” doesn’t say what of; “Import Resume” above it does',
   },

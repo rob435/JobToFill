@@ -39,6 +39,8 @@ if (typeof importScripts === 'function') {
     'lib/doctext.js',
     'lib/otp.js',
     'lib/nylas.js',
+    'lib/when.js',
+    'lib/ics.js',
     'lib/tracker.js',
     'lib/tab-jobs.js',
     'lib/desk.js',
@@ -47,6 +49,13 @@ if (typeof importScripts === 'function') {
     'lib/jobs.js',
     'lib/applied.js',
     'lib/applied-tabs.js',
+    'lib/sheets.js',
+    'lib/lastlook.js',
+    'lib/rework.js',
+    'lib/record.js',
+    'lib/form-address.js',
+    'lib/night.js',
+    'lib/night-run.js',
   );
 }
 
@@ -93,6 +102,7 @@ const CONTENT_FILES = [
   'content/snapshot.js',
   'content/account.js',
   'content/keep.js',
+  'content/sheet.js',
   'content/main.js',
 ];
 
@@ -421,7 +431,7 @@ function aiAllowedForKind(formKind, settings, anyForm = false) {
 // it, then runs. The account flow's own fills don't wait: it takes one look at a time itself (flowBusy), and a sign-in
 // filled again with another password runs inside the click step of the fill that asked for it.
 const tabFills = new Map();
-const FILL_QUEUE_WAIT = 5 * 60e3; // the longest a fill waits for the one before (which may wait for the AI's answers)
+const FILL_QUEUE_WAIT = 5 * 60e3; // the longest a fill waits for the one before, the time its AI answers take apart
 
 /**
  * Fill the form in a tab. Options: toast (say what happened on the page), only (just these field types,
@@ -438,13 +448,21 @@ function fillTab(tabId, options) {
   const plain = !opts.only && !opts.replace && !opts.hold && !opts.quick && !opts.auto && !opts.consents;
   const running = tabFills.get(tabId);
   if (running && plain && running.plain) return running.done;
-  const before = running && !opts.auto ? Promise.race([running.done.catch(() => {}), sleep(FILL_QUEUE_WAIT)]) : null;
+  const before = running && !opts.auto ? Promise.race([running.done.catch(() => {}), fillStuck(tabId)]) : null;
   const entry = { plain };
   entry.done = (before || Promise.resolve()).then(() => fillOnce(tabId, opts));
   tabFills.set(tabId, entry);
   const clear = () => tabFills.get(tabId) === entry && tabFills.delete(tabId);
   entry.done.then(clear, clear);
   return entry.done;
+}
+
+/** Resolves once the fill running in a tab has been at it too long, the time the AI writes for it not counted. */
+async function fillStuck(tabId) {
+  for (let left = FILL_QUEUE_WAIT; left > 0;) {
+    await sleep(1000);
+    if (!aiRunning(tabId)) left -= 1000;
+  }
 }
 
 /** One fill of a tab (fillTab runs them one at a time). */
@@ -800,10 +818,9 @@ async function frameBack(tabId, { frameId, loadedAt }) {
   return false;
 }
 
-/** Wait (a few minutes at most) for the AI answers a fill started on this tab to be in. */
+/** Wait for the AI answers being written for this tab to be in, however long the run takes (one gone quiet ends itself). */
 async function aiSettled(tabId) {
-  const until = Date.now() + 240e3;
-  while (Date.now() < until && aiRuns.has(tabId) && aiRuns.get(tabId).status === 'running') await sleep(500);
+  while (aiRunning(tabId)) await sleep(500);
 }
 
 /*
@@ -1820,6 +1837,46 @@ const { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob } = glo
 // Which tab holds which application of the log, until its page says it was sent (lib/applied.js).
 const appliedTabs = globalThis.JTF.appliedTabs.create({ api, store, execute, area: () => sessionArea(), siteOf });
 
+// The form as it stands, for the panel and what is built on it (lib/sheets.js, read by content/sheet.js).
+const sheets = globalThis.JTF.sheets.create({
+  api,
+  store,
+  callFrames,
+  readTrail,
+  appliedTabs,
+  area: () => sessionArea(),
+  hosts: (url) => initialApplicationHosts(url),
+  jobOf: knownTabJob,
+  why: (code) => LEFT_WHY[code],
+});
+
+// The last look before you send (lib/lastlook.js).
+const lastLook = globalThis.JTF.lastlook.create({ store, sheets });
+
+// One written answer said differently (lib/rework.js).
+const reworks = globalThis.JTF.rework.create({
+  api,
+  store,
+  sheets,
+  jobFor,
+  cvTextFor: (...args) => cvTextFor(...args),
+  aiConsent,
+  humanApplication,
+});
+
+// A copy of what you sent (lib/record.js).
+const records = globalThis.JTF.record.create({ api, store, sheets, knownTabJob, area: () => sessionArea() });
+sheets.onLeft(records.left);
+
+// Tonight's list, worked a tab at a time (lib/night-run.js).
+const night = globalThis.JTF.nightRun.create({
+  api,
+  store,
+  lastLook,
+  quickStart: (...args) => quickStart(...args),
+  autopilot: (...args) => autopilot(...args),
+});
+
 function waitForTab(tabId, timeout) {
   return new Promise((resolve) => {
     const done = () => {
@@ -1960,6 +2017,12 @@ async function aiAvailable(settings, { force } = {}) {
 
 // tabId -> the latest AI run for that tab (what the popup shows), with its AbortController.
 const aiRuns = new Map();
+const aiRunning = (tabId) => !!aiRuns.get(tabId) && aiRuns.get(tabId).status === 'running';
+// How long a run may go without a word from the AI before it is over: the longest one reply may take (lib/ai.js gives
+// up on it then), and a minute for what comes between two. What waits for a run (the step's next click, the next fill,
+// the page that keeps this worker awake) follows the run itself, so no wait is shorter than the AI's own.
+const aiQuiet = () => llm.TIMING.limit + 60e3;
+const AI_BEAT = 20e3; // how often a run is looked at: under the half minute after which Chromium stops an idle worker
 
 const runView = (run) => {
   const view = { ...run };
@@ -2182,9 +2245,7 @@ function aiSummaryText(run) {
  * of its own ("Other" → "Please specify"): those get one more round.
  */
 async function answerWithAi(tabId, pending, opts = {}) {
-  const prior = aiRuns.get(tabId);
-  const replacing = !!prior && prior.status === 'running';
-  if (replacing) prior.controller.abort();
+  if (aiRunning(tabId)) aiRuns.get(tabId).controller.abort();
   const controller = new AbortController();
   const run = {
     status: 'running',
@@ -2195,6 +2256,7 @@ async function answerWithAi(tabId, pending, opts = {}) {
     items: [],
     skipped: [],
     startedAt: Date.now(),
+    heardAt: Date.now(),
     controller,
     // Say on the page when it's done (Quick apply turns this on for a run it finds still going).
     toast: !!opts.toast,
@@ -2204,13 +2266,20 @@ async function answerWithAi(tabId, pending, opts = {}) {
   // the tab, nor lets go of the page's keep-alive the new run is using.
   const current = () => aiRuns.get(tabId) === run;
   const report = (patch) => {
-    Object.assign(run, patch);
+    Object.assign(run, patch, { heardAt: Date.now() });
     if (current()) broadcast(tabId, run);
   };
-  // The replaced run's keep-alive gives way to this one's, whose time limit counts from now.
-  // Apply for me holds the page for the whole run: an AI run inside it never lets go of that.
-  if (replacing && !pilots.has(tabId)) await callFrames(tabId, 'release', [], [0]).catch(() => {});
-  await callFrames(tabId, 'hold', [240000], [0]).catch(() => {});
+  // The page keeps this worker awake for as long as the run goes on, asked again at each beat (which itself keeps
+  // Chromium's awake while the tab is out of sight and its timers run once a minute).
+  const hold = () => callFrames(tabId, 'hold', [aiQuiet()], [0]).catch(() => {});
+  const beat = setInterval(() => {
+    if (Date.now() - run.heardAt < aiQuiet()) return void (current() && hold());
+    clearInterval(beat);
+    const quiet = `Nothing from the AI for ${Math.round(aiQuiet() / 60e3)} minutes, so JobToFill stopped waiting. Try again.`;
+    controller.abort(new Error(quiet));
+    report({ status: 'error', stage: 'done', error: quiet });
+  }, AI_BEAT);
+  await hold();
   try {
     const { profile, settings } = await store.getActive();
     const tab = await api.tabs.get(tabId);
@@ -2220,6 +2289,8 @@ async function answerWithAi(tabId, pending, opts = {}) {
       config: await store.aiConfig(),
       controller,
       report,
+      // Told by every call as it goes, thinking included, which the card says nothing new of.
+      heard: () => (run.heardAt = Date.now()),
       tab,
       // A form that isn't a job's is known by its address alone: no job posting is looked for.
       job: opts.noJob ? { url: tab.url } : null,
@@ -2270,11 +2341,21 @@ async function answerWithAi(tabId, pending, opts = {}) {
     if (run.toast && current()) await showToast(tabId, aiSummaryText(run), { undo: total.filled > 0 });
     return runView(run);
   } catch (err) {
-    const error = err && err.name === 'AbortError' ? 'Stopped.' : String((err && err.message) || err);
-    report({ status: 'error', stage: 'done', error });
-    if (run.toast && current() && error !== 'Stopped.') await showToast(tabId, aiSummaryText(run));
+    const stopped = !!err && err.name === 'AbortError';
+    const error = stopped ? 'Stopped.' : String((err && err.message) || err);
+    // With where it's put right (the provider's own page), and the kind of trouble it was.
+    report({
+      status: 'error',
+      stage: 'done',
+      error,
+      code: stopped ? 'stopped' : err?.code || '',
+      url: err?.url || '',
+    });
+    if (run.toast && current() && !stopped) await showToast(tabId, aiSummaryText(run));
     return runView(run);
   } finally {
+    clearInterval(beat);
+    // Apply for me holds the page for the whole run: an AI run inside it never lets go of that.
     if (current() && !pilots.has(tabId)) callFrames(tabId, 'release', [], [0]).catch(() => {});
   }
 }
@@ -2604,7 +2685,7 @@ async function quickFill(tabId, letterId, options) {
   const first = await quickFirstOf(desk);
   // AI answers the first fill started carry on (and say when they're in): a new run would start them over.
   const prior = aiRuns.get(tab.id);
-  const busy = !!prior && prior.status === 'running';
+  const busy = aiRunning(tab.id);
   const doneText = (summary) => {
     const run = summary.ai && summary.ai.status === 'running' ? summary.ai : aiRuns.get(tab.id);
     return quickDoneText(summary, first, { withCv, withLetter, failure, run: run ? runView(run) : null, note });
@@ -2698,10 +2779,16 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note 
  * employer asks for applicants' own words, so there is nothing to wait for: your usual CV and letter go in, and that
  * is said.
  */
-async function quickFail(tabId, runId, reason, { usual = false, paste = false } = {}) {
+async function quickFail(tabId, runId, reason, { usual = false, paste = false, url = '' } = {}) {
   const old = await store.getQuickStatus(tabId);
   if (!old || (runId && old.id !== runId)) return { attached: false };
-  const desk = await store.patchQuickStatus(tabId, old.id, { ...desks.failed(old, reason), usual, noJob: paste });
+  const desk = await store.patchQuickStatus(tabId, old.id, {
+    ...desks.failed(old, reason),
+    usual,
+    noJob: paste,
+    // (The record's own `url` is the application's page.)
+    fixUrl: url,
+  });
   const first = await quickFirstOf(desk);
   const tab = await deskTab(desk);
   // (Apply for me, going through the application, says it on the step that has the uploads.)
@@ -2805,6 +2892,8 @@ async function deskView(tabId) {
     desk: { state: desk.state, message: desk.message, only: desk.only, at: desk.at, found: desk.found || null },
     text: card ? card.text : desk.state === 'queued' ? desks.heldNote(desk).text : '',
     actions: card ? cardActions(card.actions) : [],
+    // Where what stopped it is put right: the AI provider's page for adding credit, say.
+    url: card ? desk.fixUrl || '' : '',
   };
 }
 
@@ -4471,8 +4560,7 @@ api.tabs.onRemoved.addListener((tabId) => {
   advancing.delete(tabId);
   forgetDeclines(tabId);
   // A run still asking the model for a closed tab would spend the person's credit on answers with nowhere to go.
-  const run = aiRuns.get(tabId);
-  if (run && run.status === 'running') run.controller.abort();
+  if (aiRunning(tabId)) aiRuns.get(tabId).controller.abort();
   aiRuns.delete(tabId);
   // So would a check or Apply for me: they stop, and nothing of theirs is kept for a tab that is gone.
   const kept = runs.get(tabId);
@@ -5058,6 +5146,11 @@ const HANDLERS = {
   'jtf:pagemap': (msg) => pageMapTab(msg.tabId, { values: msg.values, maxChars: msg.maxChars }),
   'jtf:pagemap-marks': (msg) => pageMapMarks(msg.tabId, !!msg.on, { values: msg.values, maxChars: msg.maxChars }),
   'jtf:pagemap-reveal': (msg) => pageMapReveal(msg.tabId, msg.frameId, msg.ref),
+  ...sheets.handlers,
+  ...lastLook.handlers,
+  ...reworks.handlers,
+  ...records.handlers,
+  ...night.handlers,
   'jtf:job-context': (msg) => jobContext(msg.tabId),
   'jtf:find-job': (msg) => findJob(msg.tabId, { pasted: msg.pasted, again: msg.again }),
   'jtf:attach': (msg) => attachLetter(msg.tabId, msg.letterId, msg.confirmedUrl),
@@ -5135,13 +5228,24 @@ const HANDLERS = {
   // The page of an application in the log: the person pressed what sends it, the page says it went, a frame of it
   // loaded again (lib/applied-tabs.js).
   'jtf:sent-press': (msg, sender) => appliedTabs.pressed(msg, sender),
-  'jtf:sent-seen': (msg, sender) => appliedTabs.seen(msg, sender),
+  'jtf:sent-seen': async (msg, sender) => {
+    const r = await appliedTabs.seen(msg, sender);
+    if (r.ok) await records.sent({ tabId: sender.tab.id, appId: r.id }).catch(() => {});
+    return r;
+  },
   'jtf:sent-frame': async (msg, sender) => {
     await appliedTabs.watch(sender.tab.id);
     return { ok: true };
   },
   // What the fills put in was taken back, from the popup or the page's own toast.
   'jtf:undone': async (msg, sender) => ({ ok: await appliedTabs.undone(sender.tab.id) }),
+  // A written answer of the AI's was changed in the form: it is remembered as the person left it.
+  'jtf:answer-edited': async (msg, { tab }) => {
+    const { profile } = await store.getActive();
+    const where = { profileId: profile.id, tabId: tab.id, url: tab.url, pageTitle: tab.title };
+    where.trail = await readTrail(tab.id);
+    return { ok: await store.editAnswer(where, { key: String(msg.key), value: String(msg.value) }) };
+  },
   // The page went on emptying boxes a fill had filled, and they were given up (content/keep.js).
   'jtf:emptied': (msg, sender) => pageEmptied(sender.tab.id, msg.fields),
   // An upload sent the page away to be read, during a fill (see refill).
@@ -5170,7 +5274,7 @@ const ACTION_TYPES = {
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
   'jtf:sent-press', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
-  'jtf:emptied', 'jtf:card-action',
+  'jtf:emptied', 'jtf:answer-edited', 'jtf:card-action', 'jtf:sheet-left',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);
@@ -5370,6 +5474,10 @@ globalThis.JTFBackground = {
   checkApplications,
   editApplications,
   appliedTabs,
+  sheets,
+  lastLook,
+  records,
+  night,
   tidyUp,
   handlers: HANDLERS,
 };

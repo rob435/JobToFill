@@ -77,7 +77,7 @@ async function press(page, mode) {
   return tab;
 }
 
-/** What the run's card says once it has ended (Quick apply that stops before it writes anything says so itself). */
+/** What the run's card says once it has ended (Quick apply that finds no job stops at once: its fill is still going). */
 function ended(tab, mode) {
   return until(
     h.bg,
@@ -85,7 +85,8 @@ function ended(tab, mode) {
       const run = await globalThis.JTFBackground.runStatus(tabId);
       if (run && run.kind === kind && run.state !== 'running') return run;
       const quick = kind === 'quick' ? await globalThis.JTF.store.getQuickStatus() : null;
-      return quick && quick.state === 'error' && quick.tabId === tabId ? { state: 'stopped', quick } : null;
+      const over = quick && quick.state === 'error' && quick.tabId === tabId && quick.first;
+      return over ? { state: 'stopped', quick } : null;
     },
     [tab, mode],
     60000,
@@ -139,13 +140,14 @@ for (const mode of ['fill', 'quick', 'auto'])
   );
 
 test(
-  'quick apply that stops, and “Attach my usual CV”: the boxes the CV parse emptied are put back',
+  'quick apply that stops, the usual CV put in by its button: the boxes the CV parse emptied are put back',
   only,
   async () => {
     const { page, run } = await done('cv-parse.html', 'quick', undefined, { job: false });
     assert.match(run.quick.message, /couldn’t find this job’s description/);
-    assert.equal(await page.$eval('#resume', (el) => el.files.length), 0, 'not the usual CV, without a word');
-    assert.equal((await h.handler('jtf:card', page, { press: 'usual' })).ok, true);
+    assert.equal(await page.$eval('#resume', (el) => el.files.length), 0, 'the usual CV isn’t put in unasked');
+    const put = await h.handler('jtf:card', page, { press: 'usual' });
+    assert.equal(put.error, undefined);
     await page.waitForFunction(() => document.getElementById('status').textContent === 'Done');
     await page.waitForFunction(
       () => ['first', 'last', 'email', 'city'].every((id) => document.getElementById(id).value),

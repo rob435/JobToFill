@@ -390,7 +390,10 @@
       .join(' ');
   }
 
-  /** Earlier answers to questions like these (for other employers): the candidate's own words to reuse. */
+  /**
+   * Earlier answers to questions like these (for other employers), to reuse. `own`: the candidate wrote or changed it,
+   * so it is their word; without it, the AI's draft as it was, which no claim may rest on (answer()'s `theirs`).
+   */
   function relevantPrevious(items, bank, company) {
     const essays = items.filter((i) => answerKind(i) === 'essay');
     if (!essays.length || !bank || !bank.length) return [];
@@ -1461,6 +1464,9 @@
       (inp.kit && inp.kit.spelling && inp.kit.spelling !== 'auto' ? inp.kit.spelling : null) ||
       L().britishOrAmerican(job, inp.profile);
     const previous = general ? [] : relevantPrevious(ask, inp.bank || [], job.company);
+    // What the AI wrote before is no proof of itself, or a claim the candidate deleted would back the same claim here.
+    const theirs = previous.filter((p) => p.own);
+    const said = theirs.map((p) => p.answer).join('\n');
     const ctx = general
       ? {
           facts: [candidate, savedAnswers, ...(eeo ? [eeo] : [])].filter(Boolean).join('\n'),
@@ -1482,9 +1488,9 @@
             job.title,
             job.company,
             job.location,
-            previous.map((p) => p.answer).join('\n'),
+            said,
           ].join('\n'),
-          mine: [candidate, ...(eeo ? [eeo] : []), previous.map((p) => p.answer).join('\n')].join('\n'),
+          mine: [candidate, ...(eeo ? [eeo] : []), said].join('\n'),
           // The candidate's own material and guidance alone: where an ID number or a date of birth may come from.
           own: candidate,
           company: job.company,
@@ -1542,7 +1548,14 @@
           own,
           voice,
         );
-    const how = { json: true, schema: general ? GENERAL_SCHEMA() : ANSWERS_SCHEMA(), effort: 'medium', signal };
+    // A little thinking, not none: measured against medium it answered as many questions as well, sooner and for less.
+    const how = {
+      json: true,
+      schema: general ? GENERAL_SCHEMA() : ANSWERS_SCHEMA(),
+      effort: 'low',
+      think: true,
+      signal,
+    };
     let calls = 0;
 
     // The model sees plain ids (q1, q2, …): the page's own ("0:12", frame and field) are easy to garble.
@@ -1602,7 +1615,8 @@
       let doubts;
       try {
         calls++;
-        doubts = await audit(chat, all, { material, own, standing, savedAnswers }, { signal, general });
+        const truth = { material, own: { ...own, previous: theirs }, standing, savedAnswers };
+        doubts = await audit(chat, all, truth, { signal, general });
       } catch (err) {
         if (signal && signal.aborted) throw err;
         // A fact check that couldn't run leaves its drafts in, each said to be unchecked: the person reads them.

@@ -545,11 +545,11 @@ test('schemas: every JSON call has one strict decoding takes, an effort, and its
     for (const key of Object.keys(options.schema.schema.properties))
       assert.ok(system.includes(`"${key}"`), `${name}: “${key}” isn’t described in the prompt`);
   }
-  const low = [...seen].filter(([, x]) => x.options.effort === 'low').map(([n]) => n);
+  const low = [...seen].filter(([, x]) => x.options.effort === 'low' && !x.options.think).map(([n]) => n);
   assert.deepEqual(
     low.sort(),
     ['answer_check', 'careers_page', 'eligibility', 'firms', 'job_brief', 'letter_check', 'same_job'],
-    'reading and checking take little thought, choosing and writing more',
+    'reading and checking take next to no thought, choosing and writing more',
   );
 });
 
@@ -652,11 +652,11 @@ test('letters: as long as the settings say, or as the person’s own letters are
       .map(Number);
   };
   const letter = (n) => ({ text: 'word '.repeat(n) });
-  assert.deepEqual(await ask({}), [320, 420]);
+  assert.deepEqual(await ask({}), [280, 400]);
   assert.deepEqual(await ask({ minWords: 250, maxWords: 300, samples: [letter(500)] }), [250, 300]);
   assert.deepEqual(await ask({ samples: [letter(280), letter(290), letter(900)] }), [240, 340]);
   assert.deepEqual(await ask({ samples: [letter(900)] }), [320, 420], 'never more than a page');
-  assert.deepEqual(await ask({ samples: [letter(20)] }), [320, 420], 'a scrap says nothing about length');
+  assert.deepEqual(await ask({ samples: [letter(20)] }), [280, 400], 'a scrap says nothing about length');
 });
 
 /* -------------------------------------------------------------------- CV */

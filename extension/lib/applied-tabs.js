@@ -140,7 +140,7 @@
             list.map((a) => (a.id === app.id ? JTF.tracker.advance(a, { ...event, messageId: `page:${app.id}` }) : a)),
           );
         app.sent = true;
-        return { ok: true };
+        return { ok: true, id: app.id };
       });
     }
 

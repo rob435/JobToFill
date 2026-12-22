@@ -127,6 +127,24 @@ function objectsIn(schema, out = []) {
   return out;
 }
 
+/**
+ * What Anthropic answers a key that isn't for the workspace asked for: `workspace`, the only one a whole organisation's
+ * key may use (its documentation's words, "Workspaces" › "API keys and workspaces"); null for a key made inside one.
+ */
+function wrongWorkspace(headers, { workspace }) {
+  const asked = headers['anthropic-workspace-id'];
+  if (!workspace || asked === workspace) return null;
+  if (!asked)
+    return [
+      400,
+      'invalid_request_error',
+      'This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.',
+    ];
+  return /^wrkspc_\w{8,}$/.test(asked)
+    ? [404, 'not_found_error', 'Workspace `0d0f9c1e-3c1c-4b60-a7ae-1d1d3a8a2b11` not found.']
+    : [400, 'invalid_request_error', 'anthropic-workspace-id header must be a valid workspace ID.'];
+}
+
 /** The 400 Anthropic's API answers a request with, or null when the model takes it as it is. */
 function refusal(body, headers, { retention = true } = {}) {
   const m = MODELS[body.model.replace(/-\d{8}$/, '')];
@@ -203,6 +221,11 @@ function claudeApi(answer = () => '{"ok": true}', options = {}) {
     const body = init.body ? JSON.parse(init.body) : null;
     seen.push({ url, body, headers: init.headers, signal: init.signal });
     if (init.signal && init.signal.aborted) throw init.signal.reason;
+    const elsewhere = wrongWorkspace(init.headers, options);
+    if (elsewhere) {
+      refused.push(elsewhere[2]);
+      return json(elsewhere[0], { type: 'error', error: { type: elsewhere[1], message: elsewhere[2] } });
+    }
     if (!body) return json(200, { data: Object.keys(MODELS).map((id) => ({ id })) });
     const no = refusal(body, init.headers, options);
     if (no) {

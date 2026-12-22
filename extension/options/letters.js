@@ -1,5 +1,5 @@
 /* JobToFill settings — cover letters: the AI model, what to write about, example letters, layout. */
-import { api, download, el, modelPicker, plural, requestAiConsent } from '../ui/common.js';
+import { api, download, el, modelPicker, plural, requestAiConsent, tell, workspaceBox } from '../ui/common.js';
 import { control, grid, group, sectionHead, table } from './controls.js';
 import { cvFonts, cvReport } from '../ui/cvcheck.js';
 
@@ -20,15 +20,7 @@ async function aiGroup() {
   if (cfg.models[cfg.provider] == null && cfg.model) cfg.models[cfg.provider] = cfg.model;
   const modelOf = (id) => cfg.models[id] || '';
   const status = el('span', { id: 'ai-status', className: 'muted', attrs: { 'aria-live': 'polite' } });
-  /** What came of it: words, and where it's put right as a link after them (AIError's `url`), or a button. */
-  const say = (words, { url = '', action, at = status } = {}) =>
-    at.replaceChildren(
-      words,
-      ...(url
-        ? [' ', el('a', { href: url, target: '_blank', rel: 'noopener', textContent: `Open ${new URL(url).hostname}` })]
-        : []),
-      ...(action ? [' ', el('button', { type: 'button', className: 'link', ...action })] : []),
-    );
+  const say = (words, { at = status, ...more } = {}) => tell(at, words, more);
 
   const provider = el(
     'select',
@@ -56,6 +48,7 @@ async function aiGroup() {
   // A key that's plainly someone else's is said under its own box.
   const keyNote = el('small', { id: 'ai-key-note', className: 'error', attrs: { role: 'alert' } });
   const baseField = el('label', { className: 'field wide' }, el('span', { textContent: 'API address' }), base);
+  const workspace = workspaceBox({ name: 'ai-workspace', value: cfg.workspace, onChange: () => saveWorkspace() });
   const checkbox = (name, checked, text) => {
     const box = el('input', { type: 'checkbox', name, checked });
     return [box, el('label', { className: 'check' }, box, el('span', { textContent: text }))];
@@ -89,7 +82,8 @@ async function aiGroup() {
   // The provider's suggested models in a list, with what each is good for; any other id it offers can be typed.
   const picker = modelPicker({
     name: 'ai-model',
-    list: (id) => ai.models({ provider: id, baseUrl: base.value.trim(), apiKey: key.value }),
+    list: (id) =>
+      ai.models({ provider: id, baseUrl: base.value.trim(), apiKey: key.value, workspace: workspace.value }),
     onChange: () => (syncFast(), saveSettings()),
   });
   picker.set(cfg.provider, modelOf(cfg.provider));
@@ -114,6 +108,20 @@ async function aiGroup() {
     keyLink.textContent = p.keyUrl ? p.keyUrl.replace(/^https:\/\//, '') : '';
     showSaved();
     syncFast();
+    syncWorkspace();
+  };
+  const syncWorkspace = async () => {
+    if (await workspace.sync(provider.value, key.value)) say(ai.workspaceNeeded('below'), { at: keyNote });
+  };
+  /** Saves the workspace's ID; false when it plainly isn't one. */
+  const saveWorkspace = async () => {
+    say('');
+    if (!workspace.check()) return false;
+    keyNote.replaceChildren();
+    await store.saveAiSettings({ workspace: workspace.value });
+    await syncWorkspace();
+    say('Saved.');
+    return true;
   };
   // What's on screen belongs to the provider shown when it was typed: note it before anything waits,
   // so a quick switch of provider can't file a key or model under the wrong one.
@@ -143,6 +151,7 @@ async function aiGroup() {
     keyNote.replaceChildren();
     if (!trouble) {
       await keep(id, value);
+      await syncWorkspace();
       say('Saved.');
       return true;
     }
@@ -218,6 +227,7 @@ async function aiGroup() {
   // Each provider keeps its own key and model: switching shows the ones saved for it.
   const switchProvider = async () => {
     keyNote.replaceChildren();
+    workspace.say('');
     key.value = keys[provider.value] || '';
     picker.set(provider.value, modelOf(provider.value));
     sync();
@@ -239,6 +249,7 @@ async function aiGroup() {
     const consent = requestAiConsent(); // straight from the click, as Firefox requires
     await saveSettings();
     if (!(await saveKey())) return key.focus();
+    if (!workspace.field.hidden && !(await saveWorkspace())) return workspace.focus();
     if (!(await consent)) return say('JobToFill needs your permission to send letters’ material to the AI provider.');
     say('Testing…');
     const config = { ...(await store.aiConfig()), fallback: null };
@@ -252,7 +263,12 @@ async function aiGroup() {
         say(`${works}. Fast mode wasn’t available to this key, so it answered at the usual speed.`);
       else say(`${works}${r.fast ? ' in fast mode' : ''}.`);
     } catch (err) {
-      say(err.message, err);
+      if (err.code !== 'workspace') return say(err.message, err);
+      // Said where it's put right: under the key for one that needs an ID, under the ID for one it can't use.
+      await syncWorkspace();
+      say('Not connected yet: see the workspace’s ID above.');
+      if (config.workspace) workspace.say(err.message);
+      workspace.focus();
     }
   };
 
@@ -273,6 +289,7 @@ async function aiGroup() {
         // One line: a field has four rows of the grid, and the note above takes one when there is something to say.
         el('small', {}, where, saved),
       ),
+      workspace.field,
     ),
     el('div', { className: 'stack' }, fastRow, fastNote, fallbackRow, backupRow),
     el(
@@ -838,7 +855,12 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
             { className: 'answers-list' },
             (e.items || []).flatMap((i) => [
               el('dt', { textContent: i.question }),
-              el('dd', { textContent: Array.isArray(i.value) ? i.value.join('; ') : i.value }),
+              el(
+                'dd',
+                {},
+                Array.isArray(i.value) ? i.value.join('; ') : String(i.value),
+                i.draft != null ? el('small', { textContent: ' (as you changed it)' }) : null,
+              ),
             ]),
           ),
         ),
@@ -870,7 +892,7 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
           el('small', {
             className: 'muted',
             textContent:
-              'Uses your API key above. When it’s off, the popup still offers “Answer them with AI” for one page.',
+              'Uses your API key above. When it’s off, the shortcut and right-click fill without the AI; the popup’s buttons still answer with it.',
           }),
         ),
       ),
@@ -993,8 +1015,7 @@ async function findingGroup(settings) {
         el('br'),
         el('small', {
           className: 'muted',
-          textContent:
-            'Your AI model searches the web for the job (Claude’s web search or OpenRouter’s web plugin, about 2 to 5 cents a search on your key) with the employer’s name, the job’s title and its address, never anything about you. Off, the letter studio offers it as a button.',
+          textContent: `Your AI model searches the web for the job (Claude’s web search or OpenRouter’s web plugin, about ${ai.costWords(ai.COSTS.search)} a search on your key) with the employer’s name, the job’s title and its address, never anything about you. Off, the letter studio offers it as a button.`,
         }),
       ),
     ),

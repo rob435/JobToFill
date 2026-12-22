@@ -25,6 +25,7 @@ const manifest = JSON.parse(await readFile(path.join(source, 'manifest.json'), '
 function chromium(m) {
   m.background = { service_worker: m.background.service_worker };
   delete m.browser_specific_settings;
+  delete m.sidebar_action;
 }
 
 const TARGETS = {
@@ -36,8 +37,10 @@ const TARGETS = {
   firefox(m) {
     delete m.key;
     m.background = { scripts: m.background.scripts };
-    // Firefox's background page has a DOM of its own; offscreen documents are a Chromium API.
-    m.permissions = m.permissions.filter((p) => p !== 'offscreen');
+    // Firefox's background page has a DOM of its own; offscreen documents are a Chromium API, and so is the side panel
+    // (Firefox has its sidebar).
+    m.permissions = m.permissions.filter((p) => p !== 'offscreen' && p !== 'sidePanel');
+    delete m.side_panel;
     delete m.minimum_chrome_version;
     if (process.env.FIREFOX_UPDATE_URL) m.browser_specific_settings.gecko.update_url = process.env.FIREFOX_UPDATE_URL;
   },
