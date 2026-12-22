@@ -69,6 +69,16 @@
     return out;
   }
 
+  /**
+   * Does your CV's upload, which takes one file, ask for the letter in it too? Agentis Capital's "Please attach a copy
+   * of your cover letter and resume in a single combined document": your CV goes in, and you are told what's missing.
+   */
+  function uploadLacksLetter(text, { multiple, separate }) {
+    return (
+      !multiple && !(separate && separate.has('file.coverLetter')) && CV_NAMED.test(text) && LETTER_NAMED.test(text)
+    );
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
     coverLetter: simple('Cover letter', 'coverLetter'),
@@ -87,5 +97,6 @@
     otherUpload,
     uploadAlso,
     uploadApplies,
+    uploadLacksLetter,
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

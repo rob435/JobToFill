@@ -1079,13 +1079,14 @@
 
   /**
    * Is a field required: the attribute or aria-required (on it or around it), or a mark on its label, its group's
-   * legend or what labels it (Microsoft Forms' "Required to answer" star)?
+   * legend or what labels it (Microsoft Forms' "Required to answer" star)? `written`: only what the page itself says, not
+   * a star its style sheet draws (a style to work out for every label, too slow for a whole scan).
    */
-  function isRequired(field) {
+  function isRequired(field, written = false) {
     const el = field.el;
     const members = field.members || [el];
     const box = isEditor(el) ? editorSource(el) || (el.localName === 'body' && frameAround(el)) : null;
-    if (box && isRequired({ el: box, kind: field.kind })) return true;
+    if (box && isRequired({ el: box, kind: field.kind }, written)) return true;
     if (members.some((m) => m.required || m.getAttribute('aria-required') === 'true')) return true;
     if (closestAcross(el, '[aria-required="true"], .input-validation.required')) return true;
     const caption = widgetLabel(el);
@@ -1104,9 +1105,10 @@
     // A group asked by a label or heading in the box around it, not a legend of its own (Pinpoint's <label
     // class="external-form__label"><span class="external-form__label--required">Have you been dismissed…</span>), in a
     // fieldset that is the whole section ("3. Questions"). Only what is shown: Breezy's hidden "A response is
-    // required" is the message it shows once the form is sent, not a mark.
+    // required" is the message it shows once the form is sent, not a mark. An upload too (Husco's "Please upload your CV *"
+    // over a button and its file box).
     const set = new Set(members);
-    if ((field.kind === 'radio' || field.kind === 'checkboxes') && !(group && foreignControls(group, set) === 0)) {
+    if (['radio', 'checkboxes', 'file'].includes(field.kind) && !(group && foreignControls(group, set) === 0)) {
       const start = members.length > 1 ? commonAncestor(members) : el.parentElement;
       for (let a = start, i = 0; a && i < 4 && foreignControls(a, set) === 0; a = a.parentElement, i++)
         for (const c of a.children)
@@ -1119,8 +1121,9 @@
         REQUIRED_TEXT.test(l.textContent || '') ||
         /^required$/i.test(l.getAttribute('title') || '') ||
         !!l.querySelector(REQUIRED_MARK) ||
-        STAR.test(drawn(l, '::before')) ||
-        [l, ...Array.from(l.children).slice(0, 3)].some((n) => STAR.test(drawn(n, '::after'))),
+        (!written &&
+          (STAR.test(drawn(l, '::before')) ||
+            [l, ...Array.from(l.children).slice(0, 3)].some((n) => STAR.test(drawn(n, '::after'))))),
     );
   }
 
@@ -2714,6 +2717,8 @@
       host: safeHostname(el),
       // A box that opens a calendar (aria-haspopup="dialog") takes a whole date.
       popup: popupOf(el),
+      // Marked required (Lever's "✱"): Woven by Toyota's "I have read this" is then a notice to acknowledge.
+      required: isRequired({ el, kind, members }, true),
       options: null,
       signals: s,
     };

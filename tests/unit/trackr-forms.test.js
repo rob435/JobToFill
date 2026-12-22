@@ -2031,7 +2031,7 @@ test('Where and when you would work: what you said of moving, never where you li
     ['Do you live within commuting distance of our New York office?', 'combobox', YN, 'No'],
     // Civic's text box, Harris Associates, Astranis, Point72.
     [
-      'This role is based in our Edinburgh studio, can you confirm you are happy with this and attending the studio regularly?',
+      'This role is based in our Manchester studio, can you confirm you are happy with this and attending the studio regularly?',
       'textarea',
       null,
       'Yes',
@@ -2059,7 +2059,15 @@ test('Where and when you would work: what you said of moving, never where you li
     ['What is your notice period?', 'combobox', ['ASAP', '1 week', '2 weeks', '1 month'], 'ASAP'], // Holiday Extras
     ['Have you received an offer for a summer 2028 internship?', 'combobox', YN, 'AI'], // IMC, nothing said of offers
   ]);
+  // PKF Smith Cooper's boxes (Teamtailor), Headlands' short names.
+  check([
+    ['Locations', 'checkboxes', ['Ashbourne', 'Birmingham', 'Derby - Headquarters', 'London'], 'London'],
+    ['Locations', 'checkboxes', ['Ashbourne', 'Birmingham', 'Derby - Headquarters'], 'AI'],
+  ]);
   const p = student();
+  p.job.locations = 'London, New York';
+  const mark = 'Location Preference - Please mark each location you are open to relocating to.';
+  assert.equal(answer(mark, 'checkboxes', ['Chicago', 'Amsterdam', 'NYC', 'London', 'Any/all'], {}, p), 'London; NYC');
   p.job.otherOffers = 'No';
   assert.equal(answer('Have you received an offer for a summer 2028 internship?', 'combobox', YN, {}, p), 'No');
   // The second box of Advantage Capital's salary range.
@@ -2111,6 +2119,9 @@ test('Studies: a scale of GPAs has no 2:1, New England is not England, and a deg
     ['Are you in your penultimate or final year of university?', 'checkbox', ['Yes'], 'Yes'],
     ['Are you on track to achieve an upper second class or first-class honors degree?', 'checkbox', ['Yes'], 'Yes'],
   ]);
+  const when = 'When are you graduating? Please list the full month and year (e.g. December 2027).';
+  assert.equal(answer('', 'text', null, { nearby: when }), 'June 2027');
+  assert.equal(answer('Expected graduation', 'text'), '06/2027');
   const p = student();
   p.education[0].gpa = '2:2';
   assert.notEqual(
@@ -2200,7 +2211,13 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
         'AI',
       ],
       ['Do you need extra time for the assessment?', 'radio', YN, 'left'],
-      ['LIST RELEVANT EXPERIENCE AND SKILLS', 'textarea', null, 'AI'], // Beltways
+      [
+        'LIST RELEVANT EXPERIENCE AND SKILLS', // Beltways
+        'textarea',
+        null,
+        'AI',
+        { placeholder: 'List relevant experiences and skills that match the job description.' },
+      ],
       [
         'Active Security Clearance(s)',
         'combobox',
@@ -2269,7 +2286,7 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   ];
   const background = (freeSchoolMeals, parentsDegree) => {
     Object.assign(p.eeo, { freeSchoolMeals, parentsDegree });
-    return answer('Socio-economic background', 'checkboxes', CFC, {}, p);
+    return answer('Socio-economic background', 'combobox', CFC, {}, p);
   };
   assert.equal(background('No', 'Yes'), CFC[2]);
   assert.equal(background('Yes', 'No'), CFC[3]);

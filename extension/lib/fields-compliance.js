@@ -253,7 +253,7 @@
     'compliance.regulatory': {
       label: 'Regulatory or disciplinary action',
       path: 'compliance.regulatory',
-      // Bridgewater's "If you answered "Yes" to either licensing question above, have you ever been disciplined…?"
+      // D.A. Davidson's "If you answered "Yes" to either licensing question above, have you ever been disciplined…?"
       // [Yes | No | N/A]: which of No and N/A hangs on licences your profile doesn't name.
       get: (p, ctx) =>
         /^if you (have )?(answered|said|selected) yes\b/.test(ctx.question || '') &&

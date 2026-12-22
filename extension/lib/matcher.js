@@ -3594,6 +3594,17 @@
     return [...new Set(v.items.map((item) => offered.get(key(item))).filter((i) => i != null))];
   }
 
+  // How a list of offices shortens a city: Headlands' "Chicago | Amsterdam | NYC | London".
+  const CITY_SHORT = { nyc: 'New York', sf: 'San Francisco', hk: 'Hong Kong', ldn: 'London', dc: 'Washington' };
+
+  /** A list of places with its short city names written out. */
+  function spelledCities(options) {
+    return options.map((o) => {
+      const city = CITY_SHORT[norm(o.text)];
+      return city ? Object.assign({}, o, { text: city }) : o;
+    });
+  }
+
   function matchAll(options, v) {
     if (!v) return [];
     if (v.skillList) return skillPicks(options, v);
@@ -3609,8 +3620,9 @@
         .split(/\s*[,;\n]\s*/)
         .filter(Boolean);
     const picks = [];
+    const offered = v.places ? spelledCities(options) : options;
     for (const item of items) {
-      const idx = matchOptionAs(options, typeof item === 'string' ? F().val(item) : item);
+      const idx = matchOptionAs(offered, typeof item === 'string' ? F().val(item) : item);
       if (idx >= 0 && !picks.includes(idx)) picks.push(idx);
       if (v.maxChoices && picks.length >= v.maxChoices) break;
     }
@@ -3802,8 +3814,9 @@
     if (v.skillList) return skillPicks(options, v)[0] ?? -1;
     // A list ("London, New York") answers a single choice with its first item that is offered.
     if (v.kind === 'list') {
+      const offered = v.places ? spelledCities(options) : options;
       for (const item of v.items) {
-        const idx = matchOption(options, F().val(item));
+        const idx = matchOption(offered, F().val(item));
         if (idx >= 0) return idx;
       }
       return -1;
@@ -4144,7 +4157,7 @@
     // reads best spelled out: "28 June 2027", which nobody takes for 6 February. Date pickers have a placeholder. So
     // does a short one's day when the page doesn't say how it writes dates (Personio's "Available from" on a .com):
     // "06/2027" can't be misread, "06/07/2027" can.
-    const question = U.cleanLabel(s.label || s.question || s.aria || '');
+    const question = U.cleanLabel(s.label || s.question || s.aria || s.nearby || '');
     // A placeholder that only repeats the question (Personio's "Available from") says nothing of the format.
     const saysFormat =
       DATE_PATTERN.test(hint) ||

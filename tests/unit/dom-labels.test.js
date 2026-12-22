@@ -187,6 +187,15 @@ test('Uploads: a legend about another document, and a drop zone’s own words, a
   );
 });
 
+test('Husco: the only CV upload, over a button and marked “*”, is required; the form wants the CV there', () => {
+  const upload = (mark) => `<div><div class="flex">To save you time when applying for this role, we will pre-fill your
+    application form with information from your CV. </div><div class="flex"><div class="cvBlock">Please upload your CV
+    <span class="asterisk">${mark}</span></div></div><div class="flex"><div><button>upload</button><input type="file"
+    accept=".pdf" class="d-none"></div></div></div>`;
+  assert.deepEqual(filled(upload('*')), [['file.resume', 'file.resume']]);
+  assert.deepEqual(filled(upload('')), [[null, 'none']], 'offered only to fill the form in, it stays empty');
+});
+
 test('Tally: a heading over “First Name” and “Last Name” boxes never puts a summary in the first', () => {
   const p = { personal: { firstName: 'Ada', lastName: 'Lovelace' }, summary: 'Mathematics student.' };
   const page = `<h3 id="h2">Tell us a bit more about yourself</h3><div><input type="text" aria-labelledby="h2"

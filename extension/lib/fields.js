@@ -68,6 +68,7 @@
     uploadAlso,
     AUTOFILL_UPLOAD,
     uploadApplies,
+    uploadLacksLetter,
     val,
     workCountries,
   } = P;
@@ -166,6 +167,7 @@
     degreeClassOf,
     AUTOFILL_UPLOAD,
     uploadApplies,
+    uploadLacksLetter,
     uploadAlso,
     gradeHeld,
     leftEmpty,

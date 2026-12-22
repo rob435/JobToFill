@@ -509,7 +509,7 @@
     ),
     // "Willing to work in London?", "Would you be willing to be based in our London office?", and "…onsite at our
     // Chicago office 5 days a week?" (job.onsite leaves offices somewhere in particular to this).
-    // Build A Rocket Boy's "This role is based in our Edinburgh studio, can you confirm you are happy with this and
+    // Civic's "This role is based in our Manchester studio, can you confirm you are happy with this and
     // attending the studio regularly?" in a text box, "Employees are required to work in the Chicago office a minimum of 4
     // days per week. Are you able to meet this requirement?", Astranis' "Are you comfortable with working onsite at our San
     // Francisco HQ 5 days a week?". Never with hours to commit to as well.
@@ -551,6 +551,8 @@
         test: (desc) => !hasYesNoOptions(desc),
       },
     ),
+    // Teamtailor's "Locations" [Ashbourne | Birmingham | Derby] boxes in the application: which of the offices.
+    R('job.locations', /^locations?$/, { kinds: ['checkboxes'] }),
     // Anthropic's "What is the address from which you plan on working? If you would need to relocate, please type
     // “relocating”." is an address, Reddit's "…tell us a bit more about your location or relocation plans" yours to tell.
     R('job.relocate', /relocat/, {
@@ -1068,7 +1070,7 @@
         not: /\b(consent|willing|agree|authori[sz]e|undergo|happy to|prepared to|able to (pass|provide)|background (check|screen)\w*|dbs check)\b/,
       },
     ),
-    // Citadel's "Are you aware of any convictions or charges that may surface during the background check?".
+    // Solomon Partners' "Are you aware of any convictions or charges that may surface during the background check?".
     R('compliance.criminal', /\baware of any (criminal )?(convictions?|charges)\b/, { kinds: CHOICE }),
     // "…any administrative or regulatory charges pending against you; been fined, or had a license revoked…", "Have you
     // ever been suspended or barred … by the Public Company Accounting Oversight Board?"
@@ -1267,7 +1269,8 @@
       'links.website',
       /web ?site|web ?page|personal (site|page|url|link|blog)|home ?page|\bblog\b|\burls?\b|\blinks?\b|online (profile|presence)|other (website|link|url|profile)/,
       {
-        not: /linked ?in|git ?hub|twitter|company|employer|referr|\blink (below|above|provided|here)\b|\bprivacy\b/,
+        // Woven by Toyota's "X URL" (Lever's "urls[X]") is the other's.
+        not: /linked ?in|git ?hub|twitter|^x$|\bx (url|link)\b|\burls x\b|company|employer|referr|\blink (below|above|provided|here)\b|\bprivacy\b/,
       },
     ),
 

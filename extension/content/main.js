@@ -1748,6 +1748,8 @@
           if (field.kind === 'file') {
             uploaded = true;
             attached.add(r.type);
+            if (JTF.decide.lacksLetter(field.desc, r, uploadTypes))
+              notes.push('An upload here asks for your CV and cover letter in one file: only your CV is in it.');
           } else {
             const placed = JTF.fill.currentValue(field) || v.text;
             placedValues.set(field.el, placed);

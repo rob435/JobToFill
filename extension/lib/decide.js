@@ -526,6 +526,14 @@
     return [r.type, ...also.filter(has)];
   }
 
+  /** Does your CV's upload ask for your letter in the same single file, on a form with no upload for one? */
+  function lacksLetter(desc, r, uploadTypes) {
+    if (r.type !== 'file.resume' || desc.kind !== 'file') return false;
+    const s = desc.signals || {};
+    const text = U.normalize([s.question, s.label, s.aria, s.nearby].filter(Boolean).join(' '));
+    return F().uploadLacksLetter(text, { multiple: !!desc.multiple, separate: uploadTypes });
+  }
+
   /** What a value looks like once in the field: the options it picks, or the text typed. */
   function shown(desc, v) {
     const p = picks(desc, v);
@@ -647,6 +655,7 @@
     beforeOf,
     conditionOn,
     carriedBy,
+    lacksLetter,
     page,
     contextOf,
     FOLLOW_UP,
