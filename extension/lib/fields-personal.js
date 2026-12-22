@@ -739,10 +739,12 @@
     'email.school': {
       label: 'University / school email',
       path: 'contact.schoolEmail',
-      get(p) {
-        const school = val(p.contact.schoolEmail);
-        if (school) return school;
-        return ACADEMIC_EMAIL.test(String(p.contact.email || '').trim()) ? val(p.contact.email) : null;
+      get(p, ctx) {
+        const own = String(p.contact.email || '').trim();
+        const school = String(p.contact.schoolEmail || '').trim() || (ACADEMIC_EMAIL.test(own) ? own : '');
+        // "College Email Address (must end in .edu)" (SMBC) takes no other.
+        const [, ending] = /\bmust end (?:in|with) (edu|ac uk)\b/.exec(U.normalize((ctx && ctx.question) || '')) || [];
+        return school && (!ending || U.normalize(school).endsWith(` ${ending}`)) ? val(school) : null;
       },
     },
     'email.confirm': {

@@ -1064,7 +1064,7 @@ test('Fill this page: an upload the page couldn’t take is tried once more, the
         {
           question: 'Résumé / CV',
           message: 'Upload failed. Please try again.',
-          why: 'the page couldn’t take the file: attach it yourself',
+          why: 'the page says “Upload failed. Please try again.”: attach it yourself',
         },
       ]);
     }
@@ -1096,6 +1096,34 @@ test('Fill this page: a CV the form asks for and the profile hasn’t got is sai
   } finally {
     await h.bg((profileId) => globalThis.JTF.store.setDoc(profileId, 'resume', globalThis.keptCv), id);
   }
+});
+
+test('Fill this page: with your CV in, another upload the form requires is still said to be empty', async () => {
+  // Five Rings, DRW, Aprio, AQR: "Please upload your most recent transcript.*", its box hidden behind "Attach", under
+  // "Everything the page asks for is in."
+  const page = await open('greenhouse-transcripts.html');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+  assert.equal(run.state, 'stopped', told(run));
+  assert.deepEqual(run.left, [
+    {
+      question: 'Please provide a recent transcript of your undergraduate studies.',
+      message: 'required',
+      why: 'your profile has no file for it: add one in Settings, or attach it here',
+    },
+  ]);
+  await page.close();
+});
+
+test('Fill this page: a number Workable turns down is said in its words, though its classes are only hashes', async () => {
+  const page = await open('workable.html?phone=bad');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  const phone = (run.left || []).find((x) => x.question === 'Phone');
+  assert.equal(phone && phone.message, 'The phone number is invalid.', told(run));
+  await nothingSent(page);
+  await page.close();
 });
 
 test('Fill this page: the AI’s answers, then a check of the page (a run of kind “fill”), and no step pressed', async () => {

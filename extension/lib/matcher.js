@@ -141,11 +141,11 @@
     return norm((told.length ? told : sentences).at(-1));
   }
 
-  // What to do with a list, not what it asks: "If yours is not listed, select other", "Select all that apply". Nor
-  // what follows from a No (Accenture's "If you do not agree with this requirement, we will be unable to progress your
-  // application.").
+  // What to do with a list, not what it asks: "If yours is not listed, select other", "Select all that apply", "Please
+  // select at least 3 up to a maximum of 3" (Oxford Economics). Nor what follows from a No (Accenture's "If you do not
+  // agree with this requirement, we will be unable to progress your application.").
   const INSTRUCTION =
-    /^(if|where)\b.*\b(not listed|not shown|not (in|on) (the|this) list|other|n ?a|not applicable)\b|^(please )?(select|choose|tick|pick|check) (all|one|any|only one|as many)\b|^(this|the) (field|question) is (optional|required)\b|^if you (do not|don t|cannot|can t|are unable to|choose not to) (agree|accept|confirm|meet|consent)\b.*\b(unable|not be able|cannot|can t|will not)\b/;
+    /^(if|where)\b.*\b(not listed|not shown|not (in|on) (the|this) list|other|n ?a|not applicable)\b|^(please )?(select|choose|tick|pick|check) (all|one|any|only one|as many)\b|^(please )?(select|choose|tick|pick|check) (at least|up to|a (maximum|minimum) of|no more than|exactly) (\d|two|three|four|five)( (options?|choices?|answers?))?( (and |up )*(to )?a maximum of (\d|three|four|five))?$|^(this|the) (field|question) is (optional|required)\b|^if you (do not|don t|cannot|can t|are unable to|choose not to) (agree|accept|confirm|meet|consent)\b.*\b(unable|not be able|cannot|can t|will not)\b/;
 
   // A line of a rich-text question that asks nothing: "Please note: You may be asked to prove any of your
   // qualifications…", "Important – eligibility requirement" (Lloyds on Workday).
@@ -489,7 +489,12 @@
       if (signUp.length && signUp.length <= 14) {
         const whole = form !== '__single__' && idxs.length <= 14 && !idxs.some((i) => mail(i) && !signUp.includes(i));
         left(whole ? idxs : signUp, 'optIn');
-      } else if (idxs.length === 1 && mail(idxs[0]) && LONE_WORK_EMAIL.test(norm(questionText(descs[idxs[0]]))))
+      } else if (
+        idxs.length === 1 &&
+        mail(idxs[0]) &&
+        // (Beltways' footer: "Join the ride" over one "Email address", its form named "Newsletter".)
+        (results[idxs[0]]?.type === 'optIn' || LONE_WORK_EMAIL.test(norm(questionText(descs[idxs[0]]))))
+      )
         left(idxs, 'optIn');
       const isPage = (i) => !!results[i] && results[i].type === 'page';
       const search = idxs.filter((i) => {
@@ -510,6 +515,7 @@
     }
   }
 
+  const READER = /\bplease upload your (cv|resume)$|^upload (a|your) (cv|resume) to create your profile automatically$/;
   const ABOUT_YOU_HEADING =
     /^(please )?((tell|give) us (a (little )?(bit )?(more )?|more |something )?about (yourself|you)|about you|your details|(personal|contact) (details|information))$/;
   const NAME_INSIDE = [
@@ -1790,11 +1796,11 @@
     });
 
     // Husco's one CV upload, "Upload CV and pre-fill your application form… Please upload your CV", marked required: the
-    // form wants it there.
+    // form wants it there. So does William Grant & Sons' "Upload a Resume to create your profile automatically *".
     if (!results.some((r) => r?.type === 'file.resume')) {
       const readers = descs
         .map((d, i) => (d.kind === 'file' && d.required && !results[i]?.type ? i : -1))
-        .filter((i) => i >= 0 && /\bplease upload your (cv|resume)$/.test(norm(questionText(descs[i]))));
+        .filter((i) => i >= 0 && READER.test(norm(questionText(descs[i]))));
       if (readers.length === 1)
         results[readers[0]] = {
           type: 'file.resume',

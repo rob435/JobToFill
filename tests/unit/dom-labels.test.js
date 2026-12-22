@@ -194,6 +194,11 @@ test('Husco: the only CV upload, over a button and marked “*”, is required; 
     accept=".pdf" class="d-none"></div></div></div>`;
   assert.deepEqual(filled(upload('*')), [['file.resume', 'file.resume']]);
   assert.deepEqual(filled(upload('')), [[null, 'none']], 'offered only to fill the form in, it stays empty');
+  // William Grant & Sons' first box, the same.
+  const reader = (mark) => `<label for="cv_file_upload">Upload a Resume to create your profile automatically
+    <span class="error">${mark}</span></label><input type="file" id="cv_file_upload">`;
+  assert.deepEqual(filled(reader('*')), [['file.resume', 'file.resume']]);
+  assert.deepEqual(filled(reader('')), [[null, 'none']]);
 });
 
 test('Tally: a heading over “First Name” and “Last Name” boxes never puts a summary in the first', () => {
@@ -230,4 +235,65 @@ test('Buttons, links and prompts beside a box are not its name', () => {
   const [list] = read(`<div><select name="job"><option value="">Job Applying For</option><option>2028 Summer Analyst -
     Restructuring</option><option>2027 Full Time Associate</option></select></div>`);
   assert.equal(list.q, 'Job Applying For');
+  assert.deepEqual(
+    list.desc.options.map((o) => !!o.disabled),
+    [true, false, false],
+    'its own name is no answer to it (Ensis Partners: once chosen, and outlined as the AI’s)',
+  );
+});
+
+test('A field goes by the words printed over it, not what it holds, its icon or its unit', () => {
+  // Pinpoint (Dains, Oxford Economics, OCU): react-select shows its choice before its input, under a <label> tied to
+  // nothing.
+  const pinpoint = (
+    shown,
+  ) => `<div id="address-country"><label class="external-form__label"><span>Country *</span></label>
+    <div class="react-select"><span class="a11yText"></span><div class="react-select__control"><div
+    class="react-select__value-container">${shown}<div class="react-select__input-container"><input id="app[country]"
+    role="combobox" aria-autocomplete="list" type="text" value=""></div></div><div class="react-select__indicators"></div>
+    </div></div></div><div><label for="a1">Address Line 1</label><input id="a1"></div>`;
+  const chosen = '<div class="react-select__single-value css-qc6sy-singleValue">United Kingdom</div>';
+  for (const shown of ['', chosen]) {
+    const [country] = read(pinpoint(shown));
+    assert.deepEqual([country.q, country.desc.required], ['Country', true]);
+  }
+  // Pinpoint's Menzies: "Date of Birth" over three lists that start "Day", "Month" and "Year".
+  const part = (name) => `<select name="dob(${name})"><option value="">${name}</option><option>1</option></select>`;
+  assert.deepEqual(
+    questions(`<div><label for="dob"><span>Date of Birth</span></label><div><div class="date-select">${part('Day')}
+      ${part('Month')} ${part('Year')}</div></div></div>`),
+    ['Date of Birth', 'Date of Birth', 'Date of Birth'],
+  );
+  // HubSpot (G-Research): the note between the question and its three boxes is no question.
+  const box = (id, name) =>
+    `<label id="${id}-l"><span>${name}</span><input id="${id}" aria-labelledby="${id}-l"></label>`;
+  assert.deepEqual(
+    questions(`<div><div id="g-l"><span>Expected Graduation Date (Select)</span><span>*</span></div><div>If exact date is
+      unknown, please select 1st of the relevant month</div><div role="group" aria-labelledby="g-l">${box('d', 'Day')}
+      <span>-</span>${box('m', 'Month')}<span>-</span>${box('y', 'Year')}</div></div>`),
+    Array(3).fill('Expected Graduation Date (Select)'),
+  );
+  // Breezy (VetsEZ): the currency beside a pay box.
+  assert.equal(
+    questions(`<div><h3><span>Desired Salary</span></h3><span>US Dollar ($)</span><input placeholder="Desired Salary"
+      name="cSalary"><select name=""><option value="hourly">Hourly</option><option>Yearly</option></select></div>`)[0],
+    'Desired Salary',
+  );
+  // Husco: a tick box drawn by an icon font, whose glyph is a word.
+  const [agree] =
+    read(`<div><input tabindex="0" aria-label="I agree" role="checkbox" type="checkbox"><div></div><i aria-hidden="true"
+    class="v-icon material-icons">check_box_outline_blank</i></div>`);
+  assert.deepEqual([agree.q, agree.options], ['I agree', ['I agree']]);
+});
+
+test('A lone “I Understand” is said by what is agreed to over it', () => {
+  const lever = (asks, option) => `<ul><li class="application-question"><div><div class="application-label"><div
+    class="text">${asks}<span class="required">✱</span></div></div><div class="application-field"><ul><li><label><input
+    type="checkbox" name="cards[1]" required><span>${option}</span></label></li></ul></div></div></li></ul>`;
+  const names = (html) => read(html).map((f) => [f.q, f.desc.asks]);
+  const belvedere = 'Your application will be reviewed for one position at a time.';
+  assert.deepEqual(names(lever(belvedere, 'I Understand')), [['I Understand', belvedere]]);
+  // One that says itself what it is keeps its own words.
+  const own = 'I agree to the processing of my personal data for this application';
+  assert.deepEqual(names(lever('Privacy', own)), [[own, undefined]]);
 });

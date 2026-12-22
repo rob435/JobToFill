@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- What is left for you on real applications, a box of each that a fill can't answer, and what a page writes that is no
+     error. In the order of the page: Corient's referee, SMBC's number-only Zip Code, Marshall Wace's Master's grade,
+     Nordic Semiconductor's address lookup, a start date after all it offers (Pinterest), Jump Trading's offers, Oxford Economics' teams,
+     Oppenheimer's choice behind two buttons, Fillout's transparent alerts (Volcore), "mmWave" as Word pasted it
+     (Cambridge Consultants), Thales' two boxes of which one is to be ticked, uploads that fail (?upload=fails: Volitility,
+     said by the box; tile: Brevan Howard's Phenom, said under its tiles; toast: Ashby, in a corner), a page that draws its
+     boxes again once it has the CV (?redraw: Phenom), and Beltways' newsletter in the footer. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply: Summer Analyst</title>
+<style>
+  body { font: 14px sans-serif; } form, footer { width: 640px; margin: 0 auto; } .row { margin: 14px 0; } label { display: block; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+  .btn { display: inline-block; border: 1px solid #999; padding: 6px 18px; } .btn.active { background: #ddd; }
+  .faint { opacity: 0; transform: scale(0.5); } .error-msg { color: #c00; }
+</style></head>
+<body>
+<h1>Summer Analyst</h1>
+<p><span class="TextRun">Has an interest in radio frequency or microwave/<span class="NormalTextRun SpellingErrorV2Themed SCXW28631274">mmWave</span> design</span></p>
+<form id="apply">
+<div class="row"><label for="fn">First Name <span>*</span></label><input id="fn" required></div>
+<div class="row"><label for="ln">Last Name <span>*</span></label><input id="ln" required></div>
+<div class="row"><label for="email">Email <span>*</span></label><input id="email" type="email" required></div>
+<div class="row"><label for="ph">Your phone number <span>*</span></label><input id="ph" type="tel" aria-describedby="ph-error" required><div class="fillout-error-validation-message faint" role="alert" id="ph-error"><div></div><span class="sr-only">Your phone number:</span></div></div>
+<div class="row"><label for="zip">Zip Code <span>*</span></label><input id="zip" type="number" required></div>
+<div class="row"><label for="address">Address <span>*</span></label><input id="address" name="address" autocomplete="off" aria-describedby="address-error" required><div id="address-error" class="error-msg" role="alert"></div></div>
+<div class="row"><label for="masters">What Masters degree qualification were you (or do you expect to be) awarded? <span>*</span></label><select id="masters" required><option value="">Select...</option><option>Distinction, equivalent to US 3.7-4.0 GPA</option><option>Merit, equivalent to US 3.0-3.7 GPA</option><option>Pass, equivalent to US 2.7-3 GPA</option></select></div>
+<div class="row"><label for="when">What is the earliest date you can start? <span>*</span></label><select id="when" required><option value="">Select...</option><option>1 April 2027</option><option>3 May 2027</option></select></div>
+<div class="row"><label for="offers">Do you have any other offers or deadlines we should be aware of? <span>*</span></label><select id="offers" required><option value="">Select...</option><option>Yes</option><option>No</option></select></div>
+<div class="row"><label for="offers2">If you said yes above, please tell us about your offers and deadlines.</label><textarea id="offers2"></textarea></div>
+<div class="row"><label for="teams"><span class="external-form__label--title external-form__label--required">Please select the top 3 teams that you would prefer to be placed with during the programme.</span><div><div><span>Please select at least 3 up to a maximum of 3</span></div></div></label><select id="teams" multiple required size="5"><option>Macro Forecasting &amp; Analysis (London)</option><option>Economic Impact (London)</option><option>Cities and Regions (London)</option><option>Industry (Oxford)</option></select></div>
+<div class="row radio-group future-consideration"><label class="l10n radio-label js-contact-preference-type">Would you like to be considered for other positions now or in the future at Oppenheimer &amp; Co. Inc.?</label><div class="radio-input"><div class="btn-group" data-toggle="buttons"><label class="btn btn-default"><input type="radio" name="future-consideration" autocomplete="off" value="true" class="sr-only" required="required"><span>Yes</span></label><label class="btn btn-default"><input type="radio" name="future-consideration" autocomplete="off" value="false" class="sr-only" required="required"><span>No</span></label></div></div></div>
+<div class="row form-group"><label for="selectone"><b>Please select one option: * </b></label></div>
+<div class="row checkbox"><label><input type="checkbox" aria-labelledby="fitScoreYes-label" id="fitScoreYes" required aria-required="true"><span class="checkmark">*</span><span id="fitScoreYes-label">I have read the Privacy Notice and I agree to the recruiter being assisted by an AI-enabled tool in the recruitment process.</span></label></div>
+<div class="row checkbox"><label><input type="checkbox" aria-labelledby="fitScoreNo-label" id="fitScoreNo" required aria-required="true"><span class="checkmark">*</span><span id="fitScoreNo-label"><p>I have read the Privacy Notice and I do not agree to the recruiter being assisted by an AI-enabled tool in the recruitment process.</p></span></label></div>
+<fieldset class="row"><legend>References</legend>
+<div class="row"><label for="reference_0_firstName">First Name <span>*</span></label><input id="reference_0_firstName" required></div>
+<div class="row"><label for="reference_0_email">Email <span>*</span></label><input id="reference_0_email" required></div></fieldset>
+<div class="row"><label for="cv">Resume <span>*</span></label><input id="cv" type="file" aria-describedby="cv-error" required><div id="cv-error" class="error-msg" role="alert"></div></div>
+<div id="tiles"></div>
+<button type="submit">Submit application</button>
+</form>
+<footer><div class="form-block_newsletter"><div class="label">join the ride</div><form name="wf-form-Newsletter" class="form_newsletter-2" aria-label="Newsletter"><input name="email" data-name="Email" placeholder="Email address" type="email" id="newsletter" required><input type="submit" value="Submit"></form></div></footer>
+<pre id="state"></pre>
+<script>
+  const q = new URLSearchParams(location.search);
+  const state = { uploads: 0, submits: 0 };
+  const show = () => (document.querySelector('#state').textContent = JSON.stringify(state));
+  const say = (id, words) => {
+    document.getElementById(`${id}-error`).textContent = words;
+    document.getElementById(id).setAttribute('aria-invalid', String(!!words));
+  };
+  // The lookup is down (a slow server, or one that is blocked): what was typed stays, the page wants a suggestion chosen.
+  document.querySelector('#address').addEventListener('input', () => setTimeout(() => say('address', 'Unable to fetch address suggestions. Please try again.'), 200));
+  document.querySelector('#cv').addEventListener('change', (e) => {
+    if (!e.target.files.length) return;
+    state.uploads++;
+    show();
+    if (q.get('upload') === 'tile') setTimeout(() => (document.querySelector('#tiles').innerHTML = '<div class="text-danger"><p>Unable to upload resume. Choose another.</p></div>'), 300);
+    if (q.get('upload') === 'toast') setTimeout(() => document.body.insertAdjacentHTML('beforeend', `<div class="_toasts_1bmj4_58"><h2>Error</h2><p class="_message_1bmj4_46">${e.target.files[0].name} failed to upload</p></div>`), 300);
+    if (q.has('redraw')) setTimeout(() => ['fn', 'ln', 'email'].forEach((id) => {
+      const old = document.getElementById(id);
+      const box = old.cloneNode();
+      for (const a of ['data-jtf-hl', 'style']) box.removeAttribute(a);
+      old.replaceWith(box);
+      setTimeout(() => (box.value = old.value), 500);
+    }), 300);
+    if (q.get('upload') === 'fails') setTimeout(() => ((e.target.value = ''), say('cv', 'Unable to upload resume. Choose another.')), 300);
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target.type === 'radio') for (const b of document.querySelectorAll('.btn')) b.classList.toggle('active', b.contains(e.target));
+  });
+  document.addEventListener('submit', (e) => (e.preventDefault(), state.submits++, show()));
+  show();
+</script>
+</body>
+</html>

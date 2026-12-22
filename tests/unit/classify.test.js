@@ -1565,6 +1565,16 @@ test('Accenture on Pinpoint: degree results, Degree or equivalent, a postgraduat
   assert.equal(pick(), 'Care Leaver');
   p.eeo.carer = 'Yes';
   assert.equal(pick(), 'Primary carer for a close relative ');
+  // Da Vinci: what is agreed to, not how to take it back.
+  const keep =
+    'I consent to Da Vinci retaining my personal data after the recruitment process has ended so that Da Vinci may ' +
+    'contact me about future job opportunities. I understand that I can withdraw my consent at any time.';
+  assert.match(util.cleanLabel(keep, 80), /^I consent to Da Vinci retaining my personal data/);
+  // Oxford Economics: what is chosen, not how many.
+  const teams =
+    'Please select the top 3 teams that you would prefer to be placed with during the programme. You will spend the ' +
+    'year with one of the teams. Please select at least 3 up to a maximum of 3';
+  assert.match(util.cleanLabel(teams, 80), /^Please select the top 3 teams/);
   // A label without a question is cut as before.
   assert.equal(util.cleanLabel('word '.repeat(80), 50), 'word '.repeat(10).trim() + '…');
 });

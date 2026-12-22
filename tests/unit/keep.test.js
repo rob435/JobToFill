@@ -18,6 +18,7 @@ function form(names) {
     now: 1000,
     put: [],
     left: [],
+    anew: [],
     place: '/apply',
     scans: 0,
     dirty: true,
@@ -56,6 +57,7 @@ function form(names) {
       e.field.value = e.v;
       return true;
     },
+    anew: (e) => page.anew.push(`${e.label}: ${e.field.value}`),
     left: (list) => page.left.push(...list.map((e) => `${e.label}: ${e.given}`)),
   });
   keeper.note(
@@ -103,6 +105,15 @@ test('a box the page empties for a third time is given up, once', async () => {
   assert.equal(keeper.lost(page.named('School email').el), 'emptied');
   page.named('School email').value = 'typed by hand';
   assert.equal(keeper.lost(page.named('School email').el), '');
+});
+
+test('a box the page draws again with its answer in it is still the fill’s, and that is told once', async () => {
+  const { page, keeper } = form(['Given Name', 'City']);
+  page.redraw('Given Name');
+  page.named('Given Name').value = 'in';
+  assert.equal(await keeper.restore(), 0);
+  assert.equal(await keeper.restore(), 0);
+  assert.deepEqual([page.anew, page.put], [['Given Name: in'], []]);
 });
 
 test('what the person emptied is theirs; the box they are in waits for them, and so does what they answer again', async () => {

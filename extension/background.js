@@ -1275,6 +1275,15 @@ function tickedText(n) {
   return `Ticked ${n === 1 ? 'an acknowledgement box' : `${n} acknowledgement boxes`} (privacy notice, terms): untick any you don’t agree to.`;
 }
 
+/** “Add to your profile: Notice period”, what a fill found nothing for, less what the AI has answered since; '' for none. */
+function toAdd(missing, run) {
+  const done = new Set(
+    ((run && run.items) || []).flatMap((it) => (it.filled && it.type ? fields.labelOf(it.type) : [])),
+  );
+  const list = missing.filter((label) => !done.has(label));
+  return list.length ? `Add to your profile: ${list.slice(0, 5).join(', ')}${list.length > 5 ? '…' : ''}` : '';
+}
+
 function summaryText(s) {
   if (s.error) return s.error;
   if (s.says) return s.says;
@@ -1286,8 +1295,8 @@ function summaryText(s) {
       ? `Filled ${s.filled} field${s.filled === 1 ? '' : 's'}.`
       : 'None of these questions is in your profile.',
   ];
-  if (s.missing.length)
-    lines.push(`Add to your profile: ${s.missing.slice(0, 5).join(', ')}${s.missing.length > 5 ? '…' : ''}`);
+  const add = toAdd(s.missing, s.ai);
+  if (add) lines.push(add);
   if (s.check && s.check.length) lines.push(checkText(s.check));
   if (s.consents) lines.push(consentText(s.consents));
   if (s.ticked) lines.push(tickedText(s.ticked));
@@ -3169,10 +3178,8 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note,
   if (failure) lines.push(failure.text);
   const ticked = (summary.ticked || 0) + (first.ticked || 0);
   if (ticked) lines.push(tickedText(ticked));
-  if (summary.missing.length)
-    lines.push(
-      `Add to your profile: ${summary.missing.slice(0, 5).join(', ')}${summary.missing.length > 5 ? '…' : ''}`,
-    );
+  const add = toAdd(summary.missing, run);
+  if (add) lines.push(add);
   if (run && run.status === 'running')
     lines.push(`The AI is still answering ${plural(run.asked, 'question')}: it says here when they’re in.`);
   else if (run && run.status === 'done' && run.filled)
@@ -3482,9 +3489,11 @@ function within(promise, ms, signal, fallback = []) {
 // Why a field is left for you, by what the page said about it (content/main.js problems).
 const LEFT_WHY = {
   typed: 'you typed this yourself: JobToFill leaves it as it is',
+  there: 'it was on the page already: JobToFill leaves it as it is',
   upload: 'an upload the page turned down',
   unsent: 'the page couldn’t take the file: attach it yourself',
   nofile: 'your profile has no file for it: add one in Settings, or attach it here',
+  attach: 'a file JobToFill hasn’t got: attach it yourself',
   secret: 'a password or card detail',
   consent: 'a declaration for you to confirm',
   kept: 'a question JobToFill leaves to you (Settings › Cover letters & AI › Questions the AI may also answer)',
@@ -3498,6 +3507,11 @@ const LEFT_WHY = {
   grade: 'grades are never converted from one system to another: write it as the form asks',
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',
+  digits: 'the box takes only a number, and your profile’s answer isn’t one: write it as the form asks',
+  nodegree: 'your profile has no degree or school at that level: leave it, or add yours in Settings',
+  referee: 'about somebody else, whose details your profile hasn’t got: type them in',
+  either: 'two boxes, one of them to tick: the choice is yours',
+  short: 'the form asks for more choices than it has: choose the rest yourself',
   emptied: 'JobToFill filled it, and the page keeps emptying it: type it in yourself',
   swept: 'the page emptied it when you chose or pressed something else: answer it again',
   folded: 'a folded section with questions the page requires: open it and press Fill again',
@@ -3507,6 +3521,14 @@ const LEFT_WHY = {
   apart: 'it asks for your cover letter in the same file, and only your CV is in it: put the two in one file yourself',
   choice: 'left for you, as the one for this job couldn’t be written: try again, or attach your own',
 };
+
+// What the page itself says of a box (content/main.js problems), rather than a word of ours for how it stands.
+const pageSays = (it) =>
+  /^(turned down|unfinished|emptied|folded|marked invalid|The box kept nothing of .*)$|\brequired\b|^please (fill|complete)\b/i.test(
+    it.message || '',
+  )
+    ? ''
+    : util.cleanLabel(it.message, 120);
 
 /** The field a problem is about, as a person reads it. */
 const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field', 80);
@@ -3554,6 +3576,9 @@ async function checkAndFix(
   const moved = async () => !!elsewhere && (await elsewhere());
   const nothing = (why) => ({ fixed, items: [], errors: [], left: [], waiting: [], unsure, ...why });
   let fixed = 0;
+  // Filled again or answered by this check, by field: what still stands in the end was not put right.
+  const tried = new Set();
+  const which = (it) => `${it.frameId}|${it.type || ''}|${it.question}`;
   let stands = null;
   for (let round = 0; round < CHECK_ROUNDS; round++) {
     if (run && run.controller.signal.aborted) break;
@@ -3579,6 +3604,7 @@ async function checkAndFix(
       if (run) reportRun(tabId, run, { stage: 'fixing', message: 'putting in what your profile answers…' });
       const r = await fill().catch(() => null);
       fixed += (r && r.filled) || 0;
+      if (r && r.filled) fills.forEach((it) => tried.add(which(it)));
       // Whether an upload went is only known a moment later (Pinpoint's "Upload failed. Please try again.").
       if (r && uploadedIn(r)) await sleep(UPLOAD_TAKES);
     }
@@ -3599,6 +3625,8 @@ async function checkAndFix(
       noteSkipped(out);
       noteUnsure(out);
       fixed += (out && out.filled) || 0;
+      const took = new Set(((out && out.items) || []).flatMap((x) => (x.filled ? x.id : [])));
+      toAi.forEach((it) => took.has(it.ai.id) && tried.add(which(it)));
       if (run) run.ai += (out && out.filled) || 0;
     }
   }
@@ -3619,11 +3647,24 @@ async function checkAndFix(
   const gone = frames.length > 0 &&
     !frames.some((f) => f.stands || f.error) && { said: frames.map((f) => f.said).find(Boolean) };
   const items = frames.flatMap((f) => (f.items || []).map((it) => ({ ...it, frameId: f.frameId })));
+  // Eurazeo's two uploads, attached again and turned down again, are left for you, not "put right".
+  fixed = Math.max(0, fixed - items.filter((it) => it.fix !== 'waiting' && tried.has(which(it))).length);
   const errors = [...new Set(frames.flatMap((f) => f.errors || []))];
   const said = (it) => reasons.get(keyOf(it.question || '')) || reasons.get(keyOf((it.ai && it.ai.question) || ''));
-  const uploads = items.some((it) => desks.DOCS.includes(it.type)) ? await uploadsLeft(tabId, profile.id) : null;
+  const uploads = items.some((it) => desks.DOCS.includes(it.type) || it.kind === 'file')
+    ? await uploadsLeft(tabId, profile.id)
+    : null;
+  // A file or an answer of yours the page turned down is said in its own words (“The phone number is invalid.”).
+  const byPage = (it) => {
+    const words = (it.fix === 'fill' || /^(rules|unsent|upload)$/.test(it.why)) && pageSays(it);
+    return (
+      words &&
+      `the page says “${words}”${desks.DOCS.includes(it.type) || it.kind === 'file' ? ': attach it yourself' : ''}`
+    );
+  };
   const leftOf = (it) => {
     const why = it.fix === 'ai' && !it.why && said(it);
+    const code = it.fix === 'fill' && uploads && uploads.none.includes(it.type) ? 'nofile' : it.why || it.fix;
     return {
       question: problemName(it),
       message: it.message,
@@ -3633,9 +3674,7 @@ async function checkAndFix(
           : `${LEFT_WHY.ai} (“${util.cleanLabel(why.reason, 80)}”)`
         : uploads && uploads.held.includes(it.type)
           ? uploads.why
-          : it.fix === 'fill' && uploads && uploads.none.includes(it.type)
-            ? LEFT_WHY.nofile
-            : LEFT_WHY[it.why] || LEFT_WHY[it.fix] || LEFT_WHY.unknown,
+          : byPage(it) || LEFT_WHY[code] || LEFT_WHY.unknown,
     };
   };
   // With no AI to ask, a question the AI would have answered is yours: not one "the AI couldn't answer".
@@ -3657,7 +3696,7 @@ async function uploadsLeft(tabId, profileId) {
   const { desk, letter, unsure } = tab ? await applicationHere(tabId, tab, profileId) : {};
   const held = unsure ? desks.doubted(unsure) : desks.holds(desk, letter);
   const info = await store.docInfo(profileId);
-  const none = desks.DOCS.filter((type) => /^file\./.test(type) && !info[type.slice(5)]);
+  const none = Object.keys(fields.DEFS).filter((type) => fields.DEFS[type].file && !info[fields.DEFS[type].file]);
   return { held, none, why: desks.working(desk) ? LEFT_WHY.coming : LEFT_WHY.choice };
 }
 

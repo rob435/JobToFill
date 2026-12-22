@@ -25,7 +25,7 @@ test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chose
   const original = await h.profile();
   // A British maths student at UCL, graduating in June 2027, who speaks French fluently.
   await h.setProfile({
-    personal: { nationality: 'British' },
+    personal: { nationality: 'British', pronouns: 'she/her' },
     contact: { phoneCountryCode: '+44', phone: '7700 900123', schoolEmail: 'ada.lovelace.24@ucl.ac.uk' },
     address: { line1: '1 Gower St', city: 'London', state: '', postalCode: 'WC1E 6BT', country: 'United Kingdom' },
     job: { referralSource: 'LinkedIn', otherOffers: 'No' },
@@ -71,6 +71,11 @@ test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chose
     assert.equal(s.ft_employment_start_year, '2027');
     assert.equal(s.languages_spoken, 'French');
     assert.equal(s.resume, 'ada_cv.pdf');
+    // Drawn tick boxes: once "self-describe, please specify:" was ticked, with your pronouns typed beside it.
+    assert.deepEqual(await page.$$eval('.pronouns-option.checked', (l) => l.map((el) => el.dataset.pronouns)), [
+      'she/her/hers',
+    ]);
+    assert.equal(s.pronouns, '');
     // Every dropdown closed again.
     assert.equal(await page.$$eval('.standard-dropdown.open', (l) => l.length), 0);
     await page.close();

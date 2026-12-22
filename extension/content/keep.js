@@ -35,6 +35,7 @@
    * - `place()` the page's address, `now()` its clock, `moved()` whether its form has changed since that was last asked;
    * - `busy()` a fill is under way; `turn(fn)` runs it when none is; `quiet()` waits for the page to stop changing;
    * - `put(entry)` writes the answer again, true when it is in; `rest()` the boxes are not watched any more;
+   * - `anew(entry)` its box, drawn again by the page, holds something;
    * - `left(entries)` those given up, each with why (`given`): 'emptied' (again and again), 'swept', or 'lost' (it was
    *   emptied, and couldn't be put back).
    */
@@ -89,7 +90,7 @@
       }
       const form = (stay.size + hits.size) * 2 > entries.size;
       for (const e of away) if (drop || there(e) || (form && hits.has(e))) forget(e);
-      if (form) for (const [e, field] of hits) entries.set(field.el, Object.assign(e, { field }));
+      if (form) for (const [e, field] of hits) entries.set(field.el, Object.assign(e, { field, anew: true }));
       else for (const e of all()) if (there(e) && !page.holds(e.field)) forget(e);
     }
 
@@ -106,8 +107,10 @@
       }
       return all().filter((e) => {
         if (!there(e)) return false;
-        if (page.holds(e.field)) Object.assign(e, { seen: now, place, gone: 0 });
-        else e.gone = e.gone || now;
+        if (page.holds(e.field)) {
+          if (e.anew) page.anew(e);
+          Object.assign(e, { seen: now, place, gone: 0, anew: false });
+        } else e.gone = e.gone || now;
         return !!e.gone && !e.given;
       });
     }

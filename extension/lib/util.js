@@ -109,14 +109,21 @@
     const sentences = s.split(
       /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)\s+(?=["“'(]?[A-Z])/,
     );
-    // "Please note…" asks nothing.
-    const please = (t) => /^please\b(?! (note|be aware|bear in mind|remember)\b)/i.test(t);
+    // "Please note…" asks nothing, nor does "Please select at least 3 up to a maximum of 3" (Oxford Economics).
+    const please = (t) =>
+      /^please\b(?! (note|be aware|bear in mind|remember|(select|choose|tick|pick) (at least|up to|a (min|max)imum))\b)/i.test(
+        t,
+      );
     // Nor is what you are asked to agree to lost: "…or calling on 0345… I have read and understood".
     const ack = (t) => /^I (have )?(read|reviewed|understood|understand|confirm|agree|accept|acknowledge)\b/.test(t);
     const end = sentences[sentences.length - 1];
+    // What you'd consent to comes first, how to take it back last (Da Vinci's "I consent to Da Vinci retaining my personal
+    // data… I understand that I can withdraw my consent at any time.").
+    const agrees = /^I (hereby )?(consent|agree|give|authori[sz]e|allow)\b/.test(s);
     const ask =
-      (ack(end) && end) ||
+      (ack(end) && !agrees && end) ||
       sentences.filter((t) => /\?$/.test(t)).pop() ||
+      (agrees && sentences[0]) ||
       sentences.filter(ack).pop() ||
       sentences.filter(please).pop();
     // A long ask is kept too, with less of what leads to it, or none.

@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- JazzHR's application (Waterfall Asset Management, applytojob.com), its Resume row word for word: the upload is folded
+     away until "Attach resume" or "Paste resume" is pressed, and nothing else on the page says a file is in it. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Summer Analyst (Undergraduate) - Waterfall Asset Management - Career Page</title>
+<style>body { font: 14px sans-serif; } form { width: 600px; margin: 0 auto; } .form-group { margin: 12px 0; } .none { display: none; }</style></head>
+<body>
+<form id="resumator-application-form" enctype="multipart/form-data">
+<div class="form-group"><label for="resumator-firstname-value" class="control-label">First Name<i class="asterisk">*</i></label><input type="text" id="resumator-firstname-value" name="resumator-firstname-value" maxlength="35" class="form-control"></div>
+<div class="form-group"><label for="resumator-lastname-value" class="control-label">Last Name<i class="asterisk">*</i></label><input type="text" id="resumator-lastname-value" name="resumator-lastname-value" maxlength="35" class="form-control"></div>
+<div class="form-group"><label for="resumator-email-value" class="control-label">Email Address<i class="asterisk">*</i></label><input type="email" id="resumator-email-value" name="resumator-email-value" class="form-control"></div>
+<div id="resumator-resume" class="form-group"> <label id="resumator-resume-label" for="resumator-resume-value" class="control-label">Resume<i class="asterisk">*</i></label> <div id="resumator-two-stage-resume-toggle" class="form-group none"> <i>We've received your resume. Click <a href="#" id="resumator-two-stage-change-resume">here</a> to update it.</i> </div> <div id="resumator-resume-options" class="resumator-resume-text"> <a id="resumator-choose-upload" class="resumator-resume-action" href="#">Attach resume</a> or <a id="resumator-choose-paste" class="resumator-resume-action" href="#">Paste resume</a> </div> <div id="resumator-resume-upload-wrapper" class="none"> <div class="resumator-resume-text"> Attach resume as .pdf, .doc, .docx, .odt, .txt, or .rtf (limit 5MB) or <a id="resumator-resume-switch-paste" class="resumator-resume-action" href="#">Paste resume</a> </div> <div class="resumator-input" id="resumator-resume-field"> <input type="hidden" name="MAX_FILE_SIZE" value="10585760"><input type="file" class="" id="resumator-resume-value" name="resumator-resume-value"> </div> </div> <div id="resumator-resume-paste-wrapper" class="resumator-resume-text none"> <div class="resumator-resume-text"> <p> Paste your resume here or <a id="resumator-resume-switch-upload" class="resumator-resume-action" href="#">Attach resume file</a> </p> </div> <div class="resumator-input" id="resumator-resumetext-field"> <textarea name="resumator-resumetext-value" id="resumator-resumetext-value" class="form-control resumator-field" rows="5"></textarea> </div> </div> </div>
+<button type="submit" id="resumator-submit-resume">Submit Application</button>
+</form>
+<pre id="state">{"submits":0}</pre>
+<script>
+  const $ = (id) => document.querySelector(`#resumator-${id}`);
+  const show = (way) => {
+    $('resume-options').style.display = 'none';
+    $('resume-upload-wrapper').classList.toggle('none', way !== 'upload');
+    $('resume-paste-wrapper').classList.toggle('none', way !== 'paste');
+  };
+  for (const [id, way] of [['choose-upload', 'upload'], ['resume-switch-upload', 'upload'], ['choose-paste', 'paste'], ['resume-switch-paste', 'paste']])
+    $(id).addEventListener('click', (e) => (e.preventDefault(), show(way)));
+  document.querySelector('form').addEventListener('submit', (e) => (e.preventDefault(), (document.querySelector('#state').textContent = '{"submits":1}')));
+</script>
+</body>
+</html>

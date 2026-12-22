@@ -254,6 +254,34 @@ $(document).on('input', '#phone-number', updatePhone);
 $('input[name="student"]').on('change', () =>
   $('.student-fields').toggleClass('active', $('#student-true').is(':checked')),
 );
+// The pronoun boxes, as the site's own apply_form.js has them: a click on a box or its words ticks its row, "self-describe"
+// goes to the text box, typing there ticks it, and the ones ticked are written into that box when the form is sent.
+{
+  const own = $('#pronouns-options-list').children().last();
+  let left = false;
+  $(document).click((e) => {
+    if ($(e.target).hasClass('pronouns-clickable')) {
+      const row = $(e.target).parent();
+      if ($(e.target).hasClass('self-describe')) {
+        $('.pronouns-input').val('');
+        own.data('pronouns', '');
+        if (row.hasClass('checked')) row.toggleClass('checked');
+        else if (!left) {
+          row.toggleClass('checked');
+          $('.pronouns-input').focus();
+        }
+      } else row.toggleClass('checked');
+    }
+    left = false;
+  });
+  $('.pronouns-input').focus(() => own.addClass('checked'));
+  $('.pronouns-input').blur(() => {
+    if (own.data('pronouns').trim().length) return;
+    own.removeClass('checked');
+    left = true;
+  });
+  $('.pronouns-input').on('input', () => own.data('pronouns', $('.pronouns-input').val()));
+}
 // The boxes that appear on demand.
 function conditional(trigger, field, container, isActive) {
   const update = () => {
