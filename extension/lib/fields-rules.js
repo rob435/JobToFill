@@ -64,7 +64,7 @@
   const CONSENT =
     /acknowledg|^privacy$|\bpersonal data disclosure\b|\binterview (code of conduct|conduct policy)\b|^(\w+ ){0,3}code of conduct$|\bconfirm (that )?all of the above information\b|\bconfirm (that )?(all )?(of )?(the )?(above )?(information|details)\b.{0,80}\b(is|are) (true|correct|accurate)\b|\bconfirm (that )?your name is your legal name\b|\bwe (will only|are only able to|can only) consider (you|your application) for one\b|\bi am aware\b|\bi (have )?(personally )?(reviewed|completed) this application\b|\bi chose this role\b|\bconfirm receipt of\b|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
   const OPT_IN =
-    /marketing|newsletter|promotion|\b(mailing|e ?mail) lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contacting me (about|regarding) (?!(this|my|the) (application|role|job))|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\bupdate messages\b|\bfurther communications?\b|\b(tracking pixels|tracked through)\b|\bconsidered for an? (opportunity|role|position) in (another|a different)\b|\bassisted by (an? )?ai\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (candidate |personal |applicant )?(data|information|details) with\b/;
+    /marketing|newsletter|promotion|\b(mailing|e ?mail) lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contacting me (about|regarding) (?!(this|my|the) (application|role|job))|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\bupdate messages\b|\bfurther communications?\b|\b(tracking pixels|tracked through)\b|\bconsidered for an? (opportunity|role|position) in (another|a different)\b|\bassisted by (an? )?ai\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (candidate |personal |applicant )?(data|information|details) with\b|\b(agree|consent|permission|happy|allow)\b.{0,30}\bto contact (you|me)\b/;
 
   const NEGATED = /\b(not|don t|do not|does not|decline|disagree|refuse|withdraw|object)\b/;
 
@@ -385,7 +385,11 @@
         test: (desc, hit) =>
           !/(^|\b(sponsor\w*|capacity|basis|available|offered|provided|possible) )(do|are) you (currently )?(have|hold|legally|lawfully)? ?(the )?(legal |permanent |full )?(right to work|authori[sz]ed|eligible|permitted|entitled)\b/.test(
             hit,
-          ) && !P.MUST_HAVE_RIGHT.test(hit),
+          ) &&
+          !P.MUST_HAVE_RIGHT.test(hit) &&
+          // Plural's "Do you have the legal right to complete a paid internship in the US without needing employer
+          // sponsorship of a visa?" over "(We are unfortunately unable to offer visa sponsorship…)" asks for the right.
+          !P.WITHOUT_SPONSOR.test(U.normalize(JTF.matcher.questionText(desc))),
       },
     ),
     R(
@@ -396,7 +400,7 @@
       // "Will you in the future require authorization to work in the US?" asks whether you need sponsoring; "Will you
       // rely on a UK Graduate Route visa for your right to work…?" whether you hold a visa.
       {
-        not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b|\bfile an? (\w+ )?petition\b|\b(which|what) countries\b.{0,30}\b(right|authori[sz]ed|eligible|entitled|permitted) to work\b/,
+        not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b|\bdescribe (the |your )right to work\b|\bfile an? (\w+ )?petition\b|\b(which|what) countries\b.{0,30}\b(right|authori[sz]ed|eligible|entitled|permitted) to work\b/,
         test: (desc, hit) =>
           desc.kind !== 'checkbox' ||
           !/\b(accept|agree to|have read)\b.*\b(terms|polic(y|ies)|notice|conditions)\b/.test(hit),
@@ -428,7 +432,8 @@
     ),
     R(
       'job.rightType',
-      /\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b/,
+      // Mountain Warehouse's "Please describe the Right to Work you hold to work in this country."
+      /\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b|\bdescribe (the |your )right to work\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
       },
@@ -725,7 +730,7 @@
         // date for this position is August 2027" is an acknowledgement, William Blair's "If yes, please provide full details
         // including function held, firm name, start date and end date." about a job someone else held.
         not: new RegExp(
-          `${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}|^(please )?confirm (that )?you understand\\b|\\bstart date and end date\\b|\\bfull ?time work at this time\\b`,
+          `${INTERVIEW_SLOTS.source}|${NON_JOB_DATE.source}|^(please )?confirm (that )?you understand\\b|\\bavailability and or preference for\\b|\\bstart date and end date\\b|\\bfull ?time work at this time\\b`,
         ),
         // Binary Yes/No questions only match when availableAnswer() can actually evaluate a concrete start date
         // (excluding modal full-time conversion questions like Shopify #13).
@@ -955,6 +960,9 @@
           ),
         ),
     }),
+    // Markel's required "Permission" [Yes, I give permission | No, I do not give permission], under a notice that covers
+    // "similar opportunities" and "trusted recruitment partners": what for is yours to read.
+    R('optIn', /^permission$/, { kinds: CHOICE }),
     // Bare retail/Shopify/checkout marketing & wallet opt-ins without the word "agree" ("Email me with news and
     // offers", "Text me with news and offers", "Save my info for faster checkout", "Remember me", "Newsletter",
     // Mailchimp's inverted "I don't want to receive emails about...").
@@ -1854,7 +1862,7 @@
     // "Do you hold British citizenship?", "Do you have a UK passport?" (never a list of sanctioned countries).
     R(
       'citizen',
-      /^(do|does) you (currently )?(hold|have|possess)( a| an)?( valid| current)? (\w+ ){0,2}(citizenship|nationality|passport)\b/,
+      /^(do|does) you (currently )?(hold|have|possess)( a| an)?( valid| current)? (\w+ ){0,3}(citizenship|nationality|passport)\b/,
       {
         kinds: ['select', 'radio', 'combo', 'combobox'],
         not: /\b(dual|other|another|any other|former|previous|second)\b|\b(any|one) of the following\b|\bcuba\b|\biran\b|\bnorth korea\b|\bsyria\b|\bcrimea\b|\bsanction/,

@@ -194,6 +194,10 @@
     const span = (text) => JTF.matcher.optionSpan(text);
     let m =
       q.match(/\bbetween (.+?) and (.+)$/) ||
+      // StepStone's "…open to any undergraduate students graduating from December 2026 through June 2027."
+      q.match(
+        /\bgraduating (?:from |in )?((?:[a-z]+ )?(?:19|20)\d{2}) (?:through|to|until|till) ((?:[a-z]+ )?(?:19|20)\d{2})$/,
+      ) ||
       q.match(/\beither (.+?) or (.+)$/) ||
       q.match(/\bgraduat\w* (?:in )?(.+?(?:19|20)\d{2}) or (.+?(?:19|20)\d{2})$/);
     let range = null;

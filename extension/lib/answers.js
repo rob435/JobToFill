@@ -66,10 +66,10 @@
   // Sent only when the candidate's answer guidance has something to say (or they let the AI answer these kinds): legal
   // and regulatory history, health.
   const LEGAL =
-    /\b(convict\w*|criminal|offen[cs]es?|felon\w*|misdemeanou?rs?|arrest\w*|caution\w*|plead\w*|pled|nolo|bankrupt\w*|insolven\w*|judge?ments?|liens?|bond(ing)? company|disciplinary|disciplined|sanction\w*|suspend\w*|revok\w*|regulat(or|ory) (authority|body|action)|finra|form u ?4|registered representative|securities licen[cs]es?|lie detector|polygraph|drug (test|screen)\w*|background (check|screen)\w*|credit (check|history)|debarred|dismissed|discharged from|(discharged )?(or )?asked to resign|export control\w*|itar)\b/;
+    /\b(convict\w*|criminal|offen[cs]es?|felon\w*|misdemeanou?rs?|arrest\w*|caution\w*|plead\w*|pled|nolo|bankrupt\w*|insolven\w*|judge?ments?|liens?|bond(ing)? company|disciplinary|disciplined|sanction\w*|suspend\w*|revok\w*|regulat(or|ory) (authority|body|action)|finra|form u ?4|registered representative|securities licen[cs]es?|lie detector|polygraph|drug (test|screen)\w*|background (check|screen)\w*|credit (check|history)|debarred|dismissed|discharged from|(discharged )?(or )?asked to resign|export (control\w*|(administration )?regulations?|administration controlled)|itar)\b/;
   // Security vetting: where you've lived, other citizenships. Inferring these from a CV is a guess.
   const VETTING =
-    /\b(continuous(ly)? (uk |us )?(resident|residency|residence)|resident in (the )?[a-z ]+ for (the )?(last|past)|lived (outside|abroad)|outside (of )?the (uk|us|united kingdom|united states) (for|in the past)|consecutive days outside|(other|another|dual|second|previous|former) (citizenships?|nationalit(y|ies))|held citizenship|citizenship (of|for) any other)\b/;
+    /\b(continuous(ly)? (uk |us )?(resident|residency|residence)|resident in (the )?[a-z ]+ for (the )?(last|past)|lived (outside|abroad)|outside (of )?the (uk|us|united kingdom|united states) (for|in the past)|lived continuously|consecutive (days|months) outside|(any |a )?country (besides|other than)|held an? non (uk|british|us|eu) (passport|citizenship)|(other|another|dual|second|previous|former) (citizenships?|nationalit(y|ies))|held citizenship|citizenship (of|for) any other)\b/;
   // Legal matters too when the candidate lets the AI answer them, though sent as before without that (and skipped
   // there unless the material settles them): government officials and politically exposed persons, relatives in
   // government or at the employer, clearance and vetting.

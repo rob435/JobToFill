@@ -1354,6 +1354,9 @@
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
     if (type === 'edu.testScores') return true;
     if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;
+    // Cambridge Consultants' "Would you be willing to obtain security clearance and support some of our defence & security
+    // projects?": being able to get one says nothing of wanting that work.
+    if (type === 'job.clearanceEligible' && P.DEFENCE_WORK.test(q)) return true;
     // Northern Ireland's community background is yours to give, wherever you are applying.
     if (type === 'eeo.community') return true;
     // Never substitute the primary email or guess facts and preferences the applicant hasn't given.
@@ -1537,7 +1540,7 @@
           }
           const typical = key === 'endDate' ? 6 : 9;
           const raw = key === 'endDate' ? endAfterStart(e) : e[key];
-          const win = windowAnswer(raw, ctx.question, typical);
+          const win = windowAnswer(raw, ctx.whole || ctx.question, typical);
           if (win) return win;
           // Never offer a raw date against a binary Yes/No question when no graduation date window was asked.
           if (

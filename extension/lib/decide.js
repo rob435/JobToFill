@@ -167,6 +167,8 @@
         kind: desc.kind,
         answer: r.answer,
         question: r.focus || U.normalize(M().questionText(desc)),
+        // All of it, past the length shown: StepStone's criteria end "…graduating from December 2026 through June 2027".
+        whole: r.focus || U.normalize(M().wholeQuestion(desc)),
         // As written, for what normalising loses ("AAB or A*AA").
         asked: M().questionText(desc),
         help: U.normalize(M().helpText(desc)),
@@ -275,6 +277,11 @@
     // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.
     if (r.mirrorOf != null && opts.mirrored !== undefined && r.type === 'account.passwordConfirm' && !opts.mirrored)
       return { action: 'skip' };
+    // "If yes, please specify your citizenship": plain once the list before it says Yes.
+    if (r.ifYes) {
+      if (!/^yes\b/.test(U.normalize(opts.followed))) return { action: 'skip' };
+      ctx.question = ctx.question.replace(FOLLOW_UP, '').trim();
+    }
     // "Please specify" after a list is for the answer the list didn't have: only once "Other" is its choice. "…or
     // write N/A if you selected another answer" (r.type 'na') is N/A until then, and yours to write after.
     if (r.type === 'na' && r.ifNo && U.normalize(opts.followed) !== 'no') return { action: 'skip' };

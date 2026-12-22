@@ -221,6 +221,21 @@
     return { question: all[at], help: all.filter((t, i) => i !== at).join(' ') };
   }
 
+  /**
+   * The Yes/No question a field's note puts when its label puts none ("Employment eligibility status", then "Will you
+   * require the firm's sponsorship to obtain, maintain, or extend your employment authorization…?"), else ''.
+   */
+  function asksInNote(label, note) {
+    const own = String(label || '').trim();
+    if (/\?/.test(own) || lineAsks(own) || ACK_LINE.test(norm(own))) return '';
+    return (
+      String(note || '')
+        .split(SENTENCE_END)
+        .map((t) => t.trim())
+        .find((t) => /\?["'”’)\]]*$/.test(t) && YES_NO_QUESTION.test(norm(t))) || ''
+    );
+  }
+
   // Thackray Williams' "4. What is your name (first and last name)", "Q12: Do you…": the number says nothing. Never the
   // number of an entry ("2. Employer").
   const QUESTION_NUMBER =
@@ -484,6 +499,14 @@
     }
   }
 
+  const ABOUT_YOU_HEADING =
+    /^(please )?((tell|give) us (a (little )?(bit )?(more )?|more |something )?about (yourself|you)|about you|your details|(personal|contact) (details|information))$/;
+  const NAME_INSIDE = [
+    [/^(your )?(first|given) name$|^forename$/, 'name.first'],
+    [/^(your )?(last|family) name$|^surname$/, 'name.last'],
+    [/^(your )?(full )?name$/, 'name.full'],
+  ];
+
   /** Classify one control. Returns { type, part, score, source } or null. */
   function classify(desc) {
     const s = desc.signals || {};
@@ -531,6 +554,13 @@
     )
       return { type: 'referee', part: null, score: 1, source: 'section' };
     if (ac && !specificContact) return refine(ac, desc);
+
+    // Tally names the first box after a heading by that heading: "Tell us a bit more about yourself" over boxes that say
+    // "First Name", "Last Name", "Email" inside. In a box of one line, what it says inside is what goes in it.
+    if (desc.kind === 'text' && ABOUT_YOU_HEADING.test(said)) {
+      const inside = NAME_INSIDE.find(([re]) => re.test(norm(desc.placeholderRaw || s.placeholder || '')));
+      if (inside) return { type: inside[1], part: null, score: 1, source: 'rule' };
+    }
 
     const signals = signalTexts(desc);
     // "Citizen or permanent resident of Cuba, Iran, North Korea, or Syria" among the options: a sanctions question,
@@ -586,7 +616,7 @@
     if (
       (yesNoOptions(desc) || !(desc.options || []).length) &&
       LIST_KINDS.includes(desc.kind) &&
-      /\b(citizen|national)\b/i.test(asked)
+      /\b(citizen(ship)?|national)\b/i.test(asked)
     ) {
       const last = norm(U.cleanLabel(asked, 2000).split(SENTENCE_END).at(-1));
       // General Matter's "Clearance Eligibility: … To help us assess your clearance eligibility, are you a US citizen?" and
@@ -596,7 +626,12 @@
         last.match(
           /\b(?:are you|(?:confirm|state) (?:that |if |whether )?you are) (?:currently |presently )?an? ((?:\w+ ){0,3}\w+) (citizen|national)$/,
         );
-      if (direct && JTF.geo.findCountry(direct[1]))
+      // Hypersonica's "…Do you currently hold EU or Nato Citizenship?".
+      const held = last.match(/^do you (?:currently )?(?:hold|have|possess) (?:an? )?((?:\w+ ){1,3})citizenship$/);
+      if (
+        (direct && JTF.geo.findCountry(direct[1])) ||
+        (held && (JTF.geo.findCountry(held[1].trim()) || /^((eu|eea|nato|or) )+$/.test(held[1])))
+      )
         return { type: 'citizen', part: null, score: 1, source: 'rule', focus: last };
     }
     for (const rule of F().RULES) {
@@ -1000,13 +1035,16 @@
    */
   function questionText(desc) {
     const s = desc.signals || {};
-    const q = U.cleanLabel(s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '').replace(
-      QUESTION_NUMBER,
-      '',
-    );
+    const q = U.cleanLabel(wholeQuestion(desc)).replace(QUESTION_NUMBER, '');
     if (s.section && (SCHOOL_SECTION.test(norm(s.section)) || A_LEVELS.test(s.section)) && !F().eduLevelOf(norm(q)))
       return U.cleanLabel(`${s.section}: ${q}`);
     return q;
+  }
+
+  /** …with nothing cut from a long one. */
+  function wholeQuestion(desc) {
+    const s = desc.signals || {};
+    return s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '';
   }
 
   /**
@@ -1565,6 +1603,9 @@
     return scopes;
   }
 
+  const NAMELESS_UPLOAD = /^$|^(untitled )?(file )?(upload|attachment)( (field|file))?$/;
+  const WORK_PERMIT = /^do you (currently )?(have|hold) an? (valid |current )?(\w+ )?work permit$/;
+
   /**
    * Classify every control on a page, then use document order to decide which
    * education / work-history entry each box belongs to: a repeated type
@@ -1716,6 +1757,20 @@
       if (!r || r.type !== 'exp.title' || norm(questionText(descs[i])) !== 'title') return;
       const next = results.slice(i + 1, i + 4).find((x) => x && x.type);
       if (next && /^name\.(first|last|full|middle)$/.test(next.type)) Object.assign(r, { type: 'name.prefix' });
+    });
+
+    // DRW's "Do you have a current UK work permit?" right after "Are you legally permitted to work in the UK?": the permit
+    // itself, which a citizen has no need of. On its own it asks for your right to work.
+    results.forEach((r, i) => {
+      if (r?.type !== 'job.authorized' || !WORK_PERMIT.test(norm(questionText(descs[i])))) return;
+      if (results.slice(Math.max(0, i - 3), i).some((x) => x?.type === 'job.authorized')) r.type = 'job.visa';
+    });
+
+    // Da Vinci's "If yes, please specify your citizenship (leave blank if not applicable)." after "Do you require visa
+    // sponsorship…?": your nationality once that is a Yes.
+    results.forEach((r, i) => {
+      if (r?.type !== 'nationality' || !LIST_KINDS.includes(descs[i - 1]?.kind) || !results[i - 1]?.type) return;
+      if (/^if (yes|so)\b/.test(norm(questionText(descs[i])))) Object.assign(r, { follows: i - 1, ifYes: true });
     });
 
     // "If yes, please give details" right after a conflict-of-interest question: that question's details box.
@@ -1889,6 +1944,25 @@
           source: 'follow-up',
           sectionScope: scopes[i],
         };
+    });
+
+    // Eurazeo's two uploads under "Upload your resume and cover letter", the second "Untitled file upload field": one each.
+    results.forEach((r, i) => {
+      const before = results[i - 1];
+      if (
+        descs[i].kind !== 'file' ||
+        (r?.type && r.type !== 'file.resume') ||
+        before?.type !== 'file.resume' ||
+        descs[i - 1].multiple
+      )
+        return;
+      const over = norm(questionText(descs[i - 1]));
+      if (!NAMELESS_UPLOAD.test(norm(questionText(descs[i]))) || !/\bcover letter\b/.test(over)) return;
+      if (
+        descs[i].signals?.section === descs[i - 1].signals?.section &&
+        !results.some((x) => x?.type === 'file.coverLetter')
+      )
+        results[i] = { type: 'file.coverLetter', part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
     });
 
     // An upload that says it is for your CV ("Resume*", "Upload CV") is where it goes: one that names it nowhere, not
@@ -4209,7 +4283,9 @@
     plan,
     matchCustom,
     asks,
+    asksInNote,
     questionText,
+    wholeQuestion,
     helpText,
     canonicalOf,
     relocationCommitment,

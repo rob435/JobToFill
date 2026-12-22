@@ -1709,3 +1709,171 @@ test('A job search’s own boxes are the page’s, whatever they are called', ()
     ['left', 'United Kingdom', 'No'],
   );
 });
+
+test('Right to work: the status, permit or citizenship asked, never the nearest thing that says yes', () => {
+  const rows = [
+    // Mountain Warehouse, Capula: which status, not “Yes”.
+    [
+      'Please describe the Right to Work you hold to work in this country.',
+      'text',
+      null,
+      'British citizen (no visa needed)',
+    ],
+    [
+      'Do you hold the right to work in the UK? Please state what passport and/or visa do you hold?',
+      'combobox',
+      ['Yes, British Citizen', 'Yes, EU settled status', 'Yes, visa', 'No'],
+      'Yes, British Citizen',
+    ],
+    [
+      'Do you hold the right to work in the UK? Please state what passport and/or visa do you hold?',
+      'combobox',
+      YN,
+      'Yes',
+    ],
+    // Winthrop, on a form for a UK job: a British citizen is none of the first four.
+    [
+      'Please indicate your current right-to-work status (select the option that best applies)',
+      'radio',
+      [
+        'EU Citizen',
+        'Permanent Resident',
+        'Existing Work Visa / Permit',
+        'Student / Graduate Permission',
+        'Other (please specify)',
+      ],
+      'Other (please specify)',
+    ],
+    // Hypersonica: the UK is a NATO state.
+    [
+      'Please note that, due to the nature of the work we undertake, candidates must hold citizenship of an EU or NATO member state. Do you currently hold EU or Nato Citizenship?',
+      'radio',
+      YN,
+      'Yes',
+    ],
+    ['Do you hold EU citizenship?', 'radio', YN, 'No'],
+    // CoreTech: after a paragraph on clearance, your citizenship.
+    [
+      'This role requires a UK security clearance and background checks. These include holding British Citizenship and 5 years continuous UK residency. Please review the following link carefully to ensure you meet the criteria for UK residency and nationality before answering this question https://www.gov.uk/check-british-citizenship. Are you a British Citizen?',
+      'select',
+      YN,
+      'Yes',
+    ],
+    // Cambridge Consultants: being able to get clearance says nothing of wanting defence work.
+    [
+      'Would you be willing to obtain security clearance and support some of our defence & security projects?',
+      'checkboxes',
+      ['Yes', 'No', 'N/A'],
+      'left',
+    ],
+    ['Are you willing to obtain SC security clearance?', 'radio', YN, 'AI'],
+    // Security vetting and export control facts are never the AI's to guess (Actica, Cambridge Consultants, Astranis, Axon).
+    [
+      'Have you lived continuously in the UK for the past five or more consecutive years? If you have been out of the UK for a period of 1 month or more in that time, please select "No"',
+      'radio',
+      YN,
+      'left',
+    ],
+    [
+      'Have you spent more than four consecutive months outside the UK during the last five years? If yes, please provide the country and duration of your stay.',
+      'text',
+      null,
+      'left',
+    ],
+    [
+      'Astranis complies with U.S. Government space technology export regulations, therefore will you state which of the following applies to you',
+      'combobox',
+      null,
+      'left',
+    ],
+    [
+      'If your scope of work requires exposure to U.S. Export Administration Controlled Technology and you are a Non-US Person as defined below, will you be able to coordinate with Axon Trade Compliance?',
+      'combobox',
+      null,
+      'left',
+    ],
+  ];
+  check(rows);
+  // DRW asks for the permit straight after the right to work: a citizen has none. On its own it asks for the right.
+  assert.deepEqual(
+    page([
+      ['Are you legally permitted to work in the UK?', 'radio', YN],
+      ['Do you have a current UK work permit?', 'radio', YN],
+    ]),
+    ['Yes', 'No'],
+  );
+  assert.equal(answer('Do you have a valid work permit?', 'radio', YN), 'Yes');
+  // Da Vinci's citizenship box, once the question before it is a Yes.
+  const visa = (country) => [
+    [`Do you require visa sponsorship to work in ${country}?`, 'radio', YN],
+    ['If yes, please specify your citizenship (leave blank if not applicable).', 'text'],
+  ];
+  assert.deepEqual(page(visa('the Netherlands')), ['Yes', 'British']);
+  assert.deepEqual(page(visa('the UK')), ['No', 'left']);
+  // A job in Chicago: Akuna's list for someone with no status there, Plural's right to work without a sponsor.
+  const usa = { jobLocation: 'Chicago, Illinois, United States' };
+  check(
+    [
+      [
+        'If you answered “Yes” above to requiring visa sponsorship now or in the future for work authorization, please respond to the following questions. What is your current immigration status/basis of your current work authorization?',
+        'combobox',
+        ['N/A', 'F-1 CPT', 'F-1 OPT', 'H-1B', 'Family Sponsorship', 'No Current Work Authorization'],
+        'No Current Work Authorization',
+      ],
+      [
+        'Do you have the legal right to complete a paid internship in the US without needing employer sponsorship of a visa?',
+        'combobox',
+        YN,
+        'No',
+        { describedby: '(We are unfortunately unable to offer visa sponsorship at the current time for Intern roles)' },
+      ],
+    ],
+    student(),
+    usa,
+  );
+  // Maven in Amsterdam: never the citizenship of the country.
+  assert.equal(
+    answer(
+      'What is your current right to work status?',
+      'combobox',
+      [
+        'I am a Netherlands citizen',
+        'I am an EU citizen',
+        'Other Netherlands right to work holder',
+        'I do not have the right to work in the Netherlands',
+      ],
+      {},
+      student(),
+      { jobLocation: 'Amsterdam' },
+    ),
+    'I do not have the right to work in the Netherlands',
+  );
+});
+
+test('A statement’s dates are checked to its end, however long it is (StepStone)', () => {
+  const step = (span) =>
+    `Please confirm that you understand the following and meet this criteria: This role is part of StepStone's First STEP Program, our entry level early careers program designed for graduating undergraduate students. The anticipated start date for this position is August 2027 and is open to any undergraduate students graduating from ${span}.`;
+  check([
+    [step('December 2026 through June 2027'), 'combobox', YN, 'Yes'],
+    [step('December 2027 through June 2028'), 'combobox', YN, 'No'],
+    // Akuna's note on its other sessions asks for no start date.
+    [
+      'By applying to the August Trading Sneak Peek Program, you acknowledge you will not be considered for other Trading Sneak Peek Programs (January and May 2027) at Akuna this recruiting season. Duplicate applications will be rejected. In the event that the August sessions fill with participants, please indicate your availability and/or preference for the other sessions below',
+      'combobox',
+      null,
+      'left',
+    ],
+  ]);
+});
+
+test('A request to contact you is an opt-in, ticked for nobody (G-Research, Markel)', () => {
+  for (const [q, kind, options] of [
+    ['Do you agree for G-Research to contact you?', 'checkbox', ['Do you agree for G-Research to contact you?']],
+    ['Permission', 'select', ['Yes, I give permission', 'No, I do not give permission']],
+  ]) {
+    const [e] = decide.page([desc({ question: q }, { kind, options: opts(...options) })], student(), {
+      consents: true,
+    });
+    assert.deepEqual([e.type, e.action], ['optIn', 'leave'], q);
+  }
+});

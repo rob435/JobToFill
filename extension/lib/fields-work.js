@@ -48,6 +48,14 @@
   const MUST_HAVE_RIGHT =
     /\b(must|need to|required to) (already )?(have|hold|possess) (the |a )?(\w+ )?right to work\b.*\bconfirm\b.*\b(meet|requirement|this|have)\b/;
 
+  // Work some people won't do, asked with the clearance it needs.
+  const DEFENCE_WORK =
+    /\b(support|work on|contribute to|join)\b.{0,30}\b(defen[cs]e|military)\b.{0,30}\b(projects?|work|programmes?)\b/;
+
+  // The status you hold, not whether you may work.
+  const STATUS_HELD = /\bimmigration status\b|\bbasis of your (current )?(work )?authori[sz]ation\b/;
+  const RIGHT_STATUS = /\b(right to work|work (authori[sz]ation|eligibility)|employment eligibility) status\b/;
+
   function sponsorAware(v, p, about) {
     const canon = (t) => (JTF.matcher ? JTF.matcher.canonicalOf(t) : null);
     const need = canon(p.job.sponsorship);
@@ -65,15 +73,33 @@
   // An explicit question about today alone needs more detail when sponsorship may be needed later.
   function authorized(p, ctx) {
     // Capula's "Do you hold the right to work in the UK? Please state what passport and/or visa do you hold?" in a box.
-    if (
-      LONG_TEXT.includes(ctx.kind) &&
-      /\b(state|which|what) (what |which )?(passport|visa)\b/.test(ctx.question || '')
-    )
-      return rightType(p, ctx);
+    // …and in a list of the same.
+    if (/\b(state|which|what) (what |which )?(passport|visa)\b/.test(ctx.question || '')) {
+      const held = rightType(p, ctx);
+      if (LONG_TEXT.includes(ctx.kind)) return held;
+      if (held) return Object.assign(held, { candidates: [...held.candidates, 'Yes'] });
+    }
+    // Akuna's "What is your current immigration status/basis of your current work authorization?" [F-1 CPT | … | Family
+    // Sponsorship | No Current Work Authorization] of someone who needs a visa: never one they'd be sponsored by.
+    if (CHOICE.includes(ctx.kind) && STATUS_HELD.test(ctx.question || '') && noRightIn(p, ctx))
+      return val('No current work authorization', {
+        named:
+          /^(i have )?no (current |existing |valid )?(us |uk )?(work |employment )?(authori[sz]ation|permit|visa|status)\b/,
+        candidates: [
+          'No current work authorization',
+          'No current work authorisation',
+          'Not authorized to work',
+          'None',
+        ],
+      });
     const specific = rightsStatements(p, ctx) || elsewhere(p, ctx, 'authorized') || workStatus(p, ctx);
     if (specific) return specific;
     const v = sponsorAware(val(p.job.authorized), p, 'authorized');
     const q = ctx.question || '';
+    // Winthrop's "Please indicate your current right-to-work status" [EU Citizen | Permanent Resident | Existing Work Visa
+    // / Permit | Student / Graduate Permission | Other (please specify)] of a British citizen in the UK: "Other".
+    if (v && CHOICE.includes(ctx.kind) && RIGHT_STATUS.test(q) && rightType(p, ctx))
+      v.fallback = ['Other', 'Other (please specify)', 'None of the above'];
     if (v && MUST_HAVE_RIGHT.test(q) && v.canonical !== 'no' && v.sponsor !== 'no') return null;
     if (!v || !WITHOUT_SPONSOR.test(q) || v.canonical === 'no') return v;
     if (!v.sponsor) return null;
@@ -142,7 +168,9 @@
     const there = EXAMPLE_VISA.test(q) ? JTF.geo.countriesIn(jobLocation || '') : [];
     if (codes.length && there.length && !codes.some((c) => there.includes(c))) return { codes: there, all: false };
     if (!codes.length) {
-      const texts = optionTexts({ options });
+      // A citizenship among the statuses to pick ("EU Citizen" on a form for a job in London) isn't where you'd work.
+      const known = JTF.geo.countriesIn(jobLocation || '').length > 0;
+      const texts = optionTexts({ options }).filter((t) => !known || !/\b(citizen|national)s?\b/.test(t));
       codes = [...new Set(texts.flatMap((t) => [...JTF.geo.countriesNamed(t), ...JTF.geo.visaCountries(t)]))];
     }
     return { codes, all: false };
@@ -917,6 +945,7 @@
       path: 'job.clearanceEligible',
       get(p, ctx) {
         const q = (ctx && ctx.question) || '';
+        if (DEFENCE_WORK.test(q)) return null;
         // A US clearance takes US citizenship: "Do you presently hold an active U.S. security clearance, or are you
         // eligible to obtain one?" is No for a British student.
         const nations = JTF.geo.nationalities(p.personal.nationality).map((row) => row[0]);
@@ -1091,5 +1120,5 @@
     },
   });
 
-  Object.assign(P, { MUST_HAVE_RIGHT, WITHOUT_SPONSOR, countriesAsked, referred, workCountries });
+  Object.assign(P, { DEFENCE_WORK, MUST_HAVE_RIGHT, WITHOUT_SPONSOR, countriesAsked, referred, workCountries });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
