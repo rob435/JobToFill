@@ -645,10 +645,15 @@
         .map((m) => ({ from: m.index, to: m.index + m[0].length, label })),
     );
 
+  // …and one of no known shape right after the document's name ("Passport of Ada Lovelace, 533014227").
+  const NAMED_ID =
+    /\b((?:passport|identity card|id card|driving licen[cs]e|visa|residence permit|national id)\b[^\d\n.?!:;]{0,60}(?:no\.? |number |#)?[ ,:(])(?=[A-Z\d]*\d{6})[A-Z\d]{7,14}(?![\p{L}\p{N}])/giu;
+
   /** Text without the ID numbers in it that are nobody else's, and what is left of masked ones. */
   const noIds = (s) =>
     /\d{2}/.test(s)
       ? s
+          .replace(NAMED_ID, (m, before) => (EXAMPLE.test(before) ? m : `${before}[ID number]`))
           .replace(ID_SHAPES, (m, sep, at) => (EXAMPLE.test(s.slice(0, at)) ? m : '[ID number]'))
           .replace(MASKED, '[value]')
       : s;

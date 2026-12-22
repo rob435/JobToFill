@@ -578,3 +578,35 @@ test('a long private question stays whole, answered or not', () => {
     assert.doesNotMatch(html, /selected/);
   }
 });
+
+test('an answer or a token goes from an id, a placeholder, an app’s own address and a picture’s name', () => {
+  const token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.dBjftJeZ4CVPmB92K27uhbUJU1p1r';
+  const { document } = parseHTML(`<html><body>
+    <div class="f"><label for="g">Gender</label><input id="g" value="Demigirl" placeholder="Demigirl"></div>
+    <div class="f"><label for="h">First name</label><input id="h" value="Folasade" placeholder="e.g. Ada"></div>
+    <div><div>Ethnic group</div><div id="kurdish">Kurdish</div></div>
+    <a href="#/verify/${token}?email=ada">Verify</a><a href="#section-2">Skip</a>
+    <img src="p.png" alt="Passport of Folasade Adeyemi, 533014227"></body></html>`);
+  const html = JTF.snapshot.serialize(document, {
+    profile: {},
+    fields: [fieldOf(document, 'g', 'text', 'Gender'), fieldOf(document, 'h', 'text', 'First name')],
+    results: [{ type: 'eeo.gender' }, { type: 'name.first' }],
+  });
+  assert.doesNotMatch(html, /Demigirl|kurdish|eyJhbGci|email=ada|533014227/i);
+  assert.match(html, /placeholder="\[value\]"/);
+  assert.match(html, /placeholder="e\.g\. Ada"/);
+  assert.match(html, /href="#\/verify\/\[id\]"/);
+  assert.match(html, /href="#section-2"/);
+});
+
+test('an answer’s classes stay where they say nothing of it', () => {
+  const { document } = parseHTML(`<html><body>
+    <div><p>Disabilities</p><div><span class="chip chip--grey">Narcolepsy</span><span class="chip chip--grey">Tourette’s</span></div></div>
+    <dl><dt>What is your nationality?</dt><dd class="answer flag-sk">Slovak</dd>
+      <dt>Do you have any unspent convictions?</dt><dd class="answer badge-success"><b class="v is-no">No</b></dd>
+      <dt>City</dt><dd class="answer badge-success">Hull</dd></dl></body></html>`);
+  const html = JTF.snapshot.serialize(document, { profile: {}, fields: [], results: [] });
+  assert.equal(html.match(/class="chip chip--grey"/g).length, 2);
+  assert.equal(html.match(/<dd class="answer">/g).length, 2);
+  assert.doesNotMatch(html, /flag-sk|is-no|Slovak|Narcolepsy/);
+});

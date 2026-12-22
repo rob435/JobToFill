@@ -120,6 +120,11 @@ test('an answer to a private question goes however the two stand on the page', (
       /Widowed|Deaf/,
       /Marital status\|.*\|Disability\|.*\|City/,
     ],
+    'lined up with spaces, and by a tick': [
+      '<pre>Gender:      Woman\nDisability:  Lupus\nReligion:    Sikh</pre><p>Religion ✔ Sikh</p>',
+      /Woman|Lupus|Sikh/,
+      /Gender: .*Disability: .*Religion: .*Religion ✔ /s,
+    ],
     'no question at all': [
       '<div><span class="chip">Woman</span><span class="chip">Black African</span><span class="chip">Disabled</span></div>',
       /Woman|African|Disabled/,
@@ -175,6 +180,11 @@ test('a page that shows somebody’s answers keeps none of them, whatever it ask
       /Oyelaran|Guild|6FH|Latex/,
       /Name\|.*Change\|.*Contact information\|.*Allergies we should know of/,
     ],
+    'its sections with no question in them': [
+      '<h1>Your application</h1><div><h3>Employment</h3><p>Northwind Traders</p><p>Left because of bullying by my manager.</p></div><h3>References</h3><p>Dr Amara Obi, Leeds General, 0113 496 0123</p>',
+      /bullying|Amara|0113/,
+      /^Your application\|Employment\|.*\|References\|/,
+    ],
     'sections and what is left empty': [
       '<h1>Application preview</h1><section><h2>About you</h2><div><b>Preferred pronouns</b><div>xe/xem</div></div><div><b>Expected salary</b><div>£58,000</div></div><div><b>Portfolio</b><div>Not provided</div></div></section>',
       /xem|58,000/,
@@ -218,6 +228,8 @@ test('the employer’s own words stay, whatever they are about', () => {
       '<h3>Voluntary Self-Identification of Disability</h3><p>Form CC-305</p><p>Page 1 of 1</p><h4>How do you know if you have a disability?</h4><p>A disability is a condition that substantially limits one or more of your “major life activities.” Disabilities include, but are not limited to:</p><ul><li>Blind or low vision</li><li>Diabetes</li><li>Epilepsy or other seizure disorder</li></ul>',
     benefits:
       '<h4>Medical insurance</h4><p>Private cover with Bupa</p><h4>Gender pay gap</h4><p>11.2% median</p><h4>Disability network</h4><p>A speaker series every spring</p>',
+    'health as what they do':
+      '<h1>Harbour Health</h1><p>Insurance for sailors</p><h3>Pre-employment medical</h3><p>A nurse will call you.</p><h5>Mental health support</h5><p>Free counselling</p>',
     'questions people ask them':
       '<h4>Can I apply if I have a disability?</h4><p>Yes. Ask for adjustments early.</p><h4>Do you hire people with criminal convictions?</h4><p>Yes, each case is looked at on its merits.</p>',
     'the facts of a job':

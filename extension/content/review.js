@@ -64,7 +64,7 @@
     /^(diversity|equality|inclusion|equal (opportunit\w*|employment)|health|wellbeing|legal|compliance|log ?in|sign ?in)([/ ]+(or |and )?(register|sign ?up))?( (and|&) \S+)*( (insurance|cover|care|plan|benefits?|statement|policy|monitoring))?$/i;
   // What an employer has and says, named after the same things: a gender pay gap, a disability network, medical insurance.
   const EMPLOYERS =
-    /\b(pay gap|networks?|insurance|cover(age)?|leave|benefits?|polic(y|ies)|statements?|act|acts|inclusion|commitment|committed|awareness|confident|scheme|programmes?|programs?|communit(y|ies)|champions?|training|support (line|team)|notice|rights|definitions?|reports?|employer|posters?|checks?|branch|university|college|school|hospital|includes?|limited to|classification|categories|accommodations?|days|holiday|self-?identification|forms?|disclosures?|surveys?|questionnaire|facts?|figures?|(diversity|equality|monitoring|personal) data|guide|guidance|help|faqs?|requirements?|strength|rules)\b|^(build|join|shape|discover|explore|meet)\b/i;
+    /\b(pay gap|networks?|insurance|cover(age)?|leave|benefits?|polic(y|ies)|statements?|act|acts|inclusion|commitment|committed|awareness|confident|scheme|programmes?|programs?|communit(y|ies)|champions?|training|support (line|team)|notice|rights|definitions?|reports?|employer|posters?|checks?|branch|university|college|school|hospital|includes?|limited to|classification|categories|accommodations?|days|holiday|self-?identification|forms?|disclosures?|surveys?|questionnaire|facts?|figures?|(diversity|equality|monitoring|personal) data|guide|guidance|help|faqs?|requirements?|strength|rules|health (support|care|cover|plans?|services?)|pre-?employment (medicals?|screening))\b|^(build|join|shape|discover|explore|meet)\b/i;
   const A_LIST = /^\p{Ll}[^,]*(,[^,]+){3}/u; // the middle of a sentence: "colour, religion, origin, age, sexual orientation, physical/"
   // A job named after one: "Nurse, Mental Health", "Disability Adviser", on a list of them.
   const A_JOB =
@@ -124,7 +124,7 @@
     /^(name\.|email|phone|dob$|address\.(line|street|full|postal)|links\.|account\.username$|personal\.|nationality$)/;
   // What such a detail looks like: the rules take a label for one of yours by its words alone ("Jane Street event").
   const FITS = [
-    [/^email/, /\S@\S/],
+    [/^email/, /^(?!(careers?|jobs?|recruit\w*|talent|hr|info|contact|support|help|hello|privacy|early\W?careers|graduates?|admin|enquir\w+|team)\b)\S+@\S/i], // prettier-ignore
     [/^(phone|personal\.phone)/, /(\d[^\p{L}]*){7}/u],
     [/^dob$/, /\d/],
     [/^address\.postal/, /\d/],
@@ -164,6 +164,8 @@
     'i',
   );
 
+  const TITLED =
+    /^(review|check|confirm|verify|preview|summary of)( and \w+)? (your|my|the) (application|answers|details|information|responses)\b.{0,60}$|^(your|my) (application|answers|responses)( (summary|details|preview|review|overview))?$|^application (summary|review|preview|details)$/i;
   // …said so plainly that whatever it lists is an application, in a language no rule knows ("Granska din ansökan").
   const REVIEWS =
     /\b(review|check|confirm|verify) (your|my|the|all|these)? ?(application|answers|details|information|responses|submission)\b|\b(your|my|submitted) (application|answers|responses)\b(?! (to|will|for|has|is|process)\b)|prüfen|vérifi|récapitulati|revis(ar|e|a)\b|comprueb|riepilogo|verifica|controleer|rever\b|podsumowani|sprawdź|granska|gennemse|tarkista|zkontroluj|ellenőr|összefoglal|revizui|gözden geçir|провер|перевір|έλεγχο|確認|确认|核对|확인|검토|مراجعة|סקיר|סיכום|ตรวจสอบ|xem lại|kiểm tra|periksa/i;
@@ -259,7 +261,7 @@
     ((after ? SPEAKS_TO_YOU : TELLS).test(s) || EXPLAINS.test(s) || SENDS.test(s) || WRONG.test(s));
 
   // What parts one line's several answers: "Role: Analyst | Gender: Woman", "Name: Ada, gender: woman".
-  const PARTS = /\s*[|•·;]\s*|\t+|\s{3,}|,\s+(?=(?:[^\s,:|]+\s){0,3}[^\s,:|]+\s*[:：])/g;
+  const PARTS = /\n\s*(?=[^\n:：]{1,80}[:：])|\s*[|•·;]\s*|\t+|\s{3,}|,\s+(?=(?:[^\s,:|]+\s){0,3}[^\s,:|]+\s*[:：])/g;
 
   /**
    * Where the answers are in a line that holds its questions too: [{ ask, from, to }] of "Gender: Female", "Do you have a
@@ -308,7 +310,7 @@
     if (last > 0) at.push([last + 1, last + 1, '?']);
     for (const m of text.matchAll(/(?<=[\p{L}\p{N})*"”'’.])\s*[:：](?!\/\/)(?!\d\d)/gu))
       at.push([m.index, m.index + m[0].length, ':']);
-    const arrow = /\s(?:→|⇒|=>?|»)\s/.exec(text);
+    const arrow = /\s(?:→|⇒|=>?|»|[✓✔☑])\s/.exec(text);
     if (arrow) at.push([arrow.index, arrow.index + arrow[0].length, ':']);
     const dash = !label && /\s[–—-]\s/.exec(text);
     if (dash) at.push([dash.index, dash.index + dash[0].length, '-']);
@@ -652,6 +654,7 @@
         return;
       }
       if (!it || it.choice || !asksYou(it)) return;
+      if (/^h1$/.test(l.el.localName) && !it.asks && !it.colon) return; // "Harbour Health"
       if ((l.li && !paired(l)) || (!it.asks && JOBS.test(it.question) && advert(l) === 'job')) return;
       for (const n of answersTo(i, false)) if (!found.has(n)) put(n, it);
     });
@@ -706,14 +709,14 @@
       const s = tidy(l.text);
       const kind = mine(s, l);
       if (kind) return void seen.push({ line: l, kind, sure: true, strong: true });
+      const yours = (it, value) => YOURS.test(it.type) && !it.choice && fits(it.type, tidy(value));
+      const own = within(l, true).find((x) => yours(x.ask, l.text.slice(x.from, x.to)));
+      if (own) return void seen.push({ line: l, kind: own.ask.type, sure: !advert(l), strong: true });
       const it = askOf(l);
-      if (!it || it.choice || !YOURS.test(it.type) || (l.li && !paired(l))) return;
+      if (!it || it.words > 6 || !YOURS.test(it.type) || (l.li && !paired(l))) return;
       const { lines: run, help } = after(i);
-      const own = within(l, true);
       const next = !help && run.find((n) => !isNote(tidy(n.text)));
-      const value = own.length ? l.text.slice(own[0].from, own[0].to) : next ? next.text : '';
-      if ((own.length || it.words <= 6) && fits((own.length ? own[0].ask : it).type, tidy(value)))
-        seen.push({ line: l, kind: it.type, sure: !advert(l), strong: true });
+      if (next && yours(it, next.text)) seen.push({ line: l, kind: it.type, sure: !advert(l), strong: true });
     });
     const kindsOf = (list) => new Set(list.map((x) => x.kind)).size;
     const sure = seen.filter((x) => x.sure);
@@ -733,12 +736,19 @@
     }).length;
     const kinds = kindsOf(sure);
     // ("Overview", "Summary" head an advert's own as well.)
+    // (A page called "Your application" with nothing on it to answer shows one.)
+    const titled = !asks && !lines.some((l) => l.box) && titles.some((t) => TITLED.test(tidy(t)));
     const byTitle =
       review && titles.some((t) => REVIEW.test(tidy(t)) && !/^(overview|summary|preview)$/i.test(tidy(t)));
     const listed = asks <= 3 && titles.some((t) => REVIEWS.test(tidy(t))) && pairsIn() >= 3;
     const whole =
       asks <= 3
-        ? kinds >= 3 || (review && kinds >= 1) || (byTitle && answered >= 2) || listed || (kinds >= 2 && answered >= 1)
+        ? kinds >= 3 ||
+          (review && kinds >= 1) ||
+          (byTitle && answered >= 2) ||
+          listed ||
+          titled ||
+          (kinds >= 2 && answered >= 1)
         : review && kinds >= 3 && asks <= 12;
 
     /** How many rows of two (a term and what is given for it) the page has, but for a job's own facts. */

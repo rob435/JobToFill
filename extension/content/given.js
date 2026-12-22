@@ -318,7 +318,8 @@
         // The outermost element that holds the answer and nothing of the question.
         const whole = !from && to >= line.text.length;
         let el = whole ? line.el : null;
-        for (let a = node.parentElement; a && a !== line.el && !start; a = a.parentElement) {
+        const only = whole && tidy(line.el.textContent).length <= tidy(line.text).length; // "<dd class="no"><b>No</b></dd>"
+        for (let a = node.parentElement; a && a !== line.el && !start && !only; a = a.parentElement) {
           const others = line.parts.some((p) => a.contains(p.node) && (p.from < from || p.from >= to) && alnum(p.node.data)); // prettier-ignore
           if (others) break;
           el = a;

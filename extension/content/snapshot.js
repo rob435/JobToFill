@@ -298,6 +298,10 @@
         continue;
       }
       if ((lower === 'd' || lower === 'points') && !html && value.length > 40 && isSigned(el)) continue;
+      if (ctx.worded && lower === 'class') {
+        value = sharedClasses(el, value);
+        if (!value) continue;
+      }
       if (ctx.hide) {
         if (lower === 'aria-activedescendant') continue;
         // (Tom Select says it only of the one that is picked; a roving tabindex is 0 on that one.)
@@ -306,7 +310,8 @@
           value = 'false';
         } else if (lower === 'tabindex' && el.matches(ROVING)) value = '0';
         else if (
-          ['class', 'style', 'aria-current'].includes(lower) ||
+          (lower === 'class' && !ctx.worded) ||
+          ['style', 'aria-current'].includes(lower) ||
           (lower.startsWith('data-') && !KEEP_DATA.has(lower))
         )
           continue;
@@ -325,6 +330,9 @@
         value = asks;
       }
       if (SAYS.test(lower)) value = takenOut(value, ctx.near);
+      // A placeholder is the site's own example, unless it is the very answer; an answer's id may be the answer itself.
+      if (lower === 'placeholder' && /^\[[^\]]*\]$/.test(takenOut(value, ctx.near).trim())) value = '[value]';
+      if (lower === 'id' && ctx.inside && isSaidIn(value, el.textContent)) continue;
       if (!html && DRAWN.test(value)) {
         out.push([key, value]);
         continue;
@@ -332,7 +340,8 @@
       if (URL_ATTRS.has(lower)) {
         if (NO_URL.has(lower) || MEDIA.has(el.localName) || (el.localName === 'input' && lower === 'src')) continue;
         const v = value.trim();
-        if (v.startsWith('#')) value = ctx.r.ident(v);
+        // (An address of an app's own, "#/verify/<token>?email=…", is read as one; "#icon-check" names an element.)
+        if (v.startsWith('#')) value = ctx.r.ident(/[/?=]/.test(v) ? tokenless(v.replace(/[?=].*/s, '')) : v);
         // Style sheets keep their query (usually a version), so they still load.
         else if (el.localName === 'link') value = ctx.g.redact.text(v);
         else value = ctx.r.text(cleanHref(v, !html));
@@ -359,6 +368,32 @@
     const out = each.reduce((v, s) => v.replace(answerIn(s), label), value);
     return out !== value && /[\p{L}\p{N}]/u.test(label ? out.split(label).join('') : out) ? out : '';
   }
+
+  // What a class says of a "Yes" or a "No", or of the one that is picked.
+  const TELLING =
+    /^(yes|no|true|false|on|off|ok|success|danger|warning|error|info|positive|negative|good|bad|green|red|amber|selected|active|checked|current|picked|chosen|highlight(ed)?|muted|disabled|empty|filled|declined?|male|female)$/i;
+
+  /**
+   * The classes of an element that shows an answer which say nothing of it: those that others, with something else
+   * in them, have too ("MuiChip-root"), not "flag-sk" or "badge--yes".
+   */
+  function sharedClasses(el, value) {
+    const text = U.normalize(el.textContent);
+    const other = (c) => {
+      const all = el.ownerDocument.getElementsByClassName(c);
+      for (let i = 0; i < all.length && i < 40; i++)
+        if (!all[i].contains(el) && !el.contains(all[i]) && U.normalize(all[i].textContent) !== text) return true;
+      return false;
+    };
+    const says = (c) => {
+      const words = c.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[^\p{L}\p{N}]+/u).filter(Boolean); // prettier-ignore
+      return words.some((w) => TELLING.test(w) || (w.length > 2 && ` ${text} `.includes(` ${U.normalize(w)} `)));
+    };
+    return value.split(/\s+/).filter((c) => c && !says(c) && other(c)).join(' '); // prettier-ignore
+  }
+
+  /** Is an element's id ("kurdish") what the element says? */
+  const isSaidIn = (id, text) => id.length > 2 && ` ${U.normalize(text)} `.includes(` ${U.normalize(id.replace(/[-_]+/g, ' '))} `); // prettier-ignore
 
   /** An attribute without what the box beside it holds (a counter's data-replicated-value); a short answer only whole. */
   function takenOut(value, near) {
@@ -396,13 +431,16 @@
     const root = ctx.withheld.state.has(el) || ctx.withheld.blank.has(el);
     if (ctx.hide && !root && !el.matches(CONTROLISH) && !el.querySelector(CONTROLISH) && !/\S/.test(el.textContent))
       return;
-    const saved = [ctx.hide, ctx.blank, ctx.inside, ctx.near, ctx.mute];
+    const saved = [ctx.hide, ctx.blank, ctx.inside, ctx.near, ctx.mute, ctx.worded];
     if (ctx.withheld.mute.has(el)) ctx.mute = true;
     if (ctx.withheld.state.has(el) || (ctx.unread && el.matches(A_CHOICE))) ctx.hide = true;
     const blank =
       ctx.withheld.blank.get(el) || (ctx.unread && el.matches(A_DROPDOWN) ? { shown: [], label: '' } : null);
     if (blank) [ctx.hide, ctx.blank] = [true, blank];
     const answer = ctx.g.inside.get(el);
+    // (Its classes stay where it is only words: a mark on a choice says which one was picked.)
+    if (root || blank || answer === 'choice' || (ctx.hide && !saved[0])) ctx.worded = false;
+    else if (answer && !ctx.hide) ctx.worded = true;
     if (answer) [ctx.inside, ctx.hide] = [answer !== 'choice', ctx.hide || answer !== 'value'];
     if (ctx.g.near.has(el)) ctx.near = [...(ctx.near || []), ...ctx.g.near.get(el)];
     try {
@@ -456,7 +494,7 @@
       } else if (children) serializeChildren(children, ctx, out);
       out.push(`</${name}>`);
     } finally {
-      [ctx.hide, ctx.blank, ctx.inside, ctx.near, ctx.mute] = saved;
+      [ctx.hide, ctx.blank, ctx.inside, ctx.near, ctx.mute, ctx.worded] = saved;
     }
   }
 
