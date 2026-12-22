@@ -977,6 +977,21 @@
     'edu.location',
   ]);
 
+  // What a list says of a degree you are still on: D. E. Shaw's "Now Attending/Enrolled", never its "Incomplete".
+  const STUDYING = [
+    ...[
+      'No',
+      'Predicted',
+      'Expected',
+      'In progress',
+      'Ongoing',
+      'Still studying',
+      'Currently studying',
+      'Now attending',
+    ],
+    ...['Attending', 'Enrolled', 'Currently enrolled'],
+  ];
+
   // Questions about your grades: answered from your profile, or left for you.
   const GRADE_TYPES = new Set(['edu.gpa', 'edu.classification', 'edu.gpaScale', 'edu.classAtLeast']);
 
@@ -1004,6 +1019,8 @@
     // A school name cannot establish accreditation and a model cannot make plans for the applicant.
     if (type === 'edu.returnToStudy' || type === 'edu.furtherEducation') return true;
     if ((type === 'edu.enrolled' || type === 'edu.enrolmentSummary') && /\baccredited\b/.test(q)) return true;
+    // One nationality and a list of countries for another: nothing to pick.
+    if (type === 'personal.dualNationality' && !U.isBlank(p.personal && p.personal.nationality)) return true;
     // Northern Ireland's community background is yours to give, wherever you are applying.
     if (type === 'eeo.community') return true;
     // Never substitute the primary email or guess facts and preferences the applicant hasn't given.
@@ -1068,7 +1085,9 @@
    */
   function qualificationsSummary(p, ctx) {
     const q = ctx.question || '';
-    const higher = /\b(higher|university|degree|tertiary|undergraduate|post ?graduate)\b/.test(q);
+    const higher =
+      /\b(higher|university|degree|tertiary|undergraduate|post ?graduate)\b/.test(q) &&
+      !/\b(school|college|sixth form|a levels?|gcses?)\b/.test(q);
     const now = ctx.today || new Date();
     const when = (raw) => {
       const d = U.parseDate(raw);
@@ -1446,7 +1465,7 @@
         if (!enrolled) return null;
         // Capgemini's "…degree completed or still predicted?" [Completed | Predicted].
         return enrolled.canonical === 'yes'
-          ? val('No', { candidates: ['No', 'Predicted', 'Expected', 'In progress', 'Ongoing', 'Still studying'] })
+          ? val('No', { candidates: STUDYING })
           : val('Yes', { candidates: ['Yes', 'Completed', 'Achieved', 'Obtained', 'Graduated', 'Awarded'] });
       },
     },

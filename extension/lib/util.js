@@ -23,12 +23,13 @@
    * Canonical form for all text comparisons: camelCase split, lowercase,
    * accents stripped, every run of punctuation collapsed to one space.
    * "LinkedIn URL*" -> "linked in url", "e-mail" -> "e mail".
+   * An acronym's plural stays whole: "GCSEs", "CVs".
    */
   function normalize(input) {
     if (input == null) return '';
     return String(input)
       .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+      .replace(/([A-Z]+)([A-Z](?!s\b)[a-z])/g, '$1 $2')
       .toLowerCase()
       .normalize('NFKD')
       .replace(/[̀-ͯ]/g, '')

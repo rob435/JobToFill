@@ -4556,7 +4556,8 @@ test('niche-form dry runs: opt-ins left alone, one-box addresses, "Known As", a 
     ),
     'No',
   );
-  assert.equal(typeOf('If successful, where will you live during your employment?', 'text'), 'location');
+  // Menzies: where you live now says nothing about where you would live then.
+  assert.equal(typeOf('If successful, where will you live during your employment?', 'text'), null);
   assert.equal(
     typeOf(
       'Have you ever been in the care of a local authority at any stage in your life, regardless of the duration?',
@@ -4763,5 +4764,68 @@ test('one-off questions about your degree open no second education entry', () =>
       [null, 0],
       ['edu.degree', 0],
     ],
+  );
+});
+
+test('Trackr’s forms: a box that names its list, and "current" questions after an education block', () => {
+  const p = computingScientist();
+  p.education.push({
+    school: 'Shawlands Academy',
+    degree: 'Advanced Highers',
+    field: 'Maths, Physics',
+    endDate: '2023-06',
+  });
+  const block = () => [
+    desc({ label: 'School' }, { kind: 'combobox' }),
+    desc({ label: 'Degree' }, { kind: 'combobox' }),
+    desc({ label: 'Discipline' }, { kind: 'combobox' }),
+  ];
+  const typed = (rows) =>
+    matcher
+      .plan(rows, p)
+      .results.slice(3)
+      .map((r) => [r.type, r.index || 0, !!r.unlisted, r.follows ?? null]);
+  // mthree, two lists after the one it is for; Stripe, in the same place.
+  for (const q of [
+    'If you selected "Other" as your school above, please enter the name of your school/ college/ university/ bootcamp here.',
+    'We are always aiming to keep our school list inclusive of all institutions. If you did not see your University listed in the previous question, please let us know your school name here.',
+  ])
+    assert.deepEqual(typed([...block(), desc({ label: q })]), [['edu.school', 0, true, 0]], q);
+  // Tower: the degree's again, never the school entry.
+  assert.deepEqual(
+    typed([
+      ...block(),
+      desc({ label: 'Current University' }),
+      desc({ label: 'Expected Graduation Date' }),
+      desc({ label: 'Major(s)' }),
+      desc({ label: 'Start month/year of university and end month/year of university' }),
+    ]).map(([type, index]) => [type, index]),
+    [
+      ['edu.school', 0],
+      ['edu.end', 0],
+      ['edu.field', 0],
+      ['edu.dates', 0],
+    ],
+  );
+  // …while a second block of the same boxes is still the next entry.
+  assert.deepEqual(
+    typed([...block(), ...block()]).map(([type, index]) => [type, index]),
+    [
+      ['edu.school', 1],
+      ['edu.degree', 1],
+      ['edu.field', 1],
+    ],
+  );
+  // William Blair: a question of its own after a list of places, never "please specify".
+  const own = matcher.plan(
+    [
+      desc({ label: 'Primary Location of Interest' }, { kind: 'combobox' }),
+      desc({ label: 'Please explain your interest in New York.' }, { kind: 'textarea' }),
+    ],
+    p,
+  );
+  assert.deepEqual(
+    own.results.map((r) => (r && r.type) || null),
+    ['job.locations', null],
   );
 });

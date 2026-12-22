@@ -1031,10 +1031,14 @@
         }
         // Cambridge Consultants' "Is English your primary language?", "What is your first language?": the first you list.
         if (/\b(first|primary|native|main|mother) (language|tongue)\b/.test(q)) {
-          const items = listVal(p.languages) ? listVal(p.languages).items : [];
-          if (!items.length) return null;
+          // …or the ones you say you speak as a native ("Spanish (native), English (C1)").
+          const all = languageEntries(p);
+          const own = all.some((e) => e.level >= NATIVE) ? all.filter((e) => e.level >= NATIVE) : all.slice(0, 1);
+          if (!own.length) return null;
           const named = languagesNamed(q);
-          return named.length ? val(named.includes(U.normalize(items[0])) ? 'Yes' : 'No') : val(items[0]);
+          return named.length
+            ? val(own.some((e) => named.includes(U.normalize(e.name))) ? 'Yes' : 'No')
+            : val(own[0].name);
         }
         // "Are you fluent in French?": yes when you listed it (left for you when you didn't).
         const asked = !other && YES_NO_LANGUAGE.test(q) ? languagesNamed(q) : [];

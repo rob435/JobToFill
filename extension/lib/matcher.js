@@ -73,9 +73,10 @@
   // "…please specify here or write N/A if you selected another answer": N/A unless the list above is on "Other".
   const NA_UNLESS_OTHER =
     /\b(write|enter|type|put|input) (n a|na|none|not applicable)\b.*\bif (you (have )?(selected|chose|picked|answered|gave) )?(another|a different|any other) (answer|option|response)\b|\bif (you (have )?(selected|chose|picked|answered|gave) )?(another|a different) (answer|option|response)\b.*\b(write|enter|type|put|input) (n a|na|none|not applicable)\b/;
-  // A bare "Please specify" / "If other, please tell us where": the box for the answer a list above didn't have.
+  // A bare "Please specify" / "If other, please tell us where": the box for the answer a list above didn't have. "Please
+  // explain your interest in New York." and "Please state which subject you are currently studying" ask on their own.
   const SPECIFY =
-    /^(please )?(specify|explain|state)\b|^(if )?other\b|\bselected other\b|^(please )?(tell us|let us know) (where|which|more)\b/;
+    /^(please )?(specify|explain|state)( \w+){0,3}$|^(please )?(specify|explain|state)\b.*\b(other|above|below|here|not listed|selected|answer)\b|^(if )?other\b|\bselected other\b|^(please )?(tell us|let us know) (where|which|more)\b/;
   const EMAIL_TYPES = new Set(['email', 'email.school', 'email.alternate', 'email.confirm', 'account.username']);
   // Field types a lone checkbox can answer: "I am authorized to work in the US", "I have read the
   // privacy notice", or one option of a checklist ("London" under "Which offices…?").
@@ -1161,6 +1162,13 @@
   // graduation is not listed, please specify".
   const UNLISTED =
     /^if (your |the |my )?(\w+ ){0,5}(is|are|was|were) not (listed|shown|found|available|in (the|this) list)\b/;
+  const OTHER_OF =
+    /\b(?:(?:selected|chose|picked|ticked|answered) other (?:as|for|in|under) (?:your |the )?|(?:did not|didn t|do not|don t|cannot|can t|could not) (?:see|find) (?:your |the )?)(school|university|college|institution|degree|major|discipline|subject|course|field of study)\b/;
+  const OTHER_OF_TYPES = [
+    [/school|university|college|institution/, 'edu.school'],
+    [/degree/, 'edu.degree'],
+    [/./, 'edu.field'],
+  ];
   const ABOUT_YOU = /\b(you|your|yourself|reside|resident|residence|live|living|home|currently|current)\b/;
   const SECTION_ONLY = ['address.state', 'address.country', 'address.postalCode'];
 
@@ -1600,6 +1608,21 @@
       };
     });
 
+    // The same box a few lists further down, saying which list it is for: mthree's "If you selected "Other" as your school
+    // above, please enter the name of your school…" after its Discipline, Stripe's "…If you did not see your University
+    // listed in the previous question, please let us know your school name here."
+    results.forEach((r, i) => {
+      const named = TEXT_KINDS.has(descs[i].kind) && norm(questionText(descs[i])).match(OTHER_OF);
+      if (!named) return;
+      const type = OTHER_OF_TYPES.find(([re]) => re.test(named[1]))[1];
+      const at = [1, 2, 3, 4, 5, 6].map((k) => i - k).find((j) => j >= 0 && results[j] && results[j].type === type);
+      if (at == null) return;
+      results[i] = {
+        ...{ type, index: results[at].index, unlisted: true, score: 1, source: 'follow-up', sectionScope: scopes[i] },
+        follows: LIST_KINDS.includes(descs[at].kind) ? at : null,
+      };
+    });
+
     // iCIMS's "If your school is not listed, enter it here" right after its School list: the box for an answer the
     // list lacks, the same entry's (decide.field fills it only when the list took nothing).
     results.forEach((r, i) => {
@@ -1983,10 +2006,13 @@
       // Lever's "What is your current degree program?" after an earlier degree question also asks about entry 0.
       const qNorm = norm(questionText(descs[i]));
       const qLen = qNorm.split(' ').length;
+      // Tower's "Current University", "Expected Graduation Date" and "Major(s)" after Greenhouse's education block: a
+      // "current" the block's own boxes don't say, about what it had.
+      const current = /\b(current|currently|most recent|latest|highest)\b/.test(qNorm);
       const ownQuestion =
         st.index >= 0 &&
         ((key !== st.lead && qLen >= 6) ||
-          (qLen >= 5 && /\b(current|currently|most recent|latest|highest)\b/.test(qNorm)));
+          (current && (qLen >= 5 || (qLen > 1 && st.seen.has(key) && qNorm !== st.leadLabel))));
       if (
         !detached &&
         ((prev !== g &&

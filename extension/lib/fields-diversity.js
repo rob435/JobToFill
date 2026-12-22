@@ -363,7 +363,20 @@
 
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
-    'eeo.gender': simple('Gender', 'eeo.gender'),
+    'eeo.gender': {
+      label: 'Gender',
+      path: 'eeo.gender',
+      get(p, ctx) {
+        const v = val(p.eeo.gender);
+        // "What is the gender you were assigned at birth?" is your gender's only when you say they are the same.
+        if (!v || !/\bat birth\b/.test(ctx.question || '')) return v;
+        const same = val(p.eeo.genderIdentitySame);
+        return /^(male|female|man|woman|prefer not|decline)/.test(U.normalize(v.text)) &&
+          (!same || same.canonical !== 'no')
+          ? v
+          : null;
+      },
+    },
     'eeo.race': { label: 'Race / ethnicity', path: 'eeo.race', get: (p) => ethnicityVal(p.eeo.race) },
     // A Hispanic / Latino ethnicity answers the separate US "Are you Hispanic or Latino?" question too.
     'eeo.hispanic': {

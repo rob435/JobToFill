@@ -2098,3 +2098,123 @@ test('a long question flattened into one label still asks its last question, pas
   ])
     assert.equal(typeOf(desc(q, { kind: 'select', options: opts('Yes', 'No') })), 'job.authorized', q);
 });
+
+test('Trackr’s forms: what each misread question really asks', () => {
+  const YN = ['Yes', 'No'];
+  const ask = (question, kind = 'text', options = null) =>
+    typeOf(desc({ question }, { kind, options: options ? opts(...options) : null }));
+  const cases = [
+    // StepStone's programme for students of colour is called Sponsors for Educational Opportunity: no visa in it.
+    [
+      'Are you currently participating in the Sponsors for Educational Opportunity (SEO) program?',
+      'combobox',
+      null,
+      null,
+    ],
+    ['What are your achieved/predicted grades at College and University?', 'textarea', null, 'edu.summary'], // Dains
+    ['What grade did you achieve at University?', 'radio', ['1st Class', '2:1', '2:2'], 'edu.classification'], // Acturis
+    ['Please provide details of the university modules you are currently taking.', 'textarea', null, null],
+    ['Please state which subject you are currently studying', 'textarea', null, 'edu.field'], // Mako
+    ['Primary Location of Interest', 'combobox', null, 'job.locations'], // William Blair
+    ['Sex Assigned at Birth (required for health benefits)', 'combobox', null, 'eeo.gender'],
+    ['What is the gender you were assigned at birth?', 'combobox', null, 'eeo.gender'], // mthree
+    [
+      'Undergraduate degree GPA (or current GPA if currently enrolled in undergrad).',
+      'select',
+      ['>=3.7', '3.5 - 3.7', '3.0-3.4', '<2.5'],
+      'edu.gpa',
+    ],
+    ['GPA/Grade (Major) Achieved', 'number', null, 'edu.gpa'], // D. E. Shaw
+    ['GPA/Grade (Major) Total', 'number', null, 'edu.gpaScale'],
+    ['GPA/Grade (Cumulative) Total', 'number', null, 'edu.gpaScale'],
+    [
+      'If applicable, please indicate if you hold any additional passports',
+      'select',
+      ['Afghanistan', 'France', 'United Kingdom'],
+      'personal.dualNationality',
+    ],
+    [
+      'If you are currently employed, what is the length of your notice period or non compete (weeks and months)?',
+      'textarea',
+      null,
+      'job.noticePeriod',
+    ],
+    [
+      'If you are an undergraduate considering a master’s degree following graduation, when is your potential master’s graduation date?',
+      'combobox',
+      null,
+      null,
+    ], // Akuna
+    [
+      'Please indicate years experience in related field (including internships)',
+      'select',
+      ['0-1', '1-2', '2-3', '3-5'],
+      'job.yearsExperience',
+    ],
+    [
+      'Please select the track that you feel best aligns with your skills and interests (please bear in mind that allocation to teams will be dependent on a number of factors)',
+      'checkboxes',
+      [
+        'C++ -- Roles involving development of real time, distributed systems',
+        'Python -- Roles involving applications',
+      ],
+      null,
+    ],
+    [
+      'Engineering Discipline Which engineering discipline are you most interested in developing within',
+      'radio',
+      ['Structural Design', 'Civil Infrastructure Design', 'Unsure / Open to Either'],
+      null,
+    ], // Curtins
+    [
+      'Degree Status * ? Please indicate whether degree completed or in progress.',
+      'select',
+      ['Graduated', 'Incomplete', 'Now Attending/Enrolled', 'On Hold'],
+      'edu.completed',
+    ], // D. E. Shaw
+    [
+      'Do you have in-depth experience with at least one major programming language and exposure to object-oriented programming (e.g., C#, Java or C++)? Please provide details',
+      'textarea',
+      null,
+      null,
+    ], // Acturis
+    [
+      'Which programming language would you like to work with during your internship?',
+      'select',
+      ['C++', 'Python'],
+      null,
+    ],
+    ['Is English your primary language?', 'combobox', null, 'languages'],
+    // Where you live now says nothing about where you would live then.
+    ['If successful, where will you live during your employment?', 'text', null, null],
+    [
+      'If your eligibility for employment in the United States is based on a visa, state the type of visa and expiration date of such visa',
+      'text',
+      null,
+      'job.visaDetails',
+    ], // Crédit Agricole
+    [
+      'Have you previously taken part in an FT Early careers programme? e.g. FT Talent Challenge, FT News School, work experience etc.',
+      'combobox',
+      null,
+      null,
+    ],
+    [
+      'Please confirm that you understand the following and meet this criteria: This role is part of StepStone’s First STEP Program, our entry level early careers program designed for graduating undergraduate students. The anticipated start date for this position is August 2027 and is open to any undergraduate.',
+      'combobox',
+      null,
+      'consent',
+    ],
+    // Curtins: a right to work without sponsorship is the right to work's, never the sponsorship's.
+    [
+      'Right to work Do you have permanent and unrestricted right to work in the UK for the duration of your employment, without requiring current or future visa sponsorship?',
+      'radio',
+      YN,
+      'job.authorized',
+    ],
+  ];
+  const wrong = cases
+    .map(([q, kind, o, want]) => ({ q: q.slice(0, 90), want, got: ask(q, kind, o) }))
+    .filter((c) => c.got !== c.want);
+  assert.deepEqual(wrong, []);
+});

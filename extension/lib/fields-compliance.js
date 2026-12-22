@@ -17,6 +17,8 @@
   // "If you selected a response to the prior question other than "none of the above," please confirm…"
   const SANCTIONS_FOLLOW_UP =
     /\bother than (the )?none of (the above|these|them)\b|\b(if|where) (you|any) (selected|ticked|chose|checked|answered|picked)\b(?! (yes|no)\b).*\b(prior|previous|above|preceding|first) question\b/;
+  const CLEAN_RECORD =
+    /\b(clean|clear) (criminal |police )?record\b|\b(no|free (of|from)) (unspent )?(criminal )?convictions?\b/;
   const CITIZEN_WORDS = /\b(citizen\w*|nationals?|nationality|passports?)\b/;
   const PERMANENT_RESIDENT = /\bpermanent(ly)? residen\w*|\bgreen card\b/;
   const RESIDENT_WORDS = /\b(residen\w*|reside|resided|residing|live|lives|lived|living|located|based|domiciled)\b/;
@@ -218,7 +220,17 @@
       },
     },
 
-    'compliance.criminal': simple('Criminal convictions', 'compliance.criminal'),
+    'compliance.criminal': {
+      label: 'Criminal convictions',
+      path: 'compliance.criminal',
+      get(p, ctx) {
+        const v = val(p.compliance.criminal);
+        // Volcore's "Do you have a clean criminal record (excluding spent convictions and traffic offenses)?": Yes with
+        // nothing to declare. With something, the question may not count it: yours to answer.
+        if (!v || !CLEAN_RECORD.test(ctx.question || '')) return v;
+        return v.canonical === 'no' ? val('Yes') : null;
+      },
+    },
     'compliance.regulatory': simple('Regulatory or disciplinary action', 'compliance.regulatory'),
     // "Do any of the following apply to you?" over statements ("You are currently serving as a Government Official…",
     // "…subject to post-employment restrictions…") and "None of these apply to me": each statement is answered as the

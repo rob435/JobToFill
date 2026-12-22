@@ -12,6 +12,7 @@
     CHOICE,
     LONG_TEXT,
     availableAnswer,
+    countryVal,
     dateVal,
     listVal,
     notApplicable,
@@ -40,7 +41,7 @@
   };
 
   const WITHOUT_SPONSOR =
-    /without (the )?(need (for|of) |requiring |needing |requirement (of|for) |any )?(an? |any )?(form of |kind of |type of )?((employer|visa|company|immigration|work) (or |and )?)*sponsor|^(please )?(confirm|is it (true|correct|the case)) (that )?you (do not|don t|will not|won t|never) (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor|^(do|will) you not (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor/;
+    /without (the )?(need (for|of) |requiring |needing |requirement (of|for) |any )?(an? |any )?((current|future|ongoing)( or (current|future|ongoing))? )?(form of |kind of |type of )?((employer|visa|company|immigration|work) (or |and )?)*sponsor|^(please )?(confirm|is it (true|correct|the case)) (that )?you (do not|don t|will not|won t|never) (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor|^(do|will) you not (\w+ ){0,2}(require|need)\w* (\w+ ){0,3}sponsor/;
 
   function sponsorAware(v, p, about) {
     const canon = (t) => (JTF.matcher ? JTF.matcher.canonicalOf(t) : null);
@@ -256,6 +257,9 @@
     if (/\b(previously|formerly|ever|in the past)\b/.test(q)) return null;
     const rows = JTF.geo.nationalities(p.personal.nationality).filter(Boolean);
     if (!rows.length) return null;
+    // G-Research's list of countries for "any additional passports": the others you hold, nothing without one.
+    if (CHOICE.includes(ctx.kind) && optionTexts(ctx).filter((n) => JTF.geo.findCountry(n)).length > 1)
+      return rows.length < 2 ? null : Object.assign(countryVal(rows[1][2]), { many: ctx.kind === 'checkboxes' });
     if (rows.length < 2) return val('No');
     return LONG_TEXT.includes(ctx.kind) && !/^(do|does|are|is|have)\b/.test(q)
       ? val(rows.map((r) => r[1]).join(', '))
@@ -287,6 +291,17 @@
     }
     const rights = workCountries(p);
     return rights.length && !JTF.geo.workRights(rights).has(codes[0]) ? val('No') : null;
+  }
+
+  /**
+   * "Visa / Permit details", "If your eligibility … is based on a visa, state the type of visa and expiration date":
+   * "British citizen (no visa needed)" for a citizen there, "N/A" for a question that only wants a visa's, and "N/A" too
+   * for someone with no right to work there yet. A visa you hold isn't in the profile: its details are yours.
+   */
+  function visaDetails(p, ctx) {
+    const citizen = rightType(p, ctx);
+    if (!citizen && !visaHeld(p, { ...ctx, options: null })) return null;
+    return (!/\bif\b/.test(ctx.question || '') && citizen) || otherwiseVal(ctx) || val('N/A');
   }
 
   /** Is your address in any of `places`? true, false, or null when it can't tell (a town that isn't listed). */
@@ -571,6 +586,7 @@
         sponsorAware(val(p.job.sponsorship), p, 'sponsorship'),
     },
     'job.visa': { label: 'Holds a visa (yes/no)', get: visaHeld },
+    'job.visaDetails': { label: 'Visa details', get: visaDetails, derived: true },
     'job.rightType': { label: 'Type of right to work', get: rightType, derived: true },
     'personal.dualNationality': { label: 'Dual nationality (yes/no)', get: dualNationality, derived: true },
     // "Are you located in London?" / "Are you based in the UK?": from your address (Glasgow is in the UK, not London).
