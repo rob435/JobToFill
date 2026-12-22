@@ -73,6 +73,16 @@
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
   const LISTS = new Set(['select', 'radio', 'combo', 'combobox']);
 
+  /** Is a notice addressed to the applicants of a place you don't live in ("MASSACHUSETTS APPLICANTS ONLY: …")? */
+  function forOthers(desc, profile) {
+    const m = U.normalize(M().questionText(desc)).match(
+      /^(?:(?:for|note to) )?(?:(\w+(?: \w+){0,3}) (?:applicants|candidates|residents)(?: only)?|(?:applicants|candidates|residents) (?:in|from|of) (\w+(?: \w+){0,3}) only)\b/,
+    );
+    const places = m ? JTF.geo.placesNamed(m[1] || m[2]) : [];
+    const home = places.length ? JTF.geo.whereIs(profile.address || {}) : null;
+    return !!home && places.every((pl) => JTF.geo.within(pl, home) === false);
+  }
+
   /**
    * A field's life through a fill, spelt out: what the rules' turn can leave it as, and what each allows next.
    * The fill records one for every field it meets (content/main.js, by element) and each later stage reads it, rather
@@ -291,6 +301,8 @@
     )
       return { action: 'leave' };
     if (def && def.file) return { action: F().uploadApplies(r.type, profile, ctx.question) ? 'upload' : 'skip' };
+    // Aprio's "MARYLAND APPLICANTS ONLY: Under Maryland law…" is for people who live there.
+    if (def && def.consent && forOthers(desc, profile)) return { action: 'leave', why: 'elsewhere' };
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     if (def?.consent) {
       const options = (desc.options || []).filter((o) => !o.disabled);
@@ -311,7 +323,7 @@
         return { action: 'leave' };
     }
     // An opt-in is yours to decide.
-    if (def && def.leave) return { action: 'leave' };
+    if (def && def.leave) return { action: 'leave', ...(def.why ? { why: def.why } : {}) };
     if (r.unusedJob && r.entry && r.index >= (profile.experience || []).length)
       return { action: 'fill', value: F().val(r.unusedJob, { otherwise: true, canonical: null }) };
     // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.

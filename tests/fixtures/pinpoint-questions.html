@@ -67,10 +67,20 @@
           <input id="answers_5_text" name="answers[5][text_answer]" />
         </div>
       </fieldset>
-      <div class="pad-v-3">
-        <input type="checkbox" id="process_information" name="application[process_information]" />
-        <label for="process_information">(Required) Allow us to process your personal information.</label>
-      </div>
+      <!-- CFC, Menzies, Dains: the submit step as Pinpoint renders it; without the two sentences it is the application's own. -->
+      <fieldset class="external-form__fieldset" id="application-fieldset-submit">
+        <legend class="external-form__legend"><span class="external-form__legend-index">4.</span> Submit Application</legend>
+        <p class="external-form__text">In order to contact you with future jobs that you may be interested in, we need to store your personal data.</p>
+        <p class="external-form__text">If you are happy for us to do so please click the checkbox below.</p>
+        <p class="external-form__text">You can <a href="#privacy">view our privacy notice</a> for more information.</p>
+        <div class="pretty p-icon p-smooth">
+          <input name="application[process_information]" type="hidden">
+          <input required="required" type="checkbox" value="1" name="application[process_information]" id="process_information">
+          <div class="state p-primary">
+            <label class="external-form__label" for="process_information">(Required) Allow us to process your personal information. <span class="external-form__label--title">*</span></label>
+          </div>
+        </div>
+      </fieldset>
     </form>
   </body>
 </html>

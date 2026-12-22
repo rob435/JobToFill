@@ -616,11 +616,14 @@
     const byType = new Map();
     const ruledOut = new Set();
     let best = null;
-    // A receipt for the reference instructions sits immediately before the referee's own details.
+    // A receipt for the reference instructions sits immediately before the referee's own details: D.A. Davidson's lone "I have
+    // read this" under "Please provide professional references below", which its radio may or may not carry as its question.
     // Only the explicit reading caption qualifies, and it still follows the acknowledgement setting.
     if (
-      ['radio', 'select'].includes(desc.kind) &&
-      /^(please )?(provide|list|enter) (your )?(professional |personal )?references below$/.test(said) &&
+      ['radio', 'select', 'checkbox', 'checkboxes'].includes(desc.kind) &&
+      /^((please )?(provide|list|enter) (your )?(professional |personal )?references below|i have read this)$/.test(
+        said,
+      ) &&
       desc.options?.length === 1 &&
       norm(desc.options[0].text) === 'i have read this'
     )
@@ -1073,6 +1076,34 @@
   function wholeQuestion(desc) {
     const s = desc.signals || {};
     return s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '';
+  }
+
+  // Hearing from them again, by post or by advert: Pinpoint's "In order to contact you with future jobs that you may be
+  // interested in…", Point72's "…to deliver advertisements or direct messages…", Mountain Warehouse's "…keep your data so
+  // that we can contact you with any future roles".
+  const HEAR_AGAIN =
+    /\b(contact|e ?mail|message|notify|inform|tell|approach) you (\w+ ){0,2}(with|about|regarding|for|of) (any |other )?(future|other|new|similar|upcoming)\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
+  const ASKS_LEAVE =
+    /\bif you (are|re) happy\b|\bhappy for us\b|\bby (selecting|clicking|ticking|checking|choosing)\b|\byou (consent|agree) to\b|\b(click|tick|check) (here|the|this)\b/;
+  // Optiver's and Maven's "I am NOT currently in process for another … role", beside the one that says you are.
+  const IN_PROCESS =
+    /\bi (am|m) (not )?(currently |already )?(in (the |a )?(process|consideration)|being considered|interviewing|under consideration)\b/;
+  const DATES_OFFERED = /\b(my schedule|works? for me|suits? me|week of|weeks? commencing)\b/;
+
+  /**
+   * What a question read as a declaration really asks: 'optIn' where the words beside it say it is for hearing from them
+   * again (Pinpoint's "(Required) Allow us to process your personal information."); whether you have another application
+   * with them, or which of their dates suit you (Akuna's "…In the event that the August sessions fill… please select"),
+   * where its options say that and agree to nothing; else 'consent'.
+   */
+  function consentTo(desc) {
+    const s = desc.signals || {};
+    const beside = norm([s.describedby, s.preamble, s.sectionHelp].filter(Boolean).join(' '));
+    if (HEAR_AGAIN.test(beside) && ASKS_LEAVE.test(beside)) return 'optIn';
+    const said = (desc.options || []).map((o) => norm(o.text)).filter((n) => !isPlaceholder(n));
+    if (said.length < 2) return 'consent';
+    if (said.every((n) => IN_PROCESS.test(n))) return 'job.otherApplications';
+    return said.filter((n) => DATES_OFFERED.test(n)).length > 1 ? 'job.alternativeDates' : 'consent';
   }
 
   /**
@@ -1933,6 +1964,10 @@
       if (r?.type !== 'edu.resultsList') return;
       const list = results.slice(0, i).findLastIndex((x) => x?.type !== 'edu.resultsList');
       if (list >= 0 && results[list]?.type === 'edu.resultsMet') r.about = norm(questionText(descs[list]));
+    });
+
+    results.forEach((r, i) => {
+      if (r?.type === 'consent') r.type = consentTo(descs[i]);
     });
 
     // "Title" just before the name boxes is Mr / Ms, not a job title.
@@ -2842,9 +2877,9 @@
       return 'no';
     if (/\bi am\b|\bi have\b|\bi identify\b|\bi do\b|\bi will\b|\bi can\b|\bi m\b|\bi agree\b/.test(t)) return 'yes';
     // Acknowledgement answers: "I confirm", "Acknowledged", "I accept", "Accept", "Agree".
-    // "Acknowledge/Confirm", "Acknowledge & agree", "Understood".
+    // "Acknowledge/Confirm", "Acknowledge & agree", "Understood", Bridgewater's one "Ok" under "Privacy Policy".
     if (
-      /^i (confirm|acknowledge|accept|consent|understand|certify|agree)\b|^(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent)( (and )?(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent))*$/.test(
+      /^(ok|okay)$|^i (confirm|acknowledge|accept|consent|understand|certify|agree)\b|^(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent)( (and )?(confirm(ed)?|acknowledged?|accept(ed)?|agreed?|agree|understood|consent))*$/.test(
         t,
       )
     )

@@ -1139,6 +1139,22 @@
     },
     // "Approximately when do you expect to begin full time employment?": once the degree you are on ends, or from the
     // start date you gave when that is later.
+    // Whether you are in process for another of their roles, and which of their other dates suit you: nothing the profile
+    // holds. Said so by name (decide.field's `why`), not as a declaration to confirm.
+    'job.otherApplications': {
+      label: 'Another application with this employer',
+      get: () => null,
+      leave: true,
+      why: 'applications',
+      derived: true,
+    },
+    'job.alternativeDates': {
+      label: 'Which of their dates suit you',
+      get: () => null,
+      leave: true,
+      why: 'dates',
+      derived: true,
+    },
     'job.fullTimeStart': {
       label: 'Full-time employment start',
       get(p, ctx) {

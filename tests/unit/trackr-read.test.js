@@ -446,3 +446,71 @@ test('A short fact nothing of yours holds, asked in an optional box, is left as 
   assert.equal(decide.forAi(id, read, student(), { jobContext: true }), null);
   assert.ok(decide.forAi(id, read, student(), { jobContext: true }, null, null, { identity: true }));
 });
+
+/** What a box to agree to gets with acknowledgements switched on: its answer, or 'left' with the reason's code. */
+function agreed(question, kind, options, extra, p = student()) {
+  const d = desc({ question, ...extra }, { kind, required: true, options: options ? opts(...options) : null });
+  const { results } = globalThis.JTF.matcher.plan([d], p);
+  const e = decide.field(d, results[0], p, { jobContext: true, today: TODAY }, { ctx: { consents: true } });
+  if (e.action !== 'fill') return [results[0].type, e.action, e.why].filter(Boolean).join(' ');
+  const picks = decide.picks(d, e.value);
+  return picks ? picks.map((k) => (options ? options[k] : 'ticked')).join('; ') : e.value.text;
+}
+
+test('A consent whose own words are about hearing from them again is an opt-in, yours to give', () => {
+  // Pinpoint (CFC, Menzies, Dains, Actica): the same label, with and without the two sentences above it.
+  const allow = '(Required) Allow us to process your personal information.';
+  const notice = 'You can view our privacy notice for more information.';
+  const future = (what) =>
+    `In order to contact you with future ${what} that you may be interested in, we need to store your personal data. If you are happy for us to do so please click the checkbox below. ${notice}`;
+  const box = (sectionHelp) => agreed(allow, 'checkbox', null, { sectionHelp });
+  assert.equal(box(future('jobs')), 'optIn leave');
+  assert.equal(box(future('vacancies')), 'optIn leave');
+  const kept =
+    'Please click here if you are happy for us to keep your data so that we can contact you with any future roles';
+  assert.equal(box(kept), 'optIn leave'); // Mountain Warehouse
+  assert.equal(box(notice), 'ticked');
+  assert.equal(box('In order to process your application, we need to store your personal data.'), 'ticked');
+  // Point72's "Privacy *".
+  const ads =
+    'By selecting “Yes” below, you consent to Point72 collecting contact information. Point72 may use and share this contact information to deliver advertisements or direct messages either directly or indirectly through third party services, including social media. I accept:';
+  assert.equal(agreed('Privacy', 'combobox', YN, { describedby: ads }), 'optIn leave');
+  assert.equal(agreed('Privacy', 'combobox', YN, { describedby: 'I have read the privacy notice.' }), 'Yes');
+  // Bridgewater: a list with one answer.
+  assert.equal(agreed('Privacy Policy', 'combobox', ['Ok']), 'Ok');
+});
+
+test('What reads as a declaration and isn’t yours to make as one is named for what it is', () => {
+  // Aprio: a state's notice, for the people who live there.
+  const maryland = 'MARYLAND APPLICANTS ONLY: Under Maryland law, an employer may not require a lie detector test.';
+  assert.equal(agreed(maryland, 'combobox', ['Acknowledge']), 'consent leave elsewhere');
+  const massachusetts = 'Massachusetts residents only: It is unlawful in Massachusetts to require a lie detector test.';
+  assert.equal(agreed(massachusetts, 'combobox', ['Acknowledge']), 'consent leave elsewhere');
+  assert.equal(agreed('Applicants in California only: I have read the notice.', 'checkbox'), 'consent leave elsewhere');
+  const there = student((p) =>
+    Object.assign(p.address, { city: 'Baltimore', state: 'MD', postalCode: '21201', country: 'United States' }),
+  );
+  assert.equal(agreed(maryland, 'combobox', ['Acknowledge'], {}, there), 'Acknowledge');
+  assert.equal(agreed('All applicants only: I acknowledge the notice.', 'combobox', ['Acknowledge']), 'Acknowledge');
+  const courses = 'I confirm that I will not be enrolled in academic courses during the internship period';
+  assert.equal(agreed(courses, 'combobox', ['Acknowledge']), 'consent leave');
+  // Optiver, Maven: whether you have another application there is no declaration.
+  const one =
+    'We will only consider you for one program/location at a time. Therefore, if you are interested in multiple programs, please submit an application for your first preference only.';
+  const process = (role) => [`I am NOT currently in process for ${role}`, `I am currently in process for ${role}`];
+  assert.equal(agreed(one, 'combobox', process('another Optiver program')), 'job.otherApplications leave applications');
+  // Akuna: which of their other dates would do.
+  const akuna =
+    'By applying to the August Trading Sneak Peek Program, you acknowledge you will not be considered for other Trading Sneak Peek Programs at Akuna this recruiting season. In the event that the August sessions fill with participants, please select an alternative.';
+  const dates = [
+    'Trading Sneak Peek Program: January 2027 (Week of January 4, 2027)',
+    'Trading Sneak Peek Program: Reaching Women+ (Week of May 24, 2027)',
+    'Both alternative programs work for my schedule',
+    'Neither alternative program works for my schedule',
+  ];
+  assert.equal(agreed(akuna, 'radio', dates), 'job.alternativeDates leave dates');
+  // D.A. Davidson: the receipt above the referees' own boxes.
+  const receipt = agreed('I have read this', 'radio', ['I have read this'], { section: 'References' });
+  assert.equal(receipt, 'I have read this');
+  assert.equal(agreed('Relationship', 'radio', ['Manager', 'Mentor'], { section: 'References' }), 'referee leave');
+});
