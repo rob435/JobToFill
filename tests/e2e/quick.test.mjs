@@ -163,6 +163,7 @@ test('quick apply: letter, tailored CV and the form are done in one go, and kept
   const apply = await h.open('letters/apply.html?job=R-1234');
   const done = await quickApply(apply);
   assert.equal(done.state, 'done', done.message);
+  assert.equal(done.url, apply.url(), 'the record still says which page the application is on');
 
   // The form got the letter (file and pasted text), the tailored CV and the plain profile fields.
   assert.match(await apply.$eval('#cover', (el) => el.files[0].name), /^ada_lovelace_cover_letter_acme_capital\.pdf$/);
