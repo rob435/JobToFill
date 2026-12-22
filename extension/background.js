@@ -425,11 +425,13 @@ function aiAllowedForKind(formKind, settings, anyForm = false) {
   return { ok: true };
 }
 
-// tabId -> the fill running in that tab: { plain, done }. Two at once would each take the other's changes for the
+// tabId -> the fill running in that tab: { plain, own, done }. Two at once would each take the other's changes for the
 // page's own, and Undo would put back nothing. The same plain fill asked for again (the shortcut pressed twice, Fill
 // during an auto-advance) joins the running one; any other (Quick apply's letter and CV, a letter attached) waits for
-// it, then runs. The account flow's own fills don't wait: it takes one look at a time itself (flowBusy), and a sign-in
-// filled again with another password runs inside the click step of the fill that asked for it.
+// it, then runs. So does one you press while the check fills (`own`): that fill asks no AI, and read the settings before
+// the popup's "Always tick these" changed them. The account flow's own fills don't wait: it takes one look at a time
+// itself (flowBusy), and a sign-in filled again with another password runs inside the click step of the fill that asked
+// for it.
 const tabFills = new Map();
 const FILL_QUEUE_WAIT = 5 * 60e3; // the longest a fill waits for the one before, the time its AI answers take apart
 
@@ -447,9 +449,9 @@ function fillTab(tabId, options) {
   const opts = { toast: false, ...options };
   const plain = !opts.only && !opts.replace && !opts.hold && !opts.quick && !opts.auto && !opts.consents;
   const running = tabFills.get(tabId);
-  if (running && plain && running.plain) return running.done;
+  if (running && plain && running.plain && (!running.own || opts.pilot)) return running.done;
   const before = running && !opts.auto ? Promise.race([running.done.catch(() => {}), fillStuck(tabId)]) : null;
-  const entry = { plain };
+  const entry = { plain, own: !!opts.pilot };
   entry.done = (before || Promise.resolve()).then(() => fillOnce(tabId, opts));
   tabFills.set(tabId, entry);
   const clear = () => tabFills.get(tabId) === entry && tabFills.delete(tabId);

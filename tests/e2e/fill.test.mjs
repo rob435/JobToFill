@@ -713,6 +713,25 @@ test('one fill at a time per tab: Fill pressed twice joins the running fill, and
   await page.close();
 });
 
+test('Fill pressed while the check fills the page is a fill of its own, never an answer from the check’s', async () => {
+  const page = await h.open('greenhouse-remix.html');
+  const tabId = await h.tabId(page);
+  // The check's own fill (checkAfter), which read the settings before "Always tick these" changed them.
+  await h.bg((id) => {
+    globalThis.checksFill = globalThis.JTFBackground.fillTab(id, { pilot: true, ai: false, keep: true });
+  }, tabId);
+  await until(async () => (await value(page, '#first_name')) === 'Ada');
+  const [own, pressed] = await h.bg(async (id) => {
+    await globalThis.JTF.store.saveSettings({ consents: true });
+    return Promise.all([globalThis.checksFill, globalThis.JTFBackground.fillTab(id, { flow: true })]);
+  }, tabId);
+  await h.setSettings({ consents: false });
+  assert.equal(own.consents, 1, 'the check’s fill left the box');
+  assert.equal(pressed.consents, 0, 'the one you pressed ticks it');
+  assert.equal(await page.$eval('input[name="question_1004[]"]', (e) => e.checked), true);
+  await page.close();
+});
+
 test('overwrite setting replaces existing values', async () => {
   await h.setSettings({ overwrite: true });
   const page = await h.open('tricky.html');
