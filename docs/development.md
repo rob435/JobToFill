@@ -21,6 +21,8 @@ extension/
     fields-*.js        its parts by topic: values, profile, personal, education, documents, availability,
                        work, diversity, compliance, and rules (RULES, one ordered list)
     matcher.js         classification, section/entry planning, option matching, formatting
+    sensitive.js       which questions are private, whatever their wording (kindOf(), category(), isPrivate()), ID-like
+                       answers, and a CV's lines of personal details taken out (withoutDetails())
     decide.js          what a fill does with each field (fill, leave for you, ask the AI), as the benchmark scores it,
                        and the outcomes a field can end a fill in (OUTCOMES: what each allows next)
     account.js         job-portal accounts: the click allow/deny-list, "already exists" messages, shared-host employers

@@ -7,14 +7,14 @@
  * you have practical Python experience?"). Diversity monitoring, declarations and ID numbers never leave the
  * page; legal and health questions only go when the candidate wrote guidance for them. Each of those kinds can be
  * let through in settings (settings.aiSensitive), with its own rules for the model; passwords, card and bank details
- * and marketing opt-ins never go.
+ * and marketing opt-ins never go. Which kind a question is: lib/sensitive.js.
  *
  * Every answer is checked like a letter: choices must be one of the options; written answers keep to the
  * length the question asks for, use no number, tool or employer the candidate's material and the posting
  * don't have, and no placeholders. Failures go back to the model once; what still fails is dropped.
  *
  * A question is { id, question, help, kind, options, multiple, maxLength, required, section, placeholder,
- * follows: { question, answer }, guess: { type, value } }. Pure logic: the AI call is injected
+ * follows: { question, answer, answered… }, guess: { type, value } }. Pure logic: the AI call is injected
  * (`chat(messages, options) → { json }`), as in letter.js, so this runs in the background and in Node tests.
  */
 (function (root) {
@@ -38,128 +38,14 @@
   /** The kinds the candidate lets the AI answer, each true only when switched on (nothing for a missing setting). */
   const allowed = (allow) => Object.fromEntries(SENSITIVE.map((k) => [k, !!allow && allow[k] === true]));
 
-  // Never sent to the model, whatever the settings: passwords, card and bank details.
-  const SECRET =
-    /\b(password|passcode|sort code|routing number|iban|bank account|account number|card number|(credit|debit|payment) card|card security code|card verification (code|number|value)|security code|cvv2?|cvc2?|name on card|cardholder)\b/;
-  // Bare retail, SMS, WhatsApp, newsletter and checkout-wallet opt-ins (never sent to AI under any setting, even
-  // without "I agree" or checkbox kind): Shopify's "Email me with news and offers" / "Text me with news and offers" /
-  // "Save my info for faster checkout", Ashby's bare "WhatsApp" / "SMS" radios, Mailchimp's opt-out.
-  const RETAIL_OPT_IN =
-    /\b(e ?mail|text|sms|whats ?app|notify|contact|message|send) me\b.{0,45}\b(news|offers|updates|deals|promotions?|discounts?|releases?|events?|products?|marketing|alerts?)\b|\b(news|offers|deals|promotions?|discounts?) (and|&) (news|offers|updates|deals|promotions?|discounts?|events?)\b|\b(save (my|this|your) (info|information|card|details|payment)|remember me|create an account)\b.{0,35}\b(faster checkout|next time|future (orders?|purchases?|checkouts?))\b|\b(keep me (up to date|updated|informed)|sign me up|stay in touch|subscribe|unsubscribe)\b|\b(don t|do not) want to receive (e ?mails?|messages?|updates?|offers?|marketing|newsletters?)\b|\b(receive|send me|opt in|contact me|notify me|message me|text me|updates?|alerts?|notifications?|messages?)\b.{0,25}\b(sms|whats ?app|text messages?)\b|\b(sms|whats ?app)\b.{0,25}\b(opt in|consent|updates?|alerts?|notifications?|messages?|marketing|offers|promotions?)\b|\btext offers\b/;
-  const CHANNEL_OPT_IN =
-    /^(sms|text messages?|whats ?app|newsletter|marketing|promotions?|offers|job alerts?)( (opt in|consent|updates|notifications|messages))?$/;
-  const OPT_IN_ASK =
-    /\b(agree|consent|allow|permit|can we|may we|would you like|do you want|happy to|receive|opt in|sign (me |you )?up|subscribe|add me|contact(ed)? (me|you)|retain|keep me|stay in touch|send me)\b/;
-  // ID numbers and the date of birth: sent only when the candidate allows it, and then answered only with what their
-  // own material gives.
-  const IDENTITY =
-    /\b(passport (number|no)|national insurance|social security|ssn|sin number|tax (id|number|identification)|driv(er|ing) licen[cs]e (number|no)|date of birth|birth ?date|dob|student (id|number)|candidate (id|number)|employee (id|number)|ucas (id|number)|share code|visa number)\b/;
-  // Diversity monitoring (the profile's to answer, in Voluntary disclosures).
-  const EEO =
-    /\b(gender|sex|ethnic\w*|race|racial|sexual orientation|sexuality|religio\w*|faith|disabilit\w*|disabled|veteran|military service|transgender|lgbt\w*|pronouns?|marital|pregnan\w*|caring responsibilit\w*|carer|free school meals|socio ?economic|social mobility|household earner|first generation|parents? (or guardians? )?(have|has|went|attended|completed|education|degree|occupation)|(either|both|one|any) of (your )?parents|parents? or guardians?|type of school|school did you (mainly )?attend|diversity|equal (employment )?opportunit\w*|eeo|demographic|hispanic|latin[aox]|age range|age group|neurodiver\w*|refugee|asylum|care leaver|been in care|bursary|(employee resource|affinity) groups?|(interested in|apply(ing)? (for|to)|eligible for) (our |the |a )?women( s)?)\b/;
-  // The same in German, French, Spanish, Dutch and Italian forms (normalised: no accents).
-  const EEO_INTL =
-    /\b(geschlecht|ethnisch\w*|herkunft|behinderung|schwerbehindert\w*|religion|konfession|sexuelle orientierung|sexe|genre|origine (ethnique|sociale)|ethnique|handicap|orientation sexuelle|situation de handicap|genero|etnia|origen etnico|discapacidad|orientacion sexual|geslacht|etniciteit|afkomst|beperking|seksuele orientatie|genere|etnia|disabilita|orientamento sessuale|diversit[ae]t?)\b/;
-  // Declarations, consents, typed signatures and AI-use disclosures ("Please disclose below whether AI tools were used").
-  const CONSENT =
-    /^(i |by (ticking|checking|clicking|submitting|signing)|please (confirm|acknowledge|tick|check) (that )?(you (have )?(read|understand|agree|consent|accept|acknowledge))|acknowledg|agree|consent)|\b(i (hereby )?(confirm|agree|consent|acknowledge|accept|certify|declare|understand|authori[sz]e|attest)|declaration|signature|e ?signature|sign (here|below)|privacy (notice|policy|statement)|terms (and|&) conditions|terms of use|data protection|gdpr|i have read|ai (usage )?policy|true (and|&) (accurate|complete|correct)|accurate (and|&) complete|information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)|(disclose|declare|confirm|state|tell us) (below )?(whether|if|how) (any )?(ai|artificial intelligence|generative ai|chatgpt|llms?)( tools?)? (was|were|has been|have been)? ?used)\b/;
-  // Sent only when the candidate's answer guidance has something to say (or they let the AI answer these kinds): legal
-  // and regulatory history, health.
-  const LEGAL =
-    /\b(convict\w*|criminal|offen[cs]es?|felon\w*|misdemeanou?rs?|arrest\w*|caution\w*|plead\w*|pled|nolo|bankrupt\w*|insolven\w*|judge?ments?|liens?|bond(ing)? company|disciplinary|disciplined|sanction\w*|suspend\w*|revok\w*|regulat(or|ory) (authority|body|action)|finra|controlled functions?|functions? held|political (contributions?|donations?)|broker or dealer|form u ?4|registered representative|securities licen[cs]es?|lie detector|polygraph|drug (test|screen)\w*|background (check|screen)\w*|credit (check|history)|debarred|dismissed|discharged from|(discharged )?(or )?asked to resign|export (control\w*|(administration )?regulations?|administration controlled)|itar)\b/;
-  // Security vetting: where you've lived, other citizenships. Inferring these from a CV is a guess.
-  const VETTING =
-    /\b(continuous(ly)? (uk |us )?(resident|residency|residence)|resident in (the )?[a-z ]+ for (the )?(last|past)|lived (outside|abroad)|outside (of )?the (uk|us|united kingdom|united states) (for|in the past)|lived continuously|consecutive (days|months) outside|(any |a )?country (besides|other than)|held an? non (uk|british|us|eu) (passport|citizenship)|(other|another|dual|second|previous|former) (citizenships?|nationalit(y|ies))|held citizenship|citizenship (of|for) any other)\b/;
-  // Legal matters too when the candidate lets the AI answer them, though sent as before without that (and skipped
-  // there unless the material settles them): government officials and politically exposed persons, relatives in
-  // government or at the employer, clearance and vetting.
-  const GOVERNMENT =
-    /\b(government|public|civil|foreign) (officials?|officers?|servants?|office|employees?|positions?|roles?|appointments?)\b|\bpolitically exposed\b|\bpeps?\b|\bstate ?owned\b|\bpolitical (office|positions?|party|appointments?)\b|\bpublic (functions?|trust|posts?)\b|\bsenior political figures?\b/;
-  const CONFLICT =
-    /\b(relatives?|related to|family members?|immediate family|spouse|domestic partner|close (personal )?relationships?|acquainted|know anyone|connected (to|with) any)\b/;
-  const CLEARANCE = /\b(security )?clearances?\b|\bvett(ing|ed)\b|\bdbs\b|\bbpss\b/;
-  // Extra time too: Lloyds' "Do you require an industry standard adjustment of 25%?".
-  const HEALTH =
-    /\b(reasonable adjustments?|adjustments? (to|during|in) (the |our )?(recruitment|application|interview|assessment)|(require|need)\b.{0,40}\badjustments?|(?<!\btake (the |some |any )?)(extra|additional) time|accommodations?|medical(?! ((and )?healthcare|technolog\w*)\b)|health|impairment|essential functions)\b/;
   // Facts only the candidate knows: answered from their material or guidance, never guessed.
   const HISTORY =
     /\b(applied (to|for|with|at)\b.*\b(before|previously|in the past)|previously applied|ever applied|applied before|interviewed with|referr(ed|al|er)|who referred|relatives?|related to|family members?|domestic partner|acquainted|know any(one|body)|connected (to|with) any|current or former (employee|intern)|offers?|deadlines?|other (applications|processes)|in (the )?process (for|with))\b/;
 
-  /**
-   * What a question asks: its last sentence that ends in a question mark, past any preamble ("We work from our
-   * offices on Anchor Days. If you need an accommodation, we'll partner with you… Are you able to commit to…?").
-   */
-  function asked(question) {
-    const asks = String(question || '')
-      .split(/(?<=[.?!])\s+/)
-      .filter((s) => /\?\s*$/.test(s));
-    return asks.length ? asks[asks.length - 1] : String(question || '');
-  }
+  // What kind of question it is ({ kind, legal, health, guided }), from lib/sensitive.js: the one place that says so.
+  const sensitivity = (item) => JTF.sensitive.kindOf(item);
 
-  /**
-   * What kind of question it is, as far as the model's limits go: { kind, legal, health, guided }. kind is 'secret'
-   * (passwords, card and bank details) or 'optin' (marketing and talent-pool opt-ins), never sent; 'identity', 'eeo',
-   * 'consent', 'legal' or 'health', sent as the candidate allows; or null. legal and health say which of the two a
-   * question is (it can be both: "…any medical condition or criminal conviction?"), guided whether it was one of those
-   * that only ever went with answer guidance (criminal and regulatory history, vetting, health).
-   */
-  function sensitivity(item) {
-    // Numbered as on Microsoft Forms ("18. I have uploaded my CV…"): the question is what follows the number.
-    const raw = String(item.question || '').replace(/^\s*\d{1,3}\s*[.)]\s+/, '');
-    const question = norm(raw);
-    // With the rest of a long question (`context`): "Criminal convictions" over a paragraph and "Do you have any to
-    // declare?" is still a legal question.
-    const text = norm([raw, item.section, item.help, item.context].filter(Boolean).join(' '));
-    const options = norm((item.options || []).join(' '));
-    const out = (kind, more) => Object.assign({ kind, legal: false, health: false, guided: false }, more);
-    if (SECRET.test(question)) return out('secret');
-    if (IDENTITY.test(question)) return out('identity');
-    // The rules took it for a monitoring question, whatever its wording: its answer is the profile's to give.
-    if (item.guess && /^eeo\./.test(item.guess.type || '')) return out('eeo');
-    if (
-      EEO.test(question) ||
-      EEO_INTL.test(question) ||
-      (EEO.test(norm(item.section)) && !/\b(education|experience)\b/.test(text))
-    )
-      return out('eeo');
-    // "Male / Female / Non-binary" or "White / Black / Asian" are monitoring questions whatever the label says.
-    if (/\b(male|female|non binary)\b.*\b(male|female|non binary)\b|\bwhite\b.*\b(black|asian)\b/.test(options))
-      return out('eeo');
-    // "I agree to receive marketing emails", "I consent to joining the talent pool", a box to tick that says "Keep me
-    // updated about future opportunities", or retail/SMS/WhatsApp/wallet opt-ins: never the AI's to accept.
-    const box = item.kind === 'checkbox';
-    const choice = ['checkbox', 'checkboxes', 'radio', 'select', 'combo', 'combobox'].includes(item.kind);
-    const consent = CONSENT.test(question) || (box && CONSENT.test(options));
-    const optInOption = (o) => {
-      const n = norm(o);
-      return (box || CONSENT.test(n) || OPT_IN_ASK.test(n)) && (JTF.fields.isOptIn(o) || RETAIL_OPT_IN.test(n));
-    };
-    const opts = item.options || [];
-    const optionOptIn =
-      opts.length > 0 &&
-      (box || item.kind === 'radio' ? opts.some(optInOption) : item.kind === 'checkboxes' && opts.every(optInOption));
-    if (
-      RETAIL_OPT_IN.test(question) ||
-      CHANNEL_OPT_IN.test(question) ||
-      ((consent || box || (choice && OPT_IN_ASK.test(question))) && JTF.fields.isOptIn(raw)) ||
-      optionOptIn ||
-      (item.kind === 'tel' &&
-        /\b(text offers|sms offers|marketing|exclusive discounts|save my info|remember me)\b/.test(text))
-    )
-      return out('optin');
-    if (consent) return out('consent');
-    // Health by what the question asks, not by the accommodation boilerplate US forms put in front of other questions.
-    const health = HEALTH.test(norm([asked(raw), item.section, item.help].filter(Boolean).join(' ')));
-    const guided = LEGAL.test(text) || VETTING.test(text);
-    // "Do you have relatives working here?" is a conflict of interest; "Who referred you (a friend, a family
-    // member…)?" isn't.
-    const conflict = CONFLICT.test(question) && !/\breferr/.test(question);
-    const legal = guided || GOVERNMENT.test(text) || conflict || CLEARANCE.test(question);
-    if (!legal && !health) return out(null);
-    return out(legal ? 'legal' : 'health', { legal, health, guided: guided || health });
-  }
-
-  /** The kind of question it is, as sensitivity() says: 'secret', 'optin', one of SENSITIVE, or null. */
+  /** The kind of question it is, as kindOf() says: 'secret', 'optin', one of SENSITIVE, or null. */
   const category = (item) => sensitivity(item).kind;
 
   /** Some employers explicitly require a personal answer. A help note can change without the label changing. */
@@ -181,8 +67,8 @@
    * Why a question isn't sent to the model, or null when it can be: 'secret' and 'optin' always; 'eeo', 'consent' and
    * 'identity' unless `allow` (settings.aiSensitive) lets the AI answer that kind; 'guidance' for legal and health
    * questions without answer guidance to go on, unless `allow` lets the AI answer every kind the question is. An "If yes,
-   * please elaborate" after one of those still unanswered goes the same way (Bridgewater's, after its question on relatives
-   * and senior political leaders): whether there is anything to tell is yours to say.
+   * please elaborate" or "Please explain" after one of those goes the same way, answered or not and however many boxes on
+   * (item.follows, each with its own): what there is to tell is yours to say.
    */
   function withheld(item, guidance, allow) {
     if (humanOnly(item)) return 'human';
@@ -192,11 +78,6 @@
       guidance = '';
     }
     const may = allowed(allow);
-    const on = item.follows;
-    if (on && on.question && !on.answer && /^if (yes|so)\b/.test(norm(item.question))) {
-      const why = withheld({ question: on.question, context: on.context }, guidance, allow);
-      if (why) return why;
-    }
     const s = sensitivity(item);
     if (s.kind === 'secret' || s.kind === 'optin') return s.kind;
     if (
@@ -213,15 +94,30 @@
 
   /**
    * Of the answers the person gave before ([{ question, answer }]: saved in the profile, or written for another
-   * application), those the model may read beside a new question: never the answer to one withheld() keeps back.
+   * application), those the model may read beside a new question: never the answer to one withheld() keeps back, nor one
+   * that looks like an ID number whatever it was saved under ("Reference": "QQ 12 34 56 C"), while ID numbers aren't the
+   * AI's.
    */
   const sendable = (list, guidance, allow) =>
-    (list || []).filter((a) => a && !withheld({ question: a.question }, guidance, allowed(allow)));
+    (list || []).filter(
+      (a) =>
+        a &&
+        !withheld({ question: a.question }, guidance, allowed(allow)) &&
+        (allowed(allow).identity || !JTF.sensitive.idLike(a.answer, a.question)),
+    );
 
   /* ------------------------------------------ what a page shows of the person */
 
   // What redact.js puts for a detail that is only ever a person's own, and what stands for an ID number.
   const DETAIL = /\[(?:email|phone|date of birth|(?:billing )?address|postcode|ID number)\]/g;
+
+  // What a form's label says besides what it asks for.
+  const LABEL_WORDS =
+    /^(your|my|the|of|or|and|a|an|at|in|to|for|is|are|you|status|identity|identification|group|groups|origin|background|date|place|number|no|optional|required|please|select|choose|one|type|category|expiry|details|information|current|legal|full|uk|us|eu|self|member|membership|monitoring|question|questions|form|sex|gender|race|ethnicity|disability|religion|belief|beliefs|faith|birth|year|month|day|voluntary|equal|opportunit\w+|dd|mm|yyyy|yy)$/;
+
+  // …and what a heading about a firm's own work does.
+  const BUSINESS =
+    /^(teams?|units?|programmes?|programs?|relations|products?|services?|solutions?|platforms?|research|data|analytics|engineering|strategy|management|consult\w*|polic(y|ies)|law|studies|training|museums?|sectors?|industry|networks?|funds?|charit(y|ies)|clients?|customers?|benefits?|leave|req\w*)$/;
 
   /**
    * A page's words as they may go in a prompt: without what they show of the person. What a prompt holds of a page comes
@@ -271,6 +167,18 @@
         return label;
       });
 
+    // A form's label is about that and nothing else ("Ethnic background", "Sexual orientation"); a heading of the page's
+    // own has the word in it too ("Cultural heritage team", "Trade union and works council relations"): it names a piece
+    // of a business, or is longer and still reads as one without another of its words.
+    const isLabel = (line) => {
+      if (!monitors(line)) return false;
+      const said = norm(line).split(' ').filter(Boolean);
+      const about = said.filter((w) => !LABEL_WORDS.test(w));
+      // ("ID", "REQ-2026-1974" is the job's.)
+      if (about.some((w) => BUSINESS.test(w)) || said.join() === 'id') return false;
+      return about.length <= 3 || !about.some((w) => monitors(said.filter((x) => x !== w).join(' ')));
+    };
+
     const own = (s) => {
       if (new Set(marked(String(s || '')).match(DETAIL)).size > 1) return '';
       let under = false;
@@ -278,7 +186,7 @@
         const n = norm(line).split(' ').filter(Boolean).length;
         if (!n) return line;
         const question = /\?\s*$/.test(line) && kinds.includes(category({ question: line }));
-        const asks = question || (n <= 8 && !/[.!]\s*$/.test(line) && monitors(line));
+        const asks = question || (n <= 8 && !/[.!]\s*$/.test(line) && isLabel(line));
         const answer = under && n <= 12 && !/^•/.test(line);
         under = asks;
         return asks || answer ? null : line;
@@ -426,7 +334,9 @@
       (may.health || guided) && j.adjustments && `Needs adjustments in the recruitment process: ${j.adjustments}`,
       c.previouslyEmployed && `Has worked for this employer before: ${c.previouslyEmployed}`,
       c.previouslyApplied && `Has applied to this employer before: ${c.previouslyApplied}`,
+      // Who they are, and where, is theirs to say: only that there are none goes before the legal kind is switched on.
       c.relatives &&
+        (may.legal || M().canonicalOf(c.relatives) === 'no') &&
         `Has relatives working at this employer: ${c.relatives}${c.relativesDetails ? ` (${c.relativesDetails})` : ''}`,
       j.over18 && `Over 18: ${j.over18}`,
       j.yearsExperience && `Years of work experience: ${j.yearsExperience}`,
@@ -455,7 +365,9 @@
     const { profile, kit, cvText } = input;
     const guidance = input.guidance != null ? input.guidance : kit && kit.answerNotes;
     const facts = applicationFacts(profile, input.allow, guidance);
-    return [L().materials(profile, kit, cvText), facts && `\nApplication facts:\n${facts}`].filter(Boolean).join('\n');
+    return [L().materials(profile, kit, cvText, allowed(input.allow)), facts && `\nApplication facts:\n${facts}`]
+      .filter(Boolean)
+      .join('\n');
   }
 
   /**
@@ -522,7 +434,9 @@
 
   /** The candidate's own letters to take written answers' voice from: none when no item wants a written answer. */
   function voiceSamples(items, kit) {
-    const samples = ((kit && kit.samples) || []).filter((s) => s && L().words(s.text || s) >= 60);
+    const samples = L()
+      .ownLetters(kit)
+      .filter((s) => L().words(s.text || s) >= 60);
     if (!samples.length || !items.some((i) => answerKind(i) === 'essay')) return [];
     return samples.slice(0, VOICE_SAMPLES).map((s) => L().clip(String(s.text || s), VOICE_CHARS));
   }
@@ -798,19 +712,23 @@
     // Only when one question in the list reads so: two that ask the same words can't be told apart, and a wrong link
     // would have unrelated answers agree.
     const same =
-      item.follows && item.follows.question && !item.follows.answer
+      item.follows && item.follows.question && !item.follows.answer && !item.follows.answered
         ? (batch || []).filter((b) => b !== item && norm(b.question) === norm(item.follows.question))
         : [];
     const before = same.length === 1 ? same[0] : null;
     // Its answer only where the question before is one the model may see itself: never a date of birth, an NI number
-    // or a password typed in a box the rules didn't recognise (decide.follows blanks those they did).
+    // or a password typed in a box the rules didn't recognise (decide.follows blanks those they did, and says no more
+    // than that it was answered where this question doesn't need to know what with).
     const said = item.follows && item.follows.answer;
-    const hidden = said && withheld({ question: item.follows.question }, guidance, may);
+    const hidden =
+      (said || (item.follows && item.follows.answered)) &&
+      (withheld(item.follows, guidance, may) || (!may.identity && JTF.sensitive.idLike(said, item.follows.question)));
+    const unsaid = item.follows && item.follows.answered ? '(answered)' : '(not answered)';
     if (before) q.follows = { id: before.id };
     else if (item.follows && item.follows.question && !humanOnly(item.follows))
       q.follows = {
         question: U.cleanLabel(item.follows.question, 200),
-        answer: hidden ? '(withheld)' : said ? U.cleanLabel(said, 200) : '(not answered)',
+        answer: hidden ? '(withheld)' : said ? U.cleanLabel(said, 200) : unsaid,
       };
     // What the profile had that no option matched ("Trackr" for "How did you hear about us?").
     // Never a monitoring answer (withheld() keeps those questions back; this keeps their answers back whatever), unless
@@ -822,7 +740,7 @@
     if (item.guess && item.guess.value && (may.eeo || !/^eeo\./.test(item.guess.type || '')) && !kept)
       q.profileValue = U.cleanLabel(item.guess.value, 200);
     // Relatives at the employer are a conflict of interest, which the candidate may have nothing to declare about.
-    const declared = may.legal && sensitivity(item).legal && CONFLICT.test(norm(item.question));
+    const declared = may.legal && sensitivity(item).legal && JTF.sensitive.conflictOf(item.question);
     if (HISTORY.test(norm(item.question)) && !declared) q.answerOnlyFrom = 'material or guidance';
     return q;
   }
@@ -903,11 +821,17 @@
     }
   }
 
-  /** Saved answers from the profile that apply to `pageHost`, as far as the model may read them (sendable()). */
-  function savedAnswersText(profile, pageHost, guidance, allow) {
+  /**
+   * Saved answers from the profile that apply to `pageHost`, as far as the model may read them (sendable()) and only the
+   * ones the questions asked (`items`) are about: "Dietary requirements" for "Which meal would you like?", never
+   * everything the person ever saved. No list of private words has them all; one nobody asks about isn't there to miss.
+   */
+  function savedAnswersText(profile, pageHost, guidance, allow, items) {
     const out = [];
+    const asked = items.map((i) => [i.question, i.section, i.help].filter(Boolean).join(' '));
     for (const a of sendable(profile && profile.customAnswers, guidance, allow)) {
       if (U.isBlank(a.question) || U.isBlank(a.answer)) continue;
+      if (!asked.some((q) => JTF.sensitive.sameTopic(a.question, q))) continue;
       if (a.scope === 'host' && (!pageHost || !a.host || !U.hostMatches(pageHost, a.host))) continue;
       out.push(`- Q: ${U.cleanLabel(a.question, 200)}\n  A: ${L().clip(String(a.answer).trim(), 800)}`);
     }
@@ -929,7 +853,7 @@
       may.consent && legalName(p) && `Full legal name (for a typed signature): ${legalName(p)}`,
       may.identity && p.dob && `Date of birth: ${p.dob}`,
     ].filter(Boolean);
-    return [L().materials(profile, input && input.kit, input && input.cvText), extra.join('\n')]
+    return [L().materials(profile, input && input.kit, input && input.cvText, may), extra.join('\n')]
       .filter(Boolean)
       .join('\n\n');
   }
@@ -962,6 +886,14 @@
   }
 
   /* --------------------------------------------------------------- checks */
+
+  // An option that is you saying so ("Email me about new jobs", "Je souhaite recevoir…"), or any under a question about how
+  // to be in touch: "Marketing" is a department, a degree and what "Contact preferences" offers.
+  const FIRST_PERSON =
+    /\b(i|me|my|us|we|our|ich|mich|mir|meine?\w*|wir|uns|je|j|moi|mon|mes|nous|mis?|mia|miei|vi|ik|mij|mijn|ons)\b|^(e ?mail|text|call|send|receive|subscribe|sign up|join|keep|share|yes)\b/;
+  const IN_TOUCH =
+    /\b(contact|communications?|preferences|consents?|keep(ing)? in touch|stay in touch|updates|notif\w*)\b/;
+  const speaksForYou = (o, item) => FIRST_PERSON.test(norm(o)) || IN_TOUCH.test(norm(item.question));
 
   /** The option an answer names: exact first, then the matcher's fuzzy match. -1 when it isn't one. */
   function optionIndex(options, answer) {
@@ -1311,7 +1243,18 @@
    * Turn the model's reply for one question into an answer the page can take: { id, value, kind, basis,
    * warnings, errors, severe, evidence? } or { id, skip: true, reason }.
    */
-  const validate = (raw, item, ctx) => withEvidence(readAnswer(raw, item, ctx), raw, item, ctx);
+  const validate = (raw, item, ctx) => ownLife(withEvidence(readAnswer(raw, item, ctx), raw, item, ctx), item, ctx);
+
+  /**
+   * An answer to a yes or no about the person's own life that no rule and no list knows ("Do you get panic attacks?"), which
+   * nothing they wrote settles: a guess about them, and theirs to say. Not where they switched every such kind on.
+   */
+  function ownLife(a, item, ctx) {
+    if (a.skip || a.kind === 'essay' || !ctx.find || !JTF.sensitive.ofYourLife(item)) return a;
+    if (['eeo', 'legal', 'health'].every((k) => ctx.may[k])) return a;
+    if ((a.evidence || []).some((e) => e.from === 'material')) return a;
+    return { id: item.id, skip: true, reason: 'about you, and not in your material' };
+  }
 
   function readAnswer(raw, item, ctx) {
     if (
@@ -1339,9 +1282,14 @@
     const options = item.options || [];
     const say = (v) => String(v == null ? '' : v).trim();
     const sort = category(item);
-    // A declaration's options can hold a marketing opt-in ("I agree, and keep me updated about other roles"): never
-    // the AI's to pick.
-    const optIn = (o) => sort === 'consent' && (JTF.fields.isOptIn(o) || RETAIL_OPT_IN.test(norm(o)));
+    // A declaration's options can hold a marketing opt-in ("I agree, and keep me updated about other roles"), and so can
+    // a list of boxes of any name ("Preferences": "Email me about new jobs"): never the AI's to pick.
+    const offered = (o) =>
+      JTF.fields.isOptIn(o) || JTF.sensitive.isRetailOptIn(o) || JTF.sensitive.consentsApart(o, item.required);
+    // ("How may we use your data?": "Keep it for future roles" in a choice of one.)
+    const optIn = (o) =>
+      ((sort === 'consent' || (kind === 'multi' && speaksForYou(o, item))) && offered(o)) ||
+      (kind === 'choice' && FIRST_PERSON.test(norm(o)) && JTF.fields.offers(o));
     // An ID number or date (asked only when the candidate allows it) is one their own material gives, or nothing; an
     // option without a number in it ("Yes", "United Kingdom") is no number to check.
     const own = ctx.own != null ? ctx.own : ctx.mine;
@@ -1663,12 +1611,12 @@
     if (inp.job) inp.job = shown(inp.job, ['title', 'company', 'location', 'description', 'summary', 'companyNotes']);
     if (inp.page) inp.page = shown(inp.page, ['title']);
 
-    const savedAnswers = general ? savedAnswersText(inp.profile, pageHostOf(inp), guidance, may) : '';
+    const savedAnswers = general ? savedAnswersText(inp.profile, pageHostOf(inp), guidance, may, ask) : '';
     inp.bank = sendable(inp.bank, guidance, may);
     // The candidate's material as every prompt about them starts with it, and beside it what only a form asks for.
     const material = general
       ? generalProfileText({ ...inp, allow: may, guidance })
-      : L().materials(inp.profile, inp.kit, inp.cvText);
+      : L().materials(inp.profile, inp.kit, inp.cvText, may);
     const facts = general ? '' : applicationFacts(inp.profile, may, guidance);
     const candidate =
       (general ? material : candidateText({ ...inp, allow: may, guidance })) +
@@ -1740,6 +1688,7 @@
           : L().quoteFinder(L().jobPart({ ...job, description: '' }, briefOf(job)) + '\n' + (job.description || '')),
     };
     ctx.standing = standing;
+    ctx.may = may;
     const own = { facts, guidance: guidance.trim(), eeo: may.eeo ? eeo : null, previous };
     // One system message for the whole form, so that every batch and its fixes share it. The example letters go only
     // when a question wants a written answer to sound like the candidate (voiceSamples).

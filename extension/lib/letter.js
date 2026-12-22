@@ -270,13 +270,26 @@
   // How a prompt points at Your story inside CANDIDATE MATERIAL.
   const STORY_REF = `the part of the candidate’s material headed “${STORY_HEAD.replace(/:$/, '')}”`;
 
-  /** Everything the candidate has told us, as text for the model, plus the corpus facts are checked against. */
-  function materials(profile, kit, cvText) {
+  /** The candidate's example letters as a prompt may hold them: without a letterhead's date of birth or passport number. */
+  const ownLetters = (kit) =>
+    ((kit && kit.samples) || []).filter(Boolean).map((s) => {
+      const text = JTF.sensitive.withoutDetails(s.text || s);
+      return typeof s === 'string' ? text : { ...s, text };
+    });
+
+  /**
+   * Everything the candidate has told us, as text for the model, plus the corpus facts are checked against. What they
+   * wrote themselves (their contact line, CV, notes, descriptions, story) goes without its personal details ("Date of
+   * birth: 4 May 2005", "NI number: …", "Nationality: British"): a letter has no use for them. `may` ({ identity, eeo }):
+   * the kinds of question the answers may go into (settings.aiSensitive), whose lines stay.
+   */
+  function materials(profile, kit, cvText, may) {
+    const bare = (text) => JTF.sensitive.withoutDetails(text, may);
     const out = [];
     const name = fullName(profile);
     if (name) out.push(`Name: ${name}`);
-    const contact = contactLine(profile, kit);
-    if (contact.length) out.push(`Contact: ${contact.join(' | ')}`);
+    const contact = bare(contactLine(profile, kit).join(' | ')).trim();
+    if (contact) out.push(`Contact: ${contact}`);
     const loc = [profile.address && profile.address.city, profile.address && profile.address.country].filter(Boolean);
     if (loc.length) out.push(`Lives in: ${loc.join(', ')}`);
 
@@ -299,18 +312,18 @@
             `${x.startDate || x.endDate || x.current ? ` (${range(x.startDate, x.endDate, x.current)})` : ''}` +
             `${x.location ? ', ' + x.location : ''}`,
         );
-        if (x.description) out.push('  ' + x.description.trim().replace(/\n+/g, '\n  '));
+        if (x.description) out.push('  ' + bare(x.description).trim().replace(/\n+/g, '\n  '));
       }
     }
-    if (profile.skills) out.push('', `Skills: ${profile.skills}`);
-    if (profile.languages) out.push(`Languages: ${profile.languages}`);
-    if (profile.summary) out.push('', `Summary: ${profile.summary}`);
-    if (kit && kit.notes && kit.notes.trim()) out.push('', 'Notes from the candidate:', kit.notes.trim());
-    const extra = profile.extraDetails == null ? '' : String(profile.extraDetails).trim();
+    if (profile.skills) out.push('', `Skills: ${bare(profile.skills)}`);
+    if (profile.languages) out.push(`Languages: ${bare(profile.languages)}`);
+    if (profile.summary) out.push('', `Summary: ${bare(profile.summary)}`);
+    if (kit && kit.notes && kit.notes.trim()) out.push('', 'Notes from the candidate:', bare(kit.notes).trim());
+    const extra = profile.extraDetails == null ? '' : bare(profile.extraDetails).trim();
     if (extra) out.push('', 'Extra details from the candidate:', clip(extra, 4000));
-    if (cvText && cvText.trim()) out.push('', 'CV:', clip(cvText, 12000));
+    if (cvText && cvText.trim()) out.push('', 'CV:', clip(bare(cvText), 12000));
     // Last, so a check that reads only the start (eligibility's first 8,000 characters) keeps the CV.
-    const story = storyText(profile);
+    const story = bare(storyText(profile));
     if (story) out.push('', story);
     return out.join('\n').trim();
   }
@@ -1479,7 +1492,7 @@
       JSON.stringify(analysis),
       relatedBlock(posting),
     ].join('\n');
-    const samples = (kit && kit.samples) || [];
+    const samples = ownLetters(kit);
     return {
       company: analysis.company,
       role: analysis.role,
@@ -1630,7 +1643,7 @@
           content: letterSystemParts(ctx.material, result.options, {
             name: result.header.name,
             related: !!relatedBlock(posting),
-            samples: (kit && kit.samples) || [],
+            samples: ownLetters(kit),
           }),
         },
         {
@@ -1894,11 +1907,47 @@
     return !m || (' ' + keywordText(text) + ' ').includes(' ' + keywordText(m[1]) + ' ');
   }
 
+  /** Does a line of a CV hold a personal detail? It stays out of the prompt whole, never cut short. */
+  const isDetail = (text) => !!text && JTF.sensitive.withoutDetails(text) !== text;
+
+  /** An entry of a CV as the model gets it: without its lines of personal details ("Student ID: 20121234"). */
+  const bareEntry = (e) => ({
+    ...e,
+    ...Object.fromEntries(
+      ['heading', 'right', 'subheading', 'subright', 'tagline', 'text'].flatMap((k) =>
+        isDetail(e[k]) ? [[k, '']] : [],
+      ),
+    ),
+    ...(e.bullets && { bullets: e.bullets.filter((b) => !isDetail(b)) }),
+  });
+
+  /** Is a section nothing but personal details? The model isn't told of it, and it keeps its place (enforceCv). */
+  const isHidden = (s) =>
+    (s.lines || []).length > 0 && !(s.entries || []).length && s.lines.every((l) => isDetail(rowText(l)));
+  const rowText = (l) => `${l.label || ''}: ${l.text || ''}`;
+
+  /** A CV's sections as a prompt gives them: without its personal details, which the reply is given back (enforceCv). */
+  const bareSections = (sections) =>
+    sections
+      .filter((s) => !isHidden(s))
+      .map(({ entryGap, ...s }) => ({
+        ...s,
+        ...(s.entries && { entries: s.entries.map(bareEntry) }),
+        ...(s.lines && { lines: s.lines.filter((l) => !isDetail(rowText(l))) }),
+      }));
+
+  /** The bullets of an edited entry with the personal details the model never saw back where they were. */
+  function withDetails(bullets, me) {
+    const out = [...(bullets || [])];
+    (me.bullets || []).forEach((b, i) => isDetail(b) && out.splice(Math.min(i, out.length), 0, b));
+    return out;
+  }
+
   /** The request for a tailored CV: how to do it, the job's brief, then the CV and what is particular to this one. */
   function cvPrompt({ master, material, analysis, header, instructions, story, today, current }) {
     const rules = master ? [CV_MASTER_SYSTEM, story && CV_MASTER_STORY] : [CV_SYSTEM, story && CV_STORY];
     const { missing } = coverage(analysis.keywords, current);
-    const cv = master && { sections: master.sections.map(({ entryGap, ...s }) => s) };
+    const cv = master && { sections: bareSections(master.sections) };
     return [
       { role: 'system', content: systemParts(material, rules.filter(Boolean).join('\n\n')) },
       {
@@ -2362,13 +2411,14 @@
     const note = (what, mine, theirs) => {
       if (theirs && mine !== theirs) restored.push(`${what}: “${theirs}” → “${mine || ''}”`);
     };
-    const pool = [...m.sections];
+    const shown = m.sections.filter((s) => !isHidden(s));
+    const pool = [...shown];
     const matched = r.sections
       .map((rs) => ({ rs, ms: take(pool, (s) => keywordText(s.title) === keywordText(rs.title)) }))
       .filter((p) => p.ms);
     // Report what survived the merge, even if the model described changes that were rejected.
     const finalOrder = [...matched.map((x) => x.ms), ...pool];
-    if (finalOrder.some((s, i) => s !== m.sections[i]))
+    if (finalOrder.some((s, i) => s !== shown[i]))
       changes.push({ where: 'Section order', order: finalOrder.map((s) => s.title).join(', ') });
     const sections = matched.map(({ ms, rs }) => {
       if (ACHIEVEMENTS.test(ms.title)) return ms;
@@ -2376,14 +2426,18 @@
       const { matches, left } = pairEntries(ms.entries, rs.entries);
       const entries = [];
       for (const re of rs.entries) {
-        const me = matches.get(re);
-        if (me) {
+        const whole = matches.get(re);
+        if (whole) {
+          // The model never saw its personal details: they are no edit of its, nor evidence to quote back to it.
+          const me = whole.bullets ? { ...whole, bullets: bareEntry(whole).bullets } : whole;
           const merged = mergeEntry(me, re, note, projects);
           const evidence = [
             workText(me),
             projects && looksLikeTech(me.right) ? me.right : '',
             extraEvidence(me, profile, story),
-          ].join('\n');
+          ]
+            .map((x) => JTF.sensitive.withoutDetails(x || ''))
+            .join('\n');
           const { entry, problems } = backedEntry(me, merged, evidence);
           for (const p of problems) {
             errors.push(
@@ -2397,7 +2451,7 @@
                 .join(' ')} Write the line again from that alone, or send the original back.`,
             );
           }
-          entries.push(entry);
+          entries.push(whole.bullets ? { ...entry, bullets: withDetails(entry.bullets, whole) } : entry);
           changes.push(...entryChanges(me, entry));
           continue;
         }
@@ -2441,8 +2495,10 @@
       const why = reasonFor(c, said);
       if (why) c.why = why;
     }
+    const all = [...sections, ...pool];
+    m.sections.forEach((s, i) => isHidden(s) && all.splice(i, 0, s));
     return {
-      cv: { ...m, sections: [...sections, ...pool] },
+      cv: { ...m, sections: all },
       restored,
       added,
       dropped,
@@ -2574,11 +2630,11 @@
       throw new Error('JobToFill couldn’t read enough text from your CV to tailor it.');
     const story = hasStory(profile);
     const material = materials(profile, kit, input.cvText);
-    const projects = String((story && profile.story.projects) || '');
+    const projects = JTF.sensitive.withoutDetails(String((story && profile.story.projects) || ''));
     const header = useMaster
       ? { name: master.name || fullName(profile), contact: master.contact }
       : { name: fullName(profile), contact: contactLine(profile, kit) };
-    const sourceText = useMaster ? cvText(master) : input.cvText;
+    const sourceText = useMaster ? cvText(master) : JTF.sensitive.withoutDetails(input.cvText);
     const messages = cvPrompt({
       master: useMaster && master,
       material,
@@ -2642,11 +2698,16 @@
       if (!check.errors.length) break;
       messages.push(
         { role: 'assistant', content: JSON.stringify(r.json) },
-        { role: 'user', content: feedback(check, 'CV') },
+        // (A line it is asked to mend may be one it never saw.)
+        { role: 'user', content: JTF.sensitive.withoutDetails(feedback(check, 'CV')) },
       );
     }
     if (!best) throw new Error('The model returned no usable CV. Your original CV is unchanged.');
     delete best.cv.said;
+    if (!useMaster && sourceText !== input.cvText)
+      best.check.warnings.push(
+        'Your CV’s lines of personal details (a date of birth, an ID number, a nationality) aren’t in this one: they never go to the AI. Add back any this employer asks for.',
+      );
     return {
       ...best,
       gaps: openNeeds(analysis.screens, best.matches),
@@ -2836,6 +2897,7 @@
     phoneOf,
     fullName,
     materials,
+    ownLetters,
     STORY,
     storyText,
     hasStory,

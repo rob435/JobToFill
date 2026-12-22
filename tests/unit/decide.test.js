@@ -141,15 +141,20 @@ test('hidesAnswer: the field before a question for the AI never passes on a priv
 
 test('follows: the question before one for the AI, without what its list shows', () => {
   const veteran = desc({ aria: 'Veteran status I am a protected veteran Required' }, { kind: 'combo' });
-  assert.deepEqual(decide.follows(veteran, 'eeo.veteran', 'I am a protected veteran'), {
-    question: 'Veteran status',
-    context: 'Veteran status',
-    answer: '',
-  });
-  const office = desc('Which office?', { kind: 'select' });
-  const which = { question: 'Which office?', context: 'Which office?' };
-  assert.deepEqual(decide.follows(office, null, 'London'), { ...which, answer: 'London' });
-  assert.deepEqual(decide.follows(office, null, ''), { ...which, answer: '' });
+  const on = decide.follows(veteran, 'eeo.veteran', 'I am a protected veteran', null, { needed: true, by: 'rules' });
+  assert.deepEqual(
+    [on.question, on.context, on.type, on.answer, on.answered],
+    ['Veteran status', 'Veteran status', 'eeo.veteran', '', true],
+  );
+  const office = desc('Which office?', { kind: 'select', options: opts('London', 'Paris') });
+  const of = (value, next) => {
+    const { question, options, answer, answered } = decide.follows(office, null, value, null, next);
+    return [question, options, answer, answered];
+  };
+  const which = ['Which office?', ['London', 'Paris']];
+  assert.deepEqual(of('London', { needed: true }), [...which, 'London', false]);
+  assert.deepEqual(of('London'), [...which, '', true], 'only where the next question needs it');
+  assert.deepEqual(of(''), [...which, '', false]);
 });
 
 test('forAi: what the rules leave empty goes to the AI for the kinds the candidate allows, and only those', () => {

@@ -9,7 +9,7 @@ const { parseHTML } = require('linkedom');
 const { load, flat } = require('./helpers');
 
 const JTF = load();
-for (const f of ['ai', 'letter', 'answers', 'jobpage'])
+for (const f of ['ai', 'letter', 'answers', 'jobpage', 'cvtex', 'discover', 'discover-outreach'])
   require(path.join(__dirname, '..', '..', 'extension', 'lib', f + '.js'));
 const A = JTF.answers;
 const FIXTURES = path.join(__dirname, '..', 'fixtures');
@@ -58,7 +58,9 @@ test('saved answers: one to a question the AI is never sent isn’t sent beside 
     { question: 'T-shirt size', answer: 'Medium' },
     ...Object.values(WITHHELD).map(([question, answer]) => ({ question, answer })),
   ];
+  // The form asks the private ones too, in the same words: each goes, with what was saved, only once its kind may.
   const items = [{ id: 'a', question: 'What size T-shirt would you like?', kind: 'text' }];
+  for (const [question] of Object.values(WITHHELD)) items.push({ id: `b${items.length}`, question, kind: 'text' });
   const general = { profile: p, formKind: 'questionnaire', settings: { aiQuestionnaires: true } };
   const sent = await sentBy(general, items);
   assert.match(sent, /Q: T-shirt size\n {2}A: Medium/);
@@ -75,6 +77,36 @@ test('saved answers: one to a question the AI is never sent isn’t sent beside 
     Object.keys(WITHHELD).filter((k) => guided.includes(WITHHELD[k][1])),
     ['legal', 'health'],
   );
+});
+
+test('saved answers: only those the form asks about go, whatever else is saved', async () => {
+  const p = profile();
+  // The last ones are private in words no list has.
+  const saved = [
+    ['T-shirt size', 'Medium'],
+    ['Dietary requirements', 'Vegetarian, no nuts'],
+    ['Favourite code editor', 'Neovim'],
+    ['Internal team code', 'ALPHA'],
+    ['What keeps you up at night?', 'My brother’s gambling'],
+    ['Wen haben Sie zuletzt gewählt?', 'Die Zedpartei'],
+    ['Reason for the gap', 'I was in rehab'],
+  ];
+  p.customAnswers = saved.map(([question, answer]) => ({ question, answer }));
+  const general = { profile: p, formKind: 'questionnaire', settings: { aiQuestionnaires: true } };
+  const with_ = async (...questions) => {
+    const sent = await sentBy(
+      general,
+      questions.map((question, i) => ({ id: `q${i}`, question, kind: 'text' })),
+    );
+    return saved.map(([, answer]) => answer).filter((answer) => sent.includes(answer));
+  };
+  assert.deepEqual(await with_('What size top do you take?'), ['Medium']);
+  assert.deepEqual(await with_('Which meal would you like at dinner?', 'Which IDE do you use?'), [
+    'Vegetarian, no nuts',
+    'Neovim',
+  ]);
+  assert.deepEqual(await with_('Which team are you in?'), ['ALPHA']);
+  assert.deepEqual(await with_('What brings you here?', 'Name of your guest', 'How did you travel?'), []);
 });
 
 test('earlier answers: one to a question the AI is never sent isn’t offered as the candidate’s own words', async () => {
@@ -205,6 +237,27 @@ test('fromPage: the person’s own details and answers go, whatever let them in;
   );
   // The review of an application is no description of a job, however much of one it shows.
   assert.equal(own(`${advert}\nEmail ada@example.com\nPostcode W2 1UL`), '');
+  // A heading of the page's own is no label, though it has a word of one; what a form's label holds goes with it.
+  const headings = `Our values and beliefs
+We put clients first and think long term
+Household income and savings products
+Price loans and savings for retail customers
+Cultural heritage and museums team
+Catalogue the collection and run three exhibitions
+Trade union and works council relations
+Prepare papers for the monthly council meeting
+14 weeks’ maternity leave and 12 weeks’ parental leave
+ID
+REQ-2026-1974`;
+  assert.equal(own(headings), headings);
+  for (const label of [
+    'Sexual orientation',
+    'Religion or belief',
+    'Marital status',
+    'NI number',
+    'Trade union membership',
+  ])
+    assert.equal(own(`${label}\nZed value\nWe trade bonds.`), 'We trade bonds.', label);
   const posting = { title: 'Analyst', source: 'page-text', description: 'Email ada@example.com\nPostcode W2 1UL' };
   assert.equal(clean({ url: 'https://a.example', posting, pageText: '' }).posting, null);
   const listed = clean({ title: 'Analyst', pageText: '', posting: { title: 'Analyst', description: advert } });
@@ -281,4 +334,192 @@ test('a page’s address says where the job is, never who is applying', async ()
   const ids = (url) => JTF.jobpage.applicationContext(parseHTML('<html><body></body></html>').document, url).jobIds;
   assert.deepEqual(ids('https://jobs.acme.com/apply?token=8f3a-1234'), []);
   assert.deepEqual(ids('https://boards.greenhouse.io/embed/job_app?for=acme&token=7012001'), ['7012001']);
+});
+
+/* ------------------------------------------------- what they wrote themselves */
+
+const STORY =
+  'I built a reconciliation tool in Python which checks forty thousand trades a night, and it is still used. ';
+const HEADED = `Ada Lovelace
+Date of birth: 10/12/1990
+Passport number: 912345678
+Nationality: British
+Marital status: divorced
+
+Dear Hooli Recruitment Team,
+
+${STORY.repeat(6)}
+
+Yours sincerely,
+Ada Lovelace`;
+const HEADER = /10\/12\/19|912345678|Nationality: British|divorced|Born/;
+
+test('example letters and the contact line go without a date of birth, a passport number or a marital status', async () => {
+  const L = JTF.letter;
+  const kit = {
+    contact: 'ada@example.com | +44 7700 900123 | Born 10/12/1990 | Nationality: British',
+    samples: [{ name: 'Hooli', text: HEADED }, HEADED],
+  };
+  const analysis = L.cleanAnalysis(
+    { role: 'Analyst', company: 'Acme', keywords: ['Python'], eligibility: ['Visa'] },
+    {},
+  );
+  const posting = { title: 'Analyst', company: 'Acme', description: 'A desk that trades bonds. '.repeat(20) };
+  const sent = {};
+  const chat = async (messages, o) => {
+    (sent[o.schema.name] ||= []).push(
+      flat(messages)
+        .map((m) => m.content)
+        .join('\n'),
+    );
+    if (o.schema.name === 'letter_check') return { json: { unsupported: [] } };
+    return {
+      json: {
+        issues: [],
+        answers: [{ id: 'a', answer: STORY.trim(), evidence: [], basis: 'material', skip: null }],
+        unsupported: [],
+        salutation: 'Dear Acme Recruitment Team,',
+        paragraphs: [{ text: STORY.repeat(3).trim(), evidence: [], posting: [] }],
+        closing: 'Yours sincerely,',
+      },
+    };
+  };
+  const input = { profile: profile(), kit, cvText: '', posting, analysis, today: TODAY };
+  const written = await L.write(chat, input);
+  await L.shorten(chat, input, written, 40);
+  await L.eligibility(chat, analysis, input.profile, kit, '');
+  const items = [{ id: 'a', question: 'What project are you proudest of?', kind: 'textarea' }];
+  await A.answer(chat, { ...input, job: posting, allow: {} }, items);
+  const all = Object.entries(sent);
+  assert.ok(all.length >= 4, `${Object.keys(sent)}`);
+  for (const [name, texts] of all) for (const text of texts) assert.doesNotMatch(text, HEADER, name);
+  assert.match(sent.cover_letter[0], /--- Letter 1 ---\nAda Lovelace[\s\S]*Dear Hooli[\s\S]*--- Letter 2 ---/);
+  assert.match(sent.cover_letter[0], /Contact: ada@example\.com \| \+44 7700 900123\n/);
+  // The letter's own header is what they typed.
+  assert.deepEqual(written.header.contact.slice(2), ['Born 10/12/1990', 'Nationality: British']);
+  // One without any goes as it is, to the letter.
+  const plain = [{ name: 'x', text: 'Dear Hooli,\n\n  I like  bonds.\n' }, 'Dear Acme,\nHello.'];
+  assert.deepEqual(L.ownLetters({ samples: plain }), plain);
+  // An email to a firm neither.
+  const { text } = JTF.discoverOutreach.material({
+    profile: profile(),
+    kit: { ...kit, notes: 'NRIC: S7654321D' },
+    cvText: HEADED,
+  });
+  assert.doesNotMatch(text, /10\/12\/19|912345678|Nationality: British|divorced|Born|S7654321D/);
+  assert.match(text, /reconciliation tool/);
+});
+
+const BULLETS = [
+  'Save the Children: ran a team of 12 fundraisers across four colleges',
+  'Taught children: 30 pupils aged 8 to 11 every week',
+  'Date of birth: 10/12/1990',
+  'Bank account: churn model for a retail bank with AUC 0.87',
+  'Digital Passport: a travel app in React with 3,000 users',
+  'Dissertation on gender: a study of the pay gap in 300 firms',
+  'Citizenship: taught Year 9 classes for a term',
+];
+
+test('a tailored CV: every bullet is whole, and what the AI wasn’t shown is back in its place', async () => {
+  const L = JTF.letter;
+  const details = {
+    title: 'Personal Details',
+    entries: [],
+    lines: [
+      { label: 'Date of birth', text: '10/12/1990' },
+      { label: 'Marital status', text: 'divorced' },
+    ],
+  };
+  const job = {
+    heading: 'Babbage Labs',
+    right: '2016 – 2020',
+    subheading: 'Engineer',
+    subright: 'Student ID: 20121234',
+  };
+  const master = {
+    name: 'Ada Lovelace',
+    contact: ['ada@example.com'],
+    sections: [details, { title: 'Experience', entries: [{ ...job, bullets: BULLETS }], lines: [] }],
+  };
+  const analysis = L.cleanAnalysis({ role: 'Analyst', company: 'Acme', keywords: ['Python'] }, {});
+  const sent = [];
+  const tailor = (edit) =>
+    L.tailor(
+      async (messages) => {
+        const said = flat(messages).map((m) => m.content);
+        sent.push(said.join('\n'));
+        return {
+          json: { matches: [], changes: [], ...edit(JSON.parse(said[1].match(/<cv>\s*([\s\S]*?)\s*<\/cv>/)[1])) },
+        };
+      },
+      { profile: profile(), kit: {}, cvText: '', master, analysis, today: TODAY },
+    );
+  const same = await tailor((cv) => cv);
+  assert.deepEqual(
+    same.cv.sections.map((s) => s.title),
+    ['Personal Details', 'Experience'],
+  );
+  assert.deepEqual(same.cv.sections[0].lines, details.lines);
+  assert.deepEqual(same.cv.sections[1].entries[0].bullets, BULLETS);
+  assert.equal(same.cv.sections[1].entries[0].subright, 'Student ID: 20121234');
+  assert.deepEqual([same.restored, same.changes, same.check.errors], [[], [], []]);
+  // Claims nothing backs: the AI is told what the entry says, never the line it wasn't shown.
+  const bold = await tailor((cv) => {
+    cv.sections[0].entries[0].bullets = ['Led 40 engineers and made £4m', ...BULLETS.slice(0, 2)];
+    return cv;
+  });
+  assert.ok(sent.length > 2, 'it was asked again');
+  assert.ok(bold.cv.sections[1].entries[0].bullets.includes(BULLETS[2]), 'the detail is still in the CV');
+  for (const s of sent) assert.doesNotMatch(s, /10\/12\/19|Date of birth|divorced|Marital|20121234|Personal Details/);
+  assert.match(sent[0], /Save the Children: ran a team of 12 fundraisers across four colleges/);
+});
+
+test('relatives at the firm: that there are none may go; who and where is said once legal questions are the AI’s', async () => {
+  const items = [{ id: 'a', question: 'Why this team?', kind: 'textarea' }];
+  const p = profile();
+  Object.assign(p.compliance, { relatives: 'Yes', relativesDetails: 'my uncle Bob Zedlace in Compliance' });
+  assert.doesNotMatch(await sentBy({ profile: p }, items), /relatives|Zedlace/i);
+  assert.match(await sentBy({ profile: p, allow: { legal: true } }, items), /relatives working .*: Yes \(my uncle Bob/);
+  Object.assign(p.compliance, { relatives: 'No', relativesDetails: '' });
+  assert.match(await sentBy({ profile: p }, items), /Has relatives working at this employer: No/);
+});
+
+test('an offer among a list’s boxes is never the AI’s to tick', async () => {
+  const options = [
+    'Email me about new jobs',
+    'Large print',
+    'Text me about new jobs',
+    'Je souhaite recevoir vos offres',
+  ];
+  const items = [
+    { id: 'a', question: 'Preferences', kind: 'checkboxes', options },
+    { id: 'b', question: 'Which departments interest you?', kind: 'checkboxes', options: ['Marketing', 'Rates'] },
+  ];
+  const chat = async () => ({
+    json: {
+      answers: [
+        { id: 'q1', answer: options, basis: 'inferred' },
+        { id: 'q2', answer: ['Marketing', 'Rates'], basis: 'inferred' },
+      ],
+    },
+  });
+  const { answers } = await A.answer(chat, { profile: profile(), kit: {}, cvText: '', job: {}, today: TODAY }, items);
+  assert.deepEqual(
+    answers.map((x) => [x.id, x.value]),
+    [
+      ['a', ['Large print']],
+      ['b', ['Marketing', 'Rates']],
+    ],
+  );
+  // Nor to choose, where one of two answers is an offer.
+  const how = { id: 'a', question: 'How long is this for?', kind: 'radio' };
+  const pick = async (choices, answer) => {
+    const reply = async () => ({ json: { answers: [{ id: 'q1', answer, basis: 'inferred' }] } });
+    const input = { profile: profile(), kit: {}, cvText: '', job: {}, today: TODAY };
+    return (await A.answer(reply, input, [{ ...how, options: choices }])).answers.map((x) => x.value);
+  };
+  assert.deepEqual(await pick(['The summer', 'Keep my application on file'], 'Keep my application on file'), []);
+  assert.deepEqual(await pick(['The summer', 'Yes, and I can extend it'], 'Yes, and I can extend it'), [
+    'Yes, and I can extend it',
+  ]);
 });

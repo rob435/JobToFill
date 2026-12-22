@@ -415,7 +415,7 @@ test('sensitive questions stay back until switched on; then each kind is answere
       .map((c) => `${c.system}\n${c.last}`)
       .join('\n');
     assert.doesNotMatch(sent, /1990/, 'never the date of birth');
-    assert.match(sent, /"question": "Date of birth",\s*"answer": "\(not answered\)"/);
+    assert.match(sent, /"question": "Date of birth",\s*"answer": "\(withheld\)"/);
     for (const sel of ['#official', '#convicted', '#adjustments', '#orientation'])
       assert.equal(await selectedText(page, sel), 'Select...', sel);
     for (const sel of ['#ni', '#passport', '#signature']) assert.equal(await value(page, sel), '', sel);

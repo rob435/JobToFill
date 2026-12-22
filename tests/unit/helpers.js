@@ -52,6 +52,7 @@ function load() {
     ...FIELD_PARTS,
     'fields',
     'matcher',
+    'sensitive',
     'decide',
     'account',
     'redact',
