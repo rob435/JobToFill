@@ -17,10 +17,20 @@
   const TELL = 400; // at most one word to the panel in this time
   const LOOK = 1000; // how often a watched page is asked whether it drew anything new
   const QUICK = 60; // ms: a frame read faster than this is read again at a press, so nothing drawn since is missed
+  const SHARE = 20; // a page that never stops drawing (a clock, a carousel) is scanned a twentieth of the time at most
 
   // Never shown, only that they are answered: a glance at your screen shouldn't give them away.
   const PRIVATE =
     /^(eeo\.|pronouns$|name\.prefix$|dob$|age$|job\.adjustments$|compliance\.(?!previously|declarations)|referee$)/;
+  const NAMED = /^(edu\.(school|degree|field)|(address|billing)\.(country|state))$/;
+  // The words of one box of a date asked in several ("MM", "Year"): what the date is comes from the rules.
+  const PART = /^(mm|dd|yy|yyyy|month|day|year)$/;
+  // The star some forms draw at the end of what must be answered (Lever's "Full name ✱").
+  const STARRED = /\s*[✱＊⁎]+\s*$/;
+  // An upload's own button, read with its question ("Resume Choose file").
+  const PICKER = /\s*\b(choose|upload|attach|select|browse)( (a|your) )? ?files?$/i;
+  const STEP = /^\s*(current )?(step|page) \d+ (of|\/) \d+\s*[:–-]?\s*/i;
+
   // A list without your answer, left on what such lists have for it: no disagreement with your profile.
   const OTHER = /^(other|others|not listed|my (school|university|answer) is not listed|none of (the|these)|n a\b)/;
 
@@ -29,7 +39,8 @@
    * `run` this copy's mark for its ids; `scan(payload)` { fields, results, context }; `busy()` a fill or an answer is going in;
    * `step(scanned, payload)` JTF.flow.stepState; `place(payload)` the job's place, for `value(field, r, profile,
    * context, payload)`, the profile's value for a field or null; `label(field, r)`; `said(field)` the page's complaint;
-   * `mine(field)` 'you' | 'ai' | 'rules' | '' who put in what it holds; `why(field, r, def)` why an empty one was left;
+   * `mine(field)` 'you' | 'ai' | 'rules' | '' who put in what it holds; `why(field, r, def, has)` why an empty one was
+   * left (`has`: your profile or documents have an answer for it);
    * `files(field)` the names an upload shows; `secret(field, question)` 'secret' | 'private' | ''; `captcha(el)`;
    * `outcome(el)`; `watcher()` a structural watcher; `write(field, v)` puts an answer in and makes it yours;
    * `yours()` the page is scrolled for the person; `send(message)`.
@@ -39,7 +50,7 @@
     const rows = new Map(); // id -> { field, r }, of the last read
     let made = 0;
     let reads = 0; // times this frame was scanned for a sheet (a test holds it to what changed)
-    let last = null; // { fields, results, context, payload, frame, took }
+    let last = null; // { fields, results, context, payload, frame, took, at }
     let paid = null; // the last fill's payload: what a press before any panel is opened is read with
     let watch = null;
     let told = { as: '', why: '' }; // what the last leaving() said, so one press isn't told twice
@@ -66,7 +77,9 @@
       }
       const bare = (t) => U.normalize(t).replace(/ /g, '');
       const same = M.textVariants(v, desc).some((t) => bare(t) === bare(shown));
-      return { agrees: same || (v.number != null && Number(shown) === v.number), could: '' };
+      // A name with more than one form ("UCL", "UCL (University College London)") is matched as a list's option is.
+      const named = NAMED.test(r.type) && M.matchOption([{ text: shown, value: '' }], v) === 0;
+      return { agrees: same || named || (v.number != null && Number(shown) === v.number), could: '' };
     }
 
     /** Is what a field holds never given: 'secret' (a password, a card, a code), 'private' (a kind of question), or ''. */
@@ -77,13 +90,29 @@
       return PRIVATE.test(type) ? 'private' : page.secret(field, question);
     }
 
+    /** What a field asks, as a person reads it: without its star or its upload's button, one box of a date by the date. */
+    function asked(field, r) {
+      let raw = JTF.matcher.questionText(field.desc);
+      const starred = STARRED.test(raw);
+      // "Sixth form or college: School" (questionText) stands under its section here.
+      const under = `${(field.desc.signals || {}).section}: `;
+      if (raw.startsWith(under)) raw = raw.slice(under.length);
+      let text = U.cleanLabel(raw.replace(STARRED, ''), 600);
+      if (field.kind === 'file') text = text.replace(PICKER, '') || text;
+      if (PART.test(U.normalize(text)) && r && r.type) {
+        const part = r.part || { m: 'month', d: 'day', y: 'year' }[text[0].toLowerCase()];
+        return { starred, question: `${page.label(field, r)}: ${part}` };
+      }
+      return { starred, question: text };
+    }
+
     /** One field as a row. `light`: at a press, where only what it holds is read. */
     function row(field, r, { context, payload }, light) {
       const { el, kind, desc } = field;
       const s = desc.signals || {};
       const type = (r && r.type) || '';
       const def = type ? JTF.fields.DEFS[type] : null;
-      const question = U.cleanLabel(JTF.matcher.questionText(desc), 600);
+      const { question, starred } = asked(field, r);
       const hidden = hides(field, r, question);
       const files = kind === 'file' ? page.files(field) : [];
       const full = kind === 'file' ? files.length > 0 : JTF.fill.hasValue(field);
@@ -97,7 +126,7 @@
         kind,
         type,
         label: page.label(field, r),
-        required: JTF.dom.isRequired(field),
+        required: starred || JTF.dom.isRequired(field),
         maxLength: desc.maxLength || 0,
         state: full ? 'filled' : 'empty',
         value,
@@ -107,16 +136,26 @@
         said: page.said(field) || '',
         why: '',
         outcome: page.outcome(el) || '',
+        // A few of its choices, for what kind of question it is ("White / Black / Asian" under "Please select"): the
+        // background reads them for that and lets them go.
+        options: hidden ? [] : (desc.options || []).slice(0, 24).map((o) => U.cleanLabel(o.text, 60)),
+        fills: false,
         agrees: null,
         expected: '',
         could: '',
       };
-      if (!full) out.why = page.why(field, r, def) || '';
-      if (light || hidden || !def || def.file || def.consent || type === 'optIn') return out;
-      const v = page.value(field, r, payload.profile, context, payload);
-      if (!v || !v.text) return out;
+      const secret = hidden === 'secret';
+      const known = def ? !def.file && !secret : type === 'custom';
+      const v = known && !(light && full) ? page.value(field, r, payload.profile, context, payload) : null;
+      if (!full) {
+        // Before a fill nothing is "missing" that your profile has: a fill puts it in.
+        const has = def && def.file ? !!(payload.docs || {})[def.file] : !!v && !!v.text;
+        out.why = page.why(field, r, def, has) || '';
+        out.fills = has && !out.why && !/^(filled|kept|skipped|left)$/.test(out.outcome);
+      }
+      if (light || hidden || !v || !v.text || (def && def.consent) || type === 'optIn') return out;
       out.expected = String(v.text).slice(0, 300);
-      if (full) Object.assign(out, agreement(field, r, v, value));
+      if (full && def) Object.assign(out, agreement(field, r, v, value));
       return out;
     }
 
@@ -124,6 +163,9 @@
     /** The rows of the last read's fields, as they are now. */
     const rowsOf = (light) =>
       last.fields.flatMap((f, i) => (shown(f) ? [row(f, last.results[i], last, light)] : [])).slice(0, MAX_ROWS);
+
+    /** Was the last scan too short a while ago for how long it took? (What the page drew since waits for the next.) */
+    const tooSoon = () => performance.now() - last.at < last.took * SHARE;
 
     /** Look at the frame again: its fields, and where the application is. */
     function look(payload) {
@@ -133,36 +175,37 @@
       context.jobLocation = page.place(payload);
       last = { fields, results, context, payload: payload || {} };
       const st = page.step({ fields, results, context }, payload || {});
+      const p = st.progress;
       last.frame = {
         application: !!st.application,
-        progress: st.progress || null,
+        // Workday's "current step 2 of 6 My Experience": its number is in `step`.
+        progress: p ? { ...p, label: String(p.label || '').replace(STEP, '') } : null,
         final: !!st.final,
         next: st.next || '',
       };
       rows.clear();
       fields.forEach((field, i) => rows.set(idOf(field.el), { field, r: results[i] }));
-      last.took = performance.now() - from;
+      last.at = performance.now();
+      last.took = last.at - from;
     }
 
     const frame = (list) => ({
       url: location.href,
       title: document.title.slice(0, 200),
       ...last.frame,
-      // Frames you can see in this one: the background knows how many of them it could read.
-      inside: Array.from(document.querySelectorAll('iframe')).filter(
-        (f) => f.offsetWidth >= 200 && f.offsetHeight >= 60 && !JTF.accounts.isCaptchaFrame(f.src || ''),
-      ).length,
       reads,
+      more: last.fields.length > MAX_ROWS && last.fields.filter(shown).length > MAX_ROWS,
       rows: list,
     });
 
     /**
-     * This frame's sheet: { url, title, application, progress, final, next, inside, reads, rows }. Read again only when
+     * This frame's sheet: { url, title, application, progress, final, next, reads, more, rows }. Scanned again only when
      * the page drew something (or `fresh`); a fill at work is never read into: what was last read is given, and `busy`.
      */
     function read(payload = {}) {
-      if (page.busy()) return last ? { ...frame(rowsOf(true)), busy: true } : { busy: true, rows: [] };
-      const known = last && last.payload.profile && watch && !watch.dirty.isDirty() && !payload.fresh;
+      if (watch) watch.told = false;
+      if (page.busy()) return last ? { ...frame(rowsOf(false)), busy: true } : { busy: true, rows: [] };
+      const known = last && last.payload.profile && watch && !payload.fresh && (!watch.dirty.isDirty() || tooSoon());
       if (known) last.payload = payload;
       else {
         look(payload);
@@ -191,7 +234,8 @@
     /** Show a row's field: scrolled to the middle, outlined for a moment, the page's focus put in it. */
     function go(id, { focus = true } = {}) {
       const hit = rows.get(String(id));
-      const el = hit && (hit.field.members || [hit.field.el]).find((m) => m.isConnected);
+      const boxes = hit ? (hit.field.members || [hit.field.el]).filter((m) => m.isConnected) : [];
+      const el = boxes.find((m) => m.checked) || boxes[0]; // the choice you made, in a group
       if (!el) return { ok: false, reason: 'gone' };
       page.yours();
       JTF.fill.scrollAndFlash(el);
@@ -224,27 +268,42 @@
 
     /* ------------------------------------------- while the panel is open */
 
-    /** Tell the panel something changed (it asks again), once in TELL at most, and not while a fill is at work. */
+    /**
+     * Tell the panel something changed (it asks again): once in TELL at most, not while a fill is at work, and not again
+     * until it has asked.
+     */
     function changed() {
-      if (!watch || watch.soon) return;
+      if (!watch || watch.soon || watch.told) return;
       watch.soon = setTimeout(() => {
         if (!watch) return;
         watch.soon = 0;
-        if (page.busy()) changed();
-        else page.send({ type: 'jtf:sheet-changed' });
+        if (page.busy()) return changed();
+        watch.told = true;
+        page.send({ type: 'jtf:sheet-changed' });
       }, TELL);
+    }
+
+    /** Say which row you are in (id '': none of them): your own move from box to box, never a fill's. */
+    function at(id) {
+      if (!watch || page.busy() || watch.at === id) return;
+      watch.at = id;
+      page.send({ type: 'jtf:sheet-focus', id });
     }
 
     function focused(e) {
       const el = e.composedPath ? e.composedPath()[0] : e.target;
-      for (const [id, { field }] of rows)
-        if (field.el === el || (field.members || []).includes(el)) page.send({ type: 'jtf:sheet-focus', id });
+      const hit = [...rows].find(([, { field }]) => field.el === el || (field.members || []).includes(el));
+      at(hit ? hit[0] : '');
     }
+
+    /** Out of the boxes onto the page itself. Gone to the panel or another window, the page keeps your place. */
+    const blurred = (e) => !e.relatedTarget && document.hasFocus() && at('');
 
     function stop() {
       if (!watch) return;
       for (const t of ['input', 'change']) document.removeEventListener(t, changed, true);
       document.removeEventListener('focusin', focused, true);
+      document.removeEventListener('focusout', blurred, true);
       clearInterval(watch.every);
       clearTimeout(watch.soon);
       clearTimeout(watch.end);
@@ -255,10 +314,11 @@
     /** Say when something changes, for `ms`: asked again and again while a panel shows this tab, over by itself when not. */
     function follow(ms) {
       if (!watch) {
-        watch = { dirty: page.watcher(), soon: 0 };
+        watch = { dirty: page.watcher(), soon: 0, told: false, at: null };
         for (const t of ['input', 'change']) document.addEventListener(t, changed, true);
         document.addEventListener('focusin', focused, true);
-        watch.every = setInterval(() => watch && watch.dirty.isDirty() && changed(), LOOK);
+        document.addEventListener('focusout', blurred, true);
+        watch.every = setInterval(() => watch && last && watch.dirty.isDirty() && !tooSoon() && changed(), LOOK);
       }
       clearTimeout(watch.end);
       watch.end = setTimeout(stop, Math.min(60e3, Number(ms) || 30e3));

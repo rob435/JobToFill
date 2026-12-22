@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en-GB">
+<!--
+  A one-page application of the length people meet, for the panel beside it: sections, the same question asked twice
+  ("School"), written answers, a list without your answer, a box the page turns down, uploads, monitoring questions, a
+  declaration, an opt-in, a captcha and a hidden field. ?steps asks it in two (Next is the page's own, window.pressed
+  counts it); ?frame shows it in a frame, under a job alert box of the page's; ?sealed adds a frame nothing outside can
+  read; ?later draws the form only once "Apply" is pressed; ?more=N adds N questions; ?password a password box.
+  window.sent counts presses of the button that would send it.
+-->
+<head>
+  <meta charset="utf-8">
+  <title>Quantitative Research Intern - Northmoor Capital</title>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "JobPosting",
+      "title": "Quantitative Research Intern",
+      "hiringOrganization": { "@type": "Organization", "name": "Northmoor Capital" },
+      "jobLocation": { "@type": "Place", "address": { "@type": "PostalAddress", "addressLocality": "London", "addressCountry": "GB" } },
+      "description": "<p>Northmoor Capital trades systematically in rates and commodities. Our summer interns join a research pod for ten weeks, take one question from data to a tested signal, and present it to the partners. You will write Python every day, work with large and untidy data sets, and learn how a model is taken from a notebook to production. We look for students of mathematics, physics, computer science or a related subject who like to take things apart.</p><p>Requirements: strong probability and statistics; good Python; a project you can talk about in depth.</p>"
+    }
+  </script>
+  <style>
+    :root { color-scheme: light; }
+    body { background: #f5f6f7; color: #1c2430; font: 15px/1.5 Georgia, 'Times New Roman', serif; margin: 0; }
+    header { background: #12324a; color: #fff; padding: 22px 28px; }
+    header p { margin: 0; opacity: .8; }
+    h1 { font-size: 25px; font-weight: 500; margin: 2px 0 0; }
+    main { margin: 0 auto; max-width: 640px; padding: 22px 28px 90px; }
+    section { background: #fff; border: 1px solid #dfe3e8; border-radius: 4px; margin: 0 0 18px; padding: 6px 22px 20px; }
+    h2 { font-size: 18px; margin: 14px 0 4px; }
+    .field { margin: 14px 0 0; }
+    .field > label, .field > .label { display: block; font: 600 13px/1.4 system-ui, sans-serif; margin-bottom: 4px; }
+    .two { display: grid; gap: 0 16px; grid-template-columns: 1fr 1fr; }
+    input:not([type=checkbox], [type=radio], [type=file]), select, textarea { background: #fff; border: 1px solid #b7bfc9; border-radius: 3px; box-sizing: border-box; font: 14px system-ui, sans-serif; padding: 8px 9px; width: 100%; }
+    textarea { min-height: 92px; }
+    .hint, .err { font: 12px system-ui, sans-serif; margin: 4px 0 0; }
+    .hint { color: #66707d; }
+    .err { color: #b3261e; }
+    .tick { align-items: start; display: flex; font: 13px/1.45 system-ui, sans-serif; gap: 8px; }
+    button { background: #12324a; border: 0; border-radius: 3px; color: #fff; font: 600 14px system-ui, sans-serif; padding: 11px 20px; }
+    iframe { border: 1px solid #dfe3e8; height: 120px; width: 100%; }
+    iframe.form { height: 1500px; }
+  </style>
+</head>
+<body>
+  <script>
+    const query = new URLSearchParams(location.search);
+    window.sent = 0;
+    window.pressed = 0;
+    const field = (id, label, input, { required = false, hint = '' } = {}) =>
+      `<div class="field"><label for="${id}">${label}${required ? ' <span class="required">*</span>' : ''}</label>` +
+      `${input || `<input id="${id}" name="${id}"${required ? ' required' : ''}>`}` +
+      `${hint ? `<p class="hint" id="${id}-hint">${hint}</p>` : ''}</div>`;
+    const list = (id, options, required) =>
+      `<select id="${id}" name="${id}"${required ? ' required' : ''}><option value="">Select…</option>${options.map((o) => `<option>${o}</option>`).join('')}</select>`;
+    const essay = (id, required, hint) =>
+      `<textarea id="${id}" name="${id}"${required ? ' required' : ''}${hint ? ` aria-describedby="${id}-hint"` : ''}></textarea>`;
+    const file = (id) => `<input type="file" id="${id}" name="${id}" accept=".pdf,.docx">`;
+
+    const PARTS = [
+      () => `<section aria-labelledby="h1"><h2 id="h1">About you</h2>
+        <div class="two">${field('first_name', 'First name', '', { required: true })}${field('last_name', 'Last name', '', { required: true })}</div>
+        <div class="two">${field('email', 'Email', '', { required: true })}${field('phone', 'Phone number')}</div>
+        <div class="two">${field('middle_name', 'Middle name')}${field('postcode', 'Postcode', '', { required: true })}</div>
+        ${query.has('password') ? field('password', 'Choose a password for your candidate account', '<input type="password" id="password" name="password" autocomplete="new-password">') : ''}
+      </section>
+      <section aria-labelledby="h2"><h2 id="h2">University</h2>
+        ${field('uni_school', 'School', '', { required: true })}
+        <div class="two">${field('uni_degree', 'Degree', list('uni_degree', ["Bachelor's Degree", "Master's Degree", 'Doctorate'], true), { required: true })}${field('uni_field', 'Subject')}</div>
+      </section>
+      <section aria-labelledby="h3"><h2 id="h3">Sixth form or college</h2>
+        ${field('college_school', 'School', '', { required: true })}
+      </section>`,
+      () => `<section aria-labelledby="h4"><h2 id="h4">Your application</h2>
+        ${field('resume', 'CV', file('resume'), { required: true })}
+        ${field('cover_letter', 'Cover letter', file('cover_letter'))}
+        ${field('why', 'Why do you want to work at Northmoor Capital?', essay('why', true, true), { required: true, hint: 'Up to 200 words.' })}
+        ${field('project', 'Describe a project you are proud of, and what you would do differently', essay('project', true), { required: true })}
+        ${field('pods', 'Which of our research pods interests you most?', list('pods', ['Rates', 'Commodities', 'Volatility'], true), { required: true })}
+        ${field('relocate', 'Are you willing to relocate?', list('relocate', ['Yes', 'No']))}
+        ${field('source', 'How did you hear about us?', list('source', ['University careers service', 'A friend', 'An event']), { required: false })}
+        ${Array.from({ length: Number(query.get('more')) || 0 }, (_, i) => field(`extra_${i}`, `Module ${i + 1} and the mark you got for it`)).join('')}
+      </section>
+      <section aria-labelledby="h5"><h2 id="h5">Equal opportunities</h2>
+        ${field('gender', 'Gender', list('gender', ['Female', 'Male', 'Non-binary', 'Prefer not to say']))}
+        ${field('ethnicity', 'Ethnic group', list('ethnicity', ['Asian', 'Black', 'Mixed', 'White', 'Prefer not to say']))}
+      </section>
+      <section aria-labelledby="h6"><h2 id="h6">Before you send it</h2>
+        <div class="field"><label class="tick"><input type="checkbox" id="declare" name="declare" required><span>I confirm that what I have written is true and complete. *</span></label></div>
+        <div class="field"><label class="tick"><input type="checkbox" id="news" name="news"><span>Keep me updated about future opportunities</span></label></div>
+        <div class="field g-recaptcha"><label for="letters">Type the letters you see</label><input id="letters" name="captcha"></div>
+        <input type="hidden" name="campaign" value="summer-27">
+      </section>`,
+    ];
+    const steps = query.has('steps');
+    let at = 0;
+
+    /** Turned down whatever it is, as a server's check does: the box keeps the message until it holds something else. */
+    function complain(e) {
+      if (e.target.id !== 'postcode' || !e.target.value || /^[a-z]/i.test(e.target.value)) return e.target.id === 'postcode' && clear();
+      clear();
+      e.target.setAttribute('aria-invalid', 'true');
+      e.target.setAttribute('aria-describedby', 'postcode-err');
+      e.target.insertAdjacentHTML('afterend', '<p class="err" role="alert" id="postcode-err">Enter a UK postcode.</p>');
+    }
+    const clear = () => {
+      document.getElementById('postcode').removeAttribute('aria-invalid');
+      document.getElementById('postcode-err')?.remove();
+    };
+
+    function draw(form) {
+      form.innerHTML =
+        (steps ? `<p class="hint" role="progressbar" aria-valuetext="Step ${at + 1} of 2">Step ${at + 1} of 2</p>` : '') +
+        (steps ? PARTS[at]() : PARTS.map((p) => p()).join('')) +
+        (query.has('sealed') ? '<iframe title="Assessment" src="http://127.0.0.1:9/"></iframe>' : '') +
+        `<button type="button" id="go">${steps && !at ? 'Next' : 'Submit application'}</button>`;
+      form.querySelector('#go').addEventListener('click', () => {
+        if (!steps || at) return void window.sent++;
+        window.pressed++;
+        at++;
+        draw(form);
+      });
+    }
+
+    const banner = `<header><p>Northmoor Capital</p><h1>Quantitative Research Intern</h1></header>`;
+    if (query.has('frame'))
+      document.body.insertAdjacentHTML('beforeend', `${banner}<main>${field('alerts', 'Email me jobs like this')}<br><iframe class="form" title="Application" src="beside.html?inner"></iframe></main>`);
+    else {
+      document.body.insertAdjacentHTML('beforeend', `${query.has('inner') ? '' : banner}<main><form onsubmit="return false"></form></main>`);
+      const form = document.querySelector('form');
+      form.addEventListener('change', complain);
+      if (query.has('later')) {
+        form.innerHTML = '<p>Ten weeks in London, June to August.</p><button type="button" id="apply">Apply</button>';
+        form.querySelector('#apply').addEventListener('click', () => draw(form));
+      } else draw(form);
+    }
+  </script>
+</body>
+</html>

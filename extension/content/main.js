@@ -625,8 +625,9 @@
     return !!name && U.normalize(text).includes(name);
   }
 
-  // Names of the files you chose for a page's uploads yourself: never taken out of them.
+  // Names of the files you chose for a page's uploads yourself: never taken out of them. And of those JobToFill put in.
   const yourFiles = new Set();
+  const ourFiles = new Set();
 
   /** Is this document asked for anew, in place of what its box holds (Quick apply's letter and CV, one you attach)? */
   const putAnew = (payload, t) =>
@@ -1399,6 +1400,7 @@
             report.filled++;
             uploaded = true;
             attached.add(r.type);
+            ourFiles.add(v.document.name);
             if (portal) portalAttached.add(r.type);
             noteFilledHighlight(res.target);
             if (!res.confirmed) notes.push(`Check that your ${label.toLowerCase()} finished uploading.`);
@@ -1461,7 +1463,7 @@
         for (const t of put) report.docs[t] = res.status === 'filled' ? 'filled' : report.docs[t] || res.status;
         if (res.status === 'filled') {
           state.attached.set(el, Object.assign({}, before, ...put.map((t) => ({ [t]: docs[t].name }))));
-          put.forEach((t) => attached.add(t));
+          put.forEach((t) => attached.add(t) && ourFiles.add(docs[t].name));
           report.filled++;
           uploaded = true;
           noteFilledHighlight(res.target || el);
@@ -1729,6 +1731,7 @@
           if (field.kind === 'file') {
             uploaded = true;
             attached.add(r.type);
+            if (v.document) ourFiles.add(v.document.name);
           } else {
             const placed = JTF.fill.currentValue(field) || v.text;
             placedValues.set(field.el, placed);
@@ -3204,6 +3207,15 @@
     return 'missing';
   }
 
+  /** Why a field is empty, for the sheet: a code LEFT_WHY words, '' when a fill would put your answer in (`has`). */
+  function whyEmpty(field, r, def, has) {
+    const was = (state.outcomes.get(field.el) || {}).state;
+    if (keeper.lost(field.el)) return 'emptied';
+    if (was === 'failed' || was === 'nomatch')
+      return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : 'nomatch';
+    return has ? '' : whyLeft(def ? r.type : '', def);
+  }
+
   /** The profile's value for a field the rules recognised, as a fill works it out (null when there is none). */
   function fieldValue(field, r, profile, context, payload) {
     try {
@@ -3734,7 +3746,7 @@
   function putInBy(field) {
     if (field.kind === 'file') {
       const names = shownFiles(field);
-      return names.some((n) => yourFiles.has(n)) ? 'you' : state.attached.has(field.el) ? 'rules' : '';
+      return names.some((n) => yourFiles.has(n)) ? 'you' : names.some((n) => ourFiles.has(n)) ? 'rules' : '';
     }
     const now = JTF.fill.currentValue(field);
     if (state.yours.get(field.el) === now) return 'you';
@@ -3748,7 +3760,7 @@
     const own = Array.from(field.el.files || [], (f) => f.name);
     if (own.length) return own;
     const text = uploadBox(field.el).textContent || '';
-    const known = Object.values(state.attached.get(field.el) || {}).filter((n) => shows(text, { name: n }));
+    const known = [...ourFiles, ...yourFiles].filter((n) => U.normalize(text).includes(U.normalize(n)));
     const listed = text.match(/[^\s/\\][^/\\\n]{0,80}?\.(?:pdf|docx?|rtf|odt|txt|pages)\b/i);
     return known.length ? known : listed && FILE_NAME.test(text) ? [listed[0].trim()] : [];
   }
@@ -3788,12 +3800,7 @@
     label: labelFor,
     said: complaintOf,
     mine: putInBy,
-    why: (field, r, def) =>
-      field.kind === 'file'
-        ? ''
-        : (state.outcomes.get(field.el) || {}).state === 'nomatch'
-          ? 'nomatch'
-          : whyLeft((r && r.type) || '', def),
+    why: whyEmpty,
     files: shownFiles,
     secret: (field, question) =>
       field.kind !== 'file' && isSensitiveControl(field.el)
