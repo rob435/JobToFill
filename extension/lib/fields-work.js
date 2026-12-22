@@ -798,7 +798,16 @@
         return val(`Notice period: ${period}. Non-compete: ${restriction}`);
       },
     },
-    'job.noticePeriod': simple('Notice period', 'job.noticePeriod', noticeVal),
+    'job.noticePeriod': {
+      label: 'Notice period',
+      path: 'job.noticePeriod',
+      // Octopus' "When would you be available to start in this position? Or what's the length of your notice period?": the
+      // date answers both, when you gave one.
+      get: (p, ctx) =>
+        (/^when (would|will|are|can|could) you\b.{0,25}\b(start|begin|join)\b/.test(ctx.question || '') &&
+          dateVal(p.job.startDate, ctx.part)) ||
+        noticeVal(p.job.noticePeriod),
+    },
     'job.nonCompete': {
       label: 'Non-compete / notice period',
       path: 'job.nonCompete',
@@ -823,9 +832,13 @@
         // Squarepoint's "Preferred Squarepoint Office Location (London only)" over every office: London, where you'd take it.
         const only = /\bonly$/.test(ctx.question || '') ? at(ctx.question) : [];
         // OCU's "In addition to the location of this role are there any other locations you would consider working in?".
-        const besides = /\bin addition to the location of (this|the) (role|job|position)\b/.test(ctx.question || '')
-          ? at(ctx.jobLocation || '')
-          : [];
+        // …and Jump's "Other than the location posted for this role, please indicate which other locations…".
+        const besides =
+          /\b(in addition to|other than) the location (of|posted for|listed for) (this|the) (role|job|position)\b/.test(
+            ctx.question || '',
+          )
+            ? at(ctx.jobLocation || '')
+            : [];
         if (v && (only.length || besides.length))
           v = listVal(
             v.items.filter((item) => (only.length ? same(at(item), only) : !same(at(item), besides))).join(', '),

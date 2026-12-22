@@ -62,7 +62,7 @@
   // Disclosure"), Optiver's "Please check & confirm all of the above information, including the spelling of personal details,
   // is correct." and Marshall Wace's "Please confirm that your name is your legal name as per your identification documents".
   const CONSENT =
-    /acknowledg|^privacy$|\bpersonal data disclosure\b|\binterview (code of conduct|conduct policy)\b|^(\w+ ){0,3}code of conduct$|\bconfirm (that )?all of the above information\b|\bconfirm (that )?(all )?(of )?(the )?(above )?(information|details)\b.{0,80}\b(is|are) (true|correct|accurate)\b|\bconfirm (that )?your name is your legal name\b|\bwe will only consider you for one\b|\bi am aware\b|\bi (have )?(personally )?(reviewed|completed) this application\b|\bi chose this role\b|\bconfirm receipt of\b|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
+    /acknowledg|^privacy$|\bpersonal data disclosure\b|\binterview (code of conduct|conduct policy)\b|^(\w+ ){0,3}code of conduct$|\bconfirm (that )?all of the above information\b|\bconfirm (that )?(all )?(of )?(the )?(above )?(information|details)\b.{0,80}\b(is|are) (true|correct|accurate)\b|\bconfirm (that )?your name is your legal name\b|\bwe (will only|are only able to|can only) consider (you|your application) for one\b|\bi am aware\b|\bi (have )?(personally )?(reviewed|completed) this application\b|\bi chose this role\b|\bconfirm receipt of\b|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
   const OPT_IN =
     /marketing|newsletter|promotion|\b(mailing|e ?mail) lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contacting me (about|regarding) (?!(this|my|the) (application|role|job))|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\bupdate messages\b|\bfurther communications?\b|\b(tracking pixels|tracked through)\b|\bconsidered for an? (opportunity|role|position) in (another|a different)\b|\bassisted by (an? )?ai\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (candidate |personal |applicant )?(data|information|details) with\b/;
 
@@ -354,7 +354,7 @@
     // visa and expiration date…", Osborne Clarke's "Visa / Permit details": the visa itself, never "Yes".
     R(
       'job.visaDetails',
-      /\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b|^if you have an? (current )?(work (authori[sz]ation|permit)|visa)\b.*\bexpir\w*\b/,
+      /\bbased on (a |an |your )?(\w+ )?visa\b.*\b(type|expir\w*|details?)\b|^(your |current )?(visa|work permit|permit)( (or |and )?(work )?(permit|visa))? (details|information|type)$|\b(provide|give|state|enter)\b.{0,30}\bdetails of your (current )?(visa|work permit)\b|^if you have an? (current )?(work (authori[sz]ation|permit)|visa)\b.*\bexpir\w*\b|\bextension options for your (current )?(work authori[sz]ation|work permit|visa)\b/,
       { kinds: LONG_TEXT },
     ),
     // Armstrong Watson's "Do you have Permanent Residency in the United Kingdom?", Volcore's "By the time this role
@@ -527,7 +527,7 @@
       // Netcraft's "Please confirm the length of role you're looking for and your preferred location" asks more, and CTC's
       // "On a scale from 0 to 100, how strongly do you prefer one location over the other?" for a number.
       {
-        not: /^if your (current )?location\b|\brelocation plans?\b|\bon a scale\b|\bhow strongly\b|\bonly (be )?consider(ed)? (you )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
+        not: /^if your (current )?location\b|\brelocation plans?\b|\bon a scale\b|\bhow strongly\b|\bonly (be |able to )?consider(ed)? (you |your application )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
         test: (desc) => !hasYesNoOptions(desc),
       },
     ),
@@ -687,6 +687,18 @@
       'job.fullTimeStart',
       /\b(?:completed|finished|done) with (?:your )?(?:schooling|studies|degree) and (?:wanting|ready|available) to (?:begin|start) (?:an? )?(ft|full ?time) (position|job|role)\b/,
       { kinds: LONG_TEXT },
+    ),
+    // Asked on an internship's form of the job after it: Squarepoint's "When will you be available to start a permanent,
+    // full-time graduate role?", Anthelion's "If offered a full-time position upon graduation, what is your earliest
+    // available start date?", Cloudflare's "If you were to receive a full-time offer, when would you be available to start?".
+    R(
+      'job.fullTimeStart',
+      /\b(start|begin|commence|join)\w* (in )?(an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job)\b|\b(offered|receive|given) (an? )?((permanent|full ?time|graduate) ){1,3}(role|position|job|offer)\b.*\b(start|begin|join)\b/,
+      {
+        kinds: CHOICE.concat(TEXTISH),
+        not: /^(are|will|would|can|could) you (currently |be )?(able|available|free|ready|willing|open) to\b/,
+        test: (desc, text) => !hasYesNoOptions(desc) && /\bwhen\b|\bdate\b/.test(text),
+      },
     ),
     R(
       'job.fullTimeStart',

@@ -1235,6 +1235,10 @@ test('Trackr’s forms, read a second time: agreements, the page’s own menus a
   const act = (question, options = YN, kind = 'combobox') =>
     decide.page([desc({ question }, { kind, options: opts(...options) })], p, { consents: true })[0].action;
   assert.equal(act('We will only consider you for one role/location at a time.'), 'leave');
+  const once =
+    'We are only able to consider your application for one role/location in each cycle. Please only submit an application for your first preference.';
+  assert.equal(act(once, ['Yes', 'No']), 'leave'); // Maven
+  assert.equal(act(once, []), 'leave');
   assert.equal(act('I confirm that this application is my preference for role and location.'), 'leave');
   // A list whose answers say where you are isn't an acknowledgement (Brex), nor is a fact about you (Celonis).
   const office = [
@@ -1538,4 +1542,54 @@ test('Your primary or top location is the first you prefer; a question about sev
   assert.equal(answer('What is your top location preference?', 'text', null, undefined, p), 'London');
   assert.equal(answer('Second Preferred Location', 'text', null, undefined, p), 'New York');
   assert.equal(answer('What are your preferred locations?', 'text', null, undefined, p), 'London, New York');
+});
+
+test('Asked on an internship’s form of the time after it, or of another box, not of your start date', () => {
+  const p = student();
+  const at = (question, kind, options, context) => answer(question, kind, options, undefined, p, context);
+  const FULL_TIME = [
+    'When will you be available to start a permanent, full-time graduate role?', // Squarepoint
+    'If offered a full-time position upon graduation, what is your earliest available start date?', // Anthelion
+    'A successful internship may lead to consideration for a full-time opportunity. If you were to receive a full-time offer, when would you be available to start?', // Cloudflare
+  ];
+  const ENROLLED = 'Will you be enrolled in a university at the time of this internship?'; // Cirrus Logic
+  // In the penultimate year: the internship next summer, a full-time job only after the degree.
+  Object.assign(p.education[0], { startDate: '2025-09', endDate: '2028-06' });
+  p.job.startDate = '2027-06-28';
+  for (const q of FULL_TIME) assert.equal(at(q, 'text'), 'June 2028', q);
+  assert.equal(at('When are you available to start?', 'text'), '28 June 2027');
+  assert.equal(at(ENROLLED, 'radio', YN), 'Yes');
+  // In the final year, done the month it starts: which of the two comes first is yours to say.
+  p.education[0].endDate = '2027-06';
+  for (const q of FULL_TIME) assert.equal(at(q, 'text'), '28 June 2027', q);
+  assert.notEqual(at(ENROLLED, 'radio', YN), 'Yes');
+  p.education[0].endDate = '2027-05';
+  p.job.furtherEducation = 'Considering';
+  assert.notEqual(at(ENROLLED, 'radio', YN), 'No', 'another degree may follow');
+  p.job.furtherEducation = 'No';
+  assert.equal(at(ENROLLED, 'radio', YN), 'No');
+  assert.equal(at('Are you currently enrolled at a university?', 'radio', YN), 'Yes');
+
+  // Octopus: both in one box. Tony Gee's work experience: school years.
+  const either = 'When would you be available to start in this position? Or what’s the length of your notice period?';
+  assert.equal(at(either, 'textarea'), '28 June 2027');
+  assert.notEqual(
+    at('Please specify which academic year are you in? (Year 10, Year 11, Year 12 or Year 13)', 'text'),
+    '3rd year',
+  );
+  // Lidl's own box for the number; Jump's other offices are never the job's own.
+  p.address.line1 = '12 Gower Street';
+  assert.equal(at('House Number', 'text'), '12');
+  p.address.line1 = 'Rose Cottage';
+  assert.notEqual(at('House Number', 'text'), 'Rose Cottage');
+  p.job.locations = 'London, New York';
+  const jump =
+    'Other than the location posted for this role, please indicate which other locations you are interested in relocating to';
+  const offices = ['Chicago', 'New York', 'London', 'Bristol'];
+  assert.deepEqual([at(jump, 'checkboxes', offices, { jobLocation: 'London, UK' })].flat(), ['New York']);
+  // Akuna: no work permission there, so none to extend.
+  p.personal.nationality = 'British';
+  const extend =
+    'If applicable, please list any extension options for your current work authorization status. (Please enter N/A if you do not require work authorization.)';
+  assert.equal(at(extend, 'text', null, { jobLocation: 'Chicago, IL' }), 'N/A');
 });

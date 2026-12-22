@@ -762,6 +762,11 @@
       get(p, ctx) {
         if (ctx.kind === 'textarea') return P.DEFS['address.full'].get(p, ctx);
         const a = addressOf(p, ctx);
+        // Lidl's "House Number" over a "First Address Line" of its own: the number alone, or nothing.
+        if (/^(your )?(house|building) (number|no)$/.test(ctx.question || ''))
+          return val(
+            (String(a.line1 || '').match(/^\s*(?:(?:flat|unit|apartment) \w+,\s*)?(\d+\s?[a-z]?)\b/i) || [])[1],
+          );
         // The only address box on the form (see matcher.plan): all of it on one line, or up to the postcode when the
         // form asks for the region and country apart.
         if (ctx.part === 'oneLine') {

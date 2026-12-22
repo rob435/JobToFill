@@ -198,8 +198,11 @@
       q.match(/\bgraduat\w* (?:in )?(.+?(?:19|20)\d{2}) or (.+?(?:19|20)\d{2})$/);
     let range = null;
     if (m) {
-      const a = span(m[1]);
+      let a = span(m[1]);
       const b = span(m[2]);
+      // "…in Winter of 2028 or Spring of 2029?": the winter before that spring, December's, as in a list's own terms.
+      if (a && b && /\bwinter\b/.test(m[1]) && Math.floor(b[0] / 12) === Math.floor(a[0] / 12) + 1)
+        a = [a[0] + 11, a[1] + 12];
       if (a && b) range = [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
     } else if ((m = q.match(/\b(before|by|after|in) (?:the )?(?:class of )?((?:[a-z]+ )?(?:19|20)\d{2})\b/))) {
       const a = span(m[2]);

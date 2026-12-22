@@ -740,6 +740,23 @@
   }
 
   // A degree name or a university's reputation cannot establish its accreditation.
+  const AT_THE_TIME =
+    /\b(at the time of|at the start of|during|throughout|when) (the|this|your) (internship|placement|program(me)?|scheme)\b/;
+
+  /**
+   * Cirrus Logic's "Will you be enrolled in a university at the time of this internship?": whether a course of yours runs
+   * past the month you would start. Nothing when it ends that very month, when you gave no start date, or when another
+   * degree may follow it.
+   */
+  function enrolledThen(p, ctx) {
+    const start = U.parseDate(p.job?.startDate);
+    if (!start?.month) return null;
+    const at = start.year * 12 + start.month - 1;
+    const courses = degreeCourses(p, ctx).filter((c) => c.end != null);
+    if (courses.some((c) => c.end > at && (c.start == null || c.start <= at))) return val('Yes');
+    return courses.length && p.job?.furtherEducation === 'No' && courses.every((c) => c.end < at) ? val('No') : null;
+  }
+
   function degreeEnrolment(p, ctx) {
     // Catawiki's "Are you currently enrolled in a Dutch university?": yours is where it is.
     const q = ctx.question || '';
@@ -753,6 +770,8 @@
       if (!mine?.iso2) return null;
       if (mine.iso2 !== asked) return val('No');
     }
+    if (/^will you (still )?be (enrol|a (full ?time )?student)/.test(q) && AT_THE_TIME.test(q))
+      return enrolledThen(p, ctx);
     if (!/\bundergraduate or graduate (degree )?program(me)?$/.test(ctx.question || ''))
       return enrolment(p, ctx.today, ctx.question);
     const course = activeCourse(p, ctx);
@@ -1756,6 +1775,8 @@
       label: 'Year of study',
       get(p, ctx) {
         const q = ctx.question || '';
+        // Tony Gee's "…which academic year are you in? (Year 10, Year 11, Year 12 or Year 13)" is asked at school.
+        if (/\byear 1[0-3]\b/.test(q)) return null;
         if (YEARS_ASKED.test(q)) return yearsAnswer(p, ctx);
         if (YEAR_ASKED.test(q)) return yearAnswer(p, ctx);
         // Clarity's "School Year completed by the beginning of Summer 2027": the year you are in just before then.
