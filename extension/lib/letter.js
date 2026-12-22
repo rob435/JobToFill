@@ -270,8 +270,14 @@
   // How a prompt points at Your story inside CANDIDATE MATERIAL.
   const STORY_REF = `the part of the candidate’s material headed “${STORY_HEAD.replace(/:$/, '')}”`;
 
-  /** Everything the candidate has told us, as text for the model, plus the corpus facts are checked against. */
-  function materials(profile, kit, cvText) {
+  /**
+   * Everything the candidate has told us, as text for the model, plus the corpus facts are checked against. What they
+   * wrote themselves (their CV, notes, descriptions, story) goes without its lines of personal details ("Date of birth: 4
+   * May 2005", "NI number: …", "Nationality: British"): a letter has no use for them. `may` ({ identity, eeo }): the
+   * kinds of question the answers may go into (settings.aiSensitive), whose lines stay.
+   */
+  function materials(profile, kit, cvText, may) {
+    const bare = (text) => JTF.sensitive.withoutDetails(text, may);
     const out = [];
     const name = fullName(profile);
     if (name) out.push(`Name: ${name}`);
@@ -299,18 +305,18 @@
             `${x.startDate || x.endDate || x.current ? ` (${range(x.startDate, x.endDate, x.current)})` : ''}` +
             `${x.location ? ', ' + x.location : ''}`,
         );
-        if (x.description) out.push('  ' + x.description.trim().replace(/\n+/g, '\n  '));
+        if (x.description) out.push('  ' + bare(x.description).trim().replace(/\n+/g, '\n  '));
       }
     }
     if (profile.skills) out.push('', `Skills: ${profile.skills}`);
     if (profile.languages) out.push(`Languages: ${profile.languages}`);
-    if (profile.summary) out.push('', `Summary: ${profile.summary}`);
-    if (kit && kit.notes && kit.notes.trim()) out.push('', 'Notes from the candidate:', kit.notes.trim());
-    const extra = profile.extraDetails == null ? '' : String(profile.extraDetails).trim();
+    if (profile.summary) out.push('', `Summary: ${bare(profile.summary)}`);
+    if (kit && kit.notes && kit.notes.trim()) out.push('', 'Notes from the candidate:', bare(kit.notes).trim());
+    const extra = profile.extraDetails == null ? '' : bare(profile.extraDetails).trim();
     if (extra) out.push('', 'Extra details from the candidate:', clip(extra, 4000));
-    if (cvText && cvText.trim()) out.push('', 'CV:', clip(cvText, 12000));
+    if (cvText && cvText.trim()) out.push('', 'CV:', clip(bare(cvText), 12000));
     // Last, so a check that reads only the start (eligibility's first 8,000 characters) keeps the CV.
-    const story = storyText(profile);
+    const story = bare(storyText(profile));
     if (story) out.push('', story);
     return out.join('\n').trim();
   }
@@ -1882,11 +1888,28 @@
     return !m || (' ' + keywordText(text) + ' ').includes(' ' + keywordText(m[1]) + ' ');
   }
 
+  /** A CV's sections as a prompt gives them: without its personal details, which the reply is given back (enforceCv). */
+  function bareSections(sections) {
+    const bare = (text) => (text ? JTF.sensitive.withoutDetails(text) : text);
+    const kept = (l) => bare(`${l.label || ''}: ${l.text || ''}`) === `${l.label || ''}: ${l.text || ''}`;
+    return sections.map(({ entryGap, ...s }) => ({
+      ...s,
+      ...(s.entries && {
+        entries: s.entries.map((e) => ({
+          ...e,
+          ...(e.text && { text: bare(e.text) }),
+          ...(e.bullets && { bullets: e.bullets.map(bare).filter((b, i) => b || !e.bullets[i]) }),
+        })),
+      }),
+      ...(s.lines && { lines: s.lines.filter(kept) }),
+    }));
+  }
+
   /** The request for a tailored CV: how to do it, the job's brief, then the CV and what is particular to this one. */
   function cvPrompt({ master, material, analysis, header, instructions, story, today, current }) {
     const rules = master ? [CV_MASTER_SYSTEM, story && CV_MASTER_STORY] : [CV_SYSTEM, story && CV_STORY];
     const { missing } = coverage(analysis.keywords, current);
-    const cv = master && { sections: master.sections.map(({ entryGap, ...s }) => s) };
+    const cv = master && { sections: bareSections(master.sections) };
     return [
       { role: 'system', content: systemParts(material, rules.filter(Boolean).join('\n\n')) },
       {
@@ -2566,7 +2589,7 @@
     const header = useMaster
       ? { name: master.name || fullName(profile), contact: master.contact }
       : { name: fullName(profile), contact: contactLine(profile, kit) };
-    const sourceText = useMaster ? cvText(master) : input.cvText;
+    const sourceText = useMaster ? cvText(master) : JTF.sensitive.withoutDetails(input.cvText);
     const messages = cvPrompt({
       master: useMaster && master,
       material,

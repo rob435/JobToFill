@@ -66,16 +66,111 @@
   const OPT_IN =
     /marketing|newsletter|promotion|\b(mailing|e ?mail) lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contacting me (about|regarding) (?!(this|my|the) (application|role|job))|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\bupdate messages\b|\bfurther communications?\b|\b(tracking pixels|tracked through)\b|\bconsidered for an? (opportunity|role|position) in (another|a different)\b|\bassisted by (an? )?ai\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (candidate |personal |applicant )?(data|information|details) with\b|\b(agree|consent|permission|happy|allow)\b.{0,30}\bto contact (you|me)\b/;
 
+  // What a lone box, or a yes and a no, may offer that isn't this application: to contact you, tell you things, keep
+  // what you sent or pass it on ("May we keep your application on file?", "I agree to receive automated calls and
+  // texts", "Acme may share my CV with other employers", LinkedIn's "Follow Acme to stay up to date with their page").
+  // As the kinds of thing offered, so that a new wording of one is still one.
+  const TO_YOU = '(contact|call|e ?mail|messag|phon|ring|notify|inform|tell|alert|remind|send|updat|invit)(e|ing)?';
+  const YOURS = '(my|your) (\\w+ ){0,2}(cv|resume|details|data|information|profile|application)';
+  const OFFER = new RegExp(
+    [
+      `\\b${TO_YOU} me\\b|\\btext(ing)? (me|you)\\b|\\b(automated )?(calls?|texts?) (and|or) (calls?|texts?)\\b`,
+      `^(may|can|could|shall|should) (?!(you|i)\\b)\\w+ (also )?(${TO_YOU}|share|pass|forward|keep|hold|store|retain|add) (you|your)\\b`,
+      `\\b(happy|like|want|willing|agree|consent|ok|okay|permission|allow) (for )?(?!(you|i|me|to)\\b)\\w+( \\w+)? to (${TO_YOU}|share|pass|forward|keep|hold|store|retain|add) (you|your|me|my)\\b`,
+      `\\b(shar(e|ing|ed)|pass(ing|ed)?( on)?|forward(ing|ed)?|disclos(e|ing|ed)|sell(ing)?|transfer(ring|red)?) ${YOURS}\\b`,
+      `\\b(keep|hold|stor|retain)(e|ing)? ${YOURS}\\b|\\b(kept|held|stored|retained) (on file|on record|for (up to )?(\\d+|future|longer))\\b|\\bon file\\b`,
+      '\\b(contacted|called|messaged) by (?!e ?mail|phone|telephone|post)|(?<!\\b(?:you|candidates?|applicants?) (?:will|may|might) )\\b(be|get|being|getting) (notified|alerted|informed|contacted|invited|updated)\\b|\\b(stay|keep|remain) (connected|in touch|in contact|up to date)\\b',
+      '\\b(jobs?|roles?|positions?|vacanc(y|ies)|openings?|opportunit(y|ies)) like this\\b|\\b(future|similar|relevant|suitable|matching) jobs?\\b',
+      '\\b(hear|know|informed|notified|e ?mails?|invited|invitations?) (about|from|of|to) (\\w+ ){0,4}(events?|insight (days?|weeks?)|webinars?|workshops?|partners?|third part(y|ies))\\b',
+      '\\b(create|set up|get|receive|sign up for|want) (\\w+ ){0,3}alerts?\\b',
+      '^follow (?!(up|the|this|these|those|instructions?|our|on)\\b)\\w+|\\b(tips|news|deals|discounts|promotions) (and|or) \\w+|\\b(special|exclusive) offers\\b|\\bconsider (me|my application) for (any|all|other|another|similar|future|alternative|different)\\b',
+    ].join('|'),
+  );
+  // …unless it is about this application: processing it, or saying how it goes ("I agree that Acme may contact me about
+  // my application"), which is what a consent you can't go on without is for.
+  // (Sent to the firm's other countries, or to whoever checks backgrounds, it is still this application.)
+  const THIS_APPLICATION =
+    /\b(about|regarding|for|of|concerning|relat(ed|ing|ion) to|connection with|on|to|with|assess|consider|process(ing)?|support|review) (the |this |my |your |a |any )?((status|progress|purposes?|processing|handling|assessment|consideration|outcome) )?(of )?(the |this |my |your |our )?(job |current )?(application|candidacy|candidature|recruitment|hiring|selection|role|position|interviews?)( process| purposes?)?\b|\bprocess(ing|ed)? (of )?(my|your|this)\b|\bprivacy (policy|notice|statement)\b|\bterms (and |of )|\b(countries|jurisdictions?|outside (of )?the (uk|eu|eea|us|european|united))\b|\b(background|reference|pre employment|employment) (checks?|screening|verification)\b/;
+  const BEYOND_IT =
+    /\b(future|other(?! (countries|jurisdictions?))|similar|partners?|third part(y|ies)(?! (background|screening))|talent|marketing|news\w*|events?|text(s|ing)?|sms|whats ?app|on file)\b/;
+  // What asks about you or somebody else: "How did you hear about this event?", "May we contact your current employer?".
+  const NO_OFFER =
+    /^(how|where|when|what|which|who|why|wie|wo|woher|wann|welche\w*|comment|ou|quand|quel\w*|como|donde|cuando|cual\w*|come|dove|quando|quale|hoe|waar|wanneer|welke?|onde|jak|skad|hur|hvor\w*|var)\b|\bcontact (your|my) (\w+ ){0,3}(employers?|managers?|supervisors?|refer\w+|school|university)\b/;
+
+  // The same offers in German, French, Spanish, Italian, Dutch, and by their roots in Portuguese, Polish and the Nordic
+  // languages (normalised: no accents).
+  const OFFER_ABROAD = new RegExp(
+    `\\b(?:${[
+      'talentpool|bewerberpool|kandidatenpool|(?:newsletter|informationen|infos|nachrichten|mitteilungen|neuigkeiten|e ?mails?|updates|angebote) .{0,60}(?:erhalten|bekommen|empfangen|zugesandt|abonnieren)|abonnier\\w*|stellenalarm|jobabo|ahnliche\\w* (?:stellen\\w*|jobs?|positionen)|(?:weitere|andere|(?:zu)?kunftige|passende|neue|interessante)[nr]? (?:stellen\\w*|jobs?|positionen|vakanzen|karriere\\w*|moglichkeiten|angebote\\w*)|auf dem laufenden|in kontakt (?:zu )?bleiben|(?:kontaktiert|informiert|benachrichtigt|angerufen|eingeladen|angeschrieben) (?:zu )?werden|(?:mich|mir|sie|ihnen|dich|dir) .{0,80}(?:kontaktier\\w*|informier\\w*|benachrichtig\\w*|zusend\\w*|schick\\w*|anruf\\w*|halten)|werbung|werbe\\w*|weitergegeben|weitergeben|weitergabe|weitergeleitet|weiterleit\\w*|(?:daten|bewerbung|unterlagen|profil|lebenslauf) .{0,60}(?:gespeichert|speicher\\w*|aufbewahr\\w*|teilen|geteilt)',
+      's abonner|abonnez vous|je m abonne|lettre d information|infolettre|vivier|cvtheque|alertes? (?:e ?mails?|emplois?)|(?:offres?|postes?|opportunites?|emplois?) (?:similaires?|futur\\w*|a venir)|(?:autres|futur\\w*|prochain\\w*|nouvelles) (?:offres?|postes?|opportunites?|emplois?)|(?:me|m|vous) (?:contacter|recontacter|informer|tenir|envoyer|appeler|notifier|contacte|informe|envoie)|(?:etre|sois|soyez) (?:re)?(?:contact|inform|appel|averti|tenu)\\w*|recevoir|rest(?:er|ons) en contact|tenez moi|(?:conserv|gard|partag|transm|communiqu)\\w* (?:mon|ma|mes|votre|vos) \\w+|publicit\\w*',
+      'suscrib\\w*|boletin\\w*|bolsa de (?:trabajo|empleo|talento)|alertas? de empleo|(?:ofertas?|puestos?|vacantes?|oportunidades?|empleos?) (?:similares|futur\\w*)|(?:otr|futur|nuev|proxim)[ao]s (?:ofertas|vacantes|oportunidades|posiciones|puestos|empleos|procesos)|recibir|(?:contact|inform|envi|avis|llam|manten|notific)\\w*(?:rme|rte|rle|dme|nme|gannme)|(?:me|te|le) (?:contact|inform|envi|avis|llam|manten|notifi)\\w*|ser contactad\\w*|(?:conserv|guard|compart|ced)\\w* (?:mi|mis|su|sus|tu|tus) \\w+|publicidad',
+      'iscriv\\w* (?:\\w+ ){0,3}(?:newsletter|mailing)|banca dati|(?:offerte|posizioni|opportunita|ruoli|annunci) (?:simili|futur\\w*)|(?:altr|futur|nuov)[aei] (?:offerte|posizioni|opportunita|ruoli|annunci)|ricevere|(?:contattar|ricontattar|informar|inviar|avvisar|chiamar|tener)(?:mi|ti|la|vi)|(?:mi|ti) (?:contatt|inform|invi|avvis|chiam|teng)\\w*|essere (?:ri)?(?:contattat|informat|aggiornat|avvisat)\\w*|(?:conserv|condivi|inoltr|comunic|trasmett)\\w* (?:\\w+ ){0,3}(?:dati|cv|curriculum|profilo|candidatura)|promozional\\w*|(?:rimanere|restare) in contatto',
+      'nieuwsbrief|(?:informatie|berichten|e ?mails?|updates|nieuws) .{0,60}ontvangen|kandidaten(?:pool|bestand)|vacature ?alerts?|(?:vergelijkbare|soortgelijke|andere|toekomstige|nieuwe|passende|interessante) (?:vacatures?|functies?|banen|jobs?|kansen|mogelijkheden|rollen|posities)|op de hoogte (?:te )?(?:houden|blijven|gehouden|worden)|in contact (?:te )?blijven|contact .{0,30}op (?:te )?nemen|(?:mij|me|u|je|jou) .{0,40}(?:benader\\w*|contacteren|bellen|mailen|informeren|sturen|gebeld|geinformeerd)|(?:gegevens|cv|sollicitatie|profiel) .{0,50}(?:bewaren|bewaard|delen|gedeeld|doorsturen|doorgestuurd|verstrekken)|(?:bewaren|delen) .{0,30}(?:gegevens|cv|sollicitatie)|aanbiedingen|reclame',
+      'novidades|vagas (?:semelhantes|futuras)|futuras (?:vagas|oportunidades)|receber|banco de talentos|me (?:contat|envi|avis)\\w*|compartilh\\w* (?:meus|minhas|seus|suas) \\w+|powiadomieni\\w*|przyszl\\w+ rekrutac\\w*|podobn\\w+ ofert\\w*|(?:innych|nowych) ofert\\w*|kontakt\\w* ze mna',
+      'nyhe[td]sbrev|liknande (?:jobb|tjanster|roller)|framtida \\w+|jobbevakning|kontakta mig|(?:dela|spara) min\\w*|lignende (?:jobb?|stillinger)|fremtidige \\w+|jobagent|kontakte? (?:mig|meg)|(?:gemme?|dele|lagre) min\\w*',
+    ].join('|')})(?![\\p{L}\\p{N}])`,
+    'u',
+  );
+  const THIS_ABROAD =
+    /\b(fur|zu|zur|uber|im rahmen) (meine\w*|diese\w*|ihre\w*|die|der|des)? ?bewerbung\w*|\bbewerbungs(verfahren|prozess|zweck)\w*|\bverarbeit\w*|\bdatenschutz\w*|\btraitement\b|\b(ma|votre|cette|presente) candidature\b|\bpolitique de confidentialite\b|\btratamiento\b|\b(mi|esta|su|tu) (candidatura|solicitud)\b|\bpolitica de privacidad\b|\btrattamento\b|\b(mia|presente|questa|tua|sua) candidatura\b|\binformativa\b|\bverwerk\w*|\b(mijn|deze|uw|je) sollicitatie\b|\bprivacy ?(verklaring|beleid|statement|policy|reglement)\b/;
+  const BEYOND_ABROAD =
+    /\b(newsletter\w*|talent ?pools?|marketing\w*|weitere\w*|andere\w*|(zu)?kunftige\w*|ahnliche\w*|dritte\w*|partner\w*|weiter(gabe|geben|gegeben|geleitet|leit\w*)|werb\w*|autres|futur\w*|similaires?|partenaires|tiers|vivier|otr[ao]s|similares|terceros|socios|altr[ei]|simili|terzi|nieuwsbrief|toekomstige|soortgelijke|vergelijkbare|derden|nyhe[td]sbrev|framtida|fremtidige)\b/;
+
+  // What happens anyway, over a question of its own: "Wir werden Sie per E-Mail kontaktieren. Wann können Sie beginnen?".
+  const WE_WILL =
+    /\b(wir (werden|melden|kontaktieren|informieren)|sie werden|nous vous \w+rons|(le|te|les) (contactaremos|informaremos|avisaremos|enviaremos)|(ti|la|vi) (contatteremo|ricontatteremo|informeremo|invieremo)|(wij|we) (nemen|zullen))\b/;
+
+  /** Does a text offer to contact, tell, keep or pass on what isn't this application's, in whatever words? */
+  function offers(t) {
+    if (NO_OFFER.test(t)) return false;
+    if (OFFER.test(t) && (!THIS_APPLICATION.test(t) || BEYOND_IT.test(t))) return true;
+    return OFFER_ABROAD.test(t) && ((!THIS_ABROAD.test(t) && !WE_WILL.test(t)) || BEYOND_ABROAD.test(t));
+  }
+
+  // A consent, a declaration or terms in another language, by its verb or by what it is about.
+  const CONSENT_ABROAD = new RegExp(
+    `\\b(?:${[
+      'ich (?:bestatige|stimme|willige|erklare|akzeptiere|versichere)|ich habe .{0,80}(?:gelesen|zur kenntnis)|hiermit|einverstanden\\w*|einwillig\\w*|zustimm\\w*|datenschutz(?:erklarung|hinweis\\w*|bestimmung\\w*|richtlinie\\w*|information\\w*)|nutzungsbedingungen|stimmen sie .{0,80} zu',
+      'j (?:accepte|atteste|autorise|approuve|ai lu|ai pris connaissance)|je (?:confirme|certifie|consens|declare|reconnais|soussigne|donne mon)|consentement|politique de confidentialite|conditions (?:generales|d utilisation)|protection des donnees|rgpd|acceptez vous|consentez vous|autorisez vous',
+      '(?:acepto|confirmo|declaro|autorizo|consiento|certifico|he leido|doy mi consentimiento|estoy de acuerdo)|consentimiento|(?:politica|aviso) de privacidad|proteccion de datos|terminos y condiciones|acepta (?:usted )?(?:la|los|las|el)|autoriza (?:usted )?(?:el|la|a)',
+      '(?:accetto|confermo|dichiaro|autorizzo|acconsento|presto il|ho letto|do il) .*|consenso|informativa|trattamento dei (?:miei |suoi |tuoi )?dati|termini e (?:le )?condizioni',
+      'ik (?:ga (?:hiermee |ermee )?akkoord|bevestig|verklaar|accepteer|stem in|geef (?:hierbij )?toestemming|machtig|heb .{0,80}gelezen)|akkoord|toestemming|privacy(?:verklaring|beleid|reglement|voorwaarden)|algemene voorwaarden|gaat u akkoord|ga je akkoord',
+      'aceito|concordo|consentimento|politica de privacidade|protecao de dados|lgpd|wyrazam zgode|akceptuje|oswiadczam|potwierdzam|zgod[aey]|polityk\\w+ prywatnosci|rodo|jag (?:godkanner|samtycker|bekraftar|har last)|samtycke|integritetspolicy|personuppgift\\w*|jeg (?:accepterer|godkender|godtar|samtykker|bekrafter|har laest|har lest)|samtykke\\w*|persondata\\w*|personvern\\w*',
+    ].join('|')})(?![\\p{L}\\p{N}])`,
+    'u',
+  );
+  // One the rules may tick as they do an English one: you have read the privacy notice or the terms, what you gave is
+  // true, or your details may be processed for this application. What else a form has you state is yours to.
+  const ROUTINE_ABROAD =
+    /\bdatenschutz\w*|\b(nutzungs|teilnahme)bedingungen\b|\bdaten\b.{0,100}\bverarbeit\w*|\bverarbeit\w*.{0,100}\bdaten\b|\bangaben\b.{0,80}\b(vollstandig|wahr\w*|richtig|korrekt)\b|\bpolitique de (confidentialite|protection)\b|\bconditions (generales|d utilisation)\b|\btraitement (de )?(mes|vos|ces|des) (donnees|informations)\b|\binformations\b.{0,80}\b(exactes|veridiques|completes|correctes)\b|\b(politica|aviso) de privacidad\b|\btratamiento de (mis|sus|los|tus) datos\b|\bterminos y condiciones\b|\binformacion\b.{0,80}\b(veraz|verdadera|correcta|exacta|completa)\b|\binformativa\b|\btrattamento dei (miei |suoi )?dati\b|\btermini e (le )?condizioni\b|\binformazioni\b.{0,80}\b(vere|veritiere|corrette|complete|esatte)\b|\bprivacy ?(verklaring|beleid|reglement|voorwaarden|statement|policy)\b|\balgemene voorwaarden\b|\b(verwerk\w*)\b.{0,80}\bgegevens\b|\bgegevens\b.{0,80}\b(verwerk\w*|juist|correct|volledig|waarheid)\b/;
+  const NEGATED_ABROAD =
+    /\b(nicht|kein\w*|widersprech\w*|widerruf\w*|ablehn\w*|lehne|ne|pas|refuse\w*|oppose\w*|no|non|rechaz\w*|rifiut\w*|nego|niet|geen|weiger\w*|bezwaar)\b/;
+
   const NEGATED = /\b(not|don t|do not|does not|decline|disagree|refuse|withdraw|object)\b/;
 
   /** One statement of an acknowledgement checklist: "I consent to…", never "I do not consent" or an opt-in. */
   function isAcknowledgement(text) {
     const t = U.normalize(text);
-    return CONSENT.test(t) && !OPT_IN.test(t) && !NEGATED.test(t);
+    return ((CONSENT.test(t) && !NEGATED.test(t)) || routineAbroad(t)) && !optsIn(t);
   }
 
-  /** A marketing, talent-pool, job-alert, SMS or WhatsApp opt-in ("Keep me updated about future opportunities"). */
-  const isOptIn = (text) => OPT_IN.test(U.normalize(text));
+  /** The same in another language, for the few statements the rules tick there (normalised text). */
+  const routineAbroad = (t) =>
+    CONSENT_ABROAD.test(t) && ROUTINE_ABROAD.test(t) && !NEGATED_ABROAD.test(t) && !offers(t);
+
+  /** A declaration or a consent in another language, whatever it is to. */
+  const consentsAbroad = (text) => CONSENT_ABROAD.test(U.normalize(text));
+
+  const optsIn = (t) => OPT_IN.test(t) || offers(t);
+
+  /**
+   * A marketing, talent-pool, job-alert, SMS or WhatsApp opt-in ("Keep me updated about future opportunities"), or any
+   * other offer to contact you, tell you things, keep what you sent or pass it on that isn't this application's, in
+   * whatever language the lists above read.
+   */
+  const isOptIn = (text) => optsIn(U.normalize(text));
+  // The same as a pattern the rules' `not` can be.
+  const AN_OPT_IN = { test: optsIn };
 
   /**
    * Under one entry of a section of languages: Workday's "Languages 1" (its section's name, then the entry's number),
@@ -861,8 +956,8 @@
     // too. Never an opt-in, even when only the name says "consent" (Ashby's SMS "communicationConsent").
     R('consent', CONSENT, {
       kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'],
-      not: OPT_IN,
-      notAny: OPT_IN,
+      not: AN_OPT_IN,
+      notAny: AN_OPT_IN,
       // "Have you ever breached a confidentiality agreement?" asks what you did, never for your agreement.
       test: (desc, hit) => !/^have you (ever|previously)\b/.test(hit),
       yieldsTo: ['edu.end', 'edu.year', 'job.startDate'],
@@ -872,14 +967,24 @@
     R(
       'consent',
       /\binterviews?\b.{0,120}\b(audio|video|be) (or (audio|video) )?record(ed|ing)\b|\brecord (and transcribe )?(the |your |our |all )?(interviews?|calls?|conversations?)\b/,
-      { kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'], not: OPT_IN },
+      { kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'], not: AN_OPT_IN },
     ),
     // Dedalus' "Please confirm before submitting" ("I chose this role and personally reviewed this application…"), Plural's
     // "Please note that submitting your CV in a format other than a PDF…" with a box to tick.
     R('consent', /^please confirm before (submitting|you submit)\b|^please note that\b/, {
       kinds: ['checkbox', 'checkboxes'],
-      not: OPT_IN,
+      not: AN_OPT_IN,
     }),
+    // "Ich habe die Datenschutzerklärung gelesen", "J’accepte la politique de confidentialité", "Akkoord met de
+    // privacyverklaring?": the statements the rules tick in English, in the languages applications here come in.
+    R(
+      'consent',
+      { test: routineAbroad },
+      {
+        kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'],
+        notAny: AN_OPT_IN,
+      },
+    ),
     R('address.hometown', /^(your )?home ?town$|\bwhere is your home ?town$/, { kinds: LONG_TEXT }),
     R(
       'email.alternate',
@@ -986,6 +1091,9 @@
           ),
         ),
     }),
+    // The offers no such word gives away: "May we keep your application on file?", "Text me about my application",
+    // "Get notified about similar jobs", "Ich möchte über ähnliche Stellen informiert werden".
+    R('optIn', { test: offers }, { kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'] }),
     // Markel's required "Permission" [Yes, I give permission | No, I do not give permission], under a notice that covers
     // "similar opportunities" and "trusted recruitment partners": what for is yours to read.
     R('optIn', /^permission$/, { kinds: CHOICE }),
@@ -2164,5 +2272,14 @@
     'tel-extension': ['contact.other'],
   };
 
-  Object.assign(P, { AUTOCOMPLETE, CARD_HOST_RE, RULES, hasCardHint, isAcknowledgement, isOptIn });
+  Object.assign(P, {
+    AUTOCOMPLETE,
+    CARD_HOST_RE,
+    RULES,
+    hasCardHint,
+    isAcknowledgement,
+    isOptIn,
+    offers: (text) => offers(U.normalize(text)),
+    consentsAbroad,
+  });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

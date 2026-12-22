@@ -425,24 +425,83 @@
     return PRIVATE_ANSWER.test(type);
   }
 
+  // What the profile holds of these, no question after them needs: how to reach you, links, pay, a referee's details.
+  const CONTACT_ANSWER =
+    /^(name\.|email(\.|$)|phone|contact\.|address\.(?!city$|country$|region$|state$)|billing\.|links\.|file\.|coverLetter$|job\.salary$|referee|page$|human$|custom$)/;
+  // A question about the job or your work, in its own words: what you chose there is worth telling the AI when the next
+  // question asks about the choice ("Which desk interests you most?", then "Why?"), though no rule knows the question.
+  const ABOUT_WORK =
+    /\b(desks?|teams?|roles?|positions?|programmes?|programs?|divisions?|departments?|business(es)?|areas?|offices?|locations?|cit(y|ies)|languages?|frameworks?|courses?|subjects?|modules?|degree|majors?|events?|hear|heard|interests?|interested|prefer\w*|pathways?|streams?|tracks?|rotations?|projects?|technolog\w*|tools?|skills?|experience|internships?|placements?|products?|strateg\w*|sectors?|industr(y|ies)|markets?|compan(y|ies)|firms?|start|intake|cohort|shifts?|remote|hybrid|on ?site|travel|relocat\w*|coding|programming|software|interviews?|offers?|deadlines?)\b/;
+  // A question that points at the answer before it: "Why this location?", "What drew you to the desk you selected above?".
+  const POINTS_AT =
+    /\b(this|these|those) (?!(role|position|job|company|firm|opportunity|internship|programme|program|application|vacancy|placement|scheme|form|question|section|organi[sz]ation|year|summer|time|is|was|are|were|who|that|with|of|will|would|can|could|may|should|must|has|have|and|or|to|for|in|at|as|excludes?|includes?|means|helps?|does)\b)\w+|\bother (locations?|offices?|cit(y|ies)|teams?|desks?|languages?|countr(y|ies))\b|\bif (not )?applicable\b|^(\w+ ){1,6}details$|\b(above|previous (question|answer)|(you|you ve|you have) (chosen|chose|selected|picked|ranked)|your (first |second |top )?(choice|answer|response|selection|preference)s?)\b/;
+
+  /** Does a question need the answer to the one before it: a condition on it, "please explain", "why this office?"? */
+  function needsBefore(desc, r) {
+    const asked = M().questionText(desc);
+    const q = U.normalize(asked);
+    return (
+      !!(r && (r.part === 'specify' || r.unlisted || r.ifYes || r.ifNo)) ||
+      [IF_YES, IF_NO, IF_OTHER, POINTS_AT].some((re) => re.test(q)) ||
+      IF_PICKED.test(String(asked).trim()) ||
+      JTF.sensitive.refersBack(asked)
+    );
+  }
+
   /**
-   * The question before one for the AI, as it goes with it: { question, context, answer }, or null when only the person
-   * may answer it. `context`: all of its words, which tell answers.withheld() whose it is and go in no prompt. `value`:
-   * what that field holds, '' in `answer` where it is kept from the AI (hidesAnswer), and never left in the words: a
-   * list may name itself with both (Workday's "Veteran status I am a protected veteran Required").
+   * The question before one for the AI, as it goes with it, an item as lib/sensitive.js takes them ({ question, context,
+   * type, kind, options, section, help, answer, answered, follows }), or null when only the person may answer it.
+   * `context`: all of its words, which tell answers.withheld() whose it is and go in no prompt. `answer`: what the field
+   * holds (`value`), and only where the next question needs it (`needed`) and it is one to pass on: the rules know the
+   * question, JobToFill or the AI answered it (`by`), or it is about the job; never contact details, a kind of answer
+   * kept from the AI (hidesAnswer) or what looks like an ID number. Otherwise '' with `answered`: that it was answered,
+   * not what with. The value is never left in the words either: a list may name itself with both (Workday's "Veteran
+   * status I am a protected veteran Required"). `before`: the question before this one, when this one is only about it.
    */
-  function follows(desc, type, value, allow) {
+  function follows(desc, type, value, allow, { needed = false, by = '', before = null } = {}) {
     if (humanOnly(desc)) return null;
     const said = U.cleanLabel(value, 600);
     const words = (text, max) => {
       const bare = U.cleanLabel(text, 1200).replace(/\s+(required|optional)$/i, '');
       return U.cleanLabel(said && ` ${bare}`.endsWith(` ${said}`) ? bare.slice(0, -said.length) : text, max);
     };
-    return {
+    const { help, section, options, kind } = aiItem(desc);
+    const on = {
       question: words(M().questionText(desc), 200),
       context: words(M().wholeQuestion(desc), 900),
-      answer: hidesAnswer(type, allow) ? '' : String(value || '').slice(0, 200),
+      type: type || null,
+      kind,
+      options,
+      section,
+      help,
+      ...(before ? { follows: before } : {}),
     };
+    const known = !!type && !!F().DEFS[type] && !CONTACT_ANSWER.test(type);
+    const ours = by === 'ai' || (by === 'rules' && !CONTACT_ANSWER.test(type === 'custom' ? '' : type || ''));
+    const tell =
+      needed &&
+      !hidesAnswer(type, allow) &&
+      !JTF.sensitive.idLike(value) &&
+      (known || ours || ((!type || type === 'custom') && ABOUT_WORK.test(U.normalize(on.question))));
+    return { ...on, answer: tell ? String(value || '').slice(0, 200) : '', answered: !tell && !!said };
+  }
+
+  /**
+   * The question before field `i`, for the AI (follows()): the list the plan says it follows, else the field before it,
+   * with the question before that where it is only about its answer, and so on back ("Do you have a disability?", "If
+   * yes, please give details", "Please explain"). `at(j)`: the page's field `j` as { desc, r, value, by }, or null.
+   */
+  function questionBefore(at, i, allow, steps = 0) {
+    const me = at(i);
+    const j = me ? conditionOn(me.r, i) : -1;
+    const prev = j >= 0 && j < i ? at(j) : null;
+    if (!prev || steps > 20) return null;
+    const detail = JTF.sensitive.refersBack(M().questionText(prev.desc));
+    return follows(prev.desc, prev.r && prev.r.type, prev.value, allow, {
+      needed: needsBefore(me.desc, me.r),
+      by: prev.by,
+      before: detail ? questionBefore(at, j, allow, steps + 1) : null,
+    });
   }
 
   /**
@@ -672,12 +731,9 @@
         const prev = i > 0 && results[i - 1] ? results[i - 1].type : null;
         const tried = outcome(r, d, entry.action === 'nomatch' ? { status: 'nomatch' } : null);
         const ai = forAi(desc, r, profile, ctx, prev, before, opts.allow, tried);
-        const last = descs[i - 1];
-        const follows = last && {
-          question: M().questionText(last),
-          context: M().wholeQuestion(last),
-          answer: out[i - 1].text || '',
-        };
+        const at = (j) =>
+          descs[j] ? { desc: descs[j], r: results[j], value: out[j] ? out[j].text || '' : '', by: 'rules' } : null;
+        const follows = questionBefore(at, i, opts.allow);
         const why = ai && opts.withheld ? opts.withheld({ ...aiItem(desc, ai.guess), follows }) : null;
         if (why) entry.withheld = why;
         else if (ai) {
@@ -704,6 +760,7 @@
     forJob,
     hidesAnswer,
     follows,
+    questionBefore,
     beforeOf,
     conditionOn,
     carriedBy,

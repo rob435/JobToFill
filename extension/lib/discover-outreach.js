@@ -238,9 +238,8 @@
   /* -------------------------------------------------------------- material */
 
   // Private details labelled in typed notes or a CV ("Date of birth: 4 May 2005", "NI number: QQ 12 34 56 C"): an
-  // email to a firm needs none of them, and the AI never sees them (answers.js withheld()'s rule).
-  const PRIVATE =
-    /\b(date of birth|birth ?date|d\.?o\.?b|passport (?:number|no)|national insurance(?: number| no)?|ni number|social security(?: number)?|ssn|password|card number|sort code|iban|account number|cvv)\b\.?(?:\s*[:#=]\s*|\s+(?=\d))[^\n|;•]{0,40}/gi;
+  // email to a firm needs none of them, and the AI never sees them (as in a letter, letter.materials()).
+  const bare = (text) => JTF.sensitive.withoutDetails(text);
 
   /**
    * What a draft may use about the candidate: letter.materials() (name, contact line, education, experience, skills,
@@ -253,9 +252,9 @@
     const k = kit || {};
     // Your story goes last, in a room of its own.
     // Never the tool that writes these emails (AUTOMATION), wherever the material describes it.
-    const story = withoutAutomation(L().storyText(p, STORY_LIMIT).replace(PRIVATE, ''));
+    const story = withoutAutomation(bare(L().storyText(p, STORY_LIMIT)));
     const rest = { ...p, story: null };
-    const own = withoutAutomation(L().materials(rest, k, '').replace(PRIVATE, ''));
+    const own = withoutAutomation(L().materials(rest, k, ''));
     const clean = (l) => (L().profileLink ? L().profileLink(l) : shortUrl(l));
     const links = [
       ...new Set(
@@ -271,7 +270,7 @@
       str(job.locations) ? `Would work in: ${flat(job.locations)}` : '',
     ].filter(Boolean);
     const head = [own, ...where, links.length ? `Links: ${links.join(', ')}` : ''].filter(Boolean).join('\n');
-    const cv = withoutAutomation(str(cvText).replace(PRIVATE, ''));
+    const cv = withoutAutomation(bare(str(cvText)));
     const room = MATERIAL_LIMIT - head.length - 8;
     let text = cv && room > 300 ? `${head}\n\nCV:\n${L().clip(cv, room - 6)}`.trim() : head;
     if (text.length > MATERIAL_LIMIT) text = L().clip(text, MATERIAL_LIMIT - 6);

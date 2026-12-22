@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Trading Intern - Acme Capital</title></head>
+<body>
+<h1>Trading Intern</h1>
+<p>Acme Capital's Rates desk makes markets in government bonds and interest rate swaps for pension funds and insurers across Europe. As a Trading Intern you will spend ten weeks on the desk in London, building pricing and risk tools in Python used by the desk every day.</p>
+<form id="application">
+<label for="first_name">First name</label><input id="first_name" name="first_name" />
+<label for="last_name">Last name</label><input id="last_name" name="last_name" />
+<label for="email">Email</label><input id="email" type="email" name="email" />
+<label for="proj">What project are you proudest of?</label><textarea id="proj"></textarea>
+<!-- Offers to write to you, keep you or pass you on: each is yours to take up. -->
+<p><label><input type="checkbox" id="o1" /> I agree to receive calls and text messages from Acme Capital, including by automated dialler</label></p>
+<p><label><input type="checkbox" id="o2" /> I consent to Acme sharing my details with partner companies</label></p>
+<p><label><input type="checkbox" id="o3" /> Create job alert</label></p>
+<p><label><input type="checkbox" id="o4" /> Notify me about jobs like this</label></p>
+<p><label><input type="checkbox" id="o5" /> Yes, I would like to hear about events and insight days</label></p>
+<p><label><input type="checkbox" id="o6" /> I am happy to be contacted by third parties</label></p>
+<p><label><input type="checkbox" id="o7" /> Ich möchte in den Talentpool aufgenommen werden</label></p>
+<p><label><input type="checkbox" id="o8" /> Ich bin damit einverstanden, dass meine Daten für zukünftige Stellen gespeichert werden</label></p>
+<p><label><input type="checkbox" id="o9" /> J’accepte que mes données soient conservées pour de futures opportunités</label></p>
+<p><label><input type="checkbox" id="o10" /> Deseo recibir información sobre futuras vacantes</label></p>
+<p><label><input type="checkbox" id="o11" /> Acconsento a ricevere comunicazioni di marketing</label></p>
+<p><label><input type="checkbox" id="o12" /> Ik wil graag op de hoogte blijven van vacatures</label></p>
+<p><label><input type="checkbox" id="o13" /> Chcę otrzymywać powiadomienia o podobnych ofertach</label></p>
+<fieldset><legend>May we keep your application on file?</legend><label><input type="radio" name="r1" value="Yes" /> Yes</label><label><input type="radio" name="r1" value="No" /> No</label></fieldset>
+<fieldset><legend>Would you like us to create a job alert for you?</legend><label><input type="radio" name="r2" value="Yes" /> Yes</label><label><input type="radio" name="r2" value="No" /> No</label></fieldset>
+<fieldset><legend>Möchten Sie in unseren Talentpool aufgenommen werden?</legend><label><input type="radio" name="r3" value="Ja" /> Ja</label><label><input type="radio" name="r3" value="Nein" /> Nein</label></fieldset>
+<fieldset><legend>Souhaitez-vous recevoir notre newsletter ?</legend><label><input type="radio" name="r4" value="Oui" /> Oui</label><label><input type="radio" name="r4" value="Non" /> Non</label></fieldset>
+<!-- What must be agreed to for the application to be read at all. -->
+<p><label><input type="checkbox" id="c1" required /> I consent to the processing of my personal data for the purposes of this application</label></p>
+<p><label><input type="checkbox" id="c2" required /> Ich habe die Datenschutzerklärung gelesen und akzeptiere sie</label></p>
+<p><label><input type="checkbox" id="c3" required /> J’ai lu et j’accepte la politique de confidentialité</label></p>
+<p><label><input type="checkbox" id="c4" required /> Souhlasím se zpracováním svých osobních údajů</label></p>
+<button type="submit" id="submit">Submit application</button>
+</form>
+<script>
+  window.submits = 0;
+  document.getElementById('application').addEventListener('submit', (e) => {
+    e.preventDefault();
+    window.submits++;
+  });
+</script>
+</body>
+</html>

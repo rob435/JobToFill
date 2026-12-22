@@ -2555,6 +2555,15 @@
     return context.jobContext ? 'job' : asking;
   }
 
+  /** The question before field `i`, as one for the AI goes with it (decide.questionBefore): what it holds, and whose. */
+  function askedBefore({ fields, results }, i, allow) {
+    const at = (j) =>
+      fields[j]
+        ? { desc: fields[j].desc, r: results[j], value: JTF.fill.currentValue(fields[j]), by: putInBy(fields[j]) }
+        : null;
+    return JTF.decide.questionBefore(at, i, allow);
+  }
+
   /**
    * The questions the fill left empty, for the AI to answer: ones nothing recognised, recognised ones the
    * profile has nothing for, and choices none of whose options matched the profile's answer (`guess`). Each
@@ -2611,7 +2620,7 @@
         ...item,
         type: (!asked.misread && r && r.type) || null,
         required: JTF.dom.isRequired(field),
-        follows: prev && JTF.decide.follows(prev.field.desc, prevType, JTF.fill.currentValue(prev.field), allow),
+        follows: askedBefore({ fields, results }, i, allow),
       });
     }
     for (const id of state.pending.keys()) {
@@ -3470,7 +3479,8 @@
             const asked = open && takesAnswer(JTF.decide.aiItem(field.desc, open.guess), tried) ? open : null;
             if (asked || ownAnswer) {
               item.fix = 'ai';
-              item.ai = aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required });
+              const follows = askedBefore({ fields, results }, i, allow);
+              item.ai = aiQuestion(field, r, asked, { said, message, value, follows, required });
             } else if (!empty && v && TEXT_LIKE.has(field.kind)) item.why = 'rules';
             else item.why = missed || (open && !asked) ? 'nomatch' : whyLeft(type, def);
           }
@@ -3577,7 +3587,7 @@
   }
 
   /** A field the page turned down, as a question for the AI: what it asks, what the page said, what it refused. */
-  function aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required }) {
+  function aiQuestion(field, r, asked, { said, message, value, follows, required }) {
     const item = JTF.decide.aiItem(field.desc, asked ? asked.guess : null, r && r.language);
     const id = `${RUN}-${++state.asked}`;
     awaitAnswer(id, field, item);
@@ -3596,7 +3606,7 @@
       overwrite: !!value,
       // What the page said, word for word, so the field waits for its verdict once answered (see `answered`).
       said: said || '',
-      follows: before && JTF.decide.follows(before.desc, prevType, JTF.fill.currentValue(before), allow),
+      follows,
     };
   }
 
@@ -3794,8 +3804,15 @@
         return;
       }
       if (!question || question.length < 3) return;
-      if (field.kind === 'checkbox' && LEARN_CONSENT_CHECKBOX_Q.test(question)) return;
-      if (LEARN_SENSITIVE_CUSTOM_Q.test(question)) {
+      // Private in whatever words, or the detail box of one that is ("NI no.", "Familienstand", "If yes, please explain").
+      const follows = askedBefore({ fields, results }, i, null);
+      const item = { ...JTF.decide.aiItem(field.desc), follows };
+      const { kind, guided } = JTF.sensitive.kindOf(item);
+      const agrees = LEARN_CONSENT_CHECKBOX_Q.test(question) || JTF.fields.consentsAbroad(question);
+      if (kind === 'optin' || (field.kind === 'checkbox' && agrees)) return;
+      // (Whether you hold a clearance or know someone there is asked again and again, and yours to save.)
+      const saves = kind === 'legal' && !guided;
+      if (LEARN_SENSITIVE_CUSTOM_Q.test(question) || (!saves && JTF.sensitive.isPrivate(item, value))) {
         skippedSensitive++;
         return;
       }
