@@ -326,7 +326,7 @@
         kinds: CHOICE,
         // Not where you'd work or have been ("Are you willing to travel to Cuba or Iran?"), nor an ethnicity, nor a
         // list of US visas ("…sponsorship would include F-1 OPT, H-1B, … E-1/E-2, and E-3": treaty visas, not E:1/E:2).
-        not: /\b(disciplinary|regulatory|professional|criminal)\b|\bsponsor\w*|\bvisas?\b|\bh ?1 ?b\b|\bimmigration\b|\bconsent\b|\b(willing|happy|open|prepared) to\b|\btravel\w*|\bvisit\w*|\bdo(ing)? business\b|\bethnic\w*|\brace\b|\bheritage\b|\bancestr\w*|\bdescent\b|\blanguages?\b/,
+        not: /\b(disciplinary|regulatory|professional|criminal)\b|\bsponsor\w*|\bvisas?\b|\bh ?1 ?b\b|\bimmigration\b|\bconsent\b|\b(willing|happy|open|prepared) to\b|\btravel\w*|\bvisit\w*|\bdo(ing)? business\b|\bethnic\w*|\brace\b|\bheritage\b|\bancestr\w*|\bdescent\b|\blanguages?\b|\badditional (citizenship|nationality)\b/,
         // A lone box is a statement about you ("I am not a citizen or resident of…") or its "None of the above",
         // never an acknowledgement that mentions sanctions.
         test: (desc, hit) =>
@@ -372,10 +372,12 @@
     }),
     R(
       'job.sponsorship',
-      /sponsor|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,
+      /sponsor|\bfile a petition\b|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,
       {
         // StepStone's "…the Sponsors for Educational Opportunity (SEO) program?" is a programme's name.
-        not: /adjustments?\b|accommodat|\bvisitor visa\b|\bvisa to (enter|visit|travel)\b|\bsponsors(hip)? for educational\b/,
+        // Amazon's "Have you held H-1B status, or had an H-1B petition approved…?" asks what you have had, and Duolingo's
+        // "What Duolingo sponsored conferences have you attended…?" where you have been.
+        not: /adjustments?\b|accommodat|\bvisitor visa\b|\bvisa to (enter|visit|travel)\b|\bsponsors(hip)? for educational\b|^have you (ever )?(held|had)\b|\bsponsored (conferences?|events?)\b/,
         // "Do you have the right to work in the region? … Sponsorship is not available" and "This position does not
         // support visa sponsorship. Do you currently have the right to work in the UK?" ask for your right to work, and so
         // does Optiver's "…you must have the right to work in the UK for the full duration of the… Internship. Optiver is
@@ -394,7 +396,7 @@
       // "Will you in the future require authorization to work in the US?" asks whether you need sponsoring; "Will you
       // rely on a UK Graduate Route visa for your right to work…?" whether you hold a visa.
       {
-        not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category) of (your )?(right to work|work authori[sz]ation|immigration status)\b/,
+        not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b|\bfile a petition\b|\b(which|what) countries\b.*\bright to work\b/,
         test: (desc, hit) =>
           desc.kind !== 'checkbox' ||
           !/\b(accept|agree to|have read)\b.*\b(terms|polic(y|ies)|notice|conditions)\b/.test(hit),
@@ -415,13 +417,18 @@
     // "Are you able to work in the UK?" is about permission; "able to work on-site 5 days a week" is not.
     // Nor "…you will be able to work as of 22 February 2027 on a full-time basis…", which asks when you can start.
     R('job.authorized', /\bable to (lawfully |legally )?work\b/, {
-      not: /\bon ?site\b|in (the |our )?office|\boffices?\b|in person|days (a|per) week|\bcommute|\bhybrid\b|\bshifts?\b|weekends?|overtime|consecutive|full ?time for|\bable to work (as of|from|starting|by|on) /,
+      not: /\bon ?site\b|in (the |our )?office|\boffices?\b|in person|(days|hours) (a|per) week|\bcommute|\bhybrid\b|\bshifts?\b|weekends?|overtime|consecutive|full ?time for|\bable to work (as of|from|starting|by|on) /,
     }),
     // "Do you hold a valid UK visa?" (never "a visa that allows you to work…", which asks for your right to work).
     // IK Partners' "What type of right to work in the UK do you hold?" [Citizenship/Nationality/… | … Visa | …].
+    // Elastic's "In what countries do you have the unrestricted right to work?".
+    R(
+      'job.workCountries',
+      /\b(which|what) countries\b.{0,30}\b(right|authori[sz]ed|eligible|entitled|permitted) to work\b/,
+    ),
     R(
       'job.rightType',
-      /\b(type|kind|basis|form|category) of (your )?(right to work|work authori[sz]ation|immigration status)\b/,
+      /\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
       },
@@ -463,6 +470,29 @@
       { kinds: CHOICE.concat(['text']), not: /relocat/ },
     ),
     // "Are you located in London?", "Are you based in the UK?", "Are you currently living in the UK?"
+    // Brex's "This role requires in-office work three days per week… Do you acknowledge and agree to this requirement?"
+    // [Yes, I’m currently located here | Yes, I’d relocate… | No, I’m not located nearby]: its answers say where you are.
+    R('job.relocate', /\b(office|on ?site|hybrid|in person|located|based)\b/, {
+      kinds: CHOICE,
+      test: (desc) => {
+        const said = (desc.options || []).map((o) => U.normalize(o.text));
+        return (
+          said.some((t) => /\bi (d|would|will|can) relocate\b/.test(t)) &&
+          said.some((t) => /\b(located|based|live|living|reside)\b/.test(t) && !/\brelocat/.test(t))
+        );
+      },
+    }),
+    // Fivetran's "Candidates must reside in the Greater New York City, NY area to be considered, do you meet these
+    // requirements?", Celonis' "I confirm that I'm based in Madrid and am able to work from the Madrid office 3 days per week".
+    R(
+      'location.in',
+      /\b(must|required to) (reside|live|be (based|located)) (in|within|near)\b.*\bdo you (currently )?(meet|live|reside)\b|^(i confirm (that )?)?i (m|am) (currently )?(based|located|living) (in|within|near)\b/,
+      {
+        kinds: CHOICE,
+        not: /relocat|\bcommut|\bwilling\b/,
+        test: (desc, hit) => JTF.geo.placesNamed(hit).length > 0,
+      },
+    ),
     R(
       'location.in',
       /^(are|is) you (currently |presently |now )?(located|based|living|residing|resident|situated) (in|within|near|around|close to) |^are you (currently |presently )?based out of |^do you (currently |presently )?(live|reside) (in|within|near|close to) /,
@@ -497,12 +527,14 @@
       // Netcraft's "Please confirm the length of role you're looking for and your preferred location" asks more, and CTC's
       // "On a scale from 0 to 100, how strongly do you prefer one location over the other?" for a number.
       {
-        not: /\bon a scale\b|\bhow strongly\b|\bonly (be )?consider(ed)? (you )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
+        not: /^if your (current )?location\b|\brelocation plans?\b|\bon a scale\b|\bhow strongly\b|\bonly (be )?consider(ed)? (you )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
         test: (desc) => !hasYesNoOptions(desc),
       },
     ),
+    // Anthropic's "What is the address from which you plan on working? If you would need to relocate, please type
+    // “relocating”." is an address, Reddit's "…tell us a bit more about your location or relocation plans" yours to tell.
     R('job.relocate', /relocat/, {
-      not: /adjustments?\b|accommodat|\boffice(?: ?s)? to relocat|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?)\b/,
+      not: /^what is the address\b|\brelocation plans?\b|adjustments?\b|accommodat|\boffice(?: ?s)? to relocat|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?)\b/,
       test: (desc) =>
         hasYesNoOptions(desc) ||
         (desc.options || []).every((o) => /^(yes|no)\b/.test(U.normalize(o.text))) ||
@@ -530,6 +562,8 @@
     R(
       'job.referralSource',
       /how did you (first )?(hear|find|learn|come across|discover|get to know|connect with)|where did you (first )?(hear|find|learn|discover|come across)|where did you (first )?see ((this|the|our|this job) )?(job|role|opportunity|posting|position|advert|vacancy|listing|opening|us advertised)|hear(d)? about (us|this|the)|learn(ed)? about (us|this|the)|source of (application|referral|hire|candidate)|referral source|^((recruitment|application|candidate|hiring|recruiting) )?source$|how were you referred|found (us|this|the job)|\b(become|became) aware of (us|this|the)\b/,
+      // Brex's "If you heard about us through a referral, please state the Brex employee's name." is the referrer's.
+      { not: /^if you (heard|found|learned)\b.*\breferr(al|ed)\b.*\bname\b/ },
     ),
     R(
       'job.referralEvent',
@@ -546,7 +580,7 @@
     R(
       'job.referrer',
       /^referred by\b|\bwho referred you\b|^have you been referred by\b|^if you were referred( \w+){0,6} by\b|^were you referred\b.*\bif (yes|so)\b|\breferr(ed|er) (you )?to this (role|job|position|vacancy)\b.*\bif (yes|so)\b.*\bname\b|^did .{0,60}\brefer you\b.*\bif (yes|so)\b.*\bname\b|^if you heard (about|of) .{0,60}\bemployee\b.*\bname\b|\b(name|names|details|team)\b.{0,40}\breferr(er|al)s?\b|\breferr(ed|al)\b.{0,80}\b(name|names)\b|\breferr(er|al) s? (name|full name)\b|\b(name|names) of (the )?(person|people|employee|colleague|team member|individual)s? who referred you\b/,
-      { kinds: LONG_TEXT, not: /\bhow did you\b|\bsource\b/ },
+      { kinds: LONG_TEXT, not: /\bhow did you\b|\bsource\b|\breferred to as\b/ },
     ),
     // The list that follows "How did you first hear about BNY?" (Job Board → "Please select the specific source").
     R(
@@ -757,6 +791,8 @@
     R(
       'job.currentCompany',
       /\b(current|present|most recent|latest) (job |role |position )(company|employer|organi[sz]ation)\b|current (company|employer|organi[sz]ation|workplace)|\b(which|what) (company|firm|organi[sz]ation|employer)\b.*\b(do you|you) (currently )?work (for|at)\b|present (company|employer)|most recent (company|employer)|^org$|latest employer|\b(employer|company|organi[sz]ation) (or (employer|company|organi[sz]ation) )?of your (most recent|current|latest)\b|\b(current|present) or ((most |more )?recent|previous|last|former) (employer|company)\b/,
+      // Robinhood's "…would anything of concern be reported by your former/current employer?".
+      { not: /\breported by\b/ },
     ),
     R(
       'job.currentTitle',
@@ -967,7 +1003,8 @@
       /^have you worked for (?!(an?|any|another|other|more|less|over|under|at least|the|years?|\d|clients?|charit|startups?|start ups?)\b)[a-z][a-z ]{1,30}$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^are you (a |an )?(current|existing|internal) (\w+ ){0,4}(employee|applicant|candidate|colleague|staff member)$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
-        not: /\bapplied\b|\binterview|\brelated|famil|relative|\bdo you (personally )?know\b|\bin (finance|banking|consulting|the industry|a similar)|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
+        // Capital One's "If you … have previously worked, at Capital One…, please provide your Employee ID" wants the ID.
+        not: /\bapplied\b|\binterview|\bemployee (id|number)\b|\b(work|company) e ?mail\b|\brelated|famil|relative|\bdo you (personally )?know\b|\bin (finance|banking|consulting|the industry|a similar)|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
       },
     ),
     // "Have you ever been convicted of a criminal offence?", "Do you have any unspent convictions?". Never a check you'd
@@ -977,7 +1014,8 @@
       /\b(convicted|convictions?|criminal (record|offen[cs]es?|history|charges?|proceedings?|cases?)|unspent|(pleaded|pled) (guilty|no contest)|nolo contendere|felon(y|ies)|misdemeanou?rs?)\b/,
       {
         kinds: CHOICE,
-        not: /\b(consent|willing|agree|authori[sz]e|undergo|happy to|prepared to|able to pass|background (check|screen)\w*|dbs check)\b/,
+        // N26's "Are you able to provide professional references and criminal record checks?" asks what you can get.
+        not: /\b(consent|willing|agree|authori[sz]e|undergo|happy to|prepared to|able to (pass|provide)|background (check|screen)\w*|dbs check)\b/,
       },
     ),
     // "…any administrative or regulatory charges pending against you; been fined, or had a license revoked…", "Have you
@@ -1032,7 +1070,11 @@
         const about = said.filter((t) => /\b(hispanic|latin[oax])\b/.test(t));
         return (
           about.length >= 2 &&
-          said.every((t) => about.includes(t) || /\bnot (to )?(specified|say|answer|disclose)\b|\bdecline\b/.test(t)) &&
+          said.every(
+            (t) =>
+              about.includes(t) ||
+              /\b(not|wish|want|prefer|choose) (not )?(to )?(specified|say|answer|disclose)\b|\bdecline\b/.test(t),
+          ) &&
           about.some((t) => /^(not|non)\b/.test(t))
         );
       },
@@ -1185,7 +1227,8 @@
       'edu.level',
       /highest (level of )?(completed |finished |attained )?(education|degree|qualification|academic)|education(al)? (level|attainment|background|qualification)|level of (education|study|degree)/,
       {
-        not: /fields? of study|\bsubjects?\b|\bmajors?\b|\bdisciplines?\b|\bparents?\b|guardian|mother|father|\bqualifications\b.*\b(including|with)\b.*\b(grades?|results?|dates?)\b|\bcompleted or not\b|\bor not (yet )?completed\b/,
+        // Airbnb's "Why are you interested…? How does your educational background and work experience align with the role?".
+        not: /^why\b|\bhow (does|do|has|have) your\b|fields? of study|\bsubjects?\b|\bmajors?\b|\bdisciplines?\b|\bparents?\b|guardian|mother|father|\bqualifications\b.*\b(including|with)\b.*\b(grades?|results?|dates?)\b|\bcompleted or not\b|\bor not (yet )?completed\b/,
       },
     ),
     // Cambridge Consultants and Aprio ask which university you graduated from. “Graduated” alone otherwise
@@ -1198,6 +1241,9 @@
       /\bgraduat(ion|ed|e|ing)\b|expected graduation|completion (date|year)|year of (graduation|completion|passing)|class of|passing year|(?<!\b(school|academic|study|class) )year (graduated|completed)|\b(course|degree|studies|programme|program) (finish|end|complete)s?\b|\b(finish|finishing|complete|completing|end|ending) (your |my |the |this )?(most recent |latest |current )?(university |college |undergraduate |current |academic )?(course|degree|studies|programme|program|qualification)\b|\bend (date |year )?of (your |the )?(course|degree|studies)\b|\bleav(e|ing) (academia|university|full time education)\b|\b(finish|finished|complete|completed|leave|left) (high school|secondary school|secondary education|sixth form|(your )?a levels?)\b|^date (received|awarded|conferred|obtained|earned)\b|\bdate expected to (receive|be awarded|graduate)\b|\bwhen (do|will|did) you (complete|finish) (your |a )?(ph ?d|doctorate|masters?|bachelors?)\b/,
       {
         // iCIMS's "Date Received / Date Expected to Receive (Month / Day / Year)": the degree's.
+        // Canonical's "…since you graduated your first undergraduate degree, how many companies have you worked for?" is
+        // a count, and its "What was your bachelor's university degree result, or expected result if you have not yet
+        // graduated?" a grade.
         // "undergraduate" no longer matches (\b), so "graduation year (undergraduate degrees…)" is still a date.
         // "Graduate Engineer / Summer Internship" is a job for graduates, not a date. "What year did you graduate from
         // high school?" is your school's date (eduLevelOf), "Do you expect to graduate with honours?" about the class,
@@ -1205,7 +1251,7 @@
         // Ireland's levels, Plural's "Are you currently in your penultimate or last year of university, or have you already graduated?" about
         // the year, Akuna's "If you are an undergraduate considering a master's degree…, when is your potential master's
         // graduation date?" about a degree you haven't begun.
-        not: /\blevel \d\b.{0,30}\bqualification\b|^are you (currently )?in .{0,60}\byear\b.*\bor have you (already )?graduated\b|^(did|have) you|^are you (a |an )?(recent |new |high school |college |university )?(graduate|grad|undergrad)s?\b|\b(university|school|college|institution) (that |which |where )?you( ve| have| will| are)? (\w+ ){0,2}graduat|\b(after|before|once) (completing|finishing)\b|\bconsidering (a |an )?(master|m ?sc|post ?grad|ph ?d|doctora|further)|\binterested in\b|\bopportunit|post ?grad|\bgraduate (degree|school|program|student)|\bgraduate (engineer|analyst|scheme|role|position|job|programme|trainee|consultant|developer|intake|associate|internship)s?\b|\bgpa\b|\bgrades?\b|\bwith (first class )?(honou?rs|distinction|merit|a (first|2 ?1|2 ?2))\b/,
+        not: /\bhow many (companies|employers|firms|jobs|roles)\b|\bdegree results?\b|\blevel \d\b.{0,30}\bqualification\b|^are you (currently )?in .{0,60}\byear\b.*\bor have you (already )?graduated\b|^(did|have) you|^are you (a |an )?(recent |new |high school |college |university )?(graduate|grad|undergrad)s?\b|\b(university|school|college|institution) (that |which |where )?you( ve| have| will| are)? (\w+ ){0,2}graduat|\b(after|before|once) (completing|finishing)\b|\bconsidering (a |an )?(master|m ?sc|post ?grad|ph ?d|doctora|further)|\binterested in\b|\bopportunit|post ?grad|\bgraduate (degree|school|program|student)|\bgraduate (engineer|analyst|scheme|role|position|job|programme|trainee|consultant|developer|intake|associate|internship)s?\b|\bgpa\b|\bgrades?\b|\bwith (first class )?(honou?rs|distinction|merit|a (first|2 ?1|2 ?2))\b/,
         // Binary Yes/No questions only match when they name a concrete graduation year for windowAnswer().
         test: (desc, text) => !hasYesNoOptions(desc) || /\b(19|20)\d{2}\b/.test(text),
       },
@@ -1437,7 +1483,7 @@
       },
     ),
     R('edu.degree', /\bdegree\b|qualification|diploma|\baward\b/, {
-      not: /\bstatus\b|major|field|subject|discipline|categor|\byear\b|\bdate\b|level of|highest|degree of|\bdid you|have you|do you|are you|minimum|equivalent|\bclass\b|classification|\bgpa\b|\bgrades?\b|\bscore\b|\bresults?\b|\boutcome\b|\bpercentage\b|\bmarks?\b|certif|\bawards?\b|type an award/,
+      not: /\b(accounting|accountancy|actuarial|professional) qualifications?\b|\bstatus\b|major|field|subject|discipline|categor|\byear\b|\bdate\b|level of|highest|degree of|\bdid you|have you|do you|are you|minimum|equivalent|\bclass\b|classification|\bgpa\b|\bgrades?\b|\bscore\b|\bresults?\b|\boutcome\b|\bpercentage\b|\bmarks?\b|certif|\bawards?\b|type an award/,
       // Paylocity's "Certifications & Awards Earned" (placeholder "Type an award...") is not a degree.
       notAny: /\bcertifications?\b|\bawards?\b/,
       unlessAny: /\bdegree\b/,
@@ -1584,7 +1630,7 @@
       /\bpreferred (first |given |full |legal |short )?(name|forename)|\bpreferred first (name )?(and|&) last name\b|\bpref(erred)? name|nick ?name|\bgoes by\b|\bgo by\b|\bknown as\b|\bchosen (first |full )?name|\bname you (go by|prefer|are known by|use|would (like|prefer)|like to (be called|go by))|\b(what|how) (should|do|can|may) (we|i) call you|\bcall you\b|\b(short|common|informal|alias) name\b|\balias\b|\benglish (first |given |full )?name\b|\bspitzname|\brufname|\bbevorzugter (vor)?name|\bnom (d usage|usuel)|\bprenom usuel|\bsurnom\b|\bapodo\b|\bnombre (preferido|social)|\bsoprannome\b|\bnome (preferito|social)/,
       {
         // "Legal First Name (if different from preferred name)" asks for the legal one.
-        not: /user ?name|company|employer|school|business|card|organi|contact|\breferences?\b|\breferr|emergency|manager|screen ?name ?(on|in)|\bdifferent (from|to|than) (your |the )?pref(erred)? name\b/,
+        not: /user ?name|company|employer|school|business|card|organi|contact|\breferences?\b|\breferr(?!ed to as\b)|emergency|manager|screen ?name ?(on|in)|\bdifferent (from|to|than) (your |the )?pref(erred)? name\b/,
       },
     ),
     R(
@@ -1654,7 +1700,8 @@
     ),
     // Not someone else's, nor a second address of yours ("Alternate Email": the same one again says nothing).
     R('email', /e ?mail|courriel|correo|\bmail\b/, {
-      not: /referr|reference|recruiter|manager|supervisor|emergency|friend|hiring|newsletter|marketing|subscribe|\b(alternate|alternative|secondary|additional|backup|second) e ?mail\b|\bwithout (the |a |your )?domain\b/,
+      // The Trade Desk's "What was your TTD work email?" is one you had there.
+      not: /\bwhat was your\b|referr|reference|recruiter|manager|supervisor|emergency|friend|hiring|newsletter|marketing|subscribe|\b(alternate|alternative|secondary|additional|backup|second) e ?mail\b|\bwithout (the |a |your )?domain\b/,
       notAny: new RegExp(`${OTHERS_EMAIL.source}|\\b(newsletter|marketing|subscribe|mailing list)\\b`),
     }),
     R(
@@ -1741,7 +1788,7 @@
       'address.line1',
       /address ?(line)? ?(1|one|i)\b|\bfirst (address line|line of (your |the )?address)\b|\baddr(ess)? ?1\b|\bstreet\b|\baddress\b|\baddr\b|strasse|straße|hausnummer|direccion|\badresse\b|indirizzo|\bmorada\b|house ?(number|name|no)/,
       {
-        not: /e ?mail|\bip\b|\bweb\b|\burl\b|line ?(2|two|3|three)|\bcity\b|\bstate\b|zip|postal|country|same as|wallet|mac address|crypto/,
+        not: /\bplan (on|to) work|e ?mail|\bip\b|\bweb\b|\burl\b|line ?(2|two|3|three)|\bcity\b|\bstate\b|zip|postal|country|same as|wallet|mac address|crypto/,
         kinds: TEXTISH,
         yieldsTo: ['address.line2', 'address.city', 'address.postalCode', 'exp.location'],
       },
@@ -1756,13 +1803,15 @@
       /\blocation\b|city ?(and|&)? ?(state|country)|where are you (currently )?(based|located|living)|current (city|location|residence)|based in|place of residence|city of residence|where do you live|^residence$/,
       {
         // TPP's "Test Location" is where you would sit it. iCIMS's "Country/Region/Location" is a country; "Please explain your interest in New York." is an answer to write.
-        not: /preferred|desired|willing|relocat|office|prefer|which location|work location|job location|interested|position location|hope|want|open to|employer|company|organi[sz]ation|^countr(y|ies)\b|\b(test|interview|assessment|exam|event|venue|training|program(me)?) (centre |center )?location\b/,
+        not: /\b(role|position|job) (is )?based in\b|\bcomfortable\b|preferred|desired|willing|relocat|office|prefer|which location|work location|job location|interested|position location|hope|want|open to|employer|company|organi[sz]ation|^countr(y|ies)\b|\b(test|interview|assessment|exam|event|venue|training|program(me)?) (centre |center )?location\b/,
       },
     ),
     R(
       'address.city',
       /\bcity\b|\btown\b|\bsuburb\b|\blocality\b|\bort\b|\bstadt\b|\bciudad\b|\bville\b|\bcitta\b|municipality|\bwohnort\b|address level 2/,
-      { not: /\bstate\b|zip|postal|birth|employer|company|organi[sz]ation/ },
+      // Fivetran's "Candidates must reside in the Greater New York City, NY area to be considered, do you meet these
+      // requirements?".
+      { not: /\bstate\b|zip|postal|birth|employer|company|organi[sz]ation|\bmust (reside|live|be based)\b/ },
     ),
     R(
       'address.state',
@@ -1885,7 +1934,7 @@
       'exp.title',
       /job ?title|\btitle\b|\bposition\b|\brole\b|designation|occupation|job name|berufsbezeichnung|\bpuesto\b|\bposte\b|job ?function/,
       {
-        not: /^if you answered\b|\boffers?\b|appl(y|ied|ying)|current|present|most recent|interest|desired|preferred|preference|seeking|looking|\blevel\b|\btype\b|salary|why|how|which|what|referr|for this|\bopen\b|vacancy|\bdo you\b|have you|are you|did you|\bcourse\b|book|song|thesis|project|paper|publication|prefix|salutation|honorific|description|summary|responsibilit|duties|\b(this|the) (position|role) (requires|involves|is|will|may)\b|export control|\bmodules?\b|\b(mr|mrs|ms|miss|mx)\b/,
+        not: /^if you answered\b|\boffers?\b|appl(y|ied|ying)|current|present|most recent|interest|desired|preferred|preference|seeking|looking|\blevel\b|\btype\b|salary|why|how|which|what|referr|for this|\bopen\b|vacancy|\bdo you\b|have you|are you|did you|\bcourse\b|book|song|thesis|project|paper|publication|prefix|salutation|honorific|description|summary|responsibilit|duties|\b(this|the) (position|role) (requires|involves|is|will|may)\b|\bthis is a (position|role)\b|export control|\bmodules?\b|\b(mr|mrs|ms|miss|mx)\b/,
         // "Module title" (id "mod_title_1"), "Dissertation title": not a job.
         notAny: /\bmodules?\b|\bdissertation\b|\bthesis\b/,
         // Pinpoint's "2nd preference" / "3rd preference" job-alert comboboxes are not your job history.
@@ -1999,7 +2048,7 @@
       kinds: ['text', 'textarea', 'select', 'radio', 'checkboxes', 'combo', 'combobox'],
       notAny: CODE_EXERCISE,
       // Weiss' "Programming skills: Python" asks how well.
-      not: /^(programming|coding|technical|software|computer) skills? (?!(list|summary)$)\S+$|\bwhy\b|\bgood fit\b|\b(aligns?|suits?|fits?|match(es)?) (best )?(with |to )?your\b|\bhope to (develop|gain|learn|build)\b|\bwords? (minimum|maximum|limit|max)\b|language|\bdo you\b|have you|rate your|\brank your\b|\bfrom 1\b|\bscale of\b|\bmost interested\b|\bwhich part\b|years|\blevel\b|how (proficient|experienced|comfortable|much|long)|\bwhether\b|\bdisclose\b|\bai tools\b|\banything else\b|\bfeel free\b|\bbest fit\b|^(please )?(describe|tell (us|me)|explain|share|walk us through|give (us )?an example)\b|\bwould you bring\b|\bunique\b|\byou (built|developed|created|designed|made)\b|\b(ai|ml|machine learning|cloud|web|mobile|front ?end|back ?end|devops|security)( specific)? (technologies|tools|skills)\b/,
+      not: /^(programming|coding|technical|software|computer) skills? (?!(list|summary)$)\S+$|\bwhy\b|\bhow your\b|\bgood fit\b|\b(aligns?|suits?|fits?|match(es)?) (best )?(with |to )?your\b|\bhope to (develop|gain|learn|build)\b|\bwords? (minimum|maximum|limit|max)\b|language|\bdo you\b|have you|rate your|\brank your\b|\bfrom 1\b|\bscale of\b|\bmost interested\b|\bwhich part\b|years|\blevel\b|how (proficient|experienced|comfortable|much|long)|\bwhether\b|\bdisclose\b|\bai tools\b|\banything else\b|\bfeel free\b|\bbest fit\b|^(please )?(describe|tell (us|me)|explain|share|walk us through|give (us )?an example)\b|\bwould you bring\b|\bunique\b|\byou (built|developed|created|designed|made)\b|\b(ai|ml|machine learning|cloud|web|mobile|front ?end|back ?end|devops|security)( specific)? (technologies|tools|skills)\b/,
     }),
     R(
       'languages',

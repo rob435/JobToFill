@@ -162,6 +162,9 @@
     'somali',
   ];
   const LANGUAGE_RE = new RegExp(`\\b(${LANGUAGE_NAMES.join('|')})\\b`, 'g');
+  // The words before “username” that ask for the one you use here, not on another site.
+  const OWN_USERNAME =
+    /^(your|a|new|desired|preferred|portal|login|account|candidate|applicant|application|email|my|personal|profile|user|unique|choose|create|enter)$/;
   const YES_NO_LANGUAGE =
     /^(are|do|can|could|would|is|have) (you|your)\b|^(fluent|fluency|proficient|proficiency) in\b|^(please )?confirm (that )?you (speak|are fluent|can speak)\b/;
 
@@ -854,7 +857,14 @@
     'address.postalCode': {
       label: 'Postal code',
       path: 'address.postalCode',
-      get: (p, ctx) => val(addressOf(p, ctx).postalCode),
+      get(p, ctx) {
+        const a = addressOf(p, ctx);
+        // SoFi's "Home Address CEP (Brazil Only)".
+        const only = (ctx?.question || '').match(/\b(\w+(?: \w+)?) only\b/);
+        const [there] = only ? JTF.geo.countriesNamed(only[1]) : [];
+        const home = JTF.geo.findCountry(a.country);
+        return there && home && home[0] !== there ? null : val(a.postalCode);
+      },
     },
     'address.country': {
       label: 'Country',
@@ -919,6 +929,11 @@
           ...(region || [a.state]),
           ...(country ? JTF.geo.countryCandidates(a.country) : [a.country]),
         ].filter((s) => !U.isBlank(s));
+        // Form3's "Where are you currently located?" [UK | Other], Intercom's list with "England": your country as it is
+        // written there, never "UK - Leeds" for it.
+        const called = [...JTF.geo.countryCandidates(a.country), JTF.geo.whereIs(a)?.region].map(U.normalize);
+        const listed = optionTexts(ctx || {}).find((n) => n && called.includes(n));
+        if (listed) candidates.push(listed);
         return val(text, {
           kind: 'location',
           candidates: [...new Set(candidates)],
@@ -1062,10 +1077,15 @@
             : val(own[0].name);
         }
         // "Are you fluent in French?": yes when you listed it (left for you when you didn't).
-        const asked = !other && YES_NO_LANGUAGE.test(q) ? languagesNamed(q) : [];
+        // Adyen's "For this position, fluency in Dutch is required. Are you fluent in Dutch?" too; Coinbase's "…in both
+        // English AND Mandarin" wants every one.
+        const yesNo = YES_NO_LANGUAGE.test(q) || /\b(are you (\w+ )?fluent in|do you speak)\b/.test(q);
+        const asked = !other && yesNo ? languagesNamed(q) : [];
         if (asked.length) {
           const mine = listVal(text) ? listVal(text).items.map(U.normalize) : [];
-          return asked.some((l) => mine.some((m) => m === l || m.split(' ').includes(l))) ? val('Yes') : null;
+          const speak = (l) => mine.some((m) => m === l || m.split(' ').includes(l));
+          const all = /\b(both|and)\b/.test(q) && !/\bor\b/.test(q);
+          return (all ? asked.every(speak) : asked.some(speak)) ? val('Yes') : null;
         }
         // Aurora's "Do you speak any non-European languages…? Please select 'None' if you do not.": "None" when the
         // list has none of yours.
@@ -1121,6 +1141,9 @@
         if (cred && cred.source === 'saved' && !U.isBlank(cred.username)) return val(cred.username);
         const q = U.normalize((ctx && ctx.question) || '');
         const asksEmailToo = /\be ?mail\b/.test(q);
+        // GitLab's "What is your GitLab username?", Roblox's "Roblox Username": your name on their site, never your email.
+        const site = q.match(/^(what (?:is|s) your )?(?:your )?((?:\w+ ){1,2})user ?name$/);
+        if (site && (site[1] || ctx?.jobContext) && !site[2].split(' ').some((w) => OWN_USERNAME.test(w))) return null;
         if (ctx && (ctx.jobContext || ctx.checkoutContext))
           return val((cred && !U.isBlank(cred.username) && cred.username) || p.contact.email);
         if (asksEmailToo) return val((cred && !U.isBlank(cred.username) && cred.username) || p.contact.email);

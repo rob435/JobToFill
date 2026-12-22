@@ -677,6 +677,10 @@
     const e = (p.education || [])[0];
     const named = subjectsNamed(ctx.question || '');
     if (!e || U.isBlank(e.field) || !named.length) return null;
+    // Instacart's "Are you currently enrolled in a PhD program in Computer Science, Economics…?" is No for a BSc.
+    const levels = levelsOf(ctx.question || '');
+    const mineAt = (p.education || []).flatMap(entryLevels);
+    if (levels.length && mineAt.length && !levels.some((l) => mineAt.includes(l))) return val('No');
     const mine = subjectVal(e.field).candidates.map(U.normalize);
     if (named.some((row) => row.names.some((n) => mine.includes(U.normalize(n))))) return val('Yes');
     // Aluna's "…in Finance, Accounting or similar?": whether Economics is similar is yours to say. So is Man Group's "…a
@@ -735,6 +739,15 @@
 
   // A degree name or a university's reputation cannot establish its accreditation.
   function degreeEnrolment(p, ctx) {
+    // Catawiki's "Are you currently enrolled in a Dutch university?": yours is where it is.
+    const place = (ctx.question || '').match(/\b(?:in|at) (?:an? |the )?((?:\w+ ){1,2})(?:university|college)\b/);
+    const [asked, ...more] = place ? JTF.geo.nationalitiesNamed(place[1]) : [];
+    if (asked && !more.length) {
+      const course = activeCourse(p, ctx);
+      const mine = course && entryCountry(course, p);
+      if (!mine?.iso2) return null;
+      if (mine.iso2 !== asked) return val('No');
+    }
     if (!/\bundergraduate or graduate (degree )?program(me)?$/.test(ctx.question || ''))
       return enrolment(p, ctx.today, ctx.question);
     const course = activeCourse(p, ctx);

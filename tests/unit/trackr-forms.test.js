@@ -1236,6 +1236,19 @@ test('Trackr’s forms, read a second time: agreements, the page’s own menus a
     decide.page([desc({ question }, { kind, options: opts(...options) })], p, { consents: true })[0].action;
   assert.equal(act('We will only consider you for one role/location at a time.'), 'leave');
   assert.equal(act('I confirm that this application is my preference for role and location.'), 'leave');
+  // A list whose answers say where you are isn't an acknowledgement (Brex), nor is a fact about you (Celonis).
+  const office = [
+    'Yes, I’m currently located here',
+    'Yes, I’d relocate prior to the start of the role',
+    'No, I’m not located nearby',
+  ];
+  const brex =
+    'This role requires in-office work three days per week. Do you acknowledge and agree to this requirement?';
+  const at = (jobLocation) => answer(brex, 'select', office, undefined, p, { jobLocation });
+  assert.equal(at('London, UK'), office[0]);
+  assert.equal(at('New York, NY'), 'left', 'which Yes is yours to say');
+  assert.notEqual(act(brex.replace('per week.', 'per week (Mon, Wed, Thurs).'), office, 'select'), 'fill');
+  assert.equal(act('I confirm that I already have a University Degree (Bachelor/Master) from a University.'), 'leave');
   assert.equal(act('Interview Conduct Policy'), 'fill');
   const tpp = 'I consent to TPP processing my data & contacting me for recruitment purposes';
   assert.equal(act(tpp, [tpp], 'checkbox'), 'fill');
@@ -1294,4 +1307,171 @@ test('Trackr’s forms: 18 or over, asked either way round', () => {
   p.job.over18 = 'No';
   assert.equal(answer('Are you under the age of 18?', 'combobox', YN, undefined, p), 'Yes');
   assert.notEqual(answer('Will you be 18 or over by April 2027?', 'combobox', YN, undefined, p), 'No');
+});
+
+// Forms of 80 firms that aren't among those the rules were tuned on (Greenhouse's and Lever's public listings).
+test('Forms never seen before: what each question asks, not the word it shares with your profile', () => {
+  const p = student();
+  Object.assign(p.job, { relocate: 'Yes', onsite: 'Yes', authorized: 'Yes', sponsorship: 'No' });
+  p.compliance.previouslyEmployed = 'No';
+  p.eeo.hispanic = 'No';
+  const NY = { jobLocation: 'New York, United States' };
+  const cases = [
+    [
+      'If you currently work, or have previously worked, at Capital One or a company acquired by Capital One, please provide your Employee ID (EID).',
+      'text',
+      null,
+      'left',
+    ],
+    [
+      'US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea?',
+      'select',
+      ['N/A', 'Yes', 'No'],
+      'No',
+    ], // Intercom
+    ['Please list any Accounting qualifications that you have obtained.', 'textarea', null, 'AI'], // Canonical
+    [
+      'In the past ten years, looking only at the time since you graduated your first undergraduate degree, how many companies have you worked for?',
+      'select',
+      ['0', '1', '2', '3', '4', '5', '6'],
+      'AI',
+    ],
+    [
+      'What was your bachelor’s university degree result, or expected result if you have not yet graduated?',
+      'text',
+      null,
+      '2:1 (predicted)',
+    ],
+    ['Are you currently enrolled in a Dutch university?', 'radio', YN, 'No'], // Catawiki
+    [
+      'Will you be enrolled at a Dutch university for the duration of your internship, at least 6 months?',
+      'radio',
+      YN,
+      'No',
+    ],
+    ['Are you currently enrolled at a UK university?', 'radio', YN, 'Yes'],
+    [
+      'Are you currently enrolled in a PhD program in Computer Science, Economics, Statistics, Operations Research, or a related quantitative field?',
+      'select',
+      YN,
+      'No',
+    ], // Instacart
+    [
+      'Are you currently enrolled in a bachelor’s or master’s degree in Economics or a related field?',
+      'select',
+      YN,
+      'Yes',
+    ],
+    [
+      'Why are you interested in joining Airbnb and specifically this internship? How does your educational background and work experience align with the role?',
+      'textarea',
+      null,
+      'AI',
+    ],
+    ['In what countries do you have the unrestricted right to work?', 'text', null, 'United Kingdom'], // Elastic
+    ['Are you able to work an average of 40 hours per week, Monday through Friday?', 'select', YN, 'AI'], // Epic Games
+    ['If not, tell us a bit more about your location or relocation plans', 'textarea', null, 'AI'], // Reddit
+    [
+      'If your location differs from the location posted on the job description, are you willing to commute and/or relocate for this role? If not, please explain',
+      'textarea',
+      null,
+      'AI',
+    ],
+    [
+      'Candidates must reside in the Greater New York City, NY area to be considered, do you meet these requirements?',
+      'select',
+      YN,
+      'No',
+    ], // Fivetran
+    [
+      'Are you able to provide professional references and criminal record checks? As a regulated bank, we need to ask for it prior to your contract signing.',
+      'select',
+      YN,
+      'left',
+    ], // N26
+    [
+      'What is the address from which you plan on working? If you would need to relocate, please type "relocating".',
+      'text',
+      null,
+      'AI',
+    ], // Anthropic
+    [
+      "I confirm that I'm based in Madrid and am able to work from the Madrid office 3 days per week as required",
+      'select',
+      YN,
+      'No',
+    ],
+    [
+      'Have you held H-1B status, or had an H-1B petition approved on your behalf, within the preceding 6 years for an employer other than a cap exempt institution?',
+      'select',
+      YN,
+      'AI',
+      NY,
+    ], // Amazon
+    [
+      'Would you need to relocate to work regularly from this office?',
+      'select',
+      [...YN, 'Unsure'],
+      'Yes',
+      { jobLocation: 'Bristol, UK' },
+    ],
+    [
+      'Would you need to relocate to work regularly from this office?',
+      'select',
+      [...YN, 'Unsure'],
+      'No',
+      { jobLocation: 'London, UK' },
+    ],
+    ['If you heard about us through a referral, please state the Brex employee’s name.', 'text', null, 'left'],
+    ['What is your GitLab username?', 'text', null, 'left'],
+    ['This is a role based in Lahore. Would you be comfortable with this?', 'text', null, 'AI'], // Payoneer
+    ['For this position, fluency in Dutch is required. Are you fluent in Dutch?', 'text', null, 'AI'], // Adyen
+    ['Are you fluent in both English AND Mandarin', 'select', YN, 'AI'], // Coinbase
+    ['Are you fluent in English? The entire selective process is conducted in English.', 'select', YN, 'Yes'],
+    [
+      'What Duolingo sponsored conferences have you attended and/or organizations are you a part of?',
+      'text',
+      null,
+      'AI',
+    ],
+    [
+      'Please identify your ethnicity.',
+      'select',
+      ['Hispanic or Latino', 'Not Hispanic or Latino', "I don't wish to answer"],
+      'Not Hispanic or Latino',
+    ],
+    ['Please give an overview of your experience and how your skills align to this role.', 'textarea', null, 'AI'], // Monzo
+    ['Where are you currently located?', 'radio', ['UK', 'Other'], 'UK'], // Form3
+    ['Home Address CEP (Brazil Only)', 'text', null, 'left'], // SoFi
+    [
+      "(Required if you answered 'yes' to “Have you previously worked at The Trade Desk?”) What was your TTD work email?",
+      'text',
+      null,
+      'AI',
+    ],
+    [
+      'What is the source of your right to work where this role is listed?',
+      'select',
+      [
+        'Citizen or permanent resident where this role is listed',
+        'Citizen of a country with an unlimited right to work where this role is listed',
+        'Valid visa with permission to work with any employer where this role is listed',
+        'I do not currently have an unlimited right to work where this role is listed and will require sponsorship',
+      ],
+      'Citizen or permanent resident where this role is listed',
+    ], // Twilio
+    [
+      'Will you now or in the future require our company to file a petition or application for employment - based immigration status on your behalf to begin or continue employment with our company?',
+      'select',
+      YN,
+      'Yes',
+      NY,
+    ], // Match Group
+  ];
+  const wrong = [];
+  for (const [question, kind, options, want, context] of cases) {
+    const got = answer(question, kind, options, undefined, p, context);
+    if (got !== want) wrong.push([question, got, want]);
+  }
+  assert.deepEqual(wrong, []);
 });

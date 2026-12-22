@@ -424,6 +424,9 @@
     const q = ctx.question || '';
     const cities = placesAsked(ctx).filter((place) => place.type === 'metro');
     const local = cities.length ? livesIn(p, cities) : null;
+    // Graphcore's "Would you need to relocate to work regularly from this office?" goes by where you live.
+    if (/^(would|will|do) you (need|have) to relocate\b/.test(q))
+      return local == null ? null : val(local ? 'No' : 'Yes');
     const combined =
       /\b(based|located|living|live|reside)\b.*\bor\b.*\brelocat|\brelocat\w* or commute\b|\brelocation assistance\b.*\bable to work\b/.test(
         q,
@@ -454,7 +457,7 @@
   ];
   // A job site is never the university's or the employer's own board ("School job board", "Acme Website").
   const NOT_A_JOB_SITE =
-    /\b(school|campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global)\b/;
+    /\b(school|campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|alumni|diversity|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global)\b/;
   const SOURCE_KINDS = [
     [
       /\b(trackr|bright ?network|gradcracker|rate ?my ?(placement|apprenticeship)|targetjobs|target ?connect|prospects|milkround|handshake|indeed|glassdoor|monster|reed|totaljobs|efinancialcareers|otta|welcome to the jungle|wellfound|angel ?list|simply ?hired|zip ?recruiter|built ?in|the student room|gradireland|jobteaser|unitemps|careerjet|job ?board|job ?site)\b/,
@@ -717,6 +720,16 @@
     'job.visa': { label: 'Holds a visa (yes/no)', get: visaHeld },
     'job.permanentRight': { label: 'Can stay permanently', get: permanentRight, derived: true },
     'job.visaDetails': { label: 'Visa details', get: visaDetails, derived: true },
+    'job.workCountries': {
+      label: 'Countries with the right to work',
+      path: 'job.workCountries',
+      get: (p) =>
+        listVal(
+          workCountries(p)
+            .map((code) => JTF.geo.findCountry(code)[2])
+            .join(', '),
+        ),
+    },
     'job.rightType': { label: 'Type of right to work', get: rightType, derived: true },
     'personal.dualNationality': { label: 'Dual nationality (yes/no)', get: dualNationality, derived: true },
     // "Are you located in London?" / "Are you based in the UK?": from your address (Glasgow is in the UK, not London).

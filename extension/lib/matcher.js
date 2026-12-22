@@ -3597,7 +3597,9 @@
       const plain = positive.find((o) => o.n === 'yes');
       if (plain) return plain.i;
       const local = positive.filter((o) =>
-        /\bi (already |currently )?(live|reside|am (located|based)|m|am) (in|near|within)\b/.test(o.n),
+        /\bi (already |currently )?(live|reside|am (located|based)|m|am) (in|near|within)\b|\bi (m|am) (currently |already )(located|based|living) (here|nearby|in|near|within)\b/.test(
+          o.n,
+        ),
       );
       if (positive.length > 1 || local.length)
         return v.local === true && v.onsite === 'yes' && local.length === 1 && !relocationCommitment(local[0].text)
@@ -3605,6 +3607,10 @@
           : -1;
       if (positive.some((o) => relocationCommitment(o.text))) return -1;
     }
+    // Brex's "No, I’m not located nearby" is not the answer of someone who lives there and just won't move.
+    if (v.kind === 'relocation' && v.canonical === 'no' && v.local !== false)
+      if (opts.some((o) => canonicalOf(o.text) === 'no' && /\bnot (currently )?(located|based|living)\b/.test(o.n)))
+        return -1;
     // Sanctions statements and interview slots: each option judged on its own; one choice takes the first (earliest).
     if (JUDGED.has(v.kind)) {
       const picks = judgedPicks(opts, v, false);

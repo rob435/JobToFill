@@ -23,11 +23,12 @@
   // Agreeing to instructions cannot establish a candidate's study plans during a placement, nor what only you can say:
   // Akuna's "I acknowledge that this role is my top preference and I will not be considered for other full-time Trading
   // roles", StepStone's "Please confirm that you understand the following and meet this criteria: …", Dedalus' "I chose this
-  // role and personally reviewed this application", Marshall Wace's "I confirm that this application is my preference for role
+  // role and personally reviewed this application", Brex's "…in-office work three days per week… Do you acknowledge and
+  // agree to this requirement?" [Yes, I’m currently located here | Yes, I’d relocate… | No…], Marshall Wace's "I confirm that this application is my preference for role
   // and location", Optiver's "We will only consider you for one role/location at a time…", AWE's "…I confirm I am eligible to
   // work at AWE".
   const YOUR_PROMISE =
-    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\bmy (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi am (legally )?eligible to work\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
+    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\bmy (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations and interview slots too: left for you when your profile can't tell.
