@@ -167,6 +167,12 @@
   // "…a national of any country subject to US embargo?" asks about sanctions, not a second passport.
   const SANCTIONED_NATIONS = /\bsanction|\bembargo|\bcomprehensively\b|\bfollowing\b|\blisted\b/;
 
+  /** A list of GPA bands: "A | 3.6 to 4.0 GPA", "3.5+ GPA". */
+  const gpaBands = (options) => {
+    const said = (options || []).filter((o) => /\d/.test(o.text || ''));
+    return said.length > 1 && said.every((o) => /\bgpa\b/i.test(o.text) && /\d\.\d/.test(o.text));
+  };
+
   /** A list of the statuses people hold in a country: a citizen, and visas or a green card by name. */
   const statusList = (options) => {
     const said = (options || []).map((o) => U.normalize(o.text));
@@ -966,9 +972,16 @@
     ),
     // Lincoln's "Please provide your standardized test score information (ACT and/or SAT).", Stripe's "…we invite you to
     // share your SAT or ACT score if you feel comfortable."
-    R('edu.testScores', /\bstandardi[sz]ed test scores?\b|\b(sat|act) (and |or |and or )?(sat|act) (test )?scores?\b/, {
-      kinds: LONG_TEXT,
-    }),
+    // Weiss's "Which test scores will you submit?" [SAT | ACT | GRE | GMAT | None | Other], then "Math/Quantitative Reasoning
+    // Score", "Reading/Verbal Reasoning Score" and "If you are only able to provide scores from a test not listed above…".
+    R(
+      'edu.testScores',
+      /\bstandardi[sz]ed test scores?\b|\b(sat|act) (and |or |and or )?(sat|act) (test )?scores?\b|\b(provide|submit|report|share)\b.{0,20}\btest scores?\b|\btest scores?\b.{0,20}\b(provide|submit|report|share)\b|\bscores? from an?( \w+)? test\b|^(math\w*|quantitative|reading|verbal|writing)( \w+){0,3} (reasoning|section|ability|sat|act|gre|gmat) score$/,
+      {
+        kinds: LONG_TEXT.concat(CHOICE, 'number'),
+        not: /\b(ielts|toefl|pte|english|language|coding|hackerrank|numerical|(do|did|have|will|can) you (take|taken|have))\b/,
+      },
+    ),
     R(
       'edu.actScore',
       /^(what (is|was) your |your )?act (total |composite )?score( out of 36)?$|^(provide |enter |what (is|was) )?your best (result|score) (on|in) (the )?act$/,
@@ -1682,6 +1695,9 @@
       // "What is your cumulative GPA on the scale used by your local school/university?" asks for the GPA.
       { not: /\bon an? \d|\bout of\b|\bnormali[sz]ed\b|\bon (the|a|your) (\w+ )?scale\b/ },
     ),
+    // Optiver's "Undergraduate Academic Performance Rating (US)" [A | 3.6 to 4.0 GPA, B | 3.0 to 3.5 GPA…]: bands of GPAs are
+    // a grade, whatever the list is called.
+    R('edu.gpa', /\w/, { kinds: CHOICE, test: (desc) => gpaBands(desc.options) }),
     R(
       'edu.gpa',
       /\bgpa\b|grade point|\bcgpa\b|cumulative (grade|average)|grade average|\bgrades?\b/,

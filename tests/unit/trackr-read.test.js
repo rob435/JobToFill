@@ -339,3 +339,77 @@ test('Sponsorship you need now is not one you will need in time', () => {
   const later = student((p) => Object.assign(p.job, { sponsorship: 'Yes', workCountries: 'United States' }));
   assert.equal(ask(later), optiver[2]);
 });
+
+test('Where you heard of a job is never the AI’s guess, and another site’s own option never yours', () => {
+  const heard = (...options) => alone('How did you hear about this opportunity at OCU Group', 'combobox', options);
+  // OCU Group, Mountain Warehouse: the AI said LinkedIn.
+  assert.equal(heard('LinkedIn', 'Indeed', 'Company website', 'Referral'), 'left');
+  assert.equal(heard('LinkedIn', 'Indeed', 'Company website', 'Other'), 'Other');
+  assert.equal(heard('LinkedIn', 'Online job site', 'Friend'), 'Online job site');
+  assert.equal(heard('Job Board - LinkedIn', 'Job Board - Indeed', 'Job Board - Other'), 'Job Board - Other');
+  assert.equal(heard('Job Board: Glassdoor', 'Company website'), 'left');
+  const linkedin = student((p) => (p.job.referralSource = ''));
+  const list = ['Job Board', 'Job Board: Indeed', 'Job Board: LinkedIn'];
+  assert.equal(alone('How did you hear about us?', 'combobox', list, {}, { p: linkedin }), 'Job Board: LinkedIn');
+  const kept = student((p) => (p.job.referralSource = '-'));
+  assert.equal(alone('How did you hear about us?', 'combobox', list, {}, { p: kept }), 'left', '“-” leaves it to you');
+});
+
+test('GPA bands are a grade whatever the list is called, and a box headed GPA takes your class as you write it', () => {
+  // Optiver.
+  const bands = ['A | 3.6 to 4.0 GPA', 'B | 3.0 to 3.5 GPA', 'C | 2.0 to 3.0 GPA', 'F | Under 1.0 GPA'];
+  const rating = (level, p) => alone(`${level} Academic Performance Rating (US)`, 'combobox', bands, {}, { p });
+  assert.equal(rating('Undergraduate'), 'left');
+  assert.equal(rating('Postgrad'), 'left');
+  assert.equal(alone('Which of these best describes your results?', 'radio', ['3.5+ GPA', '3.0 - 3.49 GPA']), 'left');
+  const american = student((p) => (p.education[0].gpa = '3.7/4.0'));
+  assert.equal(rating('Undergraduate', american), bands[0]);
+  // Tidal Partners, Waterfall, PDT, Xantium: one question, one answer.
+  const boxes = ['Current GPA', 'GPA', 'What is your undergraduate GPA?', 'What is your cumulative undergraduate GPA?'];
+  for (const q of boxes) {
+    assert.equal(alone(q), '2:1', q);
+    assert.equal(alone(q, 'number'), 'left', q);
+  }
+  assert.equal(alone('What is your cumulative GPA out of 4.0?'), 'left');
+});
+
+test('Subjects and grades belong to the qualification question above them, however many boxes stand between', () => {
+  // Menzies.
+  const grades = ['Please list subjects and grades', 'textarea', null, { required: true }];
+  const menzies = [
+    ['Have you achieved at least 5 GCSEs, grades 9-4 (A*-C)?', 'radio', YN],
+    grades,
+    grades,
+    grades,
+    ['Have you achieved or predicted to achieve at least 2 A-Levels (A*-C) and one other A-Level?', 'radio', YN],
+    grades,
+  ];
+  const A = 'Mathematics A*, Further Mathematics A*, Economics A';
+  assert.deepEqual(form(menzies).slice(1), ['left', 'left', 'left', 'Yes', A]);
+  const gcses = student((p) =>
+    p.education.push({ school: 'Highbury Grove School', degree: 'GCSEs', field: 'Mathematics, English', gpa: '9, 8' }),
+  );
+  assert.equal(form(menzies, { p: gcses })[3], 'Mathematics 9, English 8');
+});
+
+test('A test you never took gets the “N/A” the form asks for, and no essay', () => {
+  // Lincoln International.
+  const help = 'If you did not take these tests, please type "N/A".';
+  const lincoln = 'Please provide your standardized test score information (ACT and/or SAT).';
+  assert.equal(alone(lincoln, 'text', null, { describedby: help, required: true }), 'N/A');
+  assert.equal(alone(lincoln), 'left', 'the form says nothing of N/A');
+  const american = student((p) => p.education.forEach((e) => (e.location = 'Austin, TX, United States')));
+  assert.equal(alone(lincoln, 'text', null, { describedby: help }, { p: american }), 'left', 'one he may have taken');
+  // Weiss.
+  const weiss = { describedby: 'If you are not reporting this kind of test score, please input "N/A".' };
+  assert.equal(alone('Math/Quantitative Reasoning Score', 'text', null, weiss), 'N/A');
+  assert.equal(alone('Reading/Verbal Reasoning Score', 'text', null, weiss), 'N/A');
+  const other =
+    'If you are only able to provide scores from a test not listed above, please input them here, along with the name of the test.';
+  assert.equal(alone(other), 'left');
+  const which = ['SAT', 'ACT', 'GRE', 'GMAT', 'None', 'Other'];
+  assert.equal(alone('Which test scores will you submit?', 'combobox', which), 'None');
+  const sat = student((p) => (p.job.satScore = '1520'));
+  assert.equal(alone('Which test scores will you submit?', 'combobox', which, {}, { p: sat }), 'SAT');
+  assert.equal(alone('Math/Quantitative Reasoning Score', 'text', null, weiss, { p: sat }), 'left', 'only the total');
+});

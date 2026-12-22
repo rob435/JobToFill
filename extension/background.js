@@ -3335,7 +3335,7 @@ const LEFT_WHY = {
   waiting: 'JobToFill wrote it the way the page asks, but the page still says so: check it',
   optin: 'an opt-in (talent pool, keeping your data, marketing): always yours',
   human: 'the page’s check that you’re a person: yours to answer',
-  places: 'the job is in several countries, and your answer isn’t the same for all of them: answer for the one you want',
+  places: 'the job is in several countries, and your answer isn’t the same for all: answer for the one you want',
   grade: 'grades are never converted from one system to another: write it as the form asks',
   nomatch: 'its list hasn’t got your answer: choose the nearest yourself',
   missing: 'your profile has nothing for it: add it in Settings, or type it in',

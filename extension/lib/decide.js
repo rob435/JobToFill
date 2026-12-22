@@ -72,8 +72,6 @@
   // Lists, whose answer the page shows as the option picked.
   const CHOICE_KINDS = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
   const LISTS = new Set(['select', 'radio', 'combo', 'combobox']);
-  // Qube's "Please enter N/A if not applicable.", whether or not the box is starred.
-  const SAYS_NA = /\b(write|enter|type|put|input) (n a|not applicable)\b/;
 
   /**
    * A field's life through a fill, spelt out: what the rules' turn can leave it as, and what each allows next.
@@ -417,7 +415,8 @@
   function spare(desc, r, before, profile, context) {
     const ctx = contextOf(desc, r || {}, context);
     const box = ['text', 'textarea'].includes(desc.kind);
-    const says = box && r?.follows != null && SAYS_NA.test(`${ctx.question} ${ctx.help}`);
+    // Qube's "Please enter N/A if not applicable.", whether or not the box is starred.
+    const says = box && r?.follows != null && F().saysNa(ctx);
     if (!desc.required && !says) return null;
     if (box ? desc.inputType && !/^(text|textarea)$/.test(desc.inputType) : !LISTS.has(desc.kind)) return null;
     if (desc.maxLength > 0 && desc.maxLength < 3) return null;
@@ -521,6 +520,8 @@
       const v = F().resolve(r.type, profile, ctx);
       // A rejected fixed date or contradictory eligibility statement cannot be made true by rewording it.
       if (tried === 'nomatch' && (v?.earliest || v?.about === 'authorized' || v?.about === 'sponsorship')) return null;
+      // Nor a source the list hasn't got: OCU Group's and Mountain Warehouse's lists got the AI's "LinkedIn" for Trackr.
+      if (tried === 'nomatch' && r.type === 'job.referralSource') return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;
       // A sanctions answer the rules couldn't settle ("It depends") is no answer to pass on. Nor is a yes or no read
       // only from what stands around the field (a fieldset's legend, a wrapper's id): the question itself may ask the

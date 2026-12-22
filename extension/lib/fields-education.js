@@ -175,8 +175,9 @@
     return classVal(text);
   }
 
-  // "GPA (out of 4.0)", "Cumulative GPA", "Grade point average": a number, never "2:1".
-  const NUMERIC_GPA = /\b(4 0|4 point|5 0|10 0|out of|scale|grade point|cumulative|cgpa|numeric|decimal)\b/;
+  // "GPA (out of 4.0)", "Grade point average": a number, never "2:1". "What is your cumulative undergraduate GPA?" (Xantium)
+  // is the same question as "What is your undergraduate GPA?" (PDT).
+  const NUMERIC_GPA = /\b(4 0|4 point|5 0|10 0|out of|scale|grade point|cgpa|numeric|decimal)\b/;
   // "If your school/university uses a GPA system, enter your GPA on a 0- 4.0 scale. Otherwise, provide your overall
   // result in your school/university's grading system" (Shell's Workday): a result in your own grading system is
   // welcome too, whatever scale the GPA is on.
@@ -245,7 +246,8 @@
       const v = gpaVal(e.gpa);
       return numeric && v && v.kind === 'class' ? null : v;
     }
-    return numeric || gpaOnly ? null : classFor(e, ctx, p);
+    // A plain box headed "GPA" takes the class as you write it, whichever of the two the profile has it under.
+    return numeric || (gpaOnly && !LONG_TEXT.includes(ctx.kind)) ? null : classFor(e, ctx, p);
   }
 
   /**
@@ -1422,6 +1424,9 @@
   function leftEmpty(type, p, ctx) {
     const q = (ctx && ctx.question) || '';
     if (type === 'edu.equivalent') return qualsOf(q).some((x) => heldQuals(p).includes(x));
+    // Menzies' "Please list subjects and grades" under its GCSE question, for a profile that gives none: asked on its own
+    // the AI would list the A-levels.
+    if (type === 'edu.resultsList') return qualsOf(ctx?.about || '').length > 0;
     // A school name cannot establish accreditation and a model cannot make plans for the applicant.
     if (type === 'edu.returnToStudy' || type === 'edu.furtherEducation') return true;
     // DV Trading's "If applicable, which US state do you reside in?" for someone in London: never the AI's to pick one.
@@ -1445,6 +1450,8 @@
       return !U.isBlank(p.job && p.job.over18);
     // A job in London and New York, for someone who may work in one of them: no one answer, and yours to say for which.
     if (/^job\.(authorized|sponsorship)$/.test(type)) return !!P.placesDiffer(p, ctx || {});
+    // "-" for where you heard of the job leaves it for you.
+    if (type === 'job.referralSource') return /^\s*[-–—]+\s*$/.test(p.job.referralSource || '');
     // Akuna's "If you have upcoming deadlines, please indicate which company…" when you have none.
     if (type === 'job.otherOffers' || type === 'job.nonCompete') return P.nothingToList(p.job[type.slice(4)], ctx);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
@@ -1907,13 +1914,26 @@
     'edu.furtherEducation': { label: 'Further education plans', get: furtherEducation },
     'edu.satScore': testScore('SAT'),
     'edu.actScore': testScore('ACT'),
+    // "N/A" where the form says to write it (Lincoln, Weiss), and "None" of its list, for someone who went to school
+    // outside the US: a score an American hasn't put in the profile may still be one he has.
     'edu.testScores': {
       label: 'SAT / ACT scores',
       derived: true,
-      get(p) {
+      get(p, ctx) {
         const given = ['SAT', 'ACT'].map((exam) => [exam, String(p.job?.[exam.toLowerCase() + 'Score'] || '').trim()]);
-        const taken = given.filter(([, score]) => /\d/.test(score)).map(([exam, score]) => `${exam}: ${score}`);
-        return val(taken.join(', ') || (given.some(([, score]) => score) ? 'Did not take' : ''));
+        const taken = given.filter(([, score]) => /\d/.test(score));
+        const told = given.some(([, score]) => score);
+        const schools = schoolEntries(p).map((e) => entryCountry(e, p)?.iso2);
+        const never = !taken.length && (told || (schools.length > 0 && schools.every((c) => c && c !== 'US')));
+        if (CHOICE.includes(ctx.kind)) {
+          if (taken.length) return val(taken.map(([exam]) => exam).join(', '));
+          return never ? val('None', { candidates: ['None', 'None of the above', 'Not applicable', 'N/A'] }) : null;
+        }
+        const na = !taken.length && P.saysNa(ctx) && (never || /\bnot reporting\b/.test(ctx.help || ''));
+        if (na) return val('N/A', { otherwise: true, canonical: null });
+        // The parts of a test, and "a test not listed above": the profile has only the totals of these two.
+        if (/^if you\b|\b(math\w*|quantitative|reading|verbal|writing)\b/.test(ctx.question || '')) return null;
+        return val(taken.map((x) => x.join(': ')).join(', ') || (told ? 'Did not take' : ''));
       },
     },
     'edu.studyStatus': { label: 'Higher education status', get: studyStatus, derived: true },

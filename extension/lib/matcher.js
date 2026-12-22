@@ -1927,10 +1927,12 @@
         Object.assign(r, { follows: i - 1, part: 'otherLocations' });
     });
 
-    // "Please list subjects studied and grades achieved." under "Do you hold a minimum of 7 GCSEs…?": those.
+    // "Please list subjects studied and grades achieved." under "Do you hold a minimum of 7 GCSEs…?": those. Menzies asks
+    // it three times over before its A-level question, each of them about the GCSEs.
     results.forEach((r, i) => {
-      if (r?.type === 'edu.resultsList' && results[i - 1]?.type === 'edu.resultsMet')
-        r.about = norm(questionText(descs[i - 1]));
+      if (r?.type !== 'edu.resultsList') return;
+      const list = results.slice(0, i).findLastIndex((x) => x?.type !== 'edu.resultsList');
+      if (list >= 0 && results[list]?.type === 'edu.resultsMet') r.about = norm(questionText(descs[list]));
     });
 
     // "Title" just before the name boxes is Mr / Ms, not a job title.
@@ -4209,19 +4211,17 @@
     }
 
     const cands = [...new Set((v.candidates || [v.text]).map(norm).filter(Boolean))];
-    for (const c of cands) {
+    // An option that names the value ("Job Board / LinkedIn", "Social Media (LinkedIn, Instagram…)") over broader ones.
+    const named = v.named ? opts.filter((o) => v.named.test(o.n)) : [];
+    for (const c of named.length ? cands.slice(0, 1) : cands) {
       const fc = fold(c);
       const hit =
         opts.find((o) => (o.n === c || fold(o.text) === fc) && !o.signed) ||
         opts.find((o) => (o.nv === c || (o.value && fold(o.value) === fc)) && !o.signed);
       if (hit) return hit.i;
     }
-    // An option that names the value ("Job Board / LinkedIn", "Social Media (LinkedIn, Instagram…)") over broader ones.
-    if (v.named) {
-      const named = opts.filter((o) => v.named.test(o.n));
-      if (named.length === 1) return named[0].i;
-      if (named.length > 1) return bestText(named, cands, v).i;
-    }
+    if (named.length === 1) return named[0].i;
+    if (named.length > 1) return bestText(named, cands, v).i;
     // Options this value only takes when they name it exactly ("Campus job board" for another job site; a test of
     // the option itself for a parent's degree).
     if (v.avoid) {

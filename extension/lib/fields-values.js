@@ -350,6 +350,11 @@
   }
 
   /** "N/A" for a text box that asks only "if applicable" ("Postgraduate Degree (if applicable)"), or null. */
+  // Qube's "Please enter N/A if not applicable.", Lincoln's help "If you did not take these tests, please type “N/A”.".
+  const SAYS_NA = /\b(write|enter|type|put|input) (n a|not applicable)\b/;
+  /** Does a box, or the help under it, say to write "N/A" when there is nothing to give? */
+  const saysNa = (ctx) => LONG_TEXT.includes(ctx.kind) && SAYS_NA.test(`${ctx.question || ''} ${ctx.help || ''}`);
+
   // An option saying the question doesn't apply: SpaceX's "Other/Not Applicable", "Not applicable/Do not recall".
   const NA_OPTION = /\bnot applicable\b|^n ?a\b|\bdoes not apply\b|\bdoesn t apply\b/;
   /** "N/A" for what doesn't apply to you: a box that says "if applicable", or a list's own N/A option. */
@@ -484,6 +489,7 @@
     namedInProfile,
     listedOr,
     notApplicable,
+    saysNa,
     nothingToList,
     numberVal,
     optionTexts,

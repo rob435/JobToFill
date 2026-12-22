@@ -3129,8 +3129,11 @@ test('"Overall Result (GPA)": your class when the page takes your own grading sy
   assert.equal(gpa('GPA', SHELL_HELP).text, '2:1', 'the page says another system is fine');
   assert.equal(gpa('GPA', 'If your university does not use GPA, enter your degree classification').text, '2:1');
   assert.equal(gpa('Overall Result (GPA)').text, '2:1', 'as before, with nothing else said');
+  // A plain box headed "GPA" takes the class as written, "cumulative" or not (Tidal Partners, PDT, Xantium).
+  assert.equal(gpa('GPA').text, '2:1');
+  assert.equal(gpa('What is your cumulative undergraduate GPA?').text, '2:1');
   // Boxes that want a GPA number never get "2:1" or a converted number.
-  assert.equal(gpa('GPA'), null);
+  assert.equal(gpa('GPA', '', { kind: 'number' }), null);
   assert.equal(gpa('Cumulative GPA (out of 4.0)'), null);
   assert.equal(gpa('Overall Result (GPA)', 'Enter your GPA on a 0-4.0 scale.'), null, 'only a GPA on that scale');
   assert.equal(gpa('Overall Result (GPA)', SHELL_HELP, { kind: 'number' }), null, 'a number box');

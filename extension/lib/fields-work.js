@@ -1230,11 +1230,10 @@
               if (named === label && !/^job ?(board|site)$/.test(label) && named !== mine?.[0]) return true;
             }
             const bare = U.normalize(String(o.text).replace(/\([^)]*\)|\b(e\.?g\.?|such as|i\.?e\.?)\b.*$/gi, ' '));
-            const site = SOURCE_KINDS[0][0].exec(bare) || /\blinked ?in\b/.exec(bare);
-            return (
-              NOT_A_JOB_SITE.test(bare) ||
-              (!!site && !/^job ?(board|site)$/.test(site[0]) && (!mine || site[0] !== mine[0]))
-            );
+            // "Job Board - LinkedIn" beside DRW's "Job Board - Other" is another site's.
+            const name = bare.replace(/\bjob ?(board|site)s?\b/g, ' ');
+            const site = SOURCE_KINDS[0][0].exec(name) || /\blinked ?in\b/.exec(name);
+            return NOT_A_JOB_SITE.test(bare) || (!!site && (!mine || site[0] !== mine[0]));
           };
         }
         // An option that names it wins over broader ones: "Job Board / LinkedIn", "Social Media (LinkedIn, …)".
