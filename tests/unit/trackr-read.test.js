@@ -1354,6 +1354,25 @@ test('Whether you need a visa, and another exam’s score, are not what Bridgewa
   );
 });
 
+test('A box that says you don’t is never ticked by a Yes', () => {
+  const box = (text, opts) => alone(text, 'checkbox', [text], {}, opts);
+  const usa = { place: 'New York, NY' };
+  for (const no of [
+    'I confirm that I do not require visa sponsorship now or in the future.',
+    'I do not require sponsorship',
+  ])
+    assert.equal(box(no, usa), 'left', no);
+  assert.equal(box('I require visa sponsorship', usa), 'I require visa sponsorship');
+  // Cleveland Research Company's says what its Yes does.
+  const robot = desc({ label: 'I’m not a robot' }, { kind: 'checkbox', options: opts('I’m not a robot') });
+  assert.deepEqual(decide.picks(robot, fields.val('Yes')), [0]);
+  assert.equal(box('I do not have the right to work in the UK', { place: 'London, UK' }), 'left');
+  assert.equal(
+    box('I have the right to work in the UK', { place: 'London, UK' }),
+    'I have the right to work in the UK',
+  );
+});
+
 test('A plain “Citizen” is of the country the job is in', () => {
   const list = ['Citizen', 'Permanent resident', 'Visa holder'];
   assert.equal(alone('Immigration status', 'select', list, {}, { place: 'London, UK' }), 'Citizen');

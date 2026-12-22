@@ -374,6 +374,31 @@ test('A privacy notice over a lone “I agree” is still ticked, whatever it sa
   assert.deepEqual(said(headed), ['consent', 'leave']);
 });
 
+test('What a statement has you say of yourself over a lone “Acknowledge” is ticked only where it is so', () => {
+  const over = (statement) =>
+    `<form><div><p>${statement}</p><label><input type="checkbox" required> Acknowledge</label></div></form>`;
+  const p = { job: { authorized: 'Yes', sponsorship: 'No', over18: 'Yes', relocate: 'Yes' }, personal: { nationality: 'British' } }; // prettier-ignore
+  Object.assign(p, { address: { city: 'London', country: 'United Kingdom' } });
+  const said = (statement) =>
+    filled(over(statement), p, { consents: true, jobLocation: 'New York, NY' })[0].slice(0, 2);
+  // The very words a box of its own is left with.
+  for (const no of [
+    'I confirm that I do not require visa sponsorship now or in the future.',
+    'I confirm that I have the right to work in the United States.',
+    'I certify that I have not used AI in this application.',
+    'I confirm that I have not worked for Aprio before.',
+  ])
+    assert.deepEqual(said(no), ['consent', 'leave'], no);
+  for (const yes of [
+    'I confirm I am over 18 years of age.',
+    'I certify that I have not knowingly withheld any information that might affect my application.',
+    'I acknowledge that I am not guaranteed an interview.',
+    'I certify that the information I have given is true. I have not omitted any material fact.',
+    'We may help some candidates obtain a work visa.', // Cirrus Logic
+  ])
+    assert.deepEqual(said(yes), ['consent', 'Acknowledge'], yes);
+});
+
 test('A dropdown and the box under it stand under one heading, however deep the widget goes (Norwest on Greenhouse)', () => {
   const list = (id, label) => `<div class="field-wrapper"><div class="select"><div class="select__container"><label
     id="${id}-label" for="${id}" class="label select__label">${label}<span aria-hidden="true">*</span></label><div

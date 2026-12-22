@@ -94,6 +94,41 @@
    */
   const agreedTo = (desc) => U.normalize(desc.asks || M().wholeQuestion(desc));
 
+  // A box to tick for its opposite: a Yes to needing sponsorship never ticks "I do not require visa sponsorship". ("I'm not
+  // a robot" is what its Yes says.)
+  const DENIES =
+    /^(i (hereby )?(confirm|certify|declare|attest|affirm|acknowledge|state)( that)? )?i (do not|don t|am not|m not|will not|won t|have not|haven t|cannot|can t)\b(?! a (robot|bot|machine)\b)/;
+  // What a statement has you say of yourself: "I confirm that I do not require visa sponsorship now or in the future."
+  const OF_YOU =
+    /^(by [^,]{3,60}, )?i (hereby |also )*(confirm|certify|declare|attest|affirm|acknowledge|warrant|state|have|am|do|don t|will|can)\b/;
+  // "I certify that I have not used AI in this application": only you know, unlike what every declaration says of itself
+  // ("I have not knowingly withheld any information") or of the process ("I am not guaranteed an interview").
+  const NOT_DONE = /\bi (have|am|do|did|was|will|haven|don|didn|wasn|won) (not|never|t)\b/;
+  const EVERYONES =
+    /\b(knowingly|withh[eo]ld\w*|omit\w*|misrepresent\w*|falsif\w*|mislead\w*|guaranteed|(have|need|required|obliged) to|object|entitled)\b/;
+  /**
+   * Is something the statement over a lone "Acknowledge" (desc.asks) has you say of yourself not so, by your profile, or
+   * not known? Each such sentence is judged as the box would be with those words of its own.
+   */
+  function notYours(desc, profile, context, opts) {
+    if (desc.kind !== 'checkbox' || !desc.asks || !desc.options?.length) return false;
+    return desc.asks.split(/(?<=[.!?;])\s+|\n+/).some((said) => {
+      if (!OF_YOU.test(U.normalize(said))) return false;
+      const own = {
+        ...desc,
+        asks: undefined,
+        signals: { ...desc.signals, label: said, question: said, aria: '', preamble: '' },
+        options: [{ ...desc.options[0], text: said }],
+      };
+      const r = M().plan([own], profile).results[0];
+      if (!r || !F().DEFS[r.type]) return false;
+      const t = U.normalize(said);
+      if (F().DEFS[r.type].consent) return NOT_DONE.test(t) && !EVERYONES.test(t);
+      const e = field(own, r, profile, context, opts);
+      return e.action !== 'fill' || !picks(own, e.value)?.length;
+    });
+  }
+
   /** Is a notice addressed to the applicants of a place you don't live in ("MASSACHUSETTS APPLICANTS ONLY: …")? */
   function forOthers(desc, profile) {
     const m = agreedTo(desc).match(
@@ -334,6 +369,7 @@
       if ([agreed, ...options.map((o) => U.normalize(o.text))].some((t) => YOUR_PROMISE.test(t)))
         return { action: 'leave' };
       if (JTF.sensitive.setApart(agreed, desc.required)) return { action: 'leave' };
+      if (notYours(desc, profile, context, opts)) return { action: 'leave' };
       // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
       // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
       if (
@@ -448,7 +484,8 @@
       }
       case 'checkbox':
         if (options[0]?.disabled) return [];
-        return (many ? M().matchAll(options, v).length > 0 : v.canonical === 'yes') ? [0] : [];
+        if (many) return M().matchAll(options, v).length ? [0] : [];
+        return v.canonical === 'yes' && !DENIES.test(U.normalize(options[0]?.text)) ? [0] : [];
       default:
         if (!options.length) return null;
         return desc.multiple && many ? M().matchAll(options, v) : one(M().matchOption(options, v));
