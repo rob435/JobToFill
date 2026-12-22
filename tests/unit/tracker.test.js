@@ -248,6 +248,19 @@ test('tracker: an email goes on the application its sender, subject or words nam
   // Man Group's own domain, though "Man" alone is every man on the web.
   assert.equal(match([{ name: 'Careers', email: 'careers@man.com' }], 'Your application', 'hi').id, 'man');
   assert.equal(match([{ name: 'Some Guy', email: 'x@y.com' }], 'Hello man', 'the man said'), null);
+  // A short name, in the capitals it is written with; an everyday word never on its capitals alone.
+  const short = [
+    { id: 'imc', date: NOW - DAY, company: 'IMC', role: 'SWE Intern' },
+    { id: 'pwc', date: NOW - DAY, company: 'PwC', role: 'Analyst' },
+    { id: 'ubs', date: NOW - DAY, company: 'Ubs', role: 'Analyst' },
+    { id: 'next', date: NOW - DAY, company: 'Next', role: 'Analyst' },
+  ];
+  const rank = [{ name: 'HackerRank', email: 'support@hackerrankforwork.com' }];
+  const at = (subject, text) => (T.match({ from: rank, subject, text, at: NOW }, short) || {}).id;
+  assert.equal(at('IMC: coding test invitation', 'Hi Ada, …'), 'imc');
+  assert.equal(at('Invitation to test', 'PwC has invited you to take a test.'), 'pwc');
+  assert.equal(at('Invitation to test', 'UBS has invited you to take a test.'), 'ubs');
+  assert.equal(at('WHAT HAPPENS NEXT', 'Claims, simcity, next steps'), undefined);
   // Applied to after the email arrived: not this one.
   assert.equal(match([{ name: 'Optiver', email: 'x@optiver.com' }], 'Interview', ''), null);
 });
@@ -895,6 +908,10 @@ test('tracker: a date set by hand wins, and an email since with another day asks
   assert.deepEqual([T.next(used, { now: NOW }).at, used.dates.some((d) => d.by === 'you')], [NOW + 6 * DAY, false]);
   const kept = T.answerDate(asked, later.messageId, 0, NOW);
   assert.equal(T.next(kept, { now: NOW }).at, day);
+  // (Also one the mail server dates a minute from now.)
+  const ahead = T.advance(a, mail('test', -0.001, { at: NOW + 6 * DAY }));
+  assert.equal(T.next(ahead, { now: NOW }).need, 'ask');
+  assert.equal(T.next(T.answerDate(ahead, ahead.dates.at(-1).id, 0, NOW), { now: NOW }).at, day);
   const noon = new Date(day).setHours(12, 0, 0, 0);
   const confirmed = T.advance(set(imc(), noon, { allDay: true }), mail('test', 0.5, { at: noon + 6 * HOUR, link }));
   assert.deepEqual(

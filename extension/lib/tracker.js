@@ -659,13 +659,20 @@
     }
     const said = (hay) => e.forms.some((f) => has(hay, f));
     const capped = (raw) =>
-      e.caps.some((c) =>
-        new RegExp(`(^|[^\\p{L}\\p{N}])${c[0].toUpperCase()}${c.slice(1)}(?![\\p{L}\\p{N}])`, 'u').test(raw),
-      );
+      e.caps.some((c) => new RegExp(`(^|[^\\p{L}\\p{N}])(?:${written(c, e)})(?![\\p{L}\\p{N}])`, 'u').test(raw));
     if (best < 3 && (said(p.name) || capped(p.senders.map((s) => s.name).join(' ')))) best = 3;
     if (best < 2 && (said(p.subject) || capped(str(p.raw.split('\n')[0])))) best = 2;
     if (best < 1 && (said(p.text) || capped(p.raw))) best = 1;
     return best;
+  }
+
+  /**
+   * How a one-word name is written where it is a name: "Man"; "PwC", as the log has it; and in capitals throughout, unless
+   * it is an everyday word ("IMC invites you to a coding test", never "MAN" for Man Group).
+   */
+  function written(c, e) {
+    const own = (e.company.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => fold(w) === c && /\p{Lu}.*\p{Lu}/u.test(w));
+    return [c[0].toUpperCase() + c.slice(1), ...own, ...(COMMON.has(c) ? [] : [c.toUpperCase()])].join('|');
   }
 
   /** Does the message name the role ("Software Engineer Intern", "2027 Summer Analyst")? */
@@ -722,7 +729,8 @@
         .replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, ' ')
         .replace(/<blockquote\b[\s\S]*?<\/blockquote\s*>/gi, ' ')
         // A line broken in the source ("complete the test by\n4 December") is no line of the email.
-        .replace(/\s*\n\s*/g, /<pre\b|white-space:\s*pre/i.test(s) ? '\n' : ' ')
+        .replace(/[^\S\n]+/g, ' ')
+        .replace(/ ?\n\s*/g, /<pre\b|white-space:\s*pre/i.test(s) ? '\n' : ' ')
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<\/(p|div|li|tr|h[1-6]|table)\s*>/gi, '\n')
         .replace(/<[^>]+>/g, ' ');
@@ -1157,7 +1165,8 @@
       quote: '',
       link: (other && other.kind === kind && other.link) || '',
       from: '',
-      set: now,
+      // (After every email there is, also one a mail server's clock dates a minute from now.)
+      set: Math.max(now, ...dates.filter((d) => d.by !== 'you' && akin(d, date)).map((d) => d.set || 0)),
       done: 0,
       ...(other && other.mail ? { mail: true } : {}),
       ...(other ? { uid: other.uid || other.id } : {}),
@@ -1213,7 +1222,7 @@
       return settle(
         putDates(
           { ...app },
-          app.dates.map((h) => (yours(h) ? { ...h, set: now } : h)),
+          app.dates.map((h) => (yours(h) ? { ...h, set: Math.max(now, d.set || 0) } : h)),
         ),
       );
     const chosen = d.ask ? d.ask.find((o) => o.at === at) : d;
