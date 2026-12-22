@@ -5,7 +5,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { PROFILE, SF_HOST, launch, until } from './harness.mjs';
+import { PROFILE, SF_HOST, isFirefox, launch, until } from './harness.mjs';
 import { TAILORED_CV as CV, send } from './mock-ai.mjs';
 
 const CV_LINES = [
@@ -776,22 +776,25 @@ test('settings: a key in the wrong box, a connection that works or doesn’t, an
     assert.equal((await read()).key, 'sk-or-v1-e2e');
     assert.deepEqual(await keys(), { anthropic: 'sk-ant-e2e', openrouter: 'sk-or-v1-e2e' });
 
-    // Test connection: a provider that works, one that turns the key down, and one that isn't there.
-    await h.bg(async (base) => {
-      const { store } = globalThis.JTF;
-      await store.saveAiSettings({ provider: 'custom', baseUrl: base, model: 'mock' });
-      await store.setAiKey('test-key', 'custom');
-    }, url);
-    await tab.close();
-    tab = await h.extPage('options/options.html#letters');
-    await until(call, () => !!document.querySelector('select[name=ai-provider]'));
-    await press('Test connection');
-    await settled((x) => /^Works: mock answered in \d+\.\d s\.$/.test(x.status));
-    const sent = ai.calls[ai.calls.length - 1].json;
-    assert.equal(sent.response_format.json_schema.strict, true, 'asked the way letters and answers are');
-    ai.fail.status = 401;
-    await press('Test connection');
-    await settled((x) => /rejected the API key/.test(x.status));
+    // Test connection: a provider that works, and one that turns the key down. Firefox asks whether the letters' material
+    // may be sent, and only from a person's own click, which a test's isn't there.
+    if (!isFirefox) {
+      await h.bg(async (base) => {
+        const { store } = globalThis.JTF;
+        await store.saveAiSettings({ provider: 'custom', baseUrl: base, model: 'mock' });
+        await store.setAiKey('test-key', 'custom');
+      }, url);
+      await tab.close();
+      tab = await h.extPage('options/options.html#letters');
+      await until(call, () => !!document.querySelector('select[name=ai-provider]'));
+      await press('Test connection');
+      await settled((x) => /^Works: mock answered in \d+\.\d s\.$/.test(x.status));
+      const sent = ai.calls[ai.calls.length - 1].json;
+      assert.equal(sent.response_format.json_schema.strict, true, 'asked the way letters and answers are');
+      ai.fail.status = 401;
+      await press('Test connection');
+      await settled((x) => /rejected the API key/.test(x.status));
+    }
     await tab.close();
   } finally {
     ai.fail.status = 0;

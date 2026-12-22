@@ -49,9 +49,11 @@ async function run(h, page) {
     async ([tabId, kind]) => {
       const r = await globalThis.JTFBackground.runStatus(tabId);
       if (r && r.state !== 'running' && r.kind === kind) return r;
-      // Quick apply that stopped before it wrote anything has no check to report: its own card says why.
+      // Quick apply that stopped before it wrote anything has no check to report: its own card says why, once its fill
+      // is over too.
       const q = kind === 'quick' ? await globalThis.JTF.store.getQuickStatus() : null;
-      return q && q.state === 'error' && q.tabId === tabId ? { state: 'stopped', message: q.message } : null;
+      const over = q && q.state === 'error' && q.tabId === tabId && q.first;
+      return over ? { state: 'stopped', message: q.message } : null;
     },
     [tab, mode],
     90000,
