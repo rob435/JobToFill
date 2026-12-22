@@ -184,6 +184,18 @@
     return named.length > 1 && named.includes(mine) ? texts.find((t) => WORLD_NAMES[mine].test(t)) : '';
   }
 
+  const DESKS = {
+    emea: ['Europe', 'EMEA', 'UK', 'London', 'Europe, Middle East and Africa'],
+    amer: ['Americas', 'The Americas', 'AMER', 'North America', 'US', 'New York'],
+    apac: ['APAC', 'Asia', 'Asia Pacific', 'Asia-Pacific'],
+  };
+  /** Which of a firm's regional desks ("APAC (e.g. 6am-3pm)"): the one your first preferred location is in. */
+  function deskRegion(p) {
+    const place = JTF.geo.placesIn(String(p.job.locations || '').split(/[,;\n]/)[0])[0];
+    const mine = place && Object.keys(WORLD).find((k) => WORLD[k].split(' ').includes(place.country));
+    return mine ? val(DESKS[mine][0], { candidates: DESKS[mine] }) : null;
+  }
+
   // The words before “username” that ask for the one you use here, not on another site.
   const OWN_USERNAME =
     /^(your|a|new|desired|preferred|portal|login|account|candidate|applicant|application|email|my|personal|profile|user|unique|choose|create|enter)$/;
@@ -1097,6 +1109,7 @@
       },
     },
 
+    'job.deskRegion': { label: 'Regional desk', path: 'job.locations', get: deskRegion },
     'job.languageMonths': { label: 'Programming experience', get: languageDuration },
     'job.strongestLanguage': simple('Strongest coding language', 'job.strongestLanguage', exactChoice),
     'job.interviewLanguage': simple('Interview language', 'job.interviewLanguage', exactChoice),

@@ -21,7 +21,6 @@
     numberVal,
     optionTexts,
     otherwiseVal,
-    simple,
     val,
     wantsSentence,
     withSpellings,
@@ -675,6 +674,76 @@
     return named.length ? val(named[0].text) : null;
   }
 
+  // What a list calls each currency, by the countries that use it.
+  const CURRENCIES = [
+    ['GB', 'GBP', '£', 'British Pound', 'Pound Sterling', 'Pounds'],
+    ['US', 'USD', '$', 'US Dollar', 'US Dollars', 'American Dollar'],
+    ['IE DE FR NL BE ES IT PT AT FI LU GR CY MT SK SI EE LV LT HR', 'EUR', '€', 'Euro', 'Euros'],
+    ['CH LI', 'CHF', 'CHF', 'Swiss Franc'],
+    ['CA', 'CAD', 'C$', 'Canadian Dollar'],
+    ['AU', 'AUD', 'A$', 'Australian Dollar'],
+    ['NZ', 'NZD', 'NZ$', 'New Zealand Dollar'],
+    ['HK', 'HKD', 'HK$', 'Hong Kong Dollar'],
+    ['SG', 'SGD', 'S$', 'Singapore Dollar'],
+    ['JP', 'JPY', '¥', 'Japanese Yen', 'Yen'],
+    ['CN', 'CNY', 'RMB', 'Chinese Yuan', 'Renminbi'],
+    ['IN', 'INR', '₹', 'Indian Rupee'],
+    ['AE', 'AED', 'AED', 'UAE Dirham'],
+    ['SE', 'SEK', 'SEK', 'Swedish Krona'],
+    ['NO', 'NOK', 'NOK', 'Norwegian Krone'],
+    ['DK', 'DKK', 'DKK', 'Danish Krone'],
+    ['PL', 'PLN', 'zł', 'Polish Zloty'],
+  ];
+
+  /** The currency your salary is in ("£30,000"), else the job's country's, else, with no place given, your own country's. */
+  function salaryCurrency(p, ctx) {
+    const said = String(p.job.salary || '');
+    const own = CURRENCIES.filter(
+      ([, code, sign]) => new RegExp(`\\b${code}\\b`, 'i').test(said) || said.trim().startsWith(sign),
+    );
+    const home = JTF.geo.findCountry(p.address.country);
+    const codes = jobCountries(ctx).length ? jobCountries(ctx) : home ? [home[0]] : [];
+    const rows = own.length ? own : CURRENCIES.filter(([where]) => codes.some((c) => where.split(' ').includes(c)));
+    if (rows.length !== 1) return null;
+    const [, code, ...names] = rows[0];
+    return val(code, {
+      candidates: [code, ...names.filter((n) => n !== '$')],
+      named: new RegExp(`\\b${code.toLowerCase()}\\b`),
+      fallback: ['Other Currency', 'Other'],
+    });
+  }
+
+  /**
+   * The step of a scale between two offices ("25: I prefer Chicago, but am willing to work in New York"): the one your
+   * preferred locations put first, and only that one when you wouldn't move for the other. Yours when they name neither.
+   */
+  function placeScale(p, ctx) {
+    const mine = (listVal(p.job.locations)?.items || []).map(
+      (t) => JTF.geo.placesIn(t).find((pl) => pl.type === 'metro')?.metro,
+    );
+    const cities = (t) => [
+      ...new Set(
+        JTF.geo
+          .placesNamed(t)
+          .filter((pl) => pl.type === 'metro')
+          .map((pl) => pl.metro),
+      ),
+    ];
+    const steps = (ctx.options || []).map((o) => {
+      const t = U.normalize(o.text);
+      const [liked] = /\bno preference\b/.test(t) ? [] : cities(t.split(/ (?:but|and|although) /)[0]);
+      return { o, cities: cities(t), liked, only: /\bonly\b/.test(t) };
+    });
+    const both = [...new Set(steps.flatMap((s) => s.cities))];
+    const rank = (city) => (mine.indexOf(city) + mine.length + 1) % (mine.length + 1);
+    const [first, second] = both.sort((a, b) => rank(a) - rank(b));
+    if (both.length !== 2 || rank(first) === mine.length) return null;
+    const move = rank(second) < mine.length || JTF.matcher.canonicalOf(p.job.relocate) === 'yes';
+    if (!move && JTF.matcher.canonicalOf(p.job.relocate) !== 'no') return null;
+    const step = steps.filter((s) => s.liked === first && s.only === !move);
+    return step.length === 1 ? val(step[0].o.text) : null;
+  }
+
   /** The page is an internship's: its own title, or the question, says so. */
   const internship = (ctx) =>
     /\b(intern(ship)?|placement|summer (analyst|associate)|spring week|off cycle)s?\b/.test(
@@ -1023,6 +1092,8 @@
       path: 'job.internshipLength',
       get: internshipLength,
     },
+    'job.salaryCurrency': { label: 'Currency of your salary', path: 'job.salary', get: salaryCurrency },
+    'job.placeScale': { label: 'One office over another', path: 'job.locations', get: placeScale },
     'job.applyingFor': { label: 'Job applied for', get: applyingFor, derived: true },
     'job.intake': { label: 'Intake or cohort', path: 'job.startDate', get: intake },
     'job.internshipEnd': { label: 'Internship end date', path: 'job.internshipLength', get: internshipEnd },
@@ -1039,7 +1110,16 @@
       },
     },
     'job.drivingLicence': { label: 'Driving licence', path: 'job.drivingLicence', get: drivingLicence },
-    'job.adjustments': simple('Adjustments needed in the recruitment process', 'job.adjustments'),
+    'job.adjustments': {
+      label: 'Adjustments needed in the recruitment process',
+      path: 'job.adjustments',
+      get(p, ctx) {
+        const v = val(p.job.adjustments);
+        // "If you have a disability… please let us know" wants to hear what they are, which a bare Yes doesn't say.
+        const what = LONG_TEXT.includes(ctx?.kind) && /\bif you (have|require|need)\b/.test(ctx.question || '');
+        return what && /^(yes|y|true)$/i.test(v?.text || '') ? null : v;
+      },
+    },
     'job.relocate': { label: 'Willing to relocate', path: 'job.relocate', get: relocation },
     'job.over18': { label: 'Over 18', path: 'job.over18', get: over18 },
     'job.salary': {
