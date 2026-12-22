@@ -63,9 +63,15 @@
   const typeOf = (el) => (el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '');
   const quotedRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
-  /** A pattern that finds an answer in text, as whole words, however the page writes it. */
-  const finder = (value, type) =>
-    new RegExp(`(?<![\\p{L}\\p{N}])(?:${JTF.redact.givenPatterns(value, type).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+  /** What takes an answer out of text, as whole words, however the page writes it: text => text, `label` in its place. */
+  function remover(value, type, label) {
+    let re = null;
+    return (s) => {
+      if (!JTF.redact.maySay(s, value)) return s;
+      re = re || new RegExp(`(?<![\\p{L}\\p{N}])(?:${JTF.redact.givenPatterns(value, type).join('|')})(?![\\p{L}\\p{N}])`, 'giu'); // prettier-ignore
+      return s.replace(re, label);
+    };
+  }
 
   /** What stands in an answer's place: by the kind of question, else by what the rules take the question for. */
   function placeholder(privacy, type, question) {
@@ -335,13 +341,20 @@
       : all.filter((el) => el.matches('input, select, textarea') && !/^(hidden|checkbox|radio|submit|button|reset|image)$/.test(typeOf(el))).length; // prettier-ignore
     const mine = detailsOf(doc, profile, files);
     const holders = new Set(); // what holds a box and its own words
-    for (const l of lines) {
-      if (!l.box) continue;
+    let last = null; // the line of words before a box; the first one after it is the next in `after`
+    const after = lines.map(() => null);
+    for (let i = lines.length - 2; i >= 0; i--) after[i] = lines[i + 1].box ? after[i + 1] : lines[i + 1];
+    lines.forEach((l, i) => {
+      if (!l.box) return void (last = l);
+      const beside = [last, after[i]].filter(Boolean);
       let el = l.box;
-      while (el && !lines.some((x) => !x.box && dom().containsAcross(el, x.el))) el = dom().parentOf(el);
+      while (el && !beside.some((x) => dom().containsAcross(el, x.el))) el = dom().parentOf(el);
       if (el && !/^(body|main|form|section|article)$/.test(el.localName)) holders.add(el);
-    }
-    const nearBox = (l) => [...holders].some((el) => dom().containsAcross(el, l.el));
+    });
+    const nearBox = (l) => {
+      for (let el = l.el; el; el = dom().parentOf(el)) if (holders.has(el)) return true;
+      return false;
+    };
     const knows = (el) => !!boxes.get(el) && !!boxes.get(el).type && !boxes.get(el).privacy;
     const review = JTF.review.answersOn(
       { doc, ...page },
@@ -404,7 +417,7 @@
           grams.set(said.slice(i, i + GRAM).join(' '), { label });
       }
       const picks = field && PICKED.test(field.kind) ? [value, ...value.split(', ')] : [value];
-      const found = { re: finder(value, type), label, short: value.length < 4, picks, kind };
+      const found = { out: remover(value, type, label), label, short: value.length < 4, picks, kind };
       const members = field ? field.members || [el] : [el];
       const box = around(el, members, boxes);
       near.set(box, [...(near.get(box) || []), found]);
@@ -423,7 +436,7 @@
         if (found.short && !complains) continue;
         for (const { node } of l.parts) {
           const now = nodeText(node);
-          const then = kind ? JTF.redact.withoutAnswers(now, picks, label, asks) : now.replace(found.re, label);
+          const then = kind ? JTF.redact.withoutAnswers(now, picks, label, asks) : found.out(now);
           if (then !== now) text.set(node, then);
         }
       }

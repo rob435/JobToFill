@@ -39,6 +39,16 @@
   // What a private kind of question is answered with, however like a question's words it is.
   const A_CHOICE =
     /^((not |an? |i am )*((other )?protected|disabled|recently separated|active duty\b.*|armed forces\b.*) veteran\b|(not )?hispanic\b|latin[oax]\b|trans(gender|sexual)?( (man|woman|male|female))?$|lgbt\w*\+?$|(non-?|not )?disabled$|heterosexual|non-?binary)/i;
+  // What somebody has or is, which would be a question only beside a tick box ("Type 1 diabetes", "Wheelchair user")…
+  const HAS =
+    /\b(asthma\w*|asthme|diab[eè]t\w*|epilep\w*|[eé]pilep\w*|dyslexi\w*|dysprax\w*|dyscalcul\w*|adh[ds]|tdah|autis\w*|asperger\S*|depressi\w*|anxiety|bipolar|schizo\w*|hiv|cancer|krebs|deaf\w*|blind\w*|sighted|(hearing|visual(ly)?|sight|physical(ly)?|speech|mobility) (impair\w*|loss|disabled)|wheelchair\w*|rollstuhl\w*|allerg(y|ic|ie|ia)|migraines?|\w*arthritis|sclerosis|scl[eé]rose|crohn\S*|colitis|ptsd|ocd|fibromyalgia|lupus|c?o?eliac|stammer\w*|stutter\w*|eczema|tourette\S*|sickle cell|(heart|skin|lung|back|eye|kidney|liver) (condition|disease|injury|problems?)|narcolepsy|endometriosis|learning difficult(y|ies)|married|divorced|separated|widowed|civil partnership|verheiratet|geschieden|verwitwet|ledig|mari[eé]e?|divorc[eé]e?|casad[oa]|solter[oa]|divorciad[oa]|bisexual|pansexual|lesbian|refugee|asylum seeker|pregnant|maternity leave|carer|extra time|step.free( access)?|interpreter|large print|(union|party) member|halal|kosher|rqth|schwerbehindert\w*|behindertenausweis|alcoholic)\b/i;
+  // …unless it names the subject ("Diabetes status", "Cancer history"), or something the employer has ("Autism network").
+  // What is numbered: a paper of yours, with its number after it or, as often, what to upload of it.
+  const PAPERS =
+    /^(your |my )?((uk |us |eu |national |valid )*(passport|visa|identity card|id card|national id|driv(ing|er[’']?s) licen[cs]e|residence permit|brp)|(personal)?ausweis|reisepass|passeport|pasaporte|passaporto|paspoort)( (or|and) .{2,30})?$/i;
+  const BARE = /^(yes|no|ja|nein|oui|non|s[ií]|sim|n[aã]o|tak|nie)\.?$/i;
+  const ABOUT =
+    /\b(details?|information|history|status|needs|requirements?|adjustments?|support|number|types?(?! [12]\b)|dates?|do|does|did|are|have|has|had|any|which|what|if|your|you|of|name)\b/i;
   // What somebody says they are, on its own under a heading that only names the subject ("Diversity monitoring").
   const WHO =
     /^((i am|an?|cis\w*|trans\w*) )*((non-?)?disabled|woman|man|female|male|non-?binary|agender|gender ?(fluid|queer)|heterosexual|straight|gay( or lesbian)?|lesbian|bi(sexual)?|pansexual|asexual|queer|christian|catholic|muslim|hindu|sikh|jewish|buddhist|atheist|agnostic|no religion|(white|black|asian|mixed|arab|chinese|indian|pakistani|bangladeshi|african|caribbean|hispanic|latin[oax])\b.{0,40}|prefer not to (say|answer)|yes|no)( (woman|man|person|female|male))?$/i;
@@ -175,8 +185,9 @@
 
   /**
    * What a page's lines ask: labels are shaped alike and come back often, so each is read once. `ask(line, sure)`:
-   * { question, asks (it ends "?"), colon, type, privacy, pure (no answer reads so) } or null for a line that isn't
-   * shaped like a question or a label; `sure`: the page's own markup says it is one, whatever its shape.
+   * { question, asks (it ends "?"), colon, type, privacy, pure (no answer reads so), has (it names what somebody may
+   * have: "Asthma") } or null for a line that isn't shaped like a question or a label; `sure`: the page's own markup
+   * says it is one, whatever its shape.
    */
   function reader() {
     const known = new Map();
@@ -211,6 +222,9 @@
       const asksFor = within || ASKS_FOR.test(question) || ASKS_INSIDE.test(question) || AGREES.test(question);
       if (!sure && !asks && !short && !asksFor) return null;
       if (!sure && !asks && ANSWERS.test(question)) return null;
+      // ("Your answer: Trans woman": by its own words no question, however private what it says.)
+      const [lead] = YOUR_ANSWER.exec(text) || [''];
+      if (!asks && /[:：]/.test(lead) && alnum(text.slice(lead.length))) return null;
       const type = typeFor(question);
       const theirs = /^(edu|exp|job)\./.test(type) && STAYS.test(type) && !asks; // "Medical school"
       const privacy = theirs ? '' : JTF.redact.privateAs({ type, question });
@@ -218,8 +232,9 @@
       if (!sure && !asks && !within && !short && !privacy) return null;
       const colon = question !== text;
       const choice = A_CHOICE.test(question) || (!asks && !within && !AGREES.test(question) && SPEAKS.test(question));
+      const has = !sure && !asks && !within && !colon && n <= 8 && HAS.test(question) && !ABOUT.test(question) && !EMPLOYERS.test(question); // prettier-ignore
       const pure = !choice && (asks || within || colon || ((!!type || !!privacy) && n <= 8 && !/^\d/.test(question)));
-      return { question, asks: asks || within, colon, type, privacy, pure, choice, words: n };
+      return { question, asks: asks || within, colon, type, privacy, pure, choice, has, words: n };
     }
 
     return (line, sure = false) => {
@@ -397,12 +412,16 @@
 
     /* What answers a label. */
 
+    /** Is line `i` what somebody has ("Asthma"), and no question about it, as it is over a bare "Yes" or "No"? */
+    const isHad = (i, it) =>
+      !!it && it.has && !(lines[i + 1] && !lines[i + 1].box && BARE.test(tidy(lines[i + 1].text)));
+
     /** Is this line, met right after question `l`, another question rather than its answer? */
     function anotherQuestion(j, l, first) {
       const n = lines[j];
       const it = askOf(n);
       if (!it || it.choice) return false;
-      if (isNote(tidy(n.text))) return false;
+      if (isNote(tidy(n.text)) || isHad(j, it)) return false;
       if ((it.asks && !(first && it.words > 25)) || it.colon) return true;
       const s = tidy(n.text);
       if (ANSWERS.test(s) || SPEAKS.test(s) || (n.cell && n.cell.matches('dd, [role="definition"]'))) return false;
@@ -414,7 +433,7 @@
       if (!next || next.box || !holds(sectionOf(l) || doc.body, next))
         return tagged(n) && !(tagged(l) && it.words <= 6);
       const then = askOf(next);
-      return !(then && !then.choice && then.pure) || next.bound === n.bound;
+      return !(then && !then.choice && then.pure && !isHad(j + 1, then)) || next.bound === n.bound;
     }
 
     /** Is a box's question this one, with its note or without ("What is your gender? This information will not be…")? */
@@ -473,6 +492,8 @@
     function plainly(l, it, n) {
       const s = tidy(n.text);
       const size = count(s);
+      // ("Passport", over "A colour copy of the photo page".)
+      if (PAPERS.test(it.question) && !it.asks && !/\d\D*\d\D*\d/.test(s) && !ANSWERS.test(s)) return false;
       // (Under "I understand that…", another: "I authorise investigation of all statements…".)
       if (AGREES.test(it.question) && AGREES.test(s) && size > 12) return false;
       if (SPEAKS.test(s) || ANSWERS.test(s)) return !TO_YOU.test(s) || SPEAKS.test(s);
@@ -509,7 +530,7 @@
       const [l, before] = [lines[i], lines[i - 1]];
       if (!before || before.box || before.bound || acts(before) || !!before.aside !== !!l.aside) return [];
       const it = askOf(before);
-      if ((it && it.pure) || headed(l) || tagged(l)) return [];
+      if ((it && it.pure && !it.has) || headed(l) || tagged(l)) return [];
       const box = around(before, l);
       if (!box || box.localName === 'body' || held(box).all > 2) return [];
       return voice(tidy(before.text)) ? [] : [before];
@@ -553,12 +574,12 @@
       // The value over its caption, in one line: "<strong>Woman</strong><small>Gender</small>".
       const [it, first] = [ask(parts[1].node.data), tidy(parts[0].node.data)];
       const caption = !!it && it.pure && !it.choice && (asksYou(it) || all);
-      if (!caption || isPure(parts[0]) || isNote(first) || voice(first) || ACT.test(first) || over(parts[0], l).closest('a, button')) return out; // prettier-ignore
+      if (!caption || SECTION.test(first) || isPure(parts[0]) || isNote(first) || voice(first) || ACT.test(first) || over(parts[0], l).closest('a, button')) return out; // prettier-ignore
       return [{ ask: it, from: 0, to: parts[1].from }];
     }
     const isPure = (p) => {
       const it = ask(p.node.data);
-      return !!it && it.pure && !it.choice;
+      return !!it && it.pure && !it.choice && !it.has;
     };
 
     /* Tables whose heads name what is under them. */
@@ -653,7 +674,7 @@
           for (const n of run) put(n, { ...NOBODYS, privacy: 'private' });
         return;
       }
-      if (!it || it.choice || !asksYou(it)) return;
+      if (!it || it.choice || !asksYou(it) || isHad(i, it)) return;
       if (/^h1$/.test(l.el.localName) && !it.asks && !it.colon) return; // "Harbour Health"
       if ((l.li && !paired(l)) || (!it.asks && JOBS.test(it.question) && advert(l) === 'job')) return;
       for (const n of answersTo(i, false)) if (!found.has(n)) put(n, it);
@@ -690,7 +711,7 @@
       if (own.length > 1) return true;
       const its = items.map((li) => {
         const it = ask(li.textContent || '');
-        return !!it && !it.choice && (it.pure || it.asks);
+        return !!it && !it.choice && ((it.pure && !it.has) || it.asks);
       });
       return items.length % 2 === 0 && its.every((yes, n) => yes === (n % 2 === 0));
     }
@@ -882,7 +903,7 @@
       if (it.asks || it.colon || tagged(l) || rows.has(l)) return true;
       const s = tidy(l.text);
       if (ANSWERS.test(s) || SPEAKS.test(s) || mine(s, l)) return false;
-      return it.pure || named(l) || (!!it.privacy && ASKS_FOR.test(it.question));
+      return (it.pure && !isHad(i, it)) || named(l) || (!!it.privacy && ASKS_FOR.test(it.question));
     }
 
     /** The first line of each row alike others whose first line is a label: "Preferred squad" among "Gender", "Email". */
@@ -945,6 +966,7 @@
   // What a review says of a question with no answer; and where in the form this is.
   const EMPTY =
     /^(not (provided|answered|specified|given|entered|completed|applicable)|no (answer|response|information|data)( (provided|given))?|(none|nothing) (provided|entered|given)|nicht angegeben|non (renseigné|communiqué|indicato)|no (indicado|especificado)|niet ingevuld|completed?|optional|required|[-–—]+)\.?$/i;
+  const SECTION = /^\d{1,2}((\.\d{1,2}){1,3}[.)]?|[.)])$/; // "6.3 Processing data relating to criminal convictions"
   const COUNTS = /^(#|q|no\.?|question)?\s*\d{1,2}[.)]?$/i; // the number of a row
   const STEP = /^(step|page|section|part|schritt|étape|paso|passo|stap) \d+\b.{0,30}$/i;
 

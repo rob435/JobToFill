@@ -168,6 +168,37 @@ test('a label is one however it is worded: cut short, long, with a full stop, wi
   });
 });
 
+test('what somebody has is the answer, though a tick box could ask it: only over a bare yes or no is it a question', () => {
+  for (const asked of ['Do you have a disability?', 'Disability'])
+    for (const has of [
+      'Hearing impairment',
+      'Type 1 diabetes',
+      'Epilepsy',
+      'Wheelchair user',
+      'Sickle cell',
+      'Deaf in one ear',
+    ])
+      for (const [name, html] of Object.entries({
+        alike: `<div><p>${asked}</p><p>${has}</p></div><div><p>Gender</p><p>Woman</p></div>`,
+        'a row': `<table><tr><td>${asked}</td><td>${has}</td><td>Edit</td></tr><tr><td>City</td><td>Hull</td><td>Edit</td></tr></table>`,
+        'a heading': `<div><h4>${asked}</h4><span>${has}</span></div><div><h4>City</h4><span>Hull</span></div>`,
+        chips: `<div><p>${asked}</p><div><span class="chip">${has}</span><span class="chip">Asthma</span></div></div>`,
+        'over its caption': `<div><strong>${has}</strong><br><small>${asked}</small></div>`,
+        'on a review': `<h1>Review your application</h1><h3>${asked}</h3><ul><li>${has}</li><li>Asthma</li></ul>`,
+      })) {
+        const { text } = said(html);
+        assert.ok(
+          !text.includes(has) && !text.includes('Asthma') && text.includes(asked),
+          `${asked} ${has}, ${name}: ${text}`,
+        );
+      }
+  assert.equal(said('<div><p>Hearing impairment</p><p>Yes</p></div>').text, 'Hearing impairment|[private answer]');
+  assert.match(
+    said('<p>Do you have a disability?</p><p>Your answer: Hearing impairment</p><p>since school</p>').text,
+    /^Do you have a disability\?\|Your answer: \[private answer\]\|/,
+  );
+});
+
 test('a page that shows somebody’s answers keeps none of them, whatever it asked', () => {
   gone({
     'screening questions alone': [
@@ -230,6 +261,9 @@ test('the employer’s own words stay, whatever they are about', () => {
       '<h4>Medical insurance</h4><p>Private cover with Bupa</p><h4>Gender pay gap</h4><p>11.2% median</p><h4>Disability network</h4><p>A speaker series every spring</p>',
     'health as what they do':
       '<h1>Harbour Health</h1><p>Insurance for sailors</p><h3>Pre-employment medical</h3><p>A nurse will call you.</p><h5>Mental health support</h5><p>Free counselling</p>',
+    'a paper to upload': '<div><h4>Passport</h4><p>A colour copy of the photo page</p><button>Upload</button></div>',
+    'the sections of a policy':
+      '<p><strong>6.3 &nbsp; </strong><strong>Criminal convictions and offences</strong></p><p>Kept only where the law says so.</p>',
     'questions people ask them':
       '<h4>Can I apply if I have a disability?</h4><p>Yes. Ask for adjustments early.</p><h4>Do you hire people with criminal convictions?</h4><p>Yes, each case is looked at on its merits.</p>',
     'the facts of a job':
