@@ -763,8 +763,11 @@
         const own = String(p.contact.email || '').trim();
         const school = String(p.contact.schoolEmail || '').trim() || (ACADEMIC_EMAIL.test(own) ? own : '');
         // SMBC's "College Email Address (must end in .edu)": nothing when yours ends in ".ac.uk".
-        const edu = /\b(end(s|ing)? (in|with)|only) (an? )?edu\b|\bedu (address|e ?mail|domain) (only|required)\b/;
-        return edu.test(`${ctx?.question || ''} ${ctx?.help || ''}`) && !/\.edu$/i.test(school) ? null : val(school);
+        const ends =
+          /\b(?:end(?:s|ing)? (?:in|with)|only) (?:an? )?(edu|ac uk)\b|\b(edu|ac uk) (?:address|e ?mail|domain) (?:only|required)\b/.exec(
+            U.normalize(`${ctx?.question || ''} ${ctx?.help || ''}`),
+          );
+        return ends && !U.normalize(school).endsWith(` ${ends[1] || ends[2]}`) ? null : val(school);
       },
     },
     'email.confirm': {

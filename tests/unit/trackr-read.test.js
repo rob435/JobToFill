@@ -598,6 +598,9 @@ test('A second email box gets the other address, and one that must end in .edu o
   assert.equal(box('College Email Address'), school);
   const edu = (x) => (x.contact.schoolEmail = 'am24@nyu.edu');
   assert.equal(box('College Email Address (must end in .edu)', edu), 'am24@nyu.edu');
+  const uk = (x) => (x.contact.schoolEmail = 'am24@ucl.ac.uk');
+  assert.equal(box('University email (must end in .ac.uk)', uk), 'am24@ucl.ac.uk');
+  assert.equal(box('University email (must end in .ac.uk)', edu), 'left');
   // Insight Partners, Chicago Trading Company.
   assert.equal(box('Alternative Email'), school);
   assert.equal(
