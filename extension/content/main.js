@@ -2087,7 +2087,7 @@
           continue;
         }
         done.add(field.el);
-        await takeTurn(field, r?.type ? r : currentScan.results[currentScan.fields.indexOf(field)]);
+        await takeTurn(field, (!r?.type && currentScan.results[currentScan.fields.indexOf(field)]) || r);
       }
       if (leave.gone()) return Object.assign(report, { reloading: leave.gone(), undoable: false });
 
