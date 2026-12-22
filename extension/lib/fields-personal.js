@@ -1034,6 +1034,11 @@
           if (!kept.length) return null;
           text = kept.join(', ');
         }
+        // William Blair's "Additional languages" on an English form: the ones besides English.
+        else if (/^(additional|foreign) languages?$/.test(q) && !U.isBlank(text)) {
+          const kept = listVal(text).items.filter((l) => !/^english\b/i.test(l));
+          if (kept.length) text = kept.join(', ');
+        }
         // Cambridge Consultants' "Is English your primary language?", "What is your first language?": the first you list.
         if (/\b(first|primary|native|main|mother) (language|tongue)\b/.test(q)) {
           // …or the ones you say you speak as a native ("Spanish (native), English (C1)").

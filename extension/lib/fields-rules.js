@@ -59,9 +59,9 @@
   // Lloyds' "…By submitting this application form, you declare that the information in this form is… true and correct…
   // Are you happy to submit your application?" [Yes | No] is a declaration too (answering it sends nothing).
   const CONSENT =
-    /acknowledg|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
+    /acknowledg|\bi am aware\b|\bi (have )?(personally )?(reviewed|completed) this application\b|\bi chose this role\b|\bconfirm receipt of\b|\bare you happy to (submit|proceed with|continue with) (your|this|the) application\b|\b(answer|applicant|candidate|application) certification\b|\b(allow|permit|authori[sz]e) (us|[a-z]+) to (process|store|hold|use|retain) (your|my) (personal )?(data|information|details)\b|\bcertification of (answers|application|accuracy)\b|\bi (have )?(read|reviewed|understood)\b|\bi (hereby )?(confirm|agree|accept|consent|certify|attest|declare|understand)\b|\bconfirm (if |that |whether )?you( ve| have)? (read|reviewed|understand|understood|accept|agree)\b|\bconsent\b|privacy (notice|policy|statement)|notice at collection|data (protection|privacy|processing) (notice|policy|statement)|terms (and |& )?conditions|terms of (use|service)|\bgdpr\b|candidate (privacy|data) (notice|policy)|confidentiality (agreement|undertaking|notice|statement)|non ?disclosure (agreement|undertaking)|\b(candidate |applicant |mutual )?nda\b|maintain (the )?(strict )?confidentiality|\b(the )?information (that )?i (have )?(provided|given|supplied|submitted|entered) (is|are|was) (true|accurate|correct|complete)\b/;
   const OPT_IN =
-    /marketing|newsletter|promotion|\b(mailing|e ?mail) lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (personal )?(data|information|details) with (\w+ ){0,2}(third|other|partner)/;
+    /marketing|newsletter|promotion|\b(mailing|e ?mail) lists?\b|\b(future|other|new|upcoming|additional|similar|relevant) (employment |career |job |work )?(opportunit(y|ies)|openings?|vacanc(y|ies)|roles?|positions?|hiring|recruitment)\b|\b(be |being )?contacted (by (e ?mail|phone) )?(about|for|regarding|with) (other|future|new|relevant|similar)\b|(applicant|candidate|talent) (database|pool)|\bsms\b|text messages?|whats ?app|job alerts?|talent (community|network|pool)|future (opportunit|roles?|jobs?|vacanc|positions?|openings?|consideration)|other (roles|positions|opportunities|openings)|\b(be included in|add me to|keep me in) (the |your )?(company s |candidate |applicant |recruitment )?database\b|keep (me|my)|contact me|contact (me|you) (about|regarding|for|with) (other |new |future |relevant |suitable )?(job |career |employment )?(opportunit|roles?|jobs?|vacanc|positions?|openings?)|subscribe|\bupdates\b|share my (data|information|details) with|\bnews (and |& )?(events|updates)\b|\bupdate messages\b|\bfurther communications?\b|\b(tracking pixels|tracked through)\b|\bconsidered for an? (opportunity|role|position) in (another|a different)\b|\bassisted by (an? )?ai\b|\b(job|vacancy|posting) (posting )?notifications?\b|\b(receive|get) (e ?mails?|messages|communications|information) (regarding|about|on|of) (\w+ ){0,2}(opportunit|openings?|vacanc|roles|jobs)|\bshare (your|my) (candidate |personal |applicant )?(data|information|details) with\b/;
 
   const NEGATED = /\b(not|don t|do not|does not|decline|disagree|refuse|withdraw|object)\b/;
 
@@ -234,10 +234,16 @@
       unlessAny: CV_NAMED,
       // A CV reader that fills the form in ("AUTOFILL FOR SPEED, save time by uploading your cv" on CharlieHR, whose
       // file box is named "user_cv") is never the upload, whatever its name says.
-      test: (desc) =>
-        !['label', 'question', 'aria', 'nearby'].some((k) =>
-          AUTOFILL_UPLOAD.test(U.normalize((desc.signals || {})[k])),
-        ),
+      // One that says what it is for is never the CV's unless something about it names your CV: Oxford Economics' "Belfast
+      // applicants – Fair Employment Monitoring Form … please upload your completed…", Actica's "External Recruiters only
+      // - additional info", Stripe's "Attach" under "Please upload your academic record document".
+      test: (desc) => {
+        const s = desc.signals || {};
+        const said = ['label', 'question', 'aria', 'nearby'].map((k) => s[k] || '');
+        if (said.some((t) => AUTOFILL_UPLOAD.test(U.normalize(t)))) return false;
+        const own = [...said, s.name, s.id, s.title, s.placeholder, s.attrs, s.describedby];
+        return own.some((t) => CV_NAMED.test(U.normalize(t))) || !P.otherUpload(said);
+      },
     }),
 
     // Passwords. "Passcode" and "One-time password" are the emailed code, not your password.
@@ -464,7 +470,7 @@
     ),
     R(
       'job.locations',
-      /\blocations? of interest\b|\b(first|second|third|fourth|top|1st|2nd|3rd|4th) (choice|preference) (of )?(office|location|city)|\b(first|top) choice (office )?locations?\b|\blocations?\b.*\b(interested|prefer|willing|open to|relocat|consider|like to (work|apply)|want to (work|apply)|wish to (work|apply))|\b(preferred|desired|target|ideal) (work |office |job |internship |role )?(locations?|offices?|cities)|\boffice(?: ?s)? to relocat\w*|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?|hubs?|sites?)\b|\bwhich\b.{0,30}\b(applying to work (from|at|in)|work (from|out of)|relocat\w* to)\b|\b(which|what) (office |job )?(locations?|cities|city|offices?) are you applying (for|to)\b|\b(office|location|city) preferences?\b|where would you (like|prefer|want) to (work|be based)|\brelocat\w* (where|which (cities|locations|offices))\b|^where\b.*\brelocat/,
+      /\blocations? of interest\b|\b(first|second|third|fourth|top|1st|2nd|3rd|4th) (choice|preference) (of )?(office|location|city)|\b(first|top) choice (office )?locations?\b|\blocations?\b.*\b(interested|prefer|willing|open to|relocat|consider|like to (work|apply)|want to (work|apply)|wish to (work|apply))|\b(preferred|desired|target|ideal) (\w+ )?(work |office |job |internship |role )?(locations?|offices?|cities)|\bopen to considering other locations\b|\boffice(?: ?s)? to relocat\w*|\bwhich (of (our|the|these) )?(other )?(office(?: ?s)?|location(?: ?s)?|cities|ports?|hubs?|sites?)\b|\bwhich\b.{0,30}\b(applying to work (from|at|in)|work (from|out of)|relocat\w* to)\b|\b(which|what) (office |job )?(locations?|cities|city|offices?) are you applying (for|to)\b|\b(office|location|city) preferences?\b|where would you (like|prefer|want) to (work|be based)|\brelocat\w* (where|which (cities|locations|offices))\b|^where\b.*\brelocat/,
       // "…willing to relocate to one of the following locations New York… Please confirm" [Yes / No] is about relocating;
       // Netcraft's "Please confirm the length of role you're looking for and your preferred location" asks more.
       {
@@ -516,7 +522,7 @@
     ),
     R(
       'job.referrer',
-      /^referred by\b|\bwho referred you\b|\breferr(ed|er) (you )?to this (role|job|position|vacancy)\b.*\bif (yes|so)\b.*\bname\b|^did .{0,60}\brefer you\b.*\bif (yes|so)\b.*\bname\b|^if you heard (about|of) .{0,60}\bemployee\b.*\bname\b|\b(name|names|details|team)\b.{0,40}\breferr(er|al)s?\b|\breferr(ed|al)\b.{0,80}\b(name|names)\b|\breferr(er|al) s? (name|full name)\b|\b(name|names) of (the )?(person|people|employee|colleague|team member|individual)s? who referred you\b/,
+      /^referred by\b|\bwho referred you\b|^have you been referred by\b|^if you were referred by\b|\breferr(ed|er) (you )?to this (role|job|position|vacancy)\b.*\bif (yes|so)\b.*\bname\b|^did .{0,60}\brefer you\b.*\bif (yes|so)\b.*\bname\b|^if you heard (about|of) .{0,60}\bemployee\b.*\bname\b|\b(name|names|details|team)\b.{0,40}\breferr(er|al)s?\b|\breferr(ed|al)\b.{0,80}\b(name|names)\b|\breferr(er|al) s? (name|full name)\b|\b(name|names) of (the )?(person|people|employee|colleague|team member|individual)s? who referred you\b/,
       { kinds: LONG_TEXT, not: /\bhow did you\b|\bsource\b/ },
     ),
     // The list that follows "How did you first hear about BNY?" (Job Board → "Please select the specific source").
@@ -747,6 +753,13 @@
       notAny: OPT_IN,
       yieldsTo: ['edu.end', 'edu.year', 'job.startDate'],
     }),
+    // Squarepoint's "Please specifically be advised that interviews … may be subject to audio or video recording" [Opt in |
+    // Opt out], Stripe's "…we use BrightHire to record and transcribe interviews."
+    R(
+      'consent',
+      /\binterviews?\b.{0,120}\b(audio|video|be) (or (audio|video) )?record(ed|ing)\b|\brecord (and transcribe )?(the |your |our |all )?(interviews?|calls?|conversations?)\b/,
+      { kinds: ['checkbox', 'checkboxes', 'select', 'combo', 'combobox', 'radio'], not: OPT_IN },
+    ),
     R('address.hometown', /^(your )?home ?town$|\bwhere is your home ?town$/, { kinds: LONG_TEXT }),
     R(
       'email.alternate',
@@ -836,7 +849,7 @@
         /^(please )?(job alerts?$|join (our |the |a )?talent (pool|community|network)\b|(keep me (updated|informed|up to date)|notify me|send me|e ?mail me)\b)/.test(
           text,
         ) ||
-        /\b(agree|consent|allow(ing)?|permit|can|may|happy|receive|opt in|future consideration|be contacted for|be included in|sign (me )?up|subscribe|add me|contact(ed)? me|retain|like to (be|join|hear))\b/.test(
+        /\b(agree|consent|allow(ing)?|permit|can|may|happy|receive|opt in|future consideration|be contacted for|be included in|sign (me )?up|subscribe|add me|contact(ed)? me|retain|like to (be|join|hear)|be(ing)? considered)\b/.test(
           text,
         ) ||
         (desc.options || []).some((o) =>
@@ -904,7 +917,7 @@
     ),
     R(
       'compliance.previouslyEmployed',
-      /^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^are you (a |an )?(current|existing|internal) (\w+ ){0,4}(employee|applicant|candidate|colleague|staff member)$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
+      /^have you worked for (?!(an?|any|another|other|more|less|over|under|at least|the|years?|\d|clients?|charit|startups?|start ups?)\b)[a-z][a-z ]{1,30}$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^are you (a |an )?(current|existing|internal) (\w+ ){0,4}(employee|applicant|candidate|colleague|staff member)$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
         not: /\bapplied\b|\binterview|\brelated|famil|relative|\bin (finance|banking|consulting|the industry|a similar)|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
@@ -1091,7 +1104,7 @@
       'links.website',
       /web ?site|web ?page|personal (site|page|url|link|blog)|home ?page|\bblog\b|\burls?\b|\blinks?\b|online (profile|presence)|other (website|link|url|profile)/,
       {
-        not: /linked ?in|git ?hub|twitter|company|employer|referr|\blink (below|above|provided|here)\b/,
+        not: /linked ?in|git ?hub|twitter|company|employer|referr|\blink (below|above|provided|here)\b|\bprivacy\b/,
       },
     ),
 

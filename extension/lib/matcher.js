@@ -324,7 +324,69 @@
   const COMMERCE_TRAP =
     /\b(qty|quantity|item count|number of (items|tickets|guests)|tip amount|gratuity|donation (amount|frequency)|custom amount)\b|^other amount$|\b(order|tracking|invoice|receipt|booking|reservation|confirmation|ticket|case|claim|membership|loyalty|sku|serial|part) (number|no|id|code)\b/;
   const CHROME_TRAP =
-    /^(sort by|filter by|filter results|items per page|per page|results per page|(select |choose |change )?currency|(select a |choose a |change )?(display )?theme|appearance|color mode|dark mode|show passwords?|hide passwords?|main menu|page tools|navigation)\b/;
+    /^((dropdown to )?sort (jobs |results )?by|filter by|filter results|items per page|per page|results per page|(select |choose |change )?currency|(select a |choose a |change )?(display )?theme|appearance|color mode|dark mode|show passwords?|hide passwords?|main menu|page tools|navigation)\b/;
+
+  // What the sign-up under a job advert sends you ("Sign up for job alerts" over Categories, Employment Type, Locations),
+  // Exxon's "Select how often (in days) to receive an alert": yours to choose, and no part of the application.
+  const JOB_ALERTS = /^((sign ?up|subscribe|register) (for|to) )?((receive|get|create|set up) )?(an? )?job alerts?$/;
+  // Arctic Lake's "Security Check * 2 × 4 =": a sum that keeps robots out, yours to do.
+  const SUM_CHECK =
+    /^(security|anti ?spam|spam|captcha) (check|question|sum)( \d+)*$|^what (is|s) \d+ (plus |minus |times |x )?\d+$/;
+  // Languages as they call themselves, for a language picker's list ("English | 日本語", "Afrikaans | azərbaycan | …").
+  const ENDONYM =
+    /^(english|afrikaans|bahasa .+|bosanski|catala|cestina|cymraeg|dansk|deutsch|eesti|espanol|euskara|filipino|francais|gaeilge|galego|hrvatski|islenska|italiano|latviesu|lietuviu|magyar|melayu|nederlands|norsk( .+)?|polski|portugues( .+)?|romana|shqip|slovencina|slovenscina|suomi|svenska|tieng viet|turkce|azerbaycan|kiswahili|ozbek.*)\b/;
+
+  const LIST_MENU =
+    /^(departments?|locations?|offices?|teams?|categor(y|ies)|remote|(job|work|employment|contract) (types?|categor(y|ies)|levels?)|levels?|term|region|country)$/;
+
+  /** A list of languages in their own words, under nothing that asks about you: the page's own language. */
+  function languagePicker(options, said) {
+    const names = (options || []).map((o) => String(o.text || '').trim()).filter(Boolean);
+    const native = names.filter((t) => ENDONYM.test(norm(t)) || (/\p{L}/u.test(t) && !/[a-z]/i.test(t)));
+    if (native.length < 2 || native.length / names.length < 0.7) return false;
+    return (
+      names.length > 9 ||
+      !said ||
+      new RegExp(`^((select|choose|change) )?((a|your|the) )?((site|page|display) )?language$|^${LANGUAGE_NAME}$`).test(
+        said,
+      )
+    );
+  }
+
+  /**
+   * A control of the page itself, around or instead of the form: a chatbot's box ("Chatbot User Input box with Send
+   * button"), a job list's filters ("Placement (16 Results)", Veeva's "Show remote jobs only"), a language picker, a
+   * cookie banner's "Reject". A box the form requires is never one.
+   */
+  function pageOwn(desc, s, said) {
+    if (desc.kind === 'file' || desc.required) return false;
+    if (/^chat ?bot (user )?input\b/.test(said) || /chatbot.*input/i.test(s.id || '')) return true;
+    if (TEXT_KINDS.has(desc.kind)) return /^keywords?$/.test(said);
+    const texts = (desc.options || []).map((o) => String(o.text || '').trim()).filter(Boolean);
+    if (languagePicker(desc.options, said)) return true;
+    // Paylocity's "Fill out application with my resume", a job board's "Create profile from CV".
+    if (
+      desc.kind === 'checkbox' &&
+      (F().AUTOFILL_UPLOAD.test(said) || /^create (a |my )?profile from (your |my )?(cv|resume)\b/.test(said))
+    )
+      return true;
+    // A job list's own menus: "Departments" [Any Department | …], "Locations" [All | Boston, US | …].
+    if (desc.kind !== 'checkbox' && /^(any|all)\b/i.test(texts[0] || '') && LIST_MENU.test(said)) return true;
+    if (desc.kind === 'checkbox' && /^(reject( all)?( cookies)?|high contrast\b.*)$/.test(said)) return true;
+    // Tick boxes with bare numbers too (WSP's "Australia (17)"), never a year ("Yes (2027)") or a dial code.
+    const bare =
+      desc.kind.startsWith('checkbox') &&
+      !/\b(phone|dial\w*|codes?|prefix)\b/.test(norm([said, s.name, s.id].join(' ')));
+    const counted = texts.filter(
+      (t) =>
+        (bare && /\((?!(19|20)\d\d\))\d+\)$/.test(t)) ||
+        /\(\s*\d+\s*(results?|jobs?|vacanc(y|ies)|roles?)\s*\)$/i.test(t),
+    ).length;
+    if (counted && counted >= texts.length * 0.6) return true;
+    return /\bfacets\b|\b(jobs?|search|results?|vacanc(y|ies))\b.{0,20}\bfilters?\b/.test(
+      norm([s.section, s.ancestors, s.id].join(' ; ')),
+    );
+  }
 
   function isMarketingContactInput(desc, s) {
     if (!['email', 'tel', 'text'].includes(desc.kind)) return false;
@@ -365,6 +427,13 @@
       if (!/\bemployer\b/.test(said) && !SECTION_HEADINGS.exp.test(section)) return null;
       return { type: 'exp.employerPhone', part: null, score: 1, source: 'rule' };
     }
+    if (
+      !/\b(name|e ?mail|phone)\b/.test(said) &&
+      (JOB_ALERTS.test(norm(s.section)) || JOB_ALERTS.test(norm(s.group)) || /\bsave ?search\b/.test(norm(s.ancestors)))
+    )
+      return { type: 'optIn', part: null, score: 1, source: 'section' };
+    if (pageOwn(desc, s, said)) return { type: 'page', part: null, score: 1, source: 'page' };
+    if (SUM_CHECK.test(said)) return { type: 'securityCheck', part: null, score: 1, source: 'rule' };
     const ac = fromAutocomplete(desc);
     // Generic browser hints do not distinguish an alternate email or hometown from current contact details.
     const specificContact =
@@ -694,6 +763,13 @@
     }
     const canon = opts.map((o) => canonicalOf(o.text));
     if (canon.includes('male') && canon.includes('female')) return make('eeo.gender');
+    // RBC's "Which of the following best describes you?" [Asian or Pacific Islander | Black or African American | Hispanic
+    // or Latino | …]: monitoring, whatever it calls itself, so never the AI's.
+    if (
+      opts.length >= 3 &&
+      opts.filter((o) => F().parseEthnicity(o.text)?.group).length >= Math.max(3, opts.length / 2)
+    )
+      return make('eeo.race');
     // "United Kingdom (+44)", "United States (+1)"…: a dial code (Jane Street's picker beside the number has no label).
     if (looksLikePhoneCodes(opts)) return make('phone.countryCode');
     if (looksLikeDegreeClasses(opts)) return make('edu.classification');

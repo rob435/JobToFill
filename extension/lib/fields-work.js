@@ -771,9 +771,17 @@
         let v = listVal(p.job.locations);
         // Ashton Fire's "Please indicate your first / second choice office location": that one of yours, or nothing.
         const nth = ['first', 'second', 'third', 'fourth'].findIndex((w, i) =>
-          new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference)\\b`).test(ctx.question || ''),
+          new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference|preferred)\\b`).test(ctx.question || ''),
         );
         if (v && nth >= 0) v = v.items[nth] ? listVal(v.items[nth]) : null;
+        // Qube's "Are you open to considering other locations?" after your first and second: not your first again.
+        else if (
+          v &&
+          v.items.length > 1 &&
+          ctx.part !== 'otherLocations' &&
+          /\bopen to considering other locations\b/.test(ctx.question || '')
+        )
+          v = listVal(v.items.slice(1).join(', '));
         if (v && ctx.part === 'otherLocations') {
           if (!ctx.previousLocation) return null;
           const selected = [{ text: ctx.previousLocation }];

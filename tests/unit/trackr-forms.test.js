@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load, desc, opts } = require('./helpers');
 
-const { fields, decide } = load();
+const { fields, decide, matcher } = load();
 for (const f of ['ai', 'letter', 'answers']) require('../../extension/lib/' + f + '.js');
 const { answers } = globalThis.JTF;
 
@@ -59,7 +59,7 @@ function page(rows, p = student(), context = {}) {
   );
   return decide
     .page(descs, p, {
-      docs: { resume: true },
+      docs: { 'file.resume': true, 'file.coverLetter': true },
       context: { today: TODAY, jobContext: true, jobLocation: 'London, United Kingdom', ...context },
       withheld: (item) => answers.withheld(item, ''),
     })
@@ -686,4 +686,194 @@ test('Trackr’s forms: names, where you live, pay and offers', () => {
     ],
     p,
   );
+});
+
+test('Trackr’s forms: your CV goes in the CV’s box, never in one that fills the form from it or asks for something else', () => {
+  const file = (signals) =>
+    page([[signals.question || '', 'file', null, signals]], student(), { jobContext: true })[0].replace('AI', 'left');
+  const wrong = [
+    // Read the CV into the form.
+    [{ nearby: 'Autofill from resume Upload your resume here to autofill key application fields.' }, 'left'], // Wincent
+    [
+      {
+        nearby:
+          'Click Import Resume to add this information from your resume. You can also enter the information manually in the fields below.',
+        id: 'jobPostingApplication_files_resume',
+        name: 'file',
+      },
+      'left',
+    ], // Corient
+    [{ nearby: 'Apply with resume Upload your resume and we’ll automatically fill out your application' }, 'left'], // CCK
+    [
+      {
+        label:
+          'Upload CV and pre-fill your application form To save you time when applying for this role, we will pre-fill your application form with information from your CV.',
+      },
+      'left',
+    ], // Husco
+    [{ label: 'Upload a CV to create your profile automatically', id: 'cv' }, 'left'], // William Grant
+    // Something else.
+    [{ label: 'Photo Choose file', id: 'photo' }, 'left'], // Ccaventus
+    [{ nearby: 'Photo' }, 'left'], // Advancy
+    [{ label: 'Additional files' }, 'left'], // SmartestEnergy
+    [{ label: 'Additional Attachments' }, 'left'], // Molson Coors
+    [{ label: 'Other Attachment' }, 'left'], // Cambridge Associates
+    [{ nearby: 'Additional Documents', id: 'jobPostingApplication_files_additionalDocument', name: 'file' }, 'left'],
+    [
+      {
+        aria: 'Browse or drop a file',
+        title: 'Browse or drop a file',
+        nearby: 'Additional Documents',
+        section: 'Additional Documents',
+        name: 'EAOtherDocumentUploader',
+        sectionHelp:
+          'Accepted file types: DOCX, PDF, image and text (MSG, PPT and XLS are not allowed for CVs or cover letters)',
+      },
+      'left',
+    ], // Lidl
+    [
+      {
+        label:
+          'Belfast applicants – Fair Employment Monitoring Form If you are applying for the Placement Programme based in Belfast, Northern Ireland, please upload your completed Fair Employment Monitoring Form',
+      },
+      'left',
+    ], // Oxford Economics
+    [
+      {
+        label: 'External Recruiters only - additional info please include any supporting documentation Attach',
+      },
+      'left',
+    ], // Actica
+    [{ label: 'Your Research (project) proposal' }, 'left'], // Teza
+    [{ label: 'Letter of recommendation' }, 'left'], // GP Bullhound
+    [{ label: 'Upload Written Reflection' }, 'left'], // D. E. Shaw
+    // Yours, however little they say.
+    [{ label: 'Attachment', id: 'jobPostingApplication_files_resume', name: 'file' }, 'file.resume'], // Corient
+    [{ label: 'Resume Choose file' }, 'file.resume'], // Capula
+    [
+      {
+        aria: 'Browse or drop a file',
+        title: 'Browse or drop a file',
+        nearby: 'CV',
+        section: 'CV',
+        name: 'EACVUploader',
+      },
+      'file.resume',
+    ], // Lidl
+    [{ label: 'Cover Letter', question: 'Resume / CV', id: 'cover_letter' }, 'file.coverLetter'], // Squarepoint
+    [{ nearby: 'Cover Letter', id: 'jobPostingApplication_files_coverLetter', name: 'file' }, 'file.coverLetter'],
+    [{ label: 'From Device', id: 'resumeFile' }, 'file.resume'], // Macquarie
+  ]
+    .map(([signals, want]) => ({ said: signals.label || signals.nearby || signals.aria, want, got: file(signals) }))
+    .filter((c) => c.got !== c.want);
+  assert.deepEqual(wrong, []);
+});
+
+test('Trackr’s forms: what is yours to agree to, and the page’s own controls', () => {
+  const type = (question, kind, options, signals = {}, more = {}) =>
+    (
+      matcher.classify(
+        desc(
+          { question, ...signals },
+          { kind, options: options || kind === 'checkbox' ? opts(...(options || [question])) : null, ...more },
+        ),
+      ) || {}
+    ).type || null;
+  const wrong = [
+    // Being kept, tracked, passed on or recorded is a choice, never a notice to acknowledge.
+    ['I want to be considered for other Job Opportunities.', 'checkbox', null, 'optIn'], // Thales
+    ['I consent to receive update messages by email.', 'checkbox', null, 'optIn'],
+    [
+      'Are you interested in being considered for other positions at Nordic Semiconductor as well?',
+      'radio',
+      YN,
+      'optIn',
+    ],
+    ['Would you like to be considered for an opportunity in another sector?', 'combobox', YN, 'optIn'], // William Blair
+    [
+      'Please select how you would like to be contacted to receive further communications from mthree about future news, information, events and opportunities.',
+      'checkboxes',
+      ['by email.', 'by phone.'],
+      'optIn',
+    ],
+    [
+      'mthree has merged with Peregrine. By submitting this application, you agree that mthree may share your candidate data with Peregrine clients in the UK so you can be considered for a wider range of opportunities across both organisations. More information can also be found in the privacy policy link…',
+      'combobox',
+      null,
+      'optIn',
+    ],
+    ['I agree to be tracked through email tracking pixels for personalised communications.', 'checkbox', null, 'optIn'],
+    [
+      'I have read the Privacy Notice and I do not agree to the recruiter being assisted by an AI-enabled tool in the recruitment process.',
+      'checkbox',
+      null,
+      'optIn',
+    ], // Thales puts it beside "…and I agree to…": which of the two is yours to say
+    ['Please confirm receipt of AQR’s privacy policies.', 'combobox', YN, 'consent'],
+    ['I am aware the job I am applying for is based in Leeds', 'checkbox', null, 'consent'], // TPP
+    [
+      'Please specifically be advised that interviews conducted during our recruitment process may be subject to audio or video recording.',
+      'select',
+      ['Opt in', 'Opt out'],
+      'consent',
+    ], // Squarepoint
+    // RBC's list of ethnic groups under a question that never says so: monitoring, so never the AI's.
+    [
+      'Which of the following best describes you?',
+      'select',
+      [
+        'Asian or Pacific Islander',
+        'Black or African American',
+        'Hispanic or Latino',
+        'White or Caucasian',
+        'Multiracial',
+      ],
+      'eeo.race',
+    ],
+    ['Which of the following best describes you?', 'select', ['Student', 'Graduate', 'Career changer'], null],
+    // The page's own.
+    ['Chatbot User Input box with Send button', 'text', null, 'page'], // Phenom
+    ['Tell us about a chatbot you have built', 'text', null, null],
+    ['Security Check * 2 × 4 =', 'number', null, 'securityCheck'], // Arctic Lake
+    ['Keywords', 'text', null, 'page', { placeholder: 'Keyword' }], // Veeva
+    ['Line of Business', 'checkboxes', ['Audit (10 Results )', 'Tax (5 Results )'], 'page', { ancestors: 'facets' }],
+    ['Show remote jobs only', 'checkbox', null, 'page', { ancestors: 'jobSearchFilterSidebar' }],
+    ['No records found', 'checkboxes', ['Australia (17)', 'Canada (29)', 'United Kingdom (93)'], 'page'], // WSP
+    ['Departments', 'select', ['Any Department', 'Engineering'], 'page'], // VetsEZ
+    ['Dropdown to sort jobs by', 'combo', null, 'page'], // Kier
+    ['English', 'select', ['English', '日本語'], 'page'], // TikTok
+    ['Select a language', 'select', ['English (English)', 'Deutsch (German)'], 'page'], // Deutsche Bank
+    ['Fill out application with my resume', 'checkbox', null, 'page'], // Paylocity
+    ['Reject', 'checkbox', null, 'page'], // Lidl's cookie banner
+    ['Employment Type', 'combobox', ['Permanent', 'Student'], 'optIn', { section: 'Sign up for job alerts' }], // Mercedes
+    ['Select how often (in days) to receive an alert', 'number', null, 'optIn', { ancestors: 'savesearch' }], // Exxon
+    // …and what only looks like it.
+    ['Would you be interested in a full-time return offer?', 'radio', ['No', 'Yes (2027)', 'Yes (2028)'], null], // Wincent
+    ['Preferred language for your interview', 'select', ['English', 'Français', 'Deutsch'], null],
+    ['Country code', 'select', ['Ireland (353)', 'United Kingdom (44)'], 'phone.countryCode'],
+  ]
+    .map(([q, kind, options, want, signals]) => ({ q: q.slice(0, 90), want, got: type(q, kind, options, signals) }))
+    .filter((c) => c.got !== c.want);
+  assert.deepEqual(wrong, []);
+});
+
+test('Trackr’s forms: with acknowledgements ticked for you, what only you can promise still waits', () => {
+  const act = (question, kind, options) =>
+    decide.field(
+      // A lone tick box's label is its only option, as the page reader makes it.
+      desc({ question }, { kind, options: opts(...(options || [question])) }),
+      { type: 'consent', part: null, score: 1 },
+      student(),
+      {},
+      { ctx: { consents: true } },
+    ).action;
+  // Akuna, StepStone, Dedalus
+  const mine = [
+    'By submitting this application and answering “yes” below, I acknowledge that this role is my top preference and I will not be considered for other full-time Trading roles at Akuna this recruiting season.',
+    'Please confirm that you understand the following and meet this criteria: This role is part of StepStone’s First STEP Program, our entry level early careers program designed for graduating undergraduate students.',
+    'I chose this role and personally reviewed this application. It accurately describes my own work and writing, with any coauthors or AI assistance disclosed.',
+  ];
+  for (const q of mine) assert.equal(act(q, 'combobox', YN), 'leave', q);
+  assert.equal(act('I have read the Privacy Notice and I do not agree to its terms', 'checkbox'), 'leave');
+  assert.equal(act('I have read and understood the Privacy Policy', 'combobox', YN), 'fill');
 });

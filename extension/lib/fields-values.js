@@ -414,6 +414,7 @@
     // A referee's name, email or phone: not in your profile, and never yours.
     referee: { label: 'Referee details', get: () => null, leave: true, derived: true },
     // The site's own search box or language switcher (matcher.classify): nothing of yours goes in, nor the AI's.
+    securityCheck: { label: 'Security check', get: () => null, leave: true, derived: true },
     page: { label: 'The page’s own control', get: () => null, leave: true, derived: true },
     // A box for the answer a list above didn't have, "or write N/A if you selected another answer" (see matcher.plan).
     na: { label: 'N/A for another answer', get: () => val('N/A', { otherwise: true, canonical: null }), derived: true },

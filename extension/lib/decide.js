@@ -20,9 +20,12 @@
 
   // "If you said yes above, please tell us more": only worth filling when the answer was yes.
   const FOLLOW_UP = /^if (yes|so|you (said|answered|selected|chose|checked|ticked) yes)\b/;
-  // Agreeing to instructions cannot establish a candidate's study plans during a placement.
-  const STUDY_PROMISE =
-    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b/;
+  // Agreeing to instructions cannot establish a candidate's study plans during a placement, nor what only you can say:
+  // Akuna's "I acknowledge that this role is my top preference and I will not be considered for other full-time Trading
+  // roles", StepStone's "Please confirm that you understand the following and meet this criteria: …", Dedalus' "I chose this
+  // role and personally reviewed this application".
+  const YOUR_PROMISE =
+    /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\bmy (top|first) (preference|choice)\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations and interview slots too: left for you when your profile can't tell.
@@ -245,11 +248,15 @@
     if (def && def.consent && !ctx.consents) return { action: 'consent' };
     if (def?.consent) {
       const options = (desc.options || []).filter((o) => !o.disabled);
-      if (STUDY_PROMISE.test(ctx.question) || options.some((o) => STUDY_PROMISE.test(U.normalize(o.text))))
+      if (YOUR_PROMISE.test(ctx.question) || options.some((o) => YOUR_PROMISE.test(U.normalize(o.text))))
         return { action: 'leave' };
       // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
       // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
-      if (desc.kind === 'checkbox' && ['no', 'decline'].includes(M().canonicalOf(options[0]?.text || '')))
+      if (
+        desc.kind === 'checkbox' &&
+        (['no', 'decline'].includes(M().canonicalOf(options[0]?.text || '')) ||
+          /\bi (do not|don t|decline|refuse|object|withdraw)\b/.test(U.normalize(options[0]?.text || '')))
+      )
         return { action: 'leave' };
       if (
         options.some((o) => F().isOptIn(o.text)) &&
