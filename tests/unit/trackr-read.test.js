@@ -951,6 +951,15 @@ test('People you know there are never the AI’s to name or deny', () => {
   assert.deepEqual(form([asks, name]), ['No', 'left']);
   const brother = student((p) => Object.assign(p.compliance, { relatives: 'Yes', relativesDetails: 'Sam Morgan' }));
   assert.deepEqual(form([asks, name], { p: brother }), ['Yes', 'Sam Morgan']);
+  // William Blair: which of the two he is, a Yes doesn't say.
+  const blair = [
+    'Are you related to a William Blair employee or client?',
+    'combobox',
+    ['Employee', 'Client', 'Not Related'],
+  ];
+  const who = ['If applicable, please enter employee or client name.', 'text'];
+  assert.equal(form([blair, who], { p: brother })[1], 'Sam Morgan');
+  assert.deepEqual(form([blair, who]), ['Not Related', 'left']);
   const blank = student((p) => (p.compliance.relatives = ''));
   assert.equal(alone(theirs, 'radio', YN, {}, { p: blank }), 'left');
   const d = desc({ question: theirs }, { kind: 'radio', options: opts(...YN) });

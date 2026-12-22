@@ -345,7 +345,14 @@
     const moot =
       r.type !== 'na' && r.follows != null && opts.followed != null && conditionFails(desc, r, opts.followed);
     const closed = !desc.options?.length;
-    if (moot && !(opts.followed && desc.required && LISTS.has(desc.kind) && (closed || !F().notApplicable(ctx))))
+    // The relative you named goes in though the list above is still to be answered: "Yes" is neither William Blair's
+    // "Employee" nor its "Client".
+    const told = !opts.followed && /^compliance\.\w+Details$/.test(r.type) && !!F().resolve(r.type, profile, ctx);
+    if (
+      moot &&
+      !told &&
+      !(opts.followed && desc.required && LISTS.has(desc.kind) && (closed || !F().notApplicable(ctx)))
+    )
       return { action: 'skip' };
     // "If yes, please specify your citizenship": plain once the list before it says Yes.
     if (r.ifYes) {
@@ -377,7 +384,7 @@
     // the question takes several.
     if (v && r.type === 'custom' && takesSeveral(desc)) v = listAnswer(v, desc) || v;
     // Its menu still closed: opened first, as it may offer an "N/A".
-    if (moot && !(v && picks(desc, v)?.length))
+    if (moot && !told && !(v && picks(desc, v)?.length))
       return v && closed ? { action: 'leave', unresolved: true } : { action: 'skip' };
     if (!v) {
       // William Blair's "If yes, please enter your position title and dates." after "Have you worked here before?".
