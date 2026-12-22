@@ -3546,31 +3546,47 @@
   }
 
   /**
-   * The best option for ethnicity answer `want` (fields.parseEthnicity): its exact subgroup anywhere in the list
-   * ("Chinese - Chinese" beats "Asian or Asian British - Other Asian background"), then its Asian region ("East
-   * Asian"), then its group ("Asian or Asian British", US "Asian"), then "Any other <group> background". A broad
-   * answer ("Asian") only takes a group option. -1 when nothing fits.
+   * The best option for ethnicity answer `v` (v.eth: fields.parseEthnicity): its exact subgroup (or your own words)
+   * anywhere in the list ("Chinese - Chinese" beats "Asian or Asian British - Other Asian background"), then its Asian
+   * region ("East Asian"), then its group ("Asian or Asian British", US "Asian"), then "Any other <group> background".
+   * A broad answer ("Asian") only takes a group option, and one that names other people ("White - North American") is
+   * nobody else's. -1 when nothing fits.
    */
-  function bestEthnicity(opts, options, want) {
+  function bestEthnicity(opts, options, v) {
+    const want = v.eth;
+    const said = norm(v.text);
     let best = null;
-    for (const o of opts) {
+    const read = opts.map((o) => {
       // An <optgroup> names the group of a bare "Other" or "Chinese".
       const group = options[o.i] && options[o.i].group;
-      const e = F().parseEthnicity(group && !/[:–—]|\s-\s/.test(o.text) ? `${group}: ${o.text}` : o.text);
-      const score = e ? ethnicityScore(e, want, o.n) : 0;
+      return F().parseEthnicity(group && !/[:–—]|\s-\s/.test(o.text) ? `${group}: ${o.text}` : o.text);
+    });
+    const alone = read.filter((e) => e && e.group === want.group).length === 1;
+    opts.forEach((o, k) => {
+      const score = Math.max(read[k] ? ethnicityScore(read[k], want, o.n, alone) : 0, o.n === said ? 100 : 0);
       if (score > 0 && (!best || score > best.score)) best = { i: o.i, score };
-    }
+    });
     return best ? best.i : -1;
   }
 
-  function ethnicityScore(o, w, n) {
+  /** How well option `o` says ethnicity `w`; `n` its text, `alone` when the list has no other option for the group. */
+  function ethnicityScore(o, w, n, alone) {
     if (w.group === 'other') return o.group === 'other' && !o.sub && !o.region ? 100 : 0;
     if (!o.groups.includes(w.group)) return 0;
+    // "White - British/Irish" is a Briton's above "White", and nobody else's: "White - Roma/Gypsy/Traveller".
+    if (w.sub && o.subs.includes(w.sub)) return 90;
+    if (o.only) return 0;
+    if (o.people === 'elsewhere') return 0;
+    // A Briton is European where the list has no "British"; whether anybody else is isn't known.
+    if (o.people === 'europe') return alone || (w.sub && !w.other) ? 55 : 0;
+    // "Asian - British": you may not be, so after "Asian - Other".
+    if (o.people === 'british') return 30;
     if (o.sub === 'whiteblack') return /^whiteblack/.test(w.sub || '') ? 85 : 0; // Maven's "White and Black "
     if (o.sub) {
       if (o.sub !== w.sub) return 0;
       // "Asian or Asian British – Chinese", then "Asian - Chinese", then "Chinese"; "British" before "English".
-      const full = /\b(asian|black) british\b/.test(n) ? 1 : 0;
+      // mthree's "Asian Chinese- British" after its "Asian-Chinese": whether you are British it doesn't know.
+      const full = /\b(asian|black) british\b/.test(n) ? 1 : w.group !== 'white' && /\bbritish\b/.test(n) ? -1 : 0;
       return 100 + full + (o.named ? 0.5 : 0) + (w.sub === 'british' && /\b(british|united kingdom)\b/.test(n) ? 2 : 0);
     }
     if (o.region) {
@@ -4379,7 +4395,7 @@
     }
 
     // Ethnicity lists: the most specific option offered, never a fuzzy guess between subgroups.
-    if (v.kind === 'ethnicity' && v.eth) return bestEthnicity(opts, options, v.eth);
+    if (v.kind === 'ethnicity' && v.eth) return bestEthnicity(opts, options, v);
 
     // Structured option value / code matching for region, month, year, day, and cardBrand.
     if (v.kind === 'region' && v.code) {

@@ -1415,6 +1415,67 @@ test('ethnicity: the most specific option offered, then up the hierarchy', () =>
   assert.equal(matcher.matchOption(grouped, fields.resolve('eeo.race', p, {})), 3);
 });
 
+test('ethnicity: an option that names other people is never yours, however the list words them', () => {
+  const british = 'White – British';
+  // Mountain Warehouse: "White - European" stood first, and was taken for a Briton (and for an Irishman, a Roma…).
+  const mountain = [
+    'East Asian (e.g., Chinese, Japanese, Korean)',
+    'Black - African',
+    'Mixed - White & Black',
+    'Mixed - White & Asian',
+    'Mixed - Black & Asian',
+    'White - European',
+    'White - British/Irish',
+    'White - North American',
+    'White - Australian/New Zealander',
+    'White - Roma/Gypsy/Traveller',
+    'Indigenous - Other',
+    'Jewish',
+    'Other',
+    'Prefer not to say',
+  ];
+  assert.equal(race(british, mountain), 'White - British/Irish');
+  assert.equal(race('White – Irish', mountain), 'White - British/Irish');
+  assert.equal(race('White – Gypsy or Irish Traveller', mountain), 'White - Roma/Gypsy/Traveller');
+  assert.equal(race('White – Any other White background', mountain), null, 'which of the four is yours to say');
+  assert.equal(race('White', mountain), null);
+  assert.equal(race('White - European', mountain), 'White - European', 'your own words');
+  assert.equal(race('Mixed – White and Asian', mountain), 'Mixed - White & Asian');
+  // A Briton is European where no option says British, and never American.
+  assert.equal(race(british, ['White - North American', 'White - European', 'White - Other']), 'White - European');
+  assert.equal(race(british, ['White - North American', 'White - Other']), 'White - Other');
+  assert.equal(race(british, ['White - North American', 'Black - African', 'Asian - Chinese']), null);
+  assert.equal(race('White', ['White - European', 'Black - African', 'Asian - Chinese']), 'White - European');
+  // UVIMCO, Solomon Partners and US EEO name the group alone, whatever words they say it in.
+  for (const white of ['White or European', 'White/Caucasian', 'White (European)', 'White or Caucasian', 'Caucasian'])
+    assert.equal(race(british, ['Black or African descent', white, 'Asian']), white);
+  const origins = 'White (Not Hispanic or Latino): A person having origins in any of the original peoples of Europe';
+  const harris = ['Black or African American (Not Hispanic or Latino): A person having origins in Africa', origins];
+  assert.equal(race(british, harris), origins);
+  assert.equal(race('Black – African', harris), harris[0]);
+  assert.equal(race(british, ETH.us), 'White');
+  // "White & Black African" is a mixed background: "African" stands on its own further up the list.
+  const ampersands = ['African', 'Any Other Ethnic Group', 'British', 'Caribbean', 'White', 'White & Asian'];
+  ampersands.push('White & Black African', 'White &amp; Black Caribbean', 'Eastern European');
+  assert.equal(race('Black – African', ampersands), 'African');
+  assert.equal(race('Black – Caribbean', ampersands), 'Caribbean');
+  assert.equal(race('Mixed – White and Black Caribbean', ampersands), 'White &amp; Black Caribbean');
+  assert.equal(race('White – Roma', ampersands), 'White', 'never "Eastern European"');
+  // G-Research's list says whose it is after every option.
+  const gresearch = ['Irish', 'British', 'Other', 'Other European'].map((x) => `White - ${x} (United Kingdom)`);
+  assert.equal(race(british, gresearch), 'White - British (United Kingdom)');
+  assert.equal(race('White – Roma', gresearch), 'White - Other (United Kingdom)');
+  // Markel's "another"; Octopus's and mthree's "British" isn't known of someone who said "Asian – Chinese".
+  assert.equal(race('White', ['White – Irish', 'White – another White background']), null);
+  assert.equal(race('Asian – Filipino', ['Asian British', 'Asian - Chinese', 'Asian - Other']), 'Asian - Other');
+  assert.equal(race('Asian – Chinese', ['Asian Chinese- British', 'Asian-Chinese']), 'Asian-Chinese');
+  assert.equal(
+    race('Asian – Indian', ['Asian Bangladeshi-British', 'Asian Indian - British']),
+    'Asian Indian - British',
+  );
+  assert.equal(race('Asian – Chinese', ['Asian British', 'Black British', 'White British']), 'Asian British');
+});
+
 test('ethnicity: old broad answers keep filling as before', () => {
   assert.equal(race('Asian', ETH.us), 'Asian');
   assert.equal(race('White', ETH.us), 'White');

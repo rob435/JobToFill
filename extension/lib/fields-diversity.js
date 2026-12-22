@@ -201,7 +201,7 @@
       label: 'Black / African / Caribbean / Black British',
       words: /\bblack\b|\bof african descent\b/,
       subs: [
-        ['africanamerican', 'African American', /\bafrican american\b/],
+        ['africanamerican', 'African American', /\bafrican american\b|\bblack american\b|^american$/],
         ['african', 'African', /(?<!\bnorth )\bafrican\b(?! (american|descent))/],
         ['caribbean', 'Caribbean', /\bcarr?ib+ean\b|\bwest indian\b/],
       ],
@@ -212,15 +212,20 @@
       words:
         /\bmixed\b|\bmultiple ethnic\b|\btwo or more\b|\bmulti ?racial\b|\bbi ?racial\b|\bwhite and (black|asian)\b|\b(black|asian) and white\b/,
       subs: [
-        ['whiteasian', 'White and Asian', /\bwhite and asian\b|\basian and white\b/],
-        ['whiteblackafrican', 'White and Black African', /\bwhite and black african\b|\bblack african and white\b/],
+        ['whiteasian', 'White and Asian', /\bwhite (and )?asian\b|\basian (and )?white\b/],
+        [
+          'whiteblackafrican',
+          'White and Black African',
+          /\bwhite (and )?black african\b|\bblack african (and )?white\b/,
+        ],
         [
           'whiteblackcaribbean',
           'White and Black Caribbean',
-          /\bwhite and black carr?ib+ean\b|\bblack carr?ib+ean and white\b/,
+          /\bwhite (and )?black carr?ib+ean\b|\bblack carr?ib+ean (and )?white\b/,
         ],
         // Lists that stop at "White and Black": either of the two above (never offered in settings).
-        ['whiteblack', 'White and Black', /\bwhite and black\b|\bblack and white\b/, null, true],
+        ['whiteblack', 'White and Black', /\bwhite (and )?black\b|\bblack (and )?white\b/, null, true],
+        ['blackasian', 'Black and Asian', /\bblack (and )?asian\b|\basian (and )?black\b/, null, true],
       ],
     },
     {
@@ -276,7 +281,7 @@
     {
       key: 'other',
       label: 'Other',
-      words: /^(any )?other( ethnic(ity| group| background)?)?\b|\bother ethnic\b/,
+      words: /^(any |an)?other( ethnic(ity| group| background)?)?\b|\b(an)?other ethnic\b/,
       subs: [],
     },
   ];
@@ -290,17 +295,41 @@
   // US EEO's broad categories: a group, whatever subgroup words they contain.
   const US_BROAD = /^(black or african american|african american or black|hispanic or latin[aox]+|white|asian)$/;
 
+  // What an option's words come to beside its group's name: where a people is from ("North American", "New Zealander").
+  const FILLER = /^(white|caucasian|black|asian|and|or|ethnicity|heritage|backgrounds?|descent|origins?)$/;
+  const COMPASS = /^(north|south|east|west|central|northern|southern|eastern|western|new)$/;
+  const DEMONYM = /(an|ish|ese|der|ch|ic)$/;
+
   /**
-   * What an ethnicity answer or option names: { group, groups, sub, region, other } — "Asian or Asian British -
-   * Other Asian background" is { group: 'asian', other: true }, "Chinese - Chinese" { group: 'asian', sub: 'chinese' },
-   * "Asian (Not Hispanic or Latinx)" { group: 'asian' }. Null when it names no group (or declines).
+   * Where an option that names none of the group's own peoples says it is of: 'europe' (Mountain Warehouse's "White -
+   * European"), 'british' ("Black - British"), 'elsewhere' ("White - North American", "Eastern European"). Null when it
+   * names the group alone ("White or European", "White/Caucasian", "Asian - please specify").
+   */
+  function peopleOf(raw, tail, parts) {
+    if (parts < 2 && /[/,;(]|\bor\b/i.test(raw)) return null;
+    const words = tail.split(' ').filter((w) => !FILLER.test(w));
+    if (!words.length || words.every((w) => COMPASS.test(w))) return null;
+    if (!words.every((w) => COMPASS.test(w) || DEMONYM.test(w))) return null;
+    if (/^((west|north)(ern)? )?european$/.test(words.join(' ')))
+      return parts < 2 && tail === 'european' ? null : 'europe';
+    return words.join(' ') === 'british' ? 'british' : 'elsewhere';
+  }
+
+  /**
+   * What an ethnicity answer or option names: { group, groups, sub, subs, people, region, other } — "Asian or Asian
+   * British - Other Asian background" is { group: 'asian', other: true }, "Chinese - Chinese" { group: 'asian', sub:
+   * 'chinese' }, "Asian (Not Hispanic or Latinx)" { group: 'asian' }, "White - British/Irish" { group: 'white', subs:
+   * ['british', 'irish'] }, "White - North American" { group: 'white', people: 'elsewhere' }. Null when it names no
+   * group (or declines).
    */
   function parseEthnicity(text) {
-    // "(Not Hispanic or Latinx)" qualifies a US category; it names no second group.
-    const raw = String(text || '').replace(
-      /\(?\s*not\s+(hispanic|latin[a-z]*)(\s+or\s+(hispanic|latin[a-z]*))?\s*\)?/gi,
-      ' ',
-    );
+    const raw = String(text || '')
+      // "(Not Hispanic or Latinx)" qualifies a US category; it names no second group.
+      .replace(/\(?\s*not\s+(hispanic|latin[a-z]*)(\s+or\s+(hispanic|latin[a-z]*))?\s*\)?/gi, ' ')
+      // "White & Black African" is a mixed background, never the "Black African" in it.
+      .replace(/\s*&(amp;)?\s*/gi, ' and ')
+      // G-Research's "White - Irish (United Kingdom)" says whose list it is.
+      .replace(/(\s[-–—]\s.*\S)\s*\((united kingdom|uk|united states|usa?)\)\s*$/i, '$1');
     const all = U.normalize(raw);
     if (!all || (JTF.matcher && JTF.matcher.canonicalOf(all) === 'decline')) return null;
     const parts = raw.split(/\s*[:–—]\s*|\s+-\s+/).filter((x) => x.trim());
@@ -308,23 +337,26 @@
     const tail = parts.length > 1 ? U.normalize(parts.slice(1).join(' ')) : all;
     let groups = ETHNIC_GROUPS.filter((g) => g.words.test(head)).map((g) => g.key);
     if (groups.includes('mixed')) groups = ['mixed']; // "White and Black African" is one mixed group
-    const other = /\b(any )?other\b|\bnot listed\b/.test(tail) && !/\bother pacific islander\b/.test(tail);
+    const other = /\b(any |an)?other\b|\bnot listed\b/.test(tail) && !/\bother pacific islander\b/.test(tail);
     let sub = null;
+    let subs = [];
     let subGroup = null;
     let region = null;
     // "Any other Black, Black British or Caribbean background" names no subgroup.
     if (!US_BROAD.test(all) && !other) {
       // Subgroups of the groups the option names (any group when it names none: "Chinese", "Arab").
       const pool = ETHNIC_GROUPS.filter((g) => !groups.length || groups.includes(g.key) || groups.includes('other'));
+      // "Middle Eastern or North African" is the group's own name.
+      const peoples = (g, words) =>
+        g.subs.filter(([key, , re]) => re.test(words) && !(key === 'northafrican' && /\bmiddle eastern\b/.test(words)));
       for (const g of pool) {
-        // "Middle Eastern or North African" is the group's own name.
-        const hits = g.subs.filter(
-          ([key, , re]) => re.test(tail) && !(key === 'northafrican' && /\bmiddle eastern\b/.test(tail)),
-        );
+        // mthree's "Asian Indian - British" names it before the dash.
+        const hits = peoples(g, tail === 'british' && g.key !== 'white' ? head : tail);
         if (!hits.length) continue;
         subGroup = g.key;
         // "Black, Black British, Caribbean or African" names the whole group, not one subgroup.
         if (hits.length === 1 || g.key === 'mixed') [sub, , , region] = hits[0];
+        else subs = hits.map(([key]) => key);
         break;
       }
     }
@@ -342,6 +374,13 @@
       groups: [...new Set([...groups, group])],
       named,
       sub,
+      subs,
+      // Nothing but those peoples ("White - British/Irish"), rather than the group with some of them as examples.
+      only: subs.length > 0 && parts.length > 1 && !/\b(e g|eg|etc|includ\w+|such as|for example)\b/.test(tail),
+      people:
+        sub || subs.length || region || other || !named || US_BROAD.test(all)
+          ? null
+          : peopleOf(raw, tail, parts.length),
       region: region || null,
       other: !sub && other,
     };
