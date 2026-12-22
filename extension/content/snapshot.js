@@ -26,7 +26,7 @@
         Object.assign(
           {
             at: Date.now(),
-            question: U.cleanLabel(JTF.matcher.questionText(field.desc), 200),
+            question: U.cleanLabel(questionOf(field, entry.type), 200),
             kind: field.kind,
             path: pathOf(field.el),
           },
@@ -331,6 +331,9 @@
     return a;
   }
 
+  /** Is the answer to a question of this type personal even as a picked option (see PRIVATE_CHOICE)? */
+  const isPrivate = (type) => !!type && PRIVATE_CHOICE.test(type);
+
   const LABELISH = 'label, legend, h1, h2, h3, h4, h5, h6, [role="heading"]';
 
   /**
@@ -339,7 +342,7 @@
    * label, the box's other siblings (select2's rendered choice after a hidden <select>), never the label itself.
    */
   function shownAnswer(field, others) {
-    const q = U.normalize(JTF.matcher.questionText(field.desc));
+    const q = U.normalize(withoutAnswer(field));
     const foreign = (node) => others.some((o) => o !== field.el && node.contains(o));
     const asks = (node) => !!q && U.normalize(node.textContent).includes(q);
     let box = field.el;
@@ -358,14 +361,66 @@
     return [box, ...beside];
   }
 
-  /** Which elements' picked state (and, for custom dropdowns, shown text) the copy leaves out. */
-  function privateChoices(doc, fields, results) {
+  /**
+   * What a control asks, without the answer it shows: its accessible name can repeat it (Workday's "Veteran Status I am
+   * a protected veteran Required"). `text`: other words of it to take the answer out of.
+   */
+  function withoutAnswer(field, text = JTF.matcher.questionText(field.desc)) {
+    const { el, kind } = field;
+    let shown = [];
+    try {
+      shown = [JTF.fill.currentValue(field), /^combo/.test(kind) ? JTF.dom.textOf(el) : ''];
+    } catch (err) {
+      /* a widget that went away */
+    }
+    return shown
+      .map((t) => U.cleanLabel(t || '', 300))
+      .filter((t) => /[\p{L}\p{N}]/u.test(t))
+      .reduce((rest, t) => {
+        const words = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+        return rest.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
+      }, text)
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /** A field's question: a private one's without its answer. */
+  const questionOf = (field, type) => (isPrivate(type) ? withoutAnswer(field) : JTF.matcher.questionText(field.desc));
+
+  /**
+   * The choices on the page that are no fields to fill, a group's as one: a step gone by, a list greyed out, a widget's
+   * own hidden <select>. Each still holds what was picked. `rest`: as JTF.dom.collect gives them.
+   */
+  function otherChoices(rest) {
+    const groups = [];
+    for (const { el, kind } of rest) {
+      if (!/^(select|radio|checkbox|combo|combobox)$/.test(kind || '')) continue;
+      const by =
+        /^(radio|checkbox)$/.test(kind) &&
+        (el.name || JTF.dom.closestAcross(el, 'fieldset, [role="radiogroup"], [role="group"]'));
+      const group = by && groups.find((g) => g.kind === kind && g.by === by);
+      if (group) group.members.push(el);
+      else groups.push({ el, kind, by, members: [el] });
+    }
+    return groups.map(({ el, kind, members }) => {
+      const as = kind === 'checkbox' && members.length > 1 ? 'checkboxes' : kind;
+      return { el, kind: as, members, desc: JTF.dom.describe(el, as, members) };
+    });
+  }
+
+  /** What the rules make of these controls by themselves, to tell the private ones: [{ type… } or null]. */
+  const typesOf = (list, profile) => {
+    const descs = list.map((f) => f.desc);
+    return descs.length ? JTF.matcher.plan(descs, profile || null).results : [];
+  };
+
+  /** Which elements' picked state (and, for custom dropdowns, shown text) the copy leaves out; `els`: other fields' own. */
+  function privateChoices(doc, fields, results, els = fields.flatMap((f) => f.members)) {
     const state = new Set();
     const blank = new Set();
-    const els = fields.flatMap((f) => f.members);
     fields.forEach((f, i) => {
       const r = results[i];
-      if (!r || !r.type || !PRIVATE_CHOICE.test(r.type)) return;
+      if (!r || !isPrivate(r.type)) return;
       for (const m of f.members) state.add(m);
       if (f.kind === 'radio' || f.kind === 'checkboxes') {
         const group = commonAncestor(f.members);
@@ -421,9 +476,6 @@
 
   const attr = (m, a) => (m.getAttribute && m.getAttribute(a)) || '';
 
-  /** Is the answer to a question of this type personal even as a picked option (see PRIVATE_CHOICE)? */
-  const isPrivate = (type) => !!type && PRIVATE_CHOICE.test(type);
-
   /** required, aria-required, or a mark on its label ("First Name *"): see dom.isRequired. */
   const isRequired = (field) => JTF.dom.isRequired(field);
 
@@ -446,7 +498,7 @@
     const options = desc.options ? desc.options.map((o) => r.text(U.cleanLabel(o.text, 200))) : null;
     return {
       kind: field.kind,
-      question: r.text(U.cleanLabel(JTF.matcher.questionText(desc), 300)),
+      question: r.text(U.cleanLabel(questionOf(field, res && res.type), 300)),
       section: r.text(U.cleanLabel(s.section || '', 120)),
       type: (res && res.type) || null,
       index: (res && res.index) || 0,
@@ -466,10 +518,23 @@
     };
   }
 
+  /** What the copy leaves out of the page's fields, and of its other choices, hidden and greyed-out ones. */
+  function withheldBy(doc, { fields = [], results = [], others = [], otherResults = [] }) {
+    const shown = privateChoices(doc, fields, results);
+    const kept = privateChoices(
+      doc,
+      others,
+      otherResults,
+      [...fields, ...others].flatMap((f) => f.members),
+    );
+    return { state: new Set([...shown.state, ...kept.state]), blank: new Set([...shown.blank, ...kept.blank]) };
+  }
+
   /**
    * The redacted copy of `doc`, as HTML from <html> to </html>, with a <meta charset>, the CSP above and a <base>
    * pointing at the page (so its style sheets load when the file is opened) at the top of its <head>.
-   * opts: { profile, files: [{ which, name }] } — what to redact; fields/results from a scan (else none withheld).
+   * opts: { profile, files: [{ which, name }] } — what to redact; fields/results from a scan (else none withheld), and
+   * others/otherResults: the choices it keeps that are no fields.
    */
   function serialize(doc, opts) {
     const r = opts.redact || JTF.redact.redactor(opts.profile, { files: opts.files });
@@ -481,9 +546,7 @@
       hide: false,
       blank: false,
       headDone: false,
-      withheld: opts.fields
-        ? privateChoices(doc, opts.fields, opts.results || [])
-        : { state: new Set(), blank: new Set() },
+      withheld: withheldBy(doc, opts),
       headStart: '',
     };
     ctx.headStart =
@@ -506,13 +569,18 @@
     const r = JTF.redact.redactor(profile, { files });
     let fields = [];
     let results = [];
+    let others = [];
+    let otherResults = [];
     let scanError = null;
     try {
-      fields = JTF.dom.collect(doc);
+      const rest = [];
+      fields = JTF.dom.collect(doc, { rest });
       results = JTF.matcher.plan(
         fields.map((f) => f.desc),
         profile,
       ).results;
+      others = otherChoices(rest);
+      otherResults = typesOf(others, profile);
     } catch (err) {
       scanError = String((err && err.message) || err);
     }
@@ -522,7 +590,7 @@
       url: r.text(cleanUrl(href)),
       host: (view.location && view.location.hostname) || '',
       title: r.text(U.cleanLabel(doc.title || '', 300)),
-      html: serialize(doc, { redact: r, fields, results }),
+      html: serialize(doc, { redact: r, fields, results, others, otherResults }),
       fields: fields.map((f, i) => fieldInfo(f, results[i], r)),
       fillTrace: trace.map((t) =>
         Object.assign({}, t, {
@@ -547,6 +615,8 @@
     trace,
     unquote,
     shownAnswer,
+    withoutAnswer,
+    typesOf,
     isPrivate,
     isRequired,
     isInvalid,
