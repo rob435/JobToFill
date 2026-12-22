@@ -173,14 +173,17 @@
    * employer rests on it: so the page's address, its title or the posting must have the name too.
    */
   function whose(view, posting = '') {
-    const name = firmName(view.company);
+    const [, host = '', path = ''] = String(view.url || '').match(/^https?:\/\/([^/?#]+)([^?#]*)/i) || [];
+    // (With what a recruiting system calls it: greenhouse.io/embed/job_app?for=addepar.)
+    const { slug } = JTF.tracker.employerOf({ company: '', url: view.url });
+    const parts = norm(`${host} ${path} ${slug}`).split(' ');
+    const address = parts.join('');
+    // Written without a capital it is a name only where the address has it whole: “kos.ai”, “adidas”, not “down”.
+    const small = flat(view.company);
+    const name = firmName(small) || (/^[\p{Ll}.]{4,}$/u.test(small) && slug === squash(small) ? small : '');
     if (!name) return '';
     const said = ` ${norm(`${view.title} . ${posting}`)} `;
     if (said.includes(` ${norm(name)} `)) return name;
-    const [, host = '', path = ''] = String(view.url || '').match(/^https?:\/\/([^/?#]+)([^?#]*)/i) || [];
-    // (With what a recruiting system calls it: greenhouse.io/embed/job_app?for=addepar.)
-    const parts = norm(`${host} ${path} ${JTF.tracker.employerOf({ company: '', url: view.url }).slug}`).split(' ');
-    const address = parts.join('');
     const words = norm(name)
       .split(' ')
       .filter((w) => w !== 'the');
@@ -756,6 +759,15 @@
       .join('\n');
   }
 
+  /** Does the page's title call it by its first word alone? “… at Harris | Oakmark” is Harris Associates' own form. */
+  function inShort(e, title) {
+    const [one] = norm(e.company).split(' ');
+    if (one.length < 4 || NO_FIRM.test(one) || A_PLACE.test(one)) return false;
+    return flat(title)
+      .split(/ [|–—·-] | (?:at|@) |, /)
+      .some((piece) => norm(piece) === one);
+  }
+
   /** Does your own account of yourself name an employer: worked there, or its name and nothing else's stands in it? */
   function isYours(e, profile, text) {
     if (((profile && profile.experience) || []).some((x) => x.company && isSame(employer(x.company), e))) return true;
@@ -782,7 +794,8 @@
     const others = (ours && pool ? [...new Set(names.map(firmName))] : [])
       .filter(Boolean)
       .map((name) => employer(name))
-      .filter((e) => JTF.tracker.namedIn(pool, e) && !isSame(e, ours) && !isYours(e, profile, text));
+      .filter((e) => JTF.tracker.namedIn(pool, e) && !isSame(e, ours) && !isYours(e, profile, text))
+      .filter((e) => !inShort(e, view.title));
     const person = (profile && profile.personal) || {};
     const own = new Set(
       norm([person.firstName, person.middleName, person.lastName, person.preferredName].join(' ')).split(' '),

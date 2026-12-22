@@ -354,6 +354,10 @@ test('a name nothing else on the page bears out is nobody’s: read off real for
   ])
     assert.deepEqual(at(company, title, url), [`This application is to ${name || company}.`], company);
   assert.deepEqual(at('EY', 'Apply', 'https://careers.ey.com/apply/1'), ['This application is to EY.']);
+  assert.deepEqual(at('kos.ai', 'Intern @ kos.ai', 'https://jobs.ashbyhq.com/kos.ai/1'), [
+    'This application is to kos.ai.',
+  ]);
+  assert.deepEqual(at('adidas', 'Apply', 'https://careers.adidas.com/1'), ['This application is to adidas.']);
   const embedded = 'https://job-boards.greenhouse.io/embed/job_app?for=addepar&token=1';
   assert.deepEqual(at('Addepar', 'Greenhouse | Form', embedded), ['This application is to Addepar.']);
   assert.deepEqual(at('Ordnance Survey', '', 'https://jobs.ordnancesurvey.co.uk/1'), [
@@ -366,6 +370,10 @@ test('a name nothing else on the page bears out is nobody’s: read off real for
 });
 
 test('a firm and the letters it goes by are one', () => {
+  const harris = 'I would love to join Harris Associates for the people I met at its open evening.';
+  const at = (title) => look([essay(WHY, harris)], { names: ['Harris Associates'] }, { company: 'Oakmark', title });
+  assert.deepEqual(at('Summer Internship at Harris | Oakmark'), []);
+  assert.equal(at('Summer Internship at Oakmark').length, 1);
   for (const [ours, theirs] of [
     ['CTC Campus - External, Not Advertised', 'Chicago Trading Company'],
     ['FT Partners', 'Financial Technology Partners'],
