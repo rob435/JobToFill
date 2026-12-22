@@ -64,6 +64,8 @@
       box.closest('.row').insertAdjacentHTML('beforeend', '<div class="col"><ul id="phoneWidget.mobile-errorMsg" class="error-detail bs-callout bs-callout-info" role="presentation" tabindex="0"><li role="list" class="text-danger" aria-label="Enter valid phone number">Enter valid phone number</li></ul></div>');
     }, 200));
   }
+  // A box the page starts with a value of its own in, and turns down (?code: Squarepoint's dial code).
+  if (q.has('code')) document.querySelector('#phenom').innerHTML = '<div class="row"><label for="code">Reference code <span>*</span></label><input id="code" value="SA-2027" required aria-invalid="true" aria-describedby="code-error"><div id="code-error" class="error-msg" role="alert">This code is invalid.</div></div>';
   // Phenom drawing its list again (?blank: RBC's "Phone Device Type"): blank whatever is chosen, until JobToFill has outlined it
   // as one to check; then the answer that was put in shows after all.
   if (q.has('blank')) {

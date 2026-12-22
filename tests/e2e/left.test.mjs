@@ -98,6 +98,23 @@ test('Phenom: boxes the page draws again once it has your CV are still JobToFill
   await page.close();
 });
 
+test('what the AI answered while Quick apply filled isn’t something to add to your profile (Cleveland Research)', async () => {
+  const text = await h.bg(() => {
+    const run = { status: 'done', asked: 1, filled: 1, items: [{ type: 'job.referrer', filled: true }] };
+    const summary = { detected: 9, filled: 7, docs: {}, missing: ['Who referred you', 'Expected salary'] };
+    return globalThis.quickDoneText(summary, {}, { run }).text;
+  });
+  assert.match(text, /^Add to your profile: Expected salary$/m);
+});
+
+test('what the page put in a box itself isn’t said to be typed by you', async () => {
+  const page = await h.open('left.html?code');
+  const { run } = await fill(page);
+  assert.equal(await value(page, '#code'), 'SA-2027');
+  assert.match(left(run)['Reference code'], /^it was on the page already/, JSON.stringify(run.left));
+  await page.close();
+});
+
 test('a list blank for a moment (RBC’s “Phone Device Type”), its answer showing after all, isn’t left in red', async () => {
   const page = await h.open('left.html?blank');
   const { run } = await fill(page);
