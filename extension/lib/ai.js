@@ -23,7 +23,7 @@
   // it, so a new measurement goes in this table and nowhere else. A letter is the analysis, the draft and its fact
   // checks, thinking included (tests/eval's summary.json).
   const COSTS = {
-    letter: { sonnet: 8, opus: 15, haiku: 0.2, fable: 30, flash: 0.5, pro: [1, 3] },
+    letter: { sonnet: 6, opus: 15, haiku: 0.2, fable: 30, flash: 0.5, pro: [1, 3] },
     search: [2, 5], // one web search: the tokens of the pages read, and the provider's own charge for it
   };
 

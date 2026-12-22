@@ -59,7 +59,7 @@ More: [docs/using.md](docs/using.md).
 
 ## AI (optional)
 
-JobToFill works without AI. With your own API key it also answers the questions it doesn’t know and writes cover letters. You pay the provider directly: a letter costs from under 1¢ to about 30¢, depending on the model (about 8¢ with Claude Sonnet).
+JobToFill works without AI. With your own API key it also answers the questions it doesn’t know and writes cover letters. You pay the provider directly: a letter costs from under 1¢ to about 30¢, depending on the model (about 6¢ with Claude Sonnet).
 
 1. Get a key from [OpenRouter](https://openrouter.ai/settings/keys), [Anthropic (Claude)](https://platform.claude.com/settings/keys) or [DeepSeek](https://platform.deepseek.com/api_keys).
 2. Paste it into Settings › _Cover letters & AI_ and click **Test connection**.

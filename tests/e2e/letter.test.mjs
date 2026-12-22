@@ -627,7 +627,7 @@ test('settings: Claude, OpenRouter and DeepSeek each keep their own key and mode
     await type('ai-model-choice', 'anthropic/claude-sonnet-5.6');
     now = await read();
     assert.equal(now.typed, null, 'no box to type in for a model from the list');
-    assert.match(now.note, /^Recommended: the best letters and answers for the money, about 8¢ a letter\.$/);
+    assert.match(now.note, /^Recommended: the best letters and answers for the money, about 6¢ a letter\.$/);
     assert.equal(now.fast.shown, false, 'fast mode is Claude’s own');
 
     await type('ai-provider', 'deepseek');

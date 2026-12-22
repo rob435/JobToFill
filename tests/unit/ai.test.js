@@ -1486,7 +1486,7 @@ test('ai: the models each provider suggests, said in words', async () => {
   ]);
   for (const p of Object.keys(ai.PROVIDERS))
     if (ai.PROVIDERS[p].suggest) assert.equal(ai.PROVIDERS[p].model, ids(p)[0], `${p}: the default leads the list`);
-  assert.match(ai.describe('anthropic', 'claude-sonnet-5-6'), /^Recommended: .* about 8¢ a letter\.$/);
+  assert.match(ai.describe('anthropic', 'claude-sonnet-5-6'), /^Recommended: .* about 6¢ a letter\.$/);
   assert.match(ai.describe('anthropic', 'claude-opus-5-6'), /30 days/);
   assert.equal(ai.describe('openrouter', 'some/other-model'), '');
   assert.deepEqual(ai.suggestions('custom'), []);
