@@ -628,7 +628,13 @@
         const before = on >= 0 && out[on] ? beforeOf(descs[on], out[on].text) : null;
         const tried = outcome(r, d, entry.action === 'nomatch' ? { status: 'nomatch' } : null);
         const ai = forAi(desc, r, profile, ctx, prev, before, opts.allow, tried);
-        const why = ai && opts.withheld ? opts.withheld(aiItem(desc, ai.guess)) : null;
+        const last = descs[i - 1];
+        const follows = last && {
+          question: M().questionText(last),
+          context: M().wholeQuestion(last),
+          answer: out[i - 1].text || '',
+        };
+        const why = ai && opts.withheld ? opts.withheld({ ...aiItem(desc, ai.guess), follows }) : null;
         if (why) entry.withheld = why;
         else if (ai) {
           entry.ai = true;

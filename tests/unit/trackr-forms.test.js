@@ -2122,6 +2122,7 @@ test('Studies: a scale of GPAs has no 2:1, New England is not England, and a deg
   const when = 'When are you graduating? Please list the full month and year (e.g. December 2027).';
   assert.equal(answer('', 'text', null, { nearby: when }), 'June 2027');
   assert.equal(answer('Expected graduation', 'text'), '06/2027');
+  assert.equal(answer('', 'text', null, { nearby: 'Expected Graduation Date (MM/YYYY)' }), '06/2027'); // D.A. Davidson
   const p = student();
   p.education[0].gpa = '2:2';
   assert.notEqual(
@@ -2232,6 +2233,26 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
   const drink = 'Are you of required legal drinking age?';
   assert.equal(answer(drink, 'select', YN, {}, p), 'Yes');
   assert.equal(answer(drink, 'select', YN, {}, p, { jobLocation: 'Chicago, Illinois, United States' }), 'No');
+  // Bridgewater: nothing to elaborate until you have answered; the same words after a question the AI may answer.
+  const elaborate = [
+    'If "Yes", please elaborate, including if your organization has any current interface.',
+    'textarea',
+  ];
+  const political =
+    'Are you, a relative*, partner, or member of your household: (a) currently employed by, having prior employment history with, and/or having any past or present affiliation with an: asset management firm, broker or dealer; or (b) a senior political leader?';
+  assert.deepEqual(page([[political, 'combobox', null], elaborate], p), ['left', 'left']);
+  assert.deepEqual(page([['Have you built a trading strategy?', 'combobox', null], elaborate], p), ['AI', 'AI']);
+  // Softwire's other vacancies.
+  assert.equal(
+    answer(
+      'Applying to multiple positions You’re applying for the Permanent role of Consultant software engineer. Please only select roles which you have a genuine interest in, and are relevant to your skills and experience.',
+      'checkboxes',
+      ['Delivery Lead', 'Lead AI Consultant'],
+      {},
+      p,
+    ),
+    'left',
+  );
   // William Blair, Warburg Pincus: follow-ups to an answer you didn't give.
   assert.deepEqual(
     page(

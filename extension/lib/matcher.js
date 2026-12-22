@@ -4129,7 +4129,8 @@
     const type = desc.inputType || 'text';
     const s = desc.signals || {};
     let hint = String(desc.placeholderRaw || s.placeholder || '').toLowerCase();
-    const label = [s.label, s.question, s.aria, s.describedby].filter(Boolean).join(' ');
+    const asked = s.label || s.question || s.aria ? [s.label, s.question, s.aria] : [s.nearby];
+    const label = [...asked, s.describedby].filter(Boolean).join(' ');
     if (!DATE_PATTERN.test(hint) && DATE_PATTERN.test(label)) hint = label.match(DATE_PATTERN)[0].toLowerCase();
     const prompt = norm(desc.placeholderRaw || s.placeholder || '');
     // A month picker ("Select month") takes the year and month, written as <input type="month"> takes them: Ant

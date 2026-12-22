@@ -989,6 +989,13 @@
     // Markel's required "Permission" [Yes, I give permission | No, I do not give permission], under a notice that covers
     // "similar opportunities" and "trusted recruitment partners": what for is yours to read.
     R('optIn', /^permission$/, { kinds: CHOICE }),
+    // Softwire's "Applying to multiple positions… Please only select roles which you have a genuine interest in", over
+    // its other vacancies: which else you want is yours to say.
+    R(
+      'optIn',
+      /^applying (to|for) (multiple|several|other) (positions|roles|jobs|vacancies)\b|\bonly select (the )?(positions|roles|jobs|vacancies) (which |that )?you (have|are)\b/,
+      { kinds: CHOICE },
+    ),
     // Bare retail/Shopify/checkout marketing & wallet opt-ins without the word "agree" ("Email me with news and
     // offers", "Text me with news and offers", "Save my info for faster checkout", "Remember me", "Newsletter",
     // Mailchimp's inverted "I don't want to receive emails about...").

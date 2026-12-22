@@ -180,7 +180,9 @@
   /**
    * Why a question isn't sent to the model, or null when it can be: 'secret' and 'optin' always; 'eeo', 'consent' and
    * 'identity' unless `allow` (settings.aiSensitive) lets the AI answer that kind; 'guidance' for legal and health
-   * questions without answer guidance to go on, unless `allow` lets the AI answer every kind the question is.
+   * questions without answer guidance to go on, unless `allow` lets the AI answer every kind the question is. An "If yes,
+   * please elaborate" after one of those still unanswered goes the same way (Bridgewater's, after its question on relatives
+   * and senior political leaders): whether there is anything to tell is yours to say.
    */
   function withheld(item, guidance, allow) {
     if (humanOnly(item)) return 'human';
@@ -190,6 +192,11 @@
       guidance = '';
     }
     const may = allowed(allow);
+    const on = item.follows;
+    if (on && on.question && !on.answer && /^if (yes|so)\b/.test(norm(item.question))) {
+      const why = withheld({ question: on.question, context: on.context }, guidance, allow);
+      if (why) return why;
+    }
     const s = sensitivity(item);
     if (s.kind === 'secret' || s.kind === 'optin') return s.kind;
     if (
