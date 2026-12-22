@@ -1796,13 +1796,15 @@ async function quickApply() {
       letter: !!(letterOut && letterOut.made),
       cv: !!state.cv,
       note: doubts,
+      letterNote: letterDoubt,
     });
     if (!r || r.error) throw new Error((r && r.error) || 'Filling the form failed.');
     step('fill', 'done', `${r.filled} field${r.filled === 1 ? '' : 's'}`);
     const missed = r.elsewhere
       ? 'its tab shows another page now: they go in when you press Fill on the application'
       : state.cv && !r.cv && !r.deferred && 'the tailored CV isn’t attached yet: see the note on the page';
-    const notes = [about, letterDoubt, cvNote, failure, missed].filter(Boolean).join('; ');
+    // (Of a letter this form has no box for, there is nothing to put right before it is sent.)
+    const notes = [about, !r.unasked && letterDoubt, cvNote, failure, missed].filter(Boolean).join('; ');
     await quickStatus(notes ? `done (${notes})` : 'done', { state: 'done' });
     await closeSelf();
   } catch (err) {

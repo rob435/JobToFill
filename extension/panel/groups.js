@@ -11,6 +11,8 @@ const LONG = 80; // characters: an answer longer than this is writing, to be rea
 // there. (One your profile has nothing for, a "Middle name", isn't one: it is listed with what is optional.)
 const YOURS = new Set([
   'choice',
+  'whose',
+  'sending',
   'grade',
   'nomatch',
   'digits',

@@ -106,6 +106,9 @@ function form(boxes, more = {}) {
     why: (f, r, def, has) => (has ? '' : r && r.type ? 'missing' : 'unknown'),
     files: (f) => f.el.files || [],
     took: (f) => !!f.el.sent,
+    sending: (f) => !!f.el.sending,
+    gone: () => page.gone || [],
+    stand: (f) => (f.el.isConnected ? f.el : f.el.place || null),
     secret: (f) => !!f.el.never,
     captcha: (el) => !!el.captcha,
     outcome: (el) => page.outcomes.get(el) || '',
@@ -178,6 +181,30 @@ test('a question as a person reads it: its star, its upload’s button, one box 
   assert.deepEqual([rows[1].question, rows[1].state, rows[1].files], ['Resume', 'filled', ['ada_cv.pdf']]);
   assert.match(rows[3].question, /start.*: month$/i);
   assert.match(rows[4].question, /start.*: year$/i);
+});
+
+test('an upload whose box the page took away for its file keeps its row, where the box stood', () => {
+  // Pinpoint (MNI) leaves a chip, “ada_cv.pdf ×”; the panel and the copy of what was sent had no CV at all.
+  const phone = box('Phone');
+  const chip = { compareDocumentPosition: (el) => (el === phone.el ? 4 : 2), focus: () => {} };
+  const cv = box('Résumé / CV', '', { kind: 'file', files: ['ada_cv.pdf'], isConnected: false, place: chip });
+  const { page, sheet, read } = form([box('Email', 'ada@example.com'), phone]);
+  page.gone = [{ field: cv, r: { type: 'file.resume' } }];
+  const { rows } = read();
+  assert.deepEqual(
+    rows.map((r) => [r.question, r.type, r.state, r.files]),
+    [
+      ['Email', 'email', 'filled', []],
+      ['Résumé / CV', 'file.resume', 'filled', ['ada_cv.pdf']],
+      ['Phone', 'phone', 'empty', []],
+    ],
+  );
+  assert.equal(sheet.go(rows[1].id).ok, true);
+  assert.equal(page.shown, chip, 'shown where it stands now');
+
+  // Taken by the page, and not yet in: Greenhouse's bar.
+  cv.el.sending = true;
+  assert.equal(read().rows[1].state, 'empty');
 });
 
 test('before a fill, what your profile has is waiting to go in, not missing', () => {

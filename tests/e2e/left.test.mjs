@@ -49,8 +49,9 @@ test('what is left is named and given its true reason; labels, a spelling mark a
   assert.deepEqual(left(run), {
     'Zip Code': 'the box takes only a number, and your profile’s answer isn’t one: write it as the form asks',
     Address: 'the page says “Unable to fetch address suggestions. Please try again.”',
+    // (Starred: Marshall Wace's can't be left, and there is no Master's to add.)
     'What Masters degree qualification were you (or do you expect to be) awarded?':
-      'your profile has no degree or school at that level: leave it, or add yours in Settings',
+      'it asks about a degree your profile hasn’t got, and the page wants an answer: the choice is yours',
     'Please select the top 3 teams that you would prefer to be placed with during the…':
       'the form asks for more choices than it has: choose the rest yourself',
     'What is the earliest date you can start?': 'its list hasn’t got your answer: choose the nearest yourself',

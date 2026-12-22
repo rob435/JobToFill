@@ -2020,15 +2020,19 @@
 
   /**
    * Jobvite only: each upload's "Select" button opens a popup (#attachmentDropdown) that is appended to
-   * <body> in button order, and the file input inside is labelled just "File". The button says what the
-   * upload is for ("Resume", "Cover Letter").
+   * <body> in button order, with the file input inside. That button, or null.
    */
-  function jobviteUploadLabel(el) {
+  function uploadOpener(el) {
     const pop = el.closest('#attachmentDropdown');
-    if (!pop || pop.parentElement !== el.ownerDocument.body) return '';
+    if (!pop || pop.parentElement !== el.ownerDocument.body) return null;
     const pops = Array.from(el.ownerDocument.querySelectorAll('body > #attachmentDropdown'));
     const buttons = Array.from(el.ownerDocument.querySelectorAll('button[jv-add-attachment]'));
-    const button = pops.length === buttons.length ? buttons[pops.indexOf(pop)] : null;
+    return pops.length === buttons.length ? buttons[pops.indexOf(pop)] : null;
+  }
+
+  /** Jobvite labels the input just "File"; the button says what the upload is for ("Resume", "Cover Letter"). */
+  function jobviteUploadLabel(el) {
+    const button = uploadOpener(el);
     return button ? cleanLabel(button.getAttribute('attachment-label') || explicitLabel(button)) : '';
   }
 
@@ -3505,6 +3509,7 @@
     showsSecret,
     textOf,
     visibleText,
+    uploadOpener,
     deepActiveElement,
     standsFor,
     searchSelect,

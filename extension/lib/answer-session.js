@@ -70,6 +70,15 @@
       return keys;
     }
 
+    /**
+     * What a question no answer went into leaves you: `asIs`, nothing, as a tick box alone that the page doesn't ask
+     * for says no as it stands (Jane Street's “I don't have a school email.”); `optional`, yours if you like.
+     */
+    const leftOf = (it, withheld) => {
+      const optional = !!it && !it.required;
+      return { optional, asIs: optional && it.kind === 'checkbox' && !withheld };
+    };
+
     async function answerRound(tabId, pending, ctx) {
       const { profile, settings, config, controller, report, tab } = ctx;
       const formKind = ctx.formKind || 'job';
@@ -82,7 +91,12 @@
         answered: 0,
         filled: 0,
         items: [],
-        skipped: items.map((it) => ({ question: it.question, reason: util.NO_AI_REASON, withheld: 'human' })),
+        skipped: items.map((it) => ({
+          question: it.question,
+          reason: util.NO_AI_REASON,
+          withheld: 'human',
+          ...leftOf(it, 'human'),
+        })),
       });
       await validateRun(tabId, ctx);
       if (formKind === 'job' && (await humanApplication(tabId))) return personal();
@@ -256,12 +270,18 @@
             const it = byId.get(x.id);
             // Kept back by a setting is no answer of the model's: asked again as soon as the setting allows.
             if (it && !x.withheld) before.set(answers.askedKey(it), x.reason);
-            return { question: (it || {}).question || '', reason: x.reason, withheld: x.withheld || null };
+            return {
+              question: (it || {}).question || '',
+              reason: x.reason,
+              withheld: x.withheld || null,
+              ...leftOf(it, x.withheld),
+            };
           }),
           ...again.map((it) => ({
             question: it.question,
             reason: before.get(answers.askedKey(it)),
             withheld: null,
+            ...leftOf(it),
           })),
         ],
       };

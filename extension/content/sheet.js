@@ -18,6 +18,7 @@
   const LOOK = 1000; // how often a watched page is asked whether it drew anything new
   const QUICK = 60; // ms: a frame read faster than this is read again at a press, so nothing drawn since is missed
   const SHARE = 20; // a page that never stops drawing (a clock, a carousel) is scanned a twentieth of the time at most
+  const COMES_AFTER = 4; // Node.DOCUMENT_POSITION_FOLLOWING
 
   const NAMED = /^(edu\.(school|degree|field)|(address|billing)\.(country|state))$/;
   // The words of one box of a date asked in several ("MM", "Year"): what the date is comes from the rules.
@@ -38,7 +39,10 @@
    * context, payload)`, the profile's value for a field or null; `label(field, r)`; `said(field)` the page's complaint;
    * `mine(field)` 'you' | 'ai' | 'rules' | '' who put in what it holds; `why(field, r, def, has, at)` why an empty one
    * was left (`has`: your profile or documents have an answer for it; `at`: { context, payload });
-   * `files(field)` the names an upload shows; `took(field, type)` whether it was given its document, however empty now;
+   * `files(field)` the names an upload shows; `sending(field, type)` whether it is still taking its file; `took(field,
+   * type)` whether it was given its document, however empty now; `gone()` the uploads whose box the page took away for
+   * their file ({ field, r }), and `stand(field)` what stands for a field on the page: its element, or where such a box
+   * stood (null: nothing any more);
    * `secret(field)` is its box one never to be read (a password's); `captcha(el)`;
    * `outcome(el)`; `watcher()` a structural watcher; `write(field, v)` puts an answer in and makes it yours;
    * `yours()` the page is scrolled for the person; `send(message)`.
@@ -116,7 +120,7 @@
       // What the page says about a private answer often says it too: "QQ123456 is not a valid National Insurance number."
       const without = (text, complaint) => (hidden && text ? JTF.snapshot.unsaid(field, text, { complaint }) : text);
       const files = kind === 'file' ? page.files(field, type) : [];
-      const full = kind === 'file' ? files.length > 0 : JTF.fill.hasValue(field);
+      const full = kind === 'file' ? files.length > 0 && !page.sending(field, type) : JTF.fill.hasValue(field);
       const value = full && !hidden && kind !== 'file' ? String(JTF.fill.currentValue(field)).slice(0, VALUE) : '';
       const out = {
         id: idOf(el),
@@ -164,7 +168,7 @@
       return out;
     }
 
-    const shown = (field) => field.el.isConnected && !page.captcha(field.el);
+    const shown = (field) => !!page.stand(field) && !page.captcha(field.el);
     /** The rows of the last read's fields, as they are now. */
     const rowsOf = (light) =>
       last.fields.flatMap((f, i) => (shown(f) ? [row(f, i, last, light)] : [])).slice(0, MAX_ROWS);
@@ -175,18 +179,32 @@
      */
     const tooSoon = () => reads > 1 && performance.now() - last.at < last.took * SHARE;
 
+    /** What a scan found, with the uploads whose box the page took away for their file, each where its box stood. */
+    function withGone({ fields, results }) {
+      const all = fields.map((field, i) => ({ field, r: results[i] }));
+      for (const { field, r } of page.gone()) {
+        const place = page.stand(field);
+        const after = (x) => place.compareDocumentPosition(page.stand(x.field)) & COMES_AFTER;
+        const next = all.findIndex(after);
+        all.splice(next < 0 ? all.length : next, 0, { field, r });
+      }
+      return { fields: all.map((x) => x.field), results: all.map((x) => x.r) };
+    }
+
     /** Look at the frame again: its fields, and where the application is. */
     function look(payload) {
       reads++;
       const from = performance.now();
-      const { fields, results, context } = page.scan(payload);
+      const scanned = page.scan(payload);
+      const { fields, results } = withGone(scanned);
+      const { context } = scanned;
       context.jobLocation = page.place(payload);
       const privacy = JTF.redact.privateFields(
         fields.map((f) => f.desc),
         results,
       );
       last = { fields, results, privacy, context, payload: payload || {} };
-      const st = page.step({ fields, results, context }, payload || {});
+      const st = page.step(scanned, payload || {});
       const p = st.progress;
       last.frame = {
         application: !!st.application,
@@ -236,7 +254,7 @@
       if (!last && !paid) return;
       // What was last read can be the step before this one, on a page slow to read: its fields are gone, or a fill has
       // been through since.
-      const past = !last || due || last.fields.some((f) => !f.el.isConnected);
+      const past = !last || due || last.fields.some((f) => !page.stand(f));
       if (!page.busy() && (past || last.took < QUICK)) look(paid || last.payload);
       if (!last || !last.frame.application) return;
       const list = rowsOf(true);
@@ -251,7 +269,8 @@
     function go(id, { focus = true } = {}) {
       const hit = rows.get(String(id));
       const boxes = hit ? (hit.field.members || [hit.field.el]).filter((m) => m.isConnected) : [];
-      const el = boxes.find((m) => m.checked) || boxes[0]; // the choice you made, in a group
+      // (The choice you made, in a group.)
+      const el = boxes.find((m) => m.checked) || boxes[0] || (hit && page.stand(hit.field));
       if (!el) return { ok: false, reason: 'gone' };
       page.yours();
       // Focused first: going into a box a fill outlined takes that outline off, and the one that shows it with it.

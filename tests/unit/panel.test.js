@@ -89,6 +89,21 @@ test('what needs you: required and empty, turned down by the page, or an answer 
   assert.equal(g.needs[7].why, 'Still empty.');
 });
 
+test('a CV still going in, or left because nobody can tell whose page it is, needs you though the page has no star', async () => {
+  const { groups } = await parts;
+  const file = (why, whyWords) => row('Resume/CV', { kind: 'file', type: 'file.resume', why, whyWords });
+  for (const [why, words] of [
+    ['sending', 'still being uploaded: wait until the page has it before you send'],
+    ['choice', 'left for you, as the one for this job couldn’t be written: try again, or attach your own'],
+    ['whose', 'this page doesn’t say whether it is the application JobToFill wrote it for: choose which goes in'],
+  ])
+    assert.deepEqual(
+      groups(view([file(why, words)]), null).needs.map((e) => e.why),
+      [`${words[0].toUpperCase()}${words.slice(1)}.`],
+      why,
+    );
+});
+
 test('a “This field is required” left on a box you have filled in is old news; any other complaint isn’t', async () => {
   const { groups } = await parts;
   const g = groups(

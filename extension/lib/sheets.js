@@ -134,7 +134,8 @@
   /**
    * `callFrames`, `execute` and `readTrail` as the background has them, `area()` session storage, `hosts(url)` the tab's
    * own application hosts, `jobOf(tabId, url, profileId)` the job found for the tab, `why(code)` why a box is empty, in
-   * words, `worked(tabId)` has a fill or the AI been at work in it, `cantRead(tabId)` why a tab can't be read, in words.
+   * words, `worked(tabId)` has a fill or the AI been at work in it, `cantRead(tabId)` why a tab can't be read, in
+   * words, `held(tabId, profileId)` the uploads a fill leaves for what is written for the job: { held, code }.
    */
   function create({
     api,
@@ -149,6 +150,7 @@
     why,
     worked,
     cantRead,
+    held = async () => ({}),
   }) {
     const { application } = JTF;
     const queues = new Map();
@@ -212,7 +214,9 @@
         return { tabId, url: tab.url, title: tab.title || '', asked: false };
       const { profile, settings } = await store.getActive();
       const docs = await store.docInfo(profile.id).catch(() => ({}));
-      const payload = { profile, settings, docs, applicationHosts: hosts(tab.url), fresh };
+      const uploads = await held(tabId, profile.id).catch(() => ({}));
+      const at = { applicationHosts: hosts(tab.url), held: uploads.held, heldWhy: uploads.code };
+      const payload = { profile, settings, docs, ...at, fresh };
       const got = await callFrames(tabId, 'sheet', [payload]);
       if (watch) await callFrames(tabId, 'sheetFollow', [watch]).catch(() => {});
       const frames = got

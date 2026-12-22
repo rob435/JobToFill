@@ -5,7 +5,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { PROFILE, launch, typeInto, until } from './harness.mjs';
+import { PROFILE, launch, panelGroups, typeInto, until } from './harness.mjs';
 import { gatedAi, latch } from './ai-gate.mjs';
 
 const USUAL = 'ada_cv.pdf';
@@ -314,6 +314,37 @@ test('a CV that can’t be tailored leaves its box to you, with the letter in: �
   assert.deepEqual((await h.handler('jtf:desk', page)).actions, []);
 });
 
+test('a CV’s box left to you is said wherever a page asks for one, starred or not, and in the panel (Crédit Agricole)', async () => {
+  // “13. Please upload a copy of your resume”, without a star: the popup said “Everything the page asks for is in.”, the
+  // notice on the page that the CV box is left for you.
+  ai.rules.cv = { status: 503 };
+  const page = await application('letters/apply-full.html?job=R-1234&unstarred');
+  await page.$eval('label[for="resume"]', (el) => (el.textContent = '13. Please upload a copy of your resume'));
+  await quickApply(page);
+  const run = await runEnds(page);
+  const why = 'left for you, as the one for this job couldn’t be written: try again, or attach your own';
+  assert.deepEqual(
+    run.left.map((x) => [x.question, x.why]),
+    [['Please upload a copy of your resume', why]],
+  );
+  assert.equal(run.state, 'stopped');
+  assert.doesNotMatch(run.message, /Everything the page asks for is in/);
+  const last = (await said(page)).at(-1).message;
+  assert.match(last, /The CV box is left for you/);
+  assert.doesNotMatch(last, /Left for you:/, 'said once');
+  const view = await h.bg((tab) => globalThis.JTFBackground.sheets.read(tab, { asked: true }), await h.tabId(page));
+  assert.deepEqual(
+    (await panelGroups(view, null, { check: run })).needs.map((e) => [e.row.type, e.why]),
+    [['file.resume', `L${why.slice(1)}.`]],
+  );
+
+  // Your own put in there: nothing is left of it.
+  await press(page, 'Attach my usual CV');
+  await until(async () => (await files(page, '#resume')).length === 1);
+  await h.handler('jtf:fill', page, { check: true });
+  assert.match((await runEnds(page)).message, /Everything the page asks for is in/);
+});
+
 test('one upload for the letter and the CV together gets one PDF, the letter first', async () => {
   // Agentis Capital: only the CV went in, and the page was said to have everything it asks for.
   const page = await application('letters/combined.html?job=R-1234');
@@ -475,6 +506,13 @@ test('a form that says nothing, opened from a list of programmes in the applicat
   assert.deepEqual(await files(form, '#resume'), []);
   assert.equal(await form.$eval('#cover-text', (el) => el.value), '');
   assert.match(filled.notes.join(' '), /doesn’t say whether it is still that one/);
+  // The check lists the CV's box, and leaves the card and its buttons up.
+  await listen(form);
+  await h.handler('jtf:fill', form, { check: true });
+  const cv = (await runEnds(form)).left.find((x) => /resume|CV/i.test(x.question));
+  assert.match((cv && cv.why) || '', /^this page doesn’t say whether it is the application/);
+  const card = await says(form, /^Checked the page\..*doesn’t say whether it is still that one/s);
+  assert.deepEqual(card.actions, ['Use the tailored CV here', 'Attach my usual CV']);
   // It is that application after all, and is not asked about again.
   assert.deepEqual(filled.actions[0], { id: 'here', label: 'Use the tailored CV here' });
   await h.handler('jtf:card', form, { press: 'here' });
@@ -733,6 +771,29 @@ test('an employer that rules out AI: your details and usual CV go in, and the qu
     text,
     /^Your details are in \(3 fields\)\. The employer asks you to complete this application without AI/,
   );
+});
+
+test('…and a CV the page then turned down isn’t said to be in (Talos)', async () => {
+  // “Alex_Morgan_CV.pdf failed to upload” on the page, “Resume” left for you, and “your usual CV is in” in one notice.
+  const page = await application('letters/questions-apply.html?own=1&fails');
+  await page.$eval('#resume', (el) =>
+    el.addEventListener('change', () => {
+      const [file] = el.files;
+      if (!file) return;
+      setTimeout(() => {
+        el.value = '';
+        const words = `<div role="status"><p>${file.name} failed to upload</p></div>`;
+        document.body.insertAdjacentHTML('beforeend', words);
+      }, 300);
+    }),
+  );
+  await quickApply(page);
+  const run = await runEnds(page);
+  const cv = run.left.find((x) => x.question === 'CV');
+  assert.equal(cv && cv.why, 'the page says “ada_cv.pdf failed to upload”: attach it yourself');
+  const last = (await said(page)).at(-1).message;
+  assert.match(last, /application without AI: JobToFill wrote no cover letter\.$/);
+  assert.doesNotMatch(last, /your usual CV is in/);
 });
 
 test('the popup is told where the job was read and how whole it is, and it is read once', async () => {

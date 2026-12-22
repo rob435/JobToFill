@@ -91,6 +91,12 @@ test('record: a file handed over for a private question isn’t named either', (
   assert.doesNotMatch(JSON.stringify(record), /ada-id/);
 });
 
+test('record: a file the page was still taking when it was left went with it', () => {
+  const upload = row('Resume/CV', '', { kind: 'file', type: 'file.resume', files: ['ada_cv.pdf'] });
+  const { steps } = R.build([step([{ ...upload, state: 'empty', why: 'sending' }])]);
+  assert.deepEqual(steps[0].files, [{ name: 'ada_cv.pdf', what: 'cv' }]);
+});
+
 test('record: the right to work, pay, notice and how to reach you are yours to read and marked as nobody else’s', () => {
   const record = R.build([
     step([
