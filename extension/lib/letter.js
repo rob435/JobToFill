@@ -1246,9 +1246,11 @@
     const requirements = list(a.requirements).slice(0, 10);
     // Must-haves first, each half in the order the model ranked it.
     screens = [...screens.filter((x) => x.must), ...screens.filter((x) => !x.must)];
+    // (No name rather than one nobody goes by, "Hypersonica Prod": the letter is then to the hiring team.)
+    const firm = (v) => (s(v) && JTF.jobpage ? JTF.jobpage.cleanCompany(s(v), true) : s(v));
     const out = {
       isPosting: a.isPosting !== false,
-      company: s(a.company) || s(p.company) || s(context && context.company) || '',
+      company: firm(a.company) || firm(p.company) || firm(context && context.company) || '',
       role: s(a.role) || s(p.title) || '',
       team: s(a.team),
       location: s(a.location) || s(p.location) || '',
@@ -2837,6 +2839,7 @@
     letterContext,
     cleanLetter,
     cleanAnalysis,
+    letterOptions,
     analyse,
     eligibility,
     audit,

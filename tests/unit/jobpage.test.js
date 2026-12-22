@@ -512,7 +512,8 @@ const API_CASES = [
     kind: 'oracle',
     page: 'https://jpmc.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/job/210765547',
     title: '2027 Internal Audit Analyst Program - Summer Intern Opportunity',
-    company: 'JPMC',
+    // (Oracle's tenants are codes as often as names: Goldman Sachs is "hdpc" there. The page itself names it.)
+    company: '',
     location: 'Jersey City, NJ, United States',
     id: '210765547',
     text: /^The Internal Audit summer analyst programme[\s\S]*JPMorganChase is one of the oldest/,
@@ -3217,7 +3218,7 @@ test('prose under a widget’s class name is still the page’s text; a real fil
   assert.ok(p && words(p.description) > 150);
   assert.match(p.description, /four six-month seats/);
   assert.doesNotMatch(p.description, /Filter by office|London\s+Paris/);
-  assert.equal(p.company, '');
+  assert.equal(p.company, 'Willkie');
 });
 
 /* ------------------------------------------------ how whole a description is */
@@ -3371,4 +3372,174 @@ test('posting: validThrough is kept from JSON-LD and microdata, and nothing is s
     'https://acme.example/jobs/2',
   );
   assert.equal(micro.closes, soon);
+});
+
+/* ------------------------------------------------ whose job it is */
+
+const PARAGRAPH =
+  '<p>You will work with the team on live deals, build the models they rest on and write up what you find for partners. We look for strong analytical skills, a good degree and clear writing.</p>'.repeat(
+    4,
+  );
+const named = (title, url, body = '', head = '') => {
+  const page = `<html><head><title>${title}</title>${head}</head><body>${body}</body></html>`;
+  return jp.applicationContext(parseHTML(page).document, url).company;
+};
+
+test('whose job: the employer from the tab, the board or the address, without what a site puts round it', () => {
+  // Each a live form of the trial, with the name its letter and its files' names were given beside it.
+  const cases = [
+    // "offers, offices and team"
+    [
+      'Fide Partners - Job offers, offices and team',
+      'https://fidepartners.factorial.com/job_posting/associate-consultant-intern-1234',
+      '<h1>Associate Consultant Intern (London Office)</h1><img class="logo" alt="Fide Partners logo">',
+      'Fide Partners',
+    ],
+    // "Coverage Banking: Energy (Houston) Yello Enterprise"
+    [
+      'SMBC | 2028 Summer Intern Program – Coverage Banking: Energy (Houston) Yello Enterprise',
+      'https://smbc.recsolu.com/external/requisitions/abc',
+      '<h1>2028 Summer Intern Program – Coverage Banking: Energy (Houston)</h1>',
+      'SMBC',
+    ],
+    // "Insight Partners - Internal Recruiting"
+    [
+      '2028 Diligence &amp; Growth Strategy Analyst @ Insight Partners - Internal Recruiting',
+      'https://jobs.ashbyhq.com/insight-partners/d95e4366-2551-4b20-8500-e2da56ab8124/application',
+      '<h1>2028 Diligence &amp; Growth Strategy Analyst</h1><img class="_navLogo_1" alt="Insight Partners - Internal Recruiting">',
+      'Insight Partners',
+    ],
+    // "Investment Analyst (Summer 2027 Start Date) Application", and "Summer 2028 Application" at CCK Strategies
+    [
+      'Advantage Capital Management - Investment Analyst (Summer 2027 Start Date) Application',
+      'https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4479180',
+      '<h2>Apply with resume</h2><h2 id="LayoutLogoName" style="display: none;">Advantage Capital Management</h2>',
+      'Advantage Capital Management',
+    ],
+    [
+      'CCK Internship Opportunities - Tax Intern - Summer 2028 Application',
+      'https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4530592',
+      '<h2>Apply with resume</h2><h2 id="LayoutLogoName" style="display: none;">CCK Internship Opportunities</h2>',
+      'CCK',
+    ],
+    // "Working at Cargill"
+    ['Search Jobs and Careers at Cargill | Working at Cargill', 'https://careers.cargill.com/en', '', 'Cargill'],
+    // "CT / NYC at Graham Capital Management, L.P", "Marshall Wace - Graduate & Associate roles"
+    [
+      'Job Application for 2027 Graham Capital Summer Internship – CT / NYC at Graham Capital Management, L.P.',
+      'https://job-boards.greenhouse.io/grahamcapitalmanagement/jobs/4721074005',
+      '<h1>2027 Graham Capital Summer Internship – CT / NYC</h1>',
+      'Graham Capital Management, L.P.',
+    ],
+    [
+      'Job Application for Quant Research - Quant Associate Programme - 2027 at Marshall Wace - Graduate &amp; Associate roles',
+      'https://job-boards.greenhouse.io/mw-tech-grad/jobs/8636830002',
+      '<h1>Quant Research - Quant Associate Programme - 2027</h1>',
+      'Marshall Wace',
+    ],
+    [
+      'Job Application for Software Engineering Internship - Summer 2027 at CTC Campus - External, Not Advertised',
+      'https://job-boards.greenhouse.io/ctccampusboard/jobs/4708230005',
+      '<h1>Software Engineering Internship - Summer 2027</h1>',
+      'CTC',
+    ],
+    // TestGorilla's own page: "poweredby", its logo's name
+    [
+      'TestGorilla',
+      'https://app.testgorilla.com/testtaker/welcome/dc461cdc',
+      '<header><img alt="poweredby"></header><h1>Bluesmith Information Systems</h1><h2>Technical Specialist at Bluesmith Information Systems</h2>',
+      'Bluesmith Information Systems',
+    ],
+    // A recruiter's site for one client, which two places on the page name
+    [
+      'Apply: International Portfolio Analytics - Markel',
+      'https://clientsites.sanctuarygraduates.co.uk/markel2027/role-applications/619822',
+      '<h2>International Portfolio Analytics</h2><p>A microsite operated by Sanctuary Graduates</p><img class="brand-logo" alt="Markel">',
+      'Markel',
+    ],
+    // The small print under a page whose tab says "Apply"
+    [
+      'Apply',
+      'https://careers.brevanhoward.com/gb/en/apply?jobSeqNo=BHABHAGBJR101594',
+      '<h2>2027 Summer Internship Program – Venture Capital, New York</h2><footer>© 2026 Brevan Howard. All rights reserved.</footer>',
+      'Brevan Howard',
+    ],
+  ];
+  for (const [title, url, body, firm] of cases) assert.equal(named(title, url, body), firm, title);
+  // The firm's own name over its form is not the job.
+  const doc = (title, body) =>
+    parseHTML(`<html><head><title>${title}</title></head><body>${body}</body></html>`).document;
+  const [, url, body] = cases[4];
+  assert.equal(jp.applicationContext(doc(cases[4][0], body), url).title, 'Tax Intern - Summer 2028');
+});
+
+test('whose job: an id, a test system, the board’s own maker or a phrase of the page’s is nobody', () => {
+  // METECS on JazzHR: the canonical address is a tenant's number, the logo JazzHR's own.
+  const id = '20200213143415_he7amntgwtkaj9s4';
+  const own = `<link rel="canonical" href="https://${id}.applytojob.com/apply/abc/Summer-Software-Internship">`;
+  const at = 'https://metecs.applytojob.com/apply/abc/Summer-Software-Internship';
+  const body = `<h1>Available Position (Company name withheld)</h1><div class="logo"><img alt="JazzHr"></div>${PARAGRAPH}`;
+  assert.equal(
+    named('Summer Software Internship - Career Page', at, `${body}<p>METECS is an engineering firm.</p>`, own),
+    'METECS',
+  );
+  assert.equal(named('Summer Software Internship - Career Page', `https://${id}.applytojob.com/apply/abc/x`, body), '');
+  // Hypersonica's board on Lever is "hypersonica-prod"; the letter was addressed to "Hypersonica Prod".
+  const lever = (slug) => `https://jobs.lever.co/${slug}/cbde47db-c60b-4339-a8f4-a8e4f30505ab`;
+  for (const slug of ['hypersonica-prod', 'hypersonica-uat', 'hypersonica_staging', 'hypersonica'])
+    assert.equal(named('Apply', lever(slug)), 'Hypersonica', slug);
+  // (The board is still asked for its job by its own name.)
+  assert.equal(jp.ats(lever('hypersonica-prod')).company, 'hypersonica-prod');
+  for (const no of [
+    'offers, offices and team',
+    id,
+    'Yello Enterprise',
+    'JazzHR',
+    'poweredby',
+    'Dayforce HCM',
+    'Internal Recruiting',
+    'Summer 2028 Application',
+    'Private Equity Analyst Application',
+    'Join Our Team',
+    'Investing in private assets across Europe',
+    'Company name withheld',
+    'Americas (External)',
+    'Global Careers',
+    'London',
+  ])
+    assert.equal(jp.cleanCompany(no), '', no);
+  // Real firms, some of whose names look like none of those.
+  for (const yes of [
+    'Bain & Company',
+    'Royal Bank of Canada',
+    'Banque de France',
+    'The Open University',
+    'Home Group',
+    'Engineer’s Gate',
+    'Science Applications International Corporation',
+    '3i',
+    'Point72',
+    'mthree',
+    'kos.ai',
+    'Laing O’Rourke',
+    'Sullivan & Cromwell LLP',
+    'Agentis Capital Advisors',
+    'Dedalus Labs, Inc.',
+  ])
+    assert.equal(jp.cleanCompany(yes), yes, yes);
+  // A place or a system's maker hires too, where the job's own data or its address says so.
+  assert.equal(jp.cleanCompany('Aberdeen', true), 'Aberdeen');
+  assert.equal(
+    named('Job Application for Software Engineer, Intern at Stripe', 'https://job-boards.greenhouse.io/stripe/jobs/1'),
+    'Stripe',
+  );
+});
+
+test('whose job: a name somebody wrote goes before one worked out from an address', () => {
+  const guess = { company: 'Mwtechgrad', companyGuessed: true };
+  assert.equal(jp.employerOf(guess, { company: 'Marshall Wace' }, null), 'Marshall Wace');
+  assert.equal(jp.employerOf(guess, { company: '' }, { company: 'Marshall Wace' }), 'Marshall Wace');
+  assert.equal(jp.employerOf(guess, { company: '' }, null), 'Mwtechgrad');
+  assert.equal(jp.employerOf({ company: 'Oliver Wyman' }, { company: 'Marsh McLennan' }, null), 'Oliver Wyman');
+  assert.equal(jp.employerOf(null, {}, null), '');
 });
