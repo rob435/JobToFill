@@ -1439,7 +1439,7 @@ test('degree classification is its own question; A-levels, UCAS points and a rol
   assert.equal(ask('Grade', 'select', ['1st', '2:1', '2:2', 'Pass']), 'edu.classification');
   assert.equal(ask('A-level grades'), 'edu.gpa', 'answered from a school entry, never the degree class');
   assert.equal(ask('Predicted A-level grades'), 'edu.gpa');
-  assert.equal(ask('UCAS points'), null);
+  assert.equal(ask('UCAS points'), 'edu.ucasPoints', 'added up from A-level grades');
   assert.equal(ask('GPA'), 'edu.gpa');
   assert.equal(ask('Overall Result (GPA)'), 'edu.gpa', 'Workday asks for the GPA');
   assert.equal(
@@ -1713,7 +1713,7 @@ test('live survey (Glasgow undergraduate): what each education and background qu
     ['Name of secondary school', 'edu.school'],
     ['What year did you graduate from high school?', 'edu.end:year'],
     ['Year of completion of A-levels', 'edu.end:year'],
-    ['UCAS points', null],
+    ['UCAS points', 'edu.ucasPoints'],
     // Workday's education dates.
     ['From (Actual)', 'gen.start'],
     ['To (Actual or Expected)', 'gen.end'],

@@ -392,6 +392,14 @@
     return opts.length > 0 && opts.length <= 3 && opts.every((o) => JTF.matcher.canonicalOf(o.text));
   }
 
+  /**
+   * Does a list take a yes or a no? By its options, or by its question while its menu hasn't been opened: Plural's "Are you
+   * expecting to receive, or have you already achieved, a 2.1 or above…?".
+   */
+  const asksYesNo = (desc, text) =>
+    hasYesNoOptions(desc) ||
+    (!(desc.options || []).length && /^(are|did|do|does|have|has|is|will|would|can) (you|your)\b/.test(text));
+
   // "1st Stage Video Interview Availability — Please select ALL dates/times for which you are available", "Which of
   // these slots work for you?", "Assessment centre dates", "Select your preferred interview slot(s)".
   const INTERVIEW_SLOTS =
@@ -436,6 +444,7 @@
     countryVal,
     dateVal,
     detailsIfYes,
+    asksYesNo,
     hasYesNoOptions,
     linkVal,
     listVal,

@@ -1154,9 +1154,16 @@
     // Charles River's "Bachelor's Degree Class (expected or achieved)" over a list of grades wants the class.
     R(
       'edu.completed',
-      /^(have|did) you (already |now )?graduated?\b|\b(have|has) you (already |now )?(completed|finished|graduated from) (your |all your )(\w+ )?(studies|degree|course|university|education|programme|program)\b|\bconfirm (that )?you have (already )?(completed|finished|graduated)\b|\b(degree|qualification|studies|course)\b.{0,20}\b(completed|complete|achieved|awarded|finished) or (still )?(predicted|expected|ongoing|in progress|pending)\b|^(is|are|was|were) (your|the|this|that)\b.{0,40}\b(grades?|results?|class(ification)?|degree|qualification)\b.{0,20}\b(expected|predicted|anticipated|pending) or (obtained|achieved|actual|awarded|final|confirmed|completed)\b/,
-      // Armstrong Watson's "Do you possess either a 2:1 degree or above (achieved or predicted)…?" asks for a class.
-      { kinds: CHOICE, not: /\bor (above|higher|better)\b/ },
+      /^(have|did) you (already |now )?graduated?\b|\b(have|has) you (already |now )?(completed|finished|graduated from) (your |all your )(\w+ )?(studies|degree|course|university|education|programme|program)\b|\bconfirm (that )?you have (already )?(completed|finished|graduated)\b|\b(degree|qualification|studies|course)\b.{0,20}\b(completed|complete|achieved|awarded|finished) or (still )?(predicted|expected|ongoing|in progress|pending)\b|^(is|are|was|were) (your|the|this|that)\b.{0,40}\b(grades?|results?|class(ification)?|degree|qualification)\b.{0,20}\b((expected|predicted|anticipated|pending) or (obtained|achieved|actual|awarded|final|confirmed|completed)|(obtained|achieved|actual|awarded|final|confirmed) or (expected|predicted|anticipated|pending))\b/,
+      // SmartestEnergy's "Is your Degree Grade actual or predicted?", never "Degree classification (achieved or
+      // predicted)" over a list of classes. Armstrong Watson's "Do you possess either a 2:1 degree or above (achieved or predicted)…?" asks for a class.
+      {
+        kinds: CHOICE,
+        not: /\bor (above|higher|better)\b/,
+        test: (desc, text) =>
+          !/\bclassification\b/.test(text) ||
+          (desc.options || []).some((o) => /^(achieved|obtained|actual|awarded|predicted|expected)/i.test(o.text)),
+      },
     ),
     // D. E. Shaw's "Degree Status * ? Please indicate whether degree completed or in progress." [Graduated | Incomplete |
     // Now Attending/Enrolled | On Hold]. A list of years ("Final Year") is edu.year's.
@@ -1271,9 +1278,9 @@
       /\bcategor(y|ies)\b.*\b(degree|course|studies|subject)\b|fields? of study|\bmajors?\b|\bdisciplines?\b|concentration|area of study|speciali[sz]ation|course of study|program(me)? of study|\b(degree|course|academic|main|study|school|university|college|a ?level|gcse|higher|undergrad\w*|post ?grad\w*) subjects?\b|\bsubjects? (area|studied|of study|taken)\b|\b(what|which) (\w+ )?subjects? (are you|you are|you re|do you|will you be) (currently )?(study|studying|reading|read|taking|take)\b|study (field|area)|^(your |main |academic )?field$|\bfield (studied|of expertise)\b|course name|\b(your|which|what) (academic )?faculty\b(?! (members?|staff|advis\w*|supervisors?|sponsors?|contacts?|referees?))|^faculty$/,
       {
         // "Undergraduate subject grade" (Lloyds) asks for the grade, D. E. Shaw's "GPA/Grade (Major) Achieved" for the
-        // GPA, and Curtins' "Which engineering discipline are you most interested in…" for what you would like to do.
+        // GPA, Acturis's "Degree subject studied and grade achieved/predicted" for both, and Curtins' "Which engineering discipline are you most interested in…" for what you would like to do.
         // "Field of Study (Max 2) … Please indicate Major/Minor or Thesis topic, if applicable." is the field.
-        not: /(?<!\bmajor )minor|\bgpa\b|\b(most )?interested in\b|\b(preferred|desired) (department or )?discipline\b|\b(secondary|second|additional|double|joint|other) (major|field|subject|discipline)|\bdid\b|field (sales|service|work|engineer|marketing|operations)|form ?field|field ?(set|label|wrapper|group|container|row|section|input)|\bsubjects? to\b|export control|\b(subject|course|degree|major|discipline) (grades?|results?|marks?|classification|outcome)\b/,
+        not: /\bsubjects?\b.{0,20}\b(and|with)\b.{0,20}\b(grades?|results?|marks?)\b|(?<!\bmajor )minor|\bgpa\b|\b(most )?interested in\b|\b(preferred|desired) (department or )?discipline\b|\b(secondary|second|additional|double|joint|other) (major|field|subject|discipline)|\bdid\b|field (sales|service|work|engineer|marketing|operations)|form ?field|field ?(set|label|wrapper|group|container|row|section|input)|\bsubjects? to\b|export control|\b(subject|course|degree|major|discipline) (grades?|results?|marks?|classification|outcome)\b/,
       },
     ),
     // Bare "Subject" / "Subjects": only in education context (section/heading/options) so contact-form "Subject" never
@@ -1296,14 +1303,34 @@
     R(
       'edu.classAtLeast',
       /\b2 (1|i|2|ii)\b|\b(upper|lower) second\b|\bfirst class\b|\b(predicted|achieve|achieved|expect) (a )?(first|1st)\b(?! (year|degree|time))|\bwith (first class )?honou?rs\b/,
-      { kinds: CHOICE, test: (desc, text) => hasYesNoOptions(desc) && !qualsOf(text).length },
+      { kinds: CHOICE, test: (desc, text) => !qualsOf(text).length && P.asksYesNo(desc, text) },
     ),
     // Isio's "…achieved an Maths A-Level grade B or higher… Please confirm if you have obtained this.", "Do you have
-    // AAB or above at A-level?" [Yes / No]: a bar on your school grades.
+    // AAB or above at A-level?", Menzies' "Have you achieved at least 5 GCSEs, grades 9-4 (A*-C)?" [Yes / No]: a bar on
+    // your school results. PKF's "Please provide GCSE results or predicted" [5 x 5s and above | …] is a list of them.
     R(
-      'edu.classAtLeast',
-      /\b(grades? )?[a-e]( ?[a-e]){0,4} or (higher|above|better)\b|\b(at least|minimum( of)?) (an? |grades? )?[a-e]( ?[a-e]){0,4}\b(?! ?levels?\b)/,
-      { kinds: CHOICE, test: (desc, text) => hasYesNoOptions(desc) && qualsOf(text).length > 0 },
+      'edu.resultsMet',
+      /\b(\d{1,2}|two|three|four|five|six|seven) (good |full )?(i?gcses?|national 5s?|a levels?|(advanced )?highers)\b|\bucas\b.*\bpoints?\b|\bpoints?\b.*\bucas\b|\bgrades? ([a-e]|[1-9])\b|\b[a-e]( ?[a-e]){0,4} or (higher|above|better)\b|\b(at least|minimum( of)?) (an? |grades? )?[a-e]( ?[a-e]){0,4}\b(?! ?levels?\b)/,
+      {
+        kinds: CHOICE,
+        test: (desc, text) => (qualsOf(text).length > 0 || /\bucas\b/.test(text)) && P.asksYesNo(desc, text),
+      },
+    ),
+    R('edu.resultsMet', /\b(gcses?|national 5s?|a levels?|highers)\b/, {
+      kinds: CHOICE,
+      test: (desc) => (desc.options || []).some((o) => /^\d{1,2} ?x ?[1-9a-g]/i.test(o.text)),
+    }),
+    R('edu.ucasPoints', /\bucas (tariff )?(points?|score|tariff)\b/, {
+      kinds: TEXTISH.concat(['number'], CHOICE),
+      test: (desc, text) => !P.asksYesNo(desc, text),
+    }),
+    // Menzies' "Please list subjects and grades" under its GCSE and A-level questions.
+    R(
+      'edu.resultsList',
+      /^(please )?(list|provide|give|state|enter) (your |the |all )?subjects (and|with) (grades|results)$/,
+      {
+        kinds: LONG_TEXT,
+      },
     ),
     // "GPA Scale", "Please specify the grading scale used by your current school", "the maximum possible score/GPA".
     R(

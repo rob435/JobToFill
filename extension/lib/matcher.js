@@ -1037,6 +1037,9 @@
     'edu.enrolled',
     'edu.studyStatus',
     'edu.awardsAtGraduation',
+    'edu.resultsMet',
+    'edu.resultsList',
+    'edu.ucasPoints',
   ]);
 
   function groupOf(type) {
@@ -1948,7 +1951,9 @@
         continue;
       }
       const st = state[g];
-      const key = r.type + ':' + (r.part || '');
+      // D. E. Shaw's "GPA/Grade (Major) Achieved" and "(Cumulative) Achieved" are two grades of one degree.
+      const gpaOf = /^edu\.gpa/.test(r.type) && norm(questionText(descs[i])).match(/\b(major|cumulative)\b/);
+      const key = r.type + ':' + (r.part || '') + (gpaOf ? ':' + gpaOf[1] : '');
       // "When is your expected year of graduation? [2023 … 2032]" then a box asking the same thing: the box is for an
       // answer the list didn't have, never the next entry. Capgemini's "Please state your exact degree title" after its
       // list of degrees asks for more than the list did, of the same degree.

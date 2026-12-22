@@ -226,3 +226,101 @@ test('Trackr’s forms: what the profile says decides those answers', () => {
   p.job.countries = '';
   assert.notEqual(answer('Visa / Permit details', 'textarea', null, {}, p), 'N/A');
 });
+
+const ALEVELS = 'Mathematics A*, Further Mathematics A*, Economics A';
+const GCSES =
+  'Mathematics 9, English Language 7, English Literature 6, Physics 8, Chemistry 8, Biology 7, History 6, French 6, Computer Science 9';
+
+test('Trackr’s forms: school results come from your A-levels and GCSEs, never from your degree class', () => {
+  check([
+    ['Have you achieved at least 5 GCSEs, grades 9-4 (A*-C)?', 'radio', YN, 'Yes'], // Menzies
+    [
+      'Have you achieved or predicted to achieve at least 2 A-Levels (A*-C) and one other A-Level or equivalent?',
+      'radio',
+      YN,
+      'Yes',
+    ],
+    [
+      'Do you hold a minimum of 7 GCSEs or 6 National 5s at Grade 5 (C) or above including Maths, English, and at least one Science?',
+      'radio',
+      YN,
+      'Yes',
+    ], // Armstrong Watson
+    [
+      'Do you hold a minimum of 96 UCAS points obtained at A Level or equivalent Level 3 qualifications across a maximum of three subjects, or from Scottish Highers / Advanced Highers across a maximum of five subjects?',
+      'radio',
+      YN,
+      'Yes',
+    ],
+    ['Have you achieved a grade A at Maths A-Level (or Further Maths or Statistics)', 'radio', YN, 'Yes'], // Acturis
+    ['Do you have GCSE Maths and English at grade C/4 or above?', 'radio', YN, 'Yes'],
+    ['What A-levels did you study? Please confirm both subjects and grades', 'textarea', null, ALEVELS],
+    ['Please provide your GCSE subjects and results', 'textarea', null, GCSES],
+    ['Please list subjects and grades', 'textarea', null, `A-levels: ${ALEVELS}\nGCSEs: ${GCSES}`], // Menzies
+    [
+      'Please provide GCSE results or predicted',
+      'radio',
+      ['5 x 5s and above', '5 x 6s and above', '5 x 7s and above', '5 x 8s and above', '5 x 9s and above'],
+      '5 x 7s and above',
+    ], // PKF Smith Cooper
+    ['UCAS points', 'text', null, '160'],
+    ['How many UCAS points do you have?', 'select', ['Below 96', '96-111', '112-127', '128+'], '128+'],
+    // The degree's class, from its own menu before it is opened too.
+    [
+      'Are you expecting to receive, or have you already achieved, a 2.1 or above (or equivalent grade) during your undergraduate studies?',
+      'combobox',
+      null,
+      'Yes',
+    ], // Plural
+    [
+      'Have you obtained or are you on track to obtain a minimum of a 2:2 degree (or equivalent qualification)?',
+      'combobox',
+      null,
+      'Yes',
+    ],
+    ['Is your Degree Grade actual or predicted?', 'radio', ['Actual', 'Predicted'], 'Predicted'], // SmartestEnergy
+    ['Degree classification (achieved or predicted)', 'select', ['First', '2:1', '2:2'], '2:1'],
+  ]);
+});
+
+test('Trackr’s forms: school results your profile doesn’t settle are the AI’s or yours, never guessed', () => {
+  const [five, seven, points] = [
+    'Have you achieved at least 5 GCSEs, grades 9-4 (A*-C)?',
+    'Do you hold a minimum of 7 GCSEs or 6 National 5s at Grade 5 (C) or above including Maths, English, and at least one Science?',
+    'Do you hold a minimum of 96 UCAS points obtained at A Level or equivalent Level 3 qualifications across a maximum of three subjects?',
+  ];
+  const p = student();
+  const gcses = p.education.pop();
+  assert.equal(answer(five, 'radio', YN, {}, p), 'AI', 'no GCSEs in the profile');
+  assert.equal(answer('Please list subjects and grades', 'textarea', null, {}, p), `A-levels: ${ALEVELS}`);
+  const results = (field, gpa = '') => {
+    p.education[2] = { ...gcses, field, gpa };
+  };
+  results('Mathematics (6), English Language (5), Combined Science (4)');
+  assert.equal(answer(five, 'radio', YN, {}, p), 'AI', 'the profile may not list them all');
+  results('', '9 GCSEs at grades 9–6');
+  assert.equal(answer(five, 'radio', YN, {}, p), 'Yes');
+  assert.equal(answer(seven, 'radio', YN, {}, p), 'AI', 'which subjects they are in is not said');
+  results('Maths C, English C, Science B, History C, Art A, French C, Music B, Spanish C');
+  assert.equal(answer(five, 'radio', YN, {}, p), 'Yes', 'letters against the letters the question gives');
+  results('Maths 5, English 4, Science 6, History 5, Art 7, French 5, Music 6, Spanish 5');
+  assert.equal(answer(seven, 'radio', YN, {}, p), 'AI', 'English is below the bar');
+  // A grade in a subject you state is a plain yes or no; one you don't take is not.
+  const maths = (g) => (p.education[1].gpa = g);
+  maths('B, B, A');
+  assert.equal(
+    answer('Have you achieved a grade A at Maths A-Level (or Further Maths or Statistics)', 'radio', YN, {}, p),
+    'No',
+  );
+  assert.equal(answer('Have you achieved a grade A at Physics A-Level?', 'radio', YN, {}, p), 'AI');
+  maths('D, E, E');
+  assert.equal(answer(points, 'radio', YN, {}, p), 'AI', '56 points from A-levels: there may be others');
+  // "Have you achieved" is not about grades you are still waiting for.
+  maths('A, A, A');
+  p.education[1].endDate = '2027-06';
+  assert.equal(answer('Have you achieved a grade A at Maths A-Level?', 'radio', YN, {}, p), 'AI');
+  assert.equal(
+    answer('Have you achieved, or are you predicted, a grade A at Maths A-Level?', 'radio', YN, {}, p),
+    'Yes',
+  );
+});
