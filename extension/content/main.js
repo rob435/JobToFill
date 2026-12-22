@@ -13,7 +13,9 @@
   // history: what fills and the AI's answers changed since the last Undo, each field once (see remember);
   // pending: the questions left empty for the AI, by an id never given to another (see pendingQuestions), and
   // `asked` how many ids were handed out; hold: keeps the background awake.
-  // aiFilled: field -> the answer the AI put there (remembered with the application, so not "learnt" again).
+  // aiFilled: field -> the answer the AI put there (remembered with the application, so not "learnt" again);
+  // written: text box -> { key, said }, the AI's written answer there by its question's key, and its words as they are
+  // remembered (see toldEdit).
   // attached: upload -> the file names a fill put there, by type (a new letter takes the place of the one before).
   // outcomes: field -> what the rules' turn left it as, { state (decide.OUTCOMES), type, label }: every later stage
   // reads this rather than working out again from the page what happened (fillPage's mark, pendingQuestions);
@@ -31,6 +33,7 @@
     asked: 0,
     hold: null,
     aiFilled: new WeakMap(),
+    written: new WeakMap(),
     attached: new WeakMap(),
     outcomes: new WeakMap(),
     looked: new WeakMap(),
@@ -963,6 +966,7 @@
       const prevAi = state.aiFilled.get(el);
       if (!val || val === prevFilled || val === prevAi) state.userEdits.delete(el);
       else state.userEdits.set(el, { at: Date.now() });
+      if (e.isTrusted) toldEdit(el, val);
     };
     const cleanup = () => {
       document.removeEventListener('change', record, true);
@@ -974,6 +978,21 @@
     document.addEventListener('blur', record, true);
     window.addEventListener('pagehide', cleanup);
     state.editsStop = cleanup;
+  }
+
+  /** Text without its spacing, which a box may tidy by itself. */
+  const sameWords = (text) =>
+    String(text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  /** The person changed a written answer of the AI's: it is remembered as they left it, not as the AI wrote it. */
+  function toldEdit(el, value) {
+    const answer = state.written.get(el);
+    // Emptied, or only spaced differently, it says nothing new.
+    if (!answer || !value || value.length > 20000 || sameWords(value) === answer.said) return;
+    answer.said = sameWords(value);
+    send({ type: 'jtf:answer-edited', key: answer.key, value });
   }
 
   /** Number of live, non-sensitive manual post-fill edits detected on this page (zero storage writes). */
@@ -2655,6 +2674,7 @@
    */
   async function applyAnswers(list, payload) {
     const history = [];
+    attachEditTracker();
     state.filling = true;
     try {
       return await putAnswers(list, payload, history);
@@ -2715,6 +2735,7 @@
         if (res.status === 'filled') {
           filled++;
           state.aiFilled.set(field.el, JTF.fill.currentValue(field));
+          if (a.kind === 'essay' && a.key) state.written.set(field.el, { key: a.key, said: sameWords(field.el.value) });
           state.userEdits.delete(field.el);
           keepIn([keepsake(field, v, null, { ai: true })]);
           if (a.said != null && (a.pageError || a.overwrite || a.said))
@@ -2740,28 +2761,32 @@
 
   /**
    * Keep the extension's background awake while the AI writes (an open port does that in every browser):
-   * until release() or `ms` pass.
+   * until release() or `ms` pass. Asked again, it lasts until the later of the two.
    */
   function hold(ms) {
-    if (state.hold) return true;
+    const until = Date.now() + (ms || 180000);
+    if (state.hold) {
+      state.hold.until = Math.max(state.hold.until, until);
+      return true;
+    }
     let port;
     try {
       port = JTF.api.runtime.connect({ name: 'jtf-hold' });
     } catch (err) {
       return false;
     }
+    const held = { until, stop };
     const ping = setInterval(() => {
+      if (Date.now() > held.until) return stop();
       try {
         port.postMessage({ at: Date.now() });
       } catch (err) {
         stop();
       }
     }, 10000);
-    const cap = setTimeout(() => stop(), ms || 180000);
     function stop() {
       clearInterval(ping);
-      clearTimeout(cap);
-      if (state.hold === stop) state.hold = null;
+      if (state.hold === held) state.hold = null;
       try {
         port.disconnect();
       } catch (err) {
@@ -2769,7 +2794,7 @@
       }
     }
     port.onDisconnect.addListener(stop);
-    state.hold = stop;
+    state.hold = held;
     return true;
   }
 
@@ -3913,7 +3938,7 @@
     sweep: serial(sweep),
     hold,
     release() {
-      if (state.hold) state.hold();
+      if (state.hold) state.hold.stop();
       return true;
     },
     learn: serial(learn),
@@ -3963,6 +3988,7 @@
         state.leftBy = new WeakMap();
         state.aiFilled = new WeakMap();
         state.yours = new WeakMap();
+        state.written = new WeakMap();
         answered = new WeakMap();
         state.undoneAt = Date.now();
         state.userEdits.clear();

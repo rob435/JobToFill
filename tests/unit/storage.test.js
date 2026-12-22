@@ -517,6 +517,16 @@ test('store: each AI provider keeps its own key and model; another key stands in
   assert.equal((await store.aiConfig()).fallback.model, 'claude-haiku-5-5', 'switching provider keeps it');
   await store.saveAiSettings({ fast: false });
   assert.equal('fast' in (await store.aiConfig()), false);
+
+  // The workspace an Anthropic key is used in goes with Claude, chosen or standing in, and with no other provider.
+  assert.equal('workspace' in (await store.aiConfig()).fallback, false, 'none unless it was given');
+  await store.saveAiSettings({ workspace: 'wrkspc_01Ab' });
+  config = await store.aiConfig();
+  assert.deepEqual(['workspace' in config, config.fallback.workspace], [false, 'wrkspc_01Ab']);
+  await store.saveDiscoverAi({ provider: 'anthropic' });
+  assert.equal((await store.discoverAiConfig()).workspace, 'wrkspc_01Ab', 'on Discover too');
+  await store.saveAiSettings({ provider: 'anthropic' });
+  assert.equal((await store.aiConfig()).workspace, 'wrkspc_01Ab');
 });
 
 test('store: a chosen letter follows its application across pages, not to other jobs', async () => {
@@ -630,6 +640,43 @@ test('AI answers are kept per application: never reused for another job in the s
   assert.deepEqual(
     (await store.answerBank('p')).map((b) => b.company),
     ['Figma', 'Figma'],
+  );
+});
+
+test('an AI answer the person changes in the form is remembered as theirs, and as the AI’s again when they put it back', async () => {
+  const { store } = load();
+  await chrome.storage.local.clear();
+  const url = 'https://job-boards.greenhouse.io/figma/jobs/5555501';
+  const draft = 'I built a tool that 200 people use, and won a prize for it.';
+  const evidence = [{ quote: 'a tool', from: 'material' }];
+  await store.saveAnswers({
+    profileId: 'p',
+    url,
+    tabId: 7,
+    company: 'Figma',
+    items: [
+      { key: 'proj#', question: 'Describe a project', kind: 'essay', value: draft, evidence, warnings: ['short'] },
+      { key: 'how#', question: 'How did you hear?', kind: 'choice', value: 'LinkedIn' },
+    ],
+  });
+  const bank = async () => (await store.answerBank('p')).map((b) => [b.answer, b.own]);
+  assert.deepEqual(await bank(), [[draft, false]], 'the AI’s draft');
+  const where = { profileId: 'p', tabId: 7, url };
+  const edit = (value, key = 'proj#') => store.editAnswer(where, { key, value });
+
+  const mine = 'I built a tool that 200 people use.';
+  assert.equal(await edit(mine), true);
+  assert.deepEqual(await bank(), [[mine, true]], 'without the claim they took out');
+  const [item] = await store.answersFor(where);
+  assert.deepEqual([item.value, item.draft, item.evidence, item.warnings], [mine, draft, undefined, []]);
+
+  assert.equal(await edit(draft.replace(', and', ',\n and')), true);
+  assert.equal((await bank())[0][1], false, 'put back as the AI wrote it');
+  assert.equal(await edit('Indeed', 'how#'), false, 'a choice is a choice');
+  assert.equal(await edit('x', 'gone#'), false);
+  assert.equal(
+    await store.editAnswer({ ...where, url: url.replace('5555501', '7777702') }, { key: 'proj#', value: 'x' }),
+    false,
   );
 });
 

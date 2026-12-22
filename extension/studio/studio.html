@@ -40,8 +40,10 @@
             <label class="field wide"
               ><span>API key</span>
               <input id="setup-key" type="password" autocomplete="off" spellcheck="false" />
+              <small id="setup-key-note" class="error" role="alert"></small>
               <small>Get one at <a id="setup-key-link" href="#" target="_blank" rel="noopener"></a></small>
             </label>
+            <label class="field wide" id="setup-workspace-field" hidden></label>
           </div>
           <div class="row">
             <button id="setup-save" class="primary" type="button">Save and continue</button>
@@ -80,6 +82,7 @@
             <button id="job-history" class="small" type="button" hidden>Also search my browsing history</button>
             <button id="job-web" class="small" type="button" hidden>Search the web for it</button>
           </div>
+          <p id="job-web-error" class="error small" role="alert" hidden></p>
           <div id="job-manual" class="stack" hidden>
             <label class="field"
               ><span>The job’s web address, or the whole job description</span>
@@ -118,6 +121,14 @@
           </label>
           <label class="field"><span>Sign-off</span><input id="closing" type="text" /></label>
           <ul id="checks" class="checks"></ul>
+          <details id="why" class="why" hidden>
+            <summary></summary>
+            <p class="muted">
+              The words each paragraph was written from. JobToFill looked every one up in your material and the job’s description. The rest
+              is still yours to check.
+            </p>
+            <div id="why-body"></div>
+          </details>
           <div class="ask">
             <input id="instructions" type="text" aria-label="Changes to ask for" placeholder="Ask for changes, e.g. “shorter”" />
             <button id="rewrite" type="button">Rewrite</button>
@@ -149,13 +160,17 @@
           <div id="cv-result" hidden>
             <p id="cv-keywords" class="small"></p>
             <ul id="cv-checks" class="checks"></ul>
+            <details id="cv-needs" class="why" open hidden>
+              <summary></summary>
+              <div id="cv-needs-body"></div>
+            </details>
+            <details class="why">
+              <summary id="cv-changes-title">What changed</summary>
+              <div id="cv-changes"></div>
+            </details>
             <details id="cv-review">
               <summary>Page and wording check</summary>
               <div id="cv-review-body"></div>
-            </details>
-            <details>
-              <summary>What changed</summary>
-              <ul id="cv-changes"></ul>
             </details>
           </div>
         </section>
