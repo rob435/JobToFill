@@ -109,9 +109,9 @@
 
   // A paragraph's sentences: "…of any individual. We recognise that… If you are invited for an interview, are…".
   // A long label cut short ("…confirm that they are… Are you at least 18 years of age?") ends a sentence where it was cut.
-  // "(e.g. Masters, PhD)" ends none; optional "*" after "?" (Shopify's "Which Shopify Port…? * Please note…") still splits.
-  const SENTENCE_END =
-    /(?<=[.?!…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)(?:\s*\*+)?\s+(?=["'“(]?[A-Z0-9])/;
+  // "(e.g. Masters, PhD)" and "D.A. Davidson" end none (util.ENDS_ONE); optional "*" after "?" (Shopify's "Which Shopify
+  // Port…? * Please note…") still splits.
+  const SENTENCE_END = new RegExp(`(?<=[.?!…])${U.ENDS_ONE}(?:\\s*\\*+)?\\s+(?=["'“(]?[A-Z0-9])`);
   // A radio group's question too: Accenture's "…we have to confirm that they are legally entitled to work. Are you at
   // least 18 years of age?" over its Yes and No asks your age.
   const FOCUS_KEYS = new Set(['label', 'question', 'aria', 'nearby', 'group']);

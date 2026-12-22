@@ -12,6 +12,14 @@ require('../../extension/content/dom.js');
 /** Every field of a page: { q, help, kind, options, desc }. A class "held" stands for a style sheet's display: none. */
 function read(html, host = 'example.com') {
   const win = parseHTML(`<!doctype html><html lang="en"><body>${html}</body></html>`);
+  // (linkedom makes a text of its own of every &lt;, and has no option.text.)
+  win.document.body.normalize();
+  if (!('text' in win.HTMLOptionElement.prototype))
+    Object.defineProperty(win.HTMLOptionElement.prototype, 'text', {
+      get() {
+        return this.textContent.trim();
+      },
+    });
   if (!globalThis.NodeFilter)
     globalThis.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 };
   if (!globalThis.CSS) globalThis.CSS = { escape: (s) => String(s).replace(/([^\w-])/g, '\\$1') };
@@ -516,6 +524,232 @@ test('A list keeps its star with a second one for small screens beside it (Oxfor
     aria-haspopup="true" aria-autocomplete="list" aria-describedby="react-select-2-placeholder"></div></div></div></div>
     <select class="hide-at-sm-block held"><option>Select...</option><option>France</option></select></div>
     <div><label for="city">City</label><input id="city"></div></form>`;
-  assert.equal(read(country(' external-form__label--required'))[0].desc.required, true);
-  assert.equal(read(country(''))[0].desc.required, false);
+  // On the real pages (Dains, Mountain Warehouse, Menzies) each section is a fieldset with a legend of its own.
+  const section = (html) => html.replace('<form>', '<form><fieldset><legend>1. Personal Information</legend>');
+  for (const page of [(html) => html, section]) {
+    assert.equal(read(page(country(' external-form__label--required')))[0].desc.required, true);
+    assert.equal(read(page(country('')))[0].desc.required, false);
+  }
+});
+
+test('An upload goes by what it is for, never its tile’s own words, tags or ways to apply', () => {
+  // Workable (Holiday Extras): the button is one of the upload's labels, and says another thing once the file is in.
+  const workable = (
+    says,
+  ) => `<form><div><span><strong>*</strong></span><span><span id="r_label"><strong>Resume</strong></span>
+    </span><div data-role="dropzone"><div><label tabindex="0" role="button" for="input_files_r" id="description_r"
+    aria-describedby="r_label">${says}</label> <span>or drag and drop here</span></div><input data-ui="resume"
+    id="input_files_r" type="file" aria-labelledby="r_label description_r" required></div></div></form>`;
+  for (const says of ['Choose file', 'Replace file']) assert.deepEqual(questions(workable(says)), ['Resume'], says);
+  // FilePond on Fillout (Volcore): the question's markup written out as words, then the drop zone's.
+  const asks = 'Please upload your CV / resume, and any other files (max 4) you wish to support your application.';
+  const note = 'Note that we may require further verification of anything you submit as part of your application';
+  const pond = (
+    html,
+  ) => `<input class="filepond--browser" type="file" id="p1" aria-labelledby="p1-drop" multiple><div><label
+    for="p1" id="p1-drop" aria-hidden="true"><div><div class="sr-only">${html}</div><div>Drag &amp; drop a file or <span
+    class="sr-only">press <kbd>Enter</kbd> to</span><span>browse</span></div></div></label></div>`;
+  const written = `&lt;p&gt;${asks}&lt;/p&gt;&lt;p&gt;&lt;br&gt;&lt;/p&gt;&lt;p&gt;${note}&lt;/p&gt;`;
+  assert.deepEqual(questions(pond(written)), [`${asks} ${note}`]);
+  // (A question on HTML keeps its tag.)
+  assert.deepEqual(questions('<label for="q">What does &lt;div&gt; do?</label><input id="q">'), [
+    'What does <div> do?',
+  ]);
+  // MUI (Arctic Lake): the file it took and "Ready", under a label tied to nothing and the section's heading.
+  const arctic = (
+    tile,
+  ) => `<form><div><h3>Documents</h3><label>Upload CV (PDF) <span>*</span></label><div class="css-o4vy2o">
+    <div>${tile}</div><input id="cv-upload" accept=".pdf" type="file"></div></div></form>`;
+  const took = '<div><p>alex_morgan_cv_arctic_lake.pdf</p><p>Ready</p></div>';
+  for (const tile of ['<p>Click to upload or drag and drop</p>', took])
+    assert.deepEqual(questions(arctic(tile)), ['Upload CV'], tile);
+  // Breezy (VetsEZ, Voltility): three ways to apply in a row, one of which is this upload.
+  const way = (words, star = '') =>
+    `<li class="apply-button"><a class="button" href="#"><span>${words}</span>${star}</a></li>`;
+  assert.deepEqual(
+    questions(`<form><div class="apply-container"><ul class="apply-buttons">${way('Upload Resume', '<span>*</span>')}
+      ${way('Use My Indeed Resume')}${way('Apply Using LinkedIn')}</ul></div><div class="section-header"><div
+      class="file-input-container"><input id="main-attachment" name="cResume" type="file" required></div></div></form>`),
+    ['Upload Resume'],
+  );
+  // Squarepoint: a label over each tile, which is one too (with a `for`, as linkedom ties no other). The star over the two
+  // of them is the CV's.
+  const zone = (
+    id,
+    label,
+    star,
+    says,
+  ) => `<div class="group"><label id="${id}-label" for="${id}">${label}${star}</label><label
+    for="${id}" class="zone"><input id="${id}" type="file" class="sr-only" name="${id}"><span>Choose a file<span aria-hidden="true"> or
+    drag and drop</span></span>${says}</label></div>`;
+  const held = '<span><span>alex_morgan_cover_letter_squarepoint.pdf</span><span>(48.9 KB)</span></span>';
+  for (const says of ['<span>PDF, DOC or DOCX, up to 10MB in total</span>', held]) {
+    const [cv, letter] =
+      read(`<div role="group" aria-labelledby="g"><h3><button type="button"><span id="g">Resume / CV<span
+      aria-hidden="true">*</span></span></button></h3>${zone('resume', 'Resume', '<span aria-hidden="true">*</span>', says)}
+      ${zone('cover_letter', 'Cover Letter', '', says)}</div>`);
+    assert.deepEqual([cv.q, cv.desc.required], ['Resume / CV', true]);
+    assert.deepEqual([letter.q, letter.desc.required], ['Cover Letter', false]);
+  }
+  // What is part of a sentence stays.
+  const label = (words) => questions(`<label for="f">${words}</label><input type="file" id="f">`)[0];
+  for (const words of ['Please Attach Your File Here', 'Upload Your Supporting Documents', 'Cover Letter Upload'])
+    assert.equal(label(words), words);
+  assert.equal(label('Curriculum vitae * Upload file (max. 20MB)'), 'Curriculum vitae');
+  assert.equal(label('Resume/CV - Remove file Replace file'), 'Resume/CV');
+  // …and what would be left with a number, or no name at all.
+  for (const words of [
+    '1. Upload Documents',
+    'Step 3 Upload Documents',
+    'Optional Upload File',
+    'Other Upload Documents',
+  ])
+    assert.equal(label(words), words);
+});
+
+test('A second label is the name only when it is one, and a tile’s own words stay where nothing else says it', () => {
+  const box = (labels) => read(`<div>${labels}<input id="p"></div>`).slice(-1)[0].q;
+  // The code beside a phone number, a "None" beside an employer: the label round them is still the box's.
+  const code = '<label for="p">Phone number <select><option>+44</option><option>+1</option></select></label>';
+  assert.match(box(`${code}<label class="error" for="p">This field is required.</label>`), /^Phone number/);
+  assert.match(
+    box(
+      '<label for="p">Current employer <input type="checkbox" name="n"></label><label for="p">Max 100 characters</label>',
+    ),
+    /^Current employer/,
+  );
+  // Its choices are dropped only for a question of the box's own.
+  const heard = (own) =>
+    box(`<label for="p">How did you hear about us? <input type="radio" name="r" value="a"> Fair <input type="radio"
+      name="r" value="b"> Other</label><label for="p">${own}</label>`);
+  assert.equal(heard('Please specify'), 'Please specify');
+  assert.match(heard('(optional)'), /^How did you hear about us\?/);
+  // An upload: the heading over a label that names no document, and a tile that names what the words over it don't.
+  const over = (html) => read(`<form><div>${html}</div></form>`)[0].q;
+  assert.equal(
+    over(
+      '<h3>Cover letter</h3><label>Tell us why you want to join us</label><div><p>Drop a file</p><input type="file"></div>',
+    ),
+    'Cover letter Tell us why you want to join us',
+  );
+  assert.equal(
+    over(
+      '<label for="f">Files must be in English</label><label for="f">Passport scan <input id="f" type="file"></label>',
+    ),
+    'Files must be in English Passport scan',
+  );
+  // In German and French too: the CV goes in the box under "Lebenslauf", not under "Cliquez pour télécharger".
+  const both =
+    read(`<form><fieldset><legend>Dokumente *</legend><div><h4>Lebenslauf</h4><div><button type="button">Datei
+    hochladen</button><input type="file"></div></div><div><h4>Zeugnisse</h4><div><button type="button">Datei hochladen</button>
+    <input type="file"></div></div></fieldset></form>`);
+  assert.deepEqual(
+    both.map((f) => f.q),
+    ['Lebenslauf', 'Zeugnisse'],
+  );
+  const french = over('<label>CV (PDF) *</label><div><p>Cliquez pour télécharger</p><input type="file"></div>');
+  assert.equal(french, 'CV');
+  const tile = (words) => questions(`<label for="f">${words}</label><input type="file" id="f">`)[0];
+  assert.equal(tile('Anschreiben Datei hierher ziehen oder auswählen'), 'Anschreiben');
+  assert.equal(tile('Bitte Dateien hochladen'), 'Bitte Dateien hochladen');
+  // Markup written out: a word in bold keeps the sentence whole, and so do its spaces and ampersands.
+  assert.deepEqual(
+    questions(`<label for="q">&lt;p&gt;Is your &lt;strong&gt;current pay&lt;/strong&gt;, bonus &amp;amp;&amp;nbsp;benefits
+      included?&lt;/p&gt;</label><input id="q">`),
+    ['Is your current pay, bonus & benefits included?'],
+  );
+});
+
+test('A star counts for the question it is on: not one that says what stars mean, nor a section’s far over it', () => {
+  const upload = '<div><div><label>Portfolio</label><div><input type="file"></div></div></div>';
+  const required = (html) => read(html)[0].desc.required;
+  assert.equal(required(`<main><p>* Required fields</p><div>${upload}</div></main>`), false);
+  assert.equal(required(`<main><p>Fields marked with * are required</p>${upload}</main>`), false);
+  assert.equal(
+    required(`<main><h3>Documents *</h3><div>${upload}</div></main>`),
+    false,
+    'five boxes out, past its name',
+  );
+  // A list that is alone in its fieldset is asked by the legend: no label further out has a say.
+  const country = (legend) => `<form><section><label>Fields with a star are required *</label><fieldset>
+    <legend>${legend}</legend><div><div><input id="c" type="text" role="combobox" aria-expanded="false"
+    aria-haspopup="true" aria-autocomplete="list"></div></div></fieldset></section></form>`;
+  assert.equal(required(country('Country')), false);
+  assert.equal(required(country('Country *')), true);
+  // Unless it is the section's, and the list has a label of its own in it.
+  const own = country('1. Where you live').replace('<div><div><input', '<div><label>Country *</label><div><input');
+  assert.equal(required(own), true);
+});
+
+test('A box asked by a label of its own isn’t asked by the one round the choices over it too (Advantage Capital)', () => {
+  // Paylocity: "How did you hear about us?" and its nine radio buttons are in a <label for> the box that follows "Other".
+  const option = (
+    words,
+  ) => `<label aria-labelledby="${words}-l"><div><input name="hear" type="radio" value="${words}"></div>
+    <div id="${words}-l">${words}</div></label>`;
+  const page = read(`<div><label for="info.how"><span>How did you hear about us?<em>(optional)</em></span><div>
+    ${['Company Website', 'LinkedIn', 'Other'].map(option).join('')}</div></label></div><div><label for="info.how"><span>Please
+    Specify<em>(optional)</em></span><div><input id="info.how" maxlength="100" type="text"></div></label></div>`);
+  const [box] = page.filter((f) => f.kind === 'text');
+  assert.equal(box.q, 'Please Specify');
+  // …and it is still where you heard of them that goes in.
+  const [r] = JTF.matcher.plan(page.map((f) => f.desc)).results.slice(-1);
+  assert.equal(r.type, 'job.referralSource');
+});
+
+test('How often a salary is paid is named by the salary (Breezy: VetsEZ, Voltility)', () => {
+  const page = (options) => `<div class="desired-salary"><h3><span>Desired Salary</span><span class="required"
+    title="Required">*</span></h3><input required placeholder="Desired Salary" type="text" name="cSalary"><select name=""
+    required>${options.map((o) => `<option value="${o.toLowerCase()}">${o}</option>`).join('')}</select></div>`;
+  const [, often] = read(page(['Hourly', 'Weekly', 'Monthly', 'Yearly']));
+  assert.deepEqual(
+    [often.q, often.desc.asks],
+    ['', 'Desired Salary: how often'],
+    'only its name for you: no rule reads it',
+  );
+  assert.equal(read(page(['Manager', 'Yearly']))[1].desc.asks, undefined);
+  // Not of a time: a notice period in weeks isn't paid.
+  const notice = page(['Day', 'Week', 'Month']).replaceAll('Desired Salary', 'Notice period');
+  assert.equal(read(notice)[1].desc.asks, undefined);
+});
+
+test('What Fillout stars is required: its uploads and its Yes and No, five boxes in (Volcore)', () => {
+  const widget = (
+    question,
+    star,
+    control,
+  ) => `<div class="widget-with-label"><div class="fillout-field-label"><div><div><div
+    class="ql-editor"><p>${question}${star ? '<span class="fillout-required-asterisk" aria-label="Required question"> *</span>' : ''}</p>
+    </div></div></div></div>${control}</div>`;
+  const upload = (
+    id,
+    name,
+  ) => `<div><div><div class="filepond--wrapper"><div class="filepond--root"><input type="file" id="${id}"
+    aria-labelledby="${id}-drop"><div><label for="${id}" id="${id}-drop" aria-hidden="true"><div><div class="sr-only">${name}</div>
+    <div>Drag &amp; drop a file</div></div></label></div></div></div></div></div>`;
+  const yesNo = (
+    id,
+    name,
+  ) => `<div data-cy="multiple-choice-component"><div><div aria-label="${name}" role="radiogroup"><div
+    role="none">${['Yes', 'No']
+      .map(
+        (o) => `<div role="none"><div role="none"><div role="radio" aria-checked="false" tabindex="0"
+      aria-labelledby="${id}-${o}"><span id="${id}-${o}"><div>${o}</div></span></div></div></div>`,
+      )
+      .join('')}</div></div></div></div>`;
+  const record = 'Do you have a clean criminal record (excluding spent convictions and traffic offenses)?';
+  const fields = read(
+    `<form>${widget('Please upload your CV / resume', true, upload('a', 'Please upload your CV / resume'))}
+    ${widget(record, true, yesNo('b', record))}${widget('Upload a file', false, upload('c', 'Upload a file'))}
+    ${widget('Do you drive?', false, yesNo('d', 'Do you drive?'))}</form>`,
+  );
+  assert.deepEqual(
+    fields.map((f) => [f.q, f.desc.required]),
+    [
+      ['Please upload your CV / resume', true],
+      [record, true],
+      ['Upload a file', false],
+      ['Do you drive?', false],
+    ],
+  );
 });

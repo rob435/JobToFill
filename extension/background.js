@@ -3594,7 +3594,7 @@ const pageSays = (it) =>
     : util.cleanLabel(it.message, 120);
 
 /** The field a problem is about, as a person reads it. */
-const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field', 80);
+const problemName = (it) => util.shortName(it.question || it.label || 'a field', 80);
 
 /**
  * Check the page and put right what it still wants, a few rounds at most: the rules first (a fill for what they have
@@ -3928,7 +3928,7 @@ async function pageEmptied(tabId, fields) {
     .concat(fields || [])
     .slice(0, 10)
     .filter((f) => f && ['emptied', 'swept', 'lost'].includes(f.why))
-    .map((f) => ({ question: util.cleanLabel(String(f.question), 80), message: 'emptied', why: LEFT_WHY[f.why] }));
+    .map((f) => ({ question: problemName(f), message: 'emptied', why: LEFT_WHY[f.why] }));
   const view = left.length ? await runStatus(tabId) : null;
   if (!left.length || (view && view.state === 'running')) return { ok: true };
   if (view) {
@@ -4060,7 +4060,7 @@ const unsureOf = (ai) =>
 
 /** Those questions as a line to read when a run ends: in, outlined, and yours to check. Never a reason to stop. */
 function doubtLine(questions) {
-  const names = [...new Set(questions.map((q) => `“${util.cleanLabel(q, 80)}”`))];
+  const names = [...new Set(questions.map((question) => `“${problemName({ question })}”`))];
   return `Check what the AI wrote for ${util.sayList(names, 3)}: its fact check couldn’t confirm all of it.`;
 }
 

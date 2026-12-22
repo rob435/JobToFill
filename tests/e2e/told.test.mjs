@@ -405,3 +405,115 @@ test('the outline goes round a list’s whole box, though the chip in it makes i
     await page.close();
   });
 });
+
+/** How much of each side of an element's outline is there to see, 0 to 1, by the colours of a picture of it. */
+async function outlineSeen(page, selector) {
+  await page.$eval(selector, (el) => el.scrollIntoView({ block: 'center' }));
+  const shot = Buffer.from(await page.screenshot({ type: 'png' })).toString('base64');
+  return page.$eval(
+    selector,
+    async (el, shot) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${shot}`;
+      await img.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height });
+      const g = canvas.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const ours = [
+        [124, 92, 255],
+        [234, 145, 12],
+      ];
+      const lit = (x, y) => {
+        const [r, green, b] = g.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+        return ours.some((c) => Math.abs(c[0] - r) + Math.abs(c[1] - green) + Math.abs(c[2] - b) < 60);
+      };
+      // Looked for from 3px outside each side to 3px inside it, along its middle.
+      const near = [-3, -2, -1, 0, 1, 2, 3];
+      const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+      const along = Array.from({ length: 21 }, (_, i) => 0.2 + (0.6 * i) / 20);
+      const share = (at) => along.filter((f) => near.some((d) => lit(...at(f, d)))).length / along.length;
+      return {
+        top: share((f, d) => [left + f * width, top + d]),
+        right: share((f, d) => [right + d, top + f * height]),
+        bottom: share((f, d) => [left + f * width, bottom + d]),
+        left: share((f, d) => [left + d, top + f * height]),
+      };
+    },
+    shot,
+  );
+}
+
+test('an outline is whole: round an upload’s drop zone, a tick box under its words, and inside a section that cuts it off', async () => {
+  // Squarepoint: a line over and one under the ticked options and the word "Resume*"; Dayforce (Corient): one to the right
+  // of the words "Not Completed" and one under them.
+  const education = [{ ...PROFILE.education[0], startDate: '2025-09', endDate: '2031-06' }];
+  await withProfile({ education, job: { ...PROFILE.job, locations: 'London' } }, async () => {
+    const page = await h.open('outlines.html');
+    await fill(page);
+    const around = (selector) =>
+      page.$eval(selector, (el) => (el.closest('[data-jtf-hl]') || { className: 'none' }).className);
+    assert.match(await around('#resume'), /^zone/, 'the drop zone, not the word over it');
+    assert.match(
+      await around('[id$="_notCompleted"]'),
+      /^ant-checkbox /,
+      'the box itself, not the words cut off over it',
+    );
+    // One see-through in a web component, with nothing round it but the component's own shadow root.
+    const component = await page.$eval('#adult', (el) => !!el.shadowRoot.querySelector('[data-jtf-hl]'));
+    assert.ok(component, 'its words');
+    for (const box of ['#edge', '.zone', '.option:has(:checked)', '#q2', '[id$="_degreeName"]', '.ant-checkbox']) {
+      const seen = await outlineSeen(page, box);
+      for (const side of Object.keys(seen)) assert.ok(seen[side] > 0.5, `${box}: ${side} ${JSON.stringify(seen)}`);
+    }
+    await page.close();
+  });
+});
+
+test('a question the page emptied goes by the name it has in the rest of the popup (D.A. Davidson)', async () => {
+  await withProfile({}, async () => {
+    const page = await h.open('outlines.html');
+    await fill(page);
+    const licensed =
+      'Are you presently licensed in the insurance or securities industry? If so, are the disclosures on your Form U-4 up to date?';
+    const run = await h.bg(
+      async ([id, question]) => {
+        const { handlers, runStatus } = globalThis.JTFBackground;
+        await handlers['jtf:emptied']({ fields: [{ question, why: 'emptied' }] }, { tab: { id } });
+        return runStatus(id);
+      },
+      [await h.tabId(page), licensed],
+    );
+    assert.ok(
+      left(run)['Are you presently licensed in the insurance or securities industry?…'],
+      JSON.stringify(run.left),
+    );
+    await page.close();
+  });
+});
+
+test('a list that takes several gets one where the page asks for one (Tudor Group)', async () => {
+  // "London, United Kingdom" and "New York, NY" went in over "Choose one of our office locations."
+  await withProfile({ job: { ...PROFILE.job, locations: 'London, New York' } }, async () => {
+    const page = await h.open('greenhouse-education.html?entries=1&office');
+    await fill(page);
+    assert.deepEqual((await state(page)).question_office, ['London, United Kingdom']);
+    // Filled again, with your answers written over what is there: still the one, and in place of one that isn't yours.
+    await h.setSettings({ overwrite: true });
+    await fill(page);
+    assert.deepEqual((await state(page)).question_office, ['London, United Kingdom']);
+    await page.click('[aria-label^="Remove London"]');
+    await page.click('#question_office');
+    await page.keyboard.type('Singapore');
+    await page.keyboard.press('Enter');
+    assert.deepEqual((await state(page)).question_office, ['Singapore']);
+    await fill(page);
+    await h.setSettings({ overwrite: false });
+    assert.deepEqual((await state(page)).question_office, ['London, United Kingdom']);
+    await page.close();
+    // Not said, both do.
+    const any = await h.open('greenhouse-education.html?entries=1&office=any');
+    await fill(any);
+    assert.deepEqual((await state(any)).question_office, ['London, United Kingdom', 'New York, NY']);
+    await any.close();
+  });
+});

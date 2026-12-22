@@ -554,9 +554,9 @@
   }
 
   function labelFor(field, r) {
-    if (r && r.type === 'custom') return U.cleanLabel(JTF.matcher.questionText(field.desc), 60);
-    if (r && r.type) return JTF.fields.labelOf(r.type, r.language);
-    return U.cleanLabel(JTF.matcher.questionText(field.desc), 60) || field.kind;
+    if (r && r.type && r.type !== 'custom') return JTF.fields.labelOf(r.type, r.language);
+    // (A list with no words of its own by what it is about: Breezy's "Desired Salary: how often".)
+    return U.shortName(JTF.matcher.questionText(field.desc) || field.desc.asks || '', 60) || field.kind;
   }
 
   /* ------------------------------------------------------------------- UI */

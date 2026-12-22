@@ -1588,6 +1588,63 @@ test('Accenture on Pinpoint: degree results, Degree or equivalent, a postgraduat
   assert.equal(util.cleanLabel('word '.repeat(80), 50), 'word '.repeat(10).trim() + '…');
 });
 
+test('a long question cut for the popup still reads as one: from its own start, never the middle of a sentence', () => {
+  // Optiver: an employer's rule on AI at its end is kept only where there is room for what leads to it.
+  const promise =
+    'By submitting this application, you confirm and agree that you will complete any assessment for Optiver ' +
+    'independently and without the use of AI, and that breaking this rule may lead to the withdrawal of your application.';
+  assert.match(
+    util.cleanLabel(promise, 80),
+    /^By submitting this application, you confirm and agree that you will.*…$/,
+  );
+  assert.match(
+    util.cleanLabel(promise, 130),
+    /^By submitting this application, .*… complete any .* without the use of AI$/,
+  );
+  // D.A. Davidson: initials end no sentence…
+  const sponsor =
+    'Will you now or in the future require D.A. Davidson Companies to commence ("sponsor") an immigration case to ' +
+    'lawfully employ you in the United States (for example, H-1B or other employment-based immigration case)?';
+  assert.match(util.cleanLabel(sponsor, 160), /^Will you now or in the future require D\.A\. Davidson/);
+  const asked = (question) => matcher.questionText({ kind: 'radio', signals: { question } });
+  const called =
+    ' This is sometimes called "sponsorship" for an employment-based visa status, in the words of the law.';
+  assert.match(asked(sponsor + called), /^Will you now or in the future require D\.A\. Davidson Companies/);
+  assert.equal(matcher.asksInNote('Work Authorization', sponsor), sponsor, 'nor for the rules');
+  // …but the U.S. does where the next one starts.
+  const us =
+    'We are not able to help with permits for people who are not yet able to work in the U.S. Do you need one from us now?';
+  assert.match(util.cleanLabel(us, 80), /… Do you need one from us now\?$/);
+  const tell =
+    'We can only take people who are already able to work in the U.S. Please describe your visa in a few words.';
+  assert.equal(util.cleanLabel(tell, 60), 'Please describe your visa in a few words.');
+  assert.match(util.cleanLabel(tell.replace('Please describe', 'Describe') + ' Is it yours?', 60), /^We can only take/);
+  // (Told or asked, a sentence of its own: matcher reads the last that asks.)
+  assert.equal(
+    tell.replace('Please describe', 'Describe').split(new RegExp(`(?<=[.?])${util.ENDS_ONE}\\s+`)).length,
+    2,
+  );
+  // "z. B." and "p. ex." end none either.
+  const german =
+    'Bitte beschreiben Sie Ihre Erfahrung im Studium und im Beruf. Haben Sie bereits mit Datenbanken (z. B. PostgreSQL) gearbeitet?';
+  assert.equal(util.cleanLabel(german, 80), 'Haben Sie bereits mit Datenbanken (z. B. PostgreSQL) gearbeitet?');
+  const french =
+    'Avez-vous déjà travaillé avec des outils bureautiques (p. ex. Excel, Word) dans un cadre professionnel ?';
+  assert.match(util.cleanLabel(french, 60), /^Avez-vous déjà travaillé/);
+  // A follow-up alone doesn't say what it follows: the question before it does.
+  const licensed =
+    'Are you presently licensed in the insurance or securities industry? If so, are the disclosures on your Form U-4 up to date?';
+  assert.equal(util.shortName(licensed, 80), 'Are you presently licensed in the insurance or securities industry?…');
+  assert.equal(util.shortName(licensed, 200), licensed);
+  assert.equal(util.shortName('If so, please give details', 80), 'If so, please give details');
+  const octopus = "When would you be available to start in this position? Or what's the length of your notice period?";
+  assert.equal(util.shortName(octopus, 80), 'When would you be available to start in this position?…');
+  // Two of them: still by what was asked first.
+  const twice =
+    'Have you worked for us before? If so, when? If yes, in which office, and who was your manager at the time you were there?';
+  assert.match(util.shortName(twice, 80), /^Have you worked for us before\?/);
+});
+
 test('UK degree classes however a list spells them', () => {
   const cases = {
     'First Class Honours (1st)': 'first',

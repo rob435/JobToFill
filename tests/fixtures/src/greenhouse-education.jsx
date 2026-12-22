@@ -6,7 +6,8 @@
 // answers nothing for its first five requests.
 // ?other=School Not Listed: what the list of schools has for one it lacks (Pinterest's has that and no "Other"; ?other=
 // none at all); ?add: the section's own "Add another", as the board draws it. ?race: Harris Associates' Race/Ethnicity, its
-// label inside the box drawn round the list, which is a line taller with an answer in it.
+// label inside the box drawn round the list, which is a line taller with an answer in it. ?office: Tudor's own question on
+// where, a list that takes several over "Choose one of our office locations." (?office=any: over nothing).
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Select from 'react-select';
@@ -51,6 +52,8 @@ const RACES = opts([
   'White (Not Hispanic or Latino): A person having origins in any of the original peoples of Europe, the Middle East or North Africa.',
   "I don't wish to answer",
 ]);
+
+const OFFICES = opts(['New York, NY', 'Stamford, CT', 'London, United Kingdom', 'Singapore']);
 
 window.searches = [];
 /** The server's answer to a search: the first hundred that have the words in them. */
@@ -161,6 +164,16 @@ function App() {
           </button>
         )}
       </div>
+      {asked.has('office') && (
+        <div className="field-wrapper">
+          <Framed {...at('question_office')} label="What location are you applying for?" options={OFFICES} />
+          <div className="body body__secondary">
+            <div id="question_office-description" className="question-description">
+              {asked.get('office') !== 'any' && <p>Choose one of our office locations.</p>}
+            </div>
+          </div>
+        </div>
+      )}
       {asked.has('race') && <Framed {...at('question_race')} label="Race/Ethnicity" options={RACES} />}
       <List {...at('question_1')} label="Where are you currently based?" options={COUNTRIES} />
       <List
