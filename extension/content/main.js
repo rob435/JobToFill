@@ -1468,15 +1468,20 @@
     // with none; Workable's opens an editor, filled and saved here), then the page is read again.
     const entryTally = { detected: 0, filled: 0, notes: [] };
     let entries = null;
-    /** Make that room: the notes of the last time go, as it is another try. True once the page has changed by it. */
+    /**
+     * Make that room: the notes of the last time go, as it is another try, but for a cookie banner turned down then. True
+     * once the page has changed by it.
+     */
     const roomForEntries = async () => {
+      const was = entries && entries.banner;
       for (const note of entryTally.notes.splice(0)) state.standsStill.delete(note);
       entries = await JTF.flow.addEntries(
         profile,
         () => scan(profile),
         (scope, kind, index) => fillEntry(scope, kind, index, { profile, settings, history, tally: entryTally }),
       );
-      entryTally.notes.push(...entries.notes);
+      entries.banner = entries.banner || was;
+      entryTally.notes.push(...new Set([was, ...entries.notes].filter(Boolean)));
       for (const { kind, index } of entries.made) state.rowsMade.add(`${kind}.${index}`);
       for (const note of entryTally.notes) if (note !== entries.banner) state.standsStill.add(note);
       return entries.added > 0 || entries.notes.length > 0 || !!entries.at;
