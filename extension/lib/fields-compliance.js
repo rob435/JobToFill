@@ -8,7 +8,7 @@
   const JTF = (root.JTF = root.JTF || {});
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
-  const { detailsIfYes, simple, val, yesWithDetails } = P;
+  const { detailsIfYes, optionTexts, val, yesWithDetails } = P;
 
   // Places named in sanctions statements; two in one sentence make it one ("…of Cuba, Iran, North Korea, or Syria").
   const SANCTIONED_PLACE =
@@ -250,7 +250,17 @@
         return v.canonical === 'no' ? val('Yes') : null;
       },
     },
-    'compliance.regulatory': simple('Regulatory or disciplinary action', 'compliance.regulatory'),
+    'compliance.regulatory': {
+      label: 'Regulatory or disciplinary action',
+      path: 'compliance.regulatory',
+      // Bridgewater's "If you answered "Yes" to either licensing question above, have you ever been disciplined…?"
+      // [Yes | No | N/A]: which of No and N/A hangs on licences your profile doesn't name.
+      get: (p, ctx) =>
+        /^if you (have )?(answered|said|selected) yes\b/.test(ctx.question || '') &&
+        optionTexts(ctx).some((t) => /^(n ?a|not applicable)$/.test(t))
+          ? null
+          : val(p.compliance.regulatory),
+    },
     // "Do any of the following apply to you?" over statements ("You are currently serving as a Government Official…",
     // "…subject to post-employment restrictions…") and "None of these apply to me": each statement is answered as the
     // Yes / No question it is (matcher.declarationList), "None…" only when every one is a No. Left for you when your

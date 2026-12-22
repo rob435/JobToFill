@@ -27,7 +27,16 @@
 
   // Clearance levels and their long names (UK NSV, US).
   const CLEARANCES = {
-    None: ['None', 'No clearance', 'I do not hold a clearance', 'Not applicable'],
+    None: [
+      ...[
+        'None',
+        'No clearance',
+        'I do not hold a clearance',
+        'Never held a clearance',
+        'I have never held a clearance',
+      ],
+      ...['No active clearance', 'Not applicable'],
+    ],
     BPSS: ['BPSS', 'Baseline Personnel Security Standard', 'Baseline'],
     CTC: ['CTC', 'Counter-Terrorist Check', 'Counter Terrorist Check'],
     SC: ['SC', 'Security Check', 'Security Check (SC)'],
@@ -119,7 +128,9 @@
     const words = { one: 1, two: 2, three: 3, four: 4, six: 6 };
     const none = /^(none|no notice|nil|immediate(ly)?( available)?|0|zero|n a)$/.test(t);
     const weeks = none ? 0 : m ? (words[m[1]] || parseFloat(m[1])) * { day: 1 / 7, week: 1, month: 4.345 }[m[2]] : null;
-    const extra = none ? ['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', '0'] : [];
+    const extra = none
+      ? ['None', 'Immediately', 'Immediate', 'Immediately available', 'No notice period', 'ASAP', '0']
+      : [];
     return val(text, { kind: 'notice', weeks, candidates: [String(text).trim(), ...extra] });
   }
 
@@ -485,7 +496,7 @@
   ];
   // A job site is never the university's or the employer's own board ("School job board", "Acme Website").
   const NOT_A_JOB_SITE =
-    /\b(school|campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|alumni|diversity|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global)\b/;
+    /\b(school|(?<!\bnon )campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|alumni|diversity|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global)\b/;
   const SOURCE_KINDS = [
     [
       /\b(trackr|bright ?network|gradcracker|rate ?my ?(placement|apprenticeship)|targetjobs|target ?connect|prospects|milkround|handshake|indeed|glassdoor|monster|reed|totaljobs|efinancialcareers|otta|welcome to the jungle|wellfound|angel ?list|simply ?hired|zip ?recruiter|built ?in|the student room|gradireland|jobteaser|unitemps|careerjet|job ?board|job ?site)\b/,
@@ -696,6 +707,17 @@
     const q = ctx.question || '';
     if (!v || (v.canonical !== 'yes' && v.canonical !== 'no')) return v;
     if (/^if you (are|re) (under|below|not)\b/.test(q)) return null;
+    // "Are you of required legal drinking age?": 21 in the US, by your date of birth; 18 here.
+    if (/\bdrinking age\b/.test(q)) {
+      const there = jobCountries(ctx);
+      if (there.length !== 1) return null;
+      if (there[0] !== 'US' || v.canonical === 'no') return v;
+      const born = U.parseDate(p.personal.dob);
+      const now = ctx.today || new Date();
+      if (!born || !born.month) return null;
+      const months = (now.getFullYear() - born.year) * 12 + now.getMonth() + 1 - born.month;
+      return months === 252 ? null : val(months > 252 ? 'Yes' : 'No');
+    }
     if (!OVER_18.test(q) && /\b(under|below|younger than|less than) (the age of )?(18|eighteen)\b/.test(q))
       return val(v.canonical === 'yes' ? 'No' : 'Yes');
     return v.canonical === 'no' && /\bwill you\b/.test(q) ? null : v;
@@ -784,6 +806,16 @@
             !cities.some((city) => city.country === place.country && (!place.region || city.region === place.region)),
         );
         const near = livesIn(p, destinations, true);
+        // "Are you able to commute into our Rowayton, CT and/or New York, NY offices?" of someone who would move there:
+        // Yes. "Do you live within commuting distance…?" goes by where you live now.
+        const moving =
+          near !== true &&
+          JTF.matcher.canonicalOf(p.job.relocate) === 'yes' &&
+          (destinations.length || /\b(our|the) (office|hq|headquarters|site)\b/.test(ctx.question || '')) &&
+          /\b(able|willing|happy|prepared) to commute\b|\bcomfortable (with )?(commuting|(the|this|a) commute)\b/.test(
+            ctx.question || '',
+          );
+        if (moving) return val('Yes');
         return near == null ? null : val(near ? 'Yes' : 'No');
       },
     },
@@ -807,7 +839,13 @@
     'job.adjustments': simple('Adjustments needed in the recruitment process', 'job.adjustments'),
     'job.relocate': { label: 'Willing to relocate', path: 'job.relocate', get: relocation },
     'job.over18': { label: 'Over 18', path: 'job.over18', get: over18 },
-    'job.salary': simple('Salary expectation', 'job.salary', numberVal),
+    'job.salary': {
+      label: 'Salary expectation',
+      path: 'job.salary',
+      // The second box of a range, "to": the top of yours ("£30,000 – £35,000").
+      get: (p, ctx) =>
+        numberVal((ctx.part === 'to' && String(p.job.salary || '').split(/\s*(?:[-–—]|\bto\b)\s*/)[1]) || p.job.salary),
+    },
     'job.tradingInternship': {
       label: 'Internship at a proprietary trading firm',
       get: tradingInternship,
@@ -832,7 +870,10 @@
       // Octopus' "When would you be available to start in this position? Or what's the length of your notice period?": the
       // date answers both, when you gave one.
       get: (p, ctx) =>
-        (/^when (would|will|are|can|could) you\b.{0,25}\b(start|begin|join)\b/.test(ctx.question || '') &&
+        // …and Actica's "What is your Availability and/or Notice Period?".
+        (/^when (would|will|are|can|could) you\b.{0,25}\b(start|begin|join)\b|^(what is )?(your )?availability\b/.test(
+          ctx.question || '',
+        ) &&
           dateVal(p.job.startDate, ctx.part)) ||
         noticeVal(p.job.noticePeriod),
     },
@@ -987,7 +1028,16 @@
           .filter((x) => x.d && months(x.d) >= nowM)
           .sort((a, b) => months(b.d) - months(a.d));
         const start = U.parseDate(p.job.startDate);
-        const raw = ends.length && !(start && months(start) >= months(ends[0].d)) ? ends[0].raw : p.job.startDate;
+        const later = ends.length && !(start && months(start) >= months(ends[0].d));
+        // On an internship's form (Squarepoint, Cloudflare) the date you gave is the internship's: the job after it starts
+        // later, when is yours to say. Unless it asks for the time you graduate ("…upon graduation, what is your earliest
+        // available start date?").
+        const done = /\b(upon|after|following|once you) graduat|\bcompleted with your (schooling|studies)\b/.test(
+          ctx.question || '',
+        );
+        if (!later && !done && /\bintern(ship)?s?\b/.test(`${ctx.question || ''} ${U.normalize(ctx.pageTitle || '')}`))
+          return null;
+        const raw = later ? ends[0].raw : p.job.startDate;
         return dateVal(raw, ctx.part, 9);
       },
     },
@@ -1047,7 +1097,9 @@
               const board = /\b(job|jobs) board\s*\(/i.test(o.text);
               if (
                 board &&
-                !/[,/;&]|\b(and|or|such as|e g|etc|other|others|please specify)\b/.test(qualifier.toLowerCase()) &&
+                !/[,/;&]|\b(and|or|such as|e g|etc|other|others|including|incl|please specify)\b/.test(
+                  qualifier.toLowerCase(),
+                ) &&
                 !/^e g\b/.test(label) &&
                 label.replace(/ /g, '') !== words.join('')
               )

@@ -57,8 +57,10 @@
   const IF_NO = /^if (no|not)\b(?! (listed|shown|in the list))/;
   // MS Forms' "Other answer" box (Pharus) is one too.
   const IF_OTHER =
-    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b|^other (answer|response)$/;
-  const IF_PICKED = /^if you (have )?(selected|chose|chosen|answered|picked|ticked) ['"‘“]([^'"’”]{2,80})['"’”]/i;
+    /^if (you (have )?(selected|chose|chosen|answered|picked|ticked) )?other\b|^if (\w+ ){0,4}(is|are|was|were) not (listed|shown|in the list)\b|^other( please (specify|state|explain|describe))?$|^other (answer|response)$/;
+  // Warburg Pincus' "If 'Campus Student Group or Club', please select the organization(s) where you heard of…" too.
+  const IF_PICKED =
+    /^if (you (?:have )?(?:selected|chose|chosen|answered|picked|ticked) )?['"‘“]([^'"’”]{2,80})['"’”]/i;
   const SAID_NO =
     /^(no|none|n a|not applicable|never|i (do|did|have|am|was) not|i (don t|didn t|haven t|m not|wasn t))\b/;
   // Lists, whose answer the page shows as the option picked.
@@ -162,6 +164,8 @@
         language: r.language,
         sectionScope: r.sectionScope || 'default',
         inverted: !!r.inverted,
+        employed: !!r.employed,
+        asStudent: !!r.asStudent,
         fieldSignup: r.signup,
         hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,
@@ -277,6 +281,13 @@
     // Cross-field mirror parity: if primary password was skipped/empty, skip confirm password rather than mismatching.
     if (r.mirrorOf != null && opts.mirrored !== undefined && r.type === 'account.passwordConfirm' && !opts.mirrored)
       return { action: 'skip' };
+    // SMBC's number box for a "Zip Code" can't hold "WC1E 6BT".
+    if (
+      r.type === 'address.postalCode' &&
+      (desc.inputType === 'number' || desc.kind === 'number') &&
+      /[a-z]/i.test(F().resolve(r.type, profile, ctx)?.text || '')
+    )
+      return { action: 'leave' };
     // "If yes, please specify your citizenship": plain once the list before it says Yes.
     if (r.ifYes) {
       if (!/^yes\b/.test(U.normalize(opts.followed))) return { action: 'skip' };
@@ -307,6 +318,8 @@
     // the question takes several.
     if (v && r.type === 'custom' && takesSeveral(desc)) v = listAnswer(v, desc) || v;
     if (!v) {
+      // William Blair's "If yes, please enter your position title and dates." after "Have you worked here before?".
+      if (/^exp\./.test(r.type) && FOLLOW_UP.test(ctx.question)) return { action: 'skip' };
       if (r.type === 'job.locations' && r.part === 'otherLocations') return { action: 'skip' };
       const meant = (def && def.secret) || F().leftEmpty(r.type, profile, ctx);
       return { action: meant ? 'leave' : 'missing', unresolved: true };
@@ -363,7 +376,7 @@
     if (IF_NO.test(q)) return /^yes\b/.test(said);
     if (IF_OTHER.test(q)) return !OTHER_CHOSEN.test(said);
     const picked = String(asked).trim().match(IF_PICKED);
-    return !!picked && !said.includes(U.normalize(picked[3]));
+    return !!picked && !said.includes(U.normalize(picked[2]));
   }
 
   /** What the list before a field holds, as conditionFails() takes it: null when the field before is no list. */

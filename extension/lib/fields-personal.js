@@ -162,6 +162,25 @@
     'somali',
   ];
   const LANGUAGE_RE = new RegExp(`\\b(${LANGUAGE_NAMES.join('|')})\\b`, 'g');
+  // The three regions a global firm splits the world into; none for a country none of these lists names.
+  const WORLD = {
+    emea: 'GB IE FR DE ES IT PT NL BE LU CH AT SE NO DK FI IS PL CZ SK HU RO BG GR HR SI EE LV LT MT CY UA RS TR IL AE SA QA KW BH OM JO LB EG MA TN DZ ZA NG KE GH',
+    amer: 'US CA MX BR AR CL CO PE UY EC VE BO PY CR PA GT DO PR JM TT BS',
+    apac: 'CN HK MO TW JP KR IN SG MY TH VN ID PH AU NZ PK BD LK KH MM NP MN',
+  };
+  const WORLD_NAMES = {
+    emea: /^(emea|europe(an)?( union)?( the)? middle east( and)? africa)$/,
+    amer: /^(amer|americas|the americas|north america|north and south america)$/,
+    apac: /^(apac|asia( and)? pacific|asia)$/,
+  };
+
+  /** The option of a list of world regions that a country is in: "EMEA" for the UK; '' when it is no such list. */
+  function worldRegion(iso2, texts) {
+    const named = Object.keys(WORLD_NAMES).filter((k) => texts.some((t) => WORLD_NAMES[k].test(t)));
+    const mine = Object.keys(WORLD).find((k) => WORLD[k].split(' ').includes(iso2));
+    return named.length > 1 && named.includes(mine) ? texts.find((t) => WORLD_NAMES[mine].test(t)) : '';
+  }
+
   // The words before “username” that ask for the one you use here, not on another site.
   const OWN_USERNAME =
     /^(your|a|new|desired|preferred|portal|login|account|candidate|applicant|application|email|my|personal|profile|user|unique|choose|create|enter)$/;
@@ -332,6 +351,47 @@
       const cv = known ? null : fromCv.find((c) => sameLanguage(c.name, e.name));
       return cv ? { ...e, said: cv.said, ...levelsSaid(cv.said) } : { ...e, ...mine };
     });
+  }
+
+  /**
+   * How well a list of languages is asked for, 0 when it doesn't say: "List all the languages you speak fluently (C1 or
+   * better)" (Battery), "In which language(s), if any, are you fluent (written) other than English?" (Point72), "Please
+   * indicate below any languages with which you have business-level fluency" (CRA), "…in which you have native
+   * proficiency" (Weiss).
+   */
+  function fluencyAsked(question, help) {
+    const text = [question, help].find((t) =>
+      /\blanguages?( s)?\b.*\b(fluen\w+|native|business|[bc][12])\b|\bfluen\w+\b.*\blanguages?( s)?\b/.test(t || ''),
+    );
+    if (!text || YES_NO_LANGUAGE.test(text) || languagesNamed(text.replace(/\benglish\b/g, ' ')).length) return 0;
+    if (/\b(programming|coding|computer|query|scripting)\b|\b(first|native|mother) (language|tongue)\b/.test(text))
+      return 0;
+    if (/\bnative (level )?(proficien\w+|fluen\w+|speakers?)\b/.test(text)) return NATIVE;
+    const code = text.match(/\b([bc][12])\b/);
+    if (code) return Math.min(CEFR[code[1]], CEFR.c1);
+    return /\bbusiness\b/.test(text) ? 45 : CEFR.c1;
+  }
+
+  /**
+   * The languages you speak at least that well, from what your profile or CV says beside each. The first you list, when
+   * none is called native, is your own. One with nothing said of how well is never claimed: the question is then yours,
+   * unless its list has none of your languages at all ("None of the above").
+   */
+  function spokenAt(p, need, ctx) {
+    const besides = languagesNamed(((ctx.question || '').match(/\b(?:other than|besides|beyond) ([a-z ]+)/) || [])[1]);
+    const all = languageEntries(p);
+    const own = all.some((e) => e.level >= NATIVE) ? null : all[0];
+    const rated = all
+      .map((e) => ({ name: e.name, level: e.level || (e === own ? NATIVE : 0) }))
+      .filter((e) => !besides.some((l) => sameLanguage(l, e.name)));
+    const options = optionTexts(ctx).filter((t) => languagesNamed(t).length);
+    const none = { fallback: ['None of the above', 'None', 'N/A', 'Not applicable'] };
+    if (all.length && options.length && !all.some((e) => options.some((t) => sameLanguage(t, e.name))))
+      return Object.assign(val('None'), none);
+    if (rated.some((e) => !e.level && (!options.length || options.some((t) => sameLanguage(t, e.name))))) return null;
+    const kept = rated.filter((e) => e.level >= need).map((e) => e.name);
+    if (kept.length) return listVal(kept.join(', '));
+    return all.length && CHOICE.includes(ctx.kind) ? Object.assign(val('None'), none) : null;
   }
 
   /**
@@ -769,7 +829,8 @@
           );
         // The only address box on the form (see matcher.plan): all of it on one line, or up to the postcode when the
         // form asks for the region and country apart.
-        if (ctx.part === 'oneLine') {
+        // Control Risks' "Address" says "Include your city, region, and country", whatever else the form asks.
+        if (ctx.part === 'oneLine' || /^include (your )?(city|town|full address)\b/.test(ctx.help || '')) {
           const v = P.DEFS['address.full'].get(p, ctx);
           return v && val(v.text.split('\n').join(', '));
         }
@@ -835,6 +896,9 @@
         // Markel's): your city where it is one, and "England" only where the list has it, never "East of England".
         const uk = home && home[0] === 'GB' ? JTF.geo.whereIs(a) : {};
         const texts = optionTexts(ctx);
+        // "Please select the region you are currently located in" [AMER | APAC | EMEA].
+        const area = home && worldRegion(home[0], texts);
+        if (area) return val(area, { canonical: null });
         const offered = (t) => !texts.length || texts.some((o) => o === t || o.startsWith(t + ' '));
         const own =
           uk.metro && texts.length
@@ -1044,6 +1108,8 @@
       // "Top 3 programming languages" in a text box gets three programming languages, not Excel and Bloomberg.
       get(p, ctx) {
         const v = listVal(p.skills);
+        // Headlands' "Top 3 programming languages" with "Please rate each language: 0 = No Experience…": no ratings here.
+        if (/\brate (each|your)\b/.test(`${ctx.question || ''} ${ctx.help || ''}`)) return null;
         if (v && CHOICE.includes(ctx.kind)) v.skillList = true;
         if (!v || !PROGRAMMING_QUESTION.test(ctx.question || '') || !LONG_TEXT.includes(ctx.kind)) return v;
         let items = v.items.filter((i) => PROGRAMMING.test(U.normalize(i).replace(/\s*\(.*\)$/, '')));
@@ -1052,12 +1118,31 @@
         return items.length ? listVal(items.join(', ')) : null;
       },
     },
+    // Molson Coors' "Preferred Language" [Bulgarian | … | English | …]: the language the question is in when you speak it,
+    // else your first.
+    'languages.preferred': {
+      label: 'Preferred language',
+      derived: true,
+      get(p) {
+        const names = languageEntries(p).map((e) => e.name);
+        return names.length ? val(names.find((n) => /^english$/i.test(n)) || names[0]) : null;
+      },
+    },
     languages: {
       label: 'Languages',
       path: 'languages',
       get(p, ctx) {
         // "Which languages are you fluent in other than English?": leave English out.
         const q = ctx.question || '';
+        // Burford Capital's "What languages do you speak, and what is your level of proficiency in each?": both, or nothing.
+        if (/\b(proficien\w+|fluency|level)\b.*\b(in|for|of) each\b/.test(q)) {
+          const all = languageEntries(p);
+          return all.length && all.every((e) => e.said.trim())
+            ? val(all.map((e) => `${e.name} (${e.said.trim()})`).join(', '))
+            : null;
+        }
+        const need = fluencyAsked(q, ctx.help);
+        if (need) return spokenAt(p, need, ctx);
         const other = q.match(/\b(?:other than|besides|apart from|except|in addition to) ([a-z ]+)/);
         let text = p.languages;
         if (other && !U.isBlank(text)) {
@@ -1087,6 +1172,10 @@
         const yesNo = YES_NO_LANGUAGE.test(q) || /\b(are you (\w+ )?fluent in|do you speak)\b/.test(q);
         const asked = !other && yesNo ? languagesNamed(q) : [];
         if (asked.length) {
+          // …and as well as the question says, where you say how well: no "Yes" to fluent for "German (basic)".
+          const least = /\bfluen(t|cy|tly)\b/.test(q) ? CEFR.c1 : 0;
+          const known = languageEntries(p).filter((e) => e.level && asked.some((l) => sameLanguage(e.name, l)));
+          if (least && known.some((e) => e.level < least)) return val('No');
           const mine = listVal(text) ? listVal(text).items.map(U.normalize) : [];
           const speak = (l) => mine.some((m) => m === l || m.split(' ').includes(l));
           const all = /\b(both|and)\b/.test(q) && !/\bor\b/.test(q);

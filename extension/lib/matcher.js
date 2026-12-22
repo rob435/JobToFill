@@ -91,6 +91,7 @@
     'optIn',
     'billing.sameAsShipping',
     'name.hasPreferred',
+    'edu.completed', // Dayforce's "Not Completed", of one degree
     'edu.end', // "I confirm that I will graduate in 2027": ticked only when your date says so
     'job.locations',
     'skills',
@@ -266,9 +267,17 @@
   // Answers never asked in the preamble of a paragraph: a name, an employer, a school, a list of skills.
   const PREAMBLE_NEVER = (type) => SHORT_VALUE.test(type) || type === 'skills' || type === 'languages';
 
+  // Harrison Street's "Are you in your penultimate or final year of university?" over one box, "Yes": a choice of one.
+  const asksYes = (desc) =>
+    desc.kind === 'checkbox' &&
+    (desc.options || []).length === 1 &&
+    /^yes$/i.test(String(desc.options[0].text).trim()) &&
+    /^(are|is|do|does|did|have|has|will|would|can|could) /.test(norm(questionText(desc)));
+
   function kindAllowed(rule, desc) {
-    if (desc.kind === 'checkbox') return CHECKBOX_TYPES.has(rule.type);
     const kinds = rule.kinds || F().KINDS.DEFAULT_KINDS;
+    if (desc.kind === 'checkbox')
+      return CHECKBOX_TYPES.has(rule.type) || (asksYes(desc) && !!rule.kinds && kinds.includes('radio'));
     if (!kinds.includes(desc.kind)) return false;
     if (desc.kind === 'email' && !EMAIL_TYPES.has(rule.type)) return false;
     return true;
@@ -1730,6 +1739,67 @@
         r.type = 'phone.countryCode';
     });
 
+    // Johnson Lambert's "Name" (id "first_name") with no box for a surname: all of it.
+    if (!results.some((r) => r?.type === 'name.last'))
+      results.forEach((r, i) => {
+        if (r?.type !== 'name.first' || !/^(your )?(full )?name$/.test(norm(questionText(descs[i])))) return;
+        if (!/\b(first|given|forename)\b/.test(norm(descs[i].placeholderRaw || descs[i].signals?.placeholder || '')))
+          r.type = 'name.full';
+      });
+
+    // The profile has one phone number. Corient's "Home Phone Number" after its "Mobile Phone Number" is for another; a
+    // required "Mobile/Alternate Phone" (Corient again) takes it a second time.
+    results.forEach((r, i) => {
+      const q = norm(questionText(descs[i]));
+      if (r?.type === 'phone' && /\bhome\b/.test(q) && !/\b(mobile|cell)\b/.test(q)) {
+        const main = results.some(
+          (x, j) => x?.type === 'phone' && j !== i && !/\bhome\b/.test(norm(questionText(descs[j]))),
+        );
+        if (main) Object.assign(r, { type: 'contact.other', part: null });
+      } else if (r?.type === 'contact.other' && descs[i].required && /\b(mobile|cell)\b.*\bphone\b/.test(q))
+        r.type = 'phone';
+    });
+
+    // A form that asks for your employer means the same job by its title.
+    const employed = results.some(
+      (r, i) => r?.type === 'job.currentCompany' && /\bemployer\b/.test(norm(questionText(descs[i]))),
+    );
+    // Headlands' "Current job title", under it "If currently a student, please list 'Student' and under Current Company,
+    // please list the school name.": so do the two of them.
+    if (
+      descs.some((d) =>
+        /\bif (you (are|re) )?(currently )?a student please (list|put|enter|write|state) student\b/.test(
+          norm(helpText(d)),
+        ),
+      )
+    )
+      results.forEach((r) => /^job\.current(Company|Title)$/.test(r?.type) && (r.asStudent = true));
+    if (employed) results.forEach((r) => /^job\.current(Company|Title)$/.test(r?.type) && (r.employed = true));
+
+    // Advantage Capital's "Salary Range" and its second box, "to".
+    results.forEach((r, i) => {
+      const before = results[i - 1];
+      if ((!r?.type || r.type === 'gen.end') && before?.type === 'job.salary' && descs[i].kind !== 'file')
+        if (/^(to|and|max(imum)?)$/.test(norm(questionText(descs[i]))))
+          results[i] = { ...before, part: 'to', source: 'follow-up' };
+    });
+
+    // Husco's one CV upload, "Upload CV and pre-fill your application form… Please upload your CV", marked required: the
+    // form wants it there.
+    if (!results.some((r) => r?.type === 'file.resume')) {
+      const readers = descs
+        .map((d, i) => (d.kind === 'file' && d.required && !results[i]?.type ? i : -1))
+        .filter((i) => i >= 0 && /\bplease upload your (cv|resume)$/.test(norm(questionText(descs[i]))));
+      if (readers.length === 1)
+        results[readers[0]] = {
+          type: 'file.resume',
+          part: null,
+          score: 1,
+          source: 'rule',
+          sectionScope: scopes[readers[0]],
+        };
+    }
+
     // Link adjacent preferences to what the first field actually holds, including a manual choice.
     results.forEach((r, i) => {
       if (!['job.locations', 'job.departments'].includes(r?.type) || results[i - 1]?.type !== r.type) return;
@@ -2017,12 +2087,20 @@
     // A bare "Title" near work-history fields stays exp.title; near personal/address fields or in a Personal Details
     // section it is Mr / Ms (name.prefix); on a ticket/post/event form with neither nearby it is left alone.
     results.forEach((r, i) => {
-      if (!r || r.type !== 'exp.title' || norm(questionText(descs[i])) !== 'title') return;
+      // …as is Arctic Lake's "Position" under "Personal Details", which holds the one you are applying for.
+      const q = norm(questionText(descs[i]));
+      if (!r || r.type !== 'exp.title' || !/^(title|position|role)$/.test(q)) return;
       const window = results.slice(Math.max(0, i - 2), i + 3).filter((x) => x && x !== r && x.type);
       const nearJob = window.some(
         (x) => /^exp\./.test(x.type) || /^(job\.currentCompany|gen\.(start|end))$/.test(x.type),
       );
       if (nearJob) return;
+      if (q !== 'title') {
+        const { section, group } = descs[i].signals || {};
+        if (PERSONAL_SECTION_RE.test(norm(section)) || PERSONAL_SECTION_RE.test(norm(group)))
+          Object.assign(r, { type: 'page', dropped: 'exp.title' });
+        return;
+      }
       const nearPersonal =
         window.some((x) => PERSONAL_TITLE_NEAR.test(x.type)) ||
         PERSONAL_SECTION_RE.test(norm((descs[i].signals || {}).section));
@@ -3732,6 +3810,12 @@
     }
     const opts = optionList(options);
     if (!opts.length) return -1;
+    // Akuna's GPAs, "<2.0 | 2.0 | 2.1 | 2.2 | … | 3.9 | 4.0 | >4.0": none of them is a class, their "2.1" no 2:1.
+    const decimal = (o) => /^[<>]?=?\s*\d\.\d{1,2}\+?$/.test(String(o.text).trim());
+    if (v.cls && opts.some((o) => decimal(o) && !/^2\.[12]$/.test(String(o.text).trim()))) {
+      for (let k = opts.length - 1; k >= 0; k--) if (decimal(opts[k])) opts.splice(k, 1);
+      if (!opts.length) return -1;
+    }
 
     if (v.kind === 'languageMonths') return experienceBand(opts, v.months);
     if (v.kind === 'phoneCode') return bestPhoneCode(opts, v);

@@ -530,6 +530,22 @@
       label: 'Socio-economic background (household earner’s job at 14)',
       get(p, ctx) {
         const v = val(p.eeo.parentOccupation);
+        // CFC's [I was eligible for free school meals… | Neither parent completed a University degree | Neither of the above |
+        // Both of the above | Prefer not to say]: from what you said of each, once both are said.
+        const texts = optionTexts(ctx);
+        const at = [/\bfree school meals?\b/, /\b(neither|no|none of my) parents?\b.*\b(degree|university)\b/].map(
+          (re) => texts.findIndex((t) => re.test(t)),
+        );
+        if (at.every((i) => i >= 0) && texts.includes('neither of the above')) {
+          const said = [p.eeo.freeSchoolMeals, p.eeo.parentsDegree].map((t) => JTF.matcher.canonicalOf(t));
+          if (said.some((s) => s === 'decline')) return val('Prefer not to say');
+          if (!said.every((s) => s === 'yes' || s === 'no')) return null;
+          const [meals, first] = [said[0] === 'yes', said[1] === 'no'];
+          if (meals && first && !texts.includes('both of the above')) return null;
+          const pick =
+            meals && first ? 'both of the above' : meals ? texts[at[0]] : first ? texts[at[1]] : 'neither of the above';
+          return val(ctx.options[texts.indexOf(pick)].text, { canonical: null });
+        }
         // Bain's "Do you identify with the experience of growing up in a lower socio-economic household?": Yes for
         // a working-class background or free school meals, else No.
         const lower = /\b(lower|low income|disadvantaged)\b/.test(ctx.question || '');

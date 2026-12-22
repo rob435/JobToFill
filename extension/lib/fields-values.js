@@ -50,6 +50,8 @@
       search: row ? row[2] : text,
       iso2: row ? row[0] : '',
       iso3: row ? row[1] : '',
+      // England is none of the American north-east: Atlas SP's "NY Metro / New England".
+      ...(row && row[0] === 'GB' ? { avoid: /\bnew (england|south wales)\b/ } : {}),
     });
   }
 
@@ -208,6 +210,9 @@
       if (a && b && /\bwinter\b/.test(m[1]) && Math.floor(b[0] / 12) === Math.floor(a[0] / 12) + 1)
         a = [a[0] + 11, a[1] + 12];
       if (a && b) range = [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
+      // Scale AI's "…my graduation date will be either Fall 2026 or Spring 2027": a June graduate's term is the spring one,
+      // as in a list of terms.
+      if (range && /\bspring\b/.test(m[2]) && /\bgraduat/.test(q) && range[1] % 12 === 4) range[1] += 1;
     } else if ((m = q.match(/\b(before|by|after|in) (?:the )?(?:class of )?((?:[a-z]+ )?(?:19|20)\d{2})\b/))) {
       const a = span(m[2]);
       if (a)

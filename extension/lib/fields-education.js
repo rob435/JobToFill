@@ -18,6 +18,7 @@
     dateVal,
     notApplicable,
     numberVal,
+    optionTexts,
     otherwiseVal,
     placeCountry,
     simple,
@@ -330,6 +331,8 @@
         'UK classification',
         'UK',
       ],
+      // Point72's "What is the GPA scale at your institution?" [4.0 | 5.0 | Other].
+      fallback: ['Other', 'Other (please specify)', 'Not applicable', 'N/A'],
     });
   }
 
@@ -687,9 +690,12 @@
     if (named.some((row) => row.names.some((n) => mine.includes(U.normalize(n))))) return val('Yes');
     // Aluna's "…in Finance, Accounting or similar?": whether Economics is similar is yours to say. So is Man Group's "…a
     // quantitative subject (e.g. Mathematics, Statistics…)?" for a subject it doesn't name.
-    return /\b(or )?(similar|related|equivalent|relevant)\b|\b(e g|eg|such as|for example|including)\b/.test(
-      ctx.question || '',
-    )
+    // Winthrop's "…a degree in a relevant Engineering or Construction discipline?" names what it means.
+    const q = (ctx.question || '').replace(
+      /\b(a|any) relevant (?=(\w+ ){1,3}(or \w+ )?(discipline|subject|field|degree)\b)/,
+      'a ',
+    );
+    return /\b(or )?(similar|related|equivalent|relevant)\b|\b(e g|eg|such as|for example|including)\b/.test(q)
       ? null
       : val('No');
   }
@@ -743,13 +749,28 @@
   const AT_THE_TIME =
     /\b(at the time of|at the start of|during|throughout|when) (the|this|your) (internship|placement|program(me)?|scheme)\b/;
 
+  /** The month a job's title says it starts: "Summer 2027 Internship" is June's, "August 2027 …" August's. */
+  function termStart(title) {
+    const t = U.normalize(title || '');
+    const season = t.match(
+      /\b(spring|summer|fall|autumn|winter) (20\d\d)\b|\b(20\d\d) (spring|summer|fall|autumn|winter)\b/,
+    );
+    if (season)
+      return {
+        year: +(season[2] || season[3]),
+        month: { spring: 1, summer: 6, fall: 9, autumn: 9, winter: 12 }[season[1] || season[4]],
+      };
+    const month = t.match(new RegExp(`\\b(${P.MONTH_RE}) (20\\d\\d)\\b`));
+    return month ? U.parseDate(month[0]) : null;
+  }
+
   /**
    * Cirrus Logic's "Will you be enrolled in a university at the time of this internship?": whether a course of yours runs
    * past the month you would start. Nothing when it ends that very month, when you gave no start date, or when another
    * degree may follow it.
    */
   function enrolledThen(p, ctx) {
-    const start = U.parseDate(p.job?.startDate);
+    const start = termStart(ctx.pageTitle) || U.parseDate(p.job?.startDate);
     if (!start?.month) return null;
     const at = start.year * 12 + start.month - 1;
     const courses = degreeCourses(p, ctx).filter((c) => c.end != null);
@@ -771,6 +792,14 @@
       if (mine.iso2 !== asked) return val('No');
     }
     if (/^will you (still )?be (enrol|a (full ?time )?student)/.test(q) && AT_THE_TIME.test(q))
+      return enrolledThen(p, ctx);
+    // SpaceX's "Please select your enrollment status" [I will be enrolled in a bachelor's degree program by the start of
+    // employment | …]: then, not now.
+    if (
+      optionTexts(ctx).some((t) =>
+        /\bwill be enrol\w*\b.*\b(start|time) of (the )?(employment|internship|program\w*)\b/.test(t),
+      )
+    )
       return enrolledThen(p, ctx);
     if (!/\bundergraduate or graduate (degree )?program(me)?$/.test(ctx.question || ''))
       return enrolment(p, ctx.today, ctx.question);
@@ -1025,7 +1054,7 @@
   const UNDER_WAY =
     /\b(pursuing|studying|current(ly)?|expected|will be|working towards|in progress|upon graduation|when you graduate)\b|\bonce you\b.*\bgraduat/;
   const SOME_COLLEGE =
-    /\bsome (college|university|uni)\b|\bcurrently (studying|enrolled)\b|\b(in progress|ongoing|working towards|studying towards)\b/;
+    /\bsome (college|university|uni)\b|\bcurrently (studying|enrolled|pursuing)\b|\b(in progress|ongoing|working towards|studying towards)\b/;
 
   /**
    * Your highest education: your degree, or while it is still under way and the question asks what you hold or
@@ -1037,9 +1066,26 @@
     if (!list.length) return null;
     const q = (ctx && ctx.question) || '';
     const enrolled = enrolment(p, ctx && ctx.today);
-    if (!HELD.test(q) || UNDER_WAY.test(q) || !enrolled || enrolled.canonical !== 'yes')
-      return degreeVal(list[0].degree);
-    const school = list.find((e) => JTF.matcher.degreeGroup(U.normalize(e.degree)) === 'highschool');
+    const group = (t) => JTF.matcher.degreeGroup(U.normalize(t));
+    const options = (ctx && ctx.options) || [];
+    if (enrolled && enrolled.canonical === 'yes') {
+      // Battery's "Highest Degree Earned" [… | Bachelor of Science Degree (Currently Pursuing) | …]: yours, on its way.
+      const now = options.filter(
+        (o) =>
+          /\((currently |in )?(pursuing|studying|progress|enrolled)\)/i.test(o.text) &&
+          group(o.text) === group(list[0].degree),
+      );
+      if (now.length) {
+        const i = JTF.matcher.matchOption(now, degreeVal(list[0].degree));
+        if (i >= 0) return val(now[i].text, { canonical: null });
+      }
+    }
+    // Markel's "Highest level of qualification" [A-Levels / Scottish Highers | … | Bachelors Degree | …] on a form for
+    // school leavers: the one you have.
+    const held =
+      HELD.test(q) || (/\bqualification\b/.test(q) && options.filter((o) => group(o.text) === 'highschool').length > 1);
+    if (!held || UNDER_WAY.test(q) || !enrolled || enrolled.canonical !== 'yes') return degreeVal(list[0].degree);
+    const school = list.find((e) => group(e.degree) === 'highschool');
     return Object.assign(degreeVal((school || list[0]).degree), { named: SOME_COLLEGE });
   }
 
@@ -1047,9 +1093,34 @@
     return val(text, { kind: 'degree' });
   }
 
-  function currentJob(p) {
-    const list = p.experience || [];
+  // A role in a student society, never a job with an employer: "Treasurer" of the "UCL Economics & Finance Society".
+  const SOCIETY = /(?<!\b(building|friendly|law|royal) )\bsociet(y|ies)\b|\bclubs?\b|\bstudents? (union|association)\b/;
+  const SOCIETY_ROLE =
+    /\b(president|treasurer|secretary|chair\w*|captain|member|committee|officer|editor|head|director|rep(resentative)?|organi[sz]er|co ?ordinator|lead(er)?|founder)\b/;
+  const inSociety = (e) => SOCIETY.test(U.normalize(e.company)) && SOCIETY_ROLE.test(U.normalize(e.title));
+  // "Current or most recent employer", "Who is your current or previous employer?".
+  const EMPLOYER_ASKED = /\bemployers?\b|\bemployed\b/;
+
+  /**
+   * The job you have, else your latest. Asked for an employer (`ctx.employed`: this form does somewhere, so its box for
+   * the title is that job's too), the latest job that has one: never a student society you run.
+   */
+  function currentJob(p, ctx = {}) {
+    const all = p.experience || [];
+    const list = ctx.employed || EMPLOYER_ASKED.test(ctx.question || '') ? all.filter((e) => !inSociety(e)) : all;
     return list.find((e) => e.current) || list[0] || null;
+  }
+
+  /**
+   * Workable's "Headline" under your name: "BSc Economics student at University College London" while you study, else the
+   * job you have.
+   */
+  function headline(p, ctx) {
+    const e = (p.education || [])[0];
+    if (e && !U.isBlank(e.school) && studyPeriod(e, ctx.today).active)
+      return val(`${[e.degree, e.field].filter((t) => !U.isBlank(t)).join(' ')} student at ${e.school}`.trim());
+    const j = (p.experience || []).find((x) => x.current && !inSociety(x));
+    return j && !U.isBlank(j.title) ? val([j.title, j.company].filter((t) => !U.isBlank(t)).join(' at ')) : null;
   }
 
   // "Undergraduate GPA", "GPA (Graduate)", "Name of secondary school": the entry at that level of study.
@@ -1062,7 +1133,7 @@
     // "Graduate studies" / "graduate transcript" is postgraduate (US usage); "undergraduate" never matches here.
     [
       'master',
-      /\b(master\w*|msc|mba|post ?grad\w*|graduate (degree|school|program|programme|gpa|studies|study|student|level|transcripts?|records?|coursework))\b|\b(gpa|transcripts?) graduate\b/,
+      /\b(master\w*|msc|mba|post ?grad\w*|graduate (academic )?(degree|school|program|programme|gpa|studies|study|student|level|transcripts?|records?|coursework))\b|\b(gpa|transcripts?) graduate\b/,
     ],
     ['doctorate', /\b(doctora\w*|ph ?d|dphil)\b/],
   ];
@@ -1732,18 +1803,24 @@
     'job.studentMembership': { label: 'Current university club membership', get: studentMembership, derived: true },
     'job.currentCompany': {
       label: 'Current company',
-      get: (p) => {
-        const j = currentJob(p);
+      get: (p, ctx) => {
+        // Headlands' "If currently a student, please list 'Student' and under Current Company, please list the school name."
+        const e = ctx.asStudent && (p.education || [])[0];
+        if (e && !U.isBlank(e.school) && studyPeriod(e, ctx.today).active) return val(e.school);
+        const j = currentJob(p, ctx);
         return j ? val(j.company) : null;
       },
     },
     'job.currentTitle': {
       label: 'Current title',
-      get: (p) => {
-        const j = currentJob(p);
+      get: (p, ctx) => {
+        const e = ctx.asStudent && (p.education || [])[0];
+        if (e && studyPeriod(e, ctx.today).active) return val('Student');
+        const j = currentJob(p, ctx);
         return j ? val(j.title) : null;
       },
     },
+    'personal.headline': { label: 'Headline', get: headline, derived: true },
     'job.yearsExperience': simple('Years of experience', 'job.yearsExperience', numberVal),
     // A job's "Supervisor" (Dayforce's work history): someone else's name, yours to give.
     'exp.supervisor': { label: 'Supervisor', get: () => null, leave: true, derived: true },
@@ -1827,7 +1904,12 @@
         if (at && !at.length) return null;
         // iCIMS's "Did You Graduate?" in each of its Education entries [In Progress | Not Received | Received]: that
         // entry's own.
-        if (!level && ctx.entry) return entryGraduated((p.education || [])[ctx.index || 0], ctx.today);
+        if (!level && ctx.entry && !ctx.inverted) return entryGraduated((p.education || [])[ctx.index || 0], ctx.today);
+        // Dayforce's "Not Completed" beside each entry's "Degree": ticked for the one you are on.
+        if (ctx.inverted) {
+          const e = (p.education || [])[ctx.index || 0];
+          return e && !U.isBlank(e.endDate) ? val(studyPeriod(e, ctx.today).active ? 'Yes' : 'No') : null;
+        }
         const enrolled = enrolment(at ? { education: at } : p, ctx.today);
         if (!enrolled) return null;
         // Capgemini's "…degree completed or still predicted?" [Completed | Predicted].

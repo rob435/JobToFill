@@ -105,7 +105,7 @@
   // A list that says what to pick when yours isn't in it: Revolut's universities, "If not listed, select “Other – not
   // listed”".
   const OTHER_IF_UNLISTED =
-    /\bnot (listed|in (the|this) list|shown|found)\b.*\b(select|choose|pick|tick)\b.*\bothers?\b|\b(select|choose|pick|tick)\b.*\bothers?\b.*\bif\b.*\bnot (listed|in (the|this) list|shown|found)\b/;
+    /\bnot (listed|in (the|this) list|shown|found)\b.*\b(select|choose|pick|tick)\b.*\bothers?\b|\b(select|choose|pick|tick)\b.*\bothers?\b.*\bif\b.*\bnot (listed|in (the|this) list|shown|found)\b|\bif (n a|not applicable) (please )?(select|choose|pick) other\b/;
 
   /** Resolve a field type to a value object (or null when the profile has nothing for it). */
   function resolve(type, profile, ctx) {

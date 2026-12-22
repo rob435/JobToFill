@@ -1174,7 +1174,7 @@ test('Trackr’s forms, read a second time: agreements, the page’s own menus a
         'If yes, please provide full details including function held, firm name, start date and end date.',
         'textarea',
         null,
-        'AI',
+        'left',
       ], // William Blair
       [
         'External Organizations',
@@ -1559,9 +1559,13 @@ test('Asked on an internship’s form of the time after it, or of another box, n
   for (const q of FULL_TIME) assert.equal(at(q, 'text'), 'June 2028', q);
   assert.equal(at('When are you available to start?', 'text'), '28 June 2027');
   assert.equal(at(ENROLLED, 'radio', YN), 'Yes');
-  // In the final year, done the month it starts: which of the two comes first is yours to say.
+  // In the final year, free from the month it starts: "upon graduation" is then, the job after the internship later.
   p.education[0].endDate = '2027-06';
-  for (const q of FULL_TIME) assert.equal(at(q, 'text'), '28 June 2027', q);
+  const intern = { pageTitle: 'Software Engineer Intern' };
+  assert.equal(at(FULL_TIME[0], 'text'), '28 June 2027');
+  assert.equal(at(FULL_TIME[0], 'text', null, intern), 'AI');
+  assert.equal(at(FULL_TIME[1], 'text', null, intern), '28 June 2027');
+  assert.equal(at(FULL_TIME[2], 'text'), 'AI');
   assert.notEqual(at(ENROLLED, 'radio', YN), 'Yes');
   p.education[0].endDate = '2027-05';
   p.job.furtherEducation = 'Considering';
@@ -1876,4 +1880,400 @@ test('A request to contact you is an opt-in, ticked for nobody (G-Research, Mark
     });
     assert.deepEqual([e.type, e.action], ['optIn', 'leave'], q);
   }
+});
+
+test('The society you run is no employer, and a headline is no job title', () => {
+  const p = student();
+  const society = {
+    company: 'UCL Economics & Finance Society',
+    title: 'Treasurer',
+    startDate: '2025-06',
+    current: true,
+  };
+  p.experience.unshift(society);
+  check(
+    [
+      ['Current or most recent employer', 'text', null, 'Finch & Partners'],
+      ['Who is your current or previous employer?', 'text', null, 'Finch & Partners'],
+      ['Current company', 'text', null, 'UCL Economics & Finance Society'],
+      // Workable's line under your name.
+      ['Headline', 'text', null, 'BSc Economics student at University College London'],
+    ],
+    p,
+  );
+  // Title and employer are the same job's.
+  assert.deepEqual(page([['Current (or most recent) Job Title'], ['Current (or most recent) Employer']], p), [
+    'Summer Analyst',
+    'Finch & Partners',
+  ]);
+  assert.deepEqual(page([['Current Job Title'], ['Current Company']], p), ['Treasurer', society.company]);
+  // Headlands says what a student writes.
+  const help = "If currently a student, please list 'Student' and under Current Company, please list the school name.";
+  assert.deepEqual(page([['Current job title', 'text', null, { describedby: help }], ['Current Company']], p), [
+    'Student',
+    'University College London',
+  ]);
+  // An employer whose name has the word in it is one.
+  Object.assign(society, { company: 'Coventry Building Society', title: 'Branch Assistant' });
+  assert.equal(answer('Current or most recent employer', 'text', null, {}, p), 'Coventry Building Society');
+  // Arctic Lake's "Position" under "Personal Details": the one applied for, not one held.
+  assert.equal(answer('Position', 'combo', null, { section: 'Personal Details' }, p), 'left');
+});
+
+test('Languages asked for at a level go in only at that level', () => {
+  const at = (languages, q, kind = 'textarea', options, signals) => {
+    const p = student();
+    p.languages = languages;
+    return answer(q, kind, options, signals, p);
+  };
+  const C1 = 'Please list all the languages you speak fluently (C1 or better).'; // Battery
+  assert.equal(at('English, Spanish', C1), 'AI', 'nothing says how well the Spanish is');
+  assert.equal(at('English (native), Spanish (conversational)', C1), 'English');
+  assert.equal(at('English (native), Spanish (C1), French (B2)', C1), 'English, Spanish');
+  const other = 'In which language(s), if any, are you fluent (written) other than English?'; // Point72
+  assert.equal(at('English, Spanish (fluent)', other, 'text'), 'Spanish');
+  // Plural, CRA: business fluency.
+  const business =
+    'Some language skills can be advantageous for the role, please select any of the below languages in which you have business fluency';
+  const list = ['French', 'German', 'Spanish', 'Italian'];
+  assert.equal(at('English, Spanish (conversational)', business, 'checkboxes', list), 'AI');
+  assert.equal(at('English, Spanish (professional), French (basic)', business, 'checkboxes', list), 'Spanish');
+  const help = { describedby: 'Please indicate below any languages with which you have business-level fluency.' };
+  assert.equal(at('English (native), Spanish (basic)', 'Language Fluency', 'text', null, help), 'English');
+  // Weiss: none of yours is on the list.
+  const native = { describedby: 'Please select from below the languages in which you have native proficiency' };
+  const asian = ['Korean', 'Japanese', 'Mandarin Chinese', 'None of the above'];
+  assert.equal(
+    at('English, Spanish', 'Language Skills (if applicable)', 'checkboxes', asian, native),
+    'None of the above',
+  );
+  // Burford Capital: how well for each, or not at all.
+  const each = 'What languages do you speak, and what is your level of proficiency in each?';
+  assert.equal(at('English, Spanish', each), 'AI');
+  assert.equal(at('English (native), Spanish (B2)', each), 'English (native), Spanish (B2)');
+  assert.equal(at('English, German (basic)', 'Are you fluent in German?', 'radio', YN), 'No');
+  assert.equal(at('English, German (fluent)', 'Are you fluent in German?', 'radio', YN), 'Yes');
+  // Molson Coors: the language to write to you in.
+  assert.equal(
+    at('Polish (native), English (C1)', 'Preferred Language', 'select', ['Bulgarian', 'English', 'Polish']),
+    'English',
+  );
+  // Headlands' ratings are yours to give.
+  const rate = {
+    describedby: 'Please rate each language: 0 = No Experience 1 = Used it before 2 = Confident User 3 = Expert User',
+  };
+  assert.equal(at('English', 'Top 3 programming languages', 'textarea', null, rate), 'AI');
+});
+
+test('One phone number goes in once; a box that can’t hold a postcode, or asks for all of an address, says so', () => {
+  const p = student();
+  assert.deepEqual(
+    page(
+      [
+        ['Mobile Phone Number', 'tel'],
+        ['Home Phone Number', 'tel'],
+      ],
+      p,
+    ),
+    [p.contact.phone, 'left'],
+  );
+  assert.deepEqual(
+    page(
+      [
+        ['Cell Phone', 'tel'],
+        ['Home or Alternate Phone', 'tel'],
+      ],
+      p,
+    ),
+    [p.contact.phone, 'left'],
+  );
+  assert.equal(answer('Home Phone', 'tel', null, {}, p), p.contact.phone);
+  assert.equal(answer('Zip Code', 'number', null, {}, p), 'left'); // SMBC
+  // Control Risks on Workable, beside a "City" of its own.
+  const all = { describedby: 'Include your city, region, and country' };
+  assert.deepEqual(page([['Address', 'text', null, all], ['City']], p), [
+    '12 Gower Street, London, WC1E 6BT, United Kingdom',
+    'London',
+  ]);
+  // Johnson Lambert calls its one box for a name "first_name".
+  assert.deepEqual(
+    page(
+      [
+        ['Name', 'text', null, { id: 'first_name', name: 'first_name' }],
+        ['Email', 'email'],
+      ],
+      p,
+    ),
+    ['Ada Lovelace', 'ada@example.com'],
+  );
+  assert.deepEqual(page([['Name', 'text', null, { id: 'first_name' }], ['Surname']], p), ['Ada', 'Lovelace']);
+  // Wealth Enhancement's "State (If N/A, Select Other)" and the box after it.
+  p.address.state = 'Greater London';
+  assert.deepEqual(
+    page(
+      [
+        ['State (If N/A, Select Other)', 'combobox', ['Alabama', 'Alaska', 'New York', 'Other']],
+        ['If Other, Please Specify'],
+      ],
+      p,
+    ),
+    ['Other', 'Greater London'],
+  );
+  assert.equal(
+    answer('Please select the region you are currently located in', 'select', ['AMER', 'APAC', 'EMEA'], {}, p),
+    'EMEA',
+  );
+});
+
+test('Where and when you would work: what you said of moving, never where you live now or a date for something else', () => {
+  check([
+    ['Are you able to commute into our Rowayton, CT and/or New York, NY offices?', 'combobox', YN, 'Yes'],
+    ['Do you live within commuting distance of our New York office?', 'combobox', YN, 'No'],
+    // Civic's text box, Harris Associates, Astranis, Point72.
+    [
+      'This role is based in our Edinburgh studio, can you confirm you are happy with this and attending the studio regularly?',
+      'textarea',
+      null,
+      'Yes',
+    ],
+    [
+      'Hybrid Work Environment: Employees are required to work in the Chicago office a minimum of 4 days per week. Are you able to meet this requirement?',
+      'combobox',
+      YN,
+      'Yes',
+    ],
+    ['Are you comfortable with working onsite at our San Francisco HQ 5 days a week?', 'combobox', YN, 'Yes'],
+    [
+      'Are you comfortable with working onsite at our San Francisco HQ 5 days a week and commit to 55 hours a week?',
+      'combobox',
+      YN,
+      'AI',
+    ],
+    [
+      'We have several offices that are open for US Interns. Please select the office(s) you are interested in being considered for.',
+      'checkboxes',
+      ['New York, NY', 'Stamford, CT', 'Chicago, IL'],
+      'New York, NY',
+    ],
+    ['What is your Availability and/or Notice Period?', 'textarea', null, '28 June 2027'], // Actica
+    ['What is your notice period?', 'combobox', ['ASAP', '1 week', '2 weeks', '1 month'], 'ASAP'], // Holiday Extras
+    ['Have you received an offer for a summer 2028 internship?', 'combobox', YN, 'AI'], // IMC, nothing said of offers
+  ]);
+  const p = student();
+  p.job.otherOffers = 'No';
+  assert.equal(answer('Have you received an offer for a summer 2028 internship?', 'combobox', YN, {}, p), 'No');
+  // The second box of Advantage Capital's salary range.
+  p.job.salary = '£30,000 – £35,000';
+  assert.deepEqual(page([['Desired Salary Range'], ['to']], p), ['£30,000 – £35,000', '£35,000']);
+});
+
+test('Studies: a scale of GPAs has no 2:1, New England is not England, and a degree under way is not a finished one', () => {
+  const GPAS = ['<2.0', '2.0', '2.1', '2.2', '3.5', '3.9', '4.0', '>4.0'];
+  const LEVELS = [
+    'A-Levels / Scottish Highers',
+    'BTEC / NVQ / Level 2',
+    'GCSE / National',
+    'Bachelors Degree',
+    'Other',
+  ];
+  check([
+    ['What is your GPA?', 'combobox', GPAS, 'left'], // Akuna
+    ['What is your degree classification?', 'combobox', ['1st', '2.1', '2.2', '3rd'], '2.1'],
+    ['What is the GPA scale at your institution?', 'combobox', ['4.0', '5.0', 'Other'], 'Other'], // Point72
+    // Atlas SP
+    [
+      'Please select the region your college / university is located in.',
+      'combobox',
+      ['NY Metro / New England', 'DC Metro / Pennsylvania', 'Mid-West / West Coast', 'South'],
+      'AI',
+    ],
+    // Battery, Markel (an apprenticeship)
+    [
+      'Highest Degree Earned',
+      'checkboxes',
+      [
+        'High School',
+        'Bachelor of Science Degree',
+        'Bachelor of Arts Degree (Currently Pursuing)',
+        'Bachelor of Science Degree (Currently Pursuing)',
+      ],
+      'Bachelor of Science Degree (Currently Pursuing)',
+    ],
+    ['Highest level of qualification', 'select', LEVELS, 'A-Levels / Scottish Highers'],
+    // Winthrop
+    [
+      'Are you currently studying towards completing a degree in a relevant Engineering or Construction discipline?',
+      'radio',
+      YN,
+      'No',
+    ],
+    // Harrison Street's lone boxes
+    ['Are you in your penultimate or final year of university?', 'checkbox', ['Yes'], 'Yes'],
+    ['Are you on track to achieve an upper second class or first-class honors degree?', 'checkbox', ['Yes'], 'Yes'],
+  ]);
+  const p = student();
+  p.education[0].gpa = '2:2';
+  assert.notEqual(
+    answer('Are you on track to achieve an upper second class or first-class honors degree?', 'radio', YN, {}, p),
+    'Yes',
+  );
+  // Control Risks' large box.
+  assert.match(answer('Qualifications', 'textarea'), /^BSc Economics, University College London, .*\nA-levels /);
+  // SpaceX: enrolled by the time the job starts, not today. Done in June 2027, so not that autumn, and yes that spring.
+  const status = (pageTitle) =>
+    answer(
+      'Please select your enrollment status',
+      'combobox',
+      ["I will be enrolled in a bachelor's degree program by the start of employment", 'None of the above'],
+      {},
+      student(),
+      { pageTitle },
+    );
+  assert.match(status('Spring 2027 Software Engineering Internship'), /bachelor/);
+  assert.equal(status('Fall 2027 Software Engineering Internship'), 'AI');
+  assert.equal(status('Summer 2027 Software Engineering Internship'), 'AI');
+  // Dayforce's box beside each degree.
+  const entry = (i) => [
+    ['School', 'text', null, { section: `Education ${i}` }],
+    ['Degree', 'text', null, { section: `Education ${i}` }],
+    ['Not Completed', 'checkbox', ['Not Completed'], { section: `Education ${i}` }],
+  ];
+  assert.deepEqual(page(entry(1)), ['University College London', 'BSc', 'Not Completed']);
+});
+
+test('Compliance and diversity: answered for what is asked, or yours', () => {
+  const p = student();
+  p.compliance.previouslyApplied = 'No';
+  p.compliance.regulatory = 'No';
+  check(
+    [
+      [
+        'Have you ever been engaged in the recruiting process, spoken to anyone about a role at Bridgewater Associates or interviewed for a position?',
+        'combobox',
+        YN,
+        'No',
+      ],
+      [
+        'Are you aware of any convictions or charges that may surface during the background check?',
+        'combobox',
+        YN,
+        'No',
+      ],
+      [
+        'Are you, a relative*, partner, or member of your household: (a) currently employed by, having prior employment history with, and/or having any past or present affiliation with an: asset management firm, broker or dealer; or (b) a senior political leader?',
+        'combobox',
+        YN,
+        'left',
+      ],
+      [
+        'If you answered “Yes” to either licensing question above, have you ever been disciplined by a regulatory authority, or had a license suspended or revoked?',
+        'radio',
+        ['Yes', 'No', 'N/A'],
+        'left',
+      ],
+      [
+        'Prior HNI Experience?',
+        'radio',
+        ['No', 'I am a Current Member/Employee', 'Yes - previously a Temp or a Contractor'],
+        'No',
+      ],
+      ['Are you of required legal drinking age?', 'select', YN, 'AI'], // Molson Coors, over 18 not said
+      ['Have you made any political contributions greater than $150 in the last 2 years?', 'combobox', YN, 'left'],
+      ['Are you interested in our Women’s Winternship programme?', 'combobox', YN, 'left'],
+      [
+        'Please select all Employee Resource Groups you are interested in learning more about',
+        'checkboxes',
+        ['Black @ Insight', 'OUTsight (LGBTQIA+)', 'Women @ Insight'],
+        'left',
+      ],
+      // Questions about work that only sound medical or legal (DRW, Cambridge Consultants).
+      [
+        'You prefer to take the extra time to automate a repetitive task rather than providing a deliverable early.',
+        'combobox',
+        null,
+        'AI',
+      ],
+      [
+        'Do you have a strong preference across working on innovative medical & healthcare, or telecommunications or defence & security projects?',
+        'checkboxes',
+        ['Medical & Healthcare', 'Telecommunications', 'Defence & Security'],
+        'AI',
+      ],
+      ['Do you need extra time for the assessment?', 'radio', YN, 'left'],
+      ['LIST RELEVANT EXPERIENCE AND SKILLS', 'textarea', null, 'AI'], // Beltways
+      [
+        'Active Security Clearance(s)',
+        'combobox',
+        ['Top Secret', 'Secret', 'Never held a clearance'],
+        'Never held a clearance',
+      ],
+    ],
+    Object.assign(p, { job: { ...p.job, clearance: 'None' } }),
+  );
+  p.job.over18 = 'Yes';
+  p.personal.dob = '2006-03-14';
+  const drink = 'Are you of required legal drinking age?';
+  assert.equal(answer(drink, 'select', YN, {}, p), 'Yes');
+  assert.equal(answer(drink, 'select', YN, {}, p, { jobLocation: 'Chicago, Illinois, United States' }), 'No');
+  // William Blair, Warburg Pincus: follow-ups to an answer you didn't give.
+  assert.deepEqual(
+    page(
+      [
+        ['Have you previously been employed by William Blair?', 'radio', YN],
+        ['If yes, please enter your position title and dates.'],
+      ],
+      p,
+    ),
+    ['No', 'left'],
+  );
+  p.job.referralSource = 'Trackr';
+  assert.deepEqual(
+    page(
+      [
+        ['How did you hear about us?', 'combobox', ['LinkedIn', 'Campus Student Group or Club', 'Job Board', 'Other']],
+        [
+          'If "Campus Student Group or Club", please select the organization(s) where you heard of Warburg Pincus.',
+          'checkboxes',
+          ['SEO', 'Girls Who Invest'],
+        ],
+      ],
+      p,
+    ),
+    ['Job Board', 'left'],
+  );
+  // Akuna's and Point72's names for a job board that isn't the employer's or a university's.
+  check(
+    [
+      [
+        'How did you hear about this job?',
+        'combobox',
+        ['LinkedIn', 'Third Party Job Board (Including Indeed)', 'University Career Website', 'Other'],
+        'Third Party Job Board (Including Indeed)',
+      ],
+      [
+        'How did you learn about this position',
+        'combobox',
+        ['Campus Job Board', 'Non-campus Job Board', 'Other'],
+        'Non-campus Job Board',
+      ],
+    ],
+    p,
+  );
+  // CFC's list puts two facts together.
+  const CFC = [
+    'I was eligible for free school meals at any point during my school years',
+    'Neither parent completed a University degree',
+    'Neither of the above',
+    'Both of the above',
+    'Prefer not to say',
+  ];
+  const background = (freeSchoolMeals, parentsDegree) => {
+    Object.assign(p.eeo, { freeSchoolMeals, parentsDegree });
+    return answer('Socio-economic background', 'checkboxes', CFC, {}, p);
+  };
+  assert.equal(background('No', 'Yes'), CFC[2]);
+  assert.equal(background('Yes', 'No'), CFC[3]);
+  assert.equal(background('Yes', 'Yes'), CFC[0]);
+  assert.equal(background('No', 'No'), CFC[1]);
+  assert.equal(background('', 'Yes'), 'left');
 });
