@@ -1277,7 +1277,8 @@
   /**
    * The choice a single-choice box shows as bare text beside its search input: { box, text }, or null. In the box that
    * names it in its title (Ant Design: `<div title="Italy">Italy<input role="combobox"></div>`), or one of its own just
-   * before the input's (react-select's "single-value": Pinpoint's "Country" asked “United Kingdom” once it held that).
+   * before the input's (react-select's "single-value": Pinpoint's "Country" asked “United Kingdom” once it held that)
+   * or just after it (Ant Design v5).
    */
   function shownValue(el) {
     const box = el.parentElement;
@@ -1285,6 +1286,10 @@
     const own = box.previousElementSibling;
     if (own && own.matches('[class*="single-value" i], [class*="singleValue" i]'))
       return { box: own, text: textOf(own) };
+    // Ant Design v5 keeps it in a span after the search box's own, with no title when the site draws it its own way
+    // (Dayforce's "🇬🇧 +44" for "🇬🇧 +44 United Kingdom").
+    const next = box.nextElementSibling;
+    if (next && next.matches('[class*="selection-item" i]')) return { box: next, text: textOf(next) };
     const text = Array.from(box.childNodes)
       .filter((n) => n.nodeType === 3)
       .map((n) => n.nodeValue)

@@ -191,3 +191,20 @@ test('antd DatePicker (DD/MM/YYYY) on a page that only says lang="en": the day a
   assert.equal(s.values.graduationDate, '2027-06-01');
   await page.close();
 });
+
+test('antd v5 dial codes (Dayforce): “🇬🇧 +44” shown for “🇬🇧 +44 United Kingdom” is the pick, and is not made again', async () => {
+  await h.setProfile(STUDENT);
+  const page = await h.open('antd5-dial.html');
+  const r = await h.fill(page);
+  assert.equal(r.error, undefined);
+  const s = await formState(page);
+  assert.equal(s.codes.mobilePhone, 'GB');
+  assert.equal(s.opened.mobilePhone, 1, 'its list opened once');
+  assert.ok(s.opened.homePhone <= 1, 'and the other no more than that');
+  assert.equal(await page.$eval('#mobilePhone', (el) => el.value), '07386 526574');
+  const again = await h.fill(page);
+  assert.equal(again.error, undefined);
+  assert.deepEqual((await formState(page)).opened, s.opened, 'a second fill sees it is right already');
+  await clean(page);
+  await page.close();
+});
