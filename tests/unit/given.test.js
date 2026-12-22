@@ -320,6 +320,7 @@ test('the names of documents go, with their spaces; a posting’s title in a rev
     assert.doesNotMatch(said(`<ul><li>${name} · 1.1 MB</li></ul>`).text, /letter|BRP|Autism|Osei|Dyslexia/, name);
   assert.equal(said('<li>Grace Hopper passport scan.pdf</li>').text, '[file]');
   assert.equal(said('<p>Attached: my CV (final).docx</p>').text, 'Attached: [file]');
+  assert.equal(said('<p>Your CV: ada cv.pdf (step 1)</p>').text, 'Your CV: [file] (step 1)');
   assert.equal(
     said('<p>Upload a .pdf or .docx, such as cv.pdf, here.</p>').text,
     'Upload a .pdf or .docx, such as [file], here.',

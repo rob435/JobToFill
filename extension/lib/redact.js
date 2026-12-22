@@ -664,7 +664,7 @@
     '\\.(?:pdf|docx?|dotx?|rtf|odt|txt|pages|tex|png|jpe?g|jfif|gif|bmp|tiff?|webp|hei[cf]|zip|rar|7z|csv|tsv|xlsx?|ods|pptx?|odp|mp[34]|mov|m4a|wav|avi|msg|eml)(?![\\p{L}\\p{N}])';
   const A_FILE = new RegExp(`[\\p{L}\\p{N}_)\\]-]${FILE}`, 'iu');
   const FILE_LINE = new RegExp(
-    `(^\\s*(?:(?:remove|delete|replace|view|open|preview|download|show|attached|uploaded)( the| your)?( (?:file|attachment|document))?:?\\s+)?|:\\s+|["“„«]\\s*)([^"“”„«»<>|\\n]{1,140}?[\\p{L}\\p{N}_)\\]-]${FILE})`,
+    `(^\\s*(?:(?:remove|delete|replace|view|open|preview|download|show|attached|uploaded)( the| your)?( (?:file|attachment|document))?:?\\s+)?|:\\s+|["“„«]\\s*)((?:[^"“”„«»<>|:\\n]|:(?=\\d\\d)){1,140}?[\\p{L}\\p{N}_)\\]-]${FILE})`,
     'giu',
   );
   const FILE_NAME = new RegExp(`[^\\s"'<>“”]{0,200}[\\p{L}\\p{N}_)\\]-]${FILE}`, 'giu');
