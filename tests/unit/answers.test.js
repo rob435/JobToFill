@@ -590,6 +590,51 @@ test('reuse and the answer bank: same question and options come back; similar es
   );
 });
 
+test('answers: a draft the AI wrote before is no proof of what it says; one the person changed is', async () => {
+  // The last letter's answer said a prize the profile doesn't have; the person deleted it, or never saw it.
+  const claim = 'I won the 2024 Harlow Prize and led 14 analysts.';
+  const p = profile();
+  p.story.moments = 'I like the detail of credit work, and I check a model until it ties.';
+  const bankItem = {
+    question: 'Why do you want to work at Goldman Sachs?',
+    answer: `I like the detail of credit work, and I check a model until it ties. ${claim}`,
+    company: 'Goldman Sachs',
+    at: 1,
+  };
+  const ask = async (own) => {
+    const prompts = [];
+    const chat = async (messages) => {
+      const system = messages[0].content;
+      const text = Array.isArray(system) ? system.map((p) => p.text).join('\n') : system;
+      prompts.push(text);
+      if (/strict fact-checker/.test(text)) return { json: { unsupported: [] } };
+      const answer = `I like the detail of credit work, which is what Acme’s desk does all day. ${claim} I would bring that care here.`;
+      const json = { answers: [{ id: 'q1', evidence: [claim], posting: [], answer, basis: 'material', skip: null }] };
+      return { json, text: JSON.stringify(json) };
+    };
+    const items = [{ id: 'a', question: 'Why do you want to work at Acme?', kind: 'textarea' }];
+    const bank = [{ ...bankItem, ...(own ? { own } : {}) }];
+    const input = { profile: p, kit: {}, cvText: '', job: { company: 'Acme', title: 'Analyst' }, bank };
+    const out = await A.answer(chat, { ...input, today: Date.UTC(2026, 9, 2) }, items);
+    const is = (text) => /strict fact-checker/.test(text);
+    return {
+      warnings: out.answers[0].warnings.join(' '),
+      writer: prompts.find((text) => !is(text)),
+      check: prompts.find(is),
+    };
+  };
+  const draft = await ask(false);
+  const theirs = await ask(true);
+  // What the writer is told is the same either way: a draft still shows how a question like this was put.
+  assert.equal(draft.writer, theirs.writer);
+  assert.match(draft.writer, /<previous_answers>[^]*Harlow Prize/);
+  // What the claim is checked against is not.
+  assert.doesNotMatch(draft.check, /<previous_answers>\n|Harlow/);
+  assert.match(theirs.check, /<previous_answers>[^]*Harlow Prize/);
+  assert.match(draft.warnings, /check this is true: [^]*Harlow Prize/i);
+  assert.doesNotMatch(theirs.warnings, /Harlow|2024|\b14\b/);
+});
+
 test('withheld: security-vetting history needs answer guidance', () => {
   const w = (question) => A.withheld({ question, kind: 'select' }, '');
   assert.equal(w('Have you been continually resident in the UK for the last 5 years?'), 'guidance');
@@ -752,6 +797,7 @@ async function defaultRun(allow, story) {
         answer: 'Because the work in markets suits what I have done so far in modelling and data.',
         company: 'Goldman Sachs',
         at: 1,
+        own: true,
       },
     ],
     today: new Date('2026-10-02').getTime(),
