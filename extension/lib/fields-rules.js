@@ -372,7 +372,7 @@
     }),
     R(
       'job.sponsorship',
-      /sponsor|\bfile a petition\b|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,
+      /sponsor|\bfile an? (\w+ )?petition\b|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,
       {
         // StepStone's "…the Sponsors for Educational Opportunity (SEO) program?" is a programme's name.
         // Amazon's "Have you held H-1B status, or had an H-1B petition approved…?" asks what you have had, and Duolingo's
@@ -396,7 +396,7 @@
       // "Will you in the future require authorization to work in the US?" asks whether you need sponsoring; "Will you
       // rely on a UK Graduate Route visa for your right to work…?" whether you hold a visa.
       {
-        not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b|\bfile a petition\b|\b(which|what) countries\b.*\bright to work\b/,
+        not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b|\bfile an? (\w+ )?petition\b|\b(which|what) countries\b.{0,30}\b(right|authori[sz]ed|eligible|entitled|permitted) to work\b/,
         test: (desc, hit) =>
           desc.kind !== 'checkbox' ||
           !/\b(accept|agree to|have read)\b.*\b(terms|polic(y|ies)|notice|conditions)\b/.test(hit),
@@ -417,7 +417,7 @@
     // "Are you able to work in the UK?" is about permission; "able to work on-site 5 days a week" is not.
     // Nor "…you will be able to work as of 22 February 2027 on a full-time basis…", which asks when you can start.
     R('job.authorized', /\bable to (lawfully |legally )?work\b/, {
-      not: /\bon ?site\b|in (the |our )?office|\boffices?\b|in person|(days|hours) (a|per) week|\bcommute|\bhybrid\b|\bshifts?\b|weekends?|overtime|consecutive|full ?time for|\bable to work (as of|from|starting|by|on) /,
+      not: /\bon ?site\b|in (the |our )?office|\boffices?\b|in person|days (a|per) week|^(?!.*\b(legally|lawfully)\b).*\bhours (a|per) week|\bcommute|\bhybrid\b|\bshifts?\b|weekends?|overtime|consecutive|full ?time for|\bable to work (as of|from|starting|by|on) /,
     }),
     // "Do you hold a valid UK visa?" (never "a visa that allows you to work…", which asks for your right to work).
     // IK Partners' "What type of right to work in the UK do you hold?" [Citizenship/Nationality/… | … Visa | …].
@@ -1004,7 +1004,7 @@
       {
         kinds: CHOICE.concat(LONG_TEXT),
         // Capital One's "If you … have previously worked, at Capital One…, please provide your Employee ID" wants the ID.
-        not: /\bapplied\b|\binterview|\bemployee (id|number)\b|\b(work|company) e ?mail\b|\brelated|famil|relative|\bdo you (personally )?know\b|\bin (finance|banking|consulting|the industry|a similar)|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
+        not: /\bapplied\b|\binterview|^if you\b.*\bemployee (id|number)\b|\bwhat was your\b|\brelated|famil|relative|\bdo you (personally )?know\b|\bin (finance|banking|consulting|the industry|a similar)|\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?|audit)\b/,
       },
     ),
     // "Have you ever been convicted of a criminal offence?", "Do you have any unspent convictions?". Never a check you'd
@@ -1803,7 +1803,7 @@
       /\blocation\b|city ?(and|&)? ?(state|country)|where are you (currently )?(based|located|living)|current (city|location|residence)|based in|place of residence|city of residence|where do you live|^residence$/,
       {
         // TPP's "Test Location" is where you would sit it. iCIMS's "Country/Region/Location" is a country; "Please explain your interest in New York." is an answer to write.
-        not: /\b(role|position|job) (is )?based in\b|\bcomfortable\b|preferred|desired|willing|relocat|office|prefer|which location|work location|job location|interested|position location|hope|want|open to|employer|company|organi[sz]ation|^countr(y|ies)\b|\b(test|interview|assessment|exam|event|venue|training|program(me)?) (centre |center )?location\b/,
+        not: /\b(role|position|job) (is )?based in\b(?!.*\bwhere\b)|\bcomfortable\b|preferred|desired|willing|relocat|office|prefer|which location|work location|job location|interested|position location|hope|want|open to|employer|company|organi[sz]ation|^countr(y|ies)\b|\b(test|interview|assessment|exam|event|venue|training|program(me)?) (centre |center )?location\b/,
       },
     ),
     R(

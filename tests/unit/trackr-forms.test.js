@@ -1426,6 +1426,18 @@ test('Forms never seen before: what each question asks, not the word it shares w
     ['What is your GitLab username?', 'text', null, 'left'],
     ['This is a role based in Lahore. Would you be comfortable with this?', 'text', null, 'AI'], // Payoneer
     ['For this position, fluency in Dutch is required. Are you fluent in Dutch?', 'text', null, 'AI'], // Adyen
+    // …and close to them, the ones that are still about you.
+    ['This is a hybrid role based in London. Where are you based?', 'text', null, 'London, United Kingdom'],
+    ['Are you legally able to work 40 hours a week in the UK?', 'select', YN, 'Yes'],
+    ['Have you previously worked for us? If so, please give your employee number', 'select', YN, 'No'],
+    ['Are you enrolled in a university in the United States?', 'select', YN, 'No'],
+    ['Are you currently enrolled at an accredited university?', 'select', YN, 'Yes'],
+    [
+      'In which countries are you authorised to work?',
+      'checkboxes',
+      ['United Kingdom', 'United States'],
+      'United Kingdom',
+    ],
     ['Are you fluent in both English AND Mandarin', 'select', YN, 'AI'], // Coinbase
     ['Are you fluent in English? The entire selective process is conducted in English.', 'select', YN, 'Yes'],
     [
@@ -1474,4 +1486,8 @@ test('Forms never seen before: what each question asks, not the word it shares w
     if (got !== want) wrong.push([question, got, want]);
   }
   assert.deepEqual(wrong, []);
+  // A master's student who lists only the MSc: the bachelor's isn't a No.
+  p.education = [{ ...p.education[0], degree: 'MSc' }];
+  const bachelors = 'Do you have a bachelor’s degree in Economics or a related field?';
+  assert.notEqual(answer(bachelors, 'select', YN, undefined, p), 'No');
 });

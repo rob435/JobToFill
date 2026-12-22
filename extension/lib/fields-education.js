@@ -677,10 +677,12 @@
     const e = (p.education || [])[0];
     const named = subjectsNamed(ctx.question || '');
     if (!e || U.isBlank(e.field) || !named.length) return null;
-    // Instacart's "Are you currently enrolled in a PhD program in Computer Science, Economics…?" is No for a BSc.
-    const levels = levelsOf(ctx.question || '');
-    const mineAt = (p.education || []).flatMap(entryLevels);
-    if (levels.length && mineAt.length && !levels.some((l) => mineAt.includes(l))) return val('No');
+    // Instacart's "Are you currently enrolled in a PhD program in Computer Science, Economics…?" is No for a BSc: a level
+    // above any you list. One below it (the bachelor's of someone who lists their MSc) your profile leaves out.
+    const rank = (level) => ['highschool', 'bachelor', 'master', 'doctorate'].indexOf(level);
+    const levels = levelsOf(ctx.question || '').map(rank);
+    const held = (p.education || []).flatMap(entryLevels).map(rank);
+    if (levels.length && held.length && Math.min(...levels) > Math.max(...held)) return val('No');
     const mine = subjectVal(e.field).candidates.map(U.normalize);
     if (named.some((row) => row.names.some((n) => mine.includes(U.normalize(n))))) return val('Yes');
     // Aluna's "…in Finance, Accounting or similar?": whether Economics is similar is yours to say. So is Man Group's "…a
@@ -740,7 +742,10 @@
   // A degree name or a university's reputation cannot establish its accreditation.
   function degreeEnrolment(p, ctx) {
     // Catawiki's "Are you currently enrolled in a Dutch university?": yours is where it is.
-    const place = (ctx.question || '').match(/\b(?:in|at) (?:an? |the )?((?:\w+ ){1,2})(?:university|college)\b/);
+    const q = ctx.question || '';
+    const place =
+      q.match(/\b(?:university|college) (?:based |located )?in (?:the )?((?:\w+ ?){1,3})/) ||
+      q.match(/\b(?:in|at) (?:an? |the )?((?:\w+ ){1,2})(?:university|college)\b/);
     const [asked, ...more] = place ? JTF.geo.nationalitiesNamed(place[1]) : [];
     if (asked && !more.length) {
       const course = activeCourse(p, ctx);
