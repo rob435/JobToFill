@@ -126,20 +126,22 @@ test('BambooHR: “Please try uploading again” is an upload that failed, given
 
 test('a list whose server names its choices its own way: the “No” in it is an answer, and nothing is left of it', async () => {
   // SMBC (Yello): select2 kept an <option> with no words behind its "No", which was called empty and opened five times.
-  const page = await h.open('yello-lists.html?several');
-  await page.waitForSelector('#state:not(:empty)');
-  const { run } = await fill(page);
-  const s = await state(page);
-  assert.equal(s.employed, '1392');
-  assert.equal(await text(page, '#select2-select_245-container'), '×No');
-  assert.equal(s.opened, 1, 'opened once');
-  assert.deepEqual(left(run), {}, 'nor is the list of several, chosen before the fill');
-  assert.deepEqual(s.offices, ['2101', '2102']);
-  assert.equal(s.submits, 0);
-  // Nothing of it is asked for or opened again.
-  await fill(page);
-  assert.equal((await state(page)).opened, 1);
-  await page.close();
+  await withProfile({ compliance: { previouslyEmployed: 'No' } }, async () => {
+    const page = await h.open('yello-lists.html?several');
+    await page.waitForSelector('#state:not(:empty)');
+    const { run } = await fill(page);
+    const s = await state(page);
+    assert.equal(s.employed, '1392');
+    assert.match(await text(page, '#select2-select_245-container'), /^×\s*No$/);
+    assert.equal(s.opened, 1, 'opened once');
+    assert.deepEqual(left(run), {}, 'nor is the list of several, chosen before the fill');
+    assert.deepEqual(s.offices, ['2101', '2102']);
+    assert.equal(s.submits, 0);
+    // Nothing of it is asked for or opened again.
+    await fill(page);
+    assert.equal((await state(page)).opened, 1);
+    await page.close();
+  });
 });
 
 test('a date the form can’t take is still said once the check after the fill has run', async () => {

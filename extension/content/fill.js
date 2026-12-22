@@ -825,7 +825,7 @@
       return [el.localName === 'input' ? el.value.trim() : dom().textOf(el, aside)].filter(isRealText);
     const tags = Array.from(boxOf(el).querySelectorAll('[class*="selection__choice"]'));
     return tags
-      .filter((t) => !tags.some((o) => o !== t && t.contains(o)))
+      .filter((t) => !tags.some((o) => o !== t && o.contains(t)))
       .map((t) => dom().textOf(t, aside))
       .filter(isRealText);
   }
