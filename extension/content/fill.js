@@ -2718,12 +2718,19 @@
     return new File([bytes], doc.name, { type: doc.type || 'application/octet-stream', lastModified: Date.now() });
   }
 
+  // upload -> how often the same documents were put into it: a page that couldn't take them twice is left alone.
+  const sent = new WeakMap();
+  const timesSent = (el) => (sent.has(el) ? sent.get(el).times : 0);
+
   /**
    * Put one document or several (in that order) into a file box. `keep`: after the files it already holds, but for
    * those named in `keep.except` and those of the same name as a new one, which give way to the new ones.
    */
   function setFile(el, docs, keep) {
     const files = [].concat(docs).map(dataUrlToFile);
+    const names = files.map((f) => f.name).join('\n');
+    const before = sent.get(el);
+    sent.set(el, { names, times: before && before.names === names ? before.times + 1 : 1 });
     const gone = new Set([...files.map((f) => f.name), ...((keep && keep.except) || [])]);
     const dt = new DataTransfer();
     if (keep) for (const f of Array.from(el.files || [])) if (!gone.has(f.name)) dt.items.add(f);
@@ -3924,6 +3931,7 @@
     peekOptions,
     openAndRead,
     uploadTriggers,
+    timesSent,
     attachVia,
     takenFiles,
     takeOut,

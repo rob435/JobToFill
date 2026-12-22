@@ -3091,6 +3091,8 @@
     return '';
   }
 
+  // All an upload's button says when it doesn't say what goes in it ("Choose a File", "Attach").
+  const FILE_BUTTON = /^(choose|select|browse|attach|upload|add|drop|drag)( (a|your|the))?( files?)?( here)?$/i;
   // Words of a message that only says a box is required: nothing about what to write in it.
   const ONLY_REQUIRED =
     /^(error:?\s*)?(this field is required|required|the field .{1,80} is required and must have a value|please (fill in|complete) this field|marked invalid)\.?$/i;
@@ -3142,10 +3144,12 @@
         const value = empty || (def && def.secret) ? '' : U.cleanLabel(JTF.fill.currentValue(field), 300);
         const message = said && said !== 'marked invalid' ? said : '';
         const label = labelFor(field, r);
+        const asking = r && r.language ? label : askingOf(field);
         const item = {
           label,
-          // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”.
-          question: r && r.language ? label : askingOf(field),
+          // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”. An
+          // upload by what goes in it, not its button's "Choose a File".
+          question: def && def.file && FILE_BUTTON.test(asking) ? def.label : asking,
           kind: field.kind,
           type,
           required,
@@ -3198,8 +3202,10 @@
         } else if (!empty && !item.mine) {
           item.why = 'typed';
         } else if (field.kind === 'file' || (def && def.file)) {
-          item.fix = empty ? 'fill' : 'yours';
-          item.why = empty ? '' : 'upload';
+          // "Upload failed. Please try again." (Pinpoint): once more, then it is said.
+          const unsent = empty && !!message && JTF.fill.timesSent(field.el) >= 2;
+          item.fix = empty && !unsent ? 'fill' : 'yours';
+          item.why = !empty ? 'upload' : unsent ? 'unsent' : '';
         } else if (def && def.secret) {
           item.why = 'secret';
         } else {

@@ -2946,6 +2946,7 @@ function within(promise, ms, signal, fallback = []) {
 const LEFT_WHY = {
   typed: 'you typed this yourself: JobToFill leaves it as it is',
   upload: 'an upload the page turned down',
+  unsent: 'the page couldn’t take the file: attach it yourself',
   secret: 'a password or card detail',
   consent: 'a declaration for you to confirm',
   kept: 'a question JobToFill leaves to you (Settings › Cover letters & AI › Questions the AI may also answer)',
@@ -3028,6 +3029,8 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
       if (run) reportRun(tabId, run, { stage: 'fixing', message: 'putting in what your profile answers…' });
       const r = await fill().catch(() => null);
       fixed += (r && r.filled) || 0;
+      // Whether an upload went is only known a moment later (Pinpoint's "Upload failed. Please try again.").
+      if (r && uploadedIn(r)) await sleep(UPLOAD_TAKES);
     }
     if (toAi.length) {
       toAi.forEach((it) => asked.add(key(it)));

@@ -856,6 +856,32 @@ test('Fill this page: an answer the page had chosen already is in, not asked for
   }
 });
 
+test('Fill this page: an upload the page couldn’t take is tried once more, then said, never called done', async () => {
+  // Pinpoint: "Upload failed. Please try again." under an empty box, while the run said "Everything the page asks for
+  // is in."
+  for (const fails of [1, 9]) {
+    const page = await open(`pinpoint-phone.html?fails=${fails}`);
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    assert.equal(await page.evaluate(() => window.uploads), 2, 'tried twice, never more');
+    if (fails === 1) {
+      assert.equal(run.state, 'done', told(run));
+      assert.equal(await fileName(page, '.file-field__input'), 'ada_cv.pdf');
+    } else {
+      assert.equal(run.state, 'stopped', told(run));
+      assert.deepEqual(run.left, [
+        {
+          question: 'Resume file',
+          message: 'Upload failed. Please try again.',
+          why: 'the page couldn’t take the file: attach it yourself',
+        },
+      ]);
+    }
+    await nothingSent(page);
+    await page.close();
+  }
+});
+
 test('Fill this page: the AI’s answers, then a check of the page (a run of kind “fill”), and no step pressed', async () => {
   await forgetAnswers();
   const from = ai.calls.length;

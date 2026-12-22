@@ -2,7 +2,7 @@
 <html lang="en-GB">
   <head>
     <meta charset="utf-8" />
-    <title>Summer Analyst – Pinpoint phone row</title>
+    <title>Summer Analyst – Pinpoint phone row and upload</title>
     <style>
       body { font: 15px/1.4 system-ui, sans-serif; margin: 32px auto; max-width: 640px; }
       label { display: block; margin-top: 12px; }
@@ -10,7 +10,9 @@
   </head>
   <body>
     <!-- CFC on Pinpoint: the phone's country has a list of its own, its label hidden and marked required, already on the
-         visitor's country, in no order. ?at=US starts it on another. The Yes / No below starts on an answer too. -->
+         visitor's country, in no order. ?at=US starts it on another. The Yes / No below starts on an answer too. The CV is
+         sent as it is chosen: ?fails=1 is an upload that fails once and is taken when tried again, ?fails=9 one that
+         never goes. -->
     <form id="application" action="#">
       <label for="first" class="external-form__label external-form__label--required">First Name</label>
       <input id="first" name="application_form[application][first_name]" required />
@@ -36,11 +38,31 @@
         <label><input type="radio" name="sponsor" value="yes" required /> Yes</label>
         <label><input type="radio" name="sponsor" value="no" required checked /> No</label>
       </fieldset>
+      <div class="external-form__label"><div class="external-form__label--required">Résumé / CV</div><span>Accepted file formats are .pdf and .docx</span></div>
+      <div class="file-field file-field--themed" id="cv">
+        <input class="file-field__input" id="application_form[application][cv]" name="application_form[application][cv]" type="file" accept="application/pdf" required />
+        <label for="application_form[application][cv]" class="file-field__label"><span id="cv-says">Attach Résumé / CV</span></label>
+      </div>
       <button type="submit">Submit application</button>
     </form>
     <script>
       const at = new URLSearchParams(location.search).get('at') || 'GB';
       document.querySelector(`option[value="${at}"]`).setAttribute('selected', '');
+      let fails = Number(new URLSearchParams(location.search).get('fails') || 0);
+      window.uploads = 0;
+      const cv = document.querySelector('.file-field__input');
+      cv.addEventListener('change', () => {
+        if (!cv.files.length) return;
+        window.uploads++;
+        document.getElementById('cv-says').textContent = cv.files[0].name;
+        document.querySelector('.file-field__error')?.remove();
+        if (fails-- <= 0) return;
+        setTimeout(() => {
+          cv.value = '';
+          document.getElementById('cv-says').textContent = 'Choose a File';
+          document.getElementById('cv').insertAdjacentHTML('beforeend', '<div class="file-field__error">Upload failed. Please try again.</div>');
+        }, 400);
+      });
     </script>
   </body>
 </html>
