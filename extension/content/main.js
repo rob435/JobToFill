@@ -2394,7 +2394,7 @@
    * pressed) first gets a few seconds to show it, and a moment more to finish once fields appear.
    */
   async function scanWhenDrawn(profile) {
-    let found = scan(profile);
+    let found = await scanUnveiled(profile);
     if (found.fields.length || !isTop() || !stillDrawing()) return found;
     for (let waited = 0; waited < 4000 && !found.fields.length && stillDrawing(); waited += 200) {
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -2403,6 +2403,46 @@
     if (!found.fields.length) return found;
     await settle(1200, 250);
     return scan(profile);
+  }
+
+  // How long a form that is drawn but still hidden is waited for: a slow answer from the site, not a form never shown.
+  const VEIL_WAIT = 10000;
+
+  /**
+   * Is most of the form drawn and still kept out of sight (JTF.dom.veiled)? `found`: a scan, `rest`: what it left alone.
+   * An upload's own box is hidden more often than not, so it says nothing either way.
+   */
+  function underVeil(found, rest) {
+    const veiled = rest.filter(
+      ({ el, kind, why }) => why === 'hidden' && (TEXT_LIKE.has(kind) || kind === 'select') && JTF.dom.veiled(el),
+    );
+    return veiled.length > Math.max(2, found.fields.filter((f) => f.kind !== 'file').length);
+  }
+
+  /**
+   * Scan the page, and give a form it keeps out of sight while it loads (Brevan Howard's: the upload to be seen and the
+   * twenty boxes under it not) the time to come: VEIL_WAIT in all while it stays hidden, however often it is looked at.
+   */
+  async function scanUnveiled(profile, rest = []) {
+    let found = scan(profile, rest);
+    if (!underVeil(found, rest)) return found;
+    const until = Date.now() + VEIL_WAIT - (state.veiledFor || 0);
+    const from = Date.now();
+    const again = () => {
+      rest.length = 0;
+      found = scan(profile, rest);
+      return underVeil(found, rest);
+    };
+    let veiled = true;
+    while (veiled && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      veiled = again();
+    }
+    state.veiledFor = veiled ? (state.veiledFor || 0) + Date.now() - from : 0;
+    if (veiled) return found;
+    await settle(1200, 250);
+    again();
+    return found;
   }
 
   // One question's identity across re-renders: what it asks for and how it is worded.
@@ -3448,7 +3488,8 @@
     // What the page emptied since goes back in first: what is said below is what the form holds.
     await keeper.restore();
     const rest = [];
-    const { fields, results, context } = scan(profile, rest);
+    const found = await scanUnveiled(profile, rest);
+    const { fields, results, context } = found;
     context.jobLocation = jobLocation(payload);
     // Only a job application's questions go to the AI (never a checkout's or a sign-up page's), as with a fill's.
     const page = JTF.flow.analyze({ fields, results, context }, { applicationHosts: payload.applicationHosts });
@@ -3602,7 +3643,7 @@
     items.push(...foldedSections(rest, fields));
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
     const now = JTF.flow.standing({ fields, results, context });
-    return { items, errors, rewrote, ...now, undoable: state.history.length > 0 };
+    return { items, errors, rewrote, ...now, veiled: underVeil(found, rest), undoable: state.history.length > 0 };
   }
 
   const HEADS = ':is(h1, h2, h3, h4, h5, h6, legend, button, [role="button"], [role="heading"])';

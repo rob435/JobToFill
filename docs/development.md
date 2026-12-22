@@ -148,6 +148,8 @@ tests/
                        revolut.html: Revolut's "Select one" buttons under their questions, opening
                        virtual lists, and its links that grow a box at a time;
                        beside.html: a one-page application of the usual length for the panel (?steps, ?frame, ?sealed, ?later, ?more=N);
+                       veiled.html: Brevan Howard's form, drawn under its upload and hidden until the site answers
+                       (?for=ms, ?for=never);
                        last-look.html: two steps that take anything (?one, ?short a list without UCL, ?parsed a school
                        the site read wrongly, before the fill), and what the form itself registered;
                        tonight.html: one of an evening's applications (?kind=: ready, posting, tick, wants, signin or account),

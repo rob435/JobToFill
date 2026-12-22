@@ -3406,7 +3406,7 @@ const problemName = (it) => util.cleanLabel(it.question || it.label || 'a field'
  * `refused`: the step was just sent and turned down, so each message now is the page's verdict on what is there.
  * `elsewhere()`: whether the tab shows another page by now, asked before anything is read or put in ({ moved: true } then).
  * Returns { fixed, items (what is still wrong, with who could put it right), errors (the page's banners), left, gone (the
- * form isn't there any more: { said, the page's words for why }) }.
+ * form isn't there any more: { said, the page's words for why }), veiled (most of it is still kept out of sight) }.
  */
 async function checkAndFix(
   tabId,
@@ -3533,7 +3533,7 @@ async function checkAndFix(
   // Written again the way the page asks, and the page still says the same: its verdict, or one it gives only when the
   // step is sent. Apply for me presses to find out; a check with no press to follow lists them.
   const waiting = items.filter((it) => it.fix === 'waiting').map(leftOf);
-  return { fixed, items, errors, left, waiting, unsure, gone };
+  return { fixed, items, errors, left, waiting, unsure, gone, veiled: frames.some((f) => f.veiled) };
 }
 
 /**
@@ -3578,6 +3578,10 @@ const goneText = ({ said }, button) =>
     ? `The form is gone: the page says “${said}”. Reload the page, then press ${button} again.`
     : `The form JobToFill filled is no longer on this page. If you didn’t move on from it yourself, reload the page and press ${button} again.`;
 
+/** What to say of a page that has drawn its form and still keeps most of it out of sight. */
+const veiledText = (button) =>
+  `The page hasn’t shown the rest of its form yet, so it isn’t filled in. Once you can see it, press ${button} again.`;
+
 /**
  * The check after Fill this page or Quick apply: once the AI's answers are in (`settle`), the page is checked and what
  * it still wants put right. Runs in the background; its run says how it went. Returns the run. `url`: the page that was
@@ -3614,6 +3618,11 @@ function checkAfter(tabId, kind, { settle, url, hosts, ai, uploaded = false, sen
       const said = goneText(check.gone, kind === 'quick' ? 'Fill + letter & CV' : 'Fill');
       if ((await store.getActive()).settings.toast !== false) await showToast(tabId, said, { duration: 30000 });
       return finishRun(tabId, run, 'stopped', said, { code: 'errors', about: check.gone.said || '' });
+    }
+    if (check.veiled) {
+      const said = veiledText(kind === 'quick' ? 'Fill + letter & CV' : 'Fill');
+      if ((await store.getActive()).settings.toast !== false) await showToast(tabId, said, { duration: 30000 });
+      return finishRun(tabId, run, 'stopped', said, { code: 'other', left: check.left });
     }
     const left = [...check.left, ...check.waiting];
     const lines = checkLines({ left });
@@ -4055,6 +4064,7 @@ async function pilotRun(tabId, run) {
       if (signal.aborted || check.moved) continue;
       if (check.gone && summary.detected)
         return done('stopped', goneText(check.gone, 'Apply for me'), null, 'errors', check.gone.said || '');
+      if (check.veiled) return done('stopped', veiledText('Apply for me'), null, 'other');
       refused = false;
       run.fixed += check.fixed;
       doubted.push(...unsureOf(summary.ai), ...(check.unsure || []));

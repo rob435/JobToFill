@@ -601,7 +601,8 @@ function drawList() {
     place(s.list, lis);
     if (list.length) order.push(s.box);
   }
-  const said = verdict(view, g, runHere());
+  // Not beside what this panel's own Fill had to say (“The form is gone”): that is what stands, whatever the rows say.
+  const said = now.notice ? '' : verdict(view, g, runHere());
   if (said && !lists.needs.length) order.unshift(quiet(said));
   place($('#list'), order);
 }

@@ -277,6 +277,27 @@ test('Fill this page: Undo while the AI answers stops the check, and nothing com
   }
 });
 
+test('a form drawn but kept out of sight while the page loads is waited for, and one never shown is said', async () => {
+  // Brevan Howard's: only the upload is to be seen when Fill is pressed, and the rest shows once the run would be over.
+  const page = await open('veiled.html?for=6000');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  const held = await page.evaluate(() => window.held);
+  assert.equal(held.givenName, 'Ada', told(run));
+  assert.equal(held.familyName, 'Lovelace');
+  assert.ok(held.email && held.phone && held.addressLine1 && held.city && held.postalCode, JSON.stringify(held));
+  assert.deepEqual([run.state, run.left], ['done', []], told(run));
+  await page.close();
+  const never = await open('veiled.html?for=never');
+  await fillThisPage(never);
+  const stopped = await runEnds(never, 'fill');
+  assert.equal(stopped.state, 'stopped');
+  assert.match(stopped.message, /^The page hasn’t shown the rest of its form yet, so it isn’t filled in\./);
+  assert.deepEqual(await never.evaluate(() => window.held), {});
+  assert.equal(await never.evaluate(() => window.sent || 0), 0);
+  await never.close();
+});
+
 test('Fill this page: Paylocity’s phone error is on its row alone, and the county is no street address', async () => {
   const before = await h.profile();
   const from = ai.calls.length;

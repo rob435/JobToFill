@@ -904,6 +904,22 @@
   }
 
   /**
+   * Is a box about to be seen: laid out in the page, at its full size, and kept out of sight with "visibility: hidden"
+   * (Phenom has the whole form so until its settings are in)? Not what waits in a dialog, a menu or a panel laid over
+   * the page for a press.
+   */
+  function veiled(el) {
+    const style = getStyle(el);
+    const rect = getRect(el);
+    if (!style || style.visibility !== 'hidden' || !rect || rect.width < 1 || rect.height < 1) return false;
+    if (closestAcross(el, 'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], nav, [aria-hidden="true"]'))
+      return false;
+    for (let n = parentOf(el); n && n.nodeType === 1; n = parentOf(n))
+      if (/^(fixed|absolute)$/.test(getStyle(n)?.position)) return false;
+    return true;
+  }
+
+  /**
    * The text a person sees: not what CSS hides ("Select an option" once a dropdown shows its choice) or keeps for
    * screen readers only (a 1px clipped "Select an option").
    */
@@ -3090,6 +3106,7 @@
     inSight,
     clippedBy,
     lurks,
+    veiled,
     parked,
     cookieBox,
     frameAround,
