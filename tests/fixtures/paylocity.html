@@ -8,7 +8,10 @@
        site's own pattern (no space inside the number once it has a +), what is wrong with it said in a plain note and only
        its row marked "form-error"; address boxes named for the country chosen ("Administrative Area" outside America).
        ?history: Advantage Capital's and CCK's two sections, "Work History" and "Education History", each titled by a <div> and
-       started by an "Add" of no type; every job has its employer's own address, under the same labels as yours. -->
+       started by an "Add" of no type; every job has its employer's own address, under the same labels as yours.
+       ?history&reads=N: "Fill out application with my resume" does as it says: once a file has gone up, both histories are
+       emptied for what was read in it, N jobs and no school. &open: no dialog asks for the resume (a job that doesn't need one),
+       and a veil is over the page while it is read. -->
   <style>
     body { font: 14px system-ui; max-width: 760px; margin: 24px auto; }
     .form-group { margin: 10px 0; display: grid; gap: 4px; max-width: 360px; }
@@ -68,6 +71,8 @@
       const digits = t.replace(/\D/g, '');
       return !t || (digits.length >= 10 && (digits.length === 10 ? NATIONAL : ABROAD).test(t));
     };
+    const query = new URLSearchParams(location.search);
+    if (query.has('open')) $('force').hidden = true;
     const state = { phones: [], resume: '', adds: [], deletes: 0 };
     const render = () => ($('state').textContent = JSON.stringify(state));
     $('info.cellPhone').addEventListener('change', (e) => {
@@ -100,8 +105,18 @@
     for (const id of ['btn-forceResume', 'btn-resume'])
       $(id).addEventListener('change', (e) => {
         state.resume = e.target.files[0] ? e.target.files[0].name : '';
-        setTimeout(() => { $('force').remove(); render(); }, 150);
+        if (query.has('open')) document.body.insertAdjacentHTML('beforeend', '<div class="backdrop" id="veil">Analyzing work history...</div>');
+        setTimeout(() => { $('force')?.remove(); $('veil')?.remove(); if (query.has('reads')) readInto(+query.get('reads')); render(); }, query.has('reads') ? 3500 : 150);
       });
+    const readInto = (jobs) => {
+      for (const list of document.querySelectorAll('#history .entries')) list.replaceChildren();
+      const into = document.querySelector('#pcty-wr-apply-workhistory .entries');
+      for (const [i, [company, position]] of [['Analytical Engines Inc', 'Senior Engineer'], ['Babbage Labs', 'Engineer']].slice(0, jobs).entries()) {
+        into.insertAdjacentHTML('beforeend', work(i));
+        $(`workHistory.companyName.${i}`).value = company;
+        $(`workHistory.position.${i}`).value = position;
+      }
+    };
     // The two histories, as React draws them: an entry's boxes, its own "Delete" and, last, the section's "Add".
     const box = (id, label, extra = '') => `<div class="form-group${extra ? ' form-required' : ''}"><label>${label}${extra}</label><input data-for="${label}" id="${id}" placeholder="" type="text" value=""><div class="type-footnote hidden"></div></div>`;
     const must = '<span><em> (required)</em></span>';
@@ -121,7 +136,7 @@
         <div class="col-sm-6 col-xs-12">${list(`educationHistory.type.${i}`, 'School Type', '--|Unspecified|High School|Community College|Vocational College|College / University|Graduate School|Specialized|Other')}${box(`educationHistory.gpa.${i}`, 'GPA')}</div>
         <div class="col-xs-12 no-horizontal-padding"><div class="col-sm-6 col-xs-12">${list(`educationHistory.didYouGraduate.${i}`, 'Did you Graduate?', '--|Yes|No')}</div></div>
         <div class="col-xs-12 section-wrapper section-top-border">${list(`educationHistory.country.${i}`, 'Country', 'UNITED STATES|CANADA|UNITED KINGDOM')}${box(`educationHistory.city.${i}`, 'City')}${box(`educationHistory.state.${i}`, 'State')}</div>${drop('Education History')}</div>`;
-    if (new URLSearchParams(location.search).has('history')) {
+    if (query.has('history')) {
       const section = (id, words, name, add) => `<div class="col-xs-12 section-wrapper" id="pcty-wr-apply-${id}"><div class="col-xs-12 no-horizontal-padding">${title(words)}</div><div class="entries"></div><div class="col-xs-12 no-horizontal-padding"><div class="col-xs-12"><button class="button form-button full-width branding-button-color" data-automation-id="${name}"><i class="icon-add"></i> ${add}</button></div></div></div><div class="col-xs-12 page-divider"></div>`;
       $('history').innerHTML = section('workhistory', 'Work History', 'btnAddWorkHistory', 'Add Work History') + section('education', 'Education History', 'btnAddEducationHistory', 'Add Education');
       for (const [id, name, entry] of [['workhistory', 'btnAddWorkHistory', work], ['education', 'btnAddEducationHistory', study]])

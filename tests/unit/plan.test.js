@@ -4810,6 +4810,11 @@ test('Paylocity (Advantage Capital, CCK): an employer’s address under a title 
   // …and whose it is, for the list of what is left: “Address Line 1 (first job entry)”.
   for (const i of [5, 6, 8, 9]) assert.deepEqual(plan[i].of, { kind: 'exp', index: 0 });
   assert.equal(plan[1].of, undefined);
+
+  // A box after a school that only its place puts there is left as before, but not called the school's: it may be yours.
+  const flat = ['First Name', 'School', 'Degree', 'Zip Code'].map((label) => box(label, ''));
+  const { results } = matcher.plan(flat, p, {});
+  assert.deepEqual([results[3].type, results[3].dropped, results[3].of], [null, 'address.postalCode', undefined]);
 });
 
 test('iCIMS: a school its list hasn’t got goes into the box after it; a list that took yours leaves the box', () => {

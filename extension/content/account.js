@@ -742,13 +742,8 @@
 
   /* --------------------------------------------------------------- clicks */
 
-  /**
-   * Click like a person: on whatever is on top at the control's centre, when that is the control itself (or an
-   * overlay that says the same, like Workday's click filter, whose label is a bare "Submit" over the "Sign In" of
-   * its email sign-in form). Anything else covering it (a cookie banner, a dialog) means no click. `same(over)`: does
-   * a control laid over this one say the same (the account flow's own test by default)?
-   */
-  function press(el, same) {
+  /** The middle of `el`, once it is in view, and what stands over it there: null for nothing but its own parts. */
+  function underAt(el) {
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'nearest' });
     const r = el.getBoundingClientRect();
     const cx = r.left + r.width / 2;
@@ -761,8 +756,19 @@
       if (!deeper || deeper === top) break;
       top = deeper;
     }
+    return { cx, cy, top: top && top !== el && !containsAcrossShadow(el, top) ? top : null };
+  }
+
+  /**
+   * Click like a person: on whatever is on top at the control's centre, when that is the control itself (or an
+   * overlay that says the same, like Workday's click filter, whose label is a bare "Submit" over the "Sign In" of
+   * its email sign-in form). Anything else covering it (a cookie banner, a dialog) means no click. `same(over)`: does
+   * a control laid over this one say the same (the account flow's own test by default)?
+   */
+  function press(el, same) {
+    const { cx, cy, top } = underAt(el);
     let target = el;
-    if (top && top !== el && !containsAcrossShadow(el, top)) {
+    if (top) {
       const over = closestAcrossShadow(top, CLICKABLE) || top;
       if (!(same || sameAccountControl)(over, el)) return { ok: false, reason: 'covered' };
       target = over;
@@ -1111,6 +1117,12 @@
     exp: /^(?:work experience|experience|employment|employment history|work history|professional experience|previous employment|career history)$/,
     lang: /^(?:languages?|language skills?|language proficienc(?:y|ies))$/,
   };
+  // What an "Add" says it adds, when it says: Paylocity's "Add Work History" and "Add Education".
+  const ADDS = {
+    edu: /\b(?:education|school|degree|qualification)\b/,
+    exp: /\b(?:experience|work history|employment|job|position|role)\b/,
+    lang: /\blanguage\b/,
+  };
   const SECTION_HEADING = 'h1, h2, h3, h4, h5, h6, [role="heading"], legend';
   // A section's own title that is no heading: Workable's <p>Education <small>(Optional)</small></p> beside its "+ Add",
   // Paylocity's <div class="section-heading">Work History</div> over its "Add Work History".
@@ -1128,8 +1140,21 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const fieldsIn = (el) => queryAllDeep(el, FIELDS).filter(shown);
 
+  /** `read`, done when it is first asked for and not again. */
+  const once =
+    (read, was = null) =>
+    () =>
+      (was = was || read());
+
   /** A title's words without the form's mark: "Education (Optional)" and "Work Experience *" read "education", … */
   const unmarked = (s) => U.normalize(s).replace(/\s+(?:optional|required)$/, '');
+
+  /** Do these words stand over one box alone, with no "Add" beside it? They are its label, however deep they are. */
+  function labelsField(el) {
+    let box = parentAcrossShadow(el);
+    while (box && box !== document.body && !fieldsIn(box).length) box = parentAcrossShadow(box);
+    return !!box && fieldsIn(box).length === 1 && !addsIn(box).length;
+  }
 
   /**
    * The titles in `root` that `re` names: its headings, and the short texts that title a section without being a
@@ -1148,8 +1173,7 @@
         if (!own || fieldsIn(el).length) return false;
         const up = parentAcrossShadow(el);
         if (up && closestAcrossShadow(up, `label, ${SECTION_HEADING}, ${CLICKABLE}`)) return false;
-        if (bare && (closestAcrossShadow(el, '[role="combobox"], [role="listbox"]') || fieldsIn(up).length === 1))
-          return false;
+        if (bare && (closestAcrossShadow(el, '[role="combobox"], [role="listbox"]') || labelsField(el))) return false;
       }
       return shown(el) && re.test(unmarked(dom().textOf(el)));
     });
@@ -1169,9 +1193,12 @@
    * The section titled "Education", "Work Experience" or "Languages" (`kind` edu / exp / lang) that has its own "Add":
    * { el } or null. A title and an "Add" alone in a header (Workable's "Education (Optional)  + Add") head the box
    * around them, whose list holds the entries. Breezy's "Work History" and "Education" share a box, one after the
-   * other: what lies between a title and the next is its section ({ el: the box, parts }).
+   * other: what lies between a title and the next is its section ({ el: the box, parts }). A <div> may be anything (the
+   * job's own "Experience" over "2 years"), so it comes last, and with other boxes between it and an "Add", only one that
+   * says what it adds is its own: never the "+ Add" of your links. `seen()`: the page as read, for rows in no list, which
+   * are the section's when what is known of them is of its kind.
    */
-  function entrySection(kind) {
+  function entrySection(kind, seen = null) {
     const others = new RegExp(
       Object.keys(ENTRY_SECTIONS)
         .filter((k) => k !== kind)
@@ -1180,7 +1207,13 @@
     );
     // Never as far as the page around this section and another.
     const holdsOther = (a) => sectionTitles(a, others).length > 0;
-    for (const h of sectionTitles(document, ENTRY_SECTIONS[kind])) {
+    const plain = (h) => h.localName === 'div' && !h.matches(SECTION_HEADING);
+    const titles = sectionTitles(document, ENTRY_SECTIONS[kind]);
+    for (const h of [...titles.filter((t) => !plain(t)), ...titles.filter(plain)]) {
+      const theirs = (boxes, adds) =>
+        plain(h) &&
+        boxes.some((b) => fieldsIn(b).length) &&
+        !adds.some((add) => ADDS[kind].test(U.normalize(controlText(add))));
       let head = h;
       for (let a = parentAcrossShadow(h), i = 0; a && a !== document.body && i < 4; a = parentAcrossShadow(a), i++) {
         const next = sectionTitles(a, others);
@@ -1190,17 +1223,23 @@
             if (n.querySelector(SECTION_HEADING) || next.some((t) => containsAcrossShadow(n, t))) break;
             parts.push(n);
           }
-          if (parts.flatMap(addsIn).length === 1) return { el: a, parts };
+          const adds = parts.flatMap(addsIn);
+          if (adds.length === 1 && !theirs(parts, adds)) return { el: a, parts };
           break;
         }
         head = a;
         const adds = addsIn(a);
         if (!adds.length) continue;
+        if (theirs([a], adds)) break;
         const up = parentAcrossShadow(a);
         const header = !fieldsIn(a).length && !queryAllDeep(a, ENTRY_ITEM).length;
         // Every field of the box around the header in one of its entries: the section, not the form around it.
-        const listed = (box) =>
-          fieldsIn(box).every((f) => containsAcrossShadow(box, closestAcrossShadow(f, ENTRY_ITEM)));
+        const listed = (box) => {
+          const loose = fieldsIn(box).filter((f) => !containsAcrossShadow(box, closestAcrossShadow(f, ENTRY_ITEM)));
+          if (!loose.length || !seen) return !loose.length;
+          const types = loose.map((f) => typeIn(seen(), f)).filter(Boolean);
+          return types.length > 0 && types.every((t) => t.startsWith(kind + '.'));
+        };
         if (header && up && up !== document.body && !holdsOther(up) && addsIn(up).length === adds.length && listed(up))
           return { el: up };
         return { el: a };
@@ -1208,6 +1247,9 @@
     }
     return null;
   }
+
+  /** What a field was read as in a scan, '' for nothing. */
+  const typeIn = (scan, el) => (scan.results[scan.fields.findIndex((f) => f.el === el)] || {}).type || '';
 
   /** How many entries a section holds: the distinct entries its fields are planned into. */
   function entriesIn(section, kind, scan) {
@@ -1353,7 +1395,7 @@
    * entry with what the last editor required; an editor already open and typed in is left. A button that opens a
    * dialog instead is closed again and left alone. `scanner()` reads the page afresh. Resolves to { added, notes, made
    * (the rows an "Add" drew: { kind, index }), banner (the one of the notes that is over and done with), covered (an
-   * "Add" had something else over it) }.
+   * "Add" had something else over it), at (the last "Add" it came to) }.
    */
   async function addEntries(profile, scanner, fillEntry) {
     const want = {
@@ -1365,26 +1407,28 @@
     let banner = '';
     const [notes, made] = [[], []];
     let covered = false;
+    let at = null; // the last "Add"
     for (const kind of ['edu', 'exp', 'lang']) {
       // One section's "Add" under a cookie banner means every section's is: said once.
       if (covered) break;
       // What this section's editor requires ("exp.title" for Workable's "Title*"), once one has been filled.
       let required = [];
       for (let i = 0; i < 6; i++) {
-        let section = entrySection(kind);
+        let page = once(scanner);
+        let section = entrySection(kind, page);
         if (!section) break;
         let editor = entryEditor(section);
         // One typed in already (by you, or by a fill whose save was turned down) is yours to finish.
         if (editor && typedIn(editor)) break;
-        const before = savedIn(section) + (editor ? 0 : entriesIn(section, kind, scanner()));
+        const before = savedIn(section) + (editor ? 0 : entriesIn(section, kind, page()));
         if (before >= want[kind]) break;
         const what = `your ${entryName(kind, before)}`;
-        const at = nextEntry(section, kind, profile, before);
+        const nth = nextEntry(section, kind, profile, before);
         const lacks =
-          at == null
+          nth == null
             ? [KEY_TYPE[kind]].filter(Boolean)
-            : required.filter((t) => !JTF.fields.resolve(t, profile, { index: at, jobContext: true }));
-        if (at == null && !lacks.length) break;
+            : required.filter((t) => !JTF.fields.resolve(t, profile, { index: nth, jobContext: true }));
+        if (nth == null && !lacks.length) break;
         if (lacks.length) {
           notes.push(
             `${cap(what)} wasn’t added: the form needs ${quoted(lacks.map(JTF.fields.labelOf))}, which it hasn’t got.`,
@@ -1392,12 +1436,12 @@
           break;
         }
         if (!editor) {
-          const add = controlsOf(section)
-            .filter((c) => A().stepIntent(c.text) === 'add' && !A().denied(c.text))
-            .pop();
+          const adds = controlsOf(section).filter((c) => A().stepIntent(c.text) === 'add' && !A().denied(c.text));
+          const add = adds.filter((c) => ADDS[kind].test(U.normalize(c.text))).pop() || adds.pop();
           const dialogs = new Set(shownDialogs());
           const saves = new Set(savesIn(section.el).map((c) => c.el));
           if (!add) break;
+          at = add.el;
           // (Paylocity's "Add Work History" is a button of no type, which in a <form> would send it.)
           const pressed = await pressPast(add.el, sameStepControl, true);
           if (pressed.declined) banner = `The cookie banner over the form was turned down (“${pressed.declined}”).`;
@@ -1414,9 +1458,10 @@
           let grew = false;
           for (let waited = 0; waited < 2500 && !grew && !editor; waited += 250) {
             await sleep(250);
-            section = entrySection(kind);
+            page = once(scanner);
+            section = entrySection(kind, page);
             editor = section && entryEditor(section, saves);
-            grew = !editor && !!section && entriesIn(section, kind, scanner()) > before;
+            grew = !editor && !!section && entriesIn(section, kind, page()) > before;
           }
           if (grew) {
             added++;
@@ -1430,8 +1475,8 @@
             break;
           }
         }
-        // Your entry `at` goes in: the next after those the section keeps, in the order the form will show them.
-        const put = fillEntry ? await fillEntry(editor.el, kind, at) : { filled: [], empty: [], required: [] };
+        // Your entry `nth` goes in: the next after those the section keeps, in the order the form will show them.
+        const put = fillEntry ? await fillEntry(editor.el, kind, nth) : { filled: [], empty: [], required: [] };
         required = put.required;
         if (put.empty.length) {
           notes.push(`${cap(what)} is open but not saved: the form needs ${quoted(put.empty)}, which it hasn’t got.`);
@@ -1457,7 +1502,18 @@
         added++;
       }
     }
-    return { added, notes, made, banner, covered };
+    return { added, notes, made, banner, covered, at };
+  }
+
+  /**
+   * Wait, `max` at most, for an "Add" to come clear of what a document that has just gone in keeps over it: the dialog
+   * that asked for it (Paylocity's "Upload your resume and we'll automatically fill out your application"), or the veil
+   * drawn while it is read ("Analyzing work history..."). A cookie banner that `was` there before is not waited for.
+   */
+  async function clearOf(el, was, max) {
+    const asks = () => shownDialogs().some((d) => d.querySelector('input[type="file"]'));
+    const over = () => el.isConnected && !!underAt(el).top && (!was || asks());
+    for (let waited = 0; waited < max && over(); waited += 250) await sleep(250);
   }
 
   /* ------------------------------------------------------------- waiting */
@@ -1522,6 +1578,7 @@
     stepState,
     advance,
     addEntries,
+    clearOf,
     entryName,
     entryIndexes,
     wait,

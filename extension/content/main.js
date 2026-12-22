@@ -61,6 +61,9 @@
     undoneAt: 0,
     // What a fill said that is as true once the check after it has been: a date a form has no way to take.
     standsStill: new Set(),
+    // What the entries a page's sections keep lack, and the address it was at: said by every fill there after, as none of
+    // them puts it right.
+    lacking: new Map(),
     // The rows a section's "Add" drew for your entries ("edu.1").
     rowsMade: new Set(),
   };
@@ -767,17 +770,20 @@
   const tookUp = (field, type) =>
     JTF.fill.timesSent(field.el) > 0 || sentInto.some((u) => u.type === type && !u.el.isConnected);
 
-  // Not BambooHR's “Please try uploading again” (All Options), said once it has failed.
+  // “Uploading…”, “Please wait while uploading”, “Wird hochgeladen…”. Not once it has failed (BambooHR's “Please try
+  // uploading again”, of All Options; “Something went wrong uploading your file”), nor what a form says of uploads in
+  // general (“Uploading your resume here will result in the system parsing this…”).
   const UPLOADING =
-    /(?<!\b(?:try|retry|before|when|while|after|by|for|failed|error|problem|trouble|issues?) )\buploading\b(?! (?:\S+ ){0,2}(?:again|failed)\b)/i;
+    /(?<!\b(?:(?<!\b(?:wait|close|leave|refresh|window|page|tab|browser|here) )while|re ?try|try|before|when|after|by|for|with|of|about|instead|avoid|start|finish|failed|error|errors|wrong|problems?|trouble|difficult(?:y|ies)|issues?) |re-?)uploading\b(?!(?: [^\s.…,!]+){0,4} (?:again|failed|error|unsuccessful|cancell?ed|not|was|has|will|can|helps?|is(?! (?:in progress|under ?way)))\b)|\b(?:wird (?:gerade )?hochgeladen|(?:téléchargement|téléversement|envoi|chargement) en cours|caricamento in corso|wordt geüpload)(?![\p{L}])|\bsubiendo\b/iu;
 
   /**
    * The document an upload is still taking: Access Capital's lets go of the file (its box is made anew) and says
-   * “Uploading…” until its server has it. It isn't empty then, and is not to be given its file again. '' for none.
+   * “Uploading…” until its server has it. It isn't empty then, and is not to be given its file again. '' for none. (As
+   * shown: Beltways' and Balfour Beatty's uploads keep an “Uploading...” out of sight for when it is.)
    */
   function underWay(field, type) {
     const given = sentInto.filter((u) => u.el === field.el || (u.type === type && !u.el.isConnected)).pop();
-    return given && UPLOADING.test(uploadBox(field.el).textContent || '') ? given.name : '';
+    return given && UPLOADING.test(JTF.dom.visibleText(uploadBox(field.el))) ? given.name : '';
   }
 
   const UPLOADS_FOR = 10e3; // how long the check waits for them
@@ -1369,6 +1375,9 @@
     return JTF.flow.hasForm(scan(payload.profile), payload);
   }
 
+  /** What the entries kept on this page lack (state.lacking), as notes. */
+  const lacking = () => [...state.lacking].filter(([, at]) => at === location.href).map(([note]) => note);
+
   /**
    * Fill the open editor of one education or job entry (Workable's, kept with its "Update") from entry `index` of
    * that list in your profile, by the rules alone, for JTF.flow.addEntries to save. Only the editor's own boxes of
@@ -1407,8 +1416,9 @@
         // Workable's calendar has no month after this one: a degree still going keeps its start alone.
         const { year, month } = d.value.date || {};
         if (year && !JTF.fill.hasValue(field) && new Date(year, (month || 1) - 1) > new Date())
-          tally.notes.push(
+          state.lacking.set(
             `The form takes no date still to come: “${label}” (${U.monthName(month || 1).replace(/^./, (c) => c.toUpperCase())} ${year}) isn’t in it.`,
+            location.href,
           );
       }
       state.outcomes.set(field.el, { state: JTF.decide.outcome(r, d, res), type: r.type, label });
@@ -1458,7 +1468,7 @@
     // with none; Workable's opens an editor, filled and saved here), then the page is read again.
     const entryTally = { detected: 0, filled: 0, notes: [] };
     let entries = null;
-    /** Make that room: the notes of the last time go, as it is another try. True once there is more, or more to say. */
+    /** Make that room: the notes of the last time go, as it is another try. True once the page has changed by it. */
     const roomForEntries = async () => {
       for (const note of entryTally.notes.splice(0)) state.standsStill.delete(note);
       entries = await JTF.flow.addEntries(
@@ -1469,7 +1479,7 @@
       entryTally.notes.push(...entries.notes);
       for (const { kind, index } of entries.made) state.rowsMade.add(`${kind}.${index}`);
       for (const note of entryTally.notes) if (note !== entries.banner) state.standsStill.add(note);
-      return entries.added > 0 || entries.notes.length > 0;
+      return entries.added > 0 || entries.notes.length > 0 || !!entries.at;
     };
     if (!payload.only && currentScan.context.jobContext && (await roomForEntries())) {
       await settle(1500, 300);
@@ -1498,7 +1508,7 @@
     };
     const notes = extraEntries(fields, results, profile);
     for (const note of notes) state.standsStill.add(note);
-    notes.push(...entryTally.notes);
+    notes.push(...entryTally.notes, ...lacking());
     let secrets = null;
     if (needs.password || needs.card) {
       secrets = await send({
@@ -2256,6 +2266,8 @@
 
       // A CV parse can empty or draw again boxes that were full, now or in a fill before this one (Quick apply's first):
       // those are put back, and watched for a while after (keeper).
+      const add = uploaded && entries && entries.at;
+      if (add) await JTF.flow.clearOf(add, entries.covered, UPLOADS_FOR);
       if (uploaded) await pageSettled();
       const restored = await keeper.restore();
       if (restored) {
@@ -2263,15 +2275,17 @@
         currentScan = scan(profile);
         watcher.watchFields(currentScan.fields);
       }
-      // A dialog that asks for your CV before anything else (Paylocity's) stood over the sections' "Add": now that it has
-      // closed on it, your entries get their room, and the rounds below fill them.
-      if (uploaded && entries && entries.covered && !leave.gone()) {
+      // A dialog that asks for your CV before anything else (Paylocity's) stood over the sections' "Add", or the page has
+      // put what it read in your CV in place of the rows that were added ("Fill out application with my resume"): your
+      // entries get the room they still need, and the rounds below fill them.
+      if (add && !leave.gone()) {
         const { detected, filled, notes: said } = { ...entryTally, notes: [...entryTally.notes] };
-        await roomForEntries();
+        const more = await roomForEntries();
         report.detected += entryTally.detected - detected;
         report.filled += entryTally.filled - filled;
-        report.notes = [...report.notes.filter((n) => !said.includes(n)), ...entryTally.notes];
-        unseen = unseen || entries.added > 0;
+        const now = [...entryTally.notes, ...lacking()];
+        report.notes = [...report.notes.filter((n) => !said.includes(n) && !now.includes(n)), ...now];
+        unseen = unseen || more;
       }
 
       /** What this fill has read of a list, forgotten: it is to be looked at as if for the first time. */
@@ -3697,14 +3711,25 @@
   }
 
   // "Unable to upload resume. Choose another." (Phenom, under its row of tiles), "cv.pdf failed to upload" (Ashby, in a
-  // corner of the page); not "Unable to upload your CV? E-mail us" or "If the upload failed, …".
+  // corner of the page), "There was an error uploading your file"; not "Unable to upload your CV? E-mail us" or "If the
+  // upload failed, …".
   const NOT_TAKEN =
-    /^(?:error |sorry |we (?:are|were) )*(?:unable to upload|failed to upload|upload (?:has )?failed|could(?:n t| not) upload)\b|\b(?:failed to upload|could(?:n t| not) be uploaded)$/;
+    /^(?:error |sorry |we (?:are|were) )*(?:unable to upload|failed to upload|upload (?:has )?failed|could(?:n t| not) upload)\b|^(?:oops |sorry )*(?:(?:there was )?an? (?:error|problem) (?:occurred )?|error |something went wrong )(?:while |when |with )?(?:uploading|(?:your|the) (?:file )?upload)\b|\b(?:failed to upload|could(?:n t| not) be uploaded)$/;
 
   // …and in the upload's own box, in whatever language the form's maker speaks: Tally's "Oups, nous n'avons pas pu
-  // joindre le serveur. Veuillez réessayer.", BambooHR's "Please try uploading again" under "No file selected".
-  const TRY_AGAIN =
-    /\b(?:(?:please )?(?:try (?:(?:(?:re-?)?upload|attach|add)ing (?:(?:it|them|the|this|your) ?(?:file|document|resume|cv)? )?)?again|retry)|(?:veuillez )?r[ée]essaye[rz]|(?:bitte )?(?:erneut|noch einmal) versuchen|versuchen sie es (?:erneut|noch einmal)|(?:int[ée]nt[ae]lo|vuelve a intentarlo)( de nuevo)?|riprova|probeer (?:het )?opnieuw)\b/i;
+  // joindre le serveur. Veuillez réessayer.", BambooHR's "Please try uploading again" under "No file selected", "Bitte
+  // laden Sie die Datei erneut hoch". Never a hint for if it should: "If your upload fails, please try again".
+  const TRY_AGAIN = new RegExp(
+    `^(?!(?:if|should|in case|when|wenn|falls|sollten?|si|en cas|en caso|se|als|indien)\\b).*(?<!\\p{L})(?:${[
+      'try (?:(?:to )?(?:re-?)?(?:upload|attach|add|send|submit)(?:t?ing)? (?:\\S+ ){0,4})?again|re-?try',
+      '(?<=^|[.!:–-] )(?:please )?(?:re-?upload|upload) (?:it|(?:the|your) \\S+(?: \\S+)?) again|(?<=^|[.!:–-] )please re-?upload',
+      '(?:erneut|noch einmal) versuchen|versuche(?:n sie)?,? (?:\\S+ ){0,3}(?:erneut|noch einmal|nochmals)',
+      'laden sie (?:\\S+ ){1,4}(?:erneut|noch einmal|nochmals) hoch|r[ée]essaye[rz]',
+      '(?:veuillez|essayez|merci) (?:\\S+ ){1,6}(?:à|de) nouveau|int[ée]nt[ae]lo|vuelv[ae] a intentar(?:lo)?',
+      'intent[ae] (?:\\S+ ){1,5}de nuevo|riprova|probeer (?:het )?opnieuw',
+    ].join('|')})(?!\\p{L})`,
+    'iu',
+  );
 
   /** What the page says of files it couldn't take, wherever it says it: upload box -> its words. */
   function refusedFiles(fields) {
@@ -3869,8 +3894,9 @@
         const item = {
           label,
           // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”. An
-          // upload by what goes in it, not its button's "Choose a File".
-          question: def && def.file && !NAMES_FILE.test(U.normalize(asking)) ? def.label : asking,
+          // upload by what goes in it, not its button's "Choose a File" or the file it couldn't take.
+          question:
+            def && def.file && (FILE_NAME.test(asking) || !NAMES_FILE.test(U.normalize(asking))) ? def.label : asking,
           kind: field.kind,
           type,
           required,
@@ -3982,7 +4008,7 @@
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
     const now = JTF.flow.standing({ fields, results, context });
     return {
-      ...{ items, errors, rewrote, notes: [...state.standsStill], ...now },
+      ...{ items, errors, rewrote, notes: [...state.standsStill, ...lacking()], ...now },
       ...{ veiled: underVeil(found, rest), undoable: state.history.length > 0 },
     };
   }
@@ -4831,6 +4857,7 @@
         answered = new WeakMap();
         state.undoneAt = Date.now();
         state.standsStill.clear();
+        state.lacking.clear();
         state.userEdits.clear();
         state.filledValues = new WeakMap();
         JTF.fill.clearHighlights();

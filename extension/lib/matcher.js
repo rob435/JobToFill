@@ -1603,9 +1603,10 @@
     edu: /\b(education|academic|school) ?(history|background)\b/,
     exp: /\b(work|employment|job) ?(history|experience)\b/,
   };
-  const partOf = (group, desc) => {
-    const { id, name } = desc.signals || {};
-    return ENTRY_IDS[group].test(norm(`${id || ''} ${name || ''}`));
+  /** Does the page itself put this box in that history, by the heading over it or its own id? */
+  const inHistory = (group, desc) => {
+    const { id, name, section } = desc.signals || {};
+    return SECTION_HEADINGS[group].test(norm(section)) || ENTRY_IDS[group].test(norm(`${id || ''} ${name || ''}`));
   };
   // A section about the job applied for, not a history.
   const ROLE_SECTION =
@@ -2555,18 +2556,16 @@
       } else if (host && r.type === 'address.country') {
         // "Country" in an education or job entry: the school's or employer's, from that entry's location.
         r.type = host + '.country';
-      } else if (host && ['address.state', 'address.postalCode'].includes(r.type)) {
-        // The school's or employer's state, not yours.
-        Object.assign(r, { dropped: r.type, type: null, of: { kind: host, index: Math.max(0, state[host].index) } });
-        continue;
       } else if (
         host &&
-        ['address.line1', 'address.line2'].includes(r.type) &&
-        (SECTION_HEADINGS[host].test(norm((descs[i].signals || {}).section)) || partOf(host, descs[i]))
+        (/^address\.(state|postalCode)$/.test(r.type) ||
+          (/^address\.line[12]$/.test(r.type) && inHistory(host, descs[i])))
       ) {
-        // iCIMS's "Address" in "Professional Experience (1)", under "Work Experience": the employer's street, not
-        // yours (an address after the section, under a heading of its own, is still yours).
-        Object.assign(r, { dropped: r.type, type: null, of: { kind: host, index: Math.max(0, state[host].index) } });
+        // The school's or employer's state, not yours; and its street, where the page says that it is: iCIMS's "Address" in
+        // "Professional Experience (1)", under "Work Experience" (an address after the section, under a heading of its own,
+        // is still yours). `of` says whose, by the same proof.
+        const of = inHistory(host, descs[i]) ? { of: { kind: host, index: Math.max(0, state[host].index) } } : null;
+        Object.assign(r, { dropped: r.type, type: null }, of);
         continue;
       }
       // Capgemini's "Is your postgraduate degree completed or still predicted?", then "If you selected Predicted Status,

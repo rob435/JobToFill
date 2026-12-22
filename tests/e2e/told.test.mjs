@@ -107,6 +107,47 @@ test('Paylocity: “Add Work History” and “Add Education”, under titles th
   await page.close();
 });
 
+test('Paylocity: what the site reads in your CV takes the rows’ place, and each entry of yours still ends up in it once', async () => {
+  // Its reading takes seconds ("Analyzing work history..."), under the dialog, or with no dialog under a veil, and then both
+  // histories are emptied for what it found: too late for a look taken as the CV goes in.
+  for (const how of ['reads=1', 'reads=0&open']) {
+    const page = await h.open(`paylocity.html?history&${how}`);
+    const { run } = await fill(page);
+    const boxes = () =>
+      page.$$eval('[id^="workHistory.companyName"], [id^="educationHistory.name"]', (els) => els.map((el) => el.value));
+    const all = [...PROFILE.experience.map((e) => e.company), 'University of Cambridge'];
+    assert.deepEqual(await boxes(), all, how);
+    assert.doesNotMatch(run.message, /wasn’t added/, how);
+    const { adds, deletes } = await state(page);
+    assert.equal(deletes, 0);
+    await fill(page);
+    assert.deepEqual(await boxes(), all, `${how}, filled again`);
+    assert.deepEqual((await state(page)).adds, adds, `${how}, filled again`);
+    await page.close();
+  }
+});
+
+test('a title in a <div>: the “+ Add” in its header is its own, one further down the form is not', async () => {
+  const see = async (how) => {
+    const page = await h.open(`section-adds.html?${how}`);
+    await fill(page);
+    await fill(page);
+    const boxes = await page.$$eval('.rows input', (els) => els.map((el) => el.value));
+    const { adds, submits } = await state(page);
+    assert.equal(submits, 0);
+    await page.close();
+    return { adds, boxes };
+  };
+  // Leathes Prior's card "Employment", and a list called "Education", over a form with an "+ Add" for its links alone.
+  assert.deepEqual(await see('card'), { adds: [], boxes: [] });
+  assert.deepEqual(await see('label'), { adds: [], boxes: [] });
+  const jobs = PROFILE.experience.flatMap((e) => [e.company, e.title]);
+  assert.deepEqual(await see('header'), {
+    adds: ['school', 'job', 'job'],
+    boxes: [...jobs, 'University of Cambridge', 'Bachelor of Science'],
+  });
+});
+
 test('BambooHR: “Please try uploading again” is an upload that failed, given the file once more, then said in those words', async () => {
   // All Options: “still being uploaded: wait until the page has it before you send”, of a file that never went.
   const page = await h.open('bamboohr.html?upload=fails');
@@ -115,6 +156,23 @@ test('BambooHR: “Please try uploading again” is an upload that failed, given
   assert.equal(left(run).Resume, 'the page says “Please try uploading again”: attach it yourself');
   assert.equal(await page.evaluate(() => globalThis.given.resume), 2, 'the file is offered once more, and no oftener');
   await page.close();
+
+  // In other words, and in German; the first keeps the file's name in its box, which is no question. Then the resume, still.
+  for (const [says, more] of [
+    ['Something went wrong uploading your file', '&keeps'],
+    ['Bitte laden Sie die Datei erneut hoch', ''],
+  ]) {
+    const other = await h.open(`bamboohr.html?upload=fails&says=${encodeURIComponent(says)}${more}`);
+    await other.waitForSelector('#state:not(:empty)');
+    const { run: again } = await fill(other);
+    const resume = Object.entries(left(again)).filter(([, why]) => why.includes(says));
+    assert.deepEqual(
+      resume.map(([question, why]) => [/^Resume( file)?$/.test(question), why]),
+      [[true, `the page says “${says}”: attach it yourself`]],
+      JSON.stringify(left(again)),
+    );
+    await other.close();
+  }
 
   const once = await h.open('bamboohr.html?upload=once');
   await once.waitForSelector('#state:not(:empty)');
@@ -151,8 +209,10 @@ test('a date the form can’t take is still said once the check after the fill h
     const page = await h.open('workable.html');
     const { run } = await fill(page);
     assert.match(run.message, /The form takes no date still to come: “[^”]+” \(June \d{4}\) isn’t in it\./);
-    // Undone, there is nothing to say of it.
+    // Filled again, the entry it saved is as short of its date as it was. Undone, there is nothing to say of it.
+    assert.match((await fill(page)).run.message, /The form takes no date still to come/);
     await h.handler('jtf:undo', page);
+    assert.doesNotMatch((await fill(page)).run.message, /takes no date/);
     await page.close();
   });
 });
@@ -170,6 +230,14 @@ test('“If yes, please explain” under each of four questions is asked for eac
   }
   assert.equal((await state(page)).submits, 0);
   await page.close();
+
+  // Each question drawn once the one before is answered, and its box required: the last is the check's to ask.
+  const turns = await h.open('norwest.html?must&turns');
+  const { run } = await fill(turns);
+  assert.deepEqual(left(run), {});
+  for (const id of ['age', 'business', 'boards', 'continue', 'offers'])
+    assert.notEqual(await value(turns, `#question_${id}-why`), '', id);
+  await turns.close();
 });
 
 const SCHOOLS = [
