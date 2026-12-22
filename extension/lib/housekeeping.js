@@ -4,7 +4,8 @@
  * docs/development.md › "What is kept, and for how long" lists every key with its limit and lifetime.
  *
  *   applications(list, { now, since, days, asked }) → the log: duplicates merged, applications never sent put with the
- *                                               old attempts after `days` and removed OLD_DAYS later
+ *                                               old attempts after `days` and removed OLD_DAYS later; the links of
+ *                                               tests done and calls long over removed (tracker.settleDates)
  *   earlier(list, { since, answered }) → those from before it was noted whether one was sent: only you know
  *   shortlist(items, { now, since, applied }) → Find jobs' shortlist: closed roles noted, and removed CLOSED_DAYS later
  *   shelve(list, limit, now)                  → { list, over }: what a full list pushes out, for its shelf
@@ -43,7 +44,9 @@
   function oldFrom(a, { since = 0, days = DEFAULT_TIDY } = {}) {
     const T = JTF.tracker;
     if (!days || !a || a.old || T.real(a)) return null;
-    return Math.max(a.updatedAt || 0, a.date || 0, since) + (T.weak(a) ? Math.min(WEAK_DAYS, days) : days) * DAY;
+    const left = Math.max(a.updatedAt || 0, a.date || 0, since) + (T.weak(a) ? Math.min(WEAK_DAYS, days) : days) * DAY;
+    // One whose form is still open ("closes 15 January") isn't given up on before the day after.
+    return Math.max(left, (!T.weak(a) && Date.parse(`${a.closes}T00:00`) + 2 * DAY) || 0);
   }
 
   /**
@@ -77,7 +80,9 @@
     const out = { moved: merged.moved, old: again, removed: 0 };
     let changed = all !== list;
     const next = [];
-    for (const a of all) {
+    for (const app of all) {
+      const a = T.settleDates(app, now); // the links of tests done and calls long over
+      if (a !== app) changed = true;
       // (The copy of a merged entry has the emails and notes of the one it went into.)
       if (a.old && !a.old.into && T.real(a)) {
         const back = { ...a };
