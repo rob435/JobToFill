@@ -81,11 +81,30 @@ test('an upload the page turned down is said in its words, wherever it says them
   }
 });
 
+test('Phenom: “Enter valid phone number” still under the number is said, never “Everything the page asks for is in”', async () => {
+  const page = await h.open('left.html?phone=phenom');
+  const { run } = await fill(page);
+  const phone = run.left.find((x) => x.question === 'Mobile Number');
+  assert.equal(phone && phone.message, 'Enter valid phone number', JSON.stringify(run.left));
+  assert.match(phone.why, /^the page says “Enter valid phone number”|the page still says so: check it$/);
+  await page.close();
+});
+
 test('Phenom: boxes the page draws again once it has your CV are still JobToFill’s, outline and all', async () => {
   const page = await h.open('left.html?redraw');
   await fill(page);
   for (const id of ['#fn', '#ln', '#email'])
     assert.match(await page.$eval(id, (el) => el.style.outline), /124, 92, 255/, id);
+  await page.close();
+});
+
+test('a list blank for a moment (RBC’s “Phone Device Type”), its answer showing after all, isn’t left in red', async () => {
+  const page = await h.open('left.html?blank');
+  const { run } = await fill(page);
+  assert.ok((await state(page)).red, 'it was outlined as one to check');
+  assert.equal(await value(page, '#device-type'), 'MOBILE');
+  assert.match(await page.$eval('#device-type', (el) => el.style.outline), /124, 92, 255/);
+  assert.ok(!Object.keys(left(run)).includes('Phone Device Type'));
   await page.close();
 });
 

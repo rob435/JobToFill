@@ -185,6 +185,33 @@ test('Candidate Profile: iCIMS’s dropdowns get your answers as iCIMS registers
   await page.close();
 });
 
+test('Candidate Profile: a second job goes in by “Add More (Professional Experience)”, under a heading of its own', async () => {
+  const bank = {
+    ...{ company: 'Highland Credit Union', title: 'Analyst', location: 'Inverness', current: false },
+    ...{ startDate: '2025-06', endDate: '2025-08', description: '' },
+  };
+  await h.setProfile({ ...STUDENT, experience: [...STUDENT.experience, bank] });
+  try {
+    const { page, frame } = await openStep('candidate');
+    await h.fill(page);
+    const boxes = [
+      '-1_WorkExperienceFields.Employer',
+      '-2_WorkExperienceFields.Employer',
+      '-2_WorkExperienceFields.City',
+    ];
+    assert.deepEqual(Object.values(await held(frame, boxes)), [
+      'Calder Partners',
+      'Highland Credit Union',
+      'Inverness',
+    ]);
+    assert.ok(await frame.$eval('[data-collection="WorkExperience"][data-group="3"]', (el) => !el.offsetHeight));
+    assert.ok(await frame.$eval('[data-collection="Education"][data-group="2"]', (el) => !el.offsetHeight));
+    await page.close();
+  } finally {
+    await h.setProfile(STUDENT);
+  }
+});
+
 test('Candidate Profile: a school its list hasn’t got goes into “If your school is not listed, enter it here”', async () => {
   await h.setProfile({
     education: [

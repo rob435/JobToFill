@@ -5,7 +5,7 @@
      Oppenheimer's choice behind two buttons, Fillout's transparent alerts (Volcore), "mmWave" as Word pasted it
      (Cambridge Consultants), Thales' two boxes of which one is to be ticked, uploads that fail (?upload=fails: Volitility,
      said by the box; tile: Brevan Howard's Phenom, said under its tiles; toast: Ashby, in a corner), a page that draws its
-     boxes again once it has the CV (?redraw: Phenom), and Beltways' newsletter in the footer. -->
+     boxes again once it has the CV (?redraw: Phenom), a list blank for a moment (?blank: RBC's), and Beltways' newsletter in the footer. -->
 <html lang="en">
 <head><meta charset="utf-8"><title>Apply: Summer Analyst</title>
 <style>
@@ -22,6 +22,8 @@
 <div class="row"><label for="ln">Last Name <span>*</span></label><input id="ln" required></div>
 <div class="row"><label for="email">Email <span>*</span></label><input id="email" type="email" required></div>
 <div class="row"><label for="ph">Your phone number <span>*</span></label><input id="ph" type="tel" aria-describedby="ph-error" required><div class="fillout-error-validation-message faint" role="alert" id="ph-error"><div></div><span class="sr-only">Your phone number:</span></div></div>
+<div id="phenom"></div>
+<div class="row" id="device" hidden><label for="device-type">Phone Device Type <span>*</span></label><select id="device-type"><option value="">Please select</option><option value="LANDLINE">Landline</option><option value="MOBILE">Mobile</option></select></div>
 <div class="row"><label for="zip">Zip Code <span>*</span></label><input id="zip" type="number" required></div>
 <div class="row"><label for="address">Address <span>*</span></label><input id="address" name="address" autocomplete="off" aria-describedby="address-error" required><div id="address-error" class="error-msg" role="alert"></div></div>
 <div class="row"><label for="masters">What Masters degree qualification were you (or do you expect to be) awarded? <span>*</span></label><select id="masters" required><option value="">Select...</option><option>Distinction, equivalent to US 3.7-4.0 GPA</option><option>Merit, equivalent to US 3.0-3.7 GPA</option><option>Pass, equivalent to US 2.7-3 GPA</option></select></div>
@@ -50,6 +52,34 @@
     document.getElementById(`${id}-error`).textContent = words;
     document.getElementById(id).setAttribute('aria-invalid', String(!!words));
   };
+  // Phenom's mobile number (?phone=phenom: Brevan Howard), its row and message as the site draws them, for any number typed.
+  if (q.get('phone') === 'phenom') {
+    document.querySelector('#phenom').innerHTML = '<div class="row form-group field field-string"><label class="col-12 control-label" for="phoneWidget.mobile" id="phoneWidget.mobile-label">Mobile Number<span class="required" aria-hidden="true">*</span></label><div class="col-12"><input aria-label="Mobile Number" class="form-control" required autocomplete="tel" id="phoneWidget.mobile" type="text" aria-required="true" aria-invalid="false"></div></div>';
+    const box = document.getElementById('phoneWidget.mobile');
+    box.addEventListener('input', () => setTimeout(() => {
+      if (box.getAttribute('aria-describedby')) return;
+      box.setAttribute('aria-invalid', 'true');
+      box.setAttribute('aria-describedby', 'phoneWidget.mobile-errorMsg');
+      box.closest('.row').className += ' field-error has-error has-danger';
+      box.closest('.row').insertAdjacentHTML('beforeend', '<div class="col"><ul id="phoneWidget.mobile-errorMsg" class="error-detail bs-callout bs-callout-info" role="presentation" tabindex="0"><li role="list" class="text-danger" aria-label="Enter valid phone number">Enter valid phone number</li></ul></div>');
+    }, 200));
+  }
+  // Phenom drawing its list again (?blank: RBC's "Phone Device Type"): blank whatever is chosen, until JobToFill has outlined it
+  // as one to check; then the answer that was put in shows after all.
+  if (q.has('blank')) {
+    const list = document.querySelector('#device-type');
+    let chosen = '';
+    document.querySelector('#device').hidden = false;
+    list.required = true;
+    list.addEventListener('change', () => (chosen = list.value || chosen, (list.value = '')));
+    const timer = setInterval(() => {
+      if (!/220, 38, 38/.test(list.style.outline)) return;
+      clearInterval(timer);
+      list.value = chosen;
+      state.red = true;
+      show();
+    }, 50);
+  }
   // The lookup is down (a slow server, or one that is blocked): what was typed stays, the page wants a suggestion chosen.
   document.querySelector('#address').addEventListener('input', () => setTimeout(() => say('address', 'Unable to fetch address suggestions. Please try again.'), 200));
   document.querySelector('#cv').addEventListener('change', (e) => {
