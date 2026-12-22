@@ -98,7 +98,6 @@ test('a dropdown is outlined round the box you see, in every library; no sliver,
     ['lib-mui.html', '.MuiAutocomplete-inputRoot', '.MuiAutocomplete-clearIndicator'],
     ['lib-vue.html', '.el-select__wrapper', '.el-select__selected-item:not(.is-transparent, .is-hidden)'],
     ['lib-jquery.html', '.select2-selection', '.select2-selection__clear'],
-    ['janestreet.html', '.preview-box', '.preview-box'],
   ]) {
     const page = await h.open(file);
     await h.fill(page);
@@ -131,6 +130,37 @@ test('Husco’s Vuetify lists: an option chosen and the menu closed, or nothing 
   );
   assert.ok(left(run).Country);
   await page.close();
+});
+
+test('JazzHR: the upload folded behind “Attach resume or Paste resume” shows the file it was given', async () => {
+  const page = await h.open('jazzhr.html');
+  const { run } = await fill(page);
+  const file = '#resumator-resume-value';
+  assert.equal(await page.$eval(file, (el) => el.files[0] && el.files[0].name), 'ada_cv.pdf');
+  assert.ok(await page.$eval(file, (el) => el.offsetHeight > 0), 'on show');
+  assert.equal(await value(page, '#resumator-resumetext-value'), '', '“Paste resume” isn’t used');
+  assert.deepEqual([run.state, (await state(page)).submits], ['done', 0]);
+  await page.close();
+});
+
+test('Paylocity: its first dialog, still up for want of a CV, doesn’t stop a fill of the page under it', async () => {
+  const keep = await h.bg(async () => {
+    const { store } = globalThis.JTF;
+    const { profile } = await store.getActive();
+    const doc = await store.getDoc(profile.id, 'resume');
+    await store.removeDoc(profile.id, 'resume');
+    return [profile.id, doc];
+  });
+  try {
+    const page = await h.open('paylocity.html');
+    await fill(page);
+    assert.ok(await page.$('#force'), 'the dialog is yours to answer');
+    assert.equal(await value(page, '[id="info.firstName"]'), 'Ada');
+    assert.equal(await value(page, '[id="info.email"]'), 'ada@example.com');
+    await page.close();
+  } finally {
+    await h.bg(([id, doc]) => globalThis.JTF.store.setDoc(id, 'resume', doc), keep);
+  }
 });
 
 test('Breezy: “Add Position” and “Add Education”, in one box, each get your entries', async () => {

@@ -3306,7 +3306,8 @@
    * A box the page drew again (Phenom, once it has your CV) with the answer JobToFill had put in it is still JobToFill's:
    * who filled it goes with it, and its outline.
    */
-  function drawnAnew(e, field) {
+  function drawnAnew(e) {
+    const { field } = e;
     const now = JTF.fill.currentValue(field);
     if (e.own || !now || !sameAnswer(now, e.shows)) return;
     if (e.ai) state.aiFilled.set(field.el, now);

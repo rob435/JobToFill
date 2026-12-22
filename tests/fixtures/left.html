@@ -62,8 +62,8 @@
       const old = document.getElementById(id);
       const box = old.cloneNode();
       for (const a of ['data-jtf-hl', 'style']) box.removeAttribute(a);
-      box.value = old.value;
       old.replaceWith(box);
+      setTimeout(() => (box.value = old.value), 500);
     }), 300);
     if (q.get('upload') === 'fails') setTimeout(() => ((e.target.value = ''), say('cv', 'Unable to upload resume. Choose another.')), 300);
   });
