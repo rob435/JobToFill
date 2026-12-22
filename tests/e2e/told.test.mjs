@@ -127,7 +127,7 @@ test('Paylocity: what the site reads in your CV takes the rows’ place, and eac
   }
 });
 
-test('a title in a <div>: the “+ Add” in its header is its own, one further down the form is not', async () => {
+test('a title in a <div>: the “+ Add” in its header or under its rows is its own, one further down the form is not', async () => {
   const see = async (how) => {
     const page = await h.open(`section-adds.html?${how}`);
     await fill(page);
@@ -142,10 +142,12 @@ test('a title in a <div>: the “+ Add” in its header is its own, one further 
   assert.deepEqual(await see('card'), { adds: [], boxes: [] });
   assert.deepEqual(await see('label'), { adds: [], boxes: [] });
   const jobs = PROFILE.experience.flatMap((e) => [e.company, e.title]);
-  assert.deepEqual(await see('header'), {
-    adds: ['school', 'job', 'job'],
-    boxes: [...jobs, 'University of Cambridge', 'Bachelor of Science'],
-  });
+  for (const how of ['header', 'foot'])
+    assert.deepEqual(
+      await see(how),
+      { adds: ['school', 'job', 'job'], boxes: [...jobs, 'University of Cambridge', 'Bachelor of Science'] },
+      how,
+    );
 });
 
 test('BambooHR: “Please try uploading again” is an upload that failed, given the file once more, then said in those words', async () => {

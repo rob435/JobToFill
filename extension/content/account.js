@@ -1194,9 +1194,9 @@
    * { el } or null. A title and an "Add" alone in a header (Workable's "Education (Optional)  + Add") head the box
    * around them, whose list holds the entries. Breezy's "Work History" and "Education" share a box, one after the
    * other: what lies between a title and the next is its section ({ el: the box, parts }). A <div> may be anything (the
-   * job's own "Experience" over "2 years"), so it comes last, and with other boxes between it and an "Add", only one that
-   * says what it adds is its own: never the "+ Add" of your links. `seen()`: the page as read, for rows in no list, which
-   * are the section's when what is known of them is of its kind.
+   * job's own "Experience" over "2 years"), so it comes last, and with boxes that aren't an entry's between it and an "Add",
+   * only one that says what it adds is its own: never the "+ Add" of your links. `seen()`: the page as read, by which
+   * boxes in no list are an entry's: those whose every known question is of its kind.
    */
   function entrySection(kind, seen = null) {
     const others = new RegExp(
@@ -1208,12 +1208,18 @@
     // Never as far as the page around this section and another.
     const holdsOther = (a) => sectionTitles(a, others).length > 0;
     const plain = (h) => h.localName === 'div' && !h.matches(SECTION_HEADING);
+    /** Are these boxes an entry's own, by what is known of them? */
+    const ofKind = (boxes) => {
+      const types = seen ? boxes.map((f) => typeIn(seen(), f)).filter(Boolean) : [];
+      return types.length > 0 && types.every((t) => t.startsWith(kind + '.'));
+    };
     const titles = sectionTitles(document, ENTRY_SECTIONS[kind]);
     for (const h of [...titles.filter((t) => !plain(t)), ...titles.filter(plain)]) {
       const theirs = (boxes, adds) =>
         plain(h) &&
         boxes.some((b) => fieldsIn(b).length) &&
-        !adds.some((add) => ADDS[kind].test(U.normalize(controlText(add))));
+        !adds.some((add) => ADDS[kind].test(U.normalize(controlText(add)))) &&
+        !ofKind(boxes.flatMap(fieldsIn));
       let head = h;
       for (let a = parentAcrossShadow(h), i = 0; a && a !== document.body && i < 4; a = parentAcrossShadow(a), i++) {
         const next = sectionTitles(a, others);
@@ -1236,9 +1242,7 @@
         // Every field of the box around the header in one of its entries: the section, not the form around it.
         const listed = (box) => {
           const loose = fieldsIn(box).filter((f) => !containsAcrossShadow(box, closestAcrossShadow(f, ENTRY_ITEM)));
-          if (!loose.length || !seen) return !loose.length;
-          const types = loose.map((f) => typeIn(seen(), f)).filter(Boolean);
-          return types.length > 0 && types.every((t) => t.startsWith(kind + '.'));
+          return !loose.length || ofKind(loose);
         };
         if (header && up && up !== document.body && !holdsOther(up) && addsIn(up).length === adds.length && listed(up))
           return { el: up };
@@ -1337,7 +1341,7 @@
         .map((f, i) => i)
         .filter((i) => scan.results[i] && scan.results[i].type && scan.results[i].type.startsWith(kind + '.'));
       if (!at.length) continue;
-      const section = entrySection(kind);
+      const section = entrySection(kind, () => scan);
       const editor = section && entryEditor(section);
       if (!editor) continue;
       const index = profile ? nextEntry(section, kind, profile, savedIn(section)) : savedIn(section);
@@ -1352,8 +1356,8 @@
    * plain button inside the editor, and the editor still holds every field the fill just put in (`filled`). Returns
    * { clicked } or { refused }.
    */
-  function saveEntry(kind, editorEl, filled) {
-    const section = entrySection(kind);
+  function saveEntry(kind, editorEl, filled, seen) {
+    const section = entrySection(kind, seen);
     if (!section || !editorEl.isConnected || !inSection(section, editorEl) || editorEl === section.el)
       return { refused: 'no entry editor open' };
     const saves = savesIn(editorEl);
@@ -1482,7 +1486,7 @@
           notes.push(`${cap(what)} is open but not saved: the form needs ${quoted(put.empty)}, which it hasn’t got.`);
           break;
         }
-        const res = saveEntry(kind, editor.el, put.filled);
+        const res = saveEntry(kind, editor.el, put.filled, once(scanner));
         if (!res.clicked) {
           notes.push(`${cap(what)} is open but not saved: check it and press its “${editor.save.text}” yourself.`);
           break;
@@ -1491,7 +1495,7 @@
         let kept = false;
         for (let waited = 0; waited < 2500 && !kept; waited += 250) {
           await sleep(250);
-          const now = entrySection(kind);
+          const now = entrySection(kind, once(scanner));
           kept = (!editor.el.isConnected || !savesIn(editor.el).length) && !!now && savedIn(now) > before;
         }
         if (!kept) {
