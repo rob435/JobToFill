@@ -530,7 +530,7 @@
     const types = results.map((r) => (r && r.type) || null);
     if (fields.some((f, i) => f.kind === 'password' || /^(account\.|cc\.|otp$)/.test(types[i] || ''))) return '';
     if (!fields.some((f, i) => asksOpenly(f, types[i]))) return '';
-    if (JTF.decide.forJob(`${document.title} ${headings()}`)) return 'job';
+    if (!(opts && opts.contact) && JTF.decide.forJob(`${document.title} ${headings()}`)) return 'job';
     return opts && opts.anyForm && sameOriginTop() ? 'any' : '';
   }
 

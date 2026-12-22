@@ -2188,7 +2188,7 @@
   // (With the sites that take applications in others' names, whatever their address says: Eurazeo's on tally.so, Teneo's
   // on brightnetwork.ambertrack.co.uk, Augusta & Co's on grb.uk.com, a start-up's on Y Combinator's "Work at a Startup".)
   const NO_COMPANY =
-    /^\s*(false|true|null|undefined|unknown|none|n\/a|(the )?company( name| logo)?|(the |your )?(company|employer)|confidential|(company )?name withheld|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|powered ?by( .*)?|yello enterprise|tally( forms)?|(be ?)?applied|bright ?network|gradcracker|grb|graduate( recruitment)? bureau( \(grb\))?|general data protection regulation( \(gdpr\))?|gdpr|privacy( policy| notice)?|cookies?( policy)?|google forms|(microsoft|office) forms|y combinator)\s*$/i;
+    /^\s*(false|true|null|undefined|unknown|none|n\/a|(the )?company( name| logo)?|(the |your )?(company|employer)|confidential|(company )?name withheld|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|powered ?by( .*)?|yello enterprise|tally( forms)?|(be ?)?applied|bright ?network|gradcracker|grb|graduate( recruitment)? bureau( \(grb\))?|general data protection regulation( \(gdpr\))?|gdpr|privacy( policy| notice)?|cookies?( policy)?|google forms|(microsoft|office) forms|y combinator|(the )?trackr)\s*$/i;
   // Words a page's title puts round a firm's name, never one by themselves: "Internal Recruiting" (Insight Partners'
   // Ashby board), "Summer 2028 Application" (CCK Strategies' tab), "Join Our Team".
   // prettier-ignore
@@ -2400,7 +2400,7 @@
   // ("docs.google.com" is not Google's job), HubSpot's share.hsforms.com, a job board's copy of the posting.
   // prettier-ignore
   const ANYBODYS =
-    /(^|\.)((docs|sites|accounts)\.google\.com|login\.microsoftonline\.com|forms\.gle|withgoogle\.com|forms\.office\.com|forms\.cloud\.microsoft|hsforms\.(com|net)|(airtable|typeform|jotform|surveymonkey|smartsheet|monday|fillout|formstack|wufoo|qualtrics|cognitoforms|adp|netsuite|wellfound|otta|join|dover|gem|welcometothejungle|totaljobs|milkround|jobteaser|ratemyplacement|higherin|ycombinator|workatastartup)\.(com|co\.uk|eu)|tally\.so|paperform\.co|notion\.(site|so)|(reed|targetjobs|charityjob)\.co\.uk|prospects\.ac\.uk|(glassdoor|efinancialcareers)\.[a-z.]+)$/;
+    /(^|\.)((docs|sites|accounts)\.google\.com|login\.microsoftonline\.com|forms\.gle|withgoogle\.com|forms\.office\.com|forms\.cloud\.microsoft|hsforms\.(com|net)|(airtable|typeform|jotform|surveymonkey|smartsheet|monday|fillout|formstack|wufoo|qualtrics|cognitoforms|adp|netsuite|wellfound|otta|join|dover|gem|welcometothejungle|totaljobs|milkround|jobteaser|ratemyplacement|higherin|ycombinator|workatastartup|the-trackr)\.(com|co\.uk|eu)|tally\.so|paperform\.co|notion\.(site|so)|(reed|targetjobs|charityjob)\.co\.uk|prospects\.ac\.uk|(glassdoor|efinancialcareers)\.[a-z.]+)$/;
   /**
    * What an address calls the employer: its tenant on a board, each name in its host ("smbc.recsolu.com" → smbc). `own`:
    * without a site's name for one of its parts, a word its page may use as well ("studio.acme.com": "join our Studio").

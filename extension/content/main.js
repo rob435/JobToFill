@@ -1465,7 +1465,7 @@
     context.jobLocation = jobLocation(payload);
     // A form to write to the firm with, on a page about its jobs (Cripps's "Contact us"): an everyday form, filled as one.
     const contact = !payload.only && JTF.flow.contact(currentScan, payload);
-    if (contact) Object.assign(context, { jobContext: false, formKind: 'general' });
+    Object.assign(context, { contact }, contact ? { jobContext: false, formKind: 'general' } : null);
     const hosts = { applicationHosts: payload.applicationHosts };
     const page = JTF.flow.analyze({ fields, results, context }, hosts);
     aiScope({ fields, results, context }, page, settings);
@@ -2833,7 +2833,8 @@
    * (context.jobContext), its address (`page.byAddress`: iCIMS's "Job Specific Questions") or what the page says it is
    * for (a recruiter's follow-up: "Addepar Internship Questionnaire"); or, with Settings › Cover letters & AI › "Answer
    * open questions on any form", another form's ('any'). Else ''. Sets context.jobContext for an application's, and
-   * context.asking.
+   * context.asking. A form for writing to the employer is no application's, though the page is about its jobs: its "How
+   * can we help you?" is yours to write.
    */
   function aiScope(scanned, page, settings) {
     const { context } = scanned;
@@ -2841,9 +2842,11 @@
       context.jobContext = true;
       context.formKind = 'job';
     }
+    if (context.contact === undefined && !page.byAddress && JTF.flow.contact(scanned))
+      Object.assign(context, { contact: true, jobContext: false, formKind: 'general' });
     const asking = context.jobContext
       ? ''
-      : JTF.flow.questionnaire(scanned, { anyForm: !!(settings && settings.aiAnyForm) });
+      : JTF.flow.questionnaire(scanned, { anyForm: !!(settings && settings.aiAnyForm), contact: context.contact });
     if (asking === 'job') {
       context.jobContext = true;
       context.formKind = 'job';
