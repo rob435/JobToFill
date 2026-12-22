@@ -33,6 +33,8 @@ extension/
                        same words that mean something else
     sheets.js          the form as it stands, for the panel and what is built on it: the frames' rows as one list, the
                        steps left behind (kept with the tab, in memory), nothing kept back let through
+    lastlook.js        what is wrong with an application before it is sent, by rules over that list: another employer's
+                       name, a fact not in the profile, the length asked for, blanks; one line of it for a toast
     applied-tabs.js    which tab holds which application of the log, and what its page reported checked again
     housekeeping.js    what is put away and later removed by itself (see "What is kept, and for how long")
     tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
@@ -92,7 +94,8 @@ extension/
                        check (its findings and the page's thumbnail) for the settings page and the studio
   popup/               toolbar popup
   panel/               the panel beside the page: panel.js draws the sheet and follows the page, groups.js (pure) says which
-                       group a question is in and the words, open.js opens it from the popup
+                       group a question is in and the words, look.js the last look at its top, open.js opens it from the
+                       popup
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
   tracker/jobs.*       Find jobs, public list controls, search and the local shortlist
   tracker/             the Applications page: every application, what it needs next and how far it got, the funnel, where
@@ -129,6 +132,8 @@ tests/
                        revolut.html: Revolut's "Select one" buttons under their questions, opening
                        virtual lists, and its links that grow a box at a time;
                        beside.html: a one-page application of the usual length for the panel (?steps, ?frame, ?sealed, ?later, ?more=N);
+                       last-look.html: two steps that take anything (?one, ?short a list without UCL, ?parsed a school
+                       the site read wrongly, before the fill), and what the form itself registered;
                        msforms.html: Microsoft Forms' question notes and date picker; eploy.html:
                        an upload in a dialog of its own; workday-steps.html: an application in four steps, its
                        sections' own "Add" and the Review step's "Submit"; workday-validate.html: an application in

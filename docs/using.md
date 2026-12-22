@@ -10,6 +10,7 @@ The buttons and shortcuts, a typical application from start to finish, and setti
 | Fill it, then check it                                     | Toolbar → _Fill this page_: once the AI has answered, it puts right what the page still wants       |
 | Go through every step for you                              | Toolbar → _Apply for me_: letter, CV, every step’s _Next_, fixes; stops before _Submit_             |
 | See every question beside the form                         | **Alt+Shift+K**, or toolbar → _Open beside the page_                                                |
+| Check it before you send it                                | **Alt+Shift+K** on the last step: _Last look_ says what looks wrong                                 |
 | Open the popup                                             | **Alt+Shift+J**, or click the toolbar button                                                        |
 | See what was detected                                      | Toolbar → _Show detected fields_                                                                    |
 | See the page as JobToFill does                             | Toolbar → _Page map_: every field, what it’s taken for, missing or hidden; click a line to go to it |
@@ -45,8 +46,9 @@ In Find jobs, _Stop and show available roles_ keeps the sources that have alread
 
    **Or let it do the whole application:** Toolbar → _Apply for me_. It writes the cover letter and tailors your CV, fills each step (questions the page draws only once you scroll to them included), has the AI answer what’s left, and presses the step’s own _Next_. When the site turns the step down, it reads what the site says beside each field, puts those fields right (your phone number as digits only, a date as MM/YYYY, a longer answer) and presses again, up to three times a step. It stops at the step that submits (“Ready to submit (step 5 of 5)…”) and never presses _Submit_. It also stops, and says why, at anything that’s yours: a CAPTCHA, a question it doesn’t answer for you, something you typed yourself that the site turned down. A fact check never stops it: the letter and tailored CV always go in, and what the checks doubt is listed at the end for you to read. The popup shows where it is, with _Stop_.
 
-6. **Submit it yourself**, once you’ve read every answer. When the page says it was sent, _Applications_ marks it _Applied_. If it couldn’t tell, press _I sent it_ there: one never sent moves to _Old attempts_ after two weeks.
-7. **Teach it.** If you typed answers JobToFill didn’t know, Toolbar → _Learn from this page_ saves them for next time.
+6. **Take a last look.** On the last step, **Alt+Shift+K** shows what looks wrong first: another employer’s name in “Why do you want to work here?”, a university the site’s list got wrong, 142 words where it asks for 100. _Change it to …_ puts one right, _It’s right_ leaves it, and _Read it through_ sets out the whole application to read once. It looks only at what it can check, so read your own words too.
+7. **Submit it yourself**, once you’ve read every answer. When the page says it was sent, _Applications_ marks it _Applied_. If it couldn’t tell, press _I sent it_ there: one never sent moves to _Old attempts_ after two weeks.
+8. **Teach it.** If you typed answers JobToFill didn’t know, Toolbar → _Learn from this page_ saves them for next time.
 
 If the form changes while an answer is being written, check the current question and press _Fill_ again. _Undo_ cancels pending answers for the page. It keeps ordinary text and selections you corrected after filling. If a field was flagged because a site shortened an address or link, check the full value before continuing.
 
