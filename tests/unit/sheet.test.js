@@ -494,6 +494,26 @@ test('a form filled is read once the page is at rest, so the first press isn’t
   }
 });
 
+test('the first read, the slowest by far, sets no pace: what a page draws after it is read at once', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let now = 1000;
+  let slow = 800;
+  mock.method(performance, 'now', () => (now += slow));
+  try {
+    const { page, sheet, read } = form([box('First name')]);
+    read();
+    slow = 0;
+    sheet.follow(60e3);
+    page.dirty = true; // step 2, a moment later
+    now += 100;
+    read();
+    assert.equal(page.scans, 2);
+  } finally {
+    mock.restoreAll();
+    mock.timers.reset();
+  }
+});
+
 test('a press is never held up: a form slow to read is told from the fields already known', () => {
   let now = 0;
   const f = form([box('First name', 'Ada')]);

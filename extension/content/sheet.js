@@ -169,8 +169,11 @@
     const rowsOf = (light) =>
       last.fields.flatMap((f, i) => (shown(f) ? [row(f, i, last, light)] : [])).slice(0, MAX_ROWS);
 
-    /** Was the last scan too short a while ago for how long it took? (What the page drew since waits for the next.) */
-    const tooSoon = () => performance.now() - last.at < last.took * SHARE;
+    /**
+     * Was the last scan too short a while ago for how long it took? (What the page drew since waits for the next.) Never
+     * by the first: it is the slowest by far, and a step's next page would wait for many times that.
+     */
+    const tooSoon = () => reads > 1 && performance.now() - last.at < last.took * SHARE;
 
     /** Look at the frame again: its fields, and where the application is. */
     function look(payload) {
