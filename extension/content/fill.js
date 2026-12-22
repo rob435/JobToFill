@@ -3479,7 +3479,12 @@
       return { status: 'skipped', reason: 'too small or faint to see' };
     // `correct`: what the site chose for you is replaced when it isn't yours (a country taken from your IP address).
     const had = hasValue(field);
-    const correcting = had && !opts.overwrite && !!opts.correct && !agrees(field, v);
+    // Written over, a list that takes several is only added to: one that holds as many as the page asks for (Tudor's
+    // "Choose one of our office locations.") keeps yours, and any other makes way.
+    const full = had && opts.overwrite && kind === 'combobox' && choicesHeld(field) >= (v.maxChoices || Infinity);
+    const yours = (text) => (v.items || [v.text]).some((x) => M().matchOption([{ text }], JTF.fields.val(x)) === 0);
+    if (full && chosenIn(el).some(yours)) return { status: 'skipped', reason: 'has value' };
+    const correcting = full || (had && !opts.overwrite && !!opts.correct && !agrees(field, v));
     if (had && !opts.overwrite && !correcting) return { status: 'skipped', reason: 'has value' };
     try {
       switch (kind) {
@@ -4113,7 +4118,7 @@
     const at = el.getBoundingClientRect();
     if (at.width < 10 || at.height < 10 || !dom().inSight(el, { ignoreOpacity: true })) return null;
     if (dom().isVisible(el)) return el;
-    const box = el.parentElement;
+    const box = dom().parentOf(el);
     const r = box.getBoundingClientRect();
     return dom().isVisible(box) && r.width < at.width + 8 && r.height < at.height + 8 ? box : null;
   }
@@ -4165,13 +4170,15 @@
   }
 
   /**
-   * How far off a box its outline is drawn: `gap`, or less, down to inside it, where a box around it would cut the line off.
-   * Squarepoint's sections hide what stands out of them, with 1px to spare: a ticked option had a line over it and one under.
+   * How far off a box its outline is drawn: `gap`, or less, down to inside it, where a box around it would cut the line off,
+   * or the edge of the page (a form in a frame with no margin). Squarepoint's sections hide what stands out of them, with
+   * 1px to spare: a ticked option had a line over it and one under.
    */
   function offsetOf(target, width, gap) {
     const at = target.getBoundingClientRect();
-    const { body, documentElement } = target.ownerDocument;
-    let room = width + gap;
+    const { body, documentElement, defaultView } = target.ownerDocument;
+    const from = at.left + defaultView.scrollX;
+    let room = Math.min(width + gap, from, documentElement.scrollWidth - from - at.width);
     for (let a = dom().parentOf(target); a && a !== body && a !== documentElement; a = dom().parentOf(a)) {
       const { overflowX, overflowY } = getComputedStyle(a);
       if ((overflowX === 'visible' && overflowY === 'visible') || dom().escapes(target, a)) continue;

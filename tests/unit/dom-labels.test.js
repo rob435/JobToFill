@@ -572,14 +572,15 @@ test('An upload goes by what it is for, never its tile’s own words, tags or wa
       class="file-input-container"><input id="main-attachment" name="cResume" type="file" required></div></div></form>`),
     ['Upload Resume'],
   );
-  // Squarepoint: a label over each tile, which is one too. The star over the two of them is the CV's.
+  // Squarepoint: a label over each tile, which is one too (with a `for`, as linkedom ties no other). The star over the two
+  // of them is the CV's.
   const zone = (
     id,
     label,
     star,
     says,
   ) => `<div class="group"><label id="${id}-label" for="${id}">${label}${star}</label><label
-    class="zone"><input id="${id}" type="file" class="sr-only" name="${id}"><span>Choose a file<span aria-hidden="true"> or
+    for="${id}" class="zone"><input id="${id}" type="file" class="sr-only" name="${id}"><span>Choose a file<span aria-hidden="true"> or
     drag and drop</span></span>${says}</label></div>`;
   const held = '<span><span>alex_morgan_cover_letter_squarepoint.pdf</span><span>(48.9 KB)</span></span>';
   for (const says of ['<span>PDF, DOC or DOCX, up to 10MB in total</span>', held]) {
@@ -595,6 +596,75 @@ test('An upload goes by what it is for, never its tile’s own words, tags or wa
   for (const words of ['Please Attach Your File Here', 'Upload Your Supporting Documents', 'Cover Letter Upload'])
     assert.equal(label(words), words);
   assert.equal(label('Curriculum vitae * Upload file (max. 20MB)'), 'Curriculum vitae');
+  assert.equal(label('Resume/CV - Remove file Replace file'), 'Resume/CV');
+  // …and what would be left with a number, or no name at all.
+  for (const words of [
+    '1. Upload Documents',
+    'Step 3 Upload Documents',
+    'Optional Upload File',
+    'Other Upload Documents',
+  ])
+    assert.equal(label(words), words);
+});
+
+test('A second label is the name only when it is one, and a tile’s own words stay where nothing else says it', () => {
+  const box = (labels) => read(`<div>${labels}<input id="p"></div>`).slice(-1)[0].q;
+  // The code beside a phone number, a "None" beside an employer: the label round them is still the box's.
+  const code = '<label for="p">Phone number <select><option>+44</option><option>+1</option></select></label>';
+  assert.match(box(`${code}<label class="error" for="p">This field is required.</label>`), /^Phone number/);
+  assert.match(
+    box(
+      '<label for="p">Current employer <input type="checkbox" name="n"></label><label for="p">Max 100 characters</label>',
+    ),
+    /^Current employer/,
+  );
+  // Its choices are dropped only for a question of the box's own.
+  const heard = (own) =>
+    box(`<label for="p">How did you hear about us? <input type="radio" name="r" value="a"> Fair <input type="radio"
+      name="r" value="b"> Other</label><label for="p">${own}</label>`);
+  assert.equal(heard('Please specify'), 'Please specify');
+  assert.match(heard('(optional)'), /^How did you hear about us\?/);
+  // An upload: the heading over a label that names no document, and a tile that names what the words over it don't.
+  const over = (html) => read(`<form><div>${html}</div></form>`)[0].q;
+  assert.equal(
+    over(
+      '<h3>Cover letter</h3><label>Tell us why you want to join us</label><div><p>Drop a file</p><input type="file"></div>',
+    ),
+    'Cover letter Tell us why you want to join us',
+  );
+  assert.equal(
+    over(
+      '<label for="f">Files must be in English</label><label for="f">Passport scan <input id="f" type="file"></label>',
+    ),
+    'Files must be in English Passport scan',
+  );
+  // Markup written out: a word in bold keeps the sentence whole, and so do its spaces and ampersands.
+  assert.deepEqual(
+    questions(`<label for="q">&lt;p&gt;Is your &lt;strong&gt;current pay&lt;/strong&gt;, bonus &amp;amp;&amp;nbsp;benefits
+      included?&lt;/p&gt;</label><input id="q">`),
+    ['Is your current pay, bonus & benefits included?'],
+  );
+});
+
+test('A star counts for the question it is on: not one that says what stars mean, nor a section’s far over it', () => {
+  const upload = '<div><div><label>Portfolio</label><div><input type="file"></div></div></div>';
+  const required = (html) => read(html)[0].desc.required;
+  assert.equal(required(`<main><p>* Required fields</p><div>${upload}</div></main>`), false);
+  assert.equal(required(`<main><p>Fields marked with * are required</p>${upload}</main>`), false);
+  assert.equal(
+    required(`<main><h3>Documents *</h3><div>${upload}</div></main>`),
+    false,
+    'five boxes out, past its name',
+  );
+  // A list that is alone in its fieldset is asked by the legend: no label further out has a say.
+  const country = (legend) => `<form><section><label>Fields with a star are required *</label><fieldset>
+    <legend>${legend}</legend><div><div><input id="c" type="text" role="combobox" aria-expanded="false"
+    aria-haspopup="true" aria-autocomplete="list"></div></div></fieldset></section></form>`;
+  assert.equal(required(country('Country')), false);
+  assert.equal(required(country('Country *')), true);
+  // Unless it is the section's, and the list has a label of its own in it.
+  const own = country('1. Where you live').replace('<div><div><input', '<div><label>Country *</label><div><input');
+  assert.equal(required(own), true);
 });
 
 test('A box asked by a label of its own isn’t asked by the one round the choices over it too (Advantage Capital)', () => {
@@ -624,6 +694,9 @@ test('How often a salary is paid is named by the salary (Breezy: VetsEZ, Voltili
     'only its name for you: no rule reads it',
   );
   assert.equal(read(page(['Manager', 'Yearly']))[1].desc.asks, undefined);
+  // Not of a time: a notice period in weeks isn't paid.
+  const notice = page(['Day', 'Week', 'Month']).replaceAll('Desired Salary', 'Notice period');
+  assert.equal(read(notice)[1].desc.asks, undefined);
 });
 
 test('What Fillout stars is required: its uploads and its Yes and No, five boxes in (Volcore)', () => {

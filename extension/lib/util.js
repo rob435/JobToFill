@@ -86,6 +86,23 @@
 
   const NO_AI_REASON = 'The employer asks you to complete this application without AI.';
 
+  // Words a sentence starts with: "…to work in the U.S. Do you…", "…in the U.K. Describe a time…".
+  const STARTS =
+    'Are|Do|Does|Did|Have|Has|Is|Was|Were|Will|Would|Can|Could|Should|May|Must|What|Which|When|Where|Who|Whose|Why|How|' +
+    'If|Please|This|These|That|Those|The|There|An|We|Our|You|Your|He|She|They|Their|It|Its|My|In|On|For|To|As|At|By|With|' +
+    'From|All|Any|Both|Each|Some|Other|Only|No|Not|Note|And|But|Or|So|Also|Because|Since|While|Although|However|Once|' +
+    'After|Before|Describe|Explain|Tell|Provide|Give|Select|Choose|Indicate|Specify|Enter|List|Share|Confirm|Include|' +
+    'Upload|Attach|Answer|Briefly|Kindly|Successful|Applicants|Candidates|I';
+
+  /**
+   * After a full stop in a pattern: not one that ends no sentence, as in "(e.g. Masters, PhD)", "(z. B. Python)" or a name's
+   * initials ("…require D.A. Davidson Companies to commence…", "Are you a U.S. Citizen?").
+   */
+  const ENDS_ONE =
+    '(?<!\\b(?:[Ee]\\.g|[Ii]\\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St|[Zz]|[Zz]\\.\\s?B|[Dd]\\.\\s?h|[Uu]\\.\\s?a|bzw|ggf|inkl|evtl|[Pp]\\.\\s?ex|[Pp]ar ex)\\.)' +
+    `(?<!\\b[A-Z]\\.[A-Z]\\.(?!\\s+["“'(]?(?:${STARTS})\\b))`;
+  const SENTENCES = new RegExp(`(?<=[.!?…])${ENDS_ONE}\\s+(?!(?:Inc|Ltd|LLC|LLP|Corp|Limited)\\b)(?=["“'(]?[A-Z])`);
+
   /**
    * Human-readable label: collapsed whitespace, no required markers. One longer than `max` is cut short, keeping what
    * it asks when the cut would lose it (its last question, else its last "Please …"): Accenture's "Accenture is
@@ -107,11 +124,8 @@
     const instruction = noAiInstruction(s);
     if (instruction && max - instruction.length - 2 > 40 && !noAiInstruction(s.slice(0, max)))
       return s.slice(0, max - instruction.length - 2).trim() + '… ' + instruction;
-    // "(e.g. Masters, PhD)" ends no sentence, nor does "Oppenheimer & Co. Inc. that pertain to your job application?", or
-    // "…require D.A. Davidson Companies to commence…"; "…to work in the U.S. Do you…" does.
-    const sentences = s.split(
-      /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)(?<!\b[A-Z]\.[A-Z]\.(?!\s+["“'(]?(?:Are|Do|Does|Did|Have|Has|Is|Was|Were|Will|Would|Can|Could|Should|May|What|Which|When|Where|Who|Why|How|If|Please|This|These|The|There|We|Our|You|Your|It|In|On|For|To|As|At|All|Any|By|No|Note|Applicants|Candidates|I)\b))\s+(?!(?:Inc|Ltd|LLC|LLP|Corp|Limited)\b)(?=["“'(]?[A-Z])/,
-    );
+    // (Nor does "Oppenheimer & Co. Inc. that pertain to your job application?" end one.)
+    const sentences = s.split(SENTENCES);
     // "Please note…" asks nothing, nor does "Please select at least 3 up to a maximum of 3" (Oxford Economics); "Please
     // select up to 3 locations you'd like to be considered for" does.
     const count =
@@ -141,14 +155,15 @@
   /**
    * A question's short name, as it is said to the person: cleanLabel's, but never one that follows on from what was cut
    * away. D.A. Davidson's "Are you presently licensed in the insurance or securities industry? If so, are the disclosures
-   * on your Form U-4 up to date?" goes by what it asks first.
+   * on your Form U-4 up to date?" goes by what it asks first, as does Octopus Energy's "When would you be available to start
+   * in this position? Or what's the length of your notice period?".
    */
   function shortName(input, max) {
     const name = cleanLabel(input, max);
-    if (!/^if (so|yes|no|not)\b/i.test(name)) return name;
+    if (!/^(if (so|yes|no|not)|or|and)\b/i.test(name)) return name;
     const all = cleanLabel(input, 2000);
-    const before = all.slice(0, all.lastIndexOf(name.replace(/…$/, ''))).trim();
-    return before ? cleanLabel(before, max - 1).replace(/…$/, '') + '…' : name;
+    const before = all.slice(0, Math.max(0, all.lastIndexOf(name.replace(/…$/, '')))).trim();
+    return before ? shortName(before, max - 1).replace(/…$/, '') + '…' : name;
   }
 
   function tokens(input) {
@@ -291,6 +306,7 @@
     normalize,
     cleanLabel,
     shortName,
+    ENDS_ONE,
     noAiInstruction,
     applicationDisallowsAi,
     NO_AI_REASON,

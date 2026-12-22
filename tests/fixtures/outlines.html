@@ -6,6 +6,8 @@
     <style>
       body { margin: 32px auto; width: 640px; font: 14px/1.5 system-ui, sans-serif; background: #fff; }
       h2 { font-size: 20px; }
+      .bleed { width: 100vw; margin-left: calc(320px - 50vw); }
+      html { overflow-x: hidden; scrollbar-width: none; }
       /* Squarepoint: a section folds, so what holds its fields hides whatever stands out of it, with 1px to spare. */
       .fold { margin: 0 -1px; min-height: 0; overflow: hidden; }
       .fields { display: flex; flex-direction: column; gap: 24px; padding: 16px 1px 1px; }
@@ -34,6 +36,8 @@
   </head>
   <body>
     <form id="application" action="#">
+      <!-- As wide as the page: a form in a frame with no margin round it. -->
+      <div class="bleed"><label for="edge">Email<span aria-hidden="true">*</span></label><input id="edge" type="email" class="control" required></div>
       <div role="group" aria-labelledby="g1">
         <h2><span id="g1">Resume / CV<span aria-hidden="true">*</span></span></h2>
         <div class="fold"><div class="fields">
@@ -50,9 +54,17 @@
       <h2>Education</h2>
       <div class="ant-form-item"><div class="ant-row ant-form-item-row"><div class="ant-col ant-form-item-label"><label for="jobPostingApplication_educationHistory_0_degreeName" class="ant-form-item-required" title="Degree">Degree</label></div><div class="ant-form-item-control"><input id="jobPostingApplication_educationHistory_0_degreeName" aria-required="true" class="ant-input" type="text"></div></div></div>
       <div class="ant-form-item"><div class="ant-row ant-form-item-row"><div class="ant-col ant-form-item-label"><label for="jobPostingApplication_educationHistory_0_notCompleted" title="Not Completed">Not Completed</label></div><div class="ant-form-item-control"><label class="ant-checkbox-wrapper ant-checkbox-wrapper-in-form-item"><span class="ant-checkbox ant-wave-target"><input id="jobPostingApplication_educationHistory_0_notCompleted" class="ant-checkbox-input" type="checkbox"><span class="ant-checkbox-inner"></span></span></label></div></div></div>
+      <tick-box id="adult"></tick-box>
       <button type="submit">Submit application</button>
     </form>
     <script>
+      customElements.define('tick-box', class extends HTMLElement {
+        connectedCallback() {
+          this.attachShadow({ mode: 'open' }).innerHTML = `<style>:host { display: block; position: relative; margin: 24px 0; }
+            input { position: absolute; left: 0; width: 20px; height: 20px; margin: 0; opacity: 0; } label { padding-left: 28px; }</style>
+            <input type="checkbox" id="over18"><label for="over18">I am over 18 years of age</label>`;
+        }
+      });
       // Squarepoint's sections and Dayforce's education entry, as their style sheets draw them: each box that could be outlined
       // at the edge of one that cuts off what stands out of it.
       document.getElementById('resume').addEventListener('change', (e) => {

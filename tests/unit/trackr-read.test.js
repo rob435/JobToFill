@@ -412,6 +412,17 @@ test('Sponsorship and the right to work are about the offices you chose, and you
   const place = 'NYC; Stamford, Connecticut; London, Singapore';
   assert.deepEqual(form([only, [sponsor, 'combobox', YN]], { place }), ['London, United Kingdom', 'No']);
   assert.deepEqual(form([one, [sponsor, 'combobox', YN]], { place }), ['London, United Kingdom; New York, NY', 'left']);
+  // "One or multiple" is as many as you like.
+  const any = [...one, { describedby: 'Please select one or multiple of our office locations.' }];
+  assert.deepEqual(form([any]), ['London, United Kingdom; New York, NY']);
+  // Frazier Deeter: two, of the three you would work in.
+  const deeter =
+    'Which Frazier Deeter office locations are your top two preferences? Please select no more than two locations.';
+  const three = student((p) => (p.job.locations = 'London, New York, Tampa'));
+  assert.equal(
+    alone(deeter, 'checkboxes', ['Atlanta', 'London', 'New York', 'Tampa'], {}, { p: three }),
+    'London; New York',
+  );
   // A second list of others you'd consider says nothing of the one you apply for.
   const others = ['Which other offices would you consider?', 'checkboxes', ['New York', 'Paris']];
   assert.equal(last([only, others, [sponsor, 'combobox', YN]], { place }), 'No');

@@ -350,7 +350,10 @@ test('an outline is whole: round an upload’s drop zone, a tick box under its w
       /^ant-checkbox /,
       'the box itself, not the words cut off over it',
     );
-    for (const box of ['.zone', '.option:has(:checked)', '#q2', '[id$="_degreeName"]', '.ant-checkbox']) {
+    // One see-through in a web component, with nothing round it but the component's own shadow root.
+    const component = await page.$eval('#adult', (el) => !!el.shadowRoot.querySelector('[data-jtf-hl]'));
+    assert.ok(component, 'its words');
+    for (const box of ['#edge', '.zone', '.option:has(:checked)', '#q2', '[id$="_degreeName"]', '.ant-checkbox']) {
       const seen = await outlineSeen(page, box);
       for (const side of Object.keys(seen)) assert.ok(seen[side] > 0.5, `${box}: ${side} ${JSON.stringify(seen)}`);
     }
@@ -363,6 +366,18 @@ test('a list that takes several gets one where the page asks for one (Tudor Grou
   await withProfile({ job: { ...PROFILE.job, locations: 'London, New York' } }, async () => {
     const page = await h.open('greenhouse-education.html?entries=1&office');
     await fill(page);
+    assert.deepEqual((await state(page)).question_office, ['London, United Kingdom']);
+    // Filled again, with your answers written over what is there: still the one, and in place of one that isn't yours.
+    await h.setSettings({ overwrite: true });
+    await fill(page);
+    assert.deepEqual((await state(page)).question_office, ['London, United Kingdom']);
+    await page.click('[aria-label^="Remove London"]');
+    await page.click('#question_office');
+    await page.keyboard.type('Singapore');
+    await page.keyboard.press('Enter');
+    assert.deepEqual((await state(page)).question_office, ['Singapore']);
+    await fill(page);
+    await h.setSettings({ overwrite: false });
     assert.deepEqual((await state(page)).question_office, ['London, United Kingdom']);
     await page.close();
     // Not said, both do.

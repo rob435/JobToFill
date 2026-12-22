@@ -1324,7 +1324,7 @@
         if (v && CHOICE.includes(ctx.kind)) {
           // …and Tudor's "Choose one of our office locations." under a list that would take several.
           const limit = `${ctx.question || ''} ${ctx.help || ''}`.match(
-            /\b(?:(?:up to|at most|maximum of) (\d+|one|two|three|four|five)|(?:choose|select|pick|tick)(?: only| just)? (one|two|three))\b(?! or (?:more|several))/,
+            /\b(?:(?:up to|at most|maximum of|no more than) (\d+|one|two|three|four|five)|(?:choose|select|pick|tick)(?: only| just)? (one|two|three))\b(?! (?:(?:and )?or (?:more|multiple|several|many|all|both|two|three)|(?:of )?more)\b)/,
           );
           v.places = true;
           const most = limit && (limit[1] || limit[2]);

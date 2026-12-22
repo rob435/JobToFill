@@ -131,17 +131,23 @@
 
   // Its tile's own words after what it is for: Workable's "Resume Choose file", then "Resume Replace file" once it holds
   // one, FilePond's "…support your application. Drag & drop a file or press Enter to browse" (Volcore).
-  const TILE_VERB = /(?:^|\s)(?=(?:Browse|Change|Choose|Click|Drag|Drop|Replace|Select|Upload|Attach)\b)/g;
-  const TILE_WORDS = /\b(press|enter|replace|change|another|in total)\b/gi;
-  const isTile = (t) =>
-    /\b(files?|documents?|browse|here|drop)\b/i.test(t) && isUploadBoilerplate(t.replace(TILE_WORDS, ' '));
+  const TILE_VERB =
+    /(?:^|\s)(?=(?:Browse|Change|Choose|Click|Delete|Drag|Drop|Remove|Replace|Select|Upload|Attach)\b)/g;
+  const TILE_WORDS = /\b(press|enter|replace|change|remove|delete|another|in total)\b/gi;
+  const tileSays = (t) => isUploadBoilerplate(t.replace(TILE_WORDS, ' '));
+  const isTile = (t) => /\b(files?|documents?|browse|here|drop)\b/i.test(t) && tileSays(t);
+  // Not what it is for: "1. Upload Documents", "(Optional) Upload File", "Other Upload Documents".
+  const NO_NAME = /\b(optional|section|step|part|question|application|form|other|additional|further|more|new)\b/gi;
+  const PART_OF_SENTENCE = /(,|\b(please|and|or|to|then|the|an?|your|you|not|also|can|may|must|should|will))$/i;
 
   /** An upload's name without its tile's own words after it; whole when they are all there is, or part of a sentence. */
   function uploadName(t) {
     for (const { index } of String(t || '').matchAll(TILE_VERB)) {
       const name = t.slice(0, index).trim();
-      if (name && isTile(t.slice(index)) && !/\b(please|and|or|to|then|the|an?|your)$/i.test(name))
-        return cleanLabel(name, WHOLE);
+      // (Fillout's "Upload a file" is one, over "Drag & drop a file or press Enter to browse".)
+      const says = isTile(name) ? !/^no\b/i.test(name) : !tileSays(name.replace(NO_NAME, ' '));
+      if (says && isTile(t.slice(index)) && !PART_OF_SENTENCE.test(name))
+        return cleanLabel(name.replace(/\s+[|–—-]+$/, ''), WHOLE);
     }
     return t;
   }
@@ -1065,23 +1071,41 @@
   // Markup written out as words: Fillout names an upload by "<p>Please upload your CV / resume…</p><p><br></p>…"
   // (Volcore). Not a question on HTML: "What does <div> do?"
   const WRITTEN_OUT = /^\s*<(p|div|span|h[1-6]|ul|ol|strong|b|em)\b[^<>]*>[\s\S]*<\/\1>/i;
-  const unwritten = (t) => (WRITTEN_OUT.test(t) ? t.replace(/<\/?[a-z][^<>]*>/gi, ' ') : t);
+  const unwritten = (t) =>
+    WRITTEN_OUT.test(t)
+      ? t
+          .replace(/<\/?(b|strong|i|em|u|span|a)\b[^<>]*>/gi, '')
+          .replace(/<\/?[a-z][^<>]*>|&nbsp;/gi, ' ')
+          .replace(/&amp;/gi, '&')
+      : t;
+
+  // What a second label says that is no name: "(optional)", "This field is required." (jQuery's), "Max 100 characters".
+  const NO_LABEL = /^((this (field|question) is )?(required|optional)|(max(imum)?|min(imum)?|up to) \d+( \w+){0,2})$/;
 
   /**
-   * The <label>s that name a control, of all tied to it. Not one round other boxes, when it has one of its own: Paylocity's
-   * "Please Specify" and the radio buttons over it are both `for` that box, and every source on the list was in its
-   * question (Advantage Capital). Nor the one round an upload's tile, when what is over the tile says what it is for:
-   * Squarepoint's "Cover Letter", then "Choose a file… PDF, DOC or DOCX, up to 10MB in total".
+   * The <label>s that name a control, of all tied to it. Not one round a question's round buttons, when it has one of its
+   * own: Paylocity's "Please Specify" and the choices over it are both `for` that box, and every source on the list was in
+   * its question (Advantage Capital). One round a box beside it is still its name ("Phone number", its code in it). Nor the
+   * one round an upload's tile, when what is over the tile says what it is for: Squarepoint's "Cover Letter", then "Choose
+   * a file… PDF, DOC or DOCX, up to 10MB in total".
    */
   function namingLabels(el) {
     const all = labelsOf(el).filter((l) => !machineLabel(l, el));
     if (all.length < 2) return all;
-    const others = (l) => !l.contains(el) && !!l.querySelector(CONTROL_SELECTOR);
-    const own = all.filter((l) => !others(l));
-    if (el.type !== 'file') return own.some((l) => textOf(l)) ? own : all;
-    const over = own.filter((l) => !l.contains(el) && textOf(l) && !isUploadBoilerplate(textOf(l)));
+    if (el.type !== 'file') {
+      const own = all.filter(
+        (l) => l.contains(el) || l.querySelectorAll('input[type="radio"], [role="radio"]').length < 2,
+      );
+      const says = (l) => !!textOf(l) && !NO_LABEL.test(normalize(textOf(l)));
+      return own.some(says) ? own : all;
+    }
+    const over = all.filter((l) => !l.contains(el) && textOf(l) && !isUploadBoilerplate(textOf(l)));
     const says = documentsIn(over.map((l) => textOf(l)).join(' '));
-    return over.length && own.every((l) => documentsIn(textOf(l)).every((d) => says.includes(d))) ? over : all;
+    const adds = (l) =>
+      !over.includes(l) &&
+      !tileSays(textOf(l)) &&
+      !(says.length && documentsIn(textOf(l)).every((d) => says.includes(d)));
+    return over.length && !all.some(adds) ? over : all;
   }
 
   /** `outside`: only what lies outside the control: select2's combobox is "labelled" by its own selection ("Italy"). */
@@ -1205,6 +1229,9 @@
   // a closing "Required" (Teamtailor's screen-reader text), a star before the file it takes ("Cover letter * (PDF)").
   const REQUIRED_TEXT = /^\s*[*✱]|[*✱]\s*(\([^()]{1,20}\)\s*)?$|\s[*✱](\s|$)|\(\s*required\s*\)|\brequired\.?\s*$/i;
   const STAR = /^\(?[*✱]\)?$/;
+  // What a star means, not a star: "* Required fields", "Fields marked with * are required", "* indicates a required field".
+  const ON_STARS =
+    /[*✱]\W*(indicates?|denotes?)\b|^\W*(required|mandatory) (fields?|questions?)\b|\b(fields?|questions?)\b.{0,60}[*✱].{0,60}\b(are|is) (required|mandatory)\b/i;
   const REQUIRED_MARK =
     '.required, [class*="required" i], [aria-label^="required" i], [data-automation-id="requiredStar"], [data-asterisk]';
 
@@ -1262,20 +1289,22 @@
     }
     const legend = group && group.localName === 'fieldset' && group.querySelector(':scope > legend');
     if (legend && !anothers(legend)) labels.push(legend);
+    const set = new Set(members);
+    const alone = group && foreignControls(group, set) === 0;
     // What names the box itself, and not only the section it is in: Pinpoint's sections are each a fieldset with a legend.
     const named = () => labels.some((l) => l !== legend && l.textContent.trim());
-    const set = new Set(members);
+    // (A legend over this box alone asks for it: no label further out has a say.)
+    const near = (a) => !(alone && legend) || group.contains(a);
     // Ashby's lists and choices: a <fieldset> or box of their own, asked by a plain <label> tied to no box of it (its
     // `for` names an id that isn't there).
     const asks = (c) =>
       c.localName === 'label' && !c.control && !members.some((m) => c.contains(m)) && !labels.includes(c);
-    if (group && group.localName === 'fieldset' && !legend && foreignControls(group, set) === 0)
-      labels.push(...[...group.children].filter(asks));
+    if (alone && group.localName === 'fieldset' && !legend) labels.push(...[...group.children].filter(asks));
     else if (field.kind === 'combobox' && !named()) {
       // (Five boxes deep in react-select: Pinpoint's "Country *", its own <select> for small screens beside it, out of
       // sight.)
       const own = new Set(set);
-      for (let a = el.parentElement, i = 0; a && i < 6; a = a.parentElement, i++) {
+      for (let a = el.parentElement, i = 0; a && i < 6 && near(a); a = a.parentElement, i++) {
         for (const c of a.children) if (c.localName === 'select' && !isVisible(c)) own.add(c);
         if (foreignControls(a, own)) break;
         labels.push(...[...a.children].filter(asks));
@@ -1288,19 +1317,28 @@
     // required" is the message it shows once the form is sent, not a mark. An upload too (Husco's "Please upload your CV *"
     // over a button and its file box; Fillout's, five boxes out).
     // And Ashby's Yes and No in a role="group" that nothing names.
-    const alone = group && foreignControls(group, set) === 0;
     if ((choice || field.kind === 'file') && !(alone && labels.length)) {
       const start = members.length > 1 ? commonAncestor(members) : el.parentElement;
-      for (let a = start, i = 0; a && i < 5 && foreignControls(a, set) === 0; a = a.parentElement, i++)
-        for (const c of a.children)
-          if (/^(label|legend|h[1-6]|p|span|div)$/.test(c.localName) && !members.some((m) => c.contains(m)))
-            if (!(c.control && set.has(c.control)) && !c.querySelector(CONTROL_SELECTOR) && isVisible(c))
-              labels.push(c);
+      const own = members.flatMap(labelsOf);
+      let said = 0;
+      // (That far out only where nothing else was said nearer: a star over the question may be the section's.)
+      for (let a = start, i = 0; a && i < (said ? 4 : 5) && foreignControls(a, set) === 0; a = a.parentElement, i++)
+        for (const c of a.children) {
+          if (!/^(label|legend|h[1-6]|p|span|div)$/.test(c.localName) || members.some((m) => c.contains(m))) continue;
+          if (own.includes(c) || c.querySelector(CONTROL_SELECTOR) || !isVisible(c)) continue;
+          if (!c.textContent.trim() || ON_STARS.test(c.textContent)) continue;
+          labels.push(c);
+          if (!own.some((l) => c.contains(l))) said++;
+        }
     }
     // What asks for it in a <label> tied to nothing, a column or a few boxes away: Moorepay's "Address 2 *" beside its
     // box, Access Capital's "Resume / CV * (PDF)" over an upload whose own label holds only the file box.
     if (!choice && !tied)
-      for (let a = el.parentElement, i = 0; a && i < 6 && foreignControls(a, set) === 0; a = a.parentElement, i++) {
+      for (
+        let a = el.parentElement, i = 0;
+        a && i < 6 && near(a) && !foreignControls(a, set);
+        a = a.parentElement, i++
+      ) {
         const own = [...a.children].filter((c) => asks(c) && isVisible(c));
         if (!own.length) continue;
         labels.push(...own);
@@ -2003,8 +2041,9 @@
         const all = held(sib) ? '' : textOf(sib, held);
         const t = cleanLabel(wayToUpload(sib, all) || all, 200);
         if (t) said.unshift(t);
-        // Its label: the heading over that is the section's (Arctic Lake's "Documents", then "Upload CV (PDF) *").
-        if (sib.localName === 'label' && t && !isUploadBoilerplate(t)) break;
+        // Its label, saying what of: the heading over that is the section's (Arctic Lake's "Documents", then "Upload CV
+        // (PDF) *").
+        if (sib.localName === 'label' && documentsIn(t).length) break;
       }
       const t = said.join(' ');
       if (t && !isUploadBoilerplate(t)) return cleanLabel(t, 300);
@@ -3308,6 +3347,7 @@
     }
   }
 
+  const PAY = /\b(salary|pay|wages?|compensation|remuneration|rate|earnings?|package)\b/;
   const PAID =
     /^((per|an?|every|each) )?((half )?hour|day|week|fortnight|month|year|annum)(ly)?$|^(dai|bi ?week|semi ?month)ly$|^annual(ly)?$/;
 
@@ -3324,7 +3364,7 @@
     if (listed.length < 2 || !listed.every((o) => PAID.test(normalize(o.text)))) return;
     if (el.previousElementSibling !== before.el || !/^(text|number)$/.test(before.kind)) return;
     const amount = JTF.matcher ? JTF.matcher.questionText(before.desc) : '';
-    if (amount) desc.asks = `${amount}: how often`;
+    if (PAY.test(normalize(amount))) desc.asks = `${amount}: how often`;
   }
 
   function collectFields(doc, { rest, selector }) {

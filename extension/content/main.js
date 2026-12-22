@@ -3973,7 +3973,8 @@
           question:
             def &&
             def.file &&
-            (FILE_NAME.test(asking) || !NAMES_FILE.test(U.normalize(asking).replace(/^upload options.*/, '')))
+            ((FILE_NAME.test(asking) && !SPEAKS_OF_FILE.test(asking)) ||
+              !NAMES_FILE.test(U.normalize(asking).replace(/^upload options.*/, '')))
               ? def.label
               : asking,
           kind: field.kind,
