@@ -1038,14 +1038,14 @@
    * Wait till every box and list has shown the same for `quiet` ms, with the page free all the while (one too busy to let
    * this look is at work on them); `max` ms at most.
    */
-  async function stillness(quiet, max) {
+  async function stillness(quiet, max, busy = () => false) {
     const shown = () => Array.from(document.querySelectorAll('input, select'), (el) => el.value).join('|');
     const started = performance.now();
     let [was, at, since] = [shown(), started, started];
     while (at - since < quiet && at - started < max) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       const [is, now] = [shown(), performance.now()];
-      if (is !== was || now - at > 400) since = now;
+      if (is !== was || now - at > 400 || busy()) since = now;
       [was, at] = [is, now];
     }
   }
@@ -2206,12 +2206,15 @@
       const done = new Set(pass0.map(([field]) => field.el));
       const seen = new Set(fields.map((f) => f.el));
       let moved = false;
-      // The states of the country the page came with, when it came with one: [list, what it offers].
-      const oldStates = pass0.some(([f, r]) => r.type === 'address.country' && (f.el.value || JTF.fill.hasValue(f)))
+      // The states of the country the page came with, or the empty list of one that came with none: [list, its options].
+      const country = pass0.find(([, r]) => r.type === 'address.country');
+      const came = !!country && !!(country[0].el.value || JTF.fill.hasValue(country[0]));
+      const oldStates = country
         ? fields
-            .filter((f, i) => f.kind === 'select' && results[i]?.type === 'address.state' && f.el.length > 5)
+            .filter((f, i) => f.kind === 'select' && results[i]?.type === 'address.state' && f.el.length > 5 === came)
             .map((f) => [f.el, offers(f.el)])
         : [];
+      const loaders = shownLoaders().length;
       const pass0Changed = [];
       for (const [field, r] of pass0) {
         if ((await fillOne(field, r)) === 'filled') {
@@ -2224,14 +2227,19 @@
         // Wait for country/billing cascade DOM updates (and XHR option lists).
         await watcher.settle(1200, 120, { initialWait: 500 });
         // Some pages ask for the new country's fields a while later, and lose what went in meanwhile (RBC's Phenom form:
-        // its lists then came and went with every box typed in). While the old country's states stand, they are to come;
-        // once they have, the page may ask again and put its own copy back (the same form does, for two seconds).
+        // its lists then came and went with every box typed in). While the old country's states stand, or a list with none
+        // does, they are to come, and while a loader the choice brought up is over the page (Molson Coors'); once they
+        // have, the page may ask again and put its own copy back (RBC's does, for two seconds).
+        // (By how many: a form's progress bar drawn anew is no loader more.)
+        const asking = () => shownLoaders().length > loaders;
+        const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
         const mine = U.normalize(profile.address?.state);
         const stands = ([el, was]) => el.isConnected && offers(el) === was;
         const late = oldStates.filter((o) => stands(o) && !(mine && U.normalize(o[1]).includes(mine)));
-        for (let waited = 0; late.some(stands) && waited < 4000; waited += 100)
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        if (late.length && !late.some(stands)) await stillness(1200, 8000);
+        for (let waited = 0; late.some(stands) && !asking() && waited < (came ? 4000 : 1500); waited += 100)
+          await pause();
+        const asked = asking();
+        if (asked || (late.length && !late.some(stands))) await stillness(1200, 10000, asking);
         let again = scan(profile);
         // Workday hides the whole form for a moment while it draws the new country's address fields: read once back.
         for (let waited = 0; again.fields.length < fields.length / 2 && waited < 8000; waited += 300) {
@@ -2631,12 +2639,15 @@
       (f) => f.offsetHeight > 200 && f.offsetWidth > 300 && JTF.dom.isVisible(f),
     );
 
+  const LOADER =
+    '[aria-busy="true"], [role="progressbar"], [class*="spinner" i], [class*="skeleton" i], [class*="loading" i], [class*="loader" i]';
+  /** Every loader, spinner or skeleton the page shows now. */
+  const shownLoaders = () => Array.from(document.querySelectorAll(LOADER)).filter((n) => JTF.dom.isVisible(n));
+
   /** Does the page look like it is still drawing itself: loading, a spinner or skeleton showing, next to no text? */
   function stillDrawing() {
     if (document.readyState !== 'complete') return true;
-    const busy = document.querySelector(
-      '[aria-busy="true"], [role="progressbar"], [class*="spinner" i], [class*="skeleton" i], [class*="loading" i], [class*="loader" i]',
-    );
+    const busy = document.querySelector(LOADER);
     if (busy && JTF.dom.isVisible(busy)) return true;
     return !document.body || (document.body.innerText.trim().length < 200 && !holdsAnother());
   }

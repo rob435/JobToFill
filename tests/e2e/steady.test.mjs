@@ -307,8 +307,9 @@ const STUDENT = {
 };
 
 // RBC's form comes with the United States chosen, asks for another country's fields once you choose it, and loses what
-// went in before they came.
-for (const late of ['?late=1800', '?static'])
+// went in before they came. Molson Coors' comes with none, and says it is asking with a loader over the page.
+// Every Phenom form saves itself a moment after a box is changed, by a timer its email box doesn't start again.
+for (const late of ['?late=1800', '?static', '?blank', '?static&timer'])
   test(`a new country’s own fields are waited for before anything else goes in (${late})`, only, async () => {
     const was = await h.profile();
     await h.setProfile({ ...STUDENT, personal: { ...was.personal, prefix: 'Ms' } });
@@ -317,7 +318,7 @@ for (const late of ['?late=1800', '?static'])
       const churn = await churnOf(page);
       const value = (id) => page.$eval(`#${id}`, (el) => el.value);
       assert.equal(await value('country'), 'GB');
-      assert.equal(await value('nameTitle'), late === '?static' ? 'Ms._US' : 'Ms._GB');
+      assert.equal(await value('nameTitle'), late.startsWith('?static') ? 'Ms._US' : 'Ms._GB');
       assert.deepEqual(
         [await value('city'), await value('postalCode'), await value('email')],
         ['London', 'N1 1AA', 'ada@example.com'],

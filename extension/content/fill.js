@@ -3464,11 +3464,31 @@
     return added;
   }
 
+  let phenomAt = 0;
+  /**
+   * Phenom's form (RBC, Molson Coors, Brevan Howard) saves itself a fifth of a second after the last box was changed, as
+   * it was at that change, and its email box doesn't start that wait again: an email typed within it was gone a moment
+   * later. The email waits for it, and every other box for the one before it to be drawn.
+   */
+  async function phenomTurn(el) {
+    if (!el.closest('.phenom-form-container')) return;
+    const wait = phenomAt + (/email/i.test(`${el.type} ${el.id} ${el.name}`) ? 400 : 60) - Date.now();
+    if (wait > 0) await sleep(wait);
+  }
+
   /**
    * Fill one scanned field with resolved value `v`.
    * Returns { status: 'filled' | 'skipped' | 'nomatch' | 'error', reason? }.
    */
   async function apply(field, v, opts) {
+    await phenomTurn(field.el);
+    const done = await put(field, v, opts);
+    if (done.status === 'filled') phenomAt = Date.now();
+    return done;
+  }
+
+  /** What apply() does, once the page is ready for it. */
+  async function put(field, v, opts) {
     const { el, kind, members, desc } = field;
     const history = opts.history;
     // A password or card number is only typed into a box a person can see (a widget's 2 px box at 2% opacity is
