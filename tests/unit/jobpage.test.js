@@ -3277,10 +3277,14 @@ test('a page’s own way to its application is named, and given where there is o
   // Leathes Prior: three days, each its own application. Which is yours is for you to say.
   const days = ['VLRNyE', 'ODpEgp', 'NpEqZb'].map((id) => `<a href="https://tally.so/r/${id}">Apply Here</a>`).join('');
   assert.deepEqual(link(days), { text: 'Apply Here' });
-  assert.equal(
-    link('<a href="#">Apply now</a><a href="mailto:jobs@x.com">Apply</a><a href="/how-to-apply">How to apply</a>'),
-    null,
-  );
+  assert.equal(link('<a href="mailto:jobs@x.com">Apply</a><a href="/how-to-apply">How to apply</a>'), null);
+  // What a script opens is named, without an address to give: a button, a link to "#".
+  assert.deepEqual(link('<button type="button">Apply now</button>'), { text: 'Apply now' });
+  assert.deepEqual(link('<a href="#">Apply now</a>'), { text: 'Apply now' });
+  assert.deepEqual(link('<a href="javascript:void(0)">Apply here</a>'), { text: 'Apply here' });
+  // The form at the page's own foot, or that form's own button, is no other place.
+  assert.equal(link('<a href="#join">Apply now</a><section id="join"><form><input></form></section>'), null);
+  assert.equal(link('<form><input><button>Apply now</button></form>'), null);
   assert.deepEqual(link('<a href="/apply/22">Apply for this role</a>').url, 'https://www.cripps.co.uk/apply/22');
 });
 
@@ -3646,6 +3650,143 @@ test('whose job: an id, a test system, the board’s own maker or a phrase of th
     named('Job Application for Software Engineer, Intern at Stripe', 'https://job-boards.greenhouse.io/stripe/jobs/1'),
     'Stripe',
   );
+});
+
+test('whose job: a form anybody can make names nobody, whatever its address and small print say', () => {
+  // Google's, Microsoft's and HubSpot's forms, and the sites that hold other firms' jobs: "Google", "Office", "Share",
+  // "Workforce Now" and "Account" were given as the employer.
+  const form = (title, small = '') => `<h1>${title}</h1><p>${small}</p><form><input name="q1"></form>`;
+  const google = 'https://docs.google.com/forms/d/e/1FAIpQLSc/viewform';
+  const small = 'This content is neither created nor endorsed by Google. Report Abuse · Google Forms';
+  assert.equal(named('Internship 2027 Application Form', google, form('Internship 2027 Application Form', small)), '');
+  const walled = 'https://accounts.google.com/v3/signin/identifier?continue=https://docs.google.com/forms/d/e/1FAI';
+  assert.equal(named('Google Forms', walled, '<h1>Sign in</h1><p>to continue to Google Forms</p>'), '');
+  const office = 'Which Office would you like to work in? This content is created by the owner of the form.';
+  for (const host of ['forms.office.com', 'forms.cloud.microsoft'])
+    assert.equal(named('Vacation Scheme', `https://${host}/e/abc123`, form('Vacation Scheme', office)), '', host);
+  const share = 'https://share.hsforms.com/1abcDEF';
+  assert.equal(named('Form', share, form('Internship', 'Share this form. Powered by HubSpot')), '');
+  const adp = 'https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=1';
+  assert.equal(named('Recruitment', adp, form('Current Openings', 'Workforce Now')), '');
+  const yc = 'https://account.ycombinator.com/?continue=https%3A%2F%2Fwww.workatastartup.com';
+  assert.equal(
+    named('Account | Y Combinator', yc, '<img class="logo" alt="Y Combinator"><p>Log in to Y Combinator</p>'),
+    '',
+  );
+  // Where the form itself says whose it is, twice over, that is the employer.
+  const acme = form('Acme Capital Summer Internship', 'Thank you for your interest in joining Acme Capital.');
+  assert.equal(named('Summer Internship - Acme Capital', google, acme), 'Acme Capital');
+});
+
+test('whose job: names that were right stay right, though their words look like a site’s', () => {
+  // Firms called by a word that a site uses of itself, where the address or the job's data bears it out.
+  assert.equal(named('Step - Software Engineer Intern', 'https://jobs.lever.co/step/0a1b2c3d/apply'), 'Step');
+  const ld = (name, url = 'https://jobs.example.com/job/1') => {
+    const job = { '@type': 'JobPosting', title: 'Analyst', description: PARAGRAPH, hiringOrganization: { name } };
+    const page = `<html><head><script type="application/ld+json">${JSON.stringify(job)}</script></head></html>`;
+    return jp.fromHtml(page, url).company;
+  };
+  for (const firm of [
+    'PageGroup',
+    'ApplyBoard',
+    'Insight Global',
+    'World Food Programme',
+    'innocent drinks',
+    'we are social',
+    'Developer Express',
+    'Bright HR',
+    '1789 Capital Management',
+    '365 Retail Markets',
+  ])
+    assert.equal(ld(firm), firm);
+  assert.equal(ld('3003 Accenture (UK) Limited Company'), 'Accenture (UK) Limited Company');
+  assert.equal(ld('Hiscox External Careers'), 'Hiscox');
+  assert.equal(ld('Unite Students'), 'Unite Students');
+  // Bank of America's own words, with its capital "At".
+  const ghr = 'https://ghr.wd1.myworkdayjobs.com/en-US/lateral/job/London/Analyst_1/apply';
+  const at = '<img class="logo" alt="Bank of America"><p>At Bank of America, we are guided by a common purpose.</p>';
+  assert.equal(named('Analyst', ghr, at), 'Bank of America');
+  // Balyasny's page on Salesforce: its logo, and the link round it.
+  const home = '<header><a href="/"><span>Balyasny Asset Management Homepage</span>';
+  const logo = '<img alt="Balyasny Asset Management Logo"></a></header>';
+  assert.equal(
+    named('Job Detail', 'https://bambusdev.my.site.com/s/details?jobReq=x', home + logo),
+    'Balyasny Asset Management',
+  );
+});
+
+test('whose job: Oracle’s tab says whose careers site it is, and is all that its form says', () => {
+  const at = 'https://egup.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/20284865/apply/email';
+  const body = '<h1>Are You Still With Us?</h1><h2>Job application form</h2>';
+  for (const [tab, firm] of [
+    ['Placement Student - Software Engineering - Vertiv Careers', 'Vertiv'],
+    ['Technology Summer Internship 2027 - Nationwide Careers', 'Nationwide'],
+    ['2027 London Financial Advisory Industrial Placement - Lazard Student Careers', 'Lazard'],
+    ['2027 Graduate Programme - Technology (London) - Bank of England Future Talent - Careers', 'Bank of England'],
+    ['Finance Intern - Travelport Candidate Experience site Careers', 'Travelport'],
+    ['Audit Intern - BDO USA Campus Careers', 'BDO USA'],
+    // Goldman Sachs', GHD's: a site named by nobody.
+    ['2027 Summer Analyst - Campus Careers', ''],
+    ['Graduate Engineer - Candidate Experience site Careers', ''],
+    ['Summer Analyst - Global Markets Careers', ''],
+    ['Software Engineer - London - Careers', ''],
+  ])
+    assert.equal(named(tab, at, body), firm, tab);
+  const site = '<meta property="og:site_name" content="Lazard Student">';
+  assert.equal(named('Financial Advisory Placement', at, '<h1>Financial Advisory Placement</h1>', site), 'Lazard');
+  // A Workday board whose own name says what its tenant does is that firm's; a code alone is nobody's.
+  const step = (path) => named('Create Account', `https://${path}/job/London/Intern_R1/apply/applyManually`);
+  assert.equal(step('vanguard.wd5.myworkdayjobs.com/en-US/vanguard_external'), 'Vanguard');
+  assert.equal(
+    step('clearwateranalytics.wd1.myworkdayjobs.com/en-US/Clearwater_Analytics_Careers'),
+    'Clearwater Analytics',
+  );
+  for (const path of ['osv-cci.wd1.myworkdayjobs.com/en-US/CCICareers', 'cat.wd5.myworkdayjobs.com/en-GB/External'])
+    assert.equal(step(path), '', path);
+});
+
+test('whose job: the name in use before the one in the small print, and the whole of it', () => {
+  // Koch: its tab's "Login | Koch", its © "Koch IP Holdings, LLC". Molson Coors and Allianz likewise.
+  const foot = (name) => `<h1>Home Page</h1><footer>© 2026 ${name}. All rights reserved.</footer>`;
+  const koch = 'https://koch.avature.net/en_US/careers/Login?jobId=193422';
+  assert.equal(named('Login | Koch', koch, foot('Koch IP Holdings, LLC')), 'Koch');
+  const allianz = 'https://careers.allianz.com/global/en/job/111201/Allianz-UK-Placement-Student-2027';
+  assert.equal(
+    named('Placement Student 2027 in Guildford | Underwriting at Allianz', allianz, '<h1>Placement Student 2027</h1>'),
+    'Allianz',
+  );
+  // Greenhouse's boards of GSA Capital ("GSA") and Battery Ventures ("Battery").
+  const gh = (slug, firm, says) =>
+    named(
+      `Job Application for Intern at ${firm}`,
+      `https://job-boards.greenhouse.io/${slug}/jobs/1`,
+      `<h1>Intern</h1><p>${says}</p>`,
+    );
+  assert.equal(
+    gh('gsacapital', 'GSA', 'Research at GSA Capital means combining creativity and rigour.'),
+    'GSA Capital',
+  );
+  assert.equal(
+    gh('batteryventures', 'Battery', 'Who is Battery: Battery Ventures is a global firm.'),
+    'Battery Ventures',
+  );
+  // RPC's logo is "rpc-logo", its tab "RPC - Careers".
+  const rpc = '<div class="logo"><img alt="rpc-logo"></div>' + foot('Reynolds Porter Chamberlain LLP');
+  assert.equal(named('RPC - Careers', 'https://fsr.cvmailuk.com/rpc/main.cfm?page=login', rpc), 'RPC');
+  // CFC's programme is no firm: "New Application | CFC Cyber Security Industrial Placement - 2027 | Solis Careers".
+  const cfc = 'https://cfc.pinpointhq.com/en/postings/496db543-36c7-4fc8-bc7d-a4ca5b32334a/applications/new';
+  const tab = 'New Application | CFC Cyber Security Industrial Placement - 2027 | Solis Careers';
+  assert.equal(named(tab, cfc, '<div class="logo"><img alt="CFC - Home"></div><h2>Apply</h2>'), 'CFC');
+  // A department is no firm, nor a part of the site.
+  for (const no of [
+    'Quantitative Research',
+    'Global Markets',
+    'Corporate Finance',
+    'Investment Banking',
+    'Work Experience',
+  ])
+    assert.equal(jp.cleanCompany(no), '', no);
+  assert.equal(named('Internship', 'https://studio.brand.example/jobs/1', '<p>Join our Studio in London.</p>'), '');
 });
 
 test('whose job: a name somebody wrote goes before one worked out from an address', () => {
