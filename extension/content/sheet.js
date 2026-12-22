@@ -93,7 +93,8 @@
     /** What a field asks, as a person reads it: without its star or its upload's button, one box of a date by the date. */
     function asked(field, r) {
       let raw = JTF.matcher.questionText(field.desc);
-      const starred = STARRED.test(raw);
+      const { label, question } = field.desc.signals || {};
+      const starred = field.desc.required || [raw, label, question].some((words) => STARRED.test(words || ''));
       // "Sixth form or college: School" (questionText) stands under its section here.
       const under = `${(field.desc.signals || {}).section}: `;
       if (raw.startsWith(under)) raw = raw.slice(under.length);
