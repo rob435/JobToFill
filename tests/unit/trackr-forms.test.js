@@ -1593,3 +1593,13 @@ test('Asked on an internship’s form of the time after it, or of another box, n
     'If applicable, please list any extension options for your current work authorization status. (Please enter N/A if you do not require work authorization.)';
   assert.equal(at(extend, 'text', null, { jobLocation: 'Chicago, IL' }), 'N/A');
 });
+
+test('Marshall Wace’s “What Masters degree qualification…” is the degree’s name, never a grade or your bachelor’s', () => {
+  const p = student();
+  const q = 'What Masters degree qualification were you (or do you expect to be) awarded?';
+  const list = ['MSc', 'MA', 'MEng', 'MPhil', 'N/A'];
+  assert.equal(answer(q, 'combobox', list, undefined, p), 'N/A');
+  assert.equal(answer(q, 'combobox', null, undefined, p), 'left', 'nothing typed in a list not yet opened');
+  p.education.unshift({ ...p.education[0], degree: 'MSc', startDate: '2027-09', endDate: '2028-09' });
+  assert.equal(answer(q, 'combobox', list, undefined, p), 'MSc');
+});
