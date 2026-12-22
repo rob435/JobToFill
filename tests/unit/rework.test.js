@@ -69,7 +69,7 @@ test('revise: nothing about it is in a prompt when no answer is being changed', 
   const with1 = A.systemPrompt({ name: 'Alex Morgan', lang: 'en-GB', revising: true });
   const block = with1.slice(with1.indexOf('Changing an answer\n'), with1.indexOf('Reply with this JSON object'));
   assert.equal(with1.replace(block, ''), plain);
-  assert.match(block, /keep the rest: their facts, their order, their way of putting it/);
+  assert.match(block, /Every other sentence stays as they wrote it/);
   assert.ok(A.generalSystemPrompt({ revising: true }).includes(block));
 });
 

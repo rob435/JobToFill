@@ -270,7 +270,7 @@
     if (clips || style.position === 'absolute' || style.position === 'fixed') {
       const rect = el.getBoundingClientRect();
       if (clips && (rect.width < 2 || rect.height < 2)) return null;
-      if (rect.right + w.win.scrollX < 0 || rect.bottom + w.win.scrollY < 0 || dom().parked(el)) return null;
+      if (dom().offPage(el, rect) || dom().parked(el)) return null;
     }
     return style;
   }

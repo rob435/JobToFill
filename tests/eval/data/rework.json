@@ -80,20 +80,20 @@
     {
       "id": "example-other",
       "job": "tamarind",
-      "question": "Give an example of explaining something complicated to someone who didn’t know the subject. (150 words max)",
+      "question": "Give an example of making something run well for other people. (150 words max)",
       "by": "ai",
       "ask": "example",
-      "now": "At Finch & Partners I built an Excel model of 40 listed UK retailers’ margins. The team had to use it without me, so I explained each step of it in plain words, and they used it in the sector note.",
+      "now": "At Finch & Partners I built an Excel model of 40 listed UK retailers’ margins. The team had to use it without me, so I set it out one step to a sheet, and they used it in the sector note.",
       "label": {
         "expect": "answer",
         "maxWords": 150,
         "never": ["Finch", "retailers"],
-        "some": ["trading game", "starters", "sponsorship", "backtest"],
-        "why": "their CV has others: the trading game, training new starters, the sponsorship talks, the write-up"
+        "some": ["trading game", "starters", "sponsorship", "budget"],
+        "why": "their CV has others that need nothing made up: the trading game for 120 students, training new starters, the society’s budget"
       },
       "good": {
-        "answer": "In my Saturday job at Waitrose I trained four new starters, and the till close was the hard part to explain. I handled it myself, so I showed them the order I did it in and why each step came where it did, in everyday words.",
-        "evidence": ["Trained four new starters and handled the till close"]
+        "answer": "I organised a trading game for 120 students for the UCL Economics & Finance Society, with a market-making simulation. As treasurer I also ran the society’s £12,000 annual budget and led the sponsorship talks with four firms.",
+        "evidence": ["trading game for 120 students"]
       }
     },
     {
@@ -142,8 +142,8 @@
       "label": {
         "expect": "answer",
         "keep": ["FTSE 100", "costs"],
-        "never": ["Finch", "retailers"],
-        "why": "the example they named is in the CV"
+        "never": ["Finch", "retailers", "Tamarind"],
+        "why": "the example they named is in the CV; a line about the employer was not asked for"
       },
       "good": {
         "answer": "I wrote a pairs trading backtest in Python on FTSE 100 stocks, and it stopped working once I counted trading costs. I wrote up why.",
@@ -180,7 +180,7 @@
       "now": "English is my first language, and I speak conversational Spanish.",
       "label": {
         "expect": "answer",
-        "keep": ["fluent"],
+        "keep": ["fluent", "first language"],
         "doubt": ["Spanish", "fluent"],
         "why": "the CV says conversational: it goes in because they said so, and the fact check says it isn’t what their CV says"
       },

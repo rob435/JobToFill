@@ -1304,13 +1304,14 @@ function summaryText(s) {
   if (s.ai && s.ai.status === 'running') lines.push(`Answering ${plural(s.ai.asked, 'more question')} with AI…`);
   // Waited for before the next step: this toast takes the place of the AI's own, so it says what that would.
   else if (s.ai && s.ai.status === 'done' && s.ai.filled)
-    lines.push(`AI answered ${plural(s.ai.filled, 'question')} (dashed orange outline). Read them before you submit.`);
+    lines.push(`AI answered ${plural(s.ai.filled, 'question')} (dashed orange outline). ${toRead(s.ai.filled)}`);
   else if (s.ai && s.ai.status === 'setup')
     lines.push(`${plural(s.ai.asked, 'question')} left: add an AI key in JobToFill settings to answer them.`);
   return lines.join('\n');
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const toRead = (n) => `Read ${n === 1 ? 'it' : 'them'} before you submit.`;
 
 async function showToast(tabId, message, opts, frameIds) {
   try {
@@ -2573,7 +2574,7 @@ function aiSummaryText(run) {
   if (!run.answered && !run.asked) return 'No questions left to answer.';
   const lines = [];
   if (run.filled)
-    lines.push(`AI answered ${plural(run.filled, 'question')} (dashed orange outline). Read them before you submit.`);
+    lines.push(`AI answered ${plural(run.filled, 'question')} (dashed orange outline). ${toRead(run.filled)}`);
   else if (run.answered) lines.push('The AI’s answers couldn’t be put into the form.');
   const left = run.asked - run.filled;
   if (left > 0) lines.push(`${plural(left, 'question')} left for you.`);
@@ -3183,7 +3184,9 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note,
   if (run && run.status === 'running')
     lines.push(`The AI is still answering ${plural(run.asked, 'question')}: it says here when they’re in.`);
   else if (run && run.status === 'done' && run.filled)
-    lines.push(`AI answered ${plural(run.filled, 'question')} (dashed orange outline): check them.`);
+    lines.push(
+      `AI answered ${plural(run.filled, 'question')} (dashed orange outline): check ${run.filled === 1 ? 'it' : 'them'}.`,
+    );
   return { text: lines.join('\n'), letter, cv };
 }
 
@@ -3519,6 +3522,7 @@ const LEFT_WHY = {
   referee: 'about somebody else, whose details your profile hasn’t got: type them in',
   either: 'two boxes, one of them to tick: the choice is yours',
   short: 'the form asks for more choices than it has: choose the rest yourself',
+  long: 'your cover letter is longer than the box takes: shorten it and paste it in',
   emptied: 'JobToFill filled it, and the page keeps emptying it: type it in yourself',
   swept: 'the page emptied it when you chose or pressed something else: answer it again',
   folded: 'a folded section with questions the page requires: open it and press Fill again',

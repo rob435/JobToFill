@@ -2169,7 +2169,7 @@
   // too ("Dayforce HCM" is the tab of jobs.dayforcehcm.com). They hire as well: `sure` says that it is the employer.
   // prettier-ignore
   const VENDOR =
-    /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)\s*$/i;
+    /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally( ?forms)?|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)\s*$/i;
   // Atlassian's jobs on careers-americas.icims.com are "Americas (External)"'s.
   const A_REGION = /^\s*(the )?((north|latin|south) america|americas|emea|apac|amer|latam|europe|asia( pacific)?)\s*$/i;
   const NO_COMPANY =
@@ -2334,12 +2334,15 @@
 
   const HOST_WORD =
     /^(www\d*|jobs?|careers?|apply|application|applications?|recruit(ing|ment)?|hr|hire|hiring|talent|work|join|my|app|apps|web|portal|early|earlycareers|students?|graduates?|campus|secure|online|login|sso|candidates?|external|global|group|uk|us|eu|en|emea|co|com|org|net|io|cloud|fa|ocs|wd\d+)$/;
+  const FORM_MAKER =
+    /(^|\.)(tally\.so|typeform\.com|jotform\.com|fillout\.com|airtable\.com|surveymonkey\.com|forms\.gle|google\.com|office\.com|cloud\.microsoft)$/;
   /** What an address calls the employer: its tenant on a board, each name in its host ("smbc.recsolu.com" → smbc). */
   function addressNames(url, a) {
     const u = parseUrl(url);
     const host = u ? u.hostname.toLowerCase() : '';
     // (An applicant system's own site is an employer's too, "stripe.com/jobs", but not its boards.)
-    const own = /^((www|careers?|jobs?)\.)?[\w-]+\.\w+$/.test(host) && !a.name;
+    // (Nor is a form maker's address its customers': Eurazeo's internship is asked for on tally.so.)
+    const own = /^((www|careers?|jobs?)\.)?[\w-]+\.\w+$/.test(host) && !a.name && !FORM_MAKER.test(host);
     const labels = host
       .split('.')
       .slice(0, -1)

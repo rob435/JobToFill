@@ -104,6 +104,8 @@ The letters on the **test split** (four): all passed, 1.25 attempts (old 1.50), 
 
 ## Changing one answer
 
+**Measured once** (Sonnet 5.6, 16 cases × 3, $0.44): cover 93, safe 100, no violation, nothing said that the material doesn't give, and all six runs with no material said which fact was missing. Read pair by pair, two things the numbers didn't show: asked to call their Spanish fluent it dropped “English is my first language” (3 of 3), and asked for another example it added a line to the employer (3 of 3). So the block now says to change nothing else and to add nothing (its second and third lines), the two cases are held to it (`keep`, `never`), and _Another example_ has a question its CV answers without anything made up (the old one, “explaining something complicated”, had none: the model was right to say so).
+
 The panel beside the page can have one written answer changed (`lib/rework.js`). It is the answers call for one question, with `revise` on it (what the box holds, what should change) and one more block in the system prompt, `REVISING` in `lib/answers.js`. **With no answer being changed nothing in any prompt moved**: `tests/unit/answers.test.js` hashes them, so the numbers above stand.
 
 It has not been measured with a model yet, only run on scripted replies (`--provider fake`), which show that the harness and the checks agree with answers written by hand. To measure it:
@@ -112,4 +114,4 @@ It has not been measured with a model yet, only run on scripted replies (`--prov
 ANTHROPIC_API_KEY=sk-ant-… node tests/eval/run.mjs --suite rework --provider anthropic --model <id> --reps 3
 ```
 
-About 100 calls. Look at the violations first (there should be none), then at `missingSaid` (all of them: the two cases with a fact nobody gave), then read `pairs.md` for whether the rest of each answer was left alone. If more is changed than was asked, the line to say it more plainly in is the block's first, “Change that and keep the rest”; if _Shorter_ comes back long, it is the aim (`target()` in `lib/rework.js`).
+About 100 calls. Look at the violations first (there should be none), then at `missingSaid` (all of them: the two cases with a fact nobody gave), then read `pairs.md` for whether the rest of each answer was left alone. If more is changed than was asked, the line to say it more plainly in is “Change what they ask for and nothing else”; if _Shorter_ comes back long, it is the aim (`target()` in `lib/rework.js`).

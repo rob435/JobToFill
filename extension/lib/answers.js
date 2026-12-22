@@ -614,7 +614,9 @@
   const REVISE_CHARS = 8000;
   const REVISING = [
     'Changing an answer',
-    '- The candidate is changing an answer they have. "revise.now" is what the box holds and "revise.change" is what they want different: their own request, not the form’s words, so do it. Change that and keep the rest: their facts, their order, their way of putting it. Answer it whatever kind of box it is.',
+    '- The candidate is changing an answer they have. "revise.now" is what the box holds and "revise.change" is what they want different: their own request, not the form’s words, so do it. Answer it whatever kind of box it is.',
+    '- Change what they ask for and nothing else. Every other sentence stays as they wrote it, with each fact, date and point it makes: asked to call their Excel advanced, “I taught myself Python” stays beside it. Only a request to shorten it, or to change how all of it sounds, reaches the rest.',
+    '- Add nothing they didn’t ask for: no reason for applying, no promise to the employer, no sentence that links or sums up. Asked for another example, give the example. Asked to open with something, move or write that one opening and fit the rest to it, at about the length it was.',
     '- Keep within "limit", and write to "aim" when there is one.',
     '- What the change asks for must be in their material, or be said by the change itself (which needs no quote in "evidence"). If it needs a fact neither gives, skip, and say in "skip" which fact is missing, to them, in one sentence: “Your material doesn’t say anything about a Goldman internship.”',
     '- "revise.again" is the version they have just turned down: word it another way.',

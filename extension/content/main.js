@@ -42,6 +42,8 @@
     options: new WeakMap(),
     readAs: new WeakMap(),
     several: new WeakSet(),
+    // The lists that held nothing when a fill began (setBeside).
+    blank: new WeakSet(),
     peeked: new WeakSet(),
     // Post-fill manual edits tracked in memory only (zero silent writes to storage).
     userEdits: new Map(),
@@ -58,6 +60,11 @@
     yours: new WeakMap(),
     undoneAt: 0,
   };
+
+  // A page that asks for a letter, wherever it is to go: Roxel's "Please follow the application process below to send us
+  // your CV and motivation letter".
+  const ASKS_LETTER =
+    /\b(cv|resum[eé]|curriculum vitae)( and| &| with|,)( an?| your)? (cover(ing)?|motivation(al)?) letter\b|\b(send|attach|include|submit|upload|provide|with) (us )?(an?|your) (cover(ing)?|motivation(al)?) letter\b/i;
 
   // This copy of the script's own mark on the ids it hands out: one injected after the page changed doesn't reuse
   // an earlier copy's.
@@ -240,6 +247,10 @@
       title: document.title || '',
       workFieldState: (i) => workFieldState(fields[i]),
       holds: (i) => heldText(fields[i]),
+      // (Read only where a "Message" may be the letter's box.)
+      get asksLetter() {
+        return ASKS_LETTER.test(JTF.dom.textOf(document.body));
+      },
     };
     const planned = JTF.matcher.plan(
       fields.map((f) => f.desc),
@@ -462,6 +473,15 @@
     const held = ` ${U.normalize(JTF.fill.currentValue(field))} `;
     const { city, postalCode, line1 } = (profile && profile.address) || {};
     return ![city, postalCode, line1].some((part) => part && held.includes(` ${U.normalize(part)} `));
+  }
+
+  /**
+   * Has the page itself put a year in this date's list, blank when the fill began: Ashby's "Start Date" sets this year
+   * beside the month that was just picked ("September 2026", for a degree begun in 2024)?
+   */
+  function setBeside(field, v) {
+    if (!v || !v.date || field.kind !== 'select' || !state.blank.has(field.el)) return false;
+    return !putInByUs(field) && !state.yours.has(field.el) && !typedByYou(field.el);
   }
 
   // Answers worked out from where the job is. Quick apply's first fill can come before that is known.
@@ -1388,6 +1408,7 @@
     }
     const { fields, results, context } = currentScan;
     const untouched = unbegun(currentScan);
+    for (const f of fields) if (f.kind === 'select' && !JTF.fill.hasValue(f)) state.blank.add(f.el);
     if (!payload.only) keeper.renew(currentScan);
     context.jobLocation = jobLocation(payload);
     // A form to write to the firm with, on a page about its jobs (Cripps's "Contact us"): an everyday form, filled as one.
@@ -1881,6 +1902,7 @@
           payload.force ||
           (replace && replace.has(r.type)) ||
           (untouched && guessedPlace(field, r, profile)) ||
+          setBeside(field, v) ||
           (field.kind === 'file' && givesWay(field.el, r.type, payload, joined && v.text))
         );
         let res;
@@ -1922,6 +1944,7 @@
             if (!isSensitiveControl(field.el)) state.filledValues.set(field.el, placed);
             state.placeOf.set(field.el, context.jobLocation || '');
             state.userEdits.delete(field.el);
+            if (v.shortened) notes.push('Your cover letter was longer than its box takes: a paragraph was left out.');
             keepIn([keepsake(field, v, r)]);
           }
           if (res.check) written.push({ field, v, check: res.check, label, key: keyOf(r, question) });
@@ -3652,6 +3675,7 @@
     if (payload.refused) answered = new WeakMap();
     // What the page emptied since goes back in first: what is said below is what the form holds.
     await keeper.restore();
+    JTF.fill.clearOff();
     const rest = [];
     const found = await scanUnveiled(profile, rest);
     const { fields, results, context } = found;

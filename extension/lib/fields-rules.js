@@ -1322,6 +1322,16 @@
         not: /place|city|country|town|delivery|ship|appointment|event|reservation|check ?in|check ?out|departure|return|expir|valid thru/,
       },
     ),
+    // Vitesse's "The age group for this programme is aimed at age 13-16 year olds - please confirm you are in this age
+    // range…": No for anyone outside it.
+    R(
+      'age',
+      /\b(?:age[sd]?|between)(?: (?:of|between|from|the ages of))* \d{1,2} (?:to |and )?\d{1,2}\b.{0,60}\b(?:confirm|are) (?:that )?you\b/,
+      {
+        kinds: CHOICE,
+        test: (desc) => hasYesNoOptions(desc),
+      },
+    ),
     R(
       'age',
       /^(your |current )?age\b(?! of)|\bwhat is your (current )?age\b|\bhow old are you\b|\bage (range|group|bracket|band|category)\b/,
@@ -1481,6 +1491,9 @@
           desc.options.some((o) => /^(no|none|n ?a|not applicable)$/.test(U.normalize(o.text))),
       },
     ),
+    // KBRA's "What is you current or planned level of postgraduate study (e.g Masters degree completed, in progress or
+    // planned)" [Masters degree - completed | … - in progress | … - planned | N/A].
+    R('edu.postgraduate', /\blevel of post ?grad(uate)? (study|studies|education|qualification)\b/, { kinds: CHOICE }),
     // Accenture's "Do you currently have or are you working towards a postgraduate qualification?".
     R(
       'edu.attended',

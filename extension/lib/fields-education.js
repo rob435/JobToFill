@@ -1359,6 +1359,24 @@
   }
 
   /**
+   * The postgraduate study a list words by level and state ("Masters degree - in progress"): your master's or doctorate
+   * (never an integrated master's, an undergraduate degree), as its dates say; "N/A" with none.
+   */
+  function postgraduate(p, ctx) {
+    const options = (ctx.options || []).map((o) => ({ text: o.text, n: U.normalize(o.text || '') }));
+    const level = (e) => (JTF.matcher.isIntegratedMasters(U.normalize(e.degree)) ? '' : entryLevels(e)[0]);
+    const e = (p.education || []).find((x) => /^(master|doctorate)$/.test(level(x)));
+    if (!(p.education || []).length) return null;
+    const none = options.find((o) => /^(n a|none|no|not applicable)\b/.test(o.n));
+    if (!e) return none ? val(none.text, { canonical: null }) : null;
+    const { active, end, nowM } = studyPeriod(e, ctx.today);
+    const state = active ? /\b(in progress|current|ongoing|studying)\b/ : end != null && end < nowM && /\bcomplete/;
+    const named = level(e) === 'master' ? /\bmaster|\bm ?sc\b/ : /\bph ?d\b|\bdoctora/;
+    const found = state && options.find((o) => named.test(o.n) && state.test(o.n));
+    return found ? val(found.text, { canonical: null }) : null;
+  }
+
+  /**
    * Aurora's "Are you currently studying or have you completed your most recent degree in the UK?": from where your
    * latest entry is. Nothing when its place isn't in the profile.
    */
@@ -1458,6 +1476,8 @@
    */
   function leftEmpty(type, p, ctx) {
     const q = (ctx && ctx.question) || '';
+    // A letter too long for its box is there, and is never cut off in a sentence to fit.
+    if (type === 'coverLetter') return !U.isBlank(p.coverLetter);
     if (type === 'edu.equivalent') return qualsOf(q).some((x) => heldQuals(p).includes(x));
     // Menzies' "Please list subjects and grades" under its GCSE question, for a profile that gives none: asked on its own
     // the AI would list the A-levels.
@@ -1553,6 +1573,7 @@
     if (type === 'job.intake') return 'dates';
     if (type === 'job.applyingFor') return 'role';
     if (type === 'name.preferred') return 'legal';
+    if (type === 'coverLetter') return 'long';
     return /^job\.(authorized|sponsorship)$/.test(type) && P.placesDiffer(p, ctx || {}) ? 'places' : '';
   }
 
@@ -2026,6 +2047,7 @@
 
     'edu.summary': { label: 'Qualifications (summary)', get: qualificationsSummary, derived: true },
     'edu.attended': { label: 'Studied at that level (yes/no)', get: levelAttended, derived: true },
+    'edu.postgraduate': { label: 'Postgraduate study', get: postgraduate, derived: true },
     'edu.majorIn': { label: 'Studies one of the subjects asked (yes/no)', get: subjectIn, derived: true },
     'edu.inCountry': { label: 'Studied in the country asked (yes/no)', get: studiedIn, derived: true },
     // "Did you complete UK A-levels?", and the box for an equivalent if you didn't.

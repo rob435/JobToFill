@@ -7,7 +7,7 @@
   const JTF = (root.JTF = root.JTF || {});
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
-  const { entryLevels, levelsOf, simple } = P;
+  const { entryLevels, levelsOf, val } = P;
 
   // The documents an upload names: your CV, a cover letter, a transcript.
   const CV_NAMED = /\b(resumes?|cvs?|curriculum|lebenslauf)\b/;
@@ -80,9 +80,33 @@
     );
   }
 
+  /**
+   * Your letter within `max` characters: whole, else without its heading (the lines above "Dear …"), else without a
+   * paragraph or two from its middle, never cut off in a sentence. '' when nothing that is still a letter fits.
+   */
+  function letterWithin(text, max) {
+    const whole = String(text || '').trim();
+    if (!(max > 0) || whole.length <= max) return whole;
+    const parts = whole.split(/\n\s*\n/);
+    const dear = parts.findIndex((t) => /^\s*dear\b/i.test(t));
+    const kept = dear > 0 ? parts.slice(dear) : parts;
+    const length = () => kept.join('\n\n').length;
+    // The greeting, the first paragraph, the closing one and the sign-off stay.
+    while (length() > max && kept.length > 5) kept.splice(-3, 1);
+    return length() <= max ? kept.join('\n\n') : '';
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
-    coverLetter: simple('Cover letter', 'coverLetter'),
+    // Roxel's "Message" takes 2,000 characters.
+    coverLetter: {
+      label: 'Cover letter',
+      path: 'coverLetter',
+      get(p, ctx) {
+        const v = val(letterWithin(p.coverLetter, ctx && ctx.maxLength));
+        return v && v.text.length < String(p.coverLetter).trim().length ? Object.assign(v, { shortened: true }) : v;
+      },
+    },
 
     'file.resume': { label: 'Resume file', file: 'resume', get: () => null },
     'file.coverLetter': { label: 'Cover letter file', file: 'coverLetter', get: () => null },

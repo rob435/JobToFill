@@ -674,6 +674,10 @@
         const now = ctx.today || new Date();
         const had = now.getMonth() + 1 > d.month || (now.getMonth() + 1 === d.month && now.getDate() >= (d.day || 1));
         const years = now.getFullYear() - d.year - (had ? 0 : 1);
+        // "…aimed at age 13-16 year olds - please confirm you are in this age range": outside it, No; inside it, whatever
+        // else the page asks you to confirm in the same breath is yours to say.
+        const range = CHOICE.includes(ctx.kind) && /\b(\d{1,2}) (?:to |and )?(\d{1,2})\b/.exec(ctx.question || '');
+        if (range) return years < +range[1] || years > +range[2] ? val('No') : null;
         return years > 0 && years < 120 ? val(String(years), { kind: 'number', number: years }) : null;
       },
     },

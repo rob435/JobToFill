@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <title>Summer Analyst, Hartwell Partners – application</title>
+    <!-- What the last of Trackr's forms got wrong, each block in its own site's markup: Greenhouse's framed boxes, Lever's
+    select2, pronouns and upload, Workable's YES / NO and consent, Tally's dropdown and calendar, Access Capital's upload,
+    Ashby's Yes / No and education dates, Trakstar's bootstrap-datepicker, all in a panel that scrolls on its own (PKF). -->
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 0; }
+      #panel { height: 420px; overflow-y: auto; border: 1px solid #ccc; padding: 0 16px; width: 700px; }
+      #panel > * { margin: 18px 0; }
+      .input-wrapper { outline: 1px solid rgba(38, 38, 38, 0.3); border-radius: 4px; padding: 6px 10px; width: 600px; }
+      .input-wrapper label { display: block; font-size: 13px; }
+      .input-wrapper input { border: 0; padding: 0; width: 100%; height: 26px; }
+      .select2-hidden-accessible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+      .select2-selection { display: block; border: 1px solid #aaa; width: 300px; height: 28px; }
+      .select2-results { border: 1px solid #aaa; width: 300px; list-style: none; padding: 0; margin: 0; }
+      [role='radio'] input { position: absolute; opacity: 0; }
+      [role='radio'] { display: inline-block; border: 1px solid #888; padding: 4px 14px; }
+      [role='radio'][aria-checked='true'], [aria-pressed='true'] { background: #14532d; color: #fff; }
+      ._required::after { content: '*'; color: red; }
+      .datepicker-dropdown { position: absolute; background: #fff; border: 1px solid #888; padding: 8px; z-index: 9; width: 220px; height: 150px; }
+      .tally-context-menu { position: absolute; background: #fff; border: 1px solid #888; padding: 8px; z-index: 9; width: 220px; height: 150px; }
+    </style>
+  </head>
+  <body>
+    <h1>Summer Analyst 2027</h1>
+    <p>Hartwell Partners, London. Apply with your CV below.</p>
+    <div id="panel">
+      <form id="form" onsubmit="event.preventDefault(); window.sent = true">
+        <!-- Greenhouse -->
+        <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="first_name-label" for="first_name" class="label">First Name<span aria-hidden="true">*</span></label><input id="first_name" class="input" aria-label="First Name" aria-required="true" type="text" autocomplete="given-name" /></div></div></div>
+        <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper"><label id="last_name-label" for="last_name" class="label">Last Name<span aria-hidden="true">*</span></label><input id="last_name" class="input" aria-label="Last Name" aria-required="true" type="text" autocomplete="family-name" /></div></div></div>
+        <div class="plain"><label for="email">Email</label> <input id="email" type="email" required /></div>
+
+        <!-- Lever: the upload, pronouns, a select2 -->
+        <ul class="lever">
+          <li class="application-question resume"><label><div class="application-label">Resume/CV <span class="required">✱</span></div><div class="application-field"><a class="postings-btn">ATTACH RESUME/CV</a><input id="lever-cv" name="resume" type="file" /><span class="filename"></span><span class="resume-upload-failure">Couldn't auto-read resume.</span></div></label></li>
+          <li class="application-question"><div class="application-label multiple-select">Pronouns</div><div class="application-field"><ul id="candidatePronounsCheckboxes"><li><label><input type="checkbox" name="pronouns" value="He/him" /><span class="application-answer-alternative">He/him</span></label></li><li><label><input type="checkbox" name="pronouns" value="She/her" /><span class="application-answer-alternative">She/her</span></label></li><li><label><input type="checkbox" name="pronouns" value="They/them" /><span class="application-answer-alternative">They/them</span></label></li><li><label><input type="checkbox" name="pronouns" value="Use name only" /><span class="application-answer-alternative">Use name only</span></label></li><hr /><li><label><input type="checkbox" value="Custom" id="customPronounsOption" /><span class="application-answer-alternative">Custom</span></label><input class="card-field-input" style="display: none" id="customPronounsTextField" type="text" maxlength="40" placeholder="Write here..." name="pronouns" /></li><p class="description">Let us know what pronouns you use so that we can address you correctly.</p></ul></div></li>
+          <li class="application-question"><div class="application-label full-width"><div class="text">What languages do you code in?<span class="required">✱</span></div></div><div class="application-field"><select id="lang-select" required class="select2-hidden-accessible" aria-hidden="true" tabindex="-1"><option value="">Select...</option><option>Python</option><option>C++</option><option>Java</option></select><span class="select2 select2-container"><span class="select2-selection" role="combobox" tabindex="0" aria-haspopup="true" aria-expanded="false" aria-labelledby="select2-lang-container"><span class="select2-selection__rendered" id="select2-lang-container" role="textbox" aria-readonly="true">Select...</span></span></span></div></li>
+        </ul>
+
+        <!-- Workable -->
+        <div class="workable"><span><span class="mark"><strong>*</strong></span><span><span id="work_label"><strong>Do you have the right to work in the UK?</strong></span></span></span>
+          <div><fieldset role="radiogroup" data-ui="QA_1" aria-labelledby="work_label" style="border: 0"><div data-ui="option" role="radio" aria-checked="false" aria-required="true" tabindex="0" aria-labelledby="work_label radio_label_y"><label><input aria-required="true" required tabindex="-1" aria-hidden="true" type="radio" name="QA_1" value="true" /><span id="radio_label_y">YES</span></label></div><div data-ui="option" role="radio" aria-checked="false" aria-required="true" tabindex="-1" aria-labelledby="work_label radio_label_n"><label><input aria-required="true" required tabindex="-1" aria-hidden="true" type="radio" name="QA_1" value="false" /><span id="radio_label_n">NO</span></label></div></fieldset></div></div>
+        <div class="workable"><label><label data-ui="privacy_policy"><div aria-labelledby="checkbox_label_p" role="checkbox" aria-checked="false" tabindex="0" id="privacy" style="display: inline-block; width: 16px; height: 16px; border: 1px solid"><input tabindex="-1" aria-hidden="true" type="checkbox" name="privacy_policy" style="position: absolute; opacity: 0" /></div><span id="checkbox_label_p"><span>I consent to the collection, processing and storage of my personal data for recruitment purposes, as described in the <a href="#privacy">Privacy Notice</a>.</span></span></label></label></div>
+
+        <!-- Tally: the star is a box of its own after the title, in the block before the list's -->
+        <div class="tally-block tally-block-title"><div class="title-content"><h3 id="label_hear">How did you hear about this role?</h3><div aria-hidden="true" class="tally-required-indicator"><span>*</span><div class="tooltip"><span>Requis</span></div></div></div></div>
+        <div class="tally-block tally-block-dropdown"><div><input id="hear" aria-labelledby="label_hear" type="text" role="combobox" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" /></div></div>
+        <div class="tally-block tally-block-title"><div class="title-content"><h3 id="label_when">From when are you available?</h3></div></div>
+        <div class="tally-block tally-block-input-date"><div><input id="when" role="combobox" aria-haspopup="dialog" aria-expanded="false" required aria-labelledby="label_when" aria-required="true" autocomplete="off" /></div></div>
+
+        <!-- Access Capital -->
+        <div class="candidature-field"><label class="candidature-label">Cover letter <span class="star">*</span> <span class="note">(PDF)</span></label><div class="candidature-upload-wrapper"><div class="bnbc-ajax-file-widget"><label class="bnbc-label"><input type="file" id="letter-file" name="letter" /></label></div></div></div>
+
+        <!-- Ashby: Yes / No that nothing names; the education dates -->
+        <div class="ashby-field-entry"><label class="_heading _required ashby-application-form-question-title" for="nobody">Will you be a UK resident on the first day of the programme?</label><div role="group" class="_yesno"><button type="button" aria-pressed="false" data-option="yes">Yes</button><button type="button" aria-pressed="false" data-option="no">No</button><input type="checkbox" tabindex="-1" style="position: absolute; opacity: 0; width: 1px; height: 1px" name="nobody2" /></div></div>
+        <div class="ashby-field-entry" id="education"><label class="ashby-application-form-question-title" for="edu">Most Recent Education</label>
+          <div><label for="edu-school">School</label> <input id="edu-school" type="text" /></div>
+          <div><label class="_educationLabel ashby-application-form-question-title" for="edu-startDate">Start Date</label><div id="edu-startDate"><div><select id="start-m"></select></div><div><select id="start-y"></select></div></div></div>
+          <div><label class="_educationLabel ashby-application-form-question-title" for="edu-endDate">End Date</label><div id="edu-endDate"><div><select id="end-m"></select></div><div><select id="end-y"></select></div></div></div>
+        </div>
+
+        <!-- Trakstar: bootstrap-datepicker on a plain box -->
+        <div class="form-group"><label for="free">When would you be free to start the internship?</label> <input type="text" name="when_would_you_be_free_to_start" class="date_input_box" id="free" /></div>
+        <button type="submit">Submit application</button>
+      </form>
+    </div>
+    <script>
+      const MONTHS = 'January February March April May June July August September October November December'.split(' ');
+      const $ = (s) => document.querySelector(s);
+      window.log = [];
+
+      // Lever's select2: a closed list, opened by a press.
+      const face = $('.select2-selection');
+      face.addEventListener('mousedown', () => {
+        const old = $('.select2-results');
+        if (old) return void old.remove();
+        const ul = document.createElement('ul');
+        ul.className = 'select2-results';
+        ul.setAttribute('role', 'listbox');
+        for (const o of [...$('#lang-select').options].slice(1)) {
+          const li = document.createElement('li');
+          li.setAttribute('role', 'option');
+          li.textContent = o.text;
+          li.addEventListener('mouseup', () => {
+            $('#lang-select').value = o.value;
+            $('#select2-lang-container').textContent = o.text;
+            ul.remove();
+          });
+          ul.append(li);
+        }
+        face.closest('.select2').after(ul);
+      });
+
+      // Workable's round buttons and tick box.
+      for (const i of document.querySelectorAll('[role="radio"] input, [role="checkbox"] input'))
+        i.addEventListener('change', () => {
+          for (const x of document.getElementsByName(i.name)) x.closest('[role]').setAttribute('aria-checked', String(x.checked));
+        });
+      for (const b of document.querySelectorAll('._yesno button'))
+        b.addEventListener('click', () => {
+          for (const x of document.querySelectorAll('._yesno button')) x.setAttribute('aria-pressed', String(x === b));
+        });
+
+      // Tally's list.
+      const hear = $('#hear');
+      const close = () => { $('#hear-list')?.remove(); hear.setAttribute('aria-expanded', 'false'); };
+      hear.addEventListener('mousedown', () => {
+        if ($('#hear-list')) return close();
+        const list = document.createElement('div');
+        list.id = 'hear-list';
+        list.setAttribute('role', 'listbox');
+        for (const t of ['LinkedIn', 'Job board', 'University', 'Other']) {
+          const o = document.createElement('div');
+          o.setAttribute('role', 'option');
+          o.textContent = t;
+          o.addEventListener('click', () => { hear.value = t; close(); });
+          list.append(o);
+        }
+        hear.after(list);
+        hear.setAttribute('aria-expanded', 'true');
+        hear.setAttribute('aria-controls', 'hear-list');
+      });
+      hear.addEventListener('keydown', (e) => e.key === 'Escape' && close());
+
+      // Tally's calendar: drawn a moment after its box is gone into; Escape or a press outside shuts it.
+      const when = $('#when');
+      const shut = () => { $('#when-cal')?.remove(); when.setAttribute('aria-expanded', 'false'); };
+      when.addEventListener('focus', () => setTimeout(() => {
+        if ($('#when-cal')) return;
+        const cal = document.createElement('div');
+        cal.id = 'when-cal';
+        cal.className = 'tally-context-menu';
+        cal.setAttribute('role', 'dialog');
+        cal.innerHTML = '<table role="grid"><tr><td role="gridcell"><button type="button">1</button></td></tr></table>';
+        when.after(cal);
+        when.setAttribute('aria-expanded', 'true');
+      }, 15));
+      document.addEventListener('keydown', (e) => e.key === 'Escape' && shut());
+      document.addEventListener('mousedown', (e) => e.target !== when && !e.target.closest?.('#when-cal') && shut());
+
+      // Ashby's dates: a month picked puts this year beside it; ticking nothing else.
+      const parts = { 'start-m': 1, 'start-y': 0, 'end-m': 1, 'end-y': 0 };
+      for (const [id, month] of Object.entries(parts)) {
+        const s = document.getElementById(id);
+        s.add(new Option(month ? 'Month...' : 'Year...', '', true, true));
+        s.options[0].disabled = true;
+        if (month) MONTHS.forEach((m, i) => s.add(new Option(m, i + 1)));
+        else for (let y = 2032; y > 1990; y--) s.add(new Option(y, y));
+        const other = month ? id.replace('-m', '-y') : id.replace('-y', '-m');
+        s.addEventListener('change', () => {
+          const o = document.getElementById(other);
+          if (!o.value) o.value = month ? '2026' : '1';
+        });
+      }
+
+      // bootstrap-datepicker 1.3 as DN Capital's form has it: mm/dd/yyyy, read as keys come up, written back on closing.
+      const free = $('#free');
+      let picked = null;
+      let view = new Date(2026, 11, 22);
+      const pop = () => $('.datepicker-dropdown');
+      const draw = () => {
+        if (!pop()) return;
+        pop().innerHTML = `<div class="datepicker-days"><table><thead><tr><th class="prev">«</th><th class="datepicker-switch">${MONTHS[view.getMonth()]} ${view.getFullYear()}</th><th class="next">»</th></tr></thead><tbody><tr>${Array.from({ length: 28 }, (_, i) => `<td class="day">${i + 1}</td>`).join('')}</tr></tbody></table></div>`;
+      };
+      const read = () => {
+        const said = free.value.split(/[^\w]+/).filter(Boolean);
+        if (!said.length) return void (picked = null);
+        const d = new Date(2026, 11, 22);
+        const [mm, dd, yyyy] = said.map((p) => parseInt(p, 10));
+        if (yyyy) d.setFullYear(yyyy);
+        if (mm) d.setMonth((mm - 1) % 12);
+        if (dd) d.setDate(dd);
+        picked = d;
+        view = new Date(d.getFullYear(), d.getMonth(), 1);
+      };
+      const two = (n) => String(n).padStart(2, '0');
+      const show = () => {
+        if (pop()) return;
+        const div = document.createElement('div');
+        div.className = 'datepicker datepicker-dropdown dropdown-menu';
+        div.addEventListener('mousedown', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+        });
+        div.addEventListener('click', (e) => {
+          const c = e.target.className;
+          if (c === 'prev' || c === 'next') view.setMonth(view.getMonth() + (c === 'next' ? 1 : -1));
+          if (c === 'day') {
+            picked = new Date(view.getFullYear(), view.getMonth(), +e.target.textContent);
+            write();
+          }
+          draw();
+        });
+        document.body.append(div);
+        draw();
+      };
+      const write = () => {
+        free.value = picked ? `${two(picked.getMonth() + 1)}/${two(picked.getDate())}/${picked.getFullYear()}` : '';
+        window.log.push(free.value);
+      };
+      const hide = () => {
+        if (!pop()) return;
+        pop().remove();
+        if (free.value) write();
+      };
+      free.addEventListener('focus', show);
+      free.addEventListener('keyup', (e) => ![27, 37, 39, 38, 40, 32, 13, 9].includes(e.keyCode) && (read(), draw()));
+      free.addEventListener('keydown', (e) => {
+        if (e.keyCode === 27) return pop() ? hide() : show();
+        if (e.keyCode === 9) hide();
+      });
+      document.addEventListener('mousedown', (e) => e.target !== free && hide());
+    </script>
+  </body>
+</html>

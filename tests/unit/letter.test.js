@@ -111,6 +111,16 @@ test('letter: placeholders, markdown, dashes, stock phrases and a missing compan
     assert.match(all, re);
 });
 
+test('letter: the job title’s own brackets are no placeholder', () => {
+  // Charles River Associates.
+  const role = 'Analyst (European Competition practice) [2027 Bachelor’s graduates]';
+  const named = structuredClone(good);
+  named.paragraphs[0] = named.paragraphs[0].replace('Operations Summer Analyst', role.replace('’', "'"));
+  const faults = (posting) => L.checkLetter(named, { ...ctx, posting }).faults.join('\n');
+  assert.doesNotMatch(faults(`${role}\nJoin us.`), /placeholder/);
+  assert.match(faults('Join us.'), /placeholder, “\[2027/);
+});
+
 test('letter: each severe error is also said for the person, as the letter writes it, never as the model’s instruction', () => {
   const bad = {
     salutation: 'Dear Hiring Team,',

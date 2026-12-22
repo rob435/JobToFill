@@ -49,15 +49,16 @@ function student(change) {
 
 /**
  * What a form of these questions gets, one [question, kind, options, extra] each (`extra`: the field's other signals, and
- * `required`). `place`: where the job is.
+ * `required`). `place`: where the job is; `planOpts`: what the page itself says.
  */
-function form(rows, { place = '', p = student(), ...context } = {}) {
+function form(rows, { place = '', p = student(), planOpts, ...context } = {}) {
   const descs = rows.map(([question, kind = 'text', options = null, { required, ...signals } = {}]) =>
     desc({ question, ...signals }, { kind, required, options: options ? opts(...options) : null }),
   );
   return decide
     .page(descs, p, {
       docs: { 'file.resume': true },
+      planOpts,
       context: { today: TODAY, jobContext: true, jobLocation: place, ...context },
       withheld: (item) => answers.withheld(item, ''),
     })
@@ -478,6 +479,12 @@ test('A consent whose own words are about hearing from them again is an opt-in, 
   assert.equal(agreed('Privacy', 'combobox', YN, { describedby: 'I have read the privacy notice.' }), 'Yes');
   // Bridgewater: a list with one answer.
   assert.equal(agreed('Privacy Policy', 'combobox', ['Ok']), 'Ok');
+  // BlockTech and Vitesse on Ashby: the sentence stands under "Data Consent".
+  const consent = (describedby) => agreed('Data Consent', 'radio', ['I agree', 'No, I do not agree'], { describedby });
+  const jobs = (who, long) => `Do you agree to allow ${who} to contact you about job opportunities for up to ${long}?`;
+  assert.equal(consent(jobs('BlockTech', '1 year')), 'optIn leave');
+  assert.equal(consent(jobs('Vitesse PSP', '2 years')), 'optIn leave');
+  assert.equal(consent('Do you agree that we may contact you about this job?'), 'I agree');
 });
 
 test('What reads as a declaration and isn’t yours to make as one is named for what it is', () => {
@@ -774,4 +781,103 @@ test('Societies count where the form says so, and the ones you are in are named'
   );
   const none = student((x) => (x.experience = []));
   assert.equal(alone(q, 'text', null, { required: true }, { p: none }), 'AI');
+});
+
+test('where the job is counts first among the places you would work, and another place is never the one before again', () => {
+  // IMC, for its job in Amsterdam.
+  const offices = ['Chicago', 'New York', 'London', 'Amsterdam', 'Zug', 'Sydney', 'Hong Kong'];
+  const rows = [
+    ['What is your preferred work location?', 'select', offices],
+    ['From the cities above, are there any other IMC locations you’d consider? Select up to 2.', 'checkboxes', offices],
+  ];
+  assert.deepEqual(form(rows, { place: 'Amsterdam, Netherlands' }), ['Amsterdam', 'London; New York']);
+  assert.deepEqual(form(rows, { place: 'London' }), ['London', 'New York']);
+  assert.deepEqual(form(rows, { place: 'New York, NY' }), ['New York', 'London']);
+  // In several places, or for someone who won't move: yours as they stand.
+  assert.deepEqual(form(rows, { place: 'Amsterdam; Sydney' }), ['London', 'New York']);
+  const stays = student((x) => (x.job.relocate = 'No'));
+  assert.equal(form(rows, { place: 'Amsterdam', p: stays })[0], 'London');
+  // Qube, whose list has none of the others.
+  const qube = ['Aarhus', 'Dubai', 'London', 'Paris', 'Zurich'];
+  const other = 'Are you open to considering other locations? If so, please specify.';
+  const asked = (list) =>
+    form(
+      [
+        ['Preferred Work Location', 'combobox', list],
+        [other, 'combobox', list],
+      ],
+      { place: 'London' },
+    );
+  assert.deepEqual(asked([...qube, 'None of above']), ['London', 'None of above']);
+  assert.deepEqual(asked(qube), ['London', 'left']);
+});
+
+test('a contact form that takes your CV is an application: what the enquiry is, and where the letter goes', () => {
+  const who = [
+    ['Name', 'text'],
+    ['Email', 'email'],
+  ];
+  const enquiry = ['Enquiry Type', 'select', ['Please Select', 'General Enquiry', 'Job Application']];
+  const cv = ['Upload your CV', 'file'];
+  const letter = student((x) => (x.coverLetter = 'Dear Roxel,\n\nI would like to join you.\n\nYours sincerely,\nAlex'));
+  // Engineering Power Solutions.
+  assert.equal(form([...who, enquiry, cv])[2], 'Job Application');
+  assert.equal(form([...who, enquiry])[2], 'AI');
+  // Roxel's page: "…send us your CV and motivation letter", and one box for it.
+  const asks = { p: letter, planOpts: { asksLetter: true } };
+  assert.equal(form([...who, ['Message', 'textarea'], cv], asks)[2], letter.coverLetter);
+  assert.equal(form([...who, ['Message', 'textarea'], cv], { p: letter })[2], 'AI');
+  const own = [...who, ['Message', 'textarea'], cv, ['Cover letter', 'file']];
+  assert.equal(form(own, asks)[2], 'AI');
+});
+
+test('a letter goes in whole, or without a paragraph where its box is short, never cut off in a sentence', () => {
+  const paragraphs = ['One', 'Two', 'Three', 'Four', 'Thank you'].map((w) => `${w} ${'word '.repeat(60)}end.`);
+  const text = ['Dear Roxel,', ...paragraphs, 'Yours sincerely,\nAlex Morgan'].join('\n\n');
+  const p = student((x) => (x.coverLetter = text));
+  const box = (maxLength) => {
+    const d = desc('Cover letter', { kind: 'textarea', maxLength });
+    return decide.page([d], p, { context: { today: TODAY, jobContext: true } })[0];
+  };
+  assert.equal(box(0).text, text);
+  assert.equal(box(text.length).text, text);
+  const short = box(text.length - 100);
+  assert.deepEqual(
+    short.text.split('\n\n').map((t) => t.split(' ')[0]),
+    ['Dear', 'One', 'Two', 'Three', 'Thank', 'Yours'],
+  );
+  assert.equal(box(300).action, 'leave');
+  assert.ok(!box(300).ai);
+});
+
+test('an age range is answered from your date of birth, and postgraduate study from your degrees', () => {
+  // Vitesse's programme for 13 to 16 year olds.
+  const q =
+    'The age group for this programme is aimed at age 13-16 year olds - please confirm you are in this age range and that you have confirmation that you can attend by your school and guardian*';
+  const born = (dob) => student((x) => (x.personal.dob = dob));
+  assert.equal(alone(q, 'radio', YN, {}, { p: born('2005-03-14') }), 'No');
+  assert.equal(alone(q, 'radio', YN, {}, { p: born('2012-03-14') }), 'left');
+  // KBRA.
+  const level =
+    'What is you current or planned level of postgraduate study (e.g Masters degree completed, in progress or planned)';
+  const states = ['Masters degree - completed', 'Masters degree - in progress', 'Masters degree - planned', 'N/A'];
+  assert.equal(alone(level, 'select', states), 'N/A');
+  const msc = (startDate, endDate) =>
+    student((x) => x.education.unshift({ school: 'LSE', degree: 'MSc', field: 'Finance', startDate, endDate }));
+  assert.equal(alone(level, 'select', states, {}, { p: msc('2026-09', '2027-09') }), states[1]);
+  assert.equal(alone(level, 'select', states, {}, { p: msc('2024-09', '2025-09') }), states[0]);
+  const meng = student((x) => (x.education[0].degree = 'MEng'));
+  assert.equal(alone(level, 'select', states, {}, { p: meng }), 'N/A');
+});
+
+test('a box for a university the list hasn’t got is empty when it had yours, whatever your school', () => {
+  // Stripe: two education entries, then the box.
+  const uni = ['UCL (University College London)', 'University of Leeds'];
+  const box =
+    'We are always aiming to keep our school list inclusive of all institutions. If you did not see your University listed in the previous question, please let us know your school name here.';
+  const entry = (list) => [
+    ['School', 'combobox', list],
+    ['Degree', 'combobox', ['Bachelor’s Degree', 'High School', 'Other']],
+  ];
+  assert.equal(last([...entry(uni), ...entry(uni), [box]]), 'left');
 });

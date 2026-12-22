@@ -1093,11 +1093,15 @@
     return s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '';
   }
 
+  const ENQUIRY_KIND =
+    /^(what is |select |choose )?(the |your )?((type|nature|subject|reason) (of|for) (your |the )?(e|i)nquiry|(e|i)nquiry (type|subject|reason|category)|reason for (contact|contacting us|getting in touch))$/;
+  const A_MESSAGE = /^(your |a )?(message|comments?)( to us)?$/;
   // Hearing from them again, by post or by advert: Pinpoint's "In order to contact you with future jobs that you may be
   // interested in…", Point72's "…to deliver advertisements or direct messages…", Mountain Warehouse's "…keep your data so
-  // that we can contact you with any future roles".
+  // that we can contact you with any future roles", Ashby's "Do you agree to allow BlockTech to contact you about job
+  // opportunities for up to 1 year?" under "Data Consent".
   const HEAR_AGAIN =
-    /\b(contact|e ?mail|message|notify|inform|tell|approach) you (\w+ ){0,2}(with|about|regarding|for|of) (any |other )?(future|other|new|similar|upcoming)\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
+    /\b(contact|e ?mail|message|notify|inform|tell|approach) you (\w+ ){0,2}(with|about|regarding|for|of) (any |other )?(future|other|new|similar|upcoming|(job|career|employment|work) (opportunities|openings|vacancies))\b|\b(deliver|send|receive|show)\b.{0,40}\b(advert\w*|direct messages?|marketing|newsletters?)\b/;
   const ASKS_LEAVE =
     /\bif you (are|re) happy\b|\bhappy for us\b|\bby (selecting|clicking|ticking|checking|choosing)\b|\byou (consent|agree) to\b|\b(click|tick|check) (here|the|this)\b/;
   // Optiver's and Maven's "I am NOT currently in process for another … role", beside the one that says you are.
@@ -2163,7 +2167,17 @@
       const named = TEXT_KINDS.has(descs[i].kind) && norm(questionText(descs[i])).match(OTHER_OF);
       if (!named) return;
       const type = OTHER_OF_TYPES.find(([re]) => re.test(named[1]))[1];
-      const at = [1, 2, 3, 4, 5, 6].map((k) => i - k).find((j) => j >= 0 && results[j] && results[j].type === type);
+      const before = results.slice(0, i).flatMap((x, j) => (x?.type === type && i - j <= 14 ? [j] : []));
+      // ("…your University…" under two education entries: the university's list, not your school's below it.)
+      const studied = (profile && profile.education) || [];
+      const atUni = (e) =>
+        !!e &&
+        F()
+          .entryLevels(e)
+          .some((l) => /^(bachelor|master|doctorate)$/.test(l));
+      const uni =
+        type === 'edu.school' && /university|college/.test(named[1]) && before.filter((j, k) => atUni(studied[k]));
+      const at = (uni && uni.length ? uni : before.filter((j) => i - j <= 6)).at(-1);
       if (at == null) return;
       results[i] = {
         ...{ type, index: results[at].index, unlisted: true, score: 1, source: 'follow-up', sectionScope: scopes[i] },
@@ -2307,6 +2321,19 @@
       results.some(
         (r, i) => r && r.type && F().JOB_TYPES.test(r.type) && (r.type !== 'file.resume' || namesCv(descs[i], 0)),
       );
+
+    // On a form that takes your CV: EPS's "Enquiry Type" [General Enquiry | Job Application], and a "Message" where the
+    // page asks for a letter and has nowhere else for one (Roxel's "…send us your CV and motivation letter").
+    const takesCv = results.some((r) => r?.type === 'file.resume');
+    const takesLetter = results.some((r) => /^(file\.)?coverLetter$/.test(r?.type || ''));
+    results.forEach((r, i) => {
+      if (!takesCv || (r && r.type)) return;
+      const q = norm(questionText(descs[i]));
+      const set = (type) => (results[i] = { type, part: null, score: 1, source: 'page', sectionScope: scopes[i] });
+      if (LIST_KINDS.includes(descs[i].kind) && ENQUIRY_KIND.test(q)) set('job.enquiry');
+      else if (!takesLetter && descs[i].kind === 'textarea' && A_MESSAGE.test(q) && pageOpts.asksLetter)
+        set('coverLetter');
+    });
 
     if (results.some((r, i) => r && r.type === 'file.resume' && namesCv(descs[i], 0.75)))
       results.forEach((r, i) => {

@@ -1024,6 +1024,17 @@
       get: internshipLength,
     },
     'job.applyingFor': { label: 'Job applied for', get: applyingFor, derived: true },
+    // A contact form's "Enquiry Type" where your CV goes in too: an application, whatever the list calls it.
+    'job.enquiry': {
+      label: 'Type of enquiry',
+      derived: true,
+      get(p, ctx) {
+        const words =
+          /\b(job|careers?|recruitment|employment|vacanc(y|ies)|appl(y|ication|ications)|internships?|join us|work with us)\b/;
+        const found = (ctx.options || []).find((o) => words.test(U.normalize(o.text)));
+        return found ? val(found.text) : null;
+      },
+    },
     'job.intake': { label: 'Intake or cohort', path: 'job.startDate', get: intake },
     'job.internshipEnd': { label: 'Internship end date', path: 'job.internshipLength', get: internshipEnd },
     // Ashton Fire's "What dates are you looking to complete your internship?": from the day you can start, to the end of
@@ -1108,12 +1119,25 @@
         const only = /\bonly$/.test(ctx.question || '') ? at(ctx.question) : [];
         // OCU's "In addition to the location of this role are there any other locations you would consider working in?".
         // …and Jump's "Other than the location posted for this role, please indicate which other locations…".
+        // IMC's "What is your preferred work location?" on its job in Amsterdam: there, where you would move, and yours
+        // for its "…any other IMC locations you'd consider?".
+        const jobAt = at(ctx.jobLocation || '');
+        const oneCity = jobAt.length > 0 && jobAt.every((pl) => same([pl], [jobAt[0]]));
+        const there =
+          v && oneCity && CHOICE.includes(ctx.kind) && !only.length && U.normalize(p.job.relocate) !== 'no'
+            ? v.items.find((item) => same(at(item), jobAt)) ||
+              ((ctx.options || []).find((o) => same(at(o.text || ''), jobAt)) || {}).text
+            : null;
         const besides =
           /\b(in addition to|other than) the location (of|posted for|listed for) (this|the) (role|job|position)\b/.test(
             ctx.question || '',
           )
             ? at(ctx.jobLocation || '')
             : [];
+        if (there && !besides.length && ctx.part !== 'otherLocations') {
+          const items = [there, ...v.items.filter((item) => item !== there)];
+          v = Object.assign({}, v, { text: items.join(', '), items });
+        }
         if (v && (only.length || besides.length))
           v = listVal(
             v.items.filter((item) => (only.length ? same(at(item), only) : !same(at(item), besides))).join(', '),
@@ -1148,6 +1172,14 @@
           if (!ctx.previousLocation) return null;
           const selected = [{ text: ctx.previousLocation }];
           const other = v.items.filter((item) => JTF.matcher.matchOption(selected, val(item)) < 0);
+          // Qube's list has neither New York nor any other of yours but the one above: its "None of above", never that
+          // one again.
+          if ((ctx.options || []).length && !other.some(has)) {
+            const none = ctx.options.find((o) =>
+              /^(none|no other|n a|not applicable)\b/.test(U.normalize(o.text || '')),
+            );
+            return none ? val(none.text, { canonical: null }) : null;
+          }
           v = listVal(other.join(', '));
         }
         // FDM's "Which FDM Location…?" [Canada | Ireland | UK | USA | None]: London's country when the list has no

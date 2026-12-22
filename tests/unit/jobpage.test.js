@@ -3533,6 +3533,9 @@ test('whose job: an id, a test system, the board’s own maker or a phrase of th
     'METECS',
   );
   assert.equal(named('Summer Software Internship - Career Page', `https://${id}.applytojob.com/apply/abc/x`, body), '');
+  // Eurazeo's internship on tally.so, which signs its forms "Tally Forms".
+  const tally = '<meta property="og:site_name" content="Tally Forms">';
+  assert.doesNotMatch(named('Private Debt Internship', 'https://tally.so/r/abc123', PARAGRAPH, tally), /tally/i);
   // Hypersonica's board on Lever is "hypersonica-prod"; the letter was addressed to "Hypersonica Prod".
   const lever = (slug) => `https://jobs.lever.co/${slug}/cbde47db-c60b-4339-a8f4-a8e4f30505ab`;
   for (const slug of ['hypersonica-prod', 'hypersonica-uat', 'hypersonica_staging', 'hypersonica'])

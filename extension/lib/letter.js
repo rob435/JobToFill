@@ -572,6 +572,12 @@
   const PLACEHOLDER =
     /\[[^\]]{0,200}\]|\{\{?[^}]{0,80}\}\}?|<[A-Za-z][^>]{0,60}>|\b(TBD|TODO|XXX+|lorem ipsum|insert (?:company|name|role)|company name|your name|hiring manager’s name)\b/i;
 
+  /** A job title as a letter says it, without what its listing adds in square brackets ("Analyst [2027 graduates]"). */
+  function unbracketed(title) {
+    const bare = title.replace(/\s*\[[^\]]*\]\s*/g, ' ').trim();
+    return bare.split(/\s+/).length > 1 || !title ? bare : title;
+  }
+
   /** Companies named in the example letters' greetings ("Dear Goldman Sachs Recruitment Team,"). */
   function sampleCompanies(samples) {
     const out = new Set();
@@ -676,7 +682,11 @@
     if (paragraphs.some((p) => /^\s*(dear|yours|kind regards|best regards|sincerely)\b/i.test(p)))
       errors.push('Keep the greeting and the sign-off out of the paragraphs.');
 
-    const ph = all.match(PLACEHOLDER);
+    // (Never the job title's own brackets: Charles River Associates' "Analyst … [2027 Bachelor's graduates]".)
+    const jobs = `${ctx.role || ''}\n${ctx.posting || ''}`.replace(/[‘’]/g, "'");
+    const ph = [...all.matchAll(new RegExp(PLACEHOLDER, 'gi'))].find(
+      ([t]) => !/^\[/.test(t) || !jobs.includes(t.replace(/[‘’]/g, "'")),
+    );
     if (ph)
       wrong(
         `Remove the placeholder “${ph[0]}”; write the real text or leave the idea out.`,
@@ -1251,7 +1261,7 @@
     const out = {
       isPosting: a.isPosting !== false,
       company: firm(a.company) || firm(p.company) || firm(context && context.company) || '',
-      role: s(a.role) || s(p.title) || '',
+      role: unbracketed(s(a.role) || s(p.title) || ''),
       team: s(a.team),
       location: s(a.location) || s(p.location) || '',
       country: s(a.country),

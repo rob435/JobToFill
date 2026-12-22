@@ -2599,7 +2599,7 @@
   /* ------------------------------------------------------------ popups */
 
   const POPUP =
-    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .vc-date-picker-content, .flatpickr-calendar.open, .ant-picker-dropdown, .ui-datepicker, .air-datepicker, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
+    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .vc-date-picker-content, .flatpickr-calendar.open, .ant-picker-dropdown, .ui-datepicker, .air-datepicker, .datepicker-dropdown, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
 
   /**
    * The popups on the page: `shown` (visible), and `present` (laid out, however transparent). A picker fading in
@@ -2637,8 +2637,11 @@
       ];
       return opened.filter((p) => !dom().containsAcross(p, el));
     };
-    // Widgets open on focus synchronously: nothing new now means nothing to close (and no time lost per box).
+    // Widgets open on focus synchronously: nothing new now means nothing to close (and no time lost per box). Tally's
+    // calendar is drawn a moment after, and stood open over the next question.
+    if (!fresh().length && isCalendarBox(el)) await sleep(60);
     if (!fresh().length) return;
+    if (fresh().some((p) => p.matches(CALENDAR) || p.querySelector(CALENDAR))) calendars.add(el);
     // Escape or a click outside would also close a modal the form itself sits in, or cancel an Ant Design RangePicker
     // after only its first box is typed: leave those alone.
     const modal = '[role="dialog"], [aria-modal="true"]';
@@ -2666,10 +2669,12 @@
   const CALENDAR_INPUT_CLASS = /\b(flatpickr-input|hasDatepicker|datepicker|date-picker|air-datepicker)\b/i;
   const CALENDAR =
     '.react-datepicker, .flatpickr-calendar.open, .ant-picker-dropdown, .MuiDateCalendar-root, .air-datepicker, .datepicker-dropdown, .ui-datepicker';
+  const calendars = new WeakSet(); // plain boxes seen to open one (bootstrap-datepicker marks nothing on its box)
   const isCalendarBox = (el) =>
     !!el &&
     el.localName === 'input' &&
-    (!!dom().vCalendar(el) ||
+    (calendars.has(el) ||
+      !!dom().vCalendar(el) ||
       !!dom().closestAcross(el, CALENDAR_INPUT) ||
       CALENDAR_INPUT_CLASS.test(String(el.className || '')) ||
       el.hasAttribute('data-datepicker') ||
@@ -3249,6 +3254,48 @@
 
   /* ------------------------------------------------------------- dates */
 
+  /** Go into a date box, to see whether a calendar comes with it. */
+  function opensCalendar(el, before) {
+    if (isCalendarBox(el)) return;
+    focusIn(el);
+    if (calendarOf(el, before)) calendars.add(el);
+  }
+
+  /** Does a box say this day, however it writes it ("28 Jun 2027", "06/28/27")? */
+  function saysDay(text, d) {
+    const said = JTF.util.normalize(text);
+    const nums = (said.match(/\d+/g) || []).map(Number);
+    const take = (...any) => {
+      const i = nums.findIndex((n) => any.includes(n));
+      return i >= 0 && nums.splice(i, 1).length > 0;
+    };
+    const named = MONTH_NAMES.findIndex((n) => new RegExp(`(^|[^a-z])${n}`).test(said));
+    if (named >= 0 ? named + 1 !== d.month : !take(d.month)) return false;
+    return take(d.year) ? !d.day || take(d.day) : (!d.day || take(d.day)) && take(d.year % 100);
+  }
+
+  /** A calendar that reads its box as keys come up (bootstrap-datepicker) is told of a date put in from script. */
+  const keyUp = (el) =>
+    el.dispatchEvent(new KeyboardEvent('keyup', { key: '7', code: 'Digit7', keyCode: 55, which: 55, bubbles: true }));
+
+  /**
+   * A date just written, once the calendar it opened is closed: `wrote`, or the next way of writing it, for one that reads
+   * the box its own way as it closes (bootstrap-datepicker made "04/22/2027" of DN Capital's "28 June 2027"). '' when none
+   * leaves that day in the box: a wrong date is never left behind.
+   */
+  async function keepDate(el, d, ways, wrote, before) {
+    for (const text of [wrote, ...ways.filter((w) => w !== wrote)]) {
+      if (text !== wrote && (await writeText(el, text)) < 0) continue;
+      keyUp(el);
+      await closePopups(el, before);
+      if (textTook(el, text) || saysDay(textIn(el), d)) return text;
+      if (!calendars.has(el)) return wrote;
+    }
+    typeValue(el, '');
+    await closePopups(el, before);
+    return '';
+  }
+
   /**
    * The day and month order of a date box that shows no format, on a page whose language doesn't settle it ("en",
    * no region): "06/01/2027" reads either way, so the box is asked. The same date on the 13th, which reads only one
@@ -3259,7 +3306,9 @@
     const m = /^(\d{1,2})([/.-])(\d{1,2})\2\d{4}$/.exec(text);
     if (el.localName !== 'input' || !m || +m[1] > 12 || +m[3] > 12 || m[1] === m[3]) return text;
     const lang = String(desc.lang || '').toLowerCase();
-    if (/[-_]/.test(lang) || (lang && !/^en\b/.test(lang))) return text;
+    // (The page's region says how a person there writes it; a calendar put on the box has an order of its own.)
+    const settled = /[-_]/.test(lang) || (!!lang && !/^en\b/.test(lang));
+    if (settled && !isCalendarBox(el)) return text;
     const s = desc.signals || {};
     if (/\b(dd|mm)\b/i.test([desc.placeholderRaw, s.label, s.describedby].join(' '))) return text;
     const inOrder = (value, order) => M().formatForText(value, Object.assign({}, desc, { lang: order }));
@@ -3279,12 +3328,14 @@
       for (let waited = 0; waited < 60 && !shows(); waited += 20) await sleep(20);
       if (shows()) {
         typeValue(el, text);
+        keyUp(el);
         await sleep(60);
         const at = shows();
         if (at && at.year === v.date.year && at.month === v.date.month) return text;
         if (at && at.year === v.date.year && at.month === v.date.day) return inOrder(v, other);
       }
     }
+    if (settled) return text;
     const thirteenth = Object.assign({}, v, { date: Object.assign({}, v.date, { day: 13 }) });
     const said = complaint(el);
     const refused = async (order) => {
@@ -3549,7 +3600,10 @@
           const trackPopups = mayOpenPopup(el, kind, v);
           const before = trackPopups ? openPopups(el.ownerDocument) : null;
           const said = complaint(el);
-          if (v.date && v.kind === 'date') text = await dateOrderAsked(el, v, desc, text);
+          if (v.date && v.kind === 'date') {
+            if (before && el.localName === 'input') opensCalendar(el, before);
+            text = await dateOrderAsked(el, v, desc, text);
+          }
           // The other ways to write it, for a box that turns this one down: those its own rules (pattern, length,
           // type) accept go first, so "+44 7700 900123" never meets a box that only takes digits.
           const variants = [
@@ -3572,7 +3626,10 @@
           // A box that takes figures only, given an answer in words with one number in it: that number.
           if (way < 0 && itsNumber(wrote) && onlyFigures(el, wrote))
             way = await writeText(el, (wrote = itsNumber(wrote)), strict);
-          if (before) await closePopups(el, before);
+          if (way >= 0 && before && v.kind === 'date' && v.date && v.date.day) {
+            wrote = await keepDate(el, v.date, ways, wrote, before);
+            if (!wrote) [way, wrote] = [-1, ways[0]];
+          } else if (before) await closePopups(el, before);
           // A date box that takes no typing at all (Phenom's month boxes) gets its date from its calendar.
           if (way < 0 && v.date && isCalendarBox(el) && (await pickInCalendar(el, v)))
             return { status: 'filled', check: { text: textIn(el), ways: [textIn(el)], way, said, calendar: true } };
@@ -3955,6 +4012,9 @@
     if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !clear.test(s.borderBottomColor))
       return true;
     if (s.boxShadow !== 'none' && !/^(rgba\([^)]*, 0\)[^,]*,?\s*)+$/.test(s.boxShadow)) return true;
+    // (Greenhouse draws its boxes as an outline. "auto" is the browser's own ring, round what has the focus.)
+    if (parseFloat(s.outlineWidth) > 0 && !/^(none|auto)$/.test(s.outlineStyle) && !clear.test(s.outlineColor))
+      return true;
     return !!el.querySelector(':scope > fieldset[aria-hidden="true"]');
   }
 
@@ -3990,6 +4050,20 @@
   }
 
   /**
+   * The box drawn round a control and its label together (Greenhouse's: "First Name" inside the frame, over a bare input,
+   * whose own outline would cut through the label's letters): nearest first, holding no other field, a line or two tall.
+   */
+  function frameOf(el) {
+    const words = el.getBoundingClientRect().height;
+    for (let a = dom().parentOf(el), i = 0; a && i < 7; a = dom().parentOf(a), i++) {
+      if (a.matches(NOT_A_BOX) || holdsOthers(a, el)) return null;
+      if (drawsBox(a)) return hasSize(a) && a.getBoundingClientRect().height <= words + 60 && labelIn(a, el) ? a : null;
+    }
+    return null;
+  }
+  const labelIn = (a, el) => Array.from(el.labels || []).some((l) => a.contains(l) && dom().isVisible(l));
+
+  /**
    * What a person sees of a field, for its outline: a dropdown's own box, not the bare input in it, which react-select
    * hides once an option is chosen (Greenhouse, Pinpoint) or leaves a few pixels wide beside the chips; a tick box's
    * words; the button or drop zone of a hidden upload. Null when nothing of it shows (a wrapper with no height would be
@@ -4010,6 +4084,8 @@
     // (chosen's search box draws one of its own, in a menu that is closed; select2's is a bare <textarea>.)
     const typed = el.localName === 'input' || el.localName === 'textarea';
     const inside = typed && (dom().isComboInput(el) || !!dom().standsFor(el));
+    const framed = typed && !drawsBox(el) ? frameOf(el) : null;
+    if (framed) return framed;
     if (hasSize(el) && !(inside && !drawsBox(el))) return el;
     const around = wrappersOf(el).filter(hasSize);
     return around.find(drawsBox) || (hasSize(el) ? el : around[0]) || el;
@@ -4028,6 +4104,7 @@
   function applyHighlightNow(el, how, target = highlightTarget(el)) {
     if (!target || !target.style) return;
     const hue = hueOf(how);
+    if (hue === 'check' && switchedOff(el)) return clearOff();
     // A field to check takes the place of its fill outline, and one put right (or answered again by someone else) of that.
     const lit = highlighted.find((h) => h.target === target || h.el === el);
     if (lit && lit.target === target && lit.hue === hue) return;
@@ -4134,6 +4211,12 @@
     highlighted.splice(i, 1);
   }
 
+  /** A box switched off since it was outlined asks for nothing: Ashby's "End Date", once "Still Student?" is ticked. */
+  const switchedOff = (el) => !!el && (el.disabled || el.getAttribute('aria-disabled') === 'true');
+  function clearOff() {
+    for (const h of highlighted.filter((x) => switchedOff(x.el))) clearOne(h.target);
+  }
+
   /** Is this field outlined as one to check? */
   const inRed = (el) => highlighted.some((h) => h.hue === 'check' && (h.el === el || h.target === highlightTarget(el)));
 
@@ -4212,6 +4295,7 @@
     scrollAndFlash,
     outlined,
     inRed,
+    clearOff,
     agrees,
     choicesHeld,
     saysSeveral,

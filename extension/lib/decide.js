@@ -215,6 +215,7 @@
         hasSeparateEmail: !!r.hasSeparateEmail,
         kind: desc.kind,
         required: !!desc.required,
+        maxLength: desc.maxLength || 0,
         answer: r.answer,
         question: r.focus || U.normalize(M().questionText(desc)),
         // All of it, past the length shown: StepStone's criteria end "…graduating from December 2026 through June 2027".
@@ -520,6 +521,9 @@
     // A box the plan set aside as someone else's address (iCIMS's "Address" and "Postal Code" in a job entry: the
     // employer's) is nobody's to guess.
     if (r && !r.type && r.dropped && NOT_FOR_AI.test(r.dropped)) return null;
+    // Nor does it know another place you would work than your profile's (Qube's "Are you open to considering other
+    // locations?" got the London of the question before it).
+    if (r && r.type === 'job.locations' && r.part === 'otherLocations') return null;
     const q = U.normalize(M().questionText(desc));
     if (q.length < 3 || PROMPT_ONLY.test(q)) return null;
     if (before != null && conditionFails(desc, r, before)) return null;

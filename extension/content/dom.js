@@ -370,13 +370,7 @@
     if (vis) {
       const rect = getRect(el);
       if (!rect || rect.width < 1 || rect.height < 1) vis = false;
-      else {
-        const win = el.ownerDocument && el.ownerDocument.defaultView;
-        const sx = (win && win.scrollX) || 0;
-        const sy = (win && win.scrollY) || 0;
-        // Parked far off-screen: a honeypot or a hidden harvesting field.
-        if (rect.right + sx < 0 || rect.bottom + sy < 0) vis = false;
-      }
+      else if (offPage(el, rect)) vis = false;
     }
     if (vis) {
       const style = getStyle(el);
@@ -389,6 +383,24 @@
     }
     if (bucket) bucket.set(el, vis);
     return vis;
+  }
+
+  /**
+   * Parked off the page's top or left: a honeypot or a hidden harvesting field. Not one scrolled out of the top of a
+   * panel (Teamtailor's form, whose first questions are above the window by its last).
+   */
+  function offPage(el, rect) {
+    const win = el.ownerDocument && el.ownerDocument.defaultView;
+    let right = rect.right + ((win && win.scrollX) || 0);
+    let bottom = rect.bottom + ((win && win.scrollY) || 0);
+    if (right >= 0 && bottom >= 0) return false;
+    const page = el.ownerDocument && el.ownerDocument.scrollingElement;
+    for (let n = parentOf(el); n; n = parentOf(n))
+      if (n.nodeType === 1 && n !== page) {
+        right += n.scrollLeft || 0;
+        bottom += n.scrollTop || 0;
+      }
+    return right < 0 || bottom < 0;
   }
 
   // Clipped down to nothing: a box "for screen readers only", or one kept out of sight.
@@ -811,7 +823,8 @@
       const r = el.getRootNode();
       if (r && r.host && countedIn(r).length <= 1) return labelsOf(r.host);
     }
-    return list;
+    // A label inside a label says it once (Workable's "I consent to the collection…" was read twice over).
+    return list.length > 1 ? list.filter((l) => !list.some((x) => x !== l && l.contains(x))) : list;
   }
 
   /** Does `a` sit beside `b`: within a few levels of a container that holds both? */
@@ -1046,7 +1059,7 @@
     // Weak aria-labelledby ("Select One", "Select") must not shadow a real <label for>.
     if (!fromAria || isGenericAria(fromAria)) {
       const fromLabels = [];
-      for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(textOf(l) || drawnWords(l));
+      for (const l of labelsOf(el)) if (!machineLabel(l, el)) fromLabels.push(labelText(l, el));
       const joined = wholeLabel(fromLabels.filter(Boolean).join(' '));
       if (joined && (!fromAria || !isGenericAria(joined))) return joined;
     }
@@ -1055,6 +1068,16 @@
     const r = el.getRootNode && el.getRootNode();
     if (r && r.host && countedIn(r).length <= 1) return explicitLabel(r.host, outside);
     return '';
+  }
+
+  /**
+   * What a label says of its box. An upload's label that wraps its whole tile: only the document it names first (Lever's
+   * "Resume/CV ✱", then "ATTACH RESUME/CV", the file's name and “Couldn't auto-read resume.”).
+   */
+  function labelText(l, el) {
+    const first = el.type === 'file' && l.contains(el) ? l.firstElementChild : null;
+    const said = first && !first.contains(el) && l.children.length > 1 ? textOf(first) : '';
+    return said && documentsIn(said).length ? said : textOf(l) || drawnWords(l);
   }
 
   /**
@@ -1127,11 +1150,22 @@
   }
 
   // How a label marks its field required: a "*" or Lever's "✱" at either end, "(required)" (Personio's "* (required)"),
-  // a closing "Required" (Teamtailor's screen-reader text).
-  const REQUIRED_TEXT = /^\s*[*✱]|[*✱]\s*$|\s[*✱](\s|$)|\(\s*required\s*\)|\brequired\.?\s*$/i;
+  // a closing "Required" (Teamtailor's screen-reader text), a star before the file it takes ("Cover letter * (PDF)").
+  const REQUIRED_TEXT = /^\s*[*✱]|[*✱]\s*(\([^()]{1,20}\)\s*)?$|\s[*✱](\s|$)|\(\s*required\s*\)|\brequired\.?\s*$/i;
   const STAR = /^\(?[*✱]\)?$/;
   const REQUIRED_MARK =
     '.required, [class*="required" i], [aria-label^="required" i], [data-automation-id="requiredStar"], [data-asterisk]';
+
+  /** A star of its own beside what asks: after Tally's <h3>, before the <span> that holds Workable's question. */
+  function starBeside(label) {
+    const star = (n) =>
+      !!n && (STAR.test(n.textContent.trim()) || (n.matches(REQUIRED_MARK) && /^\s*[*✱]/.test(n.textContent)));
+    for (let n = label, i = 0; n && i < 3; n = n.parentElement, i++) {
+      if (star(n.previousElementSibling) || star(n.nextElementSibling)) return true;
+      if (n.parentElement && n.parentElement.children.length > 1) return false;
+    }
+    return false;
+  }
 
   /**
    * Is a field required: the attribute or aria-required (on it or around it), or a mark on its label, its group's
@@ -1143,13 +1177,19 @@
     const members = field.members || [el];
     const box = isEditor(el) ? editorSource(el) || (el.localName === 'body' && frameAround(el)) : null;
     if (box && isRequired({ el: box, kind: field.kind }, written)) return true;
-    if (members.some((m) => m.required || m.getAttribute('aria-required') === 'true')) return true;
+    // (What is written on the hidden control a drawn one stands for counts: Lever's select2, whose <select> is
+    // `required`, and the round buttons inside Workable's role="radio" boxes.)
+    const says = (m) => m.required || m.getAttribute('aria-required') === 'true';
+    if (members.some((m) => says(m) || (isAriaChoice(m) && [...m.querySelectorAll('input')].some(says)))) return true;
+    const hidden = field.kind === 'combo' || field.kind === 'combobox' ? standsFor(el) : null;
+    if (hidden && says(hidden)) return true;
     if (closestAcross(el, '[aria-required="true"], .input-validation.required')) return true;
     const caption = widgetLabel(el);
     if (caption && REQUIRED_TEXT.test(caption.textContent)) return true;
     const group = closestAcross(el, 'fieldset, [role="radiogroup"], [role="group"], [role="list"]');
     // A radio's or checkbox's own label is an option ("A*"), not its question.
-    const labels = field.kind === 'radio' || field.kind === 'checkboxes' ? [] : [...labelsOf(el)];
+    const choice = field.kind === 'radio' || field.kind === 'checkboxes';
+    const labels = choice ? [] : [...labelsOf(el)];
     for (const owner of [el, group].filter(Boolean)) {
       for (const id of (owner.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)) {
         const l = byId(owner, id);
@@ -1174,7 +1214,9 @@
     // fieldset that is the whole section ("3. Questions"). Only what is shown: Breezy's hidden "A response is
     // required" is the message it shows once the form is sent, not a mark. An upload too (Husco's "Please upload your CV *"
     // over a button and its file box).
-    if (['radio', 'checkboxes', 'file'].includes(field.kind) && !(group && foreignControls(group, set) === 0)) {
+    // And Ashby's Yes and No in a role="group" that nothing names.
+    const alone = group && foreignControls(group, set) === 0;
+    if ((choice || field.kind === 'file') && !(alone && labels.length)) {
       const start = members.length > 1 ? commonAncestor(members) : el.parentElement;
       for (let a = start, i = 0; a && i < 4 && foreignControls(a, set) === 0; a = a.parentElement, i++)
         for (const c of a.children)
@@ -1187,6 +1229,7 @@
         REQUIRED_TEXT.test(l.textContent || '') ||
         /^required$/i.test(l.getAttribute('title') || '') ||
         !!l.querySelector(REQUIRED_MARK) ||
+        starBeside(l) ||
         (!written &&
           (STAR.test(drawn(l, '::before')) ||
             [l, ...Array.from(l.children).slice(0, 3)].some((n) => STAR.test(drawn(n, '::after'))))),
@@ -1447,7 +1490,12 @@
         if (prev && !isKeyBadges(prev)) return prev;
       }
     }
-    const set = new Set(members);
+    // A box to say it in that shows only once "Custom" is ticked (Lever's Pronouns) is the list's own, not another field.
+    const all = members.length > 1 ? commonAncestor(members) : null;
+    const unseen = all
+      ? countedIn(all).filter((c) => c.localName === 'input' && !members.includes(c) && !shown(c))
+      : [];
+    const set = new Set([...members, ...unseen]);
     // A <label for> naming the group's own container (Ant Design's Form.Item over a Radio.Group or Checkbox.Group).
     for (let a = members.length > 1 ? commonAncestor(members) : null, i = 0; a && i < 3; a = parentOf(a), i++) {
       const t = containerLabel(a);
@@ -1490,7 +1538,13 @@
       // Text inside the group container that is not an option label, e.g. a heading (skip Tally key badges "A B C"
       // and Rippling option spans that aren't wrapped in <label for>).
       const own = textOf(start, skip);
-      if (own && !onlyOptionNoise(own, members)) return cleanLabel(own, 200);
+      // (Said after the options, it is a note, where something over them asks: Lever's "Pronouns", then "Let us know what
+      // pronouns you use so that we can address you correctly." under the last.)
+      const last = members[members.length - 1];
+      const after = (n) => skip(n) || !!(last.compareDocumentPosition(n) & 4);
+      const note = own && !onlyOptionNoise(own, members) && !textOf(start, after);
+      const over = note ? contextLabel(start, set, start) : '';
+      if (own && !onlyOptionNoise(own, members)) return cleanLabel(over || own, 200);
       skipOptionsBox = start;
     }
     // Tally / Rippling: when `start` held only options/key badges, climb while skipping `start` so option spans
@@ -3153,6 +3207,7 @@
     isVisible,
     marksOf,
     inSight,
+    offPage,
     clippedBy,
     lurks,
     veiled,
