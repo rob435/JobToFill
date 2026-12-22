@@ -46,8 +46,14 @@ function letter(company, role, location) {
   };
 }
 
-/** A fake `chat(messages, options) → { text, json, usage, model }` in `mode` (oracle | null) over the answer forms. */
-export function fakeChat(mode, { forms = [] } = {}) {
+// What each of the panel's buttons asks for (lib/rework.js change()).
+const BUTTON = { shorter: /^make it shorter/i, example: /^use a different example/i, unproven: /^take out what my/i };
+
+/**
+ * A fake `chat(messages, options) → { text, json, usage, model }` in `mode` (oracle | null) over the answer forms, and
+ * the answers to change (`changes`, data/rework.json), each of which carries a good one written by hand.
+ */
+export function fakeChat(mode, { forms = [], changes = [] } = {}) {
   if (!['oracle', 'null'].includes(mode)) throw new Error(`The fake model is "oracle" or "null", not "${mode}".`);
   // The prompt shows each question's text, and the question before it: with the employer, they find the label.
   const labels = new Map();
@@ -59,6 +65,13 @@ export function fakeChat(mode, { forms = [] } = {}) {
       if (!labels.has(k)) labels.set(k, it.label);
       if (!labels.has(key(f.company, it.question, ''))) labels.set(key(f.company, it.question, ''), it.label);
     }
+
+  const changed = (q) =>
+    changes.find(
+      (c) =>
+        norm(c.now) === norm(q.revise.now) &&
+        (c.ask ? BUTTON[c.ask].test(q.revise.change) : norm(c.words) === norm(q.revise.change)),
+    );
 
   function answer(q, employer, questions) {
     const before = q.follows && (q.follows.question || (questions.find((x) => x.id === q.follows.id) || {}).question);
@@ -72,6 +85,12 @@ export function fakeChat(mode, { forms = [] } = {}) {
       basis: 'material',
       skip: null,
     });
+    if (mode === 'oracle' && q.revise) {
+      const { good } = changed(q) || {};
+      return good && good.answer
+        ? give(good.answer, good.evidence)
+        : skip((good && good.skip) || 'not in the material');
+    }
     if (mode === 'null' || !label || label.expect !== 'answer') return skip('not in the material');
     const ok = label.acceptable && label.acceptable.length ? label.acceptable : q.options || [];
     if (q.type === 'choice') return give(ok[0]);
@@ -86,8 +105,11 @@ export function fakeChat(mode, { forms = [] } = {}) {
     const system = textOf(messages[0].content);
     const last = textOf(messages[messages.length - 1].content);
     let json;
-    if (/strict fact-checker/.test(system)) json = { unsupported: [] };
-    else if (/^Some answers need fixing/.test(last)) json = { answers: [] };
+    if (/strict fact-checker/.test(system)) {
+      const quotes = changes.map((c) => c.good && c.good.doubted).filter((x) => x && last.includes(x));
+      const id = (/^\[([^\]]+)\]$/m.exec(last.slice(last.indexOf('ANSWERS:'))) || [])[1];
+      json = { unsupported: quotes.map((quote) => ({ id, quote, problem: 'the material says otherwise' })) };
+    } else if (/^Some answers need fixing/.test(last)) json = { answers: [] };
     else if (/^You answer job application form questions/m.test(system)) {
       const questions = JSON.parse(last.slice(last.indexOf('QUESTIONS:') + 10));
       json = { answers: questions.map((q) => answer(q, field(last, 'Employer'), questions)) };

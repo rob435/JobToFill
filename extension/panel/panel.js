@@ -29,7 +29,7 @@ import {
   WHO,
 } from './groups.js';
 import { renderLook } from './look.js';
-import { openRework, reworkable } from './rework.js';
+import { openRework, reworkable, tooLong } from './rework.js';
 
 const { store, ai, application } = globalThis.JTF;
 
@@ -87,7 +87,7 @@ const ctx = {
     return now.view;
   },
   send: ask,
-  refresh: () => refresh(),
+  refresh,
   go,
   set: (row, change) => ask({ type: 'jtf:sheet-set', frameId: row.frameId, id: row.id, was: row.value, ...change }),
 };
@@ -362,17 +362,23 @@ function rowNode() {
   let entry = null;
   let drawn = '';
   let close = null; // the editor's, while an answer is being changed here
+  let at = null; // { tab, url }: where the row was read
 
   const editing = () => !!close && slot.childElementCount > 0;
   function shut() {
     if (close) close();
     close = null;
-    change.setAttribute('aria-expanded', 'false');
+    name();
+  }
+  function name() {
+    const yes = editing();
+    change.textContent = yes ? 'Close' : entry && entry.row.state !== 'filled' ? 'Write it here' : 'Change it here';
+    change.setAttribute('aria-expanded', String(yes));
   }
   const change = press('Change it here', () => {
     if (editing()) return shut();
     close = openRework(slot, entry.row, ctx) || (() => slot.replaceChildren());
-    change.setAttribute('aria-expanded', 'true');
+    name();
   });
   // Not “Go to it”: the page's box is ready, but Chrome leaves the keyboard here until you click the page.
   const show = press('Show it', () => go(entry.row));
@@ -386,6 +392,14 @@ function rowNode() {
       return entry.row;
     },
     editing,
+    /** Where the row was read, while its answer is being changed here; `held()`: with words in it that are nowhere else. */
+    from: () => (editing() && close.update ? at : null),
+    held: () => close.held(),
+    /** The page has no such box any more. Its row as last drawn, for the list. */
+    gone() {
+      close.update(null);
+      return entry;
+    },
     say: (text) => set(note, text),
     open(yes) {
       if (!yes) shut();
@@ -395,7 +409,9 @@ function rowNode() {
     },
     draw(e) {
       entry = e;
+      at = { tab: now.id, url: now.view.url };
       const { row, item, group } = e;
+      if (editing() && close.update) close.update(row);
       const doubts = doubtsOf(item);
       const can = reworkable(row, now.view);
       const as = JSON.stringify([row, doubts, item && item.evidence, e.why, group, e.seen, e.twin, can]);
@@ -426,7 +442,8 @@ function rowNode() {
       parts.why.classList.toggle('bad', !!row.said);
       set(parts.doubt, doubts);
       facts.replaceChildren(...factsOf(e));
-      acts.replaceChildren(show, ...(can ? [change] : []));
+      name();
+      acts.replaceChildren(show, ...(can ? [change] : tooLong(row) ? [line('help', 'Too long to change here')] : []));
     },
   };
 }
@@ -509,6 +526,31 @@ const heading = (group, name, at) => {
 };
 
 /**
+ * The rows the page no longer has go, but for one whose answer is being changed here: it goes on with the box the page
+ * drew in its place (a form that draws itself anew keeps the question, not the element), or stays, when there is something
+ * in it to copy. Returns those that stay.
+ */
+function letGo(view, at) {
+  const stay = [];
+  for (const [id, node] of [...nodes]) {
+    if (at.has(id)) continue;
+    const from = node.from();
+    if (from && from.tab !== now.id) continue; // another tab's, there when you come back to it
+    nodes.delete(id);
+    if (!from) continue;
+    const { row } = node;
+    const asks = (r) => r.frameId === row.frameId && r.question === row.question && r.section === row.section;
+    const same = application.otherJob(from.url, view.url) ? [] : view.rows.filter((r) => !nodes.has(r.id) && asks(r));
+    const next = same.length === 1 ? same[0].id : id;
+    if (next === id && !node.held()) continue;
+    nodes.set(next, node);
+    if (now.open === id) now.open = next;
+    if (next === id) stay.push(node);
+  }
+  return stay;
+}
+
+/**
  * The groups, each with the page's order kept. A row that is open, or whose box you are in on the page, stays where it
  * was until you leave it: it doesn't move away while you type the answer it wanted.
  */
@@ -517,9 +559,13 @@ function drawList() {
   const g = groups(view, ofThisPage(now.ai), { check: runHere(), ai: aiReady, seen: now.seen });
   const twins = twice(view.rows);
   const at = new Map(view.rows.map((r, i) => [r.id, i]));
-  for (const id of [...nodes.keys()]) if (!at.has(id)) nodes.delete(id);
-  if (now.open && !at.has(now.open)) now.open = null;
+  const stay = letGo(view, at);
+  if (now.open && !nodes.has(now.open)) now.open = null;
   const lists = { needs: [], optional: [], read: [], waiting: [], filled: [] };
+  for (const node of stay) {
+    at.set(node.row.id, -1);
+    lists[node.group].push({ ...node.gone(), stays: true });
+  }
   for (const [name, list] of Object.entries(g))
     for (const e of list) {
       const { id } = e.row;
@@ -543,7 +589,7 @@ function drawList() {
       let node = nodes.get(e.row.id);
       if (!node) nodes.set(e.row.id, (node = rowNode()));
       node.group = name;
-      node.draw(e);
+      if (!e.stays) node.draw(e);
       node.open(isOpen(e.row.id));
       node.li.classList.toggle('here', e.row.id === now.here);
       if (SECTIONED.has(name) && e.row.section !== under) {

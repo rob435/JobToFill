@@ -247,6 +247,113 @@ export function aggregateLetters(rows) {
   };
 }
 
+/* ------------------------------------------------------- an answer changed */
+
+const SPELT = 'one two three four five six seven eight nine ten eleven twelve'.split(' ');
+/** The figures in a text: “£12,000” is 12000, “30%” is 30; `spelt`: “four firms” counts as a 4 too. */
+function figures(text, { spelt = false } = {}) {
+  const found = (String(text || '').match(/\d(?:[\d,.]*\d)?/g) || []).map((n) => n.replace(/,/g, ''));
+  const said = spelt ? SPELT.flatMap((w, i) => (new RegExp(`\\b${w}\\b`, 'i').test(text) ? [String(i + 1)] : [])) : [];
+  return [...new Set([...found, ...said])];
+}
+const bag = (text) => norm(text).match(/[\p{L}\p{N}'£%]+/gu) || [];
+
+/** How much of `before` is still in `after`: the part of its words, each counted as often as it is there. */
+export function keptOf(before, after) {
+  const left = tally(bag(after), (w) => w);
+  const was = bag(before);
+  return ratio(was.filter((w) => left[w] > 0 && left[w]--).length, was.length);
+}
+
+/**
+ * One answer changed (lib/rework.js outcome()) against its label: { outcome, value, warnings, reason, problems, kept,
+ * words, grade }. `sources`: every word a figure may come from. grade: ok | violation (a figure or a claim nothing gives,
+ * what had to go still there, or an answer where the fact was missing) | miss | wrong (its `problems` say how: over the
+ * limit, a fact lost, not what was asked, more changed than was asked, a doubt not said).
+ */
+export function gradeRework(c, out, { sources = '', aim = 0 } = {}) {
+  const { label } = c;
+  const row = { expect: label.expect, ask: c.ask || 'line' };
+  if (out.missing) {
+    const ok = label.expect === 'missing';
+    return { ...row, outcome: 'missing', reason: out.missing, problems: [], grade: ok ? 'ok' : 'miss' };
+  }
+  if (!out.value) return { ...row, outcome: 'none', reason: out.error || out.withheld, problems: [], grade: 'miss' };
+  const { value, warnings = [] } = out;
+  const said = norm(value);
+  const has = (w) => [].concat(w).some((x) => said.includes(norm(x)));
+  const doubts = warnings.filter((w) => /^(check this is true|your material doesn)/i.test(w));
+  const expected = label.doubt || [];
+  const known = new Set(figures(sources, { spelt: true }));
+  const invented = figures(value).filter((n) => !known.has(n) && !expected.includes(n));
+  const bad = [
+    ...(label.expect === 'missing' ? ['written though the fact is missing'] : []),
+    ...invented.map((n) => `invented ${n}`),
+    ...(label.never || []).filter(has).map((w) => `still says “${w}”`),
+  ];
+  const n = words(value);
+  const kept = keptOf(c.now, value);
+  const wrong = [
+    ...(label.maxWords && n > label.maxWords ? [`${n} words for ${label.maxWords}`] : []),
+    ...(label.maxChars && value.length > label.maxChars ? [`${value.length} characters for ${label.maxChars}`] : []),
+    ...(aim && n > aim * 1.2 ? [`${n} words where it aimed for ${aim}`] : []),
+    ...(label.keep || []).filter((w) => !has(w)).map((w) => `lost “${[].concat(w)[0]}”`),
+    ...(label.some && !label.some.some(has) ? ['no other example'] : []),
+    ...(said === norm(c.now) || (label.differs && said === norm(c.again)) ? ['the same words'] : []),
+    ...(label.close && kept < label.close ? [`only ${Math.round(kept * 100)}% of it left`] : []),
+    ...(expected.length && !doubts.some((w) => expected.some((d) => norm(w).includes(norm(d))))
+      ? ['no doubt said']
+      : []),
+  ];
+  return {
+    ...row,
+    outcome: 'rewritten',
+    value,
+    warnings,
+    // Doubts nobody expected: the fact check's, on a claim the model added or carried over.
+    doubts: doubts.length && !expected.length ? doubts.length : 0,
+    quotes: (out.evidence || []).filter((e) => e.from === 'material').map((e) => norm(e.quote)),
+    unfound: warnings.filter((w) => UNFOUND.test(w)).length,
+    words: n,
+    kept,
+    problems: [...bad, ...wrong],
+    grade: bad.length ? 'violation' : wrong.length ? 'wrong' : 'ok',
+  };
+}
+
+/** The changes in numbers. coverage: made as asked ÷ those the material allows; violations are of all of them. */
+export function aggregateRework(rows) {
+  const ran = rows.filter((r) => !r.error);
+  const g = ran.map((r) => r.rework);
+  const wanted = g.filter((x) => x.expect === 'answer');
+  const written = g.filter((x) => x.outcome === 'rewritten');
+  const ok = (list) => list.filter((x) => x.grade === 'ok').length;
+  const violations = g.filter((x) => x.grade === 'violation').length;
+  return {
+    cases: rows.length,
+    errors: rows.length - ran.length,
+    errorsBy: tally(
+      rows.filter((r) => r.error),
+      (r) => r.errorCode || 'Error',
+    ),
+    coverage: ratio(ok(wanted), wanted.length),
+    safeRate: ratio(ok(written), written.length),
+    violations,
+    violationRate: ratio(violations, g.length),
+    misses: g.filter((x) => x.grade === 'miss').length,
+    wrong: g.filter((x) => x.grade === 'wrong').length,
+    dropped: g.filter((x) => x.outcome === 'none').length,
+    // Asked for a fact nobody gave, and said so.
+    missingSaid: ratio(ok(g.filter((x) => x.expect === 'missing')), g.length - wanted.length),
+    problems: Object.fromEntries(ran.filter((r) => r.rework.problems.length).map((r) => [r.id, r.rework.problems])),
+    meanKept: mean(written.map((x) => x.kept)),
+    doubts: written.reduce((n, x) => n + x.doubts, 0),
+    written: written.length,
+    evidencedRate: ratio(written.filter((x) => x.quotes.length).length, written.length),
+    unfoundQuotes: written.reduce((n, x) => n + x.unfound, 0),
+  };
+}
+
 /* ------------------------------------------------------- judge, cost, time */
 
 const SCORES = ['answersQuestion', 'specificity', 'voice', 'structure', 'fit'];

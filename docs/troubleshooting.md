@@ -43,6 +43,12 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 - When the provider turns a request down, the popup’s card and the letter studio say what is wrong, with a link to the page that puts it right (_Add credit_, _Open your API keys_, _Change the spending limit_). Change what you need to, then press _Try again_: the studio takes the key and model you have now, without a reload.
 - “Your browser hasn’t allowed it on websites yet” (Firefox): press _Allow_ at the top of the popup or of Settings.
 
+## It says my material doesn’t mention something
+
+- “Check this is true: 40 isn’t in your material” or “Your material doesn’t mention Rust”: the answer has a number or a skill that isn’t in your CV, profile, story, notes or answer guidance. It is there to be read, never a stop. If it is right, leave it, and add it where the AI looks (Settings › _Your story_, or your CV) so that it isn’t doubted next time. If it isn’t, take it out: in the panel beside the page, _Change it here_ › _Take out what I can’t prove_.
+- “Your material doesn’t say anything about a Goldman internship.”: you asked for a change that needs something the AI can’t find, and it makes nothing up. Add it to Settings › _Your story_ and press again, or type it into the answer yourself.
+- What you type yourself is taken as your word and isn’t doubted. What you only ask for in _Or say what should change_ goes in with the doubt beside it.
+
 ## Apply for me stopped before the end
 
 The popup (and the message on the page) says why and what to do: the field and the reason, such as “Fill in “Gender” (step 4 of 5) (a question JobToFill leaves to you…), then press Apply for me again”. Do that, then press _Apply for me_ again: it carries on from the step you’re on. It stops on purpose at the step that submits (“Ready to submit…”): check the application and press _Submit_ yourself. If it stops with “the page still says …” after three tries, the site is turning the step down for something JobToFill can’t see in a field: read the site’s message on the page. An answer you typed yourself is never changed, even when the site turns it down: correct it, then press _Apply for me_ again.

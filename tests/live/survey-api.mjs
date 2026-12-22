@@ -18,7 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export function loadEngine() {
   const { load } = require('../unit/helpers.js');
   const JTF = load();
-  for (const f of ['ai', 'letter', 'answers']) {
+  for (const f of ['ai', 'letter', 'answers', 'rework']) {
     try {
       require(path.join(here, '..', '..', 'extension', 'lib', f + '.js'));
     } catch (err) {

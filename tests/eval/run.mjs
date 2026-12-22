@@ -8,6 +8,8 @@
 //   node tests/eval/run.mjs --replay <runDir> [--replay-loose] [--judge]   the recorded replies, no provider
 //   node tests/eval/run.mjs --provider fake --model oracle|null            scripted replies: a harness check
 //   --suite probes   three made-up forms that ask what the real ones seldom do (never part of "all")
+//   --suite rework   answers changed as the panel beside the page asks for it (lib/rework.js), before and after written
+//                    out to read in pairs.md (never part of "all")
 //   --brief          each form's job read by letter.analyse() first, as it is once a letter has been written for it
 //
 // Keys come from the environment: ANTHROPIC_API_KEY (Claude, and the judge), OPENROUTER_API_KEY, DEEPSEEK_API_KEY,
@@ -34,6 +36,7 @@ export const KEYS = {
   custom: 'AI_API_KEY',
 };
 const SUITES = ['answers', 'letters'];
+const APART = ['probes', 'rework']; // asked for by name: "all" stays what earlier runs measured
 const EFFORTS = ['low', 'medium', 'high'];
 // ai.js's error codes every later case would hit too: a rejected key, no credit, an unknown model, no address.
 const FATAL = new Set(['key', 'credit', 'model', 'setup']);
@@ -155,6 +158,56 @@ async function runLetter(JTF, p, chat, signal) {
   };
 }
 
+/** Change one answer, as the panel asks for it: the same question, change and reading of the reply (lib/rework.js). */
+async function runRework(JTF, c, chat, signal) {
+  const { rework: R, answers: A } = JTF;
+  const { profile, kit, cvText } = candidate(JTF, c.kit);
+  const { company, title, location, url, description, companyNotes, ask, now, again } = c;
+  const row = { question: c.question, help: c.help || '', section: '', placeholder: '', kind: 'textarea', type: '' };
+  Object.assign(row, { maxLength: c.maxLength || 0, required: false });
+  // What the AI wrote is no proof of itself; what the person wrote is their word.
+  const drafts = c.by === 'ai' ? [now] : [];
+  const item = R.asking(row, { ask, words: ask === 'unproven' ? c.doubts : c.words, now, drafts, again });
+  const job = { company, title, location, url, description, companyNotes };
+  const out = await A.answer(chat, { profile, kit, cvText, job, bank: [], guidance: '', today: TODAY_MS }, [item], {
+    signal,
+  });
+  const r = R.outcome(row, out);
+  const theirs = c.by === 'you' ? now : '';
+  const sources = [A.candidateText({ profile, kit, cvText }), description, title, theirs].join('\n');
+  const graded = grade.gradeRework(c, r, { sources, aim: item.revise.aim });
+  // As a written answer, for the judge.
+  const written = { id: 'a', question: c.question, kind: 'essay', outcome: 'answered', value: graded.value };
+  const { question, words: asked } = c;
+  return {
+    change: { question, before: now, asked: item.revise.change, ...(asked ? { words: asked } : {}) },
+    rework: graded,
+    ...(graded.value ? { questions: [written] } : {}),
+  };
+}
+
+/** A run's changed answers, before and after, for someone to read. */
+export function pairs(rows) {
+  const count = (s) => (String(s).match(/\S+/g) || []).length;
+  const quote = (s) => String(s).replace(/^/gm, '> ');
+  return rows
+    .filter((r) => r.suite === 'rework' && r.rework)
+    .map(({ id, rep, company, change: c, rework: g }) =>
+      [
+        `## ${id}${rep > 1 ? ` (${rep})` : ''}: ${g.grade}${g.problems.length ? ` (${g.problems.join('; ')})` : ''}`,
+        `**${c.question}** ${company}`,
+        `Asked: ${c.asked}`,
+        `Before, ${count(c.before)} words:`,
+        quote(c.before),
+        g.value ? `After, ${count(g.value)} words:` : 'Nothing written:',
+        quote(g.value || g.reason || ''),
+        ...(g.quotes && g.quotes.length ? [`Rests on: ${g.quotes.map((q) => `“${q}”`).join(', ')}`] : []),
+        ...(g.warnings || []).map((w) => `- ${w}`),
+      ].join('\n\n'),
+    )
+    .join('\n\n');
+}
+
 /** A call as results.json keeps it (the full exchange is in the cassette). */
 function callSummary(call, model) {
   const served = (call.reply && call.reply.model) || model;
@@ -177,10 +230,10 @@ function callSummary(call, model) {
 /** Per-suite numbers for a set of rows: quality, cost and time, and the judge's grades. */
 export function summarise(rows) {
   const out = {};
-  for (const suite of [...SUITES, 'probes']) {
+  for (const suite of [...SUITES, ...APART]) {
     const of = rows.filter((r) => r.suite === suite);
     if (!of.length) continue;
-    const quality = suite === 'letters' ? grade.aggregateLetters : grade.aggregateAnswers;
+    const quality = { letters: grade.aggregateLetters, rework: grade.aggregateRework }[suite] || grade.aggregateAnswers;
     const judged = (list) => list.flatMap((r) => [r.judge, ...(r.questions || []).map((q) => q.judge)]).filter(Boolean);
     const numbers = (list) => ({
       ...quality(list),
@@ -215,8 +268,8 @@ export async function runEval(opts = {}) {
     : {};
   const o = { ...recorded, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)) };
   const suites = !o.suite || o.suite === 'all' ? SUITES : [o.suite];
-  if (suites.some((s) => ![...SUITES, 'probes'].includes(s)))
-    throw new Error(`--suite is answers, letters, all or probes, not “${o.suite}”.`);
+  if (suites.some((s) => ![...SUITES, ...APART].includes(s)))
+    throw new Error(`--suite is answers, letters, all, probes or rework, not “${o.suite}”.`);
   const split = o.split || 'all';
   const reps = Math.max(1, +o.reps || 1);
 
@@ -228,7 +281,7 @@ export async function runEval(opts = {}) {
   else if (opts.chat) model = o.model || 'stand-in';
   else if (o.provider === 'fake') {
     model = `fake-${o.model || 'oracle'}`;
-    base = fakeChat(o.model || 'oracle', { forms });
+    base = fakeChat(o.model || 'oracle', { forms, changes: (await loadData('rework')).cases });
   } else {
     const config = providerConfig(
       JTF,
@@ -272,6 +325,7 @@ export async function runEval(opts = {}) {
       answers: await fileHash('answers'),
       letters: await fileHash('letters'),
       probes: await fileHash('probes'),
+      rework: await fileHash('rework'),
     },
     started: new Date().toISOString(),
     node: process.version,
@@ -307,7 +361,7 @@ export async function runEval(opts = {}) {
     const started = performance.now();
     const row = { suite: t.suite, id: t.id, rep: t.rep, split: t.split, company: t.data.company, title: t.data.title };
     try {
-      const run = t.suite === 'letters' ? runLetter : runAnswers;
+      const run = { letters: runLetter, rework: runRework }[t.suite] || runAnswers;
       Object.assign(row, await run(JTF, t.data, ask, opts.signal, { brief: o.brief }));
       row.error = null;
     } catch (err) {
@@ -402,6 +456,7 @@ export async function runEval(opts = {}) {
       : null,
   };
   await writeFile(path.join(dir, 'summary.json'), JSON.stringify(summary, null, 1));
+  if (suites.includes('rework')) await writeFile(path.join(dir, 'pairs.md'), `${pairs(results.cases)}\n`);
   return { dir, results, summary };
 }
 
@@ -447,6 +502,8 @@ async function main() {
     console.log(
       `judge (${j.model}): ${j.grades} grades, ${j.calls} calls, $${j.cost.toFixed(4)}, ${j.cacheReadTokens} cached input tokens`,
     );
+  for (const [id, list] of Object.entries((summary.suites.rework || {}).problems || {}))
+    console.log(`  ${id}: ${list.join('; ')}`);
   console.log(`${summary.partial ? 'Partial results' : 'Results'} in ${path.relative(process.cwd(), dir)}`);
 }
 
