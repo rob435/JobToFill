@@ -536,3 +536,101 @@ test('card PANs, CVCs, billing address and extended profile fields are redacted 
     await page.close();
   }
 });
+
+// What each page shows of its applicant besides what the profile has of her, and what a bug is reproduced with.
+const REVIEW = {
+  // prettier-ignore
+  gone: [
+    '7946', '3 March 1991', 'QQ', '912345678', '812345679', '712345670', 'Female', 'female', 'Epilepsy', 'Bisexual',
+    '078-05', 'caution', '52,250', 'Quaker', 'dyslexi', 'Civil partner', 'Mixed', 'mixed', 'Shoplifting', 'Bertram',
+    'Somerville', 'protected veteran', 'grace%40', 's3cr3t', 'eyJ', 'Grace-Passport',
+  ],
+  // prettier-ignore
+  stays: [
+    'Location: London', 'Salary: £45,000 pro rata', 'gender, race and disability play no part in who we hire',
+    'Health insurance', '25 days of holiday', 'Sexual orientation', 'Do you have a criminal record?',
+    'Bachelor of Science', 'City: San Francisco', 'Why do you want to work at Acme Capital?', 'Anything to add?',
+    'Edit veteran status: [private answer]', 'Marital status: [private answer]', 'https://jobs.acme.example/continue',
+  ],
+};
+const TURNED_DOWN = {
+  // prettier-ignore
+  gone: [
+    '31/12/1990', 'QQ123456', 'grace.at', '97 is', 'Bertram', 'protected veteran', '“Yes”', 'chosen "Yes"', 'pill--on',
+    'aria-valuenow', 'December',
+  ],
+  // prettier-ignore
+  stays: [
+    'is not valid for Date of birth', '[ID number] is not a valid National Insurance number',
+    '[value] is too long. Please enter at most 26.', 'How did you hear about us?', 'Veteran status',
+    'Do you have any unspent convictions?', 'LinkedIn',
+  ],
+};
+
+/** The copy and the redacted map of a page, each without what `gone` names and with what `stays`. */
+async function assertCopies(page, { gone, stays }) {
+  const html = await snapshot(page);
+  const mapped = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+  assert.equal(mapped.error, undefined, mapped.error);
+  const map = `${JSON.stringify(mapped.map)}\n${mapped.text}`;
+  for (const [what, text] of Object.entries({ snapshot: html, map })) {
+    assertNoPersonalData(text);
+    for (const s of gone) assert.ok(!text.includes(s), `${s} is in the ${what}`);
+  }
+  for (const s of stays) for (const text of [html, mapped.text]) assert.ok(text.includes(s), `${s} is kept`);
+  return { html, map: mapped.text };
+}
+
+test('a review page: what it shows of your answers as text is in neither the copy nor the map', async () => {
+  const page = await h.open('review-answers.html');
+  const { html } = await assertCopies(page, REVIEW);
+  await page.close();
+  // The copy is laid out as the page was: each answer's own element, with a word for what was in it.
+  const copy = await open(html, 'review.html');
+  const rows = await copy.$$eval('dt, #rows tr > :first-child, #columns tbody td', (els) =>
+    els.map((n) => (n.closest('#columns') ? n.textContent : `${n.textContent}: ${n.nextElementSibling.textContent}`)),
+  );
+  assert.deepEqual(rows, [
+    'Name: [name]',
+    'Phone: [phone]',
+    'Date of birth: [date of birth]',
+    'National Insurance number: [ID number]',
+    'Passport number: [ID number]',
+    'Gender: [private answer]',
+    'Do you have any health conditions?: [private answer]',
+    'Degree: Bachelor of Science',
+    'Sexual orientation: [private answer]',
+    'Social security number: [ID number]',
+    'Do you have a criminal record?: [private answer]',
+    'Expected salary: [value]',
+    '[value]',
+    '[ID number]',
+    '[value]',
+    '[value]',
+    '[ID number]',
+    '[value]',
+  ]);
+  assert.equal(await copy.$$eval('#cards .card', (cards) => cards.length), 5);
+  await copy.close();
+});
+
+test('a step sent back: a message, a name or a mirror that repeats an answer says only that there was one', async () => {
+  const page = await h.open('turned-down.html');
+  const { html, map } = await assertCopies(page, TURNED_DOWN);
+  await page.close();
+  assert.match(map, /unspent convictions\?".*\[Yes \| No\]/, 'the choices stay, not which was made');
+  assert.doesNotMatch(map, /medical condition.*chosen "/);
+  assert.match(map, /How did you hear about us\?".*chosen "LinkedIn"/, 'any other pick stays');
+  const copy = await open(html, 'turned-down.html');
+  assert.equal(await copy.$eval('#nin', (n) => n.getAttribute('aria-label')), 'National Insurance number [ID number]');
+  assert.equal(
+    await copy.$eval('#veteran', (n) => n.getAttribute('aria-label')),
+    'Veteran status [private answer] Required',
+  );
+  assert.equal(await copy.$eval('.grow', (n) => n.getAttribute('data-replicated-value')), '[value]');
+  assert.equal(await copy.$eval('#start-day', (n) => n.getAttribute('aria-valuemax')), '31');
+  assert.equal(await copy.$eval('#conv', (n) => n.selectedOptions[0].text), 'Select');
+  assert.equal(await copy.$$eval('[name=med]:checked', (n) => n.length), 0);
+  assert.equal(await copy.$eval('#source', (n) => n.selectedOptions[0].text), 'LinkedIn');
+  await copy.close();
+});

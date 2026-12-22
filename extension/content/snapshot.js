@@ -1,9 +1,10 @@
 /*
  * JobToFill — "Save a snapshot for a bug report": a copy of the form in this frame that a developer can open and
  * turn into a test fixture, without the person in it. Typed values are left out, personal details anywhere in the
- * page become placeholders (lib/redact.js), and scripts and anything else that could run or load the page's
- * content are taken out. What is ticked and picked stays (it shows what a fill chose), except in equal-opportunity
- * questions. Also keeps a trace of what the last fills here did, never the values.
+ * page become placeholders (lib/redact.js), as do the answers a page shows as text (content/given.js: a review, a message
+ * that repeats what was typed), and scripts and anything else that could run or load the page's content are taken out.
+ * What is ticked and picked stays (it shows what a fill chose), except where the answer is private (redact.privateAs():
+ * diversity, health, legal and ID questions). Also keeps a trace of what the last fills here did, never the values.
  */
 (function (root) {
   'use strict';
@@ -26,7 +27,7 @@
         Object.assign(
           {
             at: Date.now(),
-            question: U.cleanLabel(questionOf(field, entry.type), 200),
+            question: U.cleanLabel(asked(field), 200),
             kind: field.kind,
             path: pathOf(field.el),
           },
@@ -82,12 +83,10 @@
   const CSP =
     "script-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; connect-src 'none'; form-action 'none'";
 
-  // Equal-opportunity answers (gender, ethnicity, disability…), pronouns, title, date of birth, age and adjustments
-  // are personal even as a picked option: which one is picked is left out.
-  const PRIVATE_CHOICE = /^(eeo\.|pronouns$|name\.prefix$|dob$|age$|job\.adjustments$)/;
-  // Inside such a question only text, controls and their roles stay: ARIA states read "false", and the classes,
-  // inline styles, data-* markers and textless ornaments widgets show the picked option with go (a hashed CSS-in-JS
-  // class that differs on the checked radio, Radix's indicator rendered only inside it, MUI's scaled dot).
+  // Which option is picked is left out where the answer is private (redact.privateAs()). Inside such a question only text,
+  // controls and their roles stay: ARIA states read "false", and the classes, inline styles, data-* markers and textless
+  // ornaments widgets show the picked option with go (a hashed CSS-in-JS class that differs on the checked radio,
+  // Radix's indicator rendered only inside it, MUI's scaled dot).
   const STATE_ARIA = new Set(['aria-checked', 'aria-pressed', 'aria-selected']);
   const CONTROLISH = 'input, select, textarea, button, option, label, [role]';
   const KEEP_DATA = new Set([
@@ -102,7 +101,25 @@
   // …and where a custom dropdown shows the answer itself, its text and the attributes that repeat it (but not the
   // options' own text).
   const SHOWN_VALUE_ATTRS = new Set(['aria-label', 'title', 'aria-valuetext', 'aria-description', 'value']);
-  const OPTION_TEXT = 'option, optgroup, [role="option"], [role="listbox"]';
+  const OPTION = 'option, optgroup, [role="option"]';
+  const OPTION_TEXT = `${OPTION}, [role="listbox"]`;
+  // What a box typed into says it holds: Workday's date boxes are role="spinbutton" with aria-valuetext="December".
+  const TYPED_ARIA = new Set(['aria-valuenow', 'aria-valuetext']);
+  const TYPED_INTO = 'input, textarea, [role="spinbutton"], [role="slider"], [role="textbox"], [role="combobox"]';
+  // Elements whose `value` is the page's own (an option's, a list item's number); on any other, as on a web component's
+  // <sl-input value="Ada">, it is what was typed.
+  const OWN_VALUE =
+    /^(option|button|li|data|param|progress|meter|output)$|option|radio|checkbox|switch|item|button|tab/;
+  // App state a server or a framework wrote into an attribute ('{"candidate":…}', the same encoded, Livewire's
+  // wire:snapshot): it can hold a whole application.
+  const STATE = /^\s*(?:[{[]|%7B|%5B)/i;
+  // Attributes that say what a box holds, rather than how it works ("min", "step").
+  const SAYS = /^(title|alt|aria-(?!value(min|max)$).+|data-.+)$/;
+  // A key to somebody's application: a signed token, or one kept under such a name (data-session, data-candidate-id; also
+  // Cloudflare's data-cfemail, an address anyone can read back).
+  const JWT = /^eyJ[\w-]{8,}\.[\w-]+/;
+  const KEY_NAME =
+    /^data-.*(token|session|auth|secret|csrf|jwt|signature|candidate|applicant|user|person|profile|email)/;
 
   const escText = (s) =>
     s
@@ -215,8 +232,18 @@
       // Browsers skip spaces and control characters in a URL's scheme ("java&#9;script:").
       const squashed = value.replace(/[\s\p{Cc}]+/gu, '').toLowerCase();
       if (/(?:java|vb)script:/.test(squashed) || /^(?:data|blob|filesystem):/.test(squashed)) continue;
-      // App state a server rendered into the page (data-props='{"candidate":…}'): it can hold a whole application.
-      if (lower.startsWith('data-') && value.length > 40 && /^\s*[{[]/.test(value)) continue;
+      const names = IDENT_ATTRS.has(lower) || lower === 'style' || URL_ATTRS.has(lower);
+      if (!names && STATE.test(value) && (value.length > 40 || /["']?\s*:\s*["']|%22/.test(value))) continue;
+      if (TYPED_ARIA.has(lower) && el.matches(TYPED_INTO)) continue;
+      if (
+        lower === 'value' &&
+        html &&
+        !/^(input|textarea|select)$/.test(el.localName) &&
+        !OWN_VALUE.test(el.localName)
+      ) {
+        if (/\S/.test(value)) out.push(['data-jtf-had-value', '']);
+        continue;
+      }
       if (ctx.hide) {
         if (STATE_ARIA.has(lower)) value = 'false';
         else if (
@@ -225,20 +252,51 @@
         )
           continue;
       }
-      if (ctx.blank && SHOWN_VALUE_ATTRS.has(lower) && !el.closest(OPTION_TEXT)) continue;
+      if (
+        ctx.inside &&
+        (lower === 'value' || SHOWN_VALUE_ATTRS.has(lower) || (lower.startsWith('data-') && !KEEP_DATA.has(lower)))
+      )
+        continue;
+      if (ctx.blank && SHOWN_VALUE_ATTRS.has(lower) && !el.closest(OPTION_TEXT)) {
+        const asks = withPlaceholder(value, ctx.blank);
+        if (!asks) continue;
+        value = asks;
+      }
+      if (SAYS.test(lower)) value = takenOut(value, ctx.near);
       if (URL_ATTRS.has(lower)) {
         if (NO_URL.has(lower) || MEDIA.has(el.localName) || (el.localName === 'input' && lower === 'src')) continue;
         const v = value.trim();
         if (v.startsWith('#')) value = ctx.r.ident(v);
         // Style sheets keep their query (usually a version), so they still load.
-        else if (el.localName === 'link') value = ctx.r.text(v);
+        else if (el.localName === 'link') value = ctx.g.redact.text(v);
         else value = ctx.r.text(cleanHref(v, !html));
       } else if (lower === 'style') value = cleanCss(value, ctx);
       else if (IDENT_ATTRS.has(lower)) value = ctx.r.ident(value);
-      else value = ctx.r.text(value);
+      else if (lower === 'placeholder')
+        value = ctx.g.redact.text(value); // the site's own example ("name@example.com")
+      else if (JWT.test(value) || (KEY_NAME.test(lower) && isToken(value.trim()))) value = '[id]';
+      else value = lower === 'value' || el.matches(OPTION) ? ctx.r.text(value) : ctx.g.shows(value);
       out.push([key, value]);
     }
     return out;
+  }
+
+  /**
+   * What names a dropdown with its question and its answer ("Veteran status I am a protected veteran Required"), with a
+   * placeholder for the answer; '' when it says no more than the answer, or something else of it.
+   */
+  function withPlaceholder(value, { shown, label }) {
+    const out = shown.reduce((v, s) => v.replace(answerIn(s), label), value);
+    return out !== value && /[\p{L}\p{N}]/u.test(out.split(label).join('')) ? out : '';
+  }
+
+  /** An attribute without what the box beside it holds (a counter's data-replicated-value); a short answer only whole. */
+  function takenOut(value, near) {
+    for (const { re, label, short } of near || []) {
+      const out = value.replace(re, label);
+      if (!short || out.trim() === label) value = out;
+    }
+    return value;
   }
 
   function serializeNode(node, ctx, out) {
@@ -247,7 +305,7 @@
       const parent = node.parentElement;
       // A custom dropdown's shown answer goes; its options (native or in a listbox) are the list itself and stay.
       if (ctx.blank && !(parent && parent.closest(OPTION_TEXT))) return;
-      const data = node.data || '';
+      const data = ctx.g.text.has(node) ? ctx.g.text.get(node) : node.data || '';
       out.push(escText(/\S/.test(data) ? ctx.r.text(data) : data));
     }
     // Comments (server templates leave all sorts in them), processing instructions: left out.
@@ -266,9 +324,14 @@
     const root = ctx.withheld.state.has(el) || ctx.withheld.blank.has(el);
     if (ctx.hide && !root && !el.matches(CONTROLISH) && !el.querySelector(CONTROLISH) && !/\S/.test(el.textContent))
       return;
-    const saved = [ctx.hide, ctx.blank];
+    const saved = [ctx.hide, ctx.blank, ctx.inside, ctx.near];
     if (ctx.withheld.state.has(el) || (ctx.unread && el.matches(A_CHOICE))) ctx.hide = true;
-    if (ctx.withheld.blank.has(el) || (ctx.unread && el.matches(A_DROPDOWN))) ctx.hide = ctx.blank = true;
+    const blank =
+      ctx.withheld.blank.get(el) || (ctx.unread && el.matches(A_DROPDOWN) ? { shown: [], label: '' } : null);
+    if (blank) [ctx.hide, ctx.blank] = [true, blank];
+    const answer = ctx.g.inside.get(el);
+    if (answer) [ctx.inside, ctx.hide] = [answer !== 'choice', ctx.hide || answer !== 'value'];
+    if (ctx.g.near.has(el)) ctx.near = [...(ctx.near || []), ...ctx.g.near.get(el)];
     try {
       const attrs = attributes(el, ctx);
       let children = name === 'template' && el.content ? el.content.childNodes : el.childNodes;
@@ -320,7 +383,7 @@
       } else if (children) serializeChildren(children, ctx, out);
       out.push(`</${name}>`);
     } finally {
-      [ctx.hide, ctx.blank] = saved;
+      [ctx.hide, ctx.blank, ctx.inside, ctx.near] = saved;
     }
   }
 
@@ -335,9 +398,6 @@
   const A_CHOICE =
     'select, input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"], [role="switch"]';
   const A_DROPDOWN = '[role="combobox"], [aria-haspopup]';
-
-  /** Is the answer to a question of this type personal even as a picked option (see PRIVATE_CHOICE)? */
-  const isPrivate = (type) => !!type && PRIVATE_CHOICE.test(type);
 
   const LABELISH = 'label, legend, h1, h2, h3, h4, h5, h6, [role="heading"]';
 
@@ -366,31 +426,60 @@
     return [box, ...beside];
   }
 
+  /** A pattern for an answer as the page repeats it, as whole words. */
+  function answerIn(text) {
+    const words = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    return new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu');
+  }
+
+  const isAnswer = (text) => /[\p{L}\p{N}]/u.test(text) && !JTF.matcher.isPlaceholder(U.normalize(text));
+
   /**
-   * What a control asks, without the answer it shows: its accessible name can repeat it (Workday's "Veteran Status I am
-   * a protected veteran Required"). `text`: other words of it to take the answer out of.
+   * What a control shows of its answer: its value, a list's pick even where the page made it, a dropdown's own text (not
+   * its prompt: Workday's "Select One").
    */
-  function withoutAnswer(field, text = JTF.matcher.questionText(field.desc)) {
+  function answersShown(field) {
     const { el, kind } = field;
-    let shown = [];
+    const shown = [];
+    if (kind === 'select')
+      for (const o of el.options || []) if (o.selected && o.value !== '') shown.push(o.text || o.textContent);
+    if (/^combo/.test(kind)) shown.push(JTF.dom.textOf(el));
     try {
-      shown = [JTF.fill.currentValue(field), /^combo/.test(kind) ? JTF.dom.textOf(el) : ''];
+      shown.unshift(JTF.fill.currentValue(field));
     } catch (err) {
       /* a widget that went away */
     }
-    return shown
-      .map((t) => U.cleanLabel(t || '', 300))
-      .filter((t) => /[\p{L}\p{N}]/u.test(t))
-      .reduce((rest, t) => {
-        const words = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-        return rest.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu'), ' ');
-      }, text)
+    return shown.map((t) => U.cleanLabel(t || '', 300)).filter(isAnswer);
+  }
+
+  /**
+   * What the page says of a control, without the answer it shows: `text`, by default its accessible name, which can repeat
+   * it (Workday's "Veteran Status I am a protected veteran Required"). `least`: how long an answer is that is looked for
+   * there ("5" is as likely part of what a note says).
+   */
+  const withoutAnswer = (field, text = JTF.matcher.questionText(field.desc), instead = ' ', least = 1) =>
+    answersShown(field)
+      .filter((t) => t.length >= least)
+      .reduce((rest, t) => rest.replace(answerIn(t), instead), text)
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const CHOICE = /^(select|radio|checkbox(es)?|combo(box)?)$/;
+
+  /**
+   * What a field asks (or `text`, another of its names), without an answer its name repeats: an aria-label "National
+   * Insurance number QQ123456", a dropdown's button. What its own label says is the question, whatever was typed ("civil
+   * partnership", in "Are you married or in a civil partnership?").
+   */
+  function asked(field, text = JTF.matcher.questionText(field.desc)) {
+    const { label, group } = field.desc.signals || {};
+    const own = /^combo/.test(field.kind) ? '' : ` ${U.normalize(`${label || ''} ${group || ''}`)} `;
+    return answersShown(field)
+      .filter((t) => !own.includes(` ${U.normalize(t)} `))
+      .reduce((rest, t) => rest.replace(answerIn(t), ' '), text)
       .replace(/\s+/g, ' ')
       .trim();
   }
-
-  /** A field's question: a private one's without its answer. */
-  const questionOf = (field, type) => (isPrivate(type) ? withoutAnswer(field) : JTF.matcher.questionText(field.desc));
 
   /**
    * The choices on the page that are no fields to fill, a group's as one: a step gone by, a list greyed out, a widget's
@@ -419,20 +508,27 @@
     return descs.length ? JTF.matcher.plan(descs, profile || null).results : [];
   };
 
-  /** Which elements' picked state (and, for custom dropdowns, shown text) the copy leaves out; `els`: other fields' own. */
-  function privateChoices(doc, fields, results, els = fields.flatMap((f) => f.members)) {
+  /**
+   * Which elements' picked state the copy leaves out (`state`), and for custom dropdowns their shown text too (`blank`:
+   * element -> { shown, label }, the answer and what stands for it). `privacy`: redact.privateFields() of these fields;
+   * `els`: other fields' own.
+   */
+  function privateChoices(doc, fields, privacy, g, els = fields.flatMap((f) => f.members)) {
     const state = new Set();
-    const blank = new Set();
+    const blank = new Map();
     fields.forEach((f, i) => {
-      const r = results[i];
-      if (!r || !isPrivate(r.type)) return;
+      if (!privacy[i] || !CHOICE.test(f.kind)) return;
       for (const m of f.members) state.add(m);
       if (f.kind === 'radio' || f.kind === 'checkboxes') {
         const group = commonAncestor(f.members);
         if (group && !els.some((o) => !f.members.includes(o) && group.contains(o))) state.add(group);
       } else if (f.kind !== 'checkbox') {
-        // A dropdown shows its answer: as its own text, or (select2, react-select) in an element beside it.
-        for (const box of shownAnswer(f, els)) blank.add(box);
+        // A dropdown shows its answer: as its own text, or (select2, react-select) in an element beside it. One still on
+        // its prompt has none to leave out, and "Select One" is what a bug is reproduced with.
+        const answer = { shown: answersShown(f), label: g.labelOf(f) };
+        const text = f.kind === 'combo' ? JTF.dom.textOf(f.el) : '';
+        const prompt = !answer.shown.length && /\p{L}/u.test(text) && !isAnswer(text);
+        for (const box of prompt ? [] : shownAnswer(f, els)) blank.set(box, answer);
         // An open menu marks the picked option.
         const ids = `${f.el.getAttribute('aria-controls') || ''} ${f.el.getAttribute('aria-owns') || ''}`;
         for (const id of ids.split(/\s+/).filter(Boolean)) {
@@ -472,7 +568,18 @@
   }
 
   // Validation messages can quote what was typed ("'adaexample.com' is missing an '@'").
-  const unquote = (s) => String(s || '').replace(/(["'“‘«])[^"'”’»]*(["'”’»])/g, '$1[value]$2');
+  const unquote = (s, instead = '[value]') => String(s || '').replace(/(["'“‘«])[^"'”’»]*(["'”’»])/g, `$1${instead}$2`);
+  // A number of five digits or more, however it is parted ("31/12/1990", "QQ 12 34 56 C"), with the letters around it.
+  const LONG_NUMBER =
+    /(?:(?<![\p{L}\d])\p{Lu}{1,3}\s)?[\p{L}\d]*(?:\d[\s/.-]?){4,}\d[\p{L}\d]*(?:\s\p{Lu}(?![\p{L}\d]))?/gu;
+
+  /**
+   * A page's words about a private answer, without it: for the panel, which keeps them. `complaint`: they are a message,
+   * which quotes what was typed ("The value '31/12/1990' is not valid for Date of birth."), now or before it was changed.
+   */
+  const unsaid = (field, text, complaint) =>
+    withoutAnswer(field, complaint ? unquote(text, '…') : text, '…').replace(LONG_NUMBER, '…');
+
   // prettier-ignore
   const VALIDITY = [
     'valueMissing', 'typeMismatch', 'patternMismatch', 'tooLong', 'tooShort', 'rangeUnderflow', 'rangeOverflow',
@@ -490,7 +597,7 @@
   /** The browser's own checks the control fails ("valueMissing", "typeMismatch"…). */
   const validityOf = (el) => (el.validity ? VALIDITY.filter((k) => el.validity[k]) : []);
 
-  /** What the developer needs to know about one field: never its value, only whether it has one. */
+  /** What the developer needs to know about one field: never its value, only whether it has one. `r`: what redacts. */
   function fieldInfo(field, res, r) {
     const { el, desc } = field;
     const s = desc.signals || {};
@@ -503,7 +610,7 @@
     const options = desc.options ? desc.options.map((o) => r.text(U.cleanLabel(o.text, 200))) : null;
     return {
       kind: field.kind,
-      question: r.text(U.cleanLabel(res ? questionOf(field, res.type) : withoutAnswer(field), 300)),
+      question: r.text(U.cleanLabel(asked(field), 300)),
       section: r.text(U.cleanLabel(s.section || '', 120)),
       type: (res && res.type) || null,
       index: (res && res.index) || 0,
@@ -518,41 +625,41 @@
       required: isRequired(field),
       invalid: isInvalid(field),
       validity: validityOf(el),
-      validationMessage: r.text(unquote(el.validationMessage)),
+      validationMessage: r.text(withoutAnswer(field, unquote(el.validationMessage), '[value]')),
       path: r.ident(pathOf(el)),
     };
   }
 
   /** What the copy leaves out of the page's fields, and of its other choices, hidden and greyed-out ones. */
-  function withheldBy(doc, { fields = [], results = [], others = [], otherResults = [] }) {
-    const shown = privateChoices(doc, fields, results);
-    const kept = privateChoices(
-      doc,
-      others,
-      otherResults,
-      [...fields, ...others].flatMap((f) => f.members),
-    );
-    return { state: new Set([...shown.state, ...kept.state]), blank: new Set([...shown.blank, ...kept.blank]) };
+  function withheldBy(doc, { fields = [], others = [] }, g) {
+    const shown = privateChoices(doc, fields, g.privacy.fields, g);
+    const els = [...fields, ...others].flatMap((f) => f.members);
+    const kept = privateChoices(doc, others, g.privacy.others, g, els);
+    return { state: new Set([...shown.state, ...kept.state]), blank: new Map([...shown.blank, ...kept.blank]) };
   }
 
   /**
    * The redacted copy of `doc`, as HTML from <html> to </html>, with a <meta charset>, the CSP above and a <base>
    * pointing at the page (so its style sheets load when the file is opened) at the top of its <head>.
    * opts: { profile, files: [{ which, name }] } — what to redact; fields/results from a scan (else none withheld), and
-   * others/otherResults: the choices it keeps that are no fields. `unread`: the scan failed, so no choice says what is
-   * picked.
+   * others/otherResults: the choices it keeps that are no fields; `given`: what given.read() made of them. `unread`: the
+   * scan failed, so no choice says what is picked.
    */
   function serialize(doc, opts) {
-    const r = opts.redact || JTF.redact.redactor(opts.profile, { files: opts.files });
+    const g = opts.given || JTF.given.read(doc, opts);
+    const r = { text: g.say, ident: g.redact.ident, strict: g.redact.strict };
     const href = opts.url || doc.baseURI || doc.URL || '';
     const base = /^(https?|file|ftp):/.test(href) ? r.text(cleanUrl(href)) : '';
     const ctx = {
       doc,
+      g,
       r,
       hide: false,
-      blank: false,
+      blank: null,
+      inside: false,
+      near: null,
       headDone: false,
-      withheld: withheldBy(doc, opts),
+      withheld: withheldBy(doc, opts, g),
       unread: !!opts.unread,
       headStart: '',
     };
@@ -573,7 +680,6 @@
    */
   function capture(doc, payload) {
     const { profile, files } = payload || {};
-    const r = JTF.redact.redactor(profile, { files });
     let fields = [];
     let results = [];
     let others = [];
@@ -591,13 +697,15 @@
     } catch (err) {
       scanError = String((err && err.message) || err);
     }
+    const g = JTF.given.read(doc, { fields, results, others, otherResults, profile, files });
+    const r = { text: g.say, ident: g.redact.ident };
     const view = doc.defaultView || root;
     const href = (view.location && view.location.href) || doc.URL || '';
     const out = {
       url: r.text(cleanUrl(href)),
       host: (view.location && view.location.hostname) || '',
       title: r.text(U.cleanLabel(doc.title || '', 300)),
-      html: serialize(doc, { redact: r, fields, results, others, otherResults, unread: !!scanError }),
+      html: serialize(doc, { given: g, fields, others, unread: !!scanError }),
       fields: fields.map((f, i) => fieldInfo(f, results[i], r)),
       fillTrace: trace.map((t) =>
         Object.assign({}, t, {
@@ -623,8 +731,9 @@
     unquote,
     shownAnswer,
     withoutAnswer,
+    unsaid,
+    asked,
     typesOf,
-    isPrivate,
     isRequired,
     isInvalid,
     validityOf,

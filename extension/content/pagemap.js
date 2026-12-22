@@ -57,9 +57,9 @@
   const STEP = /\b(?:step|page|stage|part)\s+(\d{1,2})\s*(?:of|\/|out of)\s*(\d{1,2})\b/i;
   const COOKIE_WORDS = /\bcookies?\b|\bconsent\b|\bgdpr\b|\btracking technolog/i;
   const BUTTONISH = /(^|[\s_-])(btn|button)([\s_-]|$)/i;
+  // Fields whose answer is picked: which one is on the map, unless it is private.
+  const CHOSEN = new Set(['select', 'radio', 'checkbox', 'checkboxes', 'combo', 'combobox']);
   const TYPED = new Set(['text', 'textarea', 'email', 'tel', 'url', 'number', 'date', 'month', 'password']);
-  // A document's name ("Ada_Lovelace_CV.pdf Successfully Uploaded!"), in any text the map gives: never on a map.
-  const FILE_NAME = /[^\s"'<>]*[\w)\]-]\.(pdf|docx?|rtf|odt|txt|pages)\b/gi;
 
   // An applicant tracking system known by its markup, whatever host serves it (a careers site on the employer's own
   // domain); lib/pagemap.js falls back to the address.
@@ -287,7 +287,7 @@
     for (let i = 0; i < kids.length && !w.stop; i++) {
       const n = kids[i];
       if (n.nodeType === 3) {
-        if (!ctx.mute) w.buf.push(n.data);
+        if (!ctx.mute) w.buf.push(w.given && w.given.text.has(n) ? w.given.text.get(n) : n.data);
       } else if (n.nodeType === 1) visit(w, n, ctx);
     }
   }
@@ -302,6 +302,7 @@
     if (++w.visited > LIMITS.elements) return halt(w, 'element limit');
     if ((w.visited & 127) === 0 && now() - w.t0 > w.ms) return halt(w, 'time limit');
     const tag = el.localName;
+    if (tag === 'br' && !ctx.mute) w.buf.push(' '); // "dyslexic<br>Marital status": two lines, not "dyslexicMarital"
     if (NEVER.has(tag) || el.hasAttribute('data-jtf-ui')) return;
     const fi = w.controls.get(el);
     if (fi != null) return place(w, fi);
@@ -331,7 +332,7 @@
     }
     if (tag === 'iframe' || tag === 'frame') return frame(w, el);
     if (!ctx.mute) {
-      if (el.getAttribute('aria-current') === 'step') w.progress.step = w.progress.step || stepOf(el);
+      if (el.getAttribute('aria-current') === 'step') w.progress.step = w.progress.step || stepOf(w, el);
       if (el.getAttribute('role') === 'progressbar') w.progress.bar = w.progress.bar || barOf(el);
       if (el.matches(ALERT)) return alert(w, el, ctx);
       if (/^h[1-6]$/.test(tag) || tag === 'legend' || el.getAttribute('role') === 'heading') {
@@ -350,7 +351,7 @@
       const role = landmarkRole(el, tag);
       if (role === 'dialog' || role === 'alertdialog') return dialog(w, el, role, ctx);
       if ((role === 'nav' || role === 'footer') && !w.anc.has(el) && collapsed(w, el, role)) return;
-      if (role) return container(w, el, ctx, role, landmarkName(el, role), null);
+      if (role) return container(w, el, ctx, role, landmarkName(w, el, role), null);
       if (!ctx.overlay && (style.position === 'fixed' || style.position === 'sticky') && cookieBanner(w, el))
         return dialog(w, el, 'cookie banner', ctx);
     }
@@ -380,7 +381,15 @@
     w.buf = [];
     if (!/[\p{L}\p{N}]/u.test(text)) return;
     const n = U.normalize(text);
-    if (!n || w.seen.has(n) || w.attached.has(n) || (n.length >= 40 && w.prefixes.has(n.slice(0, 40)))) return;
+    // (A placeholder says no more than that something was there: one for every answer that was.)
+    const placeholder = !!w.given && /^\[[^\][]+\]$/.test(text);
+    if (
+      !n ||
+      (w.seen.has(n) && !placeholder) ||
+      w.attached.has(n) ||
+      (n.length >= 40 && w.prefixes.has(n.slice(0, 40)))
+    )
+      return;
     w.seen.add(n);
     stepIn(w, text);
     if (w.texts >= LIMITS.texts) {
@@ -388,10 +397,12 @@
       return;
     }
     w.texts++;
-    const kept = text.length > LIMITS.text ? text.slice(0, LIMITS.text).trim() + '…' : text;
-    w.counts.textElided += Math.max(0, text.length - LIMITS.text);
+    // Redacted before it is cut: half a number is no number any pattern knows.
+    const said = w.plain(text);
+    const kept = said.length > LIMITS.text ? said.slice(0, LIMITS.text).trim() + '…' : said;
+    w.counts.textElided += Math.max(0, said.length - LIMITS.text);
     w.counts.textChars += kept.length;
-    top(w).push({ t: 'text', text: w.t(kept) });
+    top(w).push({ t: 'text', text: kept });
   }
 
   /** "Step 2 of 4" in the page's text. */
@@ -402,8 +413,8 @@
   }
 
   /** A step list's current step (aria-current="step"): its place in the list, and its name. */
-  function stepOf(el) {
-    const label = U.cleanLabel(dom().textOf(el), 80);
+  function stepOf(w, el) {
+    const label = U.cleanLabel(wordsOf(w, el), 80);
     const list = el.closest('ol, ul, [role="list"], [role="tablist"]');
     const items = list ? Array.from(list.children).filter((c) => c.localName !== 'script') : [];
     const i = items.findIndex((c) => c === el || c.contains(el));
@@ -435,28 +446,31 @@
       : tag === 'legend'
         ? 2
         : Math.min(6, Math.max(1, parseInt(el.getAttribute('aria-level'), 10) || 2));
-    top(w).push({ t: 'h', level, text: w.t(text) });
+    top(w).push({ t: 'h', level, text: w.plain(w.textIn(el, text)) });
   }
 
   function alert(w, el, ctx) {
-    const text = U.cleanLabel(dom().visibleText(el), 240);
-    if (text && w.alerts.length < LIMITS.alerts && !w.alerts.includes(w.t(text))) w.alerts.push(w.t(text));
+    const text = U.cleanLabel(w.textIn(el, dom().visibleText(el)), 240);
+    if (text && w.alerts.length < LIMITS.alerts && !w.alerts.includes(w.plain(text))) w.alerts.push(w.plain(text));
     walk(w, el, Object.assign({}, ctx, { mute: true }));
   }
 
+  /** The page's words in `el`, the answers among them replaced. */
+  const wordsOf = (w, el) => w.textIn(el, dom().textOf(el));
+
   /** A control's accessible name: what labels it, its own text, its image's alternative text, its title. */
-  function nameOf(el) {
+  function nameOf(w, el) {
     const by = ids(el, 'aria-labelledby')
       .map((id) => byId(el, id))
       .filter(Boolean)
-      .map((n) => dom().textOf(n))
+      .map((n) => wordsOf(w, n))
       .join(' ');
     const type = (el.getAttribute('type') || '').toLowerCase();
     const input =
       el.localName === 'input'
         ? el.value || el.getAttribute('alt') || { submit: 'Submit', reset: 'Reset' }[type] || ''
         : '';
-    let text = by || el.getAttribute('aria-label') || input || dom().textOf(el);
+    let text = by || el.getAttribute('aria-label') || input || wordsOf(w, el);
     if (!text) {
       const img = el.querySelector('img[alt], [title], svg title');
       text = img ? img.getAttribute('alt') || img.getAttribute('title') || img.textContent : '';
@@ -484,7 +498,7 @@
       w.toggles.set(el, ctx.owner);
       return true;
     }
-    const text = nameOf(el);
+    const text = nameOf(w, el);
     const intent = PM.intentOf(text, { cookie: ctx.overlay === 'cookie' });
     if (type === 'link' && intent === 'other') {
       const href = (el.getAttribute('href') || '').trim();
@@ -546,11 +560,11 @@
   }
 
   /** A landmark's name: what labels it; for a form, a dialog or a section, the heading it starts with. */
-  function landmarkName(el, role) {
+  function landmarkName(w, el, role) {
     const by = ids(el, 'aria-labelledby')
       .map((id) => byId(el, id))
       .filter(Boolean)
-      .map((n) => dom().textOf(n))
+      .map((n) => wordsOf(w, n))
       .join(' ');
     let name = by || el.getAttribute('aria-label') || '';
     if (!name && /^(form|dialog|alertdialog|section|cookie banner)$/.test(role)) {
@@ -558,7 +572,7 @@
       const h = el.querySelector(role === 'form' ? 'h1, h2' : 'h1, h2, h3, h4, legend, [role="heading"]');
       const first = el.querySelector('input:not([type="hidden"]), select, textarea, button');
       // Only a heading before the first field names it (not "Education" halfway down the form).
-      if (h && (!first || h.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING)) name = dom().textOf(h);
+      if (h && (!first || h.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING)) name = wordsOf(w, h);
     }
     return U.cleanLabel(name, 120);
   }
@@ -579,7 +593,7 @@
 
   /** A dialog, alert dialog or cookie banner: an overlay of the page, and a landmark of the outline. */
   function dialog(w, el, role, ctx) {
-    const name = landmarkName(el, role);
+    const name = landmarkName(w, el, role);
     const cookie = role === 'cookie banner' || COOKIE_WORDS.test(name || (el.textContent || '').slice(0, 600));
     const kind = cookie ? 'cookie banner' : role;
     let modal = el.getAttribute('aria-modal') === 'true';
@@ -616,12 +630,12 @@
     flush(w);
     const sample = [];
     for (const a of links) {
-      const text = U.cleanLabel(dom().textOf(a) || a.getAttribute('aria-label') || '', 40);
+      const text = U.cleanLabel(wordsOf(w, a) || a.getAttribute('aria-label') || '', 40);
       if (text && !sample.includes(w.t(text))) sample.push(w.t(text));
       if (sample.length >= 8) break;
     }
     const node = { t: 'landmark', role, links: links.length, sample };
-    const name = landmarkName(el, role);
+    const name = landmarkName(w, el, role);
     if (name) node.name = w.t(name);
     top(w).push(node);
     // Its buttons ("Cookie settings") act on the page, so they are on the map as any other's.
@@ -722,12 +736,12 @@
     const { el, desc, kind } = f;
     const s = desc.signals || {};
     const r = w.results[fi] || null;
-    const t = w.t;
+    const t = w.plain;
     const full = w.values === 'full';
-    // Equal-opportunity answers, pronouns, title, date of birth: which one is picked stays out (as in a snapshot), of
-    // what the field is called too.
-    const withheld = !full && !!(r && snap().isPrivate(r.type));
-    const without = (text) => (withheld && text ? snap().withoutAnswer(f, text) : text);
+    // Where the answer is private (diversity, health, legal, ID questions), which one is picked stays out, as in a
+    // snapshot, of what the field is called too; and what is typed stays out of what the page says about the field.
+    const withheld = !!w.privacy.fields[fi];
+    const without = (text) => (text && (withheld || (!full && !CHOSEN.has(kind))) ? snap().asked(f, text) : text);
     const question = U.cleanLabel(without(JTF.matcher.questionText(desc)), 300);
     const out = { ref: `f${fi + 1}`, kind, inputType: desc.inputType, question: t(question) };
     const error = w.errorText[fi];
@@ -750,7 +764,11 @@
     }
     add('group', s.group, 200);
     const help = JTF.matcher.helpText(desc);
-    add('help', error && help.includes(error) ? help.replace(error, '') : help, 400);
+    const note = error && help.includes(error) ? help.replace(error, '') : help;
+    // A note may say the answer back too: a counter ("29 of 500 characters: …"), "Please give details of “Yes” below."
+    const gone = (w.given && w.given.labelOf(f)) || '[value]';
+    const holds = withheld || (!full && !CHOSEN.has(kind));
+    add('help', holds ? snap().withoutAnswer(f, note, gone, withheld ? 1 : 4) : note, 400);
 
     let hasValue = null;
     try {
@@ -765,8 +783,8 @@
       out.optionCount = options.length;
       out.options = options.slice(0, LIMITS.options).map((o, i) => {
         const text = U.cleanLabel(o.text, 200);
-        const opt = { text: t(text) };
-        if (o.value && o.value !== o.text) opt.value = t(String(o.value).slice(0, 200));
+        const opt = { text: w.plain(text) };
+        if (o.value && o.value !== o.text) opt.value = w.plain(String(o.value).slice(0, 200));
         if (o.disabled) opt.disabled = true;
         if (o.group) opt.group = t(o.group);
         if (isPlaceholder(text)) opt.placeholder = true;
@@ -795,7 +813,7 @@
     out.invalid = snap().isInvalid(f) || !!error;
     const validity = snap().validityOf(el);
     if (validity.length) out.validity = validity;
-    const quote = (text) => t(full ? text : snap().unquote(text));
+    const quote = (text) => t(full ? text : snap().withoutAnswer(f, snap().unquote(text), gone));
     if (el.validationMessage && (out.invalid || validity.some((k) => k !== 'valueMissing')))
       out.validationMessage = quote(el.validationMessage);
     if (error) out.error = quote(error);
@@ -862,19 +880,19 @@
     for (const key of ['why', 'how']) if (x[key]) out[key] = x[key];
     if (x.desc) {
       const asked = calledOf(x.desc, JTF.matcher.questionText(x.desc));
-      const text = w.t(U.cleanLabel(w.withheld.has(x) ? snap().withoutAnswer(x, asked) : asked, 200));
+      const text = w.plain(U.cleanLabel(w.withheld.has(x) ? snap().asked(x, asked) : asked, 200));
       if (text) out.question = text;
       else if (x.el.name || x.el.id) out.name = w.t(w.ident((x.el.name || x.el.id).slice(0, 80)));
       const options = x.kind === 'checkbox' && x.members.length < 2 ? [] : x.desc.options || [];
       if (options.length) {
         out.optionCount = options.length;
-        out.options = options.slice(0, 60).map((o) => ({ text: w.t(U.cleanLabel(o.text, 120)) }));
+        out.options = options.slice(0, 60).map((o) => ({ text: w.plain(U.cleanLabel(o.text, 120)) }));
       }
       out.required = snap().isRequired({ el: x.el, kind: x.kind, members: x.members, desc: x.desc });
     }
     if (x.by) {
       const fi = x.by.field ? w.fields.indexOf(x.by.field) : -1;
-      out.by = fi >= 0 ? { ref: `f${fi + 1}` } : { text: w.t(U.cleanLabel(nameOf(x.by.el), 80)) };
+      out.by = fi >= 0 ? { ref: `f${fi + 1}` } : { text: w.t(U.cleanLabel(nameOf(w, x.by.el), 80)) };
       if (fi >= 0 && x.by.answer) out.by.answer = w.t(U.cleanLabel(x.by.answer, 80));
       else if (fi < 0 && w.byEl.get(x.by.el)) out.by.ref = w.byEl.get(x.by.el);
     }
@@ -916,14 +934,14 @@
 
   /**
    * The map of this frame. opts: { profile, settings, docs ({ resume: true }…), jobLocation, values ('state' by
-   * default: what is picked, never what is typed; 'redacted': also every text through the snapshot's redactor;
+   * default: what is picked, never what is typed; 'redacted': also every text through the snapshot's redactor, and
+   * without the answers the page shows back (content/given.js);
    * 'full': typed values too, for developers), files (the documents' names, for the redactor), timeLimit }.
    */
   function capture(doc, opts) {
     const o = opts || {};
     const values = VALUE_MODES.has(o.values) ? o.values : 'state';
     const win = doc.defaultView || root;
-    const r = values === 'redacted' ? JTF.redact.redactor(o.profile, { files: o.files }) : null;
     const href = (win.location && win.location.href) || doc.URL || '';
     const host = (win.location && win.location.hostname) || '';
     const platform = platformIn(doc);
@@ -948,15 +966,23 @@
           : 'general');
     // An answer only the person may give (which gender is picked) stays out of a control that is no field too.
     const asking = others.filter((x) => x.desc);
-    const types = values === 'full' ? [] : snap().typesOf(asking, o.profile);
+    const scan = { fields, results: planned.results, others: asking, otherResults: snap().typesOf(asking, o.profile) };
+    const given = values === 'redacted' ? JTF.given.read(doc, { ...scan, profile: o.profile, files: o.files }) : null;
+    const privacy = values === 'full' ? { fields: [], others: [] } : given ? given.privacy : JTF.given.privacyOf(scan);
     const w = {
       doc,
       win,
       values,
-      withheld: new Set(asking.filter((x, i) => types[i] && snap().isPrivate(types[i].type))),
+      given,
+      privacy,
+      withheld: new Set(asking.filter((x, i) => privacy.others[i])),
       formKind,
-      t: (s) => (s ? (r ? r.text(s) : s).replace(FILE_NAME, '[file]') : ''),
-      ident: r ? (s) => r.ident(s) : (s) => s,
+      // Any text the map gives: never with a document's name in it ("Ada_Lovelace_CV.pdf Successfully Uploaded!").
+      t: (s) => (s ? (given ? given.shows(s) : JTF.redact.noFiles(s)) : ''),
+      // …for words already read with their question: a line of the page (given.text), an option.
+      plain: (s) => (s ? (given ? given.say(s) : JTF.redact.noFiles(s)) : ''),
+      textIn: given ? given.textIn : (el, text) => text,
+      ident: given ? (s) => given.redact.ident(s) : (s) => s,
       t0: now(),
       ms: o.timeLimit > 0 ? o.timeLimit : LIMITS.ms,
       fields,
@@ -1043,7 +1069,7 @@
     const out = {
       url: w.t(snap().cleanUrl(href)),
       host: w.t((win.location && win.location.hostname) || ''),
-      title: w.t(U.cleanLabel(doc.title || '', 300)),
+      title: w.plain(U.cleanLabel(doc.title || '', 300)),
       lang: (doc.documentElement && doc.documentElement.getAttribute('lang')) || '',
       isTop: isTop(),
       nth: nthFrame(dom().frameAround(doc.documentElement)),

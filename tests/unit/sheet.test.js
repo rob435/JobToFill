@@ -8,6 +8,7 @@ const { load, desc, opts } = require('./helpers');
 const JTF = load();
 const { fields, matcher, decide, accounts } = JTF;
 globalThis.JTF.answers = require('../../extension/lib/answers.js');
+require('../../extension/content/snapshot.js');
 const { create } = require('../../extension/content/sheet.js');
 const sheets = require('../../extension/lib/sheets.js');
 
@@ -104,7 +105,7 @@ function form(boxes, more = {}) {
     mine: (f) => page.by.get(f.el) || '',
     why: (f, r, def, has) => (has ? '' : r && r.type ? 'missing' : 'unknown'),
     files: (f) => f.el.files || [],
-    secret: (f, q) => (/one-time code/i.test(q) ? 'secret' : /criminal/i.test(q) ? 'private' : ''),
+    secret: (f) => !!f.el.never,
     captcha: (el) => !!el.captcha,
     outcome: (el) => page.outcomes.get(el) || '',
     watcher: () => ({ isDirty: () => page.dirty, reset: () => (page.dirty = false), disconnect: () => {} }),
@@ -206,8 +207,7 @@ test('a password, a card, an ID and your answers to sensitive questions never le
   const frame = read();
   const kept = frame.rows.map(sheets.clean);
   for (const secret of SECRETS) {
-    // An ID number is told by the kind of question it is, which lib/sheets.js knows: it goes no further than there.
-    if (secret !== 'QQ123456C') assert.ok(!JSON.stringify(frame).includes(secret), secret);
+    assert.ok(!JSON.stringify(frame).includes(secret), secret);
     assert.ok(!JSON.stringify(kept).includes(secret), secret);
   }
   assert.deepEqual(
@@ -222,6 +222,28 @@ test('a password, a card, an ID and your answers to sensitive questions never le
       ['One-time code', 'filled', 'secret'],
     ],
   );
+});
+
+test('what the page says of a private answer is given without it, of any other word for word', () => {
+  const { read } = form([
+    box({ label: 'National Insurance number', describedby: 'You gave QQ123456, which is too short.' }, 'QQ123456', {
+      said: 'Error: QQ 12 34 56 is not a valid National Insurance number.',
+    }),
+    box('Date of birth', '1/2/1990', { said: 'The value ‘31/12/1990’ is not valid for Date of birth.' }),
+    box('Notice period in weeks', '97', { said: '“97” is too long.' }),
+  ]);
+  const { rows } = read();
+  assert.deepEqual(
+    rows.map((r) => [r.said, r.help]),
+    [
+      ['Error: … is not a valid National Insurance number.', 'You gave …, which is too short.'],
+      ['The value ‘…’ is not valid for Date of birth.', ''],
+      ['“97” is too long.', ''],
+    ],
+  );
+  // A row no page took it out of: the complaint isn't kept at all.
+  const kept = sheets.clean({ question: 'Passport number', value: 'X1234567', said: 'X1234567 is taken' });
+  assert.deepEqual([kept.hidden, kept.value, kept.said], ['private', '', '']);
 });
 
 test('a captcha’s box is never a row, and a long form says there is more', () => {

@@ -461,6 +461,37 @@ test('no password, and no answer to a diversity question, is in the panel or in 
   await p.close();
 });
 
+test('what a page says of a private answer is kept without it: its complaint, its help, the button’s name', async () => {
+  const page = await h.open('turned-down.html');
+  const tab = await h.tabId(page);
+  const sheet = await h.bg((id) => globalThis.JTFBackground.handlers['jtf:sheet']({ tabId: id, asked: true }), tab);
+  const kept = await h.bg((id) => chrome.storage.session.get(`sheet:${id}`), tab);
+  assert.deepEqual(
+    sheet.rows.filter((r) => r.hidden).map((r) => [r.question, r.said, r.help]),
+    [
+      [
+        'Date of birth',
+        "The value '…' is not valid for Date of birth.",
+        "The value '…' is not valid for Date of birth.",
+      ],
+      [
+        'National Insurance number',
+        '… is not a valid National Insurance number.',
+        '… is not a valid National Insurance number.',
+      ],
+      ['Do you have any unspent convictions?', 'marked invalid', 'Please give details of “…” below.'],
+      ['Do you have a medical condition we should know about?', '', ''],
+      ['Veteran status Required', '', ''],
+    ],
+  );
+  for (const text of [JSON.stringify(sheet), JSON.stringify(kept)])
+    for (const secret of ['31/12/1990', 'QQ123456', 'protected veteran', '“Yes”'])
+      assert.ok(!text.includes(secret), secret);
+  // Any other complaint is the page's, word for word.
+  assert.match(sheet.rows.find((r) => r.question === 'Notice period in weeks').help, /^97 is too long/);
+  await page.close();
+});
+
 test('a panel that follows the tab you are on reads none until you ask, and keeps to what it can work on', async () => {
   const page = await h.open('beside.html?asked');
   const tab = await h.tabId(page);

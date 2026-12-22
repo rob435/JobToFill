@@ -7,8 +7,12 @@ const { load, desc } = require('./helpers');
 
 const JTF = load();
 require('../../extension/lib/redact.js');
+require('../../extension/lib/answers.js');
+require('../../extension/content/dom.js');
+require('../../extension/content/given.js');
 require('../../extension/content/snapshot.js');
 const { redactor } = JTF.redact;
+globalThis.CSS = globalThis.CSS || { escape: (s) => String(s) };
 
 const PROFILE = {
   personal: { firstName: 'Ada', lastName: 'Lovelace', preferredName: '', dob: '1990-12-10' },
@@ -466,4 +470,39 @@ test('the fill trace notes each step of a fill, capped, never a value', () => {
   // Capped: the newest entries stay.
   for (let i = 0; i < 320; i++) JTF.snapshot.note(field, { step: 'fill', status: 'filled' });
   assert.equal(JTF.snapshot.trace.length, 300);
+});
+
+test('a private dropdown still on its prompt keeps it: there is no answer to leave out', () => {
+  const html = (shown) =>
+    `<html><body><div><label id="l">Veteran status</label><button id="v" aria-haspopup="listbox" aria-label="Veteran status ${shown} Required">${shown}</button></div></body></html>`;
+  const copy = (shown) => {
+    const { document } = parseHTML(html(shown));
+    const el = document.getElementById('v');
+    const field = { el, kind: 'combo', members: [el], desc: desc('Veteran status', { kind: 'combo' }) };
+    const out = JTF.snapshot.serialize(document, { profile: {}, fields: [field], results: [{ type: 'eeo.veteran' }] });
+    const b = parseHTML(`<!doctype html>${out}`).document.getElementById('v');
+    return [b.textContent, b.getAttribute('aria-label')];
+  };
+  assert.deepEqual(copy('Select One'), ['Select One', 'Veteran status Select One Required']);
+  assert.deepEqual(copy('I am a protected veteran'), ['', 'Veteran status [private answer] Required']);
+});
+
+test('what a web component, a date box or a page’s own state holds of you is left out of its attributes', () => {
+  const { document } = parseHTML(
+    `<html><body><sl-input id="a" value="Quaker"></sl-input><sl-option id="b" value="uk">UK</sl-option>
+     <input id="c" role="spinbutton" aria-valuenow="12" aria-valuetext="December" aria-valuemax="12">
+     <div id="d" data-c='{"nino":"QQ123456C"}' data-props="%7B%22a%22%3A1%7D" data-options="[1, 2]" data-session="eyJhbGciOiJI.eyJzdWIiOiJR.c2ln" data-id="question-0000-1111-2222-3333"></div></body></html>`,
+  );
+  const html = JTF.snapshot.serialize(document, { profile: {} });
+  const doc = parseHTML(`<!doctype html>${html}`).document;
+  const names = (id) => [...doc.getElementById(id).attributes].map((a) => `${a.name}=${a.value}`).sort();
+  assert.deepEqual(names('a'), ['data-jtf-had-value=', 'id=a']);
+  assert.deepEqual(names('b'), ['id=b', 'value=uk']);
+  assert.deepEqual(names('c'), ['aria-valuemax=12', 'id=c', 'role=spinbutton']);
+  assert.deepEqual(names('d'), [
+    'data-id=question-0000-1111-2222-3333',
+    'data-options=[1, 2]',
+    'data-session=[id]',
+    'id=d',
+  ]);
 });

@@ -1,11 +1,14 @@
 /*
  * JobToFill — takes a person's details out of text, for the page snapshots a bug report carries
  * (content/snapshot.js, and the background's last pass over the saved file). Built from the profile: names,
- * email, phone, address, postcode, date of birth, links, document file names, employers and longer written
+ * email, phone, address, postcode, date of birth, ID numbers, links, document file names, employers and longer written
  * answers, each replaced by a placeholder ("[first name]", "[email]"). Matching ignores case, accents, spacing
  * and the punctuation pages put into phone numbers ("+1 (415) 555-0100"); when in doubt it redacts, so a first
  * name that is also a word ("Will") goes wherever the word is. City, country, school and degree names stay: they
  * are the option lists a form is made of.
+ *
+ * It also says which answers are private (privateAs()), the one rule for a snapshot, a page map and the panel beside
+ * the page: by what the rules know a question as, and for one they don't know, by the kinds the AI is never sent.
  */
 (function (root) {
   'use strict';
@@ -39,6 +42,69 @@
       .trim();
   const escapeChar = (c) => (/[.*+?^${}()|[\]\\/]/.test(c) ? '\\' + c : c);
   const exact = (s) => Array.from(String(s), escapeChar).join('');
+
+  /* ---------------------------------------------------- which answers are private */
+
+  // Answers that say who you are, how your health is or what the law holds of you, by the rules' own types.
+  const PRIVATE_TYPE =
+    /^(eeo\.|pronouns$|name\.prefix$|dob$|age$|job\.adjustments$|compliance\.(?!previously|declarations)|referee$)/;
+  // The same by its words, for a question no rule knows (answers.category()).
+  const PRIVATE_KIND = new Set(['identity', 'eeo', 'legal', 'health']);
+  // What no kind of question covers yet: a code that opens something, and numbers known by their initials (a tax number,
+  // a National Insurance number), or the date on the card or passport asked for above.
+  const CODE =
+    /\b(pin( (code|number))?|otp|one time (pass)?(code|word)|verification code|2 ?fa|mfa|csc|swift (code|bic)|(access|security|secret) (token|question|answer|word))\b/;
+  const NUMBER = /^((ni|tin|ein)( (number|no))?|nino|(expiry|expiration)( date)?)$/;
+  // A box for more on the answer before it: "If yes, please specify", "Please give details", "Please tell us more about
+  // it", never a question of its own ("Describe a project you led").
+  const FOLLOW_UP = new RegExp(
+    [
+      '^(if|where) (yes|so|applicable|relevant|you (have )?(answered|selected|said|ticked|chose|chosen))\\b',
+      '^(please )?(specify|describe|explain|elaborate|expand|tell us more)( (briefly|below|here|further|why|about (it|this|that)|(it|this|that|in the (box|space)( (below|provided))?)))*$',
+      '^(please )?(give|provide|add|share|enter) (us )?((further|more|any|the|full|brief|additional|some) )*(details?|information)\\b',
+      '^((further|more|additional) )?(details?|information)$',
+    ].join('|'),
+  );
+
+  /**
+   * Is the answer to a question private: 'secret' (a password, a card or bank detail, a code: never shown at all),
+   * 'private' (shown and kept only as answered), or ''. The one rule for the panel, a snapshot and a page map. `ask`:
+   * { type (the rules'), question, help, section, kind, options (their texts) }; `before`: what this says of the question
+   * it follows, which a box for more on that answer shares ("Do you have a disability?", then "If yes, please specify").
+   */
+  function privateAs(ask, before = '') {
+    const { type = '', question = '', help = '', section = '', kind = '', options = [] } = ask;
+    const def = JTF.fields.DEFS[type];
+    const sort = JTF.answers.category({ question, help, section, kind, options, guess: type ? { type } : null });
+    const said = JTF.util.normalize(question);
+    if ((def && def.secret) || sort === 'secret' || CODE.test(said)) return 'secret';
+    if (PRIVATE_TYPE.test(type || '') || PRIVATE_KIND.has(sort) || NUMBER.test(said)) return 'private';
+    return FOLLOW_UP.test(said) ? before : '';
+  }
+
+  /**
+   * privateAs() for every field of a scan, in its order: their descriptors, and what the rules take each for. One that is
+   * more on an answer goes by the field that asked for it.
+   */
+  function privateFields(descs, results) {
+    const out = [];
+    descs.forEach((desc, i) => {
+      const s = desc.signals || {};
+      const r = results[i];
+      const ask = {
+        type: (r && r.type) || '',
+        question: JTF.matcher.questionText(desc),
+        help: [s.describedby, s.preamble].filter(Boolean).join(' '),
+        section: s.section || '',
+        kind: desc.kind,
+        options: (desc.options || []).slice(0, 24).map((o) => o.text),
+      };
+      out.push(privateAs(ask, out[JTF.decide.conditionOn(r, i)]));
+    });
+    return out;
+  }
+
+  /* ------------------------------------------------------------------- patterns */
 
   /**
    * A pattern for `s` that also matches it as pages write it: any case (the regex flag), any run of spaces, curly
@@ -157,12 +223,37 @@
     return [...out].sort((a, b) => b.length - a.length).slice(0, MAX_SENTENCES);
   }
 
+  /** An ID number however it is spaced ("QQ 12 34 56 C", "QQ123456C"); null for what isn't shaped like one. */
+  function idPattern(value) {
+    const bare = String(value || '').replace(/[\s-]+/g, '');
+    if (!/^[a-z\d]{6,20}$/i.test(bare) || (bare.match(/\d/g) || []).length < 4) return null;
+    return [...bare].join('[\\s-]?');
+  }
+
+  /** The numbers among the saved answers that say who you are: what an ID question was answered with. */
+  const savedIds = (profile) =>
+    (profile.customAnswers || [])
+      .filter((a) => a && JTF.answers && JTF.answers.category({ question: a.question }) === 'identity')
+      .map((a) => idPattern(a.answer))
+      .filter(Boolean);
+
+  /** An answer typed or shown on the page, however it says it back: as it is, and as a date, a phone or an ID number. */
+  const givenPatterns = (text) =>
+    [
+      literal(text),
+      datePattern(text),
+      (text.match(/\d/g) || []).length >= 8 && !/\p{L}/u.test(text) ? phonePattern(text) : null,
+      idPattern(text),
+    ].filter(Boolean);
+
   const escapeHtml = (s) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
   /**
    * The redactor for one person. `extra`: { files: [{ which, name }] (the documents a fill uploads), usernames,
-   * secrets (passwords: matched exactly, also as HTML writes them) }. Returns:
+   * secrets (passwords: matched exactly, also as HTML writes them), given: [{ text, label }] (answers the page holds or
+   * shows, and what each becomes), keep (what the page's own questions and options say: no answer is taken out of those,
+   * as the one option missing from a list would be the one picked) }. Returns:
    *   text(s)    page text and attribute values
    *   ident(s)   class names, ids and CSS: names only as whole tokens, placeholders without spaces
    *   strict(s)  serialized HTML: only the details that can't be mistaken for markup (no names: "Mark" is a tag)
@@ -179,6 +270,12 @@
     // { source, label, word (needs EDGES), strict (also in serialized HTML), long (written answers), own (see page) }
     const terms = [];
     const add = (source, label, flags) => source && terms.push(Object.assign({ source, label }, flags));
+    const kept = more.keep ? ` ${JTF.util.normalize([].concat(more.keep).join(' | '))} ` : '';
+    const onPage = (s) => kept.includes(` ${JTF.util.normalize(s)} `);
+    /** Written answers, sentence by sentence: not one the page itself says, as one of a list's options. */
+    const written = (list) => {
+      for (const s of list) if (!kept || !onPage(s)) add(literal(s), '[your text]', { long: true });
+    };
 
     const delivery = clean(address.deliveryInstructions);
     if (delivery.length >= MIN_SENTENCE) {
@@ -188,22 +285,22 @@
       add(literal(delivery), '[delivery instructions]', { word: true, strict: true });
     }
 
-    for (const s of sentences([
-      p.summary,
-      p.coverLetter,
-      ...(p.experience || []).map((e) => e && e.description),
-      ...(p.customAnswers || []).map((a) => a && a.answer),
-      p.compliance && p.compliance.relativesDetails,
-      p.compliance && p.compliance.governmentDetails,
-      p.job && p.job.adjustments,
-      p.job && p.job.experienceNotes,
-      p.job && p.job.achievements,
-      p.job && p.job.otherOffers,
-    ]))
-      add(literal(s), '[your text]', { long: true });
+    written(
+      sentences([
+        p.summary,
+        p.coverLetter,
+        ...(p.experience || []).map((e) => e && e.description),
+        ...(p.customAnswers || []).map((a) => a && a.answer),
+        p.compliance && p.compliance.relativesDetails,
+        p.compliance && p.compliance.governmentDetails,
+        p.job && p.job.adjustments,
+        p.job && p.job.experienceNotes,
+        p.job && p.job.achievements,
+        p.job && p.job.otherOffers,
+      ]),
+    );
     // Your story's sentences on top (a page that shows back an answer written from it), never in place of those above.
-    for (const s of sentences(Object.values(p.story || {})).slice(0, 100))
-      add(literal(s), '[your text]', { long: true });
+    written(sentences(Object.values(p.story || {})).slice(0, 100));
 
     // Your email and your university's.
     for (const email of [clean(contact.email), clean(contact.schoolEmail), clean(contact.alternateEmail)]) {
@@ -304,6 +401,10 @@
     ];
     for (const [value, label] of names) for (const part of nameParts(value)) add(literal(part), label, { word: true });
     for (const [handle, label] of handles) add(literal(handle), label, { word: true });
+    for (const id of savedIds(p)) add(id, '[ID number]', { word: true, strict: true });
+    for (const { text, label } of more.given || [])
+      if (!onPage(text))
+        for (const source of givenPatterns(clean(text))) add(source, label, { word: true, long: true });
 
     return {
       text: build(terms, 'text'),
@@ -343,6 +444,31 @@
     };
   }
 
-  JTF.redact = { redactor, literal };
+  /* ------------------------------------------------------------ addresses in text */
+
+  // (Every length has a bound: an attribute can hold a hundred thousand characters without a space.)
+  const ANY_EMAIL = /[\p{L}\p{N}._%+-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,64}(?:\.[\p{L}\p{N}-]{1,64})+/giu;
+  // A web address with a query ("https://…/continue?email=…&token=…"), or a path with one ("/continue?token=…").
+  const QUERY = /((?:https?:\/\/|\/)[^\s"'<>?#]{0,300})\?[^\s"'<>]+/gi;
+
+  /** Text without anyone's email address, or what an address in it carries after its path (a magic link's token). */
+  const noAddresses = (s) =>
+    [
+      ['?', QUERY, '$1?[query]'],
+      ['@', ANY_EMAIL, '[email]'],
+      ['%40', ANY_EMAIL, '[email]'],
+    ].reduce((out, [has, re, to]) => (out.includes(has) ? out.replace(re, to) : out), s);
+
+  // A document's name ("Ada_Lovelace_CV.pdf Successfully Uploaded!"): with its spaces where it is all a line says, or
+  // all after a colon.
+  const FILE = '\\.(?:pdf|docx?|rtf|odt|txt|pages)\\b';
+  const A_FILE = new RegExp(FILE, 'i');
+  const FILE_LINE = new RegExp(`(^\\s*|:\\s+)[^"'<>:?\\[\\]]{1,100}[\\w)-]${FILE}(?=\\s*$)`, 'i');
+  const FILE_NAME = new RegExp(`[^\\s"'<>]{0,200}[\\w)\\]-]${FILE}`, 'gi');
+
+  /** Text without the names of the documents in it. */
+  const noFiles = (s) => (A_FILE.test(s) ? s.replace(FILE_LINE, '$1[file]').replace(FILE_NAME, '[file]') : s);
+
+  JTF.redact = { redactor, literal, privateAs, privateFields, noAddresses, noFiles };
   if (typeof module === 'object' && module.exports) module.exports = JTF.redact;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

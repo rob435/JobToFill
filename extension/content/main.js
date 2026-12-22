@@ -4133,12 +4133,7 @@
     mine: putInBy,
     why: whyEmpty,
     files: shownFiles,
-    secret: (field, question) =>
-      field.kind !== 'file' && isSensitiveControl(field.el)
-        ? 'secret'
-        : LEARN_SENSITIVE_CUSTOM_Q.test(question) || (field.kind !== 'textarea' && LEARN_SENSITIVE_Q.test(question))
-          ? 'private'
-          : '',
+    secret: (field) => field.kind !== 'file' && isSensitiveControl(field.el),
     captcha: (el) => JTF.flow.inCaptcha(el),
     outcome: (el) => (state.outcomes.has(el) ? state.outcomes.get(el).state : ''),
     watcher: () => createStructuralWatcher([]),

@@ -19,9 +19,6 @@
   const QUICK = 60; // ms: a frame read faster than this is read again at a press, so nothing drawn since is missed
   const SHARE = 20; // a page that never stops drawing (a clock, a carousel) is scanned a twentieth of the time at most
 
-  // Never shown, only that they are answered: a glance at your screen shouldn't give them away.
-  const PRIVATE =
-    /^(eeo\.|pronouns$|name\.prefix$|dob$|age$|job\.adjustments$|compliance\.(?!previously|declarations)|referee$)/;
   const NAMED = /^(edu\.(school|degree|field)|(address|billing)\.(country|state))$/;
   // The words of one box of a date asked in several ("MM", "Year"): what the date is comes from the rules.
   const PART = /^(mm|dd|yy|yyyy|month|day|year)$/;
@@ -41,16 +38,16 @@
    * context, payload)`, the profile's value for a field or null; `label(field, r)`; `said(field)` the page's complaint;
    * `mine(field)` 'you' | 'ai' | 'rules' | '' who put in what it holds; `why(field, r, def, has)` why an empty one was
    * left (`has`: your profile or documents have an answer for it);
-   * `files(field)` the names an upload shows; `secret(field, question)` 'secret' | 'private' | ''; `captcha(el)`;
+   * `files(field)` the names an upload shows; `secret(field)` is its box one never to be read (a password's); `captcha(el)`;
    * `outcome(el)`; `watcher()` a structural watcher; `write(field, v)` puts an answer in and makes it yours;
    * `yours()` the page is scrolled for the person; `send(message)`.
    */
   function create(page) {
     const ids = new WeakMap(); // element -> its row's id, the same for as long as the page keeps the element
-    const rows = new Map(); // id -> { field, r }, of the last read
+    const rows = new Map(); // id -> { field, r, privacy }, of the last read
     let made = 0;
     let reads = 0; // times this frame was scanned for a sheet (a test holds it to what changed)
-    let last = null; // { fields, results, context, payload, frame, took, at }
+    let last = null; // { fields, results, privacy, context, payload, frame, took, at }
     let paid = null; // the last fill's payload: what a press before any panel is opened is read with
     let watch = null;
     let told = { as: '', why: '' }; // what the last leaving() said, so one press isn't told twice
@@ -82,13 +79,11 @@
       return { agrees: same || named || (v.number != null && Number(shown) === v.number), could: '' };
     }
 
-    /** Is what a field holds never given: 'secret' (a password, a card, a code), 'private' (a kind of question), or ''. */
-    function hides(field, r, question) {
-      const type = (r && r.type) || '';
-      const def = type ? JTF.fields.DEFS[type] : null;
-      if (field.kind === 'password' || (def && def.secret)) return 'secret';
-      return PRIVATE.test(type) ? 'private' : page.secret(field, question);
-    }
+    /**
+     * Is what a field holds never given: 'secret' (a password, a card, a code), 'private' (a kind of question: a glance at
+     * your screen shouldn't give it away), or ''. `privacy`: what redact.privateFields() made of its question.
+     */
+    const hides = (field, privacy) => (field.kind === 'password' || page.secret(field) ? 'secret' : privacy);
 
     /** What a field asks, as a person reads it: without its star or its upload's button, one box of a date by the date. */
     function asked(field, r) {
@@ -108,21 +103,24 @@
     }
 
     /** One field as a row. `light`: at a press, where only what it holds is read. */
-    function row(field, r, { context, payload }, light) {
+    function row(field, i, { results, privacy, context, payload }, light) {
+      const r = results[i];
       const { el, kind, desc } = field;
       const s = desc.signals || {};
       const type = (r && r.type) || '';
       const def = type ? JTF.fields.DEFS[type] : null;
       const { question, starred } = asked(field, r);
-      const hidden = hides(field, r, question);
+      const hidden = hides(field, privacy[i]);
+      // What the page says about a private answer often says it too: "QQ123456 is not a valid National Insurance number."
+      const without = (text, complaint) => (hidden && text ? JTF.snapshot.unsaid(field, text, complaint) : text);
       const files = kind === 'file' ? page.files(field) : [];
       const full = kind === 'file' ? files.length > 0 : JTF.fill.hasValue(field);
       const value = full && !hidden && kind !== 'file' ? String(JTF.fill.currentValue(field)).slice(0, VALUE) : '';
       const out = {
         id: idOf(el),
-        question: question || page.label(field, r),
-        help: U.cleanLabel([s.describedby, s.preamble].filter(Boolean).join(' '), 900),
-        placeholder: U.cleanLabel(desc.placeholderRaw || '', 120),
+        question: (hidden ? JTF.snapshot.asked(field, question) : question) || page.label(field, r),
+        help: U.cleanLabel(without([s.describedby, s.preamble].filter(Boolean).join(' ')), 900),
+        placeholder: U.cleanLabel(without(desc.placeholderRaw || ''), 120),
         section: U.cleanLabel([s.section, r && r.language].filter(Boolean).join(': '), 120),
         kind,
         type,
@@ -134,7 +132,7 @@
         hidden,
         by: full ? page.mine(field) || 'page' : '',
         files,
-        said: page.said(field) || '',
+        said: without(page.said(field) || '', true),
         why: '',
         outcome: page.outcome(el) || '',
         // A few of its choices, for what kind of question it is ("White / Black / Asian" under "Please select"): the
@@ -163,7 +161,7 @@
     const shown = (field) => field.el.isConnected && !page.captcha(field.el);
     /** The rows of the last read's fields, as they are now. */
     const rowsOf = (light) =>
-      last.fields.flatMap((f, i) => (shown(f) ? [row(f, last.results[i], last, light)] : [])).slice(0, MAX_ROWS);
+      last.fields.flatMap((f, i) => (shown(f) ? [row(f, i, last, light)] : [])).slice(0, MAX_ROWS);
 
     /** Was the last scan too short a while ago for how long it took? (What the page drew since waits for the next.) */
     const tooSoon = () => performance.now() - last.at < last.took * SHARE;
@@ -174,7 +172,11 @@
       const from = performance.now();
       const { fields, results, context } = page.scan(payload);
       context.jobLocation = page.place(payload);
-      last = { fields, results, context, payload: payload || {} };
+      const privacy = JTF.redact.privateFields(
+        fields.map((f) => f.desc),
+        results,
+      );
+      last = { fields, results, privacy, context, payload: payload || {} };
       const st = page.step({ fields, results, context }, payload || {});
       const p = st.progress;
       last.frame = {
@@ -185,7 +187,7 @@
         next: st.next || '',
       };
       rows.clear();
-      fields.forEach((field, i) => rows.set(idOf(field.el), { field, r: results[i] }));
+      fields.forEach((field, i) => rows.set(idOf(field.el), { field, r: results[i], privacy: privacy[i] }));
       last.at = performance.now();
       last.took = last.at - from;
     }
@@ -254,8 +256,7 @@
       if (!hit || !hit.field.el.isConnected) return { ok: false, reason: 'gone' };
       if (page.busy()) return { ok: false, reason: 'busy' };
       const { field, r } = hit;
-      if (field.kind === 'file' || hides(field, r, JTF.matcher.questionText(field.desc)))
-        return { ok: false, reason: 'refused' };
+      if (field.kind === 'file' || hides(field, hit.privacy)) return { ok: false, reason: 'refused' };
       const now = JTF.fill.hasValue(field) ? JTF.fill.currentValue(field) : '';
       if (now.slice(0, VALUE) !== was) return { ok: false, reason: 'changed', value: now };
       const v = rules
