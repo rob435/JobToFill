@@ -30,12 +30,6 @@
   // am eligible to work at AWE".
   const YOUR_PROMISE =
     /\bi (will|shall|won t) (not )?(be (enrolled|registered) (in|on)|take|attend) (any )?(academic )?(courses?|classes)\b|\b(my|your) (top |first )?(preference|choice)\b|\bwill (only |not )(be )?consider(ed)? (you )?for (one|other|another|any other)\b|\bi (am|m) (legally )?eligible to work\b|\bi (am|m) (currently )?(available to work|located|based)\b|\bi (d|would|will) relocate\b|\bi (already )?have a (university|bachelor\w*|master\w*) degree\b|\bmeet (this|these|the following|all) (\w+ )?(criteria|requirements?)\b|\bpersonally (reviewed|wrote|completed)\b/;
-  // Consent to using what the law sets apart ("I consent to the processing of my health data"): yours to give, unless it is
-  // part of what a form insists on to consider the application at all ("…my personal data, including special category
-  // data, for recruitment purposes").
-  const SPECIAL_DATA =
-    /\b(health|medical|biometric|genetic|religio\w*|special categor\w*|sensitive (personal )?(data|information)|racial|ethnic\w*|disabilit\w*|sexual|trade union|political opinions?|criminal (records?|convictions?|offen[cs]es?))\b/;
-  const TO_APPLY = /\b(applications?|recruit\w*|hiring|selection|candidacy|employment)\b/;
   // Never for the AI: what only the profile knows or the person decides (contact details, diversity answers,
   // declarations), secrets, uploads, and a cover letter (the letter writer does those).
   // Sanctions declarations and interview slots too: left for you when your profile can't tell.
@@ -267,8 +261,7 @@
       const options = (desc.options || []).filter((o) => !o.disabled);
       if (YOUR_PROMISE.test(ctx.question) || options.some((o) => YOUR_PROMISE.test(U.normalize(o.text))))
         return { action: 'leave' };
-      if (SPECIAL_DATA.test(ctx.question) && !(desc.required && TO_APPLY.test(ctx.question)))
-        return { action: 'leave' };
+      if (JTF.sensitive.setApart(ctx.question, desc.required)) return { action: 'leave' };
       // In a mixed checklist picks() ticks only affirmative acknowledgements. Never let a fallback Yes
       // choose an opt-in, or turn a standalone "I do not agree" into a positive answer.
       if (

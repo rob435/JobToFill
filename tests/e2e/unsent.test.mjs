@@ -327,7 +327,7 @@ test('offers to write, keep or pass on: none is ticked or sent, whatever the set
     assert.equal(consents.length, on ? 1 : 0, 'a consent nobody here reads is the AI’s only where you say so');
     assert.deepEqual(
       questions.filter((q) => q !== 'What project are you proudest of?' && !consents.includes(q)),
-      ['Willing to do night shifts', ...(on ? ['Preferences'] : [])],
+      [...(on ? ['Preferences'] : []), 'Willing to do night shifts'],
     );
     const ticked = await page.evaluate(() =>
       [...document.querySelectorAll('input:checked')].map((el) => el.id || el.name),

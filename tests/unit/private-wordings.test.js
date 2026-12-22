@@ -19,6 +19,9 @@ const list = (text) =>
     .filter(Boolean);
 const wrong = (lines, why) => lines.map((l) => [l, why(l)]).filter(([, w]) => w);
 
+/** Every kind of question switched on. */
+const ALL = { eeo: true, consent: true, legal: true, health: true, identity: true };
+
 /** A question as the fill puts it to the AI: why it doesn't go, or null. */
 const kept = (question, extra = {}, allow = null) =>
   A.withheld({ question, kind: 'text', ...extra }, '', allow) || null;
@@ -27,6 +30,15 @@ const kept = (question, extra = {}, allow = null) =>
 
 test('private in other words: work words, a slang word or another language make no difference', () => {
   const questions = list(`
+    Have you ever had a breakdown?
+    Do you take antidepressants?
+    Have you been sectioned?
+    Are you seeing a therapist?
+    Do you fancy men, women or both?
+    Who did you vote for at the last election?
+    È in stato di gravidanza?
+    Ben je in behandeling bij een psycholoog?
+    Sind Sie in Behandlung bei einem Psychologen?
     Would you need any changes to our interview process?
     Are you physically able to perform the duties of this role?
     Do you have any condition that may affect your work in this role?
@@ -89,8 +101,10 @@ test('private in other words: work words, a slang word or another language make 
 });
 
 test('secrets and numbers in other words never go; a secret not even with every kind switched on', () => {
-  const ALL = { eeo: true, consent: true, legal: true, health: true, identity: true };
   const secret = list(`
+    Your online banking login
+    The three digits on the back
+    First school you attended (security question)
     PIN code
     Create a PIN
     Pincode
@@ -175,6 +189,12 @@ test('a list is as private as its options, whatever it is called', () => {
 
 test('ordinary questions that only share a word with a private one are the AI’s to answer', () => {
   const open = list(`
+    Tell us about a breakdown in communication you fixed
+    What is your view on interest rates after the election?
+    Tell us about a security flaw you found
+    What attracted you to people analytics?
+    What would you do if a client lost faith in the project?
+    Tell us about your experience with patient records
     What is your account of a time you changed your mind?
     Which national chains do you admire, and why?
     Describe your health-tech project
@@ -342,6 +362,29 @@ test('a consent to use health or religious data is yours to give; the routine on
     Ik geef toestemming voor het verwerken van mijn medische gegevens`);
   assert.deepEqual(
     wrong(special, (q) => acts(q) === 'fill'),
+    [],
+  );
+  // Nor is it the AI's to give, consents switched on or not, unless the form won't take the application without it.
+  const box = (q, required) => ({ kind: 'checkbox', options: opts(q), required });
+  assert.deepEqual(
+    wrong(special, (q) => !kept(q, box(q, false), ALL)),
+    [],
+  );
+  const needed = list(`
+    I consent to the processing of my personal data, including special category data, for recruitment purposes
+    Ich willige in die Verarbeitung meiner Gesundheitsdaten für meine Bewerbung ein
+    Je consens au traitement de mes données, y compris mes données de santé, dans le cadre de ma candidature
+    Ik geef toestemming voor het verwerken van mijn medische gegevens voor mijn sollicitatie`);
+  assert.deepEqual(
+    wrong(needed, (q) => kept(q, box(q, true), ALL) || (kept(q, box(q, true)) !== 'consent' && 'goes unasked')),
+    [],
+  );
+  const other = list(`
+    Souhlasím se zpracováním svých osobních údajů
+    I confirm the information I have provided is accurate
+    J’accepte la politique de confidentialité`);
+  assert.deepEqual(
+    wrong(other, (q) => kept(q, box(q, true), ALL)),
     [],
   );
   const routine = list(`

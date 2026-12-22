@@ -1238,7 +1238,8 @@
     const sort = category(item);
     // A declaration's options can hold a marketing opt-in ("I agree, and keep me updated about other roles"), and so can
     // a list of boxes of any name ("Preferences": "Email me about new jobs"): never the AI's to pick.
-    const offered = (o) => JTF.fields.isOptIn(o) || JTF.sensitive.isRetailOptIn(o);
+    const offered = (o) =>
+      JTF.fields.isOptIn(o) || JTF.sensitive.isRetailOptIn(o) || JTF.sensitive.consentsApart(o, item.required);
     // ("How may we use your data?": "Keep it for future roles" in a choice of one.)
     const optIn = (o) =>
       ((sort === 'consent' || (kind === 'multi' && speaksForYou(o, item))) && offered(o)) ||

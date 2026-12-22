@@ -7,6 +7,8 @@
  *   isPrivate(item, answer)   is the answer to it the person's own business? The kinds above that say something of them
  *                             (a consent says nothing), and an answer that looks like an ID number whatever it is under
  *   asksYesNo(question)       does it ask something of the person to say yes or no to? (not to be saved unasked)
+ *   setApart(question, required)  is it about health, religion or other data the law sets apart, so that a consent to it
+ *                             is the person's to give? consentsApart() asks it of a statement on its own
  *   refersBack(question)      is it about the answer to the question before it ("If yes, please give details", "Why?")?
  *   idLike(text, question)    does it look like an ID number, a bank account or a date of birth?
  *   sameTopic(a, b)           are two questions about the same thing? (which saved answers a form needs)
@@ -35,6 +37,7 @@
 
   // Passwords, card and bank details, and the answers that reset them.
   const SECRET = words(
+    'online banking (?:log ?in|details|username|id|access)|(?:digits|code|number) on the back|security questions?$|(?:answer to|your) (?:\\w+ )?security question',
     'password|passcode|passphrase|sort code|routing number|iban|cvv2?|cvc2?|name on card|cardholder|ifsc|memorable (?:word|name|place|date|information|answer|phrase)',
     `account ${NO}|bank (?:account|details|name|sort code|(?:branch )?(?:code|address))`,
     '(?<!(?:identity|identification|id|student|membership|library|national|residence|green|loyalty|cscs) )card number|(?:credit|debit|payment) card|card (?:security code|verification (?:code|number|value)|expiry|expiration)|security code',
@@ -83,6 +86,7 @@
 
   // Diversity monitoring (the profile's to answer, in Voluntary disclosures).
   const EEO = words(
+    '(?:who|which party|how) (?:did|do|will|would) you vote|(?:did|do|will) you vote|fancy (?:men|women|boys|girls|guys)|attracted to (?:men|women|the same|people)',
     'gender(?! (?:lens|pay gap|equality))|sex|ethnic\\w*|race|racial|sexual orientation|sexuality|religio\\w*|faith|disabilit\\w*|disabled|veteran|military service|transgender|lgbt\\w*|pronouns?|marital|pregnan\\w*|caring responsibilit\\w*|carer|free school meals|socio ?economic|social mobility|household earner|first generation|parents? (?:or guardians? )?(?:have|has|went|attended|completed|education|degree|occupation)|(?:either|both|one|any) of (?:your )?parents|parents? or guardians?|type of school|school did you (?:mainly )?attend|diversity|equal (?:employment )?opportunit\\w*|eeo|demographic|hispanic|latin[aox]|age range|age group|neurodiver\\w*|refugee|asylum|care leaver|been in care|bursary|(?:employee resource|affinity) groups?|(?:interested in|apply(?:ing)? (?:for|to)|eligible for) (?:our |the |a )?women(?: s)?',
     'social (?:class|background|grade)|working class|civil partner\\w*|(?:are|is|were) (?:you|your partner) (?:\\w+ )?(?:married|single(?! (?:point|handed\\w*|minded\\w*))|divorced|widowed)|married|marriage|relationship status|dependants?(?! visa)|(?:any|your|have|of) dependents|dependent (?:child\\w*|relatives?|adults?|parents?)',
     '(?:do you have|have you (?:got|any)|how many|number of|your|any) (?:\\w+ )?(?:children|kids)|are you (?:an? |the )?(?:\\w+ )?(?:parent(?! (?:company|governor|firm|organi[sz]ation))|guardian|caregiver|mother|father)|(?:maternity|paternity)|childcare (?:responsibilit\\w*|commitments|needs)',
@@ -107,6 +111,7 @@
     /^((your|current|my) )?(age|(what are your )?beliefs?|orientation|heritage|children|dependents|partner status|height|weight|denomination|tribe|kinder|glaube)( \d+)?( required| optional)?$/;
   // The same in the other languages (normalised: no accents). (French "quel genre de missions" is "what kind of".)
   const EEO_INTL = words(
+    '(?:in|stato di) gravidanza',
     'geschlecht\\w*|ethnisch\\w*|herkunft|schwerbehinder\\w*|behinderung\\w*|behindert\\w*|gleichgestellt|schwanger\\w*|religion\\w*|konfession|sexuelle orientierung|familienstand|verheiratet|(?:haben sie|hast du|anzahl|ihrer?|wie viele) (?:\\w+ )?kinder|unterhaltspflicht\\w*|weltanschauung|hautfarbe|migrationshintergrund|anrede|wie alt',
     'sexe|genre(?! (?:de|d|of)\\b)|origines? (?:ethnique|sociale)s?|ethnique|handicap\\w*|orientation sexuelle|rqth|civilite|situation (?:familiale|maritale|matrimoniale)|etat civil|celibataire|(?:etes vous|es tu) marie|enceinte|(?:avez vous|as tu|nombre d|combien d) (?:des )?enfants|enfants a charge|croyances?|couleur de peau|appartenance (?:ethnique|religieuse|syndicale)|tranche d age|quel age',
     'genero|sexo|etnia|raza|origen (?:etnico|social)|discapacidad|minusvali\\w*|orientacion sexual|estado civil|esta casad[oa]|embarazad[ao]|(?:tiene|tienes|cuantos|numero de) (?:\\w+ )?hijos|cargas familiares|creencias|color de (?:la )?piel|que edad|rango de edad|cuantos anos tiene\\w*|diversidad',
@@ -169,6 +174,7 @@
   // Health: the person's own, not the sector's ("Describe your health-tech project", "a public health placement",
   // "medical devices").
   const HEALTH = words(
+    'anti ?depress\\w*|(?:had|having|suffered) (?:a |any )?(?:nervous |mental |emotional )?breakdown(?! (?:in|of|cover))|been sectioned|(?:seeing|see|seen) (?:a |any )?(?:psych\\w*|therapist|counsell?or)|(?:behandeling|behandlung) (?:bij|bei) (?:een |einem |einer )?(?:psych\\w*|therap\\w*|arts|arzt)|(?:suivi par|chez) (?:un |une )?psych\\w*',
     'signed off (?:work|sick)|reasonable adjustments?|adjustments? (?:to|during|in) (?:the |our )?(?:recruitment|application|interview|assessment)|(?:require|need) .{0,40}\\badjustments?|(?<!\\btake (?:the |some |any )?)(?:extra|additional) time|accommodations?|impairments?|essential functions',
     'medical(?! (?:(?:and )?healthcare|technolog\\w*|devices?|research|schools?|imaging|images?|sciences?|sector|industry|field|physics|students?|degree|data|products?|writ\\w*|affairs|statistics|ai|profession|robotics|start ?ups?)\\b)',
     '(?<!\\b(?:public|global|digital|animal|financial|population|women s|e|m|data|project|code|system|systems|account|client|customer|portfolio|pipeline|team|economic|market|organi[sz]ational|business|service|consumer|one) )health(?! ?(?:tech\\w*|care|and safety|safety|data|sector|industry|systems?|services?|economics|econ|policy|equity|outcomes?|research|sciences?|analytics|projects?|start ?ups?|company|companies|products?|apps?|informatics|information|records?|space|team|teams|metrics|score|clubs?|society|ai|platforms?|software|programmes?|programs?|inequalit\\w*)\\b)',
@@ -440,6 +446,9 @@
     }
     if (asksOfYou(SECRET, raw) || SECRET_ALONE.test(question)) return out('secret');
     if ((asksOfYou(IDENTITY, raw) && !HOLDS.test(question)) || IDENTITY_ALONE.test(question)) return out('identity');
+    // A box to let them use it ("…meiner besonderen Kategorien personenbezogener Daten (Religion, Gesundheit)") isn't the
+    // question of what your religion is.
+    if (item.kind === 'checkbox' && consentsApart(raw, item.required)) return out('optin');
     const byOption = byOptions(item.options, question);
     if (
       asksOfYou(EEO, raw) ||
@@ -460,7 +469,8 @@
       (box && CONSENT.test(options)) ||
       (abroad && (box || !JOB_TERMS.test(question) || YOUR_DATA_ABROAD.test(question)))
     )
-      return out('consent');
+      // ("Je consens au traitement de mes données de santé": as much an offer as "keep my CV".)
+      return out(consentsApart(raw, item.required) ? 'optin' : 'consent');
     // A list of nothing but statements to agree to: consents, and offers with them where some are.
     const opts = item.kind === 'checkboxes' ? item.options || [] : [];
     if (opts.length && opts.every((o) => CONSENT.test(norm(o)) || JTF.fields.consentsAbroad(o) || JTF.fields.offers(o)))
@@ -536,6 +546,31 @@
     ].join('|')})(?: |$)){1,16}$`,
     'u',
   );
+
+  // What the law sets apart ("my health data", "besondere Kategorien personenbezogener Daten"), what is done with it, and
+  // the application it may be needed for.
+  const SPECIAL_DATA =
+    /\b(health|medical|biometric|genetic|religio\w*|special categor\w*|sensitive (personal )?(data|information)|racial|ethni\w*|disabilit\w*|sexual|trade union|political opinions?|criminal (records?|convictions?|offen[cs]es?)|gesundheit\w*|medizinisch\w*|besondere\w* (kategorie\w*|personenbezogene\w*)|sensib\w*|behinderung\w*|gewerkschaft\w*|biometri\w*|geneti\w*|sexuel\w*|politische\w* meinung\w*|sante|medica\w*|categories particulieres|handicap|syndica\w*|opinions politiques|salud|medic[ao]s?|categorias especiales|etni\w*|discapacidad|sindical|salute|sanitari\w*|(categorie|dati personali) particolari|particolari categorie|disabilita|sindacale|gezondheid\w*|medische|bijzondere (categorie\w*|persoonsgegevens)|gevoelige|vakbond\w*)\b/;
+  const DATA_USED =
+    /\b(data|information|details|records?|process\w*|daten|angaben|verarbeit\w*|donnees|informations|traite\w*|datos|informacion|trata\w*|dati|informazioni|tratta\w*|\w*gegevens|verwerk\w*)\b/;
+  const TO_APPLY =
+    /\b(applications?|recruit\w*|hiring|selection|candidacy|employment|bewerbung\w*|candidatures?|recrutement|candidatura|solicitud|seleccion|selezione|sollicitatie\w*|werving)\b/;
+
+  /**
+   * Is it about data the law sets apart, so that a consent to it is yours to give? Not where the form insists on it to
+   * consider the application at all (`required`: "…my personal data, including special category data, for recruitment
+   * purposes").
+   */
+  const setApart = (question, required) => {
+    const t = norm(question);
+    return SPECIAL_DATA.test(t) && !(required && TO_APPLY.test(t));
+  };
+
+  /** The same of a statement on its own, one of a list's boxes say: a consent to what is done with that data. */
+  const consentsApart = (text, required) =>
+    setApart(text, required) &&
+    DATA_USED.test(norm(text)) &&
+    (CONSENT.test(norm(text)) || JTF.fields.consentsAbroad(text));
 
   /**
    * What kind of question it is, as far as the model's limits go: { kind, legal, health, guided }. kind is 'secret'
@@ -1092,6 +1127,8 @@
     category,
     isPrivate,
     asksYesNo,
+    setApart,
+    consentsApart,
     refersBack,
     idLike,
     sameTopic,
