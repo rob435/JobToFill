@@ -239,9 +239,11 @@
     // (An option's own value is the list's: one of several alike.)
     const listed = el.matches(OPTION) || (el.parentElement && Array.from(el.parentElement.children).filter((c) => c.hasAttribute(lower)).length > 2); // prettier-ignore
     if (listed || /^(true|false|\d{1,3})$/.test(value.trim())) return '';
+    // (A bare data-id is the element's own, by which the page's scripts find it: no ID number.)
+    const named = lower === 'data-id' ? '' : lower.slice(5).replace(/-/g, ' ');
     const holds =
       HELD.test(lower) ||
-      (lower === 'data-value' ? ctx.g.whole : !!JTF.redact.privateAs({ question: lower.slice(5).replace(/-/g, ' ') }));
+      (lower === 'data-value' ? ctx.g.whole : !!named && !!JTF.redact.privateAs({ question: named }));
     return holds ? 'value' : '';
   }
 
