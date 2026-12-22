@@ -27,9 +27,10 @@ const read = (kind, text, over = {}) => {
   const r = when.read({ kind, subject: '', text, sentAt: SENT, now: SENT, from: HR, ...over });
   return r && (r.ask ? r.ask.map(said).join(' or ') : said(r));
 };
-/** A moment in UTC as the clock here shows it. */
+/** A moment in UTC as the clock here shows it; where that is midnight, the last minute of the day it ends. */
 const utc = (iso) => {
-  const t = new Date(iso);
+  let t = new Date(iso);
+  if (!t.getHours() && !t.getMinutes()) t = new Date(t - 60000);
   return `${day(t)} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
 };
 const check = (kind, cases) => {

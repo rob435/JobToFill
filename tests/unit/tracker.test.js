@@ -838,7 +838,7 @@ test('tracker: an email’s date goes on its application once, and what’s next
   };
   rows.unsent = T.setStage(rows.unsent, 'filled', NOW);
   const order = Object.entries(rows)
-    .map(([k, x]) => [k, T.next(x, { now: NOW, closes: k === 'unsent' ? '2026-11-22' : '' })])
+    .map(([k, x]) => [k, T.next(x, { now: NOW, closes: k === 'unsent' ? T.dayKey(NOW + 2 * DAY) : '' })])
     .sort(([, x], [, y]) => x.group - y.group || x.due - y.due)
     .map(([k]) => k);
   assert.deepEqual(order, ['tonight', 'offer', 'interview', 'unsent', 'test', 'friday']);

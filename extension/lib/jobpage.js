@@ -1203,26 +1203,28 @@
    * The day a posting says its form closes ("validThrough"), as "2027-01-15", or '' when it can't be meant: no date, one
    * gone by (the form is open in front of you) or over 400 days off, one before it was posted, or one of the defaults
    * above. A midnight is the day as written; the small hours ("2027-01-01T04:59:59Z", New York's 31 December) are the
-   * end of the day before.
+   * end of the day before. The day it was posted is the day written, wherever you are: "2026-11-20T09:00:00Z" is still
+   * the 20th at four in the morning in New York.
    */
   function closingDay(value, posted = '', now = Date.now()) {
-    const dayIn = (v) => {
+    const dayIn = (v, written) => {
       const m = String(v || '')
         .trim()
         .replace(/([+-]\d\d)(\d\d)$/, '$1:$2')
         .match(/^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?\s*(?:Z|[+-]\d\d:\d\d)?)?$/);
       const at = m && new Date(+m[1], m[2] - 1, +m[3], 12);
       if (!at || at.getMonth() !== m[2] - 1 || at.getDate() !== +m[3]) return null;
-      const t = m[4] && m[4] + m[5] !== '0000' ? new Date(m[0].replace(' ', 'T')) : null;
+      const t = !written && m[4] && m[4] + m[5] !== '0000' ? new Date(m[0].replace(' ', 'T')) : null;
       if (!t || isNaN(t)) return at;
       return new Date(t.getFullYear(), t.getMonth(), t.getDate() - (t.getHours() < 7 ? 1 : 0), 12);
     };
     const day = dayIn(value);
     if (!day) return '';
-    const from = (t) => Math.round((day - new Date(t).setHours(12, 0, 0, 0)) / 86400000);
-    const since = dayIn(posted);
-    if (from(now) < 0 || from(now) > 400 || (since && (from(since) <= 0 || DEFAULT_CLOSES.includes(from(since)))))
-      return '';
+    const from = (t, d = day) => Math.round((d - new Date(t).setHours(12, 0, 0, 0)) / 86400000);
+    if (from(now) < 0 || from(now) > 400) return '';
+    const since = dayIn(posted, true);
+    const guess = (d) => DEFAULT_CLOSES.includes(from(since, d));
+    if (since && (from(since) <= 0 || guess(day) || guess(dayIn(value, true)))) return '';
     const two = (n) => String(n).padStart(2, '0');
     return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
   }

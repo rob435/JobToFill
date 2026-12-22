@@ -3269,10 +3269,13 @@ test('posting: the day its form closes, never a default, one gone by or one that
   assert.equal(day('2027-01-15T00:00:00Z', '2026-11-20'), '2027-01-15', 'midnight is the day as written');
   assert.equal(day('2027-01-15 17:00'), '2027-01-15');
   assert.equal(day('2026-12-01', '2026-11-20'), '2026-12-01', 'today');
-  assert.equal(day('2027-01-01T04:59:59Z'), '2026-12-31', 'the end of the 31st, in New York');
+  const small = new Date(2027, 0, 1, 4, 59, 59).toISOString();
+  assert.equal(day(small), '2026-12-31', 'the end of the 31st, further west');
   // So many days after it was posted is the site's own guess.
   for (const guess of ['2026-12-20', '2027-01-19T09:00:00Z', '2027-02-18', '2027-11-20'])
     assert.equal(day(guess, '2026-11-20T09:00:00Z'), '', guess);
+  // Also to the last minute of that day, and posted in what are the small hours somewhere.
+  assert.equal(day('2026-12-20T23:59:59Z', '2026-11-20T05:00:00Z'), '');
   assert.equal(day('2026-12-21', '2026-11-20'), '2026-12-21');
   for (const bad of ['2026-11-30', '2028-02-01', '2027-02-31', '15/01/2027', 'soon', '', null, '2027'])
     assert.equal(day(bad), '', String(bad));
@@ -3287,7 +3290,7 @@ test('posting: validThrough is kept from JSON-LD and microdata, and nothing is s
       `<html><head><script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', title: 'Software Engineer Intern', description: work, hiringOrganization: { name: 'Acme' }, ...o })}</script></head><body></body></html>`,
       'https://acme.example/jobs/1',
     );
-  assert.equal(ld({ validThrough: `${soon}T12:00:00Z` }).closes, soon);
+  assert.equal(ld({ validThrough: `${soon}T12:00:00` }).closes, soon);
   assert.equal('closes' in ld({}), false);
   assert.equal('closes' in ld({ validThrough: '2020-01-01' }), false);
   const micro = jp.fromHtml(
