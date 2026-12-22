@@ -588,6 +588,10 @@ test('the popup says what the AI is doing now, and its Stop button stays put whi
     }, tabId);
     await until(popup.call, () => /120 characters/.test(document.querySelector('#ai .ai-doing').textContent));
     assert.equal(await popup.call(() => window.__stop.isConnected), true);
+    // A screen reader hears the stage it is at, not each count of the characters so far.
+    const heard = () =>
+      [...document.querySelectorAll('#ai h2, #ai .result-list')].map((x) => x.closest('[aria-live]').ariaLive);
+    assert.deepEqual(await popup.call(heard), ['polite', 'polite', 'off']);
     await popup.call(() => window.__stop.click());
     await until(popup.call, () => !document.querySelector('#ai .ai-doing'), null, 10000);
   } finally {
