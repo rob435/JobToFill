@@ -2,6 +2,10 @@
 :root {
   --side: 16px; /* the one margin everything keeps to */
 }
+html {
+  scrollbar-width: thin; /* a panel is narrow enough */
+  scrollbar-color: var(--border-strong) transparent;
+}
 body {
   min-width: 0;
   min-height: 100vh;
@@ -122,6 +126,13 @@ button.icon svg {
 #live a {
   font-size: inherit;
   font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* The accent is hard to read on the red of trouble. */
+#live.bad .link,
+#live.bad a {
+  color: var(--text);
 }
 #live .icon.close {
   width: 26px;
@@ -411,7 +422,7 @@ h2:has(.fold[aria-expanded='false']) + .hint {
   font-size: 12.5px;
   color: var(--muted);
 }
-.waiting .v,
+.waiting .ask-row:not(.answered) .v,
 .private .v {
   color: var(--muted);
 }

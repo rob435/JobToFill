@@ -30,6 +30,8 @@ extension/
     application.js     shared application identity, job aliases, attachment and answer eligibility
     applied.js         was the application sent: the recruiting systems' confirmation addresses and boxes, the words, and the
                        same words that mean something else
+    sheets.js          the form as it stands, for the panel and what is built on it: the frames' rows as one list, the
+                       steps left behind (kept with the tab, in memory), nothing kept back let through
     applied-tabs.js    which tab holds which application of the log, and what its page reported checked again
     housekeeping.js    what is put away and later removed by itself (see "What is kept, and for how long")
     tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
@@ -76,6 +78,8 @@ extension/
     fill.js            sets values the way frameworks notice, custom dropdowns, files and upload tiles, undo
     account.js         sign-in / sign-up / code pages: what blocks the submit, CAPTCHAs, the allowed clicks
     keep.js            what a fill put in, watched for a while and put back when the page empties it
+    sheet.js           a frame's fields as rows: what each asks and holds, who put it there, why it is empty, whether
+                       your profile says the same; scanned again only when the page draws, never during a fill
     main.js            in-page API: fill / learn / inspect / undo / toast
     pagemap.js         a frame's page map (injected only when one is asked for), and its refs drawn for screenshots
     census.js          every other control on the page, for the map: what it is and why a fill leaves it alone
@@ -85,6 +89,8 @@ extension/
   ui/                  shared styles and helpers for the popup and settings page (ES modules); cvcheck.js draws the CV
                        check (its findings and the page's thumbnail) for the settings page and the studio
   popup/               toolbar popup
+  panel/               the panel beside the page: panel.js draws the sheet and follows the page, groups.js (pure) says which
+                       group a question is in and the words, open.js opens it from the popup
   map/                 the page map viewer: a tab's map to read, search, copy redacted, and click through to the page
   tracker/jobs.*       Find jobs, public list controls, search and the local shortlist
   tracker/             the Applications page: every application, what it needs next and how far it got, the funnel, where
@@ -120,6 +126,7 @@ tests/
                        follow-up boxes drawn only once "Other" is chosen;
                        revolut.html: Revolut's "Select one" buttons under their questions, opening
                        virtual lists, and its links that grow a box at a time;
+                       beside.html: a one-page application of the usual length for the panel (?steps, ?frame, ?sealed, ?later, ?more=N);
                        msforms.html: Microsoft Forms' question notes and date picker; eploy.html:
                        an upload in a dialog of its own; workday-steps.html: an application in four steps, its
                        sections' own "Add" and the Review step's "Submit"; workday-validate.html: an application in
@@ -170,7 +177,10 @@ Sizes are of the JSON, measured in December 2026 (on records like the tests’, 
 | `quickApply`, `quickStatus`                                 | Quick apply's one result, where there is no session storage                | Under 0.2 MB                               | 1                                                                                                               | Until the browser next starts                                                                                                           |
 | `tidy`                                                      | When housekeeping last ran                                                 | Bytes                                      | 1                                                                                                               |                                                                                                                                         |
 
-In `storage.session` (memory only, gone when the browser closes): `trail:`, `tabjob:`, `sent:`, `run:`, `pilotEnded:`, `quickFirst:`, `flow:`, `secrets:` with the tab's number, each removed as the tab closes; `otpUsed` (100 ids) and `otpClaims` (5 minutes each).
+In `storage.session` (memory only, gone when the browser closes): `trail:`, `tabjob:`, `sent:`, `run:`, `pilotEnded:`, `quickFirst:`, `flow:`, `secrets:`, `sheet:`, `airun:` with the tab's number, each removed as the tab closes; `otpUsed` (100 ids) and `otpClaims` (5 minutes each).
+
+- `sheet:<tab>`: the panel's record of an application, `{ profileId, appId, url, company, role, at, steps, fine }`. What each step held when it was left: 15 steps of 160 rows, 400,000 characters (about 0.2 KB a row; the oldest steps go first, as Chrome before 112 has 1 MB for all of session storage). It starts afresh when the tab goes on to another application.
+- `airun:<tab>`: the AI's last run once it is over (its answers, what they rest on, the doubts), so it is there when Chromium has stopped the background worker: 200,000 characters (about 1.5 KB an answer; what the answers rest on goes first, then the oldest). Removed when the tab shows another application.
 
 **When storage is full.** The extension has `unlimitedStorage`, so the browser's 10 MB doesn't apply and only a full disk stops a write. `store.js` then lets go of what a page fetches again when asked (`jobsCache`, and `discoverCache` but its queue and typed addresses) and tries once more. If that fails too, the page that was saving says so and keeps what was typed, as before.
 
@@ -194,6 +204,18 @@ npm run release       # a release: the signed .xpi, the Chrome zip and updates.j
 ```
 
 Adding support for a new kind of field usually means adding a rule to `RULES` (`extension/lib/fields-rules.js`) and a definition to `DEFS` in the part for its topic (`extension/lib/fields-education.js` for `edu.*`, `fields-diversity.js` for `eeo.*`…), plus a case in `tests/unit/classify.test.js`.
+
+## The panel beside the page, by hand
+
+`tests/e2e/panel.test.mjs` opens the panel as a page of its own: a headless browser has no side panel. The real one needs a window (`HEADED=1`; on a server, `xvfb-run`). Before a release, in Chrome 116 or later, Edge and Firefox:
+
+- [ ] It opens from the popup's _Open beside the page_, from **Alt+Shift+K** and from the page's right-click menu.
+- [ ] It stays open when the page is clicked, and the row of the box you clicked is marked.
+- [ ] A row pressed scrolls the page to its box and outlines it. (Chrome 141 keeps the keyboard in the panel, whatever the extension asks: hence _Show it_, never “Go to it”. If a later one moves it, the words can say so.)
+- [ ] On another tab it shows that tab's own list or _Read this page_, and the first list again on the way back.
+- [ ] With two windows, each panel is its own window's.
+- [ ] Closing the tab closes its panel (Chrome) or moves the sidebar on to the next tab (Firefox).
+- [ ] Alt+Shift+K isn't taken by the browser or the system.
 
 ## Surveying live application forms
 

@@ -238,8 +238,9 @@
       const el = boxes.find((m) => m.checked) || boxes[0]; // the choice you made, in a group
       if (!el) return { ok: false, reason: 'gone' };
       page.yours();
-      JTF.fill.scrollAndFlash(el);
+      // Focused first: going into a box a fill outlined takes that outline off, and the one that shows it with it.
       if (focus) el.focus({ preventScroll: true });
+      JTF.fill.scrollAndFlash(el);
       return { ok: true };
     }
 

@@ -1782,6 +1782,7 @@ const sheets = globalThis.JTF.sheets.create({
   hosts: (url) => initialApplicationHosts(url),
   jobOf: knownTabJob,
   why: (code) => LEFT_WHY[code],
+  cantRead: (tabId) => explainError('Missing host permission', tabId),
 });
 
 // The last look before you send (lib/lastlook.js).

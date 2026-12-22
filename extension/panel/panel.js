@@ -102,7 +102,13 @@ let afresh = false; // whoever asked last wants the page scanned again, changed 
 function refresh({ fresh = false } = {}) {
   afresh = afresh || fresh;
   if (!going) {
-    const mine = Promise.race([read(), sleep(PATIENCE)]).finally(() => {
+    const tab = now;
+    const patience = sleep(PATIENCE).then(() => {
+      if (going !== mine || tab.view) return;
+      tab.trouble = 'It gave no answer.'; // until it does
+      draw();
+    });
+    const mine = Promise.race([read(), patience]).finally(() => {
       if (going === mine) going = null;
     });
     return (going = mine);
@@ -367,7 +373,8 @@ function rowNode() {
     close = openRework(slot, entry.row, ctx) || (() => slot.replaceChildren());
     change.setAttribute('aria-expanded', 'true');
   });
-  const show = press('Go to it', () => go(entry.row));
+  // Not “Go to it”: the page's box is ready, but Chrome leaves the keyboard here until you click the page.
+  const show = press('Show it', () => go(entry.row));
   button.addEventListener('click', () => toggle(entry.row.id));
 
   return {
@@ -408,10 +415,12 @@ function rowNode() {
           : []),
         ...(e.twin && row.section ? [el('span', { className: 'under', textContent: ` ${row.section}` })] : []),
       );
-      const by = group === 'waiting' ? (row.fills ? 'rules' : 'ai') : row.by;
+      // (Typed into while it waited, it keeps its place: what is in it now is yours.)
+      const by = full || group !== 'waiting' ? row.by : row.fills ? 'rules' : 'ai';
       parts.who.className = `who ${by}`;
       set(parts.who, WHO[by] ? WHO[by] + (e.seen ? ', read' : '') : '');
       set(parts.v, full ? shown(row) : group === 'waiting' ? coming(row) : '');
+      li.classList.toggle('answered', full);
       set(parts.why, e.why);
       parts.why.classList.toggle('bad', !!row.said);
       set(parts.doubt, doubts);

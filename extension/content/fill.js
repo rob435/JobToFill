@@ -3734,6 +3734,8 @@
     return Promise.resolve();
   }
 
+  const flashing = new WeakMap(); // a box being shown -> how it looked before, and the timer that puts that back
+
   /** Smoothly scroll `el` into view and briefly flash a purple reveal ring (Contract 2: "Jump to next required"). */
   function scrollAndFlash(el) {
     const target = highlightTarget(el);
@@ -3743,20 +3745,26 @@
     if (typeof target.scrollIntoView === 'function')
       target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: still ? 'auto' : 'smooth' });
     if (target.style) {
-      const prevOutline = target.style.outline;
-      const prevOffset = target.style.outlineOffset;
-      const prevShadow = target.style.boxShadow;
-      const hadHl = target.hasAttribute('data-jtf-hl');
+      // Shown again before the last flash was over: what comes back is how it looked before that one.
+      const was = flashing.get(target) || {
+        outline: target.style.outline,
+        offset: target.style.outlineOffset,
+        shadow: target.style.boxShadow,
+        hl: target.hasAttribute('data-jtf-hl'),
+      };
+      clearTimeout(was.over);
+      flashing.set(target, was);
       target.setAttribute('data-jtf-hl', '1');
       target.style.outline = `3px solid ${HIGHLIGHT}`;
       target.style.outlineOffset = '2px';
       target.style.boxShadow = '0 0 0 6px rgba(124, 92, 255, 0.25)';
-      setTimeout(() => {
+      was.over = setTimeout(() => {
+        flashing.delete(target);
         if (!target.isConnected) return;
-        target.style.outline = prevOutline;
-        target.style.outlineOffset = prevOffset;
-        target.style.boxShadow = prevShadow;
-        if (!hadHl && !highlighted.some((h) => h.target === target)) target.removeAttribute('data-jtf-hl');
+        target.style.outline = was.outline;
+        target.style.outlineOffset = was.offset;
+        target.style.boxShadow = was.shadow;
+        if (!was.hl && !highlighted.some((h) => h.target === target)) target.removeAttribute('data-jtf-hl');
       }, 1600);
     }
     return true;

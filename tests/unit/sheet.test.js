@@ -513,6 +513,7 @@ function background(frames, { url = 'https://jobs.example.com/apply', facts, wor
       hosts: () => [],
       jobOf: async () => null,
       why: (code) => ({ unknown: 'nothing answers it' })[code],
+      cantRead: async () => 'JobToFill can’t run on this page.',
       worked: async () => worked,
     }),
   );
@@ -569,6 +570,9 @@ test('a panel that follows the tab you are on reads none you haven’t asked it 
   assert.deepEqual(Object.keys(b.held), []);
   const filled = background([page([{ id: 'a1', question: 'On top', state: 'empty' }])], { worked: true });
   assert.equal((await filled.read(7, { known: true })).rows.length, 1, 'a page you had filled was asked for');
+  // A new tab, the browser's settings: said at once, not offered and then refused.
+  b.tab.url = 'chrome://newtab/';
+  assert.deepEqual(await b.read(7, { known: true }), { error: 'JobToFill can’t run on this page.' });
 });
 
 test('the steps you left are kept with the tab, until it goes on to another application', async () => {

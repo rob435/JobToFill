@@ -71,12 +71,16 @@ detail. Keep the README short: only what everyone needs.
   `matcher.asks`): the asking line is `signals.question`, the rest `signals.preamble` (context for the AI and the
   help text, never classified). Anything keyed by question text (`answers.questionKey`, `answerField`'s fallback,
   the `follows` link) must refuse an ambiguous match rather than take the first.
+- **The form as it stands is read in one place:** `content/sheet.js` (a frame's rows: question, value, who put it in, why it
+  is empty, whether the profile agrees), put together by `lib/sheets.js` (`read()`, the steps left behind, `jtf:sheet*`)
+  for `panel/` (the panel beside the page) and whatever is built on it. It reads: `set()` is its one write, on a press.
+  What a person answered to a private kind of question never leaves the page, only that they did.
 - **AI answers:** `answerRound` (background) → `answers.answer(chat, …)` with `ai.chat` (`lib/ai.js`: Claude
   through Anthropic's API, and OpenAI-compatible: OpenRouter, DeepSeek, custom). Pipelines take `chat` injected, so they run in Node tests.
 - **Letters and CVs:** `studio/studio.js` → `letter.analyse()` / `letter.write()` / `letter.tailor()`; PDFs by
   `lib/pdfdoc.js` (own TeX-style typesetter, embedded fonts in `fonts/`).
-- `options/`, `popup/`, `studio/`, `discover/`, `map/`, `quick/`, `ui/` are extension pages (ES modules for `ui/`
-  and `options/`); `ui/theme.css` is their shared look.
+- `options/`, `popup/`, `panel/`, `studio/`, `discover/`, `map/`, `quick/`, `ui/` are extension pages (ES modules for
+  `ui/`, `panel/` and `options/`); `ui/theme.css` is their shared look.
 - Chromium's background is a service worker with no `DOMParser`: HTML parsing goes through `offscreen/`.
   `JTF.api` (in `lib/util.js`) is `browser.*` in Firefox and `chrome.*` elsewhere.
 

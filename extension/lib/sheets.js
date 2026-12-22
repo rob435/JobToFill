@@ -130,9 +130,22 @@
   /**
    * `callFrames`, `execute` and `readTrail` as the background has them, `area()` session storage, `hosts(url)` the tab's
    * own application hosts, `jobOf(tabId, url, profileId)` the job found for the tab, `why(code)` why a box is empty, in
-   * words, `worked(tabId)` has a fill or the AI been at work in it.
+   * words, `worked(tabId)` has a fill or the AI been at work in it, `cantRead(tabId)` why a tab can't be read, in words.
    */
-  function create({ api, store, callFrames, execute, readTrail, area, appliedTabs, hosts, jobOf, why, worked }) {
+  function create({
+    api,
+    store,
+    callFrames,
+    execute,
+    readTrail,
+    area,
+    appliedTabs,
+    hosts,
+    jobOf,
+    why,
+    worked,
+    cantRead,
+  }) {
     const { application } = JTF;
     const queues = new Map();
     const listeners = [];
@@ -188,6 +201,9 @@
     async function read(tabId, { watch = 0, fresh = false, known = false, asked = false } = {}) {
       const tab = await api.tabs.get(tabId).catch(() => null);
       if (!tab) return { error: 'The tab was closed.', closed: true };
+      // Nothing can be read there (a browser's own page, a site you gave no access to): said, not offered, and not tried
+      // either (Chrome never answers for a page's source).
+      if (!/^(https?|file):/.test(tab.url || '')) return { error: await cantRead(tabId) };
       if (known && !(await recordOf(tabId)) && !(await worked(tabId)))
         return { tabId, url: tab.url, title: tab.title || '', asked: false };
       const { profile, settings } = await store.getActive();
