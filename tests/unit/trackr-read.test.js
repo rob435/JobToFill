@@ -198,6 +198,8 @@ test('A starred list with no “N/A” wants its answer whatever the one above i
   const place = 'New York, NY';
   const required = { required: true };
   assert.deepEqual(form([right, [q, 'combobox', YN, required]], { place }), ['No', 'Yes']);
+  // …of the United States, wherever the advert is.
+  assert.deepEqual(form([right, [q, 'combobox', YN, required]], { place: 'London' }), ['No', 'Yes']);
   assert.equal(last([right, [q, 'combobox', YN]], { place }), 'left');
   assert.equal(last([right, [q, 'combobox', [...YN, 'N/A'], required]], { place }), 'N/A');
   // Its menu not opened yet, it is to be read before anything goes in (content/main.js does).

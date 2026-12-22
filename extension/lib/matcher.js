@@ -2254,7 +2254,9 @@
       results[i] = Object.assign(r || { type: null }, { follows: on });
       // Optiver's "If so, please explain (visa status and expiration)…": of the country its list is about, "I currently
       // require sponsorship to work in the US", wherever else the form would take you.
-      if (r?.type === 'job.sponsorship' && results[on]?.type === r.type) r.about = askedWithOptions(descs[on]);
+      // Solomon Partners' too, after "Are you legally authorized to work for any employer in the United States?".
+      if (r?.type === 'job.sponsorship' && /^job\.(sponsorship|authorized)$/.test(results[on]?.type))
+        r.about = askedWithOptions(descs[on]);
     });
 
     // "If you selected a response to the prior question other than "none of the above"…" right after a sanctions
