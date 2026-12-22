@@ -591,6 +591,30 @@
     return row.kind !== 'checkbox' || !rows.some(ticks);
   }
 
+  /** The rows of a form beside this one, to be told of other jobs: “Sign up for job alerts”, its name and email starred. */
+  function signUps(rows) {
+    const asks = (r) => r.type === 'optIn' && /^(?:text|email|tel|number|textarea)$/.test(r.kind);
+    const boxes = new Set(rows.filter(asks).map((r) => `${r.frameId}|${r.section}`));
+    return new Set(
+      rows.filter((r) => asks(r) || (r.type === 'optIn' && r.section && boxes.has(`${r.frameId}|${r.section}`))),
+    );
+  }
+
+  /** The end date of a job you said is your present one: starred for all of them (Phenom, D.A. Davidson), asked of the others. */
+  function stillThere(row, rows) {
+    if (row.type !== 'exp.end') return false;
+    const at = rows.indexOf(row);
+    const entry = (list, stop) => {
+      const end = list.findIndex((r) => stop.test(r.type));
+      return end < 0 ? list : list.slice(0, end);
+    };
+    const near = [
+      ...entry(rows.slice(at + 1), /^exp\.(?:end|title|company)$/),
+      ...entry(rows.slice(0, at).reverse(), /^exp\.(?:end|description)$/),
+    ];
+    return near.some((r) => r.type === 'exp.current' && filled(r) && !/^no$/i.test(flat(r.value)));
+  }
+
   /* ---------------------------------------------------- the AI's own doubt */
 
   /** A run's item for a row's answer: the question matches, and no other row asks it. */
@@ -891,11 +915,13 @@
       );
 
     // Empty or turned down: one line for all of them, for the list under it has each. (A step you could leave was taken.)
-    const wanted = (view.rows || []).filter((r) => complained(r) || lacking(r, view.rows));
+    const asked = view.rows || [];
+    const apart = signUps(asked);
+    const wanted = asked.filter((r) => complained(r) || (lacking(r, asked) && !apart.has(r)));
     // “I want to be considered for other Job Opportunities. *”: starred or not, whether to is yours to say. And a box
     // that hangs on another answer (“If you selected “No”, please…”, Oleeo's “other: type in your answer”) may not be wanted.
     const optin = (r) => r.about === 'optin' && r.kind === 'checkbox' && !complained(r);
-    const hangs = (r) => IF_SO.test(flat(r.question)) && !complained(r);
+    const hangs = (r) => (IF_SO.test(flat(r.question)) || stillThere(r, asked)) && !complained(r);
     const here = wanted.filter((r) => !optin(r) && !hangs(r));
     // (Two boxes of one name, a phone's "Country" and an address's, are said once.)
     const words = (list) => [...new Set(list.map((r) => quote(called(r, 48))))];
@@ -1071,7 +1097,7 @@
       return {
         tabId,
         appId: view.appId,
-        company: page.company,
+        company: whose(page, posting),
         final: view.final,
         shown,
         busy: view.busy || !!(run && run.status === 'running'),

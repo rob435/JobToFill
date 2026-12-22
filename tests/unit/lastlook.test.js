@@ -549,6 +549,30 @@ test('a choice of two ticks is made with one, and a sign-up marked required is y
   );
 });
 
+test('a sign-up box beside the form, and the end of a job you still have, aren’t missing from it', () => {
+  const city = row('City', 'London');
+  const need = { required: true, section: 'Sign up for job alerts', type: 'optIn' };
+  const signUp = [
+    row('Email', '', { ...need, kind: 'email' }),
+    row('Region of residence', '', { ...need, kind: 'select' }),
+    row('I consent to alerts', '', { ...need, kind: 'checkbox', about: 'optin' }),
+  ];
+  assert.deepEqual(look([city, ...signUp]), []);
+  // A list of yours to choose from in the application itself is (Markel's “Permission”).
+  const permission = row('Permission', '', { required: true, section: 'Documents', type: 'optIn', kind: 'select' });
+  assert.deepEqual(kinds(look([city, permission, ...signUp])), ['first blank']);
+
+  const job = (end, current) => [
+    row('Company', 'Finch & Partners', { type: 'exp.company' }),
+    row('To', end, { type: 'exp.end', required: true }),
+    row('I currently work here', current, { type: 'exp.current', kind: 'checkbox' }),
+  ];
+  const [now] = look([...job('08/2025', ''), ...job('', 'Yes')]);
+  assert.equal(now.level, 'check');
+  assert.equal(now.should, 'Answer it if it applies to you.');
+  assert.equal(look([...job('', ''), ...job('', 'Yes')])[0].level, 'first', 'the one before it has ended');
+});
+
 test('the AI’s own doubt, while what it doubts is still there', () => {
   const text = 'I led a team of 40 volunteers and wrote the rota in Kafka over two summers.';
   const run = (...warnings) => ({
