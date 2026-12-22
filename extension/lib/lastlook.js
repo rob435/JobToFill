@@ -997,6 +997,7 @@
 
   const LOG = 200; // entries of the log whose employers are looked for
   const KEPT = 10e3; // ms the log and the letters are held: a panel that is watching asks every second
+  const APPLIED = 1500; // and while this application's own entry isn't in it
 
   /** `aiRun(tabId)`: the tab's last AI run, { run }. `trailOf(tabId)`: where the tab has been. */
   function create({ store, sheets, aiRun = async () => null, trailOf = async () => [] }) {
@@ -1004,8 +1005,10 @@
     let held = null;
 
     /** The employers you applied to, the letters written and your own words: what a look goes by, beside the page. */
-    async function known(profile) {
-      if (held && held.id === profile.id && Date.now() - held.at < KEPT) return held;
+    async function known(profile, appId) {
+      // (A fill's own entry, which says whose application this is, may be in the log only since.)
+      const wants = held && appId && !tracker.keeper(held.all, appId);
+      if (held && held.id === profile.id && Date.now() - held.at < (wants ? APPLIED : KEPT)) return held;
       const [history, letters, kit, docs] = await Promise.all([
         store.getHistory(),
         store.getLetters(),
@@ -1016,6 +1019,7 @@
       held = {
         id: profile.id,
         at: Date.now(),
+        all: history,
         log: history.filter((a) => !(a.old && a.old.into)).slice(0, LOG),
         letters: letters
           .filter((l) => l.profileId === profile.id)
@@ -1042,13 +1046,13 @@
       if (!view || view.error) return { error: (view && view.error) || 'The page gave no answer.' };
       const { profile } = await store.getActive();
       const [k, ai, job, trail] = await Promise.all([
-        known(profile),
+        known(profile, view.appId),
         Promise.resolve(aiRun(tabId)).catch(() => null),
         store.getTabJob(tabId).catch(() => null),
         trailOf(tabId).catch(() => []),
       ]);
       const run = ai && ai.run;
-      const entry = view.appId ? tracker.keeper(k.log, view.appId) : null;
+      const entry = view.appId ? tracker.keeper(k.all, view.appId) : null;
       const page = { ...view, company: view.company || (entry && entry.company) || '' };
       const names = [...k.log.map((a) => flat(a.company)), ...k.letters.map((l) => flat(l.company))].filter(Boolean);
       const mine = application.chooseLetter(k.letters, { url: view.url, tabId, trail, profileId: profile.id });
@@ -1085,6 +1089,7 @@
      * those (checkAfter()'s “Left for you”).
      */
     async function line(tabId) {
+      held = null; // the fill it follows has just written its own entry in the log
       const r = await look(tabId);
       const wrong = (r.findings || []).filter((f) => f.level === 'first' && f.kind !== 'blank');
       if (r.error || r.busy || !wrong.length) return '';

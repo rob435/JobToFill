@@ -712,6 +712,20 @@ test('look(): the findings of a tab, without those you said are right', async ()
   assert.deepEqual(await (await background({ error: 'No' })).look(7), { error: 'No' });
 });
 
+test('whose application it is, from its own entry in the log, though that was written since the last look', async () => {
+  const v = view([essay(WHY, JOIN)], { company: '' });
+  const b = await background(v, { log: LOG });
+  const before = await b.look(7);
+  assert.deepEqual(before.findings, []);
+  assert.match(before.unseen[0], /doesn’t know whose application this is/);
+  const own = { id: 'a1', date: Date.now(), url: v.url, company: 'IMC Trading', role: 'Trading Intern' };
+  await chrome.storage.local.set({ history: [own, ...LOG] });
+  assert.match(await b.line(7), /names Optiver, and this application is to IMC Trading/);
+  const after = await b.look(7);
+  assert.equal(after.company, 'IMC Trading');
+  assert.deepEqual(after.unseen, []);
+});
+
 test('look(): before the last step only what is wrong on its face; nothing on a form nobody has begun', async () => {
   const rows = [essay(WHY, JOIN), row('City', '', { required: true }), essay('Why IMC?', '', { by: '' })];
   const early = await (await background(view(rows, { final: false }), { log: LOG })).look(7);

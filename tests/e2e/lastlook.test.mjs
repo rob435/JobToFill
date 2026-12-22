@@ -202,12 +202,11 @@ test('its list hasn’t got yours: both sides, and no button that would only gue
   await page.close();
 });
 
-test('what the site puts in after the fill, out of your CV: the wrong email is said, and yours put back', async () => {
+test('an old email the site read off a CV and the fill left alone is said, and yours put in its place', async () => {
   const page = await h.open('last-look.html?one');
+  await page.evaluate(() => window.parse('email', 'a.lovelace@old-school.example'));
   await fill(page);
   const p = await panel(page);
-  await p.once((s) => /Checked/.test(s.said), 'looked');
-  await page.evaluate(() => window.parse('email', 'a.lovelace@old-school.example'));
   const s = await p.once(about('old-school'), 'said the email is wrong');
   const f = s.finds.find((x) => /old-school/.test(x.saw));
   assert.equal(f.saw, 'Email says “a.lovelace@old-school.example”.');
