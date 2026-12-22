@@ -313,6 +313,13 @@ test('Sponsorship and the right to work are about the offices you chose, and you
   // Headlands: which of the offices it means is in the help below.
   const help =
     'If you selected a US location: Will you now, or will you in the future, require sponsorship for employment visa status to legally work for our company in the US?';
+  // Oxford Economics: one office, from a list nobody has opened, is not both of the places you prefer.
+  const oxford = [
+    ['What is your preferred office location?', 'combobox'],
+    ['Do you currently have the right to work in the UK?', 'radio', YN],
+    ['Will you now or in the future require visa sponsorship?', 'radio', YN],
+  ];
+  assert.deepEqual(form(oxford).slice(1), ['Yes', 'No']);
   const headlands = ['Location Preference', 'checkboxes', ['Amsterdam', 'Austin', 'Chicago', 'London', 'NYC']];
   assert.deepEqual(form([headlands, ['Sponsorship', 'combobox', YN, { describedby: help }]]), ['London; NYC', 'Yes']);
   // Tudor: one office is asked for, so one is chosen, and the answer is that one's.
@@ -442,10 +449,16 @@ test('A short fact nothing of yours holds, asked in an optional box, is left as 
   // …and a starred box is still asked about: the page won't go on without it.
   assert.equal(alone('Division / Dept.', 'text', null, { required: true }), 'AI');
   // With nothing else to say of it, a diversity or ID question is the AI's only once you let it answer that kind.
-  const id = desc('National Insurance number');
-  const read = globalThis.JTF.matcher.classify(id);
-  assert.equal(decide.forAi(id, read, student(), { jobContext: true }), null);
-  assert.ok(decide.forAi(id, read, student(), { jobContext: true }, null, null, { identity: true }));
+  for (const [q, kind] of [
+    ['National Insurance number', 'identity'],
+    ['Passport number', 'identity'],
+    ['Signature', 'consent'],
+  ]) {
+    const d = desc(q);
+    const read = globalThis.JTF.matcher.classify(d);
+    assert.equal(decide.forAi(d, read, student(), { jobContext: true }), null, q);
+    assert.ok(decide.forAi(d, read, student(), { jobContext: true }, null, null, { [kind]: true }), q);
+  }
 });
 
 /** What a box to agree to gets with acknowledgements switched on: its answer, or 'left' with the reason's code. */
@@ -598,6 +611,9 @@ test('A second email box gets the other address, and one that must end in .edu o
   assert.equal(box('College Email Address'), school);
   const edu = (x) => (x.contact.schoolEmail = 'am24@nyu.edu');
   assert.equal(box('College Email Address (must end in .edu)', edu), 'am24@nyu.edu');
+  const uk = (x) => (x.contact.schoolEmail = 'am24@ucl.ac.uk');
+  assert.equal(box('University email (must end in .ac.uk)', uk), 'am24@ucl.ac.uk');
+  assert.equal(box('University email (must end in .ac.uk)', edu), 'left');
   // Insight Partners, Chicago Trading Company.
   assert.equal(box('Alternative Email'), school);
   assert.equal(
@@ -880,4 +896,107 @@ test('a box for a university the list hasn’t got is empty when it had yours, w
     ['Degree', 'combobox', ['Bachelor’s Degree', 'High School', 'Other']],
   ];
   assert.equal(last([...entry(uni), ...entry(uni), [box]]), 'left');
+});
+
+test('People you know there are never the AI’s to name or deny', () => {
+  // SMBC, D.A. Davidson, Graham (about its auditors, which "no relatives at the employer" says nothing of).
+  const asked = [
+    'Do you know anybody who works for SMBC?',
+    'Please list all employees of D.A. Davidson Companies with whom you are acquainted, and indicate whether you are related',
+    'Do you have an immediate family member or domestic partner employed by Ernst & Young, that, to your knowledge, engages in business activities with Graham? If yes, briefly provide details (i.e., family member name, relationship, role).',
+    'Are you acquainted with any current employees?',
+    'Does a relative of yours work for our auditors, KPMG?',
+  ];
+  for (const q of asked) {
+    assert.equal(alone(q, 'textarea', null, { required: true }), 'left', q);
+    assert.equal(alone(q, 'radio', YN, { required: true }), 'left', q);
+  }
+  const theirs = 'Are any of your family members employed by Graham?';
+  assert.equal(alone(theirs, 'radio', YN), 'No');
+  const blank = student((p) => (p.compliance.relatives = ''));
+  assert.equal(alone(theirs, 'radio', YN, {}, { p: blank }), 'left');
+  const d = desc({ question: theirs }, { kind: 'radio', options: opts(...YN) });
+  const read = globalThis.JTF.matcher.classify(d);
+  assert.equal(decide.field(d, read, blank, { jobContext: true }).why, 'missing', 'a run says to add it in Settings');
+  assert.equal(decide.forAi(d, read, blank, { jobContext: true }, null, null, { legal: true }), null);
+});
+
+test('Adjustments asked for after the firm’s own statement', () => {
+  // Thackray Williams.
+  const q =
+    '11. Thackray Williams LLP is an equal opportunities employer and is committed to providing an inclusive and accessible hiring process for all applicants. If you have a disability, a medical condition or individual need that you require any support or adjustments with during the hiring process, please let us know.';
+  const box = (adjustments) =>
+    alone(q, 'text', null, { required: true }, { p: student((p) => (p.job.adjustments = adjustments)) });
+  assert.equal(box('No'), 'No');
+  assert.equal(box('Extra time in written tests'), 'Extra time in written tests');
+  assert.equal(box('Yes'), 'left', 'it asks what they are');
+});
+
+test('Offices, desks and pay in the places you gave', () => {
+  const at = (change) => ({ p: student(change), place: 'Chicago, IL' });
+  // Weiss.
+  assert.equal(
+    alone('Where would you be interested in working long-term?', 'text', null, {}, at()),
+    'London, New York',
+  );
+  // Chicago Trading.
+  const scale =
+    'On a scale from 0 to 100, how strongly do you prefer one location over the other? Please select a number that best matches your preference';
+  const steps = [
+    '0: I am only interested in Chicago',
+    '25: I prefer Chicago, but am willing to work in New York',
+    '50: I have no preference between Chicago and New York',
+    '75: I prefer New York, but am willing to work in Chicago',
+    '100: I am only interested in New York',
+  ];
+  const pick = (locations, relocate) =>
+    alone(
+      scale,
+      'combobox',
+      steps,
+      { required: true },
+      at((p) => Object.assign(p.job, { locations, relocate })),
+    );
+  assert.equal(pick('London, New York', 'Yes'), steps[3]);
+  assert.equal(pick('London, New York', 'No'), steps[4]);
+  assert.equal(pick('Chicago, New York', 'No'), steps[1]);
+  assert.equal(pick('London', 'Yes'), 'left');
+  // MNI, misread as your county.
+  const desk =
+    'Regional Desk Preference We operate across three core desks - Asia, Europe, & the Americas - and your working hours will shift to match that region’s timezone.';
+  const desks = ['APAC (e.g. 6am-3pm)', 'Europe (e.g. 7am-4pm)', 'Americas (e.g. 11am-8pm)'];
+  assert.equal(alone(desk, 'combobox', desks), desks[1]);
+  const typed = (q, kind, options) =>
+    globalThis.JTF.matcher.classify(desc({ question: q }, { kind, options: options ? opts(...options) : null }))?.type;
+  assert.equal(typed('Desk preference', 'select', ['Equities', 'Rates', 'FX']), undefined);
+  assert.equal(typed('Where would you prefer to work: the office, home or hybrid?', 'text'), undefined);
+  const us = student((p) => (p.job.locations = 'New York, London'));
+  assert.equal(alone('Preferred desk', 'combobox', desks, {}, { p: us }), desks[2]);
+  // The Financial Times.
+  const money = 'Please select the currency of your salary expectations. If not listed, please select Other Currency.';
+  const list = ['AUD ($)', 'CAD ($)', 'CHF (CHF)', 'EUR (€)', 'GBP (£)', 'USD ($)', 'Other Currency'];
+  const currency = (place, salary = '') =>
+    alone(money, 'combobox', list, {}, { place, p: student((p) => (p.job.salary = salary)) });
+  assert.equal(currency('London'), 'GBP (£)');
+  assert.equal(currency('New York'), 'USD ($)');
+  assert.equal(currency('Stockholm, Sweden'), 'Other Currency');
+  assert.equal(currency('New York', '£40,000'), 'GBP (£)', 'yours is written in pounds');
+  assert.equal(alone('Salary currency', 'select', ['US Dollar', 'British Pound', 'Euro']), 'British Pound');
+});
+
+test('A journey nobody can work out is yours to say', () => {
+  // Cirrus Logic: the AI said London is within commuting distance.
+  const q = 'Are you based within commutable distance of the work location listed in the job posting?';
+  const says = [
+    'Yes, I am located within a commutable distance to this office',
+    'No, I am not located within a commutable distance to this office',
+  ];
+  const follow = [
+    'If you answered no the above question, are you willing to relocate to a commutable distance of this office?',
+    'combobox',
+    ['Yes, I am willing to relocate to a commutable distance of this office.', 'No, I am not willing to relocate.'],
+  ];
+  const both = (place) => form([[q, 'combobox', says], follow], { place });
+  assert.deepEqual(both('Edinburgh, Scotland'), [says[1], follow[2][0]]);
+  assert.deepEqual(both('Edinburgh, Scotland; Newbury, England'), ['left', 'left']);
 });

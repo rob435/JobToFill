@@ -82,7 +82,7 @@ test('react-hook-form: registered inputs validated on blur, a Controller, a sala
     lastName: 'Li',
     email: 'robin@example.com',
     linkedin: 'https://www.linkedin.com/in/robin-li',
-    preferredName: 'Robin Li',
+    preferredName: 'Robin',
     salary: 32000,
   });
   assert.deepEqual(s.rhf.errors, {});

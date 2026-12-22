@@ -184,6 +184,18 @@
     return named.length > 1 && named.includes(mine) ? texts.find((t) => WORLD_NAMES[mine].test(t)) : '';
   }
 
+  const DESKS = {
+    emea: ['Europe', 'EMEA', 'UK', 'London', 'Europe, Middle East and Africa'],
+    amer: ['Americas', 'The Americas', 'AMER', 'North America', 'US', 'New York'],
+    apac: ['APAC', 'Asia', 'Asia Pacific', 'Asia-Pacific'],
+  };
+  /** Which of a firm's regional desks ("APAC (e.g. 6am-3pm)"): the one your first preferred location is in. */
+  function deskRegion(p) {
+    const place = JTF.geo.placesIn(String(p.job.locations || '').split(/[,;\n]/)[0])[0];
+    const mine = place && Object.keys(WORLD).find((k) => WORLD[k].split(' ').includes(place.country));
+    return mine ? val(DESKS[mine][0], { candidates: DESKS[mine] }) : null;
+  }
+
   // The words before “username” that ask for the one you use here, not on another site.
   const OWN_USERNAME =
     /^(your|a|new|desired|preferred|portal|login|account|candidate|applicant|application|email|my|personal|profile|user|unique|choose|create|enter)$/;
@@ -754,13 +766,12 @@
       get(p, ctx) {
         const own = String(p.contact.email || '').trim();
         const school = String(p.contact.schoolEmail || '').trim() || (ACADEMIC_EMAIL.test(own) ? own : '');
-        // "College Email Address (must end in .edu)" (SMBC) takes no other: nothing when yours ends in ".ac.uk".
-        const asks = U.normalize(`${ctx?.question || ''} ${ctx?.help || ''}`);
-        const [, ending] =
-          /\b(?:end(?:s|ing)? (?:in|with)|only) (?:an? )?(edu|ac uk)\b/.exec(asks) ||
-          /\b(edu|ac uk) (?:address|e ?mail|domain) (?:only|required)\b/.exec(asks) ||
-          [];
-        return school && (!ending || U.normalize(school).endsWith(` ${ending}`)) ? val(school) : null;
+        // SMBC's "College Email Address (must end in .edu)": nothing when yours ends in ".ac.uk".
+        const ends =
+          /\b(?:end(?:s|ing)? (?:in|with)|only) (?:an? )?(edu|ac uk)\b|\b(edu|ac uk) (?:address|e ?mail|domain) (?:only|required)\b/.exec(
+            U.normalize(`${ctx?.question || ''} ${ctx?.help || ''}`),
+          );
+        return ends && !U.normalize(school).endsWith(` ${ends[1] || ends[2]}`) ? null : val(school);
       },
     },
     'email.confirm': {
@@ -1105,6 +1116,7 @@
       },
     },
 
+    'job.deskRegion': { label: 'Regional desk', path: 'job.locations', get: deskRegion },
     'job.languageMonths': { label: 'Programming experience', get: languageDuration },
     'job.strongestLanguage': simple('Strongest coding language', 'job.strongestLanguage', exactChoice),
     'job.interviewLanguage': simple('Interview language', 'job.interviewLanguage', exactChoice),

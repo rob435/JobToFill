@@ -664,7 +664,8 @@ test('real screening questions from graduate application forms', () => {
       'Do you have an immediate family member or domestic partner employed by Ernst & Young, that engages in audit work?',
       'text',
     ),
-    null,
+    'compliance.acquaintances',
+    'the auditors, not the employer: yours to say',
   );
   // Never a subject: Yes or No, from whether yours is one of those named (Appian).
   assert.equal(
@@ -842,7 +843,7 @@ test('salary currency and pay period boxes are not the salary; a green card is n
         { kind: 'select', options: currencies },
       ),
     ),
-    null,
+    'job.salaryCurrency',
   );
   assert.equal(
     typeOf(

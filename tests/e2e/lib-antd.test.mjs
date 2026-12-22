@@ -88,7 +88,7 @@ test('antd form, UK student: virtual lists, the IP-chosen Italy and +39 put righ
     officesConsidered: ['London', 'New York'],
     startMonth: '2027-06-01', // a month picker: 2027-06
     salary: 35000,
-    sponsorship: 'no',
+    // No sponsorship: needed in New York and not in London, so a Yes or No is theirs to give (Marshall Wace asks the same).
     over18: 'yes',
     source: 'LinkedIn',
     coverLetter: COVER_LETTER,

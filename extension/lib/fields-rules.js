@@ -589,8 +589,30 @@
       // Netcraft's "Please confirm the length of role you're looking for and your preferred location" asks more, and CTC's
       // "On a scale from 0 to 100, how strongly do you prefer one location over the other?" for a number.
       {
-        not: /^if your (current )?location\b|\brelocation plans?\b|\bon a scale\b|\bhow strongly\b|\bonly (be |able to )?consider(ed)? (you |your application )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
+        not: /^if your (current )?location\b|\brelocation plans?\b|\bon a scale\b|\bhow strongly\b|\b(home|hybrid|remote(ly)?)\b.*\bor\b|\bor\b.*\b(home|hybrid|remote(ly)?)\b|\bonly (be |able to )?consider(ed)? (you |your application )?for one\b|\b(length|duration) of (the )?(role|internship|placement|contract)\b/,
         test: (desc) => !hasYesNoOptions(desc),
+      },
+    ),
+    // Weiss' "Where would you be interested in working long-term?".
+    R(
+      'job.locations',
+      /^where (would|do) you (be |like |want |prefer |hope )(most )?(interested in |to |open to )?(be )?(work(ing)?|based)\b/,
+      {
+        not: /\b(home|hybrid|remote(ly)?|years?)\b/,
+      },
+    ),
+    // Chicago Trading's "On a scale from 0 to 100, how strongly do you prefer one location over the other?" [0: I am only
+    // interested in Chicago | 25: I prefer Chicago, but am willing to work in New York | … ].
+    R('job.placeScale', /\bprefer one (location|office|city) (over|to) (the other|another)\b/, { kinds: CHOICE }),
+    // MNI's "Regional Desk Preference" over three desks, "Asia, Europe, & the Americas".
+    R(
+      'job.deskRegion',
+      /^(region(al)?( desk)?|desk( region)?) preferences?\b|^preferred (desk|region(al)? desk|desk region)\b/,
+      {
+        kinds: CHOICE,
+        test: (desc) =>
+          !desc.options?.length ||
+          desc.options.some((o) => /^(the )?(emea|apac|amer(icas?)?|asia|europe|north america)\b/i.test(o.text)),
       },
     ),
     // Teamtailor's "Locations" [Ashbourne | Birmingham | Derby] boxes in the application: which of the offices.
@@ -654,6 +676,18 @@
       /\b(specific|exact|detailed) source\b|\bsource (details?|name|specifics)\b|\bspecify (the |your )?source\b|\bwhich (job board|job site|jobs? website|social (media|network)( platform| site)?)\b/,
       { kinds: CHOICE },
     ),
+    // The Financial Times' "Please select the currency of your salary expectations." [AUD ($) | … | GBP (£) | …].
+    R(
+      'job.salaryCurrency',
+      /\b(salary|pay|paid|compensation|remuneration)\b.*\bcurrency\b|\bcurrency\b.*\b(salary|pay|paid|compensation|remuneration)\b/,
+      {
+        kinds: CHOICE,
+        test: (desc, text) =>
+          (desc.options || []).length
+            ? looksLikeMoneyUnits(desc.options)
+            : !/\bin (the |your )?(local )?currency\b/.test(text),
+      },
+    ),
     R(
       'job.salary',
       /salary|salari(al|ale|ales|o)\b|\bgehalt|\bpretentions?\b|\bstipendio\b|\bretribuzione\b|compensation|pay (expectation|range|requirement)|desired (pay|rate|wage)|expected (pay|wage|rate|ctc)|\b(current|present|desired) ctc\b|^ctc$|remuneration|\bwage\b|rate expectation|hourly rate|base pay/,
@@ -709,7 +743,9 @@
         kinds: CHOICE.concat(LONG_TEXT),
         test: (desc, text) =>
           CHOICE.includes(desc.kind) ||
-          /^(do|does|will|would|are|is|have|has) (you|there)\b|\b(are|is) there\b|\b(do|will|would) you (require|need)\b/.test(
+          // Thackray Williams' "If you have a disability, a medical condition or individual need that you require any support
+          // or adjustments with during the hiring process, please…": nothing needed is an answer to it too (DEFS).
+          /^(do|does|will|would|are|is|have|has) (you|there)\b|\b(are|is) there\b|\b(do|will|would) you (require|need)\b|\bif you (have|require|need)\b.*\bplease\b/.test(
             text,
           ),
         not: /essential functions|housing|^if (yes|so)\b|^please (provide|give|tell|state|describe|list)/,
@@ -1102,6 +1138,14 @@
         kinds: CHOICE.concat(LONG_TEXT),
         not: /\bengaged in enforcing\b|\benforcing (the )?laws?\b|\bequal (employment|opportunity)\b|\bfederal contractor|\bgovernment (contracts?|contractors?|funding|grants?)\b|\bvisa\b|\bsponsor/,
       },
+    ),
+    // Graham Capital's "Do you have an immediate family member or domestic partner employed by Ernst & Young, that… engages in
+    // business activities with Graham?", D.A. Davidson's "Please list all employees of D.A. Davidson Companies with whom you
+    // are acquainted, and indicate whether you are related": what Settings doesn't say, and nobody can guess.
+    R(
+      'compliance.acquaintances',
+      /\b(family members?|relatives?|spouse|domestic partner)\b.*\b(ernst|ey|deloitte|pwc|pricewaterhouse\w*|kpmg|auditors?)\b|\b(employees?|staff|colleagues?|people|persons?|anyone|anybody)\b.{0,60}\b(whom )?you (are|re) (\w+ )?acquainted\b|\bacquainted with (any|an?) (current |former )?(employees?|staff|members? of staff)\b/,
+      { kinds: CHOICE.concat(LONG_TEXT), not: /^if (yes|so)\b/ },
     ),
     // Not about the company's auditors ("…employed by Ernst & Young, that engages in audit work?"). Point72's "Do you know any
     // current or former employee or consultant of Point72…?" too: whom you know, never your having worked there.

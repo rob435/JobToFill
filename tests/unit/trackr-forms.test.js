@@ -466,8 +466,8 @@ test('Trackr’s forms: working there now, people you know there and who referre
     [internal, 'radio', YN, 'No'], // Armstrong Watson
     ['Are you a current OCU Group Employee?', 'radio', YN, 'No'],
     // Someone met at an event counts, which no relatives there says nothing of.
-    ['Do you know anybody who works for SMBC?', 'text', null, 'AI'],
-    ['Do you know anyone at First Analysis?', 'radio', YN, 'AI'],
+    ['Do you know anybody who works for SMBC?', 'text', null, 'left'],
+    ['Do you know anyone at First Analysis?', 'radio', YN, 'left'],
     [
       'Were you referred to this role by a current Tower Research Capital employee? If so, please provide their name.',
       'text',
@@ -951,7 +951,7 @@ test('Trackr’s forms, read a second time: what a question asks, not a word in 
       'Do you know any current or former employee or consultant of Point72 or any of its affiliates?',
       'combobox',
       YN,
-      'AI',
+      'left',
     ],
     // Where, and which.
     [
@@ -998,7 +998,7 @@ test('Trackr’s forms, read a second time: what a question asks, not a word in 
       'On a scale from 0 to 100, how strongly do you prefer one location over the other? Please select a number that best matches your preference',
       'combobox',
       ['0', '50', '100'],
-      'AI',
+      'left',
     ], // CTC
     ['Where are you based? This role is office-based at our Kent campus', 'text', null, 'London, United Kingdom'], // Holiday Extras
     // Your studies.

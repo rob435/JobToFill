@@ -23,6 +23,7 @@
   const PERMANENT_RESIDENT = /\bpermanent(ly)? residen\w*|\bgreen card\b/;
   const RESIDENT_WORDS = /\b(residen\w*|reside|resided|residing|live|lives|lived|living|located|based|domiciled)\b/;
   // "…a comprehensively sanctioned country", "subject to US embargo (E:1/E:2 countries)": the usual list.
+  const KNOWS_ANYONE = /\b(do|did) you (personally )?know (an?|any\w*)\b/;
   const ANY_SANCTIONED = /\bsanction\w*|\bembargo\w*|\bofac\b|\be [12]\b|\bcountry group e\b/;
   // The US as the authority ("U.S. sanctions", "subject to US embargo"), not a place you could be from.
   const SANCTIONING =
@@ -196,9 +197,16 @@
       // there is a Yes; no relatives there says nothing, so it is yours to answer.
       get(p, ctx) {
         const none = JTF.matcher.canonicalOf(p.compliance.relatives) === 'no';
-        if (none && /\b(do|did) you (personally )?know (an?|any\w*)\b/.test(ctx.question || '')) return null;
+        if (none && KNOWS_ANYONE.test(ctx.question || '')) return null;
         return yesWithDetails(p.compliance.relatives, p.compliance.relativesDetails, ctx);
       },
+    },
+    'compliance.acquaintances': {
+      label: 'People you know there',
+      get: () => null,
+      leave: true,
+      why: 'people',
+      derived: true,
     },
     'compliance.relativesDetails': {
       label: 'Relatives working here: details',
@@ -294,5 +302,5 @@
     },
   });
 
-  Object.assign(P, { SANCTIONS_FOLLOW_UP, TWO_SANCTIONED_PLACES, sanctionsApplies });
+  Object.assign(P, { KNOWS_ANYONE, SANCTIONS_FOLLOW_UP, TWO_SANCTIONED_PLACES, sanctionsApplies });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -43,7 +43,8 @@ const aiOrigins = new Set();
 before(async () => {
   h = await launch();
   ai = await mockAi();
-  const profileId = await h.setProfile(PROFILE);
+  // (Relatives at the employer are said: that is never the AI's to deny, and a run stops at it otherwise.)
+  const profileId = await h.setProfile({ ...PROFILE, compliance: { relatives: 'No' } });
   await h.bg(
     async ([id, url, base]) => {
       const { store } = globalThis.JTF;

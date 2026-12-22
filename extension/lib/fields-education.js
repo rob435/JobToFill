@@ -1501,6 +1501,10 @@
     if (/^job\.(intake|internshipDates)$/.test(type)) return !U.isBlank(p.job && p.job.startDate);
     // Which of their jobs you want, where the page's own title doesn't say (Ensis' "Careers"): the AI said "Yes."
     if (type === 'job.applyingFor') return true;
+    // "Do you know anybody who works for SMBC?" of someone with no relatives there.
+    if (type === 'compliance.relatives') return P.KNOWS_ANYONE.test(q) && !U.isBlank(p.compliance?.relatives);
+    // An office in a town nobody can place from yours, one of two (Cirrus Logic's "Edinburgh, Scotland; Newbury, England").
+    if (type === 'location.commute') return !U.isBlank(p.address && p.address.city);
     // Another name you go by, for a box that asks for one; an address the box won't take (SMBC's ".edu").
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
     if (type === 'email.school') return !U.isBlank(p.contact && p.contact.schoolEmail);
@@ -1571,6 +1575,9 @@
   function leftWhy(type, p, ctx) {
     if (type === 'email.school') return 'edu';
     if (type === 'job.intake') return 'dates';
+    if (type.startsWith('compliance.')) return 'people';
+    if (type === 'job.clearanceEligible') return 'defence';
+    if (type === 'location.commute') return 'commute';
     if (type === 'job.applyingFor') return 'role';
     if (type === 'name.preferred') return 'legal';
     if (type === 'coverLetter') return 'long';
