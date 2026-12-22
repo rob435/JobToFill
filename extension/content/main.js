@@ -516,6 +516,19 @@
   }
 
   /**
+   * Has the page itself chosen the country of an entry JobToFill is writing: Paylocity's "UNITED STATES" of each school and
+   * job, its name the one JobToFill put in? Never of an entry the page read in your CV, or you wrote.
+   */
+  function presetCountry(field, r, { fields, results }) {
+    const named = { 'edu.country': 'edu.school', 'exp.country': 'exp.company' }[r.type];
+    if (!named || !JTF.fill.hasValue(field) || state.yours.has(field.el) || typedByYou(field.el)) return false;
+    const at = results.findIndex((x) => x && x.type === named && (x.index || 0) === (r.index || 0));
+    if (at < 0) return false;
+    // (What a fill put in is read back at its end: until then the record says it.)
+    return putInByUs(fields[at]) || (state.outcomes.get(fields[at].el) || {}).state === 'filled';
+  }
+
+  /**
    * Has the page itself put a year in this date's list, blank when the fill began: Ashby's "Start Date" sets this year
    * beside the month that was just picked ("September 2026", for a degree begun in 2024)?
    */
@@ -1286,6 +1299,7 @@
     'address.state',
     'billing.state',
     'edu.country',
+    'exp.country',
     'edu.degree',
   ]);
   const MAX_ROUNDS = 4;
@@ -2038,7 +2052,11 @@
           if (field.kind === 'file') beforeUpload();
           res = await JTF.fill.apply(field, v, {
             overwrite,
-            correct: forceCorrect || CORRECTED.has(r.type) || placeMoved(field, r, context.jobLocation),
+            correct:
+              forceCorrect ||
+              CORRECTED.has(r.type) ||
+              placeMoved(field, r, context.jobLocation) ||
+              presetCountry(field, r, currentScan),
             comboboxes: settings.comboboxes !== false,
             history,
           });
@@ -2363,7 +2381,7 @@
       // Convergence Rounds 1 .. MAX_ROUNDS - 1 (budget-guarded at 4500ms for follow-up rounds only, 0ms fast exit
       // when clean). Only wait on `waiting` entries that can plausibly change (<select>s awaiting XHR/cascade
       // options, or comboboxes when a cascade trigger fired): never re-open unchanged `nomatch` comboboxes.
-      const convergenceStart = Date.now();
+      let convergenceStart = Date.now();
       for (let round = 1; round < MAX_ROUNDS && Date.now() - convergenceStart < CONVERGENCE_BUDGET_MS; round++) {
         const waitingSelects = waiting.some((w) => w.field && w.field.kind === 'select');
         const awaitingCascade = waiting.some((w) => w.awaitingCascade);
@@ -2395,16 +2413,17 @@
         const fresh = next.fields
           .map((field, i) => [field, next.results[i]])
           .filter(
-            ([field]) =>
+            ([field, r]) =>
               !waitingEls.has(field.el) &&
               (!seen.has(field.el) || !done.has(field.el)) &&
               field.kind !== 'file' &&
-              !JTF.fill.hasValue(field),
+              (!JTF.fill.hasValue(field) || /^(edu|exp)\.country$/.test((r && r.type) || '')),
           );
         next.fields.forEach((f) => seen.add(f.el));
 
         let added = 0;
         for (const [field, r] of fresh) {
+          if (JTF.fill.hasValue(field) && !presetCountry(field, r, next)) continue;
           done.add(field.el);
           if (await takeTurn(field, r, { count: false })) added++;
         }
@@ -2501,6 +2520,9 @@
           }
         }
 
+        // Writing entries that got their room late took its own time: what their answers bring up has the whole wait still
+        // (Paylocity draws a job's city box anew for its country).
+        if (round === 1 && add) convergenceStart = Date.now();
         report.revealed = (report.revealed || 0) + added;
         if (
           !added &&
@@ -2550,6 +2572,14 @@
       // What each field the rules filled holds now, read back once the page has had its say (see putInByUs).
       for (const f of filledNow) if (f.el.isConnected) state.leftBy.set(f.el, JTF.fill.currentValue(f));
       report.check = checked.check;
+      for (const { field, label } of checked.unfit) {
+        state.outcomes.set(field.el, { ...state.outcomes.get(field.el), state: 'nomatch' });
+        for (const map of [state.filledValues, state.leftBy]) map.delete(field.el);
+        keeper.drop(field.el);
+        report.filled--;
+        report.failed++;
+        report.unmatched.push(label);
+      }
       // Said to be in only if it still is: a box the page emptied again since doesn't count.
       report.filled -= filledNow.filter((f) => keeper.has(f.el) && !JTF.fill.hasValue(f)).length;
       if (checked.repaired) report.repaired = checked.repaired;
@@ -2732,7 +2762,7 @@
    * way. What is still wrong is outlined in red and listed (`check`), with what the page says when it says something.
    */
   async function recheck(written, { profile, settings, history, watcher }) {
-    const out = { check: [], red: new Set(), failedIds: new Set(), repaired: 0, restored: 0, scanned: null };
+    const out = { check: [], red: new Set(), failedIds: new Set(), unfit: [], repaired: 0, restored: 0, scanned: null };
     if (!written.length) return out;
     if (needsRecheckSettle(written, watcher)) {
       if (watcher) await watcher.settle(400, 60, { force: true });
@@ -2792,6 +2822,11 @@
       }
       if (w.id) out.failedIds.add(w.id);
       if (res.gone) continue;
+      if (res.unfit && !w.id) {
+        out.unfit.push({ field, label: w.label });
+        out.red.add(field.el);
+        continue;
+      }
       const said = res.refused && !/^(marked invalid|not accepted)$/.test(res.refused) ? res.refused : '';
       out.check.push(said ? `${w.label} (“${U.cleanLabel(said, 80)}”)` : w.label);
       const red = w.check.targets || [field.el];
@@ -4159,6 +4194,7 @@
     const said = (state.outcomes.get(field.el) || {}).why;
     if (said) return said;
     const type = (r && r.type) || null;
+    if (JTF.fill.figuresOnly(field.el)) return GRADES.test(type) ? 'grade' : 'digits';
     if (def && def.consent) return 'consent';
     if (type === 'optIn') return 'optin';
     if (type === 'securityCheck' || type === 'human') return 'human';
@@ -4200,6 +4236,7 @@
     const was = (state.outcomes.get(field.el) || {}).state;
     const lost = keeper.lost(field.el);
     if (lost) return lost;
+    if (JTF.fill.figuresOnly(field.el)) return GRADES.test((r && r.type) || '') ? 'grade' : 'digits';
     if (was === 'failed' || was === 'nomatch')
       return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : noMatch(r && r.type);
     return has ? '' : whyLeft(field, r, def, payload.profile, context, payload);

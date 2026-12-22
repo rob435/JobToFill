@@ -2399,7 +2399,9 @@
       'exp.company',
       /\bcompany\b|employer|organi[sz]ation|\bfirm\b|business name|workplace|unternehmen|\bempresa\b|entreprise/,
       {
-        not: /current|present|most recent|size|industry|website|\btype\b|e ?mail|phone|address|why|how|referr|recruit|agency|\burl\b|linked ?in|do you|have you|are you|did you|related|know anyone|anyone at|family|relative|this company|our company|the company|interest|^if (yes|so|you)\b|^if\b.*\bselect\b|\bclubs?\b|\bsociet(y|ies)\b|deadlines?|\boffers?\b|post ?code|postal|\bzip\b/,
+        not: /current|present|most recent|size|industry|website|\btype\b|e ?mail|phone|address|why|how|referr|recruit|agency|\burl\d*\b|linked ?in|do you|have you|are you|did you|related|know anyone|anyone at|family|relative|this company|our company|the company|interest|^if (yes|so|you)\b|^if\b.*\bselect\b|\bclubs?\b|\bsociet(y|ies)\b|deadlines?|\boffers?\b|post ?code|postal|\bzip\b/,
+        // Paylocity's "Company Website" is a box beside the name, with an id ("workHistoryCompanyUrl0") that has the word too.
+        notAny: /\b(company|employer|organi[sz]ation|firm)( s)? (web ?site|web ?page|url)\b/,
         // Insight Partners' checklist "External Organizations" [Out 4 Undergrad | WayUp | …] is never your employer.
         test: (desc) => desc.kind !== 'checkboxes',
       },

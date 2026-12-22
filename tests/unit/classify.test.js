@@ -2273,3 +2273,50 @@ test('what a written question says it doesn’t want is not what it asks', () =>
     assert.equal(asks('If you do not give your date of birth we cannot process your application', kind), 'dob');
   }
 });
+
+test('Paylocity’s job and school entries: a company’s website is no name, and “School Type” is the kind of school it is', () => {
+  const box = (question, attrs, patch) => desc({ nearby: question, attrs }, { kind: 'text', ...patch });
+  const page = [
+    box('Company Name', 'workHistoryCompanyName0'),
+    box('Position', 'workHistoryPosition0'),
+    box('Company Website', 'workHistoryCompanyUrl0'),
+    box('Company Phone Number', 'workHistoryCompanyPhone0'),
+    box('Start Date', 'txt-workHistory-startDate-0'),
+    ...[0, 1].flatMap((i) => [
+      box('School Name', `educationHistoryName${i}`),
+      box('Area of Study', `educationHistoryAreaOfStudy${i}`),
+      box('School Type', '', { kind: 'combo' }),
+      box('GPA', `educationHistoryGpa${i}`),
+      box('Did you Graduate?', '', { kind: 'combo' }),
+    ]),
+  ];
+  const p = fields.createProfile('Student');
+  p.education = [
+    { ...fields.blankEducation(), school: 'University College London', degree: 'BSc' },
+    { ...fields.blankEducation(), school: 'Highbury Grove School', degree: 'A-Levels' },
+  ];
+  const { results } = matcher.plan(page, p, { jobContext: true });
+  assert.deepEqual(
+    results.map((r) => (r && r.type ? `${r.type} ${r.index}` : null)),
+    [
+      ...['exp.company 0', 'exp.title 0', null, null, 'exp.start 0'],
+      ...['edu.school 0', 'edu.field 0', 'edu.schoolType 0', 'edu.gpa 0', 'edu.completed 0'],
+      ...['edu.school 1', 'edu.field 1', 'edu.schoolType 1', 'edu.gpa 1', 'edu.completed 1'],
+    ],
+  );
+  const kind = (index) => fields.resolve('edu.schoolType', p, { jobContext: true, index, kind: 'combo' });
+  const listed = opts(
+    '--',
+    'Unspecified',
+    'High School',
+    'Community College',
+    'College / University',
+    'Graduate School',
+  );
+  assert.deepEqual(
+    [kind(0), kind(1)].map((v) => matcher.matchOption(listed, v)),
+    [4, 2],
+  );
+  // Asked by itself, it is the school you went to at 11 to 16.
+  assert.equal(typeOf(desc('What type of school did you attend?', { kind: 'select' })), 'eeo.schoolType');
+});

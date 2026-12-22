@@ -107,6 +107,77 @@ test('Paylocity: “Add Work History” and “Add Education”, under titles th
   await page.close();
 });
 
+test('Paylocity: every box of a job or a school goes with its own entry, whatever the page adds or says while it is filled', async () => {
+  // Advantage Capital: "Company Website" took the second job's name, whose dates then went in the first job's entry; a
+  // school with A-levels got "Bachelor" and the degree's date, once a note under "GPA" had come between its boxes.
+  const education = [
+    {
+      ...{
+        ...PROFILE.education[0],
+        school: 'University College London',
+        location: 'London',
+        degree: 'BSc',
+        gpa: '2:1',
+      },
+      ...{ startDate: '2024-09', endDate: `${new Date().getFullYear() + 1}-06` },
+    },
+    {
+      ...{ school: 'Highbury Grove School', location: 'London', degree: 'A-Levels', field: 'Mathematics, Economics' },
+      ...{ gpa: 'A*A*A', startDate: '2021-09', endDate: '2023-07' },
+    },
+  ];
+  // The second time, both histories are emptied once the CV has gone up: their entries come late in the fill.
+  const run = async (how) => {
+    const page = await h.open(`paylocity.html?history&open${how}`);
+    const { summary } = await fill(page);
+    const at = (id) => value(page, `[id="${id}"]`);
+    const shown = (id) => page.$eval(`[id="${id}"] .rw-input`, (el) => el.textContent);
+    for (const [i, job] of PROFILE.experience.entries()) {
+      assert.equal(await at(`workHistory.companyName.${i}`), job.company);
+      assert.equal(await at(`workHistory.companyUrl.${i}`), '', 'nobody asked for its name there');
+      assert.equal(await at(`txt-workHistory-startDate-${i}`), job.startDate.split('-').reverse().join('/'));
+      const [country, city] = i ? ['United Kingdom', 'London'] : ['United States', 'San Francisco'];
+      assert.equal(await at(`public-candidate-work-history-address-${i}-country`), country, `job ${i + 1}`);
+      assert.equal(
+        await at(`public-candidate-work-history-address-${i}-city`),
+        city,
+        'its box drawn anew by the country',
+      );
+    }
+    const school = async (i) => [
+      await at(`educationHistory.name.${i}`),
+      ...(await Promise.all(['type', 'didYouGraduate', 'country'].map((k) => shown(`educationHistory.${k}.${i}`)))),
+    ];
+    assert.deepEqual(await school(0), ['University College London', 'College / University', 'No', 'UNITED KINGDOM']);
+    assert.deepEqual(await school(1), ['Highbury Grove School', 'High School', 'Yes', 'UNITED KINGDOM']);
+    // What "Yes" brings up is that school's own.
+    assert.equal(await shown('educationHistory.degreeId.1'), 'High School');
+    assert.equal(await at('txt-educationHistory-graduationDate-1'), '07/2023');
+    // "Must be a numeric value": no class or A-level grade is one, and one left in would stop the form being sent.
+    for (const i of [0, 1]) assert.equal(await at(`educationHistory.gpa.${i}`), '', `GPA ${i + 1}`);
+    assert.ok(summary.unmatched.includes('GPA'), 'said');
+    const sheet = await h.bg(
+      (id) => globalThis.JTFBackground.handlers['jtf:sheet']({ tabId: id, asked: true }),
+      await h.tabId(page),
+    );
+    const gpa = sheet.rows.filter((r) => /GPA/.test(r.question));
+    assert.deepEqual(
+      gpa.map((r) => [r.value, r.why]),
+      [
+        ['', 'grade'],
+        ['', 'grade'],
+      ],
+    );
+    await fill(page);
+    for (const i of [0, 1]) assert.equal(await at(`educationHistory.gpa.${i}`), '', `GPA ${i + 1}, filled again`);
+    await page.close();
+  };
+  await withProfile({ ...(await h.profile()), education }, async () => {
+    await run('');
+    await run('&reads=0');
+  });
+});
+
 test('Paylocity: what the site reads in your CV takes the rows’ place, and each entry of yours still ends up in it once', async () => {
   // Its reading takes seconds ("Analyzing work history..."), under the dialog, or with no dialog under a veil, and then both
   // histories are emptied for what it found: too late for a look taken as the CV goes in.

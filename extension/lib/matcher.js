@@ -2566,6 +2566,9 @@
       // The entry a box of no section of its own ("From", "Location", "Country") belongs to: the one just before, but
       // never a language's, which holds no dates, places or descriptions.
       const host = prev === 'lang' ? null : prev;
+      // Paylocity's "School Type" [High School | College / University | …] after a school's name: what that school is, not
+      // the kind you went to at 11.
+      if (r.type === 'eeo.schoolType' && host === 'edu' && state.edu.run.has('edu.school:')) r.type = 'edu.schoolType';
       // "Summary" between a job's dates and title describes that job (Breezy's work history); in an education block it
       // is not your personal summary unless the heading explicitly left education.
       if (host && r.type === 'summary' && /^(summary|description)$/.test(norm(questionText(descs[i])))) {

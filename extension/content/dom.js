@@ -1437,6 +1437,23 @@
   // The money a box is in, written beside it: Breezy's "US Dollar ($)" between "Desired Salary" and its box.
   const CURRENCY = /^[\p{L} ]*\(?\p{Sc}\)?$/u;
 
+  // Paylocity marks the row, not its note: <div class="form-group form-error">… <div class="type-footnote show">Invalid
+  // phone number format</div>.
+  const ERROR_ROW = /(^|\s)([\w-]+-)?(error|invalid)(\s|$)/i;
+  const COMPLAINS =
+    /\b(must|invalid|not (a )?valid|required|please|incorrect|only|at least|no more than|too (short|long))\b/i;
+  /**
+   * Is this what a row in error says is wrong with the box before it ("GPA [2:1] Must be a numeric value")? No part of its
+   * name: a question read after the fill is the one read before it.
+   */
+  const complains = (n, box) =>
+    !n.children.length &&
+    n.localName !== 'label' &&
+    !!n.parentElement &&
+    ERROR_ROW.test(marksOf(n.parentElement)) &&
+    !!(box.compareDocumentPosition(n) & 4) &&
+    COMPLAINS.test(n.textContent);
+
   /**
    * Label for a control without a proper <label>: walk up to the largest
    * ancestor that contains no other control and use its text, else the text
@@ -1454,6 +1471,7 @@
       (n.localName === 'label' && n.control && members.has(n.control)) ||
       // TikTok's "Forgot password?" under the password box is a way out of it, not its name.
       (n.localName === 'a' && /^\s*forg[eo]t\b/i.test(n.textContent)) ||
+      complains(n, start) ||
       (held && held(n));
     const body = bodyOf(start);
     let node = start;
@@ -3335,6 +3353,7 @@
     isUsable,
     kindOf,
     isVisible,
+    ERROR_ROW,
     marksOf,
     inSight,
     offPage,

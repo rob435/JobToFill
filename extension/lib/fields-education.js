@@ -1666,6 +1666,20 @@
     /\b(subjects?|details)\b|\b(gcses?|a levels?|as levels?|(advanced )?highers|national 5s?)( s)? (and|with) (your |the |their )?(grades?|results?)\b/;
   const SUBJECT_AND_GRADE = /\bsubjects?\b.{0,20}\b(and|with)\b.{0,20}\b(grades?|results?|marks?)\b/;
 
+  const UNIVERSITY = ['College / University', 'University', 'College or University', 'College', '4-Year College'];
+  const SCHOOL_KINDS = {
+    highschool: ['High School', 'Secondary School', 'Sixth Form', 'Secondary', 'School'],
+    bachelor: [...UNIVERSITY, 'Undergraduate', 'Higher Education'],
+    master: ['Graduate School', 'Postgraduate', ...UNIVERSITY, 'Higher Education'],
+    doctorate: ['Graduate School', 'Postgraduate', ...UNIVERSITY, 'Higher Education'],
+  };
+
+  /** What kind of school an entry's is, by its qualification: "College / University" for a BSc, "High School" for A-levels. */
+  function schoolTypeOf(e) {
+    const kinds = SCHOOL_KINDS[JTF.matcher.degreeGroup(U.normalize(e.degree || ''))];
+    return kinds ? val(kinds[0], { candidates: kinds, canonical: null }) : null;
+  }
+
   function entry(label, list, key, kind) {
     return {
       label,
@@ -1805,6 +1819,7 @@
             underWay(e, ctx.today),
           );
         }
+        if (kind === 'schoolType') return schoolTypeOf(e);
         if (kind === 'number') return numberVal(e[key]);
         // "A-Level Grade 2" / "A-Level Subject 2" (Eastdil): the second of your grades or subjects, or nothing.
         const nth = kind === 'gpa' || kind === 'subject' ? positionAsked(ctx.question || '') : -1;
@@ -1972,6 +1987,8 @@
     'edu.school': entry('School / university', 'education', 'school', 'school'),
     'edu.degree': entry('Degree', 'education', 'degree', 'degree'),
     // "Computing Science" picks "Computer Science", or "STEM (… Computer Science …)"; "Science" only as a last resort.
+    // Paylocity's "School Type" in a school's own entry.
+    'edu.schoolType': Object.assign(entry('Type of school', 'education', 'degree', 'schoolType'), { derived: true }),
     'edu.field': entry('Field of study', 'education', 'field', 'subject'),
     'edu.gpa': entry('GPA', 'education', 'gpa', 'gpa'),
     'edu.classification': entry('Degree classification', 'education', 'classification', 'class'),

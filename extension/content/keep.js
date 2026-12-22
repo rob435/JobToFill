@@ -235,6 +235,8 @@
       },
       watching,
       has: (el) => entries.has(el),
+      /** An answer taken out again, as the page won't have it: nothing to put back. */
+      drop: (el) => entries.delete(el),
       /** The boxes looked after, still on the page. */
       boxes: () => [...entries.keys()].filter((el) => el.isConnected),
       /** Why this box's answer was given up (see left), while the box is still empty; '' for any other. */

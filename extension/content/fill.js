@@ -476,6 +476,20 @@
     if (left) typeValue(el, '');
   }
 
+  // Boxes that turned an answer down for not being a number: Paylocity's "Must be a numeric value" of a GPA of "2:1".
+  const figuresOnly = new WeakSet();
+  const NUMERIC = /\bnumeric\b|\bmust be a (valid )?number\b|\bonly (numbers|digits)\b|\b(numbers|digits) only\b/;
+  const isNumber = (text) => /^\s*[-+]?[\d., ]*\d[\d., ]*%?\s*$/.test(text);
+
+  /** Take out an answer the page says must be a number and that isn't one: it would only stop the form being sent. */
+  async function clearUnfit(el, text, said) {
+    if (!NUMERIC.test(JTF.util.normalize(said)) || isNumber(text)) return false;
+    figuresOnly.add(el);
+    refusedIn.set(el, text);
+    await writeText(el, '');
+    return true;
+  }
+
   /* ------------------------------------------------------- will it pass? */
 
   const PATTERN_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password']);
@@ -520,12 +534,9 @@
   // Workable's classes are hashes: its message is named by its id alone (<span id="phone_error">The phone number is invalid.</span>).
   const NAMED_ERROR = /(^|[_-])(error|invalid)([_-]|$)|[a-z]Error$/;
 
-  // Paylocity marks the row, not its note: <div class="form-group form-error">… <div class="type-footnote show">Invalid
-  // phone number format</div>.
-  const ERROR_ROW = /(^|\s)([\w-]+-)?(error|invalid)(\s|$)/i;
   /** The notes in a box's row that is itself marked as in error. */
   function notesIn(row, el) {
-    if (!ERROR_ROW.test(dom().marksOf(row))) return [];
+    if (!dom().ERROR_ROW.test(dom().marksOf(row))) return [];
     return Array.from(row.querySelectorAll('div, p, span, small, li'))
       .filter((n) => !n.children.length && !n.contains(el) && !n.closest('label, button') && dom().isVisible(n))
       .map((n) => dom().textOf(n));
@@ -3625,7 +3636,7 @@
           // country picker follows it ("+33" -> "+44 7700 900123").
           if (v.kind === 'phone' && v.international && /^\+\d{1,4}$/.test((el.value || '').trim()))
             text = M().formatForText(Object.assign({}, v, { text: v.international }), desc);
-          if (!text) return { status: 'nomatch' };
+          if (!text || (figuresOnly.has(el) && !isNumber(text))) return { status: 'nomatch' };
           history.push({ el, kind, prev: textIn(el) });
           // Readonly datepicker (Flatpickr, Bootstrap/Air/MUI/Ant): pick via calendar first so JS state updates.
           if (el.readOnly && v.date && isCalendarBox(el)) {
@@ -3860,8 +3871,10 @@
           break;
         }
       }
-      if (!fixed && textIn(el) !== shown) await writeText(el, check.ways[0], check.strict);
+      const unfit = !fixed && (await clearUnfit(el, check.ways[0], first.refused));
+      if (!fixed && !unfit && textIn(el) !== shown) await writeText(el, check.ways[0], check.strict);
       if (before) await closePopups(el, before);
+      if (unfit) return { ok: false, unfit, refused: first.refused };
     }
     const now = verify(field, check);
     if (check.text && !now.gone) noteKept(el, check.text, !now.lost);
@@ -4343,6 +4356,7 @@
     rewrite: noting(rewrite),
     wroteIt,
     refusedIn: (el) => refusedIn.get(el) || '',
+    figuresOnly: (el) => figuresOnly.has(el),
     valueIn,
     complaint,
     problemOf,

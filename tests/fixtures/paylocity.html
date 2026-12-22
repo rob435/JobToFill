@@ -118,7 +118,7 @@
       }
     };
     // The two histories, as React draws them: an entry's boxes, its own "Delete" and, last, the section's "Add".
-    const box = (id, label, extra = '') => `<div class="form-group${extra ? ' form-required' : ''}"><label>${label}${extra}</label><input data-for="${label}" id="${id}" placeholder="" type="text" value=""><div class="type-footnote hidden"></div></div>`;
+    const box = (id, label, extra = '') => `<div class="form-group${extra ? ' form-required' : ''}"><label>${label}${extra}</label><input data-automation-id="${id.replace(/\.(\w)/g, (_, c) => c.toUpperCase())}" data-for="${label}" id="${id}" placeholder="" type="text" value=""><div class="type-footnote hidden"></div></div>`;
     const must = '<span><em> (required)</em></span>';
     const list = (id, label, items) => `<div class="form-group"><label>${label}</label><div data-for="${label}" id="${id}" role="combobox" aria-owns="${id}__listbox" aria-expanded="false" aria-haspopup="true" aria-busy="false" aria-live="polite" aria-autocomplete="list" aria-disabled="false" aria-readonly="false" tabindex="0" class="rw-dropdownlist rw-widget" data-items="${items}"><span tabindex="-1" title="open dropdown" aria-label="open dropdown" class="rw-dropdownlist-picker rw-select rw-btn"><span aria-hidden="true" class="rw-i rw-i-caret-down"></span></span><div class="rw-input">${items.split('|')[0]}</div></div><div class="type-footnote hidden"></div></div>`;
     const month = (id, label) => `<div class="form-group"><label>${label}</label><div><div><input data-automation-id="txt-${id}" id="txt-${id}" placeholder="MM/YYYY" type="text" value=""></div><div><button class="css-1lsl3bv" type="button" aria-controls="${id}.picker-flyout" aria-haspopup="dialog" aria-expanded="false"><i aria-label="Calendar" aria-hidden="true" class="pcty-icon icon-calendar size-xsmall" role="img"></i></button><div aria-hidden="true" id="${id}.picker-flyout" role="dialog"></div></div></div><div class="type-footnote hidden"></div></div>`;
@@ -134,8 +134,8 @@
     };
     const study = (i) => `<div class="col-xs-12 education-history-group no-horizontal-padding">${title(`Education History ${i + 1}`)}<div class="col-sm-6 col-xs-12">${box(`educationHistory.name.${i}`, 'School Name', must)}${box(`educationHistory.areaOfStudy.${i}`, 'Area of Study')}</div>
         <div class="col-sm-6 col-xs-12">${list(`educationHistory.type.${i}`, 'School Type', '--|Unspecified|High School|Community College|Vocational College|College / University|Graduate School|Specialized|Other')}${box(`educationHistory.gpa.${i}`, 'GPA')}</div>
-        <div class="col-xs-12 no-horizontal-padding"><div class="col-sm-6 col-xs-12">${list(`educationHistory.didYouGraduate.${i}`, 'Did you Graduate?', '--|Yes|No')}</div></div>
-        <div class="col-xs-12 section-wrapper section-top-border">${list(`educationHistory.country.${i}`, 'Country', 'UNITED STATES|CANADA|UNITED KINGDOM')}${box(`educationHistory.city.${i}`, 'City')}${box(`educationHistory.state.${i}`, 'State')}</div>${drop('Education History')}</div>`;
+        <div class="col-xs-12 no-horizontal-padding"><div class="col-sm-6 col-xs-12">${list(`educationHistory.didYouGraduate.${i}`, 'Did you Graduate?', '--|Yes|No')}</div><div class="col-sm-6 col-xs-12" data-graduated="${i}"></div></div>
+        <div class="col-xs-12 section-wrapper section-top-border">${list(`educationHistory.country.${i}`, 'Country', 'UNITED STATES|CANADA|AFGHANISTAN|FRANCE|UNITED KINGDOM')}${box(`educationHistory.city.${i}`, 'City')}${list(`educationHistory.state.${i}`, 'State', '--|Alabama|Alaska|New York')}</div>${drop('Education History')}</div>`;
     if (query.has('history')) {
       const section = (id, words, name, add) => `<div class="col-xs-12 section-wrapper" id="pcty-wr-apply-${id}"><div class="col-xs-12 no-horizontal-padding">${title(words)}</div><div class="entries"></div><div class="col-xs-12 no-horizontal-padding"><div class="col-xs-12"><button class="button form-button full-width branding-button-color" data-automation-id="${name}"><i class="icon-add"></i> ${add}</button></div></div></div><div class="col-xs-12 page-divider"></div>`;
       $('history').innerHTML = section('workhistory', 'Work History', 'btnAddWorkHistory', 'Add Work History') + section('education', 'Education History', 'btnAddEducationHistory', 'Add Education');
@@ -147,6 +147,12 @@
           setTimeout(() => (into.insertAdjacentHTML('beforeend', html), render()), 60);
         });
       $('history').addEventListener('change', (e) => {
+        const [good, said] = /companyUrl/.test(e.target.id) ? [/^https?:\/\//, 'Must be a valid url starting with http:// or https://'] : /\.gpa\./.test(e.target.id) ? [/^\d+(\.\d+)?$/, 'Must be a numeric value'] : [];
+        if (good) {
+          const ok = !e.target.value || good.test(e.target.value);
+          e.target.closest('.form-group').classList.toggle('form-error', !ok);
+          Object.assign(e.target.closest('.form-group').lastElementChild, { className: `type-footnote ${ok ? 'hidden' : 'show'}`, textContent: ok ? '' : said });
+        }
         if (e.target.localName === 'select') e.target.closest('[data-automation-id]').querySelector('.parts').innerHTML = rows(e.target.value, e.target.id.replace(/-country$/, ''));
       });
       $('history').addEventListener('click', (e) => {
@@ -155,6 +161,11 @@
         if (!rw) return;
         const option = e.target.closest('[role="option"]');
         if (option) rw.querySelector('.rw-input').textContent = option.textContent;
+        // What a school you graduated from is asked besides.
+        const graduated = option && /didYouGraduate\.(\d)$/.exec(rw.id);
+        if (graduated)
+          document.querySelector(`[data-graduated="${graduated[1]}"]`).innerHTML = option.textContent !== 'Yes' ? '' :
+            list(`educationHistory.degreeId.${graduated[1]}`, 'Degree Obtained', '--|N/A|High School|Trade Certification|Associate|Bachelor|Master|Doctoral|Other') + month(`educationHistory-graduationDate-${graduated[1]}`, 'Graduation Date');
         const open = !option && rw.getAttribute('aria-expanded') !== 'true';
         rw.setAttribute('aria-expanded', String(open));
         rw.querySelector('.rw-popup-container')?.remove();
