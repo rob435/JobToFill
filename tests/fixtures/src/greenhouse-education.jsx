@@ -2,7 +2,8 @@
 // schools and subjects come from the server a hundred at a time, in the order it keeps them, and a search asks it again
 // ("Economics" is 105th of Tudor's subjects, after "Applied Economics"); the degrees and the board's own questions are
 // whole in the page. Agentis Capital's list of ten schools is one of its own. The live React state is in #state.
-// ?slow=9000&entries=1: a server that takes that long to answer a search, and one education entry.
+// ?slow=9000&entries=1: a server that takes that long to answer a search, and one education entry; ?down=5: one that
+// answers nothing for its first five requests.
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Select from 'react-select';
@@ -12,6 +13,7 @@ import subjects from '../data/subjects.json';
 
 const asked = new URLSearchParams(location.search);
 const DELAY = Number(asked.get('slow')) || 200;
+let down = Number(asked.get('down')) || 0;
 const ENTRIES = Number(asked.get('entries')) || 2;
 const opts = (labels) => labels.map((label, i) => ({ label, value: 1000 + i }));
 const COUNTRIES = opts(
@@ -43,7 +45,8 @@ const served = (list, name) => (input) =>
   new Promise((resolve) => {
     if (input) window.searches.push(`${name}: ${input}`);
     const q = input.trim().toLowerCase();
-    setTimeout(() => resolve(list.filter((o) => o.label.toLowerCase().includes(q)).slice(0, 100)), input ? DELAY : 50);
+    const has = down-- > 0 ? [] : list.filter((o) => o.label.toLowerCase().includes(q)).slice(0, 100);
+    setTimeout(() => resolve(has), input ? DELAY : 50);
   });
 const SCHOOLS = served(opts([...schools].sort((a, b) => a.localeCompare(b))), 'school');
 const SUBJECTS = served(opts(subjects), 'discipline');

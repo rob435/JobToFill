@@ -684,6 +684,10 @@
         return set('tribepad', companyFromHost(host), id, qp.get('record') === id ? 'description' : 'application');
     }
 
+    // Paylocity: recruiting.paylocity.com/Recruiting/Jobs/Details/{id}; apply: …/Jobs/Apply/{id}
+    if (host === 'recruiting.paylocity.com' && /^(details|apply)$/.test(lower[2]) && /^\d+$/.test(parts[3] || ''))
+      return set('paylocity', null, parts[3], lower[2] === 'details' ? 'description' : 'application');
+
     // Moorepay: hr.moorepay.co.uk/hr/recruitment/job/{employer's code}/{id}; apply: …/job-apply/{code}/{id}
     if (host === 'hr.moorepay.co.uk' && /^job(-apply)?$/.test(lower[2]) && /^\d+$/.test(parts[4] || ''))
       return set('moorepay', null, parts[4], lower[2] === 'job' ? 'description' : 'application');
@@ -1076,6 +1080,9 @@
       case 'tribepad':
         if (a.stage === 'application')
           add(`${u.origin}/members/modules/job/detail.php?record=${a.jobId}`, 'the job page');
+        break;
+      case 'paylocity':
+        if (a.stage === 'application') add(cut(/\/jobs\/apply\//i, '/Jobs/Details/'), 'the job page');
         break;
       case 'moorepay':
         if (a.stage === 'application') add(cut(/\/job-apply\//i, '/job/'), 'the job page');
@@ -2141,7 +2148,7 @@
 
   function cleanCompany(s) {
     if (
-      /^\s*(false|true|null|undefined|none|n\/a|company( name| logo)?|your company|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|greenhouse|lever|workday|ashby|smartrecruiters|workable|icims|taleo|successfactors|oracle|avature|eightfold|phenom|jobvite|recruitee|personio|teamtailor|bamboohr|dayforce( jobs)?|fillout|typeform|jotform|tally|airtable|hubspot|google forms|microsoft forms|pinpoint|breezy|allhires|candidats|ambertrack|vacancy filler|apply4law|oleeo|cezanne|eploy|tribepad|hireful|jobtrain|networx|webitrent|hibob|zoho recruit|50skills|kernel( ats)?|pageup( people)?|pageuppeople|general data protection regulation( \(gdpr\))?|gdpr|cloudflare|privacy( policy| notice)?|cookies?( policy)?)\s*$/i.test(
+      /^\s*(false|true|null|undefined|none|n\/a|company( name| logo)?|your company|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|greenhouse|lever|workday|ashby|smartrecruiters|workable|icims|taleo|successfactors|oracle|avature|eightfold|phenom|jobvite|recruitee|personio|teamtailor|bamboohr|dayforce( jobs)?|fillout|typeform|jotform|tally|airtable|hubspot|google forms|microsoft forms|pinpoint|breezy|allhires|candidats|ambertrack|vacancy filler|apply4law|oleeo|cezanne|eploy|tribepad|paylocity|hireful|jobtrain|networx|webitrent|hibob|zoho recruit|50skills|kernel( ats)?|pageup( people)?|pageuppeople|general data protection regulation( \(gdpr\))?|gdpr|cloudflare|privacy( policy| notice)?|cookies?( policy)?)\s*$/i.test(
         String(s || ''),
       )
     )

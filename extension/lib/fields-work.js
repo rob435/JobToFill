@@ -57,6 +57,11 @@
   const MUST_HAVE_RIGHT =
     /\b(must|need to|required to) (already )?(have|hold|possess) (the |a )?(\w+ )?right to work\b.*\bconfirm\b.*\b(meet|requirement|this|have)\b/;
 
+  // Warburg Pincus' "Will you now, or in the future, require sponsorship to legally work in the US?" asks what you need,
+  // never whether you may work, however often the words around it say "Work Authorization".
+  const NEEDS_SPONSOR =
+    /^(?:do|will|would) you(?!.{0,30}\b(?:not|never)\b).{0,60}\b(?:require|need)\b.{0,60}(?:\b(?:sponsor\w*|visas?|permits?)\b.{0,60}\b(?:work|employ\w*)\b|\b(?:permission|support|assistance|help)\b.{0,40}\b(?:legally|lawfully) (?:be )?(?:work|employ\w*)\b)/;
+
   // Work some people won't do, asked with the clearance it needs.
   const DEFENCE_WORK =
     /\b(support|work on|contribute to|join)\b.{0,30}\b(defen[cs]e|military)\b.{0,30}\b(projects?|work|programmes?)\b/;
@@ -928,7 +933,17 @@
           new RegExp(`\\b(${w}|${i + 1}(st|nd|rd|th)) (choice|preference|preferred)\\b`).test(ctx.question || ''),
         );
         const nth = ranked < 0 && top ? 0 : ranked;
-        if (v && nth >= 0) v = v.items[nth] ? listVal(v.items[nth]) : null;
+        // Counted among those the list has: Point72 has no London, so New York is your first there, and its second is
+        // "N/A - Only interested in 1st choice", never New York again.
+        const has = (item) => JTF.matcher.matchOption(ctx.options, val(item)) >= 0;
+        const offered = v && nth >= 0 && (ctx.options || []).length ? v.items.filter(has) : [];
+        if (offered.length && !offered[nth]) {
+          const none = ctx.options.find((o) =>
+            /^(n a|none|no)\b.*\bonly interested in\b/.test(U.normalize(o.text || '')),
+          );
+          return none ? val(none.text, { canonical: null }) : null;
+        }
+        if (v && nth >= 0) v = offered[nth] || v.items[nth] ? listVal(offered[nth] || v.items[nth]) : null;
         // Qube's "Are you open to considering other locations?" after your first and second: not your first again.
         else if (
           v &&
@@ -1182,5 +1197,13 @@
     },
   });
 
-  Object.assign(P, { DEFENCE_WORK, MUST_HAVE_RIGHT, WITHOUT_SPONSOR, countriesAsked, referred, workCountries });
+  Object.assign(P, {
+    DEFENCE_WORK,
+    MUST_HAVE_RIGHT,
+    NEEDS_SPONSOR,
+    WITHOUT_SPONSOR,
+    countriesAsked,
+    referred,
+    workCountries,
+  });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

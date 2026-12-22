@@ -96,7 +96,14 @@ test('Trackr’s forms: a question that only shares a word with your profile nev
     ['Please explain your interest in New York.', 'textarea', null, 'AI'],
     ['Please provide details of the university modules you are currently taking.', 'textarea', null, 'AI'],
     ['Primary Location of Interest', 'combobox', ['Chicago', 'London', 'New York'], 'London'],
-    ['Sex Assigned at Birth (required for health benefits)', 'combobox', ['Female', 'Male'], 'Male'],
+    ['Sex Assigned at Birth (required for health benefits)', 'combobox', ['Female', 'Male'], 'left'], // see below
+    ['If applicable, which US state do you reside in?', 'combobox', ['Alabama', 'Alaska', 'New York'], 'left'],
+    [
+      'Are you subject to any conditions, whether or not tied to your current visa status, that would require you to depart the United States for a certain period of time in the future?',
+      'textarea',
+      null,
+      'AI',
+    ],
     [
       'Undergraduate degree GPA (or current GPA if currently enrolled in undergrad).',
       'select',
@@ -212,8 +219,18 @@ test('Trackr’s forms: what the profile says decides those answers', () => {
   const p = student();
   p.compliance.criminal = 'Yes';
   assert.equal(answer('Do you have a clean criminal record?', 'combobox', YN, {}, p), 'left');
-  p.eeo.genderIdentitySame = 'No';
-  assert.equal(answer('What is the gender you were assigned at birth?', 'combobox', ['Female', 'Male'], {}, p), 'left');
+  // Your sex at birth is your gender's only once you have said they are the same.
+  for (const [same, want] of [
+    ['No', 'left'],
+    ['', 'left'],
+    ['Yes', 'Male'],
+  ]) {
+    p.eeo.genderIdentitySame = same;
+    assert.equal(answer('What is the gender you were assigned at birth?', 'combobox', ['Female', 'Male'], {}, p), want);
+  }
+  p.eeo.genderIdentitySame = 'Prefer not to say';
+  const birth = ['Female', 'Male', "I don't wish to answer"];
+  assert.equal(answer('Sex Assigned at Birth', 'combobox', birth, {}, p), birth[2]);
   assert.equal(answer('Gender', 'combobox', ['Female', 'Male'], {}, p), 'Male');
   p.personal.nationality = 'British, Irish';
   const passports = 'If applicable, please indicate if you hold any additional passports';

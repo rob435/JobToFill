@@ -167,6 +167,9 @@
   // "…a national of any country subject to US embargo?" asks about sanctions, not a second passport.
   const SANCTIONED_NATIONS = /\bsanction|\bembargo|\bcomprehensively\b|\bfollowing\b|\blisted\b/;
 
+  /** Does a question ask whether you need sponsoring, whatever the heading and the note around it say? */
+  const needsSponsor = (desc) => P.NEEDS_SPONSOR.test(U.normalize(JTF.matcher.questionText(desc)));
+
   // The whole number, its code included: "Mobile number (inc. country code)", "Telephone number (with international
   // dialling code)", "Phone number, including country and area code", "Mobile (incl. dialling code)", "Mobile phone
   // number (country code + number)", "Phone number (country code first)", "Mobile Number (+CountryCode)" (the matcher
@@ -380,9 +383,11 @@
       /sponsor|\bfile an? (\w+ )?petition\b|visa (status|support|required|transfer|requirement)|\bh ?1 ?b\b|immigration (support|sponsorship|assistance)|require (a )?(work )?visa|\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b/,
       {
         // StepStone's "…the Sponsors for Educational Opportunity (SEO) program?" is a programme's name.
+        // Bridgewater's "Are you subject to any conditions… that would require you to depart the United States…?" asks of a
+        // visa's own terms.
         // Amazon's "Have you held H-1B status, or had an H-1B petition approved…?" asks what you have had, and Duolingo's
         // "What Duolingo sponsored conferences have you attended…?" where you have been.
-        not: /adjustments?\b|accommodat|\bvisitor visa\b|\bvisa to (enter|visit|travel)\b|\bsponsors(hip)? for educational\b|^have you (ever )?(held|had)\b|\bsponsored (conferences?|events?)\b/,
+        not: /adjustments?\b|accommodat|\bvisitor visa\b|\bvisa to (enter|visit|travel)\b|\bsponsors(hip)? for educational\b|^have you (ever )?(held|had)\b|\bsponsored (conferences?|events?)\b|\brequire you to (depart|leave)\b/,
         // "Do you have the right to work in the region? … Sponsorship is not available" and "This position does not
         // support visa sponsorship. Do you currently have the right to work in the UK?" ask for your right to work, and so
         // does Optiver's "…you must have the right to work in the UK for the full duration of the… Internship. Optiver is
@@ -397,6 +402,8 @@
           !P.WITHOUT_SPONSOR.test(U.normalize(JTF.matcher.questionText(desc))),
       },
     ),
+    // The same said another way: "Will you need our support to legally work in Canada?".
+    R('job.sponsorship', P.NEEDS_SPONSOR),
     R(
       'job.authorized',
       // AWE's box "Yes, I have read and accept the terms and conditions. I confirm I am eligible to work at AWE." agrees to
@@ -407,8 +414,9 @@
       {
         not: /\b(require|need)\b.{0,30}\b(work )?(authori[sz]ation|permit)\b|\brely on (a |an |the |any )?(\w+ ){0,3}visa\b|\b(type|kind|basis|form|category|source) of (your )?(right to work|work authori[sz]ation|immigration status)\b|\bdescribe (the |your )right to work\b|\bfile an? (\w+ )?petition\b|\b(which|what) countries\b.{0,30}\b(right|authori[sz]ed|eligible|entitled|permitted) to work\b/,
         test: (desc, hit) =>
-          desc.kind !== 'checkbox' ||
-          !/\b(accept|agree to|have read)\b.*\b(terms|polic(y|ies)|notice|conditions)\b/.test(hit),
+          !needsSponsor(desc) &&
+          (desc.kind !== 'checkbox' ||
+            !/\b(accept|agree to|have read)\b.*\b(terms|polic(y|ies)|notice|conditions)\b/.test(hit)),
       },
     ),
     // Cloudflare's "Are you able to work in our London office 3–5 days a week?" needs both a place you can
@@ -426,6 +434,7 @@
     // "Are you able to work in the UK?" is about permission; "able to work on-site 5 days a week" is not.
     // Nor "…you will be able to work as of 22 February 2027 on a full-time basis…", which asks when you can start.
     R('job.authorized', /\bable to (lawfully |legally )?work\b/, {
+      test: (desc) => !needsSponsor(desc),
       not: /\bon ?site\b|in (the |our )?office|\boffices?\b|in person|days (a|per) week|^(?!.*\b(legally|lawfully)\b).*\bhours (a|per) week|\bcommute|\bhybrid\b|\bshifts?\b|weekends?|overtime|consecutive|full ?time for|\bable to work (as of|from|starting|by|on) /,
     }),
     // "Do you hold a valid UK visa?" (never "a visa that allows you to work…", which asks for your right to work).

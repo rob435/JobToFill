@@ -815,6 +815,11 @@ test('descriptionUrls: the job page behind each kind of application step', () =>
     first('https://hr.moorepay.co.uk/hr/recruitment/job-apply/777a195f0178b299a962f3ff13c0e87c/49010'),
     'https://hr.moorepay.co.uk/hr/recruitment/job/777a195f0178b299a962f3ff13c0e87c/49010',
   );
+  // Paylocity (CCK Strategies, Advantage Capital): the form is a page of its own beside the job's.
+  assert.equal(
+    first('https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4479180?source=Trackr'),
+    'https://recruiting.paylocity.com/Recruiting/Jobs/Details/4479180?source=Trackr',
+  );
   // Avature on Bain's own domain, by job folder.
   assert.equal(
     first('https://careers.bain.com/jobs/EEOQuestions?folderId=109373'),

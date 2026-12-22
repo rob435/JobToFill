@@ -331,6 +331,12 @@ test(
       const t = JSON.parse(await slow.page.textContent('#state'));
       assert.equal(t['school--0'], undefined);
       await slow.page.close();
+
+      // One that was down for a moment (Readystate's): its list showed nothing at all, so it is asked again at the end.
+      const down = await done('greenhouse-education.html?down=5&entries=1', 'fill');
+      const d = JSON.parse(await down.page.textContent('#state'));
+      assert.equal(d['school--0'], 'UCL (University College London)');
+      await down.page.close();
     } finally {
       await h.setProfile({ education: was.education, address: was.address });
     }

@@ -1419,6 +1419,11 @@
     if (type === 'edu.equivalent') return qualsOf(q).some((x) => heldQuals(p).includes(x));
     // A school name cannot establish accreditation and a model cannot make plans for the applicant.
     if (type === 'edu.returnToStudy' || type === 'edu.furtherEducation') return true;
+    // DV Trading's "If applicable, which US state do you reside in?" for someone in London: never the AI's to pick one.
+    if (type === 'address.state' && P.US_STATE_ASKED.test(q)) {
+      const home = JTF.geo.findCountry(p.address && p.address.country);
+      return !!home && home[0] !== 'US';
+    }
     if ((type === 'edu.enrolled' || type === 'edu.enrolmentSummary') && /\baccredited\b/.test(q)) return true;
     // One nationality and a list of countries for another: nothing to pick.
     if (type === 'personal.dualNationality' && !U.isBlank(p.personal && p.personal.nationality)) return true;

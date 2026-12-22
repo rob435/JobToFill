@@ -1394,6 +1394,7 @@
     const countedConsents = new WeakSet();
     const written = [];
     const waiting = [];
+    const unheard = []; // the lists that showed nothing at all: { el, label }
     const enqueueWaiting = (field, r, label, opts = {}) => {
       if (field.kind !== 'select' && !LIST_KINDS.has(field.kind)) return;
       const wasFailed = typeof opts === 'boolean' ? opts : opts.wasFailed !== false;
@@ -1799,7 +1800,8 @@
           });
         }
         traceStep(field, r, v, res, same ? 0 : started, 'fill');
-        noteLook(field, v, res);
+        // A list that showed nothing at all gets a second try before the fill ends (unheard), and only then is it known.
+        if (!res.silent || retry) noteLook(field, v, res);
         mark(field, r, d, res, label);
         if ((def && def.file) || r.type === 'coverLetter')
           report.docs[r.type] = res.status === 'filled' ? 'filled' : report.docs[r.type] || res.status;
@@ -1835,6 +1837,7 @@
           report.unmatched.push(label);
           if (res.status === 'nomatch' && !retry) {
             const seenOpts = res.options && res.options.length ? res.options.join('|') : optionsKey(field);
+            if (res.silent) unheard.push({ el: field.el, label });
             enqueueWaiting(field, r, label, { wasFailed: true, options: seenOpts });
           }
         }
@@ -2058,6 +2061,15 @@
         watcher.watchFields(currentScan.fields);
       }
 
+      /** What this fill has read of a list, forgotten: it is to be looked at as if for the first time. */
+      const forgetList = (el) => {
+        state.options.delete(el);
+        state.readAs.delete(el);
+        state.peeked.delete(el);
+        changedList(el);
+        attempts.delete(el);
+      };
+
       // Convergence Rounds 1 .. MAX_ROUNDS - 1 (budget-guarded at 4500ms for follow-up rounds only, 0ms fast exit
       // when clean). Only wait on `waiting` entries that can plausibly change (<select>s awaiting XHR/cascade
       // options, or comboboxes when a cascade trigger fired): never re-open unchanged `nomatch` comboboxes.
@@ -2178,11 +2190,7 @@
             if (w.probes >= 2) continue;
             w.probes++;
             w.options = curOpts;
-            state.options.delete(field.el);
-            state.readAs.delete(field.el);
-            state.peeked.delete(field.el);
-            changedList(field.el);
-            attempts.delete(field.el);
+            forgetList(field.el);
             const before = { detected: report.detected, failed: report.failed, unmatched: report.unmatched.length };
             const status = freshR && freshR.type ? await fillOne(field, freshR, { count: false, retry: true }) : null;
             Object.assign(report, { detected: before.detected, failed: before.failed });
@@ -2211,6 +2219,24 @@
           !waiting.some((w) => w.awaitingCascade || (w.field && w.field.kind === 'select'))
         )
           break;
+      }
+
+      // A list that showed nothing at all, opened and searched, may only have been slow, or its server down for a moment
+      // (Greenhouse's schools and degrees, for Readystate): each is asked once more, now that the rest is in.
+      for (const { el, label } of only || leave.gone() ? [] : unheard.splice(0)) {
+        const i = currentScan.fields.findIndex((f) => f.el === el);
+        const r = currentScan.results[i];
+        if (!r || !r.type || JTF.fill.hasValue(currentScan.fields[i]) || state.userEdits.has(el)) continue;
+        forgetList(el);
+        const before = { detected: report.detected, failed: report.failed };
+        const unmatched = report.unmatched.length;
+        const status = await fillOne(currentScan.fields[i], r, { count: false, retry: true });
+        Object.assign(report, before);
+        report.unmatched.length = unmatched;
+        if (status !== 'filled') continue;
+        report.failed = Math.max(0, report.failed - 1);
+        dropFrom(report.unmatched, label);
+        dropWaiting(el);
       }
 
       // Last, once every list has had its turn: the starred boxes about a case that isn't yours.

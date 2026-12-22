@@ -64,7 +64,7 @@ function personal(req) {
   return PERSONAL.some((p) => body.includes(p) || url.includes(encodeURIComponent(p)) || url.includes(p));
 }
 
-/** A read some boards send as a POST: a GraphQL query (Ashby's posting), Phenom's widgets and its lists. */
+/** A read some boards send as a POST: a GraphQL query (Ashby's posting), Phenom's widgets and its lists, Yello's lists. */
 function readPost(req) {
   const url = new URL(req.url());
   const body = req.postData() || '';
@@ -84,6 +84,9 @@ function readPost(req) {
     );
   }
   if (/^\/widgets\/?$/.test(url.pathname)) return true;
+  // A page of a dropdown's options (SMBC's "Were you previously employed by SMBC?"), asked with nothing chosen in it yet.
+  if (/\/external\/fields\/[\w-]+\/choices\/search\/?$/.test(url.pathname))
+    return [...new URLSearchParams(body)].every(([k, v]) => /^(authenticity_token|page|q|term|search)$/.test(k) || !v);
   if (/\/applySubmit\/?$/.test(url.pathname)) return /^apply(Get|Fetch)/i.test((json() || {}).ddoKey || '');
   return false;
 }

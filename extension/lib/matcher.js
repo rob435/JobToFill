@@ -1281,6 +1281,9 @@
     'edu.ucasPoints',
   ]);
 
+  // What every entry of an education section asks for or none does (a current degree's lacks its end date).
+  const ONCE = /^edu\.(gpa|gpaScale|field|minor)$/;
+
   function groupOf(type) {
     if (!type) return null;
     if (type.startsWith('edu.') && !NO_ENTRY.has(type)) return 'edu';
@@ -2376,7 +2379,21 @@
         prev = g;
         continue;
       }
+      // "What is your GPA?" right under Greenhouse's education block, whose entries ask for no grade: the block is
+      // complete, so it is a question of its own about your degree, never the last entry's (your A-levels').
+      if (
+        st.index > 0 &&
+        ONCE.test(r.type) &&
+        !st.first.has(key) &&
+        !st.seen.has(key) &&
+        [...st.first].every((k) => st.seen.has(k))
+      ) {
+        r.index = 0;
+        prev = g;
+        continue;
+      }
       if (st.index < 0 || st.seen.has(key)) {
+        if (st.index === 0) st.first = st.seen;
         st.index++;
         st.seen = new Set();
         st.run = new Set([key]);

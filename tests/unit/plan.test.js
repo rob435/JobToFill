@@ -4490,6 +4490,13 @@ test('niche-form dry runs: "If so" in the same box, N/A unless Other, "or type N
   assert.equal(choose(p, 'job.locations', second, ashton, { kind: 'radio' }), null);
   p.job.locations = 'London, Manchester';
   assert.equal(choose(p, 'job.locations', second, ashton, { kind: 'radio' }), 'Manchester');
+  // Point72's offices have no London: New York is your first there, and there is no second.
+  p.job.locations = 'London, New York';
+  const offices = ['Chicago', 'Florida', 'New York', 'San Francisco'];
+  const only = 'N/A - Only interested in 1st choice';
+  assert.equal(choose(p, 'job.locations', 'First choice office location', offices), 'New York');
+  assert.equal(choose(p, 'job.locations', 'Second choice office location', [...offices, only]), only);
+  assert.equal(choose(p, 'job.locations', 'Second choice office location', offices), null);
 });
 
 test('niche-form dry runs: opt-ins left alone, one-box addresses, "Known As", a bare "Title", and the smaller gaps', () => {
@@ -4795,6 +4802,31 @@ test('one-off questions about your degree open no second education entry', () =>
   );
 });
 
+test('Warburg Pincus: "Work Authorization" over a question about sponsorship is about sponsorship', () => {
+  const p = computingScientist();
+  p.job.authorized = 'I have the right to work in the UK; I would need sponsorship elsewhere.';
+  // The page's label is a heading, the question its note, as content/dom.js reads them.
+  const note =
+    'Will you now, or in the future, require sponsorship to legally work in the US? Note, Warburg has the ability to sponsor work authorization.';
+  const box = desc(
+    { question: note.split(' Note,')[0], group: 'Work Authorization', describedby: note },
+    { kind: 'combobox', options: opts('Yes', 'No') },
+  );
+  assert.equal(matcher.plan([box], p).results[0].type, 'job.sponsorship');
+  const typeOf = (q) =>
+    (matcher.classify(desc({ question: q }, { kind: 'combobox', options: opts('Yes', 'No') })) || {}).type;
+  for (const q of [
+    'Do you need a visa to legally work in the UK?',
+    'Will you need our support to legally work in Canada?',
+  ])
+    assert.equal(typeOf(q), 'job.sponsorship', q);
+  for (const q of ['Can you legally work in the US?', 'Are you legally able to work in the US without sponsorship?'])
+    assert.equal(typeOf(q), 'job.authorized', q);
+  // Help at work is never a visa.
+  for (const q of ['Do you need any support or adjustments to work?', 'Will you require any assistance at work?'])
+    assert.notEqual(typeOf(q), 'job.sponsorship', q);
+});
+
 test('Trackr’s forms: a box that names its list, and "current" questions after an education block', () => {
   const p = computingScientist();
   p.education.push({
@@ -4834,6 +4866,24 @@ test('Trackr’s forms: a box that names its list, and "current" questions after
       ['edu.field', 0],
       ['edu.dates', 0],
     ],
+  );
+  // LionTree, Readystate, Roark: a grade the block's entries never asked for, right under its second one, is your
+  // degree's; it once got the school's "AAB". Five Rings' "grading scale used by your current school" too.
+  for (const q of ['What is your GPA?', 'What is your current GPA?', 'Current Cumulative GPA', 'Major'])
+    assert.deepEqual(
+      typed([...block().slice(0, 2), ...block().slice(0, 2), desc({ label: q })])
+        .at(-1)
+        .slice(0, 2),
+      [q === 'Major' ? 'edu.field' : 'edu.gpa', 0],
+      q,
+    );
+  // Where each entry asks for its grade, the second one's is the second's.
+  const graded = () => [...block(), desc({ label: 'GPA' })];
+  assert.deepEqual(
+    typed([...graded(), ...graded()])
+      .at(-1)
+      .slice(0, 2),
+    ['edu.gpa', 1],
   );
   // …while a second block of the same boxes is still the next entry.
   assert.deepEqual(

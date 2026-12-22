@@ -25,6 +25,9 @@
   const ACADEMIC_EMAIL =
     /@([a-z0-9-]+\.)*[a-z0-9-]+\.(ac|edu)(\.[a-z]{2})?$|@([a-z0-9-]+\.)*(student|students|stud|alumni)\./i;
 
+  // Asked of people in the US alone: DV Trading's "If applicable, which US state do you reside in?".
+  const US_STATE_ASKED = /\b(us|u s|united states|american) states?\b/;
+
   /** A list of US states ("AL / AK / … / WY / Other"). */
   function usStates(ctx) {
     const texts = optionTexts(ctx).filter((t) => t && !JTF.matcher.isPlaceholder(t));
@@ -919,13 +922,7 @@
         if (wider.length && v) v.candidates = [...new Set([...(v.candidates || [v.text]), ...wider])];
         else if (wider.length && CHOICE.includes(ctx.kind)) v = val(wider[0], { candidates: wider });
         // DV Trading's "If applicable, which US state do you reside in?" for someone in London: nothing to say.
-        if (
-          home &&
-          home[0] !== 'US' &&
-          /\b(us|u s|united states|american) states?\b/.test(ctx.question || '') &&
-          !usStates(ctx)
-        )
-          return null;
+        if (home && home[0] !== 'US' && US_STATE_ASKED.test(ctx.question || '') && !usStates(ctx)) return null;
         if (!home || home[0] === 'US' || !usStates(ctx)) return v;
         const other = ['Other', 'N/A', 'Not applicable', 'Outside the US', 'Non-US', 'International'];
         if (v) return Object.assign(v, { fallback: other });
@@ -1365,6 +1362,7 @@
 
   Object.assign(P, {
     NAME_OTHER_THAN,
+    US_STATE_ASKED,
     billingResolve,
     cardBrand,
     hasHonorificOptions,

@@ -391,11 +391,12 @@
       path: 'eeo.gender',
       get(p, ctx) {
         const v = val(p.eeo.gender);
-        // "What is the gender you were assigned at birth?" is your gender's only when you say they are the same.
+        // "What is the gender you were assigned at birth?" is your gender's only when you say they are the same: left to
+        // you until you have, never taken for granted.
         if (!v || !/\bat birth\b/.test(ctx.question || '')) return v;
         const same = val(p.eeo.genderIdentitySame);
-        return /^(male|female|man|woman|prefer not|decline)/.test(U.normalize(v.text)) &&
-          (!same || same.canonical !== 'no')
+        if (same?.canonical === 'decline') return same;
+        return /^(male|female|man|woman|prefer not|decline)/.test(U.normalize(v.text)) && same?.canonical === 'yes'
           ? v
           : null;
       },

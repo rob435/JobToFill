@@ -2274,6 +2274,7 @@
     };
     // Has the list had its say on yours: what it has, or that it has nothing? Not while it is still loading.
     let answered = complete;
+    let heard = offered; // …and has it shown anything at all, opened or searched?
     // Statements and slots are judged against the whole list as it opened: typing would only hide some. So it would of
     // any list that shows all it has (Maven's countries, searched for "London", "London, Greater London"…); one of
     // schools or of things to add, or with a search box of its own (Sesame's dialling codes, "Afghanistan +93" and
@@ -2290,7 +2291,7 @@
         // (A list of schools is nearly always a server's: asked 0.3 to 0.5 s after the last key, then on its way.)
         const took = await search(query, yours, asyncSuggest ? 900 : v.kind === 'school' ? 700 : 0);
         if (took) return itsOwn(took);
-        if (opts.length) sawAny = true;
+        if (opts.length) sawAny = heard = true;
         if (idx >= 0) break;
         answered = !isLoading(el) && (opts.length > 0 || saysNone(el));
         // Typing only hid some of what it showed: that was all it has, and none of it is yours.
@@ -2332,10 +2333,11 @@
         if (!box.isConnected) break;
         const took = await search(query, instead);
         if (took) return itsOwn(took);
+        if (opts.length) heard = true;
         if (idx >= 0) break;
       }
     // `listed`: the options read when none was yours, for whoever answers the question next (see fillCombo).
-    if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole };
+    if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole, silent: !!box && !heard };
     let chosen = await choose(el, opts[idx]);
     // A two-level list (Workday's "Social Media" > "LinkedIn"): the category opened its own options; pick from those.
     for (let depth = 0; chosen && chosen.drilled && depth < 2; depth++) {
@@ -2389,6 +2391,7 @@
    * Pick `v` in a custom dropdown. { status: 'filled', value } or { status: 'nomatch', options }: the options the
    * list offered when none of them was yours (a button's menu, read whole as it opened; none for a box that searches
    * as you type), so the question can be looked at again with them and never needs opening a second time to ask.
+   * `silent`: it showed nothing at all, whatever was typed: its server may only have been slow or down for a moment.
    */
   async function fillCombo(field, v) {
     const el = field.el;
@@ -2411,6 +2414,7 @@
     const chosen = [];
     let sawOptions = false;
     let listed = [];
+    let silent = false;
     let multi = isMulti(el);
     const queue = multi && items ? items.slice() : [v];
 
@@ -2419,6 +2423,7 @@
       const value = queue.shift();
       const r = await pickOne(el, value, searchable, chosen, asyncSuggest, !!items);
       if (r.listed && r.listed.length) listed = r.listed;
+      silent = !!r.silent;
       if (r.opts.length || r.offered || listboxFor(el)) sawOptions = true;
       if (r.chosen) chosen.push(r.chosen);
       else if (isInput && !buttonInput(el) && (sawOptions || !searchable || v.many || searchesOnEnter(el))) {
@@ -2449,14 +2454,14 @@
       el.blur();
       await sleep(60);
       if (el.value === full) return { status: 'filled', value: full, typed: true };
-      return { status: 'nomatch' };
+      return { status: 'nomatch', silent };
     }
 
     await closeMenu(el);
     if (isInput) el.blur();
     return chosen.length
       ? { status: 'filled', value: chosen.join(', ') }
-      : { status: 'nomatch', options: listed, multi };
+      : { status: 'nomatch', options: listed, multi, silent };
   }
 
   /**
