@@ -537,6 +537,7 @@
     // says first / given / short / nick, otherwise the full legal name. The profile's preferredName is never filled
     // into job forms.
     'name.pronunciation': { label: 'How your name is said', get: () => null, leave: true, derived: true },
+    'name.legalIfDifferent': { label: 'Legal name, if different', get: () => null, leave: true, derived: true },
     'name.suffix': { label: 'Name suffix (Jr, III)', get: () => null, leave: true, derived: true },
     'name.preferred': {
       label: 'Preferred name',
@@ -803,7 +804,8 @@
       get(p, ctx) {
         const a = addressOf(p, ctx);
         const cityLine = [a.city, [a.state, a.postalCode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-        return val([a.line1, a.line2, cityLine, a.country].filter((s) => !U.isBlank(s)).join('\n'));
+        const lines = [a.line1, a.line2, cityLine, a.country].filter((s) => !U.isBlank(s));
+        return val(lines.join(ctx.kind === 'text' ? ', ' : '\n'));
       },
     },
     'address.city': {
@@ -821,9 +823,18 @@
         const home = JTF.geo.findCountry(a.country);
         // A UK address's nation (from its town or postcode: "PA34" is in Scotland), for a list of England, Scotland,
         // Wales and Northern Ireland: after your county ("Highland"), which a list of counties takes.
-        const nation = home && home[0] === 'GB' ? JTF.geo.whereIs(a).region : '';
-        if (nation && v) v.candidates = [...new Set([...(v.candidates || [v.text]), nation])];
-        else if (nation && CHOICE.includes(ctx.kind)) v = val(nation);
+        // A list of England's regions too (Balfour Beatty's "Region" [East Anglia | … | England | Home Counties | London],
+        // Markel's): your city where it is one, and "England" only where the list has it, never "East of England".
+        const uk = home && home[0] === 'GB' ? JTF.geo.whereIs(a) : {};
+        const texts = optionTexts(ctx);
+        const offered = (t) => !texts.length || texts.some((o) => o === t || o.startsWith(t + ' '));
+        const own =
+          uk.metro && texts.length
+            ? [uk.metro, `Greater ${uk.metro}`].filter((t) => texts.includes(U.normalize(t)))
+            : [];
+        const wider = own.concat(uk.region && offered(U.normalize(uk.region)) ? [uk.region] : []);
+        if (wider.length && v) v.candidates = [...new Set([...(v.candidates || [v.text]), ...wider])];
+        else if (wider.length && CHOICE.includes(ctx.kind)) v = val(wider[0], { candidates: wider });
         // DV Trading's "If applicable, which US state do you reside in?" for someone in London: nothing to say.
         if (
           home &&

@@ -229,6 +229,8 @@
       entryCountry(e, p)?.iso2 === 'GB'
     )
       return classFor(e, ctx, p);
+    if (LONG_TEXT.includes(ctx.kind) && GRADE_AND_SCALE.test(U.normalize(ctx.asked || q)))
+      return gradeOnScale(e, ctx, p);
     const ownSystem = OWN_SYSTEM.test(q) || OWN_SYSTEM.test(help);
     const scaled = NUMERIC_GPA.test(q) || (/\b(gpa|grade point)\b/.test(help) && NUMERIC_GPA.test(help));
     const numeric = ctx.kind === 'number' || (scaled && !ownSystem);
@@ -287,6 +289,20 @@
     if (v.kind === 'number') return val(`GPA ${v.text}`, { canonical: null });
     if (v.kind === 'mark') return val(`${v.text} average`, { canonical: null });
     return val(v.text, { canonical: null });
+  }
+
+  // Capula's "What is your expected grade/GPA? Please provide the scale.", Squarepoint's "…your current Grade Point Average
+  // (GPA), or equivalent, and the maximum GPA/equivalent on the grading scale used by your institution".
+  const GRADE_AND_SCALE =
+    /\b(grade|gpa|grade point average)\b.*\b(provide|include|state|specify|indicate|with|and|also) (the |its |your )?(\w+ )?(scale|grading system|(maximum|highest)( possible)? (gpa|grade|score))\b/;
+
+  /** Your grade and what it is out of: "2:1 (predicted), UK degree classification", "3.8/4.0", "68%, out of 100%", or nothing. */
+  function gradeOnScale(e, ctx, p) {
+    const v = classFor(e, ctx, p);
+    if (!v) return null;
+    if (v.kind === 'class') return val(`${v.text}, UK degree classification`, { canonical: null });
+    if (v.kind === 'mark') return val(`${v.text}, out of 100%`, { canonical: null });
+    return /\d\s*\/\s*\d/.test(e.gpa) ? val(String(e.gpa).trim(), { canonical: null }) : null;
   }
 
   /**
@@ -741,6 +757,8 @@
   function studyRegion(p, ctx) {
     const e = activeCourse(p, ctx);
     const country = e && entryCountry(e, p);
+    // Optiver's "Where are you currently studying? Please select a region below." asks nothing of where you live.
+    if (!/\b(situated|living|based) and studying\b/.test(ctx.question || '')) return country || null;
     const home = JTF.geo.findCountry(p.address?.country);
     return home && country?.iso2 === home[0] ? country : null;
   }
@@ -1294,6 +1312,8 @@
     if (type === 'name.preferred' && P.NAME_OTHER_THAN.test(q)) return true;
     // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
     if (type === 'job.referrer' && /^if\b/.test(q) && P.referred(p) === false) return true;
+    if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
+      return !U.isBlank(p.job && p.job.over18);
     // A test you give no score for, a plan to pass your driving test: never the AI's to guess.
     if (type === 'edu.testScores') return true;
     if (type === 'job.drivingLicence' && !U.isBlank(p.job && p.job.drivingLicence)) return true;
@@ -1398,6 +1418,8 @@
     return lines.length ? val(lines.join('\n')) : null;
   }
 
+  const ASKS_EACH_RESULT =
+    /\b(subjects?|details)\b|\b(gcses?|a levels?|as levels?|(advanced )?highers|national 5s?)( s)? (and|with) (your |the |their )?(grades?|results?)\b/;
   const SUBJECT_AND_GRADE = /\bsubjects?\b.{0,20}\b(and|with)\b.{0,20}\b(grades?|results?|marks?)\b/;
 
   function entry(label, list, key, kind) {
@@ -1549,8 +1571,8 @@
         }
         // "Please enter the details of all Higher/A Level (or equivalent) results and dates these were achieved" (AAB),
         // "…A-level, Scottish Higher, or equivalent subjects, and results" (Capgemini): each subject with its grade, and
-        // the year when it asks when.
-        if (kind === 'gpa' && TEXTISH.includes(ctx.kind) && /\b(subjects?|details)\b/.test(ctx.question || '')) {
+        // the year when it asks when. Thackray Williams' "Please confirm your GCSE’s and grades", "…A levels and grades" too.
+        if (kind === 'gpa' && TEXTISH.includes(ctx.kind) && ASKS_EACH_RESULT.test(ctx.question || '')) {
           const text = level === 'highschool' || schoolEntries(p).includes(e) ? resultsText(e) : '';
           if (text) {
             const end = U.parseDate(e.endDate);
@@ -1794,6 +1816,7 @@
   });
 
   Object.assign(P, {
+    GRADE_AND_SCALE,
     YEARS_ASKED,
     YEAR_ASKED,
     degreeClassOf,

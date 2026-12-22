@@ -13,7 +13,7 @@
   const CV_NAMED = /\b(resumes?|cvs?|curriculum|lebenslauf)\b/;
   // Dayforce's "Click Import Resume to add this information from your resume" reads the CV into the form.
   const AUTOFILL_UPLOAD =
-    /\bauto ?fill|automatically fill|apply with (your )?(resume|cv)|\bpre ?fill|\bparse|save time by uploading|\bimport (your |a )?(resume|cv)\b|\b(information|details) from your (resume|cv)\b|\b(resume|cv) to (create|build|complete|fill in) your (profile|account|form|application)\b|\bfill (out|in) (your |the |this )?(application|form) (with|from|using) (my|your) (resume|cv)\b/;
+    /\bauto ?fill|automatically fill|apply with (your )?(resume|cv)|\bpre ?fill|\bparse|save time by uploading|\bimport (your |a )?(resume|cv)\b|\bimport (data|details|information) from (my|your|a) (resume|cv)\b|\b(information|details) from your (resume|cv)\b|\b(resume|cv) to (create|build|complete|fill in) your (profile|account|form|application)\b|\bfill (out|in) (your |the |this )?(application|form) (with|from|using) (my|your) (resume|cv)\b/;
   const LETTER_NAMED = /cover ?letter|motivation(al)? letter|letter of motivation|anschreiben|lettre de motivation/;
   const TRANSCRIPT_NAMED =
     /transcript|academic record|grade (report|sheet)|mark ?sheet|record of (marks|grades)|notenspiegel|releve de notes/;

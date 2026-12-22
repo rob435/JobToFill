@@ -877,3 +877,418 @@ test('Trackr’s forms: with acknowledgements ticked for you, what only you can 
   assert.equal(act('I have read the Privacy Notice and I do not agree to its terms', 'checkbox'), 'leave');
   assert.equal(act('I have read and understood the Privacy Policy', 'combobox', YN), 'fill');
 });
+
+test('Trackr’s forms, read a second time: what a question asks, not a word in it', () => {
+  const p = student();
+  Object.assign(p.job, { salary: '45000', otherOffers: 'No', referralSource: 'Trackr', over18: 'Yes' });
+  Object.assign(p.job, { internshipLength: '3 months' });
+  p.summary = 'Second-year Economics student with an internship in equity research.';
+  const cases = [
+    // Your agreements and rights: a wrong Yes or No is worse than a blank.
+    [
+      'To be eligible for this role, you must have the right to work in the UK for the full duration of the London Summer 2027 Internship. Optiver is unable to provide visa sponsorship, visa extension support, or other immigration support for this programme. Please confirm that you meet this requirement?',
+      'combobox',
+      YN,
+      'Yes',
+    ], // Optiver
+    [
+      'Are you currently subject to a confidentiality agreement or any other restrictions that would potentially prevent or limit you from performing your duties or require recusal in certain situations?',
+      'combobox',
+      YN,
+      'No',
+    ], // Solomon Partners
+    [
+      'Are you party to any agreement (e.g., non-compete or non-solicitation), that restricts your ability to perform the job you are applying for?',
+      'combobox',
+      YN,
+      'No',
+    ], // Norwest
+    [
+      'Are you subject to any agreements that may apply to your employment at Bridgewater Associates (e.g. non-compete)?',
+      'combobox',
+      YN,
+      'No',
+    ],
+    [
+      'Do you have any contractual obligations, agreements, relationships, or commitments to another person or entity that would impact, impede or interfere with your ability to join Axon?',
+      'combobox',
+      YN,
+      'No',
+    ],
+    [
+      'Yes, I have read and accept the terms and conditions. I confirm I am eligible to work at AWE.',
+      'checkbox',
+      ['Yes, I have read and accept the terms and conditions. I confirm I am eligible to work at AWE.'],
+      'left',
+    ],
+    [
+      'Do you know any current or former employee or consultant of Point72 or any of its affiliates?',
+      'combobox',
+      YN,
+      'No',
+    ],
+    // Where, and which.
+    [
+      'This role is fully site based. Are you comfortable with commuting to the specified location?',
+      'combobox',
+      YN,
+      'Yes',
+    ], // Winthrop
+    ['Preferred region', 'select', ['East Midlands', 'East of England', 'London', 'North East', 'Wales'], 'London'], // Markel
+    [
+      'Region',
+      'select',
+      ['East Anglia', 'East Midlands', 'England', 'Home Counties', 'London', 'Midlands', 'Scotland'],
+      'London',
+      { name: 'suboption_country' },
+    ], // Balfour Beatty
+    [
+      'Address (Street Address, City, State/Province, ZIP/Postal Code, Country if outside of USA)',
+      'text',
+      null,
+      '12 Gower Street, London, WC1E 6BT, United Kingdom',
+    ], // William Blair
+    ['First Address Line', 'text', null, '12 Gower Street'], // Lidl
+    [
+      'Where are you currently studying? Please select a region below.',
+      'combobox',
+      ['Europe', 'North America', 'United Kingdom'],
+      'United Kingdom',
+    ], // Optiver
+    [
+      'Please select the region your college / university is located in.',
+      'combobox',
+      ['Europe', 'United Kingdom', 'United States'],
+      'United Kingdom',
+    ], // Atlas SP
+    [
+      'Please indicate your preferred program date (make sure it matches the location of your university).',
+      'combobox',
+      ['12 April, London', '19 April, Amsterdam'],
+      'AI',
+    ],
+    ['Test Location', 'select', ['Birmingham', 'Bristol', 'Cambridge'], 'AI'], // TPP
+    [
+      'On a scale from 0 to 100, how strongly do you prefer one location over the other? Please select a number that best matches your preference',
+      'combobox',
+      ['0', '50', '100'],
+      'AI',
+    ], // CTC
+    ['Where are you based? This role is office-based at our Kent campus', 'text', null, 'London, United Kingdom'], // Holiday Extras
+    // Your studies.
+    [
+      '15. Please confirm your GCSE’s and grades',
+      'textarea',
+      null,
+      'Mathematics 9, English Language 7, English Literature 6, Physics 8, Chemistry 8, Biology 7, History 6, French 6, Computer Science 9',
+    ], // Thackray Williams
+    [
+      '14. Please confirm your A levels and grades',
+      'textarea',
+      null,
+      'Mathematics A*, Further Mathematics A*, Economics A',
+    ],
+    [
+      '13. Please confirm your degree, university, date of completion and grade or predicted grade',
+      'textarea',
+      null,
+      'BSc Economics, University College London, September 2024 – June 2027 (expected), 2:1 (predicted)',
+    ],
+    [
+      'What is your expected grade/GPA? Please provide the scale.',
+      'text',
+      null,
+      '2:1 (predicted), UK degree classification',
+    ], // Capula
+    [
+      'Please indicate your current Grade Point Average (GPA), or equivalent, and the maximum GPA/equivalent on the grading scale used by your institution',
+      'text',
+      null,
+      '2:1 (predicted), UK degree classification',
+    ], // Squarepoint
+    [
+      'What are you on track to receive/ did you receive in your Undergraduate degree?',
+      'combobox',
+      ['1st', '2:1', '2:2'],
+      '2:1',
+    ], // Marshall Wace
+    [
+      'Will you have completed a Level 7, Level 8, or Level 9 qualification in a relevant discipline by or before September 2027?',
+      'radio',
+      YN,
+      'AI',
+    ], // Winthrop (Ireland's levels)
+    [
+      'School Program Notes',
+      'textarea',
+      null,
+      'AI',
+      { describedby: '(e.g., special programs, honors tracks, dual degree programs, etc.)' },
+    ],
+    ['Please give your school reference contact details', 'textarea', null, 'left'], // Vitesse
+    ['Still Student?', 'checkbox', ['Still Student?'], 'Still Student?', { section: 'Education' }], // BlockTech
+    ['Will you be 18 or over by April 2027?', 'combobox', YN, 'Yes'], // Optiver
+    ['If you are under the age of 18, please state your age', 'text', null, 'left'], // Atlas SP
+    // Work, offers and money.
+    ['What is your preferred internship duration?', 'radio', ['3 months', '6 months', '9 months', 'Other'], '3 months'], // Winthrop
+    ['What is your current or more recent job title?', 'text', null, 'Summer Analyst'], // Scale AI
+    [
+      'What is your base pay expectation? (Please provide in currency where this role is based in, i.e. USD, INR, GBP)',
+      'text',
+      null,
+      '45000',
+    ],
+    ['What are your current salary expectations?', 'number', null, '45000'], // Civica
+    ['Do you currently have any confirmed internship or full-time employment offers?', 'combobox', YN, 'No'], // Optiver
+    ['Did someone refer you?', 'combobox', YN, 'No'], // Warburg Pincus
+    [
+      'Were you referred by a current KBRA employee? If yes, then please indicate the specific KBRA employee. If no, then please say N/A.',
+      'text',
+      null,
+      'N/A',
+    ],
+    [
+      'If you were referred to this program by someone who has accepted an offer to join IMC (for example, an incoming intern or new grad), please list their full name here.',
+      'text',
+      null,
+      'left',
+    ],
+    ['Recruitment Source', 'combobox', ['LinkedIn', 'Job board', 'Referral'], 'Job board'], // Battery
+    [
+      'Are you available to start full-time work at this time? (Based on plans for further study)',
+      'combobox',
+      YN,
+      'AI',
+    ], // Optiver
+    ['Are you available to attend all five days of the program in Amsterdam?', 'combobox', YN, 'AI'], // Optiver
+    [
+      'Have you ever been discharged from any Employer (whether separated with or without cause or in connection to a layoff, or asked to resign or for any other reason)?',
+      'combobox',
+      YN,
+      'left',
+    ], // Atlas SP
+    ['Have you ever been involuntarily discharged or asked to resign from a position?', 'combobox', YN, 'left'],
+    ['Are you on a Graduate Visa, if yes please state when the visa ends', 'textarea', null, 'No'],
+    // In your own words, never a list of skills or your summary.
+    [
+      'Please describe the most impressive and complex project you have worked on. This can be from previous internships, school projects or personal ones. Tell us what the goal was, the technologies you used, challenges you faced',
+      'textarea',
+      null,
+      'AI',
+    ], // Astranis
+    [
+      'Tell us about yourself and what makes you a great fit for this position? We’re interested in hearing about your skills, work experience, projects, achievements',
+      'textarea',
+      null,
+      'AI',
+    ], // Balfour Beatty
+    ['Programming skills: Python', 'combobox', ['None', 'Basic', 'Advanced'], 'AI'], // Weiss
+    // Your name, asked another way.
+    ['4. What is your name (first and last name)', 'text', null, 'Ada Lovelace'], // Thackray Williams
+    ['5. What is the best number to contact you on', 'text', null, '+44 7700 900123'],
+    ['Legal Name (if different than above)', 'text', null, 'left'], // Cloudflare
+    ['Legal First Name (if different from preferred name)', 'textarea', null, 'left'], // DRW
+  ];
+  check(cases, p);
+});
+
+test('Trackr’s forms: a job in the United States and a British student', () => {
+  check(
+    [
+      [
+        'Clearance Eligibility: This job may require a security clearance. To help us assess your clearance eligibility, are you a US citizen?',
+        'combobox',
+        YN,
+        'No',
+      ], // General Matter
+      [
+        'This job requires a US Q security clearance—a minimum requirement of which is to be a US Citizen. Can you confirm that you are currently a US Citizen?',
+        'combobox',
+        YN,
+        'No',
+      ],
+      ['Clearance Eligibility', 'combobox', ['I am eligible', 'I am not eligible'], 'I am not eligible'],
+      ['Are you a US citizen or primary resident?', 'combobox', YN, 'No'], // Solomon Partners
+      ['Are you a US citizen or lawful permanent resident (green card holder)?', 'select', ['YES', 'NO'], 'NO'],
+      [
+        'If you need Bridgewater to sponsor you for a visa now or in the future, are you in F-1 status?',
+        'combobox',
+        YN,
+        'No',
+      ],
+      [
+        'If you answered “Yes” above to requiring visa sponsorship now or in the future for work authorization, please respond to the following questions. What is your current immigration status/basis of your current work authorization?',
+        'combobox',
+        ['F-1 CPT', 'F-1 OPT', 'H-1B', 'Non-immigrant other', 'Not applicable'],
+        'Not applicable',
+      ], // Akuna
+    ],
+    student(),
+    { jobLocation: 'New York, United States' },
+  );
+});
+
+test('Trackr’s forms, read a second time: agreements, the page’s own menus and what belongs to someone else', () => {
+  const p = student();
+  Object.assign(p.eeo, { parentsDegree: 'Yes', hispanic: 'No' });
+  p.job.locations = 'London, Manchester';
+  check(
+    [
+      // Yours to accept, whatever the box calls it: never a job preference, a licence or the AI's.
+      ['Interview Conduct Policy', 'combobox', YN, 'left'], // IMC
+      ['Candidate Personal Data Disclosure', 'combobox', YN, 'left'], // DV Trading
+      ['Privacy', 'combobox', YN, 'left'],
+      [
+        'Please confirm that your name is your legal name as per your identification documents (passport/ drivers licence). If you are selected for the test you need to provide ID to enter the testing centre & that must match the information we give to the provider',
+        'combobox',
+        YN,
+        'left',
+      ], // Marshall Wace
+      [
+        'Please check & confirm all of the above information, including the spelling of personal details, is correct. We will not be able to reset accounts due to input errors.',
+        'combobox',
+        YN,
+        'left',
+      ], // Optiver
+      [
+        'We will only consider you for one role/location at a time. Therefore, if you are interested in multiple roles, please submit an application for your first preference only.',
+        'combobox',
+        YN,
+        'left',
+      ], // Optiver
+      [
+        'I consent to Baird or its affiliated companies contacting me about roles and recruitment activities.',
+        'checkbox',
+        ['I consent to Baird or its affiliated companies contacting me about roles and recruitment activities.'],
+        'left',
+      ],
+      [
+        'I consent to TPP processing my data & contacting me for recruitment purposes',
+        'checkbox',
+        ['I consent to TPP processing my data & contacting me for recruitment purposes'],
+        'left',
+      ],
+      // Somebody else's, or another job's.
+      ['References: Please enter names and contact information', 'textarea', null, 'left'], // Cleveland Research
+      [
+        'If yes, please provide full details including function held, firm name, start date and end date.',
+        'textarea',
+        null,
+        'AI',
+      ], // William Blair
+      [
+        'External Organizations',
+        'checkboxes',
+        ['Sponsorship for Educational Opportunity (SEO)', 'Out 4 Undergrad (O4U)', 'None of the above'],
+        'AI',
+        { name: 'Sponsorship for Educational Opportunity (SEO)' },
+      ], // Insight Partners
+      ['Clubs/Organizations', 'text', null, 'AI'],
+      [
+        'If you answered "yes" to the question above, please provide the company and job title for the offer.',
+        'text',
+        null,
+        'AI',
+      ], // IMC
+      [
+        'If you answered "yes" to the question above, please provide the program name and the company.',
+        'text',
+        null,
+        'AI',
+      ],
+      // Diversity: a list of another shape, and one your answer doesn't settle.
+      [
+        'Ethnicity',
+        'radio',
+        ['Not Specified', 'Hispanic or Latino', 'Not Hispanic or Latino', 'Prefer not to answer'],
+        'Not Hispanic or Latino',
+      ], // Insight Partners
+      [
+        'Parent or guardian qualification',
+        'select',
+        ['Above degree level (e.g. MA)', 'Degree or equivalent', 'Below degree level', 'Prefer not to say'],
+        'left',
+      ], // Markel
+      // Where.
+      [
+        'Preferred Squarepoint Office Location (London only)',
+        'checkboxes',
+        ['Aarhus', 'London', 'Manchester', 'New York'],
+        'London',
+      ],
+      [
+        'In addition to the location of this role are there any other locations you would consider working in?',
+        'combobox',
+        ['Bristol', 'London', 'Manchester'],
+        'Manchester',
+      ], // OCU
+      [
+        'Do you hold the right to work in the UK? Please state what passport and/or visa do you hold?',
+        'textarea',
+        null,
+        'British citizen (no visa needed)',
+      ], // Capula
+    ],
+    p,
+  );
+  // "My answers" ticked for you: what only you can promise still waits, a plain acceptance doesn't.
+  const act = (question, options = YN, kind = 'combobox') =>
+    decide.page([desc({ question }, { kind, options: opts(...options) })], p, { consents: true })[0].action;
+  assert.equal(act('We will only consider you for one role/location at a time.'), 'leave');
+  assert.equal(act('I confirm that this application is my preference for role and location.'), 'leave');
+  assert.equal(act('Interview Conduct Policy'), 'fill');
+  const tpp = 'I consent to TPP processing my data & contacting me for recruitment purposes';
+  assert.equal(act(tpp, [tpp], 'checkbox'), 'fill');
+  const baird = 'I consent to Baird or its affiliated companies contacting me about roles and recruitment activities.';
+  assert.equal(act(baird, [baird], 'checkbox'), 'leave');
+  assert.notEqual(act('Have you ever breached a confidentiality agreement?'), 'fill');
+  // The page's own: a job list's menus, a map of offices, a CV reader.
+  const type = (signals, spec) => (matcher.classify(desc(signals, spec)) || {}).type || null;
+  const list = opts('Discipline', '---All disciplines---', 'Accounting and Finance');
+  assert.equal(type({ name: 'discipline' }, { kind: 'select', options: list }), 'page');
+  assert.equal(
+    type(
+      { label: 'Select location', id: 'locations-map-select-59292423' },
+      { kind: 'select', options: opts('Derby', 'Leeds') },
+    ),
+    'page',
+  );
+  assert.equal(type({ label: 'Import data from my CV' }, { kind: 'file' }), null);
+  assert.equal(
+    type(
+      { label: 'Please upload your CV / resume, and any other files (max 4) you wish to support your application.' },
+      { kind: 'file' },
+    ),
+    'file.resume',
+  );
+  // "…form_template_field_option_uid" (Dornan) is no user name.
+  const uid = 'form_submission[fields_attributes][3][form_template_field_option_uid]';
+  assert.notEqual(
+    type({ label: 'Department', name: uid }, { kind: 'select', options: opts('BIM', 'Finance') }),
+    'account.username',
+  );
+});
+
+test('Trackr’s forms: a right to work that runs out is no Yes to one that must last', () => {
+  const q =
+    'To be eligible for this role, you must have the right to work in the UK for the full duration of the London Summer 2027 Internship. Optiver is unable to provide visa sponsorship, visa extension support, or other immigration support for this programme. Please confirm that you meet this requirement?';
+  const p = student();
+  Object.assign(p.personal, { nationality: 'Indian' });
+  Object.assign(p.job, { sponsorship: 'Yes' });
+  assert.notEqual(answer(q, 'combobox', YN, undefined, p), 'Yes');
+  // Someone from abroad with no right to work in the US, asked if they are a citizen or a resident there.
+  const us = { jobLocation: 'New York, United States' };
+  assert.equal(answer('Are you a US citizen or primary resident?', 'combobox', YN, undefined, p, us), 'No');
+  p.address.country = 'United States';
+  assert.notEqual(answer('Are you a US citizen or primary resident?', 'combobox', YN, undefined, p, us), 'No');
+});
+
+test('Trackr’s forms: 18 or over, asked either way round', () => {
+  const p = student();
+  p.job.over18 = 'Yes';
+  assert.equal(answer('Are you 18 or over?', 'combobox', YN, undefined, p), 'Yes');
+  assert.equal(answer('Are you under 18 years of age?', 'combobox', YN, undefined, p), 'No');
+  p.job.over18 = 'No';
+  assert.equal(answer('Are you under the age of 18?', 'combobox', YN, undefined, p), 'Yes');
+  assert.notEqual(answer('Will you be 18 or over by April 2027?', 'combobox', YN, undefined, p), 'No');
+});

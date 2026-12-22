@@ -86,6 +86,7 @@
     'job.relocate',
     'job.over18',
     'exp.current',
+    'edu.enrolled', // BlockTech's "Still Student?"
     'consent',
     'optIn',
     'billing.sameAsShipping',
@@ -218,13 +219,20 @@
     return { question: all[at], help: all.filter((t, i) => i !== at).join(' ') };
   }
 
+  // Thackray Williams' "4. What is your name (first and last name)", "Q12: Do you…": the number says nothing. Never the
+  // number of an entry ("2. Employer").
+  const QUESTION_NUMBER =
+    /^\s*(?:q(?:uestion)?\.?\s*)?\d{1,2}\s*[.):]\s+(?=(?:what|which|who|when|where|why|how|please|do|does|did|are|is|have|has|will|would|can|could|if)\b)/i;
+
   function signalTexts(desc) {
     const out = [];
     const s = desc.signals || {};
     for (const key of Object.keys(WEIGHTS)) {
       if (!s[key]) continue;
       // "Mobile Number (+CountryCode)", "(country code + number)": that plus is a word.
-      const full = String(s[key]).replace(/\+\s*(?=country|((phone|mobile) )?number)/gi, ' plus ');
+      const full = String(s[key])
+        .replace(QUESTION_NUMBER, '')
+        .replace(/\+\s*(?=country|((phone|mobile) )?number)/gi, ' plus ');
       const raw = full.slice(0, 300);
       let text = norm(raw);
       const m = text.match(EXAMPLES);
@@ -339,6 +347,9 @@
   const LIST_MENU =
     /^(departments?|locations?|offices?|teams?|categor(y|ies)|remote|(job|work|employment|contract) (types?|categor(y|ies)|levels?)|levels?|term|region|country)$/;
 
+  const ALL_OF_THEM =
+    /^\W*(any|all) (disciplines|locations|departments|offices|teams|categories|regions|countries|levels)\W*$/i;
+
   /** A list of languages in their own words, under nothing that asks about you: the page's own language. */
   function languagePicker(options, said) {
     const names = (options || []).map((o) => String(o.text || '').trim()).filter(Boolean);
@@ -372,6 +383,10 @@
       return true;
     // A job list's own menus: "Departments" [Any Department | …], "Locations" [All | Boston, US | …].
     if (desc.kind !== 'checkbox' && /^(any|all)\b/i.test(texts[0] || '') && LIST_MENU.test(said)) return true;
+    // One with no label but its first options: "Discipline | ---All disciplines--- | …" (Binnies), and Teamtailor's map
+    // of its offices ("Select location").
+    if (!said && texts.slice(0, 2).some((t) => ALL_OF_THEM.test(t))) return true;
+    if (/^locations map select\b/.test(norm(s.id))) return true;
     if (desc.kind === 'checkbox' && /^(reject( all)?( cookies)?|high contrast\b.*)$/.test(said)) return true;
     // Tick boxes with bare numbers too (WSP's "Australia (17)"), never a year ("Yes (2027)") or a dial code.
     const bare =
@@ -498,9 +513,19 @@
       return { type: 'referee', part: null, score: 1, source: 'section' };
     // A clearance or residency preamble can name a different country. A direct final citizenship question
     // with Yes/No options stands on its own, including when the page uses a checklist for those two answers.
-    if (yesNoOptions(desc) && LIST_KINDS.includes(desc.kind) && /\b(citizen|national)\b/i.test(asked)) {
+    if (
+      (yesNoOptions(desc) || !(desc.options || []).length) &&
+      LIST_KINDS.includes(desc.kind) &&
+      /\b(citizen|national)\b/i.test(asked)
+    ) {
       const last = norm(U.cleanLabel(asked, 2000).split(SENTENCE_END).at(-1));
-      const direct = last.match(/^are you an? (.{2,40}) (citizen|national)$/);
+      // General Matter's "Clearance Eligibility: … To help us assess your clearance eligibility, are you a US citizen?" and
+      // "Can you confirm that you are currently a US Citizen?" ask it at the end of a sentence.
+      const direct =
+        last.match(/^are you an? (.{2,40}) (citizen|national)$/) ||
+        last.match(
+          /\b(?:are you|(?:confirm|state) (?:that |if |whether )?you are) (?:currently |presently )?an? ((?:\w+ ){0,3}\w+) (citizen|national)$/,
+        );
       if (direct && JTF.geo.findCountry(direct[1]))
         return { type: 'citizen', part: null, score: 1, source: 'rule', focus: last };
     }
@@ -905,7 +930,10 @@
    */
   function questionText(desc) {
     const s = desc.signals || {};
-    const q = U.cleanLabel(s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '');
+    const q = U.cleanLabel(s.question || s.label || s.aria || s.nearby || s.placeholder || s.title || '').replace(
+      QUESTION_NUMBER,
+      '',
+    );
     if (s.section && (SCHOOL_SECTION.test(norm(s.section)) || A_LEVELS.test(s.section)) && !F().eduLevelOf(norm(q)))
       return U.cleanLabel(`${s.section}: ${q}`);
     return q;
@@ -2057,7 +2085,8 @@
         LIST_KINDS.includes(descs[i - 1].kind) &&
         ['text', 'textarea'].includes(descs[i].kind)
       ) {
-        if (/\b(exact|full|complete|official)\b/.test(norm(questionText(descs[i])))) {
+        // Capula's "Please enter the specific name of your degree course/ major" after its list of broad ones too.
+        if (/\b(exact|full|complete|official|specific)\b/.test(norm(questionText(descs[i])))) {
           Object.assign(r, { index: before.index || 0, entry: before.entry });
           prev = g;
           continue;

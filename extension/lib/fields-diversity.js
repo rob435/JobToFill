@@ -8,7 +8,7 @@
   const JTF = (root.JTF = root.JTF || {});
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
-  const { namedInProfile, simple, val, withSpellings } = P;
+  const { namedInProfile, optionTexts, simple, val, withSpellings } = P;
 
   // The ways UK social-mobility questions word each answer the settings page offers.
   const SCHOOL_TYPES = {
@@ -509,7 +509,13 @@
           if (v.canonical === 'no') return val('Yes');
         }
         const unsettled = v && PARENT_LEVEL_UNSETTLED[v.canonical];
-        if (unsettled) v.avoid = (o) => unsettled(U.normalize(o.text.replace(/\([^)]*\)/g, ' ')));
+        // Markel's [Above degree level (e.g. MA) | Degree or equivalent | Below degree level]: which of the first two isn't said.
+        const higher = v?.canonical === 'yes' && optionTexts(ctx).some((t) => /^above degree\b/i.test(t));
+        if (unsettled)
+          v.avoid = (o) => {
+            const n = U.normalize(o.text.replace(/\([^)]*\)/g, ' '));
+            return unsettled(n) || (higher && !/^yes\b/.test(n));
+          };
         return v;
       },
     },

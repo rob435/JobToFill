@@ -1802,8 +1802,8 @@ test('ordinal lists that are not degree classes: dates, rankings, years of study
 
 test('boxes that are not yours to fill from the profile: a name "if different", a second or university email', () => {
   // DRW: the legal name is only asked for when it differs from the preferred one.
-  assert.equal(typeOf(desc('Legal First Name (if different from preferred name)')), null);
-  assert.equal(typeOf(desc('Legal Last Name (if different from preferred name)')), null);
+  assert.equal(typeOf(desc('Legal First Name (if different from preferred name)')), 'name.legalIfDifferent');
+  assert.equal(typeOf(desc('Legal Last Name (if different from preferred name)')), 'name.legalIfDifferent');
   assert.equal(typeOf(desc('Preferred Name')), 'name.preferred');
   assert.equal(typeOf(desc('Alternate Email')), 'email.alternate', 'yours to add, never the AI’s');
   assert.equal(typeOf(desc('Confirm email')), 'email.confirm');
