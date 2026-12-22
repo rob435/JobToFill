@@ -194,6 +194,11 @@ test('Husco: the only CV upload, over a button and marked “*”, is required; 
     accept=".pdf" class="d-none"></div></div></div>`;
   assert.deepEqual(filled(upload('*')), [['file.resume', 'file.resume']]);
   assert.deepEqual(filled(upload('')), [[null, 'none']], 'offered only to fill the form in, it stays empty');
+  // William Grant & Sons' first box, the same.
+  const reader = (mark) => `<label for="cv_file_upload">Upload a Resume to create your profile automatically
+    <span class="error">${mark}</span></label><input type="file" id="cv_file_upload">`;
+  assert.deepEqual(filled(reader('*')), [['file.resume', 'file.resume']]);
+  assert.deepEqual(filled(reader('')), [[null, 'none']]);
 });
 
 test('Tally: a heading over “First Name” and “Last Name” boxes never puts a summary in the first', () => {
