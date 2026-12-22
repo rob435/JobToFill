@@ -1502,7 +1502,8 @@
     // "University Course" is what you study there, not the university.
     R(
       'edu.school',
-      /\bschool\b|universit|college|institut(e|ion)|alma mater|academy|hochschule|\becole\b|universidad/,
+      // MNI's "win new institutional clients" names no institution of yours.
+      /\bschool\b|universit|college|institut(e|ion(?!al (?!affiliation)))|alma mater|academy|hochschule|\becole\b|universidad/,
       {
         // "What grade did you achieve at University?" and "…the university modules you are currently taking" (Acturis,
         // Oxford Economics) are about what you did there.

@@ -386,17 +386,26 @@
     return takesKeys(el) ? [typeKeys, typeValue, pasteText] : [typeValue, typeKeys, pasteText];
   }
 
+  // The way that boxes marked "MM/YYYY" (or whatever their placeholder is) kept their text, by document: Workable's
+  // masked dates take keys alone, so each after the first is typed at once, and gone into once.
+  const waysKept = new WeakMap();
+
   /**
    * Write `text` the first way the box keeps it; resolves to that way's index, or -1 when none did. An editor that
    * applies a paste a moment later (Lexical) is given that moment before the next way is tried on top of it.
    */
-  async function writeText(el, text, from, strict) {
+  async function writeText(el, text, strict) {
     const ways = writeWays(el);
-    for (let i = from || 0; i < ways.length; i++) {
+    const kept = waysKept.get(el.ownerDocument) || new Map();
+    waysKept.set(el.ownerDocument, kept);
+    const like = el.placeholder ? `${el.placeholder}|${el.className}` : '';
+    const first = Math.min(kept.get(like) || 0, ways.length - 1);
+    for (const i of [first, ...ways.keys()].filter((n, k) => !k || n !== first)) {
       await ways[i](el, text);
-      if (textTook(el, text, strict)) return i;
       if (isEditable(el)) for (let waited = 0; waited < 200 && !textTook(el, text); waited += 25) await sleep(25);
-      if (textTook(el, text, strict)) return i;
+      if (!textTook(el, text, strict)) continue;
+      if (like) kept.set(like, i);
+      return i;
     }
     return -1;
   }
@@ -578,10 +587,17 @@
     return !!s && !M().isPlaceholder(JTF.util.normalize(s));
   };
 
+  // What the page had chosen already and a fill found to be your answer: a list's option, a radio button. It looks like
+  // the page's default still, and a check would ask for it again (Pinpoint's required "Country code", on "United
+  // Kingdom (+44)" from the start).
+  const settled = new WeakMap();
+  const optionSays = (opt) => (opt ? `${opt.value}\n${JTF.util.normalize(opt.text)}` : '');
+
   function isUntouchedSelect(el) {
     const opt = el.options[el.selectedIndex];
     if (!opt) return true;
     if (M().isPlaceholder(JTF.util.normalize(opt.text)) || opt.value === '') return true;
+    if (settled.get(el) === optionSays(opt)) return false;
     const defaults = Array.from(el.options).filter((o) => o.defaultSelected);
     return defaults.length ? defaults.includes(opt) : el.selectedIndex === 0;
   }
@@ -775,7 +791,7 @@
       case 'radio':
         // Every member's default is noted at the first look, not only those checked then.
         members.forEach(pageDefault);
-        return members.some((m) => isChecked(m) && !pageDefault(m));
+        return members.some((m) => isChecked(m) && (!pageDefault(m) || settled.has(m)));
       case 'checkboxes':
         members.forEach(pageDefault);
         return members.some((m) => isChecked(m) !== pageDefault(m));
@@ -1109,6 +1125,13 @@
   const NO_RESULTS =
     /^(no (results?|matches|options|items|data)( found)?|nothing found|loading|searching|type to search)/i;
 
+  /** Does an open list say it has nothing for what was typed ("No options" in react-select's menu)? */
+  function saysNone(el) {
+    const lb = listboxFor(el);
+    const said = lb ? (dom().textOf(lb) || '').trim() : '';
+    return /^no|^nothing/i.test(said) && NO_RESULTS.test(said);
+  }
+
   /** The rows of a list, however the widget marks them up (ARIA roles first, then <li>, then class names). */
   function optionsIn(lb) {
     // A row announced to screen readers is a message ("Please enter 2 or more characters" in select2), not a choice.
@@ -1318,7 +1341,9 @@
         if (!opts.length && !loading && staleList !== undefined) {
           const list = listboxFor(el);
           if (list && (list !== staleList || (answers && sawLoading)) && ++empty >= 2) return opts;
-        }
+        } else if (!opts.length && !loading && sawLoading && saysNone(el) && ++empty >= 2)
+          // "No options" once "Loading…" is gone: the server's answer (Greenhouse's schools). No use waiting for more.
+          return opts;
 
         if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) return opts;
         if (elapsed >= (loading ? loadingCap : loadingBail)) return opts;
@@ -1350,6 +1375,11 @@
       .filter((t) => t && !M().isPlaceholder(JTF.util.normalize(t)) && !/^no (options|results)/i.test(t));
     return [...new Set(texts)];
   }
+
+  // How many rows a list that asks its site for more shows at a time.
+  const PAGEFULS = new Set([
+    10, 12, 15, 16, 20, 24, 25, 30, 32, 40, 48, 50, 60, 64, 75, 80, 100, 120, 128, 150, 200, 250, 500,
+  ]);
 
   /** Type like a person: key events around the input event, so widgets that open on keyup notice. */
   function typeQuery(el, query) {
@@ -1410,7 +1440,7 @@
     return waitForOptions(el, waitMs);
   }
 
-  async function openMenu(el, searchable, preferOpen) {
+  async function openMenu(el, searchable, preferOpen, suggests) {
     let opts = currentOptions(el);
     if (opts.length) return opts;
     // Already marked open with a visible listbox: wait briefly instead of double-triggering (avoids React #185 loops).
@@ -1437,7 +1467,7 @@
     }
     // Search-only inputs only list matches after typing: skip second click wait unless we specifically want unfiltered
     // options first (e.g. EEO "Decline to answer" whose site wording is often "Prefer not to say").
-    if (isInput && searchable && order[1] === 'click' && !hint && !preferOpen) return opts;
+    if (isInput && searchable && !preferOpen && (suggests || (order[1] === 'click' && !hint))) return opts;
     if (!opts.length && !listboxFor(el)) {
       opts = await tryOpen(el, order[1], OPEN_FALLBACK_WAIT);
       if (opts.length) setOpenerHint(doc, kindKey, order[1]);
@@ -2039,14 +2069,16 @@
 
   /**
    * Pick one option for `v` in an open (or openable) dropdown, skipping options already chosen.
-   * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open.
+   * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open. `adds`: one of several to
+   * add, which a list of tags may take though it doesn't offer it.
    */
-  async function pickOne(el, v, searchable, already, asyncSuggest) {
+  async function pickOne(el, v, searchable, already, asyncSuggest, adds) {
     const isDecline = v && (v.canonical === 'decline' || (M().canonicalOf && M().canonicalOf(v.text) === 'decline'));
-    // A Workday prompt or async Places/Mapbox location autocomplete lists nothing before typing: go straight to typing.
-    const straight = searchable && (searchesOnEnter(el) || (asyncSuggest && !el.value)) && !v.many && !isDecline;
+    // A Workday prompt lists nothing before typing: go straight to it. So does a Places autocomplete, but it is opened
+    // first: "Where are you currently based?" may be a closed list of countries, to be read and not searched by city.
+    const straight = searchable && searchesOnEnter(el) && !v.many && !isDecline;
     if (straight) el.focus({ preventScroll: true });
-    let opts = straight ? [] : await openMenu(el, searchable, isDecline);
+    let opts = straight ? [] : await openMenu(el, searchable, isDecline, asyncSuggest);
     // The menu offered options when it opened, though a search may find none later.
     const offered = opts.length > 0;
     // What it listed then, before anything was typed, with every row in the page (see `listed` below).
@@ -2054,6 +2086,10 @@
     const multi = isMulti(el);
     // A dropdown button whose menu has a search box of its own (select2, Choices): typing goes there.
     const box = searchable ? el : menuSearchBox(el);
+    // Is that all it has? A list that opens on a page of a longer one isn't: Greenhouse's 2,466 schools and Tudor's 360
+    // subjects show the first hundred, iCIMS's countries the first 25 under "— Make a Selection —".
+    const pageful = [opts.length, whole.length].some((n) => PAGEFULS.has(n));
+    let complete = whole.length > 0 && !(box && pageful);
     const pick = (value = v) => {
       const listed = describeOptions(opts);
       // A multi-select takes every slot or statement that fits, one per call, judged with the ones it took already
@@ -2074,8 +2110,26 @@
     const prompt = isPrompt(el);
     const virtual = !searchable && !v.many ? virtualScroller(listboxFor(el), opts, el) : null;
     const yours = (virtual || prompt) && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
+    // What stands in for yours where the list hasn't got it: the value's own fallback, or a school's "Other", as in a
+    // <select> (fields-education leaves that one out of a search box, whose matches may still be on their way). Not in
+    // a prompt, whose page says when "Others" is the one to pick.
+    const instead =
+      yours !== v
+        ? v
+        : v.kind === 'school' && !v.fallback && !prompt
+          ? Object.assign({}, v, { fallback: ['Other'], genericOther: true })
+          : null;
     let idx = pick(yours);
     if (idx < 0 && virtual && !box) ({ opts, idx } = await findInVirtualList(el, virtual, v, already));
+    // On the first page of a longer list, one only like yours is kept until yours was searched for: "Applied Economics"
+    // is in Tudor's first hundred, "Economics" isn't.
+    const same = (text) => (v.candidates || []).some((c) => JTF.util.normalize(c) === JTF.util.normalize(text));
+    let spare = '';
+    if (idx >= 0 && box && whole.length && !complete && /^(school|subject)$/.test(v.kind)) {
+      spare = dom().textOf(opts[idx]);
+      if (same(spare)) spare = '';
+      else idx = -1;
+    }
     let picksItself = false;
     /**
      * Type `query` and wait for its results, leaving them in `opts` and yours in `idx`. Returns the choice a prompt made
@@ -2118,12 +2172,25 @@
       return took;
     };
     const itsOwn = (took) => ({ chosen: took, opts: [], multi, offered: true, listed: [] });
-    // Statements and slots are judged against the whole list as it opened: typing would only hide some.
-    if (idx < 0 && box && !v.many) {
+    // The list as it opened, once what was typed is taken out again.
+    const unfilter = async () => {
+      if (!box || !box.value) return;
+      const before = optionsKey(opts);
+      clearQuery(box);
+      opts = await waitForOptions(el, 900, before);
+    };
+    // Has the list had its say on yours: what it has, or that it has nothing? Not while it is still loading.
+    let answered = complete;
+    // Statements and slots are judged against the whole list as it opened: typing would only hide some. So it would of
+    // any list that shows all it has (Maven's countries, searched for "London", "London, Greater London"…); one of
+    // schools or of things to add, or with a search box of its own (Sesame's dialling codes, "Afghanistan +93" and
+    // "Albania +355" first), may show only a few to start with, so it gets one search.
+    const readWhole = complete && box === el && !adds && v.kind !== 'school';
+    if (idx < 0 && box && !v.many && !readWhole) {
       const { full, narrow } = searchQueries(v);
       let sawAny = false;
       let unheard = 0;
-      for (const query of narrow ? [...full, narrow] : full) {
+      for (const query of complete ? full.slice(0, 1) : narrow ? [...full, narrow] : full) {
         // A single word is a last resort: when the full spelling already listed options, they were all
         // judged above, and a vaguer query would only invite the wrong pick.
         if (query === narrow && sawAny) break;
@@ -2132,6 +2199,10 @@
         if (took) return itsOwn(took);
         if (opts.length) sawAny = true;
         if (idx >= 0) break;
+        answered = !isLoading(el) && (opts.length > 0 || saysNone(el));
+        // Typing only hid some of what it showed: that was all it has, and none of it is yours.
+        complete = complete || (opts.length > 0 && offeredTexts(describeOptions(opts)).every((t) => whole.includes(t)));
+        if (complete) break;
         // No suggestions at all: not a dropdown (one that asks a server for them gets a second search to show some).
         if (!opts.length && !listboxFor(el) && !picksItself && (!asyncSuggest || ++unheard > 1)) break;
       }
@@ -2155,12 +2226,21 @@
         }
       }
     }
-    // Yours isn't in it: the option for that, searched for by its name ("Other").
-    for (const query of idx < 0 && yours !== v && box.isConnected ? v.fallback.slice(0, prompt ? 1 : 2) : []) {
-      const took = await search(query, v);
-      if (took) return itsOwn(took);
-      if (idx >= 0) break;
+    if (idx < 0 && spare) {
+      await unfilter();
+      idx = opts.findIndex((o) => dom().textOf(o) === spare);
     }
+    // Yours isn't in it: the option for that, among all it has, or searched for by its name ("Other").
+    if (idx < 0 && instead && complete) {
+      await unfilter();
+      idx = pick(instead);
+    } else if (idx < 0 && instead && box && (answered || yours !== v))
+      for (const query of instead.fallback.slice(0, prompt ? 1 : 2)) {
+        if (!box.isConnected) break;
+        const took = await search(query, instead);
+        if (took) return itsOwn(took);
+        if (idx >= 0) break;
+      }
     // `listed`: the options read when none was yours, for whoever answers the question next (see fillCombo).
     if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole };
     let chosen = await choose(el, opts[idx]);
@@ -2244,7 +2324,7 @@
     const asyncSuggest = searchable && !v.many && isAsyncSuggestCombo(field, v);
     while (queue.length) {
       const value = queue.shift();
-      const r = await pickOne(el, value, searchable, chosen, asyncSuggest);
+      const r = await pickOne(el, value, searchable, chosen, asyncSuggest, !!items);
       if (r.listed && r.listed.length) listed = r.listed;
       if (r.opts.length || r.offered || listboxFor(el)) sawOptions = true;
       if (r.chosen) chosen.push(r.chosen);
@@ -2648,12 +2728,22 @@
     return new File([bytes], doc.name, { type: doc.type || 'application/octet-stream', lastModified: Date.now() });
   }
 
+  // upload -> how often the same documents were put into it: a page that couldn't take them twice is left alone.
+  const sent = new WeakMap();
+  let sendings = 0;
+  /** How often this upload was given the documents it was given last (with no upload named: any, on this page). */
+  const timesSent = (el) => (el ? (sent.get(el) || { times: 0 }).times : sendings);
+
   /**
    * Put one document or several (in that order) into a file box. `keep`: after the files it already holds, but for
    * those named in `keep.except` and those of the same name as a new one, which give way to the new ones.
    */
   function setFile(el, docs, keep) {
     const files = [].concat(docs).map(dataUrlToFile);
+    const names = files.map((f) => f.name).join('\n');
+    const before = sent.get(el);
+    sent.set(el, { names, times: before && before.names === names ? before.times + 1 : 1 });
+    sendings++;
     const gone = new Set([...files.map((f) => f.name), ...((keep && keep.except) || [])]);
     const dt = new DataTransfer();
     if (keep) for (const f of Array.from(el.files || [])) if (!gone.has(f.name)) dt.items.add(f);
@@ -3187,6 +3277,7 @@
           history.push(previous);
           if (many) indices.forEach((i) => (el.options[i].selected = true));
           else el.selectedIndex = indices[0];
+          settled.set(el, optionSays(el.options[indices[0]]));
           fire(el, 'input');
           fire(el, 'change');
           focusOut(el);
@@ -3196,7 +3287,10 @@
           const [idx] = JTF.decide.picks(desc, v);
           if (idx == null || !enabledRow(members[idx])) return { status: 'nomatch' };
           // Already your answer (a page that writes the checked attribute makes every choice look like its default).
-          if (isChecked(members[idx])) return { status: 'skipped', reason: 'has value' };
+          if (isChecked(members[idx])) {
+            settled.set(members[idx], true);
+            return { status: 'skipped', reason: 'has value' };
+          }
           members.forEach(pageDefault);
           history.push({ el, kind, members, prev: members.map(isChecked) });
           await setChecked(members[idx], true);
@@ -3310,13 +3404,13 @@
           // A phone number must keep every digit: a mask that cut "+1 415 555 0100" to "(141) 555-5010" didn't take it.
           const strict = v.kind === 'phone';
           let wrote = ways[0];
-          let way = await writeText(el, wrote, 0, strict);
+          let way = await writeText(el, wrote, strict);
           // Not kept, or rejected at once by its rules (a pattern or type the attributes didn't show): the next way of
           // writing it ("415 555 0100" for a US mask), and the first back when none does.
           const rejected = () => hasRealValidityError(el);
           for (let i = 1; i < Math.min(ways.length, 8) && (way < 0 || rejected()); i++)
-            way = await writeText(el, (wrote = ways[i]), 0, strict);
-          if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), 0, strict);
+            way = await writeText(el, (wrote = ways[i]), strict);
+          if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), strict);
           if (before) await closePopups(el, before);
           // A date box that takes no typing at all (Phenom's month boxes) gets its date from its calendar.
           if (way < 0 && v.date && isCalendarBox(el) && (await pickInCalendar(el, v)))
@@ -3477,9 +3571,13 @@
     } else {
       const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       let fixed = false;
+      let same = 0;
+      const shown = textIn(el);
       for (const text of check.ways.slice(0, 8)) {
         if (text === check.text) continue;
-        if ((await writeText(el, text, 0, check.strict)) < 0) continue;
+        if ((await writeText(el, text, check.strict)) < 0) continue;
+        // A box that writes each of them its own way ("7700 900123" in Workable's phone box) has the same number still.
+        if (textIn(el) === shown && ++same > 1) break;
         await sleep(150);
         const said = complaint(el);
         if (!said || said === check.said) {
@@ -3488,7 +3586,7 @@
           break;
         }
       }
-      if (!fixed) await writeText(el, check.ways[0], 0, check.strict);
+      if (!fixed && textIn(el) !== shown) await writeText(el, check.ways[0], check.strict);
       if (before) await closePopups(el, before);
     }
     const now = verify(field, check);
@@ -3582,6 +3680,7 @@
         const was = heldNow(h);
         if (h.after !== undefined && h.after !== was) continue;
         const before = ticks(h);
+        settled.delete(h.el);
         if (h.menu) {
           if (!(await unpick(h.el, h.prev))) continue;
         } else if (h.kind === 'select') {
@@ -3790,7 +3889,7 @@
     if (prev === text) return { status: 'skipped', reason: 'same' };
     if (history) history.push({ el, kind, prev });
     const before = openPopups(el.ownerDocument);
-    const way = await writeText(el, text, 0, false);
+    const way = await writeText(el, text, false);
     await closePopups(el, before);
     return way < 0 ? { status: 'failed', reason: 'not kept' } : { status: 'filled', said: complaint(el) };
   }
@@ -3845,6 +3944,7 @@
     peekOptions,
     openAndRead,
     uploadTriggers,
+    timesSent,
     attachVia,
     takenFiles,
     takeOut,

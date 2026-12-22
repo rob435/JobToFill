@@ -735,7 +735,194 @@ test('Apply for me on a sign-in page stops and says so, with nothing pressed', a
   }
 });
 
+/* ------------------------------------------------- no application on the page */
+
+/** What each of the page's boxes holds, and how often its own forms were sent. */
+const untouched = (page) =>
+  page.$eval('body', (body) => ({
+    boxes: [...body.querySelectorAll('input, select')].map((el) => (el.type === 'checkbox' ? el.checked : el.value)),
+    sent: body.querySelector('#sent').textContent,
+  }));
+
+const START = {
+  'Fill this page': async (page) => (await fillThisPage(page)).says,
+  'Fill + letter & CV': async (page) => (await h.handler('jtf:quick-start', page)).error,
+  'Apply for me': async (page) => (await applyForMe(page)).message,
+};
+
+for (const [button, press] of Object.entries(START)) {
+  const short = button.replace(' this page', '');
+  test(`${button} on a list of jobs: says what to do, writes nothing, and leaves its search and filters alone`, async () => {
+    // PKF's and Jane Street's lists: a letter and CV were written, the AI answered the filters, and the run ended
+    // "Everything the page asks for is in."
+    const from = ai.calls.length;
+    const written = () => h.bg(async () => ((await globalThis.JTF.store.getQuickApply()) || {}).createdAt || null);
+    const last = await written();
+    const page = await open('jobs?department=');
+    const before = await untouched(page);
+    const said = await press(page);
+    assert.equal(said, `This is a list of jobs. Open the job, press Apply, then press ${short} here.`);
+    await sleep(400);
+    assert.deepEqual(await untouched(page), before);
+    assert.equal(ai.calls.length, from, 'nothing asked');
+    assert.equal(await written(), last, 'nothing written');
+    const run = await runOf(page);
+    assert.ok(!run || run.state === 'stopped', told(run || {}));
+    await page.close();
+  });
+}
+
+test('A job’s own page with a sign-up for alerts: Fill and Apply for me say to press Apply, and fill nothing', async () => {
+  for (const button of ['Fill this page', 'Apply for me']) {
+    const page = await open('jobs/8832270-technology-internship-2027');
+    const before = await untouched(page);
+    assert.match(
+      await START[button](page),
+      /This page describes the job: its application form isn’t on it. Press Apply/,
+    );
+    assert.deepEqual(await untouched(page), before, button);
+    await nothingSent(page);
+    await page.close();
+  }
+});
+
+test('Fill + letter & CV on a job’s own page writes for the job, and leaves its sign-up for alerts alone', async () => {
+  const page = await open('jobs/8832270-technology-internship-2027');
+  const before = await untouched(page);
+  const from = ai.calls.length;
+  assert.equal((await h.handler('jtf:quick-start', page)).ok, true);
+  await quickIdle();
+  const { state: ended, message } = await h.bg(() => globalThis.JTF.store.getQuickStatus());
+  assert.equal(ended, 'done', message);
+  assert.ok(ai.calls.length > from, 'written');
+  assert.deepEqual(await untouched(page), before);
+  await nothingSent(page);
+  await page.close();
+});
+
+test('A form that goes away is said to have gone, with the page’s words, never called done', async () => {
+  // Workable (Control Risks): "Sorry, an unknown error occurred" in place of the form once its CV upload failed. A
+  // chat's box beside it isn't the form.
+  for (const said of ['Sorry, an unknown error occurred', '']) {
+    const page = await open('cv-parse.html');
+    await page.$eval(
+      '#resume',
+      (el, words) =>
+        el.addEventListener('change', () =>
+          setTimeout(
+            () =>
+              (document.body.innerHTML = `<h1>${words || 'Smith & Cooper'}</h1><a href="/">Home</a><iframe src="/chat-box.html"></iframe>`),
+            600,
+          ),
+        ),
+      said,
+    );
+    const summary = await fillThisPage(page);
+    assert.ok(summary.filled >= 4, JSON.stringify(summary));
+    const run = await runEnds(page, 'fill');
+    assert.equal(run.state, 'stopped', told(run));
+    assert.match(
+      run.message,
+      said ? /The form is gone: the page says “Sorry, an unknown error/ : /no longer on this page/,
+    );
+    await page.close();
+  }
+});
+
 /* --------------------------------------------------------- Fill this page */
+
+test('Fill this page: an answer the page had chosen already is in, not asked for again', async () => {
+  // CFC (Pinpoint): “Country code”, required, on "United Kingdom (+44)" from the start, was put in three times and left
+  // for you as "your profile has no answer the page takes". +44 is the United Kingdom's, never Jersey's, wherever it
+  // stands in the list.
+  const original = await h.profile();
+  try {
+    await h.setProfile({
+      contact: { ...original.contact, phoneCountryCode: '+44', phone: '07386 526574' },
+      address: { ...original.address, country: 'United Kingdom' },
+      job: { ...original.job, authorized: 'Yes', sponsorship: 'No' },
+    });
+    for (const at of ['GB', 'US']) {
+      const page = await open(`pinpoint-phone.html?at=${at}`);
+      await fillThisPage(page);
+      const run = await runEnds(page, 'fill');
+      assert.equal(run.state, 'done', told(run));
+      assert.deepEqual(run.left, []);
+      assert.equal(await value(page, '#application_form_application_phone_iso2'), 'GB', at);
+      assert.equal(await page.$eval('[name=sponsor][value=no]', (el) => el.checked), true);
+      await nothingSent(page);
+      await page.close();
+    }
+  } finally {
+    await h.setProfile(original);
+  }
+});
+
+test('Fill this page: a list taken for one of schools that names none is still the AI’s to answer', async () => {
+  // MNI: "…win new institutional clients. Which pathway do you feel best aligns with your skillset?" was read as your
+  // school once its choices had been seen, and left as a list without yours.
+  const page = await open('pinpoint.html?ask=pathway');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  const chosen = JSON.parse(await text(page, '#state'));
+  const answer = (n) => chosen[`application_form_application_answers_attributes_${n}_text_answer`];
+  assert.match(answer(13) || '', /^(Account Management|New Business)$/, told(run));
+  assert.match(answer(14) || '', /^(Education|Finance|Government)$/, told(run));
+  assert.deepEqual(run.left, []);
+  await nothingSent(page);
+  await page.close();
+});
+
+test('Fill this page: an upload the page couldn’t take is tried once more, then said, never called done', async () => {
+  // Pinpoint: "Upload failed. Please try again." under an empty box, while the run said "Everything the page asks for
+  // is in."
+  for (const fails of [1, 9]) {
+    const page = await open(`pinpoint-phone.html?fails=${fails}`);
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    assert.equal(await page.evaluate(() => window.uploads), 2, 'tried twice, never more');
+    if (fails === 1) {
+      assert.equal(run.state, 'done', told(run));
+      assert.equal(await fileName(page, '.file-field__input'), 'ada_cv.pdf');
+    } else {
+      assert.equal(run.state, 'stopped', told(run));
+      assert.deepEqual(run.left, [
+        {
+          question: 'Resume file',
+          message: 'Upload failed. Please try again.',
+          why: 'the page couldn’t take the file: attach it yourself',
+        },
+      ]);
+    }
+    await nothingSent(page);
+    await page.close();
+  }
+});
+
+test('Fill this page: a CV the form asks for and the profile hasn’t got is said, though its box is hidden', async () => {
+  const id = await h.bg(async () => {
+    const { profile } = await globalThis.JTF.store.getActive();
+    globalThis.keptCv = await globalThis.JTF.store.getDoc(profile.id, 'resume');
+    await globalThis.JTF.store.removeDoc(profile.id, 'resume');
+    return profile.id;
+  });
+  try {
+    const page = await open('pinpoint-phone.html?cv=required');
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    assert.equal(run.state, 'stopped', told(run));
+    assert.deepEqual(run.left, [
+      {
+        question: 'Attach Résumé / CV',
+        message: 'required',
+        why: 'your profile has no file for it: add one in Settings, or attach it here',
+      },
+    ]);
+    await page.close();
+  } finally {
+    await h.bg((profileId) => globalThis.JTF.store.setDoc(profileId, 'resume', globalThis.keptCv), id);
+  }
+});
 
 test('Fill this page: the AI’s answers, then a check of the page (a run of kind “fill”), and no step pressed', async () => {
   await forgetAnswers();

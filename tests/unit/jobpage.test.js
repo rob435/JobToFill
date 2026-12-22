@@ -3075,6 +3075,63 @@ test('a list of jobs: the one its address, its search or Trackr’s programme na
   );
 });
 
+test('a page is a list of jobs by the jobs it links to and its address, never one job with others under it, or a shop', () => {
+  const page = (links, head = '') =>
+    parseHTML(
+      `<html><head>${head}</head><body><main>${links.map(([href, text]) => `<a href="${href}">${text}</a>`).join('')}</main></body></html>`,
+    ).document;
+  const pkf = page([
+    ['/jobs/8571164-work-experience-2027', 'Work Experience 2027'],
+    ['/jobs/8832269-audit-derby-graduate-2027', 'Audit Graduate 2027'],
+    ['/jobs/8832270-technology-internship-2027', 'Technology Internship 2027'],
+  ]);
+  assert.equal(jp.listsJobs(pkf, 'https://pkfsmithcooper.teamtailor.com/jobs?department=&query='), true);
+  assert.equal(jp.listsJobs(pkf, 'https://pkfsmithcooper.teamtailor.com/'), true, 'by where its links go');
+  // Natixis: no number in a job's address, and a list's name in the page's own.
+  const natixis = page([
+    ['/en/internship-risk-analyst-london', 'Internship - Risk Analyst'],
+    ['/en/vie-equity-derivatives-paris', 'VIE - Equity Derivatives'],
+    ['/en/graduate-programme-markets', 'Graduate Programme - Markets'],
+  ]);
+  assert.equal(jp.listsJobs(natixis, 'https://recrutement.natixis.com/en/our-job-offers'), true);
+  // Oracle draws its jobs late and PwC's search shows none yet: a list by its address, on a board or a careers site.
+  for (const url of [
+    'https://eofe.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/BNY-Careers/jobs?utm_source=x',
+    'https://jobs.pwc.co.uk/earlycareers/uk/en/search-results?keywords=audit',
+    'https://morganstanley.tal.net/vx/lang-en-GB/mobile-0/brand-2/candidate/jobboard/vacancy/1/adv/',
+  ])
+    assert.equal(jp.listsJobs(page([]), url), true, url);
+  assert.equal(jp.listsJobs(page([]), 'https://shop.example.com/search?q=chairs'), false);
+  assert.equal(
+    jp.listsJobs(page([]), 'https://pkfsmithcooper.teamtailor.com/jobs/8832270-technology-internship'),
+    false,
+  );
+  // The same links under a programme's page, a news story or a shop's: nobody can tell, so it isn't said.
+  for (const url of [
+    'https://zeuscapital.co.uk/news/zeus-2027-internship/',
+    'https://shop.example.com/baskets/delivery',
+    'https://www.withersworldwide.com/en-gb/careers/students-and-graduates/united-kingdom/london-vacation-scheme',
+  ])
+    assert.equal(jp.listsJobs(natixis, url), false, url);
+  // Standard Chartered: one job by its own data, with similar jobs under it.
+  const text =
+    'You will test controls across the bank, write up what you find and present it to the audit team. '.repeat(8);
+  const data = {
+    '@context': 'https://schema.org',
+    '@type': 'JobPosting',
+    title: 'Audit Internship',
+    description: text,
+  };
+  const one = page(
+    [1, 2, 3, 4].map((n) => [`/jobs/88322${n}0-audit-internship-uk`, `Audit Internship ${n}`]),
+    `<script type="application/ld+json">${JSON.stringify(data)}</script>`,
+  );
+  const own = 'https://jobs.example.com/audit-internship-programme-uk';
+  assert.equal(jp.listsJobs(one, own), false);
+  assert.equal(jp.ownPosting(one, own), true);
+  assert.equal(jp.ownPosting(pkf, 'https://pkfsmithcooper.teamtailor.com/jobs'), false);
+});
+
 test('prose under a widget’s class name is still the page’s text; a real filter, or a place, is not (Willkie)', () => {
   const para = (n) =>
     `<p>${'Trainees join our London team for four six-month seats, and you will work with partners on contentious and transactional matters. We look for candidates with strong academic results and the skills to explain hard problems simply. '.repeat(n)}</p>`;

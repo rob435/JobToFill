@@ -3315,6 +3315,21 @@
   }
 
   /**
+   * A school as Ashby's search lists it, with its country and its web address after its name, those set apart:
+   * "University College London United Kingdom ucl.ac.uk" -> "University College London, United Kingdom".
+   */
+  function resultName(text) {
+    const said = /^(.+?)\s+(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.exec(text);
+    if (!said) return text;
+    const words = said[1].split(/\s+/);
+    for (let n = Math.min(5, words.length - 1); n > 0; n--) {
+      const place = words.slice(-n).join(' ');
+      if (JTF.geo.findCountry(place)) return `${words.slice(0, -n).join(' ')}, ${place}`;
+    }
+    return said[1];
+  }
+
+  /**
    * Where your school is: as its name says ("University of Birmingham (Dubai)"), else its entry in the profile ("Glasgow,
    * Scotland"). { country, town }, '' for unknown.
    */
@@ -3363,11 +3378,12 @@
     const initials = /^[A-Z][A-Za-z&]*[A-Z][A-Za-z]*$/.test(v.text.trim()) ? norm(v.text) : null;
     const rated = [];
     for (const o of opts) {
-      const main = norm(o.text.replace(/\([^)]*\)/g, ' '));
-      const parts = schoolParts(o.text);
+      const text = resultName(o.text);
+      const main = norm(text.replace(/\([^)]*\)/g, ' '));
+      const parts = schoolParts(text);
       const bare = norm(parts.name.replace(/\([^)]*\)/g, ' '));
       const keys = [schoolKey(main), schoolKey(bare)];
-      for (const m of o.text.matchAll(/\(([^)]+)\)/g)) {
+      for (const m of text.matchAll(/\(([^)]+)\)/g)) {
         if (INSTITUTION.test(m[1])) keys.push(schoolKey(m[1]));
         else if (initials && norm(m[1]) === initials) keys.push(want);
       }
@@ -3777,6 +3793,63 @@
       plain,
       Object.assign({}, v, { candidates: v.fallback, fallback: null, kind: 'text', canonical: null }),
     );
+  }
+
+  // The facts a choice must keep to, by the type a question was read as: how the profile holds each.
+  const NAMED = {
+    'edu.school': ['education', 'school', 'edu.school'],
+    'edu.field': ['education', 'field', 'edu.field'],
+    'edu.degree': ['education', 'degree', 'edu.degree'],
+    'exp.company': ['experience', 'company', 'exp.company'],
+    'job.currentCompany': ['experience', 'company', 'exp.company'],
+  };
+  const NOT_LISTED =
+    /^(others?|another|something else|none of the above)\b|\b(not|isn t) (listed|found|(in|on) (the |this )?list)\b|\bunlisted\b/;
+
+  /** Is an option a list's "Other / not listed": "Other", "7) Other (please specify)", "School Not Listed"? */
+  const isOther = (text) => NOT_LISTED.test(norm(text).replace(/^(\d{1,2}|[a-h]) /, ''));
+
+  // What tells a list of schools, or of degrees, from any other: words in its options.
+  const LISTS = {
+    'edu.school': (text) => INSTITUTION.test(text.replace(/\binstitutional\b/gi, '')), // not "Institutional Sales"
+    'edu.degree': (text) => !!degreeGroup(norm(text)),
+  };
+
+  /** Is a list, once read, not one of what its question was taken to ask for: a list of schools that names none? */
+  function listsNone(options, type) {
+    const lists = LISTS[type];
+    return !!lists && !!options && options.length > 0 && !options.some((o) => lists(o.text) || isOther(o.text));
+  }
+
+  /** The value of a fact the profile names, as the fill matches it against a list, or null for any other question. */
+  function namedValue(guess) {
+    const [list, key, type] = NAMED[(guess && guess.type) || ''] || [];
+    return list ? F().resolve(type, { [list]: [{ [key]: guess.value }] }, { index: 0, kind: 'select' }) : null;
+  }
+
+  /**
+   * Can a list take an answer to what the profile names: yours, or its "Other"? Always for any other question. Without
+   * its `options` (one searched by typing), whether `searched` for yours already.
+   */
+  function canTake(options, guess, searched) {
+    if (!namedValue(guess)) return true;
+    return options && options.length ? options.some((o, i) => keepTo(options, i, guess) === i) : !searched;
+  }
+
+  /**
+   * The option to take where the AI picked `picked` for something the profile names (`guess`: { type, value }, a school,
+   * an employer, a subject or a degree): that option when it is yours in any spelling, or the list's "Other" when it
+   * hasn't got yours; yours, when the list has it; else -1, never another's ("Concordia University" for University
+   * College London). Anything else the AI picked stands.
+   */
+  function keepTo(options, picked, guess) {
+    const v = namedValue(guess);
+    if (!v || !options[picked]) return picked;
+    const nearest = matchOptionAs(options, v);
+    const o = options[picked];
+    if (picked === nearest || v.candidates.some((c) => norm(c) === norm(o.text))) return picked;
+    if (nearest >= 0) return nearest;
+    return isOther(o.text) || matchOptionAs([o], v) === 0 ? picked : -1;
   }
 
   // A move at your own cost or by a deadline requires more than willingness to relocate. Called
@@ -4390,6 +4463,10 @@
     fold,
     matchOption,
     matchAll,
+    keepTo,
+    canTake,
+    listsNone,
+    isOther,
     schoolQueries,
     optionSpan,
     degreeGroup,

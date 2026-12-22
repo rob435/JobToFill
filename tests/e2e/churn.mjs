@@ -158,6 +158,23 @@ export async function openRecorded(h, file, host) {
   return page;
 }
 
+/**
+ * A job's description at the foot of a fixture that is a form alone: Quick apply writes nothing for a job it can't
+ * read, and stops there. A page that has one (or a live site's) is left as it is.
+ */
+export const withJob = (page) =>
+  page.evaluate(() => {
+    if (location.protocol === 'https:' || document.querySelector('#job-description')) return;
+    const job = document.body.appendChild(document.createElement('section'));
+    job.id = 'job-description';
+    job.innerHTML = `<h2>About the role</h2><p>Acme Capital is hiring technology interns for its London office. You will
+      build and test Python services that reconcile trades every night, write data quality checks in SQL and explain what
+      broke to the traders and engineers who depend on them.</p><h2>What we look for</h2><ul><li>You are studying for a
+      degree in computer science, mathematics or a related subject.</li><li>You write clear Python or SQL and test what
+      you write.</li><li>You explain technical problems plainly to people who are not engineers.</li></ul><p>The
+      internship runs for ten weeks from June. We welcome applications from all backgrounds.</p>`;
+  });
+
 /** Is `value` one a control only passes through on its way to `to`: typed letter by letter, a search for it? */
 const onTheWay = (value, to) => !!value && to.toLowerCase().startsWith(value.toLowerCase());
 

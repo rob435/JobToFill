@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <title>Summer Analyst – Pinpoint phone row and upload</title>
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 32px auto; max-width: 640px; }
+      label { display: block; margin-top: 12px; }
+      .file-field { position: relative; border: 1px dashed #999; padding: 8px; }
+      .file-field__input { position: absolute; width: 0.1px; height: 0.1px; opacity: 0; overflow: hidden; z-index: -1; }
+    </style>
+  </head>
+  <body>
+    <!-- CFC on Pinpoint: the phone's country has a list of its own, its label hidden and marked required, already on the
+         visitor's country, in no order. ?at=US starts it on another. The Yes / No below starts on an answer too. The CV is
+         sent as it is chosen: ?fails=1 is an upload that fails once and is taken when tried again, ?fails=9 one that
+         never goes. -->
+    <form id="application" action="#">
+      <label for="first" class="external-form__label external-form__label--required">First Name</label>
+      <input id="first" name="application_form[application][first_name]" required />
+      <label for="last" class="external-form__label external-form__label--required">Last Name</label>
+      <input id="last" name="application_form[application][last_name]" required />
+      <label for="email" class="external-form__label external-form__label--required">Email</label>
+      <input id="email" type="email" name="application_form[application][email]" required />
+      <div class="frow">
+        <label class="external-form__label external-form__label--required" style="display: none" for="application_form_application_phone_iso2">Country code</label>
+        <select name="application_form[application][phone_iso2]" id="application_form_application_phone_iso2">
+          <option value="TJ">Tajikistan (+992)</option>
+          <option value="JE">Jersey (+44)</option>
+          <option value="IM">Isle of Man (+44)</option>
+          <option value="GB">United Kingdom (+44)</option>
+          <option value="GG">Guernsey (+44)</option>
+          <option value="CA">Canada (+1)</option>
+          <option value="US">United States (+1)</option>
+        </select>
+        <input required type="tel" name="application_form[application][phone]" id="application_form_application_phone" aria-label="Phone" />
+      </div>
+      <fieldset>
+        <legend>Will you now or in the future require visa sponsorship to work in the UK? *</legend>
+        <label><input type="radio" name="sponsor" value="yes" required /> Yes</label>
+        <label><input type="radio" name="sponsor" value="no" required checked /> No</label>
+      </fieldset>
+      <div class="external-form__label"><div class="external-form__label--required">Résumé / CV</div><span>Accepted file formats are .pdf and .docx</span></div>
+      <div class="file-field file-field--themed" id="cv">
+        <input class="file-field__input" id="application_form[application][cv]" name="application_form[application][cv]" type="file" accept="application/pdf" />
+        <label for="application_form[application][cv]" class="file-field__label"><span id="cv-says">Attach Résumé / CV</span></label>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      const at = new URLSearchParams(location.search).get('at') || 'GB';
+      document.querySelector(`option[value="${at}"]`).setAttribute('selected', '');
+      let fails = Number(new URLSearchParams(location.search).get('fails') || 0);
+      window.uploads = 0;
+      const cv = document.querySelector('.file-field__input');
+      if (location.search.includes('cv=required')) cv.required = true;
+      cv.addEventListener('change', () => {
+        if (!cv.files.length) return;
+        window.uploads++;
+        document.getElementById('cv-says').textContent = cv.files[0].name;
+        document.querySelector('.file-field__error')?.remove();
+        if (fails-- <= 0) return;
+        setTimeout(() => {
+          cv.value = '';
+          document.getElementById('cv-says').textContent = 'Choose a File';
+          document.getElementById('cv').insertAdjacentHTML('beforeend', '<div class="file-field__error">Upload failed. Please try again.</div>');
+        }, 400);
+      });
+    </script>
+  </body>
+</html>

@@ -515,6 +515,8 @@ test('the browser stopping the extension’s worker half-way changes nothing: th
     await cdp.send('ServiceWorker.stopAllWorkers');
     gate.open();
     await until(async () => (await files(page, '#resume'))[0] === TAILORED, null, null, 60000);
+    // The letter's box is the same fill's next one.
+    await until(async () => (await files(page, '#cover')).length > 0, null, null, 10000);
     assert.deepEqual(await files(page, '#cover'), [LETTER]);
     assert.ok(went.indexOf('running', went.indexOf('stopped')) > 0, `it stopped, and started again: ${went}`);
     const state = async () => (await popup.call((id) => globalThis.JTF.store.getQuickStatus(id), tabId)).state;

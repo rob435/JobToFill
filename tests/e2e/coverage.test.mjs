@@ -19,6 +19,7 @@ const NOT_FIELDS = {
     display_theme: 'the footer’s light and dark switch',
   },
   'smart-checkout.html': { q: 'the shop’s own search' },
+  'jobs-list.html': { query: 'the job list’s own search' },
   'janestreet.html': { 'timeline-details': 'greyed out until the recruiting timelines question is a Yes' },
   'pagemap.html': { trap: 'a honeypot, kept from screen readers: “Leave this empty”' },
 };

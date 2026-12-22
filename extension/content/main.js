@@ -1150,6 +1150,14 @@
     return { status: 'filled', target: el };
   }
 
+  /** Does this frame have a form for you to fill in (flow.hasForm)? Looked at again once it has gone quiet, before no. */
+  async function hasForm(scanned, payload) {
+    if (JTF.flow.hasForm(scanned, payload)) return true;
+    if (JTF.accounts.isCaptchaFrame(location.href)) return false;
+    await settle(1500, 300);
+    return JTF.flow.hasForm(scan(payload.profile), payload);
+  }
+
   /**
    * Fill the open editor of one education or job entry (Workable's, kept with its "Update") from entry `index` of
    * that list in your profile, by the rules alone, for JTF.flow.addEntries to save. Only the editor's own boxes of
@@ -1213,6 +1221,14 @@
     if (!payload.only) Object.assign(state, { outcomes: new WeakMap(), ruled: true });
     if (!payload.only && !payload.again) Object.assign(state, { looked: new WeakMap(), missed: new WeakSet() });
     let currentScan = await scanWhenDrawn(profile);
+    // A list of jobs, or the job's own page: its search, filters and sign-up for alerts aren't yours to answer. The
+    // background says what the page is (nowhereIn), and asks again (`anyway`) when it is neither. Not wondered about
+    // once the application is under way (a step of nothing but short lists).
+    if (!payload.only && !payload.anyway && !(await hasForm(currentScan, payload)))
+      return {
+        ...{ url: location.href, host: location.hostname, title: document.title, top: isTop(), readyAt: Date.now() },
+        ...{ formless: true, formKind: 'general', jobContext: false, filled: 0, detected: 0 },
+      };
     const docCache = {};
     const room = await makeRoom(payload, docCache);
     if (room.size) {
@@ -2444,6 +2460,47 @@
       context: answerContext(field),
       url: location.href,
       edited: lastEdit.get(field.el),
+      guess: item.guess,
+    });
+  }
+
+  const ONE_QUESTION = 'ul, ol, fieldset, [role="group"], [role="radiogroup"]';
+
+  /**
+   * One more tick box of a question that has its answer: Lever's "Custom", in the one list with the pronouns you have
+   * ("He/him"), which the page unticks for it. Only in a list of that question's boxes and nothing else.
+   */
+  function restOfAnswered(field, fields) {
+    const list = field.kind === 'checkbox' && field.el.closest(ONE_QUESTION);
+    if (!list) return false;
+    const inside = fields.filter((f) => f !== field && list.contains(f.el));
+    const groups = inside.filter((f) => f.members);
+    return (
+      groups.length === 1 &&
+      JTF.fill.hasValue(groups[0]) &&
+      inside.every((f) => f.members || f.kind === 'checkbox' || !JTF.dom.isVisible(f.el))
+    );
+  }
+
+  /**
+   * Is there anything for the AI to say to a question about what your profile names (a school, an employer, a subject, a
+   * degree)? Not where the list has neither yours nor an "Other": that one is yours to choose.
+   */
+  const takesAnswer = (item, tried) =>
+    JTF.matcher.canTake(
+      item.options && item.options.map((text) => ({ text, value: text })),
+      item.guess,
+      LIST_KINDS.has(item.kind) && tried === 'nomatch',
+    );
+
+  /** Does an AI answer keep to what your profile names there? Checked once more on the page's own list. */
+  function keepsTo(field, a, guess) {
+    const options = field.desc.options || state.options.get(field.el) || [];
+    return [].concat(a.value).every((text) => {
+      const i = options.findIndex((o) => U.normalize(o.text) === U.normalize(text));
+      return i >= 0
+        ? JTF.matcher.keepTo(options, i, guess) === i
+        : JTF.matcher.keepTo([{ text: String(text), value: '' }], 0, guess) === 0;
     });
   }
 
@@ -2488,7 +2545,7 @@
     for (let i = 0; i < fields.length && items.length < MAX_PENDING; i++) {
       const field = fields[i];
       const r = results[i];
-      if (JTF.fill.hasValue(field)) continue;
+      if (JTF.fill.hasValue(field) || restOfAnswered(field, fields)) continue;
       const prev = prevOf(i);
       const prevType = prev && prev.r && prev.r.type;
       const on = JTF.decide.conditionOn(r, i);
@@ -2519,11 +2576,13 @@
         if (seen && seen.multi) item.multiple = true;
         if (seen) rememberOptions(field.el, seen.options, seen.multi);
       }
+      if (!takesAnswer(item, tried)) continue;
       const id = `${RUN}-${++state.asked}`;
       awaitAnswer(id, field, item);
       items.push({
         id,
         ...item,
+        type: (!asked.misread && r && r.type) || null,
         required: JTF.dom.isRequired(field),
         follows:
           prev && !JTF.decide.humanOnly(prev.field.desc)
@@ -2695,6 +2754,7 @@
           results.push({ id: a.id, status: 'skipped' });
           continue;
         }
+        const { guess } = state.pending.get(String(a.id)) || {};
         const field = answerField(a, fresh);
         if (!field) {
           results.push({ id: a.id, status: 'gone' });
@@ -2708,15 +2768,19 @@
           continue;
         }
         const v = answerValue(a);
+        // A school is only ever that school in a list searched by typing, not the nearest name to it.
+        if (guess && guess.type === 'edu.school') v.kind = 'school';
         const started = Date.now();
         // The list was searched for this very answer already (the rules', or the AI's before it): it hasn't got it.
-        const res = lookedFor(field, v)
-          ? { status: 'nomatch', reason: 'as before' }
-          : await JTF.fill.apply(field, v, {
-              overwrite: again,
-              comboboxes: settings.comboboxes !== false,
-              history,
-            });
+        const res = !keepsTo(field, a, guess)
+          ? { status: 'nomatch', reason: 'not what your profile names' }
+          : lookedFor(field, v)
+            ? { status: 'nomatch', reason: 'as before' }
+            : await JTF.fill.apply(field, v, {
+                overwrite: again,
+                comboboxes: settings.comboboxes !== false,
+                history,
+              });
         traceStep(field, { type: 'ai' }, v, res, started, 'AI answer');
         noteLook(field, v, res);
         if (res.status === 'nomatch' && LIST_KINDS.has(field.kind)) state.missed.add(field.el);
@@ -3058,6 +3122,9 @@
     return '';
   }
 
+  // An upload's own words for what goes in it: "Choose a File" and "2. Profile" (Pinpoint) say nothing of that.
+  const NAMES_FILE =
+    /\b(resume|cv|curriculum|lebenslauf|lettre|letter|transcripts?|documents?|portfolio|certificates?)\b/;
   // Words of a message that only says a box is required: nothing about what to write in it.
   const ONLY_REQUIRED =
     /^(error:?\s*)?(this field is required|required|the field .{1,80} is required and must have a value|please (fill in|complete) this field|marked invalid)\.?$/i;
@@ -3093,12 +3160,16 @@
       for (let i = 0; i < fields.length && items.length < MAX_PENDING; i++) {
         const field = fields[i];
         const r = results[i];
-        if (JTF.flow.inCaptcha(field.el) || !JTF.dom.isVisible(field.el)) continue;
+        // An upload's own box is hidden more often than not, behind its button or drop zone: that is what you see.
+        const hidden = !JTF.dom.isVisible(field.el);
+        const box = field.kind === 'file' ? uploadBox(field.el) : null;
+        const around = box ? [field.el.parentElement, ...(field.el.labels || [])] : [];
+        if (JTF.flow.inCaptcha(field.el) || (hidden && !around.some((a) => a && JTF.dom.isVisible(a)))) continue;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
-        const empty =
-          !JTF.fill.hasValue(field) &&
-          !(field.kind === 'file' && FILE_NAME.test(uploadBox(field.el).textContent || ''));
-        const required = JTF.dom.isRequired(field);
+        const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
+        // (A hidden one emptied after a document went in took it, though it may not say so by name: only what the page
+        // says of it counts then.)
+        const required = JTF.dom.isRequired(field) && !(hidden && JTF.fill.timesSent());
         const said = complaintOf(field);
         // A box that was filled and that the page won't keep filled is said, though the page may not require it.
         const lost = empty && keeper.lost(field.el);
@@ -3109,10 +3180,12 @@
         const value = empty || (def && def.secret) ? '' : U.cleanLabel(JTF.fill.currentValue(field), 300);
         const message = said && said !== 'marked invalid' ? said : '';
         const label = labelFor(field, r);
+        const asking = r && r.language ? label : askingOf(field);
         const item = {
           label,
-          // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”.
-          question: r && r.language ? label : askingOf(field),
+          // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”. An
+          // upload by what goes in it, not its button's "Choose a File".
+          question: def && def.file && !NAMES_FILE.test(U.normalize(asking)) ? def.label : asking,
           kind: field.kind,
           type,
           required,
@@ -3165,8 +3238,10 @@
         } else if (!empty && !item.mine) {
           item.why = 'typed';
         } else if (field.kind === 'file' || (def && def.file)) {
-          item.fix = empty ? 'fill' : 'yours';
-          item.why = empty ? '' : 'upload';
+          // "Upload failed. Please try again." (Pinpoint): once more, then it is said.
+          const unsent = empty && !!message && JTF.fill.timesSent(field.el) >= 2;
+          item.fix = empty && !unsent ? 'fill' : 'yours';
+          item.why = !empty ? 'upload' : unsent ? 'unsent' : '';
         } else if (def && def.secret) {
           item.why = 'secret';
         } else {
@@ -3195,16 +3270,17 @@
             // the rules put in from your profile (your legal answers, a contact detail), which stays the rules' own.
             const missed = empty && state.missed.has(field.el);
             const ownAnswer = forJob && state.aiFilled.has(field.el) && item.mine;
-            const asked =
+            const open =
               forJob &&
               (empty || ownAnswer) &&
               !missed &&
               JTF.decide.forAi(field.desc, r, profile, context, prevType, null, allow, tried);
+            const asked = open && takesAnswer(JTF.decide.aiItem(field.desc, open.guess), tried) ? open : null;
             if (asked || ownAnswer) {
               item.fix = 'ai';
               item.ai = aiQuestion(field, r, asked, { said, message, value, before, prevType, allow, required });
             } else if (!empty && v && TEXT_LIKE.has(field.kind)) item.why = 'rules';
-            else item.why = missed ? 'nomatch' : whyLeft(type, def);
+            else item.why = missed || (open && !asked) ? 'nomatch' : whyLeft(type, def);
           }
         }
         items.push(item);
@@ -3213,7 +3289,8 @@
       remember(history);
     }
     const errors = JTF.flow.pageErrors ? JTF.flow.pageErrors() : [];
-    return { items, errors, rewrote, undoable: state.history.length > 0 };
+    const now = JTF.flow.standing({ fields, results, context });
+    return { items, errors, rewrote, ...now, undoable: state.history.length > 0 };
   }
 
   // The kinds of question JobToFill leaves to you unless you let the AI answer them (Settings › Cover letters & AI).
@@ -3269,6 +3346,7 @@
     return {
       id,
       ...item,
+      type: (!(asked && asked.misread) && r && r.type) || null,
       required: required || !!message,
       // Only a message that says something about what to write: "is required" is in `required` already.
       pageError: message && !ONLY_REQUIRED.test(message.trim()) ? message : '',
@@ -3880,6 +3958,8 @@
       }),
     /** Stop watching for the CAPTCHA or terms the flow waited on: the flow has ended (background.js endFlow). */
     accountStop: () => JTF.flow.stopWait(),
+    // Whether this frame has a form to fill, before anything is written, asked or filled (nowhereIn).
+    hasForm: async (payload) => ({ form: await hasForm(await scanWhenDrawn(payload.profile), payload) }),
     // A multi-step application's step (Settings › "Move through multi-step applications for me"): what stands
     // between it and its next, and its own "Next" clicked when nothing does.
     stepState: (payload) =>
