@@ -494,9 +494,10 @@
     'Job posting',
     'Job advert',
   ];
-  // A job site is never the university's or the employer's own board ("School job board", "Acme Website").
+  // A job site is never the university's or the employer's own board ("School job board", "Acme Website"), nor one for
+  // another trade (Binance's "Blockchain specialised job board (Including Discord)").
   const NOT_A_JOB_SITE =
-    /\b(school|(?<!\bnon )campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|alumni|diversity|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global)\b/;
+    /\b(school|(?<!\bnon )campus|universit\w*|college|careers? (service|centre|center|office|fair)|society|club|forum|alumni|diversity|reddit|employee|website|careers? (site|page)|handshake|12 ?twenty|target ?connect|global|speciali[sz]ed)\b/;
   const SOURCE_KINDS = [
     [
       /\b(trackr|bright ?network|gradcracker|rate ?my ?(placement|apprenticeship)|targetjobs|target ?connect|prospects|milkround|handshake|indeed|glassdoor|monster|reed|totaljobs|efinancialcareers|otta|welcome to the jungle|wellfound|angel ?list|simply ?hired|zip ?recruiter|built ?in|the student room|gradireland|jobteaser|unitemps|careerjet|job ?board|job ?site)\b/,
@@ -808,8 +809,12 @@
         const near = livesIn(p, destinations, true);
         // "Are you able to commute into our Rowayton, CT and/or New York, NY offices?" of someone who would move there:
         // Yes. "Do you live within commuting distance…?" goes by where you live now.
+        // Nor "Are you located in the tri-state area and able to commute into the NYC office 2x a week?" (Ro), which asks both.
         const moving =
           near !== true &&
+          !/\b(are|do) you (currently |already )?(located|living|live|based|reside|residing)\b/.test(
+            ctx.question || '',
+          ) &&
           JTF.matcher.canonicalOf(p.job.relocate) === 'yes' &&
           (destinations.length || /\b(our|the) (office|hq|headquarters|site)\b/.test(ctx.question || '')) &&
           /\b(able|willing|happy|prepared) to commute\b|\bcomfortable (with )?(commuting|(the|this|a) commute)\b/.test(

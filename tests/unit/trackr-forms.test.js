@@ -2029,6 +2029,13 @@ test('Where and when you would work: what you said of moving, never where you li
   check([
     ['Are you able to commute into our Rowayton, CT and/or New York, NY offices?', 'combobox', YN, 'Yes'],
     ['Do you live within commuting distance of our New York office?', 'combobox', YN, 'No'],
+    // Ro
+    [
+      'This position is based in NYC. Are you located in the tri-state area and able to commute into the NYC office 2x a week?',
+      'radio',
+      YN,
+      'No',
+    ],
     // Civic's text box, Harris Associates, Astranis, Point72.
     [
       'This role is based in our Manchester studio, can you confirm you are happy with this and attending the studio regularly?',
@@ -2287,6 +2294,17 @@ test('Compliance and diversity: answered for what is asked, or yours', () => {
         'combobox',
         ['LinkedIn', 'Third Party Job Board (Including Indeed)', 'University Career Website', 'Other'],
         'Third Party Job Board (Including Indeed)',
+      ],
+      [
+        'How did you hear about our job opening?', // Binance
+        'radio',
+        [
+          'LinkedIn job posting',
+          'Company career page',
+          'Blockchain specialised job board (Including Discord)',
+          'Other',
+        ],
+        'Other',
       ],
       [
         'How did you learn about this position',
