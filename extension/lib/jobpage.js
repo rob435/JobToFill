@@ -2343,10 +2343,10 @@
     const labels = host
       .split('.')
       .slice(0, -1)
+      .filter((l) => own || !VENDOR.test(l.replace(/[-_]/g, ' ')))
       .map((l) =>
         l.replace(/^(careers?|jobs?|join|apply)[-_]?(?=\w{3})|(?<=\w{3})[-_]?(careers?|jobs?|recruiting|hr)$/g, ''),
-      )
-      .filter((l) => own || !VENDOR.test(l.replace(/[-_]/g, ' ')));
+      );
     return uniq([a.company ? bareTenant(a.company).toLowerCase() : '', ...labels]).filter(
       (l) => l.length >= 2 && !HOST_WORD.test(l) && !NO_COMPANY.test(l.replace(/[-_]/g, ' ')) && !IS_CODE(l),
     );
@@ -2359,8 +2359,16 @@
     return out;
   }
   /** Does the address bear a name out ("Fide Partners" on fidepartners.factorial.com)? */
-  const borneOut = (name, names) =>
-    names.some((n) => companyMatch(name, n.replace(/[-_]+/g, ' ')) === true || compact(name) === compact(n));
+  const borneOut = (name, names) => {
+    // ("waterfallam" is Waterfall Asset Management's.)
+    const [first = '', second] = norm(name).split(' ');
+    return names.some(
+      (n) =>
+        companyMatch(name, n.replace(/[-_]+/g, ' ')) === true ||
+        compact(name) === compact(n) ||
+        (first.length >= 6 && second && compact(n).startsWith(first)),
+    );
+  };
 
   /** Do a page's words give a name to a firm: "join Acme", "interest in Addepar", "© 2026 Acme"? */
   function saidOfFirm(name, text) {
@@ -2392,7 +2400,9 @@
     // (The job's own data first: Oliver Wyman's jobs are on careers.marshmclennan.com.)
     const own = data.find((c) => borneOut(c, names)) || data[0];
     if (own) return { name: own, guessed: false };
-    const spelledIn = (list, n) => cleanCompany(companyInText(n, list), true);
+    // (Written small, an address in the page's text is only that: "waterfallam.com".)
+    const spelledIn = (list, n) =>
+      cleanCompany((companyInText(n, list).match(/^.*[\p{Lu}\p{Lo}\d].*$/u) || [''])[0], true);
     const spelled = names.map((n) => spelledIn(texts, n)).find(Boolean) || '';
     const borne = page.find((c) => borneOut(c, names));
     // ("HSBC", where the tab says "HSBC Global Services Limited"; but "Fabrikam Capital", not the address's "fabrikam".)
@@ -2470,6 +2480,8 @@
     let ti = pieces.findIndex((p) => hs.includes(norm(p)));
     if (ti < 0)
       ti = pieces.findIndex((p) => hs.some((h) => h.length > 6 && (norm(p).includes(h) || h.includes(norm(p)))));
+    // "Summer Analyst (Undergraduate) - Waterfall Asset Management - Career Page", over JazzHR's heading of the firm.
+    if (ti > 0 && JOBBY_TITLE.test(pieces[0]) && !JOBBY_TITLE.test(pieces[ti])) ti = 0;
     // "Access Capital Partners - Investing in private assets across Europe", over neither: the firm's own name is not
     // the job, nor is what it says of itself. (Paylocity's: "CCK Internship Opportunities - Tax Intern - Summer 2028
     // Application".)
@@ -2636,8 +2648,10 @@
     const names = addressNames(pageUrl, a);
     const parts = titleParts(doc.title || '', heads, names);
     // The heading the tab title names first: Talentsoft's first h2 is its sign-in box's "Connexion Espace candidat".
-    const named = heads.find((h) => words(h) >= 2 && norm(doc.title || '').includes(norm(h)));
-    if (!posting.title) posting.title = named || heads[0] || parts.title || metaContent(doc, ['og:title']);
+    // (Not the firm's own, as over every job of Waterfall Asset Management's on JazzHR.)
+    const jobs = heads.filter((h) => !parts.company || norm(h) !== norm(parts.company));
+    const named = jobs.find((h) => words(h) >= 2 && norm(doc.title || '').includes(norm(h)));
+    if (!posting.title) posting.title = named || jobs[0] || parts.title || metaContent(doc, ['og:title']);
     // Page text whose headings are boilerplate ("WWT is an Equal Opportunity Employer"): its first line that reads
     // like a job title ("Technology & Analytics Intern- 2027").
     if (posting.source === 'page-text' && (!posting.title || !JOBBY_TITLE.test(posting.title))) {
@@ -3142,7 +3156,13 @@
     const firstLabel = context.host.replace(/^www\./, '').split('.')[0];
     const firmOnly = (t) =>
       !JOBBY_TITLE.test(t) && [firstLabel, siteLabel(pageUrl)].some((n) => n && companyMatch(t, n) === true);
-    const titleOk = (t) => t && !GENERIC_TITLE.test(t) && !siteTitle(t) && words(t) <= 20 && !firmOnly(t);
+    const titleOk = (t) =>
+      t &&
+      !GENERIC_TITLE.test(t) &&
+      !siteTitle(t) &&
+      words(t) <= 20 &&
+      !firmOnly(t) &&
+      (JOBBY_TITLE.test(t) || norm(t) !== norm(parts.company));
     // An identity provider's sign-in page ("IBMid", "Amazon Passport") says nothing about the job, nor does a site's
     // home, search or sign-in page that a sign-in wall lands on ("SEARCH FOR JOBS…", "Our Strategy").
     const landing =

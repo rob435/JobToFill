@@ -3443,6 +3443,13 @@ test('whose job: the employer from the tab, the board or the address, without wh
       '<h1>Software Engineering Internship - Summer 2027</h1>',
       'CTC',
     ],
+    // The firm's heading over every job of its own on JazzHR
+    [
+      'Summer Analyst (Undergraduate) - Waterfall Asset Management - Career Page',
+      'https://waterfallam.applytojob.com/apply/SNRUY6aiKO/Summer-Analyst-Undergraduate',
+      '<h1>Waterfall Asset Management</h1><h2>Summer Analyst (Undergraduate)</h2><p>See waterfallam.com</p><img class="logo" alt="JazzHr">',
+      'Waterfall Asset Management',
+    ],
     // TestGorilla's own page: "poweredby", its logo's name
     [
       'TestGorilla',
