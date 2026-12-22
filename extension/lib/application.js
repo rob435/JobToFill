@@ -391,6 +391,7 @@
     carriedOn,
     chooseLetter,
     signInHost,
+    sameFirm,
   };
   JTF.application = application;
   if (typeof module === 'object' && module.exports) module.exports = application;

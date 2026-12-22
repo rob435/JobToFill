@@ -57,7 +57,7 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 
 - You asked for a tailored CV (_Fill + letter & CV_, _Apply for me_) and it couldn’t be written: the page and the popup say why. _Try again_ writes it; _Attach my usual CV_ puts your own in, on the application’s later steps too. JobToFill never puts your usual CV there without saying so.
 - “Next in the queue”: three applications are written for at a time. It goes in when its turn comes.
-- “This page doesn’t say whether it is still that one”: press _Use the tailored CV here_ if it is.
+- “This page doesn’t say whether it is still that one”: nothing on the page, nor the way you got there, shows that it belongs to the application the CV was tailored for. Press _Use the tailored CV here_ if it does.
 
 ## Known limitations
 

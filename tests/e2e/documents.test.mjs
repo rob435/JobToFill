@@ -475,7 +475,7 @@ test('the next job started from the first tab leaves the one whose form is open 
   await link(first, h.url('letters/apply.html?job=R-1234'));
   const form = await opened(first, '#go');
   assert.match((await h.fill(form)).notes.join(' '), /puts them in when they’re ready/);
-  await first.goto(h.url('letters/apply-full.html?job=R-9876'));
+  await first.goto(h.url('letters/thin-posting.html'));
   await quick(first);
   await until(async () => studios().length === 2);
   gate.open();
@@ -484,7 +484,8 @@ test('the next job started from the first tab leaves the one whose form is open 
   const second = await settled(first);
   assert.equal(second.state, 'done', second.message);
   // Each is one of the last few, whichever tab it was asked for in.
-  assert.equal(await h.bg(async () => (await globalThis.JTF.store.getQuickResults()).length), 2);
+  const results = await h.bg(async () => (await globalThis.JTF.store.getQuickResults()).map((r) => r.role));
+  assert.deepEqual(results.sort(), ['Intern, London', 'Operations Analyst']);
   assert.deepEqual((await h.fill(form)).notes, []);
   assert.deepEqual(await files(form, '#resume'), [TAILORED]);
 });

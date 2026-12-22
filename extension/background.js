@@ -1878,10 +1878,10 @@ async function attachLetter(tabId, letterId, confirmedUrl) {
   const { letter, error } = await selectLetter(tabId, letterId, confirmedUrl);
   if (error) return { error };
   const only = [...(letter.text ? desks.LETTER : []), ...(letter.useCv && letter.cv ? ['file.resume'] : [])];
-  const summary = await fillTab(tabId, { only, expectedLetter: letterId });
-  // A letter put in by hand settles what Quick apply couldn't write for this application.
+  // A letter put in by hand settles what Quick apply couldn't write for this application, and stands in for what it did.
   const { desk } = await applicationHere(tabId, await api.tabs.get(tabId).catch(() => null), letter.profileId);
   if (desk && !desks.working(desk) && desk.letterId !== letterId) await store.removeQuickStatus(desk.tabId);
+  const summary = await fillTab(tabId, { only, expectedLetter: letterId });
   if (summary.error) return { saved: true, error: summary.error };
   return { saved: true, filled: summary.filled, detected: summary.detected };
 }
@@ -2406,7 +2406,8 @@ async function applicationHere(tabId, tab, profileId) {
     if (whose === 'unknown' && !desk.usual) unsure = desk;
     if (whose !== 'same') desk = null;
   }
-  const letters = all.filter((l) => l.profileId === profileId);
+  // (attachedAt 0: taken back in the letter studio, where the job it was written for turned out to be another.)
+  const letters = all.filter((l) => l.profileId === profileId && l.attachedAt !== 0);
   let letter = (desk && desk.letterId && letters.find((l) => l.id === desk.letterId)) || null;
   if (!letter) letter = application.chooseLetter(letters, { profileId, url, trail });
   // (Its address and tab say so; the page may name another job: "acme.com/careers/trader".)
