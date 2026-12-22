@@ -146,11 +146,31 @@ function fillInProgress(sender) {
 /* ------------------------------------------------------------- injection */
 
 /**
- * Run a script injection in every frame of a tab (or the given frames). Firefox rejects the
- * whole call when any frame is off-limits, so fall back to the top frame in that case.
+ * The child frames a turned-down injection says are gone: "Frame with ID 118 was removed." (the only one asked for),
+ * "No frame with id 118 in tab with id 5." or Firefox's "Invalid frame IDs: [118, 120]" (nothing has run in the rest).
+ */
+function goneFrames(err, frameIds) {
+  const said = String((err && err.message) || err);
+  const [, ids] = /(?:^|\b)(?:frame with id|no frame with id|invalid frame ids:) \[?([\d, ]+)/i.exec(said) || [];
+  const named = (ids || '').match(/\d+/g) || [];
+  return frameIds.filter((id) => id !== 0 && named.includes(String(id)));
+}
+
+/**
+ * Run a script injection in every frame of a tab (or the given frames). A frame that has gone away since it was seen (an
+ * ad's, a CAPTCHA's, an upload's) is left out: the page is still there. Firefox rejects the whole call when any frame
+ * is off-limits, so fall back to the top frame in that case.
  */
 async function execute(tabId, frameIds, details) {
-  if (frameIds) return api.scripting.executeScript({ ...details, target: { tabId, frameIds } });
+  if (frameIds)
+    try {
+      return await api.scripting.executeScript({ ...details, target: { tabId, frameIds } });
+    } catch (err) {
+      const gone = goneFrames(err, frameIds);
+      if (!gone.length) throw err;
+      const rest = frameIds.filter((id) => !gone.includes(id));
+      return rest.length ? execute(tabId, rest, details) : [];
+    }
   try {
     return await api.scripting.executeScript({ ...details, target: { tabId, allFrames: true } });
   } catch (err) {

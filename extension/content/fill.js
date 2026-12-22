@@ -386,17 +386,26 @@
     return takesKeys(el) ? [typeKeys, typeValue, pasteText] : [typeValue, typeKeys, pasteText];
   }
 
+  // The way that boxes marked "MM/YYYY" (or whatever their placeholder is) kept their text, by document: Workable's
+  // masked dates take keys alone, so each after the first is typed at once, and gone into once.
+  const waysKept = new WeakMap();
+
   /**
    * Write `text` the first way the box keeps it; resolves to that way's index, or -1 when none did. An editor that
    * applies a paste a moment later (Lexical) is given that moment before the next way is tried on top of it.
    */
-  async function writeText(el, text, from, strict) {
+  async function writeText(el, text, strict) {
     const ways = writeWays(el);
-    for (let i = from || 0; i < ways.length; i++) {
+    const kept = waysKept.get(el.ownerDocument) || new Map();
+    waysKept.set(el.ownerDocument, kept);
+    const like = el.placeholder ? `${el.placeholder}|${el.className}` : '';
+    const first = Math.min(kept.get(like) || 0, ways.length - 1);
+    for (const i of [first, ...ways.keys()].filter((n, k) => !k || n !== first)) {
       await ways[i](el, text);
-      if (textTook(el, text, strict)) return i;
       if (isEditable(el)) for (let waited = 0; waited < 200 && !textTook(el, text); waited += 25) await sleep(25);
-      if (textTook(el, text, strict)) return i;
+      if (!textTook(el, text, strict)) continue;
+      if (like) kept.set(like, i);
+      return i;
     }
     return -1;
   }
@@ -1352,6 +1361,11 @@
     return [...new Set(texts)];
   }
 
+  // How many rows a list that asks its site for more shows at a time.
+  const PAGEFULS = new Set([
+    10, 12, 15, 16, 20, 24, 25, 30, 32, 40, 48, 50, 60, 64, 75, 80, 100, 120, 128, 150, 200, 250, 500,
+  ]);
+
   /** Type like a person: key events around the input event, so widgets that open on keyup notice. */
   function typeQuery(el, query) {
     if (el.value === query) return;
@@ -2040,9 +2054,10 @@
 
   /**
    * Pick one option for `v` in an open (or openable) dropdown, skipping options already chosen.
-   * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open.
+   * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open. `adds`: one of several to
+   * add, which a list of tags may take though it doesn't offer it.
    */
-  async function pickOne(el, v, searchable, already, asyncSuggest) {
+  async function pickOne(el, v, searchable, already, asyncSuggest, adds) {
     const isDecline = v && (v.canonical === 'decline' || (M().canonicalOf && M().canonicalOf(v.text) === 'decline'));
     // A Workday prompt lists nothing before typing: go straight to it. So does a Places autocomplete, but it is opened
     // first: "Where are you currently based?" may be a closed list of countries, to be read and not searched by city.
@@ -2057,8 +2072,9 @@
     // A dropdown button whose menu has a search box of its own (select2, Choices): typing goes there.
     const box = searchable ? el : menuSearchBox(el);
     // Is that all it has? A list that opens on a page of a longer one isn't: Greenhouse's 2,466 schools and Tudor's 360
-    // subjects show the first hundred.
-    let complete = whole.length > 0 && !(box && opts.length >= 10 && opts.length % 5 === 0);
+    // subjects show the first hundred, iCIMS's countries the first 25 under "— Make a Selection —".
+    const pageful = [opts.length, whole.length].some((n) => PAGEFULS.has(n));
+    let complete = whole.length > 0 && !(box && pageful);
     const pick = (value = v) => {
       const listed = describeOptions(opts);
       // A multi-select takes every slot or statement that fits, one per call, judged with the ones it took already
@@ -2080,11 +2096,12 @@
     const virtual = !searchable && !v.many ? virtualScroller(listboxFor(el), opts, el) : null;
     const yours = (virtual || prompt) && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
     // What stands in for yours where the list hasn't got it: the value's own fallback, or a school's "Other", as in a
-    // <select> (fields-education leaves that one out of a search box, whose matches may still be on their way).
+    // <select> (fields-education leaves that one out of a search box, whose matches may still be on their way). Not in
+    // a prompt, whose page says when "Others" is the one to pick.
     const instead =
       yours !== v
         ? v
-        : v.kind === 'school' && !v.fallback
+        : v.kind === 'school' && !v.fallback && !prompt
           ? Object.assign({}, v, { fallback: ['Other'], genericOther: true })
           : null;
     let idx = pick(yours);
@@ -2152,7 +2169,7 @@
     // Statements and slots are judged against the whole list as it opened: typing would only hide some. So it would of
     // any list that shows all it has (Maven's countries, searched for "London", "London, Greater London"…); one of
     // schools or of things to add may show only a few to start with, so it gets one search.
-    const readWhole = complete && !v.skillList && !/^(school|list)$/.test(v.kind);
+    const readWhole = complete && !adds && v.kind !== 'school';
     if (idx < 0 && box && !v.many && !readWhole) {
       const { full, narrow } = searchQueries(v);
       let sawAny = false;
@@ -2290,7 +2307,7 @@
     const asyncSuggest = searchable && !v.many && isAsyncSuggestCombo(field, v);
     while (queue.length) {
       const value = queue.shift();
-      const r = await pickOne(el, value, searchable, chosen, asyncSuggest);
+      const r = await pickOne(el, value, searchable, chosen, asyncSuggest, !!items);
       if (r.listed && r.listed.length) listed = r.listed;
       if (r.opts.length || r.offered || listboxFor(el)) sawOptions = true;
       if (r.chosen) chosen.push(r.chosen);
@@ -3356,13 +3373,13 @@
           // A phone number must keep every digit: a mask that cut "+1 415 555 0100" to "(141) 555-5010" didn't take it.
           const strict = v.kind === 'phone';
           let wrote = ways[0];
-          let way = await writeText(el, wrote, 0, strict);
+          let way = await writeText(el, wrote, strict);
           // Not kept, or rejected at once by its rules (a pattern or type the attributes didn't show): the next way of
           // writing it ("415 555 0100" for a US mask), and the first back when none does.
           const rejected = () => hasRealValidityError(el);
           for (let i = 1; i < Math.min(ways.length, 8) && (way < 0 || rejected()); i++)
-            way = await writeText(el, (wrote = ways[i]), 0, strict);
-          if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), 0, strict);
+            way = await writeText(el, (wrote = ways[i]), strict);
+          if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), strict);
           if (before) await closePopups(el, before);
           // A date box that takes no typing at all (Phenom's month boxes) gets its date from its calendar.
           if (way < 0 && v.date && isCalendarBox(el) && (await pickInCalendar(el, v)))
@@ -3523,9 +3540,13 @@
     } else {
       const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       let fixed = false;
+      let same = 0;
+      const shown = textIn(el);
       for (const text of check.ways.slice(0, 8)) {
         if (text === check.text) continue;
-        if ((await writeText(el, text, 0, check.strict)) < 0) continue;
+        if ((await writeText(el, text, check.strict)) < 0) continue;
+        // A box that writes each of them its own way ("7700 900123" in Workable's phone box) has the same number still.
+        if (textIn(el) === shown && ++same > 1) break;
         await sleep(150);
         const said = complaint(el);
         if (!said || said === check.said) {
@@ -3534,7 +3555,7 @@
           break;
         }
       }
-      if (!fixed) await writeText(el, check.ways[0], 0, check.strict);
+      if (!fixed && textIn(el) !== shown) await writeText(el, check.ways[0], check.strict);
       if (before) await closePopups(el, before);
     }
     const now = verify(field, check);
@@ -3836,7 +3857,7 @@
     if (prev === text) return { status: 'skipped', reason: 'same' };
     if (history) history.push({ el, kind, prev });
     const before = openPopups(el.ownerDocument);
-    const way = await writeText(el, text, 0, false);
+    const way = await writeText(el, text, false);
     await closePopups(el, before);
     return way < 0 ? { status: 'failed', reason: 'not kept' } : { status: 'filled', said: complaint(el) };
   }

@@ -59,6 +59,67 @@ test('a native select loses an option in a dependent refresh and must not pick t
   assert.ok(result.check?.length || result.unmatched?.length, JSON.stringify(result));
 });
 
+test('a frame that goes away is left out, and the run carries on with the rest', async (t) => {
+  // Capula's Workable form: "error: Frame with ID 118 was removed." once the form was nearly done.
+  const page = await form(t);
+  const tabId = await h.tabId(page);
+  // One frame after another, each there for a moment.
+  await page.evaluate(() =>
+    setInterval(() => {
+      document.querySelector('iframe')?.remove();
+      document.body.appendChild(document.createElement('iframe')).srcdoc = '<label>Search <input name="q"></label>';
+    }, 30),
+  );
+  const states = await h.bg(
+    async ([id, frames]) => {
+      const { profile } = await globalThis.JTF.store.getActive();
+      return globalThis.JTFBackground.callFrames(id, 'stepState', [{ profile }], frames);
+    },
+    [tabId, [0, 999999]],
+  );
+  assert.deepEqual(
+    states.map((s) => [s.frameId, s.error]),
+    [[0, undefined]],
+  );
+  for (let i = 0; i < 3; i++) {
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined);
+    const run = await h.bg(async (id) => {
+      const out = await globalThis.JTFBackground.checkAndFix(id, {}).catch((err) => ({ error: String(err) }));
+      return out.error || null;
+    }, tabId);
+    assert.equal(run, null);
+  }
+});
+
+test('a question that has its answer isn’t asked again box by box: Lever’s “Custom” beside your pronouns', async (t) => {
+  // jobs.lever.co (Woven by Toyota): ticking "Custom" unticks the pronouns already given.
+  const pronoun = (v) =>
+    `<li class="column"><label><input type="checkbox" name="pronouns" value="${v}"><span>${v}</span></label></li>`;
+  const page = await form(
+    t,
+    `<label for="email">Email</label><input id="email" type="email" autocomplete="email">
+     <label for="resume">Resume/CV</label><input id="resume" type="file" name="resume">
+     <div class="application-question"><div class="application-label">Pronouns</div><div class="application-field">
+     <ul id="candidatePronounsCheckboxes">${['He/him', 'She/her', 'They/them', 'Use name only'].map(pronoun).join('')}<hr>
+     <li><label><input type="checkbox" value="Custom" id="customPronounsOption"><span>Custom</span></label><input id="customPronounsTextField" style="display:none" type="text" placeholder="Write here..." name="pronouns"></li></ul></div></div>
+     <ul id="other"><li><label><input type="checkbox" name="langs" value="Python">Python</label></li><li><label><input type="checkbox" name="langs" value="Java">Java</label></li></ul>
+     <label for="why">What would you like to work on?</label><textarea id="why"></textarea>`,
+  );
+  await h.fill(page);
+  const [frame] = await h.bg(
+    async (id) => {
+      const { profile, settings } = await globalThis.JTF.store.getActive();
+      return globalThis.JTFBackground.callFrames(id, 'pending', [{ profile, settings, ai: false }], [0]);
+    },
+    await h.tabId(page),
+  );
+  assert.equal(await page.$eval('[value="She/her"]', (el) => el.checked), true);
+  const asked = frame.items.map((i) => i.question);
+  assert.ok(asked.includes('What would you like to work on?'), asked.join(' | '));
+  assert.ok(!asked.includes('Custom'), asked.join(' | '));
+});
+
 test('an unavailable optgroup is not a selectable answer', async (t) => {
   const page = await form(
     t,

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { PROFILE, isFirefox, launch, selectedText, until, value } from './harness.mjs';
 import { mockAi } from './mock-ai.mjs';
-import { churnOf, openRecorded, steady } from './churn.mjs';
+import { churnOf, openRecorded, steady, withJob } from './churn.mjs';
 
 const only = { skip: isFirefox && 'uses Playwright page APIs' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -93,8 +93,9 @@ function ended(tab, mode) {
 }
 
 /** Press a button on a fixture and wait for its run to end. */
-async function done(file, mode, host) {
+async function done(file, mode, host, { job = true } = {}) {
   const page = await openRecorded(h, file, host);
+  if (mode === 'quick' && job) await withJob(page);
   const tab = await press(page, mode);
   return { page, tab, run: await ended(tab, mode) };
 }
@@ -137,19 +138,25 @@ for (const mode of ['fill', 'quick', 'auto'])
     },
   );
 
-test('quick apply that stops, its CV put in alone: the boxes the CV parse emptied are put back', only, async () => {
-  const { page, run } = await done('cv-parse.html', 'quick');
-  assert.match(run.quick.message, /couldn’t find this job’s description/);
-  await page.waitForFunction(() => document.getElementById('status').textContent === 'Done');
-  await page.waitForFunction(
-    () => ['first', 'last', 'email', 'city'].every((id) => document.getElementById(id).value),
-    null,
-    { timeout: 8000 },
-  );
-  assert.equal(await value(page, '#email'), 'ada@example.com');
-  assert.equal(await page.$eval('#resume', (el) => el.files[0].name), 'ada_cv.pdf');
-  await page.close();
-});
+test(
+  'quick apply that stops, and “Attach my usual CV”: the boxes the CV parse emptied are put back',
+  only,
+  async () => {
+    const { page, run } = await done('cv-parse.html', 'quick', undefined, { job: false });
+    assert.match(run.quick.message, /couldn’t find this job’s description/);
+    assert.equal(await page.$eval('#resume', (el) => el.files.length), 0, 'not the usual CV, without a word');
+    assert.equal((await h.handler('jtf:card', page, { press: 'usual' })).ok, true);
+    await page.waitForFunction(() => document.getElementById('status').textContent === 'Done');
+    await page.waitForFunction(
+      () => ['first', 'last', 'email', 'city'].every((id) => document.getElementById(id).value),
+      null,
+      { timeout: 8000 },
+    );
+    assert.equal(await value(page, '#email'), 'ada@example.com');
+    assert.equal(await page.$eval('#resume', (el) => el.files[0].name), 'ada_cv.pdf');
+    await page.close();
+  },
+);
 
 test('a page that keeps emptying a box is not fought for ever: it is left, and said', only, async () => {
   const { page, tab, run } = await done('late-parser.html?late=4000&wipes=9', 'fill');

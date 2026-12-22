@@ -2424,6 +2424,24 @@
     });
   }
 
+  const ONE_QUESTION = 'ul, ol, fieldset, [role="group"], [role="radiogroup"]';
+
+  /**
+   * One more tick box of a question that has its answer: Lever's "Custom", in the one list with the pronouns you have
+   * ("He/him"), which the page unticks for it. Only in a list of that question's boxes and nothing else.
+   */
+  function restOfAnswered(field, fields) {
+    const list = field.kind === 'checkbox' && field.el.closest(ONE_QUESTION);
+    if (!list) return false;
+    const inside = fields.filter((f) => f !== field && list.contains(f.el));
+    const groups = inside.filter((f) => f.members);
+    return (
+      groups.length === 1 &&
+      JTF.fill.hasValue(groups[0]) &&
+      inside.every((f) => f.members || f.kind === 'checkbox' || !JTF.dom.isVisible(f.el))
+    );
+  }
+
   /**
    * Is there anything for the AI to say to a question about what your profile names (a school, an employer, a subject, a
    * degree)? Not where the list has neither yours nor an "Other": that one is yours to choose.
@@ -2487,7 +2505,7 @@
     for (let i = 0; i < fields.length && items.length < MAX_PENDING; i++) {
       const field = fields[i];
       const r = results[i];
-      if (JTF.fill.hasValue(field)) continue;
+      if (JTF.fill.hasValue(field) || restOfAnswered(field, fields)) continue;
       const prev = prevOf(i);
       const prevType = prev && prev.r && prev.r.type;
       const on = JTF.decide.conditionOn(r, i);

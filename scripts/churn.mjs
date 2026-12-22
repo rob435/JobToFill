@@ -5,7 +5,7 @@
 //   node scripts/churn.mjs fill globalcampus-acme.icims.com/jobs/93127/…/candidate   (a fixture at its site's address)
 import { launch, PROFILE, until } from '../tests/e2e/harness.mjs';
 import { mockAi } from '../tests/e2e/mock-ai.mjs';
-import { openRecorded, churnOf } from '../tests/e2e/churn.mjs';
+import { openRecorded, churnOf, withJob } from '../tests/e2e/churn.mjs';
 
 const args = process.argv.slice(2);
 const json = args.includes('--json');
@@ -80,6 +80,7 @@ try {
   for (const file of rest) {
     const [, host, at] = /^([\w-]+(?:\.[\w-]+)*\.[a-z]{2,3})\/(.+)$/.exec(file) || [];
     const page = host ? await openRecorded(h, at, host) : await openRecorded(h, file);
+    if (mode === 'quick') await withJob(page);
     await new Promise((r) => setTimeout(r, 400));
     for (const f of page.frames())
       await f.evaluate(() => globalThis.__churn && globalThis.__churn.reset()).catch(() => {});
