@@ -516,7 +516,7 @@ test('the next job started from the first tab leaves the one whose form is open 
   await until(async () => studios().length === 2);
   gate.open();
   await until(async () => (await files(form, '#resume'))[0] === TAILORED, null, null, 60000);
-  assert.deepEqual(await files(form, '#cover'), [LETTER]);
+  await until(async () => (await files(form, '#cover'))[0] === LETTER, null, null, 10000); // the box after it
   const second = await settled(first);
   assert.equal(second.state, 'done', second.message);
   // Each is one of the last few, whichever tab it was asked for in.

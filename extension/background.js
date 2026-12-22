@@ -278,6 +278,44 @@ function whileThere(tabId, call) {
   });
 }
 
+// The turns that can scroll the page as they go (content/main.js inPlace).
+const MOVES = new Set(['fill', 'applyAnswers', 'pending', 'problems']);
+
+/** Have a page with frames in it keep its place while they are filled: each frame knows only its own scrolling. */
+async function holdPage(tabId) {
+  const func = () => {
+    if (!window.frames.length) return 'alone';
+    return globalThis.__jtf?.ready ? globalThis.__jtf.stay(true) : 'cold';
+  };
+  const ask = async () => (await execute(tabId, [0], { func }))[0]?.result;
+  try {
+    const held = await ask();
+    if (held !== 'cold') return held === true;
+    await ensureInjected(tabId, [0]);
+    return (await ask()) === true;
+  } catch {
+    return false; // The call itself says what is wrong with the page.
+  }
+}
+
+/** They are done: the page goes back to where you had it, unless you scrolled, clicked or typed in it or a frame. */
+async function letPageGo(tabId) {
+  const frames = await execute(tabId, null, { func: () => !!globalThis.__jtf?.ready && globalThis.__jtf.stirred() });
+  const target = { tabId, frameIds: [0] };
+  const args = [frames.some((f) => f.result)];
+  await api.scripting.executeScript({ target, args, func: (yours) => globalThis.__jtf?.stay(false, yours) });
+}
+
+/** What each frame's content script answers to a call (callEach), the page around them keeping its place meanwhile. */
+async function callFrames(tabId, method, ...rest) {
+  const held = MOVES.has(method) && (await holdPage(tabId));
+  try {
+    return await callEach(tabId, method, ...rest);
+  } finally {
+    if (held) letPageGo(tabId).catch(() => {});
+  }
+}
+
 /**
  * Call globalThis.__jtf[method](...args) in the content script of each frame.
  * Warm frames execute in a single executeScript roundtrip (probe + dispatch combined). Cold frames without
@@ -285,7 +323,7 @@ function whileThere(tabId, call) {
  * explicit frameIds are given. A frame whose call threw answers { frameId, error }; one that went away during it,
  * { frameId, gone: true }. The page itself going away ends the call (PAGE_LEFT).
  */
-async function callFrames(tabId, method, args, frameIds, opts) {
+async function callEach(tabId, method, args, frameIds, opts) {
   const allFrames = !!(opts && opts.allFrames) || !!frameIds;
   const run = (...what) => whileThere(tabId, execute(tabId, ...what));
   const results = await run(frameIds, {

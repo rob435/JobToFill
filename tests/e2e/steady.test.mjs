@@ -238,7 +238,8 @@ const FORMS = {
     ['workday-experience.html', { min: 10 }],
     ['workday-prompts.html', { min: 10, asked: [/^language-/], turns: 5 }],
     // The site puts in what it read from the CV, wrong, and your answers go over it once.
-    // (The country of a job in “London” is the AI's to say.)
+    // (The country of a job in “London” is the AI's to say. The page goes down for that job's entry, again when the CV
+    // has had the site draw the form anew, for the AI's answers, and for the State its Country then asks for.)
     [
       ICIMS,
       {
@@ -246,6 +247,7 @@ const FORMS = {
         host: 'globalcampus-acme.icims.com',
         except: [/\.AddressCountry$/, /\.Major$/],
         asked: [/^-2_WorkExperienceFields\.Country/, /^— Type to Search —/],
+        turns: 7,
       },
     ],
     ['lib-mui.html', { min: 12, asked: [/^locations$/, /^teams$/] }],
@@ -274,6 +276,7 @@ for (const [mode, forms] of Object.entries(FORMS))
       steady(churn, allowed);
       const filled = Object.values(churn.controls).filter((c) => c.shown.length || c.opens || c.outlines).length;
       assert.ok(filled >= min, `${filled} controls filled`);
+      await page.waitForFunction(() => scrollY === 0, null, { timeout: 3000 }); // where you had it
       await page.close();
     });
 

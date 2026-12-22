@@ -115,35 +115,63 @@
 
   // Where you had the page before a turn of ours moved it, while that has still to be put back: { top, turns, yours }.
   let place = null;
+  // Whether you scrolled, clicked or typed in this frame during its last turn: the page around it asks (background.js).
+  let stirred = false;
+  const YOURS = ['wheel', 'touchmove', 'keydown', 'pointerdown'];
+
+  /**
+   * Hold the page's place for a turn. Returns what lets it go: the page, once it has come to rest, goes back to where
+   * you had it, unless you scrolled, clicked or typed meanwhile (`elsewhere`: in a frame of it). A turn that starts
+   * before then (the AI's answers after a fill) goes on from the same place.
+   */
+  function holdPlace() {
+    const page = document.scrollingElement || document.documentElement;
+    if (!place) stirred = false;
+    const held = place || { top: page.scrollTop, turns: 0, yours: false };
+    place = held;
+    held.turns++;
+    const yours = (e) => (stirred = held.yours = held.yours || e.isTrusted);
+    for (const t of YOURS) addEventListener(t, yours, { capture: true, passive: true });
+    return async (elsewhere) => {
+      held.yours = held.yours || !!elsewhere;
+      for (let top = held.top, n = 0; n < 12 && page.scrollTop !== top; n++) {
+        top = page.scrollTop;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      for (const t of YOURS) removeEventListener(t, yours, { capture: true });
+      if (--held.turns) return;
+      place = null;
+      if (!held.yours && page.scrollTop !== held.top) page.scrollTo({ top: held.top, behavior: 'instant' });
+    };
+  }
+
+  const holds = [];
+  /**
+   * The frames of this page are being filled (`on`), or are done: a list that opens in one scrolls the page around it
+   * as well (iCIMS's form, a Greenhouse board in the firm's own page), so its place is held for as long as they take.
+   */
+  function stay(on, elsewhere) {
+    const last = on ? null : holds.shift();
+    if (last) clearTimeout(last.timer);
+    if (last) last.letGo(elsewhere);
+    if (!on) return !!last;
+    const hold = { letGo: holdPlace() };
+    hold.timer = setTimeout(() => holds.splice(holds.indexOf(hold), 1)[0].letGo(true), TURN_WAIT);
+    holds.push(hold);
+    return true;
+  }
 
   /**
    * `fn`, with the page back where you had it afterwards: a dropdown brings itself into view as it opens, and some
-   * scroll the page smoothly for it (react-select's menu). Left where it is once you scroll, click or type yourself. A
-   * turn that starts before it has come to rest (the AI's answers after a fill) goes on from the same place.
+   * scroll the page smoothly for it (react-select's menu).
    */
   function inPlace(fn) {
     return async (...args) => {
-      const page = document.scrollingElement || document.documentElement;
-      const held = place || { top: page.scrollTop, turns: 0, yours: false };
-      place = held;
-      held.turns++;
-      const yours = (e) => (held.yours = held.yours || e.isTrusted);
-      const signs = ['wheel', 'touchmove', 'keydown', 'pointerdown'];
-      for (const t of signs) addEventListener(t, yours, { capture: true, passive: true });
-      const goBack = async () => {
-        for (let top = held.top, n = 0; n < 12 && page.scrollTop !== top; n++) {
-          top = page.scrollTop;
-          await new Promise((resolve) => setTimeout(resolve, 60));
-        }
-        for (const t of signs) removeEventListener(t, yours, { capture: true });
-        if (--held.turns) return;
-        place = null;
-        if (!held.yours && page.scrollTop !== held.top) page.scrollTo({ top: held.top, behavior: 'instant' });
-      };
+      const letGo = holdPlace();
       try {
         return await fn(...args);
       } finally {
-        goBack();
+        letGo();
       }
     };
   }
@@ -4591,6 +4619,8 @@
         JTF.flow
       );
     },
+    stay,
+    stirred: () => stirred,
     fill: serial(inPlace(fill)),
     applyAnswers: serial(inPlace(applyAnswers)),
     accountState: (payload) =>
