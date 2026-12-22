@@ -501,3 +501,27 @@ for (const when of ['during', 'after']) {
     }
   });
 }
+
+test('quick apply: what it wrote is shown in the oldest browser the extension runs in (no URL.canParse)', async () => {
+  await h.bg(() =>
+    globalThis.JTF.store.saveQuickApply({
+      company: 'Acme Capital',
+      role: 'Operations Analyst',
+      tabUrl: 'https://careers.acme.example/apply',
+      found: { url: 'https://careers.acme.example/jobs/1', words: 412 },
+      letter: { text: 'Dear Acme…', pdf: 'data:application/pdf;base64,AA==', name: 'letter.pdf' },
+      note: 'Check the letter’s “…”.',
+    }),
+  );
+  await h.context.addInitScript(() => delete URL.canParse);
+  const view = await h.extPage('quick/quick.html');
+  await until(view.call, () => !document.querySelector('#result').hidden);
+  await until(view.call, () => document.querySelector('#preview').src.startsWith('blob:'), null, 5000);
+  assert.match(
+    await view.call(() => document.querySelector('#read').textContent),
+    /read from careers\.acme\.example \(412 words\)/,
+  );
+  assert.match(await view.call(() => document.querySelector('#site').textContent), /on careers\.acme\.example/);
+  assert.equal(await view.call(() => document.querySelector('#note').hidden), false);
+  await view.close();
+});

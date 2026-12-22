@@ -130,6 +130,32 @@ test('a new tab gets a snapshot, ignores private browsing, and limits the in-mem
   f.navigate(second, { incognito: false });
   assert.deepEqual(await f.readTrail(2), copied);
 });
+test('the trail says where the tab went from each job page, sign-ins aside, and which page’s link opened a new one', async () => {
+  const f = await fixture();
+  const hosts = async (id) => (await f.readTrail(id)).map((e) => [new URL(e.url).hostname, e.next, e.opened]);
+  f.navigate(first);
+  assert.deepEqual(await hosts(1), [['jobs.example', undefined, undefined]]);
+  // “Apply” in a new tab: its first page is where the posting led, whatever that page is.
+  f.api.tabs.onCreated.fire({ id: 2, openerTabId: 1 });
+  const then = (id, url) => f.api.tabs.onUpdated.fire(id, { url }, { id, url });
+  then(2, 'https://login.microsoftonline.com/common/oauth2');
+  then(2, 'https://hr.example/form');
+  assert.deepEqual(await hosts(2), [['jobs.example', 'hr.example', true]]);
+  then(2, 'https://apply.globex.example/insight');
+  assert.deepEqual(await hosts(2), [
+    ['apply.globex.example', undefined, undefined],
+    ['jobs.example', 'hr.example', true],
+  ]);
+  assert.deepEqual(await hosts(1), [['jobs.example', undefined, undefined]], 'the posting’s tab stays as it was');
+  // The tab shows a page that isn’t in the trail: what it opens was not opened by the job page before it.
+  f.navigate('https://news.example/');
+  f.api.tabs.onCreated.fire({ id: 3, openerTabId: 1 });
+  then(3, 'https://apply.globex.example/insight');
+  assert.deepEqual((await hosts(3)).at(-1), ['jobs.example', 'apply.globex.example', false]);
+  // Back at the posting: where it leads is open again.
+  f.navigate(first);
+  assert.deepEqual(await hosts(1), [['jobs.example', undefined, undefined]]);
+});
 test('an unrelated long posting in an embedded frame never wins solely by length', async () => {
   const f = await fixture();
   f.frames.push({
@@ -247,6 +273,35 @@ test('the job is read once per application, whoever asks: the letter, the answer
   assert.equal(f.calls.length, 2, 'unless it is asked to look again');
 });
 
+test('on a site whose addresses name no job, the next posting read in the tab is looked at itself, and the form’s next step isn’t', async () => {
+  const at = 'https://www.acme.example/careers/';
+  const posting = (title) => ({
+    title,
+    company: 'Acme',
+    description: `${title}: what you will do. `.repeat(30),
+    source: 'json-ld',
+  });
+  const pages = {
+    [`${at}quant-trader`]: { title: 'Quant Trader', posting: posting('Quant Trader') },
+    [`${at}form`]: { title: 'Your documents' },
+    [`${at}operations-analyst`]: { title: 'Operations Analyst', posting: posting('Operations Analyst') },
+  };
+  const f = await fixture({
+    readJobPages: async () => [{ frameId: 0, url: f.tab.url, company: 'Acme', ...pages[f.tab.url] }],
+    findPosting: async ({ url, title }) => {
+      f.calls.push(url);
+      return { verdict: 'same', posting: { ...posting(title), url } };
+    },
+  });
+  f.navigate(`${at}quant-trader`);
+  assert.equal((await f.findJob(1)).found.posting.title, 'Quant Trader');
+  f.navigate(`${at}form`);
+  assert.equal((await f.findJob(1)).found.posting.title, 'Quant Trader');
+  f.navigate(`${at}operations-analyst`);
+  assert.equal((await f.findJob(1)).found.posting.title, 'Operations Analyst');
+  assert.equal((await f.jobFor(1)).title, 'Operations Analyst');
+  assert.deepEqual(f.calls, [`${at}quant-trader`, `${at}operations-analyst`]);
+});
 test('the form "Apply" opened in a new tab knows the job found in the first, and the tabs it came from', async () => {
   const f = await fixture();
   f.release();
