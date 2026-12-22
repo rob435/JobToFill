@@ -878,6 +878,8 @@
   const OPEN_FIRST_WAIT = 220;
   const OPEN_FALLBACK_WAIT = 450;
   const SEARCH_WAIT = 2500;
+  // How many times longer a page too busy to answer is waited for, by the clock.
+  const BUSY_PAGE = 5;
   // A Workday prompt always answers a search: with a list, with "No Items.", or by picking the only match. How long it is
   // given with nothing on the page saying that it is at work, and with its popup saying so.
   const PROMPT_WAIT = 5000;
@@ -1226,7 +1228,9 @@
    * MutationObserver-backed option waiter: confirms immediately after 1 rAF (~16ms) once options are present with no
    * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading. A search
    * just made in a prompt (`staleList`: the list it showed before) waits for the prompt's own answer instead, however
-   * long the server takes: a fast one costs nothing, and a slow one isn't given up on as its results arrive.
+   * long the server takes: a fast one costs nothing, and a slow one isn't given up on as its results arrive. What is
+   * counted is the time the page had to answer in, not the clock: on a slow laptop a page still busy with what was typed
+   * (Element Plus's university search, its "Loading" a second away) got no chance to say it is looking.
    */
   async function waitForOptions(el, timeout, previous, staleList, done, minNoSpinnerWait) {
     const start = Date.now();
@@ -1279,6 +1283,7 @@
 
     let sawLoading = false;
     let empty = 0;
+    let elapsed = 0;
     const answers = staleList !== undefined && isPrompt(el);
     const staleRow = answers ? currentOptions(el)[0] : null;
     try {
@@ -1287,7 +1292,6 @@
         const loading = isLoading(el);
         if (loading) sawLoading = true;
         const opts = currentOptions(el);
-        const elapsed = Date.now() - start;
         const key = optionsKey(opts);
         // The same names drawn anew are this search's answer too.
         const fresh = previous == null || key !== previous || (!!staleRow && opts.length > 0 && opts[0] !== staleRow);
@@ -1306,7 +1310,7 @@
           if (done && done()) return [];
           const again = currentOptions(el);
           if (again.length && optionsKey(again) === key && !isLoading(el)) return again;
-          if (Date.now() - start >= loadingCap) return [];
+          if (Date.now() - start >= loadingCap * BUSY_PAGE) return [];
           continue;
         }
 
@@ -1321,7 +1325,11 @@
 
         const targetWait = loading ? loadingCap : sawLoading ? loadingBail : noSpinnerBail;
         const step = Math.min(40, Math.max(10, targetWait - elapsed));
+        const from = Date.now();
         await waitSignal(step);
+        // A wait of 40 ms that took 300 is 40: the page was at work for the rest. The clock still ends it, later.
+        elapsed += Math.min(step, Date.now() - from);
+        if (Date.now() - start >= targetWait * BUSY_PAGE) elapsed = Math.max(elapsed, targetWait);
       }
     } finally {
       if (obs) obs.disconnect();
@@ -2119,7 +2127,8 @@
         // A single word is a last resort: when the full spelling already listed options, they were all
         // judged above, and a vaguer query would only invite the wrong pick.
         if (query === narrow && sawAny) break;
-        const took = await search(query, yours, asyncSuggest ? 900 : 0);
+        // (A list of schools is nearly always a server's: asked 0.3 to 0.5 s after the last key, then on its way.)
+        const took = await search(query, yours, asyncSuggest ? 900 : v.kind === 'school' ? 700 : 0);
         if (took) return itsOwn(took);
         if (opts.length) sawAny = true;
         if (idx >= 0) break;

@@ -5,7 +5,7 @@
 // or one left with a validation error, is not filled.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PROFILE, launch } from './harness.mjs';
+import { PROFILE, isFirefox, launch } from './harness.mjs';
 
 let h;
 
@@ -246,6 +246,23 @@ test('Element Plus (US profile): the same form', async () => {
   assert.deepEqual(await submit(page, '.el-form > .el-button', (x) => x.review), ['locations']);
   await page.close();
 });
+
+test(
+  'Element Plus on a slow laptop: the university search is waited for while the page is too busy to say it is looking',
+  { skip: isFirefox && 'slows the page through the DevTools protocol' },
+  async () => {
+    await h.setProfile(STUDENT);
+    const page = await h.open('lib-vue.html');
+    await page.waitForSelector('.el-form');
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+    const report = await h.fill(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    assert.equal((await state(page)).form.university, 'University of Glasgow');
+    assert.deepEqual(report.unmatched, []);
+    await page.close();
+  },
+);
 
 test('Element Plus: a country preselected from the visitor’s connection (Italy) is put right', async () => {
   const { page, s } = await fillPage('lib-vue.html?country=Italy', STUDENT, '.el-form');
