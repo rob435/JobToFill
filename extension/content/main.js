@@ -3091,8 +3091,9 @@
     return '';
   }
 
-  // All an upload's button says when it doesn't say what goes in it ("Choose a File", "Attach").
-  const FILE_BUTTON = /^(choose|select|browse|attach|upload|add|drop|drag)( (a|your|the))?( files?)?( here)?$/i;
+  // An upload's own words for what goes in it: "Choose a File" and "2. Profile" (Pinpoint) say nothing of that.
+  const NAMES_FILE =
+    /\b(resume|cv|curriculum|lebenslauf|lettre|letter|transcripts?|documents?|portfolio|certificates?)\b/;
   // Words of a message that only says a box is required: nothing about what to write in it.
   const ONLY_REQUIRED =
     /^(error:?\s*)?(this field is required|required|the field .{1,80} is required and must have a value|please (fill in|complete) this field|marked invalid)\.?$/i;
@@ -3128,12 +3129,16 @@
       for (let i = 0; i < fields.length && items.length < MAX_PENDING; i++) {
         const field = fields[i];
         const r = results[i];
-        if (JTF.flow.inCaptcha(field.el) || !JTF.dom.isVisible(field.el)) continue;
+        // An upload's own box is hidden more often than not, behind its button or drop zone: that is what you see.
+        const hidden = !JTF.dom.isVisible(field.el);
+        const box = field.kind === 'file' ? uploadBox(field.el) : null;
+        const around = box ? [field.el.parentElement, ...(field.el.labels || [])] : [];
+        if (JTF.flow.inCaptcha(field.el) || (hidden && !around.some((a) => a && JTF.dom.isVisible(a)))) continue;
         // An upload the page took and emptied its own box for (it lists the file, or sent it to be read) isn't empty.
-        const empty =
-          !JTF.fill.hasValue(field) &&
-          !(field.kind === 'file' && FILE_NAME.test(uploadBox(field.el).textContent || ''));
-        const required = JTF.dom.isRequired(field);
+        const empty = !JTF.fill.hasValue(field) && !(box && FILE_NAME.test(box.textContent || ''));
+        // (A hidden one emptied after a document went in took it, though it may not say so by name: only what the page
+        // says of it counts then.)
+        const required = JTF.dom.isRequired(field) && !(hidden && JTF.fill.timesSent());
         const said = complaintOf(field);
         // A box that was filled and that the page won't keep filled is said, though the page may not require it.
         const lost = empty && keeper.lost(field.el);
@@ -3149,7 +3154,7 @@
           label,
           // A language entry's "Reading", "Speaking" and "Writing" by their language: “How well you know French”. An
           // upload by what goes in it, not its button's "Choose a File".
-          question: def && def.file && FILE_BUTTON.test(asking) ? def.label : asking,
+          question: def && def.file && !NAMES_FILE.test(U.normalize(asking)) ? def.label : asking,
           kind: field.kind,
           type,
           required,

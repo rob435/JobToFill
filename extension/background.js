@@ -2947,6 +2947,7 @@ const LEFT_WHY = {
   typed: 'you typed this yourself: JobToFill leaves it as it is',
   upload: 'an upload the page turned down',
   unsent: 'the page couldn’t take the file: attach it yourself',
+  nofile: 'your profile has no file for it: add one in Settings, or attach it here',
   secret: 'a password or card detail',
   consent: 'a declaration for you to confirm',
   kept: 'a question JobToFill leaves to you (Settings › Cover letters & AI › Questions the AI may also answer)',
@@ -3080,7 +3081,9 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
           : `${LEFT_WHY.ai} (“${util.cleanLabel(why.reason, 80)}”)`
         : uploads && uploads.held.includes(it.type)
           ? uploads.why
-          : LEFT_WHY[it.why] || LEFT_WHY[it.fix] || LEFT_WHY.unknown,
+          : it.fix === 'fill' && uploads && uploads.none.includes(it.type)
+            ? LEFT_WHY.nofile
+            : LEFT_WHY[it.why] || LEFT_WHY[it.fix] || LEFT_WHY.unknown,
     };
   };
   // With no AI to ask, a question the AI would have answered is yours: not one "the AI couldn't answer".
@@ -3093,12 +3096,17 @@ async function checkAndFix(tabId, { hosts = [], ai = false, run = null, refused 
   return { fixed, items, errors, left, waiting, unsure, gone };
 }
 
-/** The uploads every fill leaves alone on a tab's page, for the letter or CV written for its job, and why. */
+/**
+ * The uploads every fill leaves alone on a tab's page, for the letter or CV written for its job (`held`), and why; and
+ * those your profile has no file for (`none`).
+ */
 async function uploadsLeft(tabId, profileId) {
   const tab = await api.tabs.get(tabId).catch(() => null);
   const { desk, letter, unsure } = tab ? await applicationHere(tabId, tab, profileId) : {};
   const held = unsure ? desks.DOCS : desks.holds(desk, letter);
-  return { held, why: desks.working(desk) ? LEFT_WHY.coming : LEFT_WHY.choice };
+  const info = await store.docInfo(profileId);
+  const none = desks.DOCS.filter((type) => /^file\./.test(type) && !info[type.slice(5)]);
+  return { held, none, why: desks.working(desk) ? LEFT_WHY.coming : LEFT_WHY.choice };
 }
 
 /** A list of fields, as a sentence: “A”, “B” and 2 more. */

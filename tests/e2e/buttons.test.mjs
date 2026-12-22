@@ -756,6 +756,8 @@ for (const [button, press] of Object.entries(START)) {
     // PKF's and Jane Street's lists: a letter and CV were written, the AI answered the filters, and the run ended
     // "Everything the page asks for is in."
     const from = ai.calls.length;
+    const written = () => h.bg(async () => ((await globalThis.JTF.store.getQuickApply()) || {}).createdAt || null);
+    const last = await written();
     const page = await open('jobs?department=');
     const before = await untouched(page);
     const said = await press(page);
@@ -763,7 +765,7 @@ for (const [button, press] of Object.entries(START)) {
     await sleep(400);
     assert.deepEqual(await untouched(page), before);
     assert.equal(ai.calls.length, from, 'nothing asked');
-    assert.equal(await h.bg(() => globalThis.JTF.store.getQuickApply()), null, 'nothing written');
+    assert.equal(await written(), last, 'nothing written');
     const run = await runOf(page);
     assert.ok(!run || run.state === 'stopped', told(run || {}));
     await page.close();
@@ -879,6 +881,31 @@ test('Fill this page: an upload the page couldn’t take is tried once more, the
     }
     await nothingSent(page);
     await page.close();
+  }
+});
+
+test('Fill this page: a CV the form asks for and the profile hasn’t got is said, though its box is hidden', async () => {
+  const id = await h.bg(async () => {
+    const { profile } = await globalThis.JTF.store.getActive();
+    globalThis.keptCv = await globalThis.JTF.store.getDoc(profile.id, 'resume');
+    await globalThis.JTF.store.removeDoc(profile.id, 'resume');
+    return profile.id;
+  });
+  try {
+    const page = await open('pinpoint-phone.html?cv=required');
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    assert.equal(run.state, 'stopped', told(run));
+    assert.deepEqual(run.left, [
+      {
+        question: 'Attach Résumé / CV',
+        message: 'required',
+        why: 'your profile has no file for it: add one in Settings, or attach it here',
+      },
+    ]);
+    await page.close();
+  } finally {
+    await h.bg((profileId) => globalThis.JTF.store.setDoc(profileId, 'resume', globalThis.keptCv), id);
   }
 });
 

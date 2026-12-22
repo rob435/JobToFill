@@ -6,6 +6,8 @@
     <style>
       body { font: 15px/1.4 system-ui, sans-serif; margin: 32px auto; max-width: 640px; }
       label { display: block; margin-top: 12px; }
+      .file-field { position: relative; border: 1px dashed #999; padding: 8px; }
+      .file-field__input { position: absolute; width: 0.1px; height: 0.1px; opacity: 0; overflow: hidden; z-index: -1; }
     </style>
   </head>
   <body>
@@ -40,7 +42,7 @@
       </fieldset>
       <div class="external-form__label"><div class="external-form__label--required">Résumé / CV</div><span>Accepted file formats are .pdf and .docx</span></div>
       <div class="file-field file-field--themed" id="cv">
-        <input class="file-field__input" id="application_form[application][cv]" name="application_form[application][cv]" type="file" accept="application/pdf" required />
+        <input class="file-field__input" id="application_form[application][cv]" name="application_form[application][cv]" type="file" accept="application/pdf" />
         <label for="application_form[application][cv]" class="file-field__label"><span id="cv-says">Attach Résumé / CV</span></label>
       </div>
       <button type="submit">Submit application</button>
@@ -51,6 +53,7 @@
       let fails = Number(new URLSearchParams(location.search).get('fails') || 0);
       window.uploads = 0;
       const cv = document.querySelector('.file-field__input');
+      if (location.search.includes('cv=required')) cv.required = true;
       cv.addEventListener('change', () => {
         if (!cv.files.length) return;
         window.uploads++;
