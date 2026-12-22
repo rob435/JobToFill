@@ -1170,6 +1170,9 @@
   const REQUIRED_MARK =
     '.required, [class*="required" i], [aria-label^="required" i], [data-automation-id="requiredStar"], [data-asterisk]';
 
+  /** A label that says it itself, the star drawn by the style sheet: Pinpoint's "external-form__label--required". */
+  const REQUIRED_LABEL = 'label.required, label[class*="--required" i]';
+
   /** A star of its own beside what asks: after Tally's <h3>, before the <span> that holds Workable's question. */
   function starBeside(label) {
     const star = (n) =>
@@ -1220,10 +1223,16 @@
       c.localName === 'label' && !c.control && !members.some((m) => c.contains(m)) && !labels.includes(c);
     if (group && group.localName === 'fieldset' && !legend && foreignControls(group, set) === 0)
       labels.push(...[...group.children].filter(asks));
-    else if (field.kind === 'combobox' && !labels.length)
-      // (Five boxes deep in react-select: Pinpoint's "Country *".)
-      for (let a = el.parentElement, i = 0; a && i < 6 && foreignControls(a, set) === 0; a = a.parentElement, i++)
+    else if (field.kind === 'combobox' && !labels.length) {
+      // (Five boxes deep in react-select: Pinpoint's "Country *", its own <select> for small screens beside it, out of
+      // sight.)
+      const own = new Set(set);
+      for (let a = el.parentElement, i = 0; a && i < 6; a = a.parentElement, i++) {
+        for (const c of a.children) if (c.localName === 'select' && !isVisible(c)) own.add(c);
+        if (foreignControls(a, own)) break;
         labels.push(...[...a.children].filter(asks));
+      }
+    }
     const tied = labels.some((l) => l.textContent.trim());
     // A group asked by a label or heading in the box around it, not a legend of its own (Pinpoint's <label
     // class="external-form__label"><span class="external-form__label--required">Have you been dismissed…</span>), in a
@@ -1254,6 +1263,7 @@
         REQUIRED_TEXT.test(l.textContent || '') ||
         /^required$/i.test(l.getAttribute('title') || '') ||
         !!l.querySelector(REQUIRED_MARK) ||
+        l.matches(REQUIRED_LABEL) ||
         starBeside(l) ||
         (!written &&
           (STAR.test(drawn(l, '::before')) ||

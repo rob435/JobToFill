@@ -443,3 +443,15 @@ test('A field asks the same once it is filled: what it holds is no part of its q
     assert.equal(same('Hypersonica', upload)[0], 'Feel free to upload a cover letter here', file);
   }
 });
+
+test('A list keeps its star with a second one for small screens beside it (Oxford Economics on Pinpoint)', () => {
+  const country = (star) => `<form><div id="address-country"><label class="external-form__label${star}">Country</label>
+    <div class="react-select css-b62m3t-container"><div class="react-select__control"><div class="react-select__value-container">
+    <div class="react-select__placeholder" id="react-select-2-placeholder">Country</div><div class="react-select__input-container">
+    <input class="react-select__input" id="application_form[application][country]" type="text" role="combobox"
+    aria-haspopup="true" aria-autocomplete="list" aria-describedby="react-select-2-placeholder"></div></div></div></div>
+    <select class="hide-at-sm-block held"><option>Select...</option><option>France</option></select></div>
+    <div><label for="city">City</label><input id="city"></div></form>`;
+  assert.equal(read(country(' external-form__label--required'))[0].desc.required, true);
+  assert.equal(read(country(''))[0].desc.required, false);
+});

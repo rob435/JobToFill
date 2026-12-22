@@ -129,13 +129,13 @@
           button.focus();
           onPick(row);
         };
-        const list = () => wrap.querySelector('[role="menu"]');
+        const list = () => wrap.querySelector('.fab-MenuList');
         const fillList = (query) => {
           const q = query.trim().toLowerCase();
           const shown = rows.filter((r) => r.text.toLowerCase().includes(q));
           list().innerHTML = '';
           shown.forEach((r, i) => {
-            const opt = el(`<div class="fab-MenuOption fab-MenuOption--sizeMedium MuiBox-root" id="menu-item-${++itemUid}" role="menuitem" tabindex="-1"><div class="fab-MenuOption__content"><div class="fab-MenuOption__row"><div>${esc(r.text)}</div></div></div></div>`);
+            const opt = el(`<div class="fab-MenuOption fab-MenuOption--sizeMedium MuiBox-root" id="menu-item-${++itemUid}" role="${popup === 'listbox' ? 'option' : 'menuitem'}" tabindex="-1"><div class="fab-MenuOption__content"><div class="fab-MenuOption__row"><div>${esc(r.text)}</div></div></div></div>`);
             opt.addEventListener('click', () => pick(r));
             opt.addEventListener('mouseenter', () => setActive(i));
             list().append(opt);
@@ -154,8 +154,8 @@
           if (!wrap) {
             wrap = el(`<div data-fabric-component="Select Menu" style="z-index: 1030; position: absolute;" data-helium-id="${menuId}">
               <div class="fab-MenuVessel fab-MenuVessel--bottom" data-menu-id="${menuId}"><div class="fab-MenuVessel__list">
-                <div class="fab-MenuVessel__search"><label class="fab-MenuSearch"><input aria-label="Search" class="fab-MenuSearch__input" placeholder="Search..." type="text" value="" /></label></div>
-                <div id="${menuId}" class="fab-MenuList" role="menu"></div>
+                <div class="fab-MenuVessel__search"><label class="fab-MenuSearch"><input aria-label="Search" class="fab-MenuSearch__input" placeholder="Search..." type="text" value=""${popup === 'listbox' ? ` role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="${menuId}"` : ''} /></label></div>
+                <div id="${menuId}" class="fab-MenuList" role="${popup === 'listbox' ? 'listbox' : 'menu'}" tabindex="-1" aria-label="${label}"></div>
               </div></div>
             </div>`);
             document.body.append(wrap);
