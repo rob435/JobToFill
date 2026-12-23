@@ -96,30 +96,6 @@
 
   /* ------------------------------------------------------ other employers */
 
-  // One employer under two names, neither of them in the other: no other firm's name, whichever the form uses.
-  const KNOWN_AS = [
-    ['PwC', 'PricewaterhouseCoopers'],
-    ['EY', 'Ernst & Young'],
-    ['BofA', 'Bank of America', 'Merrill Lynch'],
-    ['JPMorgan', 'J.P. Morgan', 'JPMorganChase', 'JPMC'],
-    ['Goldman Sachs', 'Goldman'],
-    ['Citi', 'Citigroup', 'Citibank'],
-    ['RBC', 'Royal Bank of Canada'],
-    ['UBS', 'Credit Suisse'],
-    ['Société Générale', 'SocGen'],
-    ['LSEG', 'London Stock Exchange Group'],
-    ['SIG', 'Susquehanna'],
-    ['BCG', 'Boston Consulting Group'],
-    ['GSK', 'GlaxoSmithKline'],
-    ['P&G', 'Procter & Gamble'],
-    ['JLR', 'Jaguar Land Rover'],
-    ['JLL', 'Jones Lang LaSalle', 'LaSalle'],
-    ['TikTok', 'ByteDance'],
-    ['Google', 'Alphabet', 'DeepMind', 'YouTube'],
-    ['Meta', 'Facebook', 'Instagram', 'WhatsApp'],
-    ['Amazon', 'AWS'],
-    ['Microsoft', 'GitHub', 'LinkedIn'],
-  ];
   // Not a firm, whatever a page's title made of it: "Careers", "Summer Internship 2027", "London".
   const NO_FIRM =
     /^(?:the|and|of|at|for|in|to|a|my|your|our|us|uk|usa|eu|join|internal|external|global|candidate|survey|questionnaire|careers?|jobs?|job board|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|graduates?|programmes?|programs?|schemes?|insight|weeks?|days?|years?|students?|early|talent|opportunit\w+|vacanc\w+|positions?|roles?|applications?|apply|forms?|online|portal|login|sign|information|details|home|page|step|software|engineer\w*|analysts?|developers?|data|scien\w+|quant\w*|trad\w+|research\w*|finance|financial|banking|investment|technology|business|management|consult\w+|delivery|operations|risk|compliance|audit|tax|legal|marketing|sales|strategy|product|digital|people|division|department|university|college|school|company|group|team|recruit\w*|candidature|candidatura|bewerbung|karriere|solicitud|stage|stagiaire|praktikum|london|manchester|edinburgh|new|york|hong|kong|singapore|dublin|amsterdam|paris|europe|emea|limited|ltd|plc|\d+)$/;
@@ -206,11 +182,11 @@
   }
 
   function named(company, more = {}) {
-    const { employerOf } = JTF.tracker;
+    const { employerOf, knownAs } = JTF.tracker;
     const name = flat(company);
-    const is = (n) => norm(name) === norm(n) || norm(name).startsWith(`${norm(n)} `);
     const e = { ...employerOf({ company: name, ...more }), company: name };
-    const also = KNOWN_AS.filter((names) => names.some(is)).flat();
+    // (No other firm's name, whichever the form uses: "PricewaterhouseCoopers" on PwC's.)
+    const also = knownAs(name, { group: true });
     const short = name.replace(TAIL, '');
     if (short === name) return { ...e, also };
     const s = employerOf({ company: short });

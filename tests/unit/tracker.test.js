@@ -270,8 +270,99 @@ test('tracker: two applications at one firm are told apart by the role, never by
   const gs = [{ name: 'Goldman Sachs Recruiting', email: 'gs@gs.com' }];
   const either = match(gs, 'Update on your application', 'Unfortunately…');
   assert.deepEqual(either.ambiguous, ['gs1', 'gs2']);
-  assert.match(either.why, /Goldman Sachs 2 times/);
+  assert.match(either.why, /^the log has 2 applications to Goldman Sachs and it/, 'neither is known to have been sent');
   assert.equal(match(gs, 'Update on your Summer Analyst, Global Markets application', 'Unfortunately…').id, 'gs2');
+});
+
+test('tracker: news only a sent application can have goes to the one that was sent', () => {
+  const acme = [{ name: 'Acme Recruiting', email: 'jobs@acme.com' }];
+  const at = (id, days, sent, more) => ({
+    id,
+    date: NOW - days * DAY,
+    updatedAt: NOW - days * DAY,
+    url: `https://careers.acme.com/jobs/${id}`,
+    company: 'Acme',
+    role: `Analyst ${id}`,
+    events: sent ? [{ at: NOW - days * DAY, kind: 'sent' }] : [],
+    ...more,
+  });
+  const put = (apps, subject, text = '') => T.match({ from: acme, subject, text, at: NOW }, apps);
+  const [sent, filled] = [at('one', 9, true), at('two', 1, false)];
+  const TEST = ['Online assessment', 'We would like to invite you to complete our online assessment within 5 days.'];
+  const NO = ['Your application', 'Unfortunately, we will not be taking your application further.'];
+  for (const mail of [TEST, NO])
+    assert.deepEqual(put([filled, sent], ...mail), {
+      id: 'one',
+      why: 'Acme named in its sender, and the only one you sent',
+    });
+  // The first word that the second went too, perhaps.
+  const thanks = put([filled, sent], 'Thank you for applying', 'We have received your application.');
+  assert.deepEqual(thanks.ambiguous.sort(), ['one', 'two']);
+  assert.match(thanks.why, /^the log has 2 applications to Acme and /);
+  // Two sent: which, nobody knows, and that is what is said.
+  const both = put([at('two', 1, true), sent], ...TEST);
+  assert.match(both.why, /^you applied to Acme 2 times and /);
+  // Sent once the email had come.
+  assert.ok(put([at('two', -2, true), at('one', 9, false), at('three', 8, false)], ...TEST).ambiguous);
+  // Two goes at one job: the later.
+  const again = { ...at('two', 1, true), role: 'Analyst one', again: 'one' };
+  assert.deepEqual(put([sent, again], ...TEST), {
+    id: 'two',
+    why: 'Acme named in its sender, and the last one you sent',
+  });
+  // The role it names still comes first.
+  assert.ok(put([filled, sent], 'Online assessment: Analyst two', TEST[1]).id !== 'one');
+});
+
+test('tracker: the day it was sent stays, whatever is filled since', () => {
+  const day = (n) => NOW - (20 - n) * DAY;
+  const app = { id: 'a', date: day(0), updatedAt: day(6), company: 'Acme', url: 'https://careers.acme.com/jobs/1' };
+  const mail = { ...app, events: [{ at: day(6.1), kind: 'received', messageId: 'm' }] };
+  const hand = { ...app, manual: { stage: 'applied', at: day(6.1) } };
+  for (const sent of [mail, hand]) {
+    assert.equal(T.sentAt(sent), day(6));
+    let now = sent;
+    for (const n of [12, 20]) now = T.mergeApps(now, { ...app, id: `f${n}`, date: day(n), updatedAt: day(n) });
+    assert.deepEqual([now.updatedAt, T.sentAt(now)], [day(20), day(6)]);
+  }
+  // The page's own word for it is the day, and nothing is made up for one never sent.
+  const page = { ...app, events: [{ at: day(3), kind: 'sent' }] };
+  assert.equal(T.sentAt(T.mergeApps(page, { ...app, id: 'b', date: day(9), updatedAt: day(9) })), day(3));
+  const never = T.mergeApps(app, { ...app, id: 'b', date: day(9), updatedAt: day(9) });
+  assert.deepEqual([T.sentAt(never), 'sentOn' in never], [0, false]);
+});
+
+test('tracker: a role that starts as a step’s heading does is still a role', () => {
+  for (const [role, key] of [
+    [
+      'Information & Digital Technology (IDT) - Shell Graduate Programme 2027',
+      'information and digital technology idt shell graduate programme 2027',
+    ],
+    ['Information Technology - 12 Month Placement Scheme', 'information technology 12 month placement scheme'],
+    ['Work Experience 2027', 'work experience 2027'],
+    ['Education Technology Paralegal', 'education technology paralegal'],
+    ['Application Support Analyst', 'application support analyst'],
+  ])
+    assert.equal(T.roleKey(role), key);
+  for (const step of [
+    'My Information',
+    'My Information - Summer Analyst',
+    'Application Form - Graduate Scheme',
+    'Work Experience',
+    'Review | Summer Analyst',
+    'Voluntary Disclosures',
+    'Step 2 of 5',
+  ])
+    assert.equal(T.roleKey(step), '', step);
+});
+
+test('tracker: the names an employer goes by', () => {
+  assert.ok(T.knownAs('JP Morgan Asset Management').includes('JPMC'));
+  assert.ok(T.knownAs('PricewaterhouseCoopers LLP').includes('PwC'));
+  assert.deepEqual(T.knownAs('Acme'), []);
+  // Sister firms hire each for itself.
+  assert.deepEqual(T.knownAs('Credit Suisse'), []);
+  assert.ok(T.knownAs('Credit Suisse', { group: true }).includes('UBS'));
 });
 
 test('tracker: who an application is with, from what was logged', () => {
