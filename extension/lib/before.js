@@ -200,12 +200,13 @@
 
   /**
    * Did the person say this page is another role than the application found there? By its address or what the job is
-   * called; found by name alone, by that name (HSBC's one address is every job's).
+   * called; found by name alone, by that name (HSBC's one address is every job's). Said of another job with its own name,
+   * the name says nothing on the page of the application itself.
    */
   const unlike = ({ app, why }, here) =>
     namesOf(here)
       .slice(why === 'name' ? -1 : 0)
-      .some((name) => (app.unlike || []).includes(name));
+      .some((name) => (app.unlike || []).includes(name) && (why === 'name' || name !== namesOf(app)[1]));
 
   /** Was this asked about the application a `hit` is, and does the answer still hold? */
   const answered = ({ app, at }, kind, now) =>

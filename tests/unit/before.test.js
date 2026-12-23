@@ -621,6 +621,23 @@ test('before: “It’s a different role” holds for its next steps, whatever t
   assert.equal(await step.ask(), null);
 });
 
+test('before: “It’s a different role” about one of the same name leaves the page of the one you sent as it was', async () => {
+  const page = { url: 'https://acme.com/careers/operations-analyst-2', company: 'Acme', role: 'Operations Analyst' };
+  const first = { ...page, url: 'https://acme.com/careers/operations-analyst' };
+  const { open } = over([was('Acme', 'Operations Analyst', first.url)]);
+  const tab = open(page);
+  assert.match((await tab.ask())[1], /looks like the same job/);
+  await tab.answer('other');
+  assert.equal(await open(page).ask(), null, 'remembered for that one');
+  assert.match((await open(first).ask())[1], /^You applied to this/);
+  // …unless its own page is what it was said of: the next intake, at the same address.
+  const own = over([was('Acme', 'Operations Analyst', first.url)]);
+  const there = own.open(first);
+  await there.ask();
+  await there.answer('other');
+  assert.equal(await own.open(first).ask(), null);
+});
+
 test('before: “Did you send it?” is not said again once you carry on', async () => {
   const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
   const { open } = over([was('Acme', 'Operations Analyst', url, { sent: false })]);
