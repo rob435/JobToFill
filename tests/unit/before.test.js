@@ -60,6 +60,29 @@ test('before: matched by name alone, it says which job it means', () => {
   assert.equal(said({ hit: hit(app('a', 20), 'maybe') }), null, 'half a match says nothing');
 });
 
+test('before: one made from an email is named by the role its words give, never by its subject', () => {
+  const at = ago(12);
+  const mail = (title, quote) =>
+    app('m', 12, {
+      ...{ url: '', added: 'email', title, role: '', filled: 0 },
+      events: [{ kind: 'received', at, subject: title, quote }],
+    });
+  const here = { url: 'https://careers.acme.com/apply?job=7', company: 'Acme', role: 'Summer Analyst 2027' };
+  const text = 'You applied for Summer Analyst 2027 at Acme on 11 December, and this looks like the same job.';
+  const mails = [
+    mail('Thank you for applying to Summer Analyst 2027 at Acme', 'Thank you for applying to Acme.'),
+    mail('Thank you for applying to Summer Analyst 2027', 'Thank you for applying to Acme.'),
+    mail('Your application', 'Thank you for your application for the Summer Analyst 2027 role.'),
+  ];
+  for (const a of mails) {
+    assert.equal(said({ hit: tracker.earlier([a], here, NOW) }).text, text, a.title);
+    assert.equal(tracker.atFirm([a], here)[0].role, 'Summer Analyst 2027', a.title);
+  }
+  // Known by its number, and the email gave no role.
+  const { text: bare } = said({ hit: hit(mail('Your application', ''), 'likely') });
+  assert.equal(bare, 'You applied to Acme on 11 December, and this looks like the same job.');
+});
+
 test('before: days as they are said', () => {
   assert.equal(JTF.util.dayWords(NOW - 3600e3, NOW), 'today');
   assert.equal(JTF.util.dayWords(ago(1), NOW), 'yesterday');

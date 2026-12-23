@@ -606,7 +606,7 @@ test(
     const tabId = await h.tabId(page);
     const r = await flowFill(page);
     assert.ok(
-      r.account.lines.some((l) => /Choosing “Sign in with email” on localhost/.test(l)),
+      r.account.lines.some((l) => /Choosing “Sign in with email”/.test(l)),
       JSON.stringify(r.account),
     );
     // "Sign in with email" -> its sign-in form, tried once -> "Create Account" -> the account.

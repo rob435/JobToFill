@@ -71,7 +71,7 @@
       const what = jobName(hit.app);
       return hit.sure === 'sure' || hit.samePage || !what
         ? `You applied to this ${when}.${status}`
-        : `You applied for ${what} ${when}, and this looks like the same job.${status}`;
+        : `You applied ${JTF.tracker.employerOf(hit.app).role ? 'for' : 'to'} ${what} ${when}, and this looks like the same job.${status}`;
     },
     page: ({ said }) => `The site says you have applied to this already: ${quoted(said.before.quote)}.`,
     closed: ({ said }) => JTF.jobpage.closedText(said.closed),

@@ -1226,7 +1226,10 @@ async function askedFirst(jobNote) {
       const said = await send({ type: 'jtf:before-answer', tabId, press: id }).catch(() => null);
       if (said && said.waiting) return;
       // (Answered in the popup or on the page meanwhile: looked at afresh, with that answer known.)
-      if (said && !said.ok) return resolve(askedFirst(jobNote));
+      if (said && !said.ok) {
+        jobNote('Looking at the application…');
+        return resolve(askedFirst(jobNote));
+      }
       drawBefore($('#before'), said && said.said ? { text: said.said } : null);
       resolve(!said || said.go);
     };

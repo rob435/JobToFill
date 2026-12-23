@@ -14,7 +14,7 @@
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
-  const { firmOf, whereOf, roleKey, fold, compact, sentAt, standing, employerOf, knownAs, rolesIn, settle } =
+  const { firmOf, whereOf, roleKey, fold, compact, sentAt, standing, employerOf, knownAs, mailedRole, settle } =
     JTF.tracker;
 
   const DAY = 86400000;
@@ -388,11 +388,7 @@
   /* ----------------------------------------------------------- one of the log */
 
   /** The role of an entry; of one made from an email, the one its words name ("Thank you for applying to Summer Analyst"). */
-  function roleSaid(a) {
-    if (a.role || a.url) return a.role || '';
-    const words = [a.title, ...(a.events || []).flatMap((e) => [e.subject, e.quote])];
-    return words.flatMap((w) => rolesIn(str(w).replace(/[“”"]/g, '')))[0] || '';
-  }
+  const roleSaid = (a) => a.role || mailedRole(a);
 
   /** A page, or an entry, as the comparing needs it. */
   const read = (a, at = placesOf(a)) => ({
