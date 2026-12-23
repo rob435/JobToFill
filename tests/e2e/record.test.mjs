@@ -64,7 +64,9 @@ const inMemory = () => h.bg(async () => Object.values(await globalThis.JTF.store
 /** Fill the step a page shows, and wait for the AI's answers and the log. */
 async function filled(page) {
   const tab = await h.tabId(page);
-  await h.fill(page);
+  // (A job sent before is asked about first: he goes again.)
+  const { ask } = await h.fill(page);
+  if (ask) await h.handler('jtf:fill', page, { before: 'before-anyway' });
   await until(
     h.bg,
     async (id) => {
@@ -120,13 +122,19 @@ async function answer(page, name) {
   await cdp.detach();
 }
 
-/** A whole application: both steps filled, `edit(page)` on the second, then the page's own Submit. */
-async function applied(file, { host, edit = null } = {}) {
+/** An application as far as its last button: both steps filled. */
+async function begun(file, host) {
   const page = await h.open(file, host);
   await filled(page);
   await page.click('#go');
   await page.waitForSelector('#motive');
   await filled(page);
+  return page;
+}
+
+/** A whole one (`page`: begun before): `edit(page)` on the second step, then the page's own Submit. */
+async function applied(file, { host, edit = null, page = null } = {}) {
+  page = page || (await begun(file, host));
   if (edit) await edit(page);
   await page.click('#go');
   await page.waitForFunction(() => /has been submitted/.test(document.body.innerText));
@@ -261,13 +269,15 @@ test(
   only,
   async () => {
     await h.setSettings({ keepSent: true });
-    const send = async (words, ready) => {
-      const page = await applied('sent/steps.html', { edit: (p) => p.fill('#motive', words) });
+    const send = async (words, ready, from) => {
+      const page = await applied('sent/steps.html', { page: from, edit: (p) => p.fill('#motive', words) });
       await until(h.bg, ready);
       await page.close();
     };
     const motive = (list) => list.find((a) => /Why would you like/.test(a.question)).value;
-    await send(HIS, async () => ((await globalThis.JTF.store.getHistory())[0].copy || {}).sentAt > 0);
+    // One application, its form open in two tabs.
+    const tabs = [await begun('sent/steps.html'), await begun('sent/steps.html')];
+    await send(HIS, async () => ((await globalThis.JTF.store.getHistory())[0].copy || {}).sentAt > 0, tabs[0]);
     /** All that has a date in the log, this much earlier. */
     const ago = (ms) =>
       h.bg(async (by) => {
@@ -285,8 +295,8 @@ test(
       }, ms);
     await ago(5 * 60e3);
     const [first] = await copies();
-    // The same sitting: one application.
-    await send(NEW, async () => Object.values(await globalThis.JTF.store.getRecords()).some((r) => r.later));
+    // The same sitting, in the other tab.
+    await send(NEW, async () => Object.values(await globalThis.JTF.store.getRecords()).some((r) => r.later), tabs[1]);
     const [one, ...rest] = await copies();
     assert.deepEqual([rest.length, (await log()).length], [0, 1]);
     assert.deepEqual([motive(one.answers), one.sentAt, one.answers], [HIS, first.sentAt, first.answers]);

@@ -299,8 +299,9 @@ test('once the application was sent its letter goes with it, and another go at t
   const page = await application(JOB);
   assert.equal(await docsFor(page), null);
   const before = ai.seen('letter');
-  const r = await quick(page);
-  assert.ok(!r.reused);
+  assert.equal((await quick(page)).ask.kind, 'sent');
+  const r = await h.handler('jtf:quick-start', page, { before: 'before-anyway' });
+  assert.ok(r.ok && !r.reused);
   await settled(page);
   assert.equal(ai.seen('letter') > before, true);
   await h.bg(() => globalThis.JTF.store.sweepQuickLetters());

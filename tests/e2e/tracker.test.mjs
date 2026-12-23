@@ -396,7 +396,8 @@ test('one you pressed Submit on is asked about in its row: “I sent it” dates
   assert.equal((await stored('acme')).pressed, undefined);
   await row('globex').locator('button:has-text("No")').click();
   await page.waitForFunction(() => /marked as not sent/.test(document.querySelector('#note').textContent));
-  assert.equal(await row('globex').locator('.pill').textContent(), 'Not sent yet');
+  // (The list is drawn again as the log changes, a moment after the note.)
+  await page.waitForSelector('#apps tr[data-id="globex"] .pill:has-text("Not sent yet")');
   assert.equal((await stored('globex')).pressed, undefined);
   await page.click('#note button');
   await page.waitForFunction((t) => document.querySelector('#apps').textContent.includes(t), asks);
