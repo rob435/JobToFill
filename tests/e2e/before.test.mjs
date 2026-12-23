@@ -365,6 +365,29 @@ test('before: the letter studio asks before it writes', async () => {
   await page.close();
 });
 
+test('before: asked in the letter studio and answered elsewhere: the popup asks its own, the studio still writes', async () => {
+  await had({ url: h.url(JOB) });
+  const page = await h.open(JOB);
+  const tab = await h.tabId(page);
+  const studio = await h.extPage(`studio/studio.html?tab=${tab}`);
+  await until(studio.call, () => document.querySelectorAll('#before button').length === 3);
+  // Back on the application, the popup's buttons begin what the popup begins.
+  const popup = await h.extPage(`popup/popup.html?tab=${tab}`);
+  await until(popup.call, () => document.querySelectorAll('#before button').length === 3);
+  assert.equal(
+    await popup.call(() => document.querySelector('[data-press="before-anyway"]').textContent),
+    'Fill it anyway',
+  );
+  await popup.call(() => document.querySelector('[data-press="before-anyway"]').click());
+  await until(async () => (await boxes(page)) >= 4);
+  await popup.close();
+  await studio.call(() => document.querySelector('[data-press="before-anyway"]').click());
+  await until(studio.call, () => document.querySelector('#before').hidden);
+  assert.notEqual(await studio.call(() => document.querySelector('#job-body').textContent), 'Nothing is written yet.');
+  await studio.close();
+  await page.close();
+});
+
 test('before: the toolbar button says “Sent” on the posting itself, by its address alone', chromium, async () => {
   const at = 'https://job-boards.greenhouse.io/acmeinc/jobs/4412345';
   await had({ url: 'https://boards.greenhouse.io/acmeinc/jobs/4412345?gh_src=x' });

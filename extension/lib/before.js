@@ -392,7 +392,9 @@
       const known = await look(tabId, 'fill', { asking: false, names });
       if (!known) return null;
       const waiting = await read(askKey(tabId));
-      if (waiting && sameJob(waiting.url, known.url)) return { ...viewOf(waiting), waiting: true };
+      // (The letter studio's own question is answered there: “Write it anyway” begins nothing from here.)
+      if (waiting && waiting.way !== 'letter' && sameJob(waiting.url, known.url))
+        return { ...viewOf(waiting), waiting: true };
       const { f, found, apps, page, held } = known;
       if (found) {
         const passed = [...((f.hit.app && f.hit.app.passed) || []), ...(await went(tabId, known.url)).passed];

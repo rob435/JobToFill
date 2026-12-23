@@ -1223,8 +1223,10 @@ async function askedFirst(jobNote) {
       const said = await send({ type: 'jtf:before-answer', tabId, press: id }).catch(() => null);
       if (said && said.waiting) return;
       drawBefore($('#before'), said && said.said ? { text: said.said } : null);
-      if (said && said.go) jobNote('Looking at the application…');
-      resolve(!said || said.go);
+      // (Answered on the application's page meanwhile, it isn't open any more: “Write it anyway” is still said here.)
+      const go = !said || said.go || (!said.ok && /^before-(anyway|other|carry)$/.test(id));
+      if (go) jobNote('Looking at the application…');
+      resolve(go);
     };
     drawBefore($('#before'), r.ask, press, { loud: true });
   });
