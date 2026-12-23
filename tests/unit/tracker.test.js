@@ -310,8 +310,18 @@ test('tracker: news only a sent application can have goes to the one that was se
     id: 'two',
     why: 'Acme named in its sender, and the last one you sent',
   });
+  // One you pressed Submit on may well have gone: a rejection isn't put on the other for want of its confirmation.
+  const pressed = { ...filled, pressed: { at: NOW - DAY, host: 'careers.acme.com' } };
+  assert.deepEqual(put([pressed, sent], ...NO).ambiguous.sort(), ['one', 'two']);
+  assert.equal(put([pressed, at('three', 8, false)], ...TEST).id, 'two');
+  assert.equal(put([sent, { ...pressed, again: 'one' }], ...TEST).id, 'two', 'the later go');
   // The role it names still comes first.
   assert.ok(put([filled, sent], 'Online assessment: Analyst two', TEST[1]).id !== 'one');
+  // Whichever of two goes at one job had its name on its page.
+  const next = { ...filled, again: 'one' };
+  assert.equal(put([next, { ...sent, role: 'My Information' }], 'Your Analyst two application', NO[1]).id, 'one');
+  const grads = { ...filled, role: 'Software Engineer - 2027 Grads' };
+  assert.equal(put([grads, sent], 'Online assessment', `For ${grads.role}. ${TEST[1]}`).id, 'two', 'its year in it');
 });
 
 test('tracker: the day it was sent stays, whatever is filled since', () => {

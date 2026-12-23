@@ -555,9 +555,9 @@ function roleText(a) {
   return el('span', role ? { textContent: role } : { className: 'muted', textContent: 'The page named no role' });
 }
 
-/** Of a second go at a job that was sent before (store.js addHistory): when the first was. */
+/** Of a second go at a job that was sent before (store.js addHistory), or a third: when the first was. */
 function secondGo(a) {
-  const first = a.again && [...state.apps, ...state.old].find((x) => x.id === a.again);
+  const first = T.goesBefore([...state.apps, ...state.old], a).pop();
   const at = first && T.sentAt(first);
   return at ? el('div', { className: 'muted small', textContent: `Again: first applied ${dateText(at)}` }) : null;
 }

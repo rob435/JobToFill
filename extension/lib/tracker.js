@@ -490,15 +490,15 @@
   }
 
   /**
-   * Are two entries never to be made one: two goes at one job (`again`: the id of the one before), or two roles, as the
-   * person said (`unlike`: the entries and pages it is another role than)?
+   * Are two entries never to be made one: two goes at one job (`again`: the id of the one before, which may have been
+   * deleted since), or two roles, as the person said (`unlike`: the entries and pages it is another role than)?
    */
   const twice = (a, b) =>
     (a.unlike || []).includes(b.id) ||
     (b.unlike || []).includes(a.id) ||
     a.again === b.id ||
     b.again === a.id ||
-    (!!a.again && a.again === b.again && !!sentAt(a) && !!sentAt(b));
+    (!!(a.again || b.again) && !!sentAt(a) && !!sentAt(b));
 
   /** The entry an id stands for: its own, or the one it was merged into (and that one, once, into another). */
   function keeper(apps, id) {
@@ -621,6 +621,17 @@
     return settle(out);
   }
 
+  /** The goes at one job before this one, the last first: a third's `again` names the second, and that one's the first. */
+  function goesBefore(apps, app) {
+    const out = [];
+    for (let a = app; a && a.again; a = out[out.length - 1]) {
+      const before = apps.find((x) => x.id === a.again);
+      if (!before || out.includes(before)) break;
+      out.push(before);
+    }
+    return out;
+  }
+
   /**
    * The log with one entry per application: { list (newest first), moved: { [id]: id kept }, copies }. Each entry is
    * asked of those before it as if it had just been filled. Two of one job (its number, its posting's address) become
@@ -644,12 +655,15 @@
       ];
     };
     const mark = (a, i) => marks(a).forEach((k) => seen.set(k, (seen.get(k) || new Set()).add(i)));
-    for (const next of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
+    for (const a of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
+      // (The one it is another go after may have been made one with another.)
+      const next = moved[a.again] ? { ...a, again: moved[a.again] } : a;
+      const before = goesBefore(out, next);
       const near = [...new Set(marks(next).flatMap((k) => [...(seen.get(k) || [])]))].sort((x, y) => x - y);
       const ties = next.kept
         ? []
         : near
-            .filter((n) => !out[n].kept && !twice(out[n], next))
+            .filter((n) => !out[n].kept && !twice(out[n], next) && !before.includes(out[n]))
             .map((n) => [n, tie(out[n], next, next.date || 0, { stored: true })]);
       const [i] = ties.find(([, t]) => t === 'job') || [];
       if (i != null) {
@@ -839,11 +853,13 @@
 
   /** Does the message name the role ("Software Engineer Intern", "2027 Summer Analyst")? */
   function namesRole(p, role) {
-    const r = fold(role)
+    const whole = fold(role);
+    const r = whole
       .replace(/\b(19|20)\d\d\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return r.length >= 4 && (has(p.subject, r) || has(p.text, r));
+    // (As written too: "Software Engineer - 2027 Grads" has its year in the middle.)
+    return r.length >= 4 && [r, whole].some((x) => has(p.subject, x) || has(p.text, x));
   }
 
   // Words of an email about an application, in its subject: worth reading even from a sender no fill names.
@@ -1145,7 +1161,9 @@
     if (best.length === 1) return { id: best[0].app.id, why: `${best[0].e.company} named in ${where}` };
     const named = forRole(p, best);
     // Between two of the role it names, or when it names none: the one that was sent, else the one that isn't an old attempt.
-    const could = named || best;
+    // (Two goes at one job are for one role, whichever of their pages named it.)
+    const goes = (s) => best.filter((o) => o === s || o.app.again === s.app.id || s.app.again === o.app.id);
+    const could = named ? [...new Set(named.flatMap(goes))] : best;
     const live = could.filter((s) => !s.app.old);
     const one = could.length === 1 ? could[0] : theSent(message, could, at + slack);
     const hit = one || (live.length === 1 ? live[0] : null);
@@ -1173,7 +1191,9 @@
    * (`again`), it is for the last. → that one of `could`, with `which` it is in words, or null.
    */
   function theSent(message, could, by) {
-    const sent = could.filter((s) => sentAt(s.app) && sentAt(s.app) <= by);
+    // (One you pressed Submit on may well have gone, its page's word for it missed.)
+    const went = ({ app }) => sentAt(app) || (app.pressed && app.pressed.at) || 0;
+    const sent = could.filter((s) => went(s) && went(s) <= by);
     const first = (id) => {
       for (let k = 0; k < could.length; k++) id = (could.find((s) => s.app.id === id) || { app: {} }).app.again || id;
       return id;
@@ -1181,8 +1201,9 @@
     if (!sent.length || new Set(sent.map((s) => first(s.app.id))).size > 1) return null;
     const kind = message.kind || (message.from ? classify(message).kind : '');
     if (sent.length < could.length && !SENT_ONLY.includes(kind)) return null;
-    const last = sent.reduce((x, y) => (sentAt(y.app) > sentAt(x.app) ? y : x));
-    return { ...last, which: sent.length > 1 ? 'the last one you sent' : 'the only one you sent' };
+    const last = sent.reduce((x, y) => (went(y) > went(x) ? y : x));
+    const did = sentAt(last.app) ? 'sent' : 'pressed Submit on';
+    return { ...last, which: `the ${sent.length > 1 ? 'last' : 'only'} one you ${did}` };
   }
 
   /* ----------------------------------------------------------------- stages */
@@ -1751,6 +1772,7 @@
     findApplication,
     standing,
     mergeApps,
+    goesBefore,
     mergeDuplicates,
     keeper,
     restore,

@@ -560,6 +560,35 @@ test('before: Submit pressed with no word that it went, and an application delet
   await page.close();
 });
 
+test(
+  'before: filled, or its Submit pressed, in another tab: asked about by the job’s number too',
+  chromium,
+  async () => {
+    const url = 'https://job-boards.greenhouse.io/acmeinc/jobs/4412388';
+    await h.context.route('https://job-boards.greenhouse.io/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: fixture('sent/apply.html') }),
+    );
+    const pressed = { at: Date.now() - 5 * DAY, host: 'job-boards.greenhouse.io' };
+    for (const [kind, more] of [
+      ['filled', {}],
+      ['pressed', { pressed }],
+    ]) {
+      await had({ url, sent: false, days: 5, jobId: '4412388', ats: 'greenhouse', atsCompany: 'acmeinc', ...more });
+      const page = await h.context.newPage();
+      await page.goto(url);
+      // (The new tab knows the application by its number by now, and watches for the word that it went.)
+      await until(h.bg, async () =>
+        Object.entries(await globalThis.JTF.api.storage.session.get(null)).some(
+          ([k, v]) => k.startsWith('sent:') && v.apps.some((a) => a.id === 'had0'),
+        ),
+      );
+      assert.deepEqual((await ask(page, 'jtf:fill'))[0], kind);
+      await page.close();
+    }
+    await h.context.unroute('https://job-boards.greenhouse.io/**');
+  },
+);
+
 test('before: one deleted from the log is known by its number, and “I sent it” puts it back', chromium, async () => {
   const at = 'https://job-boards.greenhouse.io/acmeinc/jobs/4412399';
   await h.context.route('https://job-boards.greenhouse.io/**', (route) =>

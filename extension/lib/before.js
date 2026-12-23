@@ -404,6 +404,9 @@
       if (!known || !known.found) return null;
       const { found, url } = known;
       if (!found.stop) {
+        // (Filled now, it is a second go at the one that ended: the emails to come are for that one.)
+        const { app, sure } = known.f.hit || {};
+        if (found.kind === 'past' && sure !== 'maybe') await note(tabId, url, { anew: app.id });
         // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
         if (way === 'night') return { line: found.text };
         if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
@@ -536,7 +539,9 @@
         const hit = earlier(list, page, now, {});
         if (hit && hit.sure === 'sure' && /^(sent|rejected|withdrawn)$/.test(hit.state)) return list;
         const own = hit && hit.sure !== 'maybe' && /^(filled|pressed)$/.test(hit.state) ? hit.app : null;
-        if (own) return list.map((a) => (a.id === own.id ? JTF.tracker.advance(a, event) : a));
+        // (On the day its Submit was pressed, or it was last filled, where the site gives none.)
+        const at = words.at || (own && ((own.pressed || {}).at || own.updatedAt || own.date));
+        if (own) return list.map((a) => (a.id === own.id ? JTF.tracker.advance(a, { ...event, at }) : a));
         const entry = {
           ...page,
           id: JTF.util.uid(),

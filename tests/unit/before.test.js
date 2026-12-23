@@ -4,7 +4,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { load } = require('./helpers.js');
+const { load, installChrome } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
@@ -350,4 +350,61 @@ test('before: a tab that knows an application by the number in its address has n
   const { open } = await gate('', holds);
   assert.deepEqual(await open(9, { presses: true }), []);
   assert.deepEqual(await open(0), ['pressed']);
+});
+
+const LEVER = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11/apply';
+
+/** The gate over a log of `apps`, in a tab on LEVER's form, which says of itself what `said` gives. */
+async function onLever(apps, said = null) {
+  installChrome();
+  await JTF.store.updateHistory(() => apps);
+  const mem = {};
+  const none = { addListener() {} };
+  const tab = (id) => ({ id, url: LEVER });
+  return before.create({
+    api: {
+      tabs: { get: async (id) => tab(id), query: async () => [], onUpdated: none, onRemoved: none },
+      storage: { onChanged: none },
+    },
+    store: JTF.store,
+    area: () => ({
+      get: async (k) => ({ [k]: mem[k] }),
+      set: async (o) => void Object.assign(mem, o),
+      remove: async (k) => void delete mem[k],
+    }),
+    mine: async () => [],
+    here: async () => ({ url: LEVER }),
+    pageSays: async () => said,
+    showToast: async () => {},
+  });
+}
+const DAYS_AGO = (n) => ({ url: LEVER, date: Date.now() - n * DAY, updatedAt: Date.now() - n * DAY });
+
+test('before: going again where they turned you down is a second go at that job', async () => {
+  const no = { kind: 'rejected', at: Date.now() - 5 * DAY, messageId: 'no' };
+  const gate = await onLever([app('a', 0, { ...DAYS_AGO(30), events: [no] })]);
+  assert.match((await gate.ask(1, 'fill')).line, /^They turned you down for this before/);
+  // (A test they send for it is this one's then: tracker.match goes by it.)
+  const { anew } = await gate.went(1, LEVER);
+  const second = await JTF.store.addHistory({ url: LEVER, filled: 12, role: '', company: '' }, { anew });
+  assert.deepEqual([second.again, second.role], ['a', 'Operations Analyst']);
+});
+
+test('before: “Add it to Applications” gives one filled three weeks ago that day, not today', async () => {
+  const quote = 'You have already applied for this job.';
+  const at = Date.now() - 20 * DAY;
+  for (const [more, says, day] of [
+    [{}, 0, 21],
+    [{ pressed: { at, host: 'jobs.lever.co' } }, 0, 20],
+    [{ pressed: { at, host: 'jobs.lever.co' } }, Date.now() - 19 * DAY, 19],
+  ]) {
+    const gate = await onLever([app('a', 0, { ...DAYS_AGO(21), events: [], ...more })], {
+      before: { quote, at: says },
+    });
+    assert.equal((await gate.ask(1, 'fill')).ask.kind, 'page');
+    await gate.answer(1, 'before-record');
+    const [a, ...rest] = await JTF.store.getHistory();
+    assert.deepEqual([rest.length, a.stage], [0, 'applied']);
+    assert.equal(Math.round((Date.now() - tracker.sentAt(a)) / DAY), day);
+  }
 });

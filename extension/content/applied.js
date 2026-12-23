@@ -94,15 +94,25 @@
     (el && el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) ||
     '';
 
+  /** Is a button a search's own, among its filters (and not on a page that is called one, form and all)? */
+  function inFilters(button) {
+    const box = button.closest('[role="search"], [class*="filter" i], [id*="filter" i], [class*="facet" i]');
+    return !!box && !box.querySelector('input[type="file"], input[type="email"]');
+  }
+
+  /** Is it an account's own form, a sign-up's "Submit" or a new password's: one with a password, no file and no text? */
+  const ofAccount = (form) =>
+    !!form.querySelector('input[type="password"]') && !form.querySelector('input[type="file"], textarea');
+
   /**
    * Does a press send no application at all: the browser stops at a required box left empty, or it is the "Submit" of a
-   * newsletter beside a posting, or of a sign-in?
+   * newsletter beside a posting, or of a sign-in or a sign-up?
    */
   function heldBack(button) {
     const form = button.form || button.closest('form');
     if (!form) return false;
     const who = 'input[type="email"], input[type="password"], input[name*="email" i]';
-    if (A.boxes(form) <= 2 && form.querySelector(who)) return true;
+    if (ofAccount(form) || (A.boxes(form) <= 2 && form.querySelector(who))) return true;
     const checks = /^(submit|image)$/i.test(button.type || '') && !form.noValidate && !button.formNoValidate;
     return checks && form.matches(':invalid');
   }
@@ -122,8 +132,8 @@
       if (!button) return;
       const text = String(wording(button)).replace(/\s+/g, ' ').trim();
       if (!A.sends(text)) return;
-      // "Apply" on a posting opens the form; under a form, it sends it.
-      if (/^apply(?: now)?$/i.test(text) && A.boxes(document) < 3) return;
+      // "Apply" on a posting opens the form; under a form, it sends it; under a job search's filters, it finds others.
+      if (/^apply(?: now)?$/i.test(text) && (A.boxes(document) < 3 || inFilters(button))) return;
       press(text, heldBack(button));
     },
     true,
@@ -138,7 +148,7 @@
       const by = e.submitter ? String(wording(e.submitter)).replace(/\s+/g, ' ').trim() : '';
       // A step's, or a job alert's; or the click above has it already.
       if (by && (A.carriesOn(by) || A.sendsElse(by) || A.sends(by))) return;
-      if (!form.querySelectorAll || A.boxes(form) < 3) return;
+      if (!form.querySelectorAll || A.boxes(form) < 3 || ofAccount(form)) return;
       press(by);
     },
     true,
