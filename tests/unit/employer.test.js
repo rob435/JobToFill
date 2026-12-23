@@ -112,6 +112,31 @@ test('sent here before: a second go at this job is one, this very application is
   );
 });
 
+test('sent here before: a firm of a like name is said to be another; one only pressed, that nobody saw it go', () => {
+  const log = [
+    entry('Citadel Securities', 'Trader', 9),
+    entry('Citadel', 'Risk Analyst', 20),
+    entry('Fabrikam', 'Trader', 3),
+    entry('Citadel Securities', 'Quant', 5, { stage: 'filled', reached: 'filled', manual: undefined }),
+  ];
+  const at_ = (list, role = 'Software Engineer') => past(list, at('Citadel', role), NOW);
+  assert.deepEqual(
+    at_(log).map((a) => [a.role, a.firm]),
+    [
+      ['Risk Analyst', undefined],
+      ['Trader', 'Citadel Securities'],
+    ],
+  );
+  const click = { stage: 'filled', reached: 'filled', manual: undefined };
+  const pressed = entry('Citadel', 'Operations Analyst', 6, { ...click, pressed: { at: NOW - 6 * DAY, host: 'x' } });
+  assert.deepEqual(
+    at_([pressed]).map((a) => [a.state, a.same]),
+    [['pressed', false]],
+  );
+  // (Filled again, it is still to be sent.)
+  assert.deepEqual(at_([pressed], 'Operations Analyst'), []);
+});
+
 test('two profiles of one person share what was sent; another person’s doesn’t', () => {
   const ada = { personal: { firstName: 'Ada', lastName: 'Lovelace' }, contact: { email: 'ada@example.com' } };
   const profiles = {
@@ -160,11 +185,16 @@ test('heard of it from Trackr: by the link, as far back as the tab came straight
 test('the employer of a tab: the job known for it, its address, else a page that names it for certain', async () => {
   installChrome();
   let log = [];
+  let gone = [];
   let page = null;
   let reads = 0;
   let job = null;
-  const { about } = create({
-    store: { getHistory: async () => log, loadAll: async () => ({ profiles: { p1: profile } }) },
+  const { about, toTell } = create({
+    store: {
+      getHistory: async () => log,
+      getPast: async () => gone,
+      loadAll: async () => ({ profiles: { p1: profile } }),
+    },
     readTrail: async () => [],
     readPage: async () => (reads++, page),
     jobOf: async () => job,
@@ -206,4 +236,19 @@ test('the employer of a tab: the job known for it, its address, else a page that
   assert.deepEqual(roles((await about(tab('https://forms.example.org/1'), profile)).appliedHere), [
     'Operations Analyst',
   ]);
+  assert.deepEqual(await toTell(tab('https://forms.example.org/1'), profile), { appliedBefore: true });
+  // What stays of one a full log let go counts.
+  [log, gone] = [[], log];
+  assert.deepEqual(roles((await about(tab('https://forms.example.org/2'), profile)).appliedHere), [
+    'Operations Analyst',
+  ]);
+  // The AI is told of none that may not be one, a firm of a like name's or whose button was only pressed; nor, of the
+  // second, that there was none.
+  const click = { stage: 'filled', reached: 'filled', manual: undefined, pressed: { at: Date.now() - DAY, host: 'x' } };
+  [log, gone] = [[entry('Acme Securities', 'Trader', 9), entry('Acme', 'Risk Analyst', 20, click)], []];
+  const doubts = tab('https://forms.example.org/3');
+  assert.deepEqual(roles((await about(doubts, profile)).appliedHere), ['Risk Analyst', 'Trader']);
+  assert.deepEqual(await toTell(doubts, profile), { appliedBefore: null });
+  log = log.slice(0, 1);
+  assert.equal(await toTell(tab('https://forms.example.org/4'), profile), null);
 });

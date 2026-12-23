@@ -70,16 +70,20 @@
 
   /**
    * The applications sent to the employer `here` is about (an entry as logApplication() makes one), newest first:
-   * [{ role, at, state, reached, same, own }]. `same`: for this very job (null: can't tell). A second go at a job sent
-   * before counts, as it is an application before this one; what this one sent within the hour doesn't, nor (`followUp`)
-   * the application a recruiter's questionnaire is about. `own`: this may be that very one. Nothing only filled counts
-   * (tracker.atFirm), nor an entry that names no employer (two forms on google.com are two firms').
+   * [{ role, at, state, reached, same, own, firm }]. `same`: for this very job (null: can't tell). A second go at a job
+   * sent before counts, as it is an application before this one; what this one sent within the hour doesn't, nor
+   * (`followUp`) the application a recruiter's questionnaire is about. `own`: this may be that very one. Nothing only
+   * filled counts (tracker.atFirm), nor an entry that names no employer (two forms on google.com are two firms'). One
+   * whose Submit was pressed and nobody knows whether it went is there as 'pressed', but for this job's own. `firm`: the
+   * name of another firm that begins alike ("Citadel Securities" on Citadel's form), which may be of the same group.
    */
   function past(apps, here, now = Date.now(), { followUp = false } = {}) {
     const { tracker } = JTF;
-    const named = (a) => !!(a.company || a.atsCompany || tracker.employerOf({ title: a.title }).company);
-    const list = tracker
-      .atFirm((apps || []).filter(named), here)
+    const named = (apps || []).filter(
+      (a) => !!(a.company || a.atsCompany || tracker.employerOf({ title: a.title }).company),
+    );
+    const found = tracker.atFirm(named, here, { pressed: true });
+    const list = found
       .map(({ app, at, role, state, reached }) => {
         const same = sameJob(app, here, now);
         const recent = now - Math.max(app.updatedAt || app.date || 0, at) < SITTING;
@@ -90,11 +94,16 @@
           reached,
           same,
           ...(recent && same == null ? { own: true } : {}),
-          mine: same === true && (recent || followUp),
+          // (Filled again, one whose button was only pressed is still to be sent: store.addHistory.)
+          mine: same === true && (recent || followUp || state === 'pressed'),
         };
       })
       .filter((a) => !a.mine)
       .map(({ mine, ...a }) => a);
+    const [start, theirs] = [firstWord(here.company), new Set(found.map((f) => f.app))];
+    for (const a of named.filter((app) => start && firstWord(app.company) === start && !theirs.has(app)))
+      for (const { at, role, state, reached } of tracker.atFirm([a], { company: a.company, profileId: here.profileId }))
+        list.push({ role: roleOf(role), at, state, reached, same: false, firm: a.company });
     // (A follow-up that doesn't say which it is about: the last of them may be it.)
     if (followUp && list.length && list[0].same !== false) list[0] = { ...list[0], own: true };
     return list;
@@ -175,16 +184,19 @@
 
     async function workOut(tab, profile, known) {
       const { jobpage, tracker } = JTF;
-      const [log, { profiles }, trail, job] = await Promise.all([
+      const [log, gone, { profiles }, trail, job] = await Promise.all([
         store.getHistory(),
+        store.getPast(),
         store.loadAll(),
         readTrail(tab.id).catch(() => []),
         known === undefined ? jobOf(tab.id, tab.url, profile.id).catch(() => null) : known,
       ]);
-      const apps = yours(log, profile, profiles);
+      // (With what stays of those a log over its limit let go.)
+      const kept = new Set(log.map((a) => a.id));
+      const apps = yours([...log, ...gone.filter((a) => !kept.has(a.id))], profile, profiles);
       const from = heardFrom(tab.url, trail);
       const out = from ? { heardFrom: from } : {};
-      const sent = apps.filter((a) => tracker.sentAt(a));
+      const sent = apps.filter((a) => tracker.sentAt(a) || a.pressed);
       const k = job || {};
       let ats = jobpage.ats(tab.url);
       let page = null;
@@ -220,10 +232,14 @@
       return out;
     }
 
-    /** What the AI's facts say of this very application: that there was one before, never which or when; or null. */
+    /**
+     * What the AI's facts say of this very application: that there was one before, never which or when; null in it where
+     * nobody knows if it went (its Submit was only pressed: then the profile's No is no fact); or null.
+     */
     async function toTell(tab, profile) {
       const { appliedHere = [] } = await about(tab, profile);
-      return appliedHere.some((a) => !a.own) ? { appliedBefore: true } : null;
+      const here = appliedHere.filter((a) => !a.own && !a.firm);
+      return here.length ? { appliedBefore: here.some((a) => a.state !== 'pressed') || null } : null;
     }
 
     return { about, toTell };

@@ -4131,6 +4131,8 @@ const LEFT_WHY = {
   dates: 'which of their dates suit you: yours to choose',
   people: 'whether you know someone there, or your family does: yours to say',
   before: 'your log has an application of yours there, but not what this asks: yours to say',
+  alike: 'you applied to a firm of a like name, which may be one of theirs: yours to say',
+  pressed: 'you pressed Submit there before, but JobToFill didn’t see it go through: yours to say',
   defence: 'whether you would work on defence projects: yours to say',
   commute: 'whether you could travel there each day: yours to say',
   start: 'you have no notice to give, but your start date is a while away: say what the form should know',

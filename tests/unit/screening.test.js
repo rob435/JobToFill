@@ -1043,6 +1043,33 @@ test('applied here before: a list with more than one Yes, by when it was', () =>
   assert.equal(at([], MW), 'No');
 });
 
+test('applied here before: a firm of a like name, and one whose button was only pressed', () => {
+  const sister = { ...ANALYST, firm: 'Acme Securities' };
+  const pressed = { ...ANALYST, state: 'pressed' };
+  const why = (question, app) =>
+    fields.leftWhy('compliance.previouslyApplied', says('No'), {
+      question: util.normalize(question),
+      asked: question,
+      kind: 'radio',
+      today: DEC,
+      employer: { name: 'Acme', names: ['Acme'] },
+      appliedHere: [app],
+    });
+  const [plain, group] = [
+    'Have you applied to Acme before?',
+    'Have you applied to Acme or any of its affiliates before?',
+  ];
+  // It is another firm, unless the question names it. Whether it is an affiliate is for you to say.
+  assert.equal(onAcme(says('No'), plain, { log: [sister] }), 'No');
+  assert.equal(onAcme(says('No'), 'Have you applied to Acme or Acme Securities before?', { log: [sister] }), 'Yes');
+  assert.equal(onAcme(says('No'), group, { log: [sister] }), null);
+  assert.equal(why(group, sister), 'alike');
+  // Nobody saw it go: neither a Yes nor a No.
+  assert.equal(onAcme(says('No'), plain, { log: [pressed] }), null);
+  assert.equal(why(plain, pressed), 'pressed');
+  assert.equal(onAcme(says('No'), plain, { log: [pressed, LAST_YEAR] }), 'Yes');
+});
+
 test('applied here before: which and when, in a box of its own', () => {
   const both = [ANALYST, LAST_YEAR];
   const box = (q, log, more) => onAcme(says('No'), q, { log, kind: 'textarea', ...more });

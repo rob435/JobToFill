@@ -1609,7 +1609,7 @@
     if (type === 'job.locations') return 'nomatch';
     if (type === 'job.noticePeriod') return 'start';
     if (type === 'job.fullTimeStart') return 'after';
-    if (type === 'compliance.previouslyApplied') return 'before';
+    if (type === 'compliance.previouslyApplied') return P.appliedDoubt(ctx || {});
     if (type.startsWith('compliance.')) return 'people';
     if (type === 'job.clearanceEligible') return 'defence';
     if (type === 'location.commute') return 'commute';

@@ -300,7 +300,7 @@
    * signature, the profile's declarations, the date of birth. The adjustments answer goes only when health questions
    * can (allowed, or with answer `guidance`, as withheld() lets them through): never beside a question about something
    * else. `here`: what the log knows (lib/employer.js toTell()): `appliedBefore`, that an application was sent to this
-   * employer before, never which or when.
+   * employer before, never which or when; null where nobody can tell, which says nothing.
    */
   function applicationFacts(profile, allow, guidance, here = {}) {
     const may = allowed(allow);
@@ -334,7 +334,8 @@
       j.clearanceEligible && `Could obtain security clearance: ${j.clearanceEligible}`,
       (may.health || guided) && j.adjustments && `Needs adjustments in the recruitment process: ${j.adjustments}`,
       c.previouslyEmployed && `Has worked for this employer before: ${c.previouslyEmployed}`,
-      (here.appliedBefore || c.previouslyApplied) &&
+      here.appliedBefore !== null &&
+        (here.appliedBefore || c.previouslyApplied) &&
         `Has applied to this employer before: ${here.appliedBefore ? 'Yes' : c.previouslyApplied}`,
       // Who they are, and where, is theirs to say: only that there are none goes before the legal kind is switched on.
       c.relatives &&

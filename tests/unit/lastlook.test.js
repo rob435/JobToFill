@@ -479,6 +479,10 @@ test('a “No” to having applied before, where the log has an application ther
   // "I have not previously applied to IMC" is too.
   const never = row('I have not previously applied to IMC', 'Yes', { ...APPLIED, by: 'page', could: 'No' });
   assert.equal(look([never], sentHere())[0].fix.label, 'Change it to No');
+  // Another firm the question names is called what it is.
+  const both = { ...no, question: 'Have you previously applied to IMC or IMC Financial Markets?' };
+  const [other] = look([both], sentHere({ firm: 'IMC Financial Markets' }));
+  assert.equal(other.should, 'You applied to IMC Financial Markets on 13 December (Graduate Software Engineer).');
   // On a step left behind there is nothing to press.
   const [behind] = look([], sentHere(), { earlier: [step(2, [no])] });
   assert.equal(behind.where.step, 'step 2');
@@ -498,9 +502,11 @@ test('having applied before: no word where the log doesn’t say so for certain'
   none([no('Have you applied for this role before?')], sentHere());
   none([no('Have you applied to Optiver before?')], sentHere());
   none([no(BEFORE)], sentHere({ same: null, own: true }));
-  // Nor one the log can't tell of: turned down, or for another role.
+  // Nor one the log can't tell of: turned down, for another role, a like name's, or only pressed.
   none([no('Have you previously applied to IMC and been unsuccessful?')], sentHere());
   none([no('Have you applied to the IMC Trading Intern position before?')], sentHere());
+  none([no(BEFORE)], sentHere({ firm: 'IMC Financial Markets' }));
+  none([no(BEFORE)], sentHere({ state: 'pressed', reached: 'filled' }));
   // Your own custom answer is yours.
   none([{ ...no(BEFORE), type: 'custom', by: 'rules' }], sentHere());
   // A box for the details isn't the question, and an answer kept from the background isn't read.

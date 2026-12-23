@@ -95,6 +95,19 @@ test('applied there before: Yes from the log, with the role and when; without on
   await page.close();
 });
 
+test('one whose Submit was pressed and nobody saw go: left for you, with why', async () => {
+  const pressed = { at, host: analyst.host };
+  await log({ ...analyst, stage: 'filled', reached: 'filled', manual: undefined, pressed });
+  const page = await h.open(`${FORM}?pressed`);
+  await h.fill(page);
+  const now = await holds(page);
+  assert.deepEqual([now.applied, now.which], ['', '']);
+  const sheet = await h.handler('jtf:sheet', page, { asked: true });
+  const row = sheet.rows.find((r) => /previously applied/.test(r.question));
+  assert.match(row.whyWords, /^you pressed Submit there before, but JobToFill didn’t see it go through/);
+  await page.close();
+});
+
 test('worked there before: the employer the page names, against the profile’s work', async () => {
   await log();
   const before = (await h.profile()).experience;

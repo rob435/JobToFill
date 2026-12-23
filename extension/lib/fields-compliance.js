@@ -384,6 +384,10 @@
     return /^(i|we)\b|\b(confirm|declare|certify)\b/.test(q) ? -1 : 0;
   }
 
+  // "Or any of its affiliates": a firm of a like name may be one of them.
+  const GROUP =
+    /\b(affiliat\w*|subsidiar\w*|(group|sister|portfolio|related) (compan(y|ies)|firms?|entit(y|ies))|(its|our|their) (entities|group|brands))\b/;
+
   /**
    * What the application log says to a question about applying here before (ctx.appliedHere: the applications sent to
    * this employer, newest first, lib/employer.js): { said: 'yes', apps } with those the question means, 'unsure' where
@@ -396,7 +400,7 @@
     const q = `${ctx.part === 'details' && ctx.about ? `${ctx.about} ` : ''}${ctx.question || ''}`;
     const here = list.length ? aboutHere(q, ctx) : false;
     if (here === false) return { said: '' };
-    const names = (ctx.employer && ctx.employer.names) || [];
+    const names = [...((ctx.employer && ctx.employer.names) || []), ...list.map((a) => a.firm).filter(Boolean)];
     const { text, more } = asking(
       sentence(ctx, APPLYING.test(q) ? APPLYING : /\binterview/),
       ctx,
@@ -419,14 +423,15 @@
     };
     // (An interview, or a No, comes after its application: one of last year's may have had it this year.)
     const inTime = (a) => (!when ? true : when(a.at) || (interviewed || down ? null : when(a.at)));
+    const firm = (a) => (!a.firm ? here : employerNamed(a.firm, q) ? true : GROUP.test(q) ? null : false);
     const titled = (a) => {
       const title = new Set(wordsOf(U.normalize(a.role || '')));
       return besides.every((w) => title.has(w)) || null;
     };
     const is = (a) =>
       all3([
-        here,
-        a.own ? null : true,
+        firm(a),
+        a.own || a.state === 'pressed' ? null : true,
         inTime(a),
         role(a),
         titled(a),
@@ -436,8 +441,15 @@
     const said = list.map(is);
     const apps = list.filter((a, i) => said[i] === true);
     if (apps.length) return { said: 'yes', apps, interviewed };
-    return { said: said.includes(null) ? 'unsure' : '' };
+    const doubt = list.find((a, i) => said[i] === null);
+    return { said: doubt ? 'unsure' : '', doubt };
   }
+
+  /** Why the log can't settle it, for LEFT_WHY: what it has is a firm's of a like name, or was never seen to go. */
+  const appliedDoubt = (ctx) => {
+    const { doubt } = fromLog(ctx);
+    return doubt?.firm ? 'alike' : doubt?.state === 'pressed' ? 'pressed' : 'before';
+  };
 
   /** Has the log something here that nothing answers with: maybe what is asked, or without what a box wants to know? */
   const appliedUnsure = (ctx) =>
@@ -801,6 +813,7 @@
     SANCTIONS_FOLLOW_UP,
     TWO_SANCTIONED_PLACES,
     appliedByLog,
+    appliedDoubt,
     appliedUnsure,
     sanctionsApplies,
   });

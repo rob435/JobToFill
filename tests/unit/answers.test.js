@@ -1384,6 +1384,7 @@ test('application facts: applied here before says Yes where the log does, never 
     assert.equal(A.applicationFacts(p, undefined, '', here), A.applicationFacts(p));
   const told = A.applicationFacts(p, undefined, '', { appliedBefore: true });
   assert.equal(told, A.applicationFacts(p).replace('employer before: No', 'employer before: Yes'));
+  assert.equal(line(A.applicationFacts(p, undefined, '', { appliedBefore: null })), undefined);
   p.compliance.previouslyApplied = '';
   assert.equal(line(A.applicationFacts(p)), undefined);
   assert.equal(

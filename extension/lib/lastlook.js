@@ -968,7 +968,7 @@
         const role = JTF.employer.roleOf(before.app.role);
         add('before', 'first', at, {
           saw: `${yes ? 'Previously applied' : quote(called(row))} says ${quote(flat(row.value))}.`,
-          should: `You applied to ${with_.employer.name} on ${dayOf(before.app.at, with_.today)}${role ? ` (${role})` : ''}.`,
+          should: `You applied to ${before.app.firm || with_.employer.name} on ${dayOf(before.app.at, with_.today)}${role ? ` (${role})` : ''}.`,
           fix: step ? '' : row.could || (list ? '' : yes ? 'Yes' : 'No'),
           by: BY[row.by],
         });
