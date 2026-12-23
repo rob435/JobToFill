@@ -843,7 +843,14 @@ async function lookForAi() {
   const settings = await store.getSettings().catch(() => null);
   aiReady = !!settings && !ai.problem(await store.aiConfig().catch(() => null));
 }
-api.storage.onChanged.addListener(async (_, area) => {
+api.storage.onChanged.addListener(async (changes, area) => {
+  // The question of lib/before.js, answered on the page: it is no question here either.
+  for (const tab of new Set([now, ...tabs.values()])) {
+    const asked = changes[`before:${tab.id}`];
+    if (!asked || asked.newValue || !tab.before || !tab.before.stop) continue;
+    tab.before = null;
+    if (tab === now) drawHead();
+  }
   if (area !== 'local') return;
   await lookForAi();
   if (now.view && now.view.rows) draw();

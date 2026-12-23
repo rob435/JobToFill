@@ -93,7 +93,7 @@
     limit: ({ limit, spent }, now) => {
       const [last, ...more] = spent;
       const role = last.role ? ` for ${last.role}` : '';
-      const others = more.length ? `, and ${more.length} more before it` : '';
+      const others = more.length ? `, and for ${more.length} more role${more.length === 1 ? '' : 's'} before that` : '';
       const says = limit.company ? whose(limit) : 'The advert';
       return `${says} says: ${quoted(limit.quote)}. You applied there${role} ${dayWords(last.at, now)}${others}.`;
     },
@@ -115,6 +115,7 @@
           : `You applied to an earlier intake of this ${dayWords(hit.at, now)}.`,
   };
 
+  // (The first begins nothing and costs nothing: the keyboard is put on it.)
   const BUTTONS = {
     sent: ['see', 'anyway', 'other'],
     page: ['record', 'anyway'],
@@ -123,7 +124,7 @@
     filled: ['sent', 'carry'],
     limit: ['see', 'anyway'],
     wait: ['see', 'anyway'],
-    unfit: ['carry', 'profile'],
+    unfit: ['profile', 'carry'],
   };
 
   /* ------------------------------------------------------------- rules */
@@ -456,6 +457,9 @@
       const of = { id: about ? about.id : '', copy: !!(about && about.copy) };
       const q = { ...found, ...of, way, press, page: kept(page, f.hit), at: Date.now() };
       if (found.kind === 'page') q.said = f.said.before;
+      // (“Fix my profile” opens at what the advert asks about.)
+      if (found.kind === 'unfit')
+        q.section = { sponsorship: 'work', nationality: 'personal' }[f.fit[0].kind] || 'education';
       await area().set({ [askKey(tabId)]: q });
       return q;
     }
@@ -509,7 +513,9 @@
       const known = await look(tabId, 'fill', { asking: false, names, waiting });
       if (!known) return null;
       const { f, found, apps, page, held } = known;
-      if (waiting && (await stillOn(tabId, waiting, page))) return { ...viewOf(waiting), waiting: true };
+      // (The letter studio's own question is answered there: “Write it anyway” begins nothing from here.)
+      if (waiting && waiting.way !== 'letter' && (await stillOn(tabId, waiting, page)))
+        return { ...viewOf(waiting), waiting: true };
       let fact = null;
       if (found) {
         const { kind, stop, text } = found;
@@ -586,7 +592,7 @@
         return { ok: true, go: false, waiting: true };
       }
       if (what === 'profile') {
-        await api.runtime.openOptionsPage();
+        await api.tabs.create({ url: api.runtime.getURL(`options/options.html#${q.section || 'education'}`) });
         return { ok: true, go: false, waiting: true };
       }
       await area().remove(askKey(tabId));

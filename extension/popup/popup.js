@@ -224,9 +224,10 @@ function renderSetupPrompt(profile) {
 const showBefore = (view, loud = false) => drawBefore($('#before'), view, pressBefore, { loud });
 
 const readBefore = async () => {
-  if (offPage || !tab) return;
+  if (offPage || !tab) return null;
   const r = await send({ type: 'jtf:before' }).catch(() => null);
   if ($('#before').hidden) showBefore(r && r.view);
+  return r && r.view;
 };
 
 /** The one thing of all your applications that can't wait (a test due tonight), under what is said of this page. */
@@ -924,10 +925,13 @@ async function renderWatchNews() {
   $('#watch-news').hidden = false;
 }
 
-/** Applications from before JobToFill could tell whether one was sent: only you know, and Applications asks. */
-async function renderEarlier() {
+/**
+ * Applications from before JobToFill could tell whether one was sent: only you know, and Applications asks. Not under
+ * the same question of this page's own (`view`: “You filled this in on 20 December. Did you send it?”): one at a time.
+ */
+async function renderEarlier(view) {
   const { count, since } = (await send({ type: 'jtf:earlier' }).catch(() => null)) || {};
-  if (!count) return;
+  if (!count || /^(filled|pressed)$/.test(((await view) || {}).kind)) return;
   const day = new Date(since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   $('#earlier-text').textContent = `Did you send ${count === 1 ? 'this application' : `these ${count} applications`}?`;
   $('#earlier-why').textContent =
@@ -1357,8 +1361,9 @@ async function init() {
     renderRun(latest && latest.run);
   }
 
-  readBefore();
+  const view = readBefore();
   readPressing();
+  renderEarlier(view);
   const pageState = !offPage
     ? send({ type: 'jtf:step-state', action: 'stepState' }).catch(() => null)
     : Promise.resolve(null);
@@ -1369,7 +1374,6 @@ async function init() {
     renderAccess(),
     renderQuick(),
     renderWatchNews(),
-    renderEarlier(),
     readTonight(),
   ]);
   applyPageState(st);

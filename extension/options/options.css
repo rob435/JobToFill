@@ -625,6 +625,10 @@ td > a {
 td > input:not([type='radio'], [type='checkbox']) {
   min-width: 7em;
 }
+/* A login's username is an email: beside its employer's box it was cut at “ada@example.c”. */
+td > input.username {
+  min-width: 13em;
+}
 /* A table wider than the window scrolls sideways, with a shadow at the edge that has more. */
 .table-wrap {
   overflow-x: auto;

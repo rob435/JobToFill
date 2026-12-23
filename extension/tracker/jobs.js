@@ -363,7 +363,7 @@ function appliedWords({ sent, at, stage, ended, tried, likely }) {
     ];
   if (tried) return ['Tried ' + pastDate(at) + ', not sent', 'unsent'];
   if (stage === 'rejected') return ['Turned down' + (ended ? ' ' + pastDate(ended) : ''), ''];
-  return sent ? ['Applied ' + shortDate(at), 'sent'] : ['Filled ' + shortDate(at) + ', not sent', 'unsent'];
+  return sent ? ['Applied ' + pastDate(at), 'sent'] : ['Filled ' + pastDate(at) + ', not sent', 'unsent'];
 }
 
 function row(r) {

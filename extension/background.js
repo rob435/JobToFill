@@ -1028,9 +1028,11 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
       duration:
         summary.ai && summary.ai.status === 'running'
           ? 120000
-          : lines.length || (summary.actions || []).length
-            ? 20000
-            : undefined,
+          : account && (account.end || (account.actions || []).length)
+            ? 60000 // seventy words on why signing in stopped and the way on, or “Remember this sign-in?”, asked once
+            : lines.length || (summary.actions || []).length
+              ? 20000
+              : undefined,
     });
   summary.notes.push(...lines);
   // Fill this page: once the AI's answers are in, the page is checked and what it still wants put right (checkAfter).
@@ -6379,7 +6381,8 @@ async function flowReady(msg, sender) {
   const step = await flowDecide(tabId, flow, page, { auto: true });
   if (step.end) await endFlow(tabId);
   else await putFlow(flow);
-  if (settings.toast !== false && step.lines.length) await showToast(tabId, step.lines.join('\n'), { duration: 15000 });
+  if (settings.toast !== false && step.lines.length)
+    await showToast(tabId, step.lines.join('\n'), { duration: step.end ? 60000 : 15000 });
   if (step.act) await step.act().catch(() => {});
   return { ok: true };
 }

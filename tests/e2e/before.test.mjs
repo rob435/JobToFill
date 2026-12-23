@@ -5,7 +5,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { isFirefox, launch, listen, pressToast, PROFILE, RESUME_PDF, toasts, until } from './harness.mjs';
+import { isFirefox, launch, listen, pressToast, PROFILE, RESUME_PDF, toasts, typeInto, until } from './harness.mjs';
 import { mockAi } from './mock-ai.mjs';
 
 const DAY = 86400000;
@@ -168,6 +168,59 @@ test('before: “It’s a different role” fills, and is remembered for that ro
   await page.close();
 });
 
+test(
+  'before: the question on the page waits until it was seen, and while you look at what you sent',
+  chromium,
+  async () => {
+    const page = await h.open(JOB);
+    await listen(h, page);
+    const id = await h.tabId(page);
+    const inPage = async (func, arg) =>
+      h.bg(
+        async ([tabId, code, a]) => {
+          const target = { tabId, frameIds: [0] };
+          // (Told by name: a function can’t be sent to the worker.)
+          const run = {
+            hide: (on) => {
+              Object.defineProperty(document, 'hidden', { configurable: true, get: () => on });
+              document.dispatchEvent(new Event('visibilitychange'));
+            },
+            ask: (duration) => {
+              const actions = [
+                { id: 'before-see', label: 'See what I sent' },
+                { id: 'before-anyway', label: 'Fill it anyway' },
+              ];
+              globalThis.__jtf.toast('You applied to this on 3 December.', { asks: true, duration, actions });
+            },
+            role: () => {
+              const box = globalThis.__toastRoot.querySelector('[role]');
+              return box && box.getAttribute('role');
+            },
+          }[code];
+          const [r] = await globalThis.JTF.api.scripting.executeScript({ target, func: run, args: [a] });
+          return r.result;
+        },
+        [id, func, arg ?? null],
+      );
+    // Fill pressed, and on to another tab before the page has been read.
+    await inPage('hide', true);
+    await inPage('ask', 300);
+    await wait(900);
+    assert.equal(await inPage('role'), 'alert', 'still asked, and read out at once');
+    await inPage('hide', false);
+    await until(async () => !(await inPage('role')));
+    await inPage('ask', 300);
+    assert.equal(await pressToast(h, page, 'See what I sent'), true);
+    await inPage('hide', true);
+    await wait(900);
+    assert.equal(await inPage('role'), 'alert', 'that is no answer: it is there when you are back');
+    await inPage('hide', false);
+    assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
+    assert.equal(await inPage('role'), null);
+    await page.close();
+  },
+);
+
 test('before: filled and never marked as sent: “I sent it” marks it, “Carry on” goes on with it', async () => {
   await had({ url: h.url(JOB), days: 3, sent: false });
   const [was] = await history();
@@ -305,14 +358,53 @@ test('before: a popup closed before it could ask leaves the question to the page
   }
 });
 
+test('before: the popup asks once whether this page’s application was sent', async () => {
+  // Filled before JobToFill could tell: the popup has a card for those (“Did you send this application?”).
+  await had({ url: h.url(JOB), sent: false, days: 3 });
+  const open = async (at) => {
+    const page = await h.open(at);
+    const popup = await h.extPage(`popup/popup.html?tab=${await h.tabId(page)}`);
+    await until(popup.call, () => !document.querySelector('#tonight-add').hidden);
+    await wait(700);
+    const said = await popup.call(() =>
+      ['#before', '#earlier'].map((id) => document.querySelector(id)).map((b) => (b.hidden ? '' : b.textContent)),
+    );
+    await popup.close();
+    await page.close();
+    return said.map((s) => /Did you send (it|this application)\?/.test(s));
+  };
+  assert.deepEqual(await open(JOB), [true, false]);
+  assert.deepEqual(await open(`${JOB}?role=Data+Scientist&firm=Other`), [false, true], 'on another page, the card');
+});
+
 test('before: the panel asks in its own place', async () => {
   await had({ url: h.url(JOB) });
   const page = await h.open(JOB);
   const panel = await h.extPage(`panel/panel.html?tab=${await h.tabId(page)}`);
   await until(panel.call, () => document.querySelectorAll('#before button').length === 3);
+  // The keyboard stays on its button, and it is read out once, whatever changes on the page meanwhile.
+  await panel.call(() => document.querySelector('[data-press="before-anyway"]').focus());
+  await typeInto(page, 'input[name="linkedin"]', 'https://linkedin.com/in/ada');
+  await until(panel.call, () => /linkedin\.com\/in\/ada/.test(document.body.innerText));
+  assert.equal(await panel.call(() => document.activeElement.dataset.press), 'before-anyway');
+  await typeInto(page, 'input[name="linkedin"]', '');
   await panel.call(() => document.querySelector('[data-press="before-anyway"]').click());
   await until(async () => (await boxes(page)) >= 4);
   await until(panel.call, () => !document.querySelectorAll('#before button').length);
+  await panel.close();
+  await page.close();
+});
+
+test('before: answered on the page, the panel beside it doesn’t go on asking', async () => {
+  await had({ url: h.url(JOB) });
+  const page = await h.open(JOB);
+  await listen(h, page);
+  const panel = await h.extPage(`panel/panel.html?tab=${await h.tabId(page)}`);
+  await until(panel.call, () => document.querySelectorAll('#before button').length === 3);
+  await shortcut(page);
+  assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
+  await until(async () => (await boxes(page)) >= 4);
+  await until(panel.call, () => document.querySelector('#before').hidden);
   await panel.close();
   await page.close();
 });
@@ -339,6 +431,16 @@ test('before: Tonight leaves out a role that was applied to, and says so', async
   });
   assert.deepEqual([(await item()).code, ai.calls.length], ['asks', calls]);
   assert.match((await item()).about, /^You applied/);
+  // Its two buttons, “Get it ready anyway” the longer, stand beside those words and never over them.
+  const list = await h.extPage('tracker/tracker.html');
+  const [words, first] = await until(list.call, () => {
+    const row = document.querySelector('.tonight-row');
+    return (
+      row && ['.tonight-line', '.tonight-do button'].map((at) => row.querySelector(at).getBoundingClientRect().toJSON())
+    );
+  });
+  assert.ok(words.right <= first.left, `${words.right} > ${first.left}`);
+  await list.close();
 });
 
 test('before: “Get it ready anyway” in Tonight’s own tab, from the popup and from the panel', async () => {
@@ -401,6 +503,29 @@ test('before: the letter studio goes on when its question was answered in the po
   await studio.call(() => document.querySelector('[data-press="before-anyway"]').click());
   await until(studio.call, () => !/Nothing is written yet/.test(document.querySelector('#job-body').textContent));
   assert.equal(await studio.call(() => document.querySelector('#before').hidden), true);
+  await studio.close();
+  await page.close();
+});
+
+test('before: asked in the letter studio and answered elsewhere: the popup asks its own, the studio still writes', async () => {
+  await had({ url: h.url(JOB) });
+  const page = await h.open(JOB);
+  const tab = await h.tabId(page);
+  const studio = await h.extPage(`studio/studio.html?tab=${tab}`);
+  await until(studio.call, () => document.querySelectorAll('#before button').length === 3);
+  // Back on the application, the popup's buttons begin what the popup begins.
+  const popup = await h.extPage(`popup/popup.html?tab=${tab}`);
+  await until(popup.call, () => document.querySelectorAll('#before button').length === 3);
+  assert.equal(
+    await popup.call(() => document.querySelector('[data-press="before-anyway"]').textContent),
+    'Fill it anyway',
+  );
+  await popup.call(() => document.querySelector('[data-press="before-anyway"]').click());
+  await until(async () => (await boxes(page)) >= 4);
+  await popup.close();
+  await studio.call(() => document.querySelector('[data-press="before-anyway"]').click());
+  await until(studio.call, () => document.querySelector('#before').hidden);
+  assert.notEqual(await studio.call(() => document.querySelector('#job-body').textContent), 'Nothing is written yet.');
   await studio.close();
   await page.close();
 });
@@ -673,6 +798,13 @@ test('before: what the advert asks and your profile hasn’t stops what costs mo
   assert.equal(kind, 'unfit');
   assert.match(text, /^The advert says “You must be graduating in \d+ or \d+”, and your profile says you graduate/);
   assert.equal(ai.calls.length, calls);
+  // “Fix my profile” opens at what is asked about, and the question waits.
+  assert.equal((await h.handler('jtf:before-answer', page, { press: 'before-profile' })).waiting, true);
+  if (!isFirefox) {
+    const settings = () => h.context.pages().find((p) => /options\.html#education$/.test(p.url()));
+    await until(async () => !!settings());
+    await settings().close();
+  }
   await page.close();
   page = await h.open(at);
   const r = await h.handler('jtf:fill', page, { ai: false });

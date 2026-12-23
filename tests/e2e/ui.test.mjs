@@ -151,6 +151,8 @@ test('passwords & cards: add a card and a login, edit and delete them from the s
 
   // Edited in place, then deleted.
   const row = 'tbody tr:has(td:text-is("acme.wd5.myworkdayjobs.com"))';
+  const cut = (input) => input.scrollWidth > input.clientWidth;
+  assert.equal(await page.$eval(`${row} input[aria-label^="Username"]`, cut), false, 'an email is read whole');
   await page.fill(`${row} input[aria-label^="Username"]`, 'grace.h@example.com');
   await page.press(`${row} input[aria-label^="Username"]`, 'Tab');
   await page.waitForTimeout(300);

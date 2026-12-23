@@ -567,7 +567,7 @@ test('the right words for each way it stops', () => {
   const login = { evidence: { why: 'login' }, tried: ['default'] };
   assert.equal(
     signin.said('refused', { ...about, ...login }),
-    'You have an account with Shell here, but it didn’t take your default password. Use “Forgot your password?” on this page to set a new one (your default password, if you like), then press Fill. JobToFill signed in as ada@example.com.',
+    'You have an account with Shell here, but it didn’t take your default password. Use “Forgot your password?” on this page to set a new one (your default password, if you like), then press Fill. JobToFill tried ada@example.com.',
   );
   const refused = (extra) => signin.said('refused', { ...about, ...login, ...extra });
   assert.match(
