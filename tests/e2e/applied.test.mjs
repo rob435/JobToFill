@@ -223,7 +223,12 @@ test('pressed: what the browser holds back, or the page turns down, is no press;
         `<div class="job-filters">${['London', 'Leeds', 'Bath'].map(place).join('')}<button id="filter-it">Apply</button></div>`,
       );
   });
-  for (const id of ['#join-it', '#set-it', '#filter-it']) {
+  // Nor is the posting's own over the form, as Greenhouse has it by the job's title, nor a link to the form.
+  await page.evaluate(() => {
+    const top = '<button type="button" id="top-it">Apply</button><a href="#application" id="link-it">Apply now</a>';
+    document.getElementById('main').insertAdjacentHTML('afterbegin', top);
+  });
+  for (const id of ['#join-it', '#set-it', '#filter-it', '#top-it', '#link-it']) {
     await page.click(id);
     await wait(600);
     assert.deepEqual(await pressedOnes([false]), [false], id);
