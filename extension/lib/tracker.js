@@ -853,11 +853,13 @@
 
   /** Does the message name the role ("Software Engineer Intern", "2027 Summer Analyst")? */
   function namesRole(p, role) {
-    const r = fold(role)
+    const whole = fold(role);
+    const r = whole
       .replace(/\b(19|20)\d\d\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return r.length >= 4 && (has(p.subject, r) || has(p.text, r));
+    // (As written too: "Software Engineer - 2027 Grads" has its year in the middle.)
+    return r.length >= 4 && [r, whole].some((x) => has(p.subject, x) || has(p.text, x));
   }
 
   // Words of an email about an application, in its subject: worth reading even from a sender no fill names.
@@ -1159,7 +1161,9 @@
     if (best.length === 1) return { id: best[0].app.id, why: `${best[0].e.company} named in ${where}` };
     const named = forRole(p, best);
     // Between two of the role it names, or when it names none: the one that was sent, else the one that isn't an old attempt.
-    const could = named || best;
+    // (Two goes at one job are for one role, whichever of their pages named it.)
+    const goes = (s) => best.filter((o) => o === s || o.app.again === s.app.id || s.app.again === o.app.id);
+    const could = named ? [...new Set(named.flatMap(goes))] : best;
     const live = could.filter((s) => !s.app.old);
     const one = could.length === 1 ? could[0] : theSent(message, could, at + slack);
     const hit = one || (live.length === 1 ? live[0] : null);
@@ -1187,7 +1191,9 @@
    * (`again`), it is for the last. → that one of `could`, with `which` it is in words, or null.
    */
   function theSent(message, could, by) {
-    const sent = could.filter((s) => sentAt(s.app) && sentAt(s.app) <= by);
+    // (One you pressed Submit on may well have gone, its page's word for it missed.)
+    const went = ({ app }) => sentAt(app) || (app.pressed && app.pressed.at) || 0;
+    const sent = could.filter((s) => went(s) && went(s) <= by);
     const first = (id) => {
       for (let k = 0; k < could.length; k++) id = (could.find((s) => s.app.id === id) || { app: {} }).app.again || id;
       return id;
@@ -1195,8 +1201,9 @@
     if (!sent.length || new Set(sent.map((s) => first(s.app.id))).size > 1) return null;
     const kind = message.kind || (message.from ? classify(message).kind : '');
     if (sent.length < could.length && !SENT_ONLY.includes(kind)) return null;
-    const last = sent.reduce((x, y) => (sentAt(y.app) > sentAt(x.app) ? y : x));
-    return { ...last, which: sent.length > 1 ? 'the last one you sent' : 'the only one you sent' };
+    const last = sent.reduce((x, y) => (went(y) > went(x) ? y : x));
+    const did = sentAt(last.app) ? 'sent' : 'pressed Submit on';
+    return { ...last, which: `the ${sent.length > 1 ? 'last' : 'only'} one you ${did}` };
   }
 
   /* ----------------------------------------------------------------- stages */
