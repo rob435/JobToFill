@@ -1026,8 +1026,9 @@
   const FORGOT = /\b(?:forgot(?:ten)?|reset)\b/;
 
   /**
-   * Follow the person's own presses on a job portal's sign-in page: its "Sign In" (or Enter in one of its boxes), and its
-   * "Forgot your password?", after which a refused password may be right. `tell(msg)` takes what the background hears.
+   * Follow the person's own presses on a job portal's sign-in page: its "Sign In" (or Enter in one of its boxes), its
+   * "Forgot your password?", after which a refused password may be right, and its "Create Account" or "Sign in with
+   * Google", after which what they typed before is not what let them in. `tell(msg)` takes what the background hears.
    * Only their own (trusted) presses, never on a page that changes or resets a password.
    */
   function followSignins(scanner, tell) {
@@ -1045,8 +1046,13 @@
         const control = at && at.nodeType === 1 ? closestAcrossShadow(at, CLICKABLE) : null;
         if (!control || closestAcrossShadow(control, '[data-jtf-ui]')) return;
         const text = controlText(control);
-        if (FORGOT.test(U.normalize(text)) && queryAllDeep(document, 'input[type="password"]').length)
-          return void tell({ type: 'jtf:signin-noted', reset: true, portal: A().portal(location.href, hints()) });
+        const form = queryAllDeep(document, 'input[type="password"]').length > 0;
+        const noted = (what) => tell({ type: 'jtf:signin-noted', ...what, portal: A().portal(location.href, hints()) });
+        if (form && FORGOT.test(U.normalize(text))) return void noted({ reset: true });
+        const create = form && ['signup', 'to-signup'].includes(A().intent(text));
+        // (The sign-up form's own "Create Account" makes an account: only the way there from a sign-in asks for one.)
+        const signup = create && analyze(scanner()).kind === 'login';
+        if (create || OTHER_SERVICE.test(text)) return void noted({ other: true, signup });
         if (['signin', 'verify', 'only'].includes(A().intent(text)) && typedIn()) look();
       },
       true,

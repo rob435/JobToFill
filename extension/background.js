@@ -5629,8 +5629,9 @@ async function signinAnswer(tabId, yes) {
 }
 
 /**
- * The person pressed a sign-in page's own button (content/account.js followSignins), or "Forgot your password?", after
- * which a password refused here may be right. What they typed is held until the site has answered (HAND_TTL); a flow in
+ * The person pressed a sign-in page's own button (content/account.js followSignins), its "Create Account" or another
+ * service's (`other`; `signup`: its sign-up form is gone to on purpose), or "Forgot your password?", after which a
+ * password refused here may be right. What they typed is held until the site has answered (HAND_TTL); a flow in
  * the tab goes on from it as from its own click.
  */
 async function signinNoted(msg, sender) {
@@ -5641,11 +5642,14 @@ async function signinNoted(msg, sender) {
   const portal = String(msg.portal || (flow && flow.portal) || '').slice(0, 120);
   const here = { host: url.hostname, portal, url: sender.url };
   const place = signin.placeOf(here.host, portal);
+  // Another way in (a new account, a new password, “Sign in with Google”): what was typed before is not what gets in.
+  if (msg.reset || msg.other) await dropHand(tabId);
+  if (msg.signup) await noteSignins(place, (rec, now) => ({ ...rec, creating: now }));
   if (msg.reset) {
     await noteSignins(place, (rec) => ({ ...rec, tries: [] }));
     await endFlow(tabId);
-    return { ok: true };
-  }
+  } else if (msg.other && flow && flow.signin) await endFlow(tabId);
+  if (msg.reset || msg.other) return { ok: true };
   const username = String(msg.username || '').slice(0, 200);
   const password = String(msg.password || '').slice(0, 300);
   const mark = password ? await markOf(here, username, password) : String(msg.mark || '');
@@ -5794,6 +5798,8 @@ async function siteAnswer(tabId, flow, page, opts) {
   }
 
   if (page.badLogin || page.absent) {
+    // (Nor is what the person typed, sent by their Fill, anything to remember now.)
+    await dropHand(tabId);
     let mark = '';
     await noteSignins(place, (rec, now) => {
       mark = signin.latest(rec, now);

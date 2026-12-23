@@ -333,6 +333,8 @@ test(
   },
 );
 
+/* ------------------------------------------- answers that say little */
+
 /* ---------------------------------------------------- signed in by hand */
 
 /** Workday's sign-in, an account known there and no password for it: Fill leaves it to you. */
@@ -377,6 +379,36 @@ test(
     const kept = await h.bg(async () => JSON.stringify(await globalThis.JTF.api.storage.session.get(null)));
     // (The test's own address carries it: `existing=`.)
     assert.doesNotMatch(kept.replace(/existing=[\w-]+/g, ''), /My-Own-Pass/);
+    await page.close();
+  },
+);
+
+test(
+  'what the site refused is let go at once: sent by Fill, or left for “Create Account” or a new password',
+  { skip },
+  async () => {
+    const { page, id } = await yours('My-Own-Pass-1');
+    const type = (password) => page.fill('[data-automation-id="password"]', password);
+    // Refused with words nobody can read, it would be asked about once any other way in has worked.
+    await page.evaluate(() => sessionStorage.setItem('says', 'Something went wrong on our side.'));
+    for (const other of ['createAccountLink', 'forgotPasswordLink']) {
+      await page.goto(`${WD}?view=login`);
+      await sleep(600);
+      await h.bg((t) => globalThis.JTFBackground.fillTab(t, { toast: true }), id);
+      await signInByHand(page, 'My-Own-Pass-0');
+      await eventually(() => held(id), 5000, 'the sign-in to be noticed');
+      await page.click(`[data-automation-id="${other}"]`);
+      await eventually(async () => !(await held(id)), 3000, `${other}: the password to be let go`);
+    }
+    await page.evaluate(() => sessionStorage.removeItem('says'));
+    await page.goto(`${WD}?view=login`);
+    await sleep(600);
+    await page.fill('[data-automation-id="email"]', EMAIL);
+    await type('My-Own-Pass-0');
+    await press(id);
+    await over(id);
+    assert.ok(!(await held(id)), 'typed by you, sent by Fill, and refused');
+    assert.deepEqual(await credentials(), []);
     await page.close();
   },
 );
