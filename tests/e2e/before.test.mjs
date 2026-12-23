@@ -377,3 +377,293 @@ test('before: an old attempt and an entry an email made are looked at too', asyn
   assert.match((r.ask && r.ask.text) || JSON.stringify(r), /^You applied for Data Scientist at Acme on /);
   await page.close();
 });
+
+/** Every way of starting, by what it asks: null where it begins. */
+const ask = async (page, way) => {
+  const r = await h.handler(way, page, way === 'jtf:fill' ? { ai: false } : {});
+  return r && r.ask ? [r.ask.kind, r.ask.text] : null;
+};
+const quickEnds = (page) =>
+  until(
+    async () => {
+      const { desk } = (await h.handler('jtf:desk', page)) || {};
+      return !!desk && !/^(wanted|queued|running)$/.test(desk.state) && desk;
+    },
+    null,
+    null,
+    60000,
+  );
+
+test('before: a job its own page says is closed: no letter is written for it unless you say so', async () => {
+  const at = 'vacancies/8360237-graduate-trading-analyst';
+  const calls = ai.calls.length;
+  let page = await h.open(at);
+  const words = 'This job is closed: the page says “This position is no longer active”.';
+  assert.deepEqual(await ask(page, 'jtf:quick-start'), ['closed', words]);
+  assert.deepEqual(await ask(page, 'jtf:before-ask'), ['closed', words], 'the letter studio');
+  assert.equal(ai.calls.length, calls);
+  // The page is wrong, or the letter is wanted all the same.
+  await listen(h, page);
+  await h.bg((id) => globalThis.JTFBackground.quickStart(id), await h.tabId(page));
+  assert.equal(await pressToast(h, page, 'Write it anyway'), true);
+  // (This profile has nothing to write from: that is what ends it, once the job is read.)
+  const desk = await quickEnds(page);
+  assert.equal(desk.found.title, 'Graduate Trading Analyst', JSON.stringify(desk));
+  await page.close();
+  page = await h.open(`${at}?as=hidden`);
+  assert.equal(await ask(page, 'jtf:before-ask'), null, 'one still open');
+  await page.close();
+});
+
+test('before: an advert that takes one application a year, where one went to another of its roles', async () => {
+  const says = 'You can only apply to one vacancy per intake year.';
+  const at = `${JOB}?role=Data+Scientist&says=${encodeURIComponent(says)}`;
+  const other = { url: 'https://acme.example/jobs/9', role: 'Trading Intern' };
+  await had(other);
+  let page = await h.open(at);
+  const words = `The advert says: “You can only apply to one vacancy per intake year”. You applied there for Trading Intern on ${dayOf(20)}.`;
+  assert.deepEqual(await ask(page, 'jtf:fill'), ['limit', words]);
+  assert.equal(await boxes(page), 0);
+  const r = await h.handler('jtf:fill', page, { before: 'before-anyway', ai: false });
+  assert.ok(r.filled >= 4);
+  assert.equal(await ask(page, 'jtf:fill'), null, 'once');
+  await until(async () => (await history()).length === 2);
+  await page.close();
+  // Nothing was sent there; it was withdrawn; or the advert says nothing of it.
+  for (const [apps, url] of [
+    [[{ ...other, sent: false, days: 3 }], at],
+    [[{ ...other, manual: { stage: 'withdrawn', at: Date.now() } }], at],
+    [[other], `${JOB}?role=Data+Scientist`],
+  ]) {
+    await had(...apps);
+    page = await h.open(url);
+    assert.equal(await ask(page, 'jtf:fill'), null, url);
+    await page.close();
+  }
+});
+
+test('before: an employer whose careers page says it turns down who applies again too soon', async () => {
+  const no = (days) => ({
+    url: 'https://shell.example/jobs/9',
+    company: 'Shell',
+    role: 'Trading Internship',
+    days: 60,
+    events: [
+      { kind: 'sent', at: Date.now() - 60 * DAY, messageId: 'a' },
+      { kind: 'rejected', at: Date.now() - days * DAY, messageId: 'b' },
+    ],
+  });
+  await had(no(30));
+  const page = await h.open(`${JOB}?role=Assessed+Internship+Programme+2027&firm=Shell`);
+  const [kind, text] = await ask(page, 'jtf:fill');
+  assert.equal(kind, 'wait');
+  assert.match(
+    text,
+    new RegExp(`^Shell turned you down on ${dayOf(30)}\\. Shell’s careers page says: “If you were unsuccessful`),
+  );
+  assert.match(text, /That is until about \d+ \w+( \d{4})?\.$/);
+  await page.close();
+  // Not for a job that is no student's or graduate's, whose rule it isn't.
+  const senior = await h.open(`${JOB}?role=Lead+Drilling+Engineer&firm=Shell`);
+  assert.equal(await ask(senior, 'jtf:fill'), null);
+  await senior.close();
+});
+
+test('before: what the advert asks and your profile hasn’t stops what costs money, and is only said by a fill', async () => {
+  const year = new Date().getFullYear();
+  const says = `You must be graduating in ${year + 4} or ${year + 5}.`;
+  const at = `${JOB}?role=Summer+Intern&says=${encodeURIComponent(says)}`;
+  const calls = ai.calls.length;
+  let page = await h.open(at);
+  const [kind, text] = await ask(page, 'jtf:quick-start');
+  assert.equal(kind, 'unfit');
+  assert.match(text, /^The advert says “You must be graduating in \d+ or \d+”, and your profile says you graduate/);
+  assert.equal(ai.calls.length, calls);
+  await page.close();
+  page = await h.open(at);
+  const r = await h.handler('jtf:fill', page, { ai: false });
+  assert.ok(r.filled >= 4 && r.notes[0].startsWith('The advert says “You must be graduating'), JSON.stringify(r.notes));
+  await until(async () => (await history()).length === 1);
+  await page.close();
+});
+
+test('before: the site says you applied already: it goes in the log as sent, on the entry there is', async () => {
+  const at = `${JOB}?says=${encodeURIComponent('You have already applied for this job.')}`;
+  for (const apps of [[], [{ url: h.url(at), days: 3, sent: false }]]) {
+    await had(...apps);
+    const page = await h.open(at);
+    await listen(h, page);
+    const { ask: q } = await shortcut(page);
+    assert.equal(q.text, 'The site says you have applied to this already: “You have already applied for this job”.');
+    assert.deepEqual(
+      [await boxes(page), q.actions.map((a) => a.label)],
+      [0, ['Add it to Applications', 'Fill it anyway']],
+    );
+    assert.equal(await pressToast(h, page, 'Add it to Applications'), true);
+    await until(h.bg, async () => ((await globalThis.JTF.store.getHistory())[0] || {}).stage === 'applied');
+    const log = await history();
+    assert.deepEqual(
+      [log.length, log[0].role, log[0].company],
+      [1, 'Graduate Software Engineer', 'Acme'],
+      JSON.stringify(log),
+    );
+    // From then on the log knows it.
+    await page.close();
+    const again = await h.open(at);
+    assert.equal((await ask(again, 'jtf:fill'))[0], 'sent');
+    await again.close();
+  }
+});
+
+test('before: Submit pressed with no word that it went, and an application deleted from the log since', async () => {
+  const url = h.url(JOB);
+  await had({ url, sent: false, days: 5, pressed: { at: Date.now() - 5 * DAY, host: '127.0.0.1' } });
+  let page = await h.open(JOB);
+  assert.deepEqual(await ask(page, 'jtf:fill'), [
+    'pressed',
+    `You pressed Submit on this on ${dayOf(5)}, but JobToFill didn’t see it go through. Did it?`,
+  ]);
+  await page.close();
+  await had();
+  await h.bg(
+    ([line]) => globalThis.JTF.api.storage.local.set({ past: [line] }),
+    [
+      {
+        id: 'g1',
+        url: 'https://job-boards.greenhouse.io/acme/jobs/4412345',
+        ats: 'greenhouse',
+        jobId: '4412345',
+        company: 'Acme',
+        role: 'Graduate Software Engineer',
+        host: 'job-boards.greenhouse.io',
+        date: Date.now() - 120 * DAY,
+        updatedAt: Date.now() - 120 * DAY,
+        filled: 9,
+        gone: true,
+      },
+    ],
+  );
+  // By its names alone nothing is said of it: half a year is a long time for a name.
+  page = await h.open(JOB);
+  assert.equal(await ask(page, 'jtf:fill'), null);
+  await page.close();
+});
+
+test('before: one deleted from the log is known by its number, and “I sent it” puts it back', chromium, async () => {
+  const at = 'https://job-boards.greenhouse.io/acmeinc/jobs/4412399';
+  await h.context.route('https://job-boards.greenhouse.io/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: fixture('sent/apply.html') }),
+  );
+  await had();
+  const days = 120;
+  await h.bg(
+    ([line]) => globalThis.JTF.api.storage.local.set({ past: [line] }),
+    [
+      {
+        id: 'g1',
+        url: at,
+        ats: 'greenhouse',
+        jobId: '4412399',
+        atsCompany: 'acmeinc',
+        company: 'Acme',
+        role: 'Graduate Software Engineer',
+        host: 'job-boards.greenhouse.io',
+        date: Date.now() - days * DAY,
+        updatedAt: Date.now() - days * DAY,
+        filled: 9,
+        gone: true,
+      },
+    ],
+  );
+  const page = await h.context.newPage();
+  await page.goto(at);
+  const [kind, text] = await ask(page, 'jtf:fill');
+  assert.deepEqual(
+    [kind, text],
+    [
+      'filled',
+      `You filled this in on ${new Date(Date.now() - days * DAY).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(new Date(Date.now() - days * DAY).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })}. Did you send it?`,
+    ],
+  );
+  await h.handler('jtf:before-answer', page, { press: 'before-sent' });
+  const [app] = await history();
+  assert.deepEqual(
+    [app.id, app.stage, app.gone, (await h.bg(() => globalThis.JTF.store.getPast())).length],
+    ['g1', 'applied', undefined, 0],
+  );
+  await page.close();
+  await h.context.unroute('https://job-boards.greenhouse.io/**');
+});
+
+test('before: an application made with another profile of yours is one of yours', async () => {
+  const mine = await h.bg(async () => (await globalThis.JTF.store.getActive()).profile.id);
+  const other = await h.bg(async (p) => {
+    const { store } = globalThis.JTF;
+    const { profile } = await store.getActive();
+    await store.saveProfile({ ...profile, id: 'tech', name: 'Tech' });
+    await store.saveProfile({
+      ...profile,
+      id: 'friend',
+      name: 'Friend',
+      personal: { ...profile.personal, firstName: 'Sam', lastName: 'Okafor' },
+      contact: { ...profile.contact, email: 'sam@example.com' },
+    });
+    await store.saveSettings({ activeProfileId: p });
+    return 'tech';
+  }, mine);
+  const url = h.url(JOB);
+  try {
+    await had({ url, profileId: other });
+    let page = await h.open(JOB);
+    assert.equal((await ask(page, 'jtf:fill'))[0], 'sent');
+    await page.close();
+    await had({ url, profileId: 'friend' });
+    page = await h.open(JOB);
+    assert.equal(await ask(page, 'jtf:fill'), null, 'a friend’s, on the same computer');
+    await page.close();
+  } finally {
+    await h.bg(async (p) => {
+      const { store } = globalThis.JTF;
+      for (const id of ['tech', 'friend']) await store.deleteProfile(id);
+      await store.saveSettings({ activeProfileId: p });
+    }, mine);
+  }
+});
+
+test('before: the popup says what you have for this job already, and what can’t wait', async () => {
+  const at = `${JOB}?job=4412345`;
+  const day = new Date(Date.now() + DAY);
+  const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+  await had({ url: 'https://acme.example/jobs/9', role: 'Trading Intern', sent: false, days: 1, closes: iso });
+  await h.bg(async (from) => {
+    const { store } = globalThis.JTF;
+    const { profile } = await store.getActive();
+    await store.saveLetter({
+      profileId: profile.id,
+      text: 'Dear Acme,\n\nI would like to work with you.\n\nAda Lovelace',
+      createdAt: Date.now() - 86400000,
+      attachedAt: Date.now() - 86400000,
+      url: from,
+      posting: { url: from, title: 'Graduate Software Engineer', company: 'Acme' },
+      analysis: { role: 'Graduate Software Engineer', company: 'Acme' },
+    });
+  }, h.url(at));
+  const page = await h.open(at);
+  const popup = await h.extPage(`popup/popup.html?tab=${await h.tabId(page)}`);
+  await until(
+    popup.call,
+    () => !document.querySelector('#before').hidden && !document.querySelector('#pressing').hidden,
+  );
+  assert.deepEqual(
+    await popup.call(() => [
+      document.querySelector('#before').textContent,
+      document.querySelector('#pressing').textContent,
+    ]),
+    ['You have a cover letter for this job, from yesterday. Fill puts it in.', 'Send it: closes tomorrow (Acme)'],
+  );
+  await popup.close();
+  await page.close();
+  await h.bg(async () => {
+    for (const l of await globalThis.JTF.store.getLetters()) await globalThis.JTF.store.removeLetter(l.id);
+  });
+});

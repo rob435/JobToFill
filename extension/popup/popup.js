@@ -220,6 +220,15 @@ const readBefore = async () => {
   if ($('#before').hidden) showBefore(r && r.view);
 };
 
+/** The one thing of all your applications that can't wait (a test due tonight), under what is said of this page. */
+async function readPressing() {
+  const { id, text } = (await send({ type: 'jtf:pressing' }).catch(() => null)) || {};
+  const button = $('#pressing');
+  button.hidden = !text;
+  button.textContent = text || '';
+  button.onclick = () => openPage('tracker/tracker.html', `#app-${id}`);
+}
+
 /**
  * A button of that question. One that begins something is pressed for you again, with the answer (Firefox asks for the
  * AI's permission only straight from the click); any other is the background's to do.
@@ -1340,6 +1349,7 @@ async function init() {
   }
 
   readBefore();
+  readPressing();
   const pageState = !offPage
     ? send({ type: 'jtf:step-state', action: 'stepState' }).catch(() => null)
     : Promise.resolve(null);

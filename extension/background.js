@@ -920,7 +920,6 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     );
   }
   summary.letter = letter && letter.text ? { id: letter.id, company: letter.posting && letter.posting.company } : null;
-  if (opts.line) summary.notes.unshift(opts.line);
   const card = await documentsCard(tabId, summary, letter, opts.here);
   if (card) {
     summary.notes.unshift(card.text);
@@ -932,6 +931,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     summary.notes.unshift(owing.owes);
     await store.patchQuickStatus(owing.tabId, owing.id, { owes: '' });
   }
+  // What the gate says without asking (lib/before.js) comes first: it is about the whole application.
+  if (opts.line) summary.notes.unshift(opts.line);
   const top = frames.find((f) => f.frameId === 0);
   // Logged on the side: reading the employer and the role off the page never holds up the fill.
   // Only genuine job applications (with profile fields filled) are logged (never checkouts, accounts, or general forms).
@@ -2380,7 +2381,8 @@ const before = globalThis.JTF.before.create({
   mine: (tabId) => appliedTabs.held(tabId),
   here: async (tabId, tab, profileId) =>
     jobHere(tabId, { url: tab.url, host: hostOf(tab.url), title: tab.title || '' }, profileId, true),
-  pageSays: (tabId) => (typeof pageSays === 'function' ? pageSays(tabId) : null),
+  pageSays: (tabId) => pageSays(tabId),
+  docsFor: (tabId) => docsFor(tabId),
   showToast: (...args) => showToast(...args),
   openEntry: (id) => openApplications(id),
   change: (action, id) => editApplications({ action, id }),
@@ -3238,8 +3240,8 @@ const newDesk = (tab, profileId, patch) => ({
  * the worker), opened here as a background tab next to the application with ?quick=1; it reports progress
  * on the application's record and asks for the rest of the fill with 'jtf:quick-fill'. Options: pilot (Apply for me
  * asks: it makes its own fills), only ('cv' or 'letter': just that one), again (only what failed), paste (the studio
- * opens in front, for the description to be pasted), anew (both, whatever there is already), anyway (its page says the
- * job is closed: write them all the same), by ('popup': see fillTab). { ask } when there is something to ask first.
+ * opens in front, for the description to be pasted), anew (both, whatever there is already), by ('popup': see fillTab).
+ * { ask } when there is something to ask first.
  *
  * A letter and CV this application has already go in as they are (quickReuse); of the two, only one missing is written.
  */
@@ -3256,19 +3258,22 @@ async function quickStart(tabId, opts = {}) {
   // A list of jobs (PKF's, Jane Street's) has no job to write for, and its search and filters aren't yours to answer.
   if (!opts.pilot && !old && !opts.paste) {
     const nowhere = await nowhereIn(tabId, { profile, hosts: initialApplicationHosts(tab.url) }).catch(() => '');
-    if (/^(list|contact|closed)$/.test(nowhere) && !(nowhere === 'closed' && opts.anyway)) {
+    // (A closed job was asked about first: here it is one to write for all the same.)
+    if (/^(list|contact)$/.test(nowhere)) {
       const { says, apply } = await nowhereSaid(tabId, nowhere, 'Fill + letter & CV');
       return { error: says, nowhere, apply };
     }
   }
   const asks = opts.anew || opts.paste || opts.only || (opts.again && !opts.pilot);
   const lacks = letter && !asks && !(await humanApplication(tabId)) ? desks.missing(letter) : 'both';
-  if (!lacks && !opts.pilot) return quickReuse(tab, profile.id, letter, old);
+  const line = (first && first.line) || '';
+  if (!lacks && !opts.pilot) return quickReuse(tab, profile.id, letter, old, line);
   const failed = opts.again && !opts.anew && old ? ['cv', 'letter'].filter((k) => old[k] === 'failed') : [];
   const only = opts.only || (failed.length === 1 ? failed[0] : null) || (/^(cv|letter)$/.test(lacks) ? lacks : null);
   const finish = only === lacks;
   const desk = newDesk(tab, profile.id, {
     pilot: !!opts.pilot,
+    line,
     only,
     // The other of the two is there already: it goes in with your details, and this one beside it.
     ...(finish ? { finish, [only === 'cv' ? 'letter' : 'cv']: 'ready' } : {}),
@@ -3293,7 +3298,7 @@ async function quickStart(tabId, opts = {}) {
  * "Fill + letter & CV" where this application has both already (a tab closed yesterday, a browser started again): they
  * go in with your details, nothing is written or paid for, and the page says from when they are, with “Write new ones”.
  */
-async function quickReuse(tab, profileId, letter, old) {
+async function quickReuse(tab, profileId, letter, old, line) {
   const { error } = await selectLetter(tab.id, letter.id, null, true);
   if (error) return { error };
   // (Asked for by this button, the tailored CV goes in, whatever was chosen the last time.)
@@ -3302,6 +3307,7 @@ async function quickReuse(tab, profileId, letter, old) {
   const desk = newDesk(tab, profileId, {
     state: 'done',
     message: 'done',
+    line,
     reused: true,
     cv: 'ready',
     letter: 'ready',
@@ -3363,7 +3369,8 @@ async function quickPutIn(tab, desk, letter, again) {
   const announce = async (summary, next) => {
     ends(summary);
     await tell();
-    await showToast(tab.id, [done.text, ...next].join('\n'), { undo: summary.undoable, duration: 60000, actions });
+    const text = [done.text, desk.line, ...next].filter(Boolean).join('\n');
+    await showToast(tab.id, text, { undo: summary.undoable, duration: 60000, actions });
     return true;
   };
   const summary = await fillTab(tab.id, {
@@ -3447,7 +3454,7 @@ async function quickFirstFill(tabId, runId) {
     const desk = await store.getQuickStatus(tabId);
     if (!desk || desk.id !== runId || !desks.working(desk)) return false;
     const flow = (summary.account && summary.account.lines) || [];
-    const lines = [];
+    const lines = [desk.line].filter(Boolean);
     if (summary.filled) lines.push(`Quick apply: your details are in (${plural(summary.filled, 'field')}).`);
     if (desk.finish) lines.push(await finishText(desk, summary));
     lines.push(...flow);
@@ -4552,6 +4559,7 @@ async function autopilot(tabId, { by = '' } = {}) {
   if (first && first.ask) return { ask: first.ask };
   if (going()) return { ok: true }; // pressed twice while it looked
   const run = startRun(tabId, 'auto');
+  run.line = (first && first.line) || '';
   run.done = pilotRun(tabId, run).catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
   return { ok: true };
 }
@@ -4676,7 +4684,7 @@ async function pilotRun(tabId, run) {
   pilots.set(tabId, run);
   const say = (stage, message) => reportRun(tabId, run, { stage, message });
   const where = () => (run.total ? ` (step ${run.step} of ${run.total})` : '');
-  const notes = [];
+  const notes = [run.line].filter(Boolean); // what there was to say before it began (lib/before.js)
   // The questions whose written answer the AI's own fact-check doubted: said when the run ends, never a stop.
   const doubted = [];
   let asksLetter = false; // a step of it had a box for a letter
@@ -6722,6 +6730,19 @@ async function editDates(msg) {
   return { ok: undo.now.length > 0, undo };
 }
 
+/** What of all the applications can't wait (lib/due.js), for the popup: { id, text }, or { text: '' } on most days. */
+async function pressing() {
+  const { due, jobs } = globalThis.JTF;
+  const { profile } = await store.getActive();
+  const apps = (await store.getHistory()).filter((a) => !a.profileId || a.profileId === profile.id);
+  const first = due.pressing(
+    apps,
+    Date.now(),
+    jobs.deadlines(apps, jobs.restore(await store.getShortlist(profile.id))),
+  );
+  return first ? { id: first.app.id, text: first.text } : { text: '' };
+}
+
 /**
  * The tracker page's changes, made here so they never cross a look at the inbox writing the log: a stage set by hand
  * (or cleared), notes, an application removed; applications you say you sent (`ids`), or that what you pressed didn't
@@ -7013,6 +7034,7 @@ const HANDLERS = {
   // What is asked before an application is begun (lib/before.js): the popup's and the panel's view of it, the studio's
   // look before it writes, and an answer that begins nothing here ("I sent it", or one the asking page goes on from).
   'jtf:before': async (msg) => ({ view: await before.view(msg.tabId, { names: msg.names !== false }) }),
+  'jtf:pressing': pressing,
   'jtf:before-ask': async (msg) => (await before.ask(msg.tabId, 'letter', { toast: false })) || {},
   'jtf:before-answer': (msg) => before.answer(msg.tabId, msg.press),
   'jtf:ai-stop': (msg) => {

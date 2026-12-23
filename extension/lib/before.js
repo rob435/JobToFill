@@ -4,7 +4,7 @@
  * takes one application a year. One question at a time, the worst first (pick), asked from every way of starting (a
  * fill, Fill + letter & CV, Apply for me, a letter, Tonight) through one function (ask), and never twice: the answer is
  * written on the application it is about (`passed`: what was asked of it; `unlike`: the pages said to be another role).
- * What only says something (turned down before, another role there) is a line, and stops nothing.
+ * What only says something (turned down before, a job of the same name under another number) is a line, and stops nothing.
  *
  * Two halves: the rules and the words, which need no browser, and create(), which reads the log and the page for a tab
  * and keeps its question in session storage until it is answered (the popup draws it again when it is opened).
@@ -17,7 +17,7 @@
   const DAY = 24 * HOUR;
   const JUST_SENT = 30 * 60e3; // sent from this tab so lately: its next page is a survey, not a second go
   const LEFT = 6 * HOUR; // filled longer ago than this, in another tab: it was left, or sent unnoticed
-  const SEASON = 200 * DAY; // how long an application counts against an employer that takes one a cycle
+  const SEASON = 200 * DAY; // how long another role at the same employer is worth a mention
   const SENT_BADGE = 'Sent';
   const SHOWN = 60e3; // the question stays on the page this long
 
@@ -28,9 +28,16 @@
     const day = (t) => new Date(t).toDateString();
     if (day(at) === day(now)) return 'today';
     if (day(at) === day(now - DAY)) return 'yesterday';
-    const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' };
-    return `on ${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year })}`;
+    return `on ${dayOf(at, now)}`;
   }
+
+  /** "3 December", with the year when that is another one. */
+  const dayOf = (at, now) =>
+    new Date(at).toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      ...(new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }),
+    });
 
   /** “Operations Analyst at Acme (London)”, or what there is of it; '' for nothing. */
   function jobName(app) {
@@ -45,6 +52,10 @@
       .trim()
       .replace(/[.\s]+$/, '')}”`;
 
+  /** “Its advert”, or whose page says it and since when: “Barclays’ careers page”. */
+  const whose = ({ company, country }) =>
+    `${company}${/s$/i.test(company) ? '’' : '’s'} ${country === 'GB' ? 'UK ' : ''}careers page`;
+
   /** The words on the buttons, by what was pressed. */
   const ANYWAY = {
     letter: 'Write it anyway',
@@ -54,7 +65,7 @@
   };
   const ACTIONS = {
     see: (q) => (q.copy ? 'See what I sent' : 'Show it in Applications'),
-    anyway: (q) => ANYWAY[q.way] || ANYWAY.fill,
+    anyway: (q) => (q.kind === 'closed' ? ANYWAY.letter : ANYWAY[q.way] || ANYWAY.fill),
     other: () => 'It’s a different role',
     sent: () => 'I sent it',
     carry: () => 'Carry on',
@@ -74,19 +85,27 @@
         : `You applied for ${what} ${when}, and this looks like the same job. ${status}`;
     },
     page: ({ said }) => `The site says you have applied to this already: ${quoted(said.before.quote)}.`,
-    closed: ({ said }) =>
-      said.closed.quote ? `This job has closed: the page says ${quoted(said.closed.quote)}.` : 'This job has closed.',
+    closed: ({ said }) => JTF.jobpage.closedText(said.closed),
     pressed: ({ hit }, now) =>
-      `You pressed the button that sends this ${dayWords(hit.at, now)}, and JobToFill saw no confirmation. Did it go?`,
+      `You pressed Submit on this ${dayWords(hit.at, now)}, but JobToFill didn’t see it go through. Did it?`,
     filled: ({ hit }, now) => `You filled this in ${dayWords(hit.at, now)}. Did you send it?`,
     limit: ({ limit, spent }, now) => {
-      const [last] = spent;
+      const [last, ...more] = spent;
       const role = last.role ? ` for ${last.role}` : '';
-      return `This employer says ${quoted(limit.quote)}. You applied there${role} ${dayWords(last.at, now)}.`;
+      const others = more.length ? `, and ${more.length} more before it` : '';
+      const says = limit.company ? whose(limit) : 'The advert';
+      return `${says} says: ${quoted(limit.quote)}. You applied there${role} ${dayWords(last.at, now)}${others}.`;
     },
     wait: ({ wait, turned }, now) =>
-      `${wait.company || 'This employer'} turned you down ${dayWords(turned.at, now)}, and turns down anyone who applies again within ${wait.months} months: ${quoted(wait.quote)}.`,
-    unfit: ({ fit }) => fit.map((x) => x.text).join(' '),
+      `${wait.company} turned you down ${dayWords(turned.at, now)}. ${whose(wait)} says: ${quoted(wait.quote)}. That is until about ${dayOf(wait.until, now)}.`,
+    unfit: ({ fit }) =>
+      fit
+        .slice(0, 2)
+        .map((x) => `The advert says ${quoted(x.quote)}, and ${x.yours}.`)
+        .join(' '),
+    twin: ({ hit }, now) =>
+      `You applied for a job of this name ${dayWords(hit.at, now)}, under another number${hit.other ? ` (${hit.other})` : ''}. It may be the same one put up again.`,
+    late: ({ said }, now) => `Its closing date, ${dayOf(Date.parse(`${said.past}T12:00:00`), now)}, has gone by.`,
     past: ({ hit }, now) =>
       hit.state === 'rejected'
         ? `They turned you down for this before: you applied ${dayWords(hit.at, now)}.`
@@ -110,34 +129,51 @@
 
   // What costs money or minutes is asked about where a plain fill only says a line.
   const SPENDS = /^(quick|auto|letter|night)$/;
-  const LOOKS = ['sent', 'pressed'];
+  // A closed job's own page has no form to fill, and Tonight and Apply for me say so for themselves; a letter can be
+  // written for it all the same.
+  const WRITES = /^(quick|letter)$/;
+  const OVER = /^(rejected|withdrawn)$/;
   // What is said in the middle of one, where a sign-in stood before the page that names the job.
   const REPEAT = ['sent', 'page', 'pressed'];
+  // What is only said, and stops nothing.
+  const LINES = ['past', 'twin', 'late'];
+
+  /**
+   * Does a fill never marked as sent look like an application begun? One of a box or two doesn't, nor, on a system that
+   * asks to sign in first, one of its sign-in or sign-up page.
+   */
+  const begun = (app) => (app.filled || 0) >= ((JTF.signin && JTF.signin.PAST_SIGNIN[app.ats]) || 3);
 
   /**
    * What there is to say before a way of starting ('fill', 'quick', 'auto', 'letter', 'night', 'answer'), the worst
    * first: { kind, stop, text } or null. `f`, what is known: { hit (tracker.earlier), said (what the page says of
-   * itself: { before, closed }), limit ({ n, quote }) and spent (what was sent there this cycle, tracker.atFirm), wait
-   * ({ months, quote, company }) and turned (the last they turned down), fit ([{ text }]) }. `passed`: the kinds already
-   * answered for this application. `only` 'repeat': begun already, and only a second application is worth stopping it for.
+   * itself: { before, closed, past }), limit ({ n, quote, company }: `company` when it is its careers page that says it)
+   * and spent (what counts against it, newest first: tracker.atFirm), wait ({ quote, company, country, until }) and turned
+   * ({ at }: the day they turned one down), fit ([{ quote, yours }]) }. `passed`: the kinds already answered for this
+   * application. `only` 'repeat': begun already, and only a second application is worth stopping it for.
    */
   function pick(f, way = 'fill', { now = Date.now(), passed = [], only = null } = {}) {
     const { hit, said, limit, spent = [], wait, turned, fit = [] } = f;
     const state = hit && hit.sure !== 'maybe' ? hit.state : '';
+    const { before = null, closed = null, past = '' } = said || {};
+    const twin = !!hit && hit.why === 'twin' && /^(sent|pressed|rejected)$/.test(hit.state);
     const kinds = [
-      state === 'sent' && 'sent',
-      said && said.before && !LOOKS.includes(state) && 'page',
-      said && said.closed && SPENDS.test(way) && 'closed',
+      // (One they turned down, on a site that takes no second go.)
+      (state === 'sent' || (before && OVER.test(state))) && 'sent',
+      before && state !== 'sent' && !OVER.test(state) && 'page',
+      closed && WRITES.test(way) && 'closed',
       state === 'pressed' && 'pressed',
-      state === 'filled' && now - hit.at > LEFT && 'filled',
-      limit && spent.length >= (limit.n || 1) && 'limit',
+      state === 'filled' && now - hit.at > LEFT && begun(hit.app) && 'filled',
+      limit && spent.length >= limit.n && 'limit',
       wait && turned && 'wait',
-      /^(rejected|withdrawn|past)$/.test(state) && 'past',
+      (state === 'past' || OVER.test(state)) && 'past',
       fit.length && 'unfit',
+      twin && 'twin',
+      past && !closed && 'late',
     ].filter((k) => k && !passed.includes(k) && (!only || REPEAT.includes(k)));
     const [kind] = kinds;
     if (!kind) return null;
-    const stop = kind !== 'past' && !(kind === 'unfit' && !SPENDS.test(way));
+    const stop = !LINES.includes(kind) && !(kind === 'unfit' && !SPENDS.test(way));
     return { kind, stop, text: WORDS[kind](f, now) };
   }
 
@@ -165,10 +201,12 @@
     const out = [...skip, ...apps.filter((a) => unlike(a, here)).map((a) => a.id)];
     for (;;) {
       const hit = JTF.tracker.earlier(apps, here, now, { skip: out });
-      const kind = hit && { rejected: 'past', withdrawn: 'past' }[hit.state];
       if (!hit) return null;
+      const kind = OVER.test(hit.state) ? 'past' : hit.state;
       const { pageUrl } = JTF.application;
-      if (!asking || !(hit.app.passed || []).includes(kind || hit.state))
+      // Of one deleted from the log only a line stayed: its number tells it, never its names alone.
+      const sure = !hit.app.gone || hit.sure === 'sure';
+      if (sure && !(asking && (hit.app.passed || []).includes(kind)))
         return { ...hit, samePage: !!here.url && pageUrl(hit.app.url) === pageUrl(here.url) };
       out.push(hit.app.id);
     }
@@ -179,11 +217,12 @@
   /**
    * The question for a tab. `deps`: { api, store, area (session storage), mine (async (tabId) => the applications this
    * tab has held: [{ id, sent, at }]), here (async (tabId, tab, profileId) => its page as a log entry, with `follows`:
-   * a form about an application already made), pageSays (async (tabId) => { before, closed, text }), showToast,
+   * a form about an application already made), pageSays (async (tabId) => { before, closed, past, text }), docsFor (async (tabId) => the letter and CV there are
+   * for its page: { letterId, at, has: { letter, cv } }), showToast,
    * openEntry (async (id) => shows an application of the log), change (async (action, id) => the log's own "sent"),
    * again ({ fill, quick, auto, night, answer }: what a press started, (tabId, opts)) }.
    */
-  function create({ api, store, area, mine, here: hereOf, pageSays, showToast, openEntry, change, again }) {
+  function create({ api, store, area, mine, here: hereOf, pageSays, docsFor, showToast, openEntry, change, again }) {
     const { application } = JTF;
     const askKey = (tabId) => `before:${tabId}`;
     const wentKey = (tabId) => `went:${tabId}`;
@@ -227,8 +266,8 @@
       const tab = await api.tabs.get(tabId).catch(() => null);
       const url = (tab && tab.url) || '';
       if (!/^(https?|file):/.test(url)) return null;
-      const { profile } = await store.getActive();
-      const [apps, held, gone] = await Promise.all([store.getHistory(), mine(tabId), went(tabId, url)]);
+      const { profile, all } = await store.getActive();
+      const [apps, held, gone] = await Promise.all([mineOf(profile, all.profiles), mine(tabId), went(tabId, url)]);
       // This tab's own application isn't one before it, until it was sent (and what it asks right after is still its).
       const sentAt = (id) => JTF.tracker.sentAt(apps.find((x) => x.id === id) || {});
       const skip = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
@@ -244,30 +283,71 @@
         }
       }
       let found = pick(f, way, { now, only, passed: asking ? gone.passed : [] });
-      if (asking && !(found && found.stop)) {
+      // (What the site says itself comes before what the log can't tell: one filled, or pressed, may well have gone.)
+      if (asking && !(found && found.kind === 'sent')) {
         const said = await Promise.resolve(pageSays(tabId)).catch(() => null);
-        f.said = said;
-        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, held, now));
+        // (What the log has already, and was asked about or has only just gone, isn't news on the site's word.)
+        const known = said && said.before && !f.hit && earlier(apps, page, now, {});
+        const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
+        f.said = old ? { ...said, before: null } : said;
+        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, skip, now));
         found = pick(f, way, { now, only, passed: gone.passed }) || found;
       }
-      return { url, page, apps, f, found, profile };
+      return { url, page, apps, held, f, found };
     }
 
-    /** What the advert and the employer say that the log and the profile answer: { limit, spent, wait, turned, fit }. */
-    function employerSays(text, apps, page, profile, held, now) {
-      const { advert, tracker } = JTF;
-      if (!advert) return {};
-      const there = tracker.atFirm(apps, page, { skip: held.map((a) => a.id) });
-      const company = tracker.employerOf(page).company;
-      const wait = advert.waitFor ? advert.waitFor(company) : null;
-      return {
-        limit: advert.limitIn(text),
-        spent: there.filter((a) => now - a.at < SEASON && a.state !== 'withdrawn'),
-        wait: wait && { ...wait, company },
-        turned: wait ? there.find((a) => a.state === 'rejected' && now - a.at < wait.months * 30.5 * DAY) : null,
-        fit: advert.fitIn(text, profile, { now }),
-      };
+    /**
+     * The log as this profile's: with what stayed of applications deleted from it, and those made with another profile of
+     * the same person ("Finance" and "Tech"), who applied all the same.
+     */
+    async function mineOf(profile, profiles) {
+      const [apps, past] = await Promise.all([store.getHistory(), store.getPast()]);
+      const ids = new Set(apps.map((a) => a.id));
+      return JTF.employer.yours([...apps, ...past.filter((a) => !ids.has(a.id))], profile, profiles);
     }
+
+    // The jobs an employer's own rule on applying again is about: its students' and graduates'.
+    const EARLY =
+      /\b(?:intern(?:ship)?s?|grad(?:uate)?s?|placements?|insights?|spring|summer|winter|off-?cycle|students?|trainees?|apprentice(?:ship)?s?|early (?:careers?|talent)|programmes?|vacation|industrial|year in industry)\b/i;
+
+    /** What the advert and the employer say that the log and the profile answer: { limit, spent, wait, turned, fit }. */
+    function employerSays(text, apps, page, profile, skip, now) {
+      const { advert, tracker, geo } = JTF;
+      const country = page.location || '';
+      const { company, role } = tracker.employerOf(page);
+      const there = tracker.atFirm(apps, page, { skip }).filter((a) => a.state !== 'withdrawn');
+      const rule = company && EARLY.test(`${role} ${page.title || ''}`) ? advert.waitFor(company, { country }) : null;
+      // (A rule for the UK counts what was sent there, or nobody knows where.)
+      const counts = ({ app }) => {
+        const at = rule && rule.country ? geo.countriesIn(app.location || '') : [];
+        return !at.length || at.includes(rule.country);
+      };
+      const ends = (w) => (a) => advert.waitEnds(w, { state: a.state, at: a.at, ended: endedAt(a.app) }) > now;
+      const fit = advert.fitIn(text, profile, { now, country });
+      // “You can only apply to one vacancy per intake year”, for all its roles together: a year of theirs ends in August.
+      const line = advert.limitIn(text, { country });
+      if (line && line.scope === 'firm' && (line.max || line.wait)) {
+        const w = { when: 'sent', months: line.wait || 12, season: !line.wait };
+        const spent = there.filter(ends(w)).filter((a) => !line.atOnce || a.state === 'sent');
+        return { fit, limit: { n: line.max || 1, quote: line.quote }, spent };
+      }
+      const own = rule && { quote: rule.words, company, country: rule.country };
+      if (rule && rule.when === 'sent')
+        return { fit, limit: { ...own, n: 1 }, spent: there.filter(counts).filter(ends(rule)) };
+      const [no] = rule ? there.filter((a) => a.state === 'rejected' && counts(a)).filter(ends(rule)) : [];
+      if (!no) return { fit };
+      const ended = endedAt(no.app);
+      const until = advert.waitEnds(rule, { state: no.state, at: no.at, ended });
+      return { fit, wait: { ...own, until }, turned: { app: no.app, at: ended || no.at } };
+    }
+
+    /** When an application was turned down: the email's day, or the day the person said so; 0 when nothing says. */
+    const endedAt = (app) =>
+      Math.max(
+        0,
+        ...(app.events || []).filter((e) => e.kind === 'rejected' && !e.ignored).map((e) => e.at),
+        app.manual && app.manual.stage === 'rejected' ? app.manual.at : 0,
+      );
 
     /** What a question is to the popup, the panel and the page: { kind, stop, text, way, actions }. */
     const viewOf = (q) => q && { kind: q.kind, stop: q.stop, text: q.text, way: q.way, actions: actionsOf(q) };
@@ -275,7 +355,7 @@
     /** A question kept for the tab until it is answered. */
     async function keep(tabId, way, { url, f, found }, press) {
       const app = found.kind === 'limit' ? f.spent[0].app : found.kind === 'wait' ? f.turned.app : f.hit && f.hit.app;
-      const about = /^(page|closed|unfit)$/.test(found.kind) ? null : app;
+      const about = /^(page|closed|unfit|twin|late)$/.test(found.kind) ? null : app;
       const q = { ...found, way, press, url, at: Date.now(), id: about ? about.id : '', copy: !!(about && about.copy) };
       if (found.kind === 'page') q.said = f.said.before;
       await area().set({ [askKey(tabId)]: q });
@@ -298,7 +378,7 @@
       if (!known || !known.found) return null;
       const { found, url } = known;
       if (!found.stop) {
-        if (known.f.hit && found.kind === 'past') await pass(known.f.hit.app.id, 'past');
+        if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
         else await note(tabId, url, { passed: [found.kind] });
         return { line: found.text };
       }
@@ -313,16 +393,26 @@
       if (!known) return null;
       const waiting = await read(askKey(tabId));
       if (waiting && sameJob(waiting.url, known.url)) return { ...viewOf(waiting), waiting: true };
-      const { f, found, apps, page } = known;
+      const { f, found, apps, page, held } = known;
       if (found) {
         const passed = [...((f.hit.app && f.hit.app.passed) || []), ...(await went(tabId, known.url)).passed];
         if (!found.stop || passed.includes(found.kind)) return { kind: found.kind, stop: false, text: found.text };
         return viewOf(await keep(tabId, 'fill', known, {}));
       }
+      const written = await docs(tabId, held, apps).catch(() => '');
+      if (written) return { kind: 'docs', stop: false, text: written };
       const others = JTF.tracker.atFirm(apps, page, {}).filter((a) => Date.now() - a.at < SEASON);
       if (!others.length || !page.company) return null;
       const { company } = JTF.tracker.employerOf(others[0].app);
       return { kind: 'firm', stop: false, text: `${company}: ${rolesSent(others)}.`, id: others[0].app.id };
+    }
+
+    /** The letter and CV written for this job and not put in yet, by the fill in this tab say; '' for none. */
+    async function docs(tabId, held, apps) {
+      const d = await docsFor(tabId);
+      if (!d || held.some(({ id }) => (apps.find((a) => a.id === id) || {}).letterId === d.letterId)) return '';
+      const what = [d.has.letter && 'cover letter', d.has.cv && 'tailored CV'].filter(Boolean);
+      return `You have a ${what.join(' and ')} for this job, ${JTF.desk.since(d.at)}. Fill puts ${what.length > 1 ? 'them' : 'it'} in.`;
     }
 
     /** “you applied for Operations Analyst on 3 December”, “… and 2 more roles”. */
@@ -337,16 +427,24 @@
       return roles.flatMap((r) => {
         const here = { ...byAddress(r.url, profileId), company: r.company || '', role: r.role || '' };
         const hit = earlier(apps, here, Date.now(), { asking: true });
-        const sent = !!hit && hit.sure !== 'maybe' && LOOKS.includes(hit.state);
+        const sent = !!hit && hit.sure !== 'maybe' && /^(sent|pressed)$/.test(hit.state);
         return sent ? [{ url: r.url, company: r.company, role: r.role, when: dayWords(hit.at) }] : [];
       });
     }
 
+    /** An application changed in the log; one deleted from it, of which a line stayed, is put back first. */
+    async function mend(id, change) {
+      const gone = (await store.getPast()).find((a) => a.id === id);
+      await store.updateHistory((list) => {
+        const { gone: line, ...entry } = gone || {};
+        const all = !line || list.some((a) => a.id === id) ? list : [...list, { stage: 'filled', ...entry }];
+        return all.map((a) => (a.id === id ? change(a) : a));
+      });
+      if (gone) await store.forgetPast([{ id }]);
+    }
+
     /** Written on an application of the log: it was asked about this. */
-    const pass = (id, kind) =>
-      store.updateHistory((list) =>
-        list.map((a) => (a.id === id ? { ...a, passed: [...new Set([...(a.passed || []), kind])] } : a)),
-      );
+    const pass = (id, kind) => mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), kind])] }));
 
     /**
      * An answer to a tab's question ('before-anyway', …): { ok, go: true when what was pressed is to be begun after all,
@@ -366,6 +464,7 @@
       }
       await area().remove(askKey(tabId));
       if (what === 'sent') {
+        await pass(q.id, q.kind);
         await change('sent', q.id);
         return { ok: true, go: false, said: 'Noted: it’s in Applications as sent.' };
       }
@@ -374,11 +473,7 @@
         const { profile } = await store.getActive();
         const tab = await api.tabs.get(tabId).catch(() => null);
         const page = (tab && (await hereOf(tabId, tab, profile.id).catch(() => null))) || { url: q.url };
-        await store.updateHistory((list) =>
-          list.map((a) =>
-            a.id === q.id ? { ...a, unlike: [...new Set([...(a.unlike || []), ...namesOf(page)])].slice(-12) } : a,
-          ),
-        );
+        await mend(q.id, (a) => ({ ...a, unlike: [...new Set([...(a.unlike || []), ...namesOf(page)])].slice(-12) }));
         await note(tabId, q.url, { other: q.id });
         return { ok: true, go: true };
       }
@@ -407,6 +502,7 @@
       };
       await store.updateHistory((list) => {
         const hit = earlier(list, page, now, {});
+        if (hit && hit.sure === 'sure' && /^(sent|rejected|withdrawn)$/.test(hit.state)) return list;
         const own = hit && hit.sure !== 'maybe' && /^(filled|pressed)$/.test(hit.state) ? hit.app : null;
         if (own) return list.map((a) => (a.id === own.id ? JTF.tracker.advance(a, event) : a));
         const entry = {

@@ -9,6 +9,7 @@ const D = require('../../extension/lib/discover.js');
 require('../../extension/lib/discover-sources.js');
 require('./helpers.js').load(); // the fields, geography and application parts the tracker reads the log with
 require('../../extension/lib/tracker.js');
+require('../../extension/lib/again.js');
 const J = require('../../extension/lib/jobs.js');
 
 const now = Date.parse('2026-12-11T14:40:00Z');
@@ -198,7 +199,7 @@ test('a role the log has under another address looks applied, softly, and only w
   none([site(1), role({ url: board, name: 'Summer Analyst' })]);
   none([site(1)], log, { among: [site(1), site(2)] }); // the other is on the lists, not on the shortlist
   // Another employer, office, year or profile; one not sent, one put together, one from last year's intake.
-  none([site(1, { company: { name: 'Acme Robotics Institute' } })]);
+  none([site(1, { url: 'https://acmerobotics.org/jobs/1', company: { name: 'Acme Robotics Institute' } })]);
   none([site(1, { locations: ['Hong Kong|Hong Kong'] })]);
   none([site(1, { name: 'Summer Analyst 2028' })]);
   none([site(1)], [{ ...log[0], profileId: 'p2' }], { profile: { id: 'p1' } });
@@ -222,7 +223,7 @@ test('a thousand roles against a log of five hundred are ranked in well under a 
     role({
       url: `https://careers.firm${i % 300}.com/jobs/${i}`,
       company: { name: 'Firm ' + (i % 300) },
-      name: i % 3 ? 'Role ' + i : 'Software Engineer Intern',
+      name: i % 3 ? `Analyst, Team ${i}` : 'Software Engineer Intern',
       locations: ['UK|London'],
     }),
   );
@@ -231,7 +232,7 @@ test('a thousand roles against a log of five hundred are ranked in well under a 
       id: 'e' + i,
       url: `https://firm${i}.wd3.myworkdayjobs.com/en-GB/Careers/job/London/Role_R-${10000 + i}`,
       company: `Firm ${i}`,
-      role: i % 4 ? 'Role ' + i : 'Software Engineer Intern',
+      role: i % 4 ? `Analyst, Team ${i}` : 'Software Engineer Intern',
       ...sentOn('2026-12-10T09:00:00Z'),
     }),
   );

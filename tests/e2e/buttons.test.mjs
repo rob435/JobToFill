@@ -813,7 +813,11 @@ const untouched = (page) =>
 
 const START = {
   'Fill this page': async (page) => (await fillThisPage(page)).says,
-  'Fill + letter & CV': async (page) => (await h.handler('jtf:quick-start', page)).error,
+  // (A closed job is a question first: "Write it anyway".)
+  'Fill + letter & CV': async (page) => {
+    const r = await h.handler('jtf:quick-start', page);
+    return r.ask ? r.ask.text : r.error;
+  },
   'Apply for me': async (page) => (await applyForMe(page)).message,
 };
 

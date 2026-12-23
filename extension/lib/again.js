@@ -318,12 +318,15 @@
     /\s+early (?:careers?|talent)\b.*$|(?:\s+(?:and|&|careers?|jobs?|recruitment|early|talent|campus|student|graduate|internships?|programmes?|programs?))+$/i;
   const aliases = once((company) => knownAs(company).flatMap((n) => [fold(n), compact(n)]));
 
-  /** Who an entry is with (tracker.firmOf), its other names among them: "JPMC" is J.P. Morgan. */
-  function firmFacts(a) {
-    const company = str(a.company).replace(BOARD, '');
+  const FIRM = ['company', 'title', 'url', 'jobUrl', 'atsCompany']; // (all that firmOf() reads)
+  const firmSaid = once((said) => {
+    const a = Object.fromEntries(said.split('\n').map((v, i) => [FIRM[i], v]));
+    const company = a.company.replace(BOARD, '');
     const f = firmOf({ ...a, company });
     return { ...f, company, names: [...f.names, ...aliases(company)], from: [f.tenant, f.site].filter(Boolean) };
-  }
+  });
+  /** Who an entry is with (tracker.firmOf), its other names among them: "JPMC" is J.P. Morgan. */
+  const firmFacts = (a) => firmSaid(FIRM.map((k) => str(a[k]).replace(/\s+/g, ' ')).join('\n'));
 
   /**
    * Could an entry's employer be this one? A quick look for any of its names in what the entry says, before both are read:

@@ -403,6 +403,7 @@
   }
 
   const signin = {
+    PAST_SIGNIN,
     RESTS,
     MOST,
     placeOf,

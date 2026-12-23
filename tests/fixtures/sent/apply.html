@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- An application on an employer's own site. What its last button does is in the address: ?then=page goes to another page
      (&to=…, by default sent/workable.html), ?then=swap puts the words where the form was, ?then=nothing shows an error, and
-     ?then=slow swaps after three seconds, inside a shadow root as web-component portals do. Another role: ?role=…&job=… -->
+     ?then=slow swaps after three seconds, inside a shadow root as web-component portals do. Another role: ?role=…&job=…,
+     another employer: ?firm=…, and a line of its own in the advert over the form: ?says=… -->
 <html lang="en"><head><meta charset="utf-8"><title>Apply</title>
 <style>body{font:15px system-ui;max-width:640px;margin:24px auto} label{display:block;margin:10px 0} input,textarea{display:block;width:100%}</style></head>
 <body><header><nav><a href="#">Jobs</a> <a href="apply.html?then=swap&role=Data+Scientist&job=20202">Another role</a></nav></header>
@@ -19,8 +20,11 @@
 <script>
   const q = new URLSearchParams(location.search);
   if (q.get('role')) document.getElementById('role').textContent = q.get('role');
-  document.title = document.getElementById('role').textContent + ' | Acme';
+  const firm = q.get('firm') || 'Acme';
+  document.title = document.getElementById('role').textContent + ' | ' + firm;
   const main = document.getElementById('main');
+  if (firm !== 'Acme') main.querySelector('p').textContent = firm + ' · London';
+  if (q.get('says')) main.querySelector('p').before(Object.assign(document.createElement('p'), { textContent: q.get('says') }));
   const words = '<h2>Thank you, Ada</h2><p>Your application has been submitted.</p>';
   document.getElementById('save').onclick = () => { document.getElementById('error').textContent = 'Your application has been saved. You can come back to it.'; };
   document.getElementById('application').addEventListener('submit', (e) => {
