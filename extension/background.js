@@ -5661,7 +5661,8 @@ async function signinNoted(msg, sender) {
   const who = { ...here, username, mark, hand: !!password, at: Date.now() };
   const keep = password && !sender.tab.incognito;
   await sessionArea().set({ [handKey(tabId)]: { ...who, password: keep ? password : '', expires: who.at + HAND_TTL } });
-  api.alarms.create('jtf-hand', { delayInMinutes: HAND_TTL / 60e3 });
+  // (One a tab: a second tab's would put off the first's.)
+  api.alarms.create(`jtf-hand:${tabId}`, { delayInMinutes: HAND_TTL / 60e3 });
   if (flow && sameFlowSite(flow, sender.url, portal)) {
     await putFlow({ ...flow, signin: who, stage: 'signin', waiting: null });
     scheduleFlow(tabId, 3000);
@@ -7384,7 +7385,7 @@ api.alarms.onAlarm.addListener(async (alarm) => {
   else if (alarm.name === 'jtf-track' && (await store.getSettings()).trackApplications)
     await checkApplications().catch(() => {});
   else if (alarm.name === 'jtf-tidy') await tidyUp();
-  else if (alarm.name === 'jtf-hand') await dropHeld();
+  else if (alarm.name.startsWith('jtf-hand:')) await dropHeld();
 });
 
 // Passwords and cards kept by older versions in an encrypted vault: moved over by themselves while its key is still

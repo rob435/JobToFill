@@ -544,6 +544,30 @@ test(
   },
 );
 
+test('sign-ins typed in two tabs are each let go within their two minutes', { skip }, async () => {
+  const typedIn = async () => {
+    const { page, id } = await yours('My-Own-Pass-1');
+    await page.evaluate(() => sessionStorage.setItem('says', 'Something went wrong on our side.'));
+    await h.bg((t) => globalThis.JTFBackground.fillTab(t, { toast: true }), id);
+    await signInByHand(page, 'My-Own-Pass-0');
+    await eventually(() => held(id), 5000, 'the sign-in to be noticed');
+    return { page, id };
+  };
+  const first = await typedIn();
+  await sleep(1500);
+  const second = await typedIn();
+  const { expires } = await held(first.id);
+  const alarms = await h.bg(async () =>
+    (await globalThis.JTF.api.alarms.getAll()).map((a) => [a.name, a.scheduledTime]),
+  );
+  assert.ok(
+    alarms.some(([name, at]) => /^jtf-hand/.test(name) && at <= expires + 1000),
+    `the second’s alarm put off the first’s: ${JSON.stringify([expires, alarms])}`,
+  );
+  await first.page.close();
+  await second.page.close();
+});
+
 test('“Not here” is remembered, and the question asked once', { skip }, async () => {
   for (const asked of [true, false]) {
     const { page, id } = await yours('My-Own-Pass-1');
