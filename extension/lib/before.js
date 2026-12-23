@@ -295,7 +295,7 @@
       }
       // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then.)
       const was = asking ? earlier(apps, page, now, {}) : null;
-      const answered = (was && was.sure !== 'maybe' && was.app.passed) || [];
+      const answered = (was && was.sure !== 'maybe' && was.state !== 'past' && was.app.passed) || [];
       const passed = asking ? [...gone.passed, ...answered.filter((kind) => !ITS_OWN.test(kind))] : [];
       let found = pick(f, way, { now, only, passed });
       // (What the site says itself comes before what the log can't tell: one filled, or pressed, may well have gone.)
@@ -443,7 +443,8 @@
 
     /** Of these roles ({ url, company, role }), those an application of the log was sent for: [{ url, company, role, when }]. */
     async function sentFor(roles, profileId) {
-      const apps = await store.getHistory();
+      const { all } = await store.getActive();
+      const apps = await mineOf(all.profiles[profileId] || { id: profileId }, all.profiles);
       return roles.flatMap((r) => {
         const here = { ...byAddress(r.url, profileId), company: r.company || '', role: r.role || '' };
         const hit = earlier(apps, here, Date.now(), { asking: true });

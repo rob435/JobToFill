@@ -303,3 +303,17 @@ test('before: what Tonight has nobody to say to is said once you are there', asy
   assert.match((await g.ask(99, 'auto')).line, /^They turned you down for this before/);
   assert.equal(await g.ask(99, 'auto'), null, 'and only once');
 });
+
+test('before: Tonight leaves out a role sent with another profile of yours', async () => {
+  const { store, g } = await gate();
+  const { profile } = await store.getActive();
+  const me = (p) => store.saveProfile({ ...p, contact: { ...p.contact, email: 'sam.okafor@example.com' } });
+  await me(profile);
+  const tech = await me(await store.createProfile('Tech'));
+  const url = 'https://boards.greenhouse.io/acme/jobs/7002';
+  const job = { url, ats: 'greenhouse', jobId: '7002', company: 'Acme', filled: 9, profileId: tech.id };
+  const { id } = await store.addHistory(job);
+  const event = { kind: 'sent', at: Date.now() - DAY, messageId: 'page:1', from: 'acme.com' };
+  await store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
+  assert.equal((await g.sentFor([{ url, company: 'Acme', role: '' }], profile.id)).length, 1);
+});
