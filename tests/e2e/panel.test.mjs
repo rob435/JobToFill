@@ -591,8 +591,9 @@ test('codes, a bank’s numbers, the box for more on a private answer and what t
       ['Date of birth', 'private'],
     ],
   );
+  // (On their own: a time in ms may have "2010" in it.)
   for (const all of [text, kept, JSON.stringify(sheet)])
-    assert.doesNotMatch(all, /482913|77fe19|NWBKGB2L|Narcolepsy|Yoruba|Kurdish|Epilepsy|asthma|2010/);
+    assert.doesNotMatch(all, /(?<!\d)(482913|2010)(?!\d)|77fe19|NWBKGB2L|Narcolepsy|Yoruba|Kurdish|Epilepsy|asthma/);
   // Any other answer, and what the page says of it, is there word for word.
   assert.equal(sheet.rows.find((r) => r.question === 'Notice period').help, 'Seven weeks is longer than most');
   await page.close();

@@ -569,10 +569,14 @@ async function yours(password) {
   return started;
 }
 
-/** Type a password over what is there and press the page's own “Sign In” (its click filter, as a person would). */
+/**
+ * Type a password over what is there and press the page's own “Sign In” (its click filter, as a person would: a press
+ * within half a second of the form being drawn is a bot's to it, and nothing happens).
+ */
 async function signInByHand(page, password) {
   await page.fill('[data-automation-id="email"]', EMAIL);
   await page.fill('[data-automation-id="password"]', password);
+  await sleep(500);
   await page.click('[data-automation-id="click_filter"]');
 }
 
