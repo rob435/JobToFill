@@ -300,6 +300,19 @@ test('log: a second go at a job that was sent is an entry of its own, and the fi
   }
 });
 
+test('log: the pages after its last step are no second go, however long its last page was worked on', async () => {
+  // Filled at ten, its essays written by hand till noon, sent: then “Voluntary Disclosures”.
+  const at = (sentAgo) => sent(entry('one', 4 / 24, workday()), Date.now() - sentAgo * 60e3);
+  const step = workday({ role: 'Voluntary Disclosures', filled: 4 });
+  installChrome();
+  await local().set({ history: [at(5)] });
+  assert.equal((await store.addHistory(step)).id, 'one');
+  const [first, more] = await store.getHistory();
+  assert.deepEqual([more, first.stage, Math.round((Date.now() - T.sentAt(first)) / 60e3)], [undefined, 'applied', 5]);
+  await local().set({ history: [at(90)] });
+  assert.equal((await store.addHistory(step)).again, 'one', 'an hour and a half later it is');
+});
+
 test('log: a second go whose page names no job has the first’s name for it, and its own emails', async () => {
   installChrome();
   const at = Date.now() - 20 * DAY;

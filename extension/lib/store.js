@@ -1329,7 +1329,8 @@
       ? T.findApplication(history, entry, now, { sameTab, trail })
       : history.findIndex((h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000);
     const was = T && i >= 0 ? history[i] : null;
-    const over = was && was.id !== sameTab && !follows && T.sentAt(was) && now - (was.updatedAt || was.date) >= SITTING;
+    const last = was ? Math.max(was.updatedAt || was.date || 0, T.sentAt(was)) : 0;
+    const over = was && was.id !== sameTab && !follows && T.sentAt(was) && now - last >= SITTING;
     // (The tab may have gone on to another job of the same site since: no second go at that one, nor more of it.)
     const kept = (id) => {
       const app = id && history.find((h) => h.id === id);
