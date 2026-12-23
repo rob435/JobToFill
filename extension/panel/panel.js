@@ -852,6 +852,12 @@ api.storage.onChanged.addListener(async (changes, area) => {
     if (tab === now) drawHead();
   }
   if (area !== 'local') return;
+  // …and one answered in another tab of the job, or in Applications, is written in the log.
+  for (const tab of changes.history ? new Set([now, ...tabs.values()]) : []) {
+    if (!tab.before || !tab.before.stop) continue;
+    tab.beforeOf = undefined;
+    if (tab === now) refresh();
+  }
   await lookForAi();
   if (now.view && now.view.rows) draw();
 });

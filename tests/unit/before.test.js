@@ -736,6 +736,12 @@ test('before: a question left up in the popup goes once it is answered elsewhere
   assert.deepEqual([(await left.ask())[0], (await other.ask())[0], await ended(left)], ['filled', 'filled', false]);
   await other.answer('carry');
   assert.equal(await ended(left), true);
+  // (Filled again in the other one since its Submit was pressed: there is a new one to press.)
+  const pressed = over([was('Acme', 'Operations Analyst', url, { sent: false, pressed: { at: Date.now() - DAY } })]);
+  const still = pressed.open(page);
+  assert.equal((await still.ask())[0], 'pressed');
+  delete pressed.log()[0].pressed;
+  assert.notEqual(await still.view(), 'pressed');
   const limit = 'You can only apply to one vacancy per intake year.';
   const next = { ...page, url: url.replace('0a1b', '0c1d'), role: 'Risk Analyst' };
   const one = over([was('Acme', 'Operations Analyst', url)]);

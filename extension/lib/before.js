@@ -541,6 +541,7 @@
       if (!id || !app) return !!id;
       if (/^(limit|wait)$/.test(kind)) return (app.passed || []).includes('spent');
       if (/^(filled|pressed)$/.test(kind) && JTF.tracker.sentAt(app)) return true;
+      if (kind === 'pressed' && !app.pressed) return true; // (filled again since)
       return answered({ app, at: 0 }, kind, Date.now());
     }
 
