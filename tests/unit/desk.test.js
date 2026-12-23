@@ -101,6 +101,11 @@ test('desk: three applications at a time, the oldest asked next, and one gone qu
   const quiet = at('running', 0, { at: now - desk.STALE - 1 });
   assert.equal(desk.stale(quiet, now), true);
   assert.equal(desk.nextUp([...busy, quiet, ...queue], now).length, 1);
+  // Begun, and the browser stopped the worker before it opened the writing tab: nobody will ever say more of it.
+  const unopened = { ...at('running', 0, { at: now - 61e3 }), studioTabId: null };
+  assert.equal(desk.stale(unopened, now), true);
+  assert.equal(desk.stale({ ...unopened, at: now - 30e3 }, now), false);
+  assert.equal(desk.stale({ ...unopened, studioTabId: 9 }, now), false);
   // A place in the queue can wait as long as it takes, and one only promised takes none.
   assert.equal(desk.stale(at('queued', 0, { at: 0 }), now), false);
   assert.equal(desk.nextUp([at('wanted', 0), ...busy, ...queue], now).length, 1);

@@ -1323,10 +1323,11 @@
    * so (`again`: the first one's id), unless this fill `follows` it (an employer's questionnaire) or comes within the hour
    * (the pages after its last step). What the person said when asked (lib/before.js): `anew`, the id of the one they go
    * again at; `carry`, of the one they carry on with; `other`, of the one this is another role than.
-   * `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has been. → the entry.
+   * `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has been; `began`: when the
+   * fill read the page. → the entry.
    */
   const addHistory = exclusive(async function addHistory(entry, opts = {}) {
-    const { sameTab = '', trail = [], follows = false, anew = '', other = '', carry = '' } = opts;
+    const { sameTab = '', trail = [], follows = false, anew = '', other = '', carry = '', began = Infinity } = opts;
     const history = await getHistory();
     const now = Date.now();
     const T = JTF.tracker;
@@ -1362,7 +1363,8 @@
       history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
       // Filled again, so it is still to be sent: what was pressed before is no longer asked about, and what is pressed
       // from now on is (a site that never confirms, sent on the second day).
-      if (!T.sentAt(history[i])) {
+      // (Not what was pressed since this fill `began`: the log is written a moment after it.)
+      if (!T.sentAt(history[i]) && !((history[i].pressed || {}).at > began)) {
         delete history[i].pressed;
         if (history[i].passed) history[i].passed = history[i].passed.filter((kind) => kind !== 'pressed');
       }

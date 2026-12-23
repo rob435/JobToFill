@@ -27,8 +27,14 @@
 
   const working = (desk) => !!desk && /^(wanted|queued|running)$/.test(desk.state);
 
-  /** Has the writing gone quiet for good (its tab hung)? A place in the queue can wait as long as it takes. */
-  const stale = (desk, now = Date.now()) => !!desk && desk.state === 'running' && now - desk.at > STALE;
+  const UNOPENED = 60e3; // begun, and no writing tab after this long: the browser stopped the worker before it opened one
+
+  /**
+   * Has the writing gone quiet for good (its tab hung, or never opened)? A place in the queue can wait as long as it
+   * takes.
+   */
+  const stale = (desk, now = Date.now()) =>
+    !!desk && desk.state === 'running' && now - desk.at > (desk.studioTabId === null ? UNOPENED : STALE);
 
   /**
    * The uploads a fill leaves alone for this application: those being written, and one that couldn't be written until

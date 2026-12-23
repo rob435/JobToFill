@@ -5722,8 +5722,22 @@ async function signinNoted(msg, sender) {
   return { ok: true };
 }
 
-/** Has the site taken the sign-in the person sent? Looked at a few times and as pages load, until it has or hasn't. */
-async function handLook(tabId) {
+const handLooks = new Map(); // tab → the last look asked for
+
+/**
+ * Has the site taken the sign-in the person sent? Looked at a few times and as pages load, until it has or hasn't, one
+ * look after another: of two at once, the second let go of the sign-in the first had just asked about, and “Remember”
+ * then had nothing to keep.
+ */
+function handLook(tabId) {
+  const look = (handLooks.get(tabId) || Promise.resolve()).then(() => lookByHand(tabId));
+  const done = look.catch(() => {}).then(() => handLooks.get(tabId) === done && handLooks.delete(tabId));
+  handLooks.set(tabId, done);
+  return look;
+}
+
+/** One such look. */
+async function lookByHand(tabId) {
   const held = await handSignin(tabId);
   if (!held || held.asked || (await getFlow(tabId))) return;
   const tab = await api.tabs.get(tabId).catch(() => null);
@@ -6558,7 +6572,7 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
   const { anew, other, carry, passed } = went;
   const fill = { ...job, filled, profile: profileName, ...(passed.length ? { passed } : {}) };
   if (letter && letter.quick) fill.letterId = letter.id;
-  const entry = await store.addHistory(fill, { sameTab, trail, follows, anew, other, carry });
+  const entry = await store.addHistory(fill, { sameTab, trail, follows, anew, other, carry, began: top.readyAt });
   const made = entry.date === entry.updatedAt;
   await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
   night.saw(tabId, { entry, url: top.url }).catch(() => {});
@@ -7578,6 +7592,7 @@ globalThis.JTFBackground = {
   ensureInjected,
   handleMenuClick,
   secretsFor,
+  handLook,
   summaryText,
   cardAllowedIn,
   passwordAllowedIn,

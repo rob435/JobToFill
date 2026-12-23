@@ -182,6 +182,11 @@ test('general profile fields, billing details, and payment card secrets are reda
     'Card [card] or [card] or [card]',
   );
   assert.equal(red.strict('CVC 842'), 'CVC [card]');
+  // The trace's own counts are none, or a report with a list of 842 options in it could not be read.
+  const trace = { fields: [{ optionCount: 842, ms: 842, index: 842, shown: '842' }] };
+  assert.deepEqual(JSON.parse(red.strict(JSON.stringify(trace, null, 1))), {
+    fields: [{ optionCount: 842, ms: 842, index: 842, shown: '[card]' }],
+  });
   // A longer number containing 842 is not redacted as CVC.
   assert.equal(red.strict('Order 18429'), 'Order 18429');
 });

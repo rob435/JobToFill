@@ -93,6 +93,17 @@ async function toast(page) {
   }
 }
 
+/** The page says so: a flow's last words come a moment after it has ended. → all it says */
+const says = (page, words) =>
+  eventually(
+    async () => {
+      const said = await toast(page);
+      return words.test(said) && said;
+    },
+    10000,
+    String(words),
+  );
+
 /** Keep what pages are told from now on, and for how long (ms): [[words, duration]] in `globalThis.told`. */
 const listenIn = () =>
   h.bg(() => {
@@ -262,7 +273,7 @@ test(
     await over(id);
     assert.equal(await stored(page, 'tries'), '1', 'the default password was tried once first');
     assert.equal(await stored(page, 'creates'), '1');
-    assert.match(await toast(page), /Account created with Acme\. Open the link it emailed you/);
+    await says(page, /Account created with Acme\. Open the link it emailed you/);
     // Told by the employer's name, never by its address on the recruiting system.
     const told = (await h.bg(() => globalThis.told)).map(([words]) => words).join('\n');
     assert.doesNotMatch(told, /acme\.wd3/);
@@ -301,12 +312,12 @@ test(
     const { page, id } = await start(`${WD}?fresh=1&sso=1&existing=Another-Pass-99`);
     await eventually(async () => (await stored(page, 'tries')) === '1', 30000, 'the sign-in');
     await over(id);
-    const said = await toast(page);
+    const said = await says(page, /didn’t take your default/);
     const [, stays] = (await h.bg(() => globalThis.told)).findLast(([words]) => /didn’t take your default/.test(words));
     assert.equal(stays, 60000, 'time to read it, and to find the button it names');
     assert.match(
       said,
-      /You applied to Acme here on 3 October, so you have an account, but it didn’t take your default/,
+      /You applied to Acme here on 3 October(?: 2026)?, so you have an account, but it didn’t take your default/,
     );
     assert.match(said, /Use “Forgot your password\?”/);
     assert.match(said, /JobToFill tried ada@example\.com/, 'the email that was used, which got nobody signed in');
@@ -358,7 +369,7 @@ test(
       asked.length = 0;
       const { page, id } = await start(`${WD}?fresh=1&existing=Another-Pass-99`);
       await over(id);
-      assert.match(await toast(page), words);
+      await says(page, words);
       assert.deepEqual([await stored(page, 'creates'), await stored(page, 'tries')], [null, tries]);
       assert.deepEqual(await credentials(), [], 'and no password is made up for one');
       assert.deepEqual([...new Set(asked)], ['acme@myworkday.com'], 'only that portal’s emails are asked for');
@@ -385,7 +396,7 @@ test(
     const { page, id } = await start(`${WD}?fresh=1&existing=Another-Pass-99`);
     await eventually(() => stored(page, 'created'), 20000, 'the account to be asked for');
     await over(id);
-    assert.match(await toast(page), /You have an account with Acme here, but JobToFill doesn’t have its password/);
+    await says(page, /You have an account with Acme here, but JobToFill doesn’t have its password/);
     assert.doesNotMatch(await toast(page), /your default password, if you like/);
     assert.deepEqual(await credentials(), [], 'the made-up password is no login');
     assert.equal(await value(page, '[data-automation-id="password"]'), '', 'nor left in the box to press “Sign In” on');
@@ -411,7 +422,7 @@ test(
     const { page, id } = await start(`${WD}?fresh=1&glitch=1&existing=${DEFAULT_PASSWORD}`);
     await eventually(async () => (await stored(page, 'tries')) === '1', 30000, 'the sign-in');
     await over(id);
-    assert.match(await toast(page), /came back without saying whether it took the sign-in/);
+    await says(page, /came back without saying whether it took the sign-in/);
     assert.equal(await stored(page, 'creates'), null, 'the page opening on it is no reason to create one');
     await press(id);
     await page.waitForURL(/workday\.html/, { timeout: 30000 });
@@ -446,7 +457,7 @@ test('a site slow to make the account is waited for, and its word heard', { skip
   const { page, id } = await start(`${WD}?fresh=1&making=7000`);
   await eventually(() => stored(page, 'created'), 40000, 'the account to be created');
   await over(id);
-  assert.match(await toast(page), /Account created with Acme\. Open the link it emailed you/);
+  await says(page, /Account created with Acme\. Open the link it emailed you/);
   assert.equal(await stored(page, 'creates'), '1');
   await page.close();
 });
@@ -764,7 +775,7 @@ test('three refused passwords are the most: then it says so, whatever is pressed
   const { page, id } = await start(`${WD}?fresh=1&view=login&existing=Another-Pass-99`);
   await eventually(async () => (await stored(page, 'tries')) === '3', 40000, 'the third');
   await over(id);
-  assert.match(await toast(page), /Acme has refused 3 sign-ins, and sites lock an account after a few more/);
+  await says(page, /Acme has refused 3 sign-ins, and sites lock an account after a few more/);
   await press(id);
   await page.reload();
   await sleep(600);
@@ -840,9 +851,20 @@ test('in either browser: a sign-in of your own is asked about on the page, and k
   });
   await sleep(800);
   assert.ok(!(await held(id)), 'a made-up press is not listened to');
-  await page.click('[data-automation-id="click_filter"]');
-  await landed(page);
-  await listen(h, page);
+  // The question waits until the page is listened to: on a fast machine it is there before that, and said once only.
+  await h.bg(() => {
+    const { passwords } = globalThis.JTF;
+    const { placeKnown } = passwords;
+    const heard = new Promise((resolve) => (globalThis.heard = resolve));
+    passwords.placeKnown = (place) => heard.then(() => placeKnown(place));
+  });
+  try {
+    await page.click('[data-automation-id="click_filter"]');
+    await landed(page);
+    await listen(h, page);
+  } finally {
+    await h.bg(() => globalThis.heard());
+  }
   const asked = async () => (await toasts(page)).find((t) => /Remember this sign-in for localhost\?/.test(t.message));
   assert.deepEqual((await eventually(asked, 20000, 'the question')).actions, ['Remember', 'Not here']);
   await page.evaluate(() => {
@@ -853,6 +875,34 @@ test('in either browser: a sign-in of your own is asked about on the page, and k
   });
   await sleep(300);
   assert.deepEqual(await credentials(), [], 'the page can’t say it for you');
+  await pressIn(h, page, 'Remember');
+  const [saved] = await eventually(async () => (await credentials()).length && credentials(), 10000, 'the login');
+  assert.deepEqual([saved.host, saved.username, saved.password], ['localhost', EMAIL, 'My-Own-Pass-1']);
+  await page.close();
+});
+
+test('two looks at once at whether a sign-in worked: asked once, and “Remember” still has it to keep', async () => {
+  await secrets([], '', 'generate');
+  const page = await h.open('workday.html');
+  await listen(h, page);
+  const id = await h.tabId(page);
+  // As the page says it has loaded and one of the timed looks falls due, the first still working out what to ask.
+  await h.bg(
+    async ([tab, url, username]) => {
+      const { api, passwords } = globalThis.JTF;
+      const at = Date.now();
+      const held = { host: 'localhost', portal: '', url, username, password: 'My-Own-Pass-1', mark: 'm', hand: true };
+      await api.storage.session.set({ [`hand:${tab}`]: { ...held, at, wait: 0, expires: at + 60e3 } });
+      const { placeKnown } = passwords;
+      passwords.placeKnown = (place) => new Promise((r) => setTimeout(r, 400)).then(() => placeKnown(place));
+      const { handLook } = globalThis.JTFBackground;
+      const looks = [handLook(tab), new Promise((r) => setTimeout(r, 200)).then(() => handLook(tab))];
+      await Promise.all(looks).finally(() => (passwords.placeKnown = placeKnown));
+    },
+    [id, `${page.url().split('/workday')[0]}/workday-account.html?view=login`, EMAIL],
+  );
+  const asked = (await toasts(page)).filter((t) => /Remember this sign-in for localhost\?/.test(t.message));
+  assert.equal(asked.length, 1);
   await pressIn(h, page, 'Remember');
   const [saved] = await eventually(async () => (await credentials()).length && credentials(), 10000, 'the login');
   assert.deepEqual([saved.host, saved.username, saved.password], ['localhost', EMAIL, 'My-Own-Pass-1']);

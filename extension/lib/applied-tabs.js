@@ -193,6 +193,7 @@
      * else the person opens in it.
      */
     async function watch(tabId) {
+      await queues.get(tabId); // (a press on the page before this one may still be being written down)
       const rec = await read(tabId);
       const open = rec.apps.filter((a) => !a.sent);
       if (!open.length || (await off())) return;
@@ -244,20 +245,21 @@
      * rule knows). `held`: the browser itself won't send it (a required box is empty).
      */
     async function pressed(msg, sender) {
-      if (await off()) return { ok: false };
       const url = String(sender.url || msg.url || '');
       const before = (Array.isArray(msg.before) ? msg.before : []).slice(0, 20).map((s) => String(s).slice(0, 160));
-      await change(sender.tab.id, async (rec) => {
+      // (In the tab's turn from the first moment: the next page, or the tab closed, comes right behind it.)
+      return change(sender.tab.id, async (rec) => {
+        if (await off()) return { ok: false };
         const press = { at: Date.now(), host: hostOf(url), url, before };
         const mine = (a) => onSite(a, url) || sameNumber(a, url);
         const app = inOrder(rec, url).find((a) => mine(a) && !application.otherJob(a.url, url));
         rec.press = press;
         if (app && !onSite(app, url)) app.hosts.push(hostOf(url));
-        if (!app || app.sent || msg.held) return;
+        if (!app || app.sent || msg.held) return { ok: true };
         press.app = app.id;
         await mark(press).catch((err) => console.warn('JobToFill: could not note that you pressed it:', err));
+        return { ok: true };
       });
-      return { ok: true };
     }
 
     /** Put a press on its application's entry, unless something says that one went; what was put away comes back. */

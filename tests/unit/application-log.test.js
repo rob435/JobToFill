@@ -65,6 +65,8 @@ function tabs() {
   const stopped = [];
   const changed = [];
   const loaded = [];
+  const closed = [];
+  const started = [];
   const others = {};
   const openers = {};
   const area = {
@@ -76,7 +78,7 @@ function tabs() {
     tabs: {
       get: async (id) => ({ id, url: at.url, ...others[id] }),
       onUpdated: { addListener: (fn) => loaded.push(fn) },
-      onRemoved: { addListener() {} },
+      onRemoved: { addListener: (fn) => closed.push(fn) },
     },
     storage: { onChanged: { addListener: (fn) => changed.push(fn) } },
   };
@@ -89,6 +91,7 @@ function tabs() {
     execute: async (tabId, frames, what) => {
       if (what.files) put.push(...what.files);
       else if (/\.stop\(/.test(String(what.func))) stopped.push(tabId);
+      else if (what.args) started.push(what.args[0]);
       return [{ frameId: 0, result: false }];
     },
   });
@@ -103,7 +106,12 @@ function tabs() {
     put,
     mem,
     stopped,
+    started,
     sender,
+    /** The tab goes, as the browser says it: whatever else of it is under way. */
+    close: (id = 7) => closed.forEach((fn) => fn(id)),
+    /** Its next page has loaded, said in the same breath as whatever came before. */
+    loads: (id = 7) => loaded.forEach((fn) => fn(id, { status: 'complete' }, { id, url: at.url, status: 'complete' })),
     openers,
     /** A page has loaded in a tab; → is it watched now? */
     async open(id, url, { incognito = false } = {}) {
@@ -645,6 +653,42 @@ test('log: a press the page turned down, one its browser did, or a form filled a
   assert.ok((await only()).pressed.at > day);
   await again.refuse();
   assert.equal((await only()).pressed.at, day);
+});
+
+test('log: a press heard in the same breath as the next page, or as its tab closing, is not lost', async () => {
+  const later = () => new Promise((r) => setTimeout(r, 20));
+  // (The worker was asleep while the form was read: all that happened meanwhile reaches it at once.)
+  installChrome();
+  const tab = tabs();
+  await tab.fill(workday());
+  tab.started.length = 0;
+  const pressed = tab.press();
+  tab.loads();
+  await pressed;
+  await later();
+  assert.ok(tab.started[0].pressedAt, 'the page after it is watched as one that may say it went');
+
+  installChrome();
+  const shut = tabs();
+  await shut.fill(workday());
+  const last = shut.press();
+  shut.close();
+  assert.deepEqual(await last, { ok: true });
+  await later();
+  assert.ok((await only()).pressed, 'asked about, as nobody saw it go');
+  assert.equal(shut.mem['sent:7'], undefined);
+});
+
+test('log: a press made while a fill was still being logged is of now, and stays', async () => {
+  installChrome();
+  const tab = tabs();
+  await tab.fill(workday());
+  const began = Date.now() - 50;
+  await tab.press();
+  await store.addHistory(workday(), { sameTab: (await only()).id, began });
+  assert.ok((await only()).pressed);
+  await store.addHistory(workday(), { sameTab: (await only()).id, began: Date.now() + 50 });
+  assert.equal((await only()).pressed, undefined, 'one before the fill is not');
 });
 
 test('log: a press on another job’s page, or on another site in the tab, marks nothing', async () => {

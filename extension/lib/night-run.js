@@ -193,8 +193,9 @@
         const rest = list.map((x) => (x !== old && x.tabId === tabId ? { ...x, ...gone('left') } : x));
         return old ? rest.map((x) => (x === old ? item : x)) : night.add(rest, item);
       });
-      // Its run was over before the log had it.
-      if (saved && run && !going && run.finishedAt >= now - 5000) await ended(tabId, run);
+      // Its run was over before the log had it, or ended while the list was being written.
+      const last = saved && (await runStatus(tabId));
+      if (last && last.state !== 'running' && last.finishedAt >= now - 5000) await ended(tabId, last);
     }
 
     const gone = (code) => ({ ...BLANK, state: 'closed', code, tabId: null, updatedAt: Date.now() });
@@ -616,7 +617,10 @@
       const next = night.nextToFill(here);
       if (next) {
         await patch(profile.id, next.id, { here: false });
-        await putWalk({ ...walk, tabId: next.tabId, hiddenAt: 0 });
+        // (You may have gone elsewhere, or stopped it, while the next was looked for.)
+        const now = await walkOf();
+        if (!now || now.paused) return;
+        await putWalk({ ...now, tabId: next.tabId, hiddenAt: 0 });
         await focus(next.tabId);
         await inView(next.tabId);
         return watchWalk();
