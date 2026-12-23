@@ -856,6 +856,20 @@ test('store: a letter and CV are kept while their application waits to be sent, 
   assert.deepEqual(await lettersKept(), []);
 });
 
+test('store: a letter written before the log named them stays with its application too: the update takes none', async () => {
+  // What 1.2.0.43 left: an entry with no letterId, and the letter by its job; the results went with the update.
+  const board = 'https://boards.greenhouse.io/acme/jobs';
+  await written(['1111111', '2222222', '3333333'], {
+    1111111: { url: `${board}/1111111`, letterId: undefined },
+    2222222: { url: `${board}/2222222`, letterId: undefined, stage: 'applied', events: [{ kind: 'sent', at: 5 }] },
+    3333333: { url: `${board}/3333333`, letterId: undefined },
+  });
+  for (const id of ['1111111', '2222222', '3333333', '4444444'])
+    await store.saveLetter({ id: `l-${id}`, quick: true, url: `${board}/${id}`, attachedAt: Date.now() });
+  await store.sweepQuickLetters(['l-3333333']);
+  assert.deepEqual(await lettersKept(), ['l-1111111'], 'sent, cleared by the person, or in no log: gone');
+});
+
 test('store: the sixth letter of an evening takes none of the first five’s away', async () => {
   const ids = ['1', '2', '3', '4', '5', '6', '7'];
   await written(ids);
