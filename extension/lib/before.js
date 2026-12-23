@@ -212,6 +212,9 @@
   const answered = ({ app, at }, kind, now) =>
     (app.passed || []).includes(kind) && !(kind === 'filled' && now - Math.max(at, app.asked || 0) > FORGOT);
 
+  /** Was “Fill it anyway” said of one, before they turned it down or after? */
+  const anyway = ({ app }) => (app.passed || []).includes('sent');
+
   /**
    * The earlier application there is something to say of: tracker.earlier() without those the person said are another
    * role, and (`asking`) those already asked about.
@@ -376,7 +379,7 @@
       if (asking && !(found && found.kind === 'sent')) {
         const said = await Promise.resolve(pageSays(tabId)).catch(() => null);
         // (What the log has already, and was asked about or has only just gone, isn't news on the site's word.)
-        const known = said && said.before && was && !(f.hit && f.hit.app === was.app);
+        const known = said && said.before && was && (!(f.hit && f.hit.app === was.app) || anyway(was));
         const old = known && was.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(was.state);
         f.said = old ? { ...said, before: null } : said;
         // (Known by its number alone so far: what the employer says goes by its name, and by where the job is.)
@@ -420,7 +423,7 @@
       // One of this very job is asked about as such, and so is each once: what you said of it is on it (`spent`).
       const same = ({ app }) => (tracker.earlier([app], page, now) || { sure: 'maybe' }).sure !== 'maybe';
       const news = (list) => {
-        const others = list.filter((a) => a.state !== 'sent' || !same(a));
+        const others = list.filter((a) => !(a.state === 'sent' || anyway(a)) || !same(a));
         return others.length && !(others[0].app.passed || []).includes('spent') ? others : [];
       };
       // (A rule for the UK counts what was sent there, or nobody knows where.)

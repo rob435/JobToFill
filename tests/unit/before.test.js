@@ -678,6 +678,38 @@ test('before: what the site says of an application you were asked about already 
   assert.equal(await open(page, says).ask(), null);
 });
 
+test('before: what was turned down since, and gone at again, isn’t stopped for by the site’s word or the advert’s', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst Intern' };
+  const says = { before: { quote: 'You have already applied for this job.' } };
+  const text = 'You can only apply to one vacancy per intake year.';
+  const no = { events: [20, 5].map((n, i) => ({ kind: i ? 'rejected' : 'sent', at: Date.now() - n * DAY })) };
+  const one = (passed) => over([was('Acme', 'Operations Analyst Intern', url, { ...no, stage: 'rejected', passed })]);
+  assert.match(
+    (
+      await one([])
+        .open(page, { ...says, text })
+        .ask()
+    )[1],
+    /Status: Rejected/,
+  );
+  // “Fill it anyway”, said while it was still with them: that they said no is news, in a line.
+  assert.match(
+    (
+      await one(['sent'])
+        .open(page, { ...says, text })
+        .ask()
+    )[0],
+    /^They turned you down for this before/,
+  );
+  const { open } = one([]);
+  const tab = open(page, { ...says, text });
+  await tab.ask();
+  await tab.answer('anyway');
+  assert.equal(await tab.ask(), null, 'one question for one application');
+  assert.equal((await one([]).open(page, { text }).ask())[0], 'limit', 'the site says nothing: the rule does');
+});
+
 test('before: what was gone on with at the second go is not asked about the day after, first go or not', async () => {
   const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
   const page = { url, company: 'Acme', role: 'Operations Analyst Intern' };
