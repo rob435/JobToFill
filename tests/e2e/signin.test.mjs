@@ -387,6 +387,15 @@ test('a site slow to answer: nothing else is sent meanwhile, and its refusal is 
   await next.page.close();
 });
 
+test('a site slow to make the account is waited for, and its word heard', { skip }, async () => {
+  const { page, id } = await start(`${WD}?fresh=1&making=7000`);
+  await eventually(() => stored(page, 'created'), 40000, 'the account to be created');
+  await over(id);
+  assert.match(await toast(page), /Account created on acme\.wd3\.myworkdayjobs\.com\. Open the link it emailed you/);
+  assert.equal(await stored(page, 'creates'), '1');
+  await page.close();
+});
+
 test('a password you are half way through typing is yours to send', { skip }, async () => {
   await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
   const { page, id } = await start(`${WD}?fresh=1&view=login&existing=My-Own-Pass-1`);

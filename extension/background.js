@@ -5803,16 +5803,28 @@ function refillStep(tabId, flow, line) {
   };
 }
 
-// How long a sign-in's answer is waited for on the page it went from, and how often it is looked for.
+// How long the answer to a sign-in, or to any click of the flow's, is waited for on the page it was made on, and how often
+// it is looked for.
 const ANSWER_WAIT = 25e3;
 const ANSWER_LOOK = 2000;
 
-/** Is the site still thinking about the sign-in that went: its password in the box as it went, and not a word said? */
-const thinking = (flow, page) =>
-  !!flow.signin &&
-  !!page.sent &&
-  Date.now() - (flow.signin.at || 0) < ANSWER_WAIT &&
-  !(page.errors.length || page.badLogin || page.absent || page.locked === 'yes' || page.verifyEmail);
+/** The flow's last click, where it was to go to another form and this is still the page it was made on; else null. */
+function goingOn(flow, page) {
+  const last = flow.signin ? null : flow.clicks[flow.clicks.length - 1];
+  return last && last.which !== 'submit' && last.kind === page.kind ? last : null;
+}
+
+/**
+ * Is the site still thinking about what was pressed? A sign-in or a new account: its password in the box as it went, and
+ * not a word said. A way to another form (“Sign In”, “Create Account”): the page it was pressed on.
+ */
+function thinking(flow, page) {
+  const last = flow.signin || flow.clicks[flow.clicks.length - 1];
+  if (!last || Date.now() - (last.at || 0) >= ANSWER_WAIT) return false;
+  if (goingOn(flow, page)) return true;
+  const said = page.badLogin || page.absent || page.exists || page.locked === 'yes' || page.verifyEmail;
+  return !!page.sent && !page.errors.length && !said && (!!flow.signin || page.kind === 'signup');
+}
 
 /** What the frames of a tab are, as the flow reads them. */
 async function accountStates(tabId, flow) {
@@ -5935,23 +5947,20 @@ async function flowDecide(tabId, flow, page, opts) {
       'Enter the code emailed to you (connect your inbox under JobToFill › Email codes to have it typed in).';
     return { lines: told ? [] : [line], clicked: flow.clicks.map((c) => c.label) };
   }
-  // Its own "Sign In" on a sign-up page was pressed moments ago, and the page hasn't answered yet.
-  const last = flow.clicks[flow.clicks.length - 1];
-  if (opts.auto && page.kind === 'signup' && last && last.which === 'to-signin' && Date.now() - last.at < 20e3)
-    return {
-      lines: [],
-      clicked: flow.clicks.map((c) => c.label),
-      act: async () => scheduleFlow(tabId, ANSWER_LOOK),
-    };
-  const answer = page.kind === 'chooser' ? null : await siteAnswer(tabId, flow, page, opts);
+  // What was pressed is on its way still (goingOn: whatever that page says is no answer to it). Nothing else is meanwhile.
+  const going = goingOn(flow, page);
+  const answer = going || page.kind === 'chooser' ? null : await siteAnswer(tabId, flow, page, opts);
   if (answer) return answer;
-  // The sign-in is on its way still: the box as it went, and nothing said. Nothing else is sent meanwhile.
-  if (page.kind === 'login' && thinking(flow, page))
+  if (thinking(flow, page)) {
+    const what = flow.signin ? 'the sign-in' : `“${flow.clicks[flow.clicks.length - 1].label}”`;
     return {
-      lines: opts.auto ? [] : [`Waiting for ${host} to answer the sign-in…`],
+      lines: opts.auto ? [] : [`Waiting for ${host} to answer ${what}…`],
       clicked: flow.clicks.map((c) => c.label),
       act: async () => scheduleFlow(tabId, ANSWER_LOOK),
     };
+  }
+  if (going && opts.auto)
+    return stop(`“${going.label}” opened nothing on ${host}: press it yourself, then press Fill.`);
   // You are typing one in, maybe half way: it is yours to send, and the flow goes on from there (signinNoted).
   if (opts.auto && page.kind === 'login' && page.typed === 'yours' && page.typedAt > (flow.pressed || 0))
     return { lines: [], clicked: flow.clicks.map((c) => c.label) };
@@ -6253,7 +6262,7 @@ async function continueFlow(tabId) {
     if (!tab || tab.status === 'loading') return;
     if (flow.stage === 'email-first' && !(await pastEmail(tabId))) return;
     // A slow site's answer is waited for without filling its page again and again.
-    if (flow.signin && (await accountStates(tabId, flow)).some((s) => thinking(flow, s)))
+    if ((await accountStates(tabId, flow)).some((s) => s.pure && thinking(flow, s)))
       return void scheduleFlow(tabId, ANSWER_LOOK);
     // Pages built by scripts (Workday) show their form a moment after loading.
     for (let i = 0; i < 4; i++) {

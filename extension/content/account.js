@@ -655,7 +655,7 @@
     const hasValue = (i) => JTF.fill.hasValue(fields[i]);
     out.typed = whose(passwords.length ? fields[passwords[0]].el.value : '');
     out.typedAt = typedAt;
-    out.sent = !!out.typed && out.kind === 'login' && fields[passwords[0]].el.value === went;
+    out.sent = !!out.typed && fields[passwords[0]].el.value === went[out.kind];
     nameOf(out, fields, types);
     out.passwordFilled = passwords.length > 0 && passwords.every(hasValue) && confirms.every(hasValue);
     const label = (i) => U.cleanLabel(JTF.matcher.questionText(fields[i].desc), 60) || fields[i].kind;
@@ -735,9 +735,10 @@
   /* ------------------------------------------------- whose sign-in it is */
 
   // What JobToFill last put in a password box here, with the mark the background knows it by, and the emails it typed;
-  // and the password a sign-in last went with. All of it stood in the page's own boxes: nothing is sent or kept.
+  // and the password a sign-in, and a sign-up, last went with. All of it stood in the page's own boxes: nothing is sent or
+  // kept.
   const given = { password: '', mark: '', names: new Set() };
-  let went = null;
+  const went = { login: null, signup: null };
   let typedAt = 0;
 
   /** A fill has these for a sign-in or sign-up form ({ password, mark, username }): told from what the person types. */
@@ -748,7 +749,7 @@
 
   /** Whose the password in the box is: analyze()'s `typed`. */
   const whose = (value) =>
-    !value ? '' : given.mark && value === given.password ? given.mark : value === went ? 'sent' : 'yours';
+    !value ? '' : given.mark && value === given.password ? given.mark : value === went.login ? 'sent' : 'yours';
 
   /** The email or username of a sign-in form: its box's, or one the page only shows (iCIMS's second step, read-only). */
   function nameIn(fields, types) {
@@ -1009,9 +1010,10 @@
   let tellSignin = null;
   const passwordBox = (scan) =>
     scan.fields.find((f, i) => scan.results[i] && scan.results[i].type === 'account.password');
-  /** This page's sign-in went with the password its box holds. */
+  /** This page's sign-in (or sign-up) went with the password its box holds. */
   const sentFrom = (st, scan) => {
-    if (st.kind === 'login') went = passwordBox(scan).el.value;
+    const box = passwordBox(scan);
+    if (box && st.kind in went) went[st.kind] = box.el.value;
   };
 
   /**

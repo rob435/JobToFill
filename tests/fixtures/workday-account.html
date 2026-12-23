@@ -36,6 +36,7 @@
          "Sign In" and the server's answer to "Create Account" included, all lead to the choice of ways in.
          How the site answers a sign-in: ?says=<words> of a wrong one, ?lock=1 "Your account has been locked." instead,
          ?slow=<ms> that long after, ?glitch=1 the first one with the page as it opened, and nothing said.
+         ?making=<ms>: "Create Account" is answered that long after.
          What was pressed is kept in sessionStorage: "creates" (how often "Create Account" was sent), "tries" and
          "triedAs" (each sign-in's email). -->
     <div data-automation-id="utilityButtonBar">
@@ -71,12 +72,12 @@
       }
       const note = (k, v) => sessionStorage.setItem(k, v);
       const count = (k) => note(k, String(+(sessionStorage.getItem(k) || 0) + 1));
-      for (const k of ['sso', 'landing', 'says', 'lock', 'slow', 'glitch']) if (params.has(k)) note(k, params.get(k));
+      for (const k of ['sso', 'landing', 'says', 'lock', 'slow', 'glitch', 'making']) if (params.has(k)) note(k, params.get(k));
       const sso = sessionStorage.getItem('sso') === '1';
       const root = document.getElementById('root');
       const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
       // The server's answers are page loads, as on Workday (a 303 to its sign-in page).
-      const go = (query) => setTimeout(() => (location.href = `workday-account.html?${query}`), 150);
+      const go = (query, after = 0) => setTimeout(() => (location.href = `workday-account.html?${query}`), 150 + +after);
 
       function field(id, key, label, type, auto) {
         return `<div data-automation-id="formField-${key}"><label for="${id}"><span>${label}<abbr aria-hidden="true">*</abbr></span></label>
@@ -177,11 +178,12 @@
               note('created', JSON.stringify({ email, password: pw, existed: !!d.accounts[email] }));
               count('creates');
               // A known email: back to sign in with nothing said. A new one: made, and a link emailed.
-              if (d.accounts[email]) return go(sso ? 'view=chooser' : 'view=login');
+              const making = sessionStorage.getItem('making') || 0;
+              if (d.accounts[email]) return go(sso ? 'view=chooser' : 'view=login', making);
               d.accounts[email] = { password: pw, verified: false };
               d.mail.push({ email, token: `tok-${Math.random().toString(36).slice(2, 10)}` });
               save(d);
-              return go(sso ? 'view=chooser&notice=sent' : 'view=login&notice=sent');
+              return go(sso ? 'view=chooser&notice=sent' : 'view=login&notice=sent', making);
             }
             const account = d.accounts[email];
             count('tries');
