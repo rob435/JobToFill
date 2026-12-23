@@ -93,6 +93,19 @@ async function toast(page) {
   }
 }
 
+/** Keep what pages are told from now on, and for how long (ms): [[words, duration]] in `globalThis.told`. */
+const listenIn = () =>
+  h.bg(() => {
+    const { scripting } = globalThis.JTF.api;
+    const run = scripting.executeScript.bind(scripting);
+    globalThis.told = [];
+    scripting.executeScript = (what, ...rest) => {
+      const [method, args] = what.args || [];
+      if (method === 'toast') globalThis.told.push([args[0], args[1].duration]);
+      return run(what, ...rest);
+    };
+  });
+
 /** A button of the toast, as its press reaches the background from the page. */
 const pressToast = (id, action) => h.bg(([t, a]) => globalThis.JTFBackground.cardAction(t, a), [id, action]);
 
@@ -279,16 +292,19 @@ test(
         }),
       [WD_HOST, `https://${WD_HOST}/en-US/AcmeCareers/job/London/Spring-Insight_R99/apply/applyManually`],
     );
+    await listenIn();
     const { page, id } = await start(`${WD}?fresh=1&sso=1&existing=Another-Pass-99`);
     await eventually(async () => (await stored(page, 'tries')) === '1', 30000, 'the sign-in');
     await over(id);
     const said = await toast(page);
+    const [, stays] = (await h.bg(() => globalThis.told)).findLast(([words]) => /didn’t take your default/.test(words));
+    assert.equal(stays, 60000, 'time to read it, and to find the button it names');
     assert.match(
       said,
       /You applied to Acme here on 3 October, so you have an account, but it didn’t take your default/,
     );
     assert.match(said, /Use “Forgot your password\?”/);
-    assert.match(said, /ada@example\.com/, 'the email that was used');
+    assert.match(said, /JobToFill tried ada@example\.com/, 'the email that was used, which got nobody signed in');
     assert.match(said, /al123@cam\.ac\.uk/, 'and the other one you may have used: named, not tried');
     // Pressed again and again, nothing more is sent: Workday locks an account after a few wrong tries.
     for (let i = 0; i < 3; i++) await press(id);

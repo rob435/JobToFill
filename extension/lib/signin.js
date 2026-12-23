@@ -372,7 +372,7 @@
         ? ` If you never made one, press “${button}” yourself.`
         : '';
     const as = email
-      ? ` JobToFill signed in as ${email}${other ? `: if your account is under ${other}, sign in with that` : ''}.`
+      ? ` JobToFill tried ${email}${other ? `: if your account is under ${other}, sign in with that` : ''}.`
       : '';
     const locked = maybeLocked ? ' It may also be locked for a while: the site doesn’t say which.' : '';
     const settings = 'Settings › Passwords & cards';
