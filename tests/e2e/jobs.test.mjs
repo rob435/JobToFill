@@ -240,3 +240,95 @@ test('Check advert: a job Workday’s board has closed is said to be, and the sh
   assert.equal(await again.call(() => document.querySelectorAll('#roles .posting').length), 1);
   await again.close();
 });
+test(
+  'Find jobs marks what looks applied to, was tried or was turned down, and shows what Trackr notes of a role',
+  { skip: isFirefox && 'uses Playwright request routing' },
+  async (t) => {
+    const h = await launch();
+    t.after(() => h.close());
+    await h.setProfile(PROFILE);
+    const ago = (days) => Date.now() - days * 86400000;
+    const day = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const site = (n) => 'https://careers.acme.example/jobs/' + n;
+    const names = ['Summer Analyst', 'Summer Trader', 'Data Intern', 'Risk Intern', 'Quant Intern'];
+    const programmes = names.map((name, i) => ({
+      name,
+      url: site(1001 + i),
+      company: { name: 'Acme' },
+      openingDate: new Date(ago(60)).toISOString(),
+      locations: ['UK|London'],
+      ...(i === 4 ? { notes: '2027 and 2028 grads only', cv: true, coverLetter: 'No' } : {}),
+    }));
+    const page = await h.context.newPage();
+    await page.route(/^https?:/, (route) => {
+      const type = new URL(route.request().url()).searchParams.get('type');
+      return route.fulfill({ json: { programmes: type === 'summer-internships' ? programmes : [] } });
+    });
+    const sent = (at) => [{ kind: 'sent', at, messageId: 'page:x' }];
+    await h.bg(
+      async (entries) => {
+        for (const e of entries) await globalThis.JTF.store.addHistory({ ...e, updatedAt: e.date });
+      },
+      [
+        // Sent on the employer's Workday, listed by its own careers site.
+        {
+          url: 'https://acme.wd3.myworkdayjobs.com/en-GB/Careers/job/London/Summer-Analyst_R-10223',
+          company: 'Acme Ltd',
+          role: 'Summer Analyst (R-10223)',
+          location: 'London',
+          date: ago(9),
+          stage: 'applied',
+          events: sent(ago(9)),
+        },
+        { url: site(1002), company: 'Acme', role: names[1], date: ago(29), old: { at: ago(12) } },
+        {
+          url: site(1003),
+          company: 'Acme',
+          role: names[2],
+          date: ago(20),
+          stage: 'rejected',
+          events: [...sent(ago(20)), { kind: 'rejected', at: ago(6), messageId: 'm1' }],
+        },
+        { url: site(1004), company: 'Acme', role: names[3], date: ago(4), stage: 'applied', events: sent(ago(4)) },
+      ],
+    );
+    await page.goto(h.extUrl('tracker/jobs.html'));
+    await page.waitForSelector('#load:enabled');
+    await page.selectOption('#group', 'Hong Kong Finance');
+    await page.uncheck('#extras');
+    await page.uncheck('#simplify');
+    await page.click('#load');
+    await page.waitForSelector('#refresh:enabled:visible');
+    const card = (name) => page.locator('.posting').filter({ hasText: name });
+    // “Hide applied” is ticked from the start: it hides what the log is sure of, never what only looks applied to.
+    assert.equal(await page.isChecked('#hide'), true);
+    assert.equal(await page.locator('.posting').count(), 3);
+    assert.ok((await card(names[0]).textContent()).includes('Looks applied, ' + day(ago(9))));
+    assert.ok((await card(names[1]).textContent()).includes('Tried ' + day(ago(29)) + ', not sent'));
+    const noted = await card(names[4]).textContent();
+    assert.match(noted, /No letter/);
+    assert.match(noted, /Trackr: 2027 and 2028 grads only/);
+    await page.uncheck('#hide');
+    assert.equal(await page.locator('.posting').count(), 5);
+    const said = await card(names[2]).textContent();
+    assert.ok(said.includes('Turned down ' + day(ago(6))) && !/Applied/.test(said));
+    assert.ok((await card(names[3]).textContent()).includes('Applied ' + day(ago(4))));
+    if (process.env.JTF_SHOT) await page.screenshot({ path: process.env.JTF_SHOT, fullPage: true });
+    // On the shortlist, only the ones sent for certain can't be got ready again.
+    for (const name of names) {
+      await card(name).locator('.save').click();
+      await page.waitForFunction(
+        (n) => document.querySelector('#saved').textContent === `Shortlist (${n})`,
+        [names.indexOf(name) + 1],
+      );
+    }
+    await page.click('#saved');
+    const ready = await page
+      .locator('.posting')
+      .filter({ has: page.locator('.tick') })
+      .locator('.title')
+      .allTextContents();
+    assert.deepEqual(ready.sort(), [names[0], names[1], names[4]].sort());
+    assert.match(await card(names[4]).textContent(), /Trackr: 2027 and 2028 grads only/);
+  },
+);

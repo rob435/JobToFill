@@ -15,6 +15,8 @@ let profile,
 const date = (iso) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const shortDate = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+/** The same, with the year of one from another season: an attempt put away can be from last autumn. */
+const pastDate = (at) => shortDate(at) + (Date.now() - at > 300 * 86400000 ? ' ' + new Date(at).getFullYear() : '');
 const number = (n) => n.toLocaleString('en-GB');
 const option = (value, textContent = value) => el('option', { value, textContent });
 const interests = () => $$('#interests input:checked').map((e) => e.value);
@@ -351,6 +353,19 @@ async function getReady() {
   $('#ready-list').focus({ preventScroll: true });
 }
 
+/** What the log says of a role: [its words, their tone, what they mean where that needs saying]. */
+function appliedWords({ sent, at, stage, ended, tried, likely }) {
+  if (likely)
+    return [
+      'Looks applied, ' + pastDate(at),
+      'unsent',
+      'You applied to a role of this name at this employer, at another address. Check it isn’t this one.',
+    ];
+  if (tried) return ['Tried ' + pastDate(at) + ', not sent', 'unsent'];
+  if (stage === 'rejected') return ['Turned down' + (ended ? ' ' + pastDate(ended) : ''), ''];
+  return sent ? ['Applied ' + shortDate(at), 'sent'] : ['Filled ' + shortDate(at) + ', not sent', 'unsent'];
+}
+
 function row(r) {
   const title = el('a', {
     className: 'title',
@@ -364,12 +379,9 @@ function row(r) {
   paintSaved(save, r);
   const line = (textContent, className = 'muted small') => el('p', { textContent, className });
   const badges = [];
-  const chip = (textContent, tone = '') => badges.push(el('span', { className: 'pill ' + tone, textContent }));
-  if (r.app)
-    chip(
-      r.app.sent ? 'Applied ' + shortDate(r.app.at) : 'Filled ' + shortDate(r.app.at) + ', not sent',
-      r.app.sent ? 'sent' : 'unsent',
-    );
+  const chip = (textContent, tone = '', title = '') =>
+    badges.push(el('span', { className: 'pill ' + tone, textContent, ...(title && { title }) }));
+  if (r.app) chip(...appliedWords(r.app));
   if (showingSaved && listed(r)) chip('On tonight’s list', 'sent');
   if (r.shut) chip('Closed', 'warn');
   else if (r.state !== 'Listed') chip(r.state, r.state === 'Upcoming' ? '' : 'warn');
@@ -393,6 +405,7 @@ function row(r) {
     canGetReady(r) ? tickOf(r, where) : line(where, 'employer'),
     title,
     line([r.kind, r.sources.join(' + '), new URL(r.url).hostname].join('  ·  ')),
+    r.says ? line('Trackr: ' + r.says) : null,
     badges.length ? el('div', { className: 'badges' }, badges) : null,
     r.reasons.length ? line('Matches ' + r.reasons.join(' · '), 'match small') : null,
     showingSaved ? marksOf(r) : null,
@@ -468,7 +481,7 @@ function rerank() {
   const rows = showingSaved
     ? [...mine.values()].map((r) => ({ ...(available.get(r.key) || r), ...J.marksOf(r) }))
     : jobs.map((r) => ({ ...r, goneAt: r.goneAt || (saved.get(r.key) || {}).goneAt || 0 }));
-  ranked = J.rank(rows, { profile, history, interests: interests() });
+  ranked = J.rank(rows, { profile, history, interests: interests(), among: showingSaved ? jobs : [] });
   if (showingSaved) for (const r of ranked) r.shut = H.closed(r, Date.now());
   const kind = $('#kind').value;
   const kinds = [...new Set(ranked.map((r) => r.kind))].sort();

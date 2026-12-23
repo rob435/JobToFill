@@ -123,6 +123,7 @@
       posted: dated(raw.posted),
       rolling: raw.rolling === true,
       materials: list(raw.materials),
+      says: clean(typeof raw.says === 'string' ? raw.says.replace(/<[^>]*>/g, ' ') : ''),
       check: !!raw.check,
       board:
         generic &&
@@ -178,6 +179,7 @@
       if (p.cv === true) materials.push('CV');
       if (p.coverLetter === 'Yes') materials.push('Cover letter');
       if (p.coverLetter === 'Optional') materials.push('Optional letter');
+      if (p.coverLetter === 'No') materials.push('No letter');
       if (p.writtenAnswers === 'Yes') materials.push('Written questions');
       const r = posting('Trackr', {
         url: p.url,
@@ -196,6 +198,7 @@
         closes: p.closingDate || p.eventDate,
         rolling: p.rolling,
         materials,
+        says: p.notes, // "2027 and 2028 grads only", "Must be US Citizen"
         check: !dated(p.openingDate) || ((p.closingDate || p.eventDate) && !dated(p.closingDate || p.eventDate)),
       });
       if (r) out.push(r);
@@ -324,6 +327,10 @@
         continue;
       }
       for (const k of ['sources', 'locations', 'tags', 'interests', 'materials']) old[k] = unique([...old[k], ...r[k]]);
+      // One listing saying there is no letter gives way to one that asks for it.
+      if (old.materials.some((m) => /^(?:Cover|Optional) letter$/.test(m)))
+        old.materials = old.materials.filter((m) => m !== 'No letter');
+      old.says = old.says || r.says;
       old.conflict = !!(old.conflict || (old.closes && r.closes && old.closes !== r.closes));
       old.closes = [old.closes, r.closes].filter(Boolean).sort()[0] || '';
       old.opens = old.opens || r.opens;
@@ -356,29 +363,86 @@
   }
 
   /**
-   * The roles in a profile's application log, by the key a listing has: { sent (the page, an email or the person says
-   * it was), at (when it was sent, or filled last) }. Old attempts are no part of it: a role filled months ago and
-   * never sent is one to look at again. Never joined by employer alone.
+   * What the log says of one application on a listing: { sent (the page, an email or the person says it was), at (when it
+   * was sent, or filled last) }, with { stage: 'rejected', ended (the day, 0 when it isn't known) } for one turned down
+   * and { tried: true } for one never sent and put with the old attempts.
    */
-  function applications(history, profile = {}) {
+  function markOf(a) {
     const T = JTF.tracker;
+    const at = T ? T.sentAt(a) : 0;
+    const mark = { sent: !!at, at: at || a.updatedAt || a.date || 0 };
+    if (a.old && !at) return { ...mark, tried: true };
+    const { stage, stageAt } = T ? T.settle({ ...a }) : a;
+    return stage === 'rejected' ? { ...mark, stage, ended: stageAt || 0 } : mark;
+  }
+
+  // Of two entries of one job, the one that was sent says more, then the one still going, then the newest.
+  const weight = (m) => (m.sent ? 2 : m.tried ? 0 : 1);
+
+  /**
+   * The roles in a profile's application log, by the key a listing has: markOf() of each, its own address or its form's.
+   * With `roles` (the listings), also those the log names under another address: { sent: false, at, likely: true }.
+   */
+  function applications(history, profile = {}, { roles = null, now = Date.now() } = {}) {
     const out = new Map();
-    for (const a of history || []) {
-      if (!a || a.old) continue;
-      const theirs =
-        a.profileId && profile.id
+    const mine = (history || []).filter(
+      (a) =>
+        a &&
+        !(a.old && a.old.into) &&
+        (a.profileId && profile.id
           ? a.profileId === profile.id
-          : !a.profile || !profile.name || a.profile === profile.name;
-      if (!theirs) continue;
-      const at = T ? T.sentAt(a) : 0;
-      const entry = { sent: !!at, at: at || a.updatedAt || a.date || 0 };
-      for (const key of keysOf(a)) {
+          : !a.profile || !profile.name || a.profile === profile.name),
+    );
+    const keys = new Map(mine.map((a) => [a, keysOf(a)]));
+    for (const a of mine) {
+      const mark = markOf(a);
+      for (const key of keys.get(a)) {
         const known = out.get(key);
-        if (!known || (entry.sent && !known.sent) || (entry.sent === known.sent && entry.at > known.at))
-          out.set(key, entry);
+        if (!known || weight(mark) > weight(known) || (weight(mark) === weight(known) && mark.at > known.at))
+          out.set(key, mark);
       }
     }
+    if (!roles || !JTF.tracker || !JTF.application) return out;
+    const listed = new Set(roles.map((r) => r.key));
+    const loose = mine.filter((a) => !keys.get(a).some((k) => listed.has(k)));
+    for (const [key, at] of looksApplied(roles, loose, now))
+      if (!out.has(key) || out.get(key).tried) out.set(key, { sent: false, at, likely: true });
     return out;
+  }
+
+  /**
+   * The listings that look applied to although the log has them under another address (sent on the employer's Workday,
+   * listed by its careers site): [[key, when it was sent]]. By tracker.earlier(): the same job number, or the same
+   * employer, role and place within a season. Where an application's name fits two listings, or a listing opened only
+   * after it was sent or had closed before, which one it was isn't known, and nothing is said.
+   */
+  function looksApplied(roles, apps, now) {
+    const T = JTF.tracker;
+    // The log by what earlier() needs to be equal, so that a listing is held against a few entries, not all of them.
+    const index = new Map();
+    const put = (k, a) => (index.has(k) ? index.get(k).push(a) : index.set(k, [a]));
+    const idsOf = (urls) => unique(urls.flatMap((u) => (u ? JTF.jobpage.urlJobIds(u) : [])).map((id) => '#' + id));
+    for (const a of apps) {
+      if (!T.sentAt(a)) continue;
+      const role = T.roleKey(T.employerOf(a).role);
+      for (const k of [role, ...idsOf([a.url, a.jobUrl])]) if (k) put(k, a);
+    }
+    if (!index.size) return [];
+    const fits = new Map(); // application → the listings it fits
+    for (const r of new Map(roles.map((x) => [x.key, x])).values()) {
+      const near = unique([T.roleKey(r.title), ...idsOf([r.url])].flatMap((k) => index.get(k) || []));
+      if (!near.length) continue;
+      const here = { url: r.url, jobUrl: r.url, company: r.company, role: r.title, location: r.locations.join(', ') };
+      const found = T.earlier(near, here, now);
+      if (!found || found.sure === 'maybe') continue;
+      const day = (d) => (d ? Date.parse(d) : found.at);
+      const other = found.sure === 'likely' && (day(r.opens) > found.at || day(r.closes) + 3 * DAY < found.at);
+      if (!other) fits.set(found.app, [...(fits.get(found.app) || []), { key: r.key, at: found.at, sure: found.sure }]);
+    }
+    return [...fits.values()].flatMap((all) => {
+      const sure = all.filter((f) => f.sure === 'sure');
+      return (sure.length ? sure : all.length === 1 ? all : []).map((f) => [f.key, f.at]);
+    });
   }
 
   function status(r, now = Date.now()) {
@@ -576,11 +640,14 @@
     };
   }
 
-  /** Interest weights only order results. No estimate of interview odds, eligibility or sponsorship. */
-  function rank(rows, { profile = {}, history = [], interests = [], now = Date.now() } = {}) {
+  /**
+   * Interest weights only order results. No estimate of interview odds, eligibility or sponsorship. `among`: the other
+   * listings known, when only some are shown (the shortlist): a role of the log that fits two of them marks neither.
+   */
+  function rank(rows, { profile = {}, history = [], interests = [], now = Date.now(), among = [] } = {}) {
     const skills = profileSkills(profile);
     const places = parts(profile.job?.locations).map((p) => aliases(norm(p)));
-    const mine = applications(history, profile);
+    const mine = applications(history, profile, { roles: [...rows, ...among], now });
     return rows
       .map((r) => {
         const reasons = [];
@@ -608,10 +675,14 @@
         if ((r.opens || r.posted) && now - Date.parse(r.opens || r.posted) < 7 * DAY) score++;
         if (state !== 'Listed') score -= 8;
         const app = mine.get(r.key) || null;
-        if (app) score -= 12;
+        // One that only looks applied to, or was tried and never sent, is still one to look at.
+        const inLog = !!app && !app.likely && !app.tried;
+        if (inLog) score -= 12;
         const search =
-          ' ' + aliases(skillText([what, where, r.company, r.kind, ...r.interests, ...r.sources].join(' '))) + ' ';
-        return { ...r, inLog: !!app, app, score, reasons: unique(reasons), state, due, search };
+          ' ' +
+          aliases(skillText([what, where, r.company, r.kind, r.says, ...r.interests, ...r.sources].join(' '))) +
+          ' ';
+        return { ...r, inLog, app, score, reasons: unique(reasons), state, due, search };
       })
       .sort(
         (a, b) =>

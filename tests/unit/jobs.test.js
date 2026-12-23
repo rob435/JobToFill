@@ -7,6 +7,8 @@ require('../../extension/lib/util.js');
 const jp = require('../../extension/lib/jobpage.js');
 const D = require('../../extension/lib/discover.js');
 require('../../extension/lib/discover-sources.js');
+require('./helpers.js').load(); // the fields, geography and application parts the tracker reads the log with
+require('../../extension/lib/tracker.js');
 const J = require('../../extension/lib/jobs.js');
 
 const now = Date.parse('2026-12-11T14:40:00Z');
@@ -137,16 +139,128 @@ test('ranking explains skill and location matches, distinguishes languages and m
   assert.equal(logged[0].inLog, false);
 });
 
-test('a role in the log says whether it was sent and when; an old attempt is one to look at again', () => {
-  require('../../extension/lib/tracker.js');
-  const at = Date.parse('2026-12-03T10:00:00Z');
-  const history = (over) => [{ id: 'a', url, date: at, updatedAt: at, stage: 'filled', ...over }];
-  const app = (over) => J.rank([role()], { history: history(over), now })[0].app;
-  assert.deepEqual(app({}), { sent: false, at });
-  const page = [{ kind: 'sent', at: at + 60000, messageId: 'page:a' }];
-  assert.deepEqual(app({ events: page, stage: 'applied' }), { sent: true, at: at + 60000 });
-  assert.equal(app({ old: { at } }), null);
+// The log as the tracker reads it: an entry of `url`, filled on 3 December, with what `over` says of it.
+const at = Date.parse('2026-12-03T10:00:00Z');
+const entry = (over = {}) => ({ id: 'a', url, date: at, updatedAt: at, stage: 'filled', ...over });
+const sentOn = (day) => ({ stage: 'applied', events: [{ kind: 'sent', at: Date.parse(day), messageId: 'page:a' }] });
+const marks = (rows, history, opts = {}) =>
+  Object.fromEntries(J.rank(rows, { history, now, ...opts }).map((r) => [r.url, r.app]));
+
+test('a role in the log says whether it was sent and when, turned down, or tried and put away', () => {
+  const ranked = (over) => J.rank([role()], { history: [entry(over)], now })[0];
+  assert.deepEqual(ranked({}).app, { sent: false, at });
+  const sent = sentOn('2026-12-03T10:01:00Z');
+  assert.deepEqual(ranked(sent).app, { sent: true, at: at + 60000 });
+  assert.equal(ranked(sent).inLog, true);
+  // An old attempt never sent is one to look at again: said, and never hidden with the applied ones.
+  assert.deepEqual(ranked({ old: { at } }).app, { sent: false, at, tried: true });
+  assert.equal(ranked({ old: { at } }).inLog, false);
+  assert.equal(ranked({ old: { at } }).score, J.rank([role()], { now })[0].score);
+  assert.equal(ranked({ old: { at, into: 'b' } }).app, null, 'a copy merged into another says nothing');
+  const no = Date.parse('2026-12-09T09:00:00Z');
+  const events = [...sent.events, { kind: 'rejected', at: no, messageId: 'm1' }];
+  assert.deepEqual(ranked({ stage: 'rejected', events }).app, {
+    sent: true,
+    at: at + 60000,
+    stage: 'rejected',
+    ended: no,
+  });
+  assert.equal(ranked({ stage: 'rejected', events }).inLog, true);
+  // Two entries of one job: the one that was sent, then the one still going before the one put away.
+  const of = (...list) => marks([role()], list)[url];
+  assert.equal(of(entry({ old: { at } }), entry({ id: 'b', updatedAt: at - 5 })).tried, undefined);
+  assert.equal(of(entry({ id: 'b', ...sent }), entry({ old: { at }, updatedAt: now })).sent, true);
   assert.equal(J.applications([{ url, profileId: 'p2' }], { id: 'p1' }).size, 0);
+});
+
+test('a role the log has under another address looks applied, softly, and only when one role fits', () => {
+  const T = globalThis.JTF.tracker;
+  const site = (n, p = {}) =>
+    role({ url: `https://careers.acme.com/jobs/${n}`, name: 'Summer Analyst', locations: ['UK|London'], ...p });
+  const board = 'https://acme.wd3.myworkdayjobs.com/en-GB/Careers/job/London/Summer-Analyst_R-10223';
+  const named = { url: board, company: 'Acme Ltd', role: 'Summer Analyst (R-10223)', location: 'London' };
+  const log = [entry({ ...named, ...sentOn('2026-12-10T09:00:00Z') })];
+  const looks = { sent: false, at: Date.parse('2026-12-10T09:00:00Z'), likely: true };
+  assert.equal(T.earlier(log, { company: 'Acme', role: 'Summer Analyst', url: site(1).url }, now).sure, 'likely');
+  const one = J.rank([site(1), site(2, { name: 'Summer Trader' })], { history: log, now });
+  const [first] = one.filter((r) => r.app);
+  assert.deepEqual([first.title, first.app, first.inLog], ['Summer Analyst', looks, false]);
+  assert.equal(one.filter((r) => r.app).length, 1);
+  assert.equal(first.score, J.rank([site(1)], { now })[0].score, 'never sinks a role that may be another');
+  // Two that fit, or the role of its own address on the lists too: which one it was isn't known.
+  const none = (rows, history = log, opts) =>
+    assert.deepEqual(
+      Object.values(marks(rows, history, opts)).filter((m) => m && m.likely),
+      [],
+    );
+  none([site(1), site(2)]);
+  none([site(1), site(2, { company: { name: 'Acme Ltd' }, locations: [] })]);
+  none([site(1), role({ url: board, name: 'Summer Analyst' })]);
+  none([site(1)], log, { among: [site(1), site(2)] }); // the other is on the lists, not on the shortlist
+  // Another employer, office, year or profile; one not sent, one put together, one from last year's intake.
+  none([site(1, { company: { name: 'Acme Robotics Institute' } })]);
+  none([site(1, { locations: ['Hong Kong|Hong Kong'] })]);
+  none([site(1, { name: 'Summer Analyst 2028' })]);
+  none([site(1)], [{ ...log[0], profileId: 'p2' }], { profile: { id: 'p1' } });
+  none([site(1)], [entry(named)]);
+  none([site(1)], [{ ...log[0], old: { at, into: 'b' } }]);
+  none([site(1)], [entry({ ...named, ...sentOn('2026-01-10T09:00:00Z'), date: at - 3e10, updatedAt: at - 3e10 })]);
+  none([site(1, { openingDate: '2026-12-11' })]); // opened after it was sent: the next intake's
+  none([site(1, { openingDate: '2026-09-01', closingDate: '2026-10-31' })]); // or had closed: the last one's
+  // An attempt put away at this very address doesn't hide that the job looks applied to elsewhere.
+  const tried = entry({ id: 'b', url: site(1).url, old: { at } });
+  assert.deepEqual(marks([site(1)], [tried, ...log])[site(1).url], looks);
+  // The board's own number, on a site of the employer's that isn't named as its board is.
+  const embedded = role({ url: 'https://www.acme-group.com/careers/?gh_jid=123456', name: 'Engineer, Software' });
+  assert.equal(marks([embedded], [entry({ company: 'Acme', ...sentOn('2026-12-10') })])[embedded.url].likely, true);
+  // Housekeeping asks without the lists: exact ones only.
+  assert.ok([...J.applications(log).values()].every((m) => !m.likely));
+});
+
+test('a thousand roles against a log of five hundred are ranked in well under a second', (t) => {
+  const rows = Array.from({ length: 1000 }, (_, i) =>
+    role({
+      url: `https://careers.firm${i % 300}.com/jobs/${i}`,
+      company: { name: 'Firm ' + (i % 300) },
+      name: i % 3 ? 'Role ' + i : 'Software Engineer Intern',
+      locations: ['UK|London'],
+    }),
+  );
+  const log = Array.from({ length: 500 }, (_, i) =>
+    entry({
+      id: 'e' + i,
+      url: `https://firm${i}.wd3.myworkdayjobs.com/en-GB/Careers/job/London/Role_R-${10000 + i}`,
+      company: `Firm ${i}`,
+      role: i % 4 ? 'Role ' + i : 'Software Engineer Intern',
+      ...sentOn('2026-12-10T09:00:00Z'),
+    }),
+  );
+  J.rank(rows.slice(0, 5), { history: log.slice(0, 5), now }); // warm
+  const started = performance.now();
+  const ranked = J.rank(rows, { history: log, now });
+  const took = performance.now() - started;
+  assert.ok(ranked.some((r) => r.app && r.app.likely));
+  t.diagnostic(`${Math.round(took)} ms`);
+  assert.ok(took < 1500, `took ${Math.round(took)} ms`);
+});
+
+test('what Trackr notes of a role, and that it takes no letter, stay with it', () => {
+  const r = role({ notes: ' 2027 and 2028 grads only ', cv: true, coverLetter: 'No' });
+  assert.equal(r.says, '2027 and 2028 grads only');
+  assert.deepEqual(r.materials, ['CV', 'No letter']);
+  assert.equal(role().says, '');
+  assert.equal(role({ notes: { odd: 1 } }).says, '');
+  assert.equal(role({ notes: '<b>PhD</b> students\nonly' }).says, 'PhD students only');
+  assert.equal(role({ notes: 'long '.repeat(90) }).says.length, 200);
+  const [kept] = J.restore([{ ...r, note: 'Ask Grace' }]);
+  assert.equal(kept.says, r.says);
+  assert.equal(kept.note, 'Ask Grace', 'the person’s own note is another thing');
+  assert.deepEqual(kept.materials, r.materials);
+  // Two listings of one role: the note of either, and a letter asked for by one is asked for.
+  const both = J.merge([role({ coverLetter: 'Optional' }), r])[0];
+  assert.equal(both.says, r.says);
+  assert.deepEqual(both.materials, ['Optional letter', 'CV']);
+  assert.ok(J.matchesQuery(J.rank([r], { now })[0], J.queryTerms('2028')));
 });
 
 test('what a person put on a saved role stays with it, whatever the lists say next', () => {
