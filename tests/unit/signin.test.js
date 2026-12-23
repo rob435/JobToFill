@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load } = require('./helpers');
 
-const { signin } = load();
+const { signin, accounts } = load();
 
 const DAY = 24 * 3600e3;
 const NOW = Date.UTC(2026, 9, 20, 12);
@@ -370,6 +370,15 @@ test('what says an account exists here', () => {
   const sent = signin.evidence({ ...nothing, history: [sentApp()] });
   assert.deepEqual([sent.why, sent.company, sent.at], ['sent', 'Acme', NOW - 9 * DAY]);
   assert.equal(signin.evidence({ ...nothing, history: [sentApp({ host: 'other.wd3.myworkdayjobs.com' })] }), null);
+  // Cripps and another firm both on jobs.dayforcehcm.com: what was sent to one is no account at the other.
+  const DAYFORCE = 'jobs.dayforcehcm.com';
+  const cripps = sentApp({ host: DAYFORCE, url: `https://${DAYFORCE}/en-GB/crippspeople/TALENT/jobs/1164/apply` });
+  const at = (tenant) => {
+    const url = `https://${DAYFORCE}/en-GB/${tenant}/CANDIDATEPORTAL/login`;
+    return { ...nothing, host: DAYFORCE, portal: accounts.portal(url), url, history: [cripps] };
+  };
+  assert.equal(signin.evidence(at('crippspeople')).why, 'sent');
+  assert.equal(signin.evidence(at('stonefleming')), null);
   assert.equal(
     signin.evidence({ ...nothing, profileId: 'p1', history: [sentApp({ profileId: 'p2' })] }),
     null,

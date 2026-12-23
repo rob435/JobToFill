@@ -210,16 +210,24 @@
   // Hosts many employers share, told apart by the address or the page (portal()).
   const SUCCESSFACTORS = /(^|\.)(successfactors\.(com|eu)|sapsf\.(com|eu|cn))$/;
   const WORKDAY_SITES = /(^|\.)myworkdaysite\.com$/;
+  // Dayforce (jobs.dayforcehcm.com/en-GB/crippspeople/…), PageUp (secure.dc3.pageuppeople.com/apply/920/…), UKG and
+  // BrassRing: the host, and where its address says whose it is.
+  const TENANTS = [
+    [/(^|\.)dayforcehcm\.com$/, (u) => u.pathname.match(/\/[a-z]{2}-[A-Z]{2}\/([^/]+)/)],
+    [/(^|\.)pageuppeople\.com$/, (u) => u.pathname.match(/^\/(?:apply\/)?(\d+)(?:\/|$)/i)],
+    [/(^|\.)ultipro\.(?:com|ca)$/, (u) => u.pathname.match(/^\/([^/]+)\/JobBoard/i)],
+    [/(^|\.)brassring\.com$/, (u) => u.search.match(/[?&]partnerid=(\d+)/i)],
+  ];
   /** Do employers share this host, so that a login there says whose it is, or is in doubt? */
   const sharedHost = (host) => {
     const h = String(host || '').toLowerCase();
-    return SUCCESSFACTORS.test(h) || WORKDAY_SITES.test(h);
+    return SUCCESSFACTORS.test(h) || WORKDAY_SITES.test(h) || TENANTS.some(([at]) => at.test(h));
   };
 
   /**
    * Which employer a shared portal host is for, so a login saved for one employer isn't taken for another's:
    * every SuccessFactors company lives on career8.successfactors.com (…?company=MoodysProd), and Workday's
-   * shared hosts carry the tenant in the path. '' when the host itself is the employer's.
+   * shared hosts (as Dayforce's, PageUp's…) carry the tenant in the path. '' when the host itself is the employer's.
    */
   function portal(url, hints) {
     let u;
@@ -239,7 +247,9 @@
       const m = u.pathname.match(/^\/(?:[a-z]{2}-[A-Z]{2}\/)?recruiting\/([^/]+)/);
       return m ? `tenant:${m[1].toLowerCase()}` : '';
     }
-    return '';
+    const [, tenant] = TENANTS.find(([at]) => at.test(host)) || [];
+    const m = tenant && tenant(u);
+    return m ? `tenant:${m[1].toLowerCase()}` : '';
   }
 
   // A contact form's own box ("Message*", "Your enquiry", "How can we help?"), and the rest of what one asks: who you are,

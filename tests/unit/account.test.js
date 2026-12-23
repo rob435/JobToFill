@@ -349,6 +349,16 @@ test('the employer behind a shared portal host, and CAPTCHA frames', () => {
   );
   assert.equal(accounts.portal('https://career5.sapsf.eu/portalcareer?company=AZGROUPPROD'), 'company:azgroupprod');
   assert.equal(accounts.portal('https://wd3.myworkdaysite.com/en-US/recruiting/acme/External'), 'tenant:acme');
+  for (const [url, tenant] of [
+    ['https://jobs.dayforcehcm.com/en-GB/crippspeople/CRIPPSEMERGINGTALENT/jobs/1164', 'crippspeople'],
+    ['https://careersmanager.pageuppeople.com/920/cw/en/job/498332/quality-engineering-graduate', '920'],
+    ['https://secure.dc3.pageuppeople.com/apply/920/gateway/default.aspx?c=apply&lJobID=498332', '920'],
+    ['https://recruiting.ultipro.com/ACM1000/JobBoard/abc/OpportunityDetail?opportunityId=8d1c', 'acm1000'],
+    ['https://sjobs.brassring.com/TGnewUI/Search/Home/Home?partnerid=25678&siteid=5275', '25678'],
+  ]) {
+    assert.equal(accounts.portal(url), `tenant:${tenant}`, url);
+    assert.equal(accounts.sharedHost(new URL(url).hostname), true, url);
+  }
   assert.equal(accounts.portal('https://acme.wd5.myworkdayjobs.com/en-US/careers/login'), '');
   assert.equal(accounts.portal('https://careers.example.com/login?company=Other'), '', 'not a shared portal');
   assert.equal(accounts.isCaptchaFrame('https://www.google.com/recaptcha/api2/anchor?ar=1&k=6Lc'), true);
