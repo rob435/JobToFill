@@ -158,6 +158,59 @@ test('before: “It’s a different role” fills, and is remembered for that ro
   await page.close();
 });
 
+test(
+  'before: the question on the page waits until it was seen, and while you look at what you sent',
+  chromium,
+  async () => {
+    const page = await h.open(JOB);
+    await listen(h, page);
+    const id = await h.tabId(page);
+    const inPage = async (func, arg) =>
+      h.bg(
+        async ([tabId, code, a]) => {
+          const target = { tabId, frameIds: [0] };
+          // (Told by name: a function can’t be sent to the worker.)
+          const run = {
+            hide: (on) => {
+              Object.defineProperty(document, 'hidden', { configurable: true, get: () => on });
+              document.dispatchEvent(new Event('visibilitychange'));
+            },
+            ask: (duration) => {
+              const actions = [
+                { id: 'before-see', label: 'See what I sent' },
+                { id: 'before-anyway', label: 'Fill it anyway' },
+              ];
+              globalThis.__jtf.toast('You applied to this on 3 December.', { asks: true, duration, actions });
+            },
+            role: () => {
+              const box = globalThis.__toastRoot.querySelector('[role]');
+              return box && box.getAttribute('role');
+            },
+          }[code];
+          const [r] = await globalThis.JTF.api.scripting.executeScript({ target, func: run, args: [a] });
+          return r.result;
+        },
+        [id, func, arg ?? null],
+      );
+    // Fill pressed, and on to another tab before the page has been read.
+    await inPage('hide', true);
+    await inPage('ask', 300);
+    await wait(900);
+    assert.equal(await inPage('role'), 'alert', 'still asked, and read out at once');
+    await inPage('hide', false);
+    await until(async () => !(await inPage('role')));
+    await inPage('ask', 300);
+    assert.equal(await pressToast(h, page, 'See what I sent'), true);
+    await inPage('hide', true);
+    await wait(900);
+    assert.equal(await inPage('role'), 'alert', 'that is no answer: it is there when you are back');
+    await inPage('hide', false);
+    assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
+    assert.equal(await inPage('role'), null);
+    await page.close();
+  },
+);
+
 test('before: filled and never marked as sent: “I sent it” marks it, “Carry on” goes on with it', async () => {
   await had({ url: h.url(JOB), days: 3, sent: false });
   const [was] = await history();

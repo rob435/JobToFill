@@ -706,16 +706,18 @@
     const view = ui();
     if (view.toast) view.toast.remove();
     const box = make('div', STYLES.toast);
-    box.setAttribute('role', 'status');
     // A question that holds up what was pressed (lib/before.js) stands out from a report of what was done.
+    const asks = !!(opts && opts.asks);
+    box.setAttribute('role', asks ? 'alert' : 'status');
     const dot = make('span', STYLES.dot);
-    if (opts && opts.asks) dot.style.background = '#f59e0b';
+    if (asks) dot.style.background = '#f59e0b';
     box.append(dot, toastLines(message));
     // Each toast its own timer: one that was replaced only ever removes itself.
     let timer = null;
     const close = () => {
       clearTimeout(timer);
       box.remove();
+      document.removeEventListener('visibilitychange', looked);
     };
     if (opts && opts.undo && state.history.length)
       box.append(
@@ -734,7 +736,8 @@
         row.append(
           toastButton(STYLES.button, label, null, () => {
             JTF.api.runtime.sendMessage({ type: 'jtf:card-action', press: id }).catch(() => {});
-            close();
+            // (“See what I sent” answers nothing: the question is still there when you are back from looking.)
+            if (!/^before-(?:see|profile)$/.test(id)) close();
           }),
         );
       box.style.flexWrap = 'wrap';
@@ -747,7 +750,7 @@
     let left = (opts && opts.duration) || 6000;
     let since = 0;
     const arm = () => {
-      if (timer || box.matches(':hover, :focus-within')) return;
+      if (timer || (asks && document.hidden) || box.matches(':hover, :focus-within')) return;
       since = Date.now();
       timer = setTimeout(close, left);
     };
@@ -757,6 +760,9 @@
       timer = null;
       left = Math.max(2500, left - (Date.now() - since));
     };
+    // A question's time counts only while its page is on show: Fill pressed, and on to another tab, is no answer to it.
+    const looked = () => (document.hidden ? hold() : arm());
+    if (asks) document.addEventListener('visibilitychange', looked);
     box.addEventListener('mouseenter', hold);
     box.addEventListener('focusin', hold);
     // After the event, when :hover and :focus-within have caught up.
