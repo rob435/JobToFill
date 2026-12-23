@@ -439,22 +439,27 @@
      */
     async function mark(tabId, url) {
       if (!/^https?:/.test(url || '')) return;
-      const [{ profile }, apps] = await Promise.all([store.getActive(), store.getHistory()]);
-      const hit = apps.length ? earlier(apps, byAddress(url, profile.id), Date.now()) : null;
-      const sent = !!hit && hit.sure === 'sure' && /^(sent|rejected)$/.test(hit.state);
+      // Every page of every tab comes by here: the log (up to 2,000 entries) is read once, until it changes.
+      const apps = await (sent = sent || sentOnes());
+      const hit = apps.length ? earlier(apps, byAddress(url, ''), Date.now()) : null;
+      const went = !!hit && hit.sure === 'sure';
       // (A new page drops a tab's own badge by itself; one that changes its address without loading doesn't.)
-      if (!sent && (await api.action.getBadgeText({ tabId })) !== SENT_BADGE) return;
-      const title = sent ? `JobToFill: you applied to this ${dayWords(hit.at)}` : await api.action.getTitle({});
-      if (sent) await api.action.setBadgeBackgroundColor({ tabId, color: '#b45309' });
-      await api.action.setBadgeText({ tabId, text: sent ? SENT_BADGE : null });
+      if (!went && (await api.action.getBadgeText({ tabId })) !== SENT_BADGE) return;
+      const title = went ? `JobToFill: you applied to this ${dayWords(hit.at)}` : await api.action.getTitle({});
+      if (went) await api.action.setBadgeBackgroundColor({ tabId, color: '#b45309' });
+      await api.action.setBadgeText({ tabId, text: went ? SENT_BADGE : null });
       await api.action.setTitle({ tabId, title });
     }
+
+    let sent = null; // a promise of the applications sent, whichever profile they went with
+    const sentOnes = async () => (await store.getHistory()).filter((a) => JTF.tracker.sentAt(a));
 
     api.tabs.onUpdated.addListener((tabId, info, tab) => {
       if (info.url || info.status === 'complete') mark(tabId, (tab && tab.url) || info.url).catch(() => {});
     });
     api.storage.onChanged.addListener(async (changes, where) => {
       if (where !== 'local' || !changes.history) return;
+      sent = null;
       for (const tab of await api.tabs.query({ active: true }).catch(() => []))
         await mark(tab.id, tab.url).catch(() => {});
     });
