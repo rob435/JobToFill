@@ -332,7 +332,7 @@
       // (Its page was opened again: the letter written for it is put to this tab, not written twice.)
       if (!letter && item.letterId && [item.last, item.form, item.url].some((u) => night.sameJob(u, url)))
         ({ letter } = await deps.attach(tabId, item.letterId, url));
-      if (letter && letter.cv && !(desk && /failed/.test(`${desk.letter}${desk.cv}`)))
+      if (letter && !JTF.desk.missing(letter) && !(desk && /failed/.test(`${desk.letter}${desk.cv}`)))
         return { docs: 'both', letterId: letter.id };
       if (desk && JTF.desk.working(desk)) return null;
       const r = await quickStart(tabId, { pilot: true });

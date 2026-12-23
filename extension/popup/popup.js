@@ -725,7 +725,7 @@ const applyButton = (apply) =>
 
 /** A button of the card: the background does it (the AI's permission, in Firefox, asked straight from the click). */
 async function pressCard(press) {
-  if (/^(retry|tailor|paste)$/.test(press) && !(await requestAiConsent())) return;
+  if (/^(retry|tailor|paste|anew)$/.test(press) && !(await requestAiConsent())) return;
   const r = await send({ type: 'jtf:card', press }).catch((err) => ({ error: err.message }));
   if (r && r.error) return showQuickError(new Error(r.error));
   await renderQuick();

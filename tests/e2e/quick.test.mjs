@@ -2,7 +2,7 @@
 // button writes the letter, tailors the CV, fills the whole form in the application tab, keeps a temporary
 // result for the "Last quick apply" page, and closes its working tab. (Several at once, and what happens when a document
 // can't be written: documents.test.mjs.)
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
@@ -159,7 +159,17 @@ async function closeStudios() {
   });
 }
 
-test('quick apply: letter, tailored CV and the form are done in one go, and kept only until they are cleared', async () => {
+// Every test here is for one job: what the last one wrote for it is still its application's (letters-kept.test.mjs), so
+// each starts with nothing written and nothing in the log.
+beforeEach(() =>
+  h.bg(async () => {
+    const { store } = globalThis.JTF;
+    await store.clearHistory();
+    await store.clearQuickApply();
+  }),
+);
+
+test('quick apply: letter, tailored CV and the form are done in one go, and kept until they are cleared', async () => {
   const apply = await h.open('letters/apply.html?job=R-1234');
   const done = await quickApply(apply);
   assert.equal(done.state, 'done', done.message);
@@ -202,9 +212,17 @@ test('quick apply: letter, tailored CV and the form are done in one go, and kept
   assert.equal(await view.call(() => document.querySelector('#tab-cv').getAttribute('aria-selected')), 'true');
   assert.ok(await view.call(() => document.querySelector('#changes-list').children.length > 0));
 
-  // A second one, in another tab, is kept beside it: the page shows the newest, and either can be chosen.
+  // The same application in another tab: they go in as they are, and the AI is asked for nothing.
   const apply2 = await h.open('letters/apply.html?job=R-1234&again=1');
-  assert.equal((await quickApply(apply2)).state, 'done');
+  const asked = ai.calls.length;
+  assert.equal((await h.handler('jtf:quick-start', apply2)).reused, true);
+  await until(async () => /_cv_acme_capital\.pdf$/.test(await fileName(apply2, '#resume')));
+  await until(async () => /_cover_letter_acme_capital\.pdf$/.test(await fileName(apply2, '#cover')));
+  assert.equal(ai.calls.length, asked);
+  // “Write new ones”: they are kept beside the first; the page shows the newest, and either can be chosen.
+  assert.equal((await h.handler('jtf:card', apply2, { press: 'anew' })).ok, true);
+  assert.equal((await quickDone()).state, 'done');
+  assert.ok(ai.calls.length > asked);
   const kept = () =>
     h.bg(async () => ({
       results: (await globalThis.JTF.store.getQuickResults()).map((r) => r.id),
@@ -294,7 +312,6 @@ test('quick apply: your details go in at once, a Fill meanwhile leaves the CV to
 });
 
 test('quick apply: the tailored CV takes the place of the usual one a Fill attached before', async () => {
-  await h.bg(() => globalThis.JTF.store.clearQuickApply()); // the last test's letter is for this job too
   const page = await h.open('letters/apply.html?job=R-1234&filled=1');
   await h.fill(page);
   assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');

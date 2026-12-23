@@ -565,7 +565,12 @@ test('store: a chosen letter follows its application across pages, not to other 
   assert.equal(await find(7, 'https://other.example/apply'), null, 'another site');
 
   await store.saveLetter({ id: chosen.id, attachedAt: Date.now() - 4 * 86400000 });
-  assert.equal(await find(7, unused.url), null, 'old choices expire');
+  assert.equal(await find(7, unused.url), chosen.id, 'its number: for as long as it is kept');
+  assert.equal(
+    await find(7, 'https://acme.wd3.myworkdayjobs.com/x/flow/review'),
+    null,
+    'without one, old choices expire',
+  );
   await store.removeLetter(chosen.id);
   assert.deepEqual(await store.getLetters(), []);
 });
@@ -809,6 +814,97 @@ test('store: a second application in the same tab leaves the first one’s lette
     ['a2', 'b', 'c', 'd2'],
   ]);
   await store.clearQuickApply();
+});
+
+/** A quick letter for each of these applications of the log, as Quick apply leaves them. */
+async function written(ids, more = {}) {
+  const app = (id) => ({
+    id,
+    date: 1,
+    updatedAt: 1,
+    stage: 'filled',
+    url: `https://x.example/jobs/${id}`,
+    letterId: `l-${id}`,
+  });
+  await store.updateHistory(() => ids.map((id) => ({ ...app(id), ...more[id] })));
+  for (const id of ids)
+    await store.saveLetter({ id: `l-${id}`, quick: true, text: `letter ${id}`, cv: { name: 'cv.pdf' } });
+}
+// (The worker has the tracker, which knows an application that was sent; a page without it keeps a letter when unsure.)
+require('../../extension/lib/tracker.js');
+const lettersKept = async () => (await store.getLetters()).map((l) => l.id).sort();
+
+test('store: a letter and CV are kept while their application waits to be sent, after a restart too', async () => {
+  await written(['a', 'b', 'c', 'd', 'e'], {
+    b: { stage: 'applied', events: [{ kind: 'sent', at: 5, messageId: 'page:b' }] },
+    c: { old: { at: 5 } },
+    d: { stage: 'withdrawn', manual: { stage: 'withdrawn', at: 5 } },
+    e: { letterId: 'l-gone' },
+  });
+  await store.clearQuickApply(); // the browser starts
+  assert.deepEqual(await lettersKept(), ['l-a'], 'sent, put away, withdrawn or written again: gone');
+  // Removed from the log, it goes with the next look.
+  await store.updateHistory((list) => list.filter((a) => a.id !== 'a'));
+  await store.sweepQuickLetters();
+  assert.deepEqual(await lettersKept(), []);
+});
+
+test('store: the sixth letter of an evening takes none of the first five’s away', async () => {
+  const ids = ['1', '2', '3', '4', '5', '6', '7'];
+  await written(ids);
+  for (const id of ids) await store.saveQuickApply({ tabId: Number(id), letterId: `l-${id}`, company: `Firm ${id}` });
+  await store.sweepQuickLetters();
+  assert.equal((await store.getQuickResults()).length, 5);
+  assert.deepEqual(
+    await lettersKept(),
+    ids.map((id) => `l-${id}`),
+  );
+});
+
+test('store: “Clear” deletes a letter whatever the log says, and nothing brings it back', async () => {
+  await written(['a', 'b']);
+  await store.saveQuickApply({ id: 'r1', tabId: 1, letterId: 'l-a' });
+  await store.saveQuickApply({ id: 'r2', tabId: 2, letterId: 'l-b' });
+  await store.forgetQuickResults('r1');
+  assert.deepEqual(await lettersKept(), ['l-b']);
+  await store.forgetQuickResults();
+  assert.deepEqual(await lettersKept(), []);
+  // A late word (its PDF laid out again) is no reason to have it back.
+  assert.equal(await store.saveLetter({ id: 'l-a', pdfStale: false }, { existingOnly: true }), null);
+  assert.deepEqual([await lettersKept(), await store.getOldLetters()], [[], []]);
+});
+
+test('store: with no application log, a letter lasts as long as its result, and the log cleared takes them all', async () => {
+  await written(['a']);
+  await store.saveSettings({ logApplications: false });
+  await store.sweepQuickLetters();
+  assert.deepEqual(await lettersKept(), []);
+  await store.saveSettings({ logApplications: true });
+  await written(['a', 'b']);
+  await store.saveLetter({ id: 'mine', text: 'from the letter studio' });
+  await store.clearHistory();
+  assert.deepEqual(await lettersKept(), ['mine']);
+});
+
+test('store: Clear on “Last quick apply”, a page with no field definitions, takes the letter with the result', async (t) => {
+  await written(['a', 'b']);
+  const result = await store.saveQuickApply({ letterId: 'l-a', letter: { text: 'x' } });
+  const { fields } = JTF;
+  t.after(() => (JTF.fields = fields));
+  delete JTF.fields;
+  await store.forgetQuickResults(result.id);
+  assert.deepEqual(await lettersKept(), ['l-b']);
+});
+
+test('store: twenty-five letters at most, whoever wrote them: yours go to the older ones', async () => {
+  await store.saveLetter({ id: 'mine', text: 'from the letter studio' });
+  await written(Array.from({ length: 30 }, (_, i) => `${i}`));
+  await store.sweepQuickLetters();
+  assert.equal((await store.getLetters()).length, 25);
+  assert.deepEqual(
+    (await store.getOldLetters()).map((l) => l.id),
+    ['mine'],
+  );
 });
 
 test('store: a tab’s job is kept for the application, a failed lookup only for minutes, and goes with the tab', async (t) => {

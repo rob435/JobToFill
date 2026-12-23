@@ -28,6 +28,7 @@ import {
   unreadLine,
   verdict,
   WHO,
+  whose,
 } from './groups.js';
 import { renderLook } from './look.js';
 import { openRework, reworkable, tooLong } from './rework.js';
@@ -456,7 +457,7 @@ function rowNode() {
       // (Typed into while it waited, it keeps its place: what is in it now is yours.)
       const by = full || group !== 'waiting' ? row.by : row.fills ? 'rules' : 'ai';
       parts.who.className = `who ${by}`;
-      set(parts.who, WHO[by] ? WHO[by] + (e.seen ? ', read' : '') : '');
+      set(parts.who, WHO[by] ? whose(row, by) + (e.seen ? ', read' : '') : '');
       set(parts.v, full ? shown(row) : group === 'waiting' ? coming(row) : '');
       li.classList.toggle('answered', full);
       set(parts.why, e.why);

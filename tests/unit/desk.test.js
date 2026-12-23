@@ -142,3 +142,25 @@ test('a long list is said by its first few, never “3 mores” nor two “and�
   assert.equal(sayList(['“A”', '“B”', '“C”', '“D”', '“E”', '“F”'], 3), '“A”, “B”, “C” and 3 more');
   assert.equal(sayList(['a', 'b', 'c', 'd']), 'a, b, c and d');
 });
+
+test('desk: a letter written before is dated as a person would, and has a button for new ones', () => {
+  const now = new Date(2026, 11, 23, 10, 0).getTime();
+  const since = (...at) => desk.since(new Date(...at).getTime(), now);
+  assert.equal(since(2026, 11, 23, 9, 55), 'from earlier today');
+  assert.equal(since(2026, 11, 22, 23, 50), 'from yesterday', 'ten hours ago, and yesterday');
+  assert.equal(since(2026, 11, 21, 12, 0), 'from Monday');
+  assert.equal(since(2026, 11, 9, 12, 0), 'from 9 December');
+  assert.equal(since(2025, 11, 9, 12, 0), 'from 9 December 2025');
+  // A clock put back since says no day at all.
+  assert.equal(since(2026, 11, 25, 12, 0), 'from before');
+  assert.equal(desk.ACTIONS.anew, 'Write new ones');
+});
+
+test('desk: of a letter and a CV written before, what is missing is all that is written', () => {
+  const [text, cv] = ['Dear…', { name: 'cv.pdf' }];
+  assert.equal(desk.missing({ text, cv }), '');
+  assert.equal(desk.missing({ text, cv: null }), 'cv');
+  assert.equal(desk.missing({ text: '', cv }), 'letter');
+  assert.equal(desk.missing({ text: '', cv: null }), 'both');
+  assert.equal(desk.missing(null), 'both');
+});

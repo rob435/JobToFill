@@ -7,7 +7,10 @@
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
   const TAB_TTL = 6 * 3600000;
+  // How long a letter is taken for the application at an address or by a name; by the job's own number it is for good.
   const LETTER_TTL = 3 * 86400000;
+  // The pages after an application's last step, and a word put right on it, are still the same go at it.
+  const SITTING = 3600000;
 
   // Keep SPA routes and job selectors. Ordinary anchors (including a jump to a form field) do not change pages.
   function routeOf(u) {
@@ -168,6 +171,19 @@
         .map((v) => String(v).toLowerCase()),
     );
 
+  /**
+   * Is it the same job by the number it has there, at the same employer's? That holds for weeks, where an address
+   * ("…/apply") or a title doesn't: a form left half done, and gone back to on the day it closes. A form's own number
+   * (Google Forms) is no job's, and a short one at an address every employer shares, with nothing to say whose, is
+   * anyone's (career5.successfactors.eu/career?career_job_req_id=1234).
+   */
+  function sameNumber(entry, url, a = jobIdentity(entry.url), b = jobIdentity(url)) {
+    if (!b.id || a.tenant !== b.tenant || !compatible(entry, url, a, b)) return false;
+    if (a.id !== b.id && !idsFor(entry).has(b.id)) return false;
+    if (FORM_BUILDERS.some(([host]) => host.test(b.host))) return false;
+    return !b.board || !!b.tenant || b.id.length > 6;
+  }
+
   // Used for the user's first attachment as well as for later steps. A generic tab cannot
   // claim a newly named job on recency alone. Known posting aliases may link the two.
   function compatible(entry, url, a = jobIdentity(entry.url), b = jobIdentity(url)) {
@@ -218,9 +234,10 @@
   function matchesAt(entry, where, now, letter) {
     const { url, tabId, trail } = where;
     const at = letter ? entry.attachedAt : entry.at;
-    if (letter && (!at || now - at > LETTER_TTL)) return false;
     const before = jobIdentity(entry.url);
     const current = jobIdentity(url);
+    if (letter && !at) return false;
+    if (letter && now - at > LETTER_TTL) return sameNumber(entry, url, before, current);
     if (!compatible(entry, url, before, current)) return false;
     if (before.id && before.id === current.id) return true;
     if (current.id && idsFor(entry).has(current.id)) return true;
@@ -420,6 +437,22 @@
     return best;
   }
 
+  /**
+   * Was the application a letter was written for sent since (`apps`: the log)? Another go at the job is another
+   * application, with a letter of its own. Told by the entry that names the letter, else by the job's number.
+   */
+  function spent(letter, apps, now = Date.now()) {
+    const written = Math.max(letter.createdAt || 0, letter.attachedAt || 0);
+    const sent = (a) => (JTF.tracker ? JTF.tracker.sentAt(a) : (a.copy && a.copy.sentAt) || 0);
+    const at = [...addressesOf(letter), letter.posting?.url].filter(Boolean);
+    const its = (a) =>
+      a.letterId === letter.id ||
+      [a.url, a.jobUrl].some((url) => url && at.some((from) => sameNumber({ jobIds: letter.jobIds, url: from }, url)));
+    const mine = (apps || []).filter((a) => a && its(a));
+    if (mine.some((a) => a.letterId === letter.id && !a.old && !sent(a))) return false;
+    return mine.some((a) => sent(a) > written && now - sent(a) >= SITTING);
+  }
+
   function canAttach(entry, url, trail) {
     if (!compatible(entry, url)) return false;
     const dest = jobIdentity(url);
@@ -438,6 +471,7 @@
     relation,
     carriedOn,
     chooseLetter,
+    spent,
     signInHost,
     sameFirm,
     hostNames,

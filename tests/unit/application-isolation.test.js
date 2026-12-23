@@ -438,3 +438,104 @@ test('a link from the application to a page in another employer’s name is aske
   const page = form(portal1, 'Your documents | eCandidate', { referrer: 'https://careers.acme.example/' });
   assert.equal(whose(ops, page), 'unknown');
 });
+
+// A form left half done for a week, and the letter written for it: still that job's, by the number the job has there.
+const DAY = 86400000;
+const old = (url, more) => ({ url, profileId: 'p', tabId: 3, text: 'x', attachedAt: 1, createdAt: 1, ...more });
+const week = 7 * DAY;
+const at = (url, more) => ({ url, profileId: 'p', tabId: 3, ...more });
+const finds = (letter, url, now = week) => application.chooseLetter([letter], at(url), now) === letter;
+
+test('a letter is good for as long as it is kept where the job’s number says it is the same job', () => {
+  for (const [from, to] of [
+    ['https://job-boards.greenhouse.io/acme/jobs/4412345', 'https://job-boards.greenhouse.io/acme/jobs/4412345?step=2'],
+    [
+      'https://acme.wd3.myworkdayjobs.com/en-US/Careers/job/London/Analyst_R-10223/apply',
+      'https://acme.wd3.myworkdayjobs.com/en-US/Careers/job/London/Analyst_R-10223/apply/applyManually',
+    ],
+    [
+      'https://boards.greenhouse.io/embed/job_app?token=4412345',
+      'https://boards.greenhouse.io/embed/job_app?token=4412345',
+    ],
+    ['https://careers.acme.example/jobs/r-1234/apply', 'https://careers.acme.example/apply?jobId=R-1234'],
+  ])
+    assert.ok(finds(old(from), to), to);
+  // The address it was used at names none; its posting on the same site does.
+  const posting = { url: 'https://careers.acme.example/jobs/r-1234' };
+  assert.ok(
+    finds(old('https://careers.acme.example/apply', { posting }), 'https://careers.acme.example/apply?jobId=R-1234'),
+  );
+});
+
+test('…and for three days where it is only the address, the job’s name or the tab', () => {
+  const cases = [
+    ['https://careers.acme.example/jobs/product-designer', 'https://careers.acme.example/jobs/product-designer/apply'],
+    ['https://careers.acme.example/apply', 'https://careers.acme.example/apply/step-2'],
+    // A form's own number is no job's: one Google Form takes applications for several.
+    [
+      'https://docs.google.com/forms/d/e/1FAIpQLSdAcme/viewform',
+      'https://docs.google.com/forms/d/e/1FAIpQLSdAcme/viewform',
+    ],
+    // A short number at an address every employer shares, with nothing to say whose.
+    [
+      'https://career5.successfactors.eu/career?career_job_req_id=1234',
+      'https://career5.successfactors.eu/career?career_job_req_id=1234',
+    ],
+  ];
+  for (const [from, to] of cases) {
+    assert.ok(!finds(old(from), to), to);
+    assert.ok(finds(old(from), to, 3600e3), `${to} an hour on`);
+  }
+});
+
+test('…never the letter for another role, or another employer’s of the same number', () => {
+  const pairs = [
+    ['https://job-boards.greenhouse.io/acme/jobs/4412345', 'https://job-boards.greenhouse.io/acme/jobs/4412346'],
+    ['https://job-boards.greenhouse.io/acme/jobs/4412345', 'https://job-boards.greenhouse.io/globex/jobs/4412345'],
+    [
+      'https://career5.successfactors.eu/career?career_job_req_id=1234&company=ACME',
+      'https://career5.successfactors.eu/career?career_job_req_id=1234&company=GLOBEX',
+    ],
+    [
+      'https://career5.successfactors.eu/career?career_job_req_id=1234&company=ACME',
+      'https://career5.successfactors.eu/career?career_job_req_id=1234',
+    ],
+  ];
+  for (const [from, to] of pairs) assert.ok(!finds(old(from), to), to);
+});
+
+test('…nor once the application it was written for was sent: another go at it is another application', () => {
+  const url = 'https://job-boards.greenhouse.io/acme/jobs/4412345';
+  const letter = old(url, { id: 'l1' });
+  const entry = (more) => ({ id: 'a', url, date: 1, updatedAt: 1, stage: 'filled', ...more });
+  const sent = { stage: 'applied', events: [{ kind: 'sent', at: DAY, messageId: 'page:a' }] };
+  assert.equal(application.spent(letter, []), false);
+  assert.equal(application.spent(letter, [entry({ letterId: 'l1' })]), false);
+  assert.equal(application.spent(letter, [entry({ letterId: 'l1', ...sent })]), true);
+  assert.equal(application.spent(letter, [entry(sent)]), true, 'by the job’s number, where the log names no letter');
+  assert.equal(
+    application.spent({ ...letter, createdAt: 2 * DAY }, [entry(sent)]),
+    false,
+    'written after that one went',
+  );
+  assert.equal(
+    application.spent(letter, [entry({ letterId: 'l1', ...sent }), entry({ id: 'b', letterId: 'l1', again: 'a' })]),
+    false,
+    'a second go, not sent yet, has it',
+  );
+  assert.equal(application.spent(letter, [entry({ ...sent, url: `${url}6` })]), false, 'another job’s');
+});
+
+test('the letter of a sent application isn’t found for it again, days after', async () => {
+  const url = 'https://job-boards.greenhouse.io/acme/jobs/4412345';
+  const then = Date.now() - week;
+  await store.saveLetter({ id: 'l1', profileId: 'p', url, text: 'x', createdAt: then, attachedAt: then });
+  const find = () => store.letterFor(at(url)).then((l) => l && l.id);
+  assert.equal(await find(), 'l1');
+  const app = { id: 'a', url, date: then, updatedAt: then, stage: 'filled', letterId: 'l1' };
+  await store.updateHistory(() => [app]);
+  assert.equal(await find(), 'l1');
+  const { tracker } = globalThis.JTF;
+  await store.updateHistory(() => [tracker.advance(app, { kind: 'sent', at: then + DAY, messageId: 'page:a' })]);
+  assert.equal(await find(), null);
+});

@@ -456,7 +456,8 @@ test('Apply for me: a letter its fact check doubts and a CV its checks fault sti
   const use = (url) =>
     h.bg((u) => globalThis.JTF.store.saveSettings({ ai: { provider: 'custom', baseUrl: u, model: 'mock' } }), url);
   await use(doubting.url);
-  await h.bg(() => globalThis.JTF.store.clearQuickApply());
+  // (The letter written for this job before is its application's until it is sent.)
+  await h.bg(() => globalThis.JTF.store.clearHistory().then(() => globalThis.JTF.store.clearQuickApply()));
   const page = await open('letters/apply-workable.html?job=R-1234');
   try {
     const run = await applyForMe(page);

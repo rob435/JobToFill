@@ -2,6 +2,34 @@
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
+
+  /**
+   * What the job found for a tab adds to its application's entry of the log, or null. A one-page form is logged by its
+   * first fill, before the posting behind it is read: its employer, role, place, posting and closing day are put in then.
+   * Only what the entry has nothing for (a step's heading, “My information”, is no role), and never on one that was sent or
+   * put away, nor from another job or another employer's.
+   */
+  function completion(entry, job) {
+    const { application, tracker } = JTF;
+    if (!entry || !job || entry.old || tracker.standing(entry) !== 'filled') return null;
+    if ([entry.url, entry.jobUrl].some((url) => application.otherJob(url, job.url))) return null;
+    if (entry.company && job.company && application.sameFirm(entry.company, job.company) === false) return null;
+    const out = {};
+    const put = (key, value, max) => value && !entry[key] && (out[key] = String(value).slice(0, max));
+    // (With no posting behind it, a job is only what the page said, which the fill read already.)
+    if (job.description || job.summary) {
+      put('company', job.company, 120);
+      put('location', job.location, 120);
+      // (A page that doesn't say whose job it is hardly names it: “Apply now” is logged as a role called “now”.)
+      const guessed = !entry.company || !tracker.roleKey(entry.role);
+      const role = tracker.roleKey(job.title) ? job.title.slice(0, 160) : '';
+      if (guessed && role && role !== entry.role) out.role = role;
+      if (job.url !== entry.url) put('jobUrl', job.url);
+    }
+    put('closes', job.closes);
+    return Object.keys(out).length ? out : null;
+  }
+
   /**
    * `findPosting(context, opts)` and `moreAbout(context, posting, opts)`: jobpage.find and jobpage.related, where a
    * DOMParser is; `scrape(url)`: a page read in a background tab; `judge(context, posting)`: the AI's opinion on whether
@@ -558,6 +586,6 @@
 
     return { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob, sourceOf };
   }
-  JTF.tabJobs = { create, isFollowUp };
+  JTF.tabJobs = { create, isFollowUp, completion };
   if (typeof module === 'object' && module.exports) module.exports = JTF.tabJobs;
 })(globalThis);

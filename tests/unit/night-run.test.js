@@ -126,7 +126,7 @@ function browser() {
         remove: async (k) => void delete session[k],
       }),
       why: () => 'missing',
-      documentsIn: async () => ({ desk: null, letter: null }),
+      documentsIn: async () => ({ desk: null, letter: b.letter }),
       attach: async () => ({}),
       nowhere: async (tabId) => b.place[tabId] || '',
       signInPage: async () => false,
@@ -415,5 +415,24 @@ test('night-run: a job whose page says it is closed is stopped before its letter
     const [item] = b.lists.p;
     assert.deepEqual([item.state, item.code, item.about], ['stopped', 'noform', about]);
     assert.deepEqual(b.wrote, []);
+  }
+});
+
+test('night-run: a letter and CV there already are used, and one of the two missing is all that is written', async () => {
+  const text = 'Dear Acme…';
+  const cv = { name: 'cv.pdf' };
+  for (const [letter, wrote] of [
+    [{ id: 'l1', text, cv }, 0],
+    [{ id: 'l1', text, cv: null }, 1],
+    [{ id: 'l1', text: '', cv }, 1],
+  ]) {
+    const b = browser();
+    b.letter = letter;
+    const w = b.worker();
+    await w.run.handlers['jtf:night-add']({ roles: [role(1)] });
+    await settled();
+    assert.equal(b.wrote.length, wrote, JSON.stringify(letter));
+    const [item] = b.lists.p;
+    if (!wrote) assert.deepEqual([item.state, item.docs, item.letterId], ['prepared', 'both', 'l1']);
   }
 });

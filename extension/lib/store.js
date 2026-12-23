@@ -1023,18 +1023,32 @@
     return next;
   });
 
-  /** Quick apply's letters (flagged `quick`) that no result and no application still at work needs. */
-  const sweepQuickLetters = exclusive(async function sweepQuickLetters() {
-    const [letters, results, statuses, history, tonight] = await Promise.all([
-      getLetters(),
+  /** Is an application of the log still to be sent, so that what was written for it is wanted yet? */
+  const unsent = (app) =>
+    !app.old && (JTF.tracker ? /^(filled|pressed)$/.test(JTF.tracker.standing(app)) : !sentOf(app));
+
+  /**
+   * Quick apply's letters (flagged `quick`) that no result, no application still at work and none waiting to be sent
+   * needs. `dropped`: the ids of those the person deleted, gone whatever the log says.
+   */
+  const sweepQuickLetters = exclusive(async function sweepQuickLetters(dropped = []) {
+    const letters = await getLetters();
+    if (!letters.some((l) => l.quick)) return;
+    const [results, statuses, history, tonight, { settings }] = await Promise.all([
       getQuickResults(),
       getQuickStatuses(),
       getHistory(),
       getTonight(),
+      area().get('settings'), // (as stored: the Last quick apply page, whose Clear asks this, has no profile to read)
     ]);
     // Nor one that was sent (its application's copy names it), nor one written ahead for Tonight.
     const sent = history.map((a) => a.copy).filter((c) => c && c.sentAt);
-    const needed = new Set([...results, ...statuses, ...sent, ...tonight].map((x) => x.letterId).filter(Boolean));
+    // A form left for the weekend still has its letter and CV on Monday, however many were written since.
+    const waiting = settings && settings.logApplications === false ? [] : history.filter(unsent);
+    const needed = new Set(
+      [...results, ...statuses, ...sent, ...tonight, ...waiting].map((x) => x.letterId).filter(Boolean),
+    );
+    for (const id of dropped) needed.delete(id);
     const keep = letters.filter((l) => !l.quick || needed.has(l.id));
     if (keep.length !== letters.length) await area().set({ letters: keep });
   });
@@ -1058,22 +1072,34 @@
     for (const [key, s] of Object.entries(all))
       if (/^(done|error)$/.test(s.state) && (!id || letters.has(s.letterId))) delete all[key];
     await quickAreas()[0].set({ quickStatus: all });
+    return [...letters];
   });
 
   async function forgetQuickResults(id) {
-    await forget(id);
-    await sweepQuickLetters();
+    await sweepQuickLetters(await forget(id));
   }
 
-  /** Forget Quick apply altogether (the browser started afresh): its results, its progress and its letters. */
+  /**
+   * Forget Quick apply altogether (the browser started afresh): its results, its progress, and its letters but those of
+   * applications in the log not sent yet.
+   */
   async function clearQuickApply() {
     for (const a of quickAreas()) await a.remove(QUICK_KEYS).catch(() => {});
     await sweepQuickLetters();
   }
 
+  /** The letter of the application open in a tab: not one of an application sent from another go at the job. */
   async function letterFor(where) {
-    return JTF.application.chooseLetter(await getLetters(), where);
+    const letter = JTF.application.chooseLetter(await getLetters(), where);
+    return letter && !JTF.application.spent(letter, await getHistory()) ? letter : null;
   }
+
+  /** The log names the letter an application was given (`letterId`), which keeps it until the application is sent. */
+  const tieLetter = (appId, letterId) =>
+    updateHistory((list) => {
+      const app = JTF.tracker ? JTF.tracker.keeper(list, appId) : list.find((a) => a.id === appId);
+      return app && app.letterId !== letterId ? list.map((a) => (a === app ? { ...a, letterId } : a)) : list;
+    });
 
   /* ------------------------------------------------------------ AI answers */
 
@@ -1335,12 +1361,20 @@
     return next;
   });
 
-  /** The log emptied, and with it every copy of what its applications sent, and what stayed of those deleted before. */
-  const clearHistory = exclusive(async function clearHistory() {
+  const emptyHistory = exclusive(async function emptyHistory() {
     await dropRecords(await recordKeys());
     await forgetCopies();
     await area().set({ history: [], past: [] });
   });
+
+  /**
+   * The log emptied, and with it every copy of what its applications sent, what stayed of those deleted before, and the
+   * letters it kept for the others.
+   */
+  async function clearHistory() {
+    await emptyHistory();
+    await sweepQuickLetters();
+  }
 
   /* ----------------------------------------- what was sent (lib/record.js) */
 
@@ -2100,6 +2134,7 @@
     attachLetter,
     removeLetter,
     letterFor,
+    tieLetter,
     getAnswers,
     answersFor,
     saveAnswers,

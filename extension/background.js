@@ -45,6 +45,7 @@ if (typeof importScripts === 'function') {
     'lib/tracker.js',
     'lib/again.js',
     'lib/signin.js',
+    'lib/due.js',
     'lib/tab-jobs.js',
     'lib/desk.js',
     'lib/answer-session.js',
@@ -926,7 +927,10 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     top &&
     top.url
   )
-    logApplication(tabId, top, summary.filled, profile.name, profile.id, stepHosts(payload, frames)).catch(() => {});
+    logApplication(tabId, top, summary.filled, profile.name, profile.id, stepHosts(payload, frames), {
+      letter,
+      desk: opts.here && opts.here.desk,
+    }).catch(() => {});
   // A last step with no boxes ("Review and submit"), reached another day in another tab: watched for what sends it.
   else if (!opts.only) appliedTabs.resume(tab).catch(() => {});
   // What the rules left empty goes to the AI, in the background: the fill doesn't wait for it.
@@ -1018,6 +1022,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
       filled: summary.filled + ((opts.first && opts.first.filled) || 0),
       uploaded: uploadedIn(summary),
       sent: opts.reloaded ? opts.reloaded.docs : [],
+      ...(opts.after ? opts.after() : {}),
     });
   // The click (or the wait for a CAPTCHA) comes after the toast that announces it.
   if (account && account.act && !halted()) await account.act().catch(() => {});
@@ -3118,7 +3123,31 @@ async function applicationHere(tabId, tab, profileId) {
       break;
     }
   }
+  // (Another go at a job is another application: what was sent with the first is no part of it.)
+  if (letter && application.spent(letter, await store.getHistory())) letter = null;
   return { desk, letter, unsure: letter ? null : unsure };
+}
+
+/**
+ * The letter and tailored CV there are already for the page a tab shows, which its next fill puts in: { letterId, at
+ * (when they were written), has: { letter, cv }, title, company }, or null. Not while they are being written, nor where
+ * the employer rules AI out. Cheap: the page itself is only read where there is a letter that could be its own.
+ */
+async function docsFor(tabId) {
+  const tab = await api.tabs.get(tabId).catch(() => null);
+  if (!tab || !/^(https?|file):/.test(tab.url || '') || !(await store.getLetters()).length) return null;
+  const { profile } = await store.getActive();
+  const { desk, letter } = await applicationHere(tabId, tab, profile.id);
+  const has = { letter: !!(letter && letter.text), cv: !!(letter && letter.useCv && letter.cv) };
+  if ((!has.letter && !has.cv) || desks.working(desk) || (await humanApplication(tabId))) return null;
+  const { analysis, posting } = letter;
+  return {
+    letterId: letter.id,
+    at: letter.createdAt,
+    has,
+    title: (analysis && analysis.role) || (posting && posting.title) || '',
+    company: (analysis && analysis.company) || (posting && posting.company) || '',
+  };
 }
 
 const LETTER_IN_TAB = 6 * 3600e3; // how long a letter used in a tab is asked after on the pages that follow there
@@ -3178,8 +3207,10 @@ const newDesk = (tab, profileId, patch) => ({
  * the worker), opened here as a background tab next to the application with ?quick=1; it reports progress
  * on the application's record and asks for the rest of the fill with 'jtf:quick-fill'. Options: pilot (Apply for me
  * asks: it makes its own fills), only ('cv' or 'letter': just that one), again (only what failed), paste (the studio
- * opens in front, for the description to be pasted), anyway (its page says the job is closed: write them all the same),
- * by ('popup': see fillTab). { ask } when there is something to ask first.
+ * opens in front, for the description to be pasted), anew (both, whatever there is already), anyway (its page says the
+ * job is closed: write them all the same), by ('popup': see fillTab). { ask } when there is something to ask first.
+ *
+ * A letter and CV this application has already go in as they are (quickReuse); of the two, only one missing is written.
  */
 async function quickStart(tabId, opts = {}) {
   const tab = await api.tabs.get(tabId).catch(() => null);
@@ -3199,11 +3230,17 @@ async function quickStart(tabId, opts = {}) {
       return { error: says, nowhere, apply };
     }
   }
-  const failed = opts.again && old ? ['cv', 'letter'].filter((k) => old[k] === 'failed') : [];
-  const only = opts.only || (failed.length === 1 ? failed[0] : null);
+  const asks = opts.anew || opts.paste || opts.only || (opts.again && !opts.pilot);
+  const lacks = letter && !asks && !(await humanApplication(tabId)) ? desks.missing(letter) : 'both';
+  if (!lacks && !opts.pilot) return quickReuse(tab, profile.id, letter, old);
+  const failed = opts.again && !opts.anew && old ? ['cv', 'letter'].filter((k) => old[k] === 'failed') : [];
+  const only = opts.only || (failed.length === 1 ? failed[0] : null) || (/^(cv|letter)$/.test(lacks) ? lacks : null);
+  const finish = only === lacks;
   const desk = newDesk(tab, profile.id, {
     pilot: !!opts.pilot,
     only,
+    // The other of the two is there already: it goes in with your details, and this one beside it.
+    ...(finish ? { finish, [only === 'cv' ? 'letter' : 'cv']: 'ready' } : {}),
     paste: !!opts.paste,
     // What the CV's box was last seen to hold.
     inPlace: !!(opts.inPlace || (old && old.inPlace)),
@@ -3215,10 +3252,113 @@ async function quickStart(tabId, opts = {}) {
   await putDesk(desk, old);
   if (opts.again) await closeStudio(old);
   await pumpDesks();
-  if (!opts.pilot && !only) quickFirst.set(tabId, quickFirstFill(tabId, desk.id));
+  if (!opts.pilot && (!only || finish)) quickFirst.set(tabId, quickFirstFill(tabId, desk.id));
   const now = await store.getQuickStatus(tabId);
   if (now && now.id === desk.id && now.state === 'error') return { error: now.message };
   return { ok: true, studioTabId: (now && now.studioTabId) ?? null, queued: !!now && now.state === 'queued' };
+}
+
+/**
+ * "Fill + letter & CV" where this application has both already (a tab closed yesterday, a browser started again): they
+ * go in with your details, nothing is written or paid for, and the page says from when they are, with “Write new ones”.
+ */
+async function quickReuse(tab, profileId, letter, old) {
+  const { error } = await selectLetter(tab.id, letter.id, null, true);
+  if (error) return { error };
+  // (Asked for by this button, the tailored CV goes in, whatever was chosen the last time.)
+  if (!letter.useCv) await store.saveLetter({ id: letter.id, useCv: true }, { existingOnly: true });
+  const { url, title, company, location } = letter.posting || {};
+  const desk = newDesk(tab, profileId, {
+    state: 'done',
+    message: 'done',
+    reused: true,
+    cv: 'ready',
+    letter: 'ready',
+    letterId: letter.id,
+    posting: { url, title, company, location },
+    jobIds: letter.jobIds || [],
+    also: old ? [...new Set([old.url, ...(old.also || [])])].slice(0, 6) : [],
+  });
+  await putDesk(desk, old);
+  await closeStudio(old);
+  const kept = (await store.getQuickResults()).some((r) => r.letterId === letter.id);
+  if (!kept) await store.saveQuickApply(quickResult(tab, letter)).catch(() => {});
+  quickPutIn(tab, desk, letter, !!old && old.letterId === letter.id).catch((err) =>
+    console.warn('JobToFill: could not put the letter and CV in:', err),
+  );
+  return { ok: true, studioTabId: null, queued: false, reused: true };
+}
+
+/** A letter and CV from before as “Last quick apply” shows them. */
+const quickResult = (tab, { id, createdAt, analysis, posting, text, pdf, cv, cvChanges }) => ({
+  createdAt,
+  tabId: tab.id,
+  letterId: id,
+  tabUrl: tab.url,
+  company: (analysis && analysis.company) || (posting && posting.company) || '',
+  role: (analysis && analysis.role) || (posting && posting.title) || '',
+  letter: text && pdf ? { text, pdf: pdf.dataUrl, name: pdf.name } : null,
+  cv: cv ? { pdf: cv.dataUrl, name: cv.name, changes: cvChanges || [] } : null,
+  note: '',
+});
+
+/** Has your CV changed since one was tailored from it? Said, not acted on: the tailored one may be just as good. */
+async function cvChanged(letter) {
+  const [{ resume }, kit] = await Promise.all([store.docInfo(letter.profileId), store.getKit(letter.profileId)]);
+  const master = kit.cvMaster && kit.cvMaster.sections && kit.cvMaster.sections.length;
+  return !master && !!resume && resume.updatedAt > (letter.cvAt || letter.createdAt);
+}
+
+/** quickReuse's fill: everything Quick apply's two do in one, as nothing is waited for. */
+async function quickPutIn(tab, desk, letter, again) {
+  const { letter: letterNote, cv: cvNote } = desks.doubts(letter);
+  const note = [letterNote, cvNote].filter(Boolean).join('\n');
+  const when = desks.since(letter.createdAt);
+  const changed = await cvChanged(letter);
+  const actions = cardActions(['anew']);
+  let done = null;
+  const ends = (summary) => {
+    done = quickDoneText(summary, {}, { withCv: true, withLetter: true, when, changed, note, letterNote });
+    return done;
+  };
+  // What the popup says of it: its first line, and what the checks doubted for as long as they do.
+  const tell = () =>
+    store.patchQuickStatus(desk.tabId, desk.id, {
+      said: done.head,
+      note,
+      letterNote,
+      ...(done.unasked ? { owes: letterNote } : {}),
+    });
+  const announce = async (summary, next) => {
+    ends(summary);
+    await tell();
+    await showToast(tab.id, [done.text, ...next].join('\n'), { undo: summary.undoable, duration: 60000, actions });
+    return true;
+  };
+  const summary = await fillTab(tab.id, {
+    quick: true,
+    consents: true,
+    flow: true,
+    forceAi: true,
+    aiToast: true,
+    // (A letter this tab was given already may have been put right in its box since.)
+    replace: again ? desks.DOCS.filter((type) => /^file/.test(type)) : desks.DOCS,
+    expectedLetter: letter.id,
+    announce,
+    check: true,
+    // (The check's notice takes the place of this one: what it said, and its button, stay.)
+    after: () => ({
+      intro: done ? done.head : '',
+      card: async (...args) => (await openCard(...args)) || { text: note, actions: ['anew'], kept: true },
+    }),
+  });
+  if (summary.error) {
+    await store.patchQuickStatus(desk.tabId, desk.id, { said: summary.error });
+    await showToast(tab.id, summary.error, { duration: 20000 });
+  } else if (!done) {
+    ends(summary);
+    await tell();
+  }
 }
 
 /** Start the applications whose turn it is, each in a studio tab beside it (one look at the queue at a time). */
@@ -3278,13 +3418,16 @@ async function quickFirstFill(tabId, runId) {
     const flow = (summary.account && summary.account.lines) || [];
     const lines = [];
     if (summary.filled) lines.push(`Quick apply: your details are in (${plural(summary.filled, 'field')}).`);
+    if (desk.finish) lines.push(await finishText(desk, summary));
     lines.push(...flow);
     lines.push(
       desk.state === 'queued'
         ? desks.heldNote(desk).text
-        : summary.detected || summary.held
-          ? 'Now writing your cover letter and tailoring your CV: they go in by themselves when ready (a minute or two), no need to press Fill.'
-          : 'Quick apply is writing your cover letter and tailoring your CV.',
+        : desk.finish
+          ? `Now ${desk.only === 'cv' ? 'tailoring your CV' : 'writing your cover letter'}: it goes in by itself when ready (a minute or two), no need to press Fill.`
+          : summary.detected || summary.held
+            ? 'Now writing your cover letter and tailoring your CV: they go in by themselves when ready (a minute or two), no need to press Fill.'
+            : 'Quick apply is writing your cover letter and tailoring your CV.',
     );
     lines.push(...next.slice(flow.length));
     if (summary.ticked) lines.push(tickedText(summary.ticked));
@@ -3312,6 +3455,14 @@ async function quickFirstFill(tabId, runId) {
   return summary;
 }
 
+/** What Quick apply's first fill says of the letter or the CV there was already: “Your cover letter from yesterday is in.” */
+async function finishText({ only, letterId }, summary) {
+  const letter = (await store.getLetters()).find((l) => l.id === letterId);
+  const isIn = only === 'cv' ? letterWent(summary.docs, true) : docIn(summary.docs, 'file.resume', true);
+  const which = only === 'cv' ? 'cover letter' : 'tailored CV';
+  return `Your ${which} ${desks.since(letter && letter.createdAt)} ${isIn ? 'is in' : 'is kept for this application'}.`;
+}
+
 /** What Quick apply's first fill did for this application, once it is over ({} when it didn't run). */
 async function quickFirstOf(desk) {
   await (quickFirst.get(desk.tabId) || Promise.resolve()).catch(() => null);
@@ -3330,7 +3481,8 @@ async function quickFirstOf(desk) {
  * the next Fill there (`elsewhere`).
  */
 async function quickFill(tabId, letterId, options) {
-  const { cv: withCv = false, letter: withLetter = true, note = '', letterNote = '', run } = options || {};
+  const { note = '', letterNote = '', run } = options || {};
+  let { cv: withCv = false, letter: withLetter = true } = options || {};
   const kept = run ? await store.getQuickRun(tabId, run) : await store.getQuickStatus(tabId);
   const desk =
     kept &&
@@ -3342,19 +3494,23 @@ async function quickFill(tabId, letterId, options) {
     if (here.unsure && here.unsure.id === desk.id && !pilots.has(tab.id)) await askWhose(tab.id, desk);
     return { filled: 0, detected: 0, elsewhere: true };
   }
-  const { error } = await selectLetter(tab.id, letterId, null, true);
+  const { letter, error } = await selectLetter(tab.id, letterId, null, true);
   if (error) return { error };
+  await store.saveLetter({ id: letterId, doubts: doubtsOf(letter, options) }, { existingOnly: true });
+  if (desk.appId && letter.quick) await store.tieLetter(desk.appId, letterId);
   // Apply for me is going through the application, or will when you open its tab (Tonight): it puts them in, on the step
   // that has their uploads.
   await night.ready;
   if (pilots.has(tab.id) || night.waiting(tab.id))
     return { filled: 0, detected: 0, letter: withLetter, cv: withCv, deferred: true };
   const replace = [...(withLetter ? desks.LETTER : []), ...(withCv ? ['file.resume'] : [])];
+  // (The one there was already went in with your details; it is said with the new one.)
+  if (desk.finish && !desk.pilot) [withCv, withLetter] = [!!(letter.useCv && letter.cv), !!letter.text];
   const failing = (d) => (d.cv === 'failed' || d.letter === 'failed' ? deskCard(d) : null);
   let failure = failing(desk);
   // Only the documents were asked for (Apply for me ended, or was stopped, before they were ready; a fill's “Tailor it
   // for this job”): they go into their uploads, and nothing else is filled, ticked or pressed.
-  if (desk.pilot || desk.only) {
+  if (desk.pilot || (desk.only && !desk.finish)) {
     const put = await fillTab(tab.id, { quick: true, only: replace, force: true, expectedLetter: letterId });
     const docsIn = (put && put.docs) || {};
     const cvIn = withCv && docsIn['file.resume'] === 'filled';
@@ -3393,6 +3549,7 @@ async function quickFill(tabId, letterId, options) {
     return quickDoneText(summary, first, {
       withCv,
       withLetter,
+      standing: !!desk.finish,
       failure,
       run: run ? runView(run) : null,
       note,
@@ -3441,6 +3598,16 @@ async function quickFill(tabId, letterId, options) {
   };
 }
 
+/** What the checks doubted in a letter and CV, as its entry keeps it: with what each was then (desk.doubts). */
+function doubtsOf(letter, { cv, letter: wrote = true, note = '', letterNote = '' }) {
+  const old = letter.doubts || {};
+  const size = letter.cv ? letter.cv.size : 0;
+  return {
+    ...(wrote ? { letter: letterNote, text: letter.text } : { letter: old.letter || '', text: old.text }),
+    ...(cv ? { cv: withoutLetter(note, letterNote), size } : { cv: old.cv || '', size: old.size }),
+  };
+}
+
 /** What each frame of a tab shows of uploads: a box for a file (`input`), or a file's name, where one is in (`file`). */
 async function uploadsIn(tabId) {
   const look = () => ({
@@ -3462,7 +3629,10 @@ const CV_BY_HAND =
   'The tailored CV couldn’t go into the CV upload: attach it by hand (it’s under Last quick apply in the JobToFill popup).';
 
 /** Did a letter go in, as a file or as text? `docs`: a fill's own word of each document. */
-const letterWent = (docs) => desks.LETTER.some((type) => (docs || {})[type] === 'filled');
+const letterWent = (docs, standing) => desks.LETTER.some((type) => docIn(docs, type, standing));
+
+/** Did a document go in, or (`standing`) was it in its box already? */
+const docIn = (docs, type, standing) => (standing ? /^(filled|skipped)$/ : /^filled$/).test((docs || {})[type]);
 
 /**
  * What the checks doubt in what Quick apply wrote, less the letter's line: on a page with no box for a letter
@@ -3476,24 +3646,40 @@ const withoutLetter = (note, letterNote) =>
 
 /**
  * The toast at the end of a Quick apply: what went in, what its checks doubt, and anything left to do by hand.
- * `unasked`: it wrote a letter this page has no box for.
+ * `unasked`: it wrote a letter this page has no box for. `when`: they were written before (“from yesterday”), and your
+ * CV `changed` since; `standing`: one of them may be in its box from the fill before. → `head`: its first line.
  */
-function quickDoneText(summary, first, { withCv, withLetter, failure, run, note = '', letterNote = '', uploads }) {
+function quickDoneText(
+  summary,
+  first,
+  { withCv, withLetter, failure, run, note = '', letterNote = '', uploads, when = '', changed, standing = !!when },
+) {
   const docs = summary.docs || {};
-  const letter = withLetter && letterWent(docs);
-  const cv = withCv && docs['file.resume'] === 'filled';
+  const letter = withLetter && letterWent(docs, standing);
+  const cv = withCv && docIn(docs, 'file.resume', standing);
   const unasked = withLetter && !letter && !summary.wantsLetter;
   const lines = [];
   if (!summary.detected && !first.detected) {
     const wrote = [withLetter && 'wrote your cover letter', withCv && 'tailored your CV'].filter(Boolean);
+    const ready = `Your cover letter and tailored CV ${when} are ready`;
     lines.push(
-      `Quick apply ${joinList(wrote)}, but this page has no form. On the application form, press Fill: ${wrote.length > 1 ? 'they go' : 'it goes'} in with your details.`,
+      when
+        ? `${ready}, but this page has no form. On the application form, press Fill: they go in with your details.`
+        : `Quick apply ${joinList(wrote)}, but this page has no form. On the application form, press Fill: ${wrote.length > 1 ? 'they go' : 'it goes'} in with your details.`,
     );
     if (failure) lines.push(failure.text);
-    return { text: lines.join('\n'), letter, cv, unasked: false };
+    return { text: lines.join('\n'), head: lines[0], letter, cv, unasked: false };
   }
   const list = joinList([letter && 'cover letter', cv && 'tailored CV', 'your details'].filter(Boolean));
-  lines.push(`Quick apply done: ${list} are in. Review before submitting.`);
+  const both = joinList([letter && 'cover letter', cv && 'tailored CV'].filter(Boolean));
+  lines.push(
+    !when
+      ? `Quick apply done: ${list} are in. Review before submitting.`
+      : both
+        ? `Your ${both} ${when} ${letter && cv ? 'are' : 'is'} in. Review before submitting.`
+        : `${summary.filled ? 'Your details are in. ' : ''}Your cover letter and tailored CV ${when} are kept for this application.`,
+  );
+  if (cv && changed) lines.push('You’ve changed your CV since: “Write new ones” uses it.');
   const doubts = unasked ? withoutLetter(note, letterNote) : note;
   if (doubts) lines.push(doubts);
   if (withCv && !cv)
@@ -3521,7 +3707,7 @@ function quickDoneText(summary, first, { withCv, withLetter, failure, run, note 
     lines.push(
       `AI answered ${plural(run.filled, 'question')} (dashed orange outline): check ${run.filled === 1 ? 'it' : 'them'}.`,
     );
-  return { text: lines.join('\n'), letter, cv, unasked };
+  return { text: lines.join('\n'), head: lines[0], letter, cv, unasked };
 }
 
 /**
@@ -3571,7 +3757,13 @@ async function quickFail(tabId, runId, reason, { usual = false, paste = false, u
     actions: mine ? cardActions(card.actions) : [],
   });
   // (A sign-in or sign-up page is no application yet: nothing on it is left for you to answer.)
-  if (mine && first.detected && !first.onward && !desk.only && !/^(account|checkout)$/.test(first.kind))
+  if (
+    mine &&
+    first.detected &&
+    !first.onward &&
+    (!desk.only || desk.finish) &&
+    !/^(account|checkout)$/.test(first.kind)
+  )
     checkAfter(tab.id, 'quick', {
       settle: () => aiSettled(tab.id),
       url: tab.url,
@@ -3627,6 +3819,7 @@ async function cardAction(tabId, action) {
   // (What was only for the uploads stays so: Apply for me stopped, and the page is the person's.)
   const again = { again: true, pilot: !!(here.desk && here.desk.pilot) };
   if (action === 'retry') return pilot ? autopilot(tabId) : quickStart(tabId, again);
+  if (action === 'anew') return quickStart(tabId, { ...again, anew: true });
   if (action === 'paste') return quickStart(tabId, { ...again, paste: true });
   if (action === 'tailor') {
     const r = await quickStart(tabId, { only: 'cv', inPlace: true });
@@ -3668,17 +3861,33 @@ async function documentsHere(tabId, tab, { unsure }) {
   return attachLetter(tabId, letterId, tab.url);
 }
 
+/** What the popup says of a letter and CV put in from before, with what the checks doubted in them for as long as they do. */
+function reusedText(desk, letter) {
+  const { letter: letterNote, cv } = desks.doubts(letter);
+  const head = desk.said || `Putting in your cover letter and tailored CV ${desks.since(letter.createdAt)}…`;
+  return [head, !desk.owes && letterNote, cv].filter(Boolean).join(' ');
+}
+
 /** The application in a tab, for the popup: how its letter and CV stand, what to press, and where its job was read. */
 async function deskView(tabId) {
   pumpDesks();
   const tab = await api.tabs.get(tabId).catch(() => null);
   if (!tab || !/^(https?|file):/.test(tab.url || '')) return { desk: null };
   const { profile } = await store.getActive();
-  const { desk } = await applicationHere(tabId, tab, profile.id);
+  const { desk, letter } = await applicationHere(tabId, tab, profile.id);
   if (!desk || desk.state === 'wanted' || (desk.usual && !desk.ownWords)) return { desk: null };
   const failed = !desks.working(desk) && (desk.cv === 'failed' || desk.letter === 'failed');
   const quiet = failed && desks.quiet(desk);
-  const card = quiet ? { text: desks.quietNote(desk), actions: [] } : failed ? deskCard(desk) : null;
+  // (Written before: it says from when, and has a button for new ones.)
+  const from = desk.reused && letter && letter.id === desk.letterId;
+  if (desk.reused && !from) return { desk: null };
+  const card = quiet
+    ? { text: desks.quietNote(desk), actions: [] }
+    : failed
+      ? deskCard(desk)
+      : from
+        ? { text: reusedText(desk, letter), actions: ['anew'] }
+        : null;
   if (card) card.text = [desks.detailsIn(desk), card.text].filter(Boolean).join(' ');
   return {
     desk: { state: desk.state, message: desk.message, only: desk.only, at: desk.at, found: desk.found || null },
@@ -4091,7 +4300,7 @@ async function checkAndFix(
 
 /**
  * The uploads every fill leaves alone on a tab's page, for the letter or CV written for its job (`held`), and why (its
- * `code`, and in words); and those your profile has no file for (`none`).
+ * `code`, and in words); those your profile has no file for (`none`); and what is there to put in them (`made`).
  */
 async function uploadsLeft(tabId, profileId) {
   const tab = await api.tabs.get(tabId).catch(() => null);
@@ -4100,7 +4309,13 @@ async function uploadsLeft(tabId, profileId) {
   const info = await store.docInfo(profileId);
   const none = Object.keys(fields.DEFS).filter((type) => fields.DEFS[type].file && !info[fields.DEFS[type].file]);
   const code = unsure ? 'whose' : desks.working(desk) ? 'coming' : 'choice';
-  return { held, none, code, why: LEFT_WHY[code] };
+  // What was written for this very job, as its boxes show it (the panel says so of what they hold).
+  const made = letter && {
+    ...(letter.useCv && letter.cv ? { 'file.resume': letter.cv.name } : {}),
+    ...(letter.pdf ? { 'file.coverLetter': letter.pdf.name } : {}),
+    ...(letter.text ? { coverLetter: letter.text } : {}),
+  };
+  return { held, none, code, why: LEFT_WHY[code], made: made || {} };
 }
 
 /**
@@ -4161,7 +4376,8 @@ const veiledText = (button) =>
  * it still wants put right. Runs in the background; its run says how it went. Returns the run. `url`: the page that was
  * filled: one opened in the tab since (while the AI answered) was not asked to be, and nothing is put in there. `noai`:
  * why no AI answers here, where the employer rules it out; `filled`: how many boxes the fill put something in. `intro`
- * and `card(tabId, check)`: what its toast says before and after what is left, as it takes the place of the fill's own.
+ * and `card(tabId, check)`: what its toast says before and after what is left, as it takes the place of the fill's own
+ * (`kept`: a card that says nothing of the CV's box).
  */
 function checkAfter(
   tabId,
@@ -4219,8 +4435,9 @@ function checkAfter(
     if (settings.toast !== false && (check.fixed || left.length || wrong)) {
       // It takes the place of the fill's own: what that said of a CV left to you, and its buttons, stay.
       const last = await card(tabId, check);
-      const lines = last && left.length ? saying(besidesCv({ left, items: check.items })) : said;
-      await showToast(tabId, [`${intro} ${lines}`.trim(), ...check.notes, ...(last ? [last.text] : [])].join('\n'), {
+      const lines = last && !last.kept && left.length ? saying(besidesCv({ left, items: check.items })) : said;
+      const own = last && last.text ? [last.text] : [];
+      await showToast(tabId, [`${intro} ${lines}`.trim(), ...check.notes, ...own].join('\n'), {
         duration: last ? 60000 : 15000,
         actions: last && cardActions(last.actions),
       }).catch(() => {});
@@ -4505,7 +4722,7 @@ async function pilotRun(tabId, run) {
       await store.patchQuickStatus(desk.tabId, desk.id, { pilot: true });
       return;
     }
-    if (letter && letter.cv && !(desk && desk.letter === 'failed')) return;
+    if (letter && !desks.missing(letter) && !(desk && desk.letter === 'failed')) return;
     say('letters', 'writing your cover letter and tailoring your CV…');
     const q = await quickStart(tabId, { pilot: true, again: true }).catch((err) => ({
       error: String((err && err.message) || err),
@@ -6110,9 +6327,10 @@ async function updateBadge() {
  * The application log's entry for a fill: the page, and the job (employer, role, place, posting) as already found for
  * the tab, else as the page itself names it (JTF.jobpage.applicationContext in the top frame; nothing is fetched).
  * A later step of the same application updates its entry (store.addHistory). `hosts`: the application's own frames. The
- * tab is then watched for the page that says it was sent (lib/applied-tabs.js).
+ * tab is then watched for the page that says it was sent (lib/applied-tabs.js). `letter`, `desk`: those of the application
+ * (applicationHere): the entry names a letter Quick apply wrote, now or once it has, which is kept until it is sent.
  */
-async function logApplication(tabId, top, filled, profileName, profileId, hosts = []) {
+async function logApplication(tabId, top, filled, profileName, profileId, hosts = [], { letter, desk } = {}) {
   const { follows, ...job } = await jobHere(tabId, top, profileId);
   const trail = await readTrail(tabId).catch(() => []);
   const [sameTab, went] = await Promise.all([
@@ -6121,10 +6339,19 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
   ]);
   const { anew, other, carry, passed = [] } = went;
   const fill = { ...job, filled, profile: profileName, ...(passed.length ? { passed } : {}) };
+  if (letter && letter.quick) fill.letterId = letter.id;
   const entry = await store.addHistory(fill, { sameTab, trail, follows, anew, other, carry });
   const made = entry.date === entry.updatedAt;
   await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
   night.saw(tabId, { entry, url: top.url }).catch(() => {});
+  const its = desk && (await store.patchQuickStatus(desk.tabId, desk.id, { appId: entry.id }).catch(() => null));
+  // (The letter was ready while this fill was under way.)
+  if (its && its.letterId && its.letterId !== entry.letterId) {
+    const written = (await store.getLetters()).find((l) => l.id === its.letterId);
+    if (written && written.quick) await store.tieLetter(entry.id, written.id);
+  }
+  // (So was the job's posting.)
+  await completeEntry(tabId).catch(() => {});
   return entry;
 }
 
@@ -6172,6 +6399,33 @@ async function openApplications(id) {
   await api.tabs.update(there.tabId, { active: true, url: at });
   await api.windows.update(there.windowId, { focused: true }).catch(() => {});
 }
+
+/**
+ * The job behind the form in a tab is known now, by the AI's answers, a letter or the studio: its entry of the log gets
+ * what it had to leave empty, the day the form closes above all (tab-jobs.js completion). No new fill, nothing fetched.
+ */
+async function completeEntry(tabId) {
+  const [tab, settings] = await Promise.all([api.tabs.get(tabId).catch(() => null), store.getSettings()]);
+  if (!tab || settings.logApplications === false) return;
+  const at = { url: tab.url, profileId: settings.activeProfileId, trail: await readTrail(tabId).catch(() => []) };
+  const id = await appliedTabs.current(tabId, at);
+  const job = id && (await knownTabJob(tabId, at.url, at.profileId));
+  const { tabJobs, tracker } = globalThis.JTF;
+  const add = (list) => tabJobs.completion(tracker.keeper(list, id), job);
+  if (!job || !add(await store.getHistory())) return;
+  await store.updateHistory((list) => {
+    const app = tracker.keeper(list, id);
+    const more = add(list);
+    return list.map((a) => (more && a === app ? { ...a, ...more } : a));
+  });
+}
+
+api.storage.onChanged.addListener((changes, where) => {
+  if (where !== 'session') return;
+  for (const [key, { newValue }] of Object.entries(changes))
+    if (key.startsWith('tabjob:') && newValue && newValue.job)
+      completeEntry(Number(key.slice('tabjob:'.length))).catch(() => {});
+});
 
 // The inbox is read every few hours while the tracker is on, and when its page opens or asks.
 const TRACK_MINUTES = 180;
@@ -7001,11 +7255,17 @@ async function ensureAlarm() {
 }
 
 /** Housekeeping (store.tidyUp): once a day whichever asks first, the alarm or the browser starting. */
-const tidyUp = (opts) =>
-  store.tidyUp(opts).catch((err) => {
+const tidyUp = async (opts) => {
+  try {
+    const done = await store.tidyUp(opts);
+    // The letters of applications sent, put away or removed since go with it.
+    if (done) await store.sweepQuickLetters();
+    return done;
+  } catch (err) {
     console.warn('JobToFill: housekeeping stopped:', err);
     return null;
-  });
+  }
+};
 
 api.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'jtf-backup') await writeBackup();
@@ -7052,6 +7312,7 @@ globalThis.JTFBackground = {
   jobFor,
   quickStart,
   quickFill,
+  docsFor,
   nowhereIn,
   pageSays,
   quickFail,

@@ -74,6 +74,7 @@
       "lib/tracker.js",
       "lib/again.js",
       "lib/signin.js",
+      "lib/due.js",
       "lib/tab-jobs.js",
       "lib/desk.js",
       "lib/answer-session.js",
