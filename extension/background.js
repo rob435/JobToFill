@@ -43,6 +43,7 @@ if (typeof importScripts === 'function') {
     'lib/when.js',
     'lib/ics.js',
     'lib/tracker.js',
+    'lib/again.js',
     'lib/tab-jobs.js',
     'lib/desk.js',
     'lib/answer-session.js',

@@ -86,7 +86,10 @@ extension/
     tracker.js         the application tracker: an employer's email sorted (received, test, interview, offer, rejected),
                        put on its application, the stages, its dates (dateState()), what each needs next by the clock,
                        the funnel and where you're being cut; whether two entries are one application, and any sign
-                       that one is real
+                       that one is real; the other names an employer goes by (knownAs())
+    again.js           was there an application for this job before (tracker.earlier()), however it ended, by the job's
+                       address, then by employer, role, office and intake; and what was sent to its employer (atFirm()).
+                       Measured on real postings: tests/fixtures/data/earlier-*.json
     pdfdoc.js          PDF writer: TeX-style line breaking, embedded fonts, the letter and CV layouts
     cvcheck.js         the CV check: what a reader trips on, from the CV's own layout (lines ending on one word, the free
                        space) and words (grades, years, bullets without a number), no AI
