@@ -324,14 +324,13 @@
   function keepLogin(data, who, make, now = Date.now()) {
     const here = { host: who.host, portal: who.portal || '', firm: who.firm || '' };
     const usable = logins(data, here);
+    const theirs = (c) => !c.username || same(c.username, who.username);
     const used = usable.find(
       (c) =>
-        (who.id && c.id === who.id) ||
-        (who.password && c.password === who.password && (!c.username || same(c.username, who.username))),
+        (who.id && c.id === who.id && (theirs(c) || c.host === who.host)) ||
+        (who.password && c.password === who.password && theirs(c)),
     );
-    const older = usable.find(
-      (c) => mine(c, here) && c.host === who.host && (!c.username || same(c.username, who.username)),
-    );
+    const older = usable.find((c) => mine(c, here) && c.host === who.host && theirs(c));
     const cred = used || older;
     if (!cred) {
       if (!who.password) return null;
@@ -342,7 +341,8 @@
     }
     if (who.password && cred.password !== who.password)
       Object.assign(cred, { previousPassword: cred.password, password: who.password, note: who.note, updatedAt: now });
-    if (!cred.username) cred.username = who.username;
+    // (Its password went in with another email of yours, and was taken: that is whose login it is.)
+    if (!cred.username || (who.username && !theirs(cred))) cred.username = who.username;
     if (cred.host === who.host && who.portal && !cred.portal) {
       cred.portal = who.portal;
       if (who.firm && !cred.employer) cred.employer = who.firm;

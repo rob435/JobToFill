@@ -4,7 +4,7 @@
 'use strict';
 const { before, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { browser, visit, EMAIL, USUAL } = require('./portal');
+const { browser, visit, EMAIL, UNI, USUAL } = require('./portal');
 
 const OTHER = 'Another-Pass-2!';
 let w;
@@ -128,4 +128,16 @@ test('Fill pressed again before JobToFill has read the answer: it says what came
   assert.match(await p.fill(), /came back without saying whether it took the sign-in/);
   assert.equal(p.flow(), null);
   assert.deepEqual(p.sent(), [USUAL]);
+});
+
+test('you change the email, as it says to, and the password JobToFill put in is taken: that login is kept under it', async () => {
+  const saved = [{ username: EMAIL, password: OTHER }];
+  const p = await visit(w, { account: [UNI, OTHER], keeps: true }, { saved, usual: '' });
+  assert.match(await p.fill(), /if your account is under ada@uni\.example\.ac\.uk, sign in with that/);
+  await p.signIn(UNI);
+  assert.ok(p.inside());
+  assert.deepEqual(
+    p.logins().map((c) => [c.username, c.password]),
+    [[UNI, OTHER]],
+  );
 });
