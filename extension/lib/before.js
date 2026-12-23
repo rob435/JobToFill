@@ -370,8 +370,8 @@
       if (asking && !(found && found.kind === 'sent')) {
         const said = await Promise.resolve(pageSays(tabId)).catch(() => null);
         // (What the log has already, and was asked about or has only just gone, isn't news on the site's word.)
-        const known = said && said.before && !f.hit && was;
-        const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
+        const known = said && said.before && was && !(f.hit && f.hit.app === was.app);
+        const old = known && was.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(was.state);
         f.said = old ? { ...said, before: null } : said;
         // (Known by its number alone so far: what the employer says goes by its name, and by where the job is.)
         if (said && !only && page.follows === undefined)
@@ -461,6 +461,7 @@
       const of = { id: about ? about.id : '', copy: !!(about && about.copy) };
       const q = { ...found, ...of, way, press, page: kept(page, f.hit), at: Date.now() };
       if (found.kind === 'page') q.said = f.said.before;
+      if (found.kind === 'sent') q.over = OVER.test(f.hit.state);
       // (“Fix my profile” opens at what the advert asks about.)
       if (found.kind === 'unfit')
         q.section = { sponsorship: 'work', nationality: 'personal' }[f.fit[0].kind] || 'education';
@@ -576,8 +577,8 @@
     }
 
     /** Written on an application of the log: it was asked about this. */
-    const pass = (id, kind) =>
-      mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), kind])], asked: Date.now() }));
+    const pass = (id, ...kinds) =>
+      mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), ...kinds])], asked: Date.now() }));
     /** …and that it counts against another one there, said once: not again on that one's form, a tab further on. */
     const spend = async (id) => ((await store.getHistory()).some((a) => a.id === id) ? pass(id, 'spent') : null);
 
@@ -619,7 +620,8 @@
         await note(tabId, q.page, { other: q.id });
         return { ok: true, go: true };
       }
-      if (q.id && ITS_OWN.test(q.kind)) await pass(q.id, q.kind);
+      // (“Status: Rejected” has said that they turned it down.)
+      if (q.id && ITS_OWN.test(q.kind)) await pass(q.id, q.kind, ...(q.over ? ['past'] : []));
       if (q.id && /^(limit|wait)$/.test(q.kind)) await spend(q.id);
       await note(tabId, q.page, {
         passed: [q.kind],

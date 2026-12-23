@@ -615,6 +615,23 @@ test('before: “Did you send it?” is not said again once you carry on', async
   assert.equal(await open(page).says(), await tab.says(), 'nor in another tab');
 });
 
+test('before: what the site says of an application you were asked about already is no news the day after', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const says = { before: { quote: 'You have already applied for this job.' } };
+  const first = was('Acme', 'Operations Analyst', url, { passed: ['sent'] });
+  const again = was('Acme', 'Operations Analyst', url, { id: 'b', sent: false, days: 1, again: 'Acme' });
+  assert.equal((await over([again, first]).open(page, says).ask())[0], 'filled', 'the second go, left yesterday');
+  // One they turned down is asked about as such, and that says it all: no line of it behind the answer, nor a tab on.
+  const no = { events: [20, 5].map((n, i) => ({ kind: i ? 'rejected' : 'sent', at: Date.now() - n * DAY })) };
+  const { open } = over([was('Acme', 'Operations Analyst', url, { ...no, stage: 'rejected' })]);
+  const tab = open(page, says);
+  assert.match((await tab.ask())[1], /Status: Rejected/);
+  await tab.answer('anyway');
+  assert.equal(await tab.ask(), null);
+  assert.equal(await open(page, says).ask(), null);
+});
+
 test('before: one address for several jobs: what the page is headed tells them apart', async () => {
   const asks = async (from, role, to, now) =>
     ((await over([was('Acme', role, from, { days: 60 })])
