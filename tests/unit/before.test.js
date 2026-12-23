@@ -195,31 +195,59 @@ test('before: what was answered is never asked again', () => {
   assert.equal(before.earlier([second, { ...a, passed: ['sent'] }], here, NOW, { asking: true }).app.id, 'b');
 });
 
-test('before: going again where they turned you down is a second go at that job', async () => {
+const LEVER = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11/apply';
+
+/** The gate over a log of `apps`, in a tab on LEVER's form, which says of itself what `said` gives. */
+async function onLever(apps, said = null) {
   installChrome();
-  const { store } = JTF;
-  const url = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11/apply';
-  const no = { kind: 'rejected', at: Date.now() - 5 * DAY, messageId: 'no' };
-  const first = app('a', 0, { url, date: Date.now() - 30 * DAY, updatedAt: Date.now() - 30 * DAY, events: [no] });
-  await store.updateHistory(() => [first]);
+  await JTF.store.updateHistory(() => apps);
   const mem = {};
   const none = { addListener() {} };
-  const tabs = { get: async (id) => ({ id, url }), query: async () => [], onUpdated: none, onRemoved: none };
-  const gate = before.create({
-    api: { tabs, storage: { onChanged: none } },
-    store,
+  const tab = (id) => ({ id, url: LEVER });
+  return before.create({
+    api: {
+      tabs: { get: async (id) => tab(id), query: async () => [], onUpdated: none, onRemoved: none },
+      storage: { onChanged: none },
+    },
+    store: JTF.store,
     area: () => ({
       get: async (k) => ({ [k]: mem[k] }),
       set: async (o) => void Object.assign(mem, o),
-      remove: async () => {},
+      remove: async (k) => void delete mem[k],
     }),
     mine: async () => [],
-    here: async () => ({ url }),
-    pageSays: async () => null,
+    here: async () => ({ url: LEVER }),
+    pageSays: async () => said,
+    showToast: async () => {},
   });
+}
+const DAYS_AGO = (n) => ({ url: LEVER, date: Date.now() - n * DAY, updatedAt: Date.now() - n * DAY });
+
+test('before: going again where they turned you down is a second go at that job', async () => {
+  const no = { kind: 'rejected', at: Date.now() - 5 * DAY, messageId: 'no' };
+  const gate = await onLever([app('a', 0, { ...DAYS_AGO(30), events: [no] })]);
   assert.match((await gate.ask(1, 'fill')).line, /^They turned you down for this before/);
   // (A test they send for it is this one's then: tracker.match goes by it.)
-  const { anew } = await gate.went(1, url);
-  const second = await store.addHistory({ url, filled: 12, role: '', company: '' }, { anew });
+  const { anew } = await gate.went(1, LEVER);
+  const second = await JTF.store.addHistory({ url: LEVER, filled: 12, role: '', company: '' }, { anew });
   assert.deepEqual([second.again, second.role], ['a', 'Operations Analyst']);
+});
+
+test('before: “Add it to Applications” gives one filled three weeks ago that day, not today', async () => {
+  const quote = 'You have already applied for this job.';
+  const at = Date.now() - 20 * DAY;
+  for (const [more, says, day] of [
+    [{}, 0, 21],
+    [{ pressed: { at, host: 'jobs.lever.co' } }, 0, 20],
+    [{ pressed: { at, host: 'jobs.lever.co' } }, Date.now() - 19 * DAY, 19],
+  ]) {
+    const gate = await onLever([app('a', 0, { ...DAYS_AGO(21), events: [], ...more })], {
+      before: { quote, at: says },
+    });
+    assert.equal((await gate.ask(1, 'fill')).ask.kind, 'page');
+    await gate.answer(1, 'before-record');
+    const [a, ...rest] = await JTF.store.getHistory();
+    assert.deepEqual([rest.length, a.stage], [0, 'applied']);
+    assert.equal(Math.round((Date.now() - tracker.sentAt(a)) / DAY), day);
+  }
 });

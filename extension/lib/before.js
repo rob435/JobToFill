@@ -507,7 +507,9 @@
         const hit = earlier(list, page, now, {});
         if (hit && hit.sure === 'sure' && /^(sent|rejected|withdrawn)$/.test(hit.state)) return list;
         const own = hit && hit.sure !== 'maybe' && /^(filled|pressed)$/.test(hit.state) ? hit.app : null;
-        if (own) return list.map((a) => (a.id === own.id ? JTF.tracker.advance(a, event) : a));
+        // (On the day its Submit was pressed, or it was last filled, where the site gives none.)
+        const at = words.at || (own && ((own.pressed || {}).at || own.updatedAt || own.date));
+        if (own) return list.map((a) => (a.id === own.id ? JTF.tracker.advance(a, { ...event, at }) : a));
         const entry = {
           ...page,
           id: JTF.util.uid(),
