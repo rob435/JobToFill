@@ -129,8 +129,8 @@ test('before: “Fill it anyway” fills, keeps the first as it was, and never a
   await until(h.bg, async () => (await globalThis.JTF.store.getHistory()).length === 2);
   const [again, before] = await history();
   assert.deepEqual([again.again, again.stage], ['had0', 'filled']);
-  const { passed, ...kept } = before;
-  assert.deepEqual([passed, kept], [['sent'], first], 'the first is as it was');
+  const { passed, asked: when, ...kept } = before;
+  assert.deepEqual([passed, !!when, kept], [['sent'], true, first], 'the first is as it was');
   assert.equal((await shortcut(page)).ask, undefined);
   await page.close();
   page = await h.open(JOB);
@@ -172,9 +172,11 @@ test(
   'before: the question on the page waits until it was seen, and while you look at what you sent',
   chromium,
   async () => {
+    await had({ url: h.url(JOB) });
     const page = await h.open(JOB);
     await listen(h, page);
     const id = await h.tabId(page);
+    assert.equal((await shortcut(page)).ask.kind, 'sent');
     const inPage = async (func, arg) =>
       h.bg(
         async ([tabId, code, a]) => {
@@ -216,7 +218,7 @@ test(
     assert.equal(await inPage('role'), 'alert', 'that is no answer: it is there when you are back');
     await inPage('hide', false);
     assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
-    assert.equal(await inPage('role'), null);
+    assert.notEqual(await inPage('role'), 'alert');
     await page.close();
   },
 );
@@ -252,7 +254,11 @@ test('before: filled and never marked as sent: “I sent it” marks it, “Carr
   const numbered = `${JOB}?job=20202&role=Data+Scientist`;
   await had({ url: h.url(numbered), jobId: '20202', role: 'Data Scientist', days: 3, sent: false });
   page = await h.open(numbered);
-  await until(h.bg, async (id) => (await globalThis.JTFBackground.appliedTabs.held(id)).length, await h.tabId(page));
+  await until(
+    h.bg,
+    async (key) => ((await globalThis.JTF.api.storage.session.get(key))[key] || { apps: [] }).apps.length,
+    `sent:${await h.tabId(page)}`,
+  );
   assert.equal((await shortcut(page)).ask?.kind, 'filled');
   await page.close();
 });

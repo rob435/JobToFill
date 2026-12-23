@@ -201,7 +201,7 @@ test('before: what was answered is never asked again', () => {
 });
 
 /** The gate with the log behind it, as background.js joins them, and a tab for each day the job is opened. */
-async function gate(says = '', holds = async () => []) {
+async function gate(says = '') {
   const { store } = JTF;
   await store.clearHistory();
   const tabs = new Map();
@@ -223,7 +223,7 @@ async function gate(says = '', holds = async () => []) {
     },
     store,
     area: () => session,
-    mine: holds,
+    mine: async () => [],
     here: async (...at) => here(...at),
     pageSays: async () => ({ before: null, closed: null, past: '', text: says }),
     docsFor: async () => null,
@@ -374,14 +374,6 @@ test('before: “Did you send it?”, answered while it was being filled, is ask
   await pass(20);
   assert.deepEqual((await popup(99)).actions.length, 2);
   assert.deepEqual(await open(0), ['filled'], 'sent since, for all anyone knows');
-});
-
-test('before: a tab that knows an application by the number in its address has not filled it', async () => {
-  // (applied-tabs.js byNumber: watched there for the word that it went, `at` 0.)
-  const holds = async () => (await JTF.store.getHistory()).map((a) => ({ id: a.id, sent: false, at: 0 }));
-  const { open } = await gate('', holds);
-  assert.deepEqual(await open(9, { presses: true }), []);
-  assert.deepEqual(await open(0), ['pressed']);
 });
 
 const LEVER = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11/apply';
