@@ -530,6 +530,18 @@ const was = (company, role, url, { days = 20, ...more } = {}) => {
   });
 };
 
+test('before: “They turned you down” about the first go leaves “Fill it anyway” with the one it was said of', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const no = { events: [40, 5].map((n, i) => ({ kind: i ? 'rejected' : 'sent', at: Date.now() - n * DAY })) };
+  const first = was('Acme', 'Operations Analyst', url, { ...no, id: 'one', stage: 'rejected' });
+  const second = was('Acme', 'Operations Analyst', url, { id: 'two', days: 10, again: 'one' });
+  const tab = over([second, first]).open({ url, company: 'Acme', role: 'Operations Analyst' });
+  assert.equal((await tab.ask())[0], 'sent');
+  await tab.answer('anyway');
+  assert.match((await tab.ask())[0], /^They turned you down/);
+  assert.equal((await tab.went()).anew, 'two');
+});
+
 test('before: a question left on one employer’s page is no other’s in the same tab, nor is its answer', async () => {
   const { open } = over([was('Acme', 'Graduate Engineer', 'https://apply.acme.com/')]);
   const page = { url: 'https://apply.acme.com/', company: 'Acme', role: 'Graduate Engineer' };

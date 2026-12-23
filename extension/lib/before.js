@@ -491,7 +491,8 @@
         if (!found.stop) {
           // (Filled now, it is a second go at the one that ended: the emails to come are for that one.)
           const { app, sure } = known.f.hit || {};
-          if (found.kind === 'past' && sure !== 'maybe') await note(tabId, here, { anew: app.id });
+          const { anew } = await went(tabId, here); // (…unless they said which one it is a second go at)
+          if (found.kind === 'past' && sure !== 'maybe') await note(tabId, here, { anew: anew || app.id });
           // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
           if (way === 'night') return { line: found.text };
           if (found.kind === 'past') await pass(app.id, 'past');
