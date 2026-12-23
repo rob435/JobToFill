@@ -52,6 +52,7 @@ if (typeof importScripts === 'function') {
     'lib/answer-session.js',
     'lib/discover.js',
     'lib/jobs.js',
+    'lib/advert.js',
     'lib/applied.js',
     'lib/applied-tabs.js',
     'lib/sheets.js',

@@ -76,7 +76,10 @@ extension/
     answer-session.js  apply and remember answers, checking for changes while the model works
     rework.js          one written answer said differently, for the panel: how long it is, what "Shorter" aims at, whose
                        words are whose (pure), and the one call, stopped when the page or the panel goes
-    jobs.js            five public sources, listing identity, status, ranking and advert checks
+    jobs.js            five public sources, listing identity, status, ranking, advert checks, and which listings the log has
+    advert.js          what an advert says of applying at all, by rules and in its own sentence: how many applications the
+                       employer takes, what it asks for that the profile plainly hasn't; and the employers' own pages on
+                       applying again (EMPLOYERS: change a row only by reading its page again)
     jobpage.js         job postings: extraction, ATS APIs, finding the description, same-job validation
     pagemap.js         page maps: the frames' maps merged into one page, and its text outline within a budget
     doctext.js         text from PDF and Word files (your CV, example letters), no dependencies
