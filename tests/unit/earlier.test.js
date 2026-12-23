@@ -243,6 +243,25 @@ test('earlier: a page without a number is a job’s only when it is no one addre
   );
 });
 
+test('earlier: a page of several of a firm’s schemes is no one job’s by its address', () => {
+  const at = (path, role) => page(`https://www.acme.example${path}`, 'Acme', role, 'London');
+  const was = (path, role) => entry(`https://www.acme.example${path}`, 'Acme', role, 'London');
+  for (const path of [
+    '/careers/london-vacation-schemes',
+    '/training-contracts/',
+    '/jobs/internships',
+    '/insight-weeks',
+  ]) {
+    assert.equal(said(was(path, 'Spring Vacation Scheme 2027'), at(path, '')), 'maybe posting sent', path);
+    assert.equal(said(was(path, 'Spring Vacation Scheme 2027'), at(path, 'Tax Analyst')), '', path);
+    assert.equal(said(was(path, 'Tax Analyst'), at(path, 'Tax Analyst')), 'likely posting sent', path);
+  }
+  // …and one's own page is its own on every step of it, whatever the step is headed.
+  const own = '/careers/vacation-scheme/';
+  for (const role of ['', 'Your details', 'Tell us about yourself'])
+    assert.equal(said(was(own, 'Vacation Scheme 2027'), at(own, role)), 'sure posting sent', role);
+});
+
 test('earlier: a small employer’s two jobs of one name, by their short numbers', () => {
   const at = (n) => `https://careers.acme.example/jobs/job/Graduate-Civil-Engineer/${n}`;
   const was = entry(at(583), 'Acme', 'Graduate Civil Engineer', 'Leeds');

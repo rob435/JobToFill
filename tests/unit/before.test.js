@@ -333,3 +333,24 @@ test('before: a wait before applying again is for those they turned down', async
   };
   assert.equal(((await first({ ...no, stage: 'rejected' }).ask('letter')) || [])[0], 'limit');
 });
+
+test('before: one address for several jobs: what the page is headed tells them apart', async () => {
+  const asks = async (from, role, to, now) =>
+    ((await gate([was('Acme', role, from, { days: 60 })])
+      .open({ url: to, company: 'Acme', role: now })
+      .ask()) || [])[0];
+  const scheme = 'https://www.acme.com/careers/vacation-scheme/'; // (a law firm's winter one, then its spring one)
+  assert.equal(await asks(scheme, 'Winter Vacation Scheme 2026', scheme, 'Spring Vacation Scheme 2027'), undefined);
+  assert.equal(await asks(scheme, 'Spring Vacation Scheme 2027', scheme, 'Spring Vacation Scheme 2027'), 'sent');
+  assert.equal(await asks(scheme, 'Spring Vacation Scheme 2027', scheme, 'Tell us about yourself'), 'sent', 'a step');
+  // A campaign's number, in the address of each of its jobs.
+  const at = (name) => `https://careers.acme.com/campaign/477124/${name}`;
+  assert.equal(await asks(at('civil'), 'Graduate Civil Engineer', at('data'), 'Graduate Data Analyst'), undefined);
+  assert.equal(await asks(at('civil'), 'Graduate Civil Engineer', at('civil'), 'Graduate Civil Engineer'), 'sent');
+  // What a recruiter asks of you next, at the job's own number.
+  const job = 'https://careers.acme.com/jobs/112233';
+  assert.equal(
+    await asks(`${job}/apply`, 'Software Intern', `${job}/questions`, 'Internship Questionnaire'),
+    undefined,
+  );
+});

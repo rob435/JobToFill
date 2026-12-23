@@ -47,6 +47,9 @@
   // Addresses all of a site's jobs share: no job's own page.
   const SHARED_PAGE =
     /^$|\/(?:home|main|app|portal|candidates?|users?|my-?(?:applications?|account|profile|jobs)|index|dashboard|profile|account|createaccount|candidatelogin|careers?|jobs?|vacancies|positions?|openings?|roles?|search|job-search|open-roles|search-results|results|opportunities|early-careers|early-talent|students?|graduates?|students-and-graduates|campus|details?|join(?:-us)?|work-with-us|recruitment|adv)$|^\/[a-z]{2}(?:[-_][a-z]{2})?$/;
+  // One page for several of a firm's programmes: Withers' "/london-vacation-schemes", Farrer's "/training-contracts".
+  const LISTS =
+    /(?:^|[-_/])(?:internships|placements|apprenticeships|programmes|programs|schemes|contracts|weeks|opportunities|roles|jobs)$/;
   // What says where a visitor came from, or how the page is shown, never which job it is.
   const TAGS =
     /^(?:utm_\w+|gh_src|gclid|fbclid|msclkid|source|src|ref|referrer|trid|iisn?|lever-source|lang(?:uage)?|locale|step|page|tab)$/;
@@ -435,8 +438,9 @@
     if (kind === 'posting') {
       if (role === 'other' || intake === 'other' || firm === 'other') return null;
       // (Its address must name one, "/careers/insight-programme": else it may be all of a site's jobs'.)
-      const names = p.slug || JOB.test(p.page.replace(/[-_/]/g, ' '));
-      return by(intake !== 'same' || !(names || role) ? 'maybe' : names ? 'sure' : 'likely');
+      const list = LISTS.test(p.page.split('?')[0]);
+      const names = !list && (p.slug || JOB.test(p.page.replace(/[-_/]/g, ' ')));
+      return by(intake !== 'same' || !(names || (list ? role === 'same' : role)) ? 'maybe' : names ? 'sure' : 'likely');
     }
     // A posting kept open for the next intake, its title changed or a year gone by.
     const when =
@@ -472,7 +476,8 @@
     const intake = byIntake(x.role, here.role, at, now);
     const days = (now - at) / DAY;
     const dated = !!x.role && !!here.role && x.role.years.size > 0 && here.role.years.size > 0;
-    if (known) return sameAddress(tie, { firm, role, intake, dated, days });
+    // (A page's "Tell us about yourself" is no other job's name.)
+    if (known) return sameAddress(tie, { firm, role: here.role && here.role.plain ? '' : role, intake, dated, days });
 
     const where = byPlace(app, here.a, x.role, here.role);
     if (role === 'other' || where === 'apart' || intake === 'other') return null;

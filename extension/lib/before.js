@@ -277,7 +277,10 @@
       let page = byAddress(url, profile.id);
       if (apps.length) {
         f.hit = earlier(apps, page, now, { skip, asking });
-        if (!(f.hit && f.hit.sure === 'sure') && (asking || (names && jobby(url, apps)))) {
+        // (A job's number on a recruiting system says it all. One in an employer's own address may be a campaign's, and a
+        // law firm's "/careers/vacation-scheme" is its winter one's, then its spring one's: what the page is headed tells.)
+        const told = !!f.hit && f.hit.sure === 'sure' && f.hit.why === 'number' && !!page.ats;
+        if (!told && (asking || (names && jobby(url, apps)))) {
           page = (await hereOf(tabId, tab, profile.id).catch(() => null)) || page;
           // A questionnaire about an application already made is a part of it.
           if (page.follows) return null;
