@@ -6,7 +6,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PROFILE, RESUME_PDF, frameWith, isFirefox, launch } from './harness.mjs';
+import { PROFILE, RESUME_PDF, frameWith, isFirefox, launch, typeInto } from './harness.mjs';
 
 let h;
 let dir;
@@ -206,8 +206,8 @@ test('a sign-in page: neither the password nor whose it is gets into the copy or
     [null, null],
     ['countess@lovelace.example', 'Typed-By-Hand-9!'],
   ]) {
-    if (email) await page.fill('[data-automation-id="email"]', email);
-    if (email) await page.fill('[data-automation-id="password"]', password);
+    if (email) await typeInto(page, '[data-automation-id="email"]', email);
+    if (email) await typeInto(page, '[data-automation-id="password"]', password);
     const html = await snapshot(page);
     assertNoPersonalData(html);
     assert.doesNotMatch(html, /Usual-Pass|Typed-By-Hand|countess@/);
