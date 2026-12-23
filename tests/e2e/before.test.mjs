@@ -226,6 +226,8 @@ test(
     await inPage('hide', false);
     await until(async () => !(await inPage('role')));
     await inPage('ask', 300);
+    const tabs = () => h.bg(async () => (await globalThis.JTF.api.tabs.query({})).map((t) => t.id));
+    const open = await tabs();
     assert.equal(await pressToast(h, page, 'See what I sent'), true);
     await inPage('hide', true);
     await wait(900);
@@ -234,12 +236,12 @@ test(
     assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
     assert.notEqual(await inPage('role'), 'alert');
     await page.close();
-    // (Applications, left open, asks “Did you send it?” itself each time the log changes, and the popup's card is then over.)
-    await until(h.bg, async () => {
-      const { tabs } = globalThis.JTF.api;
-      const list = (await tabs.query({})).find((t) => /\/tracker\/tracker\.html/.test(t.url || ''));
-      return !!list && tabs.remove(list.id).then(() => true);
+    // (Applications, left open, asks “Did you send it?” itself as the log changes: the popup's card would then be over.)
+    const [list] = await until(async () => {
+      const more = (await tabs()).filter((t) => !open.includes(t));
+      return more.length && more;
     });
+    await h.bg((t) => globalThis.JTF.api.tabs.remove(t), list);
   },
 );
 
