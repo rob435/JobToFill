@@ -5658,14 +5658,15 @@ async function signinNoted(msg, sender) {
   const mark = password ? await markOf(here, username, password) : String(msg.mark || '');
   if (!mark) return { ok: false };
   await noteSignins(place, (rec, now) => signin.noteTry(rec, mark, now));
-  const who = { ...here, username, mark, hand: !!password, at: Date.now() };
+  // (An earlier “wrong password” on the page says nothing of this one: its answer is given longer, as a flow's retry is.)
+  const who = { ...here, username, mark, hand: !!password, at: Date.now(), wait: msg.again ? 8000 : 2000 };
   const keep = password && !sender.tab.incognito;
   await sessionArea().set({ [handKey(tabId)]: { ...who, password: keep ? password : '', expires: who.at + HAND_TTL } });
   // (One a tab: a second tab's would put off the first's.)
   api.alarms.create(`jtf-hand:${tabId}`, { delayInMinutes: HAND_TTL / 60e3 });
   if (flow && sameFlowSite(flow, sender.url, portal)) {
     await putFlow({ ...flow, signin: who, stage: 'signin', waiting: null });
-    scheduleFlow(tabId, 3000);
+    scheduleFlow(tabId, msg.again ? 8000 : 3000);
   } else for (const after of [2500, 5000, 10000, 20000]) setTimeout(() => handLook(tabId).catch(() => {}), after);
   return { ok: true };
 }
@@ -5679,7 +5680,7 @@ async function handLook(tabId) {
     return;
   const { profile } = await store.getActive();
   const states = (await callFrames(tabId, 'accountState', [{ profile }]).catch(() => [])).filter(Boolean);
-  if (states.some((s) => s.badLogin || s.absent || s.locked === 'yes') && Date.now() - held.at > 2000) {
+  if (states.some((s) => s.badLogin || s.absent || s.locked === 'yes') && Date.now() - held.at > held.wait) {
     // What the site refused is nothing to remember: another way in may come next.
     await noteSignins(signin.placeOf(held.host, held.portal), (rec, now) => signin.refuse(rec, held.mark, now));
     return dropHand(tabId);

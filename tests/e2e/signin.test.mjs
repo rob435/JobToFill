@@ -544,6 +544,18 @@ test(
   },
 );
 
+test('an old refusal still showing is no answer to the password you type next, on a slow site', { skip }, async () => {
+  await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
+  const { page, id } = await start(`${WD}?fresh=1&view=login&existing=My-Own-Pass-1`);
+  await eventually(async () => /didn’t take your default/.test(await toast(page)), 30000, 'the refusal to be told');
+  await over(id);
+  await page.evaluate(() => sessionStorage.setItem('slow', '5000'));
+  await signInByHand(page, 'My-Own-Pass-1');
+  await page.waitForURL(/workday\.html/, { timeout: 20000 });
+  await eventually(async () => /Remember this sign-in for Acme\?/.test(await toast(page)), 20000, 'the question');
+  await page.close();
+});
+
 test('sign-ins typed in two tabs are each let go within their two minutes', { skip }, async () => {
   const typedIn = async () => {
     const { page, id } = await yours('My-Own-Pass-1');

@@ -1023,7 +1023,8 @@
     const typed = st.typed === 'yours' || st.typed === 'sent';
     const password = typed ? passwordBox(scan).el.value : '';
     sentFrom(st, scan);
-    tellSignin({ username: st.username, password, mark: typed ? '' : st.typed, portal: st.portal });
+    const again = st.badLogin || st.absent; // an earlier refusal still showing
+    tellSignin({ username: st.username, password, mark: typed ? '' : st.typed, portal: st.portal, again });
   }
 
   const FORGOT = /\b(?:forgot(?:ten)?|reset)\b/;
