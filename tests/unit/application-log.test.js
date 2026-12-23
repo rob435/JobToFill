@@ -856,6 +856,19 @@ test('log: “Carry on”, sent, and the pages after it: still that application,
   assert.equal((await store.addHistory(page, { carry: 'one' })).id, 'one');
 });
 
+test('log: what was said of an application of your other profile’s holds for the fill that follows', async () => {
+  // (The gate asks about those too: “Finance” and “Tech” are one person's.)
+  const one = entry('one', 3, workday({ profileId: 'finance', profile: 'Finance' }));
+  const tech = workday({ profileId: 'tech', profile: 'Tech' });
+  await local().set({ history: [sent(one)] });
+  assert.equal((await store.addHistory(tech, { anew: 'one' })).again, 'one');
+  await local().set({ history: [one] });
+  await store.addHistory(tech, { carry: 'one' });
+  assert.deepEqual(await log((a) => [a.id, a.profile]), [['one', 'Tech']]);
+  await local().set({ history: [sent(one)] });
+  assert.equal((await store.addHistory(tech)).again, undefined, 'nothing said: whose it is isn’t known here');
+});
+
 test('log: told it was pressed, going at it again is an entry of its own, in the same tab too', async () => {
   installChrome();
   const tab = tabs();

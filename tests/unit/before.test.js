@@ -201,7 +201,7 @@ test('before: what was answered is never asked again', () => {
 });
 
 /** The gate with the log behind it, as background.js joins them, and a tab for each day the job is opened. */
-async function gate(says = '') {
+async function gate(says = '', { already = null } = {}) {
   const { store } = JTF;
   await store.clearHistory();
   const tabs = new Map();
@@ -225,7 +225,7 @@ async function gate(says = '') {
     area: () => session,
     mine: async () => [],
     here: async (...at) => here(...at),
-    pageSays: async () => ({ before: null, closed: null, past: '', text: says }),
+    pageSays: async () => ({ before: already, closed: null, past: '', text: says }),
     docsFor: async () => null,
     readTrail: async () => [],
     drawn: async () => {},
@@ -361,6 +361,23 @@ test('before: Tonight leaves out a role sent with another profile of yours', asy
   const event = { kind: 'sent', at: Date.now() - DAY, messageId: 'page:1', from: 'acme.com' };
   await store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
   assert.equal((await g.sentFor([{ url, company: 'Acme', role: '' }], profile.id)).length, 1);
+});
+
+test('before: “Add it to Applications” is written on the one your other profile filled in', async () => {
+  const { store, g, tabs } = await gate('', { already: { quote: 'You have already applied for this job.' } });
+  const { profile } = await store.getActive();
+  const me = (p) => store.saveProfile({ ...p, contact: { ...p.contact, email: 'sam.okafor@example.com' } });
+  await me(profile);
+  const tech = await me(await store.createProfile('Tech'));
+  const url = 'https://acme.com/careers/operations-analyst/7003';
+  const { id } = await store.addHistory({ url, company: 'Acme', filled: 9, profileId: tech.id, profile: 'Tech' });
+  tabs.set(1, { id: 1, url });
+  assert.equal((await g.ask(1, 'fill')).ask.kind, 'page');
+  await g.answer(1, 'before-record');
+  assert.deepEqual(
+    (await store.getHistory()).map((a) => [a.id, a.stage, a.profile]),
+    [[id, 'applied', 'Tech']],
+  );
 });
 
 test('before: “Did you send it?”, answered while it was being filled, is asked again weeks after', async () => {

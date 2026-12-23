@@ -1334,7 +1334,8 @@
     // (The tab may have gone on to another job of the same site since: no second go at that one, nor more of it.)
     const kept = (id) => {
       const app = id && history.find((h) => h.id === id);
-      return !!app && !(T && T.earlier && T.roleKey(entry.role) && !T.earlier([app], entry, now));
+      const its = [{ ...app, profileId: entry.profileId }]; // (it may be another profile's of theirs)
+      return !!app && !(T && T.earlier && T.roleKey(entry.role) && !T.earlier(its, entry, now));
     };
     // (“Carry on” with one put away since: its number is also that of the one sent before it.)
     const on = T && kept(carry) && !(was && was.id === sameTab) && T.keeper(history, carry);

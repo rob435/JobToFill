@@ -601,7 +601,7 @@
         return { ok: true, go: false, waiting: true };
       }
       await area().remove(askKey(tabId));
-      const { profile } = await store.getActive();
+      const { profile, all } = await store.getActive();
       const tab = await api.tabs.get(tabId).catch(() => null);
       const known = tab && tab.url ? await hereOf(tabId, tab, profile.id).catch(() => null) : null;
       const page = known || (tab && tab.url ? byAddress(tab.url, profile.id) : q.page);
@@ -614,7 +614,7 @@
         await change('sent', q.id);
         return { ok: true, go: false, said: 'Noted: it’s in Applications as sent.' };
       }
-      if (what === 'record') return recorded(page, profile, q);
+      if (what === 'record') return recorded(page, profile, all.profiles, q);
       if (what === 'other') {
         await mend(q.id, (a) => ({ ...a, unlike: [...new Set([...(a.unlike || []), ...namesOf(page)])].slice(-12) }));
         await note(tabId, q.page, { other: q.id });
@@ -631,7 +631,7 @@
     }
 
     /** The site said it had this application already: it goes into the log as sent, on the entry there is or a new one. */
-    async function recorded(page, profile, q) {
+    async function recorded(page, profile, profiles, q) {
       const now = Date.now();
       const words = q.said || {};
       const event = {
@@ -643,7 +643,7 @@
         messageId: `already:${JTF.util.uid()}`,
       };
       await store.updateHistory((list) => {
-        const hit = earlier(list, page, now, {});
+        const hit = earlier(JTF.employer.yours(list, profile, profiles), page, now, {});
         if (hit && hit.sure === 'sure' && /^(sent|rejected|withdrawn)$/.test(hit.state)) return list;
         const own = hit && hit.sure !== 'maybe' && /^(filled|pressed)$/.test(hit.state) ? hit.app : null;
         // (On the day its Submit was pressed, or it was last filled, where the site gives none.)
