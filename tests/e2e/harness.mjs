@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../fixtures/serve.mjs';
-import { RemoteDebugger } from './firefox-rdp.mjs';
+import { RemoteDebugger, within } from './firefox-rdp.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const EXTENSION = path.join(root, 'extension');
@@ -193,10 +193,24 @@ async function firefoxDriver() {
       'network.stricttransportsecurity.preloadlist': false,
     },
   });
-  await browser.installExtension(EXTENSION);
-  const rdp = await RemoteDebugger.connect(debuggerPort);
-  const consoleFor = await rdp.watchExtension(manifest.browser_specific_settings.gecko.id);
-  const background = await consoleFor('_generated_background_page');
+  let rdp = null;
+  /** Firefox is gone after this, whatever it says: one left open keeps the test's own process from ending. */
+  const close = async () => {
+    if (rdp) rdp.close();
+    const own = browser.process();
+    await within(20000, 'close', browser.close()).catch(() => own && own.kill('SIGKILL'));
+  };
+  let consoleFor;
+  let background;
+  try {
+    await browser.installExtension(EXTENSION);
+    rdp = await RemoteDebugger.connect(debuggerPort);
+    consoleFor = await rdp.watchExtension(manifest.browser_specific_settings.gecko.id);
+    background = await consoleFor('_generated_background_page');
+  } catch (err) {
+    await close();
+    throw err;
+  }
   const bg = (fn, arg) => rdp.call(background, fn, arg);
   return {
     browser,
@@ -217,14 +231,19 @@ async function firefoxDriver() {
         close: () => bg((id) => globalThis.JTF.api.tabs.remove(id), tab),
       };
     },
-    async close() {
-      rdp.close();
-      await browser.close();
-    },
+    close,
   };
 }
 
 /* ---------------------------------------------------------------- harness */
+
+let open = 0; // browsers in use
+let leaving = null;
+/** The last browser was closed a while ago and the process still runs: it says what keeps it, and ends. */
+function leave() {
+  console.error(`Still here with no browser open, for ${process.getActiveResourcesInfo().join(', ')}`);
+  process.exit();
+}
 
 /** The service worker is announced before its scripts have run: wait until background.js has (its last line). */
 async function backgroundReady(driver) {
@@ -242,6 +261,7 @@ async function backgroundReady(driver) {
  * (scripts/hidden-tabs.mjs).
  */
 export async function launch(options) {
+  clearTimeout(leaving);
   const server = await serve(0);
   const port = server.address().port;
   let driver = null;
@@ -278,6 +298,7 @@ export async function launch(options) {
     throw err;
   }
 
+  open += 1;
   const h = {
     ...driver,
     port,
@@ -340,6 +361,8 @@ export async function launch(options) {
     async close() {
       await driver.close();
       server.close();
+      open -= 1;
+      if (!open) leaving = setTimeout(leave, 30000).unref();
     },
   };
   return h;
