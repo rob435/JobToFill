@@ -506,6 +506,10 @@ test('applied before: never a list, a condition, a question, an answer to one, o
     'out of sight': '<div style="display: none"><p>You have already applied for this job.</p></div>',
   }))
     assert.equal(A.before(main(body), { now: NOW }), null, name);
+  // The employer by its name, which stands in the page's title as the job's does.
+  const firm = main('<h1>Data Analyst</h1><p>You have previously applied to Northmoor Capital.</p>');
+  firm.title = 'Data Analyst | Northmoor Capital';
+  assert.equal(A.before(firm, { now: NOW }), null, 'the employer, in the title');
   for (const name of [
     'near-list',
     'near-posting',

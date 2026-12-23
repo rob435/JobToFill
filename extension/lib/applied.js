@@ -441,13 +441,16 @@
       };
     }
     const heads = [...doc.querySelectorAll('h1, h2')].filter(shown).slice(0, 12);
-    const titles = [doc.title, ...heads.map((h) => h.textContent)].map(flat).filter(Boolean);
+    const headings = heads.map((h) => flat(h.textContent)).filter(Boolean);
+    const titles = [flat(doc.title), ...headings];
     if (titles.some((t) => PAST_LIST.test(t))) return null;
+    // (A page's title names the employer too: "You have previously applied to Northmoor Capital" is no word of the job.)
+    const named = headings.length ? headings : titles;
     const ours = (rest) => {
       if (THIS_ONE.test(rest)) return true;
       const [, name] = /^ (?:for|to) (?:the |our )?(.{4,140}?)(?: on \d.*)?[!. ]*$/i.exec(rest) || [];
       const job = name && JTF.util.normalize(name);
-      return !!job && job.includes(' ') && titles.some((t) => ` ${JTF.util.normalize(t)} `.includes(` ${job} `));
+      return !!job && job.includes(' ') && named.some((t) => ` ${JTF.util.normalize(t)} `.includes(` ${job} `));
     };
     const says = ({ text }) => {
       if (/\?\W*$/.test(text)) return false;
