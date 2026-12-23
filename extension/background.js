@@ -2294,7 +2294,8 @@ function pageSays(tabId) {
     const [top] = await readSays(tabId, [0]);
     if (!top) return nothing;
     // The job may be in a board's frame: iCIMS's own, Greenhouse's on an employer's page.
-    const inside = top.boards ? await readSays(tabId, await boardFrames(tabId)).catch(() => []) : [];
+    const boards = top.boards ? (await boardFrames(tabId).catch(() => [])).map((b) => b.frameId) : [];
+    const inside = await readSays(tabId, boards).catch(() => []);
     const all = [top, ...inside];
     const say = (key) => (all.find((f) => f[key]) || top)[key];
     const words = all.find((f) => f.posting) || all.find((f) => f.text) || top;
@@ -2304,14 +2305,24 @@ function pageSays(tabId) {
   return within(read(), PAGE_SAYS, null, nothing);
 }
 
-/** The frames of a tab that show a job board's page. */
+/** The frames of a tab that show a job board's page: [{ frameId, url }]. */
 async function boardFrames(tabId) {
   const at = await execute(tabId, null, { func: () => location.href, injectImmediately: true });
   const board = (r) => r.frameId && r.result && jobpage.ats(r.result).name;
   return at
     .filter(board)
-    .map((r) => r.frameId)
+    .map((r) => ({ frameId: r.frameId, url: r.result }))
     .slice(0, 3);
+}
+
+/**
+ * The job board's form an employer's own page holds, by its address: "acme.com/careers/apply" names no job, and the
+ * Greenhouse frame in it does (…/embed/job_app?for=acme&token=4412345). null for none, or for several jobs' frames.
+ */
+async function boardJob(tabId, url) {
+  if (jobpage.ats(url).jobId) return null;
+  const its = (await boardFrames(tabId).catch(() => [])).filter((b) => jobpage.ats(b.url).jobId);
+  return its.length === 1 ? its[0] : null;
 }
 
 /** What the pages in some of a tab's frames say (pageSays): one call, and where its files aren't there yet, they go in. */
@@ -6404,15 +6415,20 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
  */
 async function jobHere(tabId, top, profileId, read = false) {
   const known = await knownTabJob(tabId, top.url, profileId).catch(() => null);
+  const board = await boardJob(tabId, top.url);
   let page = null;
+  let inner = null; // the board's own page, which names the job where the one around it says "Join us"
   if (read || !known || !known.company || !known.title) {
-    const [frame] = await readJobPages(tabId, [0]).catch(() => []);
+    const frames = await readJobPages(tabId, board ? [0, board.frameId] : [0]).catch(() => []);
+    const frame = frames.find((f) => f.frameId === 0);
     page = frame && !frame.error && application.pageUrl(top.url) === application.pageUrl(frame.url) ? frame : null;
+    inner = (board && frames.find((f) => f.frameId === board.frameId && !f.error)) || null;
   }
   const k = known || {};
-  const p = page || {};
-  const ats = p.ats && p.ats.name ? p.ats : jobpage.ats(top.url);
-  const posting = p.posting && p.posting.url ? p.posting.url : '';
+  const p = { ...(page || {}) };
+  if (inner && inner.title) Object.assign(p, { title: inner.title, company: inner.company || p.company });
+  const ats = p.ats && p.ats.name ? p.ats : jobpage.ats(board ? board.url : top.url);
+  const posting = p.posting && p.posting.url ? p.posting.url : board ? board.url : '';
   // When its form closes, as the posting or Trackr says. (None says nothing: a date known before stays.)
   const closes = k.closes || (p.posting && p.posting.closes) || '';
   return {

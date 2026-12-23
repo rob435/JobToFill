@@ -383,6 +383,40 @@ test('before: Fill pressed on a page still drawing itself asks once it names its
   await page.close();
 });
 
+test('before: a job in a Greenhouse frame on the employer’s page is known by its number', chromium, async () => {
+  const sites = [/^https:\/\/careers\.acme-example\.com\//, /^https:\/\/boards\.greenhouse\.io\//];
+  const board = 'https://boards.greenhouse.io/embed/job_app?for=acme&amp;token=4412345';
+  const bodies = [
+    `<!doctype html><html lang="en"><head><title>Join us</title></head><body><h1>Join us</h1>
+     <iframe src="${board}" width="700" height="900"></iframe></body></html>`,
+    fixture(JOB),
+  ];
+  for (const [i, site] of sites.entries())
+    await h.context.route(site, (route) => route.fulfill({ contentType: 'text/html', body: bodies[i] }));
+  const open = async () => {
+    const page = await h.context.newPage();
+    await page.goto('https://careers.acme-example.com/apply');
+    await listen(h, page);
+    return page;
+  };
+  await had({ url: 'https://boards.greenhouse.io/acme/jobs/4412345', role: 'Software Engineer, New Grad' });
+  let page = await open();
+  assert.equal(((await shortcut(page)).ask || {}).kind, 'sent');
+  await page.close();
+  // One applied for there is in the log by its name and number too.
+  await had();
+  page = await open();
+  assert.ok((await shortcut(page)).filled >= 4);
+  await until(async () => (await history()).length === 1);
+  const [entry] = await history();
+  assert.deepEqual(
+    [entry.role, entry.company, entry.ats, entry.jobId],
+    ['Graduate Software Engineer', 'Acme', 'greenhouse', '4412345'],
+  );
+  for (const site of sites) await h.context.unroute(site);
+  await page.close();
+});
+
 test('before: an old attempt and an entry an email made are looked at too', async () => {
   await had(
     { url: h.url(JOB), days: 50, sent: false, old: { at: Date.now() - 30 * DAY } },
