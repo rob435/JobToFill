@@ -308,6 +308,19 @@ test('housekeeping: a role applied to stays on the shortlist once it has closed'
   );
 });
 
+test('housekeeping: one you said of on its form that it isn’t sent isn’t asked about with the others', () => {
+  // “You filled this in on 20 December. Did you send it?” → “Carry on”, and the popup asked it again beside the form.
+  const list = [app('a', 3, { passed: ['filled'], asked: NOW }), app('b', 3)];
+  assert.deepEqual(
+    H.earlier(list, { since: NOW }).map((a) => a.id),
+    ['b'],
+  );
+  // Put away since, it leaves as the others do once they were asked about.
+  const [a, b] = list.map((x) => ({ ...x, old: { at: NOW } }));
+  assert.equal(H.goneFrom(a, { since: NOW }), NOW + 60 * DAY);
+  assert.equal(H.goneFrom(b, { since: NOW }), null);
+});
+
 /* ------------------------------------------------------------ what stays of one deleted */
 
 test('housekeeping: one you pressed Submit on waits for your answer, however old, and is never put away', () => {
