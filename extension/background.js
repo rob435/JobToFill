@@ -5924,6 +5924,17 @@ async function siteAnswer(tabId, flow, page, opts) {
   return null;
 }
 
+/**
+ * Is the password in the box, typed by nobody on this page (your browser's own, or one the site kept in it), one that
+ * was refused here lately? It is yours to send, but it comes back with every page, and would go each time.
+ */
+async function sentBefore(tabId, page, rec) {
+  if (page.kind !== 'login' || page.typed !== 'yours' || page.typedAt || !signin.sends(rec, Date.now())) return false;
+  const { profile } = await store.getActive();
+  const [box] = await callFrames(tabId, 'accountTyped', [{ profile }], [page.frameId]).catch(() => []);
+  return !!(box && box.password) && signin.spent(rec, await markOf(page, box.username, box.password), Date.now());
+}
+
 /** “the password saved for it”, by where a password to try came from. */
 const passwordWords = (c) =>
   c.isDefault || c.source === 'default' ? 'your default password' : 'the password saved for it';
@@ -5965,6 +5976,7 @@ async function flowDecide(tabId, flow, page, opts) {
   if (opts.auto && page.kind === 'login' && page.typed === 'yours' && page.typedAt > (flow.pressed || 0))
     return { lines: [], clicked: flow.clicks.map((c) => c.label) };
   const look = await signinLook(page);
+  if (await sentBefore(tabId, page, look.rec)) page = { ...page, typed: 'sent' };
   const state = signinState(page, look, flow);
   const step = signin.next(state);
   const place = signin.placeOf(host, page.portal);
@@ -6063,7 +6075,7 @@ async function flowDecide(tabId, flow, page, opts) {
     : `Signing you in to ${host}`;
   return click(
     'submit',
-    `${existing} with ${yours ? 'the password you typed' : passwordWords(next)} (clicking “${page.submit}”)…`,
+    `${existing} with ${yours ? `the password ${page.typedAt ? 'you typed' : 'in the box'}` : passwordWords(next)} (clicking “${page.submit}”)…`,
     {
       stage: 'signin',
       signin: { ...who, at: Date.now(), ...(yours ? { hand: true } : { mark: next.mark, id: next.id }) },

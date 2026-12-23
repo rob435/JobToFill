@@ -6,6 +6,7 @@ const { before, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { browser, visit, EMAIL, USUAL } = require('./portal');
 
+const OTHER = 'Another-Pass-2!';
 let w;
 before(async () => (w = await browser()));
 
@@ -28,4 +29,17 @@ test('a site slow to make the account, or to open its form, is waited for', asyn
   assert.ok(p.inside());
   assert.equal(p.sent('create').length, 1);
   assert.equal(p.logins().filter((c) => !c.pending).length, 1, 'the login of the account it made');
+});
+
+test('a wrong password your browser puts in the box is sent once, then the ones JobToFill has', async () => {
+  const site = { manager: [EMAIL, OTHER], account: [EMAIL, USUAL], reload: true };
+  const p = await visit(w, site);
+  await p.fill();
+  assert.deepEqual(p.sent(), [OTHER, USUAL]);
+  assert.ok(p.inside());
+  // One the site itself leaves in the box after refusing it, too; and with nothing else to try, it says so.
+  const none = await visit(w, { ...site, account: [EMAIL, 'Lost-Pass-3!'], keeps: true }, { usual: '', said: true });
+  assert.match(await none.fill(), /You have an account with Acme here, but it didn’t take that password/);
+  await none.fill();
+  assert.deepEqual(none.sent(), [OTHER]);
 });

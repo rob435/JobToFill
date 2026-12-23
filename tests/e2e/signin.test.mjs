@@ -396,6 +396,19 @@ test('a site slow to make the account is waited for, and its word heard', { skip
   await page.close();
 });
 
+test(
+  'a wrong password your browser puts in the box of every page is sent once, then the one saved',
+  { skip },
+  async () => {
+    await secrets([{ id: 'right', host: WD_HOST, username: EMAIL, password: 'Saved-Pass-24!' }]);
+    const { page } = await start(`${WD}?fresh=1&view=login&manager=Browsers-Own-1&existing=Saved-Pass-24!`);
+    await page.waitForURL(/workday\.html/, { timeout: 40000 });
+    assert.deepEqual(JSON.parse(await stored(page, 'signedIn')), { username: EMAIL, password: 'Saved-Pass-24!' });
+    assert.equal(await stored(page, 'tries'), '2');
+    await page.close();
+  },
+);
+
 test('a password you are half way through typing is yours to send', { skip }, async () => {
   await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
   const { page, id } = await start(`${WD}?fresh=1&view=login&existing=My-Own-Pass-1`);

@@ -762,6 +762,13 @@
     return shownOnly ? shownOnly.value.trim() : '';
   }
 
+  /** What a sign-in's boxes hold, for the background to tell a password refused here before from: it goes nowhere else. */
+  function typed(scan) {
+    const types = scan.results.map((r) => (r && r.type) || null);
+    const box = passwordBox(scan);
+    return { username: nameIn(scan.fields, types), password: box ? box.el.value : '' };
+  }
+
   /** The email a sign-in's box holds, and whether JobToFill put it there. */
   function nameOf(out, fields, types) {
     out.username = nameIn(fields, types);
@@ -1787,6 +1794,7 @@
     wait,
     stopWait,
     gave,
+    typed,
     followSignins,
     // Whether the page is still watching for what blocks its submit (for the background's tests).
     waiting: () => !!waiter,

@@ -36,7 +36,8 @@
          "Sign In" and the server's answer to "Create Account" included, all lead to the choice of ways in.
          How the site answers a sign-in: ?says=<words> of a wrong one, ?lock=1 "Your account has been locked." instead,
          ?slow=<ms> that long after, ?glitch=1 the first one with the page as it opened, and nothing said.
-         ?making=<ms>: "Create Account" is answered that long after.
+         ?making=<ms>: "Create Account" is answered that long after. ?manager=<pw>: the browser's own password manager
+         puts that password in on every sign-in page, and a wrong one is answered by a page load.
          What was pressed is kept in sessionStorage: "creates" (how often "Create Account" was sent), "tries" and
          "triedAs" (each sign-in's email). -->
     <div data-automation-id="utilityButtonBar">
@@ -72,7 +73,7 @@
       }
       const note = (k, v) => sessionStorage.setItem(k, v);
       const count = (k) => note(k, String(+(sessionStorage.getItem(k) || 0) + 1));
-      for (const k of ['sso', 'landing', 'says', 'lock', 'slow', 'glitch', 'making']) if (params.has(k)) note(k, params.get(k));
+      for (const k of ['sso', 'landing', 'says', 'lock', 'slow', 'glitch', 'making', 'manager']) if (params.has(k)) note(k, params.get(k));
       const sso = sessionStorage.getItem('sso') === '1';
       const root = document.getElementById('root');
       const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -132,6 +133,7 @@
             <div><button data-automation-id="forgotPasswordLink">Forgot your password?</button></div>`;
         }
         root.innerHTML = `<div data-automation-id="signInContent">${html}</div>${view === 'chooser' ? '' : honeypot}`;
+        if (view === 'login' && sessionStorage.getItem('manager')) opts = { ...opts, values: { email: 'ada@example.com', password: sessionStorage.getItem('manager') } };
         if (opts.values) for (const [k, v] of Object.entries(opts.values)) root.querySelector(`[data-automation-id="${k}"]`).value = v;
         wire(view, opts);
       }
@@ -193,6 +195,7 @@
             const wrong = has('lock') ? 'Your account has been locked.' : has('says') || WRONG;
             if (has('glitch') === '1') return note('glitch', '0'), go('');
             setTimeout(() => {
+              if ((!account || account.password !== pw) && has('manager')) return go('view=login&wrong=1');
               if (!account || account.password !== pw) return render('login', { ...opts, alert: '', error: wrong, values });
               if (!account.verified) return render('login', { ...opts, alert: '', error: UNVERIFIED, values });
               note('signedIn', JSON.stringify({ username: email, password: pw }));
@@ -213,7 +216,7 @@
       const view = params.get('view') || 'signup';
       const alert = params.get('notice') === 'sent' ? EMAIL_SENT : params.has('activate') ? 'Your account has been verified.' : '';
       // Workday draws its form a moment after the page loads.
-      setTimeout(() => render(view, { alert }), 200);
+      setTimeout(() => render(view, { alert, error: params.has('wrong') ? WRONG : '' }), 200);
     </script>
   </body>
 </html>
