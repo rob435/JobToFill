@@ -5743,6 +5743,7 @@ function clickStep(tabId, flow, page, which, line, after) {
   const ignore = flowIgnore(flow);
   flow.stale = null;
   if (after) Object.assign(flow, after);
+  if (retrying && after && after.signin) flow.signin.wait = 8000;
   return {
     lines: [line],
     clicked: flow.clicks.map((c) => c.label),
@@ -5821,6 +5822,10 @@ function goingOn(flow, page) {
   return last && last.which !== 'submit' && last.kind === page.kind ? last : null;
 }
 
+/** Is it too soon after another password for what the page says to be of that one? */
+const early = (flow, page) =>
+  !!flow.signin && !!page.sent && Date.now() - (flow.signin.at || 0) < (flow.signin.wait || 0);
+
 /**
  * Is the site still thinking about what was pressed? A sign-in or a new account: its password in the box as it went, and
  * not a word said. A way to another form (“Sign In”, “Create Account”): the page it was pressed on.
@@ -5828,7 +5833,8 @@ function goingOn(flow, page) {
 function thinking(flow, page) {
   const last = flow.signin || flow.clicks[flow.clicks.length - 1];
   if (!last || Date.now() - (last.at || 0) >= ANSWER_WAIT) return false;
-  if (goingOn(flow, page)) return true;
+  // (Another password went, and the page still says what it said of the last: a Fill of yours meanwhile isn't its answer.)
+  if (goingOn(flow, page) || early(flow, page)) return true;
   const said = page.badLogin || page.absent || page.exists || page.locked === 'yes' || page.verifyEmail;
   return !!page.sent && !page.errors.length && !said && (!!flow.signin || page.kind === 'signup');
 }
@@ -5981,7 +5987,8 @@ async function flowDecide(tabId, flow, page, opts) {
   }
   // What was pressed is on its way still (goingOn: whatever that page says is no answer to it). Nothing else is meanwhile.
   const going = goingOn(flow, page);
-  const answer = going || page.kind === 'chooser' ? null : await siteAnswer(tabId, flow, page, opts);
+  const answer =
+    going || early(flow, page) || page.kind === 'chooser' ? null : await siteAnswer(tabId, flow, page, opts);
   if (answer) return answer;
   if (thinking(flow, page)) {
     const what = flow.signin ? 'the sign-in' : `“${flow.clicks[flow.clicks.length - 1].label}”`;
@@ -6011,7 +6018,8 @@ async function flowDecide(tabId, flow, page, opts) {
     return stop(`The page says: “${page.errors[0]}”. Fix that and press Fill again.`);
   // A sign-in went, and the site came back without a word of it, to its sign-in or to “Create Account”: nothing more goes
   // unasked, neither this password nor the next, and never an account on top of the one it may have let in.
-  if (flow.signin && opts.auto && page.kind !== 'chooser') {
+  // (Your own Fill may be the first to see it.)
+  if (flow.signin && page.kind !== 'chooser') {
     if (state.unsure || state.sends >= signin.MOST) return stop(signinSaid('unsure', page, look));
     const did = page.sent ? 'hasn’t answered the sign-in' : 'came back without saying whether it took the sign-in';
     return stop(`${host} ${did}: sign in yourself, or press Fill to try once more.`);
@@ -6176,6 +6184,9 @@ async function accountStep(tabId, frames, settings, opts) {
   if (page.portal && !flow.portal) flow.portal = page.portal;
   // (SuccessFactors names the employer on the first page of its sign-in, and not always on the next.)
   page = { ...page, portal: page.portal || flow.portal };
+  // (You pressed its “Sign In” yourself a moment ago, and it is thinking still: that one is waited for first.)
+  const held = page.sent && !flow.signin && (await handSignin(tabId));
+  if (held && held.host === page.host) flow.signin = { ...held, password: '' };
   // Each Fill you press may go the whole way again.
   if (!opts.auto) Object.assign(flow, { from: flow.clicks.length, retyped: '', pressed: Date.now() });
   if (opts.fillStartedAt) flow.fillStartedAt = opts.fillStartedAt;

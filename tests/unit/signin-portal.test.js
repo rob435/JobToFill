@@ -102,3 +102,30 @@ test('a page opening on “Create Account” again, minutes after the account wa
   assert.ok(q.inside());
   assert.equal(q.sent('create').length, 1);
 });
+
+test('Fill pressed again while the next password is on its way: the old refusal still showing is no answer to it', async () => {
+  const saved = [{ username: EMAIL, password: OTHER }];
+  const p = await visit(w, { account: [EMAIL, USUAL], reload: false, delay: 4000, keeps: true }, { saved });
+  await p.fill(9000);
+  assert.deepEqual(p.sent(), [OTHER, USUAL], 'refused, and the next one sent');
+  assert.match(await p.fill(1500), /Waiting for acme\.wd3\.myworkdayjobs\.com to answer the sign-in/);
+  await w.pass(60e3);
+  assert.ok(p.inside());
+  assert.equal(p.logins()[0].password, USUAL, 'the one that worked is kept in place of the old one');
+});
+
+test('Fill pressed while the sign-in you sent yourself is on its way: yours is waited for, and nothing sent over it', async () => {
+  const p = await visit(w, { account: [EMAIL, OTHER], reload: false, delay: 4000 });
+  await p.signIn(EMAIL, OTHER, 1000);
+  assert.match(await p.fill(), /Waiting for .* to answer the sign-in…[^]*Remember this sign-in for Acme\?$/);
+  assert.deepEqual(p.sent(), [OTHER]);
+  assert.deepEqual(p.logins(), [], 'nor is any other kept for having got in');
+});
+
+test('Fill pressed again before JobToFill has read the answer: it says what came of the first', async () => {
+  const p = await visit(w, { account: [EMAIL, OTHER], refuses: 'silent' });
+  await p.fill(1500);
+  assert.match(await p.fill(), /came back without saying whether it took the sign-in/);
+  assert.equal(p.flow(), null);
+  assert.deepEqual(p.sent(), [USUAL]);
+});
