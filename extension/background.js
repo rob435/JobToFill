@@ -5534,6 +5534,12 @@ async function rememberDefault(tabId, page) {
   return id;
 }
 
+/** There is an account here: remembered, and “Create Account”, gone to on purpose until now, is wanted no more. */
+async function accountIs(place) {
+  await passwords.notePlace(place, { exists: Date.now() });
+  await noteSignins(place, (rec) => ({ ...rec, creating: 0 }));
+}
+
 /**
  * The account existed before this flow: the logins it saved on the way (one made up for the sign-up page, one
  * "Created with your default password") aren't its password after all. That there is one is remembered.
@@ -5542,7 +5548,7 @@ async function accountExisted(flow, place) {
   flow.existed = true;
   const ids = [flow.remembered, flow.generated].filter(Boolean);
   flow.remembered = flow.generated = flow.made = null;
-  await passwords.notePlace(place, { exists: Date.now() });
+  await accountIs(place);
   if (ids.length)
     await passwords.update((data) => (data.credentials = data.credentials.filter((c) => !ids.includes(c.id))));
 }
@@ -5559,9 +5565,10 @@ async function dropMadeUp({ host, portal = '' }, mark) {
   });
 }
 
-/** The account was made: its login is no longer in doubt, and its password, refused while there was none, goes again. */
+/** The account was made, so there is one: its login is no longer in doubt, and its password, refused before, goes again. */
 async function accountMade(flow, place) {
   const { id, mark } = flow.made || {};
+  await accountIs(place);
   if (mark) await noteSignins(place, (rec, now) => signin.release(rec, mark, now));
   if (id)
     await passwords.update((data) => data.credentials.filter((c) => c.id === id).forEach((c) => delete c.pending));
@@ -5852,7 +5859,9 @@ async function siteAnswer(tabId, flow, page, opts) {
     if (page.exists) await accountExisted(flow, place);
     return null;
   }
-  const made = flow.stage === 'registered';
+  // (Whatever came between: its “Verify your email” code, a page that asks for the email first.)
+  const made = !!flow.registered;
+  flow.registered = false;
   // Waiting for the email: another look at the page changes nothing, but your own Fill means you verified it.
   if (flow.stage === 'verify-email') {
     if (opts && opts.auto) return { lines: [] };
@@ -5864,6 +5873,8 @@ async function siteAnswer(tabId, flow, page, opts) {
     await noteSignins(place, (rec, now) => ({ ...rec, lockedAt: now }));
     await passwords.notePlace(place, { exists: Date.now() });
     await dropHand(tabId);
+    // (Locked at the password the account was made with moments ago: it isn't its password, as below.)
+    if (flow.signin && flow.made && flow.made.mark === flow.signin.mark) await accountExisted(flow, place);
     flow.signin = null;
     return null;
   }
@@ -6008,7 +6019,7 @@ async function flowDecide(tabId, flow, page, opts) {
       known: `You have an account ${at}, so JobToFill signs in rather than create another: opening “${page.toSignin}”…`,
       try: `Signing in first, in case you have an account ${at}: opening “${page.toSignin}”…`,
     }[step.why];
-    return click('to-signin', line, { stage: 'to-signin' });
+    return click('to-signin', line, { stage: 'to-signin', registered: false });
   }
   if (step.do === 'to-signup') {
     // Gone to on purpose, signing in having come to nothing: that form is what is wanted next (signin.next `creating`).
@@ -6060,7 +6071,10 @@ async function flowDecide(tabId, flow, page, opts) {
   if ((!page.ready && !page.badLogin) || !page.submit)
     return stop(`JobToFill couldn’t find the button that ${doing}: finish here yourself.`);
   if (page.kind === 'signup')
-    return click('submit', `Creating your account on ${host} (clicking “${page.submit}”)…`, { stage: 'registered' });
+    return click('submit', `Creating your account on ${host} (clicking “${page.submit}”)…`, {
+      stage: 'registered',
+      registered: true,
+    });
   // An older "wrong password" still showing says nothing of this one.
   if (page.badLogin) flow.stale = page.notices || [];
   const yours = step.why === 'yours';
@@ -6200,7 +6214,7 @@ async function emailFirst(tabId, flow, page, opts) {
   return {
     // (Oracle emails a code instead of asking for a password.)
     lines:
-      next && otp.familyOf(otp.site(page.host)) !== 'oracle'
+      (next || on.registered) && otp.familyOf(otp.site(page.host)) !== 'oracle'
         ? [`Press “${page.emailFirst}”: if ${firm || 'the site'} then asks for your password, JobToFill signs you in.`]
         : [],
     act: () =>

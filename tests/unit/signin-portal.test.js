@@ -51,3 +51,43 @@ test('a page opening on “Create Account” whose “Sign In” asks for the em
   assert.deepEqual(p.sent(), [USUAL]);
   assert.deepEqual(p.sent('create'), []);
 });
+
+for (const [way, site] of [
+  ['its emailed code', { made: 'code-signin' }],
+  ['the page that asks for the email', { made: 'signin', emailFirst: true }],
+])
+  test(`the password refused while there was no account signs in to the one just made, after ${way}`, async () => {
+    const p = await visit(w, { ...site, host: 'careers.acme.com', account: null });
+    await p.fill();
+    assert.deepEqual([p.sent(), p.sent('create')], [[USUAL, USUAL], [USUAL]]);
+    assert.ok(p.inside());
+    assert.deepEqual(
+      p.logins().map((c) => [c.password, !!c.pending]),
+      [[USUAL, false]],
+    );
+  });
+
+test('a page opening on “Create Account” again, minutes after the account was made or found to exist: signed in on', async () => {
+  // Its link was opened from the inbox, and the job's _Apply_ pressed anew.
+  const p = await visit(w, { host: 'careers.acme.com', made: 'link' });
+  await p.fill();
+  p.verify();
+  p.site.opens = 'signup';
+  p.open();
+  await w.pass(1200);
+  await p.fill();
+  assert.equal(p.sent('create').length, 1);
+  assert.ok(p.inside());
+  // Its password was another, and has been changed by the site's email.
+  const q = await visit(w, { known: 'silent', account: [EMAIL, OTHER] });
+  assert.match(await q.fill(), /You have an account with Acme here, but it didn’t take your default password/);
+  assert.equal(q.sent('create').length, 1, 'nothing said that there was one');
+  q.db.get(EMAIL).password = USUAL;
+  await w.send({ type: 'jtf:signin-noted', reset: true });
+  q.site.opens = 'signup';
+  q.open();
+  await w.pass(1200);
+  await q.fill();
+  assert.ok(q.inside());
+  assert.equal(q.sent('create').length, 1);
+});
