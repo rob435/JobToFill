@@ -932,7 +932,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     await store.patchQuickStatus(owing.tabId, owing.id, { owes: '' });
   }
   // What the gate says without asking (lib/before.js) comes first: it is about the whole application.
-  if (opts.line) summary.notes.unshift(opts.line);
+  // (That the job is closed, where there is nothing to fill, is what the fill itself says.)
+  if (opts.line && opts.line !== summary.says) summary.notes.unshift(opts.line);
   const top = frames.find((f) => f.frameId === 0);
   // Logged on the side: reading the employer and the role off the page never holds up the fill.
   // Only genuine job applications (with profile fields filled) are logged (never checkouts, accounts, or general forms).

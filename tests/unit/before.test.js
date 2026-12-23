@@ -145,8 +145,8 @@ test('before: the worst first, and one thing at a time', () => {
       ['Carry on', 'Fix my profile'],
     ],
   );
-  // A plain fill costs nothing: what doesn't fit is a line, and a closed page has no form.
-  assert.equal(said({ said: { closed: f.said.closed } }, 'fill'), null);
+  // A plain fill costs nothing: what doesn't fit is a line, and so is that a job is closed.
+  assert.equal(said({ said: { closed: f.said.closed } }, 'fill').stop, false);
   assert.equal(said({ fit: f.fit }, 'fill').stop, false);
 });
 

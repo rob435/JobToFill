@@ -399,6 +399,9 @@ test('before: a job its own page says is closed: no letter is written for it unl
   const calls = ai.calls.length;
   let page = await h.open(at);
   const words = 'This job is closed: the page says “This position is no longer active”.';
+  // What is left on it is a sign-up for news, which a fill puts your email in: it says what the page is all the same.
+  const { filled, notes } = await h.handler('jtf:fill', page, { ai: false });
+  assert.deepEqual([filled, notes[0]], [1, words]);
   assert.deepEqual(await ask(page, 'jtf:quick-start'), ['closed', words]);
   assert.deepEqual(await ask(page, 'jtf:before-ask'), ['closed', words], 'the letter studio');
   assert.equal(ai.calls.length, calls);

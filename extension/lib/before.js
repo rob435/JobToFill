@@ -130,8 +130,8 @@
 
   // What costs money or minutes is asked about where a plain fill only says a line.
   const SPENDS = /^(quick|auto|letter|night)$/;
-  // A closed job's own page has no form to fill, and Tonight and Apply for me say so for themselves; a letter can be
-  // written for it all the same.
+  // A closed job: a letter can be written for it all the same, and a fill (of the sign-up for news its page still has)
+  // says so in a line. Tonight and Apply for me say it for themselves.
   const WRITES = /^(quick|letter)$/;
   const OVER = /^(rejected|withdrawn)$/;
   // What is said in the middle of one, where a sign-in stood before the page that names the job.
@@ -169,6 +169,7 @@
       state === 'filled' && now - hit.at > LEFT && begun(hit.app) && 'filled',
       limit && spent.length >= limit.n && 'limit',
       wait && turned && 'wait',
+      closed && way === 'fill' && 'closed',
       (state === 'past' || OVER.test(state)) && 'past',
       fit.length && 'unfit',
       twin && 'twin',
@@ -176,7 +177,7 @@
     ].filter((k) => k && !passed.includes(k) && (!only || REPEAT.includes(k)));
     const [kind] = kinds;
     if (!kind) return null;
-    const stop = !LINES.includes(kind) && !(kind === 'unfit' && !SPENDS.test(way));
+    const stop = !LINES.includes(kind) && !(/^(unfit|closed)$/.test(kind) && !SPENDS.test(way));
     return { kind, stop, text: WORDS[kind](f, now) };
   }
 
@@ -404,7 +405,7 @@
         // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
         if (way === 'night') return { line: found.text };
         if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
-        else await note(tabId, url, { passed: [found.kind] });
+        else if (found.kind !== 'closed') await note(tabId, url, { passed: [found.kind] });
         return { line: found.text };
       }
       const q = await keep(tabId, way, known, press);
