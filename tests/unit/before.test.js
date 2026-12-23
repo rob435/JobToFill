@@ -271,6 +271,23 @@ test('before: gone ahead with and sent a second time, a third is asked about', a
   assert.deepEqual(await open(0), ['sent']);
 });
 
+test('before: a second go sent from the tab where “Fill it anyway” was said is asked about there too', async () => {
+  const { open, store, g, tabs } = await gate();
+  assert.deepEqual(await open(30, { sends: true }), []);
+  const url = 'https://acme.com/careers/operations-analyst/7001';
+  tabs.set(99, { id: 99, url });
+  const kind = async () => ((await g.ask(99, 'fill')) || { ask: {} }).ask.kind;
+  assert.equal(await kind(), 'sent');
+  await g.answer(99, 'before-anyway');
+  assert.equal(await kind(), undefined);
+  const { anew } = await g.went(99, { url });
+  const job = { url, company: 'Acme', role: 'Operations Analyst', location: 'London', filled: 9 };
+  const { id } = await store.addHistory(job, { anew });
+  const event = { kind: 'sent', at: Date.now() + 1, messageId: 'page:2', from: 'acme.com' };
+  await store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
+  assert.equal(await kind(), 'sent', 'the one that went from here');
+});
+
 test('before: an employer’s limit is asked about once for a job, not each day it is opened', async () => {
   const { open, store } = await gate('You can only apply to one vacancy per intake year.');
   const other = { url: 'https://acme.com/careers/risk-analyst/9002', role: 'Risk Analyst' };

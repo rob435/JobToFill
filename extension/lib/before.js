@@ -361,7 +361,10 @@
       // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then.)
       const was = asking ? earlier(apps, page, now, {}) : null;
       const before = (was && was.sure !== 'maybe' && was.state !== 'past' && was.app.passed) || [];
-      const passed = asking ? [...gone.passed, ...before.filter((kind) => !ITS_OWN.test(kind))] : [];
+      // (…and what was said here, of the application there was then: one sent from this tab since is news.)
+      const news = !!f.hit && f.hit.at > gone.at;
+      const here = gone.passed.filter((kind) => !(news && ITS_OWN.test(kind)));
+      const passed = asking ? [...here, ...before.filter((kind) => !ITS_OWN.test(kind))] : [];
       let found = pick(f, way, { now, only, passed });
       // (What the site says itself comes before what the log can't tell: one filled, or pressed, may well have gone.)
       if (asking && !(found && found.kind === 'sent')) {
