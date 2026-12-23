@@ -336,7 +336,16 @@ test('store: every part of the backup file rewrites it when it changes; temporar
   ];
   for (const key of kept) assert.equal(store.backsUp(key), true, key);
   // …and nothing temporary does.
-  for (const key of ['letters', 'quickApply', 'quickStatus', 'discoverCache', 'backupInfo', 'history', 'watch:w'])
+  for (const key of [
+    'letters',
+    'quickApply',
+    'quickStatus',
+    'discoverCache',
+    'backupInfo',
+    'history',
+    'past',
+    'watch:w',
+  ])
     assert.equal(store.backsUp(key), false, key);
 });
 
@@ -882,4 +891,25 @@ test('store: interview availability and contact preference get their defaults, a
   // The defaults alone are not data worth backing up.
   installChrome();
   assert.equal(await store.hasData(), false);
+});
+
+test('store: what stays of deleted applications goes in the backup with the log, and comes back in place of what is here', async () => {
+  installChrome();
+  const line = (id) => ({ id, url: `https://${id}.example.com/`, company: 'Acme', role: 'Analyst', gone: true });
+  const entry = { id: 'h', url: 'https://acme.example.com/apply', host: 'acme.example.com', date: 1, updatedAt: 1 };
+  await store.getActive();
+  await chrome.storage.local.set({ history: [entry], past: [line('a')] });
+  assert.equal((await store.exportData({ history: false })).past, undefined, 'without the log');
+  const backup = JSON.parse(JSON.stringify(await store.exportData()));
+  assert.deepEqual(backup.past, [line('a')]);
+  await chrome.storage.local.set({ history: [], past: [line('b')] });
+  await store.importData(backup);
+  assert.deepEqual([(await store.getHistory()).length, await store.getPast()], [1, [line('a')]]);
+  // A backup from before: its log is the log, and what was deleted from this one says nothing of it.
+  await store.importData({ ...backup, past: undefined });
+  assert.deepEqual(await store.getPast(), []);
+  await chrome.storage.local.set({ past: [line('b')] });
+  await store.importData({ ...backup, history: undefined, past: undefined });
+  assert.deepEqual(await store.getPast(), [line('b')]);
+  await assert.rejects(store.importData({ ...backup, past: ['x'] }), /invalid past/);
 });

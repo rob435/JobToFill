@@ -2,8 +2,8 @@
  * JobToFill — was the application sent? Injected into the frames of a tab whose application is in the log (lib/applied-
  * tabs.js), until the page says it went. It notices the person's own press of the button that sends it (never
  * JobToFill's: those are not trusted events, and none of them sends anything), then waits for the page to say so
- * (lib/applied.js confirmation()). It reads and reports to the background; it never clicks, types or sends anything
- * anywhere else.
+ * (lib/applied.js confirmation()), or to turn it down (refused()). It reads and reports to the background; it never
+ * clicks, types or sends anything anywhere else.
  */
 (function (root) {
   'use strict';
@@ -14,10 +14,13 @@
   const WORDS_FOR = 10 * 60e3; // how long after the press the page's words are read for it
   const POLL_FOR = 3 * 60e3; // …and looked at each second, for pages whose changes no observer sees (shadow DOM)
   const EVERY = 400; // changes to the page are looked at together
+  const STILL_WRONG = 5e3; // what was wrong before the press and is this long after it was not put right by it
 
   const state = {
     pressedAt: 0,
     before: [],
+    wrong: [], // the form's errors at the press (applied.errors)
+    turned: false, // the page turned that press down, and the background knows
     told: '',
     asking: false,
     done: false,
@@ -48,7 +51,8 @@
     const hit = A.confirmation(document, { url: location.href, pressed: pressed(), before: state.before });
     // Asked once: another job's confirmation, or no application of this tab's, stays turned down.
     const said = hit && `${location.href}|${hit.quote}`;
-    if (!hit || said === state.told) return;
+    if (!hit) return turnedDown();
+    if (said === state.told) return;
     state.asking = true;
     const r = await tell({ type: 'jtf:sent-seen', url: location.href, ...hit });
     state.asking = false;
@@ -56,15 +60,29 @@
     else if (r && !r.error) state.told = said; // the log couldn't be written: asked again
   }
 
+  /** Did the page send the person back to the form ("Phone number is required")? Then that press sent nothing. */
+  async function turnedDown() {
+    if (!pressed() || state.turned) return;
+    const { pressedAt, wrong } = state;
+    if (!A.refused(document, { before: Date.now() - pressedAt < STILL_WRONG ? wrong : [] })) return;
+    state.turned = true;
+    const r = await tell({ type: 'jtf:sent-refused', url: location.href });
+    if (!r || r.error) state.turned = state.pressedAt !== pressedAt && state.turned; // asked again
+  }
+
   function soon() {
     if (!state.done && !state.timer) state.timer = setTimeout(look, EVERY);
   }
 
-  /** The person pressed what sends the application: what the page says now is no news of it. */
-  function press(text) {
-    Object.assign(state, { pressedAt: Date.now(), told: '' });
+  /**
+   * The person pressed what sends the application: what the page says now is no news of it. (`held`: it sends nothing yet,
+   * whatever its words.)
+   */
+  function press(text, held = false) {
+    Object.assign(state, { pressedAt: Date.now(), told: '', turned: held });
     state.before = [...new Set(A.statements(document).map((s) => A.keyOf(s.quote)))].slice(0, 20);
-    tell({ type: 'jtf:sent-press', url: location.href, text: text.slice(0, 80), before: state.before });
+    tell({ type: 'jtf:sent-press', url: location.href, text: text.slice(0, 80), before: state.before, held });
+    state.wrong = held ? [] : A.errors(document);
     clearInterval(state.poll);
     const since = Date.now();
     state.poll = setInterval(() => (Date.now() - since > POLL_FOR ? clearInterval(state.poll) : look()), 1000);
@@ -75,6 +93,19 @@
       (el.value && /^(submit|button|image)$/i.test(el.type) && el.tagName === 'INPUT' ? el.value : el.textContent)) ||
     (el && el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) ||
     '';
+
+  /**
+   * Does a press send no application at all: the browser stops at a required box left empty, or it is the "Submit" of a
+   * newsletter beside a posting, or of a sign-in?
+   */
+  function heldBack(button) {
+    const form = button.form || button.closest('form');
+    if (!form) return false;
+    const who = 'input[type="email"], input[type="password"], input[name*="email" i]';
+    if (A.boxes(form) <= 2 && form.querySelector(who)) return true;
+    const checks = /^(submit|image)$/i.test(button.type || '') && !form.noValidate && !button.formNoValidate;
+    return checks && form.matches(':invalid');
+  }
 
   // On the window, so before anything else hears the press: reading the form it sends (content/sheet.js) can take a while,
   // and the page may be gone by then.
@@ -93,7 +124,7 @@
       if (!A.sends(text)) return;
       // "Apply" on a posting opens the form; under a form, it sends it.
       if (/^apply(?: now)?$/i.test(text) && A.boxes(document) < 3) return;
-      press(text);
+      press(text, heldBack(button));
     },
     true,
   );
@@ -134,7 +165,7 @@
     start({ pressedAt = 0, before = [] } = {}) {
       // Another application filled in this page after one went.
       if (state.done) {
-        Object.assign(state, { pressedAt: 0, before: [] });
+        Object.assign(state, { pressedAt: 0, before: [], wrong: [], turned: false });
         watch();
       }
       if (pressedAt > state.pressedAt) Object.assign(state, { pressedAt, before });

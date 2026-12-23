@@ -9,6 +9,8 @@
  *   sendsElse(text)                → does it send something that is no application (a job alert, a payment)?
  *   statements(doc)                → what the page says about an application having been sent: [{ quote, strong, … }]
  *   confirmation(doc, { url, pressed, before }) → { how: 'address' | 'element' | 'words', quote } | null
+ *   errors(doc)                    → what the page shows as wrong with its form, a key each
+ *   refused(doc, { before })       → did the page turn the press down (`before`: errors() then), or ask for one more step?
  *
  * The same words stand in postings ("Once your application has been submitted…"), privacy notices, hiring steps
  * ("1. Application received") and lists of past applications, so words count only after the person's own press, when
@@ -374,7 +376,70 @@
     return hit ? { how: 'words', quote: hit.quote.slice(0, 200) } : null;
   }
 
-  const applied = { byAddress, sends, carriesOn, sendsElse, claim, statements, keyOf, boxes, confirmation };
+  /* --------------------------------------------------------- turned down */
+
+  // Where a form says what is wrong with it: Workday's errorBanner, Ashby's failure container, "invalid-feedback".
+  const ALERTS =
+    '[role="alert"], [role="alertdialog"], [aria-live="assertive"], [class*="error" i], [class*="invalid" i], [class*="failure" i], [data-automation-id*="error" i]';
+  // …and what it says there, never "Sending your application…".
+  const WRONG =
+    /\b(?:errors?|problems?|required|invalid|incorrect|missing|mandatory|failed|unable|flagged|must (?:be|have|select|enter|choose|provide|agree|accept)|please (?:enter|select|choose|complete|fill|provide|correct|check|review|upload|attach|answer|tick|accept|confirm|verify)|(?:can[’']?t|cannot|can not) be (?:blank|empty)|(?:is|are) not (?:valid|allowed|accepted)|corrections?|pflichtfeld\w*|erforderlich|ung(?:ü|ue)ltig\w*|fehler|obligatoires?|requis|veuillez|incorrecte?|obligatori[oa]s?|obbligatori[oa]|v[aá]lid[oa]|verplicht|ongeldig|vereist)\b/i;
+  // A page with nothing left to press that says it didn't go. ("Almost done: click the link in the email" isn't one.)
+  const FAILED =
+    /\bwent wrong\b|\ban error (?:has )?occurred\b|\b(?:could not|couldn[’']t|unable to|failed to) (?:be )?(?:saved?|submit(?:ted)?|sent|send|process(?:ed)?|store)\b|\bnot (?:yet )?been (?:submitted|sent|saved)\b|\bkonnte nicht\b/i;
+
+  /**
+   * What a page shows as wrong with its form, each by a key, to tell what is new since the press: the boxes it marks, its
+   * messages, and any sentence that says it isn't finished.
+   */
+  function errors(doc) {
+    const out = new Set();
+    const aside = (el) => !shown(el) || within(el, 'nav, header, footer, aside, [data-jtf-ui], [class*="success" i]');
+    for (const scope of scopes(doc)) {
+      for (const el of scope.querySelectorAll('[aria-invalid="true"]'))
+        if (!aside(el)) out.add(`box ${el.id || el.getAttribute('name') || el.getAttribute('aria-label') || ''}`);
+      for (const el of scope.querySelectorAll(ALERTS)) {
+        const text = flat(el.textContent);
+        if (text && text.length < 600 && WRONG.test(text) && !el.querySelector(CONTROLS) && !aside(el))
+          out.add(keyOf(text));
+      }
+    }
+    const page = doc.body || doc.documentElement;
+    for (const s of sentences(shownText(page).slice(0, 20000))) if (unfinished(s)) out.add(keyOf(s));
+    return [...out];
+  }
+
+  /**
+   * Did the page turn the press down? The form is still there, or a button that sends it, with something wrong that it
+   * didn't say `before` (errors() then); it moved to a step that goes on to another; or it says that it failed. In doubt
+   * no: that you pressed it stays on the application, to be asked about.
+   */
+  function refused(doc, { before = [] } = {}) {
+    const asks = boxes(doc);
+    const fresh = errors(doc).filter((k) => !before.includes(k));
+    if (fresh.length && (asks || stillToSend(doc, { strong: false }))) return true;
+    if (fresh.some((k) => FAILED.test(k))) return true;
+    if (asks < 3) return false;
+    const says = scopes(doc)
+      .flatMap((s) => [...s.querySelectorAll(BUTTONS)])
+      .filter((el) => shown(el) && !within(el, 'nav, header, footer, aside, [data-jtf-ui]'))
+      .map(wording);
+    return says.some((t) => /^(?:next|continue|save and continue|proceed)$/.test(norm(t))) && !says.some(sends);
+  }
+
+  const applied = {
+    byAddress,
+    sends,
+    carriesOn,
+    sendsElse,
+    claim,
+    statements,
+    keyOf,
+    boxes,
+    confirmation,
+    errors,
+    refused,
+  };
   JTF.applied = applied;
   if (typeof module === 'object' && module.exports) module.exports = applied;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -54,13 +54,19 @@ const banking = (location, n) =>
     jobUrl: n ? posting(`${location.replace(/ /g, '-')}-Global-Banking-Summer-Internship`, n) : '',
   });
 
-/** The tab records over a fake browser whose tab 7 shows `at.url`; `put` holds the files put into it. */
+/**
+ * The tab records over a fake browser whose tab 7 shows `at.url`; `put` holds the files put into it. `open(id, url)` loads
+ * a page in another tab, opened from those in `openers[id]`.
+ */
 function tabs() {
   const mem = {};
   const at = { url: '' };
   const put = [];
   const stopped = [];
   const changed = [];
+  const loaded = [];
+  const others = {};
+  const openers = {};
   const area = {
     get: async (k) => structuredClone(k == null ? mem : { [k]: mem[k] }),
     set: async (o) => void Object.assign(mem, structuredClone(o)),
@@ -68,8 +74,8 @@ function tabs() {
   };
   const api = {
     tabs: {
-      get: async () => ({ url: at.url }),
-      onUpdated: { addListener() {} },
+      get: async (id) => ({ id, url: at.url, ...others[id] }),
+      onUpdated: { addListener: (fn) => loaded.push(fn) },
       onRemoved: { addListener() {} },
     },
     storage: { onChanged: { addListener: (fn) => changed.push(fn) } },
@@ -79,13 +85,18 @@ function tabs() {
     store,
     area: () => area,
     siteOf: (h) => String(h).split('.').slice(-2).join('.'),
+    readOpeners: async (id) => openers[id] || [],
     execute: async (tabId, frames, what) => {
       if (what.files) put.push(...what.files);
       else if (/\.stop\(/.test(String(what.func))) stopped.push(tabId);
       return [{ frameId: 0, result: false }];
     },
   });
-  const sender = () => ({ tab: { id: 7, url: at.url }, url: at.url, frameId: 0 });
+  const sender = (id = 7) => {
+    const { url } = { ...at, ...others[id] };
+    return { tab: { id, url }, url, frameId: 0 };
+  };
+  const words = { how: 'words', quote: 'Your application has been submitted.' };
   return {
     ...own,
     at,
@@ -93,6 +104,19 @@ function tabs() {
     mem,
     stopped,
     sender,
+    openers,
+    /** A page has loaded in a tab; → is it watched now? */
+    async open(id, url, { incognito = false } = {}) {
+      others[id] = { id, url, incognito, status: 'complete' };
+      put.length = 0;
+      for (const fn of loaded) fn(id, { status: 'complete' }, others[id]);
+      await new Promise((r) => setTimeout(r, 20));
+      return put.length > 0;
+    },
+    /** In a tab: the last button pressed, and what the page then says. */
+    press: (id = 7, more = {}) => own.pressed({ url: sender(id).url, before: [], ...more }, sender(id)),
+    says: (id = 7, how = words) => own.seen({ url: sender(id).url, ...how }, sender(id)),
+    refuse: (id = 7) => own.refused({ url: sender(id).url }, sender(id)),
     /** Fill the tab's page, as logApplication does. */
     async fill(f, trail = []) {
       at.url = f.url;
@@ -267,7 +291,11 @@ test('log: a second go at a job that was sent is an entry of its own, and the fi
     assert.equal(second.again, id);
     assert.equal((await store.addHistory(job)).id, second.id, 'its next step');
     await store.tidyUp({ force: true });
-    assert.deepEqual((await store.getHistory()).find((a) => a.id === id), first, 'untouched, after the daily tidy too');
+    assert.deepEqual(
+      (await store.getHistory()).find((a) => a.id === id),
+      first,
+      'untouched, after the daily tidy too',
+    );
     assert.equal((await store.getHistory()).length, 2);
   }
 });
@@ -507,4 +535,245 @@ test('log: switched off, no page is read for what was sent and nothing is writte
   await tab.settings(before, after);
   assert.deepEqual([tab.stopped, tab.mem['sent:7']], [[7], undefined]);
   await store.saveSettings({ logApplications: true });
+});
+
+/* ------------------------------------------------- pressed, and nothing seen */
+
+const WD = 'https://acme.wd3.myworkdayjobs.com/en-GB/Careers/job/London';
+const workday = (over = {}) =>
+  fill({
+    url: `${WD}/Summer-Analyst_R205154/apply/applyManually`,
+    host: 'acme.wd3.myworkdayjobs.com',
+    company: 'Acme',
+    role: 'Summer Analyst',
+    ats: 'workday',
+    jobId: 'R205154',
+    atsCompany: 'acme',
+    ...over,
+  });
+const only = async () => (await store.getHistory())[0];
+
+test('log: the press that sends an application is on its entry, and the stage waits for the page’s word', async () => {
+  installChrome();
+  const tab = tabs();
+  await tab.fill(workday());
+  const before = await only();
+  await tab.press();
+  const { pressed, ...rest } = await only();
+  assert.ok(Math.abs(pressed.at - Date.now()) < 5000);
+  assert.equal(pressed.host, 'acme.wd3.myworkdayjobs.com');
+  assert.deepEqual(rest, before, 'nothing else of it moves');
+  assert.equal(T.standing(await only()), 'pressed');
+  // The page's word takes its place.
+  assert.equal((await tab.says()).ok, true);
+  const sentOne = await only();
+  assert.deepEqual([sentOne.stage, sentOne.pressed, T.standing(sentOne)], ['applied', undefined, 'sent']);
+  await tab.press();
+  assert.equal((await only()).pressed, undefined, 'one that went has nothing to ask');
+});
+
+test('log: a press the page turned down, one its browser did, or a form filled again leaves no mark', async () => {
+  installChrome();
+  const tab = tabs();
+  await tab.fill(workday());
+  await tab.press(7, { held: true });
+  assert.equal((await only()).pressed, undefined, 'a required box was empty: the browser never sent it');
+  await tab.press();
+  assert.equal((await tab.refuse()).ok, true);
+  assert.equal((await only()).pressed, undefined);
+  // Its words may still come: a check that took a while, not a refusal.
+  assert.equal((await tab.says()).ok, true);
+  assert.equal((await only()).stage, 'applied');
+
+  installChrome();
+  const again = tabs();
+  await again.fill(workday());
+  await again.press();
+  await again.fill(workday());
+  assert.equal((await only()).pressed, undefined);
+  // (Pressed on another day, then turned down today: what the first press said still stands.)
+  const day = Date.now() - 9 * DAY;
+  await store.updateHistory((list) => list.map((a) => ({ ...a, pressed: { at: day, host: 'x' } })));
+  await again.press();
+  assert.ok((await only()).pressed.at > day);
+  await again.refuse();
+  assert.equal((await only()).pressed.at, day);
+});
+
+test('log: a press on another job’s page, or on another site in the tab, marks nothing', async () => {
+  installChrome();
+  const tab = tabs();
+  await tab.fill(workday());
+  for (const url of [`${WD}/Trader_R999999/apply`, 'https://www.brochure.example/request']) {
+    tab.at.url = url;
+    await tab.press();
+    assert.equal((await only()).pressed, undefined, url);
+  }
+});
+
+test('log: a pressed entry says so, is asked about, and is dated by the press once anyone says it went', async () => {
+  const at = Date.now() - 20 * DAY;
+  const a = entry('a', 21, workday({ pressed: { at, host: 'acme.wd3.myworkdayjobs.com' } }));
+  assert.equal(T.stageWords(T.settle({ ...a })), 'Not confirmed');
+  assert.equal(T.next(a).need, 'pressed');
+  assert.equal(T.next(a, { closes: T.dayKey(Date.now() + 2 * DAY) }).group, 0, 'its form closes in two days');
+  assert.equal(T.next(a, { closes: T.dayKey(at) }).need, 'pressed', 'nor is it late');
+  // An employer's email weeks later: it was sent on the day it was pressed.
+  const mail = T.advance(a, { kind: 'rejected', at: Date.now(), messageId: 'm1' });
+  assert.deepEqual([T.standing(mail), T.sentAt(mail)], ['rejected', at]);
+  // "Filled", chosen by hand, is a no.
+  assert.equal(T.setStage(a, 'filled').pressed, undefined);
+  assert.equal(T.next({ ...a, pressed: undefined }).need, 'send');
+});
+
+/* --------------------------------------- filled today, sent tomorrow elsewhere */
+
+test('log: finished the next day in another tab, it is known by the job’s number, watched and marked', async () => {
+  installChrome();
+  const tab = tabs();
+  const { id } = await tab.fill(workday());
+  assert.equal(await tab.open(9, `${WD}/Summer-Analyst_R205154/apply/applyManually?start=4`), true);
+  await tab.press(9);
+  assert.ok((await only()).pressed);
+  assert.deepEqual(await tab.says(9), { ok: true, id });
+  assert.equal((await only()).stage, 'applied');
+  // It was never this tab's own: a fill there is asked about as in any other.
+  assert.equal(await tab.current(9, { url: `${WD}/Summer-Analyst_R205154/apply`, profileId: 'default' }), '');
+  // Sent, it has nothing left to watch for.
+  assert.equal(await tab.open(10, `${WD}/Summer-Analyst_R205154`), false);
+});
+
+test('log: a board’s form in the employer’s page is that job’s by its number, and another board’s is not', async () => {
+  installChrome();
+  const tab = tabs();
+  const url = 'https://careers.acme.example/roles?gh_jid=7012001';
+  await local().set({ history: [entry('a', 1, fill({ url, ats: 'greenhouse', jobId: '7012001', company: 'Acme' }))] });
+  assert.equal(await tab.open(9, url), true);
+  const frame = (token) => `https://job-boards.greenhouse.io/embed/job_app?for=acme&token=${token}`;
+  const inFrame = (at) => ({ tab: { id: 9, url }, url: at, frameId: 3 });
+  await tab.pressed({ before: [] }, inFrame(frame('7099999')));
+  assert.equal((await only()).pressed, undefined);
+  await tab.pressed({ before: [] }, inFrame(frame('7012001')));
+  assert.equal((await only()).pressed.host, 'job-boards.greenhouse.io');
+  // A sign-in's frame, or an advert's, has no say in it.
+  assert.equal((await tab.refused({}, inFrame('https://accounts.example/login'))).ok, false);
+  const done = frame('7012001').replace('job_app?', 'job_app/confirmation?');
+  assert.equal((await tab.seen({ how: 'address', quote: 'Thank you for applying.' }, inFrame(done))).ok, true);
+  assert.equal((await only()).stage, 'applied');
+});
+
+test('log: an old attempt opened again and sent is an application after all', async () => {
+  installChrome();
+  const tab = tabs();
+  await local().set({ history: [{ ...entry('a', 30, workday()), old: { at: Date.now() - DAY } }] });
+  assert.equal(await tab.open(9, workday().url), true);
+  await tab.press(9);
+  const a = await only();
+  assert.deepEqual([a.old, !!a.pressed], [undefined, true]);
+});
+
+test('log: another tab is never watched by a name, another number, another employer’s, in private or with the log off', async () => {
+  installChrome();
+  const tab = tabs();
+  const { url } = workday();
+  await local().set({
+    history: [
+      entry('a', 1, workday()),
+      entry('b', 1, fill({ url: 'https://careers.initech.com/jobs/trader', company: 'Initech', role: 'Trader' })),
+    ],
+  });
+  assert.equal(await tab.open(9, 'https://careers.initech.com/jobs/trader'), false, 'a name');
+  assert.equal(await tab.open(9, url.replace('R205154', 'R205999')), false, 'another number');
+  assert.equal(await tab.open(9, url.replace('acme.', 'initech.')), false, 'another employer’s R205154');
+  assert.equal(await tab.open(9, url, { incognito: true }), false, 'a private window');
+  await store.saveSettings({ logApplications: false });
+  assert.equal(await tab.open(9, url), false, 'the log is off');
+  await store.saveSettings({ logApplications: true });
+  // Another profile's, or two it could be: it can't be told whose this is.
+  const both = (over) => local().set({ history: [entry('a', 1, workday()), entry('c', 3, workday(over))] });
+  await both({ filled: 8 });
+  assert.equal(await tab.open(9, url), false, 'two unsent');
+  await local().set({ history: [entry('a', 1, workday({ profileId: 'other' }))] });
+  assert.equal(await tab.open(9, url), false, 'another profile’s');
+  await local().set({ history: [entry('a', 1, workday())] });
+  assert.equal(await tab.open(9, url), true);
+  assert.deepEqual(Object.keys(tab.mem), ['sent:9']);
+});
+
+test('log: the first one’s confirmation, opened again, says nothing of a second go', async () => {
+  installChrome();
+  const tab = tabs();
+  const job = 'https://job-boards.greenhouse.io/acme/jobs/7012001';
+  const gh = fill({ url: job, host: 'job-boards.greenhouse.io', ats: 'greenhouse', jobId: '7012001', company: 'Acme' });
+  const address = { how: 'address', quote: 'Thank you for applying.' };
+  await local().set({ history: [entry('two', 1, { ...gh, again: 'one' }), sent(entry('one', 20, gh))] });
+  assert.equal(await tab.open(9, `${job}/confirmation`), false);
+  assert.equal((await tab.says(9, address)).ok, false);
+  assert.equal(await tab.open(9, job), true, 'its form is watched all the same');
+  // The only one there is: its confirmation in a tab of its own is its.
+  await local().set({ history: [entry('one', 1, gh)] });
+  assert.equal(await tab.open(11, `${job}/confirmation`), true);
+  assert.deepEqual(await tab.says(11, address), { ok: true, id: 'one' });
+});
+
+test('log: a tab that held another application first marks the one whose number its page has', async () => {
+  installChrome();
+  const tab = tabs();
+  // A portal's one address for every form, then the numbered form of another job in the same tab.
+  const portal = await tab.fill(
+    fill({ url: 'https://acme.wd3.myworkdayjobs.com/start', company: 'Acme', role: 'Trader' }),
+  );
+  await local().set({ history: [...(await store.getHistory()), entry('a', 2, workday())] });
+  await tab.open(7, workday().url);
+  await tab.press();
+  const by = async () => Object.fromEntries((await store.getHistory()).map((a) => [a.id, !!a.pressed]));
+  assert.deepEqual(await by(), { a: true, [portal.id]: false });
+  await tab.open(7, 'https://acme.wd3.myworkdayjobs.com/done');
+  assert.deepEqual(await tab.says(), { ok: true, id: 'a' }, 'and what follows the press is about that one');
+  // The tab still carries on with what was filled in it.
+  const where = { url: 'https://acme.wd3.myworkdayjobs.com/start', profileId: 'default' };
+  assert.equal(await tab.current(7, where), portal.id);
+});
+
+/* ------------------------------------------ where the page's word comes instead */
+
+test('log: the confirmation in a tab the press opened counts, and not in one opened before or beside it', async () => {
+  installChrome();
+  const tab = tabs();
+  const { id } = await tab.fill(fill({ url: 'https://careers.acme.com/apply', company: 'Acme', role: 'Trader' }));
+  const done = 'https://careers.acme.com/thank-you';
+  tab.openers[8] = [7];
+  assert.equal(await tab.open(8, done), false, 'nothing was pressed');
+  await tab.press();
+  assert.equal(await tab.open(9, done), false, 'nor was this one opened from it');
+  assert.equal((await tab.says(9)).ok, false);
+  assert.equal(await tab.open(8, 'https://www.brochure.example/'), false, 'another site');
+  assert.equal(await tab.open(8, done), true);
+  assert.deepEqual(await tab.says(8), { ok: true, id });
+});
+
+test('log: after the press, the employer’s own site may say it; no other site is read', async () => {
+  installChrome();
+  const tab = tabs();
+  await tab.fill(fill({ url: 'https://forms.portal.example/a', company: 'Northmoor Capital', role: 'Trader' }));
+  const thanks = 'https://www.northmoorcapital.com/careers/thank-you';
+  assert.equal(await tab.open(7, thanks), false, 'nothing was pressed');
+  await tab.open(7, 'https://forms.portal.example/a');
+  await tab.press();
+  assert.equal(await tab.open(7, 'https://news.example/'), false);
+  assert.equal(await tab.open(7, thanks), true);
+  assert.equal((await tab.says()).ok, true);
+  assert.equal((await only()).stage, 'applied');
+});
+
+test('log: told it was pressed, going at it again is an entry of its own, in the same tab too', async () => {
+  installChrome();
+  const tab = tabs();
+  const first = await tab.fill(workday());
+  await tab.press();
+  const second = await store.addHistory(workday(), { sameTab: first.id, anew: first.id });
+  assert.deepEqual([second.again, second.pressed], [first.id, undefined]);
+  assert.ok((await store.getHistory()).find((a) => a.id === first.id).pressed, 'the first keeps its press');
+  await store.tidyUp({ force: true });
+  assert.equal((await store.getHistory()).filter((a) => !a.old).length, 2);
 });

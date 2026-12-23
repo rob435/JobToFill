@@ -256,3 +256,57 @@ test('applied: a button that sends something else, or a step on, sends no applic
   for (const t of ['Review and submit', 'Submit for review', 'Submit CV', 'Save and submit'])
     assert.equal(A.sends(t), true, t);
 });
+
+test('applied: a press the page turned down: its form is still there, with an error it didn’t have', () => {
+  const form = (more = '', attrs = '') =>
+    `<main><h1>Trader</h1><form ${attrs}><label>First name <input name="first"></label><label>Last name <input name="last"></label>
+      <label>Email <input name="email" type="email"></label><p class="hint">Fields marked * are required.</p>${more}<button>Submit application</button></form></main>`;
+  const before = A.errors(html(form()));
+  assert.deepEqual(before, []);
+  assert.equal(A.refused(html(form()), { before }), false, 'still on its way');
+  for (const [said, body] of Object.entries({
+    'a box marked wrong': form().replace('name="email"', 'name="email" aria-invalid="true"'),
+    'a message': form('<p role="alert">Please enter a valid email address.</p>'),
+    'a banner by its class': form('<div class="form-errorBanner">Errors found: Email is required</div>'),
+    Workday: form('<div data-automation-id="errorBanner"><button>Error - Phone Number</button></div>'),
+    'not sent': form('<div>We couldn’t submit your application. Please try again.</div>'),
+    'in German': form('<span class="field-error">Dieses Feld ist ein Pflichtfeld</span>'),
+    'in French': form('<div role="alert">Veuillez renseigner ce champ obligatoire.</div>'),
+  }))
+    assert.equal(A.refused(html(body), { before }), true, said);
+  assert.equal(A.refused(page('ashby-failure')), true);
+  // What was wrong before the press isn't news of it, nor is what a page keeps hidden, its menu's, or good news.
+  const wrong = form('<p role="alert">Please enter a valid email address.</p>');
+  assert.equal(A.refused(html(wrong), { before: A.errors(html(wrong)) }), false);
+  for (const calm of [
+    '<div class="error" style="display:none">This field is required</div>',
+    '<div class="error"></div>',
+    '<div role="alert">Sending your application…</div>',
+    '<div role="alert" class="alert-success">Thanks! Any problem, write to us.</div>',
+    '<div class="show-errors"><label>City <input name="city"> required</label></div>',
+  ])
+    assert.equal(A.refused(html(form(calm)), { before }), false, calm);
+  assert.equal(
+    A.refused(html(`<footer><p class="error">A problem with this page?</p></footer>${form()}`), { before }),
+    false,
+  );
+});
+
+test('applied: a step still to do, or a page that says it failed, sent nothing; thanks no rule knows may have', () => {
+  const said = {
+    'a code to enter': `<h1>Thank you</h1><p>It is not finished yet. Enter the code to send your application.</p><input name="code"><button>Verify and send</button>`,
+    'the next step': `<h1>Step 3 of 5</h1><input name="a"><input name="b"><input name="c"><button>Save and Continue</button>`,
+    'it failed': '<h1>Something went wrong</h1><p>We could not save it.</p>',
+  };
+  for (const [name, body] of Object.entries(said)) assert.equal(A.refused(html(body)), true, name);
+  const calm = {
+    'words no rule knows': '<h1>All done!</h1><p>We’ve got everything we need, Ada.</p><a href="/">Home</a>',
+    'finished from an email':
+      '<h1>You’re almost done</h1><p>Click the link in the email to complete your application.</p>',
+    'a survey after it': `<h1>How did we do?</h1><input name="a"><input name="b"><input name="c"><button>Send feedback</button>`,
+    'an account to follow it with': `<h1>Follow it</h1><input name="a"><input name="b"><input type="password"><button>Create account</button>`,
+  };
+  for (const [name, body] of Object.entries(calm)) assert.equal(A.refused(html(body)), false, name);
+  for (const name of ['workday', 'workable', 'successfactors', 'teamtailor', 'german', 'greenhouse', 'lever', 'ashby'])
+    assert.equal(A.refused(page(name)), false, name);
+});

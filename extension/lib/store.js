@@ -8,8 +8,10 @@
  *   doc:<id>:<which>  { name, type, size, dataUrl, updatedAt }   (resume / coverLetter / transcript files)
  *   history       the application log, newest first: [{ id, date (first filled), updatedAt, url, host, title, filled,
  *                 profile, company, role, location, jobUrl, ats, jobId, and what the tracker read of it (tracker.js):
- *                 events, manual, stage, reached, stageAt, notes, old, kept, and, with a copy of what it sent (record:<id>),
+ *                 events, manual, stage, reached, stageAt, notes, old, kept, pressed, and, with a copy of what it sent (record:<id>),
  *                 copy: { answers (how many), at, letterId, sentAt } }]
+ *   past          what stays of the applications the log let go by itself, newest first (housekeeping.js tombstone): enough
+ *                 to know the job by if it is opened again; in a backup with the log
  *   record:<id>   a copy of what an application sent, by its id in the log (lib/record.js); written only while
  *                 settings.keepSent is true, in a backup with the log
  *   (session) copy:<id>  the same, in memory only, until the person has said whether copies are kept (lib/record.js)
@@ -155,6 +157,7 @@
 
   const DOC_TYPES = ['resume', 'coverLetter', 'transcript'];
   const HISTORY_LIMIT = 2000;
+  const PAST_LIMIT = 1000; // what stays of the applications it let go
   const RECORD_LIMIT = 500;
   const TRACKER_SEEN_LIMIT = 5000;
   // Every fill reads the letters and the answers whole, so the lists stay short; what they push out goes on a shelf of
@@ -1248,6 +1251,38 @@
   const withinLimit = (list) =>
     JTF.housekeeping && JTF.tracker ? JTF.housekeeping.trim(list, HISTORY_LIMIT) : list.slice(0, HISTORY_LIMIT);
 
+  /** What stays of the applications that were deleted by their age, or pushed out of a full log: newest first. */
+  async function getPast() {
+    const { past } = await area().get('past');
+    return Array.isArray(past) ? past.filter(record) : [];
+  }
+
+  /**
+   * The log as it is written, within its limit, and with it a line of each application that goes with this: those
+   * housekeeping deletes (`gone`), and those the limit pushes out. → what to write.
+   */
+  async function logged(list, gone = []) {
+    const history = withinLimit(list);
+    const kept = new Set(history);
+    const out = history.length < list.length ? list.filter((a) => !kept.has(a)) : [];
+    const lines = JTF.housekeeping && JTF.tracker ? [...gone, ...out].map(JTF.housekeeping.tombstone) : [];
+    if (!lines.some(Boolean)) return { history };
+    const byId = new Map([...(await getPast()), ...lines.filter(Boolean)].map((a) => [a.id, a]));
+    const at = (a) => a.updatedAt || a.date || 0;
+    return { history, past: [...byId.values()].sort((x, y) => at(y) - at(x)).slice(0, PAST_LIMIT) };
+  }
+
+  /** Nothing stays of these applications, deleted by hand, nor of an earlier one for the same job; without `apps`, of any. */
+  const forgetPast = exclusive(async function forgetPast(apps) {
+    const past = await getPast();
+    const jobs = (a) => (JTF.tracker ? JTF.tracker.jobKeys(a).own : []);
+    const ids = new Set((apps || []).map((a) => a.id));
+    const keys = new Set((apps || []).flatMap(jobs));
+    const next = apps ? past.filter((a) => !ids.has(a.id) && !jobs(a).some((k) => keys.has(k))) : [];
+    if (next.length < past.length) await area().set({ past: next });
+    return past.length - next.length;
+  });
+
   /**
    * Log an application. A fill of one already in the log (another step, a refill, the form opened again, the posting's
    * address and the form's: JTF.tracker.findApplication) updates its entry with the richest of both, keeping the date
@@ -1266,8 +1301,8 @@
     let i = T
       ? T.findApplication(history, entry, now, { sameTab, trail })
       : history.findIndex((h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000);
-    const was = T && i >= 0 && history[i].id !== sameTab ? history[i] : null;
-    const over = was && !follows && T.sentAt(was) && now - (was.updatedAt || was.date) >= SITTING;
+    const was = T && i >= 0 ? history[i] : null;
+    const over = was && was.id !== sameTab && !follows && T.sentAt(was) && now - (was.updatedAt || was.date) >= SITTING;
     const kept = (id) => !!id && history.findIndex((h) => h.id === id) >= 0;
     if (was && was.id === other) {
       entry = { ...entry, unlike: [was.id] };
@@ -1278,29 +1313,32 @@
     } else if (i < 0 && kept(anew)) entry = { ...entry, again: anew };
     else if (i < 0 && kept(carry)) i = history.findIndex((h) => h.id === carry);
     if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
-    else if (T) history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
-    else {
+    else if (T) {
+      history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
+      // Filled again, so it is still to be sent: what was pressed before is no longer asked about.
+      if (!T.sentAt(history[i])) delete history[i].pressed;
+    } else {
       const filled = Math.max(history[i].filled || 0, entry.filled || 0);
       for (const [k, v] of Object.entries(entry)) if (!(STICKY.includes(k) && history[i][k])) history[i][k] = v;
       Object.assign(history[i], { updatedAt: now, filled });
     }
     const out = history[Math.max(i, 0)];
-    await area().set({ history: withinLimit(history) });
+    await area().set(await logged(history));
     return out;
   });
 
   /** Change the log: `fn(history)` returns it as it should be (read fresh and written at once). */
   const updateHistory = exclusive(async function updateHistory(fn) {
     const next = (await fn(await getHistory())) || [];
-    await area().set({ history: withinLimit(next) });
+    await area().set(await logged(next));
     return next;
   });
 
-  /** The log emptied, and with it every copy of what its applications sent. */
+  /** The log emptied, and with it every copy of what its applications sent, and what stayed of those deleted before. */
   const clearHistory = exclusive(async function clearHistory() {
     await dropRecords(await recordKeys());
     await forgetCopies();
-    await area().set({ history: [] });
+    await area().set({ history: [], past: [] });
   });
 
   /* ----------------------------------------- what was sent (lib/record.js) */
@@ -1400,6 +1438,12 @@
    * again later says nothing of what went), else the newer.
    */
   const better = (a, b) => (!a || (b && (!!b.sentAt - !!a.sentAt || b.at - a.at) > 0) ? b : a);
+  /** …and where both were sent, the first of them, with what the other said otherwise (record.js together). */
+  function joined(a, b) {
+    if (!a || !a.sentAt || !b.sentAt || !JTF.record) return better(a, b);
+    const [first, next] = a.sentAt <= b.sentAt ? [a, b] : [b, a];
+    return JTF.record.together(first, next, next.sentAt);
+  }
 
   /**
    * The copies as they should be now, for tidyUp(): each with the entry its own was joined to, none without an entry,
@@ -1417,7 +1461,7 @@
       if (!app || app.id !== id) out.gone.push(key);
       if (!app) continue;
       const r = (await area().get(key))[key];
-      if (record(r) && Array.isArray(r.answers)) kept.set(app.id, better(kept.get(app.id), r));
+      if (record(r) && Array.isArray(r.answers)) kept.set(app.id, joined(kept.get(app.id), r));
       else out.gone.push(key);
     }
     const byId = new Map(history.map((a) => [a.id, a]));
@@ -1523,7 +1567,9 @@
     const set = {};
     const history = await getHistory();
     const apps = H.applications(history, { now, since, days: H.tidyDays(settings), asked: tidy.asked });
-    if (apps.list !== history) set.history = withinLimit(apps.list);
+    // (With the log off, nothing more is written of what goes.)
+    if (apps.list !== history)
+      Object.assign(set, await logged(apps.list, settings.logApplications === false ? [] : apps.gone));
     if (keys.includes('tracker')) {
       const t = await getTracker();
       const unsorted = H.unsorted(t.unsorted, { now, moved: apps.moved });
@@ -1873,6 +1919,8 @@
     }
     if (opts.history) {
       out.history = await getHistory();
+      const past = await getPast();
+      if (past.length) out.past = past;
       const records = await getRecords();
       if (Object.keys(records).length) out.records = records;
     }
@@ -1931,7 +1979,7 @@
     }
     for (const key of ['settings', 'documents', 'kits'])
       if (data[key] !== undefined && !record(data[key])) invalid(key);
-    for (const key of ['history', 'answers', 'watchlist'])
+    for (const key of ['history', 'past', 'answers', 'watchlist'])
       if (data[key] !== undefined && !rows(data[key])) invalid(key);
     if (data.records !== undefined && !(record(data.records) && Object.values(data.records).every(sentCopy)))
       invalid('copies of applications');
@@ -1942,8 +1990,12 @@
     record(r) &&
     typeof r.id === 'string' &&
     !!r.id &&
-    Array.isArray(r.answers) &&
-    r.answers.every((a) => record(a) && typeof a.question === 'string' && typeof a.value === 'string');
+    [r, ...(r.later === undefined ? [] : [].concat(r.later))].every(
+      (c) =>
+        record(c) &&
+        Array.isArray(c.answers) &&
+        c.answers.every((a) => record(a) && typeof a.question === 'string' && typeof a.value === 'string'),
+    );
 
   const importData = exclusive(async function importData(data) {
     checkBackup(data);
@@ -1953,6 +2005,7 @@
     const set = { profiles, profileOrder: order, settings: withDefaults(data.settings) };
     if (data.history) {
       set.history = data.history;
+      set.past = data.past || [];
       // News the restored log hasn't got was read already: the next look at the inbox reads it again, from the oldest
       // application still open.
       const { tracker } = await area().get('tracker');
@@ -2076,6 +2129,8 @@
     addHistory,
     updateHistory,
     clearHistory,
+    getPast,
+    forgetPast,
     getCopies,
     forgetCopies,
     recordIds,

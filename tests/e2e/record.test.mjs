@@ -256,6 +256,63 @@ test('sent: the next employer’s form draws on his wording, and not on the draf
   await next.close();
 });
 
+test(
+  'sent: once more, the copy is of what went first and says what the other said; weeks later, each has its own',
+  only,
+  async () => {
+    await h.setSettings({ keepSent: true });
+    const send = async (words, ready) => {
+      const page = await applied('sent/steps.html', { edit: (p) => p.fill('#motive', words) });
+      await until(h.bg, ready);
+      await page.close();
+    };
+    const motive = (list) => list.find((a) => /Why would you like/.test(a.question)).value;
+    await send(HIS, async () => ((await globalThis.JTF.store.getHistory())[0].copy || {}).sentAt > 0);
+    /** All that has a date in the log, this much earlier. */
+    const ago = (ms) =>
+      h.bg(async (by) => {
+        const { store } = globalThis.JTF;
+        const back = (at) => at - by;
+        await store.updateHistory((list) =>
+          list.map((a) => ({
+            ...a,
+            date: back(a.date),
+            updatedAt: back(a.updatedAt),
+            events: (a.events || []).map((e) => ({ ...e, at: back(e.at) })),
+          })),
+        );
+        await store.stampRecords();
+      }, ms);
+    await ago(5 * 60e3);
+    const [first] = await copies();
+    // The same sitting: one application.
+    await send(NEW, async () => Object.values(await globalThis.JTF.store.getRecords()).some((r) => r.later));
+    const [one, ...rest] = await copies();
+    assert.deepEqual([rest.length, (await log()).length], [0, 1]);
+    assert.deepEqual([motive(one.answers), one.sentAt, one.answers], [HIS, first.sentAt, first.answers]);
+    assert.deepEqual([one.later.length, motive(one.later[0].answers)], [1, NEW]);
+
+    const list = await applications();
+    await list.click('.copy-link button');
+    await list.waitForSelector('.copy[open] article');
+    await list.click('summary:has-text("Sent again on")');
+    assert.match(await text(list, 'details[open].part'), /what was different.*undo the last thing I pressed/s);
+    await list.close();
+
+    await ago(40 * 86400000);
+    const [before] = await copies();
+    await send(PROJECT, async () => {
+      const [two] = await globalThis.JTF.store.getHistory();
+      return (two.copy || {}).sentAt > Date.now() - 60000;
+    });
+    const [second, went] = await log();
+    assert.equal(second.again || went.id, went.id);
+    const all = Object.fromEntries((await copies()).map((c) => [c.id, c]));
+    assert.deepEqual(all[went.id], before);
+    assert.deepEqual([motive(all[second.id].answers), all[second.id].later], [PROJECT, undefined]);
+  },
+);
+
 test('sent: No thanks lets it go, and nothing of a later one is kept', only, async () => {
   const page = await applied('sent/steps.html', { edit: inHisWords });
   await toasted(page, 'Keep a copy of what you send?');

@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load, installChrome } = require('./helpers');
 require('../../extension/lib/tracker.js');
+require('../../extension/lib/again.js');
 globalThis.DOMParser = require('linkedom').DOMParser;
 const JTF = load();
 require('../../extension/lib/jobpage.js');
@@ -302,4 +303,148 @@ test('housekeeping: a role applied to stays on the shortlist once it has closed'
     (await store.getShortlist('p1')).map((r) => r.url),
     [url],
   );
+});
+
+/* ------------------------------------------------------------ what stays of one deleted */
+
+test('housekeeping: one you pressed Submit on waits for your answer, however old, and is never put away', () => {
+  const list = [app('a', 900, { pressed: { at: NOW - 899 * DAY, host: 'a.example.com' } })];
+  assert.equal(H.applications(list, { now: NOW }).list, list);
+  assert.equal(H.oldFrom(list[0]), null);
+  // Nor is it one of those from before that are asked about together: its own row asks.
+  assert.deepEqual(H.earlier(list, { since: NOW }), []);
+  const back = H.applications([{ ...list[0], old: { at: NOW - 70 * DAY } }], { now: NOW });
+  assert.deepEqual([back.removed, back.list[0].old], [0, undefined]);
+});
+
+test('housekeeping: of an application deleted by its age a line stays, and nothing of one hardly begun', () => {
+  const old = { at: NOW - 61 * DAY };
+  const list = [
+    app('a', 80, { old, title: 'Apply | Firm a', location: 'London', ats: 'workday', jobId: 'R1', atsCompany: 'firma', profileId: 'p', profile: 'Mine', closes: '2026-11-01', dates: [{ id: 'x' }] }), // prettier-ignore
+    app('noname', 80, { old, role: '', title: 'Trader | Firm b' }),
+    app('weak', 80, { old, filled: 2 }),
+    app('copy', 80, { old: { ...old, into: 'z' } }),
+    app('z', 1),
+  ];
+  const { gone, removed, list: left } = H.applications(list, { now: NOW });
+  assert.deepEqual([ids(gone), removed, ids(left)], [['a', 'noname', 'weak', 'copy'], 4, ['z']]);
+  const lines = gone.map(H.tombstone);
+  assert.deepEqual(lines[0], {
+    id: 'a',
+    url: 'https://a.example.com/apply',
+    company: 'Firm a',
+    role: 'Analyst',
+    location: 'London',
+    ats: 'workday',
+    jobId: 'R1',
+    atsCompany: 'firma',
+    host: 'a.example.com',
+    profileId: 'p',
+    date: NOW - 80 * DAY,
+    updatedAt: NOW - 80 * DAY,
+    filled: 10,
+    gone: true,
+  });
+  assert.equal(lines[1].title, 'Trader | Firm b', 'its page’s title, where that is all there is to know it by');
+  assert.deepEqual(lines.slice(2), [null, null]);
+  // One that was sent keeps when, and how it ended, and nothing of the emails' own words.
+  const events = [
+    { kind: 'rejected', at: NOW - 9 * DAY, subject: 'Your application', quote: 'Unfortunately', from: 'x' },
+    { kind: 'test', at: NOW - 12 * DAY, subject: 'Y', ignored: true },
+    { kind: 'sent', at: NOW - 20 * DAY, quote: 'Thank you' },
+  ];
+  const line = H.tombstone(app('s', 30, { stage: 'rejected', notes: 'Rang Grace', events }));
+  assert.deepEqual(line.events, [
+    { kind: 'rejected', at: NOW - 9 * DAY },
+    { kind: 'sent', at: NOW - 20 * DAY },
+  ]);
+  assert.doesNotMatch(JSON.stringify(line), /Unfortunately|Thank you|Grace/);
+  const T = JTF.tracker;
+  assert.deepEqual([T.standing(line), T.sentAt(line)], ['rejected', NOW - 20 * DAY]);
+});
+
+test('housekeeping: opened again half a year on, a job whose application was deleted is still known', async () => {
+  installChrome();
+  const T = JTF.tracker;
+  const url = 'https://acme.wd3.myworkdayjobs.com/Careers/job/London/Analyst_R205154/apply';
+  const here = { url, host: 'acme.wd3.myworkdayjobs.com', company: 'Acme', role: 'Analyst', ats: 'workday', jobId: 'R205154', atsCompany: 'acme', filled: 9 }; // prettier-ignore
+  const { id } = await store.addHistory(here);
+  const run = (days) => store.tidyUp({ now: Date.now() + days * DAY, force: true });
+  await store.setTidy({ since: Date.now() - DAY });
+  await run(15);
+  assert.deepEqual([(await store.getHistory()).length, await store.getPast()], [1, []]);
+  assert.equal((await run(76)).removed, 1);
+  assert.deepEqual(await store.getHistory(), []);
+  const past = await store.getPast();
+  assert.deepEqual([past.map((a) => a.id), past[0].gone, past[0].filled], [[id], true, 9]);
+  const hit = T.earlier(past, { ...here, url: `${url}/applyManually` });
+  assert.deepEqual([hit.sure, hit.state, hit.app.id], ['sure', 'filled', id]);
+  // Once: a second look at the log writes nothing more.
+  await run(77);
+  assert.equal((await store.getPast()).length, 1);
+});
+
+test('housekeeping: a log over its limit leaves a line of what it lets go, the newest thousand', async () => {
+  installChrome();
+  const local = globalThis.chrome.storage.local;
+  const now = Date.now();
+  const at = (id, days, over) => ({ ...app(id, 0), date: now - days * DAY, updatedAt: now - days * DAY, ...over });
+  await local.set({
+    history: Array.from({ length: 2000 }, (_, i) => at(`h${i}`, i / 100)),
+    past: Array.from({ length: 1000 }, (_, i) => ({ ...at(`p${i}`, 100 + i), gone: true })),
+  });
+  const added = await store.addHistory({
+    url: 'https://new.example.com/apply',
+    company: 'New',
+    role: 'Trader',
+    filled: 9,
+  });
+  assert.equal((await store.getHistory()).length, 2000);
+  assert.ok((await store.getHistory()).some((a) => a.id === added.id));
+  const past = await store.getPast();
+  assert.deepEqual([past.length, past[0].id, past[1].id, past.at(-1).id], [1000, 'h1999', 'p0', 'p998']);
+});
+
+test('housekeeping: nothing stays of an application deleted by hand, of a cleared log, or while the log is off', async () => {
+  const local = () => globalThis.chrome.storage.local;
+  const now = Date.now();
+  const at = (id, days, over = {}) => ({ ...app(id, 0), date: now - days * DAY, updatedAt: now - days * DAY, ...over });
+  const old = { at: now - 61 * DAY };
+  const job = (id, over) => at(id, 90, { ats: 'workday', atsCompany: 'acme', jobId: 'R1', ...over });
+  const seed = (settings = {}) =>
+    local().set({ history: [at('a', 80, { old })], past: [{ ...job('b'), gone: true }], tidy: { since: 1 }, settings });
+
+  installChrome();
+  await seed({ logApplications: false });
+  await store.tidyUp({ force: true });
+  assert.deepEqual([await store.getHistory(), ids(await store.getPast())], [[], ['b']]);
+
+  installChrome();
+  await seed();
+  // By hand: the one deleted, and what an earlier one of that very job left.
+  await store.forgetPast([job('c')]);
+  assert.deepEqual(await store.getPast(), []);
+  await seed();
+  await store.forgetPast([at('b', 1)]);
+  assert.deepEqual(await store.getPast(), []);
+  await seed();
+  await store.forgetPast([at('zz', 1)]);
+  assert.deepEqual(ids(await store.getPast()), ['b']);
+  await store.clearHistory();
+  assert.deepEqual([await store.getHistory(), await store.getPast()], [[], []]);
+});
+
+test('housekeeping: one that was sent is never deleted by its age, whatever was kept of it', async () => {
+  installChrome();
+  const at = Date.now() - 2000 * DAY;
+  const old = (id, over) => ({ ...app(id, 0), date: at, updatedAt: at, ...over });
+  const all = [
+    old('page', { events: [{ kind: 'sent', at, messageId: 'page:page' }], stage: 'applied' }),
+    old('mail', { events: [{ kind: 'rejected', at, messageId: 'm' }], stage: 'rejected' }),
+    old('hand', { manual: { stage: 'applied', at }, stage: 'applied' }),
+    old('away', { events: [{ kind: 'sent', at, messageId: 'page:away' }], old: { at } }),
+  ];
+  await globalThis.chrome.storage.local.set({ history: all, tidy: { since: 1, asked: 1, answered: 1 } });
+  await store.tidyUp({ force: true });
+  assert.deepEqual(ids(await store.getHistory()).sort(), ['away', 'hand', 'mail', 'page']);
 });

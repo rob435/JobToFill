@@ -373,6 +373,38 @@ test('Undo of “I sent it” takes back that alone: a note and an email since s
   assert.deepEqual(errors, []);
 });
 
+test('one you pressed Submit on is asked about in its row: “I sent it” dates it, “No” ends it, and it isn’t put away', async () => {
+  const at = Date.now() - 30 * DAY;
+  const pressed = { at, host: 'x' };
+  await seed([entry('acme', 31, { pressed }), entry('globex', 31, { pressed }), entry('initech', 1)]);
+  await h.bg(() => globalThis.JTFBackground.tidyUp({ force: true }));
+  const page = await openExt('tracker/tracker.html');
+  const row = (id) => page.locator(`#apps tr[data-id="${id}"]`);
+  const day = new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+  const asks = `You pressed Submit on ${day}, but JobToFill didn’t see it go through. Did it?`;
+  assert.equal(await row('acme').locator('.latest').textContent(), asks);
+  assert.equal(await row('acme').locator('.pill').textContent(), 'Not confirmed');
+  assert.deepEqual(await row('acme').locator('.more button').allTextContents(), ['I sent it', 'No', 'More']);
+  assert.deepEqual(await row('initech').locator('.more button').allTextContents(), ['I sent it', 'More']);
+  // Nor is it asked about anywhere else on the page.
+  assert.equal(await page.isHidden('#earlier'), true);
+
+  await row('acme').locator('button:has-text("I sent it")').click();
+  await page.waitForSelector('#apps tr[data-id="acme"] .pill.sent');
+  assert.match(await row('acme').locator('.when').textContent(), /^Applied/);
+  assert.equal(await h.bg((a) => globalThis.JTF.tracker.sentAt(a), await stored('acme')), at);
+  assert.equal((await stored('acme')).pressed, undefined);
+  await row('globex').locator('button:has-text("No")').click();
+  await page.waitForFunction(() => /marked as not sent/.test(document.querySelector('#note').textContent));
+  assert.equal(await row('globex').locator('.pill').textContent(), 'Not sent yet');
+  assert.equal((await stored('globex')).pressed, undefined);
+  await page.click('#note button');
+  await page.waitForFunction((t) => document.querySelector('#apps').textContent.includes(t), asks);
+  assert.equal((await stored('globex')).pressed.at, at);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
 test('applications from before are asked about once, in the popup and on the page, before any is deleted', async () => {
   const before = () =>
     seed(

@@ -95,6 +95,13 @@ const TEST_WORDS = {
   coding: 'Do the coding test',
   game: 'Do the game-based test',
 };
+/** The day you pressed Submit, as it is said: "today", "on 3 December", "on 3 December 2025" half a year on. */
+function pressedDay(ms) {
+  if (T.dayKey(ms) === T.dayKey(Date.now())) return 'today';
+  const year = Date.now() - ms > 180 * DAY ? { year: 'numeric' } : {};
+  return `on ${new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year })}`;
+}
+
 /** What an application needs from you, in words: "Send it: closes tomorrow", "Prepare for the interview". */
 function needWords(a) {
   const closes = state.closes[a.id];
@@ -103,6 +110,8 @@ function needWords(a) {
   if (need === 'interview') return 'Prepare for the interview';
   if (need === 'test')
     return TEST_WORDS[((a.events || []).find((e) => e.kind === 'test') || {}).detail] || 'Do the test';
+  if (need === 'pressed')
+    return `You pressed Submit ${pressedDay(a.pressed.at)}, but JobToFill didn’t see it go through. Did it?`;
   if (need === 'late') return `It closed on ${dayText(closes)}`;
   if (need === 'send')
     return days == null
@@ -575,6 +584,17 @@ const sentButton = (a) =>
     onclick: () => change({ action: 'sent', ids: [a.id] }, `${firm(a)} is marked as applied.`),
   });
 
+/** The other answer to “Did it?”: it is asked once, and the application is one still to send. */
+const notSentButton = (a) =>
+  el('button', {
+    type: 'button',
+    className: 'small',
+    textContent: 'No',
+    dataset: { key: `not-sent:${a.id}` },
+    attrs: { 'aria-label': `No, it didn’t go through: ${named(a)}` },
+    onclick: () => change({ action: 'not-sent', ids: [a.id] }, `${firm(a)} stays marked as not sent.`),
+  });
+
 /** What's next for an application, and under it what that rests on: its last email, or when an unsent one is put away. */
 function nextCell(a) {
   const last = newest(a);
@@ -620,6 +640,7 @@ function appRow(a) {
       'td',
       { className: 'more' },
       a.stage === 'filled' ? sentButton(a) : null,
+      a.stage === 'filled' && a.pressed ? notSentButton(a) : null,
       el('button', {
         type: 'button',
         className: 'small ghost',

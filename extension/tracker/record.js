@@ -186,6 +186,8 @@ const WHOSE = { you: 'your words', edited: 'your words', ai: 'AI, unchanged', pa
 /** Text as it was written, its lines kept. */
 const prose = (text) => el('div', { className: 'prose', textContent: text });
 
+const note = (text) => el('p', { className: 'muted small', textContent: text });
+
 /** An answer that was written: the question, whose words it is, the answer, and what was doubted of it. */
 function answer(a, question, sent) {
   return el(
@@ -245,6 +247,33 @@ function choices(list) {
 
 const NOT_KEPT =
   'Diversity, health, legal and ID answers, declarations, your street address, your date of birth and other people’s details never are.';
+
+/** What was changed in the CV that went with it. */
+const cvPart = (cv) => [
+  cv.changes.length
+    ? el(
+        'ul',
+        {},
+        cv.changes.map((c) => el('li', { textContent: c })),
+      )
+    : note('Its changes weren’t noted.'),
+  note(cv.name),
+];
+
+/** Sent once more: what it said that the first, which the copy is of, didn't. */
+const sentAgain = (a, page) => (again, i) =>
+  part(
+    a.id,
+    `later${i}`,
+    `Sent again on ${page.dateText(again.at)}: what was different`,
+    ...again.answers.filter(R.isWritten).map((x) => answer(x, x.question, true)),
+    ...choices(again.answers.filter((x) => !R.isWritten(x))),
+    again.letter ? el('h4', { textContent: 'Cover letter' }) : null,
+    again.letter ? prose(again.letter.text.trim()) : null,
+    again.cv ? el('h4', { textContent: 'CV: what was changed' }) : null,
+    ...(again.cv ? cvPart(again.cv) : []),
+    (again.files || []).length ? note(`Also sent: ${again.files.join(', ')}`) : null,
+  );
 
 /** What of the answers isn't in the copy, and why. */
 const missing = (record) =>
@@ -337,7 +366,6 @@ export function detail(a, page) {
   const name = R.namer(record);
   const written = record.answers.filter(R.isWritten);
   const rest = record.answers.filter((x) => !R.isWritten(x));
-  const said = (text) => el('p', { className: 'muted small', textContent: text });
   const link = posting && /^https?:/.test(posting.url || '') ? posting.url : '';
   box.append(
     summary([whenText(a, record, page), ...holds(record)].join(' · ')),
@@ -347,21 +375,8 @@ export function detail(a, page) {
       ...written.map((x) => answer(x, name(x), !!sentAt(a))),
       rest.length ? part(a.id, 'choices', `Details and choices (${rest.length})`, ...choices(rest)) : null,
       letter ? part(a.id, 'letter', 'Cover letter', prose(letter.text.trim())) : null,
-      cv
-        ? part(
-            a.id,
-            'cv',
-            'CV: what was changed',
-            cv.changes.length
-              ? el(
-                  'ul',
-                  {},
-                  cv.changes.map((c) => el('li', { textContent: c })),
-                )
-              : said('Its changes weren’t noted.'),
-            said(cv.name),
-          )
-        : null,
+      cv ? part(a.id, 'cv', 'CV: what was changed', ...cvPart(cv)) : null,
+      ...(record.later || []).map(sentAgain(a, page)),
       posting && posting.text
         ? part(
             a.id,
@@ -379,9 +394,9 @@ export function detail(a, page) {
               : null,
           )
         : null,
-      record.shortened ? said('The job’s description was let go to make room for newer copies.') : null,
-      files.length ? said(`${sentAt(a) ? 'Also sent' : 'Also attached'}: ${files.join(', ')}`) : null,
-      ...missing(record).map(said),
+      record.shortened ? note('The job’s description was let go to make room for newer copies.') : null,
+      files.length ? note(`${sentAt(a) ? 'Also sent' : 'Also attached'}: ${files.join(', ')}`) : null,
+      ...missing(record).map(note),
       actions(a, record, page),
     ),
   );

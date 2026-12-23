@@ -274,6 +274,25 @@ test('record: Copy all is the whole of it, in the order it is read', () => {
   );
 });
 
+test('record: sent again with other answers, both are in Copy all and found by a search', () => {
+  const again = { at: Date.UTC(2026, 11, 9, 12), answers: [{ question: WHY, value: 'The Harlow Prize is why.', kind: 'essay', by: 'you' }], letter: { id: '', text: 'Dear Grace' }, files: ['two.pdf'] }; // prettier-ignore
+  const copy = { ...COPY(), later: [again] };
+  const text = R.text(copy, { name: 'Acme, Trader' });
+  assert.ok(
+    text.includes(
+      `\n\n\nSent again on 9 December 2026, with:\n\n${WHY}\n\nThe Harlow Prize is why.\n\nCover letter\n\nDear Grace\n\n- two.pdf\n\n\nThe job as`,
+    ),
+    text,
+  );
+  assert.deepEqual(R.find(copy, ['harlow']), {
+    where: `Sent again: ${WHY}`,
+    before: 'The ',
+    hit: 'Harlow',
+    after: ' Prize is why.',
+  });
+  assert.match(R.words(copy), /Harlow Prize is why[^]*Dear Grace/);
+});
+
 test('record: the heading is said only where the form asked the same under two', () => {
   const copy = R.build([
     step([
@@ -488,10 +507,91 @@ test('record: what an application sent isn’t written over by its form opened a
   const later = Date.now() + 5 * DAY;
   await leave([essay(WHY, `${HIS} Changed since.`, 'you')], 'next', { at: later });
   assert.equal((await store.getRecord('app1')).answers[0].value, HIS);
-  // Sent again: that is what they have now.
+  // Sent again: they have both, and the first is still what went first.
+  const { sentAt } = await store.getRecord('app1');
   await records.sent({ tabId: 7, appId: 'app1' });
-  assert.equal((await store.getRecord('app1')).answers[0].value, `${HIS} Changed since.`);
+  const both = await store.getRecord('app1');
+  assert.deepEqual([both.answers[0].value, both.sentAt], [HIS, sentAt]);
+  assert.deepEqual(
+    both.later.map((l) => l.answers.map((a) => a.value)),
+    [[`${HIS} Changed since.`]],
+  );
+  assert.ok(Math.abs(both.later[0].at - Date.now()) < 5000);
   assert.deepEqual(keys('copy:', memory()), []);
+});
+
+test('record: sent twice in one sitting, the first copy is what was sent first, and the second only what it said otherwise', async () => {
+  const uni = row('University', 'UCL');
+  for (const keepSent of [true, null]) {
+    const { records, leave, say } = await rig({ keepSent });
+    const now = async () => (keepSent ? store.getRecord('app1') : (memory()['copy:app1'] || {}).copy);
+    await leave([uni, essay(WHY, HIS, 'you')], 'send');
+    await say();
+    await records.sent({ tabId: 7, appId: 'app1' });
+    const first = await now();
+    const later = (days, rows, over) => leave(rows, 'send', { at: Date.now() + days * DAY, ...over });
+    // A page after it (the employer's questionnaire) only adds to it.
+    await later(1, [row('Notice', 'None')], { key: 'https://acme.example.com/more' });
+    await records.sent({ tabId: 7, appId: 'app1' });
+    const added = await now();
+    assert.deepEqual([added.answers.map((a) => a.value), added.later], [['UCL', HIS, 'None'], undefined]);
+    // The same again says nothing new.
+    await later(2, [uni, essay(WHY, HIS, 'you')]);
+    await records.sent({ tabId: 7, appId: 'app1' });
+    assert.equal((await now()).later, undefined);
+    for (const n of [3, 4, 5, 6]) {
+      await later(n, [uni, essay(WHY, `${HIS} Version ${n}.`, 'you')]);
+      await records.sent({ tabId: 7, appId: 'app1' });
+    }
+    const end = await now();
+    assert.equal(answersOf(end)[WHY].value, HIS);
+    if (keepSent) assert.equal(end.sentAt, first.sentAt);
+    assert.deepEqual(
+      end.later.map((l) => l.answers.map((a) => a.value)),
+      [4, 5, 6].map((n) => [`${HIS} Version ${n}.`]),
+      'the last three',
+    );
+  }
+});
+
+test('record: a second go days or weeks later has a copy of its own, and the first one’s isn’t touched', async () => {
+  const number = {
+    url: 'https://boards.greenhouse.io/acme/jobs/4412345',
+    host: 'boards.greenhouse.io',
+    jobId: '4412345',
+    ats: 'greenhouse',
+    atsCompany: 'acme',
+  };
+  // Known by its number, and by its names alone.
+  for (const [days, by] of [5, 20, 40].flatMap((n) => [
+    [n, number],
+    [n, { url: APP.url, host: APP.host }],
+  ])) {
+    const at = Date.now() - days * DAY;
+    const events = [{ ...SENT, at }];
+    const app = { ...APP, ...by, stage: 'applied', date: at, updatedAt: at, events };
+    const { records, leave, profileId } = await rig({ keepSent: true, apps: [app] });
+    await leave([row('University', 'UCL'), essay(WHY, HIS, 'you')], 'send', { at });
+    await records.sent({ tabId: 7, appId: 'app1' });
+    const first = await store.getRecord('app1');
+    assert.equal(first.sentAt, at);
+    const again = await store.addHistory({ ...by, company: 'Acme', role: 'Trader', profileId, filled: 9 });
+    const id = again.id;
+    assert.deepEqual([id === 'app1', (await store.getHistory()).length], [false, 2], `${days} days`);
+    if (by === number) assert.equal(again.again, 'app1');
+    const sheet = { profileId, appId: id, url: APP.url, company: 'Acme', role: 'Trader' };
+    const steps = [step([row('University', 'UCL'), essay(WHY, `${HIS} Reworded.`, 'you')], { at: Date.now() })];
+    await records.left({ tabId: 7, why: 'send', record: { ...sheet, steps } });
+    await store.updateHistory((l) => l.map((a) => (a.id === id ? tracker.advance(a, { ...SENT, at: Date.now() }) : a)));
+    await records.sent({ tabId: 7, appId: id });
+    await store.tidyUp({ force: true });
+    assert.deepEqual(await store.getRecord('app1'), first, `${days} days: the first copy`);
+    const second = await store.getRecord(id);
+    assert.equal(answersOf(second)[WHY].value, `${HIS} Reworded.`);
+    assert.ok(Date.now() - second.sentAt < 60000 && !second.later);
+    const [two, one] = await store.getHistory();
+    assert.deepEqual([tracker.sentAt(one), one.copy.sentAt, two.copy.sentAt], [at, at, second.sentAt]);
+  }
 });
 
 test('record: an application sent before there were copies gets none from its form opened again', async () => {
@@ -620,6 +720,28 @@ test('record: joined applications keep one copy, the one that was sent before on
   ]);
   assert.equal((await store.getRecord('old')).answers.length, 1);
   assert.ok((await store.getRecord('old')).sentAt);
+  // Both were sent: the first one's copy, and beside it what the second said otherwise.
+  const said = (id, at, value) =>
+    copyOf(id, { at, sentAt: at, answers: [{ question: WHY, value, by: 'you', step: 0 }] });
+  const page = (id, at) => ({
+    events: [{ ...SENT, at, messageId: `page:${id}` }],
+    stage: 'applied',
+    reached: 'applied',
+  });
+  const [b, a] = two();
+  await tidied(
+    [
+      { ...b, ...page('new', now) },
+      { ...a, ...page('old', now - DAY) },
+    ],
+    [said('new', now, 'Ten weeks'), said('old', now - DAY, 'A summer')],
+  );
+  const both = await store.getRecord('old');
+  assert.deepEqual(
+    [both.sentAt, both.answers[0].value, both.later.map((l) => [l.at, l.answers[0].value])],
+    [now - DAY, 'A summer', [[now, 'Ten weeks']]],
+  );
+  assert.deepEqual(keys('record:'), ['record:old']);
 });
 
 test('record: a copy whose application was removed goes with the daily tidy, not before, so Undo still finds it', async () => {
@@ -728,6 +850,17 @@ test('record: a backup has the copies with the log, and not without it; a damage
   await store.tidyUp({ force: true });
   assert.ok((await store.getHistory()).find((a) => a.id === 'a').copy);
 
-  for (const records of [[], 'x', { a: null }, { a: { id: 'a' } }, { a: copyOf('a', { answers: [{ question: 1 }] }) }])
+  const later = [{ at: 1, answers: [{ question: WHY, value: 'x' }] }];
+  await store.importData({ ...backup, records: { a: copyOf('a', { later }) } });
+  assert.deepEqual((await store.getRecord('a')).later, later);
+  const damaged = ['x', [null], [{ answers: 'x' }], [{ answers: [{ question: 1 }] }]];
+  for (const records of [
+    [],
+    'x',
+    { a: null },
+    { a: { id: 'a' } },
+    { a: copyOf('a', { answers: [{ question: 1 }] }) },
+    ...damaged.map((l) => ({ a: copyOf('a', { later: l }) })),
+  ])
     await assert.rejects(store.importData({ ...backup, records }), /copies of applications\. Nothing was restored/);
 });

@@ -14,7 +14,8 @@
 
   /** Does a page say it follows an application already made, and is about no job of its own (no posting, no job id)? */
   function isFollowUp(context) {
-    if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId)) return false;
+    if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId))
+      return false;
     return /\/application_form\//.test(context.url || '') || FOLLOWS.test(context.title || '');
   }
 

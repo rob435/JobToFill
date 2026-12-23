@@ -401,6 +401,9 @@ td.more {
   white-space: nowrap;
   text-align: right;
 }
+td.more [data-key^='not-sent:'] {
+  margin-left: 6px;
+}
 .need {
   font-weight: 600;
 }

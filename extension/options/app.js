@@ -94,8 +94,11 @@ async function followGroup(settings) {
   );
 }
 
-/** Settings › Application log › "Tidy away applications I never sent after": how long an attempt stays in the list. */
-function tidyGroup(settings, old) {
+/**
+ * Settings › Application log › "Tidy away applications I never sent after": how long an attempt stays in the list, and
+ * what is remembered of those deleted (`past`), which can be forgotten.
+ */
+function tidyGroup(settings, old, past, refresh) {
   const words = { 7: '1 week', 14: '2 weeks', 30: '1 month', 0: 'Never' };
   const pick = el(
     'select',
@@ -106,9 +109,16 @@ function tidyGroup(settings, old) {
     housekeeping.TIDY_DAYS.map((n) => el('option', { value: String(n), textContent: words[n] })),
   );
   pick.value = String(housekeeping.tidyDays(settings));
+  const forget = async () => {
+    const what = past === 1 ? 'the deleted application' : `all ${past} deleted applications`;
+    const job = past === 1 ? 'that job' : 'one of those jobs';
+    if (!confirm(`Forget ${what}? If you open ${job} again, JobToFill won’t know you had filled it in.`)) return;
+    await store.forgetPast();
+    refresh();
+  };
   return group(
     'Old attempts',
-    `An application you filled and never sent moves out of your list into “Old attempts” on the Applications page, where you can restore it for ${housekeeping.OLD_DAYS} days before it is deleted. One that was sent, had an email about it, or has a note or a stage you set always stays.`,
+    `An application you filled and never sent moves out of your list into “Old attempts” on the Applications page, where you can restore it for ${housekeeping.OLD_DAYS} days before it is deleted. One that was sent, had an email about it, or has a note or a stage you set always stays, and so does one you pressed Submit on. Of a deleted one JobToFill keeps only the employer, the role, its address and the dates, to know the job by if you open it again.`,
     grid(
       el(
         'label',
@@ -119,6 +129,17 @@ function tidyGroup(settings, old) {
     ),
     old
       ? el('p', { className: 'muted', textContent: `${plural(old, 'old attempt')} on the Applications page now.` })
+      : null,
+    past
+      ? el(
+          'div',
+          { className: 'row spaced' },
+          el('span', {
+            className: 'muted',
+            textContent: `${plural(past, 'deleted application')} ${past === 1 ? 'is' : 'are'} remembered.`,
+          }),
+          el('button', { type: 'button', textContent: past === 1 ? 'Forget it' : 'Forget them', onclick: forget }),
+        )
       : null,
   );
 }
@@ -187,6 +208,7 @@ function copiesGroup(settings, copies, refresh) {
 export async function renderHistory({ refresh }) {
   const all = await store.getHistory();
   const copies = (await store.recordIds()).length;
+  const past = (await store.getPast()).length;
   const history = all.filter((h) => !h.old);
   const settings = await store.getSettings();
   const rows = history.map((h) => {
@@ -210,8 +232,9 @@ export async function renderHistory({ refresh }) {
     );
   });
   const clear = async () => {
-    const also = copies ? ', and the copies kept with it' : '';
-    if (!confirm(`Clear the application log, old attempts included${also}?`)) return;
+    const also = [copies && 'the copies kept with it', past && 'what is remembered of deleted applications'];
+    const words = also.filter(Boolean).join(' and ');
+    if (!confirm(`Clear the application log, old attempts included${words && `, and ${words}`}?`)) return;
     await store.clearHistory();
     refresh();
   };
@@ -222,7 +245,7 @@ export async function renderHistory({ refresh }) {
     ),
     await followGroup(settings),
     copiesGroup(settings, copies, refresh),
-    tidyGroup(settings, all.length - history.length),
+    tidyGroup(settings, all.length - history.length, past, refresh),
     group(
       plural(history.length, 'application'),
       null,
@@ -242,7 +265,7 @@ export async function renderHistory({ refresh }) {
           type: 'button',
           className: 'danger',
           textContent: 'Clear log',
-          disabled: !all.length,
+          disabled: !all.length && !past,
           onclick: clear,
         }),
       ),

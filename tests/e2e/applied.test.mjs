@@ -35,6 +35,15 @@ async function settled(want, timeout = 8000) {
   return got;
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Which of the log's entries say that you pressed what sends them, once they say this or as they are after the wait. */
+async function pressedOnes(want, timeout = 4000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const got = (await history()).map((a) => !!a.pressed);
+    if (JSON.stringify(got) === JSON.stringify(want) || Date.now() > deadline) return got;
+    await wait(100);
+  }
+}
 
 /** Fill the page of a tab and wait for its entry in the log. */
 async function filled(page, n = 1) {
@@ -68,6 +77,7 @@ test('sent: turned down by the form, and later words on other pages, never count
   await filled(page);
   await page.click('button[type="submit"]');
   await wait(1500);
+  assert.equal((await history())[0].pressed, undefined, 'the form said no: there is nothing to ask');
   for (const near of ['near-posting', 'near-privacy', 'near-list', 'near-form']) {
     await page.goto(h.url(`sent/${near}.html`));
     await wait(700);
@@ -130,7 +140,156 @@ test('sent: the next page asks for a code, shows a last look or failed: it stays
     await page.waitForFunction(() => /not-yet/.test(location.pathname));
     await wait(1800);
     assert.deepEqual((await stages())[0], [`Role ${say}`, 'filled']);
+    assert.equal((await history())[0].pressed, undefined, `${say}: that press sent nothing`);
   }
+  await page.close();
+});
+
+test('pressed: a tab closed at once, or thanks in words no rule knows: the press itself is on the entry', async () => {
+  const page = await h.open('sent/apply.html?then=swap');
+  await filled(page);
+  await page.click('button[type="submit"]');
+  await page.close();
+  assert.deepEqual(await pressedOnes([true]), [true]);
+  const [a] = await history();
+  assert.deepEqual([a.stage, a.pressed.host], ['filled', 'localhost']);
+  assert.ok(Math.abs(a.pressed.at - Date.now()) < 60000);
+
+  const other = await h.open('sent/apply.html?role=Data+Scientist&job=20202');
+  await filled(other, 2);
+  await other.evaluate(() => {
+    document.getElementById('application').addEventListener(
+      'submit',
+      (e) => {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        document.getElementById('main').innerHTML = '<h1>All done, Ada!</h1><p>We’ve got everything we need.</p>';
+      },
+      true,
+    );
+  });
+  await other.click('button[type="submit"]');
+  await wait(1500);
+  assert.deepEqual(await pressedOnes([true, true]), [true, true]);
+  assert.deepEqual(
+    (await history()).map((x) => x.stage),
+    ['filled', 'filled'],
+  );
+  await other.close();
+});
+
+test('pressed: what the browser holds back, or the page turns down, is no press; filled again, it starts over', async () => {
+  const page = await h.open('sent/apply.html?then=nothing');
+  await filled(page);
+  await page.evaluate(() => {
+    const box = document.querySelector('[name="linkedin"]');
+    box.value = '';
+    box.required = true;
+  });
+  await page.click('button[type="submit"]');
+  await wait(1000);
+  assert.deepEqual(await pressedOnes([false]), [false], 'a required box is empty');
+  // Nor is a newsletter's under the form, or a sign-in's.
+  await page.evaluate(() => {
+    document
+      .getElementById('main')
+      .insertAdjacentHTML(
+        'beforeend',
+        '<form id="news"><label>Name <input name="who"></label><label>Email <input type="email"></label><button type="button" id="sign">Submit</button></form>',
+      );
+  });
+  await page.click('#sign');
+  await wait(600);
+  assert.deepEqual(await pressedOnes([false]), [false], 'a newsletter');
+  await page.evaluate(() => (document.querySelector('[name="linkedin"]').value = 'https://www.linkedin.com/in/ada'));
+  await page.click('button[type="submit"]');
+  await wait(1500);
+  assert.deepEqual(await pressedOnes([false]), [false], 'the form says that there is a problem');
+  // Pressed again with that still on the page, and nothing put right.
+  await page.click('button[type="submit"]');
+  assert.deepEqual(await pressedOnes([true]), [true]);
+  assert.deepEqual(await pressedOnes([false], 8000), [false], 'as wrong as before it, five seconds on');
+  await page.goto(h.url('sent/apply.html?then=swap'));
+  await filled(page);
+  await page.click('button[type="submit"]');
+  await settled([['Graduate Software Engineer', 'applied']]);
+  const [a, ...rest] = await history();
+  assert.deepEqual([rest.length, a.stage, a.pressed], [0, 'applied', undefined]);
+  await page.close();
+});
+
+test('pressed: filled today, and sent tomorrow from another tab on its last step', chromium, async () => {
+  const site = 'https://acme.wd3.myworkdayjobs.com/en-US/Careers';
+  const form = `${site}/job/London/Summer-Analyst_R205154/apply/applyManually`;
+  const done = `${site}/jobTasks/completed/application`;
+  const steps = fixture('workday-steps.html');
+  // Its own confirmation the first time, and then a last page that says nothing known.
+  const ends = (to) => steps.replace('state.submitted = true;', `state.submitted = true; location.href = '${to}';`);
+  let body = ends(done);
+  await h.context.route('https://acme.wd3.myworkdayjobs.com/**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body:
+        route.request().url() === done
+          ? '<h2>Thanks!</h2>'
+          : /\/end$/.test(route.request().url())
+            ? '<h1>Bye</h1>'
+            : body,
+    }),
+  );
+  const day = async () => {
+    const page = await h.context.newPage();
+    await page.goto(form);
+    await filled(page);
+    await page.close();
+  };
+  await day();
+  const again = await h.context.newPage();
+  await again.goto(`${form}?start=4`);
+  // Nothing is said of it: it is watched, as the tab that filled it was.
+  await until(h.bg, async () =>
+    Object.keys(await globalThis.JTF.api.storage.session.get(null)).some((k) => /^sent:/.test(k)),
+  );
+  await wait(300);
+  assert.equal(await again.locator('[data-jtf-ui]').count(), 0);
+  await again.click('#filter');
+  await until(h.bg, async () => (await globalThis.JTF.store.getHistory())[0].stage === 'applied');
+  assert.equal((await history()).length, 1);
+  await again.close();
+
+  await h.bg(() => globalThis.JTF.store.clearHistory());
+  body = ends(`${site}/end`);
+  await day();
+  const third = await h.context.newPage();
+  await third.goto(`${form}?start=4`);
+  await h.fill(third); // Fill has nothing to do on Review, and is no fill of its own
+  await third.click('#filter');
+  assert.deepEqual(await pressedOnes([true]), [true]);
+  assert.equal((await stages())[0][1], 'filled');
+  await third.close();
+  await h.context.unroute('https://acme.wd3.myworkdayjobs.com/**');
+});
+
+test('sent: said in a tab the press opened', chromium, async () => {
+  const page = await h.open('sent/apply.html?then=nothing');
+  await filled(page);
+  await page.evaluate(() => {
+    document.getElementById('application').addEventListener(
+      'submit',
+      (e) => {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        window.open('workable.html', '_blank');
+      },
+      true,
+    );
+  });
+  const opened = h.context.waitForEvent('page');
+  await page.click('button[type="submit"]');
+  const other = await opened;
+  const end = [['Graduate Software Engineer', 'applied']];
+  assert.deepEqual(await settled(end), end);
+  await other.close();
   await page.close();
 });
 
@@ -310,6 +469,49 @@ test('housekeeping: an attempt never sent is put away on its day and kept there 
   assert.equal((await run(74)).removed, 0);
   assert.equal((await run(76)).removed, 1);
   assert.deepEqual(await history(), []);
+  // A line of it stays, to know the job by; deleted by hand, nothing does.
+  const past = () => h.bg(() => globalThis.JTF.store.getPast());
+  const [line, ...more] = await past();
+  assert.deepEqual([more.length, line.id, line.role, line.gone], [0, a.id, 'Graduate Software Engineer', true]);
+  await h.bg(
+    async ([entry, gone]) => {
+      await globalThis.JTF.api.storage.local.set({ history: [entry], past: [gone] });
+      await globalThis.JTFBackground.handlers['jtf:tracker-edit']({ action: 'delete-old', ids: [entry.id] });
+    },
+    [a, line],
+  );
+  assert.deepEqual([await history(), await past()], [[], []]);
   // And the alarm that runs it is set.
   assert.equal(await h.bg(async () => (await globalThis.JTF.api.alarms.get('jtf-tidy')).periodInMinutes), 1440);
 });
+
+test(
+  'housekeeping: what is remembered of deleted applications is said in Settings, and forgotten there',
+  chromium,
+  async () => {
+    const line = { id: 'a', url: 'https://acme.example.com/apply', company: 'Acme', role: 'Trader', gone: true };
+    await h.bg((past) => globalThis.JTF.api.storage.local.set({ past }), [line]);
+    const { page } = await h.extPage('options/options.html#history');
+    const said = [];
+    page.on('dialog', (d) => {
+      said.push(d.message());
+      return d.accept();
+    });
+    await page.waitForSelector('text=1 deleted application is remembered.');
+    await page.click('text=Forget it');
+    await page.waitForFunction(() => !/remembered\./.test(document.body.textContent));
+    assert.deepEqual(await h.bg(() => globalThis.JTF.store.getPast()), []);
+    // Clear log takes them too, with nothing else in it.
+    await h.bg((past) => globalThis.JTF.api.storage.local.set({ past }), [line, { ...line, id: 'b' }]);
+    await page.reload();
+    await page.waitForSelector('text=2 deleted applications are remembered.');
+    await page.click('text=Clear log');
+    await page.waitForFunction(() => !/remembered\./.test(document.body.textContent));
+    assert.deepEqual(await h.bg(() => globalThis.JTF.store.getPast()), []);
+    assert.deepEqual(said, [
+      'Forget the deleted application? If you open that job again, JobToFill won’t know you had filled it in.',
+      'Clear the application log, old attempts included, and what is remembered of deleted applications?',
+    ]);
+    await page.close();
+  },
+);

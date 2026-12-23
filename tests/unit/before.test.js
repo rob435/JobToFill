@@ -8,7 +8,7 @@ const { load } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
-for (const f of ['jobpage', 'tracker', 'before']) require(path.join(LIB, `${f}.js`));
+for (const f of ['jobpage', 'tracker', 'again', 'before']) require(path.join(LIB, `${f}.js`));
 const { before, tracker } = JTF;
 
 const DAY = 86400e3;

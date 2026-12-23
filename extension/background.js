@@ -921,6 +921,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     top.url
   )
     logApplication(tabId, top, summary.filled, profile.name, profile.id, stepHosts(payload, frames)).catch(() => {});
+  // A last step with no boxes ("Review and submit"), reached another day in another tab: watched for what sends it.
+  else if (!opts.only) appliedTabs.resume(tab).catch(() => {});
   // What the rules left empty goes to the AI, in the background: the fill doesn't wait for it.
   // Gated by formKind: allowed on 'job' when aiAnswers is on, on 'questionnaire'/'general' only when aiQuestionnaires
   // (or aiAnyForm for open questions) is explicitly opted in, and never on 'checkout' or 'account'.
@@ -2221,7 +2223,14 @@ const { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob } = glo
   cantRun: CANT_RUN,
 });
 // Which tab holds which application of the log, until its page says it was sent (lib/applied.js).
-const appliedTabs = globalThis.JTF.appliedTabs.create({ api, store, execute, area: () => sessionArea(), siteOf });
+const appliedTabs = globalThis.JTF.appliedTabs.create({
+  api,
+  store,
+  execute,
+  area: () => sessionArea(),
+  siteOf,
+  readOpeners,
+});
 
 // The form as it stands, for the panel and what is built on it (lib/sheets.js, read by content/sheet.js).
 // What is asked before an application is begun (lib/before.js): every way of starting one goes through before.ask().
@@ -5988,9 +5997,9 @@ async function editDates(msg) {
 
 /**
  * The tracker page's changes, made here so they never cross a look at the inbox writing the log: a stage set by hand
- * (or cleared), notes, an application removed; applications you say you sent (`ids`), old attempts restored or
- * deleted, and any of these taken back (`undo`: what the change gave back, { was, now }: tracker.takeBack); an unsorted
- * email put on an application, added as a new one, or set aside.
+ * (or cleared), notes, an application removed; applications you say you sent (`ids`), or that what you pressed didn't
+ * go through ('not-sent'), old attempts restored or deleted, and any of these taken back (`undo`: what the change gave
+ * back, { was, now }: tracker.takeBack); an unsorted email put on an application, added as a new one, or set aside.
  */
 async function editApplications(msg) {
   if (/^date-/.test(msg.action)) return editDates(msg);
@@ -6001,16 +6010,18 @@ async function editApplications(msg) {
     return { ok: true };
   }
   // Your word that it went, as the page's would be: news in emails from before you said so still counts.
+  // (On the day you pressed what sends it, where that is known.)
   const sentByYou = (a) =>
     tracker.advance(a.manual && a.manual.stage === 'filled' ? { ...a, manual: null } : a, {
       kind: 'sent',
-      at: a.updatedAt || a.date || now,
+      at: (a.pressed && a.pressed.at) || a.updatedAt || a.date || now,
       subject: 'You said you sent it',
       from: 'you',
       messageId: `you:${a.id}`,
     });
   const CHANGES = {
     sent: sentByYou,
+    'not-sent': (a) => (a.pressed ? { ...a, pressed: undefined } : a),
     restore: (a) => tracker.restore(a, now),
     'delete-old': (a) => (a.old ? null : a),
     remove: () => null,
@@ -6032,6 +6043,7 @@ async function editApplications(msg) {
       });
     });
     if (msg.action === 'sent') for (const id of ids) await records.sent({ appId: id });
+    if (msg.action === 'remove' || msg.action === 'delete-old') await store.forgetPast(undo.was);
     return { ok: true, undo };
   }
   if (msg.action === 'assign' || msg.action === 'dismiss') {
@@ -6351,9 +6363,10 @@ const HANDLERS = {
   'jtf:otp-claim': otpClaim,
   'jtf:otp-filled': otpFilled,
   'jtf:flow-ready': flowReady,
-  // The page of an application in the log: the person pressed what sends it, the page says it went, a frame of it
-  // loaded again (lib/applied-tabs.js).
+  // The page of an application in the log: the person pressed what sends it, the page turned that down or says it went, a
+  // frame of it loaded again (lib/applied-tabs.js).
   'jtf:sent-press': (msg, sender) => appliedTabs.pressed(msg, sender),
+  'jtf:sent-refused': (msg, sender) => appliedTabs.refused(msg, sender),
   'jtf:sent-seen': async (msg, sender) => {
     const r = await appliedTabs.seen(msg, sender);
     if (r.ok) await records.sent({ tabId: sender.tab.id, appId: r.id }).catch(() => {});
@@ -6399,7 +6412,7 @@ const ACTION_TYPES = {
 // prettier-ignore
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
-  'jtf:sent-press', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
+  'jtf:sent-press', 'jtf:sent-refused', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
   'jtf:emptied', 'jtf:answer-edited', 'jtf:card-action', 'jtf:sheet-left',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));

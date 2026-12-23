@@ -31,7 +31,8 @@
  *
  * An application is a log entry (store.addHistory): { id, date (first filled), url, host, title, filled, profile,
  * company, role, location, jobUrl, ats, jobId, events: [{ at, kind, detail, subject, from, quote, messageId }],
- * manual: { stage, at } (set by hand), stage, reached, stageAt, notes, closes (the day the posting or Trackr says its
+ * manual: { stage, at } (set by hand), stage, reached, stageAt, pressed: { at, host } (you pressed what sends it, and
+ * nothing has said since that it went or didn't: applied-tabs.js), notes, closes (the day the posting or Trackr says its
  * form closes), dates: [{ id (the email's messageId, or "you:…"), kind: 'test'|'interview'|'offer'|'close', detail, at,
  * ends, allDay, approx, by: 'you'|'email', quote, link, from, set (when it was said), done, ask (the dates it could be),
  * words (how the email put it), mail (its link is in the email), uid (what its calendar file is known by) }], old: { at } (put with the old attempts: filled,
@@ -612,6 +613,7 @@
     const open = closes.filter((day) => day >= dayKey(b.date || 0));
     if (closes.length) out.closes = (open.length ? open : closes).sort()[0];
     for (const k of ['passed', 'unlike']) if (a[k] || b[k]) out[k] = [...new Set([...(a[k] || []), ...(b[k] || [])])];
+    if ([...events.values()].some((e) => e.kind === 'sent')) delete out.pressed; // one of them is said to have gone
     if (a.kept || b.kept) out.kept = Math.max(a.kept || 0, b.kept || 0);
     if (!a.added || !b.added) delete out.added;
     if (a.old && b.old && !real(out)) out.old = { at: Math.max(a.old.at || 0, b.old.at || 0) };
@@ -671,13 +673,14 @@
   /* ----------------------------------------------- was it real, was it sent */
 
   /**
-   * Any sign that an entry is an application, not an attempt: the page or an email said it was sent, a stage, a note or
-   * a date set by hand, news of any kind, put in from an email, or taken back out of the old attempts.
+   * Any sign that an entry is an application, not an attempt: the page or an email said it was sent, you pressed what sends
+   * it, a stage, a note or a date set by hand, news of any kind, put in from an email, or taken back out of the old attempts.
    */
   function real(a) {
     return !!(
       a &&
       (a.manual ||
+        a.pressed ||
         str(a.notes) ||
         a.kept ||
         a.added ||
@@ -693,8 +696,9 @@
     ((a.filled || 0) <= 2 || /^(?:localhost|127\.0\.0\.1|\[::1\])$|\.(?:test|localhost|invalid)$/.test(a.host || ''));
 
   /**
-   * When an application was sent: the page's own word for it, else (an email or you say it was) its last fill before
-   * the first of them, which a fill since leaves in `sentOn` (mergeApps). 0 when nothing says so.
+   * When an application was sent: the page's own word for it, else (an email or you say it was) when you pressed what
+   * sends it, or its last fill before the first of them, which a fill since leaves in `sentOn` (mergeApps). 0 when
+   * nothing says so.
    */
   function sentAt(app) {
     const a = settle({ ...app });
@@ -703,6 +707,7 @@
     const said = events.filter((e) => e.kind === 'sent').map((e) => e.at);
     if (said.length) return Math.min(...said);
     const first = Math.min(...events.map((e) => e.at), (a.manual && a.manual.at) || Infinity);
+    if (a.pressed && a.pressed.at <= first) return a.pressed.at;
     return [a.updatedAt, a.sentOn].find((at) => at && at <= first) || a.date || 0;
   }
 
@@ -1487,6 +1492,7 @@
     a.events.sort((x, y) => y.at - x.at);
     a.events = a.events.slice(0, MAX_EVENTS);
     delete a.old; // it was sent after all
+    if (event.kind === 'sent') delete a.pressed; // answered: said to have gone
     return settle(takeDate(a, event));
   }
 
@@ -1498,6 +1504,7 @@
       const before = settle({ ...app });
       a.manual = { stage, at: now, ...(OUTCOMES.includes(stage) ? { reached: before.reached } : {}) };
       delete a.old;
+      if (stage === 'filled') delete a.pressed; // you say that it didn't go
     }
     return settle(a);
   }
@@ -1520,7 +1527,8 @@
         : a.reached === 'test'
           ? 'Rejected after a test'
           : 'Rejected at the CV screen';
-    return a.stage && a.stage !== 'filled' ? LABELS[a.stage] || '' : 'Not sent yet';
+    if (a.stage && a.stage !== 'filled') return LABELS[a.stage] || '';
+    return a.pressed ? 'Not confirmed' : 'Not sent yet';
   }
 
   const NEWS_DAYS = 14; // an invitation this old was answered, or is past answering
@@ -1529,15 +1537,19 @@
    * What an application needs from you now: { need, group, due }. `need`: 'offer', 'interview' or 'test' (one with a
    * date, or that came in the last fortnight), 'ask' (an email's dates to choose from), 'lapsed' (a test whose day has
    * gone, for a week), 'send' (never sent; `days` to its deadline where there is one), 'late' (its deadline passed first),
-   * 'chase' (no reply for SILENT_DAYS), or '' (nothing). `group` and `due` put a list in that order: what has a day to
-   * it, what was never sent, what to chase, what is waiting, what is over; `due` is in days from now, by the clock.
-   * With dates of its own: `date` the one it is about, `at` its moment, `also` the others still to come, and `event` the
-   * email of one that has none.
+   * 'pressed' (you pressed what sends it, and nothing says that it went), 'chase' (no reply for SILENT_DAYS), or ''
+   * (nothing). `group` and `due` put a list in that order: what has a day to it, what was never sent, what to chase, what
+   * is waiting, what is over; `due` is in days from now, by the clock. With dates of its own: `date` the one it is about,
+   * `at` its moment, `also` the others still to come, and `event` the email of one that has none.
    */
   function next(app, { now = Date.now(), closes = '' } = {}) {
     const a = settle({ ...app });
     if (a.old || OUTCOMES.includes(a.stage)) return { need: '', group: 4, due: 0 };
-    if (a.stage === 'filled') return toSend(a, now, closes);
+    if (a.stage === 'filled') {
+      const s = toSend(a, now, closes);
+      if (!a.pressed) return s;
+      return { need: 'pressed', group: s.group, due: s.group ? 0 : s.due, ...(s.days >= 0 ? { days: s.days } : {}) };
+    }
     const live = liveDates(a, now);
     const all = [...live, ...undated(a, now)].sort((x, y) => x.group - y.group || x.due - y.due);
     if (all.length) {
@@ -1775,6 +1787,7 @@
     lastNews,
     namings,
     namedIn,
+    jobKeys,
   };
   JTF.tracker = tracker;
   if (typeof module === 'object' && module.exports) module.exports = tracker;
