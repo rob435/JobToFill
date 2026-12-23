@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { load, installChrome } = require('./helpers');
 globalThis.DOMParser = require('linkedom').DOMParser;
 const JTF = load();
-for (const f of ['tracker', 'jobpage', 'discover', 'discover-sources', 'jobs', 'applied', 'applied-tabs'])
+for (const f of ['tracker', 'again', 'jobpage', 'discover', 'discover-sources', 'jobs', 'applied', 'applied-tabs'])
   require(`../../extension/lib/${f}.js`);
 const { store, tracker: T, housekeeping: H } = JTF;
 
@@ -804,6 +804,18 @@ test('log: after the press, the employer’s own site may say it; no other site 
   assert.equal(await tab.open(7, thanks), true);
   assert.equal((await tab.says()).ok, true);
   assert.equal((await only()).stage, 'applied');
+});
+
+test('log: what was said of one job in a tab is never written on another’s entry', async () => {
+  installChrome();
+  // One address for every scheme of theirs, so the tab can't tell them apart: what they are called does.
+  const at = (role) => fill({ url: 'https://apply.acme.com/', host: 'apply.acme.com', company: 'Acme', role });
+  const winter = await store.addHistory(at('Winter Vacation Scheme'));
+  const second = await store.addHistory(at('Training Contract'), { anew: winter.id });
+  assert.equal(second.again, undefined, 'no second go at the first');
+  const third = await store.addHistory(at('Graduate Data Analyst'), { carry: winter.id });
+  assert.notEqual(third.id, winter.id, 'nor more of it');
+  assert.deepEqual(await log((a) => a.role), ['Graduate Data Analyst', 'Training Contract', 'Winter Vacation Scheme']);
 });
 
 test('log: told it was pressed, going at it again is an entry of its own, in the same tab too', async () => {

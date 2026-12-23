@@ -36,9 +36,9 @@
    * a posting is this job ({ same, confidence, reason, usage }), or null when there is none to ask.
    */
   // What a form about an application already made calls itself ("Addepar Internship Questionnaire", "Further
-  // questions", "Your interview").
+  // questions", "Your interview"; "Graduate Quantity Surveyor" is a job).
   const FOLLOWS =
-    /questionnaire|survey|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
+    /questionnaire|\bsurvey\b|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
 
   /** Does a page say it follows an application already made, and is about no job of its own (no posting, no job id)? */
   function isFollowUp(context) {

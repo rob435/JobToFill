@@ -613,6 +613,7 @@
     const open = closes.filter((day) => day >= dayKey(b.date || 0));
     if (closes.length) out.closes = (open.length ? open : closes).sort()[0];
     for (const k of ['passed', 'unlike']) if (a[k] || b[k]) out[k] = [...new Set([...(a[k] || []), ...(b[k] || [])])];
+    if (a.asked || b.asked) out.asked = Math.max(a.asked || 0, b.asked || 0);
     if ([...events.values()].some((e) => e.kind === 'sent')) delete out.pressed; // one of them is said to have gone
     if (a.kept || b.kept) out.kept = Math.max(a.kept || 0, b.kept || 0);
     if (!a.added || !b.added) delete out.added;

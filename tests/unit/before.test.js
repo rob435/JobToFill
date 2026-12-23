@@ -8,7 +8,7 @@ const { load, installChrome } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
-for (const f of ['jobpage', 'tracker', 'again', 'signin', 'advert', 'tab-jobs', 'employer', 'before'])
+for (const f of ['jobpage', 'tracker', 'again', 'signin', 'advert', 'tab-jobs', 'employer', 'desk', 'before'])
   require(path.join(LIB, `${f}.js`));
 const { before, tracker } = JTF;
 
@@ -323,7 +323,12 @@ test('before: “Did you send it?”, answered while it was being filled, is ask
   const { open, store, g, tabs } = await gate();
   const pass = (days) =>
     store.updateHistory((list) =>
-      list.map((a) => ({ ...a, date: a.date - days * DAY, updatedAt: a.updatedAt - days * DAY })),
+      list.map((a) => ({
+        ...a,
+        date: a.date - days * DAY,
+        updatedAt: a.updatedAt - days * DAY,
+        ...(a.asked ? { asked: a.asked - days * DAY } : {}),
+      })),
     );
   /** What the popup says of the job, opened in a tab of its own. */
   const popup = async (id) => {
@@ -407,4 +412,208 @@ test('before: “Add it to Applications” gives one filled three weeks ago that
     assert.deepEqual([rest.length, a.stage], [0, 'applied']);
     assert.equal(Math.round((Date.now() - tracker.sentAt(a)) / DAY), day);
   }
+});
+
+/* ------------------------------------------------------------- a tab's question */
+
+/**
+ * The gate over a made-up browser with this log. `open(page, says, tab)`: a tab shows a page ({ url, company, role,
+ * location }) that says this of itself; → { ask(way), answer(what), view() }.
+ */
+function over(log) {
+  const mem = {};
+  const tabs = {};
+  const profile = { ...JTF.fields.createProfile('Ada'), id: 'p1' };
+  const none = { addListener() {} };
+  const b = before.create({
+    api: { tabs: { get: async (id) => tabs[id], onUpdated: none, onRemoved: none }, storage: { onChanged: none } },
+    store: {
+      getActive: async () => ({ profile, all: { profiles: { p1: profile } } }),
+      getHistory: async () => log,
+      getPast: async () => [],
+      updateHistory: async (fn) => (log = await fn(log)),
+    },
+    area: () => ({
+      get: async (k) => (k in mem ? { [k]: structuredClone(mem[k]) } : {}),
+      set: async (o) => void Object.assign(mem, structuredClone(o)),
+      remove: async (ks) => [].concat(ks).forEach((k) => delete mem[k]),
+    }),
+    mine: async () => [],
+    here: async (id) => tabs[id].page,
+    pageSays: async (id) => ({ before: null, closed: null, past: '', text: '', ...tabs[id].says }),
+    docsFor: async () => null,
+    showToast: async () => {},
+  });
+  const open = (page, says = {}, id = Object.keys(tabs).length + 1) => {
+    const ats = JTF.jobpage.ats(page.url);
+    const named = { ats: ats.name || '', jobId: ats.jobId || '', atsCompany: ats.company || '', location: 'London' };
+    const follows = JTF.tabJobs.isFollowUp({ url: page.url, title: page.role, ats });
+    tabs[id] = { id, url: page.url, title: '', says, page: { ...named, profileId: 'p1', title: '', follows, ...page } };
+    return {
+      id,
+      ask: async (way = 'fill') => {
+        const r = await b.ask(id, way);
+        return r && (r.ask ? [r.ask.kind, r.ask.text] : [r.line]);
+      },
+      answer: (what) => b.answer(id, `before-${what}`),
+      view: async () => ((await b.view(id)) || {}).kind || '',
+      says: async () => ((await b.view(id)) || {}).text || '',
+      went: () => b.went(id, tabs[id].url),
+    };
+  };
+  return { open, log: () => log };
+}
+/** An application of a log the gate reads: sent `days` ago with a real clock. */
+const was = (company, role, url, { days = 20, ...more } = {}) => {
+  const at = Date.now() - days * DAY;
+  return app(company, 0, {
+    ...{ url, company, role, location: 'London', profileId: 'p1', date: at, updatedAt: at },
+    events: more.sent === false ? [] : [{ kind: 'sent', at }],
+    ...more,
+  });
+};
+
+test('before: a question left on one employer’s page is no other’s in the same tab, nor is its answer', async () => {
+  const { open } = over([was('Acme', 'Graduate Engineer', 'https://apply.acme.com/')]);
+  const page = { url: 'https://apply.acme.com/', company: 'Acme', role: 'Graduate Engineer' };
+  const next = { url: 'https://www.zenith.example/careers/scheme/apply', company: 'Zenith', role: 'Law Scheme 2027' };
+  const tab = open(page);
+  assert.equal((await tab.ask())[0], 'sent');
+  assert.equal(await tab.view(), 'sent', 'kept until it is answered');
+  assert.equal(await open(next, {}, tab.id).view(), '');
+  await open(page, {}, tab.id).answer('anyway');
+  assert.deepEqual((await open(next, {}, tab.id).went()).passed, []);
+});
+
+test('before: a rule for students counts what a student sent there, never a Saturday job', async () => {
+  const intern = {
+    url: 'https://barclays.wd3.myworkdayjobs.com/x/job/London/Technology-Summer-Internship-2027_JR-0000012345/apply',
+    company: 'Barclays',
+    role: 'Technology Summer Internship 2027',
+  };
+  const other = (role) => was('Barclays', role, 'https://barclays.wd3.myworkdayjobs.com/x/job/York/a_JR-0000099999');
+  assert.equal(
+    await over([other('Customer Service Advisor')])
+      .open(intern)
+      .ask(),
+    null,
+  );
+  assert.equal(
+    (
+      await over([other('Risk Spring Insight Programme')])
+        .open(intern)
+        .ask()
+    )[0],
+    'limit',
+  );
+  // …nor of a job that isn't theirs: “Programme Manager”, “Customer Insights Analyst”.
+  for (const role of ['Programme Manager', 'Java Spring Developer', 'Customer Insights Analyst'])
+    assert.equal(
+      await over([other('Risk Summer Internship')])
+        .open({ ...intern, role })
+        .ask(),
+      null,
+      role,
+    );
+});
+
+test('before: “Fill it anyway” is not followed by the employer’s rule about that very application', async () => {
+  const url = 'https://barclays.wd3.myworkdayjobs.com/x/job/London/Technology-Summer-Internship-2027_JR-0000012345';
+  const role = 'Technology Summer Internship 2027';
+  const { open } = over([was('Barclays', role, url)]);
+  const tab = open({ url, company: 'Barclays', role });
+  assert.equal((await tab.ask())[0], 'sent');
+  await tab.answer('anyway');
+  assert.equal(await tab.ask(), null);
+});
+
+test('before: a rule is said once for each application that counts, not again on the form a tab further on', async () => {
+  const text = 'You can only apply to one vacancy per intake year.';
+  const at = (n) => `https://acme.wd3.myworkdayjobs.com/x/job/London/a_R${n}`;
+  const page = { url: at(2222222), company: 'Acme', role: 'Risk Summer Analyst' };
+  const { open } = over([was('Acme', 'Trading Summer Analyst', at(1111111))]);
+  const posting = open(page, { text });
+  assert.equal((await posting.ask('letter'))[0], 'limit');
+  await posting.answer('anyway');
+  assert.equal(await open({ ...page, url: `${page.url}/apply` }, { text }).ask(), null);
+});
+
+test('before: a wait before applying again is for those they turned down', async () => {
+  // Monzo's: said to someone whose first application is still being read, it would be wrong.
+  const text = 'If you’ve recently applied and have been unsuccessful, please wait 6 months before applying again.';
+  const at = (n) => `https://job-boards.greenhouse.io/acme/jobs/${n}`;
+  const page = { url: at(7000002), company: 'Acme', role: 'Backend Engineering Intern' };
+  const first = (more) => over([was('Acme', 'Data Science Intern', at(7000001), more)]).open(page, { text });
+  assert.equal(await first().ask('letter'), null);
+  const no = {
+    events: [
+      { kind: 'sent', at: Date.now() - 20 * DAY },
+      { kind: 'rejected', at: Date.now() - DAY },
+    ],
+  };
+  assert.equal(((await first({ ...no, stage: 'rejected' }).ask('letter')) || [])[0], 'limit');
+});
+
+test('before: “It’s a different role” holds for its next steps, whatever they are headed', async () => {
+  const { open } = over([was('Acme', 'Operations Analyst', 'https://acme.example/one')]);
+  const page = { url: 'https://apply.acme.com/start', company: 'Acme', role: 'Operations Analyst' };
+  const tab = open(page);
+  assert.equal((await tab.ask())[0], 'sent');
+  await tab.answer('other');
+  const step = open({ ...page, url: 'https://apply.acme.com/two', role: 'Operations Analyst (London)' }, {}, tab.id);
+  assert.equal(await step.ask(), null);
+});
+
+test('before: “Did you send it?” is not said again once you carry on', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const { open } = over([was('Acme', 'Operations Analyst', url, { sent: false })]);
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const tab = open(page);
+  assert.equal((await tab.ask())[0], 'filled');
+  await tab.answer('carry');
+  assert.match(await tab.says(), /^You filled this in on \d+ \w+( \d+)?\.$/);
+  assert.equal(await open(page).says(), await tab.says(), 'nor in another tab');
+});
+
+test('before: one address for several jobs: what the page is headed tells them apart', async () => {
+  const asks = async (from, role, to, now) =>
+    ((await over([was('Acme', role, from, { days: 60 })])
+      .open({ url: to, company: 'Acme', role: now })
+      .ask()) || [])[0];
+  const scheme = 'https://www.acme.com/careers/vacation-scheme/'; // (a law firm's winter one, then its spring one)
+  assert.equal(await asks(scheme, 'Winter Vacation Scheme 2026', scheme, 'Spring Vacation Scheme 2027'), undefined);
+  assert.equal(await asks(scheme, 'Spring Vacation Scheme 2027', scheme, 'Spring Vacation Scheme 2027'), 'sent');
+  assert.equal(await asks(scheme, 'Spring Vacation Scheme 2027', scheme, 'Tell us about yourself'), 'sent', 'a step');
+  // A campaign's number, in the address of each of its jobs.
+  const at = (name) => `https://careers.acme.com/campaign/477124/${name}`;
+  assert.equal(await asks(at('civil'), 'Graduate Civil Engineer', at('data'), 'Graduate Data Analyst'), undefined);
+  assert.equal(await asks(at('civil'), 'Graduate Civil Engineer', at('civil'), 'Graduate Civil Engineer'), 'sent');
+  // What a recruiter asks of you next, at the job's own number.
+  const job = 'https://careers.acme.com/jobs/112233';
+  assert.equal(
+    await asks(`${job}/apply`, 'Software Intern', `${job}/questions`, 'Internship Questionnaire'),
+    undefined,
+  );
+});
+
+test('before: a surveyor’s application is no survey about one', async () => {
+  const url = 'https://apply.acme.com/start';
+  const { open } = over([was('Acme', 'Graduate Quantity Surveyor', url)]);
+  assert.equal((await open({ url, company: 'Acme', role: 'Graduate Quantity Surveyor' }).ask())[0], 'sent');
+  assert.equal(await open({ url, company: 'Acme', role: 'Candidate Survey' }).ask(), null);
+});
+
+test('before: an address all of an employer’s jobs share says nothing of which one it is', async () => {
+  // HSBC's portal: only the names match, so it says which job it means…
+  const url = 'https://apply.careers.hsbc.com/';
+  const { open } = over([was('HSBC', 'Global Banking Internship', url)]);
+  const first = open({ url, company: 'HSBC', role: 'Global Banking Internship 2027' });
+  assert.match(
+    (await first.ask())[1],
+    /^You applied for Global Banking Internship at HSBC \(London\) on .* looks like/,
+  );
+  // …and “It’s a different role” is about this one, not about whatever is there next.
+  await first.answer('other');
+  assert.equal(await open({ url, company: 'HSBC', role: 'Global Banking Internship 2027' }).ask(), null);
+  assert.equal((await open({ url, company: 'HSBC', role: 'Global Banking Internship' }).ask())[0], 'sent');
 });

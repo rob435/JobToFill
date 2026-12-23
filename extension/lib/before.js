@@ -194,19 +194,25 @@
     ].filter(Boolean);
   }
 
-  /** Did the person say this page is another role than `app`? */
-  const unlike = (app, here) => (app.unlike || []).some((name) => namesOf(here).includes(name));
+  /**
+   * Did the person say this page is another role than the application found there? By its address or what the job is
+   * called; found by name alone, by that name (HSBC's one address is every job's).
+   */
+  const unlike = ({ app, why }, here) =>
+    namesOf(here)
+      .slice(why === 'name' ? -1 : 0)
+      .some((name) => (app.unlike || []).includes(name));
 
   /** Was this asked about the application a `hit` is, and does the answer still hold? */
   const answered = ({ app, at }, kind, now) =>
-    (app.passed || []).includes(kind) && !(kind === 'filled' && now - at > FORGOT);
+    (app.passed || []).includes(kind) && !(kind === 'filled' && now - Math.max(at, app.asked || 0) > FORGOT);
 
   /**
    * The earlier application there is something to say of: tracker.earlier() without those the person said are another
    * role, and (`asking`) those already asked about.
    */
   function earlier(apps, here, now, { skip = [], asking = false } = {}) {
-    const out = [...skip, ...apps.filter((a) => unlike(a, here)).map((a) => a.id)];
+    const out = [...skip];
     for (;;) {
       const hit = JTF.tracker.earlier(apps, here, now, { skip: out });
       if (!hit) return null;
@@ -214,8 +220,8 @@
       const { pageUrl } = JTF.application;
       // Of one deleted from the log only a line stayed: its number tells it, never its names alone.
       const sure = !hit.app.gone || hit.sure === 'sure';
-      if (sure && !(asking && answered(hit, kind, now)))
-        return { ...hit, samePage: !!here.url && pageUrl(hit.app.url) === pageUrl(here.url) };
+      if (sure && !unlike(hit, here) && !(asking && answered(hit, kind, now)))
+        return { ...hit, samePage: !!here.url && hit.why !== 'name' && pageUrl(hit.app.url) === pageUrl(here.url) };
       out.push(hit.app.id);
     }
   }
@@ -239,7 +245,9 @@
       ((await area()
         .get(key)
         .catch(() => ({}))) || {})[key] || null;
-    const sameJob = (a, b) => !!a && !!b && !application.otherJob(a, b);
+    // (On one host: another employer's "/careers/apply" has no number either, and is another job for all that.)
+    const sameJob = (a, b) =>
+      !!a && !!b && application.jobIdentity(a).host === application.jobIdentity(b).host && !application.otherJob(a, b);
 
     /** What was answered in this tab about the job its page is of: { passed, anew, other, carry }. */
     async function went(tabId, url) {
@@ -289,12 +297,17 @@
       const held = holds.filter((a) => a.at || a.sent);
       // This tab's own application isn't one before it, until it was sent (and what it asks right after is still its).
       const sentAt = (id) => JTF.tracker.sentAt(apps.find((x) => x.id === id) || {});
-      const skip = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
+      const its = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
+      // (Nor one that this was said to be another role than, whatever its next step is headed.)
+      const skip = [...its, gone.other];
       const f = { hit: null };
       let page = byAddress(url, profile.id);
       if (apps.length) {
         f.hit = earlier(apps, page, now, { skip, asking });
-        if (!(f.hit && f.hit.sure === 'sure') && (asking || (names && jobby(url, apps)))) {
+        // (A job's number on a recruiting system says it all. One in an employer's own address may be a campaign's, and a
+        // law firm's "/careers/vacation-scheme" is its winter one's, then its spring one's: what the page is headed tells.)
+        const told = !!f.hit && f.hit.sure === 'sure' && f.hit.why === 'number' && !!page.ats;
+        if (!told && (asking || (names && jobby(url, apps)))) {
           page = (await hereOf(tabId, tab, profile.id).catch(() => null)) || page;
           // A questionnaire about an application already made is a part of it.
           if (page.follows) return null;
@@ -316,7 +329,7 @@
         // (Known by its number alone so far: what the employer says goes by its name, and by where the job is.)
         if (said && !only && page.follows === undefined)
           page = (await hereOf(tabId, tab, profile.id).catch(() => null)) || page;
-        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, skip, now));
+        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, its, now));
         found = pick(f, way, { now, only, passed }) || found;
       }
       return { url, page, apps, held, f, found };
@@ -334,15 +347,29 @@
 
     // The jobs an employer's own rule on applying again is about: its students' and graduates'.
     const EARLY =
-      /\b(?:intern(?:ship)?s?|grad(?:uate)?s?|placements?|insights?|spring|summer|winter|off-?cycle|students?|trainees?|apprentice(?:ship)?s?|early (?:careers?|talent)|programmes?|vacation|industrial|year in industry)\b/i;
+      /\b(?:intern(?:ship)?s?|(?:under)?grad(?:uate)?s?|placements?|insight|spring(?! boot)|summer|winter|off-?cycle|students?|trainees?|training contract|apprentice(?:ship)?s?|early (?:careers?|talent)|programmes?|vacation|year in industry)\b/i;
+    // ("Programme Manager", "Java Spring Developer", "Summer Campaign Lead": somebody else's jobs.)
+    const SURELY = /\b(?:intern(?:ship)?s?|(?:under)?grad(?:uate)?s?|placements?|trainees?|apprentice(?:ship)?s?)\b/i;
+    const LATER = /\b(?:managers?|directors?|leads?|heads?|principal|senior|vice president|vp|java)\b/i;
+    const early = (title) => EARLY.test(title) && (SURELY.test(title) || !LATER.test(title));
 
     /** What the advert and the employer say that the log and the profile answer: { limit, spent, wait, turned, fit }. */
     function employerSays(text, apps, page, profile, skip, now) {
       const { advert, tracker, geo } = JTF;
       const country = page.location || '';
       const { company, role } = tracker.employerOf(page);
-      const there = tracker.atFirm(apps, page, { skip }).filter((a) => a.state !== 'withdrawn');
-      const rule = company && EARLY.test(`${role} ${page.title || ''}`) ? advert.waitFor(company, { country }) : null;
+      const student = early(`${role} ${page.title || ''}`);
+      // (A Saturday job at Barclays is no application to its programmes. One an email made may not say what it was for.)
+      const there = tracker
+        .atFirm(apps, page, { skip })
+        .filter((a) => a.state !== 'withdrawn' && (!student || !a.role || early(a.role)));
+      const rule = company && student ? advert.waitFor(company, { country }) : null;
+      // One of this very job is asked about as such, and so is each once: what you said of it is on it (`spent`).
+      const same = ({ app }) => (tracker.earlier([app], page, now) || { sure: 'maybe' }).sure !== 'maybe';
+      const news = (list) => {
+        const others = list.filter((a) => a.state !== 'sent' || !same(a));
+        return others.length && !(others[0].app.passed || []).includes('spent') ? others : [];
+      };
       // (A rule for the UK counts what was sent there, or nobody knows where.)
       const counts = ({ app }) => {
         const at = rule && rule.country ? geo.countriesIn(app.location || '') : [];
@@ -354,14 +381,16 @@
       const line = advert.limitIn(text, { country });
       if (line && line.scope === 'firm' && (line.max || line.wait)) {
         const w = { when: 'sent', months: line.wait || 12, season: !line.wait };
-        const spent = there.filter(ends(w)).filter((a) => !line.atOnce || a.state === 'sent');
-        return { fit, limit: { n: line.max || 1, quote: line.quote }, spent };
+        // (A wait alone is for one they turned down: Monzo's “…have been unsuccessful, please wait 6 months”.)
+        const only = !line.max ? 'rejected' : line.atOnce ? 'sent' : '';
+        const spent = there.filter(ends(w)).filter((a) => !only || a.state === only);
+        return { fit, limit: { n: line.max || 1, quote: line.quote }, spent: news(spent) };
       }
       const own = rule && { quote: rule.words, company, country: rule.country };
       if (rule && rule.when === 'sent')
-        return { fit, limit: { ...own, n: 1 }, spent: there.filter(counts).filter(ends(rule)) };
+        return { fit, limit: { ...own, n: 1 }, spent: news(there.filter(counts).filter(ends(rule))) };
       const [no] = rule ? there.filter((a) => a.state === 'rejected' && counts(a)).filter(ends(rule)) : [];
-      if (!no) return { fit };
+      if (!no || (no.app.passed || []).includes('spent')) return { fit };
       const ended = endedAt(no.app);
       const until = advert.waitEnds(rule, { state: no.state, at: no.at, ended });
       return { fit, wait: { ...own, until }, turned: { app: no.app, at: ended || no.at } };
@@ -423,18 +452,22 @@
       const known = await look(tabId, 'fill', { asking: false, names });
       if (!known) return null;
       const waiting = await read(askKey(tabId));
-      if (waiting && sameJob(waiting.url, known.url)) return { ...viewOf(waiting), waiting: true };
+      // (Gone on to another page without an answer: that one is looked up for itself.)
+      if (waiting && application.pageUrl(waiting.url) === application.pageUrl(known.url))
+        return { ...viewOf(waiting), waiting: true };
       const { f, found, apps, page, held } = known;
+      let fact = null;
       if (found) {
         const { kind, stop, text } = found;
-        // (Answered already: what is known, without the question.)
-        if (answered(f.hit, kind, Date.now()) || (await went(tabId, known.url)).passed.includes(kind))
-          return { kind, stop: false, text: text.replace(/ Did (?:you send )?it\?$/, '') };
-        if (!stop) return { kind, stop, text };
-        return viewOf(await keep(tabId, 'fill', known, {}));
+        const told = answered(f.hit, kind, Date.now()) || (await went(tabId, known.url)).passed.includes(kind);
+        if (stop && !told) return viewOf(await keep(tabId, 'fill', known, {}));
+        // (Answered already: what is known, without the question, and after what is of more use now.)
+        fact = { kind, stop: false, text: told ? text.replace(/ Did (?:you send )?it\?$/, '') : text };
+        if (!(told && /^(pressed|filled)$/.test(kind))) return fact;
       }
       const written = await docs(tabId, held, apps).catch(() => '');
       if (written) return { kind: 'docs', stop: false, text: written };
+      if (fact) return fact;
       const others = JTF.tracker.atFirm(apps, page, {}).filter((a) => Date.now() - a.at < SEASON);
       if (!others.length || !page.company) return null;
       const { company } = JTF.tracker.employerOf(others[0].app);
@@ -479,7 +512,10 @@
     }
 
     /** Written on an application of the log: it was asked about this. */
-    const pass = (id, kind) => mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), kind])] }));
+    const pass = (id, kind) =>
+      mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), kind])], asked: Date.now() }));
+    /** …and that it counts against another one there, said once: not again on that one's form, a tab further on. */
+    const spend = async (id) => ((await store.getHistory()).some((a) => a.id === id) ? pass(id, 'spent') : null);
 
     /**
      * An answer to a tab's question ('before-anyway', …): { ok, go: true when what was pressed is to be begun after all,
@@ -513,6 +549,7 @@
         return { ok: true, go: true };
       }
       if (q.id && /^(sent|pressed|filled)$/.test(q.kind)) await pass(q.id, q.kind);
+      if (q.id && /^(limit|wait)$/.test(q.kind)) await spend(q.id);
       await note(tabId, q.url, {
         passed: [q.kind],
         ...(q.kind === 'sent' ? { anew: q.id } : /^(pressed|filled)$/.test(q.kind) ? { carry: q.id } : {}),

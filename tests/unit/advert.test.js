@@ -94,6 +94,14 @@ test('more than one, a wait, and the same role or programme only are told apart'
     ['We accept one application per role per year.', [1, 'role', 0]], // Optiver
     ['You are allowed to submit one application per position (i.e. SE Intern and QT Intern).', null],
     ['You may submit one application per role each year.', [1, 'role', 0]], // IMC
+    [
+      'We ask that you submit only one application for your preferred role rather than applying to both.', // Akuna's two
+      [1, 'programme', 0],
+    ],
+    [
+      'Please note, you may only submit one application to the Academy internship program globally, so only apply to the region you are most interested in.', // Point72
+      [1, 'programme', 0],
+    ],
   ];
   for (const [line, want] of cases) assert.deepEqual(limit(line), want, line);
 });
@@ -219,6 +227,10 @@ test('someone who has graduated is told nothing where recent graduates are asked
   const ryan = 'This role is ideal for recent graduates who are curious.\nGraduation within May 2027-May 2028.';
   assert.deepEqual(kinds(ryan, student({ end: '2026-06' })), []);
   assert.deepEqual(kinds(ryan, student({ end: '2029-06' })), ['graduation']);
+  // …nor a master's student where they are let in beside the year asked of the others.
+  const both = 'Class of 2029; graduate and masters students will be considered.';
+  assert.deepEqual(kinds(both, student({ degree: 'MSc', end: '2027-09' })), []);
+  assert.deepEqual(kinds(both, student({ end: '2027-06' })), ['graduation']);
 });
 
 test('a profile that doesn’t say when you graduate is told nothing', () => {
@@ -325,6 +337,8 @@ test('one country’s citizens only', () => {
 test('doctoral students only, when no other degree is named', () => {
   const line = 'You are currently pursuing a PhD in Computer Science or a related field.';
   assert.deepEqual(fit(line, student()), [{ kind: 'phd', quote: line, yours: 'the degree in your profile is a BSc' }]);
+  // IMC's recruiter of them: “PhD Sourcing Specialist”.
+  assert.deepEqual(kinds('Identify gaps in our current PhD engagement approach and develop new ones.', student()), []);
   assert.equal(fit(line, student({ degree: 'MSc' }))[0].yours, 'the degree in your profile is an MSc');
   assert.deepEqual(kinds(line, student({ degree: 'PhD' })), []);
   assert.deepEqual(kinds(line, student({ more: [{ degree: 'PhD', endDate: '2031-06' }] })), []);

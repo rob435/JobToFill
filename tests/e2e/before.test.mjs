@@ -137,6 +137,16 @@ test('before: “Fill it anyway” fills, keeps the first as it was, and never a
   assert.equal((await shortcut(page)).ask, undefined, 'nor in another tab');
   assert.equal((await history()).length, 2);
   await page.close();
+  // …until that one has gone too: a third is a second application again.
+  await h.bg((id) => {
+    const at = Date.now() - 2 * 86400000;
+    const events = [{ kind: 'sent', at, subject: 'x', from: 'acme.com', messageId: 'again' }];
+    const { store } = globalThis.JTF;
+    return store.updateHistory((l) => l.map((a) => (a.id === id ? { ...a, date: at, updatedAt: at, events } : a)));
+  }, again.id);
+  page = await h.open(JOB);
+  assert.match(((await shortcut(page)).ask || {}).text, new RegExp(`^You applied to this on ${dayOf(2)}`));
+  await page.close();
 });
 
 test('before: “It’s a different role” fills, and is remembered for that role alone', async () => {
