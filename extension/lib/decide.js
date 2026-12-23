@@ -665,9 +665,12 @@
     };
     const known = !!type && !!F().DEFS[type] && !CONTACT_ANSWER.test(type);
     const ours = by === 'ai' || (by === 'rules' && !CONTACT_ANSWER.test(type === 'custom' ? '' : type || ''));
+    // Of an application here before (“Operations Analyst, December 2026”, from the log) only the Yes or No.
+    const which = type === 'compliance.previouslyApplied' && !/^(yes|no)$/.test(U.normalize(said));
     const tell =
       needed &&
       !hidesAnswer(type, allow) &&
+      !which &&
       !JTF.sensitive.idLike(value, on.question) &&
       (known || ours || ((!type || type === 'custom') && tellable(on.question)));
     return { ...on, answer: tell ? String(value || '').slice(0, 200) : '', answered: !tell && !!said };

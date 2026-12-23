@@ -479,7 +479,7 @@ test('sent: a Greenhouse board in an employer’s page confirms inside its frame
 
 /** What the background reads of a page's own words about its job, how long that took, and nothing on the page changed. */
 async function said(address) {
-  const page = await h.context.newPage();
+  const page = await h.newPage();
   await page.goto(address);
   await page.waitForFunction(() => /\S/.test(document.body.innerText));
   await wait(200);
@@ -528,13 +528,12 @@ test('what a page says of its job: applied for already, and when; closed; the ad
 test('what a page says: nothing, and no error, where it can’t be read or has gone', async () => {
   const nothing = { before: null, closed: null, past: '', text: '' };
   const says = (id) => h.bg((tab) => globalThis.JTFBackground.pageSays(tab), id);
-  const page = await h.context.newPage();
-  await page.goto(h.extUrl('options/options.html'));
-  assert.deepEqual(await says(await h.tabId(page)), nothing);
-  await page.close();
+  const own = await h.extPage('options/options.html');
+  const its = await own.call(async () => (await globalThis.JTF.api.tabs.getCurrent()).id);
+  assert.deepEqual(await says(its), nothing);
+  await own.close();
   assert.deepEqual(await says(987654321), nothing);
-  const blank = await h.context.newPage();
-  await blank.goto(h.url('sealed-frame.html'));
+  const blank = await h.open('sealed-frame.html');
   assert.equal((await says(await h.tabId(blank))).closed, null);
   await blank.close();
 });

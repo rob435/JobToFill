@@ -1092,3 +1092,63 @@ test('before: the popup says what you have for this job already, and what can’
     for (const l of await globalThis.JTF.store.getLetters()) await globalThis.JTF.store.removeLetter(l.id);
   });
 });
+
+test('before: a page can’t answer for you, and no message meant for JobToFill’s own pages is taken from one', async () => {
+  const url = h.url(JOB);
+  await had({ url });
+  const page = await h.open(JOB);
+  await listen(h, page);
+  await shortcut(page);
+  assert.ok(await asked(page, /You applied to this/));
+  // The page's own script pressing, clicking and posting at what JobToFill shows.
+  await page.evaluate(() => {
+    const ui = document.querySelector('jobtofill-ui');
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+      ui.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, detail: 1 }));
+    for (const key of ['Tab', 'Enter', ' ']) ui.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    for (const id of ['before-anyway', 'before-other'])
+      for (const type of ['jtf:card-action', 'jtf:before-answer']) window.postMessage({ type, id }, '*');
+  });
+  await wait(700);
+  assert.deepEqual([await boxes(page), await files(page)], [0, 0]);
+
+  // Nor would JobToFill's part in a page be heard asking for what only its own pages may, nor one of those as a page.
+  const source = fs.readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
+  const fromPages = source.match(/const CONTENT_ONLY = new Set\(\[([^\]]*)/)[1].match(/jtf:[\w-]+/g);
+  const all = await h.bg(() => Object.keys(globalThis.JTFBackground.handlers));
+  assert.ok(['jtf:signin-noted', 'jtf:sent-refused'].every((type) => fromPages.includes(type)));
+  const own = all.filter((type) => !fromPages.includes(type));
+  assert.ok(['jtf:before', 'jtf:before-ask', 'jtf:before-answer', 'jtf:pressing'].every((type) => own.includes(type)));
+  const id = await h.tabId(page);
+  const heard = await h.bg(
+    async ([tabId, args]) => {
+      const func = async (types, more) => {
+        const { api } = globalThis.JTF;
+        const out = [];
+        for (const type of types) {
+          const r = await api.runtime.sendMessage({ type, ...more }).catch(() => null);
+          if (r != null) out.push(type);
+        }
+        return out;
+      };
+      const [r] = await globalThis.JTF.api.scripting.executeScript({ target: { tabId }, func, args });
+      return r.result;
+    },
+    [id, [[...own, 'jtf:signin-noted'], { tabId: id, id: 'before-anyway', press: 'before-anyway' }]],
+  );
+  assert.deepEqual(heard, ['jtf:signin-noted'], 'only what a page is there to say');
+  const popup = await h.extPage(`popup/popup.html?tab=${id}`);
+  const taken = await popup.call(
+    async (types) => {
+      const { api } = globalThis.JTF;
+      const out = [];
+      for (const type of types) if ((await api.runtime.sendMessage({ type }).catch(() => null)) != null) out.push(type);
+      return out;
+    },
+    [...fromPages, 'jtf:before-answer'],
+  );
+  assert.deepEqual(taken, ['jtf:before-answer']);
+  await popup.close();
+  assert.deepEqual([await boxes(page), await files(page)], [0, 0]);
+  await page.close();
+});

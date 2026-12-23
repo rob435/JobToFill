@@ -65,7 +65,7 @@ beforeEach(async () => {
   for (const key of Object.keys(ai.rules)) delete ai.rules[key];
   for (const page of open) await page.close().catch(() => {});
   open = [];
-  for (const page of studios()) await page.close().catch(() => {});
+  await h.bg((ids) => globalThis.JTF.api.tabs.remove(ids).catch(() => {}), await studios());
   await h.bg(async () => {
     const { store, api } = globalThis.JTF;
     await store.clearHistory();
@@ -167,7 +167,15 @@ const autopilot = async (page) => {
   return runEnds(page);
 };
 /** The studio tabs now open: each writes for one application. */
-const studios = () => h.context.pages().filter((p) => /studio\/studio\.html/.test(p.url()));
+const studios = () =>
+  h.bg(async () => {
+    const { api } = globalThis.JTF;
+    // (Chromium shows no address of the extension's own tabs without the “tabs” permission.)
+    const open = api.runtime.getContexts
+      ? await api.runtime.getContexts({ contextTypes: ['TAB'] })
+      : (await api.tabs.query({})).map((t) => ({ tabId: t.id, documentUrl: t.url }));
+    return open.filter((c) => /studio\/studio\.html/.test(c.documentUrl)).map((c) => c.tabId);
+  });
 /** How many times the AI was asked for anything so far. */
 const asked = () => ai.calls.length;
 const letters = () => h.bg(() => globalThis.JTF.store.getLetters());
@@ -230,7 +238,7 @@ test('a letter and tailored CV written yesterday go in again, with your details,
   assert.equal(await page.$eval('#first', (el) => el.value), 'Ada');
   assert.equal(await page.$eval('#privacy', (el) => el.checked), true, 'as a Quick apply does');
   assert.equal(asked(), before);
-  assert.equal(studios().length, 0);
+  assert.equal((await studios()).length, 0);
   assert.equal((await letters()).length, 1);
   assert.equal((await log()).length, 1);
 

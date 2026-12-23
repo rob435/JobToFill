@@ -121,6 +121,10 @@ test('the AI is told that there was an application here before, never which or w
     const asked = async (query) => {
       const from = ai.calls.length;
       const page = await h.open(`${FORM}?${query}`);
+      // A box about the one before it, which the log fills with the role and the month.
+      await page.$eval('#which', (el) =>
+        el.insertAdjacentHTML('afterend', '<label for="more">Please give further details</label><textarea id="more">'),
+      );
       const r = await h.bg((id) => globalThis.JTFBackground.fillTab(id, { waitAi: true }), await h.tabId(page));
       assert.equal(r.ai.status, 'done', JSON.stringify(r.ai));
       await page.close();
@@ -131,6 +135,7 @@ test('the AI is told that there was an application here before, never which or w
     await log(analyst);
     const told = await asked('ai=1');
     assert.match(told, /Has applied to this employer before: Yes/);
+    assert.match(told, /Please give further details/);
     assert.doesNotMatch(told, /Operations Analyst/);
     await log();
     assert.match(await asked('ai=2'), /Has applied to this employer before: No/);
