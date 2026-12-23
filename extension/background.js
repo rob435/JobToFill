@@ -47,6 +47,7 @@ if (typeof importScripts === 'function') {
     'lib/signin.js',
     'lib/due.js',
     'lib/tab-jobs.js',
+    'lib/employer.js',
     'lib/desk.js',
     'lib/answer-session.js',
     'lib/discover.js',
@@ -345,6 +346,17 @@ function whileThere(tabId, call) {
 
 // The turns that can scroll the page as they go (content/main.js inPlace).
 const MOVES = new Set(['fill', 'applyAnswers', 'pending', 'problems']);
+// The turns that work out the rules' answers again after a fill, by what the fill had (fillPayload).
+const RULED = new Set(['pending', 'problems', 'sheet', 'inspect']);
+
+/** A call's arguments with what the log says of this tab's employer beside the profile (lib/employer.js). */
+async function withEmployer(tabId, args) {
+  const [payload, ...more] = args || [];
+  if (!payload || !payload.profile) return args;
+  const tab = await api.tabs.get(tabId).catch(() => null);
+  const about = await employers.about(tab, payload.profile).catch(() => ({}));
+  return [{ ...about, ...payload }, ...more];
+}
 
 /** Have a page with frames in it keep its place while they are filled: each frame knows only its own scrolling. */
 async function holdPage(tabId) {
@@ -373,6 +385,7 @@ async function letPageGo(tabId) {
 
 /** What each frame's content script answers to a call (callEach), the page around them keeping its place meanwhile. */
 async function callFrames(tabId, method, ...rest) {
+  if (RULED.has(method)) rest[0] = await withEmployer(tabId, rest[0]);
   const held = MOVES.has(method) && (await holdPage(tabId));
   try {
     return await callEach(tabId, method, ...rest);
@@ -557,7 +570,9 @@ async function fillPayload(tabId) {
     ? (letter.analysis && letter.analysis.location) || (letter.posting && letter.posting.location)
     : '';
   const jobLocation = (known && known.location) || written || '';
-  const payload = { profile: filled, settings, docs, ours, usual, jobLocation };
+  // Who it is to, and what was sent there before ("Have you applied to us before?").
+  const about = await employers.about(tab, profile, known).catch(() => ({}));
+  const payload = { profile: filled, settings, docs, ours, usual, jobLocation, ...about };
   return { payload, letter, here, tab, sourceProfile: profile };
 }
 
@@ -2123,7 +2138,8 @@ async function ensurePageMap(tabId, frameIds) {
  * payload already read).
  */
 async function pageMapTab(tabId, opts = {}) {
-  const { profile, settings, docs, jobLocation } = opts.payload || (await fillPayload(tabId)).payload;
+  const { profile, settings, docs, jobLocation, employer, appliedHere, heardFrom } =
+    opts.payload || (await fillPayload(tabId)).payload;
   const values = PAGEMAP_VALUES.has(opts.values) ? opts.values : 'state';
   const files = Object.entries(docs || {})
     .filter(([, d]) => d && d.name)
@@ -2135,6 +2151,7 @@ async function pageMapTab(tabId, opts = {}) {
     settings: { consents: !!(settings && settings.consents) },
     docs: has,
     jobLocation,
+    about: { employer, appliedHere, heardFrom },
     values,
     files: values === 'redacted' ? files : [],
   };
@@ -2333,6 +2350,16 @@ const { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob } = glo
   firmSite,
   cantRun: CANT_RUN,
 });
+// The employer a tab's form is to, and what was sent there before (lib/employer.js).
+const employers = globalThis.JTF.employer.create({
+  store,
+  readTrail,
+  jobOf: knownTabJob,
+  readPage: async (tabId) => {
+    const [page] = await readJobPages(tabId, [0]);
+    return page && !page.error ? page : null;
+  },
+});
 // Which tab holds which application of the log, until its page says it was sent (lib/applied.js).
 const appliedTabs = globalThis.JTF.appliedTabs.create({
   api,
@@ -2391,6 +2418,7 @@ const lastLook = globalThis.JTF.lastlook.create({
   sheets,
   trailOf: readTrail,
   aiRun: (tabId) => HANDLERS['jtf:ai-status']({ tabId }),
+  aboutHere: employers.about,
 });
 
 // One written answer said differently (lib/rework.js).
@@ -2408,6 +2436,7 @@ const reworks = globalThis.JTF.rework.create({
   pickFormKind,
   aiAllowedForKind,
   hostOf: (url) => hostOf(url),
+  aboutHere: employers.toTell,
 });
 
 // A copy of what you sent (lib/record.js).
@@ -2858,6 +2887,7 @@ const { answerRound, validateRun, forgetDeclines, cvTextFor } = globalThis.JTF.a
   humanApplication,
   aiAllowedForKind,
   aiConsent,
+  aboutHere: employers.toTell,
 });
 
 function aiSummaryText(run) {
@@ -4069,6 +4099,7 @@ const LEFT_WHY = {
   applications: 'a statement about your other applications there: yours to make',
   dates: 'which of their dates suit you: yours to choose',
   people: 'whether you know someone there, or your family does: yours to say',
+  before: 'your log has an application of yours there, but not what this asks: yours to say',
   defence: 'whether you would work on defence projects: yours to say',
   commute: 'whether you could travel there each day: yours to say',
   start: 'you have no notice to give, but your start date is a while away: say what the form should know',

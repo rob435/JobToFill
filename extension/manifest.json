@@ -76,6 +76,7 @@
       "lib/signin.js",
       "lib/due.js",
       "lib/tab-jobs.js",
+      "lib/employer.js",
       "lib/desk.js",
       "lib/answer-session.js",
       "lib/discover.js",

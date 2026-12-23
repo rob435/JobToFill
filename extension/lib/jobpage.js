@@ -4419,6 +4419,10 @@
     ),
   );
 
+  /** A job title's words as two titles are compared by them; `own`: only those that say which job, not what kind. */
+  const titleWords = (title, ctx, { own = false } = {}) =>
+    keyTokens(title, ctx).filter((t) => !own || !ROLE_WORDS.has(t));
+
   /** 0..1 how alike two job titles are once years, seasons, synonyms, company and place names are set aside. */
   function titleSimilarity(a, b, ctx) {
     if (!a || !b) return null;
@@ -5746,6 +5750,7 @@
     urlJobIds,
     textJobIds,
     titleSimilarity,
+    titleWords,
     companyMatch,
     trackrHint,
     trackrRequests,

@@ -939,9 +939,9 @@
   }
 
   /**
-   * The map of this frame. opts: { profile, settings, docs ({ resume: true }…), jobLocation, values ('state' by
-   * default: what is picked, never what is typed; 'redacted': also every text through the snapshot's redactor, and
-   * without the answers the page shows back (content/given.js);
+   * The map of this frame. opts: { profile, settings, docs ({ resume: true }…), jobLocation, about (whose job it is,
+   * lib/employer.js), values ('state' by default: what is picked, never what is typed; 'redacted': also every text
+   * through the snapshot's redactor, and without the answers the page shows back (content/given.js);
    * 'full': typed values too, for developers), files (the documents' names, for the redactor), timeLimit }.
    */
   function capture(doc, opts) {
@@ -993,7 +993,7 @@
       ms: o.timeLimit > 0 ? o.timeLimit : LIMITS.ms,
       fields,
       results: planned.results,
-      statusOf: JTF.decide.preview(o.profile, { ...planned.context, jobLocation: o.jobLocation || '' }, o),
+      statusOf: JTF.decide.preview(o.profile, { ...planned.context, jobLocation: o.jobLocation || '', ...o.about }, o),
       controls: new Map(),
       anc: new Map(),
       owned: new Map(),

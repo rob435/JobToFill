@@ -2377,3 +2377,87 @@ test('Paylocity’s job and school entries: a company’s website is no name, an
   // Asked by itself, it is the school you went to at 11 to 16.
   assert.equal(typeOf(desc('What type of school did you attend?', { kind: 'select' })), 'eeo.schoolType');
 });
+
+test('applied or worked here before, however it is asked', () => {
+  const ask = (q, kind = 'select', o = ['Yes', 'No']) =>
+    typeOf(desc(q, { kind, options: kind === 'textarea' || kind === 'text' ? null : opts(...o) }));
+  for (const q of [
+    'Have you previously submitted an application to Northwind?',
+    'Have you ever submitted an application with us?',
+    'Have you already made an application to this company?',
+    'Have you made a previous application to this organisation?',
+    'Do you have a previous application with us?',
+    'Is this your first application to Northwind?',
+    'Is this the first time you have applied to Northwind?',
+    'Are you a first-time applicant?',
+    'Are you a returning applicant?',
+    'Are you a previous applicant?',
+    'Are you reapplying?',
+    'Are you re-applying to Northwind?',
+    'Is this a reapplication?',
+    'Have you applied to Northwind within the past 6 months?',
+    'Have you applied here before?',
+    'Have you applied before?',
+    'Did you apply to Northwind last year?',
+  ])
+    assert.equal(ask(q), 'compliance.previouslyApplied', q);
+  for (const q of [
+    'If you have applied to Northwind before, please give details',
+    'Which other roles at Northwind have you applied for?',
+    'What other positions have you applied for at Northwind?',
+    'Please list any other positions you have applied for at our firm',
+    'Please list any roles you have previously applied for with us',
+  ])
+    assert.equal(ask(q, 'textarea'), 'compliance.previouslyApplied', q);
+  for (const q of [
+    'Have you previously worked here?',
+    'Have you worked here before?',
+    'Are you a former Northwind employee?',
+    'Are you a current or former employee of Northwind?',
+    'Have you previously completed an internship or work experience at Northwind?',
+  ])
+    assert.equal(ask(q), 'compliance.previouslyEmployed', q);
+
+  // The job this very form is for, other employers, and what is no job at all.
+  for (const [q, kind] of [
+    ['Which role are you applying for?', 'text'],
+    ['What position have you applied for?', 'text'],
+    ['Please list the roles you are applying for', 'textarea'],
+    ['Please list any other companies you have applied to', 'textarea'],
+    ['Which other firms have you applied to?', 'textarea'],
+    ['Is this your first application for an internship?', 'select'],
+    ['Have you submitted an application for a visa?', 'select'],
+    ['I confirm that I have completed this application myself', 'checkbox'],
+    ['Have you submitted an application to university?', 'select'],
+    ['Have you made any applications to other graduate schemes?', 'select'],
+    ['When did you submit your application?', 'text'],
+  ])
+    assert.notEqual(ask(q, kind), 'compliance.previouslyApplied', q);
+});
+
+test('which role and when, right after “Have you applied to us before?”', () => {
+  const plan = (...fields_) =>
+    matcher.plan(
+      fields_.map(([q, kind]) => desc(q, { kind, options: kind === 'select' ? opts('Yes', 'No') : null })),
+      fields.createProfile('T'),
+    ).results;
+  const before = ['Have you applied to Northwind before?', 'select'];
+  for (const q of [
+    'If yes, please provide details',
+    'If yes, please provide the role and date of your application',
+    'If so, when and for which position?',
+  ]) {
+    const [, r] = plan(before, [q, 'text']);
+    assert.deepEqual([r.type, r.part, r.follows], ['compliance.previouslyApplied', 'details', 0], q);
+    assert.equal(r.about, 'have you applied to northwind before', q);
+  }
+  // The one after that too, but never the box of the question between.
+  const [, , when] = plan(before, ['If yes, which role?', 'text'], ['If yes, when?', 'text']);
+  assert.deepEqual([when.type, when.part], ['compliance.previouslyApplied', 'details']);
+  const [, , other] = plan(
+    before,
+    ['How did you hear about us?', 'select'],
+    ['If yes, please provide details', 'text'],
+  );
+  assert.notEqual(other.type, 'compliance.previouslyApplied');
+});

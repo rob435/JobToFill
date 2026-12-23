@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Data Engineer | Acme Capital careers</title>
+<!-- An employer's own site, whose posting names it: what its form asks about you and it before (Greenhouse's and Pinpoint's
+     wordings: "Have you previously applied to…", "If yes, which role and when?", "Have you worked for us before?"). -->
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"JobPosting","title":"Data Engineer","datePosted":"2026-12-01",
+ "hiringOrganization":{"@type":"Organization","name":"Acme Capital"},
+ "jobLocation":{"@type":"Place","address":{"@type":"PostalAddress","addressLocality":"London","addressCountry":"GB"}},
+ "description":"<p>Build the pipelines our researchers rely on, in Python and SQL. You will own ingestion, quality and delivery of market data, and work with traders every day.</p>"}
+</script>
+</head>
+<body>
+<main>
+<h1>Data Engineer</h1>
+<p>Acme Capital, London</p>
+<form id="application-form" action="/submitted" method="post">
+  <label for="first">First name *</label><input id="first" name="first_name" required>
+  <label for="last">Last name *</label><input id="last" name="last_name" required>
+  <label for="email">Email *</label><input id="email" name="email" type="email" required>
+  <fieldset id="applied"><legend>Have you previously applied to Acme Capital? *</legend>
+    <label><input type="radio" name="q1" value="1" required> Yes</label>
+    <label><input type="radio" name="q1" value="0"> No</label>
+  </fieldset>
+  <label for="which">If yes, which role and when?</label><input id="which" name="q2">
+  <fieldset id="worked"><legend>Have you worked for us before? *</legend>
+    <label><input type="radio" name="q3" value="1" required> Yes</label>
+    <label><input type="radio" name="q3" value="0"> No</label>
+  </fieldset>
+  <label for="heard">How did you hear about us? *</label>
+  <select id="heard" name="q4" required>
+    <option value="">Please select</option><option>LinkedIn</option><option>Company website</option>
+    <option>Online job board</option><option>Friend</option><option>Other</option>
+  </select>
+  <label for="note">Cover letter</label><textarea id="note" name="q5" rows="8"></textarea>
+  <label for="build">Which data tool would you build for our traders first, and why?</label><textarea id="build" name="q6" rows="6"></textarea>
+  <button type="submit">Submit application</button>
+</form>
+</main>
+<script>
+window.sent = 0;
+document.getElementById('application-form').addEventListener('submit', (e) => { e.preventDefault(); window.sent++; });
+</script>
+</body>
+</html>

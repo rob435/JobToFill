@@ -8,7 +8,7 @@
   const JTF = (root.JTF = root.JTF || {});
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
-  const { detailsIfYes, optionTexts, val, yesWithDetails } = P;
+  const { LONG_TEXT, detailsIfYes, optionTexts, val, yesWithDetails } = P;
 
   // Places named in sanctions statements; two in one sentence make it one ("…of Cuba, Iran, North Korea, or Syria").
   const SANCTIONED_PLACE =
@@ -32,12 +32,16 @@
   const or3 = (list) => (list.includes(true) ? true : list.includes(null) ? null : false);
   const and3 = (a, b) => (a === false || b === false ? false : a === true && b === true ? true : null);
 
-  /** Does a question name this employer ("Lidl GB" in "Are you currently directly employed by Lidl?")? */
-  function employerNamed(company, question) {
-    const name = U.normalize(String(company).replace(/\([^)]*\)/g, ' '))
+  /** An employer's name without its legal end and what is in brackets: "Lidl GB" is "lidl". */
+  const bareName = (company) =>
+    U.normalize(String(company || '').replace(/\([^)]*\)/g, ' '))
       .replace(/\b(ltd|limited|plc|llp|llc|inc|gmbh|group|holdings|uk|gb)\b/g, ' ')
       .replace(/ +/g, ' ')
       .trim();
+
+  /** Does a question name this employer ("Lidl GB" in "Are you currently directly employed by Lidl?")? */
+  function employerNamed(company, question) {
+    const name = bareName(company);
     return name.length > 2 && ` ${question} `.includes(` ${name} `);
   }
 
@@ -127,15 +131,275 @@
     return result;
   }
 
+  /* --------------------------------- this employer: what the log shows, and your work there */
+
+  // Words for the employer that name nobody: "us", "here", "our company".
+  const US =
+    /\b(us|here)\b|\b(our|this) (\w+ )?(company|firm|group|organi[sz]ation|business|bank|employer|team|graduate|early careers)\b/;
+  const OTHER_FIRMS =
+    /\b(other|another|different|competing) (compan(y|ies)|firms?|employers?|banks?|organi[sz]ations?)\b/;
+  // What a job is called in a question, which is no employer's name: "a Summer Internship", "Graduate Programme 2027".
+  const JOB_WORDS =
+    /^(the|a|an|and|of|any|all|our|graduate|undergraduate|student|summer|spring|winter|autumn|fall|off|cycle|industrial|early|careers?|internships?|interns?|placements?|programmes?|programs?|schemes?|insight|weeks?|apprentice\w*|roles?|jobs?|positions?|vacanc\w+|opportunit\w+|applications?|employment|work|experience|uk|us|usa|emea|hr|january|february|march|april|may|june|july|august|september|october|november|december|\d+)$/;
+
+  /**
+   * Is a question about this form's own employer ("us", "Acme", or nobody named)? false for what it says is somewhere
+   * else ("any other companies", "a visa"), null for a name that isn't one the employer goes by here: another firm of the
+   * group, or its own under a name the log hasn't got.
+   */
+  function aboutHere(q, ctx) {
+    const names = (ctx.employer && ctx.employer.names) || [];
+    // (A recruiting system runs a name together: "dadavidson" is D.A. Davidson.)
+    const whole = q.replace(/ /g, '');
+    const tenant = (n) => n.length > 5 && /^[a-z\d]+$/.test(n) && whole.includes(n);
+    const ours = US.test(q) || names.some((n) => employerNamed(n, q) || tenant(n));
+    // ("Acme or any other company in the group" is Acme too; "any other company in our group" isn't.)
+    if (OTHER_FIRMS.test(q) && !(ours && /\bor (any |an)?other\b/.test(q))) return ours ? null : false;
+    if (
+      /\b(elsewhere|competitors?|visas?|(pre )?settled status|citizenship|scholarships?|student (loan|finance))\b/.test(
+        q,
+      )
+    )
+      return false;
+    if (ours || !/[a-z]{3}/.test(ctx.asked || '')) return true;
+    const said = [
+      ...String(ctx.asked).matchAll(
+        /\b(?:to|with|at|for|by|of|join)\s+((?:[\p{Lu}\d][\p{L}\p{N}&.'’-]*(?:\s+(?:&|and|of)(?=\s+\p{Lu}))?\s*)+)/gu,
+      ),
+    ]
+      .map((m) =>
+        bareName(m[1])
+          .split(' ')
+          .filter((w) => w && !JOB_WORDS.test(w)),
+      )
+      .filter((words) => words.length);
+    // "Point72" of Point72 Asset Management, "BNY" of BNY Mellon.
+    const same = (words) => names.some((n) => bareName(n).split(' ')[0] === words[0]);
+    return !said.length || said.some(same) ? true : null;
+  }
+
+  const COUNT = {
+    a: 1,
+    one: 1,
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    six: 6,
+    nine: 9,
+    twelve: 12,
+    eighteen: 18,
+    twenty: 20,
+  };
+  const LONG = '(days?|weeks?|months?|years?)';
+  const RECENT = new RegExp(
+    `\\b(?:in|within|over|during|for) (?:the )?(?:last|past|previous|preceding) (?:calendar )?(year|month|week)\\b|\\b(?:last|past|previous|preceding|within(?: the)?|less than|under) (?:(\\w+) )?(\\d+ )?${LONG}\\b`,
+  );
+  const LONG_AGO = new RegExp(`\\b(?:more than|over|longer than) (?:(\\w+) )?(\\d+ )?${LONG}\\b`);
+  // (A recruiting year: "this season", "the current recruitment cycle".)
+  const SEASON = '(?:season|cycle|intake|campaign|round|(?:academic|recruit\\w*|application|hiring) year)';
+  const THIS_SEASON = new RegExp(`\\b(?:this|current|same) (?:\\w+ )?${SEASON}\\b`);
+  const SEASON_BEFORE = new RegExp(`\\b(?:last|previous|prior|earlier|past) (?:\\w+ )?${SEASON}s?\\b`);
+  const seasonOf = (d) => d.getFullYear() - (d.getMonth() < 6 ? 1 : 0);
+
+  /**
+   * When a question (or an answer in its list) means, as a test of a time: true, false, or null where it could mean
+   * either (last March is "this year", and last year's intake). Null for one that means any time.
+   */
+  function timeAsked(q, today) {
+    const back = (n, unit) => {
+      const d = new Date(today);
+      if (/^(day|week)/.test(unit)) d.setDate(d.getDate() - n * (/^week/.test(unit) ? 7 : 1));
+      else d.setMonth(d.getMonth() - n * (/^year/.test(unit) ? 12 : 1));
+      return d.getTime();
+    };
+    const years = (at) => today.getFullYear() - new Date(at).getFullYear();
+    const seasons = (at) => seasonOf(today) - seasonOf(new Date(at));
+    const both = (at, is) => (is(years(at)) === is(seasons(at)) ? is(years(at)) : null);
+    let m = q.match(LONG_AGO);
+    const many = m && (Number(m[2]) || COUNT[m[1]] || Number(m[1]));
+    if (many) return (at) => at < back(many, m[3]);
+    if (THIS_SEASON.test(q)) return (at) => !seasons(at) || (at > back(4, 'months') ? null : false);
+    if (SEASON_BEFORE.test(q)) return (at) => seasons(at) > 0;
+    if (/\bthis calendar year\b/.test(q)) return (at) => !years(at);
+    if (/\b(this|current) year\b/.test(q)) return (at) => both(at, (n) => n === 0);
+    if (/(?<!\b(in|within|over|during|for)( the)? )\blast year\b/.test(q)) return (at) => both(at, (n) => n === 1);
+    if (/\b(a|any|in|an) (previous|prior|earlier|past) years?\b|\b(previous|prior|earlier) years\b/.test(q))
+      return (at) => both(at, (n) => n > 0);
+    m = q.match(RECENT);
+    const n = m && (m[1] ? 1 : Number(m[3]) || COUNT[m[2]] || Number(m[2]));
+    if (n) return (at) => at >= back(n, m[1] || m[4]);
+    m = q.match(/\bsince (?:(\w+) )?(20\d\d)\b/);
+    if (m) {
+      const month = m[1] ? U.parseDate(`${m[1]} ${m[2]}`)?.month || 1 : 1;
+      return (at) => at >= new Date(+m[2], month - 1, 1).getTime();
+    }
+    return null;
+  }
+
+  const THIS_ROLE =
+    /\b(this|the same|same|this same) ((exact|specific|particular|advertised) )?(role|position|job|vacancy|programme|program|opportunity|internship|scheme|post|placement)\b/;
+  const LIKE_IT = /\b(similar|comparable|equivalent)\b|\bthis (type|kind|sort) of\b/;
+  const OTHER_ROLES =
+    /\b(other|another|different|additional|more|else) (\w+ )?(roles?|positions?|jobs?|vacanc(y|ies)|programmes?|programs?|opportunit(y|ies)|internships?|schemes?|applications?|placements?)\b/;
+  const APPLYING = /\b(re ?)?appl(y|ying|ied|ications?|icants?)\b|\bengaged in the (recruit\w*|hiring)\b/;
+  const met = (a) => (/^(interview|offer)$/.test(a.reached || a.state) ? true : null);
+  const all3 = (tests) => tests.reduce(and3, true);
+  const today = (ctx) => ctx.today || new Date();
+
+  /**
+   * What the application log says to a question about applying here before (ctx.appliedHere: the applications sent to
+   * this employer, newest first, lib/employer.js): { said: 'yes', apps } with those the question means, 'unsure' where
+   * it can't be told whether one of them is what it means, or '' where the log has nothing to say. Never a No: the log
+   * doesn't know what you sent without JobToFill.
+   */
+  function fromLog(ctx) {
+    const list = ctx.appliedHere || [];
+    const q = `${ctx.part === 'details' && ctx.about ? `${ctx.about} ` : ''}${ctx.question || ''}`;
+    const here = list.length ? aboutHere(q, ctx) : false;
+    if (here === false) return { said: '' };
+    const when = timeAsked(q, today(ctx));
+    const [same, like, other] = [THIS_ROLE, LIKE_IT, OTHER_ROLES].map((re) => re.test(q));
+    const role = (a) => {
+      const its = a.same ?? null;
+      if (like) return its || null;
+      // ("This role or any other role with us" is any role.)
+      if (same === other) return true;
+      return same || its === null ? its : !its;
+    };
+    const interviewed = /\binterview/.test(q) && !APPLYING.test(q);
+    const is = (a) => all3([a.own ? null : here, when ? when(a.at) : true, role(a), interviewed ? met(a) : true]);
+    const said = list.map(is);
+    const apps = list.filter((a, i) => said[i] === true);
+    return apps.length ? { said: 'yes', apps } : { said: said.includes(null) ? 'unsure' : '' };
+  }
+
+  /** Has the log something here that nothing answers with: maybe what is asked, or without what a box wants to know? */
+  const appliedUnsure = (ctx) =>
+    !!fromLog(ctx).said && !P.resolve('compliance.previouslyApplied', { compliance: {} }, ctx);
+
+  // "Is this your first application to Acme?", "Are you a first-time applicant?": yes is never having applied.
+  const FIRST_TIME =
+    /\bfirst (ever )?(application|time applicant|time applying|time (that )?(you|i)( (have|ve|are|re|m|am))? appl\w+)\b|\bnever (previously |before )?applied\b/;
+  // "If yes, please list dates and position", "Which other roles have you applied for here?": more than a yes.
+  const TELL_US =
+    /^if (yes|so|you)\b|\bif (yes|so)\b|\bwhen\b|\b(which|what) (\w+ )?(roles?|positions?|jobs?|programmes?|programs?|internships?|years?|dates?)\b|\b(details?|dates|list|names?|specify)\b/;
+  const ROLE_ASKED =
+    /\b(roles?|positions?|jobs?|programmes?|programs?|internships?|vacanc(y|ies)|titles?|details?|explain|specify|which)\b/;
+  const DATE_ASKED = /\b(when|dates?|month|years?)\b/;
+  // What the log has no answer to.
+  const NOT_LOGGED =
+    /\b(reference|numbers?|ids?|e ?mail|outcome|result|stage|feedback|reasons?|why|how|recruiter|contact)\b/;
+
+  /**
+   * The Yes or No the log alone gives a question about applying here before, and the application it goes by: what the
+   * last look holds an answer against (lib/lastlook.js). Null where the log doesn't say, or the question wants more.
+   */
+  function appliedByLog(question, ctx) {
+    const c = { ...ctx, asked: question, question: U.normalize(question) };
+    if (/^if\b/.test(c.question)) return null;
+    const { said, apps } = fromLog(c);
+    return said === 'yes' ? { answer: FIRST_TIME.test(c.question) ? 'no' : 'yes', app: apps[0] } : null;
+  }
+
+  const monthOf = (d) => U.monthName(d.getMonth() + 1).replace(/^./, (c) => c.toUpperCase());
+
+  /** Your applications as a box asks for them: "Operations Analyst, December 2026; Data Engineer, October 2025". '' for one the log can't answer. */
+  function toldAs(apps, ctx) {
+    const q = ctx.question || '';
+    const asked = q.replace(/^.*\bif (yes|so)\b/, '') || q;
+    if (NOT_LOGGED.test(asked)) return '';
+    const date = DATE_ASKED.test(asked);
+    const role = !date || ROLE_ASKED.test(asked.replace(/\b(which|what) (year|date|month)s?\b/g, ' '));
+    const only = !date && /\b(which|what|list|names?)\b/.test(asked) && !/\bdetails?\b/.test(asked);
+    const year = /\byears?\b/.test(asked) && !/\b(when|dates?|month)\b/.test(asked);
+    const told = apps
+      .filter((a) => !role || !U.isBlank(a.role))
+      .map((a) => {
+        const d = new Date(a.at);
+        const at = year ? `${d.getFullYear()}` : `${monthOf(d)} ${d.getFullYear()}`;
+        return only ? a.role : [role && a.role, at].filter(Boolean).join(', ');
+      });
+    const list = [...new Set(told)].slice(0, 6);
+    while (ctx.maxLength > 0 && list.length && list.join('; ').length > ctx.maxLength) list.pop();
+    return list.join('; ');
+  }
+
+  /**
+   * Of the ways a list has of saying yes, the one that is so: matcher's `avoid`, leaving out every other option.
+   * `fits(words)` judges what comes after the "Yes" ("in a previous year", "Intern"): true, false or null. A lone Yes
+   * stands unless its words are wrong; of several, only one that is plainly so.
+   */
+  function theYes(fits) {
+    return (option, all) => {
+      const yes = all.filter((o) => JTF.matcher.canonicalOf(o.text) === 'yes');
+      if (!yes.length) return false;
+      const is = yes.map((o) => fits(U.normalize(o.text).replace(/^yes\b ?/, '')));
+      const so = yes.length === 1 && is[0] !== false ? yes : yes.filter((o, i) => is[i] === true);
+      return so.length !== 1 || so[0] !== option;
+    };
+  }
+
+  /** Is a list's "Yes – …" so of your last application here ("this year", "more than 12 months ago", "and interviewed")? */
+  const saysOf = (apps, now) => (words) => {
+    const [last] = apps;
+    const when = timeAsked(words, now);
+    const its = last.same ?? null;
+    const tests = [];
+    if (when) tests.push(when(last.at));
+    if (/\binterview/.test(words)) tests.push(/\b(not|no|never|without)\b/.test(words) ? null : met(last));
+    if (/\b(unsuccessful\w*|not successful|reject\w*)\b/.test(words)) tests.push(last.state === 'rejected' || null);
+    if (THIS_ROLE.test(words)) tests.push(its);
+    if (OTHER_ROLES.test(words)) tests.push(its === null ? null : !its);
+    return words && !tests.length ? null : all3(tests);
+  };
+
+  // Work somewhere, however it is put: "worked for", "a former Northwind employee", "completed an internship at".
+  const WORK_ASKED =
+    /\b(worked|employed|interned)\b|\b(employee|intern|contractor|worker|colleague|staff member|member of staff)s?\b|\b(completed|done|undertaken|had) (an? |any )?(\w+ ){0,2}(internships?|placements?|work experience)\b/;
+  const INTERN =
+    /\b(interns?|internships?|placements?|work experience|spring (week|insight)|insight|summer (analyst|associate)|vacation|industrial trainee)\b/;
+  /** Is a list's "Yes – …" so of a job you had here ("Intern", "Full Time Employee", "currently")? */
+  const saysOfJob = (e) => (words) => {
+    const title = U.normalize(e.title || '');
+    const tests = [];
+    if (INTERN.test(words)) tests.push(INTERN.test(title));
+    else if (/\b(temp\w*|contract\w*|consultant|vendor|freelance\w*|agency)\b/.test(words))
+      tests.push(
+        /\b(temp\w*|contract\w*|consultant|freelance\w*|agency)\b/.test(title) || (INTERN.test(title) ? false : null),
+      );
+    else if (/\b(full time|permanent|employee)\b/.test(words)) tests.push(INTERN.test(title) ? false : null);
+    if (/\b(current|currently|still|now)\b/.test(words)) tests.push(!!e.current);
+    if (/\b(former|formerly|previous|previously|past)\b/.test(words)) tests.push(!e.current);
+    return words && !tests.length ? null : all3(tests);
+  };
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
-    // "Have you applied to us before?"; "Have you interviewed with Jane Street before?" is No when you never applied.
+    // "Have you applied to us before?": what the log shows was sent to this employer (fromLog), over a "No" you gave for
+    // employers in general; else what your profile says. "Have you interviewed with Jane Street before?" is No when you
+    // never applied.
     'compliance.previouslyApplied': {
       label: 'Applied here before',
       path: 'compliance.previouslyApplied',
       get(p, ctx) {
+        const q = ctx.question || '';
         const v = val(p.compliance.previouslyApplied);
-        if (v && /\binterview/.test(ctx.question || '')) return v.canonical === 'no' ? v : null;
+        const first = FIRST_TIME.test(q);
+        const { said, apps } = fromLog(ctx);
+        if (said === 'unsure') return null;
+        if (said === 'yes') {
+          if (LONG_TEXT.includes(ctx.kind) && (ctx.part === 'details' || TELL_US.test(q))) {
+            const told = toldAs(apps, ctx);
+            return told ? val(told, { canonical: 'yes' }) : null;
+          }
+          return first ? val('No') : val('Yes', { avoid: theYes(saysOf(apps, today(ctx))) });
+        }
+        if (ctx.part === 'details') return null;
+        // (Having applied at some time says nothing of "your first application to us this year".)
+        if (first && v?.canonical === 'yes') return timeAsked(q, today(ctx)) ? null : val('No');
+        if (first) return v?.canonical === 'no' ? val('Yes') : null;
+        if (v && /\binterview/.test(q)) return v.canonical === 'no' ? v : null;
         return v;
       },
     },
@@ -173,15 +437,25 @@
         const v = val(p.compliance.previouslyEmployed);
         // Your work history settles it: Lidl among your jobs is a Yes to "Have you ever worked for Lidl?", whatever you
         // said of other employers, and no job at all now a No to "Are you an internal applicant?".
+        const either =
+          /\b(current(ly)? (or|and) (a )?(former|previous|past|ex)|(former|previous|past) (or|and) current)\b/.test(q);
         const current =
+          !either &&
           /^(do|are) you (currently |presently )?(directly )?(work|working|employed)\b|^are you (a |an )?(current|existing|internal)\b|^i am a current\b/.test(
             q,
           );
         const jobs = (p.experience || []).filter((e) => e && !U.isBlank(e.company));
-        const here = jobs.filter((e) => employerNamed(e.company, q));
+        // ("Us", the employer by any of its names, or nobody named is the one this form is to.)
+        const its = (ctx.employer && ctx.employer.names) || [];
+        const names = its.length && aboutHere(q, ctx) ? its.map(bareName).filter(Boolean) : [];
+        const here = jobs.filter((e) => employerNamed(e.company, q) || names.includes(bareName(e.company)));
         if (here.length && current) return val(here.some((e) => e.current) ? 'Yes' : 'No');
-        if (here.length && /\b(worked|employed|(employee|intern|contractor) (of|at|with|for))\b/.test(q))
-          return val('Yes');
+        if (here.length && WORK_ASKED.test(q)) {
+          // "Have you completed an internship at Acme?", of a job there that was none: yours to say.
+          const internship = INTERN.test(q) && !/\b(worked|employed|employee|contractor)\b/.test(q);
+          const job = internship ? here.find((e) => INTERN.test(U.normalize(e.title || ''))) : here[0];
+          return job ? val('Yes', { avoid: theYes(saysOfJob(job)) }) : null;
+        }
         if (!v && current && jobs.length && !jobs.some((e) => e.current)) return val('No');
         // FDM's "Do you currently work for us?": someone who worked here before may not now, so only a No answers it.
         // Nor does a Yes say you are re-joining after a career break, were made redundant there or took part in one
@@ -302,5 +576,12 @@
     },
   });
 
-  Object.assign(P, { KNOWS_ANYONE, SANCTIONS_FOLLOW_UP, TWO_SANCTIONED_PLACES, sanctionsApplies });
+  Object.assign(P, {
+    KNOWS_ANYONE,
+    SANCTIONS_FOLLOW_UP,
+    TWO_SANCTIONED_PLACES,
+    appliedByLog,
+    appliedUnsure,
+    sanctionsApplies,
+  });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

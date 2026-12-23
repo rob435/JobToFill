@@ -5,7 +5,18 @@
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
-  function create({ api, callFrames, readTrail, jobFor, hostOf, humanApplication, aiAllowedForKind, aiConsent }) {
+  /** `aboutHere(tab, profile)`: what the prompts' facts may say of this very application (lib/employer.js toTell). */
+  function create({
+    api,
+    callFrames,
+    readTrail,
+    jobFor,
+    hostOf,
+    humanApplication,
+    aiAllowedForKind,
+    aiConsent,
+    aboutHere,
+  }) {
     const { application, store, profileEdits, answers, util, ai: llm, doctext } = JTF;
     const route = (url) => application.pageUrl(url) || url;
 
@@ -141,7 +152,11 @@
         const read = formKind === 'job' && !ctx.anyForm ? { job: ctx.job.source || { quality: 'none' } } : {};
         report({ stage: 'writing', company: ctx.job.company || '', ...read });
         if (formKind === 'job' && util.applicationDisallowsAi(ctx.job.description)) return personal();
-        const [cvText, bank] = await Promise.all([cvTextFor(profile, kit), store.answerBank(profile.id)]);
+        const [cvText, bank, here] = await Promise.all([
+          cvTextFor(profile, kit),
+          store.answerBank(profile.id),
+          formKind === 'job' && !ctx.anyForm && aboutHere ? aboutHere(tab, profile).catch(() => null) : null,
+        ]);
         // The batches run side by side: the card gets one line for what they are all doing (`run.doing`).
         const watched = llm.watch(config, (doing) => report({ doing }));
         const chat = async (messages, options) => {
@@ -182,6 +197,7 @@
             settings,
             host: hostOf(tab && tab.url),
             page: { url: (tab && tab.url) || '', title: (tab && tab.title) || '' },
+            ...(here ? { here } : {}),
           },
           rest,
           {

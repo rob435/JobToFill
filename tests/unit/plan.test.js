@@ -4968,6 +4968,7 @@ test('one-off questions about your degree open no second education entry', () =>
     [
       combo('Degree type'),
       combo('Is this your first application to us this year?'),
+      combo('Which of our values means the most to you?'),
       desc({ label: 'Full degree title' }, { kind: 'text' }),
     ],
     p,
@@ -4976,6 +4977,7 @@ test('one-off questions about your degree open no second education entry', () =>
     plain.map((r) => [r && r.type, (r && r.index) || 0]),
     [
       ['edu.degree', 0],
+      ['compliance.previouslyApplied', 0],
       [null, 0],
       ['edu.degree', 0],
     ],

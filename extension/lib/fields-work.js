@@ -991,8 +991,16 @@
   const REFERRED = /\b(referr\w*|refer|employee|friend|colleague|relative|family)\b/;
   const EVENT_SOURCE =
     /\b(events?|fairs?|societ(y|ies)|campus|universit(y|ies)|careers? (service|office)|presentations?)\b/;
-  function referred(p) {
-    const source = U.normalize(p.job.referralSource);
+  /**
+   * Where you heard of the job: what you wrote, else where it was opened from (`heardFrom`, lib/employer.js), else the
+   * LinkedIn a new profile starts with.
+   */
+  function heardAt(p, ctx) {
+    const own = String(p.job.referralSource || '').trim();
+    return (own && !(p.job.referralDefault && own === 'LinkedIn') ? own : ctx?.heardFrom) || own;
+  }
+  function referred(p, ctx) {
+    const source = U.normalize(heardAt(p, ctx));
     return source ? REFERRED.test(source) : null;
   }
 
@@ -1623,7 +1631,7 @@
       label: 'How you heard about the job',
       path: 'job.referralSource',
       get(p, ctx) {
-        const raw = String(p.job.referralSource || '').trim();
+        const raw = heardAt(p, ctx);
         if (/^[-–—]+$/.test(raw)) return null;
         // The "Please specify" box after its list: where you heard, as you wrote it.
         if (ctx && ctx.part === 'specify') return val(raw || 'LinkedIn');
@@ -1681,7 +1689,7 @@
       label: 'Event where you heard about the job',
       derived: true,
       get(p, ctx) {
-        const source = U.normalize(p.job.referralSource || '');
+        const source = U.normalize(heardAt(p, ctx));
         if (!source || EVENT_SOURCE.test(source)) return null;
         if (/^did you (first )?hear about\b/.test(ctx.question || '')) {
           const none = (ctx.options || []).find(
@@ -1695,8 +1703,8 @@
     // "Were you referred by a current Cirrus Logic employee?": from where you heard of the job.
     'job.referred': {
       label: 'Referred by an employee (yes/no)',
-      get(p) {
-        const answer = referred(p);
+      get(p, ctx) {
+        const answer = referred(p, ctx);
         return answer == null ? null : val(answer ? 'Yes' : 'No');
       },
       derived: true,
@@ -1707,7 +1715,7 @@
     'job.referrer': {
       label: 'Who referred you',
       get(p, ctx) {
-        if (referred(p) !== false) return null;
+        if (referred(p, ctx) !== false) return null;
         return (
           otherwiseVal(ctx) ||
           (/^((were|have) you (been )?referred|did .{0,60} refer you)\b.*\bif (yes|so)\b/.test(ctx.question || '')

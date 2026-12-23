@@ -44,6 +44,7 @@ extension/
     housekeeping.js    what is put away and later removed by itself (see "What is kept, and for how long")
     tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
     tab-jobs.js        the one posting finder: a tab's trail and openers, other tabs, history, what was found (read once)
+    employer.js        the employer a form is to: what was sent there before, and whether Trackr led to the job
     night.js           Tonight's rules (pure): which group an item is in and what it says, what "ready" takes, whose
                        turn it is to be opened or filled
     night-run.js       Tonight worked a tab at a time: opened behind, its letter and CV written, filled in view, "one

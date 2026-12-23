@@ -95,7 +95,7 @@ function form(boxes, more = {}) {
     },
     busy: () => page.filling,
     step: () => page.st,
-    place: () => '',
+    about: () => ({ jobLocation: '' }),
     value(f, r, profile, context) {
       const d = decide.field(f.desc, r, profile, context, { ctx: { secrets: null } });
       return d.action === 'fill' ? d.value : null;

@@ -458,6 +458,15 @@
   }
 
   /**
+   * What the rules go by beyond the profile: where the job is, and, as the background worked them out
+   * (lib/employer.js), whose job it is, what was sent there before and where it was opened from.
+   */
+  function aboutJob(payload) {
+    const { employer, appliedHere, heardFrom } = payload || {};
+    return { jobLocation: jobLocation(payload), employer, appliedHere, heardFrom };
+  }
+
+  /**
    * Where the job is, for "Are you authorized to work in the country where this role is based?": what the extension
    * already knew about the job in this tab, else the location line on the application page itself, else its own words.
    */
@@ -1644,7 +1653,7 @@
     const untouched = unbegun(currentScan);
     for (const f of fields) if (f.kind === 'select' && !JTF.fill.hasValue(f)) state.blank.add(f.el);
     if (!payload.only) keeper.renew(currentScan);
-    context.jobLocation = jobLocation(payload);
+    Object.assign(context, aboutJob(payload));
     // A form to write to the firm with, on a page about its jobs (Cripps's "Contact us"): an everyday form, filled as one.
     const contact = !payload.only && JTF.flow.contact(currentScan, payload);
     Object.assign(context, { contact }, contact ? { jobContext: false, formKind: 'general' } : null);
@@ -3241,7 +3250,7 @@
     state.filling = true;
     try {
       const { fields, results, context } = scan(profile);
-      context.jobLocation = jobLocation(payload);
+      Object.assign(context, aboutJob(payload));
       const extra = { secrets: null, consents: !!settings.consents };
       for (let i = 0; i < fields.length; i++) {
         const field = fields[i];
@@ -4143,7 +4152,7 @@
     let found = await scanUnveiled(profile, rest);
     if (await uploadsIn(found)) found = await scanUnveiled(profile, (rest.splice(0), rest));
     const { fields, results, context } = found;
-    context.jobLocation = jobLocation(payload);
+    Object.assign(context, aboutJob(payload));
     // Only a job application's questions go to the AI (never a checkout's or a sign-up page's), as with a fill's.
     const page = JTF.flow.analyze({ fields, results, context }, { applicationHosts: payload.applicationHosts });
     const forJob = !!aiScope({ fields, results, context }, page, settings);
@@ -4604,8 +4613,9 @@
   /* ---------------------------------------------------------------- learn */
 
   // Types and sensitive questions Learn must never capture into profile patches or custom answers.
+  // (Having applied or worked here before is true of this employer, and your profile's answer is for every other.)
   const LEARN_EXCLUDED_TYPE =
-    /^(account\.|cc\.|file\.|consent\.|optIn|page\.|referee\.|human$|coverLetter$|billing\.sameAsShipping$)/;
+    /^(account\.|cc\.|file\.|consent\.|optIn|page\.|referee\.|human$|coverLetter$|billing\.sameAsShipping$|compliance\.previously)/;
   const LEARN_SENSITIVE_Q =
     /\b(password|passcode|pin\b|otp|one[- ]time|verification code|2fa|mfa|credit card|debit card|card number|cvv|cvc|csc|security code|expir(?:y|ation)|routing number|iban|swift|sort code|account number|ssn|social security|national insurance|passport number|tax id|tin\b|ein\b|driver'?s? licen[cs]e|secret|token)\b/i;
   const LEARN_SENSITIVE_CUSTOM_Q =
@@ -4697,6 +4707,9 @@
         // fill gave your "68%", never becomes your classification.
         if (JTF.fields.gradeHeld(r.type, profile, { question: U.normalize(question), index: r.index || 0 })) return;
         const existing = U.getPath(profile, path);
+        // Where you heard, as a fill put it for a blank ("LinkedIn", "Online job board"), is nothing you chose.
+        if (r.type === 'job.referralSource' && U.isBlank(existing) && state.filledValues.get(field.el) === value)
+          return;
         if (U.isBlank(existing)) {
           if (seen.has('fill:' + path)) return;
           seen.add('fill:' + path);
@@ -4779,7 +4792,7 @@
     }
     const { profile } = payload;
     const { fields, results, context } = scan(profile);
-    context.jobLocation = jobLocation(payload);
+    Object.assign(context, aboutJob(payload));
     const statusOf = JTF.decide.preview(profile, context, payload);
     const { layer } = ui();
     state.overlay = [];
@@ -5062,7 +5075,7 @@
     scan: (payload) => accountScan(payload),
     busy: () => state.filling,
     step: (scanned, payload) => JTF.flow.stepState(scanned, { applicationHosts: payload.applicationHosts }),
-    place: jobLocation,
+    about: aboutJob,
     value: fieldValue,
     label: labelFor,
     said: (field) =>
@@ -5159,7 +5172,7 @@
         if (payload.rules) await rulesFirst(payload);
         const scanned = scan(payload.profile);
         const { context } = scanned;
-        context.jobLocation = jobLocation(payload);
+        Object.assign(context, aboutJob(payload));
         // The AI's second round on a form that isn't a job's asks what the fill did: its open questions alone (aiScope).
         if (payload.anyForm) context.asking = 'any';
         const page = JTF.flow.analyze(scanned, { applicationHosts: payload.applicationHosts });

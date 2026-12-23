@@ -1374,6 +1374,40 @@ test('application facts: adjustments only go when health questions can; clearanc
   assert.doesNotMatch(sent.join('\n'), /adjustments in the recruitment process/);
 });
 
+test('application facts: applied here before says Yes where the log does, never which or when; nothing else changes', async () => {
+  const p = profile();
+  p.compliance.previouslyApplied = 'No';
+  const line = (text) => text.match(/Has applied to this employer before: .*/)?.[0];
+  assert.equal(line(A.applicationFacts(p)), 'Has applied to this employer before: No');
+  // With nothing in the log the facts are the ones they were, to the byte.
+  for (const here of [undefined, {}, { appliedBefore: false }])
+    assert.equal(A.applicationFacts(p, undefined, '', here), A.applicationFacts(p));
+  const told = A.applicationFacts(p, undefined, '', { appliedBefore: true });
+  assert.equal(told, A.applicationFacts(p).replace('employer before: No', 'employer before: Yes'));
+  p.compliance.previouslyApplied = '';
+  assert.equal(line(A.applicationFacts(p)), undefined);
+  assert.equal(
+    line(A.applicationFacts(p, undefined, '', { appliedBefore: true })),
+    'Has applied to this employer before: Yes',
+  );
+  // It goes in every prompt of a run, whatever else is in `here`: nothing of the application itself.
+  const sent = [];
+  const chat = async (messages) => {
+    sent.push(
+      flat(messages)
+        .map((m) => m.content)
+        .join('\n'),
+    );
+    return { json: { answers: [{ id: '0:1', skip: true }], unsupported: [] } };
+  };
+  const items = [
+    { id: '0:1', question: 'Which office would you prefer?', kind: 'select', options: ['London', 'Paris'] },
+  ];
+  const input = { profile: p, kit: {}, cvText: '', job: { company: 'Acme' }, bank: [] };
+  await A.answer(chat, { ...input, here: { appliedBefore: true } }, items);
+  assert.match(sent.join('\n'), /Has applied to this employer before: Yes/);
+});
+
 test('answer: a batch whose call fails leaves only its own questions; stopped or all failed, the run fails', async () => {
   const p = profile();
   const items = Array.from({ length: 12 }, (_, i) => ({

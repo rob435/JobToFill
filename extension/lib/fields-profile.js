@@ -125,8 +125,10 @@
         noticePeriod: '',
         nonCompete: '',
         startDate: '',
-        // A blank one counts as LinkedIn too (see DEFS['job.referralSource']).
+        // A blank one counts as LinkedIn too (see DEFS['job.referralSource']). `referralDefault`: this one is nobody's
+        // choice, and a job opened from Trackr was heard of there. Gone once you write your own.
         referralSource: 'LinkedIn',
+        referralDefault: true,
         locations: '',
         otherOffers: '',
         // Countries you have the right to work in (blank: your nationality, and where you live if authorised).
@@ -213,6 +215,8 @@
     const template = createProfile();
     delete template.id;
     delete template.name;
+    // (A "LinkedIn" stored before its default was told apart may be your choice.)
+    if (profile?.job && !('referralDefault' in profile.job)) delete template.job.referralDefault;
     const p = U.mergeDefaults(profile || {}, template);
     if (!p.id) p.id = U.uid();
     if (!p.name) p.name = 'My profile';

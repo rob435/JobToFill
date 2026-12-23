@@ -28,6 +28,7 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 - Press _It’s right_: it is gone for this application, unless you change the answer. _Undo_ brings it back.
 - **“Your profile says …”**: _Last look_ sets the form against your profile. If the profile is the one that is wrong, correct it on the settings page.
 - **“This application is to …”** with the wrong employer: JobToFill read the wrong name off the page. Tell us with a snapshot, as below.
+- **“You applied to …”** when you didn’t: the log has that application as sent. Correct it on the _Applications_ page.
 - **It named a firm you meant to name**: it knows only the firms in your application log and your saved letters, and speaks up when one is where you say why you want this job.
 - **“JobToFill doesn’t know whose application this is”**: the page’s title, its address and the job’s posting don’t name the employer, so it says nothing of other firms’ names or files. Check those yourself on this one.
 - **“Step 1 wasn’t seen”**: JobToFill wasn’t open on that step, so what is on it wasn’t checked. Go back to it on the page and it is read.
