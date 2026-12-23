@@ -124,6 +124,7 @@
     filled: ['sent', 'carry'],
     limit: ['see', 'anyway'],
     wait: ['see', 'anyway'],
+    past: ['see', 'anyway'],
     unfit: ['profile', 'carry'],
   };
 
@@ -178,7 +179,9 @@
     ].filter((k) => k && !passed.includes(k) && (!only || REPEAT.includes(k)));
     const [kind] = kinds;
     if (!kind) return null;
-    const stop = !LINES.includes(kind) && !(/^(unfit|closed)$/.test(kind) && !SPENDS.test(way));
+    // (Turned down for it days ago: Tonight would write its letter with nobody there to read the line.)
+    const alone = way === 'night' && kind === 'past' && OVER.test(state);
+    const stop = alone || (!LINES.includes(kind) && !(/^(unfit|closed)$/.test(kind) && !SPENDS.test(way)));
     return { kind, stop, text: WORDS[kind](f, now) };
   }
 
@@ -615,11 +618,11 @@
         await note(tabId, q.page, { other: q.id });
         return { ok: true, go: true };
       }
-      if (q.id && /^(sent|pressed|filled)$/.test(q.kind)) await pass(q.id, q.kind);
+      if (q.id && ITS_OWN.test(q.kind)) await pass(q.id, q.kind);
       if (q.id && /^(limit|wait)$/.test(q.kind)) await spend(q.id);
       await note(tabId, q.page, {
         passed: [q.kind],
-        ...(q.kind === 'sent' ? { anew: q.id } : /^(pressed|filled)$/.test(q.kind) ? { carry: q.id } : {}),
+        ...(/^(sent|past)$/.test(q.kind) ? { anew: q.id } : /^(pressed|filled)$/.test(q.kind) ? { carry: q.id } : {}),
       });
       return { ok: true, go: true };
     }

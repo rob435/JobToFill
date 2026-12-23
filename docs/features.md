@@ -51,7 +51,7 @@ The complete feature spec: what JobToFill does on each kind of page, with the re
 - **A job that has closed.** “This job is closed: the page says “This position is no longer active”.” _Write it anyway_ writes the letter all the same. _Fill this page_ says it too, where all there is left to fill is a sign-up for news.
 - **Said in a line, and stops nothing:** you were turned down for it before; you applied in an earlier year; there was one of the same name under another job number, which may be the same one put up again; its closing date has gone by; another application of yours at the same employer; a cover letter and CV you have for it already.
 - **Seen before you press anything.** The popup and the panel say it as they open, and the toolbar button says _Sent_ on the page of a job you applied to. That goes by the page's address alone: nothing on the page is read for it. Under what is said of this page, the popup has the one thing of all your applications that can't wait, on days there is one: “Do the coding test: due tomorrow 23:59 (Jane Street)”.
-- **Tonight never asks.** A role you applied to is left out, and the list says so; one that turns out to be one once its page is open stops there, before its letter is written: _Get it ready anyway_.
+- **Tonight never asks.** A role you applied to is left out, and the list says so; one that turns out to be one once its page is open, or that turned you down for this very job, stops there, before its letter is written: _Get it ready anyway_.
 
 ### Reading the form
 

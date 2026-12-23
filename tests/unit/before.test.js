@@ -302,14 +302,34 @@ test('before: turned down for this very role, the employer’s rule on applying 
 });
 
 test('before: what Tonight has nobody to say to is said once you are there', async () => {
+  const { open, g, tabs } = await gate();
+  const url = 'https://boards.greenhouse.io/acme/jobs/7001234';
+  assert.deepEqual(await open(400, { url, sends: true }), []);
+  tabs.set(99, { id: 99, url });
+  assert.match((await g.ask(99, 'night', { toast: false })).line, /^You applied to an earlier intake of this/);
+  assert.match((await g.ask(99, 'auto')).line, /^You applied to an earlier intake of this/);
+  assert.equal(await g.ask(99, 'auto'), null, 'and only once');
+});
+
+test('before: Tonight writes nothing for a role that turned you down until you say so; a fill of yours only says it', async () => {
   const { open, store, g, tabs } = await gate();
   assert.deepEqual(await open(40, { sends: true }), []);
-  const event = { kind: 'rejected', at: Date.now() - 20 * DAY, messageId: 'no', from: 'acme.com' };
+  const event = { kind: 'rejected', at: Date.now() - 5 * DAY, messageId: 'no', from: 'acme.com' };
   await store.updateHistory((list) => list.map((a) => tracker.advance(a, event)));
-  tabs.set(99, { id: 99, url: 'https://acme.com/careers/operations-analyst/7001' });
-  assert.match((await g.ask(99, 'night', { toast: false })).line, /^They turned you down for this before/);
-  assert.match((await g.ask(99, 'auto')).line, /^They turned you down for this before/);
-  assert.equal(await g.ask(99, 'auto'), null, 'and only once');
+  const url = 'https://acme.com/careers/operations-analyst/7001';
+  for (const id of [98, 99]) tabs.set(id, { id, url });
+  const { ask } = await g.ask(99, 'night', { toast: false });
+  assert.match(ask.text, /^They turned you down for this before/);
+  assert.deepEqual(
+    ask.actions.map((a) => a.label),
+    ['Show it in Applications', 'Get it ready anyway'],
+  );
+  assert.deepEqual(await g.answer(99, 'before-anyway'), { ok: true, go: true });
+  assert.equal(await g.ask(99, 'night', { toast: false }), null);
+  const [app] = await store.getHistory();
+  assert.equal((await g.went(99, { url })).anew, app.id, 'a second go at it');
+  await store.updateHistory((list) => list.map((a) => ({ ...a, passed: [] })));
+  assert.match((await g.ask(98, 'quick')).line, /^They turned you down for this before/);
 });
 
 test('before: Tonight leaves out a role sent with another profile of yours', async () => {
