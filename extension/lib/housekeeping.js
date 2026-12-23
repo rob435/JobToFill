@@ -51,11 +51,15 @@
     return Math.max(left, (!T.weak(a) && Date.parse(`${a.closes}T00:00`) + 2 * DAY) || 0);
   }
 
+  /** When the person said on its form that one isn't sent (“Did you send it?” → “Carry on”, lib/before.js); 0 for never. */
+  const toldOf = (a) => ((a.passed || []).includes('filled') && a.asked) || 0;
+
   /**
    * When an old attempt is removed for good, or null: it isn't one, "Never" is chosen, it is from before `since` and
    * the person hasn't been asked yet whether it was sent, or it is the copy of a merged one that was sent or noted.
    */
-  function goneFrom(a, { since = 0, days = DEFAULT_TIDY, asked = 0 } = {}) {
+  function goneFrom(a, { since = 0, days = DEFAULT_TIDY, asked: all = 0 } = {}) {
+    const asked = all || (a && toldOf(a));
     if (!days || !a || !a.old || ((a.date || 0) < since && !asked)) return null;
     if (a.old.into && JTF.tracker.real(a)) return null;
     return Math.max(a.old.at || 0, since, (a.date || 0) < since ? asked : 0) + OLD_DAYS * DAY;
@@ -63,11 +67,13 @@
 
   /**
    * The applications from before it was noted whether one was sent, which only the person can say, those put away since
-   * among them. None once it is answered.
+   * among them. None once it is answered; nor one answered on its own form (“Did you send it?” → “Carry on”).
    */
   function earlier(list, { since = 0, answered = 0 } = {}) {
     if (!since || answered) return [];
-    return (list || []).filter((a) => (a.date || 0) < since && !(a.old && a.old.into) && !JTF.tracker.real(a));
+    return (list || []).filter(
+      (a) => (a.date || 0) < since && !(a.old && a.old.into) && !toldOf(a) && !JTF.tracker.real(a),
+    );
   }
 
   /** The log as it should be now: { list, moved (ids merged into another), old (put away), removed, gone (those) }. */
