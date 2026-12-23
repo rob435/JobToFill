@@ -109,7 +109,7 @@ test('Fill pressed again while the next password is on its way: the old refusal 
   const p = await visit(w, { account: [EMAIL, USUAL], reload: false, delay: 4000, keeps: true }, { saved });
   await p.fill(9000);
   assert.deepEqual(p.sent(), [OTHER, USUAL], 'refused, and the next one sent');
-  assert.match(await p.fill(1500), /Waiting for acme\.wd3\.myworkdayjobs\.com to answer the sign-in/);
+  assert.match(await p.fill(1500), /Waiting for Acme to answer the sign-in/);
   await w.pass(60e3);
   assert.ok(p.inside());
   assert.equal(p.logins()[0].password, USUAL, 'the one that worked is kept in place of the old one');

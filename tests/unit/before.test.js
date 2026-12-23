@@ -39,7 +39,7 @@ test('before: an application sent stops every way of starting, with its day and 
   for (const way of ['fill', 'quick', 'auto', 'letter', 'night', 'answer']) {
     const q = said({ hit: hit(app('a', 20)) }, way);
     assert.equal(q.stop, true, way);
-    assert.equal(q.text, 'You applied to this on 3 December. Status: Applied.');
+    assert.equal(q.text, 'You applied to this on 3 December.');
   }
   assert.deepEqual(said({ hit: hit(app('a', 20)) }, 'fill').buttons, [
     'See what I sent',
@@ -47,12 +47,15 @@ test('before: an application sent stops every way of starting, with its day and 
     'It’s a different role',
   ]);
   assert.equal(said({ hit: hit(app('a', 20)) }, 'letter').buttons[1], 'Write it anyway');
+  // How it stands, once there is more to say than that you applied.
+  const met = { ...app('a', 20), manual: { stage: 'interview', at: NOW - DAY } };
+  assert.equal(said({ hit: hit(met) }).text, 'You applied to this on 3 December. Status: Interview.');
 });
 
 test('before: matched by name alone, it says which job it means', () => {
   assert.equal(
     said({ hit: hit(app('a', 20), 'likely') }).text,
-    'You applied for Operations Analyst at Acme on 3 December, and this looks like the same job. Status: Applied.',
+    'You applied for Operations Analyst at Acme on 3 December, and this looks like the same job.',
   );
   assert.equal(said({ hit: hit(app('a', 20), 'maybe') }), null, 'half a match says nothing');
 });
@@ -360,6 +363,35 @@ test('before: Tonight writes nothing for a role that turned you down until you s
   assert.equal((await g.went(99, { url })).anew, app.id, 'a second go at it');
   await store.updateHistory((list) => list.map((a) => ({ ...a, passed: [] })));
   assert.match((await g.ask(98, 'quick')).line, /^They turned you down for this before/);
+});
+
+test('before: a question of what you didn’t go on with is over once you fill the form yourself', async () => {
+  const { open, store, g, tabs } = await gate(`You must be graduating in ${new Date().getFullYear() + 4}.`);
+  const { profile } = await store.getActive();
+  await store.saveProfile({
+    ...profile,
+    education: [{ school: 'Leeds', degree: 'BSc', startDate: '2025-09', endDate: '2028-06' }],
+  });
+  assert.deepEqual(await open(40, { sends: true }), []);
+  const event = { kind: 'rejected', at: Date.now() - 5 * DAY, messageId: 'no', from: 'acme.com' };
+  await store.updateHistory((list) => list.map((a) => tracker.advance(a, event)));
+  tabs.set(97, { id: 97, url: 'https://acme.com/careers/operations-analyst/7001' });
+  tabs.set(98, { id: 98, url: 'https://acme.com/careers/risk-analyst/7002', role: 'Risk Analyst' });
+  // Tonight stops at one that turned you down, Fill + letter & CV at one you can’t take; Fill this page at neither.
+  for (const [id, way, kind] of [
+    [97, 'night', 'past'],
+    [98, 'quick', 'unfit'],
+  ]) {
+    assert.equal((await g.ask(id, way, { toast: false })).ask.kind, kind);
+    assert.equal((await g.view(id)).stop, true, `${kind}: still asked`);
+    assert.ok((await g.ask(id, 'fill')).line, `${kind}: filled, and said in a line`);
+    assert.ok(!((await g.view(id)) || {}).stop, `${kind}: no question beside the filled form`);
+  }
+  // (The letter studio’s own is answered there: it hasn’t written anything yet.)
+  tabs.set(99, { id: 99, url: 'https://acme.com/careers/credit-analyst/7003', role: 'Credit Analyst' });
+  assert.ok((await g.ask(99, 'letter', { toast: false })).ask);
+  assert.ok((await g.ask(99, 'fill')).line);
+  assert.deepEqual(await g.answer(99, 'before-carry'), { ok: true, go: true });
 });
 
 test('before: Tonight leaves out a role sent with another profile of yours', async () => {

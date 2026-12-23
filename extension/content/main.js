@@ -589,6 +589,7 @@
       overflowY: 'auto',
       boxSizing: 'border-box',
       display: 'flex',
+      flexWrap: 'wrap',
       gap: '10px',
       alignItems: 'flex-start',
       padding: '12px 10px 12px 14px',
@@ -607,8 +608,10 @@
     },
     dot: { flex: 'none', width: '10px', height: '10px', marginTop: '4px', borderRadius: '50%', background: '#8b74ff' },
     message: { flex: '1', minWidth: '0' },
+    // The lines after the first go under it and its buttons, the toast's whole width: beside them they had two thirds.
+    rest: { order: '1', flexBasis: '100%', marginTop: '-3px', padding: '0 4px 0 20px' },
     line: { display: 'block' },
-    actions: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', paddingLeft: '20px' },
+    actions: { order: '1', flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', paddingLeft: '20px' },
     button: {
       all: 'unset',
       flex: 'none',
@@ -689,17 +692,19 @@
     return button;
   }
 
-  /** What a toast says, a line for each thing: what was done first, then what is left to look at, set apart. */
+  /** What a toast says, a line for each thing: what was done first, then (under it) what is left to look at. */
   function toastLines(message) {
-    const said = make('span', STYLES.message);
-    const lines = String(message).split('\n').filter(Boolean);
-    lines.forEach((text, i) => {
+    const [first, ...more] = String(message).split('\n').filter(Boolean);
+    const said = make('span', STYLES.message, first);
+    if (!more.length) return [said];
+    said.style.fontWeight = '600';
+    const rest = make('span', STYLES.rest);
+    more.forEach((text, i) => {
       const line = make('span', STYLES.line, text);
       if (i) line.style.marginTop = '7px';
-      else if (lines.length > 1) line.style.fontWeight = '600';
-      said.append(...(i ? ['\n', line] : [line]));
+      rest.append('\n', line);
     });
-    return said;
+    return [said, rest];
   }
 
   function toast(message, opts) {
@@ -711,7 +716,7 @@
     box.setAttribute('role', asks ? 'alert' : 'status');
     const dot = make('span', STYLES.dot);
     if (asks) dot.style.background = '#f59e0b';
-    box.append(dot, toastLines(message));
+    box.append(dot, ...toastLines(message));
     // Each toast its own timer: one that was replaced only ever removes itself.
     let timer = null;
     const close = () => {
@@ -740,7 +745,6 @@
             if (!/^before-(?:see|profile)$/.test(id)) close();
           }),
         );
-      box.style.flexWrap = 'wrap';
       box.append(row);
     }
     view.shadow.append(box);
