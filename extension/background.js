@@ -381,7 +381,8 @@ async function callFrames(tabId, method, ...rest) {
  * Warm frames execute in a single executeScript roundtrip (probe + dispatch combined). Cold frames without
  * interactive controls (blank/ad/tracker child iframes) skip injecting CONTENT_FILES unless opts.allFrames or
  * explicit frameIds are given. A frame whose call threw answers { frameId, error }; one that went away during it,
- * { frameId, gone: true }. The page itself going away ends the call (PAGE_LEFT).
+ * { frameId, away: true } (never `gone`: the job page's reader says that of a job, "This position is no longer active").
+ * The page itself going away ends the call (PAGE_LEFT).
  */
 async function callEach(tabId, method, args, frameIds, opts) {
   const allFrames = !!(opts && opts.allFrames) || !!frameIds;
@@ -465,8 +466,8 @@ async function callEach(tabId, method, args, frameIds, opts) {
     results.push(...ran);
   }
   // Every frame answers something: one that didn't has no page to answer from any more.
-  for (const r of results) if (!r.result && !r.error) merged.set(r.frameId, { frameId: r.frameId, gone: true });
-  if ((merged.get(0) || {}).gone) throw new Error(PAGE_LEFT);
+  for (const r of results) if (!r.result && !r.error) merged.set(r.frameId, { frameId: r.frameId, away: true });
+  if ((merged.get(0) || {}).away) throw new Error(PAGE_LEFT);
   return [...merged.values()];
 }
 
@@ -833,7 +834,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     frames = await orReload(tabId, callFrames(tabId, 'fill', [payload]));
     // No form in any frame: nothing was touched. What the page is, where that can be told; else it is filled as it is.
     if (frames.some((f) => f.formless) && !frames.some((f) => f.detected || f.reloading)) {
-      const looks = frames.map((f) => ({ ...f, form: !f.formless && !f.gone && f.frame !== 'captcha' }));
+      const looks = frames.map((f) => ({ ...f, form: !f.formless && !f.away && f.frame !== 'captcha' }));
       nowhere = await nowhereIn(tabId, { looks }).catch(() => '');
       if (!nowhere) frames = await orReload(tabId, callFrames(tabId, 'fill', [{ ...payload, anyway: true }]));
     }
@@ -1077,7 +1078,7 @@ function orReload(tabId, call) {
     };
     const answer = async () => {
       const frames = await call;
-      if (frames.some((f) => f.gone)) await told();
+      if (frames.some((f) => f.away)) await told();
       return frames;
     };
     answer()
@@ -1344,10 +1345,12 @@ function mergeReports(frames) {
 }
 
 /**
- * What a page with no application on it is told to be, and what to press: a list of jobs, the job's own page, or a form
- * for writing to the employer (`apply`: the page's own link to its application, jobpage.applyLink).
+ * What a page with no application on it is told to be, and what to press: a list of jobs, the job's own page, a form for
+ * writing to the employer (`apply`: the page's own link to its application, jobpage.applyLink), or a job that is closed,
+ * in the page's own words (`closed`, jobpage.closedHere).
  */
-function nowhereText(kind, button, apply) {
+function nowhereText(kind, button, apply, closed) {
+  if (kind === 'closed') return jobpage.closedText(closed);
   if (kind === 'list') return `This is a list of jobs. Open the job, press Apply, then press ${button} here.`;
   if (kind === 'contact')
     return `The form on this page is for writing to the employer, not for applying. ${apply ? `Press the page’s own “${apply.text}”` : 'Open the application itself'}, then press ${button} there.`;
@@ -1356,6 +1359,7 @@ function nowhereText(kind, button, apply) {
 
 /** The same with the page's own way to its application: { says, apply: { text, url } }, `apply` null where it has none. */
 async function nowhereSaid(tabId, kind, button) {
+  if (kind === 'closed') return { says: nowhereText(kind, button, null, (await pageSays(tabId)).closed), apply: null };
   const apply = kind === 'list' ? null : await applyLinkOn(tabId);
   return { says: nowhereText(kind, button, apply), apply };
 }
@@ -1373,14 +1377,19 @@ async function applyLinkOn(tabId) {
 }
 
 /**
- * What the tab is when no application is on it, asked before anything is written, asked or filled: 'list' (jobs to
- * choose from), 'job' (the job's own page) or '' (an application, in any of its frames, or nobody can tell). `looks`:
- * what each frame says of a form (content/account.js hasForm), when a fill has asked them.
+ * What the tab is when no application is on it, asked before anything is written, asked or filled: 'closed' (a job its
+ * own page says is closed), 'list' (jobs to choose from), 'job' (the job's own page) or '' (an application, in any of its
+ * frames, or nobody can tell). `looks`: what each frame says of a form (content/account.js hasForm), when a fill has
+ * asked them.
  */
 async function nowhereIn(tabId, { profile, hosts = [], signal = null, looks = null } = {}) {
   const frames =
     looks || (await within(callFrames(tabId, 'hasForm', [{ profile, applicationHosts: hosts }]), 15e3, signal));
-  if (!frames.length || frames.some((f) => (f.form && !f.contact) || f.error)) return '';
+  if (!frames.length || frames.some((f) => (f.frameId && f.form && !f.contact) || f.error)) return '';
+  // Before any other form of the page's own, a sign-up for its news say, and before what its address says: a closed job's
+  // address is a job's still. (closedHere() knows an application's form, and says nothing over one.)
+  if ((await pageSays(tabId)).closed) return 'closed';
+  if (frames.some((f) => f.form && !f.contact)) return '';
   const contact = frames.some((f) => f.contact) ? 'contact' : '';
   const tab = await api.tabs.get(tabId).catch(() => null);
   const url = (tab && tab.url) || '';
@@ -2207,6 +2216,68 @@ async function addJobReader(tabId, frameIds) {
   const probe = await execute(tabId, frameIds, { func: () => !!(globalThis.JTF && globalThis.JTF.jobpage) });
   const missing = probe.filter((r) => !r.result).map((r) => r.frameId);
   if (missing.length) await execute(tabId, missing, { files: [JOB_FILE] });
+}
+
+const PAGE_SAYS = 4000; // a page that hasn't answered by then says nothing
+const SAYS_FILES = { util: 'lib/util.js', applied: 'lib/applied.js', jobpage: JOB_FILE };
+
+/**
+ * What a tab's page itself says of its job: { before, closed, past, text }. `before` { quote, at }: you applied for this
+ * job already (applied.before); `closed` { quote, how }: it is closed (jobpage.closedHere); `past`: its closing day has
+ * gone by ('2026-11-29', jobpage.pastClose), only a doubt; `text`: the posting's words, else what the page shows (never
+ * what is in its form), at most 20,000 characters, for rules over the advert. The text stays in the browser: it is not
+ * put through answers.fromPage(), so never send it to a model. A page that can't be read, or takes too long, says nothing.
+ */
+function pageSays(tabId) {
+  const nothing = { before: null, closed: null, past: '', text: '' };
+  const read = async () => {
+    const [top] = await readSays(tabId, [0]);
+    if (!top) return nothing;
+    // The job may be in a board's frame: iCIMS's own, Greenhouse's on an employer's page.
+    const inside = top.boards ? await readSays(tabId, await boardFrames(tabId)).catch(() => []) : [];
+    const all = [top, ...inside];
+    const say = (key) => (all.find((f) => f[key]) || top)[key];
+    const words = all.find((f) => f.posting) || all.find((f) => f.text) || top;
+    const closed = all.some((f) => f.form) ? null : say('closed');
+    return { before: say('before'), closed, past: say('past'), text: words.text };
+  };
+  return within(read(), PAGE_SAYS, null, nothing);
+}
+
+/** The frames of a tab that show a job board's page. */
+async function boardFrames(tabId) {
+  const at = await execute(tabId, null, { func: () => location.href, injectImmediately: true });
+  const board = (r) => r.frameId && r.result && jobpage.ats(r.result).name;
+  return at
+    .filter(board)
+    .map((r) => r.frameId)
+    .slice(0, 3);
+}
+
+/** What the pages in some of a tab's frames say (pageSays): one call, and where its files aren't there yet, they go in. */
+async function readSays(tabId, frameIds) {
+  if (!frameIds.length) return [];
+  const call = (what) => execute(tabId, frameIds, { ...what, injectImmediately: true });
+  const read = () =>
+    call({
+      func: async () => {
+        const { util = {}, applied = {}, jobpage: page = {} } = globalThis.JTF || {};
+        const has = { util: util.sentencesWith, applied: applied.before, jobpage: page.closedHere };
+        const missing = Object.keys(has).filter((key) => !has[key]);
+        if (missing.length) return { missing };
+        // (A page still coming in, or a shell its script has yet to draw, gets a moment.)
+        const bare = () =>
+          document.readyState === 'loading' || !document.body || !/\S{3}/.test(document.body.innerText);
+        for (let i = 0; i < 12 && bare(); i++) await new Promise((done) => setTimeout(done, 100));
+        return page.says(document, location.href, applied);
+      },
+    });
+  const answers = (all) => all.map((r) => r.result).filter(Boolean);
+  const said = answers(await read());
+  const files = Object.keys(SAYS_FILES).filter((key) => said.some((s) => (s.missing || []).includes(key)));
+  if (!files.length) return said;
+  await call({ files: files.map((key) => SAYS_FILES[key]) });
+  return answers(await read()).filter((s) => !s.missing);
 }
 
 // A tab's navigation trail, job lookup and cache share one boundary. Register listeners synchronously
@@ -3070,7 +3141,8 @@ const newDesk = (tab, profileId, patch) => ({
  * the worker), opened here as a background tab next to the application with ?quick=1; it reports progress
  * on the application's record and asks for the rest of the fill with 'jtf:quick-fill'. Options: pilot (Apply for me
  * asks: it makes its own fills), only ('cv' or 'letter': just that one), again (only what failed), paste (the studio
- * opens in front, for the description to be pasted), by ('popup': see fillTab). { ask } when there is something to ask first.
+ * opens in front, for the description to be pasted), anyway (its page says the job is closed: write them all the same),
+ * by ('popup': see fillTab). { ask } when there is something to ask first.
  */
 async function quickStart(tabId, opts = {}) {
   const tab = await api.tabs.get(tabId).catch(() => null);
@@ -3085,7 +3157,7 @@ async function quickStart(tabId, opts = {}) {
   // A list of jobs (PKF's, Jane Street's) has no job to write for, and its search and filters aren't yours to answer.
   if (!opts.pilot && !old && !opts.paste) {
     const nowhere = await nowhereIn(tabId, { profile, hosts: initialApplicationHosts(tab.url) }).catch(() => '');
-    if (/^(list|contact)$/.test(nowhere)) {
+    if (/^(list|contact|closed)$/.test(nowhere) && !(nowhere === 'closed' && opts.anyway)) {
       const { says, apply } = await nowhereSaid(tabId, nowhere, 'Fill + letter & CV');
       return { error: says, nowhere, apply };
     }
@@ -3781,7 +3853,7 @@ const LEFT_WHY = {
 };
 
 // What the page itself says of a box (content/main.js problems), rather than a word of ours for how it stands.
-const pageSays = (it) =>
+const boxSays = (it) =>
   /^(turned down|unfinished|emptied|folded|marked invalid|The box kept nothing of .*)$|\brequired\b|^please (fill|complete)\b/i.test(
     it.message || '',
   )
@@ -3939,7 +4011,7 @@ async function checkAndFix(
   const said = (it) => reasons.get(keyOf(it.question || '')) || reasons.get(keyOf((it.ai && it.ai.question) || ''));
   // A file or an answer of yours the page turned down is said in its own words (“The phone number is invalid.”).
   const byPage = (it) => {
-    const words = (it.fix === 'fill' || /^(rules|unsent|upload)$/.test(it.why)) && pageSays(it);
+    const words = (it.fix === 'fill' || /^(rules|unsent|upload)$/.test(it.why)) && boxSays(it);
     return (
       words &&
       `the page says “${words}”${desks.DOCS.includes(it.type) || it.kind === 'file' ? ': attach it yourself' : ''}`
@@ -3947,7 +4019,7 @@ async function checkAndFix(
   };
   const leftOf = (it) => {
     const why = it.fix === 'ai' && !it.why && said(it);
-    const verdict = it.fix === 'waiting' && pageSays(it);
+    const verdict = it.fix === 'waiting' && boxSays(it);
     const code = it.fix === 'fill' && uploads && uploads.none.includes(it.type) ? 'nofile' : it.why || it.fix;
     const file = it.kind === 'file' || it.type === 'file.resume';
     return {
@@ -6605,6 +6677,7 @@ globalThis.JTFBackground = {
   quickStart,
   quickFill,
   nowhereIn,
+  pageSays,
   quickFail,
   cardAction,
   findJob,

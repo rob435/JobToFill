@@ -404,3 +404,16 @@ test('night-run: another profile’s list waits for its turn, and a private wind
   assert.ok((await w.run.handlers['jtf:night-add']({ tabId: hidden.id })).error);
   assert.deepEqual(b.lists.q || [], []);
 });
+
+test('night-run: a job whose page says it is closed is stopped before its letter and CV are paid for', async () => {
+  for (const about of ['closed', 'list']) {
+    const b = browser();
+    const w = b.worker();
+    b.place = new Proxy({}, { get: () => about }); // whichever tab it opens in
+    await w.run.handlers['jtf:night-add']({ roles: [role(1)] });
+    await settled();
+    const [item] = b.lists.p;
+    assert.deepEqual([item.state, item.code, item.about], ['stopped', 'noform', about]);
+    assert.deepEqual(b.wrote, []);
+  }
+});

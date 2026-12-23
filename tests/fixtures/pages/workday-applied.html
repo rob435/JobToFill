@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Workday to somebody signed in who applied for the job before, drawn a moment after the page as Workday's is. Its apply
+     page (their public script, December 2026): the job's heading, "You've already applied for this job." and a button to
+     their applications. ?page=posting is the job's own page, which says when. ?page=gone is what an address says once its
+     job has closed (bp's, December 2026). ?page=home is their list of applications, which says nothing of this one. -->
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Careers</title></head>
+<body>
+<header data-automation-id="header"><button data-automation-id="utilityButtonAccount">ada@example.com</button></header>
+<div id="root"></div>
+<script>
+  const advert = `<div data-automation-id="jobPostingDescription"><p>You will join a team for ten weeks, work on a project of your own and present it at the end.</p><h2>What you’ll do</h2><ul><li>Study how the plant runs and where it loses heat</li><li>Model what a change would save and write it up</li></ul><h2>What we look for</h2><ul><li>Second-year students of any engineering degree</li></ul></div>`;
+  const PAGES = {
+    apply: `<div data-automation-id="alreadyAppliedPage"><h2>Assessed Internship 2027</h2><div>You've already applied for this job.</div><button role="link">View My Applications</button></div>`,
+    posting: `<h2 data-automation-id="jobPostingHeader">Assessed Internship 2027</h2><div><div>You applied for this job on December 3, 2026</div><a role="button" href="#view">View Application</a></div>${advert}`,
+    gone: `<div data-automation-id="errorContainer"><span data-automation-id="errorMessage">The page you are looking for doesn’t exist.</span><button>Search for Jobs</button></div>`,
+    home: `<h2>My Applications</h2><table><tr><th>Job</th><th>Status</th></tr><tr><td>Assessed Internship 2027</td><td>You applied for this job on December 3, 2026</td></tr></table>`,
+  };
+  setTimeout(() => {
+    document.getElementById('root').innerHTML = PAGES[new URLSearchParams(location.search).get('page') || 'apply'];
+  }, 60);
+</script>
+</body>
+</html>

@@ -838,6 +838,48 @@ for (const [button, press] of Object.entries(START)) {
   });
 }
 
+test('A job its own page says is closed: every button says so in the page’s words, and nothing is written or filled', async () => {
+  // Dare's page: Quick apply wrote a letter and a CV for it, and Fill said to press an Apply that wasn't there.
+  const closed = 'This job is closed: the page says “This position is no longer active”.';
+  const from = ai.calls.length;
+  for (const button of Object.keys(START)) {
+    const page = await open('vacancies/8360237-graduate-trading-analyst');
+    // (Fill fills a sign-up for the firm's news, as any form that isn't an application.)
+    if (button === 'Fill this page') await page.evaluate(() => document.querySelector('#connect').remove());
+    const boxes = () => page.$$eval('input', (els) => els.map((el) => el.value));
+    const before = await boxes();
+    assert.equal(await START[button](page), closed, button);
+    assert.deepEqual(await boxes(), before, button);
+    await nothingSent(page);
+    await page.close();
+  }
+  assert.equal(ai.calls.length, from, 'nothing asked, nothing written');
+  // Its job is read all the same: what it says of the job isn't taken for a frame that went away.
+  const page = await open('vacancies/8360237-graduate-trading-analyst');
+  const [context] = await h.bg(
+    async (id) => {
+      await globalThis.JTFBackground.pageSays(id); // (it puts the reader of jobs there)
+      return globalThis.JTFBackground.callFrames(id, 'jobContext', [], [0], { allFrames: true });
+    },
+    await h.tabId(page),
+  );
+  assert.deepEqual([context.gone, context.posting && context.posting.title], [true, 'Graduate Trading Analyst']);
+  await page.close();
+  // Phenom's hidden "has been filled", and what may happen once it has closed, are in the pages of open jobs.
+  for (const as of ['hidden', 'maybe']) {
+    const open1 = await open(`vacancies/8360237-graduate-trading-analyst?as=${as}`);
+    assert.match(await START['Fill this page'](open1), /^This page describes the job: .* Press Apply/, as);
+    await open1.close();
+  }
+  // Over its own application, whatever is said there: it is filled.
+  const form = await open('vacancies/8360237-graduate-trading-analyst?as=form');
+  const filled = await fillThisPage(form);
+  assert.equal(filled.nowhere, undefined);
+  assert.equal(await value(form, '[name=first_name]'), 'Ada');
+  if (filled.checking) await runEnds(form, 'fill');
+  await form.close();
+});
+
 test('A job’s own page with a sign-up for alerts: Fill and Apply for me say to press Apply, and fill nothing', async () => {
   for (const button of ['Fill this page', 'Apply for me']) {
     const page = await open('jobs/8832270-technology-internship-2027');

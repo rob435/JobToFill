@@ -167,6 +167,13 @@ function marksOf(r) {
   return el('div', { className: 'marks' }, el('div', { className: 'row' }, star, add, until), text, box);
 }
 
+/** A role's own board says it has closed, or shows it (again). It moves to where it belongs when the list is next drawn. */
+async function boardSays(r, closed) {
+  const listed = jobs.find((j) => j.key === r.key);
+  if (listed) listed.goneAt = closed ? Date.now() : 0;
+  if (saved.has(r.key) && !!saved.get(r.key).goneAt !== closed) await mark(r, { goneAt: closed ? Date.now() : 0 });
+}
+
 /** One explicit board check. Results belong to this profile and page only, never to the public list cache. */
 const checks = new Map();
 const expanded = new Set();
@@ -198,16 +205,20 @@ function checkButton(r, info) {
       });
     const check = checks.get(r.key);
     const result = await check.pending;
+    // Kept with the saved role, whether or not this is still on show: its shortlist then says Closed.
+    if (/^(found|closed)$/.test(result.status)) await boardSays(r, result.status === 'closed');
     if (checks.get(r.key) !== check || !panel.isConnected) return;
     if (result.status !== 'found') {
       expanded.delete(r.key);
       checks.delete(r.key);
       panel.textContent =
-        result.status === 'missing'
-          ? 'The board couldn’t find this advert. It may have closed.'
-          : result.status === 'different'
-            ? 'The board returned a different role or employer. Check the link before applying.'
-            : 'Couldn’t confirm the advert. Open the employer’s link to check.';
+        result.status === 'closed'
+          ? 'This job has closed.'
+          : result.status === 'missing'
+            ? 'The board couldn’t find this advert. It may have closed.'
+            : result.status === 'different'
+              ? 'The board returned a different role or employer. Check the link before applying.'
+              : 'Couldn’t confirm the advert. Open the employer’s link to check.';
       return;
     }
     panel.replaceChildren(
@@ -393,7 +404,9 @@ function row(r) {
     el(
       'div',
       { className: 'timing' },
-      line(timing, r.due != null && r.due >= 0 && r.due <= 7 ? 'urgent' : ''),
+      r.goneAt
+        ? line('No longer taking applications')
+        : line(timing, r.due != null && r.due >= 0 && r.due <= 7 ? 'urgent' : ''),
       r.state !== 'Upcoming' && (r.posted || r.opens)
         ? line((r.posted ? 'Posted ' : 'Opened ') + date(r.posted || r.opens))
         : null,
@@ -454,7 +467,7 @@ function rerank() {
   const mine = new Map([...removed, ...saved]);
   const rows = showingSaved
     ? [...mine.values()].map((r) => ({ ...(available.get(r.key) || r), ...J.marksOf(r) }))
-    : jobs;
+    : jobs.map((r) => ({ ...r, goneAt: r.goneAt || (saved.get(r.key) || {}).goneAt || 0 }));
   ranked = J.rank(rows, { profile, history, interests: interests() });
   if (showingSaved) for (const r of ranked) r.shut = H.closed(r, Date.now());
   const kind = $('#kind').value;

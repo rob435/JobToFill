@@ -356,9 +356,10 @@
     },
     signin: () => 'Sign in or create your account',
     noform: (it) =>
-      it.about === 'list'
-        ? 'It opened a list of jobs: open the job itself'
-        : 'Press the site’s own Apply button, then Apply for me',
+      ({
+        list: 'It opened a list of jobs: open the job itself',
+        closed: 'Its page says this job is closed',
+      })[it.about] || 'Press the site’s own Apply button, then Apply for me',
     captcha: () => 'Do the “I’m not a robot” check',
     terms: (it) => (it.about ? `Tick ${it.about}` : 'Tick what the page asks you to agree to'),
     dialog: (it) => (it.about ? `The page is asking ${quoted(it.about)}` : 'The page is asking you something'),

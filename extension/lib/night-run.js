@@ -42,9 +42,10 @@
    * `quickStart`, `autopilot`, `runStatus`, `showToast`, `aiAvailable`, `humanApplication`, `sheets`, `lastLook` and
    * `readOpeners` as the background has them; `documentsIn(tabId)` the letter and record of the application in a tab,
    * `attach(tabId, letterId, url)` a letter put to it, `nowhere(tabId)` 'list' where a tab shows jobs to choose from,
-   * `signInPage(tabId)` whether it asks to sign in, `flowOf(tabId)` the sign-in under way in a tab, `sameSite(a, b)` whether
-   * two addresses are one site's, `jobOf(tabId, url)` the job found for it, `why(code)` why a run left a
-   * box, in its words, `area()` session storage, `before` what is asked before an application is begun (lib/before.js).
+   * 'closed' where its page says its job is, `signInPage(tabId)` whether it asks to sign in, `flowOf(tabId)` the sign-in
+   * under way in a tab, `sameSite(a, b)` whether two addresses are one site's, `jobOf(tabId, url)` the job found for it,
+   * `why(code)` why a run left a box, in its words, `area()` session storage, `before` what is asked before an
+   * application is begun (lib/before.js).
    */
   function create(deps) {
     const { api, store, lastLook, sheets, quickStart, autopilot, runStatus, showToast, area } = deps;
@@ -317,7 +318,8 @@
 
     /** Have the letter and CV written for the application in a tab. → what they come to at once, or null: they're under way. */
     async function write({ id: tabId, url }, item) {
-      if ((await deps.nowhere(tabId)) === 'list') return { state: 'stopped', code: 'noform', about: 'list' };
+      const nowhere = await deps.nowhere(tabId);
+      if (/^(list|closed)$/.test(nowhere)) return { state: 'stopped', code: 'noform', about: nowhere };
       // Nobody is there to be asked: an application there was before stops it here, before anything is paid for.
       const first = await asks.ask(tabId, 'night', { toast: false, own: item.appId });
       if (first && first.ask) return { state: 'stopped', code: 'asks', about: first.ask.text };
@@ -364,8 +366,9 @@
         role: item.role || String(job.title || '').slice(0, 160),
       };
       // It couldn't find a job to write for: a list is yours to get past (a sign-in page is said, and tried when you open it).
-      if (desk && desk.noJob && (await deps.nowhere(item.tabId)) === 'list')
-        return patch(profileId, item.id, { ...found, state: 'stopped', code: 'noform', about: 'list' });
+      const nowhere = desk && desk.noJob ? await deps.nowhere(item.tabId) : '';
+      if (/^(list|closed)$/.test(nowhere))
+        return patch(profileId, item.id, { ...found, state: 'stopped', code: 'noform', about: nowhere });
       await prepared(profileId, item, { ...found, docs: docsOf(desk) });
     }
 

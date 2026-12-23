@@ -132,15 +132,16 @@
     };
   }
 
-  // What the person put on a saved role, and what housekeeping noted of it: apart from the listing itself, which each
-  // reading of the lists replaces.
+  // What the person put on a saved role, what housekeeping noted of it and when its own board said it had closed
+  // (goneAt, check()): apart from the listing itself, which each reading of the lists replaces.
   const MARKS = {
     savedAt: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
     closedAt: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
+    goneAt: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
     star: (v) => v === true,
     note: (v) => (typeof v === 'string' ? v.slice(0, 2000) : ''),
   };
-  /** A saved role's marks: { savedAt, closedAt, star, note }, those it has. */
+  /** A saved role's marks: { savedAt, closedAt, goneAt, star, note }, those it has. */
   const marksOf = (item) =>
     Object.fromEntries(
       Object.entries(MARKS)
@@ -382,7 +383,7 @@
 
   function status(r, now = Date.now()) {
     const today = localDay(now);
-    if (r.closes && r.closes < today) return 'Closed';
+    if (r.goneAt || (r.closes && r.closes < today)) return 'Closed';
     if (r.opens && r.opens > today) return 'Upcoming';
     if (r.conflict || r.check || r.board || (!r.closes && r.opens && now - Date.parse(r.opens) > 90 * DAY))
       return 'Check dates';
@@ -478,6 +479,14 @@
     return best;
   }
 
+  const parsed = (text) => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  };
+
   /** Show evidence from the advert, including hard requirements worth a human check. Never infer eligibility. */
   async function check(role, profile, fetchFn) {
     const req = lookup(role.url);
@@ -488,6 +497,8 @@
       timeout: 12000,
     });
     if ([404, 410].includes(response.status)) return { status: 'missing' };
+    if (!response.ok && JTF.jobpage.closedInApi(req.kind, parsed(response.text), response.status))
+      return { status: 'closed' };
     if (!response.ok || !response.json) return { status: 'unknown' };
     const a = JTF.jobpage.ats(role.url);
     const json = response.json;
@@ -510,6 +521,7 @@
       !ids.some((id) => id != null && String(id).toLowerCase() === String(a.jobId).toLowerCase())
     )
       return { status: 'different' };
+    if (JTF.jobpage.closedInApi(req.kind, json, response.status)) return { status: 'closed' };
     let p;
     try {
       p = JTF.jobpage.fromApi(req.kind, json, role.url);

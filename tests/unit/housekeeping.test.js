@@ -165,6 +165,9 @@ test('housekeeping: a closed role leaves the shortlist after 30 days, unless sta
   );
   // The employer put the deadline back.
   assert.equal(H.shortlist([{ ...first[1], closes: '2026-12-30' }], { now: NOW })[0].closedAt, undefined);
+  // …and one its own board said had closed is, whatever its deadline.
+  const [early] = H.shortlist([role('early', { closes: '2026-12-30', savedAt: NOW, goneAt: NOW })], { now: NOW });
+  assert.equal(early.closedAt, NOW);
 });
 
 test('housekeeping: a role saved before this keeps its place, its clock starting now; with no deadline, half a year', () => {

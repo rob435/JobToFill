@@ -157,6 +157,30 @@ test('what a person put on a saved role stays with it, whatever the lists say ne
   assert.deepEqual(J.marksOf(fresh), J.marksOf(saved));
 });
 
+test('a role its own board says has closed is closed, and stays so on the shortlist, whatever its deadline says', async () => {
+  const at = 'https://acme.wd103.myworkdayjobs.com/Acme/job/London-UK/Summer-Analyst_R3691';
+  const listed = role({ url: at, name: 'Summer Analyst', closingDate: '2027-01-31' });
+  const check = async (body, status) => (await J.check(listed, {}, async () => json(body, status))).status;
+  // What Workday answers for a job it still has and shows no more; for one there never was; a refusal of something else.
+  const refused = (errorCode, httpStatus) => ({ errorCode, httpStatus, message: 'permission denied' });
+  assert.equal(await check(refused('S22', 403), 403), 'closed');
+  assert.equal(await check(refused('S21', 404), 404), 'missing');
+  assert.equal(await check(refused('A1', 403), 403), 'unknown');
+  assert.equal(
+    (await J.check(listed, {}, async () => ({ ok: false, status: 403, text: async () => '<html>' }))).status,
+    'unknown',
+  );
+  const info = { title: 'Summer Analyst', jobReqId: 'R3691', externalUrl: at };
+  info.jobDescription = `<p>${'You will build models with the desk and be taught how it works. '.repeat(8)}</p>`;
+  assert.equal(await check({ jobPostingInfo: { ...info, canApply: false } }), 'closed');
+  assert.equal(await check({ jobPostingInfo: { ...info, canApply: true } }), 'found');
+  assert.equal(await check({ jobPostingInfo: { ...info, jobReqId: 'R9999', canApply: false } }), 'different');
+  assert.equal(J.status(listed, now), 'Listed');
+  const [saved] = J.restore([{ ...listed, savedAt: 5, goneAt: now, odd: 1 }]);
+  assert.equal(J.status(saved, now), 'Closed');
+  assert.deepEqual(J.marksOf(saved), { savedAt: 5, goneAt: now });
+});
+
 test('one advert check reads only the public jobs endpoint and highlights matching evidence', async () => {
   const skills = 'C++, C, C#, Java, Python';
   const content =

@@ -188,3 +188,55 @@ test('Find jobs opens a saved role offline, separates profiles and removes a del
   }, current);
   assert.deepEqual(check, [2, 0, 0, false]);
 });
+
+test('Check advert: a job Workday’s board has closed is said to be, and the shortlist then has it under Closed', async (t) => {
+  const h = await launch();
+  t.after(() => h.close());
+  const profile = await h.setProfile(PROFILE);
+  await h.bg(async (id) => {
+    const { jobs, discover, store } = globalThis.JTF;
+    const at = 'https://acme.wd103.myworkdayjobs.com/Acme/job/London-UK/';
+    const closes = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+    const list = ['Summer-Analyst_R3691', 'Spring-Week_R3692'].map((path) => ({
+      name: path.replace(/_.*/, '').replace('-', ' '),
+      company: { name: 'Acme' },
+      url: at + path,
+      closingDate: closes,
+    }));
+    await store.updateShortlist(id, () => jobs.trackr(list, discover.trackrBoards()[0]));
+  }, profile);
+  const page = await h.extPage('tracker/jobs.html');
+  await until(page.call, () => !document.querySelector('#load').disabled);
+  // What its board answers for a job it has and shows no more.
+  await page.call(() => {
+    globalThis.fetch = async (url) => {
+      const gone = /R3691/.test(String(url));
+      const body = gone ? { errorCode: 'S22', httpStatus: 403, message: 'permission denied' } : {};
+      return new Response(JSON.stringify(body), { status: gone ? 403 : 500 });
+    };
+  });
+  await until(page.call, () => document.querySelectorAll('#roles .posting').length === 2);
+  const say = (role) =>
+    page.call((r) => {
+      const card = [...document.querySelectorAll('.posting')].find((c) => c.textContent.includes(r));
+      card.querySelector('.timing .link').click();
+    }, role);
+  await say('Summer Analyst');
+  await say('Spring Week');
+  const words = () => [...document.querySelectorAll('.evidence')].map((e) => e.textContent).sort();
+  await until(page.call, () => /closed/.test([...document.querySelectorAll('.evidence')].map((e) => e.textContent)));
+  await until(page.call, () => /Couldn’t/.test([...document.querySelectorAll('.evidence')].map((e) => e.textContent)));
+  assert.deepEqual(await page.call(words), [
+    'Couldn’t confirm the advert. Open the employer’s link to check.',
+    'This job has closed.',
+  ]);
+  await until(h.bg, async (id) => (await globalThis.JTF.store.getShortlist(id)).some((r) => r.goneAt), profile);
+  await page.close();
+  const again = await h.extPage('tracker/jobs.html');
+  await until(again.call, () => document.querySelector('#closed-title')?.textContent === 'Closed (1)');
+  const closed = await again.call(() => document.querySelector('#closed-roles').textContent);
+  assert.match(closed, /Summer Analyst.*Closed.*No longer taking applications/s);
+  assert.match(closed, /Leaves your shortlist on/);
+  assert.equal(await again.call(() => document.querySelectorAll('#roles .posting').length), 1);
+  await again.close();
+});

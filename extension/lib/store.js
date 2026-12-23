@@ -16,7 +16,8 @@
  *                 settings.keepSent is true, in a backup with the log
  *   (session) copy:<id>  the same, in memory only, until the person has said whether copies are kept (lib/record.js)
  *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups, each
- *                 with what the person put on it: { savedAt, star, note } and when it was first seen closed (closedAt)
+ *                 with what the person put on it: { savedAt, star, note }, when it was first seen closed (closedAt) and
+ *                 when its own board said so (goneAt)
  *   tidy          housekeeping (tidyUp): { since (what was there before starts its clocks then), ranAt, asked (when
  *                 Applications first asked which from before `since` were sent), answered, hinted (the popup said so) }
  *   tracker       the application tracker's own state: { checkedAt (mail read up to), seen: [message id], unsorted:

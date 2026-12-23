@@ -450,6 +450,105 @@ test('sent: a Greenhouse board in an employer’s page confirms inside its frame
   await page.close();
 });
 
+/** What the background reads of a page's own words about its job, how long that took, and nothing on the page changed. */
+async function said(address) {
+  const page = await h.context.newPage();
+  await page.goto(address);
+  await page.waitForFunction(() => /\S/.test(document.body.innerText));
+  await wait(200);
+  const id = await h.tabId(page);
+  const ask = () =>
+    h.bg(async (tab) => {
+      const from = performance.now();
+      const says = await globalThis.JTFBackground.pageSays(tab);
+      return { ...says, took: performance.now() - from };
+    }, id);
+  const [cold, warm] = [await ask(), await ask()];
+  assert.deepEqual({ ...warm, took: 0 }, { ...cold, took: 0 });
+  assert.ok(cold.took < 2000, `answered in ${Math.round(cold.took)} ms`);
+  await page.close();
+  return cold;
+}
+
+test('what a page says of its job: applied for already, and when; closed; the advert’s words', async () => {
+  const applied = 'workday-applied.html';
+  const at = new Date(2026, 11, 3, 12).getTime();
+  const apply = await said(h.url(`pages/${applied}`));
+  assert.deepEqual([apply.before, apply.closed], [{ quote: "You've already applied for this job.", at: 0 }, null]);
+  const posting = await said(h.url(`pages/${applied}?page=posting`));
+  assert.deepEqual(posting.before, { quote: 'You applied for this job on December 3, 2026', at });
+  assert.match(posting.text, /present it at the end/);
+  // Their list of applications says it of each: not of a job this page is for.
+  assert.equal((await said(h.url(`pages/${applied}?page=home`))).before, null);
+
+  const closed = await said(h.url('vacancies/8360237-graduate-trading-analyst'));
+  assert.deepEqual(closed.closed, { quote: 'This position is no longer active', how: 'words' });
+  assert.deepEqual([closed.before, closed.past], [null, '2026-11-29']);
+  assert.match(closed.text, /You can apply for one role at a time/);
+  // Open: a closing day gone by is a doubt, no more, and what is out of sight says nothing.
+  for (const as of ['hidden', 'maybe', 'form']) {
+    const still = await said(h.url(`vacancies/8360237-graduate-trading-analyst?as=${as}`));
+    assert.deepEqual([still.closed, still.before, still.past], [null, null, '2026-11-29'], as);
+  }
+  // What a person put in a form is no word of the advert's.
+  const page = await h.open('sent/apply.html');
+  await h.fill(page);
+  const { text } = await h.bg((id) => globalThis.JTFBackground.pageSays(id), await h.tabId(page));
+  assert.doesNotMatch(text, /Lovelace|ada@/i);
+  await page.close();
+});
+
+test('what a page says: nothing, and no error, where it can’t be read or has gone', async () => {
+  const nothing = { before: null, closed: null, past: '', text: '' };
+  const says = (id) => h.bg((tab) => globalThis.JTFBackground.pageSays(tab), id);
+  const page = await h.context.newPage();
+  await page.goto(h.extUrl('options/options.html'));
+  assert.deepEqual(await says(await h.tabId(page)), nothing);
+  await page.close();
+  assert.deepEqual(await says(987654321), nothing);
+  const blank = await h.context.newPage();
+  await blank.goto(h.url('sealed-frame.html'));
+  assert.equal((await says(await h.tabId(blank))).closed, null);
+  await blank.close();
+});
+
+test(
+  'what a page says: a closed job by its board’s own redirect or its missing page, one in a frame',
+  chromium,
+  async () => {
+    const html = (body, title = 'Careers') =>
+      `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
+    const list = [1, 2, 3].map((n) => `<li><a href="/drweng/jobs/701200${n}">Trader ${n}</a></li>`).join('');
+    const pages = {
+      'job-boards.greenhouse.io': html(
+        `<div>The job you are looking for is no longer open.</div><h1>Current openings at DRW</h1><ul>${list}</ul>`,
+      ),
+      'bpinternational.wd3.myworkdayjobs.com': fixture('pages/workday-applied.html').replace("|| 'apply'", "|| 'gone'"),
+      'careers.example.com': html(
+        '<h1>Open roles</h1><p>Read about the role and apply below.</p><iframe src="https://jobs.lever.co/acme/6ed76ce8-4156-4b60-b120-403538bd66cd" width="600" height="400"></iframe>',
+      ),
+      'jobs.lever.co': html(
+        '<h2>Sorry, we couldn’t find anything here</h2><p>The job posting you’re looking for might have closed, or it has been removed. (404 error)</p>',
+        'Not found – 404 error',
+      ),
+    };
+    for (const [host, body] of Object.entries(pages))
+      await h.context.route(`https://${host}/**`, (route) => route.fulfill({ contentType: 'text/html', body }));
+    for (const [address, closed] of [
+      [
+        'https://job-boards.greenhouse.io/drweng?error=true',
+        { quote: 'The job you are looking for is no longer open.', how: 'address' },
+      ],
+      [
+        'https://bpinternational.wd3.myworkdayjobs.com/en-US/bpCareers/job/London/Trading-Intern_RQ116634',
+        { quote: 'The page you are looking for doesn’t exist.', how: 'page' },
+      ],
+      ['https://careers.example.com/early-careers', { quote: 'Not found – 404 error', how: 'page' }],
+    ])
+      assert.deepEqual((await said(address)).closed, closed, address);
+  },
+);
+
 test('housekeeping: an attempt never sent is put away on its day and kept there two months', async () => {
   const page = await h.open('sent/apply.html');
   await filled(page);

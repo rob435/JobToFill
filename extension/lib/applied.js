@@ -11,18 +11,22 @@
  *   confirmation(doc, { url, pressed, before }) → { how: 'address' | 'element' | 'words', quote } | null
  *   errors(doc)                    → what the page shows as wrong with its form, a key each
  *   refused(doc, { before })       → did the page turn the press down (`before`: errors() then), or ask for one more step?
+ *   before(doc)                    → { quote, at } | null: the page says this very job was applied for already (Workday's
+ *                                    "You've already applied for this job."); `at`: the day it gives (noon, ms) or 0
  *
  * The same words stand in postings ("Once your application has been submitted…"), privacy notices, hiring steps
  * ("1. Application received") and lists of past applications, so words count only after the person's own press, when
  * they weren't on the page before it (`before`), and said as done, about this application, where a page says its news,
  * with nothing beside them that says it isn't finished or couldn't be saved. In doubt it stays "Filled": the person can
- * say it went.
+ * say it went. before() is as careful the other way: never for a list of past applications, "if you have already
+ * applied", a form's own question, or another job.
  * Read-only: nothing here clicks, and nothing leaves the browser. Pure over a document: runs in pages
  * (content/applied.js), the background (addresses, press wording) and the Node unit tests.
  */
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
+  const { shown, sentencesWith, daysIn } = JTF.util;
 
   const flat = (s) => (s == null ? '' : String(s)).replace(/\s+/g, ' ').trim();
 
@@ -81,18 +85,25 @@
   /* ----------------------------------------------------------------- words */
 
   const NOUN = /application|bewerbung|candidature|solicitud|candidatura|postulación|sollicitatie/i;
-  const WORDS = /appl[iy]|submi|bewerb|candidat|solicitud|postula|sollicit/i;
+  const WORDS = /appl[iy]|submi|bewerb|beworben|candidat|solicitud|postul|sollicit|response/i;
   // Said as done, about your application.
   const STRONG = [
     /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application(?: form)?(?: (?:for|to) [^.!?]{1,140}?)?(?: has| have| was| is|’s|'s)(?: now| successfully| safely)*(?: been)?(?: now| successfully| safely)* (?:submitted|received|sent|lodged)\b/iu,
     /\bwe(?:[’']ve| have)?(?: now| successfully| safely)* received your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     /\byou(?:[’']ve| have) (?:now )?(?:successfully )?(?:submitted|sent) your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     /\byou(?:[’']ve| have) (?:now )?(?:successfully applied|applied successfully)\b/i,
-    /\bthank(?:s| you)[^.!?]{0,20} for submitting your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
-    /\b(?:ihre|deine) bewerbung(?: (?:für|als|bei) [^.!?]{1,140}?)? (?:wurde|ist)(?: bei uns)?(?: erfolgreich)? (?:übermittelt|abgeschickt|abgesendet|versendet|gesendet|eingereicht|eingegangen)\b/i,
+    /\bthank(?:s| you)[^.!?]{0,20} for (?:submitting|confirming) your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
+    // Oracle, opened from the link in its email.
+    /\byou(?:[’']ve| have) confirmed your (?:job )?application\b/i,
+    // iCIMS's profile and Taleo's submission are the application, where they are for a job.
+    /\byou(?:[’']ve| have) successfully (?:submitted your profile|completed the submission process) for (?:this|the) (?:following )?(?:job|position|role|vacancy)\b/i,
+    /\bwe(?:[’']ve| have)? received your submission for (?:this|the) (?:following )?(?:job|position|role|vacancy)\b/i,
+    /\b(?:ihre|deine) bewerbung(?: (?:für|als|bei) [^.!?]{1,140}?)? (?:wurde|ist)(?: bei uns)?(?: erfolgreich)? (?:übermittelt|abgeschickt|abgesendet|versendet|versandt|gesendet|eingereicht|eingegangen)\b/i,
+    /\b(?:sie haben sich|du hast dich)(?: [^.!?]{1,140}?)? erfolgreich (?:[^.!?]{1,140} )?beworben\b/i,
     /\bwir haben (?:ihre|deine) bewerbung (?:erfolgreich )?erhalten\b/i,
     /\bvotre candidature(?: (?:pour|à|au) [^.!?]{1,140}?)? (?:a|est)(?: bien| été| correctement)+ (?:envoyée|transmise|enregistrée|reçue|soumise|prise en compte)/i,
     /\bnous avons bien reçu votre candidature\b/i,
+    /\bvous avez postulé avec succès(?!\p{L})/iu,
     /\b(?:tu|su) (?:solicitud|candidatura|postulación) (?:ha sido|se ha|fue)(?: correctamente)? (?:enviad[oa]|recibid[oa]|registrad[oa])/i,
     /\bhemos recibido (?:tu|su) (?:solicitud|candidatura|postulación)\b/i,
     /\b(?:la )?(?:tua|sua) candidatura è stata (?:correttamente )?(?:inviata|ricevuta|registrata)/i,
@@ -100,14 +111,19 @@
     /\b(?:we|wij) hebben (?:je|uw) sollicitatie (?:goed |succesvol )?ontvangen\b/i,
     /\b(?:a )?sua candidatura foi (?:enviada|recebida|submetida)/i,
   ];
-  // The whole of a heading: "Application submitted!", "Application received", "Application successfully submitted".
+  // The whole of a heading: "Application submitted!", "Application received", "Application successfully submitted",
+  // "Bewerbung erfolgreich abgeschickt", "Candidatura inviata con successo".
   const HEADLINE =
-    /^(?:application|bewerbung|candidature|solicitud|candidatura|sollicitatie)(?: form)?(?: has been| was)?(?: successfully)? (?:submitted|received|sent|abgeschickt|eingegangen|envoyée|enviada|inviata|verzonden)(?: successfully)?[!. ]*$/i;
+    /^(?:application|bewerbung|candidature|solicitud|candidatura|sollicitatie)(?: form)?(?: has been| was)?(?: successfully| erfolgreich)? (?:submitted|received|sent|abgeschickt|versandt|gesendet|übermittelt|eingereicht|eingegangen|envoyée|enviada|inviata|verzonden)(?: successfully| avec succès| con éxito| correctamente| con successo)?[!. ]*$/i;
   // Thanks alone also opens a form ("Thank you for applying to Acme. Please answer a few questions"): it counts once
   // the form is gone.
   const THANKS = [
-    /\bthank(?:s| you)[^.!?]{0,20} for (?:applying|(?:your|completing your) (?:(?!interest)[\p{L}\p{N}’'-]+ ){0,5}?application(?! (?:process|page|portal))|your submission)\b/iu,
-    /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application is (?:now complete|complete|on its way)\b/iu,
+    /\bthank(?:s| you)[^.!?]{0,20} for (?:applying|(?:your|completing your) (?:(?!interest)[\p{L}\p{N}’'-]+ ){0,5}?application(?! (?:process|page|portal))|(?:completing )?your submission|taking the time to apply)\b/iu,
+    /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application is (?:now complete|complete|on its way|in(?=[!. ]*$))(?!\p{L})/iu,
+    /\byour (?:[\p{L}\p{N}’'-]+ ){0,5}?application(?: form)? has been completed\b/iu,
+    /\bwe(?:[’']ve got| have(?: got)?) your (?:[\p{L}\p{N}’'-]+ ){0,5}?application(?! on file)\b/iu,
+    // Of an application only where the page speaks of one (another()): a Google Form's, a survey's too.
+    /^submission (?:successful|complete)[!. ]*$|\byour (?:submission|response) (?:was successful|(?:has been|was) (?:successfully )?(?:received|recorded|submitted))\b/i,
     /\byou(?:[’']ve| have) (?:now )?(?:successfully )?completed your (?:[\p{L}\p{N}’'-]+ ){0,5}?application\b/iu,
     // Workday's "Congratulations! You applied for …", by itself: never "Jobs you applied for" or "You applied to 3 jobs".
     /^(?:congratulations\W+)?you(?:[’']ve| have)?(?: now| successfully)* applied(?: successfully)?(?: (?:for|to) (?!\d)|\W*$)/i,
@@ -152,15 +168,21 @@
       .join('|'),
     'iu',
   );
+  // What comes after an application that went: "One more step: complete your online assessment within 5 days".
+  const A_TEST = /\b(?:assessments?|tests?|(?:video )?interviews?|games?)\b/i;
   // …which is no doubt of it when it may never be ("If something went wrong, email us"), or was before ("Thank you for
   // taking the time to complete your application").
   const NO_DOUBT = /\b(?:if|in case|should|whether|unless|time|effort|trouble|opportunity|wenn|falls|si)\b[^.!?]*$/i;
 
-  /** Does a text say an application isn't finished, or couldn't be saved? */
-  const unfinished = (text) =>
-    sentences(text).some((s) => {
+  /**
+   * Does a text say an application isn't finished, or couldn't be saved? Not by the answer to a question ("Didn’t get an
+   * email? Try again"); `sent`: nor by the test that comes next, once the page's own headline says it went.
+   */
+  const unfinished = (text, sent = false) =>
+    sentences(text).some((s, i, all) => {
       const m = UNFINISHED.exec(s);
-      return !!m && !NO_DOUBT.test(s.slice(0, m.index));
+      if (!m || NO_DOUBT.test(s.slice(0, m.index))) return false;
+      return !(/^try again\b/i.test(s) && /\?$/.test(all[i - 1] || '')) && !(sent && A_TEST.test(s));
     });
 
   /** One sentence's claim that an application was sent: { quote, strong } or null. */
@@ -199,15 +221,6 @@
   // a question's own text.
   const ELSEWHERE =
     'nav, footer, aside, ul, ol, dl, [role="table"], [role="grid"], [role="list"], [role="row"], [role="listitem"], [role="tablist"], [role="navigation"], [role="contentinfo"], button, a, label, legend, option, select, textarea, blockquote, script, style, noscript, template, [data-jtf-ui]';
-
-  /** Is an element shown? (A document without layout, in the unit tests, says so by its attributes.) */
-  function shown(el) {
-    if (typeof el.checkVisibility === 'function') return el.checkVisibility({ visibilityProperty: true });
-    for (let n = el; n && n.getAttribute; n = n.parentElement)
-      if (n.hasAttribute('hidden') || /display:\s*none|visibility:\s*hidden/i.test(n.getAttribute('style') || ''))
-        return false;
-    return true;
-  }
 
   /** The document and the open shadow roots inside it (SmartRecruiters' and other web-component portals). */
   function scopes(doc) {
@@ -335,6 +348,139 @@
     );
   }
 
+  /* ---------------------------------------------------- applied before */
+
+  const JOB =
+    '(?:job|position|role|vacancy|opportunity|posting|opening|programme|program|internship|placement|scheme|requisition)';
+  // "You've already applied", "You already applied for this job." (Oracle), "You have previously submitted your profile for
+  // this job": what it was for comes after (ours()). Not "You already have an application": it may be one left half done.
+  const APPLIED = new RegExp(
+    [
+      String.raw`\byou(?:[’']ve| have)?(?: already| previously| recently) (?:applied|(?:submitted|sent|made|completed) (?:an?|your)(?: [a-z]+)? (?:application|profile))\b`,
+      String.raw`\bwe(?:[’']ve| have)? already received your application\b|\b(?:your )?application (?:was |has been )?already (?:been )?(?:received|submitted)\b`,
+      String.raw`\balready been used to apply\b`,
+    ].join('|'),
+    'i',
+  );
+  // Without "already", only as the whole of what a page says of it: "You applied for this job on December 3, 2026".
+  const DATED = String.raw`(?:\d{1,4}(?:st|nd|rd|th)?[ ./-]|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d)`;
+  const ON = `(?:on )?${DATED}`;
+  const APPLIED_HERE = new RegExp(
+    String.raw`^you(?:[’']ve| have)? applied (?:for|to) this ${JOB}(?=[!. ]*$| ${ON}| yesterday\b)`,
+    'i',
+  );
+  const APPLIED_INTL = [
+    /\b(?:haben sich|hast dich) (?:bereits|schon) (?:[^.!?]{0,60} )?beworben\b|\bbewerbung ist bereits (?:eingegangen|erfolgt)\b/i,
+    /\bavez déjà postulé(?!\p{L})|\bcandidature a déjà été (?:envoyée|soumise|reçue)/iu,
+    /\bya (?:te has inscrito|has solicitado|te has postulado)\b|\bti sei già candidat[oa]\b|\bhai già (?:inviato|presentato) (?:la tua|una) candidatura\b/i,
+    /\b(?:je hebt|u hebt|u heeft) (?:al|reeds) (?:[^.!?]{0,60} )?gesolliciteerd\b/i,
+  ];
+  // "Sie haben sich bereits auf eine andere Stelle beworben", "Vous avez déjà postulé à 3 offres".
+  const OTHERS_INTL =
+    /\b(?:ander\w*|autres?|otr[ao]s?|altr[aeio])\b|\b\d+ (?:stellen|offres|ofertas|offerte|vacatures)\b/i;
+  const ALREADY = /appl(?:ied|ication)|submitted|used to apply|bewerbung|beworben|postul|candidat|inscrito|sol+icit/i;
+  // …this job, or no job said at all, and never "to 2 jobs", "to Acme this year" or "for another role".
+  const THIS_ONE = new RegExp(
+    String.raw`^(?:[!., ]*$|,? (?:for|to|on) (?:this|the|that) (?:same |exact )?${JOB}\b|,? ${ON}|,? (?:with|using) this\b|,? before\b)`,
+    'i',
+  );
+  // Before the words: "If you have already applied…", "Tell us whether…", "The site says “You have already applied”".
+  const PERHAPS =
+    /\b(?:if|when|whenever|whether|unless|once|in case|should|until|after|where|make sure|check|tell us|let us know|indicate|wenn|falls|sobald|ob|lorsque|quand|cuando)\b[^.!?:]*$|\S.*[“"‘]$/i;
+  // One never sent, though the page says it was begun: Oracle's "You're almost done… Do you want to confirm your job
+  // application?", a draft's "Continue Application".
+  const NOT_SENT =
+    /\balmost (?:done|there|finished)\b|\bwant to confirm your\b|\b(?:continue|resume|finish) (?:your |my )?application\b|\bapplication (?:is )?(?:in progress|a draft|not (?:yet )?(?:submitted|complete|finished))\b/i;
+  // Recruiting systems' own marks: Workday's apply page once you are signed in, and what Oracle's posting has for a button.
+  const MARKS = '[data-automation-id="alreadyAppliedPage"], .apply-now-button--already-applied';
+  const NOT_THE_PAGES =
+    'nav, footer, aside, dl, details, label, legend, option, select, textarea, blockquote, button, a, [role="table"], [role="grid"], [role="navigation"], [role="contentinfo"]';
+  const PAST_LIST =
+    /^(?:my|your) (?:job |submitted )?(?:applications|submissions|jobs)\b|\bapplication history\b|^candidate home\b/i;
+
+  /** Is a statement one of several things of its kind: an item of a longer list, a row of a table of data? */
+  const oneOfMany = (el) => {
+    const list = within(el, 'ul, ol, [role="list"]');
+    const table = within(el, 'table');
+    return (
+      (!!list && list.children.length > 1) ||
+      (!!table && (!!table.querySelector('th') || table.querySelectorAll('tr').length > 6))
+    );
+  };
+  /** The heading a statement stands under: the nearest box round it that has one. */
+  function headOf(el) {
+    for (let n = el; n; n = n.parentElement) {
+      const h = n.querySelector('h1, h2, h3, h4, [role="heading"]');
+      if (h) return JTF.util.normalize(h.textContent);
+    }
+    return '';
+  }
+
+  /** The day a text gives, noon of it, or 0: none, or one that could be two ("12/03/2026"). "20 days ago" is a day. */
+  function dayOf(text, { lang, now }) {
+    const ago = /\b(\d{1,3}) days? ago\b/i.exec(text) || (/\byesterday\b/i.test(text) && [0, 1]);
+    if (ago) return new Date(now - ago[1] * 864e5).setHours(12, 0, 0, 0);
+    const days = daysIn(text, { lang, past: true, now });
+    return days.length === 1 ? days[0] : 0;
+  }
+  const GIVEN = new RegExp(String.raw`\b(?:applied|submitted|received|sent)(?: on)?:? (?=${DATED})([^!?]{4,30})`, 'gi');
+
+  /**
+   * Does the page say, by itself, that this very job was applied for already: { quote, at } or null? `at`: the day it
+   * gives (noon, ms), 0 for none. In doubt null: said wrongly, it would keep someone from applying.
+   */
+  function before(doc, { now = Date.now() } = {}) {
+    const lang = (doc.documentElement && doc.documentElement.getAttribute('lang')) || '';
+    const mark = [...doc.querySelectorAll(MARKS)].find(shown);
+    const words = (top) => sentencesWith(top, ALREADY).map((s) => ({ ...s, text: s.text.slice(0, 300) }));
+    if (mark) {
+      const said = words(mark).find((s) => APPLIED.test(s.text));
+      return {
+        quote: said ? said.text : flat(mark.textContent).slice(0, 200),
+        at: dayOf(mark.textContent, { lang, now }),
+      };
+    }
+    const heads = [...doc.querySelectorAll('h1, h2')].filter(shown).slice(0, 12);
+    const titles = [doc.title, ...heads.map((h) => h.textContent)].map(flat).filter(Boolean);
+    if (titles.some((t) => PAST_LIST.test(t))) return null;
+    const ours = (rest) => {
+      if (THIS_ONE.test(rest)) return true;
+      const [, name] = /^ (?:for|to) (?:the |our )?(.{4,140}?)(?: on \d.*)?[!. ]*$/i.exec(rest) || [];
+      const job = name && JTF.util.normalize(name);
+      return !!job && job.includes(' ') && titles.some((t) => ` ${JTF.util.normalize(t)} `.includes(` ${job} `));
+    };
+    const says = ({ text }) => {
+      if (/\?\W*$/.test(text)) return false;
+      const abroad = APPLIED_INTL.map((re) => re.exec(text)).find(Boolean);
+      const m = APPLIED.exec(text) || APPLIED_HERE.exec(text) || (OTHERS_INTL.test(text) ? null : abroad);
+      if (!m || PERHAPS.test(text.slice(0, m.index))) return false;
+      const rest = text.slice(m.index + m[0].length);
+      return (
+        !/^\W*(?:if|when|once|unless|because|wenn|falls)\b/i.test(rest) && (m[0].match(APPLIED) ? ours(rest) : true)
+      );
+    };
+    const all = scopes(doc)
+      .flatMap(words)
+      .filter((s) => says(s) && !within(s.el, NOT_THE_PAGES) && !oneOfMany(s.el));
+    // The same of each of several jobs is a list of them; twice under one heading is one job's.
+    const [hit] = all;
+    if (!hit || new Set(all.map((s) => headOf(s.el))).size > 1) return null;
+    const near = beside(doc, hit.el);
+    if (NOT_SENT.test(near)) return null;
+    const given = [...near.matchAll(GIVEN)].map((m) => dayOf(m[1], { lang, now })).find(Boolean);
+    return { quote: hit.text.slice(0, 200), at: dayOf(hit.text, { lang, now }) || given || 0 };
+  }
+
+  // (The site's day may be the one before yours, or the one after.)
+  const today = (t, now) => Math.abs(t - now) < 36 * 36e5;
+
+  /** Does a text give another day than today as the one something was sent: "Submitted on 3 December 2026"? */
+  const sentEarlier = (text, { lang, now }) =>
+    [...text.matchAll(GIVEN)].some((m) => {
+      const days = daysIn(m[1], { lang, past: true, now });
+      return days.length > 0 && !days.some((t) => today(t, now));
+    });
+
   /** What a statement is known by, to tell whether it was there before the press. */
   const keyOf = (quote) => JTF.util.normalize(quote).slice(0, 160);
 
@@ -345,7 +491,7 @@
    * there says it isn't finished. Thanks alone ("Thank you for applying") needs the form gone, and a heading or a page
    * with little else on it.
    */
-  function confirmation(doc, { url = '', pressed = false, before = [] } = {}) {
+  function confirmation(doc, { url = '', pressed = false, before: earlier = [], now = Date.now() } = {}) {
     if (byAddress(url)) {
       const said = statements(doc).find((s) => !s.elsewhere);
       const title = doc.querySelector('h1, h2, h3');
@@ -356,8 +502,12 @@
         if (shown(box)) return { how: 'element', quote: flat(box.textContent).slice(0, 200) };
     if (!pressed) return null;
     const all = statements(doc);
-    const fresh = all.filter((s) => !s.elsewhere && !before.includes(keyOf(s.quote)));
+    const fresh = all.filter((s) => !s.elsewhere && !earlier.includes(keyOf(s.quote)));
     if (!fresh.length) return null;
+    // "You have applied for this job", with a "View application": of the one before, whatever was pressed, unless it is
+    // dated today.
+    const old = before(doc, { now });
+    if (old && !today(old.at, now)) return null;
     // The same headline over and over is a list of applications and their states.
     const once = (s) => !s.bare || all.filter((o) => keyOf(o.quote) === keyOf(s.quote)).length < 3;
     const gone = boxes(doc) < 3;
@@ -365,10 +515,14 @@
     const short = () => flat(page.innerText || page.textContent).length < 4000;
     // "Thank you for your submission": of an application, not of an address for job alerts.
     const another = (s, near) =>
-      /\byour submission\b/i.test(s.quote) && !/\b(?:appl(?:y|ied|ying|ications?|icants?)|candidates?)\b/i.test(near);
+      !s.strong &&
+      /\byour (?:submission|response)\b|^submission\b/i.test(s.quote) &&
+      !/\b(?:appl(?:y|ied|ying|ications?|icants?)|candidates?)\b/i.test(near);
     const doubted = (s) => {
       const near = beside(doc, s.at);
-      return unfinished(near) || stillToSend(doc, s) || another(s, near);
+      const lang = (doc.documentElement && doc.documentElement.getAttribute('lang')) || '';
+      const past = sentEarlier(near, { lang, now });
+      return past || unfinished(near, s.strong && s.prominent) || stillToSend(doc, s) || another(s, near);
     };
     const hit = fresh.find(
       (s) => once(s) && (s.strong ? s.prominent || (gone && !s.bare) : gone && (s.prominent || short())) && !doubted(s),
@@ -439,6 +593,7 @@
     confirmation,
     errors,
     refused,
+    before,
   };
   JTF.applied = applied;
   if (typeof module === 'object' && module.exports) module.exports = applied;

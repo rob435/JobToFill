@@ -78,6 +78,7 @@ The popup (and the message on the page) says why and what to do: the field and t
 - “Press the site’s own Apply button”: the page only describes the job. Press its _Apply_, and the form it leads to is filled by itself.
 - “Its tab went on to another page”: _Open again_ opens the application afresh and leaves your tab as it is.
 - “The page didn’t load”: check your connection and press _Try again_.
+- “Its page says this job is closed”: the job is taking no more applications. If you think it is wrong, open it and press _Apply for me_ on its form.
 - “It opened a list of jobs”: the address in the shortlist leads to a list. Open the job itself there, then press _Apply for me_.
 - “Waiting: 20 are ready for you already”: send some of those, or take them off the list, and the next ones are opened.
 
@@ -107,6 +108,8 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 ## “This is a list of jobs” or “This page describes the job”
 
 There is no application form on the page: only a search, filters, or a sign-up for job alerts, which JobToFill leaves alone. Open the job, press its _Apply_ button, then press the same JobToFill button on the form. If it is wrong about the page, right-click a box › _Insert from profile_ still fills that box.
+
+“This job is closed” gives the page's own words for it. JobToFill says so only on a page with no application form: where the page is wrong and the form still opens, press the button there.
 
 “The form on this page is for writing to the employer” means that its only form is a contact form (name, e-mail address, message). The application is behind the page's own _Apply_ link: the popup's button opens it where the page has one. _Fill_ still fills the contact form when you want to write to them.
 
