@@ -451,3 +451,16 @@ test('a long page is read quickly, whatever it holds', () => {
   A.fitIn(page, student({ nationality: 'French' }), { now, country: 'GB' });
   assert.ok(performance.now() - started < 1500);
 });
+
+test('advert: a sentence broken over two lines of the page’s source is read, and quoted, whole', () => {
+  const page = `<p>We are looking for students graduating in
+    2029 or 2030 with strong analytical skills, attention to detail and clear
+    written communication.</p><p>You can only apply to one
+    vacancy per intake year.</p><ul><li>graduating in 2029</li><li>a 2:1 degree</li></ul>`;
+  const text = require('../../extension/lib/jobpage.js').htmlToText(page);
+  assert.equal(
+    fit(text, student({ end: '2027-06' }))[0].quote,
+    'We are looking for students graduating in 2029 or 2030 with strong analytical skills, attention to detail and clear written communication.',
+  );
+  assert.equal(A.limitIn(text).quote, 'You can only apply to one vacancy per intake year.');
+});

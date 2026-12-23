@@ -27,10 +27,17 @@
   const ABBREVIATED = /(?:\b(?:e\.g|i\.e|u\.s|u\.k|ph\.d|[bm]\.(?:sc|a|s|eng)|incl|approx|no|vs|dr|st)\.)$/i;
   const LONGEST = 600;
 
+  // A line broken in the page's source and not on the page (htmlToText keeps it), inside a sentence: “graduating in ⏎ 2027
+  // or 2028”, “apply to one ⏎ vacancy per year”. A paragraph starts after an empty line, a list's line with its bullet.
+  const BROKEN =
+    /(?<=[^\s.!?:;])[ \t]*\n[ \t]*(?=[a-z(])|(?<=\b(?:a|an|and|at|by|for|from|in|of|or|the|to|with))[ \t]*\n[ \t]*(?=\w)/g;
+
   /** An advert's sentences, a line or a bullet being one of its own, without the bullet. */
   function sentences(text) {
     const out = [];
-    for (const line of String(text || '').split(/\n+|\s[•●▪]\s|&#(?:xa|10);/i)) {
+    for (const line of String(text || '')
+      .replace(BROKEN, ' ')
+      .split(/\n+|\s[•●▪]\s|&#(?:xa|10);/i)) {
       const parts = line.split(/(?<=[.!?][)"”’*]?)\s+(?=[“"'‘(*]?[A-Z0-9])/);
       for (let i = 0; i < parts.length; i++) {
         if (i + 1 < parts.length && ABBREVIATED.test(parts[i])) parts[i + 1] = `${parts[i]} ${parts[i + 1]}`;
