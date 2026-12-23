@@ -233,13 +233,22 @@
     }
 
     /**
-     * What the AI's facts say of this very application: that there was one before, never which or when; null in it where
-     * nobody knows if it went (its Submit was only pressed: then the profile's No is no fact); or null.
+     * What the AI's facts say of this very application, or null: that there was one before, never which or when. null in
+     * it is where the profile's No is no fact: nobody knows if one went (its Submit was only pressed), or a job of theirs
+     * was here (the CV has it).
      */
     async function toTell(tab, profile) {
-      const { appliedHere = [] } = await about(tab, profile);
+      const { appliedHere = [], employer } = await about(tab, profile);
       const here = appliedHere.filter((a) => !a.own && !a.firm);
-      return here.length ? { appliedBefore: here.some((a) => a.state !== 'pressed') || null } : null;
+      const { sameFirm } = JTF.application;
+      const worked = (profile.experience || []).some(
+        (e) => employer && e && sameFirm(e.company, employer.name) === true,
+      );
+      const told = {
+        ...(here.length ? { appliedBefore: here.some((a) => a.state !== 'pressed') || null } : {}),
+        ...(worked ? { workedBefore: null } : {}),
+      };
+      return Object.keys(told).length ? told : null;
     }
 
     return { about, toTell };

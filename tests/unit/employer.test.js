@@ -251,4 +251,7 @@ test('the employer of a tab: the job known for it, its address, else a page that
   assert.deepEqual(await toTell(doubts, profile), { appliedBefore: null });
   log = log.slice(0, 1);
   assert.equal(await toTell(tab('https://forms.example.org/4'), profile), null);
+  // Nor that you never worked where your profile says you did.
+  job = { company: 'Northwind', title: 'Trader', url: 'https://northwind.com/jobs/9' };
+  assert.deepEqual(await toTell(tab('https://forms.example.org/5'), profile), { workedBefore: null });
 });
