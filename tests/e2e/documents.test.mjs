@@ -496,6 +496,30 @@ test('…nor while it is still being written, with nothing pressed there', async
   assert.deepEqual(await page.$$eval('#first, #cover-text', (els) => els.map((el) => el.value)), ['', '']);
 });
 
+test('while the letter and the CV are being written, the panel says so of their boxes, starred or not', async () => {
+  const gate = latch();
+  const before = ai.seen('letter');
+  ai.rules.letter = { hold: gate.hold };
+  const page = await application('letters/apply.html?job=R-1234');
+  await quick(page);
+  await until(async () => ai.seen('letter') > before, null, null, 30000);
+  const boxes = async () => {
+    const { rows } = await h.bg((t) => globalThis.JTFBackground.sheets.read(t, { asked: true }), await h.tabId(page));
+    const g = await panelGroups({ rows });
+    return ['needs', 'optional'].flatMap((name) => g[name]).filter((e) => /resume|letter/i.test(e.row.question));
+  };
+  assert.deepEqual(
+    (await boxes()).map((e) => [e.row.question, e.why]),
+    ['Resume/CV', 'Cover letter', 'Cover letter (or paste it here)'].map((q) => [
+      q,
+      'Waiting for the one being written for this job: it goes in when it’s ready.',
+    ]),
+  );
+  gate.open();
+  await until(async () => !studios().length, null, null, 60000);
+  assert.deepEqual(await boxes(), []);
+});
+
 test('a form that says nothing, opened from a list of programmes in the application’s tab: the card asks', async () => {
   const page = await application('letters/apply.html?job=R-1234');
   assert.equal((await quickApply(page)).state, 'done');

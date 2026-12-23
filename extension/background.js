@@ -2201,7 +2201,7 @@ const sheets = globalThis.JTF.sheets.create({
   jobOf: knownTabJob,
   why: (code) => LEFT_WHY[code],
   cantRead: (tabId) => explainError('Missing host permission', tabId),
-  held: cvLeftFor,
+  held: uploadsLeft,
 });
 
 // The last look before you send (lib/lastlook.js).
@@ -3662,6 +3662,7 @@ const LEFT_WHY = {
   fill: 'your profile has no answer the page takes',
   rules: 'none of the ways of writing your answer was taken',
   waiting: 'JobToFill wrote it the way the page asks, but the page still says so: check it',
+  attached: 'the file is in, but the page still says so: check it',
   optin: 'an opt-in (talent pool, keeping your data, marketing): always yours',
   human: 'the page’s check that you’re a person: yours to answer',
   places: 'the job is in several countries, and your answer isn’t the same for all: answer for the one you want',
@@ -3868,6 +3869,7 @@ async function checkAndFix(
     const why = it.fix === 'ai' && !it.why && said(it);
     const verdict = it.fix === 'waiting' && pageSays(it);
     const code = it.fix === 'fill' && uploads && uploads.none.includes(it.type) ? 'nofile' : it.why || it.fix;
+    const file = it.kind === 'file' || it.type === 'file.resume';
     return {
       question: problemName(it),
       message: it.message,
@@ -3878,7 +3880,7 @@ async function checkAndFix(
         : uploads && uploads.held.includes(it.type)
           ? uploads.why
           : byPage(it) ||
-            (verdict && LEFT_WHY.waiting.replace('says so', `says “${verdict}”`)) ||
+            (verdict && LEFT_WHY[file ? 'attached' : 'waiting'].replace('says so', `says “${verdict}”`)) ||
             LEFT_WHY[code] ||
             LEFT_WHY.unknown,
     };

@@ -104,6 +104,13 @@ test('a CV still going in, or left because nobody can tell whose page it is, nee
     );
 });
 
+test('a letter that couldn’t be written needs you only where the page asks for one', async () => {
+  const { groups } = await parts;
+  const letter = (more) => row('Cover letter', { kind: 'file', type: 'file.coverLetter', why: 'choice', ...more });
+  assert.equal(groups(view([letter()]), null).optional.length, 1);
+  assert.equal(groups(view([letter({ required: true })]), null).needs.length, 1);
+});
+
 test('a “This field is required” left on a box you have filled in is old news; any other complaint isn’t', async () => {
   const { groups } = await parts;
   const g = groups(

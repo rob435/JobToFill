@@ -4444,7 +4444,7 @@
     if (JTF.fill.figuresOnly(field.el)) return GRADES.test((r && r.type) || '') ? 'grade' : 'digits';
     if (field.kind === 'file' && stillSending(field, r && r.type)) return 'sending';
     // Left for the one written for this job: a fill leaves it, whatever your profile has.
-    if (field.kind === 'file' && (payload.held || []).includes(r && r.type)) return payload.heldWhy;
+    if ((payload.held || []).includes(r && r.type)) return payload.heldWhy;
     if (was === 'failed' || was === 'nomatch')
       return field.kind === 'file' ? 'upload' : was === 'failed' ? 'fill' : noMatch(r && r.type);
     return has ? '' : whyLeft(field, r, def, payload.profile, context, payload);

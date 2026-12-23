@@ -339,7 +339,7 @@ test('Teamtailor: “TypeError: Failed to fetch” under the box is the page’s
     el.querySelector('[data-forms--inputs--upload-target="errorContainer"]').classList.remove('hidden');
   });
   const once = await fill(stale);
-  assert.match(left(once)['Upload resume'], /^JobToFill wrote it .* still says “Can’t be blank”: check it$/);
+  assert.match(left(once)['Upload resume'], /^the file is in, but the page still says “Can’t be blank”: check it$/);
   assert.equal((await panel(stale, once)).groups['Upload resume'][0], 'filled');
   await stale.close();
 });

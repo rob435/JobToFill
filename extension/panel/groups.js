@@ -24,6 +24,9 @@ const YOURS = new Set([
   'swept',
   'lost',
 ]);
+/** A letter the page doesn't ask for: one that couldn't be written, or may be another job's, is still one to leave out. */
+const spare = (row) => !row.required && /^(choice|whose)$/.test(row.why) && /coverLetter$/.test(row.type || '');
+
 // A message that only says a box must hold something: old news once it does.
 const ONLY_REQUIRED =
   /^(error:?\s*)?(this (field|question) is )?(required|mandatory)\b.{0,20}$|^please (fill in|complete|answer) this (field|question)\.?$|^(this field )?can(not|’t|'t) be (blank|empty)\.?$/i;
@@ -113,7 +116,7 @@ export function groups(view, run, { check = null, ai = false, seen = new Map() }
       if ((written || doubts) && !opened) put('read');
       else put('filled', { seen: opened && (written || doubts) });
     } else if (row.fills || (ai && forAi(row))) put('waiting');
-    else if (row.required || YOURS.has(row.why)) put('needs', { why: because(row, said, rows) });
+    else if (row.required || (YOURS.has(row.why) && !spare(row))) put('needs', { why: because(row, said, rows) });
     else put('optional', { why: because(row, said, rows) });
   }
   return out;
