@@ -649,6 +649,36 @@ test('before: what the site says of an application you were asked about already 
   assert.equal(await open(page, says).ask(), null);
 });
 
+test('before: a question left up in the popup goes once it is answered elsewhere, or what it held up is begun', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const ended = (tab) => tab.says().then((text) => !/\?$/.test(text));
+  // Two tabs of one job, asked in both, and answered in one of them.
+  const filled = over([was('Acme', 'Operations Analyst', url, { sent: false })]);
+  const [left, other] = [filled.open(page), filled.open(page)];
+  assert.deepEqual([(await left.ask())[0], (await other.ask())[0], await ended(left)], ['filled', 'filled', false]);
+  await other.answer('carry');
+  assert.equal(await ended(left), true);
+  const limit = 'You can only apply to one vacancy per intake year.';
+  const next = { ...page, url: url.replace('0a1b', '0c1d'), role: 'Risk Analyst' };
+  const one = over([was('Acme', 'Operations Analyst', url)]);
+  const [here, there] = [one.open(next, { text: limit }), one.open(next, { text: limit })];
+  assert.deepEqual([(await here.ask())[0], (await there.ask())[0]], ['limit', 'limit']);
+  await there.answer('anyway');
+  assert.notEqual(await here.view(), 'limit');
+  // “Fill + letter & CV” stops for a closed job, a plain fill only says it: filled, its question is no question any more…
+  const closed = { closed: { quote: 'No longer accepting applications' } };
+  const tab = over([]).open(page, closed);
+  assert.equal((await tab.ask('quick'))[0], 'closed');
+  assert.equal(await tab.view(), 'closed');
+  assert.match((await tab.ask('fill'))[0], /^This job is closed/);
+  assert.equal(await tab.view(), '');
+  // …but the letter studio's own waits there for its answer.
+  await tab.ask('letter');
+  await tab.ask('fill');
+  assert.deepEqual(await tab.answer('anyway'), { ok: true, go: true });
+});
+
 test('before: one address for several jobs: what the page is headed tells them apart', async () => {
   const asks = async (from, role, to, now) =>
     ((await over([was('Acme', role, from, { days: 60 })])

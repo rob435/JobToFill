@@ -482,6 +482,7 @@
         console.warn('JobToFill: could not look for an earlier application:', err);
         return null;
       });
+      if (!only && !(known && known.found && known.found.stop)) await letGo(tabId);
       if (!known || !known.found) return null;
       const { found, page } = known;
       const here = kept(page, known.f.hit);
@@ -506,10 +507,31 @@
       }
     }
 
+    /**
+     * Something was begun here that asks nothing: what another way of starting asked (“Get it ready anyway”, of a form you
+     * then fill yourself) is over. The letter studio's is answered there, before it writes.
+     */
+    async function letGo(tabId) {
+      const q = await read(askKey(tabId));
+      if (q && q.way !== 'letter')
+        await area()
+          .remove(askKey(tabId))
+          .catch(() => {});
+    }
+
     /** The question waiting for a tab, on its page. */
     async function show(tabId) {
       const q = await read(askKey(tabId));
       if (q) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
+    }
+
+    /** Was a question answered since it was asked here: in another tab, or in Applications (“I sent it”, or deleted)? */
+    function settled({ id, kind }, apps) {
+      const app = apps.find((a) => a.id === id);
+      if (!id || !app) return !!id;
+      if (/^(limit|wait)$/.test(kind)) return (app.passed || []).includes('spent');
+      if (/^(filled|pressed)$/.test(kind) && JTF.tracker.sentAt(app)) return true;
+      return answered({ app, at: 0 }, kind, Date.now());
     }
 
     /** What the popup and the panel say of a tab when they are opened: the question waiting, else what the log knows. */
@@ -519,7 +541,7 @@
       if (!known) return null;
       const { f, found, apps, page, held } = known;
       // (The letter studio's own question is answered there: “Write it anyway” begins nothing from here.)
-      if (waiting && waiting.way !== 'letter' && (await stillOn(tabId, waiting, page)))
+      if (waiting && waiting.way !== 'letter' && !settled(waiting, apps) && (await stillOn(tabId, waiting, page)))
         return { ...viewOf(waiting), waiting: true };
       let fact = null;
       if (found) {
