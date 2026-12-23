@@ -67,6 +67,17 @@ for (const [way, site] of [
     );
   });
 
+test('a new account wants the link in its email: told once, and your next Fill signs in', async () => {
+  const p = await visit(w, { host: 'careers.acme.com', made: 'link', keeps: true });
+  assert.match(await p.fill(), /Account created on careers\.acme\.com\. Open the link it emailed you, then press Fill/);
+  // Pressed too early, it is tried: the site says so again, and so does JobToFill.
+  assert.match(await p.fill(), /still says your account isn’t verified: open the link in its email yourself/);
+  p.verify();
+  await p.fill();
+  assert.ok(p.inside());
+  assert.equal(p.sent('create').length, 1);
+});
+
 test('a page opening on “Create Account” again, minutes after the account was made or found to exist: signed in on', async () => {
   // Its link was opened from the inbox, and the job's _Apply_ pressed anew.
   const p = await visit(w, { host: 'careers.acme.com', made: 'link' });

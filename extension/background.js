@@ -5902,7 +5902,17 @@ async function siteAnswer(tabId, flow, page, opts) {
     const { mark } = flow.signin || {};
     if (mark) await noteSignins(place, (rec, now) => signin.release(rec, mark, now));
     flow.signin = null;
-    if (flow.stage === 'link-opened') return null;
+    // Your own Fill, once you were told to open the link, means that you have (the page may go on asking for it).
+    let told = 0;
+    await noteSignins(place, (rec, now) => {
+      told = rec.verify;
+      return { ...rec, verify: now };
+    });
+    if (flow.stage === 'link-opened' || (!opts.auto && signin.within(told, Date.now()))) {
+      flow.stage = 'link-opened';
+      flow.stale = page.notices || [];
+      return null;
+    }
     const stop = (line) => ({ lines: [line], end: true, clicked: flow.clicks.map((c) => c.label) });
     if (flow.linkOpened)
       return stop(
