@@ -201,6 +201,23 @@ test('pressed: what the browser holds back, or the page turns down, is no press;
   await page.click('#sign');
   await wait(600);
   assert.deepEqual(await pressedOnes([false]), [false], 'a newsletter');
+  // An account's, in however many boxes: its "Submit" makes the account, its "Set password" changes one.
+  await page.evaluate(() => {
+    const box = (label, type) => `<label>${label} <input type="${type}" value="ada@example.com"></label>`;
+    const boxes = box('Name', 'text') + box('Email', 'email') + box('Password', 'password') + box('Again', 'password');
+    document
+      .getElementById('main')
+      .insertAdjacentHTML(
+        'beforeend',
+        `<form id="join">${boxes}<button id="join-it">Submit</button><button id="set-it">Set password</button></form>`,
+      );
+    document.getElementById('join').addEventListener('submit', (e) => e.preventDefault());
+  });
+  for (const id of ['#join-it', '#set-it']) {
+    await page.click(id);
+    await wait(600);
+    assert.deepEqual(await pressedOnes([false]), [false], id);
+  }
   await page.evaluate(() => (document.querySelector('[name="linkedin"]').value = 'https://www.linkedin.com/in/ada'));
   await page.click('button[type="submit"]');
   await wait(1500);
