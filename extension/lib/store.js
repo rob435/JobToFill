@@ -1048,6 +1048,11 @@
     const needed = new Set(
       [...results, ...statuses, ...sent, ...tonight, ...waiting].map((x) => x.letterId).filter(Boolean),
     );
+    // (An entry from before the log named its letter, 1.2.0.43 and earlier: the one written for its job.)
+    const unnamed = JTF.application ? waiting.filter((a) => !a.letterId) : [];
+    for (const l of letters)
+      if (l.quick && unnamed.some((a) => JTF.application.matches(l, { url: a.url }, Date.now(), true)))
+        needed.add(l.id);
     for (const id of dropped) needed.delete(id);
     const keep = letters.filter((l) => !l.quick || needed.has(l.id));
     if (keep.length !== letters.length) await area().set({ letters: keep });

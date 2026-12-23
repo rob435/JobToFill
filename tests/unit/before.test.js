@@ -423,6 +423,14 @@ test('before: “Did you send it?”, answered while it was being filled, is ask
   assert.deepEqual(await open(0), ['filled'], 'sent since, for all anyone knows');
 });
 
+test('before: “Not sent yet”, set by hand in Applications, answers it until the form is filled again', async () => {
+  const { open, store } = await gate();
+  assert.deepEqual(await open(30), []);
+  await store.updateHistory((list) => list.map((a) => tracker.setStage(a, 'filled', Date.now() - 20 * DAY)));
+  assert.deepEqual(await open(9), []);
+  assert.deepEqual(await open(0), ['filled'], 'filled since: for all anyone knows, it went');
+});
+
 const LEVER = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11/apply';
 
 /** The gate over a log of `apps`, in a tab on LEVER's form, which says of itself what `said` gives. */
