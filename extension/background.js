@@ -6098,7 +6098,7 @@ async function accountStep(tabId, frames, settings, opts) {
   // (SuccessFactors names the employer on the first page of its sign-in, and not always on the next.)
   page = { ...page, portal: page.portal || flow.portal };
   // Each Fill you press may go the whole way again.
-  if (!opts.auto) Object.assign(flow, { from: flow.clicks.length, retyped: '' });
+  if (!opts.auto) Object.assign(flow, { from: flow.clicks.length, retyped: '', pressed: Date.now() });
   if (opts.fillStartedAt) flow.fillStartedAt = opts.fillStartedAt;
   flow.waiting = null;
   const step = await flowDecide(tabId, flow, page, { auto: !!opts.auto });

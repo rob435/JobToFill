@@ -373,6 +373,25 @@ test('a site slow to answer: nothing else is sent meanwhile, and its refusal is 
   await next.page.close();
 });
 
+test('a password you are half way through typing is yours to send', { skip }, async () => {
+  await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
+  const { page, id } = await start(`${WD}?fresh=1&view=login&existing=My-Own-Pass-1`);
+  await eventually(async () => (await stored(page, 'tries')) === '1', 20000, 'the default password to be refused');
+  // At once: JobToFill's own look at the page, three seconds after its press, falls in the middle of it.
+  await page.waitForSelector('[data-automation-id="errorMessage"], [role="alert"]', { timeout: 10000 });
+  await page.focus('[data-automation-id="password"]');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('My-Own-Pass-1', { delay: 400 });
+  await sleep(1500);
+  assert.equal(await stored(page, 'tries'), '1');
+  assert.equal(await value(page, '[data-automation-id="password"]'), 'My-Own-Pass-1');
+  await page.click('[data-automation-id="click_filter"]');
+  await page.waitForURL(/workday\.html/, { timeout: 20000 });
+  await eventually(async () => /Remember this sign-in/.test(await toast(page)), 20000, 'the question');
+  await over(id);
+  await page.close();
+});
+
 test('a locked account is left alone, on the page opened anew too, and no other is created', { skip }, async () => {
   const { page, id } = await start(`${WD}?fresh=1&lock=1&existing=Another-Pass-99`);
   await eventually(async () => /says the account is locked/.test(await toast(page)), 30000, 'the lock to be said');

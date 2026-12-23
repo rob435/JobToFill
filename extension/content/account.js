@@ -577,6 +577,7 @@
       // did that very one go from here already? Never the password. `username`: what the email box holds; `kept`: is that the person's own (or the site's) doing?
       passwords: 0,
       typed: '',
+      typedAt: 0, // when a key was last pressed in a password box here
       sent: false,
       username: '',
       kept: false,
@@ -653,6 +654,7 @@
 
     const hasValue = (i) => JTF.fill.hasValue(fields[i]);
     out.typed = whose(passwords.length ? fields[passwords[0]].el.value : '');
+    out.typedAt = typedAt;
     out.sent = !!out.typed && out.kind === 'login' && fields[passwords[0]].el.value === went;
     nameOf(out, fields, types);
     out.passwordFilled = passwords.length > 0 && passwords.every(hasValue) && confirms.every(hasValue);
@@ -736,6 +738,7 @@
   // and the password a sign-in last went with. All of it stood in the page's own boxes: nothing is sent or kept.
   const given = { password: '', mark: '', names: new Set() };
   let went = null;
+  let typedAt = 0;
 
   /** A fill has these for a sign-in or sign-up form ({ password, mark, username }): told from what the person types. */
   function gave(cred) {
@@ -1060,8 +1063,10 @@
     document.addEventListener(
       'keydown',
       (e) => {
-        const at = e.isTrusted && e.key === 'Enter' && !e.isComposing && e.composedPath()[0];
-        if (at && at.localName === 'input' && typedIn()) look();
+        const at = e.isTrusted && e.composedPath()[0];
+        if (!at || at.localName !== 'input') return;
+        if (e.key === 'Enter' && !e.isComposing) return void (typedIn() && look());
+        if (at.type === 'password') typedAt = Date.now();
       },
       true,
     );
