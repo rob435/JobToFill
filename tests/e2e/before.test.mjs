@@ -388,6 +388,16 @@ test('before: Tonight leaves out a role that was applied to, and says so', async
   });
   assert.deepEqual([(await item()).code, ai.calls.length], ['asks', calls]);
   assert.match((await item()).about, /^You applied/);
+  // Its two buttons, “Get it ready anyway” the longer, stand beside those words and never over them.
+  const list = await h.extPage('tracker/tracker.html');
+  const [words, first] = await until(list.call, () => {
+    const row = document.querySelector('.tonight-row');
+    return (
+      row && ['.tonight-line', '.tonight-do button'].map((at) => row.querySelector(at).getBoundingClientRect().toJSON())
+    );
+  });
+  assert.ok(words.right <= first.left, `${words.right} > ${first.left}`);
+  await list.close();
 });
 
 test('before: the letter studio asks before it writes', async () => {
