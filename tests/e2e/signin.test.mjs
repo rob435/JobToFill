@@ -7,7 +7,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PROFILE, isFirefox, launch, listen, toasts, value } from './harness.mjs';
+import { PROFILE, isFirefox, launch, listen, pressToast as pressIn, toasts, typeInto, value } from './harness.mjs';
 
 process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
 
@@ -508,8 +508,60 @@ test('“Generate password” on one employer’s form leaves another’s login 
 
 /* ---------------------------------------------------- in either browser */
 
+const LOCAL = 'workday-account.html?fresh=1&';
+const landed = (page) => eventually(async () => /workday\.html/.test(page.url()), 40000, 'the application');
 const noted = (msg, sender) =>
   h.bg(([m, s]) => globalThis.JTFBackground.handlers['jtf:signin-noted'](m, s), [msg, sender]);
+
+test('in either browser: a page that opens on “Create Account” is signed in on, with the default password', async () => {
+  const page = await h.open(`${LOCAL}existing=${DEFAULT_PASSWORD}`);
+  await sleep(400);
+  await press(await h.tabId(page));
+  await landed(page);
+  assert.deepEqual(JSON.parse(await stored(page, 'signedIn')), { username: EMAIL, password: DEFAULT_PASSWORD });
+  assert.deepEqual([await stored(page, 'creates'), await stored(page, 'tries')], [null, '1']);
+  const [saved] = await eventually(async () => (await credentials()).length && credentials(), 10000, 'the login kept');
+  assert.deepEqual([saved.host, saved.username, !!saved.pending], ['localhost', EMAIL, false]);
+  await page.close();
+});
+
+test('in either browser: a sign-in of your own is asked about on the page, and kept on your press alone', async () => {
+  await secrets([], '', 'generate');
+  await h.bg(() => globalThis.JTF.passwords.notePlace('localhost|', { exists: Date.now() }));
+  const page = await h.open(`${LOCAL}view=login&existing=My-Own-Pass-1`);
+  await sleep(400);
+  const id = await h.tabId(page);
+  await press(id);
+  await typeInto(page, '[data-automation-id="email"]', EMAIL);
+  await typeInto(page, '[data-automation-id="password"]', 'My-Own-Pass-1');
+  await sleep(500);
+  // The page's own script pressing its button is nobody's sign-in; nor can it press what JobToFill shows.
+  await page.evaluate(() => {
+    const at = document.querySelector('[data-automation-id="signInSubmitButton"]');
+    const press = () => at.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    press();
+    at.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+  });
+  await sleep(800);
+  assert.ok(!(await held(id)), 'a made-up press is not listened to');
+  await page.click('[data-automation-id="click_filter"]');
+  await landed(page);
+  await listen(h, page);
+  const asked = async () => (await toasts(page)).find((t) => /Remember this sign-in for localhost\?/.test(t.message));
+  assert.deepEqual((await eventually(asked, 20000, 'the question')).actions, ['Remember', 'Not here']);
+  await page.evaluate(() => {
+    const ui = document.querySelector('jobtofill-ui');
+    for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click'])
+      ui.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true }));
+    ui.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+  });
+  await sleep(300);
+  assert.deepEqual(await credentials(), [], 'the page can’t say it for you');
+  await pressIn(h, page, 'Remember');
+  const [saved] = await eventually(async () => (await credentials()).length && credentials(), 10000, 'the login');
+  assert.deepEqual([saved.host, saved.username, saved.password], ['localhost', EMAIL, 'My-Own-Pass-1']);
+  await page.close();
+});
 
 test('in a private window a password typed by hand isn’t held, so nothing offers to remember it', async () => {
   await secrets([], '', 'generate');
