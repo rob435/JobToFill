@@ -360,6 +360,29 @@ test('before: past a sign-in, the page that names the job is still looked up; th
   await later.close();
 });
 
+test('before: Fill pressed on a page still drawing itself asks once it names its job', chromium, async () => {
+  const site = /^https:\/\/careers\.acme-example\.com\//;
+  const [form] = fixture(JOB).match(/<main[\s\S]*<\/main>/);
+  await h.context.route(site, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Careers</title></head><body>
+      <div id="app"><div role="progressbar">Loading</div></div><script>setTimeout(() => {
+      document.title = 'Graduate Software Engineer | Acme';
+      document.getElementById('app').innerHTML = ${JSON.stringify(form)}; }, 1500);</script></body></html>`,
+    }),
+  );
+  await had({ url: 'https://acme.example/jobs/9' });
+  const page = await h.context.newPage();
+  await page.goto('https://careers.acme-example.com/apply');
+  await listen(h, page);
+  const r = await shortcut(page);
+  assert.equal(r.ask && r.ask.kind, 'sent', JSON.stringify(r));
+  assert.equal(await boxes(page), 0);
+  await h.context.unroute(site);
+  await page.close();
+});
+
 test('before: an old attempt and an entry an email made are looked at too', async () => {
   await had(
     { url: h.url(JOB), days: 50, sent: false, old: { at: Date.now() - 30 * DAY } },

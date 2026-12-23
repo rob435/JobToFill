@@ -2278,6 +2278,7 @@ async function addJobReader(tabId, frameIds) {
 }
 
 const PAGE_SAYS = 4000; // a page that hasn't answered by then says nothing
+const DRAWN_WAIT = 6000; // longer than a page waits for its own form (content/main.js drawn())
 const SAYS_FILES = { util: 'lib/util.js', applied: 'lib/applied.js', jobpage: JOB_FILE };
 
 /**
@@ -2382,6 +2383,7 @@ const before = globalThis.JTF.before.create({
   here: async (tabId, tab, profileId) =>
     jobHere(tabId, { url: tab.url, host: hostOf(tab.url), title: tab.title || '' }, profileId, true),
   readTrail,
+  drawn: (tabId) => within(callFrames(tabId, 'drawn', [], [0]), DRAWN_WAIT, null, null),
   pageSays: (tabId) => pageSays(tabId),
   docsFor: (tabId) => docsFor(tabId),
   showToast: (...args) => showToast(...args),

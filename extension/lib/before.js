@@ -217,8 +217,8 @@
   /**
    * The question for a tab. `deps`: { api, store, area (session storage), mine (async (tabId) => the applications this
    * tab has held: [{ id, sent, at }]), here (async (tabId, tab, profileId) => its page as a log entry, with `follows`:
-   * a form about an application already made), readTrail (async (tabId) => where the tab has been),
-   * pageSays (async (tabId) => { before, closed, past, text }),
+   * a form about an application already made), readTrail (async (tabId) => where the tab has been), drawn (async (tabId)
+   * => once its page has its form, or is through with drawing), pageSays (async (tabId) => { before, closed, past, text }),
    * docsFor (async (tabId) => the letter and CV there are for its page: { letterId, at, has: { letter, cv } }), showToast,
    * openEntry (async (id) => shows an application of the log), change (async (action, id) => the log's own "sent"),
    * again ({ fill, quick, auto, night, answer }: what a press started, (tabId, opts)) }.
@@ -230,6 +230,7 @@
     mine,
     here: hereOf,
     readTrail,
+    drawn,
     pageSays,
     docsFor,
     showToast,
@@ -302,6 +303,8 @@
      */
     async function look(tabId, way, opts = {}) {
       const { asking = true, names = true, waiting = null, only = null, own = '', now = Date.now() } = opts;
+      // (Fill pressed while a React page still says "Loading": it has no name to know the job by yet.)
+      if (asking) await drawn(tabId).catch(() => {});
       const tab = await api.tabs.get(tabId).catch(() => null);
       const url = (tab && tab.url) || '';
       if (!/^(https?|file):/.test(url)) return null;
