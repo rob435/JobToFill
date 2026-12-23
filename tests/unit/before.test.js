@@ -4,7 +4,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { load, installChrome } = require('./helpers.js');
+const { load, installChrome, startClockAt } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
@@ -14,6 +14,8 @@ const { before, tracker } = JTF;
 
 const DAY = 86400e3;
 const NOW = Date.parse('2026-12-23T12:00:00Z');
+// It is that day whenever this runs: "20 days ago" is another year's in January, and another intake's in September.
+startClockAt(NOW);
 const ago = (days) => NOW - days * DAY;
 /** An application of the log: filled `days` ago, and sent then unless `sent` is false. */
 const app = (id, days, { sent = true, ...more } = {}) =>

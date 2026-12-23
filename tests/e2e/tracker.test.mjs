@@ -380,7 +380,9 @@ test('one you pressed Submit on is asked about in its row: “I sent it” dates
   await h.bg(() => globalThis.JTFBackground.tidyUp({ force: true }));
   const page = await openExt('tracker/tracker.html');
   const row = (id) => page.locator(`#apps tr[data-id="${id}"]`);
-  const day = new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+  // (With its year once that is another one.)
+  const year = new Date(at).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
+  const day = new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year });
   const asks = `You pressed Submit on ${day}, but JobToFill didn’t see it go through. Did it?`;
   assert.equal(await row('acme').locator('.latest').textContent(), asks);
   assert.equal(await row('acme').locator('.pill').textContent(), 'Not confirmed');

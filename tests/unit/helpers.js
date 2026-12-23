@@ -88,4 +88,18 @@ const opts = (...texts) => texts.map((t) => (Array.isArray(t) ? { text: t[0], va
 /** A conversation with every message as one string, however the pipeline sent it (a string, or parts to be cached). */
 const flat = (messages) => messages.map((m) => ({ ...m, content: globalThis.JTF.util.textOf(m.content) }));
 
-module.exports = { load, installChrome, desc, opts, flat };
+/** From now on it is `at` (ms) and time goes on from there, for the code under test as for the test. */
+function startClockAt(at) {
+  const Real = Date;
+  const off = at - Real.now();
+  globalThis.Date = class extends Real {
+    constructor(...args) {
+      super(...(args.length ? args : [Real.now() + off]));
+    }
+    static now() {
+      return Real.now() + off;
+    }
+  };
+}
+
+module.exports = { load, installChrome, desc, opts, flat, startClockAt };

@@ -106,7 +106,7 @@ test(
     await a.waitForFunction(() => !document.querySelector('.posting'));
     await a.uncheck('#hide');
     assert.match(await a.textContent('.posting'), /Filled \d+ \w+, not sent/);
-    opening.closingDate = date(-1);
+    opening.closingDate = date(-2); // closed in every time zone: date() is a UTC day, the page's is the machine's
     await a.click('#refresh');
     await a.waitForSelector('#refresh:enabled:visible');
     await a.reload();
@@ -289,7 +289,8 @@ test(
     const h = await launch();
     t.after(() => h.close());
     await h.setProfile(PROFILE);
-    const ago = (days) => Date.now() - days * 86400000;
+    const now = Date.now(); // once: a run across midnight compares with the days it stored
+    const ago = (days) => now - days * 86400000;
     const day = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     const site = (n) => 'https://careers.acme.example/jobs/' + n;
     const names = ['Summer Analyst', 'Summer Trader', 'Data Intern', 'Risk Intern', 'Quant Intern'];

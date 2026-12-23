@@ -208,8 +208,13 @@ const JOB = 'letters/apply-full.html?job=R-1234';
 async function writtenBefore(days, file = JOB) {
   const page = await application(file);
   assert.equal((await quickApply(page)).state, 'done');
-  await until(async () => (await log())[0]?.letterId);
+  // (The entry names its letter before the fill that puts it in is logged: that one is waited for, or it would be today's.)
+  const [{ attachedAt }] = await letters();
+  await until(async () => (await log()).some((a) => a.letterId && a.updatedAt >= attachedAt));
   await page.close();
+  // (Midnight between this and the form opened again would make “yesterday” the day before.)
+  const left = new Date().setHours(24, 0, 0, 0) - Date.now();
+  if (left < 20e3) await new Promise((resolve) => setTimeout(resolve, left + 100));
   await later(days);
 }
 

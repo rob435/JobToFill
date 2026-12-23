@@ -50,6 +50,18 @@ async function filled(page, n = 1) {
   const result = await h.fill(page);
   assert.ok(result.filled >= 4, `filled ${result.filled}`);
   await until(h.bg, async (min) => (await globalThis.JTF.store.getHistory()).length >= min, n);
+  // (The tab's record, and what hears the press in its page, come a moment after the entry: appliedTabs.note.)
+  const watched = async (tabId) => {
+    const { api, store } = globalThis.JTF;
+    const key = `sent:${tabId}`;
+    const rec = (await api.storage.session.get(key))[key];
+    const [last] = await store.getHistory();
+    if (!rec || !rec.apps.some((a) => a.id === last.id)) return false;
+    const target = { tabId, allFrames: true };
+    const at = await api.scripting.executeScript({ target, func: () => !!globalThis.__jtfApplied });
+    return at.every((r) => r.result);
+  };
+  await until(h.bg, watched, await h.tabId(page));
   return result;
 }
 

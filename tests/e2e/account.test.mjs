@@ -458,6 +458,14 @@ async function toastText(page) {
   }
 }
 
+/** Wait for JobToFill's toast to say something: a flow is over a moment before its last words are on the page. */
+async function says(page, words) {
+  for (const deadline = Date.now() + 5000; ; await sleep(100)) {
+    const said = await toastText(page).catch(() => '');
+    if (words.test(said) || Date.now() > deadline) return assert.match(said, words);
+  }
+}
+
 function verifyMail(token, port) {
   return {
     id: `msg-verify-${token}`,
@@ -505,7 +513,7 @@ test(
     assert.equal(await stored(page, 'bot'), null, 'the honeypot is left empty and the timer passes');
     // A new account: "An email has been sent to you." is news, not an error, and without Nylas it's yours to open.
     await eventually(async () => !(await flowOf(tabId)), 15000, 'the flow to end');
-    assert.match(await toastText(page), /Account created on localhost\. Open the link it emailed you/);
+    await says(page, /Account created on localhost\. Open the link it emailed you/);
     assert.equal(await stored(page, 'tries'), null, 'no sign-in before the account is verified');
     await page.close();
   },
@@ -580,8 +588,8 @@ test(
     await flowFill(page);
     await eventually(async () => (await stored(page, 'tries')) === '1', 20000, 'the sign-in');
     await eventually(async () => !(await flowOf(tabId)), 15000, 'the flow to end');
-    assert.match(
-      await toastText(page),
+    await says(
+      page,
       /You have an account on localhost, but it didn’t take your default password\. Use “Forgot your password\?”/,
     );
     // Refused once, then asked to create one: the site's answer (its sign-in page again) said there is one already.
@@ -616,7 +624,7 @@ test(
     assert.equal(await stored(page, 'otherService'), null, 'never Google or Apple');
     assert.equal(await stored(page, 'header'), null, 'not the header’s “Sign In”');
     await eventually(async () => !(await flowOf(tabId)), 15000, 'the flow to end');
-    assert.match(await toastText(page), /Account created on localhost/);
+    await says(page, /Account created on localhost/);
     await page.close();
   },
 );

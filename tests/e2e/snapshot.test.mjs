@@ -528,7 +528,7 @@ test('card PANs, CVCs, billing address and extended profile fields are redacted 
     assertNoPersonalData(html);
     assert.doesNotMatch(
       html,
-      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|8431|CVC:\s*739/i,
+      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|(?<!\d)8431(?!\d)|CVC:\s*739/i,
       'card numbers and CVCs redacted from snapshot',
     );
     assert.doesNotMatch(
@@ -544,7 +544,7 @@ test('card PANs, CVCs, billing address and extended profile fields are redacted 
     assertNoPersonalData(serialized);
     assert.doesNotMatch(
       serialized,
-      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|8431|CVC:\s*739/i,
+      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|(?<!\d)8431(?!\d)|CVC:\s*739/i,
       'card numbers and CVCs redacted from page map',
     );
     assert.doesNotMatch(

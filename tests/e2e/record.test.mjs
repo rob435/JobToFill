@@ -190,7 +190,7 @@ test(
     assert.match(copy.posting.text, /Haskell is welcome/);
     assert.ok(copy.sentAt && copy.left >= 2, `left ${copy.left}`);
     for (const area of ['local', 'session']) assert.doesNotMatch(await stored(area), /Female/, area);
-    assert.doesNotMatch(await stored('local'), /94105|1 Market St/, 'nor the address');
+    assert.doesNotMatch(await stored('local'), /\b94105\b|1 Market St/, 'nor the address');
     assert.equal((await settings()).keepSent, true);
     await page.close();
 

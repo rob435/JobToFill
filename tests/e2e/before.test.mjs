@@ -43,6 +43,9 @@ beforeEach(() =>
 );
 
 const history = () => h.bg(() => globalThis.JTF.store.getHistory());
+/** Wait until the log has the fill begun at `from`: it is written after the fill is over, and not into the next test's. */
+const logged = (from) =>
+  until(h.bg, (t) => globalThis.JTF.store.getHistory().then((l) => l.some((a) => a.updatedAt >= t)), from);
 /** Applications there have been: { days: how long ago, sent, … } of the fixture's job unless it says otherwise. */
 const had = (...apps) =>
   h.bg(async (list) => {
@@ -57,8 +60,12 @@ const had = (...apps) =>
     });
     await store.updateHistory(() => made);
   }, apps);
-const dayOf = (days) =>
-  new Date(Date.now() - days * DAY).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+/** The day so many days ago as it is said: "3 December", with its year once that is another. */
+const dayOf = (days) => {
+  const at = new Date(Date.now() - days * DAY);
+  const year = at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
+  return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year });
+};
 const boxes = (page) =>
   page.$$eval('input:not([type="file"]), textarea', (all) => all.map((el) => el.value).filter(Boolean).length);
 const files = (page) => page.$$eval('input[type="file"]', (all) => all.reduce((n, el) => n + el.files.length, 0));
@@ -225,12 +232,12 @@ test(
     assert.equal(await inPage('role'), 'alert', 'still asked, and read out at once');
     await inPage('hide', false);
     await until(async () => !(await inPage('role')));
-    await inPage('ask', 300);
+    await inPage('ask', 3000);
     const tabs = () => h.bg(async () => (await globalThis.JTF.api.tabs.query({})).map((t) => t.id));
     const open = await tabs();
     assert.equal(await pressToast(h, page, 'See what I sent'), true);
     await inPage('hide', true);
-    await wait(900);
+    await wait(3300);
     assert.equal(await inPage('role'), 'alert', 'that is no answer: it is there when you are back');
     await inPage('hide', false);
     assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
@@ -615,8 +622,10 @@ test('before: past a sign-in, the page that names the job is still looked up; th
   await page.close();
   await had({ url: h.url(JOB), sent: false });
   const later = await h.open(JOB);
+  const from = Date.now();
   const own = await h.bg((id) => globalThis.JTFBackground.fillTab(id, { advance: true }), await h.tabId(later));
   assert.equal(own.ask, undefined, 'one left half done is carried on with');
+  await logged(from);
   await later.close();
 });
 
@@ -738,7 +747,9 @@ test('before: an old attempt and an entry an email made are looked at too', asyn
 
 /** Every way of starting, by what it asks: null where it begins. */
 const ask = async (page, way) => {
+  const from = Date.now();
   const r = await h.handler(way, page, way === 'jtf:fill' ? { ai: false } : {});
+  if (r && r.filled) await logged(from);
   return r && r.ask ? [r.ask.kind, r.ask.text] : null;
 };
 const quickEnds = (page) =>
@@ -779,10 +790,15 @@ test('before: a job its own page says is closed: no letter is written for it unl
 test('before: an advert that takes one application a year, where one went to another of its roles', async () => {
   const says = 'You can only apply to one vacancy per intake year.';
   const at = `${JOB}?role=Data+Scientist&says=${encodeURIComponent(says)}`;
-  const other = { url: 'https://acme.example/jobs/9', role: 'Trading Intern' };
+  // (An intake year begins on 1 September: one sent in August doesn't count in it.)
+  const opens = new Date();
+  opens.setFullYear(opens.getFullYear() - (opens.getMonth() < 8 ? 1 : 0), 8, 1);
+  const days = Math.min(20, Math.floor((Date.now() - opens.setHours(0, 0, 0, 0)) / DAY));
+  const when = ['today', 'yesterday'][days] || `on ${dayOf(days)}`;
+  const other = { url: 'https://acme.example/jobs/9', role: 'Trading Intern', days };
   await had(other);
   let page = await h.open(at);
-  const words = `The advert says: “You can only apply to one vacancy per intake year”. You applied there for Trading Intern on ${dayOf(20)}.`;
+  const words = `The advert says: “You can only apply to one vacancy per intake year”. You applied there for Trading Intern ${when}.`;
   assert.deepEqual(await ask(page, 'jtf:fill'), ['limit', words]);
   assert.equal(await boxes(page), 0);
   const r = await h.handler('jtf:fill', page, { before: 'before-anyway', ai: false });

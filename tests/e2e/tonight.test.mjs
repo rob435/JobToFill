@@ -204,7 +204,12 @@ test(
 
 /* ------------------------------------------------- got ready together */
 
-const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+/** The date `n` days from today where this runs, as the list counts them (not UTC's, another day around midnight). */
+const day = (n) => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
+};
 /** Put roles on the shortlist, as the lists give them: [firm, role, url, closes?]. */
 const shortlist = (roles) =>
   h.bg(
@@ -391,7 +396,8 @@ test(
       await h.bg(async () => (await globalThis.JTF.api.storage.session.get('nightWalk')).nightWalk || null),
       null,
     );
-    assert.equal(await page.isVisible('#tonight-said'), false);
+    // (The list is drawn again from storage a moment after the last one is done.)
+    await page.waitForFunction(() => document.querySelector('#tonight-said').hidden);
     for (const url of urls) assert.equal((await times(formOf(url))).first_name, 1);
     assert.equal(await page.locator('[data-key="tonight-walk-on"]').count(), 0, 'nothing left to fill in turn');
   },

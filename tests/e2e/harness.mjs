@@ -259,6 +259,16 @@ export async function launch(options) {
         await sleep(50);
       }
     }
+    // (Firefox opens it too, and Puppeteer doesn't list an extension's pages: the background is asked.)
+    if (isFirefox) {
+      const opened = async () => {
+        const { tabs, runtime } = globalThis.JTF.api;
+        const settings = runtime.getURL('options/options.html');
+        return (await tabs.query({})).some((t) => (t.url || '').split('#')[0] === settings);
+      };
+      for (const deadline = Date.now() + 15000; !(await driver.bg(opened)); await sleep(50))
+        if (Date.now() > deadline) throw new Error('Settings did not open on first install');
+    }
     await driver.bg(() => globalThis.JTF.store.loadAll());
     // Tests that want the automatic backup file, or acknowledgement boxes ticked, switch them on themselves.
     await driver.bg(() => globalThis.JTF.store.saveSettings({ autoBackup: false, consents: false }));
