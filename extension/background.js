@@ -656,12 +656,12 @@ function fillTab(tabId, options) {
  */
 function askFirst(tabId, opts, plain) {
   const own = opts.pilot || opts.auto || opts.advance;
-  if (opts.only || opts.keep || opts.reloaded || !(plain || own || opts.consents)) return null;
+  if (opts.only || (opts.keep && !opts.pilot) || opts.reloaded || !(plain || own || opts.consents)) return null;
   const { cardId, forceAi, check, flow } = opts;
   return before.ask(tabId, opts.pilot ? 'auto' : 'fill', {
     press: { toast: true, cardId, forceAi, check, flow },
     toast: !opts.pilot && (own || opts.toast) && opts.by !== 'panel',
-    only: own ? 'page' : null,
+    only: own ? 'repeat' : null,
   });
 }
 
@@ -3489,7 +3489,7 @@ async function openCard(tabId, { left }) {
   return failed && !desk.usual && !desks.quiet(desk) ? deskCard(desk) : null;
 }
 
-const cardActions = (ids) => (ids || []).map((id) => ({ id, label: desks.ACTIONS[id] }));
+const cardActions = (ids) => (ids || []).map((id) => (id.label ? id : { id, label: desks.ACTIONS[id] }));
 
 /**
  * A button of the card, on the page or in the popup: what the person wants where the letter and CV are left to them.
@@ -4460,6 +4460,8 @@ async function pilotRun(tabId, run) {
       });
       seesLetter(summary);
       if (signal.aborted) continue;
+      // Past the sign-in, the page says which job this is, or that it has your application already.
+      if (summary.ask) return done('stopped', summary.ask.text, summary.ask, 'asks', summary.ask.text);
       if (summary.error) {
         // The page was going away under the fill (a step saving, a redirect): it is read again once it has loaded.
         own = led;

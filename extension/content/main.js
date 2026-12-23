@@ -698,7 +698,10 @@
     if (view.toast) view.toast.remove();
     const box = make('div', STYLES.toast);
     box.setAttribute('role', 'status');
-    box.append(make('span', STYLES.dot), toastLines(message));
+    // A question that holds up what was pressed (lib/before.js) stands out from a report of what was done.
+    const dot = make('span', STYLES.dot);
+    if (opts && opts.asks) dot.style.background = '#f59e0b';
+    box.append(dot, toastLines(message));
     // Each toast its own timer: one that was replaced only ever removes itself.
     let timer = null;
     const close = () => {

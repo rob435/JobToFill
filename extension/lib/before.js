@@ -111,15 +111,17 @@
   // What costs money or minutes is asked about where a plain fill only says a line.
   const SPENDS = /^(quick|auto|letter|night)$/;
   const LOOKS = ['sent', 'pressed'];
+  // What is said in the middle of one, where a sign-in stood before the page that names the job.
+  const REPEAT = ['sent', 'page', 'pressed'];
 
   /**
    * What there is to say before a way of starting ('fill', 'quick', 'auto', 'letter', 'night', 'answer'), the worst
    * first: { kind, stop, text } or null. `f`, what is known: { hit (tracker.earlier), said (what the page says of
    * itself: { before, closed }), limit ({ n, quote }) and spent (what was sent there this cycle, tracker.atFirm), wait
    * ({ months, quote, company }) and turned (the last they turned down), fit ([{ text }]) }. `passed`: the kinds already
-   * answered for this application.
+   * answered for this application. `only` 'repeat': begun already, and only a second application is worth stopping it for.
    */
-  function pick(f, way = 'fill', { now = Date.now(), passed = [] } = {}) {
+  function pick(f, way = 'fill', { now = Date.now(), passed = [], only = null } = {}) {
     const { hit, said, limit, spent = [], wait, turned, fit = [] } = f;
     const state = hit && hit.sure !== 'maybe' ? hit.state : '';
     const kinds = [
@@ -132,7 +134,7 @@
       wait && turned && 'wait',
       /^(rejected|withdrawn|past)$/.test(state) && 'past',
       fit.length && 'unfit',
-    ].filter((k) => k && !passed.includes(k));
+    ].filter((k) => k && !passed.includes(k) && (!only || REPEAT.includes(k)));
     const [kind] = kinds;
     if (!kind) return null;
     const stop = kind !== 'past' && !(kind === 'unfit' && !SPENDS.test(way));
@@ -232,7 +234,7 @@
       const skip = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
       const f = { hit: null };
       let page = byAddress(url, profile.id);
-      if (apps.length && !only) {
+      if (apps.length) {
         f.hit = earlier(apps, page, now, { skip, asking });
         if (!(f.hit && f.hit.sure === 'sure') && (asking || (names && jobby(url, apps)))) {
           page = (await hereOf(tabId, tab, profile.id).catch(() => null)) || page;
@@ -241,12 +243,12 @@
           f.hit = earlier(apps, page, now, { skip, asking });
         }
       }
-      let found = pick(f, way, { now, passed: asking ? gone.passed : [] });
+      let found = pick(f, way, { now, only, passed: asking ? gone.passed : [] });
       if (asking && !(found && found.stop)) {
         const said = await Promise.resolve(pageSays(tabId)).catch(() => null);
-        f.said = said && (only ? { before: said.before } : said);
+        f.said = said;
         if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, held, now));
-        found = pick(f, way, { now, passed: gone.passed }) || found;
+        found = pick(f, way, { now, only, passed: gone.passed }) || found;
       }
       return { url, page, apps, f, found, profile };
     }
@@ -284,8 +286,8 @@
      * Asked before anything is begun in a tab: { ask: the question, now up } when it waits for the person, { line } when
      * there is only something to say, null for neither. `press`: how it was begun, for the answer to begin it again.
      * `toast`: ask on the page (whatever "Say what was filled" is set to: a press that does nothing must say why).
-     * `only`: just what the page says of itself (a fill the account flow or Apply for me makes on the way). `own`: the
-     * id of the entry it is known to go on with.
+     * `only` 'repeat': a fill the account flow or Apply for me makes on the way (see pick). `own`: the id of the entry it
+     * is known to go on with.
      */
     async function ask(tabId, way, { press = {}, toast = true, only = null, own = '' } = {}) {
       // Whatever goes wrong here, it never stops a fill.
@@ -301,7 +303,7 @@
         return { line: found.text };
       }
       const q = await keep(tabId, way, known, press);
-      if (toast) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN });
+      if (toast) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
       return { ask: viewOf(q) };
     }
 

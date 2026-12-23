@@ -341,3 +341,39 @@ test('before: the toolbar button says “Sent” on the posting itself, by its a
   await page.close();
   await h.context.unroute('https://job-boards.greenhouse.io/**');
 });
+
+test('before: past a sign-in, the page that names the job is still looked up; the next steps of it are not', async () => {
+  await had({ url: h.url(JOB) });
+  const page = await h.open(JOB);
+  // What the account flow and Apply for me fill by themselves once they are in.
+  const onward = async (opts) =>
+    h.bg(([id, o]) => globalThis.JTFBackground.fillTab(id, { toast: true, ...o }), [await h.tabId(page), opts]);
+  const r = await onward({ advance: true });
+  assert.equal(r.ask && r.ask.kind, 'sent');
+  assert.equal((await onward({ pilot: true, keep: true })).ask.kind, 'sent');
+  assert.equal(await boxes(page), 0);
+  await page.close();
+  await had({ url: h.url(JOB), sent: false });
+  const later = await h.open(JOB);
+  const own = await h.bg((id) => globalThis.JTFBackground.fillTab(id, { advance: true }), await h.tabId(later));
+  assert.equal(own.ask, undefined, 'one left half done is carried on with');
+  await later.close();
+});
+
+test('before: an old attempt and an entry an email made are looked at too', async () => {
+  await had(
+    { url: h.url(JOB), days: 50, sent: false, old: { at: Date.now() - 30 * DAY } },
+    { url: 'https://acme.example/', days: 12, role: 'Data Scientist', title: 'Thank you for applying' },
+  );
+  await h.bg(() =>
+    globalThis.JTF.store.updateHistory((list) => list.map((a) => (a.id === 'had1' ? { ...a, url: '', host: '' } : a))),
+  );
+  let page = await h.open(JOB);
+  let r = await h.handler('jtf:fill', page, {});
+  assert.equal(r.ask && r.ask.kind, 'filled', JSON.stringify(r));
+  await page.close();
+  page = await h.open(`${JOB}?role=Data+Scientist&job=20202`);
+  r = await h.handler('jtf:fill', page, {});
+  assert.match((r.ask && r.ask.text) || JSON.stringify(r), /^You applied for Data Scientist at Acme on /);
+  await page.close();
+});

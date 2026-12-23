@@ -39,6 +39,16 @@ The complete feature spec: what JobToFill does on each kind of page, with the re
 
 ## Job applications
 
+### Before you begin
+
+- **You applied to this already.** Every way of starting an application looks in your log first: _Fill this page_, the shortcut and the right-click menu, the panel, _Fill + letter & CV_, _Apply for me_, a cover letter, _Get this ready for later_ and the shortlist's _Get them ready_. If you sent one for the same job, it says so and does nothing yet: “You applied to this on 3 December. Status: Applied.”, with _See what I sent_ (or _Show it in Applications_), _Fill it anyway_ and _It’s a different role_. Nothing is filled, opened, written or paid for until you answer.
+- **How it knows the job.** By its number on the employer's system, whatever page of it you are on and however long ago it was, else by the employer, the title and the place. When only the names match it says which job it means: “You applied for Operations Analyst at Acme (London) on 3 December, and this looks like the same job.” The same title in another office, the next step of the same form, a survey sent after an application and another role at the same employer are filled without a word.
+- **Asked once.** The answer is kept with the application. _Fill it anyway_ starts a second entry (“Again: first applied 3 Dec”) and leaves the first as it was, with its date and its copy of what you sent. _It’s a different role_ is remembered for that role.
+- **You filled this in and never said you sent it.** “You filled this in on 3 December. Did you send it?”, with _I sent it_ and _Carry on_: some sites never confirm, and those applications would otherwise stay _Not sent yet_.
+- **Turned down before** is said in a line, and stops nothing.
+- **Seen before you press anything.** The popup and the panel say it as they open, and the toolbar button says _Sent_ on the page of a job you applied to. That goes by the page's address alone: nothing on the page is read for it.
+- **Tonight never asks.** A role you applied to is left out, and the list says so; one that turns out to be one once its page is open stops there, before its letter is written: _Get it ready anyway_.
+
 ### Reading the form
 
 - **Questions and choices.** When a text box says “Your answer” or “Type here”, JobToFill looks for the question above it. It reads “First & Last Name” as one name unless the page provides separate boxes. It keeps Yes/No choices with their own question, even when nearby questions reuse a checkbox name. Disabled choices stay visible in the page map and cannot be picked.

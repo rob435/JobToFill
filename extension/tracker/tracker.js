@@ -546,6 +546,13 @@ function roleText(a) {
   return el('span', role ? { textContent: role } : { className: 'muted', textContent: 'The page named no role' });
 }
 
+/** Of a second go at a job that was sent before (store.js addHistory): when the first was. */
+function secondGo(a) {
+  const first = a.again && [...state.apps, ...state.old].find((x) => x.id === a.again);
+  const at = first && T.sentAt(first);
+  return at ? el('div', { className: 'muted small', textContent: `Again: first applied ${dateText(at)}` }) : null;
+}
+
 /** An application as a button names it to a screen reader: "Jane Street, Software Engineer Intern". */
 const named = (a) => [firm(a), employer(a).role].filter(Boolean).join(', ');
 
@@ -600,7 +607,7 @@ function appRow(a) {
       el('strong', { textContent: firm(a) }),
       a.location ? el('div', { className: 'muted small', textContent: a.location }) : null,
     ),
-    el('td', { className: 'role' }, roleText(a), records.link(a, page)),
+    el('td', { className: 'role' }, roleText(a), secondGo(a), records.link(a, page)),
     el(
       'td',
       { className: 'stage-cell' },
@@ -951,6 +958,11 @@ const settled = () =>
 /** Open at one application (#app-…: “See what I sent” on a page): shown whatever is filtered, unfolded, in view. */
 function showOne() {
   const id = (location.hash.match(/^#app-(.+)$/) || [])[1];
+  if (id && state.old.some((a) => a.id === id)) {
+    $('#old').open = true;
+    $(`#old-list [data-id="${CSS.escape(id)}"]`).scrollIntoView({ block: 'center' });
+    return;
+  }
   if (!id || !state.apps.some((a) => a.id === id)) return;
   Object.assign(state, { filter: 'all', query: '' });
   $('#search').value = '';
