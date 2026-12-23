@@ -391,12 +391,19 @@ test('store: passwords and cards go in the backup as they are, and come back fro
   });
   const backup = JSON.parse(JSON.stringify(await store.exportData()));
   assert.equal(backup.passwords.credentials[0].password, 'Acme-Pass-1');
+  assert.equal(backup.portalAccounts, undefined, 'none known');
   assert.equal(backup.vault, undefined);
   assert.equal((await store.exportData({ passwords: false })).passwords, undefined, 'unless left out');
+
+  // A portal that said it has an account of yours isn't asked for another after a reinstall.
+  await passwords.notePlace('shell.wd3.myworkdayjobs.com', { exists: 1 });
+  Object.assign(backup, JSON.parse(JSON.stringify(await store.exportData())));
+  assert.equal((await store.exportData({ passwords: false })).portalAccounts, undefined);
 
   installChrome();
   await store.importData(backup);
   const data = await passwords.read();
+  assert.equal((await passwords.placeKnown('shell.wd3.myworkdayjobs.com')).exists, 1);
   assert.equal(data.defaultPassword, 'Default-1');
   assert.equal(passwords.findCredential(data, 'acme.myworkdayjobs.com').password, 'Acme-Pass-1');
   assert.equal(passwords.defaultCard(data).number, '4242424242424242');

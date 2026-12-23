@@ -1663,7 +1663,8 @@
   }
 
   // What the backup file holds (see exportData): a change to any of these rewrites it. Generated letters,
-  // the last Quick apply, the application log and caches are left out (the log rides along with the rest).
+  // the last Quick apply, the application log and caches are left out (the log rides along with the rest, as does
+  // what is known of portal accounts).
   // "vault": the encrypted vault of older versions, until its passwords are moved over (passwords.js).
   const BACKED_UP =
     /^(profiles|profileOrder|settings|passwords|vault|aiKeys|finderKeys|nylas|answers|watchlist|outreach|doc:.+|kit:.+)$/;
@@ -1952,8 +1953,9 @@
     }
     if (opts.passwords) {
       // As they are, like the API keys: the backup file is yours. An old encrypted vault not yet moved over too.
-      const { passwords, vault } = await area().get(['passwords', 'vault']);
+      const { passwords, portalAccounts, vault } = await area().get(['passwords', 'portalAccounts', 'vault']);
       if (passwords) out.passwords = passwords;
+      if (portalAccounts) out.portalAccounts = portalAccounts; // or a second account is made where one is known of
       if (vault) out.vault = vault;
     }
     if (opts.history) {
@@ -2060,6 +2062,7 @@
     if (Array.isArray(data.watchlist)) set.watchlist = data.watchlist.filter((w) => w && w.id && w.firm);
     if (data.outreach && typeof data.outreach === 'object') set.outreach = outreachOf(data.outreach);
     if (data.passwords && typeof data.passwords === 'object') set.passwords = data.passwords;
+    if (record(data.portalAccounts)) set.portalAccounts = data.portalAccounts;
     // A backup from before passwords were kept as they are: its encrypted vault waits to be moved over (passwords.js).
     if (data.vault && typeof data.vault === 'object') set.vault = data.vault;
     for (const [key, doc] of Object.entries(data.documents || {})) {
