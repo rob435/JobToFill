@@ -6377,7 +6377,9 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
     appliedTabs.current(tabId, { url: top.url, profileId, trail }).catch(() => ''),
     before.went(tabId, top.url),
   ]);
-  const { anew, other, carry, passed = [] } = went;
+  const { anew, other, carry } = went;
+  // (What was asked of the one before is on that one: this one, once it is sent, is news again.)
+  const passed = (went.passed || []).filter((kind) => !/^(sent|pressed|filled)$/.test(kind));
   const fill = { ...job, filled, profile: profileName, ...(passed.length ? { passed } : {}) };
   if (letter && letter.quick) fill.letterId = letter.id;
   const entry = await store.addHistory(fill, { sameTab, trail, follows, anew, other, carry });
