@@ -7191,6 +7191,14 @@ const CONTENT_ONLY = new Set([
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);
 
+// The popups open now, by the name each gives with what it sends.
+const popups = new Set();
+api.runtime.onConnect.addListener((port) => {
+  if (!port.name.startsWith('jtf-popup:')) return;
+  popups.add(port.name);
+  port.onDisconnect.addListener(() => popups.delete(port.name));
+});
+
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const type = msg && (msg.type || (msg.action && ACTION_TYPES[msg.action]));
   const handler = type && HANDLERS[type];
@@ -7199,6 +7207,11 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!allowed) return false;
   Promise.resolve()
     .then(() => handler(msg, sender))
+    .then((r) => {
+      // Asked of a popup that has closed meanwhile (a click on the page is enough): on the page, or nobody would know.
+      if (r && r.ask && msg.popup && !popups.has(msg.popup)) before.show(msg.tabId).catch(() => {});
+      return r;
+    })
     .then(sendResponse, async (err) => sendResponse({ error: await explainError(err, msg.tabId) }));
   return true;
 });

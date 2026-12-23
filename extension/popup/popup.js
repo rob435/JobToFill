@@ -41,7 +41,16 @@ let jobToolsOpen = false;
 let quickRunning = false;
 let learnEntries = [];
 
-const send = (message) => api.runtime.sendMessage({ tabId: tab.id, ...message });
+// The popup is gone at the first click on the page: a question for it is then asked there (background.js popups).
+const OPEN = `jtf-popup:${crypto.randomUUID()}`;
+let port = null;
+function send(message) {
+  if (!port) {
+    port = api.runtime.connect({ name: OPEN });
+    port.onDisconnect.addListener(() => (port = null)); // Chromium stopped the background: the next one is told again
+  }
+  return api.runtime.sendMessage({ tabId: tab.id, popup: OPEN, ...message });
+}
 
 function openOptions(section) {
   api.tabs.create({ url: api.runtime.getURL('options/options.html') + (section ? '#' + section : '') });

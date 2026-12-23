@@ -431,13 +431,19 @@
           return { line: found.text };
         }
         const q = await keep(tabId, way, known, press);
-        if (toast) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
+        if (toast) await show(tabId);
         return { ask: viewOf(q) };
       } catch (err) {
         // (No room left to keep the question, and an answer would find none: it is filled, with that said beside it.)
         console.warn('JobToFill: could not ask about an earlier application:', err);
         return { line: found.text };
       }
+    }
+
+    /** The question waiting for a tab, on its page. */
+    async function show(tabId) {
+      const q = await read(askKey(tabId));
+      if (q) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
     }
 
     /** What the popup and the panel say of a tab when they are opened: the question waiting, else what the log knows. */
@@ -626,7 +632,7 @@
         .catch(() => {});
     });
 
-    return { ask, view, answer, press, went, look, sentFor, mark };
+    return { ask, show, view, answer, press, went, look, sentFor, mark };
   }
 
   const before = { JUST_SENT, LEFT, SEASON, dayWords, jobName, pick, actionsOf, earlier, namesOf, create };

@@ -262,6 +262,31 @@ test('before: the popup says it as it opens, and its buttons answer', async () =
   await page.close();
 });
 
+test('before: a popup closed before it could ask leaves the question to the page', async () => {
+  for (const button of ['#fill', '#quick-apply', '#autopilot', '#tonight-add']) {
+    await had({ url: h.url(JOB) });
+    const page = await h.open(JOB);
+    await listen(h, page);
+    const popup = await h.extPage(`popup/popup.html?tab=${await h.tabId(page)}`);
+    await until(popup.call, () => !document.querySelector('#before').hidden);
+    // (A page still drawing itself: there is time to click on it.)
+    await page.evaluate(() => {
+      const main = document.querySelector('main');
+      const busy = Object.assign(document.createElement('p'), { textContent: 'Loading' });
+      busy.setAttribute('role', 'progressbar');
+      main.before(busy);
+      main.hidden = true;
+      setTimeout(() => (busy.remove(), (main.hidden = false)), 2500);
+    });
+    await popup.call((sel) => document.querySelector(sel).click(), button);
+    await wait(500);
+    await popup.close();
+    assert.ok(await asked(page, /^You applied to this /), button);
+    assert.equal(await boxes(page), 0, button);
+    await page.close();
+  }
+});
+
 test('before: the panel asks in its own place', async () => {
   await had({ url: h.url(JOB) });
   const page = await h.open(JOB);
