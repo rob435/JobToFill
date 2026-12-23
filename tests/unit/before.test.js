@@ -200,8 +200,14 @@ test('before: what was answered is never asked again', () => {
   assert.equal(before.earlier([second, { ...a, passed: ['sent'] }], here, NOW, { asking: true }).app.id, 'b');
 });
 
+/** What a page's address says of its job: its number, on a recruiting system. */
+const board = (url) => {
+  const { name = '', jobId = '', company = '' } = JTF.jobpage.ats(url);
+  return { ats: name, jobId, atsCompany: company };
+};
+
 /** The gate with the log behind it, as background.js joins them, and a tab for each day the job is opened. */
-async function gate(says = '', { already = null } = {}) {
+async function gate(says = '', { already = null, holds = async () => [] } = {}) {
   const { store } = JTF;
   await store.clearHistory();
   const tabs = new Map();
@@ -210,7 +216,8 @@ async function gate(says = '', { already = null } = {}) {
   await session.remove(Object.keys(await session.get(null))); // (what was answered in the test before's tabs)
   const here = (tabId, tab, profileId) => ({
     url: tab.url,
-    host: 'acme.com',
+    host: new URL(tab.url).hostname,
+    ...board(tab.url),
     profileId,
     company: tab.company || 'Acme',
     role: tab.role || 'Operations Analyst',
@@ -223,14 +230,20 @@ async function gate(says = '', { already = null } = {}) {
     },
     store,
     area: () => session,
-    mine: async () => [],
+    mine: holds,
     here: async (...at) => here(...at),
     pageSays: async () => ({ before: already, closed: null, past: '', text: says }),
     docsFor: async () => null,
     readTrail: async () => [],
     drawn: async () => {},
     showToast: async () => {},
+    change: (...x) => change(...x),
   });
+  /** An entry of the log 'sent', or 'rejected', now. */
+  const change = (kind, id) => {
+    const event = { kind, at: Date.now(), messageId: `${kind}:${Date.now()}` };
+    return store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
+  };
   /** The job opened in a new tab, `days` ago: what is asked there, one answer after another. → the kinds asked. */
   const open = async (days, { answers = [], sends = false, presses = false, ...tab } = {}) => {
     const id = tabs.size + 1;
@@ -261,7 +274,7 @@ async function gate(says = '', { already = null } = {}) {
     );
     return asked;
   };
-  return { open, store, g, tabs };
+  return { open, store, g, tabs, here, change };
 }
 
 test('before: gone ahead with and sent a second time, a third is asked about', async () => {
@@ -889,4 +902,132 @@ test('before: an answer is about the job it was given for, also where a site has
   page.role = 'Data Scientist';
   assert.equal(await g.view(1), null, 'a question about another job isn’t shown');
   assert.deepEqual(await g.answer(1, 'before-record'), { ok: false, go: false });
+});
+
+// Thirty events in any order, over the log as it is written: jobs opened, filled, sent, turned down, left for minutes or
+// weeks, in three tabs at once. A seed that fails gives its own story back: `random(seed, console.log)`.
+const AT = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-94445556667';
+const JOBS = [
+  { url: `${AT}1`, company: 'Acme', role: 'Operations Analyst' },
+  { url: `${AT}2`, company: 'Acme', role: 'Risk Analyst' },
+  { url: 'https://job-boards.greenhouse.io/zenith/jobs/4412345', company: 'Zenith', role: 'Operations Analyst' },
+];
+async function random(seed, clock, say = () => {}) {
+  let n = seed;
+  /** The next number from 0 to `max` (mulberry32). */
+  const dice = (max) => {
+    let t = (n += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % max;
+  };
+  const open = new Map(); // the tabs: { id, url, company, role, job, own, filledAt }
+  const mine = async (id) => (open.get(id).own ? [{ id: open.get(id).own, at: open.get(id).filledAt }] : []);
+  const { store, g, tabs, here, change } = await gate('', { holds: mine });
+  const jobOf = new Map(); // what each entry is of, by its id
+  const first = new Map(); // when each was first sent
+  const told = new Map(); // what was answered of each: 'id:kind' → when
+  /** Is a question still one: answered never, or a week ago of one that is still being filled in? */
+  const unanswered = ({ id, kind }, at = told.get(`${id}:${kind}`)) =>
+    !at || (kind === 'filled' && Date.now() - at > 7 * DAY);
+  const log = () => store.getHistory();
+  const waiting = async (id) => (await globalThis.chrome.storage.session.get(`before:${id}`))[`before:${id}`];
+  /** One press of Fill, its questions answered as the dice fall, and what it writes in the log. */
+  async function fill(tab) {
+    for (let again = 0; again < 4; again++) {
+      const list = await log();
+      const r = await g.ask(tab.id, 'fill');
+      const q = await g.view(tab.id);
+      say('fill', tab.id, tab.job, r ? (r.ask ? r.ask.text : r.line) : '');
+      // The last one sent is asked about, until that is answered; not in the half hour after, where it was sent from.
+      const [last] = list
+        .filter((a) => jobOf.get(a.id) === tab.job && tracker.sentAt(a))
+        .sort((a, b) => tracker.sentAt(b) - tracker.sentAt(a));
+      const just = last && last.id === tab.own && Date.now() - tracker.sentAt(last) < 30 * 60e3;
+      if (last && tracker.standing(last) === 'sent' && !just && !told.has(`${last.id}:sent`))
+        assert.equal(r && r.ask && r.ask.kind, 'sent', 'asked about the one that was sent');
+      if (!r || !r.ask) break;
+      const kept = await waiting(tab.id);
+      const { id, kind } = kept;
+      assert.equal(q.waiting && q.text, r.ask.text, 'the popup has the question');
+      assert.equal(jobOf.get(id), tab.job, 'about this job');
+      assert.ok(unanswered(kept), `${kind}: asked once`);
+      const word = { sent: ['anyway'], filled: ['sent', 'carry'] }[kind][dice(2)];
+      if (!word) return; // (left as it is)
+      const a = await g.answer(tab.id, `before-${word}`);
+      say('answer', word);
+      assert.ok(a.ok);
+      told.set(`${id}:${kind}`, Date.now());
+      if (!a.go) return;
+      if (word === 'anyway') tab.anew = id;
+    }
+    const was = await log();
+    const { profile } = await store.getActive();
+    const page = here(tab.id, tab, profile.id);
+    const { passed, anew, carry } = await g.went(tab.id, page);
+    // (As applied-tabs.js has it: the one this tab was filling this morning, and hasn't seen sent.)
+    const unsent = was.some((a) => a.id === tab.own && !tracker.sentAt(a));
+    const sameTab = unsent && Date.now() - tab.filledAt < DAY / 4 ? tab.own : '';
+    const made = await store.addHistory({ ...page, filled: 9, passed }, { sameTab, anew, carry });
+    const old = was.find((a) => a.id === made.id);
+    say('logged', made.id, old ? 'more of it' : 'new', made.again || '');
+    if (!old) jobOf.set(made.id, tab.job);
+    assert.equal(jobOf.get(made.id), tab.job, 'written on this job’s');
+    if (tab.anew) {
+      assert.ok(!old || !tracker.sentAt(old), '“Fill it anyway” leaves the one that was sent alone');
+      assert.ok(made.again && jobOf.get(made.again) === tab.job, 'and says what it is a second go at');
+    }
+    Object.assign(tab, { own: made.id, filledAt: Date.now(), anew: '' });
+  }
+  for (let i = 0; i < 30; i++) {
+    clock.tick(1000);
+    const all = [...open.values()];
+    const tab = all[dice(all.length || 1)];
+    const does = tab ? dice(12) : 0;
+    if (does < 2) {
+      // Another job, in a new tab or in one of the three.
+      const job = dice(3) % 2 ? dice(3) : 0;
+      const id = all.length < 3 ? all.length + 1 : tab.id;
+      const own = (open.get(id) || {}).job === job ? open.get(id) : {};
+      open.set(id, { ...own, ...JOBS[job], id, job });
+      say('open', id, job);
+    } else if (does < 3) {
+      Object.assign(tab, { url: `${JOBS[tab.job].url}/apply`, role: 'My Information' });
+      say('its form', tab.id);
+    } else if (does < 8) await fill(tab);
+    else if (does < 10) {
+      if (tab.own) await change('sent', tab.own);
+      say('sent', tab.own);
+    } else if (does < 11) {
+      const sent = (await log()).filter((a) => tracker.standing(a) === 'sent');
+      if (sent.length) await change('rejected', sent[dice(sent.length)].id);
+      say('turned down');
+    } else {
+      const days = [0.02, 0.3, 2, 9, 30][dice(5)];
+      clock.tick(days * DAY);
+      say('later', days);
+    }
+    for (const t of open.values()) tabs.set(t.id, t);
+    for (const a of await log()) {
+      const at = tracker.sentAt(a);
+      if (first.has(a.id)) assert.equal(at, first.get(a.id), 'the day it was sent stays');
+      if (at) first.set(a.id, at);
+    }
+    // Nothing the popup says anywhere is a question about another job, or one that was answered.
+    for (const t of open.values()) {
+      const [v, q] = [await g.view(t.id), await waiting(t.id)];
+      if (!v || !v.waiting) continue;
+      assert.equal(jobOf.get(q.id), t.job, 'a question of this tab’s job');
+      assert.ok(unanswered(q), 'and one nobody has answered');
+    }
+  }
+}
+
+test('before: whatever comes in whatever order, one question for one application, and no answer about another', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  for (let seed = 1; seed <= 24; seed++)
+    await random(seed, t.mock.timers).catch((err) => {
+      err.message = `seed ${seed}: ${err.message}`;
+      throw err;
+    });
 });
