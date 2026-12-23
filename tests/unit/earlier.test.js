@@ -123,6 +123,27 @@ test('earlier: found however the one before it ended, or was put away', () => {
   );
 });
 
+test('earlier: the same role again is known where the log keeps the two apart (tracker.sameApplication)', () => {
+  const board = 'https://job-boards.greenhouse.io/shell/jobs/4412345';
+  const own = (days) => entry('https://careers.acme.com/apply', 'Acme', 'Operations Analyst', 'London', { days });
+  const onOwn = page('https://careers.acme.com/form', 'Acme', 'Operations Analyst', 'London');
+  const boarded = [board, 'Shell', 'Assessed Internship Programme 2027', 'London'];
+  const onBoard = page(...boarded);
+  const no = { at: NOW - 5 * DAY, kind: 'rejected' };
+  const refused = shell({ days: 25, events: [{ at: NOW - 25 * DAY, kind: 'sent' }, no] });
+  for (const [what, was, now, joined, says] of [
+    ['one Workday number, 60 days on', shell({ days: 60 }), ON, true, 'sure number sent'],
+    ['one Greenhouse number, 60 days on', entry(...boarded, { days: 60 }), onBoard, true, 'sure number sent'],
+    ['on Workday, then on Greenhouse, 3 days on', shell({ days: 3 }), onBoard, true, 'likely name sent'],
+    ['an employer’s own site, by name, 10 days on', own(10), onOwn, true, 'likely name sent'],
+    ['an employer’s own site, by name, 20 days on', own(20), onOwn, false, 'likely name sent'],
+    ['one Workday number, turned down 5 days ago', refused, ON, false, 'sure number rejected'],
+  ]) {
+    assert.equal(T.sameApplication(was, now, NOW), joined, what);
+    assert.equal(said(was, now), says, what);
+  }
+});
+
 test('earlier: when it was, and which one is told of several', () => {
   const r = earlier([shell()], ON, NOW);
   assert.deepEqual([r.at, r.days, r.intake, r.stood], [NOW - 21 * DAY, 21, 'same', 'sent']);

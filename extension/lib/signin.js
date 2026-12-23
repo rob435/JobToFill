@@ -6,6 +6,7 @@
  *   candidates(data, here)     → the passwords worth trying, in order: the login saved for this employer, one saved for the
  *                                site with no employer named, the default password. Never another employer's.
  *   evidence(here)             → why an account is thought to exist here: { why, at, company } or null
+ *   mailbox(url), mailed(list) → the address a portal writes to its candidates from, and when it wrote to one of yours
  *   next(state)                → { do, why }: 'signin', 'retype', 'to-signin', 'to-email', 'to-signup', 'create' or 'stop'
  *   said(why, about)           → the sentence for a 'stop'
  *   signedIn(states)           → do the frames of a tab show that a sign-in was taken? 'application', 'home' or ''
@@ -155,8 +156,9 @@
 
   /**
    * What says there is an account here: a login saved for this employer ('login'), the site's own word for it ('said',
-   * remembered in `known`), an application sent on this very site ('sent'), or one filled in behind its sign-in
-   * ('filled'). A login JobToFill made that no site has taken yet (`pending`) says nothing.
+   * remembered in `known`), an application sent on this very site ('sent'), one filled in behind its sign-in
+   * ('filled'), or an email it sent to an account of yours ('mailed', in `known` too). A login JobToFill made that no
+   * site has taken yet (`pending`) says nothing.
    */
   function evidence(here) {
     const { data, host, portal = '', url = '', known, history, profileId } = here;
@@ -179,8 +181,28 @@
       apps.filter((a) => behindSignin(a, url)),
       (a) => a.updatedAt || a.date || 0,
     );
-    return filled ? { why: 'filled', at: filled.at, company: str(filled.app.company) } : null;
+    if (filled) return { why: 'filled', at: filled.at, company: str(filled.app.company) };
+    return known && known.mailed ? { why: 'mailed', at: known.mailed, company: '' } : null;
   }
+
+  /** The address a portal writes to its candidates from, where the employer has its own: Workday's "acme@myworkday.com". */
+  function mailbox(url) {
+    const m = String(url || '').match(/^https:\/\/([\w-]+)\.(?:wd\d+\.)?myworkdayjobs\.com(?:[/:?#]|$)/i);
+    return m ? `${m[1].toLowerCase()}@myworkday.com` : '';
+  }
+
+  // What only somebody with an account there is sent: a recruiter's “Shell invites you to apply” has the same sender.
+  const TO_A_CANDIDATE =
+    /\b(?:verif(?:y|ication)|activat\w+|candidate account|password|welcome|thank you for (?:applying|your (?:application|interest))|your (?:job )?application|application (?:received|submitted|status|update))\b/i;
+
+  /** When a portal last wrote to an account of yours from its `address`, of these messages (nylas.messages()); 0: never. */
+  const mailed = (list, address) =>
+    Math.max(
+      0,
+      ...(list || [])
+        .filter((m) => (m.from || []).some((f) => same(f && f.email, address)) && TO_A_CANDIDATE.test(m.subject))
+        .map((m) => (m.date || 0) * 1000),
+    );
 
   /* -------------------------------------------- passwords already refused */
 
@@ -360,6 +382,8 @@
     if (e && e.why === 'sent') return `You applied ${to} on ${JTF.util.dayOf(e.at)}, so you have an account`;
     if (e && e.why === 'filled')
       return `You filled in an application ${to} on ${JTF.util.dayOf(e.at)}, so you should have an account`;
+    if (e && e.why === 'mailed')
+      return `${firm || host} emailed you from this portal on ${JTF.util.dayOf(e.at)}, so you should have an account`;
     return `You have an account ${here}`;
   }
 
@@ -423,6 +447,8 @@
     firmAt,
     candidates,
     evidence,
+    mailbox,
+    mailed,
     digest,
     noteTry,
     refuse,

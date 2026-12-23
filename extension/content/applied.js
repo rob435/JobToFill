@@ -117,6 +117,19 @@
     return checks && form.matches(':invalid');
   }
 
+  // A bare "Apply": a posting's opens the form, one under a form sends it.
+  const APPLY = /^(?:apply(?: now)?|(?:jetzt )?bewerben|postuler(?: maintenant)?)$/i;
+
+  /**
+   * Does an "Apply" only go to the form: a link to another page or to a place on this one, or the button by the job's
+   * title, over the form it scrolls to (Greenhouse's)?
+   */
+  function goesToForm(button) {
+    if (button.matches('a[href]')) return !/^\s*(?:#?$|javascript:)/i.test(button.getAttribute('href'));
+    const form = !button.form && document.querySelector('input[type="file"], input[type="email"]');
+    return !!form && !!(button.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
   // On the window, so before anything else hears the press: reading the form it sends (content/sheet.js) can take a while,
   // and the page may be gone by then.
   window.addEventListener(
@@ -132,8 +145,8 @@
       if (!button) return;
       const text = String(wording(button)).replace(/\s+/g, ' ').trim();
       if (!A.sends(text)) return;
-      // "Apply" on a posting opens the form; under a form, it sends it; under a job search's filters, it finds others.
-      if (/^apply(?: now)?$/i.test(text) && (A.boxes(document) < 3 || inFilters(button))) return;
+      // (Under a job search's filters, it finds others.)
+      if (APPLY.test(text) && (A.boxes(document) < 3 || inFilters(button) || goesToForm(button))) return;
       press(text, heldBack(button));
     },
     true,

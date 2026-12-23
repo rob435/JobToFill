@@ -1631,7 +1631,8 @@ async function flowSecrets(msg, sender, fill, portal) {
   if (globalThis.JTF.accounts.everyday(host)) return null;
   if (!page.jobPortal && !flow && !fill.flow.quick && !(await onJobTrail(tabId, sender.url))) return null;
   const here = { ...page, host, portal: portal || (flow && flow.portal) || '', url: sender.url };
-  const look = await signinLook(here, passwordAllowedIn(sender));
+  const allowed = passwordAllowedIn(sender);
+  const look = await inboxKnows(here, await signinLook(here, allowed), flow, allowed);
   if (msg.password === 'signup')
     return signin.next(signinState(here, look, flow)).do === 'to-signin' ? { signinFirst: true } : null;
   // Sent back by a site that knew the email already: the password made up a moment ago for its sign-up can't be the one.
@@ -5496,6 +5497,27 @@ function signinState(page, look, flow) {
   };
 }
 
+/**
+ * Did this portal write to an account of yours before (“Verify your candidate account”, “Thank you for applying”)? Looked
+ * for in the inbox you connected, by the portal's own address, once in half an hour; only the day of it is noted.
+ */
+async function mailedHere(page, { place, rec }) {
+  const [config, from] = [await otpReady(), signin.mailbox(page.url)];
+  if (!config || !from || signin.within(rec.mailRead, Date.now())) return false;
+  await noteSignins(place, (old, now) => ({ ...old, mailRead: now }));
+  // (A slow inbox doesn't hold up signing in.)
+  const read = nylas.messages(config, { from }).catch(() => []);
+  const at = signin.mailed(await Promise.race([read, sleep(5000).then(() => [])]), from);
+  if (at) await passwords.notePlace(place, { mailed: at });
+  return !!at;
+}
+
+/** signinLook()'s `look`, with, where it would come to a new account and nothing here knows of one, what your inbox knows. */
+async function inboxKnows(page, look, flow, allowed) {
+  const making = /^(to-signup|create)$/.test(signin.next(signinState(page, look, flow)).do);
+  return making && (await mailedHere(page, look)) ? signinLook(page, allowed) : look;
+}
+
 /** Why the flow stops here, in words (signin.said). */
 function signinSaid(why, page, look) {
   const used = look.refused.length ? look.refused[look.refused.length - 1].username : page.username || '';
@@ -5998,8 +6020,9 @@ async function flowDecide(tabId, flow, page, opts) {
   // You are typing one in, maybe half way: it is yours to send, and the flow goes on from there (signinNoted).
   if (opts.auto && page.kind === 'login' && page.typed === 'yours' && page.typedAt > (flow.pressed || 0))
     return { lines: [], clicked: flow.clicks.map((c) => c.label) };
-  const look = await signinLook(page);
+  let look = await signinLook(page);
   if (await sentBefore(tabId, page, look.rec)) page = { ...page, typed: 'sent' };
+  look = await inboxKnows(page, look, flow);
   const state = signinState(page, look, flow);
   const step = signin.next(state);
   const place = signin.placeOf(host, page.portal);

@@ -96,6 +96,8 @@ Connect once: sign up at [dashboard-v3.nylas.com](https://dashboard-v3.nylas.com
 
 The same inbox sends Discover’s outreach emails (_Send_, your CV attached) and saves them to your drafts (_Save to my drafts_), one email at a time when you press the button. That needs the connection to allow writing mail: for Gmail the `https://www.googleapis.com/auth/gmail.compose` scope (drafts and sending), for Outlook `Mail.ReadWrite` and `Mail.Send`. **Test** says whether yours does. If it is read-only, add the scope to your Nylas app’s Google connector (_Connectors › Google › Scopes_), then add the grant again (Google only grants new scopes when you sign in again); a Nylas sandbox app can’t change its connector’s scopes, so make a new app if yours is one. Google’s own “testing” apps expire their sign-in after seven days, so you may have to add the grant again each week.
 
+The inbox also tells JobToFill whether you already have an account at an employer’s Workday page, before it would create one, by the emails that page sent you ([what it reads](privacy.md)).
+
 | Setting                        | Default       | What it does                                                                                                          |
 | ------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Nylas API key                  | None          | Your newest emails, through Nylas, for the codes; and Discover’s Send and Save to my drafts, when you press them      |

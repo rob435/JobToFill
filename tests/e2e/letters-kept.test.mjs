@@ -181,7 +181,7 @@ const asked = () => ai.calls.length;
 const letters = () => h.bg(() => globalThis.JTF.store.getLetters());
 const log = () => h.bg(() => globalThis.JTF.store.getHistory());
 const docsFor = async (page) => h.bg((id) => globalThis.JTFBackground.docsFor(id), await h.tabId(page));
-/** The letters were written `days` ago, and the browser has been started again since. */
+/** The letters were written `days` ago, and the browser has been started again since. “Did you send it?”: “Carry on”. */
 const later = (days) =>
   h.bg(async (ms) => {
     const { store, api } = globalThis.JTF;
@@ -190,7 +190,8 @@ const later = (days) =>
     await api.storage.local.set({
       letters: letters.map((l) => ({ ...l, tabId: 9999, createdAt: at, attachedAt: at })),
     });
-    await store.updateHistory((list) => list.map((a) => ({ ...a, date: at, updatedAt: at })));
+    const carried = { passed: ['filled'], asked: Date.now() };
+    await store.updateHistory((list) => list.map((a) => ({ ...a, date: at, updatedAt: at, ...carried })));
     await api.storage.session.clear();
     await store.clearQuickApply();
   }, days * 86400000);
@@ -308,6 +309,23 @@ test('once the application was sent its letter goes with it, and another go at t
   assert.equal(ai.seen('letter') > before, true);
   await h.bg(() => globalThis.JTF.store.sweepQuickLetters());
   assert.ok(!(await letters()).some((l) => l.id === was.id), 'the copy of what was sent has it');
+});
+
+test('opened again the next day, “Did you send it?” is asked before anything goes in; “Carry on” uses what there is', async () => {
+  await writtenBefore(1);
+  await h.bg(() => globalThis.JTF.store.updateHistory((list) => list.map(({ passed: _, asked: _at, ...a }) => a)));
+  const before = asked();
+  const page = await application(JOB);
+  const { ask } = await quick(page);
+  assert.match(ask.text, /^You filled this in .+\. Did you send it\?$/);
+  assert.deepEqual(
+    ask.actions.map((a) => a.label),
+    ['I sent it', 'Carry on'],
+  );
+  assert.deepEqual(await files(page, '#resume'), []);
+  assert.equal((await h.handler('jtf:quick-start', page, { before: 'before-carry' })).reused, true);
+  await says(page, /^Your cover letter and tailored CV from yesterday are in\./);
+  assert.deepEqual([await files(page, '#resume'), asked()], [[TAILORED], before]);
 });
 
 test('another role at the same employer is written for, never given the letter of the first', async () => {
