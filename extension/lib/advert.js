@@ -179,8 +179,10 @@
     /\bonly (?:need|have|required|necessary)\b|\b(?:recommend|encourag|advis|suggest|ideal)\w*|\bprefer(?!red \w|ence)\w*|\balready applied\b|\bfilters? applied\b|\bno (?:limit|maximum)\b|\bno need to\b/i;
   const PER_ROLE =
     /\b(?:per|for (?:this|the same|each|any one|any given)|to (?:this|the same|each)) (?:[\w-]+ )?(?:role|position|job|vacancy|posting|requisition|opening)\b/i;
+  // (Point72's "one application to the Academy internship program globally", Akuna's "rather than applying to both": of
+  // the two its advert names.)
   const PER_PROGRAMME =
-    /\b(?:per|for (?:the same|each)|to (?:the same|each)|in (?:the same|each)|within (?:the same|each)) (?:[\w-]+ )?(?:program(?:me)?|scheme|division|business(?: area| unit)?|team|location|office|region|country|department|function|track|stream|category)\b/i;
+    /\b(?:per|for (?:the same|each)|to (?:the same|each)|in (?:the same|each)|within (?:the same|each)) (?:[\w-]+ )?(?:program(?:me)?|scheme|division|business(?: area| unit)?|team|location|office|region|country|department|function|track|stream|category)\b|\bapplications? to (?:the|this) (?:[\w-]+ ){1,4}?(?:program(?:me)?|scheme)\b|\bto both\b/i;
 
   // "90 days", "six months", "an 8-month", "12-month": a number and its unit.
   const SPAN = `(\\d{1,2}|\\d{2,3}(?= ?-?days)|${WORDS})[- ](day|week|month|year)s?`;
@@ -438,6 +440,10 @@
       });
   }
 
+  // “Class of 2029; graduate and masters students will be considered.”
+  const MASTERS_TOO =
+    /\b(?:master'?s|postgraduate) students (?:will (?:also )?be considered|are (?:also )?(?:welcome|eligible)|(?:may|can) (?:also )?apply)\b/i;
+
   /** The advert's window for graduating against the degrees of the profile. */
   function graduation(lines, profile, now, wished) {
     const read = lines.map((s) => [s, windowOf(s)]).filter(([, w]) => w);
@@ -455,6 +461,7 @@
     const { end, to } = degrees.sort((a, b) => b.to - a.to)[0];
     const gone = to < new Date(now).getFullYear() * 12 + new Date(now).getMonth();
     if (gone && lines.some((l) => /\brecent(?:ly)? grad/i.test(l))) return null;
+    if (degrees.some((d) => d.levels.includes('master')) && lines.some((l) => MASTERS_TOO.test(plain(l)))) return null;
     const [quote, w] = read[0];
     const when = `${end.month ? `${U.monthName(end.month).replace(/^./, (c) => c.toUpperCase())} ` : ''}${end.year}`;
     return {
@@ -596,7 +603,7 @@
   // “Currently pursuing a PhD in Computer Science”, and no other degree named in all the advert.
   const PHD = /\bph\.?\s?d\.?s?\b|\bdoctora(?:l|te)s?\b|\bdphil\b/i;
   const PHD_STUDENT = re(
-    '\\b(?:pursuing|enrol\\w* (?:in|on)|studying (?:for|towards)?|working towards|completing|current|must be|you are|open to|student in)\\b[^.;]{0,60}?(?:\\bph\\.?\\s?d\\b|\\bdoctora)',
+    '\\b(?:pursuing|enrol\\w* (?:in|on)|studying (?:for|towards)?|working towards|completing|current(?= [^.;]*\\b(?:student|candidate))|must be|you are|open to|student in)\\b[^.;]{0,60}?(?:\\bph\\.?\\s?d\\b|\\bdoctora)',
   );
   const OTHER_LEVEL =
     /\b(?:bachelor\w*|undergrad\w*|master'?s?|msc|m\.sc|meng|mphil|bsc|b\.sc|beng|b\.?a\.?|m\.?s\.?|b\.?s\.?|mba|postgrad\w*|penultimate|sophomores?|juniors?|seniors?|all (?:levels|degrees)|any degree|graduate (?:students?|degree|program(?:me)?|level|school)|advanced degree|or equivalent|higher degree|ms|bs)\b/i;
