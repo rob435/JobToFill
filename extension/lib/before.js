@@ -3,7 +3,8 @@
  * to this on 3 December; the site says you have; it has closed; you filled this in and may have sent it; this employer
  * takes one application a year. One question at a time, the worst first (pick), asked from every way of starting (a
  * fill, Fill + letter & CV, Apply for me, a letter, Tonight) through one function (ask), and never twice: the answer is
- * written on the application it is about (`passed`: what was asked of it; `unlike`: the pages said to be another role).
+ * written on the application it is about (`passed`: what was asked of it, `asked`: when; `unlike`: the pages and entries
+ * said to be another role) and kept for the tab (`went:`), whose fill makes the next entry.
  * What only says something (turned down before, a job of the same name under another number) is a line, and stops nothing.
  *
  * Two halves: the rules and the words, which need no browser, and create(), which reads the log and the page for a tab
@@ -693,7 +694,7 @@
         .catch(() => {});
     });
 
-    return { ask, show, view, answer, press, went: forEntry, look, sentFor, mark };
+    return { ask, show, view, answer, press, went: forEntry, sentFor };
   }
 
   const before = { jobName, pick, actionsOf, earlier, namesOf, create };
