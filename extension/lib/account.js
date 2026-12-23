@@ -32,7 +32,7 @@
   // SuccessFactors: "Sign in to apply at Moody's" is the sign-in form's own button.
   const SIGN_IN_TO = /^(?:sign|log) ?in (?:to|and) (?:apply|continue)(?: (?:at|for|with|to) [a-z0-9 ]{1,40})?$/;
   const SIGN_UP = new RegExp(
-    `^(?:(?:create|register|open|make|set up|setup|start) (?:an |my |your |a )?${ACCOUNT_WORD}(?: now)?|register(?: now)?|sign ?up(?: now)?|join(?: now| us)?|create)$`,
+    `^(?:(?:create|register|open|make|set up|setup|start) (?:an |my |your |a )?${ACCOUNT_WORD}(?: now)?|register(?: now)?|sign ?up(?: now)?|join(?: now| us)?|create|submit (?:my |your )?registration)$`,
   );
   const TO_SIGN_UP = new RegExp(
     `^(?:(?:create|register|open|make|set up) (?:an |my |your |a )?${ACCOUNT_WORD}(?: here| now)?|register(?: here| now| for an account)?|sign ?up(?: here| now)?|new (?:user|candidate|applicant)s?(?: (?:register|sign ?up|create (?:an |your |a )?account)(?: here| now)?)?|(?:i m |i am )?new here|(?:don t|do not) have an account(?: yet)?(?: (?:register|sign ?up|create (?:an |one|account|an account))(?: here| now)?)?|not registered(?: yet)?(?: (?:register|sign ?up|create (?:an |your |a )?account)(?: here| now)?)?|first time (?:user|here|applicant|applying))$`,
@@ -48,7 +48,7 @@
   /**
    * What clicking a control with this text would do, for a page of the given kind:
    *   'signin'    the sign-in form's submit ("Sign in", "Log in", "Sign in to apply at Moody's")
-   *   'signup'    the sign-up form's submit ("Create account", "Register")
+   *   'signup'    the sign-up form's submit ("Create account", "Register", TAL.net's "Submit Registration")
    *   'to-signup' a link from a sign-in page to the sign-up page ("Create your account", "New user?")
    *   'to-signin' a link back to sign in ("Already have an account? Sign in")
    *   'verify'    the submit of an emailed-code step ("Continue", "Verify")
@@ -143,6 +143,28 @@
   const VERIFY_EMAIL =
     /\b(an? |the )?(verification |confirmation |activation )?e ?mail (has been|was|have been|is being) sent\b|\bwe( ve| have)? (just )?(sent|e ?mailed) (you )?(an? )?(e ?mail|link|verification|activation|confirmation)\b|\b(please )?(verify|confirm|activate) your (account|e ?mail( address)?)\b|\bcheck your (e ?mail|inbox)\b|\b(account|e ?mail( address)?) (is |has )?not (yet )?(been )?(verified|activated|confirmed)\b|\bunverified (account|e ?mail)\b/;
 
+  // The account is shut for now, or may be: Workday says of any wrong password "…or your account might be locked".
+  const LOCKED =
+    /\b(account|user|profile|login|access)( \w+){0,3} (?:is|has been|was|have been|s been) (?:\w+ ){0,2}(?:locked|blocked|suspended|disabled)\b|\blocked out\b|\btoo many (?:\w+ ){0,3}(?:attempts|tries|logins|sign ins)\b|\bmaximum (?:number of )?(?:\w+ ){0,2}attempts\b/;
+  const MAY_BE_LOCKED =
+    /\b(?:might|may|could)(?: \w+){0,2} (?:be|have been)(?: \w+)? (?:locked|blocked|suspended|disabled)\b/;
+  /** What a sign-in page says of a locked account: 'yes', 'maybe' or ''. */
+  function lockedOut(text) {
+    const t = norm(text).slice(0, 4000);
+    if (MAY_BE_LOCKED.test(t)) return 'maybe';
+    return LOCKED.test(t) ? 'yes' : '';
+  }
+
+  // No account goes by that email, as sites say it: "We couldn't find an account with that email address." Never
+  // "wrong email or password", which says neither.
+  const NO_ACCOUNT =
+    /\b(?:no|not find an?|t find an?|not find any|t find any|cannot find an?|unable to find an?) (?:\w+ )?(?:account|user|profile)s?(?: (?:was |were )?(?:found|exists?|registered|associated|linked|matching|matches|with|for|under))\b|\b(?:account|user|profile|e ?mail(?: address)?)(?: \w+){0,3} (?:does not|doesn t) exist\b|\b(?:account|user|e ?mail(?: address)?) (?:is |was )?not (?:found|registered)\b|\bnot (?:yet )?registered with us\b/;
+  /** Does a sign-in page say nobody has an account under that email (and nothing of a password, which may be the matter)? */
+  function unknownAccount(text) {
+    const t = norm(text).slice(0, 4000);
+    return NO_ACCOUNT.test(t) && !/\bpassword\b/.test(t);
+  }
+
   /** Does this one message say a link to verify the account was emailed (not an error to fix)? */
   const isVerifyNotice = (text) => VERIFY_EMAIL.test(norm(text).slice(0, 600));
 
@@ -157,6 +179,15 @@
   const CAPTCHA_FRAME =
     /^https?:\/\/([^/]+\.)?(google\.com|recaptcha\.net|gstatic\.com)\/recaptcha\/|^https?:\/\/([^/]+\.)?(hcaptcha\.com|newassets\.hcaptcha\.com)\/|^https?:\/\/challenges\.cloudflare\.com\/|^https?:\/\/([^/]+\.)?(arkoselabs\.com|funcaptcha\.com|geetest\.com|friendlycaptcha\.(com|eu)|mtcaptcha\.com)\/|^https?:\/\/[^?#]+\/hcaptcha(-[a-z]+)?\.html/i;
   const isCaptchaFrame = (url) => CAPTCHA_FRAME.test(String(url || ''));
+
+  // Hosts many employers share, told apart by the address or the page (portal()).
+  const SUCCESSFACTORS = /(^|\.)(successfactors\.(com|eu)|sapsf\.(com|eu|cn))$/;
+  const WORKDAY_SITES = /(^|\.)myworkdaysite\.com$/;
+  /** Do employers share this host, so that a login there says whose it is, or is in doubt? */
+  const sharedHost = (host) => {
+    const h = String(host || '').toLowerCase();
+    return SUCCESSFACTORS.test(h) || WORKDAY_SITES.test(h);
+  };
 
   /**
    * Which employer a shared portal host is for, so a login saved for one employer isn't taken for another's:
@@ -173,11 +204,11 @@
     const host = u.hostname.toLowerCase();
     const h = hints || {};
     // SuccessFactors pages say so on any host: their form carries a hidden "career_company".
-    if (/(^|\.)(successfactors\.(com|eu)|sapsf\.(com|eu|cn))$/.test(host) || h.careerCompany) {
+    if (SUCCESSFACTORS.test(host) || h.careerCompany) {
       const company = u.searchParams.get('company') || u.searchParams.get('career_company') || h.company || '';
       return company ? `company:${company.toLowerCase()}` : '';
     }
-    if (/(^|\.)myworkdaysite\.com$/.test(host)) {
+    if (WORKDAY_SITES.test(host)) {
       const m = u.pathname.match(/^\/(?:[a-z]{2}-[A-Z]{2}\/)?recruiting\/([^/]+)/);
       return m ? `tenant:${m[1].toLowerCase()}` : '';
     }
@@ -228,7 +259,10 @@
     declinesCookies,
     readMessages,
     isVerifyNotice,
+    lockedOut,
+    unknownAccount,
     isCaptchaFrame,
+    sharedHost,
     portal,
   };
   JTF.accounts = accounts;

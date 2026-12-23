@@ -75,9 +75,12 @@ after(() => h && h.close());
 beforeEach(async () => {
   if (isFirefox) return;
   mailbox = [];
-  // Each test starts without saved logins or a default password, the "generate" strategy and no Nylas.
+  // Each test starts without saved logins or a default password, the "generate" strategy and no Nylas, and knowing
+  // nothing of the sign-ins and accounts of the one before (they are all on localhost).
   await h.bg(async () => {
-    const { passwords, store } = globalThis.JTF;
+    const { api, passwords, store } = globalThis.JTF;
+    await api.storage.session.remove('signins');
+    await api.storage.local.remove(['portalAccounts', 'history']);
     await passwords.update((d) => {
       d.credentials = [];
       d.defaultPassword = '';
@@ -286,51 +289,58 @@ test('a flow that ends while a CAPTCHA waits stops the page watching for it', { 
   await page.close();
 });
 
-test('no account yet: create it, type the emailed code, and land on the application', { skip }, async () => {
-  await h.setSettings({ passwordStrategy: 'default' });
-  await h.bg((pw) => globalThis.JTF.passwords.update((d) => (d.defaultPassword = pw)), DEFAULT_PASSWORD);
-  await h.bg((config) => globalThis.JTF.store.setNylas(config), NYLAS);
-  mailbox = [codeMail('482913')];
-  const page = await h.open('successfactors-login.html?company=MoodysProd');
-  const tabId = await h.tabId(page);
-  const r = await flowFill(page);
-  assert.ok(
-    r.account.lines.some((l) => /No account for localhost in JobToFill yet: opening “Create your account”/.test(l)),
-    JSON.stringify(r.account),
-  );
-  // The sign-up page opens in the same tab and is filled by itself; it waits for the Terms of Use.
-  await page.waitForURL(/successfactors-signup\.html/, { timeout: 15000 });
-  await eventually(
-    async () => (await value(page, '#fbclc_pwdConf')) === DEFAULT_PASSWORD,
-    15000,
-    'the sign-up page to be filled',
-  );
-  assert.equal(await selectedText(page, '#fbclc_ituCode'), 'UNITED STATES (+1)');
-  assert.equal(await selectedText(page, '#fbclc_country'), 'UNITED STATES');
-  await eventually(async () => (await flowOf(tabId)).waiting, 10000, 'the flow to wait for the terms');
-  assert.equal(await stored(page, 'createClicked'), null, 'not before the terms are accepted');
+test(
+  'no account yet: one try to sign in, then create it, type the emailed code, and on to the application',
+  { skip },
+  async () => {
+    await h.setSettings({ passwordStrategy: 'default' });
+    await h.bg((pw) => globalThis.JTF.passwords.update((d) => (d.defaultPassword = pw)), DEFAULT_PASSWORD);
+    await h.bg((config) => globalThis.JTF.store.setNylas(config), NYLAS);
+    mailbox = [codeMail('482913')];
+    const page = await h.open('successfactors-login.html?company=MoodysProd&captcha=0&account=none');
+    const tabId = await h.tabId(page);
+    const r = await flowFill(page);
+    // Your default password goes first: there may be an account that nobody told JobToFill about.
+    assert.ok(
+      r.account.lines.some((l) => /Signing you in to localhost with your default password/.test(l)),
+      JSON.stringify(r.account),
+    );
+    // The sign-up page opens in the same tab and is filled by itself; it waits for the Terms of Use.
+    await page.waitForURL(/successfactors-signup\.html/, { timeout: 15000 });
+    await eventually(
+      async () => (await value(page, '#fbclc_pwdConf')) === DEFAULT_PASSWORD,
+      15000,
+      'the sign-up page to be filled',
+    );
+    assert.equal(await selectedText(page, '#fbclc_ituCode'), 'UNITED STATES (+1)');
+    assert.equal(await selectedText(page, '#fbclc_country'), 'UNITED STATES');
+    await eventually(async () => (await flowOf(tabId)).waiting, 10000, 'the flow to wait for the terms');
+    assert.equal(await stored(page, 'createClicked'), null, 'not before the terms are accepted');
 
-  await page.click('#dataPrivacyId'); // the person reads and accepts the data privacy statement
-  await page.click('#dpcsAccept');
-  // Then: "Create Account", the passcode from the email, "Continue", and the application.
-  await page.waitForURL(/successfactors-apply\.html/, { timeout: 30000 });
-  const account = JSON.parse(await stored(page, 'account'));
-  assert.equal(account.password, DEFAULT_PASSWORD);
-  assert.equal(account.code, 'US');
-  await eventually(
-    async () => (await value(page, '[id="13:_input"]')) === 'Ada',
-    15000,
-    'the application to be filled',
-  );
-  assert.equal(await stored(page, 'applied'), null, 'the application is never submitted');
-  // The account made with the default password is remembered for this employer.
-  const saved = await credentials();
-  assert.deepEqual(
-    saved.map((c) => [c.host, c.portal, c.password, c.note]),
-    [['localhost', 'company:moodysprod', DEFAULT_PASSWORD, 'Created with your default password']],
-  );
-  await page.close();
-});
+    await page.click('#dataPrivacyId'); // the person reads and accepts the data privacy statement
+    await page.click('#dpcsAccept');
+    // Then: "Create Account", the passcode from the email, "Continue", and the application.
+    await page.waitForURL(/successfactors-apply\.html/, { timeout: 30000 });
+    assert.equal(await stored(page, 'tries'), '1', 'the default password was tried once, and refused');
+    const account = JSON.parse(await stored(page, 'account'));
+    assert.equal(account.password, DEFAULT_PASSWORD);
+    assert.equal(account.code, 'US');
+    await eventually(
+      async () => (await value(page, '[id="13:_input"]')) === 'Ada',
+      15000,
+      'the application to be filled',
+    );
+    assert.equal(await stored(page, 'applied'), null, 'the application is never submitted');
+    // The account made with the default password is remembered for this employer, no longer in doubt once it let you in.
+    await eventually(async () => (await credentials()).every((c) => !c.pending), 15000, 'the login to be sure');
+    const saved = await credentials();
+    assert.deepEqual(
+      saved.map((c) => [c.host, c.portal, c.password, c.note]),
+      [['localhost', 'company:moodysprod', DEFAULT_PASSWORD, 'Created with your default password']],
+    );
+    await page.close();
+  },
+);
 
 test('an account that already exists: back to sign in, with the default password', { skip }, async () => {
   await h.setSettings({ passwordStrategy: 'default' });
@@ -535,20 +545,22 @@ test(
 );
 
 test(
-  'Workday, the email already has an account: the made-up password is dropped and the default one signs in',
+  'Workday opening on “Create Account”, the email has an account: the default password signs in, nothing is created',
   { skip },
   async () => {
-    // "Generate" strategy: the sign-up page gets a new password, which can't be the existing account's.
+    // "Generate" strategy: it says what a new account gets, and there is none to make.
     await h.bg((pw) => globalThis.JTF.passwords.update((d) => (d.defaultPassword = pw)), WD_DEFAULT);
     const page = await h.open(`workday-account.html?fresh=1&existing=${WD_DEFAULT}`);
-    await flowFill(page);
+    const r = await flowFill(page);
+    assert.match(
+      r.account.lines.join('\n'),
+      /Signing in first, in case you have an account on localhost: opening “Sign In”/,
+    );
     await page.waitForURL(/workday\.html/, { timeout: 30000 });
-    const created = JSON.parse(await stored(page, 'created'));
-    assert.equal(created.existed, true);
-    assert.notEqual(created.password, WD_DEFAULT);
+    assert.equal(await stored(page, 'creates'), null, '“Create Account” is never pressed');
     assert.deepEqual(JSON.parse(await stored(page, 'signedIn')), { username: 'ada@example.com', password: WD_DEFAULT });
     assert.equal(await stored(page, 'tries'), '1', 'the right password first time: no wrong guess first');
-    // The made-up password is gone; the one that signed in is kept (once the application is reached).
+    // No password was made up on the way; the one that signed in is kept (once the application is reached).
     await eventually(async () => (await credentials()).some((c) => c.note === 'Your default password signed in'));
     assert.deepEqual(
       (await credentials()).map((c) => [c.host, c.password, c.note]),
@@ -570,9 +582,14 @@ test(
     await eventually(async () => !(await flowOf(tabId)), 15000, 'the flow to end');
     assert.match(
       await toastText(page),
-      /An account with your email already exists on localhost, but it didn’t take your default password\. Use “Forgot your password\?”/,
+      /You have an account on localhost, but it didn’t take your default password\. Use “Forgot your password\?”/,
     );
+    // Refused once, then asked to create one: the site's answer (its sign-in page again) said there is one already.
+    assert.equal(JSON.parse(await stored(page, 'created')).existed, true);
+    // Pressing Fill again sends nothing more, and creates nothing.
+    await flowFill(page);
     await sleep(1500);
+    assert.equal(await stored(page, 'creates'), '1');
     assert.equal(await stored(page, 'tries'), '1', 'never more than the one try');
     assert.equal(await stored(page, 'forgot'), null, '“Forgot your password?” is never clicked');
     assert.deepEqual(await credentials(), [], 'no login saved that doesn’t work');
@@ -592,9 +609,10 @@ test(
       r.account.lines.some((l) => /Choosing “Sign in with email” on localhost/.test(l)),
       JSON.stringify(r.account),
     );
-    // "Sign in with email" -> its sign-in form -> "Create Account" -> the account.
+    // "Sign in with email" -> its sign-in form, tried once -> "Create Account" -> the account.
     const created = JSON.parse(await eventually(() => stored(page, 'created'), 20000, 'the account to be created'));
     assert.deepEqual(created, { email: 'ada@example.com', password: WD_DEFAULT, existed: false });
+    assert.equal(await stored(page, 'tries'), '1');
     assert.equal(await stored(page, 'otherService'), null, 'never Google or Apple');
     assert.equal(await stored(page, 'header'), null, 'not the header’s “Sign In”');
     await eventually(async () => !(await flowOf(tabId)), 15000, 'the flow to end');
@@ -624,6 +642,7 @@ test(
     await page.waitForURL(/workday\.html/, { timeout: 30000 });
     assert.deepEqual(JSON.parse(await stored(page, 'signedIn')), { username: 'ada@example.com', password: WD_DEFAULT });
     assert.equal(await stored(page, 'tries'), '2');
+    assert.equal(await stored(page, 'creates'), null);
     await eventually(async () => (await credentials()).some((c) => c.note === 'Your default password signed in'));
     assert.deepEqual(
       (await credentials()).map((c) => [c.id, c.password, c.note]),

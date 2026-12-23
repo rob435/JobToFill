@@ -1665,16 +1665,26 @@
     for (const note of notes) state.standsStill.add(note);
     notes.push(...entryTally.notes, ...lacking());
     let secrets = null;
-    if (needs.password || needs.card) {
+    const emailFirst = !!payload.accountFlow && !payload.only && !!page.emailFirst;
+    if (needs.password || needs.card || emailFirst) {
       secrets = await send({
         type: 'jtf:secrets',
         password: needs.password ? (context.signup ? 'signup' : 'login') : null,
+        email: emailFirst,
         card: needs.card,
         cardId: payload.cardId || null,
         // What the sign-up page says its password must be, so a new one fits it.
         rules: needs.password && context.signup ? passwordRules(fields, results) : null,
         portal: JTF.flow.portal(),
+        // What the account flow goes by (lib/signin.js): never what the password box holds, only whose it is.
+        page: {
+          ...{ kind: page.kind, pure: page.pure, jobPortal: page.jobPortal, exists: page.exists, typed: page.typed },
+          emailFirst: page.emailFirst,
+          ...{ toSignin: page.toSignin, username: page.kept ? page.username : '' },
+          ...{ system: page.system, verifyEmail: page.verifyEmail },
+        },
       });
+      if (secrets && secrets.credential) JTF.flow.gave(secrets.credential);
       if (secrets && secrets.error) notes.push(secrets.error);
       if (secrets && secrets.notes) notes.push(...secrets.notes);
     }
@@ -1710,6 +1720,8 @@
       wantsLetter: false,
       passwordSource: (secrets && secrets.credential && secrets.credential.source) || null,
     };
+    // A sign-up page where signing in comes first: nothing is typed here, and the background goes to the sign-in.
+    if (secrets && secrets.signinFirst) return { ...report, notes: [], account: page };
     const watcher = createStructuralWatcher(fields);
     const hlFilled = [];
     const noteFilledHighlight = (el) => {
@@ -1723,13 +1735,16 @@
     };
     const only = payload.only ? new Set(payload.only) : null;
     const hold = payload.hold ? new Set(payload.hold) : null;
-    const replace = payload.replace ? new Set(payload.replace) : null;
+    // A saved login goes in as a pair: an email JobToFill typed before (your profile's) gives way to that login's.
+    const signin = (page.kind === 'login' && page.pure) || emailFirst;
+    const pair = signin && secrets && secrets.credential && !page.kept ? ['email', 'account.username'] : [];
+    const replace = payload.replace || pair.length ? new Set([...(payload.replace || []), ...pair]) : null;
     const askedAnew = (t) => putAnew(payload, t);
     const attachedBefore = new Set(payload.attached || []);
     const attached = new Set();
     const portalAttached = new Set();
     const leave = leaveWatch(attached);
-    const extra = { secrets, consents: !!settings.consents || accountTerms };
+    const extra = { secrets, signin, consents: !!settings.consents || accountTerms };
     const valueFor = async (field, r, def, joined) => {
       if (def && def.file) return documentValue(r.type, payload, docCache, joined);
       return JTF.fields.resolve(r.type, profile, JTF.decide.contextOf(field.desc, r, context, extra));
@@ -3873,6 +3888,7 @@
     left: givenUp,
   });
   followPerson();
+  JTF.flow.followSignins(() => accountScan(), send);
 
   /* ------------------------------------------------------- check and fix */
 
@@ -5109,6 +5125,7 @@
     accountWait: (token, payload) =>
       JTF.flow.wait(token, () => accountScan(payload), (payload && payload.timeout) || 5 * 60e3, {
         applicationHosts: payload && payload.applicationHosts,
+        password: !!(payload && payload.password),
       }),
     /** Stop watching for the CAPTCHA or terms the flow waited on: the flow has ended (background.js endFlow). */
     accountStop: () => JTF.flow.stopWait(),

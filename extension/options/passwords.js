@@ -2,7 +2,7 @@
 import { api, el } from '../ui/common.js';
 import { grid, group, sectionHead, secretInput, table } from './controls.js';
 
-const { store, passwords, util, fields } = globalThis.JTF;
+const { store, passwords, accounts, util, fields } = globalThis.JTF;
 
 const INTRO =
   'Kept in this browser’s extension storage and in your backup file, unencrypted, like your AI keys. ' +
@@ -182,9 +182,22 @@ function signupGroup(data, settings, save) {
       { className: 'field spaced' },
       el('span', { textContent: 'Default password' }),
       fallback.row,
-      el('small', { textContent: 'Only used when “Use my default password everywhere” is chosen.' }),
+      el('small', {
+        textContent:
+          'JobToFill also signs you in to job portals with it, whichever you choose above, before it creates an account. New accounts get it only with “Use my default password everywhere”.',
+      }),
     ),
   );
+}
+
+/**
+ * The site typed (or pasted, address and all) into the “Add” form: { host, portal }, the portal where the address says
+ * which employer of a shared host it is (…successfactors.com/career?company=MoodysProd).
+ */
+function siteTyped(text) {
+  const typedIn = text.trim();
+  const host = typedIn.replace(/^https?:\/\//, '').replace(/[/?#].*$/, '');
+  return { host, portal: accounts.portal(/^https?:\/\//.test(typedIn) ? typedIn : `https://${typedIn}`) };
 }
 
 function loginsGroup(data, profile, save) {
@@ -206,6 +219,14 @@ function loginsGroup(data, profile, save) {
         onchange: () => edit({ username: user.value.trim() }),
         oninput: () => onType(c.id, { username: user.value.trim() }),
       });
+      const employer = el('input', {
+        value: c.employer || '',
+        placeholder: (c.portal || '').replace(/^\w+:/, ''),
+        autocomplete: 'off',
+        attrs: { 'aria-label': `Employer for ${c.host}` },
+        onchange: () => edit({ employer: employer.value.trim() }),
+        oninput: () => onType(c.id, { employer: employer.value.trim() }),
+      });
       const remove = () => {
         if (confirm(`Delete the saved password for ${c.host}?`))
           save((d) => (d.credentials = d.credentials.filter((x) => x.id !== c.id)));
@@ -214,6 +235,7 @@ function loginsGroup(data, profile, save) {
         'tr',
         {},
         el('td', { className: 'mono', textContent: c.host }),
+        el('td', {}, employer),
         el('td', {}, user),
         el('td', {}, secret.row),
         el(
@@ -231,6 +253,7 @@ function loginsGroup(data, profile, save) {
     });
 
   const host = el('input', { name: 'newHost', value: draft('newHost'), placeholder: 'careers.example.com' });
+  const employer = el('input', { name: 'newEmployer', value: draft('newEmployer'), placeholder: 'Moody’s' });
   const user = el('input', {
     name: 'newUser',
     value: draft('newUser'),
@@ -251,17 +274,16 @@ function loginsGroup(data, profile, save) {
   );
   const add = (e) => {
     e.preventDefault();
-    const site = host.value
-      .trim()
-      .replace(/^https?:\/\//, '')
-      .replace(/\/.*$/, '');
+    const { host: site, portal } = siteTyped(host.value);
     if (!site || !pass.input.value) return;
     const now = Date.now();
+    const whose = { ...(portal && { portal }), ...(employer.value.trim() && { employer: employer.value.trim() }) };
     dropDraft(e.currentTarget);
     save((d) => {
       d.credentials.push({
         id: util.uid(),
         host: site,
+        ...whose,
         username: user.value.trim() || profile.contact.email,
         password: pass.input.value,
         createdAt: now,
@@ -272,14 +294,15 @@ function loginsGroup(data, profile, save) {
 
   return group(
     `Saved logins (${data.credentials.length})`,
-    'Filled on login pages for the matching site. A saved “example.com” also matches “careers.example.com”.',
+    'Filled on login pages for the matching site. A saved “example.com” also matches “careers.example.com”. On a site many employers share (career8.successfactors.com), the employer says whose login it is.',
     rows.length
-      ? table(['Site', 'Username', 'Password', ''], rows)
+      ? table(['Site', 'Employer', 'Username', 'Password', ''], rows)
       : el('p', { className: 'empty', textContent: 'No saved logins yet.' }),
     el(
       'form',
       { className: 'inline-form spaced', onsubmit: add, oninput: keepDraft },
       labelled('Site', host),
+      labelled('Employer (optional)', employer),
       labelled('Username / email', user),
       labelled('Password', pass.row),
       el('button', { type: 'submit', textContent: 'Add login' }),

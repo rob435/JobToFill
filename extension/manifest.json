@@ -73,6 +73,7 @@
       "lib/ics.js",
       "lib/tracker.js",
       "lib/again.js",
+      "lib/signin.js",
       "lib/tab-jobs.js",
       "lib/desk.js",
       "lib/answer-session.js",

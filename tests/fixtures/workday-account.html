@@ -29,9 +29,16 @@
              email.", a wrong password "You may have entered the wrong email address or password or your account might
              be locked.".
          Accounts live in localStorage (so the emailed link works from another tab): ?fresh clears them, ?existing=<pw>
-         makes ada@example.com's, verified. ?view=login|chooser starts elsewhere. A signed-in tab goes to workday.html. -->
+         makes ada@example.com's, verified (&as=<email> another address's). ?view=login|chooser starts elsewhere. A
+         signed-in tab goes to workday.html, or with ?landing=home|already to Candidate Home or “You already applied for
+         this job”, whose header has the account's menu in place of "Sign In".
+         ?sso=1: a tenant that offers other services first (Shell, MBDA): its ways to sign in, the sign-up form's own
+         "Sign In" and the server's answer to "Create Account" included, all lead to the choice of ways in.
+         What was pressed is kept in sessionStorage: "creates" (how often "Create Account" was sent), "tries" and
+         "triedAs" (each sign-in's email). -->
     <div data-automation-id="utilityButtonBar">
       <button data-automation-id="utilityButtonSignIn">Sign In</button>
+      <button data-automation-id="utilityButtonAccountTasksMenu" aria-haspopup="true" hidden>ada@example.com</button>
     </div>
     <h2 data-automation-id="jobTitleHeading">2027 Summer Intern - Technology Analyst, Software Engineering, EMEA</h2>
     <ol data-automation-id="progressBar">
@@ -50,7 +57,7 @@
       if (params.has('fresh')) localStorage.removeItem('wd');
       if (params.has('existing')) {
         const d = db();
-        d.accounts['ada@example.com'] = { password: params.get('existing'), verified: true };
+        d.accounts[params.get('as') || 'ada@example.com'] = { password: params.get('existing'), verified: true };
         save(d);
       }
       if (params.has('activate')) {
@@ -61,6 +68,9 @@
         sessionStorage.setItem('activated', mail ? mail.email : 'bad token');
       }
       const note = (k, v) => sessionStorage.setItem(k, v);
+      const count = (k) => note(k, String(+(sessionStorage.getItem(k) || 0) + 1));
+      for (const k of ['sso', 'landing']) if (params.has(k)) note(k, params.get(k));
+      const sso = sessionStorage.getItem('sso') === '1';
       const root = document.getElementById('root');
       const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
       // The server's answers are page loads, as on Workday (a 303 to its sign-in page).
@@ -79,6 +89,15 @@
         const alert = opts.alert ? `<p data-automation-id="alertMessage" role="alert">${esc(opts.alert)}</p>` : '';
         const error = opts.error ? `<div data-automation-id="errorMessage" role="alert"><span role="img" aria-label="Error"></span><p>${esc(opts.error)}</p></div>` : '';
         let html = '';
+        if (view === 'home' || view === 'already') {
+          document.querySelector('[data-automation-id="utilityButtonSignIn"]').hidden = true;
+          document.querySelector('[data-automation-id="utilityButtonAccountTasksMenu"]').hidden = false;
+          root.innerHTML =
+            view === 'home'
+              ? '<h2>Candidate Home</h2><h3>My Applications</h3><p>You have 1 application.</p>'
+              : '<h2>You already applied for this job.</h2><button>View My Applications</button>';
+          return;
+        }
         if (view === 'chooser') {
           html = `<h2 id="authViewTitle">Sign In</h2>
             <div data-automation-id="richText"><p>We look forward to your application, which you can submit using the sign-in options listed below.</p></div>
@@ -154,25 +173,28 @@
                 return note('invalid', problems.join(','));
               }
               note('created', JSON.stringify({ email, password: pw, existed: !!d.accounts[email] }));
+              count('creates');
               // A known email: back to sign in with nothing said. A new one: made, and a link emailed.
-              if (d.accounts[email]) return go('view=login');
+              if (d.accounts[email]) return go(sso ? 'view=chooser' : 'view=login');
               d.accounts[email] = { password: pw, verified: false };
               d.mail.push({ email, token: `tok-${Math.random().toString(36).slice(2, 10)}` });
               save(d);
-              return go('view=login&notice=sent');
+              return go(sso ? 'view=chooser&notice=sent' : 'view=login&notice=sent');
             }
             const account = d.accounts[email];
-            note('tries', String(+(sessionStorage.getItem('tries') || 0) + 1));
+            count('tries');
+            note('triedAs', [sessionStorage.getItem('triedAs'), email].filter(Boolean).join(' '));
             const values = { email: val('email'), password: pw };
             if (!account || account.password !== pw) return render('login', { ...opts, alert: '', error: WRONG, values });
             if (!account.verified) return render('login', { ...opts, alert: '', error: UNVERIFIED, values });
             note('signedIn', JSON.stringify({ username: email, password: pw }));
-            setTimeout(() => (location.href = 'workday.html'), 150);
+            const landing = sessionStorage.getItem('landing');
+            setTimeout(() => (location.href = landing ? `workday-account.html?view=${landing}` : 'workday.html'), 150);
           });
         const sw = (k, view2, o) => $(k) && $(k).addEventListener('click', () => render(view2, o || {}));
-        sw('signInLink', 'login');
+        sw('signInLink', sso ? 'chooser' : 'login');
         sw('createAccountLink', 'signup');
-        sw('SignInWithEmailButton', 'login', { viaEmail: true });
+        sw('SignInWithEmailButton', 'login', { viaEmail: true, alert: opts.alert });
         for (const k of ['AppleSignInButton', 'GoogleSignInButton'])
           if ($(k)) $(k).addEventListener('click', () => note('otherService', k));
         if ($('forgotPasswordLink')) $('forgotPasswordLink').addEventListener('click', () => note('forgot', 'clicked'));

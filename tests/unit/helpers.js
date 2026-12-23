@@ -57,6 +57,8 @@ function load() {
     'account',
     'redact',
     'passwords',
+    'tracker',
+    'signin',
     'application',
     'housekeeping',
     'store',

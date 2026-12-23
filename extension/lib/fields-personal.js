@@ -733,6 +733,9 @@
       label: 'Email',
       path: 'contact.email',
       get(p, ctx) {
+        // A sign-in's email goes with its password: the saved login's, not always the one you apply with.
+        const cred = ctx && ctx.signin && ctx.secrets && ctx.secrets.credential;
+        if (cred && /@/.test(cred.username || '')) return val(cred.username);
         const q = U.normalize((ctx && ctx.question) || '');
         const email = String(p.contact.email || '').trim();
         // "Email (university address preferred)" still takes yours.

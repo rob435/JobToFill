@@ -23,7 +23,8 @@
          reached from the job page's Apply button): one form around the whole page, a presentation table with
          <label for>, "Confirm you are not a robot" rendered by SFreCAPTCHA (Google reCAPTCHA v2) into #captchaImg
          with the answer copied to #recaptcha_response_field. The reCAPTCHA here is a stand-in: only a real
-         (trusted) click solves it. -->
+         (trusted) click solves it. ?account=<password>: the only one that signs in (?account=none: there is no
+         account), kept for the tab with every sign-in tried ("tries"); without it, any password does. -->
     <div class="header">
       <span>Moody's Careers</span>
       <span>
@@ -112,7 +113,8 @@
         const captcha = document.getElementById('recaptcha_response_field');
         if (captcha && !captcha.value) missing.push('Confirm you are not a robot');
         if (missing.length) SF.error(`Please fill in: ${missing.join(', ')}`);
-        else if (params.get('badlogin')) SF.error('Invalid username or password. Please try again.');
+        else if (params.get('badlogin') || SF.refuses(document.getElementById('password').value))
+          SF.error('Invalid username or password. Please try again.');
         else {
           sessionStorage.setItem('signedIn', JSON.stringify({ username: document.getElementById('username').value, password: document.getElementById('password').value }));
           location.href = 'successfactors-apply.html?company=MoodysProd&career_ns=job_application';

@@ -44,6 +44,7 @@ if (typeof importScripts === 'function') {
     'lib/ics.js',
     'lib/tracker.js',
     'lib/again.js',
+    'lib/signin.js',
     'lib/tab-jobs.js',
     'lib/desk.js',
     'lib/answer-session.js',
@@ -79,6 +80,7 @@ const {
   letter: letters,
   redact: redaction,
   desk: desks,
+  signin,
 } = globalThis.JTF;
 const llm = globalThis.JTF.ai;
 const api = globalThis.JTF.api;
@@ -137,7 +139,7 @@ const menuLabelFor = (type) => (fields.DEFS[type] ? fields.labelOf(type) : INSER
 // tabId -> { count, expires, email, names, letter }. Secrets and documents are only served while a fill runs.
 const activeFills = new Map();
 
-function beginFill(tabId, email, letter, names, profileId, sourceUrl) {
+function beginFill(tabId, email, letter, names, profileId, sourceUrl, flow) {
   const current = activeFills.get(tabId) || { count: 0 };
   activeFills.set(tabId, {
     count: current.count + 1,
@@ -147,6 +149,8 @@ function beginFill(tabId, email, letter, names, profileId, sourceUrl) {
     names: names || [],
     profileId,
     sourceUrl,
+    // The account flow may act on this fill's sign-in page ({ quick }): what goes in is what it will sign in with.
+    flow: flow || null,
   });
 }
 
@@ -827,7 +831,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
   let frames;
   let nowhere = '';
   const names = [profile.personal.firstName, profile.personal.lastName, profile.personal.preferredName];
-  beginFill(tabId, profile.contact.email, letter && letter.id, names, profile.id, opts.sourceUrl);
+  const forFlow = payload.accountFlow ? { quick: !!opts.quick } : null;
+  beginFill(tabId, profile.contact.email, letter && letter.id, names, profile.id, opts.sourceUrl, forFlow);
   pageReloads.delete(tabId);
   payload.asks = await pageAsks(tabId);
   try {
@@ -986,11 +991,13 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
   const lines = [...flowLines, ...stepLines];
   summary.onward = lines.length > 0;
   const said = opts.announce ? await opts.announce(summary, lines).catch(() => false) : false;
-  const head = opts.toast && !(opts.advance && !summary.detected) ? [summaryText(summary)] : [];
+  // (A page with nothing for a fill, where the account flow acts or only looks, needs no "No form to fill on this page".)
+  const bare = !summary.detected && (opts.advance || (payload.accountFlow && (opts.auto || flowLines.length > 0)));
+  const head = opts.toast && !bare ? [summaryText(summary)] : [];
   if (!said && settings.toast !== false && (head.length || lines.length))
     await showToast(tabId, [...head, ...lines].join('\n'), {
       undo: !!head.length && summary.undoable,
-      actions: head.length ? summary.actions : [],
+      actions: [...((head.length && summary.actions) || []), ...((account && account.actions) || [])],
       duration:
         summary.ai && summary.ai.status === 'running'
           ? 120000
@@ -1543,7 +1550,7 @@ function newCredential(host, username, password, portal, note) {
   return cred;
 }
 
-// tabId -> where the last password filled in that tab came from ({ source, host, portal, username, id, isDefault }),
+// tabId -> where the last password filled in that tab came from ({ source, host, portal, username, id, isDefault, mark }),
 // so an account created with your default password can be remembered, and a login that turns out wrong forgotten.
 // Never the password itself. Kept in session storage beside the flow (secrets:<tabId>), so a worker restarted while a
 // CAPTCHA is waited for still knows which password went in; get() is async.
@@ -1580,6 +1587,35 @@ function rulesFrom(msg) {
 }
 
 /**
+ * What a fill puts in a sign-in form the account flow acts on: { credential, notes }, the password it signs in with next
+ * (lib/signin.js), never one the site has refused. A sign-up form where signing in comes first gets nothing
+ * ({ signinFirst }): no password is made up for it. Null for any other fill, which secretsFor() sees to.
+ */
+async function flowSecrets(msg, sender, fill, portal) {
+  const { page } = msg;
+  // (`emailFirst`: a sign-in that asks for the email alone gets the one that goes with the password to come.)
+  if (!fill.flow || !page || !(page.pure || page.emailFirst) || !sender.tab) return null;
+  const tabId = sender.tab.id;
+  const flow = await getFlow(tabId);
+  if (!page.jobPortal && !flow && !fill.flow.quick && !(await onJobTrail(tabId, sender.url))) return null;
+  const { hostname: host } = new URL(sender.url);
+  const here = { ...page, host, portal: portal || (flow && flow.portal) || '', url: sender.url };
+  const look = await signinLook(here, passwordAllowedIn(sender));
+  if (msg.password === 'signup')
+    return signin.next(signinState(here, look, flow)).do === 'to-signin' ? { signinFirst: true } : null;
+  // Sent back by a site that knew the email already: the password made up a moment ago for its sign-up can't be the one.
+  const existed = flow && sentBack(flow, page) && flow.generated;
+  const next = existed
+    ? look.list.find((c) => c.id !== flow.generated && !signin.spent(look.rec, c.mark, Date.now()))
+    : look.next;
+  if (page.emailFirst) return next ? { credential: { source: next.source, username: next.username } } : null;
+  if (!next) return { notes: [] }; // the flow says so
+  const { source, username, password, mark, id, isDefault } = next;
+  lastSecrets.set(tabId, { source, host, portal: here.portal, username, id, isDefault, mark });
+  return { credential: { source, username, password, mark }, notes: [] };
+}
+
+/**
  * Passwords and cards for the frame being filled. A sign-up page gets the password saved for the site, else your
  * default password (strategy "default"), else a new one saved for the site; anything it hands a sign-up page fits
  * the rules the page states (length, kinds of character, banned characters, pattern). Your default password, when
@@ -1601,7 +1637,9 @@ async function secretsFor(msg, sender) {
   // Which employer on a shared portal host (SuccessFactors' "company:moodysprod"); passwords stay keyed to the host.
   const portal = typeof msg.portal === 'string' ? msg.portal.slice(0, 120) : '';
 
-  if (msg.password) {
+  const flowed = msg.password || msg.email ? await flowSecrets(msg, sender, fill, portal) : null;
+  if (flowed) Object.assign(out, flowed);
+  if (msg.password && !flowed) {
     const signup = msg.password === 'signup';
     const rules = signup ? rulesFrom(msg) : null;
     const personal = { email: fill.email, names: fill.names };
@@ -1610,15 +1648,8 @@ async function secretsFor(msg, sender) {
     // job portal's frame): a chat widget framed on the page gets neither.
     const allowed = passwordAllowedIn(sender);
     const fallback = allowed && settings.passwordStrategy === 'default' ? data.defaultPassword || '' : '';
-    // Signing in for you to an account that turned out to exist already: your default password, whatever is saved.
-    const flow = !signup && sender.tab ? await getFlow(sender.tab.id) : null;
-    const useDefault = allowed && !!flow && !!flow.useDefault && !!data.defaultPassword;
-    let cred = useDefault ? null : passwords.findCredential(data, host, portal);
+    let cred = passwords.findCredential(data, host, portal);
     let source = cred ? 'saved' : null;
-    if (!cred && useDefault) {
-      cred = { username: fill.email || '', password: data.defaultPassword };
-      source = 'default';
-    }
     // A login saved for this host that this sign-up page wouldn't take (made for another employer here): a new one.
     if (cred && signup && problems(cred.password).length && cred.portal !== portal) cred = source = null;
     if (!cred && signup && allowed) {
@@ -1627,6 +1658,7 @@ async function secretsFor(msg, sender) {
         source = 'default';
       } else {
         const made = newCredential(host, fill.email || '', passwords.generatePassword({ rules }), portal);
+        made.pending = true; // until a site takes it: says nothing of an account
         // Saved before it goes into the page, added to what is stored now (another frame may have saved one too).
         await passwords.update((d) => d.credentials.push(made));
         cred = made;
@@ -1644,8 +1676,10 @@ async function secretsFor(msg, sender) {
       cred = { username: fill.email || '', password: fallback };
       source = 'default';
     }
-    if (cred) out.credential = { username: cred.username || fill.email || '', password: cred.password, source };
-    else if (!allowed)
+    if (cred) {
+      out.credential = { username: cred.username || fill.email || '', password: cred.password, source };
+      out.credential.mark = await markOf({ host, portal }, out.credential.username, cred.password);
+    } else if (!allowed)
       out.notes.push(`Password not filled into a frame from ${host}: only a login saved for that site goes there.`);
     else out.notes.push(`No saved password for ${host}.`);
     if (source && sender.tab)
@@ -1656,6 +1690,7 @@ async function secretsFor(msg, sender) {
         username: (cred && cred.username) || fill.email || '',
         id: (cred && cred.id) || null,
         isDefault: !!cred && !!data.defaultPassword && cred.password === data.defaultPassword,
+        mark: out.credential ? out.credential.mark : '',
       });
   }
 
@@ -2525,7 +2560,9 @@ async function keepEdits(msg) {
       if (typeof msg.defaultPassword === 'string') d.defaultPassword = msg.defaultPassword;
       for (const typed of msg.logins || []) {
         const login = d.credentials.find((c) => c.id === typed.id);
-        const patch = Object.fromEntries(['username', 'password'].filter((k) => k in typed).map((k) => [k, typed[k]]));
+        const patch = Object.fromEntries(
+          ['username', 'password', 'employer'].filter((k) => k in typed).map((k) => [k, typed[k]]),
+        );
         if (login) Object.assign(login, patch, { updatedAt: Date.now() });
       }
     });
@@ -3580,6 +3617,7 @@ const cardActions = (ids) => (ids || []).map((id) => (id.label ? id : { id, labe
 async function cardAction(tabId, action) {
   if (/^copies-/.test(action)) return records.choose(action === 'copies-keep', tabId);
   if (/^before-/.test(action)) return before.press(tabId, action);
+  if (/^signin-/.test(action)) return signinAnswer(tabId, action === 'signin-remember');
   const tab = await api.tabs.get(tabId).catch(() => null);
   if (!tab) return { error: 'The application tab was closed.' };
   const { profile } = await store.getActive();
@@ -5020,23 +5058,26 @@ async function insertOtp(tab, info, frameIds) {
 /*
  * Signing in and creating job-portal accounts (Settings › "Sign in and create job-portal accounts for me", on by
  * default). After a fill the person started (button, shortcut, menu, Quick apply), on a secure page that is only
- * a sign-in or sign-up form (no job-application questions or uploads):
- *   - sign-in page, a login saved for this site (and employer): click its sign-in button;
- *   - sign-in page, no known account: click its "Create account" link, and fill the sign-up page that opens;
- *   - sign-up page: once everything is in and any CAPTCHA is solved by the person, click "Create account"; the
- *     code it emails is typed in by the code watcher, which then confirms that step;
- *   - "An account with this email already exists": go back to sign in, with the saved or default password.
- *     Workday says it without words: "Create Account" with a known email lands on its sign-in page with nothing
- *     on it, where a new account gets "An email has been sent to you. Please verify your account.";
+ * a sign-in or sign-up form (no job-application questions or uploads), what comes next is lib/signin.js's to say:
+ *   - it signs in first, with each password worth trying once: the login saved for this employer, one saved for the site
+ *     with no employer named, your default password. A page that opens on "Create Account" is left by its own "Sign In",
+ *     a page of ways in (Workday's "Sign in with Google / Apple / email") by "Sign in with email";
+ *   - it creates an account only where that was refused, or there was nothing to try, and nothing says there is one: a
+ *     login, an application sent there, the site's own word. Once everything is in and any CAPTCHA is solved by the
+ *     person, it clicks "Create account"; the code it emails is typed in by the code watcher, which confirms that step;
+ *   - "An account with this email already exists": back to sign in, and remembered. Workday says it without words:
+ *     "Create Account" with a known email lands on its sign-in page with nothing on it, where a new account gets "An
+ *     email has been sent to you. Please verify your account.";
  *   - "Please verify your account": the link the site emailed is opened (with Nylas connected), then sign in;
- *   - a sign-in refused with a password JobToFill made or saved: once more with your default password;
- *   - a page of ways in (Workday's "Sign in with Google / Apple / email"): "Sign in with email".
- * One flow per tab, kept for minutes in session storage, at most FLOW_CLICKS clicks, only on the same site (and
- * employer), ended when the tab goes elsewhere. The page side (content/account.js) only clicks controls whose
+ *   - a sign-in that asks for the email first (iCIMS): the email is in, "Next" is the person's, and the page with the
+ *     password is then filled and signed in.
+ * A password the site refused isn't sent again for half an hour (session storage "signins": digests, never the password),
+ * and after three refusals nothing is. A sign-in that worked is remembered (signinTaken).
+ * One flow per tab, kept for minutes in session storage, with so many clicks and no more (signin.room), only on the same
+ * site (and employer), ended when the tab goes elsewhere. The page side (content/account.js) only clicks controls whose
  * wording passes JTF.accounts.intent(), and re-checks the page before each click.
  */
 const FLOW_TTL = 10 * 60e3;
-const FLOW_CLICKS = 6;
 const FLOW_WAIT = 5 * 60e3; // how long a CAPTCHA or the terms are waited for
 const VERIFY_WAIT = 6 * 60e3; // how long the email with the verification link is waited for (content/otp.js polls 5)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -5098,14 +5139,99 @@ function waitText(waits) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** Is there an account at this site (and employer) as far as your saved logins know? */
-async function accountKnown(page) {
-  return !!passwords.findCredential(await passwords.read(), page.host, page.portal, true);
+/* What the site refused lately: session storage "signins", { salt, places: { [site and employer]: see lib/signin.js } }. */
+const SIGNINS = 'signins';
+let signinQueue = Promise.resolve();
+
+/** Read it (made with a new salt the first time), and let `fn` change it: one at a time. */
+function withSignins(fn) {
+  const run = signinQueue.then(async () => {
+    const all = (await sessionGet(SIGNINS, null)) || { salt: crypto.randomUUID(), places: {} };
+    const was = JSON.stringify(all.places);
+    if (fn) fn(all);
+    if (!fn || JSON.stringify(all.places) !== was) await sessionArea().set({ [SIGNINS]: all });
+    return all;
+  });
+  signinQueue = run.catch(() => {});
+  return run;
+}
+
+/** Change what is known of the sign-ins at one place: fn(record, now) → the record, or null to forget it. */
+const noteSignins = (place, fn) =>
+  withSignins(({ places }) => {
+    const rec = fn(places[place] || {}, Date.now());
+    if (rec) places[place] = rec;
+    else delete places[place];
+  });
+
+/** What a password at a site is known by from here on (signin.digest). */
+const markOf = async ({ host, portal }, username, password) =>
+  signin.digest((await withSignins()).salt, signin.placeOf(host, portal), username, password);
+
+/**
+ * What JobToFill knows of signing in where this page is: the passwords worth trying, in order, each with its mark, the first
+ * not refused yet (`next`), and what says there is an account. `allowed`: may your default password go to this frame?
+ */
+async function signinLook(page, allowed = true) {
+  const { host, portal = '', url } = page;
+  const place = signin.placeOf(host, portal);
+  const [data, settings, { profile }, history, known, { salt, places }] = await Promise.all([
+    ...[passwords.read(), store.getSettings(), store.getActive(), store.getHistory(), passwords.placeKnown(place)],
+    withSignins(),
+  ]);
+  const { email = '', schoolEmail = '', alternateEmail = '' } = profile.contact;
+  const firm = signin.firmAt(url);
+  const at = { host, portal, url, firm, email, data, known, history, profileId: profile.id };
+  const evidence = signin.evidence(at);
+  const useDefault = allowed && (!!page.jobPortal || settings.passwordStrategy === 'default');
+  const username = page.kept === false ? '' : page.username || '';
+  const list = signin.candidates(data, { ...at, username, useDefault, signup: page.kind === 'signup' });
+  for (const c of list) c.mark = await signin.digest(salt, place, c.username, c.password);
+  const rec = places[place] || {};
+  const now = Date.now();
+  return {
+    ...{ place, rec, list, evidence, firm: (evidence && evidence.company) || firm, hasDefault: !!data.defaultPassword },
+    next: list.find((c) => !signin.spent(rec, c.mark, now)) || null,
+    refused: list.filter((c) => signin.refused(rec, c.mark, now)),
+    emails: [schoolEmail, alternateEmail, email, ...data.credentials.map((c) => c.username || '')].filter((x) =>
+      /^\S+@\S+$/.test(x),
+    ),
+  };
+}
+
+/** The page and what is known of it, as signin.next() takes them. */
+function signinState(page, look, flow) {
+  const { rec, next } = look;
+  const now = Date.now();
+  const typed =
+    !page.typed || page.typed === 'yours' ? page.typed || '' : next && page.typed === next.mark ? 'next' : 'other';
+  return {
+    ...{ kind: page.kind, typed, next: !!next, evidence: look.evidence },
+    exists: !!page.exists || !!(flow && flow.existed),
+    ...{ bad: !!page.badLogin, absent: !!page.absent, locked: page.locked === 'yes' },
+    ...{ refusals: signin.refusals(rec, now), unsure: signin.unsure(rec, now) },
+    ...{ toSignin: !!page.toSignin, toSignup: !!page.toSignup, creating: signin.within(rec.creating, now) },
+    stuck: !!(flow && next && flow.retyped === next.mark),
+  };
+}
+
+/** Why the flow stops here, in words (signin.said). */
+function signinSaid(why, page, look) {
+  const used = look.refused.length ? look.refused[look.refused.length - 1].username : page.username || '';
+  const email = /@/.test(used) ? used : '';
+  const others = look.emails.filter((x) => email && x.toLowerCase() !== email.toLowerCase());
+  return signin.said(why, {
+    ...{ firm: look.firm, host: page.host, evidence: look.evidence, hasDefault: look.hasDefault, email },
+    tried: look.refused.map((c) => (c.source === 'default' || c.isDefault ? 'default' : 'saved')),
+    other: others[0] || '',
+    maybeLocked: page.locked === 'maybe' && look.refused.length > 1,
+    button: page.kind === 'signup' ? page.submit : page.toSignup,
+  });
 }
 
 /**
- * An account created with your default password: remember it with your saved logins, so later sign-ins know it
- * exists. Returns the new login's id (taken back if the site then says the account already existed).
+ * An account created with your default password: remember it with your saved logins, in doubt until the site lets it in
+ * (`pending`). Returns the new login's id (taken back if the site then says the account already existed).
  */
 async function rememberDefault(tabId, page) {
   const last = await lastSecrets.get(tabId);
@@ -5113,13 +5239,9 @@ async function rememberDefault(tabId, page) {
   let id = null;
   await passwords.update((data) => {
     if (!data.defaultPassword || passwords.findCredential(data, page.host, last.portal, true)) return;
-    const cred = newCredential(
-      page.host,
-      last.username,
-      data.defaultPassword,
-      last.portal,
-      'Created with your default password',
-    );
+    const { username, portal } = last;
+    const cred = newCredential(page.host, username, data.defaultPassword, portal, 'Created with your default password');
+    cred.pending = true;
     data.credentials.push(cred);
     id = cred.id;
   });
@@ -5128,31 +5250,179 @@ async function rememberDefault(tabId, page) {
 
 /**
  * The account existed before this flow: the logins it saved on the way (one made up for the sign-up page, one
- * "Created with your default password") aren't its password after all.
+ * "Created with your default password") aren't its password after all. That there is one is remembered.
  */
-async function forgetMade(flow) {
+async function accountExisted(flow, place) {
+  flow.existed = true;
   const ids = [flow.remembered, flow.generated].filter(Boolean);
-  flow.remembered = flow.generated = null;
+  flow.remembered = flow.generated = flow.made = null;
+  await passwords.notePlace(place, { exists: Date.now() });
   if (ids.length)
     await passwords.update((data) => (data.credentials = data.credentials.filter((c) => !ids.includes(c.id))));
 }
 
-/**
- * Signed in with your default password where the login saved for the site (or none) didn't work: keep it for next
- * time, in place of the one that failed.
- */
-async function rememberSignin(flow) {
-  const who = flow.signin;
-  if (!who) return;
-  await passwords.update((data) => {
-    if (!data.defaultPassword) return;
-    const old = data.credentials.find((c) => c.id === who.stale);
-    if (old) Object.assign(old, { password: data.defaultPassword, note: 'Your default password signed in' });
-    else if (!passwords.findCredential(data, who.host, who.portal, true))
-      data.credentials.push(
-        newCredential(who.host, who.username, data.defaultPassword, who.portal, 'Your default password signed in'),
-      );
+/** The login made up for a sign-up form (`pending`) that `mark` stands for goes: the site has refused it. */
+async function dropMadeUp({ host, portal = '' }, mark) {
+  const { salt } = await withSignins();
+  const place = signin.placeOf(host, portal);
+  await passwords.update(async (data) => {
+    const keep = [];
+    for (const c of data.credentials)
+      if (!c.pending || (await signin.digest(salt, place, c.username, c.password)) !== mark) keep.push(c);
+    data.credentials = keep;
   });
+}
+
+/** The account was made: its login is no longer in doubt, and its password, refused while there was none, goes again. */
+async function accountMade(flow, place) {
+  const { id, mark } = flow.made || {};
+  if (mark) await noteSignins(place, (rec, now) => signin.release(rec, mark, now));
+  if (id)
+    await passwords.update((data) => data.credentials.filter((c) => c.id === id).forEach((c) => delete c.pending));
+}
+
+/* ------------------------------------------------- sign-ins that worked */
+
+// A sign-in the person typed themselves, until the site has answered it: { host, portal, url, username, password, mark,
+// at, expires }, in memory only (session storage), two minutes at most.
+const HAND_TTL = 2 * 60e3;
+const handKey = (tabId) => `hand:${tabId}`;
+const dropHand = (tabId) =>
+  sessionArea()
+    .remove(handKey(tabId))
+    .catch(() => {});
+async function handSignin(tabId) {
+  const held = await sessionGet(handKey(tabId), null);
+  if (!held || held.expires > Date.now()) return held;
+  await dropHand(tabId);
+  return null;
+}
+
+/** The two minutes are over: whatever is still held goes, whether anyone asks for it or not. */
+async function dropHeld() {
+  const all = await sessionArea()
+    .get(null)
+    .catch(() => ({}));
+  const old = Object.keys(all || {}).filter((k) => /^hand:/.test(k) && all[k].expires <= Date.now() + 1000);
+  if (old.length) await sessionArea().remove(old);
+}
+
+/**
+ * The site has taken a sign-in (`who`: { host, portal, url, username, mark, id?, hand? }): its login is remembered with
+ * its site and employer, whatever page came next. One typed by hand is kept without asking when it is your default
+ * password, or saved already; about another you are asked, once: returns { line, actions } for the toast, else null.
+ */
+async function signinTaken(tabId, who) {
+  const { host, portal = '', username } = who;
+  const place = signin.placeOf(host, portal);
+  const firm = signin.firmAt(who.url);
+  const { salt } = await noteSignins(place, () => null);
+  const held = who.hand ? await handSignin(tabId) : null;
+  if (!held) {
+    await dropHand(tabId);
+    if (who.hand) return null;
+    const { email } = (await store.getActive()).profile.contact;
+    await passwords.update(async (data) => {
+      const here = { host, portal, firm, email, useDefault: true };
+      for (const c of [...signin.candidates(data, { ...here, username }), ...signin.candidates(data, here)]) {
+        if ((await signin.digest(salt, place, c.username, c.password)) !== who.mark) continue;
+        const note = c.isDefault ? 'Your default password signed in' : undefined;
+        const login = { ...who, firm, id: c.id, username: username || c.username, password: c.password, note };
+        signin.keepLogin(data, login, newCredential);
+        return;
+      }
+      // An account just made, whose sign-in was the site's own doing.
+      for (const c of data.credentials) if (who.id && c.id === who.id) delete c.pending;
+    });
+    return null;
+  }
+  const known = await passwords.placeKnown(place);
+  await passwords.notePlace(place, { exists: Date.now() });
+  const what = held.username ? signin.handStep(await passwords.read(), { ...held, firm }, known) : 'none';
+  if (what === 'ask') {
+    await passwords.notePlace(place, { asked: Date.now() });
+    await sessionArea().set({ [handKey(tabId)]: { ...held, asked: true } });
+    return {
+      line: `Remember this sign-in for ${firm || host}?`,
+      actions: [
+        { id: 'signin-remember', label: 'Remember' },
+        { id: 'signin-not-here', label: 'Not here' },
+      ],
+    };
+  }
+  await dropHand(tabId);
+  const note = what === 'save' ? 'Your default password signed in' : undefined;
+  if (what !== 'none') await passwords.update((data) => signin.keepLogin(data, { ...held, firm, note }, newCredential));
+  return null;
+}
+
+/** “Remember” or “Not here”, pressed on the page. */
+async function signinAnswer(tabId, yes) {
+  const held = await handSignin(tabId);
+  await dropHand(tabId);
+  if (!held) return { ok: false };
+  const firm = signin.firmAt(held.url);
+  if (!yes) await passwords.notePlace(signin.placeOf(held.host, held.portal), { no: Date.now() });
+  else {
+    const note = 'Remembered when you signed in';
+    await passwords.update((data) => signin.keepLogin(data, { ...held, firm, note }, newCredential));
+    await showToast(tabId, `Remembered. JobToFill signs you in to ${firm || held.host} next time.`);
+  }
+  return { ok: true };
+}
+
+/**
+ * The person pressed a sign-in page's own button (content/account.js followSignins), or "Forgot your password?", after
+ * which a password refused here may be right. What they typed is held until the site has answered (HAND_TTL); a flow in
+ * the tab goes on from it as from its own click.
+ */
+async function signinNoted(msg, sender) {
+  const tabId = sender.tab.id;
+  const url = new URL(sender.url);
+  if (!isSecureUrl(url) || (await store.getSettings()).accountFlow === false) return { ok: false };
+  const flow = await getFlow(tabId);
+  const portal = String(msg.portal || (flow && flow.portal) || '').slice(0, 120);
+  const here = { host: url.hostname, portal, url: sender.url };
+  const place = signin.placeOf(here.host, portal);
+  if (msg.reset) {
+    await noteSignins(place, (rec) => ({ ...rec, tries: [] }));
+    await endFlow(tabId);
+    return { ok: true };
+  }
+  const username = String(msg.username || '').slice(0, 200);
+  const password = String(msg.password || '').slice(0, 300);
+  const mark = password ? await markOf(here, username, password) : String(msg.mark || '');
+  if (!mark) return { ok: false };
+  await noteSignins(place, (rec, now) => signin.noteTry(rec, mark, now));
+  const who = { ...here, username, mark, hand: !!password, at: Date.now() };
+  const keep = password && !sender.tab.incognito;
+  await sessionArea().set({ [handKey(tabId)]: { ...who, password: keep ? password : '', expires: who.at + HAND_TTL } });
+  api.alarms.create('jtf-hand', { delayInMinutes: HAND_TTL / 60e3 });
+  if (flow && sameFlowSite(flow, sender.url, portal)) {
+    await putFlow({ ...flow, signin: who, stage: 'signin', waiting: null });
+    scheduleFlow(tabId, 3000);
+  } else for (const after of [2500, 5000, 10000, 20000]) setTimeout(() => handLook(tabId).catch(() => {}), after);
+  return { ok: true };
+}
+
+/** Has the site taken the sign-in the person sent? Looked at a few times and as pages load, until it has or hasn't. */
+async function handLook(tabId) {
+  const held = await handSignin(tabId);
+  if (!held || held.asked || (await getFlow(tabId))) return;
+  const tab = await api.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.status === 'loading' || !sameFlowSite({ ...flowPlace(held.url), portal: '' }, tab.url || '', ''))
+    return;
+  const { profile } = await store.getActive();
+  const states = (await callFrames(tabId, 'accountState', [{ profile }]).catch(() => [])).filter(Boolean);
+  if (states.some((s) => s.badLogin || s.absent || s.locked === 'yes') && Date.now() - held.at > 2000) {
+    // What the site refused is nothing to remember: another way in may come next.
+    await noteSignins(signin.placeOf(held.host, held.portal), (rec, now) => signin.refuse(rec, held.mark, now));
+    return dropHand(tabId);
+  }
+  if (!signin.signedIn(states)) return;
+  const ask = await signinTaken(tabId, { ...held, hand: !!held.password });
+  if (!ask) return dropHand(tabId);
+  await showToast(tabId, ask.line, { actions: ask.actions, duration: Math.max(10e3, held.expires - Date.now()) });
 }
 
 /** What is still on the page from before and means nothing now (sent to the page with each look and click). */
@@ -5187,6 +5457,11 @@ function clickStep(tabId, flow, page, which, line, after) {
       if (which === 'submit' && page.kind === 'signup' && (await otpReady())) await watchOtp(tabId).catch(() => {});
       // Which password went in, before the next page's fill says another.
       const made = which === 'submit' && page.kind === 'signup' ? await lastSecrets.get(tabId) : null;
+      // A sign-in is written down before it goes, so that no password can go twice, whatever happens next.
+      const place = signin.placeOf(page.host, page.portal);
+      const sending =
+        which === 'submit' && page.kind === 'login' && flow.signin && !flow.signin.hand && flow.signin.mark;
+      if (sending) await noteSignins(place, (rec, now) => signin.noteTry(rec, sending, now));
       const { profile } = await store.getActive();
       const [res] = await callFrames(
         tabId,
@@ -5198,6 +5473,8 @@ function clickStep(tabId, flow, page, which, line, after) {
         if (made) {
           flow.generated = made.source === 'generated' ? made.id : null;
           flow.remembered = await rememberDefault(tabId, page).catch(() => null);
+          const { host, portal = '', url } = page;
+          flow.made = { host, portal, url, username: made.username, mark: made.mark, id: made.id || flow.remembered };
           await putFlow(flow);
         }
         // Pages that change in place (Workday's sign-in turning into its sign-up, an error under the form) have no
@@ -5205,6 +5482,7 @@ function clickStep(tabId, flow, page, which, line, after) {
         scheduleFlow(tabId, which !== 'submit' ? 2000 : retrying ? 8000 : 3000);
         return;
       }
+      if (sending && res && res.refused) await noteSignins(place, (rec, now) => signin.untry(rec, sending, now));
       await endFlow(tabId);
       const why = { 'not ready': 'the page isn’t ready', covered: 'something covers it' }[res && res.refused];
       await showToast(
@@ -5216,7 +5494,7 @@ function clickStep(tabId, flow, page, which, line, after) {
   };
 }
 
-/** Fill the sign-in page again with another password (the one `flow.useDefault` or the saved logins now give). */
+/** Fill the sign-in page again with the password to try next (flowSecrets), in place of the one refused. */
 function refillStep(tabId, flow, line) {
   return {
     lines: [line],
@@ -5232,14 +5510,25 @@ function refillStep(tabId, flow, line) {
   };
 }
 
+/** Is this Workday's sign-in page right after "Create Account", with nothing on it: does the email have an account already? */
+const sentBack = (flow, page) =>
+  flow.stage === 'registered' &&
+  page.kind === 'login' &&
+  !page.verifyEmail &&
+  (page.system === 'workday' || flow.family === 'workday');
+
 /**
- * A sign-in page during a flow: what the site's answer to the last step means. Returns a step, or { line } to say
- * before signing in as usual, or null.
+ * What a sign-in or sign-up page says of the flow's last step, written down for what comes next: the password was refused,
+ * the account was made, or existed before. Returns a step where the answer is to wait for the email that verifies a new
+ * account (or to stop for want of it), else null.
  */
-async function loginStep(tabId, flow, page, opts) {
-  const host = page.host;
-  const stop = (line) => ({ lines: [line], end: true, clicked: flow.clicks.map((c) => c.label) });
-  const tried = await lastSecrets.get(tabId);
+async function siteAnswer(tabId, flow, page, opts) {
+  const { host } = page;
+  const place = signin.placeOf(host, page.portal);
+  if (page.kind === 'signup') {
+    if (page.exists) await accountExisted(flow, place);
+    return null;
+  }
   const made = flow.stage === 'registered';
   // Waiting for the email: another look at the page changes nothing, but your own Fill means you verified it.
   if (flow.stage === 'verify-email') {
@@ -5247,9 +5536,29 @@ async function loginStep(tabId, flow, page, opts) {
     flow.stage = 'link-opened';
   }
 
+  if (page.badLogin || page.absent) {
+    let mark = '';
+    await noteSignins(place, (rec, now) => {
+      mark = signin.latest(rec, now);
+      return mark ? signin.refuse(rec, mark, now) : rec;
+    });
+    // The password the account was made with moments ago isn't its password: it existed before.
+    if (page.badLogin && mark && flow.made && flow.made.mark === mark) await accountExisted(flow, place);
+    // Nor is one made up for a sign-up form an earlier day, once the site says there was an account.
+    if (page.badLogin && mark && flow.existed) await dropMadeUp(page, mark);
+    flow.signin = null;
+    return null;
+  }
+
   // The account was made and waits for the link the site emailed (or a sign-in found it not verified yet).
-  if (page.verifyEmail && !page.badLogin) {
+  if (page.verifyEmail) {
+    if (made) await accountMade(flow, place);
+    // (The password wasn't what it minded.)
+    const { mark } = flow.signin || {};
+    if (mark) await noteSignins(place, (rec, now) => signin.release(rec, mark, now));
+    flow.signin = null;
     if (flow.stage === 'link-opened') return null;
+    const stop = (line) => ({ lines: [line], end: true, clicked: flow.clicks.map((c) => c.label) });
     if (flow.linkOpened)
       return stop(
         `${host} still says your account isn’t verified: open the link in its email yourself, then press Fill.`,
@@ -5270,72 +5579,24 @@ async function loginStep(tabId, flow, page, opts) {
     );
   }
 
-  if (page.badLogin) {
-    const data = await passwords.read();
-    // A password JobToFill made or saved didn't work: your default password, once.
-    if (!flow.retried && data.defaultPassword && tried && tried.host === host && !tried.isDefault) {
-      flow.retried = true;
-      flow.useDefault = true;
-      flow.stale = page.notices || [];
-      flow.signin = {
-        host,
-        portal: page.portal || '',
-        username: tried.username,
-        stale: tried.source === 'saved' ? tried.id : null,
-      };
-      const ours = !!tried.id && [flow.generated, flow.remembered].includes(tried.id);
-      // Logins saved on the way here aren't the account's password: it existed before.
-      await forgetMade(flow);
-      flow.stage = 'retry';
-      const which = ours || tried.source !== 'saved' ? 'the password JobToFill made' : 'the password saved for it';
-      return refillStep(tabId, flow, `${host} didn’t take ${which}: trying your default password…`);
-    }
-    await forgetMade(flow);
-    const what =
-      tried && tried.isDefault
-        ? flow.signin && flow.signin.stale
-          ? 'the password saved for it or your default password'
-          : 'your default password'
-        : 'the password JobToFill has for it';
-    const already =
-      flow.made || flow.accountExisted ? `An account with your email already exists on ${host}, but ` : '';
-    const sentence = already ? `${already}it didn’t take ${what}` : `${host} didn’t take ${what}`;
-    return stop(
-      `${sentence}. Use “Forgot your password?” on this page to set a new one (your default password, if you like), then press Fill.`,
-    );
-  }
-
-  // The box still holds a login just found wrong (its replacement is on its way): never signed in with.
-  if (flow.useDefault && tried && tried.host === host && !tried.isDefault) return { lines: [] };
-
   // Sent back to sign in right after "Create Account", with nothing said: Workday's way of saying the email already
   // has an account (a new one gets "An email has been sent to you"). The password just made up isn't its password.
-  if (made && (page.system === 'workday' || flow.family === 'workday') && !page.errors.length) {
-    flow.accountExisted = true;
-    flow.stage = 'existing';
-    const madeUp = !!(tried && tried.id && tried.id === flow.generated);
-    await forgetMade(flow);
-    const data = await passwords.read();
-    const saved = passwords.findCredential(data, host, page.portal);
-    if (madeUp && !saved && !data.defaultPassword)
-      return stop(
-        `An account with your email already exists on ${host}, and JobToFill doesn’t have its password. Sign in yourself (“Forgot your password?” sets a new one).`,
-      );
-    const which = saved ? 'the password saved for it' : 'your default password';
-    if (!saved) {
-      flow.useDefault = true;
-      flow.signin = { host, portal: page.portal || '', username: (tried && tried.username) || '', stale: null };
-    }
-    const line = `An account with your email already exists on ${host}: signing in with ${which}…`;
-    if (madeUp) return refillStep(tabId, flow, line);
-    return { line };
+  // Anywhere else it is the way in to the account just made.
+  if (made && !page.errors.length) {
+    if (sentBack(flow, page)) await accountExisted(flow, place);
+    else await accountMade(flow, place);
+    flow.stage = 'back';
   }
   return null;
 }
 
+/** “the password saved for it”, by where a password to try came from. */
+const passwordWords = (c) =>
+  c.isDefault || c.source === 'default' ? 'your default password' : 'the password saved for it';
+
 /**
- * The next step on a sign-in, sign-up or code page: { lines, act?, end? }. `opts.auto`: a look the flow took itself
- * (after one of its clicks), not a Fill you pressed.
+ * The next step on a sign-in, sign-up or code page (signin.next): { lines, act?, end? }. `opts.auto`: a look the flow took
+ * itself (after one of its clicks), not a Fill you pressed.
  */
 async function flowDecide(tabId, flow, page, opts) {
   const host = page.host;
@@ -5350,45 +5611,63 @@ async function flowDecide(tabId, flow, page, opts) {
       'Enter the code emailed to you (connect your inbox under JobToFill › Email codes to have it typed in).',
     );
   }
-  if (flow.clicks.length >= FLOW_CLICKS)
-    return stop(`JobToFill stopped after ${FLOW_CLICKS} steps: finish here yourself.`);
-  if (page.kind === 'chooser')
-    return clickStep(tabId, flow, page, 'to-email', `Choosing “${page.toEmail}” on ${host}…`);
-  if (page.kind === 'signup' && page.exists) {
-    flow.accountExists = flow.accountExisted = true;
-    await forgetMade(flow).catch(() => {});
-    if (page.toSignin)
-      return clickStep(
-        tabId,
-        flow,
-        page,
-        'to-signin',
-        `An account with your email already exists on ${host}: going to “${page.toSignin}”…`,
-        { stage: 'to-signin' },
-      );
-    return stop(`An account with your email already exists on ${host}: sign in with your password.`);
+  // Its own "Sign In" on a sign-up page was pressed moments ago, and the page hasn't answered yet.
+  const last = flow.clicks[flow.clicks.length - 1];
+  if (opts.auto && page.kind === 'signup' && last && last.which === 'to-signin' && Date.now() - last.at < 20e3)
+    return { lines: [], clicked: flow.clicks.map((c) => c.label) };
+  const answer = page.kind === 'chooser' ? null : await siteAnswer(tabId, flow, page, opts);
+  if (answer) return answer;
+  const look = await signinLook(page);
+  const state = signinState(page, look, flow);
+  const step = signin.next(state);
+  const place = signin.placeOf(host, page.portal);
+  const { firm, next } = look;
+  const at = firm ? `with ${firm} here` : `on ${host}`;
+  const tried = look.refused.map(passwordWords);
+  const refusal = `${host} didn’t take ${[...new Set(tried)].join(' or ') || 'that password'}`;
+  // An error that is about neither the password nor the account: a box to put right, a session gone.
+  const minds = page.exists || page.badLogin || page.absent || state.locked;
+  if (page.errors && page.errors.length && !minds)
+    return stop(`The page says: “${page.errors[0]}”. Fix that and press Fill again.`);
+  const click = (which, line, after) =>
+    signin.room(flow.clicks.slice(flow.from || 0), which, page.kind)
+      ? clickStep(tabId, flow, page, which, line, after)
+      : stop(`JobToFill stopped after ${plural(flow.clicks.length, 'step')}: finish here yourself.`);
+  // The way to the other form was taken on purpose: met again, that form is what is wanted (signin.next `creating`).
+  const chosen = () => noteSignins(place, (rec, now) => ({ ...rec, creating: now }));
+  if (step.do === 'stop') return stop(signinSaid(step.why, page, look));
+  if (step.do === 'to-email') return click('to-email', `Choosing “${page.toEmail}” on ${host}…`);
+  if (step.do === 'to-signin') {
+    if (step.why !== 'exists') await chosen();
+    const line = {
+      exists: `An account with your email already exists on ${host}: going to “${page.toSignin}”…`,
+      known: `You have an account ${at}, so JobToFill signs in rather than create another: opening “${page.toSignin}”…`,
+      try: `Signing in first, in case you have an account ${at}: opening “${page.toSignin}”…`,
+    }[step.why];
+    return click('to-signin', line, { stage: 'to-signin' });
   }
-  let said = '';
-  if (page.kind === 'login') {
-    const step = await loginStep(tabId, flow, page, opts);
-    if (step && step.line) said = step.line;
-    else if (step) return step;
+  if (step.do === 'to-signup') {
+    await chosen();
+    const line = {
+      refused: `${refusal}, and nothing says you have an account ${at}: opening “${page.toSignup}” to create one…`,
+      absent: `${host} says there’s no account for your email: opening “${page.toSignup}” to create one…`,
+      nothing: `No account for ${host} in JobToFill yet: opening “${page.toSignup}” to create one…`,
+    }[step.why];
+    // (What it said of the password is no answer to this click.)
+    flow.stale = page.notices || [];
+    return click('to-signup', line, { stage: 'to-signup' });
   }
-  if (page.errors.length) return stop(`The page says: “${page.errors[0]}”. Fix that and press Fill again.`);
-  if (page.kind === 'login' && !flow.accountExists && !(await accountKnown(page))) {
-    if (page.toSignup && flow.stage !== 'to-signin') {
-      flow.stage = 'to-signup';
-      return clickStep(
-        tabId,
-        flow,
-        page,
-        'to-signup',
-        `No account for ${host} in JobToFill yet: opening “${page.toSignup}” to create one…`,
-      );
-    }
-    if (!page.passwordFilled)
-      return stop(`No login for ${host} saved in JobToFill: sign in yourself, or create an account.`);
+  if (step.do === 'retype') {
+    flow.retyped = next.mark;
+    flow.stale = page.notices || [];
+    const why = tried.length ? `${refusal}: trying` : 'Trying';
+    return refillStep(tabId, flow, `${why} ${passwordWords(next)}…`);
   }
+  // The page came back as it was, with nothing said: not sent a second time unasked.
+  if (page.kind === 'login' && opts.auto && step.why !== 'yours' && flow.signin && flow.signin.mark === next.mark)
+    return page.sent
+      ? { lines: [], clicked: flow.clicks.map((c) => c.label) }
+      : stop(`${host} went back to its sign-in without saying why: sign in yourself, or press Fill to try once more.`);
   if (!page.passwordFilled)
     return stop(
       page.kind === 'signup'
@@ -5418,19 +5697,31 @@ async function flowDecide(tabId, flow, page, opts) {
       },
     };
   }
-  if (!page.ready || !page.submit)
+  if ((!page.ready && !page.badLogin) || !page.submit)
     return stop(`JobToFill couldn’t find the button that ${doing}: finish here yourself.`);
   if (page.kind === 'signup')
-    return clickStep(tabId, flow, page, 'submit', `Creating your account on ${host} (clicking “${page.submit}”)…`, {
-      stage: 'registered',
-      accountExists: true,
-      made: true,
-    });
-  const signing = `Signing you in to ${host} (clicking “${page.submit}”)…`;
-  return clickStep(tabId, flow, page, 'submit', said ? `${said}\n${signing}` : signing, {
-    stage: 'signin',
-    linkOpened: flow.linkOpened || flow.stage === 'link-opened',
-  });
+    return click('submit', `Creating your account on ${host} (clicking “${page.submit}”)…`, { stage: 'registered' });
+  // An older "wrong password" still showing says nothing of this one.
+  if (page.badLogin) flow.stale = page.notices || [];
+  const yours = step.why === 'yours';
+  const who = {
+    host,
+    portal: page.portal || '',
+    url: page.url,
+    username: page.username || (next && next.username) || '',
+  };
+  const existing = flow.existed
+    ? `An account with your email already exists on ${host}: signing in`
+    : `Signing you in to ${host}`;
+  return click(
+    'submit',
+    `${existing} with ${yours ? 'the password you typed' : passwordWords(next)} (clicking “${page.submit}”)…`,
+    {
+      stage: 'signin',
+      signin: yours ? { ...who, hand: true } : { ...who, mark: next.mark, id: next.id },
+      linkOpened: flow.linkOpened || flow.stage === 'link-opened',
+    },
+  );
 }
 
 /**
@@ -5448,18 +5739,28 @@ async function accountStep(tabId, frames, settings, opts) {
   const states = frames.filter((f) => f.account).map((f) => ({ ...f.account, frameId: f.frameId }));
   const applying = states.some((s) => s.kind === 'application');
   const pick = (kind) => states.find((s) => s.kind === kind && s.pure);
-  const page = applying ? null : pick('signup') || pick('login') || pick('verify') || pick('chooser');
+  let page = applying ? null : pick('signup') || pick('login') || pick('verify') || pick('chooser');
   if (!page) {
+    const first = !applying && !opts.auto && !opts.pilot && states.find((s) => s.emailFirst && s.username);
+    if (first) return emailFirst(tabId, flow, first, opts);
     if (!flow) return null;
+    // Did the site take the sign-in (or let the new account in)? Whatever page it opened on, its login is remembered.
+    const at = signin.signedIn(states);
+    // Nothing to tell by yet, moments after a click: the page may still be drawing itself (continueFlow looks again).
+    if (!applying && !at && opts.auto) return null;
     await endFlow(tabId);
-    // Landed on the application after signing in: say what was clicked on the way.
-    if (applying && flow.useDefault) await rememberSignin(flow).catch(() => {});
-    if (applying && flow.clicks.length)
-      return {
-        lines: [`Signed in: JobToFill clicked ${quote(flow.clicks.map((c) => c.label))} on the way here.`],
-        clicked: flow.clicks.map((c) => c.label),
-      };
-    return null;
+    const who = flow.signin || flow.made;
+    const ask = at && who ? await signinTaken(tabId, who).catch(() => null) : null;
+    const actions = ask ? ask.actions : [];
+    // Say what was clicked on the way.
+    const clicked = flow.clicks.map((c) => c.label);
+    const lines = [
+      ...((applying || at) && clicked.length
+        ? [`Signed in: JobToFill clicked ${quote(clicked)} on the way here.`]
+        : []),
+      ...(ask ? [ask.line] : []),
+    ];
+    return lines.length ? { lines, clicked, actions } : null;
   }
   let secure = false;
   try {
@@ -5482,32 +5783,78 @@ async function accountStep(tabId, frames, settings, opts) {
   // an active job-portal flow, Quick apply, or came from a same-site job trail.
   let allowNonJob = false;
   if (!flow && !opts.quick && !page.jobPortal) {
-    const trail = await readTrail(tabId);
-    const here = (page.url || '').split('#')[0];
-    const onJobTrail = trail.some((t) => t.url !== here && sameSite(hostOf(t.url), page.host));
-    if (!onJobTrail) return null;
+    if (!(await onJobTrail(tabId, page.url))) return null;
     allowNonJob = true;
   }
-  if (!flow)
-    flow = {
-      id: util.uid(),
-      tabId,
-      ...flowPlace(page.url),
-      portal: page.portal || '',
-      startedAt: Date.now(),
-      expires: Date.now() + FLOW_TTL,
-      clicks: [],
-      stage: 'start',
-      quick: !!opts.quick,
-      allowNonJob: allowNonJob || !!opts.quick,
-    };
+  if (!flow) flow = newFlow(tabId, page, { quick: !!opts.quick, allowNonJob: allowNonJob || !!opts.quick });
   if (page.portal && !flow.portal) flow.portal = page.portal;
+  // (SuccessFactors names the employer on the first page of its sign-in, and not always on the next.)
+  page = { ...page, portal: page.portal || flow.portal };
+  // Each Fill you press may go the whole way again.
+  if (!opts.auto) Object.assign(flow, { from: flow.clicks.length, retyped: '' });
   if (opts.fillStartedAt) flow.fillStartedAt = opts.fillStartedAt;
   flow.waiting = null;
   const step = await flowDecide(tabId, flow, page, { auto: !!opts.auto });
   if (step.end) await endFlow(tabId);
   else await putFlow(flow);
   return step;
+}
+
+/** Did this tab come here from a job's page on the same site? */
+async function onJobTrail(tabId, url) {
+  const trail = await readTrail(tabId);
+  const here = (url || '').split('#')[0];
+  return trail.some((t) => t.url !== here && sameSite(hostOf(t.url), hostOf(url)));
+}
+
+const newFlow = (tabId, page, more) => ({
+  ...{ id: util.uid(), tabId, ...flowPlace(page.url), portal: page.portal || '', clicks: [], stage: 'start' },
+  ...{ startedAt: Date.now(), expires: Date.now() + FLOW_TTL },
+  ...more,
+});
+
+/**
+ * A sign-in that asks for the email first (iCIMS's "Next", Eightfold's): JobToFill typed it, "Next" is yours to press, and
+ * the flow goes on from the page with the password, or from the box once it shows here.
+ */
+async function emailFirst(tabId, flow, page, opts) {
+  let secure = false;
+  try {
+    secure = isSecureUrl(new URL(page.url));
+  } catch (err) {
+    /* not a web page */
+  }
+  if (!secure || (flow && !sameFlowSite(flow, page.url, page.portal))) return null;
+  const token = util.uid();
+  const waiting = { token, frameId: page.frameId, since: Date.now() };
+  const on = {
+    ...(flow || newFlow(tabId, page, { quick: !!opts.quick, allowNonJob: false })),
+    stage: 'email-first',
+    waiting,
+  };
+  await putFlow(on);
+  const { next, firm } = await signinLook({ ...page, portal: page.portal || on.portal });
+  const { profile } = await store.getActive();
+  return {
+    // (Oracle emails a code instead of asking for a password.)
+    lines:
+      next && otp.familyOf(otp.site(page.host)) !== 'oracle'
+        ? [`Press “${page.emailFirst}”: if ${firm || 'the site'} then asks for your password, JobToFill signs you in.`]
+        : [],
+    act: () =>
+      callFrames(tabId, 'accountWait', [token, { timeout: FLOW_WAIT, profile, password: true }], [page.frameId]).catch(
+        () => {},
+      ),
+  };
+}
+
+/** After the email of an email-first sign-in: is the next page one to sign in on? An application ends it: that is yours. */
+async function pastEmail(tabId) {
+  const { profile } = await store.getActive();
+  const states = (await callFrames(tabId, 'accountState', [{ profile }]).catch(() => [])).filter(Boolean);
+  if (states.some((s) => /^(login|signup|verify)$/.test(s.kind) && s.pure)) return true;
+  if (states.some((s) => s.kind === 'application')) await endFlow(tabId);
+  return false;
 }
 
 /** A page in the flow finished loading after one of its clicks: fill it, which takes the flow on. */
@@ -5547,12 +5894,14 @@ async function continueFlow(tabId) {
   }
   flowEnter(tabId);
   try {
-    // Only after one of the flow's own clicks (a wait it was in ended with the page it was on).
+    // Only after one of the flow's own clicks, or yours that it goes on from (a wait it was in ended with the page it
+    // was on).
     const flow = await getFlow(tabId);
-    if (!flow || !flow.clicks.length) return;
+    if (!flow || !(flow.clicks.length || flow.signin || flow.stage === 'email-first')) return;
     // Mid-navigation: the page's "complete" brings this back.
     const tab = await api.tabs.get(tabId).catch(() => null);
     if (!tab || tab.status === 'loading') return;
+    if (flow.stage === 'email-first' && !(await pastEmail(tabId))) return;
     // Pages built by scripts (Workday) show their form a moment after loading.
     for (let i = 0; i < 4; i++) {
       const summary = await fillTab(tabId, {
@@ -5562,10 +5911,14 @@ async function continueFlow(tabId) {
         consents: flow.quick || undefined,
         quick: false,
       });
-      if (summary.error || summary.detected || summary.account) return;
+      if (summary.error || summary.account || !(await getFlow(tabId))) return;
+      if (summary.detected) break;
       await sleep(1500);
       if (!(await getFlow(tabId))) return;
     }
+    // Nothing here is a sign-in, and nothing says it was taken: the flow is over.
+    const now = await api.tabs.get(tabId).catch(() => null);
+    if (now && now.status !== 'loading' && now.url === tab.url) await endFlow(tabId);
   } finally {
     flowLeave(tabId);
   }
@@ -5591,8 +5944,18 @@ async function afterVerifyLink(tabId, linkTabId) {
   await continueFlow(tabId);
 }
 
+// The page a site's own "reset your password" email opens: the password refused there before may be right from now on.
+const RESET_PAGE = /\/[^?#]*(?:password-?reset|reset-?password|(?:change|new|set|create)-?password)/i;
+
 api.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (!info.url && info.status !== 'complete') return;
+  if (info.url && RESET_PAGE.test(info.url.replace(/^https?:\/\/[^/]+/, ''))) {
+    const site = signin.placeOf(hostOf(info.url), '');
+    withSignins(({ places }) => {
+      for (const [place, rec] of Object.entries(places)) if (place.startsWith(site)) rec.tries = [];
+    }).catch(() => {});
+  }
+  if (info.status === 'complete') handLook(tabId).catch(() => {});
   const flow = await getFlow(tabId).catch(() => null);
   if (!flow) return;
   // Gone to another site (or another employer on a shared portal): the flow ends.
@@ -5613,6 +5976,7 @@ api.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 
 api.tabs.onRemoved.addListener((tabId) => {
   endFlow(tabId);
+  dropHand(tabId);
   lastSecrets.delete(tabId);
   advancing.delete(tabId);
   forgetDeclines(tabId);
@@ -5639,8 +6003,13 @@ async function flowReady(msg, sender) {
   const settings = await store.getSettings();
   if (msg.timedOut || settings.accountFlow === false) {
     await endFlow(tabId);
-    if (msg.timedOut)
+    if (msg.timedOut && flow.stage !== 'email-first')
       await showToast(tabId, 'JobToFill stopped waiting: finish signing in here yourself.', { duration: 10000 });
+    return { ok: true };
+  }
+  // The password box of an email-first sign-in is there now: that page is filled, then signed in.
+  if (flow.stage === 'email-first') {
+    scheduleFlow(tabId, 300);
     return { ok: true };
   }
   const { profile } = await store.getActive();
@@ -5650,7 +6019,7 @@ async function flowReady(msg, sender) {
     [{ profile, ignore: flowIgnore(flow) }],
     [sender.frameId],
   ).catch(() => [null]);
-  const page = state && { ...state, frameId: sender.frameId };
+  const page = state && { ...state, frameId: sender.frameId, portal: state.portal || flow.portal };
   if (!page || !page.pure || !['login', 'signup', 'verify'].includes(page.kind)) {
     await endFlow(tabId);
     return { ok: false };
@@ -5678,8 +6047,8 @@ async function otpFilled(msg, sender) {
     [{ profile, ignore: flowIgnore(flow) }],
     [sender.frameId],
   ).catch(() => [null]);
-  if (!state || state.kind !== 'verify' || !state.pure || !state.ready || flow.clicks.length >= FLOW_CLICKS)
-    return { ok: false };
+  const room = signin.room(flow.clicks.slice(flow.from || 0), 'submit', 'verify');
+  if (!state || state.kind !== 'verify' || !state.pure || !state.ready || !room) return { ok: false };
   const page = { ...state, frameId: sender.frameId };
   const step = clickStep(
     tabId,
@@ -6435,6 +6804,7 @@ const HANDLERS = {
   'jtf:otp-claim': otpClaim,
   'jtf:otp-filled': otpFilled,
   'jtf:flow-ready': flowReady,
+  'jtf:signin-noted': signinNoted,
   // The page of an application in the log: the person pressed what sends it, the page turned that down or says it went, a
   // frame of it loaded again (lib/applied-tabs.js).
   'jtf:sent-press': (msg, sender) => appliedTabs.pressed(msg, sender),
@@ -6485,7 +6855,7 @@ const ACTION_TYPES = {
 const CONTENT_ONLY = new Set([
   'jtf:secrets', 'jtf:document', 'jtf:otp', 'jtf:otp-claim', 'jtf:otp-filled', 'jtf:flow-ready', 'jtf:reloading',
   'jtf:sent-press', 'jtf:sent-refused', 'jtf:sent-seen', 'jtf:sent-frame', 'jtf:undone',
-  'jtf:emptied', 'jtf:answer-edited', 'jtf:card-action', 'jtf:sheet-left',
+  'jtf:emptied', 'jtf:answer-edited', 'jtf:card-action', 'jtf:sheet-left', 'jtf:signin-noted',
 ]);
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);
@@ -6600,14 +6970,19 @@ async function generatePasswordInto(tab, info, frameIds) {
   const host = new URL(info.frameUrl || info.pageUrl || tab.url).hostname;
   const { profile } = await store.getActive();
   const password = passwords.generatePassword();
+  // Whose form this is, where employers share the host: another one's login there is never written over.
+  const [state] = await callFrames(tab.id, 'accountState', [{ profile }], frameIds).catch(() => [null]);
+  const portal = (state && state.portal) || '';
   await passwords.update((data) => {
-    const existing = passwords.findCredential(data, host);
-    if (existing && existing.host === host) {
+    const existing = passwords.findCredential(data, host, portal, true);
+    if (existing && existing.host === host && (existing.portal || '') === portal) {
       existing.previousPassword = existing.password;
       existing.password = password;
       existing.updatedAt = Date.now();
     } else {
-      data.credentials.push(newCredential(host, profile.contact.email || '', password));
+      const made = newCredential(host, profile.contact.email || '', password, portal);
+      if (state && state.kind === 'signup') made.pending = true; // until the site has taken it
+      data.credentials.push(made);
     }
   });
   await callFrames(tab.id, 'insertPassword', [password], frameIds);
@@ -6638,6 +7013,7 @@ api.alarms.onAlarm.addListener(async (alarm) => {
   else if (alarm.name === 'jtf-track' && (await store.getSettings()).trackApplications)
     await checkApplications().catch(() => {});
   else if (alarm.name === 'jtf-tidy') await tidyUp();
+  else if (alarm.name === 'jtf-hand') await dropHeld();
 });
 
 // Passwords and cards kept by older versions in an encrypted vault: moved over by themselves while its key is still

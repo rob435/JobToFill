@@ -194,6 +194,30 @@ test('Greenhouse-style form: the copy keeps the form and what was picked, withou
   );
 });
 
+test('a sign-in page: neither the password nor whose it is gets into the copy or the map', async () => {
+  await h.bg(() => globalThis.JTF.passwords.update((d) => (d.defaultPassword = 'Usual-Pass-1843!')));
+  const page = await h.open('workday-account.html?fresh=1&view=login&existing=x');
+  await page.waitForSelector('[data-automation-id="password"]');
+  await h.setSettings({ passwordStrategy: 'default' });
+  await h.fill(page);
+  assert.equal(await page.$eval('[data-automation-id="password"]', (el) => el.value), 'Usual-Pass-1843!');
+  // One the person typed themselves, under an address no profile or login has.
+  for (const [email, password] of [
+    [null, null],
+    ['countess@lovelace.example', 'Typed-By-Hand-9!'],
+  ]) {
+    if (email) await page.fill('[data-automation-id="email"]', email);
+    if (email) await page.fill('[data-automation-id="password"]', password);
+    const html = await snapshot(page);
+    assertNoPersonalData(html);
+    assert.doesNotMatch(html, /Usual-Pass|Typed-By-Hand|countess@/);
+    assert.match(html, /account\.password/, 'what the box is stays');
+  }
+  await h.bg(() => globalThis.JTF.passwords.update((d) => (d.defaultPassword = '')));
+  await h.setSettings({ passwordStrategy: 'generate' });
+  await page.close();
+});
+
 test('web components: open shadow roots are kept as declarative shadow DOM, values out', async () => {
   const page = await h.open('shadow.html');
   await h.fill(page);

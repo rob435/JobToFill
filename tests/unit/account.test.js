@@ -20,6 +20,7 @@ test('the click allow-list: sign in, create account, the links between them, a c
     'Sign up': 'signup',
     'Create your account ': 'signup', // SuccessFactors' link from sign-in to sign-up
     'Create a candidate profile': 'signup',
+    'Submit Registration': 'signup', // tal.net's (Oleeo's) sign-up button
     'New user?': 'to-signup',
     'Don’t have an account? Sign up': 'to-signup',
     'Not registered yet? Register': 'to-signup',
@@ -244,6 +245,50 @@ test('what a page says after a submit', () => {
     accounts.isVerifyNotice('Please create an account with us to keep up to date with your application.'),
     false,
   );
+});
+
+test('of the buttons that say “Submit”, a registration’s alone is an account’s', () => {
+  const page = { kind: 'signup', passwords: 2 };
+  for (const text of ['Submit Registration', 'Submit my registration', 'Submit your registration'])
+    assert.equal(accounts.intent(text, page), 'signup', text);
+  for (const text of [
+    'Submit Registration Form and Apply',
+    'Submit Application',
+    'Submit my application',
+    'Submit Registration of Interest',
+    'Submit and register for events',
+  ])
+    assert.equal(accounts.intent(text, page), null, text);
+});
+
+test('a sign-in that says the account is locked, or that there is no such account', () => {
+  const locked = [
+    ['Your account has been locked. Please try again in 30 minutes.', 'yes'],
+    ['Your account is locked due to too many failed login attempts.', 'yes'],
+    ['Too many failed sign-in attempts. Try again later.', 'yes'],
+    // Workday says this of any wrong password: it settles nothing.
+    ['You may have entered the wrong email address or password or your account might be locked.', 'maybe'],
+    ['Your account may have been locked.', 'maybe'],
+    ['Invalid username or password. Please try again.', ''],
+    ['We store your data on locked servers.', ''],
+  ];
+  for (const [text, want] of locked) assert.equal(accounts.lockedOut(text), want, text);
+  for (const text of [
+    'We couldn’t find an account with that email address.',
+    'No account found for this email.',
+    'User does not exist.',
+    'This email address is not registered.',
+    'You are not yet registered with us.',
+  ])
+    assert.equal(accounts.unknownAccount(text), true, text);
+  for (const text of [
+    'We couldn’t find an account with that email and password.',
+    'Wrong email address or password.',
+    'Don’t have an account yet? Create one.',
+    'An account with this email address already exists.',
+    '',
+  ])
+    assert.equal(accounts.unknownAccount(text), false, text);
 });
 
 test('Workday’s “Sign in with email” beside other services’ buttons', () => {

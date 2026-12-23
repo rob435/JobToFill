@@ -572,6 +572,20 @@
       toSignup: '',
       toSignin: '',
       toEmail: '',
+      // Its sign-in (lib/signin.js): how many boxes ask for a password, and what the box holds: the mark of the one
+      // JobToFill put in, 'yours' (typed by the person or their browser), 'sent' (theirs, and it went already) or ''; `sent`:
+      // did that very one go from here already? Never the password. `username`: what the email box holds; `kept`: is that the person's own (or the site's) doing?
+      passwords: 0,
+      typed: '',
+      sent: false,
+      username: '',
+      kept: false,
+      locked: '',
+      absent: false,
+      // 'in' once the page offers to sign out, 'out' while it offers to sign in (read where there is no such form).
+      session: '',
+      // The "Next" of a sign-in that asks for the email first (iCIMS, Eightfold, Oracle).
+      emailFirst: '',
     };
     if (A().isCaptchaFrame(location.href)) return out;
     out.formKind = formKindOf(scan, opts);
@@ -580,6 +594,7 @@
     const passwords = pick((t) => t === 'account.password');
     const confirms = pick((t) => t === 'account.passwordConfirm');
     const codes = pick((t) => t === 'otp');
+    out.passwords = passwords.length + confirms.length;
     const jobby = pick(
       (t, f) =>
         (t &&
@@ -622,13 +637,24 @@
         out.toEmail = email.text;
         out.jobPortal = isJobPortal(out, opts);
         out.ready = true;
+        return out;
       }
+      out.jobPortal = isJobPortal(out, opts);
+      if (out.jobPortal) out.emailFirst = emailStep(fields, types);
+      if (out.emailFirst) nameOf(out, fields, types);
+      out.session = sessionNow();
       return out;
     }
-    if (out.kind === 'none' || out.kind === 'application') return out;
+    if (out.kind === 'none' || out.kind === 'application') {
+      out.session = sessionNow();
+      return out;
+    }
     out.pure = true;
 
     const hasValue = (i) => JTF.fill.hasValue(fields[i]);
+    out.typed = whose(passwords.length ? fields[passwords[0]].el.value : '');
+    out.sent = !!out.typed && out.kind === 'login' && fields[passwords[0]].el.value === went;
+    nameOf(out, fields, types);
     out.passwordFilled = passwords.length > 0 && passwords.every(hasValue) && confirms.every(hasValue);
     const label = (i) => U.cleanLabel(JTF.matcher.questionText(fields[i].desc), 60) || fields[i].kind;
     fields.forEach((f, i) => {
@@ -659,6 +685,10 @@
     out.exists = said.exists;
     out.badLogin = said.badLogin;
     out.verifyEmail = said.verifyEmail;
+    if (out.kind === 'login') {
+      out.locked = A().lockedOut(out.notices.join(' \n '));
+      out.absent = A().unknownAccount(out.notices.join(' \n '));
+    }
     if (!out.errors.length) {
       const invalid = fields.filter((f) => f.el.getAttribute('aria-invalid') === 'true' && shown(f.el));
       if (invalid.length) out.errors.push(`Check ${U.cleanLabel(JTF.matcher.questionText(invalid[0].desc), 60)}`);
@@ -698,6 +728,74 @@
       codeFilled &&
       (out.kind === 'verify' || out.passwordFilled);
     return out;
+  }
+
+  /* ------------------------------------------------- whose sign-in it is */
+
+  // What JobToFill last put in a password box here, with the mark the background knows it by, and the emails it typed;
+  // and the password a sign-in last went with. All of it stood in the page's own boxes: nothing is sent or kept.
+  const given = { password: '', mark: '', names: new Set() };
+  let went = null;
+
+  /** A fill has these for a sign-in or sign-up form ({ password, mark, username }): told from what the person types. */
+  function gave(cred) {
+    Object.assign(given, { password: cred.password || '', mark: cred.mark || '' });
+    if (cred.username) given.names.add(String(cred.username).toLowerCase());
+  }
+
+  /** Whose the password in the box is: analyze()'s `typed`. */
+  const whose = (value) =>
+    !value ? '' : given.mark && value === given.password ? given.mark : value === went ? 'sent' : 'yours';
+
+  /** The email or username of a sign-in form: its box's, or one the page only shows (iCIMS's second step, read-only). */
+  function nameIn(fields, types) {
+    const i = fields.findIndex((f, n) => /^(account\.username|email)$/.test(types[n] || '') && JTF.fill.hasValue(f));
+    if (i >= 0) return String(fields[i].el.value || '').trim();
+    if (types.some((t) => /^(account\.username|email)$/.test(t || ''))) return '';
+    const shownOnly = queryAllDeep(document, 'input[readonly], input[disabled]').find(
+      (el) => /^(text|email)$/.test(el.type) && /^\S+@\S+\.\S+$/.test(el.value) && shown(el),
+    );
+    return shownOnly ? shownOnly.value.trim() : '';
+  }
+
+  /** The email a sign-in's box holds, and whether JobToFill put it there. */
+  function nameOf(out, fields, types) {
+    out.username = nameIn(fields, types);
+    out.kept = !!out.username && !given.names.has(out.username.toLowerCase());
+  }
+
+  const SIGN_OUT = /^(?:sign|log) ?(?:out|off)$/;
+  /**
+   * Does the page say you are signed in? 'in': it offers to sign out (Workday's account menu; a "Sign Out" in a closed
+   * menu, where nothing offers to sign in); 'out': it offers to sign in; '' when it says neither.
+   */
+  function sessionNow() {
+    if (queryAllDeep(document, '[data-automation-id="utilityButtonSignIn"]').some(shown)) return 'out';
+    if (queryAllDeep(document, '[data-automation-id="utilityButtonAccountTasksMenu"]').some(shown)) return 'in';
+    let hidden = '';
+    for (const el of queryAllDeep(document, 'a, button, [role="button"], [role="menuitem"], input[type="submit"]')) {
+      const text = U.normalize(controlText(el));
+      if (!text || text.length > 40) continue;
+      const says = SIGN_OUT.test(text) ? 'in' : A().intent(text) === 'signin' ? 'out' : '';
+      if (says && shown(el)) return says;
+      hidden = says === 'out' ? 'out' : hidden || says;
+    }
+    return hidden === 'in' ? 'in' : '';
+  }
+
+  /** The control that goes on from a sign-in's email, the one box it has, to its password ("Next"): its text, or ''. */
+  function emailStep(fields, types) {
+    const own = fields.filter((f) => !closestAcrossShadow(f.el, PAGE_CHROME));
+    const box = own.find((f) => /^(email|account\.username)$/.test(types[fields.indexOf(f)] || ''));
+    // (iCIMS lists the site's languages above its form, and has the privacy policy to accept in it.)
+    const others = (f) => f !== box && f.el.form === box.el.form && !/^check/.test(f.kind);
+    if (!box || own.some(others)) return '';
+    if (!/\/(?:log-?in|sign-?in|apply\/(?:section\/)?email)\b/i.test(location.pathname))
+      if (!/\b(?:sign|log) ?in\b/i.test(`${document.title} ${headings()}`)) return '';
+    const on = controls(document).filter(
+      (c) => ['verify', 'only', 'to-email'].includes(c.intent) && isAfter(box.el, c.el),
+    );
+    return on.length ? on[0].text : '';
   }
 
   // Other services' sign-in buttons (never clicked) that tell a page of ways in from any page with an email button.
@@ -896,8 +994,71 @@
     // The last word: the wording must still pass, and never a denied or checkout-submit one.
     if (A().denied(target.text) || isCheckoutSubmit(target.text) || !A().intent(target.text))
       return { refused: 'not an allowed control', state: st };
+    // A password the person typed: what becomes of it is seen to as when they press the button themselves.
+    if (which === 'submit' && st.kind === 'login' && st.typed === 'yours') noteSignin(st, scan);
+    if (which === 'submit') sentFrom(st, scan);
     const res = press(target.el);
     return res.ok ? { clicked: target.text, kind: st.kind, state: st } : { refused: res.reason, state: st };
+  }
+
+  /* --------------------------------------------- a sign-in sent by hand */
+
+  let tellSignin = null;
+  const passwordBox = (scan) =>
+    scan.fields.find((f, i) => scan.results[i] && scan.results[i].type === 'account.password');
+  /** This page's sign-in went with the password its box holds. */
+  const sentFrom = (st, scan) => {
+    if (st.kind === 'login') went = passwordBox(scan).el.value;
+  };
+
+  /**
+   * Tell the background a sign-in is on its way, so that it can be remembered once the site has taken it, and isn't sent
+   * again if it hasn't. The password goes along only when the person typed it; JobToFill's own goes by its mark.
+   */
+  function noteSignin(st, scan) {
+    if (!tellSignin) return;
+    const typed = st.typed === 'yours' || st.typed === 'sent';
+    const password = typed ? passwordBox(scan).el.value : '';
+    sentFrom(st, scan);
+    tellSignin({ username: st.username, password, mark: typed ? '' : st.typed, portal: st.portal });
+  }
+
+  const FORGOT = /\b(?:forgot(?:ten)?|reset)\b/;
+
+  /**
+   * Follow the person's own presses on a job portal's sign-in page: its "Sign In" (or Enter in one of its boxes), and its
+   * "Forgot your password?", after which a refused password may be right. `tell(msg)` takes what the background hears.
+   * Only their own (trusted) presses, never on a page that changes or resets a password.
+   */
+  function followSignins(scanner, tell) {
+    tellSignin = (msg) => tell({ type: 'jtf:signin-noted', ...msg });
+    const typedIn = () => queryAllDeep(document, 'input[type="password"]').some((el) => el.value);
+    const look = () => {
+      const scan = scanner();
+      const st = analyze(scan);
+      if (st.kind === 'login' && st.pure && st.jobPortal && st.passwordFilled) noteSignin(st, scan);
+    };
+    document.addEventListener(
+      'click',
+      (e) => {
+        const at = e.isTrusted && e.composedPath()[0];
+        const control = at && at.nodeType === 1 ? closestAcrossShadow(at, CLICKABLE) : null;
+        if (!control || closestAcrossShadow(control, '[data-jtf-ui]')) return;
+        const text = controlText(control);
+        if (FORGOT.test(U.normalize(text)) && queryAllDeep(document, 'input[type="password"]').length)
+          return void tell({ type: 'jtf:signin-noted', reset: true, portal: A().portal(location.href, hints()) });
+        if (['signin', 'verify', 'only'].includes(A().intent(text)) && typedIn()) look();
+      },
+      true,
+    );
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        const at = e.isTrusted && e.key === 'Enter' && !e.isComposing && e.composedPath()[0];
+        if (at && at.localName === 'input' && typedIn()) look();
+      },
+      true,
+    );
   }
 
   /* ---------------------------------------------------- application steps */
@@ -1549,9 +1710,10 @@
 
   /**
    * Watch the page until what blocked its submit is done (a CAPTCHA solved, the terms accepted), then tell the
-   * background (which checks again and clicks). Gives up after `timeout` ms.
+   * background (which checks again and clicks). Gives up after `timeout` ms. `opts.password`: waits for the password box
+   * instead, which a sign-in that asks for the email first shows on the same page once the person presses its "Next".
    */
-  function wait(token, scanner, timeout) {
+  function wait(token, scanner, timeout, opts) {
     stopWait();
     const started = Date.now();
     let timer = null;
@@ -1559,8 +1721,8 @@
       JTF.api.runtime.sendMessage(Object.assign({ type: 'jtf:flow-ready', token }, msg)).catch(() => {});
     const check = () => {
       if (!waiter) return;
-      const st = analyze(scanner());
-      if (st.ready) {
+      const st = analyze(scanner(), opts);
+      if (opts && opts.password ? /^(login|signup|verify)$/.test(st.kind) : st.ready) {
         stopWait();
         send({});
       } else if (Date.now() - started > timeout) {
@@ -1610,6 +1772,8 @@
     entryIndexes,
     wait,
     stopWait,
+    gave,
+    followSignins,
     // Whether the page is still watching for what blocks its submit (for the background's tests).
     waiting: () => !!waiter,
     captcha,

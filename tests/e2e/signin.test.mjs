@@ -1,0 +1,541 @@
+// End-to-end: signing in before ever creating an account (lib/signin.js), on real-looking addresses of the systems that
+// share or name their hosts (Workday's acme.wd3.myworkdayjobs.com, SuccessFactors' career8.successfactors.com, iCIMS),
+// served here from the fixtures: with the password saved for the employer or the default one, on pages that open on a
+// choice of ways in or on “Create Account” too; what is remembered of it; what is said when a site refuses it; and a
+// sign-in typed by hand. No account may be asked for where one exists: the fixtures keep every press.
+// Chromium: the made-up addresses are Playwright's to answer.
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PROFILE, isFirefox, launch, value } from './harness.mjs';
+
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
+
+const DEFAULT_PASSWORD = 'Moodys-Pass-24'; // fits Workday's rules and SuccessFactors'
+const EMAIL = 'ada@example.com';
+const skip = isFirefox && 'needs Playwright to answer for the made-up addresses';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const WD_HOST = 'acme.wd3.myworkdayjobs.com';
+const SF_HOST = 'career8.successfactors.com';
+const IC_HOST = 'careers-acme.icims.com';
+const WD = `https://${WD_HOST}/en-US/AcmeCareers/job/London/Summer-Intern_R1234/apply/workday-account.html`;
+const SF = `https://${SF_HOST}/portal/successfactors-login.html?company=MoodysProd&captcha=0`;
+const IC = `https://${IC_HOST}/jobs/93127/summer-intern/login`;
+
+let h;
+
+async function eventually(fn, timeout = 20000, what = String(fn)) {
+  for (const deadline = Date.now() + timeout; ; await sleep(150)) {
+    const result = await fn().catch(() => null);
+    if (result) return result;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+  }
+}
+
+const stored = (page, key) => page.evaluate((k) => sessionStorage.getItem(k), key).catch(() => null);
+const credentials = () => h.bg(async () => (await globalThis.JTF.passwords.read()).credentials);
+const flowOf = (id) => h.bg((t) => globalThis.JTFBackground.getFlow(t), id);
+const press = (id) => h.bg((t) => globalThis.JTFBackground.fillTab(t, { toast: true, flow: true }), id);
+const over = (id) => eventually(async () => !(await flowOf(id)), 40000, 'the flow to end');
+const lines = (r) => ((r.account && r.account.lines) || []).join('\n');
+
+/** The fixtures at the systems' own addresses, by the last part of the path. */
+async function serveSites(context) {
+  await context.route(
+    /^https:\/\/(acme\.wd3\.myworkdayjobs|career8\.successfactors|careers-acme\.icims)\.com\//,
+    (r) => {
+      const url = new URL(r.request().url());
+      let file = url.pathname.split('/').pop();
+      if (url.hostname === IC_HOST) {
+        const framed = url.searchParams.get('in_iframe') === '1';
+        if (/^(login|candidate)$/.test(file) && !framed) file = 'icims.html';
+        if (file === 'login') file = r.request().method() === 'POST' ? 'icims-password.html' : 'icims-login.html';
+        if (file === 'candidate') file = 'icims-candidate.html';
+      }
+      return readFile(new URL(`../fixtures/${file}`, import.meta.url)).then(
+        (body) =>
+          r.fulfill({
+            status: 200,
+            contentType: file.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8',
+            body,
+          }),
+        () => r.fulfill({ status: 404, body: '' }),
+      );
+    },
+  );
+}
+
+/** Open an address and press Fill once: { page, id, r } with what that first fill came to. */
+async function start(url) {
+  const page = await h.newPage();
+  await page.goto(url);
+  await sleep(400);
+  const id = await h.tabId(page);
+  return { page, id, r: await press(id) };
+}
+
+/** What a page of JobToFill's says now, in its closed shadow root (CDP sees through it), and its buttons' words. */
+async function toast(page) {
+  const cdp = await h.context.newCDPSession(page);
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
+    const texts = [];
+    const walk = (node, inUi) => {
+      const ui = inUi || /^jobtofill/i.test(node.nodeName);
+      if (ui && node.nodeType === 3) texts.push(node.nodeValue);
+      for (const child of [...(node.children || []), ...(node.shadowRoots || [])]) walk(child, ui);
+    };
+    walk(root, false);
+    return texts.join(' ').replace(/\s+/g, ' ');
+  } finally {
+    await cdp.detach();
+  }
+}
+
+/** A button of the toast, as its press reaches the background from the page. */
+const pressToast = (id, action) => h.bg(([t, a]) => globalThis.JTFBackground.cardAction(t, a), [id, action]);
+
+const secrets = (credentials, defaultPassword = DEFAULT_PASSWORD, passwordStrategy = 'default') =>
+  h.bg(
+    async ([creds, pw, strategy]) => {
+      const { passwords, store } = globalThis.JTF;
+      await passwords.update((d) => Object.assign(d, { credentials: creds, defaultPassword: pw }));
+      await store.saveSettings({ passwordStrategy: strategy, accountFlow: true });
+    },
+    [credentials, defaultPassword, passwordStrategy],
+  );
+
+before(async () => {
+  if (isFirefox) return;
+  h = await launch();
+  await serveSites(h.context);
+  await h.setProfile(PROFILE);
+});
+
+after(() => h && h.close());
+
+beforeEach(async () => {
+  if (isFirefox) return;
+  await h.bg(async () => {
+    const { api, store } = globalThis.JTF;
+    await api.storage.session.clear();
+    await api.storage.local.remove(['portalAccounts', 'history']);
+    await store.setNylas(null);
+  });
+  await secrets([]);
+});
+
+/* ------------------------------------------- an account exists already */
+
+const OPENS = [
+  ['on a choice of ways in', `${WD}?fresh=1&sso=1&view=chooser&existing=${DEFAULT_PASSWORD}`],
+  ['on “Create Account”', `${WD}?fresh=1&existing=${DEFAULT_PASSWORD}`],
+  ['on “Create Account”, whose “Sign In” leads to the choice', `${WD}?fresh=1&sso=1&existing=${DEFAULT_PASSWORD}`],
+];
+for (const [where, url] of OPENS)
+  test(
+    `Workday opening ${where}, nothing saved: the default password signs in, and no account is asked for`,
+    { skip },
+    async () => {
+      const { page } = await start(url);
+      await page.waitForURL(/workday\.html/, { timeout: 40000 });
+      assert.deepEqual(JSON.parse(await stored(page, 'signedIn')), { username: EMAIL, password: DEFAULT_PASSWORD });
+      assert.equal(await stored(page, 'creates'), null, '“Create Account” is never pressed');
+      assert.equal(await stored(page, 'tries'), '1');
+      assert.equal(await stored(page, 'otherService'), null);
+      // Remembered with its host, so the next visit knows there is an account.
+      const saved = await eventually(
+        async () => (await credentials()).length && credentials(),
+        10000,
+        'the login kept',
+      );
+      assert.deepEqual(
+        saved.map((c) => [c.host, c.username, c.password, !!c.pending]),
+        [[WD_HOST, EMAIL, DEFAULT_PASSWORD, false]],
+      );
+      await page.close();
+    },
+  );
+
+test(
+  'SuccessFactors, nothing saved: signed in with the default password at once, kept for that employer',
+  { skip },
+  async () => {
+    // Another employer's login on the shared host is never tried, nor changed.
+    await secrets([
+      { id: 'other', host: SF_HOST, portal: 'company:other', username: EMAIL, password: 'Other-Employers-1' },
+    ]);
+    const { page, r } = await start(`${SF}&account=${DEFAULT_PASSWORD}`);
+    assert.match(lines(r), /with your default password/);
+    await page.waitForURL(/successfactors-apply\.html/, { timeout: 30000 });
+    assert.equal(await stored(page, 'createClicked'), null);
+    assert.equal(await stored(page, 'tries'), '1');
+    const saved = await eventually(async () => (await credentials()).length > 1 && credentials(), 10000);
+    assert.deepEqual(
+      saved.map((c) => [c.portal, c.password]),
+      [
+        ['company:other', 'Other-Employers-1'],
+        ['company:moodysprod', DEFAULT_PASSWORD],
+      ],
+    );
+    await page.close();
+  },
+);
+
+test(
+  '“Generate” with a default password set: the default one is still tried on a job portal’s sign-in',
+  { skip },
+  async () => {
+    await secrets([], DEFAULT_PASSWORD, 'generate');
+    const { page } = await start(`${SF}&account=${DEFAULT_PASSWORD}`);
+    await page.waitForURL(/successfactors-apply\.html/, { timeout: 30000 });
+    assert.equal(await stored(page, 'createClicked'), null);
+    assert.equal(await stored(page, 'tries'), '1');
+    await page.close();
+  },
+);
+
+test(
+  'a login typed in Settings names no employer: tried first, and stamped once the site takes it',
+  { skip },
+  async () => {
+    await secrets([{ id: 'typed', host: SF_HOST, username: EMAIL, password: 'Typed-In-Settings-1' }]);
+    const { page } = await start(`${SF}&account=Typed-In-Settings-1`);
+    await page.waitForURL(/successfactors-apply\.html/, { timeout: 30000 });
+    assert.equal(await stored(page, 'createClicked'), null);
+    assert.equal(await stored(page, 'tries'), '1');
+    await eventually(
+      async () => (await credentials())[0].portal === 'company:moodysprod',
+      10000,
+      'the employer stamped',
+    );
+    assert.equal((await credentials()).length, 1);
+    await page.close();
+  },
+);
+
+test('a login saved under another email signs in as that email, on Workday’s email box too', { skip }, async () => {
+  await secrets([{ id: 'uni', host: WD_HOST, username: 'al123@cam.ac.uk', password: 'University-Pass-1!' }]);
+  const { page } = await start(`${WD}?fresh=1&existing=University-Pass-1!&as=al123@cam.ac.uk`);
+  await page.waitForURL(/workday\.html/, { timeout: 30000 });
+  assert.equal(await stored(page, 'triedAs'), 'al123@cam.ac.uk');
+  assert.equal(await stored(page, 'creates'), null);
+  await page.close();
+});
+
+for (const landing of ['home', 'already'])
+  test(
+    `a sign-in that lands on ${landing === 'home' ? 'Candidate Home' : '“You already applied for this job”'} is remembered too`,
+    { skip },
+    async () => {
+      const { page, id } = await start(`${WD}?fresh=1&view=login&landing=${landing}&existing=${DEFAULT_PASSWORD}`);
+      await page.waitForURL(new RegExp(`view=${landing}`), { timeout: 30000 });
+      await eventually(async () => (await credentials()).length === 1, 15000, 'the login to be kept');
+      assert.equal((await credentials())[0].host, WD_HOST);
+      await over(id);
+      await page.close();
+    },
+  );
+
+/* --------------------------------------------- no account, or refused */
+
+test(
+  'no account on a tenant with a choice of ways in: one try, refused, then the account is created',
+  { skip },
+  async () => {
+    const { page, id } = await start(`${WD}?fresh=1&sso=1&view=chooser`);
+    const created = JSON.parse(await eventually(() => stored(page, 'created'), 40000, 'the account to be created'));
+    assert.deepEqual(created, { email: EMAIL, password: DEFAULT_PASSWORD, existed: false });
+    await over(id);
+    assert.equal(await stored(page, 'tries'), '1', 'the default password was tried once first');
+    assert.equal(await stored(page, 'creates'), '1');
+    assert.match(await toast(page), /Account created on acme\.wd3\.myworkdayjobs\.com|Account created with Acme/);
+    await page.close();
+  },
+);
+
+test(
+  'you applied there before, but the password is another: no account is created, and it says what to do',
+  { skip },
+  async () => {
+    await h.setProfile({ contact: { schoolEmail: 'al123@cam.ac.uk' } });
+    await h.bg(
+      ([host, url]) =>
+        globalThis.JTF.api.storage.local.set({
+          history: [
+            {
+              id: 'before',
+              date: Date.UTC(2026, 9, 3, 12),
+              updatedAt: Date.UTC(2026, 9, 3, 12),
+              host,
+              url,
+              ats: 'workday',
+              company: 'Acme',
+              role: 'Spring Insight',
+              manual: { stage: 'applied', at: Date.UTC(2026, 9, 3, 12) },
+            },
+          ],
+        }),
+      [WD_HOST, `https://${WD_HOST}/en-US/AcmeCareers/job/London/Spring-Insight_R99/apply/applyManually`],
+    );
+    const { page, id } = await start(`${WD}?fresh=1&sso=1&existing=Another-Pass-99`);
+    await eventually(async () => (await stored(page, 'tries')) === '1', 30000, 'the sign-in');
+    await over(id);
+    const said = await toast(page);
+    assert.match(
+      said,
+      /You applied to Acme here on 3 October, so you have an account, but it didn’t take your default/,
+    );
+    assert.match(said, /Use “Forgot your password\?”/);
+    assert.match(said, /ada@example\.com/, 'the email that was used');
+    assert.match(said, /al123@cam\.ac\.uk/, 'and the other one you may have used: named, not tried');
+    // Pressed again and again, nothing more is sent: Workday locks an account after a few wrong tries.
+    for (let i = 0; i < 3; i++) await press(id);
+    await sleep(2500);
+    assert.equal(await stored(page, 'tries'), '1');
+    assert.equal(await stored(page, 'creates'), null, 'never “Create Account”');
+    assert.equal(await stored(page, 'forgot'), null, '“Forgot your password?” is yours to press');
+    assert.deepEqual(await credentials(), []);
+    // …until you set a new one: pressing the page's own “Forgot your password?” lets the default be tried once more.
+    await page.click('[data-automation-id="forgotPasswordLink"]');
+    await sleep(500);
+    await press(id);
+    await eventually(async () => (await stored(page, 'tries')) === '2', 20000, 'one more try after a reset');
+    await over(id);
+    await h.setProfile({ contact: { schoolEmail: '' } });
+    await page.close();
+  },
+);
+
+test(
+  'nothing to try and an account there after all: it stops and says so, and next time goes to sign in',
+  { skip },
+  async () => {
+    await secrets([], '', 'generate');
+    const { page, id } = await start(`${WD}?fresh=1&existing=Another-Pass-99`);
+    await eventually(() => stored(page, 'created'), 20000, 'the account to be asked for');
+    await over(id);
+    assert.match(await toast(page), /You have an account with Acme here, but JobToFill doesn’t have its password/);
+    assert.doesNotMatch(await toast(page), /your default password, if you like/);
+    assert.deepEqual(await credentials(), [], 'the made-up password is no login');
+    assert.equal(await value(page, '[data-automation-id="password"]'), '', 'nor left in the box to press “Sign In” on');
+    assert.equal(await stored(page, 'tries'), null);
+    await page.close();
+    // The next visit, opening on “Create Account” again.
+    const next = await start(`${WD}?existing=Another-Pass-99`);
+    await eventually(async () => /Forgot|sign in yourself/i.test(await toast(next.page)), 20000, 'the sign-in page');
+    await over(next.id);
+    assert.equal(await stored(next.page, 'creates'), null, 'not asked for a second time');
+    assert.equal(await value(next.page, '[data-automation-id="password"]'), '');
+    assert.deepEqual(await credentials(), [], 'and no password made up on the way');
+    await next.page.close();
+  },
+);
+
+/* ---------------------------------------------------- signed in by hand */
+
+/** Workday's sign-in, an account known there and no password for it: Fill leaves it to you. */
+async function yours(password) {
+  await secrets([], '', 'generate');
+  await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
+  const started = await start(`${WD}?fresh=1&view=login&existing=${password}`);
+  assert.match(lines(started.r), /You have an account with Acme here, but JobToFill doesn’t have its password/);
+  assert.match(lines(started.r), /Sign in yourself/);
+  return started;
+}
+
+/** Type a password over what is there and press the page's own “Sign In” (its click filter, as a person would). */
+async function signInByHand(page, password) {
+  await page.fill('[data-automation-id="email"]', EMAIL);
+  await page.fill('[data-automation-id="password"]', password);
+  await page.click('[data-automation-id="click_filter"]');
+}
+
+const held = (id) => h.bg(async (t) => (await globalThis.JTF.api.storage.session.get(`hand:${t}`))[`hand:${t}`], id);
+
+test(
+  'a sign-in typed by hand: asked about once the site has let you in, and kept if you say so',
+  { skip },
+  async () => {
+    const { page, id } = await yours('My-Own-Pass-1');
+    // A wrong one is nothing to remember, or ask about.
+    await signInByHand(page, 'My-Own-Pass-0');
+    await eventually(() => held(id), 5000, 'the sign-in to be noticed');
+    assert.equal(await stored(page, 'tries'), '1');
+    await eventually(async () => !(await held(id)), 20000, 'the wrong password to be let go');
+    assert.doesNotMatch(await toast(page), /Remember this sign-in/);
+    await signInByHand(page, 'My-Own-Pass-1');
+    await page.waitForURL(/workday\.html/, { timeout: 20000 });
+    await eventually(async () => /Remember this sign-in for Acme\?/.test(await toast(page)), 20000, 'the question');
+    assert.match(await toast(page), /Remember\b.*Not here/);
+    assert.deepEqual(await credentials(), [], 'nothing is saved before you say so');
+    await pressToast(id, 'signin-remember');
+    const [saved] = await credentials();
+    assert.deepEqual([saved.host, saved.username, saved.password], [WD_HOST, EMAIL, 'My-Own-Pass-1']);
+    assert.ok(!(await held(id)), 'and nothing is held any more');
+    const kept = await h.bg(async () => JSON.stringify(await globalThis.JTF.api.storage.session.get(null)));
+    // (The test's own address carries it: `existing=`.)
+    assert.doesNotMatch(kept.replace(/existing=[\w-]+/g, ''), /My-Own-Pass/);
+    await page.close();
+  },
+);
+
+test('“Not here” is remembered, and the question asked once', { skip }, async () => {
+  for (const asked of [true, false]) {
+    const { page, id } = await yours('My-Own-Pass-1');
+    await signInByHand(page, 'My-Own-Pass-1');
+    await page.waitForURL(/workday\.html/, { timeout: 20000 });
+    if (asked) {
+      await eventually(async () => /Remember this sign-in for Acme\?/.test(await toast(page)), 20000, 'the question');
+      await pressToast(id, 'signin-not-here');
+    } else {
+      await eventually(async () => !(await held(id)), 20000, 'the sign-in to be let go');
+      assert.doesNotMatch(await toast(page), /Remember this sign-in/);
+    }
+    assert.deepEqual(await credentials(), []);
+    await page.close();
+  }
+});
+
+test('your default password typed by hand is kept without a question', { skip }, async () => {
+  await secrets([], DEFAULT_PASSWORD, 'generate');
+  const page = await h.newPage();
+  await page.goto(`${WD}?fresh=1&view=login&existing=${DEFAULT_PASSWORD}`);
+  await sleep(400);
+  const id = await h.tabId(page);
+  // A fill that signs nobody in.
+  await h.bg((t) => globalThis.JTFBackground.fillTab(t, { toast: true }), id);
+  await signInByHand(page, DEFAULT_PASSWORD);
+  await eventually(async () => (await credentials()).length === 1, 20000, 'the login');
+  assert.deepEqual([(await credentials())[0].host, (await credentials())[0].username], [WD_HOST, EMAIL]);
+  assert.doesNotMatch(await toast(page), /Remember this sign-in/);
+  await page.close();
+});
+
+test('with signing in for you off, a sign-in by hand is not looked at', { skip }, async () => {
+  await secrets([], '', 'generate');
+  await h.setSettings({ accountFlow: false });
+  const page = await h.newPage();
+  await page.goto(`${WD}?fresh=1&view=login&existing=My-Own-Pass-1`);
+  await sleep(400);
+  const id = await h.tabId(page);
+  await press(id);
+  await signInByHand(page, 'My-Own-Pass-1');
+  await page.waitForURL(/workday\.html/, { timeout: 20000 });
+  assert.ok(!(await held(id)));
+  await sleep(3500);
+  assert.doesNotMatch(await toast(page), /Remember this sign-in/);
+  await page.close();
+});
+
+/* ------------------------------------------------------ the email first */
+
+test('iCIMS asks for the email first: “Next” is yours, then the password goes in and signs in', { skip }, async () => {
+  // The login saved there is under another address than the profile's: that is the email to give.
+  await secrets([{ id: 'uni', host: IC_HOST, username: 'al123@cam.ac.uk', password: DEFAULT_PASSWORD }]);
+  const { page, id, r } = await start(IC);
+  const step = () => page.frames().find((f) => /in_iframe=1/.test(f.url()));
+  assert.match(lines(r), /Press “Next”: if Acme then asks for your password, JobToFill signs you in/);
+  assert.equal(await step().$eval('#email', (el) => el.value), 'al123@cam.ac.uk');
+  await sleep(1500);
+  assert.match(step().url(), /\/login/, '“Next” is never pressed for you');
+  assert.equal(await step().$('#password'), null);
+  await step().click('#enterEmailSubmitButton');
+  await eventually(async () => /candidate/.test(step().url()), 30000, 'the application’s next step');
+  await over(id);
+  assert.equal(await step().evaluate(() => sessionStorage.getItem('tries')), '1');
+  await page.close();
+});
+
+test('a password box that opens under the email on the same page is filled, and signed in with', { skip }, async () => {
+  const { page, id, r } = await start(IC.replace('/login', '/signin-in-place.html'));
+  assert.match(lines(r), /Press “Continue”/);
+  assert.equal(await value(page, '#email'), EMAIL);
+  await sleep(1500);
+  assert.equal(await stored(page, 'continued'), null, '“Continue” is never pressed for you');
+  await page.click('#continue');
+  await eventually(async () => (await stored(page, 'signedIn')) === EMAIL, 30000, 'the sign-in');
+  assert.equal(await stored(page, 'tries'), '1');
+  await over(id);
+  await eventually(async () => (await credentials()).length === 1, 10000, 'the login to be kept');
+  await page.close();
+});
+
+/* ------------------------------------------------------ never too often */
+
+test('three refused passwords are the most: then it says so, whatever is pressed', { skip }, async () => {
+  const at = (id, password) => ({ id, host: WD_HOST, username: EMAIL, password });
+  await secrets([at('one', 'First-Pass-001!'), at('two', 'Second-Pass-02!'), at('three', 'Third-Pass-003!')]);
+  const { page, id } = await start(`${WD}?fresh=1&view=login&existing=Another-Pass-99`);
+  await eventually(async () => (await stored(page, 'tries')) === '3', 40000, 'the third');
+  await over(id);
+  assert.match(await toast(page), /Acme has refused 3 sign-ins, and sites lock an account after a few more/);
+  await press(id);
+  await page.reload();
+  await sleep(600);
+  await press(id);
+  await sleep(1500);
+  assert.equal(await stored(page, 'tries'), '3', 'your default password would have been the fourth');
+  assert.equal(await stored(page, 'creates'), null);
+  const kept = await h.bg(async () =>
+    JSON.stringify((await globalThis.JTF.api.storage.session.get('signins')).signins),
+  );
+  assert.doesNotMatch(kept, /Pass|ada@/, 'digests alone are kept');
+  await page.close();
+});
+
+test('“Generate password” on one employer’s form leaves another’s login on the same host alone', { skip }, async () => {
+  await secrets([
+    { id: 'acme', host: SF_HOST, portal: 'company:acme', username: EMAIL, password: 'Acme-Pass-001!' },
+    { id: 'any', host: SF_HOST, username: EMAIL, password: 'Any-Pass-002!' },
+  ]);
+  const page = await h.newPage();
+  await page.goto(SF);
+  await page.click('#password');
+  await h.menu(page, 'jtf-genpass');
+  await eventually(async () => (await credentials()).length === 3, 10000, 'the new login');
+  const list = await credentials();
+  assert.deepEqual(
+    list.map((c) => [c.portal || '', c.password === 'Acme-Pass-001!' || c.password === 'Any-Pass-002!']),
+    [
+      ['company:acme', true],
+      ['', true],
+      ['company:moodysprod', false],
+    ],
+  );
+  assert.equal(await value(page, '#password'), list[2].password);
+  await page.close();
+});
+
+/* --------------------------------------------------- the worker stopped */
+
+test(
+  'the worker stopped while a CAPTCHA is waited for: solved, it still signs in, and remembers it',
+  { skip },
+  async () => {
+    const { page, id } = await start(`${SF.replace('captcha=0', 'captcha=1')}&account=${DEFAULT_PASSWORD}`);
+    assert.ok((await flowOf(id)).waiting, 'it waits for the CAPTCHA');
+    const other = await h.newPage();
+    await other.goto(await h.bg(() => globalThis.JTF.api.runtime.getURL('popup/popup.html')));
+    const cdp = await h.context.newCDPSession(other);
+    const went = [];
+    cdp.on('ServiceWorker.workerVersionUpdated', (e) => went.push(...e.versions.map((v) => v.runningStatus)));
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await eventually(async () => went.includes('stopped'), 10000, 'the worker to stop');
+    await page.bringToFront();
+    await page.click('.recaptcha-checkbox');
+    await page.waitForURL(/successfactors-apply\.html/, { timeout: 40000 });
+    assert.equal(await stored(page, 'tries'), '1');
+    assert.equal(await stored(page, 'createClicked'), null);
+    const saved = () =>
+      other.evaluate(async () =>
+        (await globalThis.JTF.passwords.read()).credentials.map((c) => [c.portal, c.password]),
+      );
+    await eventually(async () => (await saved()).length === 1, 20000, 'the login to be kept');
+    assert.deepEqual(await saved(), [['company:moodysprod', DEFAULT_PASSWORD]]);
+    await other.close();
+    await page.close();
+  },
+);
