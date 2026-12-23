@@ -196,12 +196,13 @@ test('before: what was answered is never asked again', () => {
 });
 
 /** The gate with the log behind it, as background.js joins them, and a tab for each day the job is opened. */
-async function gate(says = '') {
+async function gate(says = '', holds = async () => []) {
   const { store } = JTF;
   await store.clearHistory();
   const tabs = new Map();
   const on = { addListener() {} };
   const { local, session } = globalThis.chrome.storage;
+  await session.remove(Object.keys(await session.get(null))); // (what was answered in the test before's tabs)
   const here = (tabId, tab, profileId) => ({
     url: tab.url,
     host: 'acme.com',
@@ -217,7 +218,7 @@ async function gate(says = '') {
     },
     store,
     area: () => session,
-    mine: async () => [],
+    mine: holds,
     here: async (...at) => here(...at),
     pageSays: async () => ({ before: null, closed: null, past: '', text: says }),
     docsFor: async () => null,
@@ -319,18 +320,34 @@ test('before: Tonight leaves out a role sent with another profile of yours', asy
 });
 
 test('before: “Did you send it?”, answered while it was being filled, is asked again weeks after', async () => {
-  const { open, g, tabs } = await gate();
+  const { open, store, g, tabs } = await gate();
+  const pass = (days) =>
+    store.updateHistory((list) =>
+      list.map((a) => ({ ...a, date: a.date - days * DAY, updatedAt: a.updatedAt - days * DAY })),
+    );
   /** What the popup says of the job, opened in a tab of its own. */
   const popup = async (id) => {
     tabs.set(id, { id, url: 'https://acme.com/careers/operations-analyst/7001' });
     return g.view(id);
   };
-  assert.deepEqual(await open(30), []);
-  assert.deepEqual(await open(29, { answers: ['carry'] }), ['filled']);
-  assert.deepEqual(await open(27), [], 'an application of several days is asked about once');
-  assert.deepEqual((await popup(98)).actions.length, 2, 'the popup asks it too, by then');
-  assert.deepEqual(await open(0, { answers: ['carry'] }), ['filled'], 'sent since, for all anyone knows');
-  assert.deepEqual(await open(2), []);
-  const said = await popup(99);
-  assert.match(said.text, /^You filled this in on \d+ \w+\.$/, 'answered: no question with nothing to press');
+  assert.deepEqual(await open(1), []);
+  assert.deepEqual(await open(0, { answers: ['carry'] }), ['filled']);
+  await pass(2);
+  assert.match(
+    (await popup(98)).text,
+    /^You filled this in on \d+ \w+\.$/,
+    'answered: no question with nothing to press',
+  );
+  assert.deepEqual(await open(0), [], 'an application of several days is asked about once');
+  await pass(20);
+  assert.deepEqual((await popup(99)).actions.length, 2);
+  assert.deepEqual(await open(0), ['filled'], 'sent since, for all anyone knows');
+});
+
+test('before: a tab that knows an application by the number in its address has not filled it', async () => {
+  // (applied-tabs.js byNumber: watched there for the word that it went, `at` 0.)
+  const holds = async () => (await JTF.store.getHistory()).map((a) => ({ id: a.id, sent: false, at: 0 }));
+  const { open } = await gate('', holds);
+  assert.deepEqual(await open(9, { presses: true }), []);
+  assert.deepEqual(await open(0), ['pressed']);
 });

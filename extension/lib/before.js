@@ -284,7 +284,9 @@
       const url = (tab && tab.url) || '';
       if (!/^(https?|file):/.test(url)) return null;
       const { profile, all } = await store.getActive();
-      const [apps, held, gone] = await Promise.all([mineOf(profile, all.profiles), mine(tabId), went(tabId, url)]);
+      const [apps, holds, gone] = await Promise.all([mineOf(profile, all.profiles), mine(tabId), went(tabId, url)]);
+      // (Known here by the number in its address alone, to see it sent: this tab hasn't filled it.)
+      const held = holds.filter((a) => a.at || a.sent);
       // This tab's own application isn't one before it, until it was sent (and what it asks right after is still its).
       const sentAt = (id) => JTF.tracker.sentAt(apps.find((x) => x.id === id) || {});
       const skip = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
