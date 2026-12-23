@@ -424,6 +424,69 @@
     return best ? ties.indexOf(best) : -1;
   }
 
+  // How long after an application of the same name another is still a second go at it, not the next year's intake.
+  const SEASON_DAYS = 200;
+
+  /** How an application stands, for saying that there was one: 'rejected', 'withdrawn', 'sent', 'pressed' or 'filled'. */
+  function standing(app) {
+    const { stage } = settle({ ...app });
+    if (OUTCOMES.includes(stage)) return stage;
+    return sentAt(app) ? 'sent' : app.pressed ? 'pressed' : 'filled';
+  }
+
+  /**
+   * The application there has been before for the job a page is about (`here`, an entry as logApplication() makes one:
+   * url, jobUrl, company, role, location, ats, jobId, atsCompany, profileId), for telling the person before they do it
+   * again: { app, sure, why, state, at, days } or null. Not tie(), which asks whether a fill belongs to an entry and says
+   * no on purpose where the person still needs telling: turned down, a fortnight old, or put away. `sure`: 'sure' (the
+   * job's number, or its posting's own address), 'likely' (the same employer, role and intake by name) or 'maybe' (half
+   * of that: never enough to stop anyone). `state`: standing(). `at`: when it was sent, else last filled. `skip`: the ids
+   * of entries that are this very fill's.
+   */
+  function earlier(apps, here, now = Date.now(), { skip = [] } = {}) {
+    const y = facts(here);
+    const found = [];
+    for (const app of apps || []) {
+      if (!app || skip.includes(app.id) || (app.old && app.old.into)) continue;
+      if (app.profileId && here.profileId && app.profileId !== here.profileId) continue;
+      const x = facts(app);
+      const at = sentAt(app) || app.updatedAt || app.date || 0;
+      const days = Math.floor((now - at) / DAY);
+      const number = [...y.jobs.own, ...y.jobs.shared].some((k) => x.jobs.own.includes(k) || x.jobs.shared.includes(k));
+      const named = x.role && x.role === y.role && sameFirm(x.firm, y.firm) === true && !apart(x.where, y.where);
+      const other = !number && y.jobs.at.some((k) => x.jobs.at.includes(k));
+      const sure = number ? 'sure' : named && days <= SEASON_DAYS ? (other ? 'maybe' : 'likely') : '';
+      if (sure) found.push({ app, sure, why: number ? 'number' : 'name', state: standing(app), at, days });
+    }
+    const rank = (f) => ['maybe', 'likely', 'sure'].indexOf(f.sure) * 4 + (f.state === 'filled' ? 0 : 2);
+    return found.sort((p, q) => rank(q) - rank(p) || q.at - p.at)[0] || null;
+  }
+
+  /**
+   * The applications sent to the employer a page is about, newest first: [{ app, at, role, state, reached }]. Only those
+   * that were sent, and only where the employer is told for certain. `skip`: ids left out (this very application's).
+   */
+  function atFirm(apps, here, { skip = [] } = {}) {
+    const firm = firmOf(here);
+    return (apps || [])
+      .filter(
+        (a) => a && !skip.includes(a.id) && !(a.old && a.old.into) && sentAt(a) && sameFirm(firmOf(a), firm) === true,
+      )
+      .filter((a) => !a.profileId || !here.profileId || a.profileId === here.profileId)
+      .map((app) => ({
+        app,
+        at: sentAt(app),
+        role: employerOf(app).role,
+        state: standing(app),
+        reached: settle({ ...app }).reached,
+      }))
+      .sort((p, q) => q.at - p.at);
+  }
+
+  /** Are two entries two goes at one job (`again`: the id of the one before), never to be made one? */
+  const twice = (a, b) =>
+    a.again === b.id || b.again === a.id || (!!a.again && a.again === b.again && !!sentAt(a) && !!sentAt(b));
+
   /** The entry an id stands for: its own, or the one it was merged into (and that one, once, into another). */
   function keeper(apps, id) {
     const find = (x) => (apps || []).find((a) => a.id === x);
@@ -567,7 +630,9 @@
       const near = [...new Set(marks(next).flatMap((k) => [...(seen.get(k) || [])]))].sort((x, y) => x - y);
       const ties = next.kept
         ? []
-        : near.filter((n) => !out[n].kept).map((n) => [n, tie(out[n], next, next.date || 0, { stored: true })]);
+        : near
+            .filter((n) => !out[n].kept && !twice(out[n], next))
+            .map((n) => [n, tie(out[n], next, next.date || 0, { stored: true })]);
       const [i] = ties.find(([, t]) => t === 'job') || [];
       if (i != null) {
         moved[next.id] = out[i].id;
@@ -1621,6 +1686,9 @@
     employerOf,
     sameApplication,
     findApplication,
+    standing,
+    earlier,
+    atFirm,
     mergeApps,
     mergeDuplicates,
     keeper,

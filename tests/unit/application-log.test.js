@@ -247,6 +247,31 @@ test('log: where the page names no job, the postings its tab was on in between t
   }
 });
 
+test('log: a second go at a job that was sent is an entry of its own, and the first stays as it was', async () => {
+  const job = fill({
+    url: 'https://acme.wd3.myworkdayjobs.com/en-GB/Careers/job/London/Summer-Analyst_R205154/apply/applyManually',
+    host: 'acme.wd3.myworkdayjobs.com',
+    company: 'Acme',
+    role: 'Summer Analyst',
+    ats: 'workday',
+    jobId: 'R205154',
+  });
+  for (const days of [5, 20, 40]) {
+    installChrome();
+    const at = Date.now() - days * 864e5;
+    const { id } = await store.addHistory(job);
+    await store.updateHistory((list) => list.map((a) => ({ ...sent(a, at), date: at, updatedAt: at })));
+    const [first] = await store.getHistory();
+    const second = await store.addHistory(job);
+    assert.notEqual(second.id, id, `${days} days later`);
+    assert.equal(second.again, id);
+    assert.equal((await store.addHistory(job)).id, second.id, 'its next step');
+    await store.tidyUp({ force: true });
+    assert.deepEqual((await store.getHistory()).find((a) => a.id === id), first, 'untouched, after the daily tidy too');
+    assert.equal((await store.getHistory()).length, 2);
+  }
+});
+
 /* --------------------------------------------------------- nothing is lost */
 
 const LEVER = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11';

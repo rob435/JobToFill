@@ -1251,16 +1251,26 @@
   /**
    * Log an application. A fill of one already in the log (another step, a refill, the form opened again, the posting's
    * address and the form's: JTF.tracker.findApplication) updates its entry with the richest of both, keeping the date
-   * it was first filled. `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has
-   * been. → the entry.
+   * it was first filled. One that was sent already is left as it is: another go at it is an entry of its own, which says
+   * so (`again`: the first one's id), unless this fill `follows` it (an employer's questionnaire) or comes within the hour
+   * (the pages after its last step). `anew`: the id of the one the person said to go again at, or that this is no part of.
+   * `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has been. → the entry.
    */
-  const addHistory = exclusive(async function addHistory(entry, { sameTab = '', trail = [] } = {}) {
+  const SITTING = 3600e3;
+  const addHistory = exclusive(async function addHistory(entry, opts = {}) {
+    const { sameTab = '', trail = [], follows = false, anew = '' } = opts;
     const history = await getHistory();
     const now = Date.now();
     const T = JTF.tracker;
-    const i = T
+    let i = T
       ? T.findApplication(history, entry, now, { sameTab, trail })
       : history.findIndex((h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000);
+    const was = T && i >= 0 && history[i].id !== sameTab ? history[i] : null;
+    const over = was && !follows && T.sentAt(was) && now - (was.updatedAt || was.date) >= SITTING;
+    if (was && (over || was.id === anew)) {
+      entry = { ...entry, again: was.id };
+      i = -1;
+    }
     if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
     else if (T) history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
     else {
