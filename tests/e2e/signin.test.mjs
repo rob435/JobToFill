@@ -446,7 +446,7 @@ test('a site slow to make the account is waited for, and its word heard', { skip
   const { page, id } = await start(`${WD}?fresh=1&making=7000`);
   await eventually(() => stored(page, 'created'), 40000, 'the account to be created');
   await over(id);
-  assert.match(await toast(page), /Account created on acme\.wd3\.myworkdayjobs\.com\. Open the link it emailed you/);
+  assert.match(await toast(page), /Account created with Acme\. Open the link it emailed you/);
   assert.equal(await stored(page, 'creates'), '1');
   await page.close();
 });

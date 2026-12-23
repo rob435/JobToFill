@@ -370,8 +370,8 @@ test('before: the popup asks once whether this page’s application was sent', a
   const open = async (at) => {
     const page = await h.open(at);
     const popup = await h.extPage(`popup/popup.html?tab=${await h.tabId(page)}`);
-    await until(popup.call, () => !document.querySelector('#tonight-add').hidden);
-    await wait(700);
+    await until(popup.call, () => ['#before', '#earlier'].some((id) => !document.querySelector(id).hidden));
+    await wait(700); // (time for the other one, were it to come up too)
     const said = await popup.call(() =>
       ['#before', '#earlier'].map((id) => document.querySelector(id)).map((b) => (b.hidden ? '' : b.textContent)),
     );
