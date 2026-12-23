@@ -39,7 +39,7 @@ test('before: an application sent stops every way of starting, with its day and 
   for (const way of ['fill', 'quick', 'auto', 'letter', 'night', 'answer']) {
     const q = said({ hit: hit(app('a', 20)) }, way);
     assert.equal(q.stop, true, way);
-    assert.equal(q.text, 'You applied to this on 3 December. Status: Applied.');
+    assert.equal(q.text, 'You applied to this on 3 December.');
   }
   assert.deepEqual(said({ hit: hit(app('a', 20)) }, 'fill').buttons, [
     'See what I sent',
@@ -47,12 +47,15 @@ test('before: an application sent stops every way of starting, with its day and 
     'It’s a different role',
   ]);
   assert.equal(said({ hit: hit(app('a', 20)) }, 'letter').buttons[1], 'Write it anyway');
+  // How it stands, once there is more to say than that you applied.
+  const met = { ...app('a', 20), manual: { stage: 'interview', at: NOW - DAY } };
+  assert.equal(said({ hit: hit(met) }).text, 'You applied to this on 3 December. Status: Interview.');
 });
 
 test('before: matched by name alone, it says which job it means', () => {
   assert.equal(
     said({ hit: hit(app('a', 20), 'likely') }).text,
-    'You applied for Operations Analyst at Acme on 3 December, and this looks like the same job. Status: Applied.',
+    'You applied for Operations Analyst at Acme on 3 December, and this looks like the same job.',
   );
   assert.equal(said({ hit: hit(app('a', 20), 'maybe') }), null, 'half a match says nothing');
 });

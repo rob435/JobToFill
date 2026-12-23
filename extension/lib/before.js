@@ -78,12 +78,14 @@
   const WORDS = {
     sent: ({ hit }, now) => {
       const when = dayWords(hit.at, now);
-      const status = `Status: ${JTF.tracker.stageWords(JTF.tracker.settle({ ...hit.app, old: null })) || 'Applied'}.`;
+      const stage = JTF.tracker.stageWords(JTF.tracker.settle({ ...hit.app, old: null }));
+      // (“Applied” is what it has just said.)
+      const status = stage && stage !== 'Applied' ? ` Status: ${stage}.` : '';
       // By name alone it can be another job of the same title: named, so that the person can tell.
       const what = jobName(hit.app);
       return hit.sure === 'sure' || hit.samePage || !what
-        ? `You applied to this ${when}. ${status}`
-        : `You applied for ${what} ${when}, and this looks like the same job. ${status}`;
+        ? `You applied to this ${when}.${status}`
+        : `You applied for ${what} ${when}, and this looks like the same job.${status}`;
     },
     page: ({ said }) => `The site says you have applied to this already: ${quoted(said.before.quote)}.`,
     closed: ({ said }) => JTF.jobpage.closedText(said.closed),

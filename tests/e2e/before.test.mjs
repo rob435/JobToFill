@@ -97,7 +97,7 @@ test('before: every way of starting says so before a box is filled and before th
     if (name === 'the right-click menu') assert.ok(await asked(page, /You applied to this/), name);
     else {
       assert.ok(r && r.ask, `${name}: ${JSON.stringify(r)}`);
-      assert.equal(r.ask.text, `You applied to this on ${dayOf(20)}. Status: Applied.`, name);
+      assert.equal(r.ask.text, `You applied to this on ${dayOf(20)}.`, name);
       assert.deepEqual(
         r.ask.actions.map((a) => a.label).filter((l) => !/anyway/.test(l)),
         ['Show it in Applications', 'It’s a different role'],
@@ -311,7 +311,7 @@ test('before: the popup says it as it opens, and its buttons answer', async () =
     });
   await until(popup.call, () => !document.querySelector('#before').hidden);
   assert.deepEqual(await shown(), [
-    `You applied to this on ${dayOf(20)}. Status: Applied.`,
+    `You applied to this on ${dayOf(20)}.`,
     ['Show it in Applications', 'Fill it anyway', 'It’s a different role'],
   ]);
   // Pressing Fill all the same asks, and fills nothing.
