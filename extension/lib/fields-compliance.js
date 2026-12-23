@@ -553,6 +553,39 @@
     return tests.length ? all3(tests) : undefined;
   };
 
+  // Work that isn't yours here, whoever is named: "an Acme customer", "a health insurance company", "the U.S.
+  // Government", "under another name".
+  const OTHER_WORK =
+    /\b(for|at|with|by) an? ((?!at |the |our |this )\w+ ){1,3}(company|firm|organi[sz]ation|business|agency|employer)\b|\b(for|at|with|by) an? (\w+ ){0,3}(client|customer|competitor)\b|\b(client|customer|competitor)s? of\b|\bother than\b|\bunder (a|an|any|another) (\w+ )?name\b|\b(dismissed|terminated|misconduct|government|military|department of)\b/;
+  // "As a contractor", "on a full-time basis", "through an agency": one way of working here.
+  const AS_WHAT =
+    /(?<!\bnot )\b(?:as|on|through) an? (?:\w+ )?(contractor|consultant|freelancer|temp|temporary|vendor|agency|full time|permanent)\b/;
+
+  /**
+   * Which of your jobs here is plainly what a question asks about, or undefined: not one that ended before "the past two
+   * years", nor an internship for "as a contractor", nor any for "an Acme customer".
+   */
+  function workMeant(jobs, said, ctx) {
+    // (But "an Acme company" is Acme's.)
+    const names = [...((ctx.employer && ctx.employer.names) || []), ...jobs.map((e) => e.company)];
+    if (!wayRound(said) || OTHER_WORK.test(unnamed(said, names))) return undefined;
+    const when = timeAsked(said, today(ctx));
+    const until = (e) => {
+      const d = e.current ? null : U.parseDate(e.endDate);
+      return e.current ? today(ctx).getTime() : d ? new Date(d.year, (d.month || 1) - 1, d.day || 28).getTime() : NaN;
+    };
+    const wide = said.replace(WIDER, ' ');
+    const as = !/\bor\b/.test(wide) && wide.match(AS_WHAT);
+    // "Have you completed an internship at Acme?", of a job there that was none: yours to say.
+    const internship = INTERN.test(said) && !/\b(worked|employed|employee|contractor)\b/.test(said);
+    return jobs.find(
+      (e) =>
+        (!when || when(until(e)) === true) &&
+        (!as || saysOfJob(e)(as[1]) === true) &&
+        (!internship || INTERN.test(U.normalize(e.title || ''))),
+    );
+  }
+
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
     // "Have you applied to us before?": what the log shows was sent to this employer (fromLog), over a "No" you gave for
@@ -620,6 +653,8 @@
       get(p, ctx) {
         const q = ctx.question || '';
         const v = val(p.compliance.previouslyEmployed);
+        const said = sentence(ctx, WORK_ASKED);
+        const way = wayRound(said);
         // Your work history settles it: Lidl among your jobs is a Yes to "Have you ever worked for Lidl?", whatever you
         // said of other employers, and no job at all now a No to "Are you an internal applicant?".
         const either =
@@ -636,11 +671,11 @@
         const here = jobs.filter((e) => employerNamed(e.company, q) || names.includes(bareName(e.company)));
         if (here.length && current) return val(here.some((e) => e.current) ? 'Yes' : 'No');
         if (here.length && WORK_ASKED.test(q)) {
-          // "Have you completed an internship at Acme?", of a job there that was none: yours to say.
-          const internship = INTERN.test(q) && !/\b(worked|employed|employee|contractor)\b/.test(q);
-          const job = internship ? here.find((e) => INTERN.test(U.normalize(e.title || ''))) : here[0];
-          return job ? val('Yes', { avoid: theYes(saysOfJob(job)) }) : null;
+          const job = workMeant(here, said, ctx);
+          return job ? val(way < 0 ? 'No' : 'Yes', { avoid: theYes(saysOfJob(job)) }) : null;
         }
+        // ("I have not previously worked for Acme": yes is a No.)
+        if (v && way < 1) return way ? val(v.canonical === 'no' ? 'Yes' : 'No') : null;
         if (!v && current && jobs.length && !jobs.some((e) => e.current)) return val('No');
         // FDM's "Do you currently work for us?": someone who worked here before may not now, so only a No answers it.
         // Nor does a Yes say you are re-joining after a career break, were made redundant there or took part in one

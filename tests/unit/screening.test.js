@@ -1013,6 +1013,7 @@ test('applied or worked here before, in one question: either is a Yes', () => {
   p.experience = [{ company: 'Acme', title: 'Summer Intern', startDate: '2025-06', endDate: '2025-08' }];
   assert.equal(onAcme(p, q), 'Yes');
   assert.equal(onAcme(p, 'Have you applied to Acme before?'), 'No');
+  assert.equal(onAcme(p, 'Have you applied to or worked for Acme in the last 12 months?'), null);
   // Not known whether you worked there: no No.
   p.experience = [];
   p.compliance.previouslyEmployed = '';
@@ -1136,6 +1137,28 @@ test('worked here before: this employer among your jobs, however the question na
   assert.equal(worked('Have you ever worked for Acme before?'), 'Yes');
   // An internship there is what it says: not any job.
   assert.equal(worked('Have you previously completed an internship at Acme?'), null);
+  // What isn't that work: too long ago, another way of working, somebody else's, or the opposite.
+  p.experience[0] = { company: 'Acme', title: 'Summer Intern', startDate: '2024-06', endDate: '2024-08' };
+  for (const [q, is] of [
+    ['Have you been employed by Acme in the past year?', null],
+    ['Have you been employed by Acme in the past three years?', 'Yes'],
+    ['Have you ever worked for Acme as a contractor?', null],
+    ['Have you previously been employed by us on a full-time basis?', null],
+    ['Have you ever worked for Acme as an employee, intern or contractor?', 'Yes'],
+    ['Have you worked for Acme in any capacity (including as a contractor)?', 'Yes'],
+    ['I was previously employed directly by Acme, not as a sub-contractor.', 'Yes'],
+    ['Have you worked for an Acme customer in the past ten years?', null],
+    ['Have you previously worked for an Acme company?', 'Yes'],
+    ['Have you ever worked for a health insurance company?', null],
+    ['Have you ever worked for our company under a different name?', null],
+    ['Have you ever been employed by the U.S. Government in a civilian or military capacity?', null],
+    ['Were you previously employed by Acme and dismissed for misconduct?', null],
+    ['I have not previously worked for Acme', 'No'],
+  ])
+    assert.equal(worked(q), is, q);
+  const note =
+    'Have you worked for Fabrikam within the past two years? If you have not worked for it, please select “No.”';
+  assert.equal(worked(note), 'No');
   // One you still have.
   p.experience[0] = { company: 'Acme', title: 'Placement Student', startDate: '2026-09', endDate: '', current: true };
   assert.equal(worked('Are you currently employed by us?'), 'Yes');
