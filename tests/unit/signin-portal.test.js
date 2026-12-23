@@ -43,3 +43,11 @@ test('a wrong password your browser puts in the box is sent once, then the ones 
   await none.fill();
   assert.deepEqual(none.sent(), [OTHER]);
 });
+
+test('a page opening on “Create Account” whose “Sign In” asks for the email first: “Next” is asked for, then it signs in', async () => {
+  const p = await visit(w, { opens: 'signup', emailFirst: true, account: [EMAIL, USUAL] });
+  assert.match(await p.fill(), /Press “Next”: if Acme then asks for your password, JobToFill signs you in/);
+  assert.ok(p.inside());
+  assert.deepEqual(p.sent(), [USUAL]);
+  assert.deepEqual(p.sent('create'), []);
+});

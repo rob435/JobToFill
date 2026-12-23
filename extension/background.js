@@ -6101,7 +6101,9 @@ async function accountStep(tabId, frames, settings, opts) {
   const pick = (kind) => states.find((s) => s.kind === kind && s.pure);
   let page = applying ? null : pick('signup') || pick('login') || pick('verify') || pick('chooser');
   if (!page) {
-    const first = !applying && !opts.auto && !opts.pilot && states.find((s) => s.emailFirst && s.username);
+    // (One the flow came to itself too, not one it is waiting on already.)
+    const asks = !applying && !opts.pilot && !(opts.auto && flow && flow.stage === 'email-first');
+    const first = asks && states.find((s) => s.emailFirst && s.username);
     if (first) return emailFirst(tabId, flow, first, opts);
     if (!flow) return null;
     // Did the site take the sign-in (or let the new account in)? Whatever page it opened on, its login is remembered.
