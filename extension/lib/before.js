@@ -114,6 +114,7 @@
           : `You applied to an earlier intake of this ${dayWords(hit.at, now)}.`,
   };
 
+  // (The first begins nothing and costs nothing: the keyboard is put on it.)
   const BUTTONS = {
     sent: ['see', 'anyway', 'other'],
     page: ['record', 'anyway'],
@@ -122,7 +123,7 @@
     filled: ['sent', 'carry'],
     limit: ['see', 'anyway'],
     wait: ['see', 'anyway'],
-    unfit: ['carry', 'profile'],
+    unfit: ['profile', 'carry'],
   };
 
   /* ------------------------------------------------------------- rules */
@@ -358,6 +359,9 @@
       const about = /^(page|closed|unfit|twin|late)$/.test(found.kind) ? null : app;
       const q = { ...found, way, press, url, at: Date.now(), id: about ? about.id : '', copy: !!(about && about.copy) };
       if (found.kind === 'page') q.said = f.said.before;
+      // (“Fix my profile” opens at what the advert asks about.)
+      if (found.kind === 'unfit')
+        q.section = { sponsorship: 'work', nationality: 'personal' }[f.fit[0].kind] || 'education';
       await area().set({ [askKey(tabId)]: q });
       return q;
     }
@@ -461,7 +465,7 @@
         return { ok: true, go: false, waiting: true };
       }
       if (what === 'profile') {
-        await api.runtime.openOptionsPage();
+        await api.tabs.create({ url: api.runtime.getURL(`options/options.html#${q.section || 'education'}`) });
         return { ok: true, go: false, waiting: true };
       }
       await area().remove(askKey(tabId));

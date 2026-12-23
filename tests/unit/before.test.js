@@ -141,7 +141,7 @@ test('before: the worst first, and one thing at a time', () => {
     [unfit.text, unfit.buttons],
     [
       'The advert says “You must graduate in 2028”, and your profile says you graduate in 2027.',
-      ['Carry on', 'Fix my profile'],
+      ['Fix my profile', 'Carry on'],
     ],
   );
   // A plain fill costs nothing: what doesn't fit is a line, and a closed page has no form.

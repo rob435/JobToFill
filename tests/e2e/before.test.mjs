@@ -575,6 +575,13 @@ test('before: what the advert asks and your profile hasn’t stops what costs mo
   assert.equal(kind, 'unfit');
   assert.match(text, /^The advert says “You must be graduating in \d+ or \d+”, and your profile says you graduate/);
   assert.equal(ai.calls.length, calls);
+  // “Fix my profile” opens at what is asked about, and the question waits.
+  assert.equal((await h.handler('jtf:before-answer', page, { press: 'before-profile' })).waiting, true);
+  if (!isFirefox) {
+    const settings = () => h.context.pages().find((p) => /options\.html#education$/.test(p.url()));
+    await until(async () => !!settings());
+    await settings().close();
+  }
   await page.close();
   page = await h.open(at);
   const r = await h.handler('jtf:fill', page, { ai: false });
