@@ -38,8 +38,20 @@
     [/^tally\.so$/, (u) => /^\/[re]\/(\w+)/.exec(u.pathname)?.[1]],
   ];
 
+  // What a job's address has where another's has its name: "/jobs/job/Graduate-Civil-Engineer-Nuclear/611".
+  const KINDS = 'jobs?|postings?|vacanc(?:y|ies)|positions?|roles?|requisitions?|openings?|opportunit(?:y|ies)';
+  const NAMED = new RegExp(
+    `\\/(?:${KINDS})\\/(?:(?:${KINDS}|details?|job-?details?|descriptions?)\\/)*([\\w.-]+)(?:\\/(\\d{2,4})(?=\\/|$))?(?:\\/|$)`,
+    'i',
+  );
+  const NO_NAME = new RegExp(
+    `^(?:${KINDS}|job-?details?|descriptions?|apply|applications?|review|questions?|form|details?|list|search|view|index|login|step[-_]?\\d+|results|apply-now|new|all|open|search-results|\\d+)(?:\\.html?)?$`,
+    'i',
+  );
+
   // Public posting identity. Prefer a board's own requisition number and tenant over shared portal
   // IDs, campaign numbers and other tracking parameters. Some single-page sites route under a hash.
+  // `ids`: every number the path of an employer's own site has; `form`: a form builder's, which may ask for several jobs.
   function jobIdentity(url) {
     if (!url || typeof url !== 'string') return {};
     let u;
@@ -55,7 +67,8 @@
     let id = board && a?.jobId;
     const hash = routeOf(u);
     const path = hash.startsWith('/') ? hash.split('?')[0] : u.pathname;
-    if (!id) id = FORM_BUILDERS.find(([host]) => host.test(u.hostname))?.[1](u);
+    const form = !id && FORM_BUILDERS.find(([host]) => host.test(u.hostname))?.[1](u);
+    if (form) id = form;
     if (!id) {
       const queryKey =
         /^(?:job|[lns]?job_?id|currentjobid|jobreqid|gh_jid|ashby_jid|req|req_?id|requisition_?id|posting_?id|jobpostingid|career_job_req_id|vacancy_?id|position_?id|opportunity_?id|folderid|jid|jk)$/i;
@@ -71,6 +84,11 @@
         });
       }
     }
+    // Small employers often publish /jobs/product-designer with no numeric ID.
+    // Only compare the job segment. A later /apply/step-2 is still the same role.
+    const [, name, short] = NAMED.exec(path) || [];
+    const slug = name && !NO_NAME.test(name) ? name.toLowerCase() : '';
+    const ids = board || id ? [] : JTF.jobpage?.urlJobIds(u.origin + path) || [];
     if (!id) {
       const named =
         /\/(?:jobs?|postings?|vacancies|positions?|roles?|requisitions?|openings?|opportunities)\/([\w.-]*\d[\w.-]*)(?:\/|$)/i.exec(
@@ -80,23 +98,46 @@
       const req = path.match(/(?:^|[^a-z0-9])((?:JR|REQ|R)[-_]?\d{3,}(?:-\d+)?)(?=$|[^a-z0-9])/i)?.[1];
       id =
         req ||
-        JTF.jobpage?.urlJobIds(u.origin + path).at(-1) ||
+        ids.at(-1) ||
         (named && !/^step[-_]?\d+$/i.test(named) && named) ||
-        path.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:\b(?:JR|R|REQ)[-_]?)?\d{5,}/gi)?.at(-1);
+        path.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:\b(?:JR|R|REQ)[-_]?)?\d{5,}/gi)?.at(-1) ||
+        // (Two postings of one name: ".../jobs/job/Graduate-Civil-Engineer/583" and "…/611".)
+        (slug && short);
     }
-    // Small employers often publish /jobs/product-designer with no numeric ID.
-    // Only compare the job segment. A later /apply/step-2 is still the same role.
-    const name = path.match(
-      /\/(?:jobs?|postings?|vacancies|positions?|roles?|requisitions?|openings?|opportunities)\/([\w.-]+)(?:\/|$)/i,
-    )?.[1];
-    const slug =
-      name &&
-      !/^(?:apply|applications?|review|questions?|form|details?|list|search|view|index|login|step[-_]?\d+|results|apply-now|new|all|open|openings|search-results)(?:\.html?)?$/i.test(
-        name,
-      )
-        ? name.toLowerCase()
-        : '';
-    return { id: String(id || '').toLowerCase(), tenant, board, slug, host: u.hostname, path };
+    const out = { id: String(id || '').toLowerCase(), tenant, board, slug, host: u.hostname, path };
+    if (ids.length > 1) out.ids = ids.map((v) => String(v).toLowerCase());
+    if (form) out.form = true;
+    return out;
+  }
+
+  // Where a sign-in page goes on to, in its address: Workday's /login?redirect=/en-GB/Careers/job/…_R205154/apply.
+  const GOES_TO =
+    /^(?:redirect(?:ion)?(?:_?(?:ur[il]|to))?|return(?:_?(?:ur[il]|to))?|next|continue|dest(?:ination)?|target|back_?url|goto|r)$/i;
+
+  /** An address said in another's query, read from there: '' when it is none. */
+  function saidIn(u, value) {
+    try {
+      const to = /^(?:%2f|https?%3a)/i.test(value) ? decodeURIComponent(value) : value;
+      return /^(?:\/(?!\/)|https?:\/\/)/i.test(to) ? pageUrl(new URL(to, u).href) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * The job's address behind a sign-in page's, when that names no job and goes on to one on the same site; else the
+   * address itself.
+   */
+  function behind(url) {
+    if (!pageUrl(url) || jobIdentity(url).id) return url;
+    const u = new URL(url);
+    let job = '';
+    for (const params of [u.searchParams, new URLSearchParams(u.hash.split('?')[1] || '')])
+      params.forEach((value, key) => {
+        const to = !job && GOES_TO.test(key) ? saidIn(u, value) : '';
+        if (to && hostOf(to) === u.hostname && jobIdentity(to).id) job = to;
+      });
+    return job || url;
   }
 
   /** An explicit mismatch vetoes shared paths, same-tab recency, profile names and matching role titles. */
@@ -107,7 +148,9 @@
 
   function conflict(x, y) {
     if (x.board && x.board === y.board && x.tenant && y.tenant && x.tenant !== y.tenant) return true;
-    if (x.id && y.id) return x.id !== y.id;
+    // (Every job of Mace's ends in one number, "/477124/22130/2027-data-analytics-graduate-london": each has one of its own.)
+    const more = (p, q) => (p.ids || []).some((n) => !(q.ids || []).includes(n));
+    if (x.id && y.id) return x.id !== y.id || (more(x, y) && more(y, x));
     return !!(x.host === y.host && x.slug && y.slug && x.slug !== y.slug);
   }
 
@@ -129,7 +172,11 @@
   // claim a newly named job on recency alone. Known posting aliases may link the two.
   function compatible(entry, url, a = jobIdentity(entry.url), b = jobIdentity(url)) {
     if (!b.host || a.host !== b.host || conflict(a, b)) return false;
-    if (b.id && !a.id) return idsFor(entry).has(b.id) || (!!a.slug && a.slug === b.slug);
+    if (b.id && !a.id) {
+      const source = jobIdentity(entry.posting?.url || entry.job?.url);
+      if (source.id === b.id && conflict(source, b)) return false;
+      return idsFor(entry).has(b.id) || (!!a.slug && a.slug === b.slug);
+    }
     if (b.slug && !a.slug && !b.id) {
       const source = jobIdentity(entry.posting?.url || entry.job?.url);
       return source.host === b.host && source.slug === b.slug;
@@ -383,6 +430,7 @@
     canAttach,
     pageUrl,
     jobIdentity,
+    behind,
     otherJob,
     anchor,
     compatible,

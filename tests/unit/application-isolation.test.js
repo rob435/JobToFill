@@ -55,6 +55,17 @@ const pairs = [
   ['https://jobs.example/roles/analyst', 'https://jobs.example/roles/developer'],
   ['https://jobs.example/careers/#/jobs/finance-intern', 'https://jobs.example/careers/#/jobs/tech-intern'],
   ['https://jobs.example/#!/jobs/analyst', 'https://jobs.example/#!/jobs/engineer'],
+  // Mace: every job's address ends in one number, its own before it.
+  [
+    'https://macegroup.engageats.co.uk/Vacancies/W/5811/0/477124/22130/2027-data-analytics-graduate-london',
+    'https://macegroup.engageats.co.uk/Vacancies/W/5737/0/477089/22130/2027-data-analytics-apprenticeship-london',
+  ],
+  // Morgan Sindall: "job" where another site has the job's name.
+  [
+    'https://morgansindall.career-portal.co.uk/jobs/job/Graduate-Civil-Engineer-Nuclear/611',
+    'https://morgansindall.career-portal.co.uk/jobs/job/Graduate-Electrical-Engineer-England-Wales/582',
+  ],
+  ['https://jobs.example/jobs/job/Graduate-Engineer/611', 'https://jobs.example/jobs/job/Graduate-Engineer/583'],
 ];
 for (const [i, [a, b]] of pairs.entries())
   test('distinct postings stay separate in URL pair ' + (i + 1), async () => {
@@ -332,6 +343,29 @@ test('what was written or found for one job is not taken for the next one at the
   assert.equal(application.matches(found, where(other), now), false);
   assert.equal(application.chooseLetter([letter], where(), now), letter);
   assert.equal(application.chooseLetter([letter], where(other), now), null);
+});
+
+test('a letter for one of a firm’s programmes is not offered on another whose address shares a number or a word', () => {
+  const mace = 'https://macegroup.engageats.co.uk/Vacancies/W/5811/0/';
+  const sindall = 'https://morgansindall.career-portal.co.uk/jobs/job/';
+  for (const [a, b] of [
+    [
+      mace + '477124/22130/2027-data-analytics-graduate-london',
+      mace + '477136/22130/2027-ai-solutions-graduate-london',
+    ],
+    [sindall + 'Graduate-Civil-Engineer-Nuclear/611', sindall + 'Graduate-Electrical-Engineer-England-Wales/582'],
+  ]) {
+    const letter = {
+      url: a,
+      tabId: 4,
+      profileId: 'p',
+      posting: { title: '', company: 'Mace', url: a },
+      attachedAt: since,
+    };
+    const on = (url) => ({ url, tabId: 5, profileId: 'p', trail: [] });
+    assert.equal(application.chooseLetter([letter], on(a), since + 60e3), letter, 'its own');
+    assert.equal(application.chooseLetter([letter], on(b), since + 60e3), null, b);
+  }
 });
 
 test('one portal for two employers: the second one’s form, reached from its own site, is asked about', () => {
