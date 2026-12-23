@@ -378,6 +378,9 @@
       if (!known || !known.found) return null;
       const { found, url } = known;
       if (!found.stop) {
+        // (Filled now, it is a second go at the one that ended: the emails to come are for that one.)
+        const { app, sure } = known.f.hit || {};
+        if (found.kind === 'past' && sure !== 'maybe') await note(tabId, url, { anew: app.id });
         if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
         else await note(tabId, url, { passed: [found.kind] });
         return { line: found.text };

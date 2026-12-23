@@ -300,6 +300,19 @@ test('log: a second go at a job that was sent is an entry of its own, and the fi
   }
 });
 
+test('log: a second go whose page names no job has the first’s name for it, and its own emails', async () => {
+  installChrome();
+  const at = Date.now() - 20 * DAY;
+  await local().set({ history: [sent(entry('one', 20, workday()), at)] });
+  const step = workday({ role: 'My Information', company: '', location: '' });
+  const second = await store.addHistory(step, { anew: 'one' });
+  assert.deepEqual([second.again, second.company, second.role], ['one', 'Acme', 'Summer Analyst']);
+  await store.updateHistory((list) => list.map((a) => (a.id === second.id ? sent(a) : a)));
+  const mail = { from: [{ name: 'Acme', email: 'jobs@acme.com' }], subject: 'Your application', at: Date.now() };
+  const text = 'Unfortunately, we will not be taking your application for the Summer Analyst role further.';
+  assert.equal(T.match({ ...mail, text }, await store.getHistory()).id, second.id);
+});
+
 test('log: a third go stays apart from the first, and a second from the one its first was made one with', async () => {
   const at = (id, days, over) => sent(entry(id, days, workday(over)), Date.now() - days * DAY);
   const three = [at('one', 60), at('two', 30, { again: 'one' }), at('three', 5, { again: 'two' })];

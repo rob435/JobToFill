@@ -1339,6 +1339,10 @@
       i = -1;
     } else if (i < 0 && kept(anew)) entry = { ...entry, again: anew };
     else if (i < 0 && kept(carry)) i = history.findIndex((h) => h.id === carry);
+    // Its page may only say “My Information”: it is the first one's job, or that one gets its emails.
+    const first = T && i < 0 && entry.again && history.find((h) => h.id === entry.again);
+    for (const k of first ? ['company', 'role', 'location', 'jobUrl'] : [])
+      if (!entry[k] || (k === 'role' && !T.roleKey(entry.role))) entry = { ...entry, [k]: first[k] || entry[k] || '' };
     if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
     else if (T) {
       history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });

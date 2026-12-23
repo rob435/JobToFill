@@ -4,11 +4,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { load } = require('./helpers.js');
+const { load, installChrome } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
-for (const f of ['jobpage', 'tracker', 'again', 'signin', 'before']) require(path.join(LIB, `${f}.js`));
+for (const f of ['jobpage', 'tracker', 'again', 'advert', 'employer', 'signin', 'before'])
+  require(path.join(LIB, `${f}.js`));
 const { before, tracker } = JTF;
 
 const DAY = 86400e3;
@@ -192,4 +193,33 @@ test('before: what was answered is never asked again', () => {
   // Gone ahead with, and sent: that second one is news again.
   const second = app('b', 2, { again: 'a' });
   assert.equal(before.earlier([second, { ...a, passed: ['sent'] }], here, NOW, { asking: true }).app.id, 'b');
+});
+
+test('before: going again where they turned you down is a second go at that job', async () => {
+  installChrome();
+  const { store } = JTF;
+  const url = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11/apply';
+  const no = { kind: 'rejected', at: Date.now() - 5 * DAY, messageId: 'no' };
+  const first = app('a', 0, { url, date: Date.now() - 30 * DAY, updatedAt: Date.now() - 30 * DAY, events: [no] });
+  await store.updateHistory(() => [first]);
+  const mem = {};
+  const none = { addListener() {} };
+  const tabs = { get: async (id) => ({ id, url }), query: async () => [], onUpdated: none, onRemoved: none };
+  const gate = before.create({
+    api: { tabs, storage: { onChanged: none } },
+    store,
+    area: () => ({
+      get: async (k) => ({ [k]: mem[k] }),
+      set: async (o) => void Object.assign(mem, o),
+      remove: async () => {},
+    }),
+    mine: async () => [],
+    here: async () => ({ url }),
+    pageSays: async () => null,
+  });
+  assert.match((await gate.ask(1, 'fill')).line, /^They turned you down for this before/);
+  // (A test they send for it is this one's then: tracker.match goes by it.)
+  const { anew } = await gate.went(1, url);
+  const second = await store.addHistory({ url, filled: 12, role: '', company: '' }, { anew });
+  assert.deepEqual([second.again, second.role], ['a', 'Operations Analyst']);
 });
