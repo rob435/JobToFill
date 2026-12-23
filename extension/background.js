@@ -660,8 +660,13 @@ function fillTab(tabId, options) {
       if (plain && running.plain && (!running.own || opts.pilot)) return running.done;
       if (!opts.auto) await Promise.race([running.done.catch(() => {}), fillStuck(tabId)]);
     }
-    const first = await askFirst(tabId, opts, plain);
-    return first && first.ask ? asked(first.ask) : fillOnce(tabId, { ...opts, line: (first && first.line) || '' });
+    const asks = askFirst(tabId, opts, plain);
+    const first = await asks;
+    if (first && first.ask) return asked(first.ask);
+    // (Left while it was looked up: the page there now is not the one Fill was pressed on.)
+    const own = opts.auto || opts.pilot || opts.advance;
+    if (asks && !own && !(await entry.page.here())) return { error: PAGE_LEFT };
+    return fillOnce(tabId, { ...opts, line: (first && first.line) || '' });
   })();
   tabFills.set(tabId, entry);
   const clear = () => {
