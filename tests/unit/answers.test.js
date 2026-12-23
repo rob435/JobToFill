@@ -1384,6 +1384,12 @@ test('application facts: applied here before says Yes where the log does, never 
     assert.equal(A.applicationFacts(p, undefined, '', here), A.applicationFacts(p));
   const told = A.applicationFacts(p, undefined, '', { appliedBefore: true });
   assert.equal(told, A.applicationFacts(p).replace('employer before: No', 'employer before: Yes'));
+  assert.equal(line(A.applicationFacts(p, undefined, '', { appliedBefore: null })), undefined);
+  // Somebody with a job there in their CV isn't said never to have had one.
+  p.compliance.previouslyEmployed = 'No';
+  assert.match(A.applicationFacts(p), /Has worked for this employer before: No/);
+  assert.doesNotMatch(A.applicationFacts(p, undefined, '', { workedBefore: null }), /Has worked for this employer/);
+  p.compliance.previouslyEmployed = '';
   p.compliance.previouslyApplied = '';
   assert.equal(line(A.applicationFacts(p)), undefined);
   assert.equal(

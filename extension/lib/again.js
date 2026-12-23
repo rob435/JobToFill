@@ -557,16 +557,18 @@
   /**
    * The applications sent to the employer a page is about, newest first: [{ app, at, role, state, reached }]. Only those
    * that were sent, and only where the employer is the same for certain ("JPMC" is J.P. Morgan; Citadel Securities isn't
-   * Citadel). `skip`: ids left out (this very application's).
+   * Citadel). `skip`: ids left out (this very application's); `pressed`: also those whose Submit was pressed and nobody
+   * knows whether they went.
    */
-  function atFirm(apps, here, { skip = [] } = {}) {
+  function atFirm(apps, here, { skip = [], pressed = false } = {}) {
     const firm = firmFacts(here);
     const maybe = hinted(firm);
+    const went = (a) => sentAt(a) || (pressed && a.pressed);
     return (apps || [])
-      .filter((a) => asked(a, here, skip) && maybe(a) && sentAt(a) && byFirm(firmFacts(a), firm) === 'same')
+      .filter((a) => asked(a, here, skip) && maybe(a) && went(a) && byFirm(firmFacts(a), firm) === 'same')
       .map((app) => ({
         app,
-        at: sentAt(app),
+        at: whenOf(app),
         role: employerOf(app).role,
         state: standing(app),
         reached: settle({ ...app }).reached,
