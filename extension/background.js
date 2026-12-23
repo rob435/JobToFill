@@ -4777,6 +4777,9 @@ async function pilotRun(tabId, run) {
       return;
     }
     if (letter && !desks.missing(letter) && !(desk && desk.letter === 'failed')) return;
+    // Past a sign-in the page may be the first to say which job this is: asked before its letter is paid for.
+    const first = uploads ? null : await before.ask(tabId, 'auto', { toast: false, only: 'repeat' });
+    if (first && first.ask) return first.ask;
     say('letters', 'writing your cover letter and tailoring your CV…');
     const q = await quickStart(tabId, { pilot: true, again: true }).catch((err) => ({
       error: String((err && err.message) || err),
@@ -4833,8 +4836,9 @@ async function pilotRun(tabId, run) {
           return done('stopped', says, null, 'noform', nowhere || 'job');
         }
       }
-      await startLetters();
+      const ask = await startLetters();
       if (signal.aborted) continue;
+      if (ask) return done('stopped', ask.text, ask, 'asks', ask.text);
       say('filling', `filling in your details${where()}…`);
       // Only the first fill may write over what is there (Settings › Overwrite): later ones never touch what you typed.
       const summary = await fillTab(tabId, {

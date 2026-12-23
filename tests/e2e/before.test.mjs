@@ -360,6 +360,47 @@ test('before: past a sign-in, the page that names the job is still looked up; th
   await later.close();
 });
 
+test('before: Apply for me asks about the job it finds past a sign-in', chromium, async () => {
+  const site = /^https:\/\/careers\.acme-example\.com\//;
+  const signIn = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head><body><main>
+    <h1>Sign in</h1><form id="f"><label for="e">Email address</label><input id="e" type="email" name="email" required>
+    <label for="p">Password</label><input id="p" type="password" name="p" autocomplete="current-password" required>
+    <button type="submit">Sign In</button></form></main><script>document.getElementById('f').onsubmit = (e) => {
+    e.preventDefault(); location.href = '/in'; };</script></body></html>`;
+  await h.context.route(site, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: /\/in$/.test(route.request().url()) ? fixture(JOB) : signIn,
+    }),
+  );
+  const accounts = (list) =>
+    h.bg((l) => globalThis.JTF.passwords.update((d) => Object.assign(d, { credentials: l })), list);
+  const account = { id: 'c1', host: 'careers.acme-example.com', username: 'ada@example.com', updatedAt: 1 };
+  await accounts([{ ...account, password: 'Acme-Pass-24' }]);
+  await had({ url: 'https://acme.example/jobs/9' });
+  const page = await h.context.newPage();
+  await page.goto('https://careers.acme-example.com/start');
+  const [tabs, calls] = [await tabCount(), ai.calls.length];
+  assert.deepEqual(await h.handler('jtf:autopilot', page), { ok: true }, 'nothing is known of it yet');
+  const status = async () => h.bg((id) => globalThis.JTFBackground.runStatus(id), await h.tabId(page));
+  const run = await until(
+    async () => {
+      const r = await status();
+      return r && r.state !== 'running' && r;
+    },
+    null,
+    null,
+    60000,
+  );
+  assert.deepEqual([run.state, run.code, /\/in$/.test(page.url())], ['stopped', 'asks', true], JSON.stringify(run));
+  await wait(1500);
+  assert.equal(await tabCount(), tabs, 'no letter studio is opened');
+  assert.deepEqual([ai.calls.length, await boxes(page)], [calls, 0]);
+  await accounts([]);
+  await h.context.unroute(site);
+  await page.close();
+});
+
 test('before: Fill pressed on a page still drawing itself asks once it names its job', chromium, async () => {
   const site = /^https:\/\/careers\.acme-example\.com\//;
   const [form] = fixture(JOB).match(/<main[\s\S]*<\/main>/);
