@@ -5151,6 +5151,7 @@
       });
       return Object.assign({}, res, { state: res.state ? { kind: res.state.kind, ready: res.state.ready } : null });
     }),
+    accountTyped: (payload) => JTF.flow.typed(accountScan(payload)),
     accountWait: (token, payload) =>
       JTF.flow.wait(token, () => accountScan(payload), (payload && payload.timeout) || 5 * 60e3, {
         applicationHosts: payload && payload.applicationHosts,

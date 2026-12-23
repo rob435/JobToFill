@@ -5529,6 +5529,12 @@ async function rememberDefault(tabId, page) {
   return id;
 }
 
+/** There is an account here: remembered, and “Create Account”, gone to on purpose until now, is wanted no more. */
+async function accountIs(place) {
+  await passwords.notePlace(place, { exists: Date.now() });
+  await noteSignins(place, (rec) => ({ ...rec, creating: 0 }));
+}
+
 /**
  * The account existed before this flow: the logins it saved on the way (one made up for the sign-up page, one
  * "Created with your default password") aren't its password after all. That there is one is remembered.
@@ -5537,7 +5543,7 @@ async function accountExisted(flow, place) {
   flow.existed = true;
   const ids = [flow.remembered, flow.generated].filter(Boolean);
   flow.remembered = flow.generated = flow.made = null;
-  await passwords.notePlace(place, { exists: Date.now() });
+  await accountIs(place);
   if (ids.length)
     await passwords.update((data) => (data.credentials = data.credentials.filter((c) => !ids.includes(c.id))));
 }
@@ -5554,9 +5560,10 @@ async function dropMadeUp({ host, portal = '' }, mark) {
   });
 }
 
-/** The account was made: its login is no longer in doubt, and its password, refused while there was none, goes again. */
+/** The account was made, so there is one: its login is no longer in doubt, and its password, refused before, goes again. */
 async function accountMade(flow, place) {
   const { id, mark } = flow.made || {};
+  await accountIs(place);
   if (mark) await noteSignins(place, (rec, now) => signin.release(rec, mark, now));
   if (id)
     await passwords.update((data) => data.credentials.filter((c) => c.id === id).forEach((c) => delete c.pending));
@@ -5731,6 +5738,7 @@ function clickStep(tabId, flow, page, which, line, after) {
   const ignore = flowIgnore(flow);
   flow.stale = null;
   if (after) Object.assign(flow, after);
+  if (retrying && after && after.signin) flow.signin.wait = 8000;
   return {
     lines: [line],
     clicked: flow.clicks.map((c) => c.label),
@@ -5798,16 +5806,33 @@ function refillStep(tabId, flow, line) {
   };
 }
 
-// How long a sign-in's answer is waited for on the page it went from, and how often it is looked for.
+// How long the answer to a sign-in, or to any click of the flow's, is waited for on the page it was made on, and how often
+// it is looked for.
 const ANSWER_WAIT = 25e3;
 const ANSWER_LOOK = 2000;
 
-/** Is the site still thinking about the sign-in that went: its password in the box as it went, and not a word said? */
-const thinking = (flow, page) =>
-  !!flow.signin &&
-  !!page.sent &&
-  Date.now() - (flow.signin.at || 0) < ANSWER_WAIT &&
-  !(page.errors.length || page.badLogin || page.absent || page.locked === 'yes' || page.verifyEmail);
+/** The flow's last click, where it was to go to another form and this is still the page it was made on; else null. */
+function goingOn(flow, page) {
+  const last = flow.signin ? null : flow.clicks[flow.clicks.length - 1];
+  return last && last.which !== 'submit' && last.kind === page.kind ? last : null;
+}
+
+/** Is it too soon after another password for what the page says to be of that one? */
+const early = (flow, page) =>
+  !!flow.signin && !!page.sent && Date.now() - (flow.signin.at || 0) < (flow.signin.wait || 0);
+
+/**
+ * Is the site still thinking about what was pressed? A sign-in or a new account: its password in the box as it went, and
+ * not a word said. A way to another form (“Sign In”, “Create Account”): the page it was pressed on.
+ */
+function thinking(flow, page) {
+  const last = flow.signin || flow.clicks[flow.clicks.length - 1];
+  if (!last || Date.now() - (last.at || 0) >= ANSWER_WAIT) return false;
+  // (Another password went, and the page still says what it said of the last: a Fill of yours meanwhile isn't its answer.)
+  if (goingOn(flow, page) || early(flow, page)) return true;
+  const said = page.badLogin || page.absent || page.exists || page.locked === 'yes' || page.verifyEmail;
+  return !!page.sent && !page.errors.length && !said && (!!flow.signin || page.kind === 'signup');
+}
 
 /** What the frames of a tab are, as the flow reads them. */
 async function accountStates(tabId, flow) {
@@ -5835,7 +5860,9 @@ async function siteAnswer(tabId, flow, page, opts) {
     if (page.exists) await accountExisted(flow, place);
     return null;
   }
-  const made = flow.stage === 'registered';
+  // (Whatever came between: its “Verify your email” code, a page that asks for the email first.)
+  const made = !!flow.registered;
+  flow.registered = false;
   // Waiting for the email: another look at the page changes nothing, but your own Fill means you verified it.
   if (flow.stage === 'verify-email') {
     if (opts && opts.auto) return { lines: [] };
@@ -5847,6 +5874,8 @@ async function siteAnswer(tabId, flow, page, opts) {
     await noteSignins(place, (rec, now) => ({ ...rec, lockedAt: now }));
     await passwords.notePlace(place, { exists: Date.now() });
     await dropHand(tabId);
+    // (Locked at the password the account was made with moments ago: it isn't its password, as below.)
+    if (flow.signin && flow.made && flow.made.mark === flow.signin.mark) await accountExisted(flow, place);
     flow.signin = null;
     return null;
   }
@@ -5874,7 +5903,17 @@ async function siteAnswer(tabId, flow, page, opts) {
     const { mark } = flow.signin || {};
     if (mark) await noteSignins(place, (rec, now) => signin.release(rec, mark, now));
     flow.signin = null;
-    if (flow.stage === 'link-opened') return null;
+    // Your own Fill, once you were told to open the link, means that you have (the page may go on asking for it).
+    let told = 0;
+    await noteSignins(place, (rec, now) => {
+      told = rec.verify;
+      return { ...rec, verify: now };
+    });
+    if (flow.stage === 'link-opened' || (!opts.auto && signin.within(told, Date.now()))) {
+      flow.stage = 'link-opened';
+      flow.stale = page.notices || [];
+      return null;
+    }
     const stop = (line) => ({ lines: [line], end: true, clicked: flow.clicks.map((c) => c.label) });
     if (flow.linkOpened)
       return stop(
@@ -5907,6 +5946,17 @@ async function siteAnswer(tabId, flow, page, opts) {
   return null;
 }
 
+/**
+ * Is the password in the box, typed by nobody on this page (your browser's own, or one the site kept in it), one that
+ * was refused here lately? It is yours to send, but it comes back with every page, and would go each time.
+ */
+async function sentBefore(tabId, page, rec) {
+  if (page.kind !== 'login' || page.typed !== 'yours' || page.typedAt || !signin.sends(rec, Date.now())) return false;
+  const { profile } = await store.getActive();
+  const [box] = await callFrames(tabId, 'accountTyped', [{ profile }], [page.frameId]).catch(() => []);
+  return !!(box && box.password) && signin.spent(rec, await markOf(page, box.username, box.password), Date.now());
+}
+
 /** “the password saved for it”, by where a password to try came from. */
 const passwordWords = (c) =>
   c.isDefault || c.source === 'default' ? 'your default password' : 'the password saved for it';
@@ -5930,27 +5980,26 @@ async function flowDecide(tabId, flow, page, opts) {
       'Enter the code emailed to you (connect your inbox under JobToFill › Email codes to have it typed in).';
     return { lines: told ? [] : [line], clicked: flow.clicks.map((c) => c.label) };
   }
-  // Its own "Sign In" on a sign-up page was pressed moments ago, and the page hasn't answered yet.
-  const last = flow.clicks[flow.clicks.length - 1];
-  if (opts.auto && page.kind === 'signup' && last && last.which === 'to-signin' && Date.now() - last.at < 20e3)
-    return {
-      lines: [],
-      clicked: flow.clicks.map((c) => c.label),
-      act: async () => scheduleFlow(tabId, ANSWER_LOOK),
-    };
-  const answer = page.kind === 'chooser' ? null : await siteAnswer(tabId, flow, page, opts);
+  // What was pressed is on its way still (goingOn: whatever that page says is no answer to it). Nothing else is meanwhile.
+  const going = goingOn(flow, page);
+  const answer =
+    going || early(flow, page) || page.kind === 'chooser' ? null : await siteAnswer(tabId, flow, page, opts);
   if (answer) return answer;
-  // The sign-in is on its way still: the box as it went, and nothing said. Nothing else is sent meanwhile.
-  if (page.kind === 'login' && thinking(flow, page))
+  if (thinking(flow, page)) {
+    const what = flow.signin ? 'the sign-in' : `“${flow.clicks[flow.clicks.length - 1].label}”`;
     return {
-      lines: opts.auto ? [] : [`Waiting for ${host} to answer the sign-in…`],
+      lines: opts.auto ? [] : [`Waiting for ${host} to answer ${what}…`],
       clicked: flow.clicks.map((c) => c.label),
       act: async () => scheduleFlow(tabId, ANSWER_LOOK),
     };
+  }
+  if (going && opts.auto)
+    return stop(`“${going.label}” opened nothing on ${host}: press it yourself, then press Fill.`);
   // You are typing one in, maybe half way: it is yours to send, and the flow goes on from there (signinNoted).
   if (opts.auto && page.kind === 'login' && page.typed === 'yours' && page.typedAt > (flow.pressed || 0))
     return { lines: [], clicked: flow.clicks.map((c) => c.label) };
   const look = await signinLook(page);
+  if (await sentBefore(tabId, page, look.rec)) page = { ...page, typed: 'sent' };
   const state = signinState(page, look, flow);
   const step = signin.next(state);
   const place = signin.placeOf(host, page.portal);
@@ -5964,7 +6013,8 @@ async function flowDecide(tabId, flow, page, opts) {
     return stop(`The page says: “${page.errors[0]}”. Fix that and press Fill again.`);
   // A sign-in went, and the site came back without a word of it, to its sign-in or to “Create Account”: nothing more goes
   // unasked, neither this password nor the next, and never an account on top of the one it may have let in.
-  if (flow.signin && opts.auto && page.kind !== 'chooser') {
+  // (Your own Fill may be the first to see it.)
+  if (flow.signin && page.kind !== 'chooser') {
     if (state.unsure || state.sends >= signin.MOST) return stop(signinSaid('unsure', page, look));
     const did = page.sent ? 'hasn’t answered the sign-in' : 'came back without saying whether it took the sign-in';
     return stop(`${host} ${did}: sign in yourself, or press Fill to try once more.`);
@@ -5982,7 +6032,7 @@ async function flowDecide(tabId, flow, page, opts) {
       known: `You have an account ${at}, so JobToFill signs in rather than create another: opening “${page.toSignin}”…`,
       try: `Signing in first, in case you have an account ${at}: opening “${page.toSignin}”…`,
     }[step.why];
-    return click('to-signin', line, { stage: 'to-signin' });
+    return click('to-signin', line, { stage: 'to-signin', registered: false });
   }
   if (step.do === 'to-signup') {
     // Gone to on purpose, signing in having come to nothing: that form is what is wanted next (signin.next `creating`).
@@ -6034,7 +6084,10 @@ async function flowDecide(tabId, flow, page, opts) {
   if ((!page.ready && !page.badLogin) || !page.submit)
     return stop(`JobToFill couldn’t find the button that ${doing}: finish here yourself.`);
   if (page.kind === 'signup')
-    return click('submit', `Creating your account on ${host} (clicking “${page.submit}”)…`, { stage: 'registered' });
+    return click('submit', `Creating your account on ${host} (clicking “${page.submit}”)…`, {
+      stage: 'registered',
+      registered: true,
+    });
   // An older "wrong password" still showing says nothing of this one.
   if (page.badLogin) flow.stale = page.notices || [];
   const yours = step.why === 'yours';
@@ -6049,7 +6102,7 @@ async function flowDecide(tabId, flow, page, opts) {
     : `Signing you in to ${host}`;
   return click(
     'submit',
-    `${existing} with ${yours ? 'the password you typed' : passwordWords(next)} (clicking “${page.submit}”)…`,
+    `${existing} with ${yours ? `the password ${page.typedAt ? 'you typed' : 'in the box'}` : passwordWords(next)} (clicking “${page.submit}”)…`,
     {
       stage: 'signin',
       signin: { ...who, at: Date.now(), ...(yours ? { hand: true } : { mark: next.mark, id: next.id }) },
@@ -6075,7 +6128,9 @@ async function accountStep(tabId, frames, settings, opts) {
   const pick = (kind) => states.find((s) => s.kind === kind && s.pure);
   let page = applying ? null : pick('signup') || pick('login') || pick('verify') || pick('chooser');
   if (!page) {
-    const first = !applying && !opts.auto && !opts.pilot && states.find((s) => s.emailFirst && s.username);
+    // (One the flow came to itself too, not one it is waiting on already.)
+    const asks = !applying && !opts.pilot && !(opts.auto && flow && flow.stage === 'email-first');
+    const first = asks && states.find((s) => s.emailFirst && s.username);
     if (first) return emailFirst(tabId, flow, first, opts);
     if (!flow) return null;
     // Did the site take the sign-in (or let the new account in)? Whatever page it opened on, its login is remembered.
@@ -6124,6 +6179,9 @@ async function accountStep(tabId, frames, settings, opts) {
   if (page.portal && !flow.portal) flow.portal = page.portal;
   // (SuccessFactors names the employer on the first page of its sign-in, and not always on the next.)
   page = { ...page, portal: page.portal || flow.portal };
+  // (You pressed its “Sign In” yourself a moment ago, and it is thinking still: that one is waited for first.)
+  const held = page.sent && !flow.signin && (await handSignin(tabId));
+  if (held && held.host === page.host) flow.signin = { ...held, password: '' };
   // Each Fill you press may go the whole way again.
   if (!opts.auto) Object.assign(flow, { from: flow.clicks.length, retyped: '', pressed: Date.now() });
   if (opts.fillStartedAt) flow.fillStartedAt = opts.fillStartedAt;
@@ -6172,7 +6230,7 @@ async function emailFirst(tabId, flow, page, opts) {
   return {
     // (Oracle emails a code instead of asking for a password.)
     lines:
-      next && otp.familyOf(otp.site(page.host)) !== 'oracle'
+      (next || on.registered) && otp.familyOf(otp.site(page.host)) !== 'oracle'
         ? [`Press “${page.emailFirst}”: if ${firm || 'the site'} then asks for your password, JobToFill signs you in.`]
         : [],
     act: () =>
@@ -6248,7 +6306,7 @@ async function continueFlow(tabId) {
     if (!tab || tab.status === 'loading') return;
     if (flow.stage === 'email-first' && !(await pastEmail(tabId))) return;
     // A slow site's answer is waited for without filling its page again and again.
-    if (flow.signin && (await accountStates(tabId, flow)).some((s) => thinking(flow, s)))
+    if ((await accountStates(tabId, flow)).some((s) => s.pure && thinking(flow, s)))
       return void scheduleFlow(tabId, ANSWER_LOOK);
     // Pages built by scripts (Workday) show their form a moment after loading.
     for (let i = 0; i < 4; i++) {
