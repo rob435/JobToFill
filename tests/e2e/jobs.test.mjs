@@ -289,7 +289,8 @@ test(
           stage: 'rejected',
           events: [...sent(ago(20)), { kind: 'rejected', at: ago(6), messageId: 'm1' }],
         },
-        { url: site(1004), company: 'Acme', role: names[3], date: ago(4), stage: 'applied', events: sent(ago(4)) },
+        // Last year's: “Applied 8 Dec” would read as this month's.
+        { url: site(1004), company: 'Acme', role: names[3], date: ago(380), stage: 'applied', events: sent(ago(380)) },
       ],
     );
     await page.goto(h.extUrl('tracker/jobs.html'));
@@ -312,7 +313,9 @@ test(
     assert.equal(await page.locator('.posting').count(), 5);
     const said = await card(names[2]).textContent();
     assert.ok(said.includes('Turned down ' + day(ago(6))) && !/Applied/.test(said));
-    assert.ok((await card(names[3]).textContent()).includes('Applied ' + day(ago(4))));
+    assert.ok(
+      (await card(names[3]).textContent()).includes(`Applied ${day(ago(380))} ${new Date(ago(380)).getFullYear()}`),
+    );
     if (process.env.JTF_SHOT) await page.screenshot({ path: process.env.JTF_SHOT, fullPage: true });
     // On the shortlist, only the ones sent for certain can't be got ready again.
     for (const name of names) {
