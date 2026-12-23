@@ -375,3 +375,10 @@ test('before: one address for several jobs: what the page is headed tells them a
     undefined,
   );
 });
+
+test('before: a surveyor’s application is no survey about one', async () => {
+  const url = 'https://apply.acme.com/start';
+  const { open } = gate([was('Acme', 'Graduate Quantity Surveyor', url)]);
+  assert.equal((await open({ url, company: 'Acme', role: 'Graduate Quantity Surveyor' }).ask())[0], 'sent');
+  assert.equal(await open({ url, company: 'Acme', role: 'Candidate Survey' }).ask(), null);
+});
