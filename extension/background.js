@@ -6197,6 +6197,17 @@ function flowLeave(tabId) {
   if (busy.again && !flowTimers.has(tabId)) scheduleFlow(tabId, 300);
 }
 
+/**
+ * The fill stopped to ask (“The site says you have applied to this already”), behind the sign-in: that it was taken is
+ * remembered all the same. One typed by hand waits for the next time: one question at once.
+ */
+async function behindAsk(tabId, flow) {
+  const who = flow.signin || flow.made;
+  const at = signin.signedIn(await accountStates(tabId, flow));
+  await endFlow(tabId);
+  if (at && who && !who.hand) await signinTaken(tabId, who);
+}
+
 async function continueFlow(tabId) {
   const busy = flowBusy.get(tabId);
   if (busy) {
@@ -6226,6 +6237,7 @@ async function continueFlow(tabId) {
         quick: false,
       });
       if (summary.error || summary.account || !(await getFlow(tabId))) return;
+      if (summary.ask) return await behindAsk(tabId, flow);
       if (summary.detected) break;
       await sleep(1500);
       if (!(await getFlow(tabId))) return;
