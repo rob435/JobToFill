@@ -157,6 +157,19 @@ test('follows: the question before one for the AI, without what its list shows',
   assert.deepEqual(of(''), [...which, '', false]);
 });
 
+test('follows: of what the log fills in about applying here before, the AI hears that you did, never which or when', () => {
+  const box = desc('If yes, which role and when?');
+  const list = desc('Have you applied to us before?', { kind: 'select', options: opts('Yes, this year', 'No') });
+  const said = (field, value) => {
+    const on = decide.follows(field, 'compliance.previouslyApplied', value, null, { needed: true, by: 'rules' });
+    return [on.answer, on.answered];
+  };
+  assert.deepEqual(said(box, 'Operations Analyst, December 2026'), ['', true]);
+  assert.deepEqual(said(list, 'Yes, this year'), ['', true]);
+  assert.deepEqual(said(list, 'Yes'), ['Yes', false]);
+  assert.deepEqual(said(list, 'No'), ['No', false]);
+});
+
 test('forAi: what the rules leave empty goes to the AI for the kinds the candidate allows, and only those', () => {
   const p = student();
   const ALL = { eeo: true, consent: true, legal: true, health: true, identity: true };

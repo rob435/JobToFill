@@ -17,6 +17,7 @@ import {
   tell,
   workspaceBox,
 } from '../ui/common.js';
+import { drawBefore } from '../ui/before.js';
 import { cvHeadline, cvReport } from '../ui/cvcheck.js';
 import { cvChanges, cvNeeds, letterWhy, whyDoubts, whyNow, whyOf } from './why.js';
 
@@ -910,6 +911,13 @@ function saveEntry(extra) {
   return saving;
 }
 
+/** The day the job's form closes: as its posting says, else Trackr's list (one gone by was last year's); or ''. */
+function closingDay() {
+  const { posting, hint } = state.job;
+  const listed = (hint && hint.deadline) || '';
+  return posting.closes || (Date.parse(`${listed}T23:59`) >= Date.now() ? listed : '');
+}
+
 /** The job as a saved letter keeps it: whose it is, and where its description was read. */
 function jobSaved() {
   const { posting, source, quality } = state.job;
@@ -918,6 +926,7 @@ function jobSaved() {
     title: posting.title,
     company: state.analysis.company || posting.company,
     location: posting.location,
+    closes: closingDay(),
     source: { url: source || posting.url, title: posting.title, words: L.words(posting.description), quality },
   };
 }
@@ -1028,12 +1037,12 @@ async function useForApplication() {
 
 /** The tailored CV as the letter's entry keeps it, and whether it goes in. With none here, nothing is said of either. */
 const cvExtra = (use = $('#cv-use').checked) =>
-  state.cv ? { useCv: use, cv: state.cv.file, cvChanges: state.cv.changes } : {};
+  state.cv ? { useCv: use, cv: state.cv.file, cvAt: state.cv.at, cvChanges: state.cv.changes } : {};
 
 /**
  * Tailor the CV to the analysed job and lay it out: no buttons, no page updates, so "Quick apply" can
  * call it too. Uses the master CV (Settings › Cover letters & AI) when there is one, else the text of the
- * uploaded file. Returns { result, pdf, tex, file, changes }: result is letter.tailor()'s { cv, check, before, after },
+ * uploaded file. Returns { result, pdf, tex, file, changes, at }: result is letter.tailor()'s { cv, check, before, after },
  * pdf is pdfdoc.cv()'s { bytes, pages, overflow, ... }, tex the same CV as a LaTeX file, file the PDF as it is saved.
  */
 async function buildTailoredCv({ instructions = '', signal } = {}) {
@@ -1049,7 +1058,14 @@ async function buildTailoredCv({ instructions = '', signal } = {}) {
   );
   const pdf = await pdfdoc.cv(result.cv, { fonts: await fonts(), paper: state.kit.paper || 'a4', fit: true });
   signal?.throwIfAborted();
-  return { result, pdf, tex: cvtex.render(result.cv), file: pdfFile('cv', pdf.bytes), changes: result.cv.changes };
+  return {
+    result,
+    pdf,
+    tex: cvtex.render(result.cv),
+    file: pdfFile('cv', pdf.bytes),
+    changes: result.cv.changes,
+    at: Date.now(),
+  };
 }
 
 /** Hold back questionable edits until someone reviews them, including a CV that lost most of its text. */
@@ -1066,7 +1082,7 @@ function storyLines(fromStory) {
 }
 
 /** The CV saved with a letter, as this page keeps one. What its checks said isn't kept; its changes are. */
-function savedCv({ cv, cvChanges = [] }) {
+function savedCv({ cv, cvChanges = [], cvAt, createdAt }) {
   const bin = atob(cv.dataUrl.split(',')[1]);
   return {
     result: null,
@@ -1074,6 +1090,7 @@ function savedCv({ cv, cvChanges = [] }) {
     tex: '',
     file: cv,
     changes: cvChanges,
+    at: cvAt || createdAt,
   };
 }
 
@@ -1189,6 +1206,32 @@ async function tailorCv() {
     button.disabled = false;
     button.textContent = state.cv ? 'Tailor again' : 'Tailor my CV';
   }
+}
+
+/* ------------------------------------------------------- before it is begun */
+
+/**
+ * You applied to this already, or it has closed (lib/before.js): asked before a letter is written and paid for. → true to
+ * go on. (Quick apply has asked on the page.)
+ */
+async function askedFirst(jobNote) {
+  const r = await send({ type: 'jtf:before-ask', tabId }).catch(() => null);
+  if (!r || !r.ask) {
+    drawBefore($('#before'), null);
+    return true;
+  }
+  jobNote('Nothing is written yet.');
+  return new Promise((resolve) => {
+    const press = async (id) => {
+      const said = await send({ type: 'jtf:before-answer', tabId, press: id }).catch(() => null);
+      if (said && said.waiting) return;
+      // (Answered in the popup or on the page meanwhile: looked at afresh, with that answer known.)
+      if (said && !said.ok) return resolve(askedFirst(jobNote));
+      drawBefore($('#before'), said && said.said ? { text: said.said } : null);
+      resolve(!said || said.go);
+    };
+    drawBefore($('#before'), r.ask, press, { loud: true });
+  });
 }
 
 /* ------------------------------------------------------ earlier letters */
@@ -1317,6 +1360,7 @@ function shareJob() {
         title: a.role || p.title || '',
         location: a.location || p.location || '',
         url: p.url || state.context.url,
+        closes: closingDay(),
         description: p.description || '',
         summary: a.summary || '',
         source: { ...jobSaved().source, verdict: state.job.verdict },
@@ -1719,7 +1763,11 @@ async function quickApply() {
 
     state.at = 'analyse';
     await phase('analyse', 'reading the job…');
-    const analysed = await twice(() => L.analyse(chat, job.posting, state.context, { signal }));
+    // (The other of the two was written from this very posting: what it asks for is known.)
+    const known = before && before.analysis && (before.posting || {}).url === job.posting.url ? before.analysis : null;
+    const analysed = known
+      ? { made: known }
+      : await twice(() => L.analyse(chat, job.posting, state.context, { signal }));
     if (analysed.err) throw analysed.err;
     state.analysis = analysed.made;
     if (!state.analysis.isPosting && trustedPosting(job)) state.analysis.isPosting = true;
@@ -1980,10 +2028,14 @@ async function boot() {
   const jobNote = (text) =>
     tabId != null && $('#job-body').replaceChildren(el('p', { className: 'muted', textContent: text }));
   const waiting = (what) => jobNote(`JobToFill looks for this job’s description once ${what}.`);
-  const begin = () => {
-    if (tabId == null) return null;
-    jobNote('Looking at the application…');
-    return quick ? quickApply() : run('job');
+  const begin = async () => {
+    if (tabId == null) return;
+    const looking = () => jobNote('Looking at the application…');
+    looking();
+    if (quick) return quickApply();
+    if (!(await askedFirst(jobNote))) return;
+    looking(); // (it said “Nothing is written yet.” while it asked)
+    return run('job');
   };
   const consent = async () => {
     if (await hasAiConsent()) return begin();

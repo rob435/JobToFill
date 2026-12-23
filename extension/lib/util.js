@@ -194,6 +194,19 @@
     return short ? name.slice(0, 3) : name;
   }
 
+  /** "3 December", with the year when that is another one. */
+  function dayOf(at, now = Date.now()) {
+    const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' };
+    return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year });
+  }
+
+  /** "today", "yesterday", "on 3 December". */
+  function dayWords(at, now = Date.now()) {
+    const day = (t) => new Date(t).toDateString();
+    if (day(at) === day(now)) return 'today';
+    return day(at) === day(now - 24 * 3600e3) ? 'yesterday' : `on ${dayOf(at, now)}`;
+  }
+
   function getPath(obj, path) {
     return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
   }
@@ -253,9 +266,10 @@
     return `data:${type};base64,${btoa(bin)}`;
   }
 
-  // The words of a page's own way to its application: "Apply now" (Cripps), "Apply Here" (Leathes Prior).
+  // The words of a page's own way to its application: "Apply now" (Cripps), "Apply Here" (Leathes Prior), and to one begun
+  // before: "Continue Application" (a Workday posting you left half done), "Resume your application".
   const APPLY_WORDS =
-    /^\W*(apply( (now|here|online|today|directly))?( (for|to) (this|the|our) .{3,60})?|(start|begin|complete) (your |an |the )?application|(go|continue|proceed) to (the )?application( form)?|application form)\W*$/i;
+    /^\W*(apply( (now|here|online|today|directly))?( (for|to) (this|the|our) .{3,60})?|(start|begin|complete|continue|resume|finish) (your |my |an |the )?(job )?application|(go|continue|proceed) to (the )?application( form)?|application form)\W*$/i;
 
   /**
    * A page's own ways to its application, by what they say: [{ text, url }], `url` '' where a script opens it. Never one
@@ -290,6 +304,80 @@
     return ways;
   }
 
+  /* ------------------------------------------------- what a page shows */
+
+  /** Is an element shown? (A document without layout, in the unit tests, says so by its attributes.) */
+  function shown(el) {
+    if (typeof el.checkVisibility === 'function') return el.checkVisibility({ visibilityProperty: true });
+    for (let n = el; n && n.getAttribute; n = n.parentElement)
+      if (n.hasAttribute('hidden') || /display:\s*none|visibility:\s*hidden/i.test(n.getAttribute('style') || ''))
+        return false;
+    return true;
+  }
+
+  const PARTS =
+    'h1, h2, h3, h4, h5, h6, p, li, td, th, dd, dt, blockquote, div, section, article, main, ul, ol, dl, table, form';
+  const BLOCK = `${PARTS}, label, legend, figcaption, summary, button, a, option, body`;
+
+  /**
+   * The sentences a page shows, from the texts in which `words` are found: [{ text, el, block }], `el` what holds the
+   * words and `block` the paragraph, heading or box round them. What is out of sight says nothing: Phenom's and UBS's
+   * careers sites put a hidden "the job you are trying to apply for has been filled" in the page of every open job.
+   */
+  function sentencesWith(top, words) {
+    const out = [];
+    const read = new Set();
+    const walker = (top.ownerDocument || top).createTreeWalker(top.body || top, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (!el || !words.test(n.nodeValue || '') || el.closest('script, style, noscript, template, [data-jtf-ui]'))
+        continue;
+      const block = el.closest(BLOCK) || el;
+      // (A box that holds paragraphs of its own is only a wrapper: of it, the words' own element or text is read.)
+      const from = !block.querySelector(PARTS) ? block : el !== block ? el : n;
+      if (read.has(from) || !shown(el)) continue;
+      read.add(from);
+      const text = String(from.nodeType === 3 ? from.nodeValue : from.textContent).slice(0, 5000);
+      for (const s of text.replace(/\s+/g, ' ').split(/(?<=[.!?…])\s+/))
+        if (s.trim()) out.push({ text: s.trim(), el, block });
+    }
+    return out;
+  }
+
+  /**
+   * The day a text writes, as the moments it can be (noon where the person is): [] for none, two for "12/03/2026" when
+   * nothing settles it (`lang`, the page's: "en-US" and "en-GB" do; nor can a day be both `past` and ahead). A day
+   * without its year ("3 December") is the last one gone by, for `past`, else none.
+   */
+  function daysIn(text, { lang = '', past = false, now = Date.now() } = {}) {
+    const month = (s) => MONTHS.findIndex((m) => m.slice(0, 3).toLowerCase() === s.slice(0, 3).toLowerCase());
+    const names = MONTHS.map((m) => `${m.slice(0, 3)}(?:${m.slice(3)}|t)?`).join('|');
+    const at = (y, m, d) => {
+      const day = new Date(y < 100 ? 2000 + +y : +y, m, +d, 12);
+      return m >= 0 && m < 12 && day.getDate() === +d ? day.getTime() : 0;
+    };
+    const here = new Date(now).getFullYear();
+    const yearless = (m, d) =>
+      past ? [at(here, m, d), at(here - 1, m, d)].filter((t) => t && t < now + 864e5).slice(0, 1) : [];
+    const s = String(text || '');
+    let m = s.match(/\b(20\d\d)-(\d\d)-(\d\d)(?!\d)/);
+    if (m) return [at(m[1], m[2] - 1, m[3])].filter(Boolean);
+    m = s.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${names})\\b\\.?,?(?: (20\\d\\d))?`, 'i'));
+    const us = m
+      ? null
+      : s.match(new RegExp(`\\b(${names})\\b\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b(?:,? (20\\d\\d))?`, 'i'));
+    if (m || us) {
+      const [d, mon, y] = m ? [m[1], month(m[2]), m[3]] : [us[2], month(us[1]), us[3]];
+      return y ? [at(y, mon, d)].filter(Boolean) : yearless(mon, d);
+    }
+    m = s.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-]((?:20)?\d\d)\b/);
+    if (!m) return [];
+    const [dayFirst, monthFirst] = [at(m[3], m[2] - 1, m[1]), at(m[3], m[1] - 1, m[2])];
+    if (/^en-(us|ph)/i.test(lang) && monthFirst) return [monthFirst];
+    if (/^(?!en\b)[a-z]{2}|^en-(?!us|ph)/i.test(lang) && dayFirst) return [dayFirst];
+    return [...new Set([dayFirst, monthFirst])].filter((t) => t && (!past || t < now + 864e5));
+  }
+
   /** A list as it's said, a long one by its first few: "“A” and “B”", "“A”, “B”, “C” and 2 more". */
   function sayList(items, max = Infinity) {
     const said = items.length > max ? [...items.slice(0, max), `${items.length - max} more`] : items;
@@ -314,6 +402,8 @@
     pad2,
     parseDate,
     monthName,
+    dayOf,
+    dayWords,
     getPath,
     setPath,
     uid,
@@ -324,6 +414,9 @@
     dataUrl,
     sayList,
     applyWays,
+    shown,
+    sentencesWith,
+    daysIn,
   };
   JTF.util = util;
 

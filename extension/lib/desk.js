@@ -4,7 +4,8 @@
  * record (store.getQuickStatus), which uploads a fill leaves alone, what it says about them, and whose turn it is.
  *
  * A record: { id, tabId, url, also (where it carried on), profileId, state, message, at, startedAt, studioTabId,
- *   only ('cv' or 'letter': just that one), pilot (Apply for me asked for it), letterId, cv and letter (each document's
+ *   only ('cv' or 'letter': just that one), finish (the other is there from before: both go in, with the
+ *   details), reused (both were), pilot (Apply for me asked for it), letterId, cv and letter (each document's
  *   own outcome: 'ready' | 'failed' | 'none'), reason (why one failed), usual (they chose their usual CV), inPlace (it
  *   was in its box when they asked for the tailored one), first (what the first fill did), boxes (a page of the
  *   application had their uploads), noJob (its description couldn't be found), ownWords (the employer rules AI out),
@@ -26,8 +27,14 @@
 
   const working = (desk) => !!desk && /^(wanted|queued|running)$/.test(desk.state);
 
-  /** Has the writing gone quiet for good (its tab hung)? A place in the queue can wait as long as it takes. */
-  const stale = (desk, now = Date.now()) => !!desk && desk.state === 'running' && now - desk.at > STALE;
+  const UNOPENED = 60e3; // begun, and no writing tab after this long: the browser stopped the worker before it opened one
+
+  /**
+   * Has the writing gone quiet for good (its tab hung, or never opened)? A place in the queue can wait as long as it
+   * takes.
+   */
+  const stale = (desk, now = Date.now()) =>
+    !!desk && desk.state === 'running' && now - desk.at > (desk.studioTabId === null ? UNOPENED : STALE);
 
   /**
    * The uploads a fill leaves alone for this application: those being written, and one that couldn't be written until
@@ -103,6 +110,30 @@
     return failedNote(desk);
   }
 
+  /** Of a letter's entry, the document it has no text or PDF of yet: 'cv', 'letter' or 'both'; '' when it has the two. */
+  const missing = (letter) => {
+    const [text, cv] = [!!(letter && letter.text), !!(letter && letter.cv)];
+    return text && cv ? '' : text ? 'cv' : cv ? 'letter' : 'both';
+  };
+
+  /** When something kept was written, as it's said: "from earlier today", "from yesterday", "from 9 December". */
+  function since(at, now = Date.now()) {
+    const day = (t) => new Date(t).setHours(0, 0, 0, 0);
+    const days = Math.round((day(now) - day(at)) / 86400e3);
+    if (!at || days < 0) return 'from before';
+    if (days < 2) return days ? 'from yesterday' : 'from earlier today';
+    return `from ${days < 7 ? new Date(at).toLocaleDateString('en-GB', { weekday: 'long' }) : JTF.util.dayOf(at, now)}`;
+  }
+
+  /** What the checks doubted in a letter and CV kept from before (`letter.doubts`), each until it was changed. */
+  function doubts(letter) {
+    const said = (letter && letter.doubts) || {};
+    return {
+      letter: (said.text === letter.text && said.letter) || '',
+      cv: (letter.cv && said.size === letter.cv.size && said.cv) || '',
+    };
+  }
+
   const capital = (s) => String(s).replace(/^./, (c) => c.toUpperCase());
 
   /** What Quick apply's first fill put in, said before why there is no letter: "Your details are in (12 fields)." */
@@ -171,6 +202,7 @@
     letterHere: 'Use that letter here',
     tailor: 'Tailor it for this job',
     paste: 'Paste the description',
+    anew: 'Write new ones',
   };
 
   /** Whose turn it is: the records to start now, the oldest asked first. */
@@ -198,6 +230,9 @@
     failed,
     heldNote,
     failedNote,
+    missing,
+    since,
+    doubts,
     jobName,
     wanted,
     nextUp,

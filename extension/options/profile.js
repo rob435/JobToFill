@@ -279,7 +279,11 @@ const FORMS = {
         hint: 'Banks and law firms ask these. Answer for most employers; add a custom answer for the exceptions.',
         fields: [
           f('compliance.previouslyEmployed', 'Worked for the employer before?', { type: 'select', options: YES_NO }),
-          f('compliance.previouslyApplied', 'Applied to the employer before?', { type: 'select', options: YES_NO }),
+          f('compliance.previouslyApplied', 'Applied to the employer before?', {
+            type: 'select',
+            options: YES_NO,
+            hint: 'An employer your log shows you applied to gets Yes, whatever you choose here.',
+          }),
           f('compliance.relatives', 'Relatives working for the employer?', { type: 'select', options: YES_NO }),
           f('compliance.relativesDetails', 'Relatives: details', {
             wide: true,
@@ -319,8 +323,9 @@ const FORMS = {
           f('job.noticePeriod', 'Notice period', { placeholder: 'e.g. 2 weeks' }),
           f('job.startDate', 'Available from', { placeholder: 'Immediately, or 2026-11-01' }),
           f('job.referralSource', 'How did you hear about us?', {
+            unset: 'job.referralDefault',
             placeholder: 'LinkedIn',
-            hint: 'Left blank, forms get LinkedIn. Write “-” to answer it yourself.',
+            hint: 'Left blank, forms get LinkedIn, or Trackr for a job you opened from there. Write “-” to answer it yourself.',
           }),
           f('job.locations', 'Preferred locations', {
             wide: true,
@@ -693,10 +698,17 @@ function renderForm(key, ctx) {
   const { state, scheduleSave } = ctx;
   const spec = FORMS[key];
   const bind = (fs) => {
-    const node = control(fs, util.getPath(state.profile, fs.path), (v) => {
-      util.setPath(state.profile, fs.path, v);
-      scheduleSave();
-    });
+    // `unset`: what says that the value is only a new profile's default. It is shown as the blank it is for you, and
+    // whatever you type is your own.
+    const node = control(
+      fs,
+      util.getPath(state.profile, fs.unset || '') ? '' : util.getPath(state.profile, fs.path),
+      (v) => {
+        util.setPath(state.profile, fs.path, v);
+        if (fs.unset) util.setPath(state.profile, fs.unset, false);
+        scheduleSave();
+      },
+    );
     return fs.optgroups ? groupOptions(node, fs.optgroups) : node;
   };
   return [

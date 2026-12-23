@@ -458,6 +458,15 @@
   }
 
   /**
+   * What the rules go by beyond the profile: where the job is, and, as the background worked them out
+   * (lib/employer.js), whose job it is, what was sent there before and where it was opened from.
+   */
+  function aboutJob(payload) {
+    const { employer, appliedHere, heardFrom } = payload || {};
+    return { jobLocation: jobLocation(payload), employer, appliedHere, heardFrom };
+  }
+
+  /**
    * Where the job is, for "Are you authorized to work in the country where this role is based?": what the extension
    * already knew about the job in this tab, else the location line on the application page itself, else its own words.
    */
@@ -580,6 +589,7 @@
       overflowY: 'auto',
       boxSizing: 'border-box',
       display: 'flex',
+      flexWrap: 'wrap',
       gap: '10px',
       alignItems: 'flex-start',
       padding: '12px 10px 12px 14px',
@@ -598,8 +608,10 @@
     },
     dot: { flex: 'none', width: '10px', height: '10px', marginTop: '4px', borderRadius: '50%', background: '#8b74ff' },
     message: { flex: '1', minWidth: '0' },
+    // The lines after the first go under it and its buttons, the toast's whole width: beside them they had two thirds.
+    rest: { order: '1', flexBasis: '100%', marginTop: '-3px', padding: '0 4px 0 20px' },
     line: { display: 'block' },
-    actions: { flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', paddingLeft: '20px' },
+    actions: { order: '1', flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: '6px 12px', paddingLeft: '20px' },
     button: {
       all: 'unset',
       flex: 'none',
@@ -680,30 +692,37 @@
     return button;
   }
 
-  /** What a toast says, a line for each thing: what was done first, then what is left to look at, set apart. */
+  /** What a toast says, a line for each thing: what was done first, then (under it) what is left to look at. */
   function toastLines(message) {
-    const said = make('span', STYLES.message);
-    const lines = String(message).split('\n').filter(Boolean);
-    lines.forEach((text, i) => {
+    const [first, ...more] = String(message).split('\n').filter(Boolean);
+    const said = make('span', STYLES.message, first);
+    if (!more.length) return [said];
+    said.style.fontWeight = '600';
+    const rest = make('span', STYLES.rest);
+    more.forEach((text, i) => {
       const line = make('span', STYLES.line, text);
       if (i) line.style.marginTop = '7px';
-      else if (lines.length > 1) line.style.fontWeight = '600';
-      said.append(...(i ? ['\n', line] : [line]));
+      rest.append('\n', line);
     });
-    return said;
+    return [said, rest];
   }
 
   function toast(message, opts) {
     const view = ui();
     if (view.toast) view.toast.remove();
     const box = make('div', STYLES.toast);
-    box.setAttribute('role', 'status');
-    box.append(make('span', STYLES.dot), toastLines(message));
+    // A question that holds up what was pressed (lib/before.js) stands out from a report of what was done.
+    const asks = !!(opts && opts.asks);
+    box.setAttribute('role', asks ? 'alert' : 'status');
+    const dot = make('span', STYLES.dot);
+    if (asks) dot.style.background = '#f59e0b';
+    box.append(dot, ...toastLines(message));
     // Each toast its own timer: one that was replaced only ever removes itself.
     let timer = null;
     const close = () => {
       clearTimeout(timer);
       box.remove();
+      document.removeEventListener('visibilitychange', looked);
     };
     if (opts && opts.undo && state.history.length)
       box.append(
@@ -722,10 +741,10 @@
         row.append(
           toastButton(STYLES.button, label, null, () => {
             JTF.api.runtime.sendMessage({ type: 'jtf:card-action', press: id }).catch(() => {});
-            close();
+            // (“See what I sent” answers nothing: the question is still there when you are back from looking.)
+            if (!/^before-(?:see|profile)$/.test(id)) close();
           }),
         );
-      box.style.flexWrap = 'wrap';
       box.append(row);
     }
     view.shadow.append(box);
@@ -735,7 +754,7 @@
     let left = (opts && opts.duration) || 6000;
     let since = 0;
     const arm = () => {
-      if (timer || box.matches(':hover, :focus-within')) return;
+      if (timer || (asks && document.hidden) || box.matches(':hover, :focus-within')) return;
       since = Date.now();
       timer = setTimeout(close, left);
     };
@@ -745,6 +764,9 @@
       timer = null;
       left = Math.max(2500, left - (Date.now() - since));
     };
+    // A question's time counts only while its page is on show: Fill pressed, and on to another tab, is no answer to it.
+    const looked = () => (document.hidden ? hold() : arm());
+    if (asks) document.addEventListener('visibilitychange', looked);
     box.addEventListener('mouseenter', hold);
     box.addEventListener('focusin', hold);
     // After the event, when :hover and :focus-within have caught up.
@@ -1641,7 +1663,7 @@
     const untouched = unbegun(currentScan);
     for (const f of fields) if (f.kind === 'select' && !JTF.fill.hasValue(f)) state.blank.add(f.el);
     if (!payload.only) keeper.renew(currentScan);
-    context.jobLocation = jobLocation(payload);
+    Object.assign(context, aboutJob(payload));
     // A form to write to the firm with, on a page about its jobs (Cripps's "Contact us"): an everyday form, filled as one.
     const contact = !payload.only && JTF.flow.contact(currentScan, payload);
     Object.assign(context, { contact }, contact ? { jobContext: false, formKind: 'general' } : null);
@@ -1662,16 +1684,26 @@
     for (const note of notes) state.standsStill.add(note);
     notes.push(...entryTally.notes, ...lacking());
     let secrets = null;
-    if (needs.password || needs.card) {
+    const emailFirst = !!payload.accountFlow && !payload.only && !!page.emailFirst;
+    if (needs.password || needs.card || emailFirst) {
       secrets = await send({
         type: 'jtf:secrets',
         password: needs.password ? (context.signup ? 'signup' : 'login') : null,
+        email: emailFirst,
         card: needs.card,
         cardId: payload.cardId || null,
         // What the sign-up page says its password must be, so a new one fits it.
         rules: needs.password && context.signup ? passwordRules(fields, results) : null,
         portal: JTF.flow.portal(),
+        // What the account flow goes by (lib/signin.js): never what the password box holds, only whose it is.
+        page: {
+          ...{ kind: page.kind, pure: page.pure, jobPortal: page.jobPortal, exists: page.exists, typed: page.typed },
+          emailFirst: page.emailFirst,
+          ...{ toSignin: page.toSignin, username: page.kept ? page.username : '' },
+          ...{ system: page.system, verifyEmail: page.verifyEmail },
+        },
       });
+      if (secrets && secrets.credential) JTF.flow.gave(secrets.credential);
       if (secrets && secrets.error) notes.push(secrets.error);
       if (secrets && secrets.notes) notes.push(...secrets.notes);
     }
@@ -1707,6 +1739,8 @@
       wantsLetter: false,
       passwordSource: (secrets && secrets.credential && secrets.credential.source) || null,
     };
+    // A sign-up page where signing in comes first: nothing is typed here, and the background goes to the sign-in.
+    if (secrets && secrets.signinFirst) return { ...report, notes: [], account: page };
     const watcher = createStructuralWatcher(fields);
     const hlFilled = [];
     const noteFilledHighlight = (el) => {
@@ -1720,13 +1754,16 @@
     };
     const only = payload.only ? new Set(payload.only) : null;
     const hold = payload.hold ? new Set(payload.hold) : null;
-    const replace = payload.replace ? new Set(payload.replace) : null;
+    // A saved login goes in as a pair: an email JobToFill typed before (your profile's) gives way to that login's.
+    const signin = (page.kind === 'login' && page.pure) || emailFirst;
+    const pair = signin && secrets && secrets.credential && !page.kept ? ['email', 'account.username'] : [];
+    const replace = payload.replace || pair.length ? new Set([...(payload.replace || []), ...pair]) : null;
     const askedAnew = (t) => putAnew(payload, t);
     const attachedBefore = new Set(payload.attached || []);
     const attached = new Set();
     const portalAttached = new Set();
     const leave = leaveWatch(attached);
-    const extra = { secrets, consents: !!settings.consents || accountTerms };
+    const extra = { secrets, signin, consents: !!settings.consents || accountTerms };
     const valueFor = async (field, r, def, joined) => {
       if (def && def.file) return documentValue(r.type, payload, docCache, joined);
       return JTF.fields.resolve(r.type, profile, JTF.decide.contextOf(field.desc, r, context, extra));
@@ -2806,6 +2843,16 @@
     return scan(profile);
   }
 
+  /** Once a page still drawing itself shows its form (what a fill waits for too), or is through: it says what job it is. */
+  async function drawn() {
+    const boxes = () => Array.from(document.querySelectorAll('input, select, textarea')).some(JTF.dom.isVisible);
+    let waited = 0;
+    for (; waited < 4000 && stillDrawing() && !boxes(); waited += 200)
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    if (waited) await settle(1200, 250);
+    return { waited };
+  }
+
   // How long a form that is drawn but still hidden is waited for: a slow answer from the site, not a form never shown.
   const VEIL_WAIT = 10000;
 
@@ -3223,7 +3270,7 @@
     state.filling = true;
     try {
       const { fields, results, context } = scan(profile);
-      context.jobLocation = jobLocation(payload);
+      Object.assign(context, aboutJob(payload));
       const extra = { secrets: null, consents: !!settings.consents };
       for (let i = 0; i < fields.length; i++) {
         const field = fields[i];
@@ -3870,6 +3917,7 @@
     left: givenUp,
   });
   followPerson();
+  JTF.flow.followSignins(() => accountScan(), send);
 
   /* ------------------------------------------------------- check and fix */
 
@@ -4124,7 +4172,7 @@
     let found = await scanUnveiled(profile, rest);
     if (await uploadsIn(found)) found = await scanUnveiled(profile, (rest.splice(0), rest));
     const { fields, results, context } = found;
-    context.jobLocation = jobLocation(payload);
+    Object.assign(context, aboutJob(payload));
     // Only a job application's questions go to the AI (never a checkout's or a sign-up page's), as with a fill's.
     const page = JTF.flow.analyze({ fields, results, context }, { applicationHosts: payload.applicationHosts });
     const forJob = !!aiScope({ fields, results, context }, page, settings);
@@ -4585,8 +4633,9 @@
   /* ---------------------------------------------------------------- learn */
 
   // Types and sensitive questions Learn must never capture into profile patches or custom answers.
+  // (Having applied or worked here before is true of this employer, and your profile's answer is for every other.)
   const LEARN_EXCLUDED_TYPE =
-    /^(account\.|cc\.|file\.|consent\.|optIn|page\.|referee\.|human$|coverLetter$|billing\.sameAsShipping$)/;
+    /^(account\.|cc\.|file\.|consent\.|optIn|page\.|referee\.|human$|coverLetter$|billing\.sameAsShipping$|compliance\.previously)/;
   const LEARN_SENSITIVE_Q =
     /\b(password|passcode|pin\b|otp|one[- ]time|verification code|2fa|mfa|credit card|debit card|card number|cvv|cvc|csc|security code|expir(?:y|ation)|routing number|iban|swift|sort code|account number|ssn|social security|national insurance|passport number|tax id|tin\b|ein\b|driver'?s? licen[cs]e|secret|token)\b/i;
   const LEARN_SENSITIVE_CUSTOM_Q =
@@ -4678,6 +4727,9 @@
         // fill gave your "68%", never becomes your classification.
         if (JTF.fields.gradeHeld(r.type, profile, { question: U.normalize(question), index: r.index || 0 })) return;
         const existing = U.getPath(profile, path);
+        // Where you heard, as a fill put it for a blank ("LinkedIn", "Online job board"), is nothing you chose.
+        if (r.type === 'job.referralSource' && U.isBlank(existing) && state.filledValues.get(field.el) === value)
+          return;
         if (U.isBlank(existing)) {
           if (seen.has('fill:' + path)) return;
           seen.add('fill:' + path);
@@ -4760,7 +4812,7 @@
     }
     const { profile } = payload;
     const { fields, results, context } = scan(profile);
-    context.jobLocation = jobLocation(payload);
+    Object.assign(context, aboutJob(payload));
     const statusOf = JTF.decide.preview(profile, context, payload);
     const { layer } = ui();
     state.overlay = [];
@@ -5043,7 +5095,7 @@
     scan: (payload) => accountScan(payload),
     busy: () => state.filling,
     step: (scanned, payload) => JTF.flow.stepState(scanned, { applicationHosts: payload.applicationHosts }),
-    place: jobLocation,
+    about: aboutJob,
     value: fieldValue,
     label: labelFor,
     said: (field) =>
@@ -5103,9 +5155,11 @@
       });
       return Object.assign({}, res, { state: res.state ? { kind: res.state.kind, ready: res.state.ready } : null });
     }),
+    accountTyped: (payload) => JTF.flow.typed(accountScan(payload)),
     accountWait: (token, payload) =>
       JTF.flow.wait(token, () => accountScan(payload), (payload && payload.timeout) || 5 * 60e3, {
         applicationHosts: payload && payload.applicationHosts,
+        password: !!(payload && payload.password),
       }),
     /** Stop watching for the CAPTCHA or terms the flow waited on: the flow has ended (background.js endFlow). */
     accountStop: () => JTF.flow.stopWait(),
@@ -5139,7 +5193,7 @@
         if (payload.rules) await rulesFirst(payload);
         const scanned = scan(payload.profile);
         const { context } = scanned;
-        context.jobLocation = jobLocation(payload);
+        Object.assign(context, aboutJob(payload));
         // The AI's second round on a form that isn't a job's asks what the fill did: its open questions alone (aiScope).
         if (payload.anyForm) context.asking = 'any';
         const page = JTF.flow.analyze(scanned, { applicationHosts: payload.applicationHosts });
@@ -5166,6 +5220,7 @@
     },
     learn: serial(learn),
     jobContext,
+    drawn,
     writingPolicy,
     /** Where the job is, as a fill reads it from this page (for the detection benchmark's reading of a saved page). */
     jobLocation: () => ({ jobLocation: jobLocation(null) }),

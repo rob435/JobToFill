@@ -665,9 +665,12 @@
     };
     const known = !!type && !!F().DEFS[type] && !CONTACT_ANSWER.test(type);
     const ours = by === 'ai' || (by === 'rules' && !CONTACT_ANSWER.test(type === 'custom' ? '' : type || ''));
+    // Of an application here before (“Operations Analyst, December 2026”, from the log) only the Yes or No.
+    const which = type === 'compliance.previouslyApplied' && !/^(yes|no)$/.test(U.normalize(said));
     const tell =
       needed &&
       !hidesAnswer(type, allow) &&
+      !which &&
       !JTF.sensitive.idLike(value, on.question) &&
       (known || ours || ((!type || type === 'custom') && tellable(on.question)));
     return { ...on, answer: tell ? String(value || '').slice(0, 200) : '', answered: !tell && !!said };
@@ -757,10 +760,13 @@
       // A rejected fixed date or contradictory eligibility statement cannot be made true by rewording it.
       if (tried === 'nomatch' && (v?.earliest || v?.about === 'authorized' || v?.about === 'sponsorship')) return null;
       // Nor a source the list hasn't got (OCU Group's and Mountain Warehouse's got the AI's "LinkedIn" for Trackr), nor a
-      // region of the US for a university in London (Atlas SP); an American one is in one of them.
+      // region of the US for a university in London (Atlas SP); an American one is in one of them. Nor which of a list's
+      // ways of having applied here before is yours, which the log would have said.
       if (
         tried === 'nomatch' &&
-        (r.type === 'job.referralSource' || (r.type === 'edu.studyRegion' && v?.iso2 !== 'US'))
+        (r.type === 'job.referralSource' ||
+          (r.type === 'compliance.previouslyApplied' && ctx.appliedHere?.length) ||
+          (r.type === 'edu.studyRegion' && v?.iso2 !== 'US'))
       )
         return null;
       if (v && (desc.kind === 'checkbox' || (FOLLOW_UP.test(q) && !F().followUpAnswer(v, desc.kind)))) return null;

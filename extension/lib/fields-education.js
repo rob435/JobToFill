@@ -1528,6 +1528,8 @@
       return !CHOICE.includes(ctx?.kind) && !U.isBlank(p.job && p.job.startDate) && !P.resolve(type, p, ctx);
     // "Do you know anybody who works for SMBC?" of someone with no relatives there.
     if (type === 'compliance.relatives') return P.KNOWS_ANYONE.test(q) && !U.isBlank(p.compliance?.relatives);
+    // An application the log has here that may or may not be what is asked ("Have you interviewed with us before?").
+    if (type === 'compliance.previouslyApplied') return !!ctx?.appliedHere?.length && P.appliedUnsure(ctx);
     // An office in a town nobody can place from yours, one of two (Cirrus Logic's "Edinburgh, Scotland; Newbury, England").
     if (type === 'location.commute') return !U.isBlank(p.address && p.address.city);
     // Another name you go by, for a box that asks for one; an address the box won't take (SMBC's ".edu").
@@ -1535,7 +1537,7 @@
     if (type === 'email.school' || (type === 'email' && /\b(edu|ac uk)\b/.test(q)))
       return !U.isBlank(p.contact && p.contact.schoolEmail);
     // Akuna's "If you heard about Akuna through an Akuna employee, please list their name" when you didn't.
-    if (type === 'job.referrer' && /^(if\b|referred by\b|who referred you\b)/.test(q) && P.referred(p) === false)
+    if (type === 'job.referrer' && /^(if\b|referred by\b|who referred you\b)/.test(q) && P.referred(p, ctx) === false)
       return true;
     if (type === 'job.over18' && /^if you (are|re) (under|below|not)\b/.test(q))
       return !U.isBlank(p.job && p.job.over18);
@@ -1607,6 +1609,7 @@
     if (type === 'job.locations') return 'nomatch';
     if (type === 'job.noticePeriod') return 'start';
     if (type === 'job.fullTimeStart') return 'after';
+    if (type === 'compliance.previouslyApplied') return P.appliedDoubt(ctx || {});
     if (type.startsWith('compliance.')) return 'people';
     if (type === 'job.clearanceEligible') return 'defence';
     if (type === 'location.commute') return 'commute';

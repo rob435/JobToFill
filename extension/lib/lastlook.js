@@ -96,30 +96,6 @@
 
   /* ------------------------------------------------------ other employers */
 
-  // One employer under two names, neither of them in the other: no other firm's name, whichever the form uses.
-  const KNOWN_AS = [
-    ['PwC', 'PricewaterhouseCoopers'],
-    ['EY', 'Ernst & Young'],
-    ['BofA', 'Bank of America', 'Merrill Lynch'],
-    ['JPMorgan', 'J.P. Morgan', 'JPMorganChase', 'JPMC'],
-    ['Goldman Sachs', 'Goldman'],
-    ['Citi', 'Citigroup', 'Citibank'],
-    ['RBC', 'Royal Bank of Canada'],
-    ['UBS', 'Credit Suisse'],
-    ['Société Générale', 'SocGen'],
-    ['LSEG', 'London Stock Exchange Group'],
-    ['SIG', 'Susquehanna'],
-    ['BCG', 'Boston Consulting Group'],
-    ['GSK', 'GlaxoSmithKline'],
-    ['P&G', 'Procter & Gamble'],
-    ['JLR', 'Jaguar Land Rover'],
-    ['JLL', 'Jones Lang LaSalle', 'LaSalle'],
-    ['TikTok', 'ByteDance'],
-    ['Google', 'Alphabet', 'DeepMind', 'YouTube'],
-    ['Meta', 'Facebook', 'Instagram', 'WhatsApp'],
-    ['Amazon', 'AWS'],
-    ['Microsoft', 'GitHub', 'LinkedIn'],
-  ];
   // Not a firm, whatever a page's title made of it: "Careers", "Summer Internship 2027", "London".
   const NO_FIRM =
     /^(?:the|and|of|at|for|in|to|a|my|your|our|us|uk|usa|eu|join|internal|external|global|candidate|survey|questionnaire|careers?|jobs?|job board|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|graduates?|programmes?|programs?|schemes?|insight|weeks?|days?|years?|students?|early|talent|opportunit\w+|vacanc\w+|positions?|roles?|applications?|apply|forms?|online|portal|login|sign|information|details|home|page|step|software|engineer\w*|analysts?|developers?|data|scien\w+|quant\w*|trad\w+|research\w*|finance|financial|banking|investment|technology|business|management|consult\w+|delivery|operations|risk|compliance|audit|tax|legal|marketing|sales|strategy|product|digital|people|division|department|university|college|school|company|group|team|recruit\w*|candidature|candidatura|bewerbung|karriere|solicitud|stage|stagiaire|praktikum|london|manchester|edinburgh|new|york|hong|kong|singapore|dublin|amsterdam|paris|europe|emea|limited|ltd|plc|\d+)$/;
@@ -206,11 +182,11 @@
   }
 
   function named(company, more = {}) {
-    const { employerOf } = JTF.tracker;
+    const { employerOf, knownAs } = JTF.tracker;
     const name = flat(company);
-    const is = (n) => norm(name) === norm(n) || norm(name).startsWith(`${norm(n)} `);
     const e = { ...employerOf({ company: name, ...more }), company: name };
-    const also = KNOWN_AS.filter((names) => names.some(is)).flat();
+    // (No other firm's name, whichever the form uses: "PricewaterhouseCoopers" on PwC's.)
+    const also = knownAs(name, { group: true });
     const short = name.replace(TAIL, '');
     if (short === name) return { ...e, also };
     const s = employerOf({ company: short });
@@ -328,6 +304,79 @@
       }
     }
     return best;
+  }
+
+  /* --------------------------------------------------- this employer, before */
+
+  /**
+   * An answer to “Have you applied to us before?” the log says otherwise of, whoever put it there: { answer, app }, or
+   * null. (Yes where the log has nothing is yours to know.)
+   */
+  function saysOtherwise(row, { appliedHere, employer: firm, today }) {
+    if (!appliedHere || !filled(row) || row.type !== 'compliance.previouslyApplied') return null;
+    const said = JTF.matcher.canonicalOf(flat(row.value));
+    if (!/^(?:yes|no)$/.test(said) || (written(row) && row.value.length > 20)) return null;
+    const log = JTF.fields.appliedByLog(row.question, { appliedHere, employer: firm, today, kind: row.kind });
+    return log && log.answer !== said ? log : null;
+  }
+
+  // What a letter says it is for: 'first' after these words, only worth a look after the others.
+  const APPLYING_FOR = /\b(?:apply(?:ing)? (?:for|to)|application (?:for|to)|applicant for|considered for) /i;
+  // (One job of theirs: "the …", not "interested in software engineering roles".)
+  const KEEN_ON =
+    /\b(?:interest(?:ed)? in|excited (?:about|by)|drawn to|attracted to|suited (?:to|for)|(?:role|position) of) (?=(?:the|your|this) )/i;
+  // Where the name of a job ends: "…the Quant Analyst internship | at IMC", "… | because".
+  const ENDS =
+    /[.,;:!?()\n–—]|\s-\s| (?:at|with|within|because|and (?:I|to|am|would|believe)|which|that|as|since|to|on|for|starting|beginning|where|so)\b/i;
+  const A_JOB = /^.*\b(?:role|position|job|internship|programme|program|scheme|placement|vacancy)\b/i;
+  // More than one job in a breath, or one of before.
+  const NOT_THIS_ONE =
+    /\b(?:applied|previous\w*|last (?:year|summer|season)|earlier|before|also|both|either|as well|alongside|another|other|second|instead|rather than|unlike|not|follows|while|although)\b/i;
+  const OF_ROLES =
+    /\b(?:which|what) (?:\w+ ){0,2}(?:roles?|teams?|positions?|programmes?|programs?|divisions?|desks?)\b|\b(?:preferences?|choices?|rank)\b/i;
+
+  // "Trading" and "Trader", "Quantitative" and "Quantitative’s": near enough to be one word of a job's name.
+  const near = (a, b) => a === b || (Math.min(a.length, b.length) > 3 && a.slice(0, 4) === b.slice(0, 4));
+
+  /**
+   * Another job at this employer, named where a text says what it is for (“I am applying for the Quant Analyst
+   * internship”, in the Data Engineer form): { level, name, at, length }, or null. Only one you had to do with there,
+   * by a word this job has nowhere: not in its title, on its page or in its advert.
+   */
+  function otherRole(row, { called: names, roles, about }) {
+    if (!roles.length || !written(row) || /^(job|exp|edu|file|compliance)\./.test(row.type)) return null;
+    if (OF_OTHERS.test(row.question) || OF_ROLES.test(row.question) || EXPERIENCE.test(row.section)) return null;
+    const { titleWords } = JTF.jobpage;
+    const own = titleWords(names, null, { own: true });
+    if (!own.length) return null;
+    let advert = null;
+    for (const s of sentencesOf(row.value)) {
+      if (NOT_THIS_ONE.test(s.text)) continue;
+      for (const [re, level] of [
+        [APPLYING_FOR, 'first'],
+        [KEEN_ON, 'check'],
+      ]) {
+        const m = s.text.match(re);
+        if (!m) continue;
+        const at = m.index + m[0].length;
+        const [name] = s.text.slice(at).split(ENDS)[0].match(A_JOB) || [''];
+        if (!name || name.split(' ').length > 9) continue;
+        const [all, words] = [false, true].map((only) => titleWords(name, null, { own: only }));
+        const has = (list, w) => list.some((x) => near(x, w));
+        const theirs = roles.find((r) => {
+          const its = titleWords(r, null, { own: true });
+          const apart = words.filter((w) => has(its, w) && !has(own, w));
+          return apart.length && words.every((w) => has(its, w)) && words.length * 2 >= its.length;
+        });
+        if (!theirs) continue;
+        // (Its own advert speaks of that job too: “You sit with our Quantitative Researchers”.)
+        advert = advert || titleWords(about);
+        const kind = all.filter((w) => !/^(?:intern|graduate|program)$/.test(w));
+        if (advert.some((_, i) => kind.every((w, j) => advert[i + j] && near(advert[i + j], w)))) continue;
+        return { level, name, at: s.at + m.index, length: at - m.index + name.length };
+      }
+    }
+    return null;
   }
 
   /** A file's name as words with a capital each, which is how a name is told from the rest of a sentence. */
@@ -783,7 +832,17 @@
   function settle(
     view,
     rows,
-    { profile, names = [], letters = [], docs = [], mine = '', posting = '', run = null } = {},
+    {
+      profile,
+      names = [],
+      roles = [],
+      letters = [],
+      docs = [],
+      mine = '',
+      posting = '',
+      run = null,
+      ...before // what the log has of this employer (lib/employer.js)
+    } = {},
   ) {
     const firm = whose(view, posting);
     const ours = firm ? named(firm, { url: view.url, role: view.role }) : null;
@@ -801,11 +860,19 @@
     const own = new Set(
       norm([person.firstName, person.middleName, person.lastName, person.preferredName].join(' ')).split(' '),
     );
+    // (The other jobs you had to do with here: read only where something was written.)
+    const there = ours && pool && view.role ? roles.filter((r) => r.role && isSame(employer(r.company), ours)) : [];
     return {
       profile,
       run,
       ours,
       others,
+      role: view.role,
+      roles: [...new Set(there.filter((r) => !r.own).map((r) => r.role))],
+      called: [view.role, ...there.filter((r) => r.own).map((r) => r.role)].join(' '),
+      employer: before.employer,
+      appliedHere: before.appliedHere,
+      today: before.today,
       own,
       letters: letters.map((l) => ({ company: l.company || '', files: l.files || [], ready: !!l.ready })),
       ready: letters.some((l) => l.ready),
@@ -817,8 +884,9 @@
 
   /**
    * Everything found, on this page and the steps before it: what to put right first, then what is worth a look, each in
-   * the page's order. `ctx`: { profile, names, letters: [{ company, files, ready }], docs (your own files' names), mine
-   * (your CV's text and notes), posting, run (the tab's AI run) }.
+   * the page's order. `ctx`: { profile, names, roles: [{ company, role, own }] (of the log and the letters; `own`: it
+   * is this one), letters: [{ company, files, ready }], docs (your own files' names), mine (your CV's text and notes),
+   * posting, run (the tab's AI run), employer, appliedHere (lib/employer.js) }.
    */
   function findings(view, ctx) {
     const steps = [...(view.earlier || []), null];
@@ -886,6 +954,18 @@
           by: BY[row.by],
         });
       }
+      const before = saysOtherwise(row, with_);
+      if (before) {
+        const yes = before.answer === 'yes';
+        const list = /^(select|radio|combo|combobox|checkbox|checkboxes)$/.test(row.kind);
+        const role = JTF.employer.roleOf(before.app.role);
+        add('before', 'first', at, {
+          saw: `${yes ? 'Previously applied' : quote(called(row))} says ${quote(flat(row.value))}.`,
+          should: `You applied to ${before.app.firm || with_.employer.name} on ${U.dayOf(before.app.at, with_.today)}${role ? ` (${role})` : ''}.`,
+          fix: step ? '' : row.could || (list ? '' : yes ? 'Yes' : 'No'),
+          by: BY[row.by],
+        });
+      }
       const other = with_.ours && otherEmployer(row, with_);
       if (other)
         add('employer', other.level, at, {
@@ -893,6 +973,16 @@
           should: `This application is to ${with_.ours.company}.`,
           say: `${quote(called(row))} names ${other.name}, and this application is to ${with_.ours.company}`,
           value: `${other.name} ${row.value}`,
+          by: WROTE[row.by],
+          label: called(row),
+        });
+      const job = with_.ours && !other && otherRole(row, with_);
+      if (job)
+        add('role', job.level, at, {
+          saw: quote(around(row.value, job.at, job.length)),
+          should: `This application is for ${JTF.employer.roleOf(with_.role)}.`,
+          say: `${quote(called(row))} speaks of ${job.name}, and this application is for ${JTF.employer.roleOf(with_.role)}`,
+          value: `${job.name} ${row.value}`,
           by: WROTE[row.by],
           label: called(row),
         });
@@ -1042,8 +1132,11 @@
   const KEPT = 10e3; // ms the log and the letters are held: a panel that is watching asks every second
   const APPLIED = 1500; // and while this application's own entry isn't in it
 
-  /** `aiRun(tabId)`: the tab's last AI run, { run }. `trailOf(tabId)`: where the tab has been. */
-  function create({ store, sheets, aiRun = async () => null, trailOf = async () => [] }) {
+  /**
+   * `aiRun(tabId)`: the tab's last AI run, { run }. `trailOf(tabId)`: where the tab has been. `aboutHere(tab, profile)`:
+   * the employer it is to and what was sent there before (lib/employer.js about()).
+   */
+  function create({ store, sheets, aiRun = async () => null, trailOf = async () => [], aboutHere = async () => ({}) }) {
     const { application, tracker } = JTF;
     let held = null;
 
@@ -1088,24 +1181,42 @@
       const view = await sheets.read(tabId);
       if (!view || view.error) return { error: (view && view.error) || 'The page gave no answer.' };
       const { profile } = await store.getActive();
-      const [k, ai, job, trail] = await Promise.all([
+      const [k, ai, job, trail, before] = await Promise.all([
         known(profile, view.appId),
         Promise.resolve(aiRun(tabId)).catch(() => null),
         store.getTabJob(tabId).catch(() => null),
         trailOf(tabId).catch(() => []),
+        aboutHere({ id: tabId, url: view.url, title: view.title }, profile).catch(() => ({})),
       ]);
       const run = ai && ai.run;
       const entry = view.appId ? tracker.keeper(k.all, view.appId) : null;
-      const page = { ...view, company: view.company || (entry && entry.company) || '' };
+      const page = {
+        ...view,
+        company: view.company || (entry && entry.company) || '',
+        role: view.role || (entry && tracker.employerOf(entry).role) || '',
+      };
       const names = [...k.log.map((a) => flat(a.company)), ...k.letters.map((l) => flat(l.company))].filter(Boolean);
       const mine = application.chooseLetter(k.letters, { url: view.url, tabId, trail, profileId: profile.id });
+      // Every job you had to do with, and which of them is this one under any name (its entry, its letter, its number).
+      const { id } = application.jobIdentity(view.url);
+      const here = (x, url) => x === entry || x === mine || (!!id && application.jobIdentity(url).id === id);
+      const roles = [
+        ...k.log.map((a) => ({ company: flat(a.company), role: tracker.employerOf(a).role, own: here(a, a.url) })),
+        ...k.letters.map((l) => ({
+          company: flat(l.company),
+          role: flat(l.posting && l.posting.title),
+          own: here(l, l.posting && l.posting.url),
+        })),
+      ].filter((r) => r.company && r.role);
       const letters = k.letters.map((l) => ({ company: l.company, files: l.files, ready: l === mine }));
       // Something of yours, the AI's or a fill's is in: an untouched form is no application to look over.
       const begun = view.earlier.length > 0 || view.rows.some((r) => filled(r) && /^(rules|ai|you)$/.test(r.by));
       const on = begun && (view.application || (view.final && view.earlier.length > 0));
       const shown = !on ? '' : view.final ? 'last' : 'step';
       const posting = (job && job.job && [job.job.description, job.job.companyNotes].filter(Boolean).join(' ')) || '';
-      const all = on ? findings(page, { profile, names, letters, docs: k.docs, mine: k.mine, posting, run }) : [];
+      const all = on
+        ? findings(page, { profile, names, roles, letters, docs: k.docs, mine: k.mine, posting, run, ...before })
+        : [];
       const fine = new Set(view.fine);
       const said = all.filter(
         (f) => !fine.has(f.id) && (shown === 'last' || (f.level === 'first' && f.kind !== 'blank')),

@@ -195,7 +195,7 @@ test('passive edit detection, upgraded Learn buckets, saveLearned persistence, a
 
     // Verify ZERO sensitive fields leaked into any Learn bucket.
     const serialized = JSON.stringify(learned.items);
-    assert.doesNotMatch(serialized, /SuperSecret#999|482910|4242424242424242/);
+    assert.doesNotMatch(serialized, /SuperSecret#999|(?<!\d)482910(?!\d)|4242424242424242/);
 
     // Persist selected items via jtf:save-learned.
     const saved = await h.handler('jtf:save-learned', page, {

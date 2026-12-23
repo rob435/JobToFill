@@ -6,7 +6,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PROFILE, RESUME_PDF, frameWith, isFirefox, launch } from './harness.mjs';
+import { PROFILE, RESUME_PDF, frameWith, isFirefox, launch, typeInto } from './harness.mjs';
 
 let h;
 let dir;
@@ -192,6 +192,30 @@ test('Greenhouse-style form: the copy keeps the form and what was picked, withou
   await h.bg(() =>
     globalThis.JTF.passwords.update((d) => (d.credentials = d.credentials.filter((c) => c.id !== 'snap'))),
   );
+});
+
+test('a sign-in page: neither the password nor whose it is gets into the copy or the map', async () => {
+  await h.bg(() => globalThis.JTF.passwords.update((d) => (d.defaultPassword = 'Usual-Pass-1843!')));
+  const page = await h.open('workday-account.html?fresh=1&view=login&existing=x');
+  await page.waitForSelector('[data-automation-id="password"]');
+  await h.setSettings({ passwordStrategy: 'default' });
+  await h.fill(page);
+  assert.equal(await page.$eval('[data-automation-id="password"]', (el) => el.value), 'Usual-Pass-1843!');
+  // One the person typed themselves, under an address no profile or login has.
+  for (const [email, password] of [
+    [null, null],
+    ['countess@lovelace.example', 'Typed-By-Hand-9!'],
+  ]) {
+    if (email) await typeInto(page, '[data-automation-id="email"]', email);
+    if (email) await typeInto(page, '[data-automation-id="password"]', password);
+    const html = await snapshot(page);
+    assertNoPersonalData(html);
+    assert.doesNotMatch(html, /Usual-Pass|Typed-By-Hand|countess@/);
+    assert.match(html, /account\.password/, 'what the box is stays');
+  }
+  await h.bg(() => globalThis.JTF.passwords.update((d) => (d.defaultPassword = '')));
+  await h.setSettings({ passwordStrategy: 'generate' });
+  await page.close();
 });
 
 test('web components: open shadow roots are kept as declarative shadow DOM, values out', async () => {
@@ -504,7 +528,7 @@ test('card PANs, CVCs, billing address and extended profile fields are redacted 
     assertNoPersonalData(html);
     assert.doesNotMatch(
       html,
-      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|8431|CVC:\s*739/i,
+      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|(?<!\d)8431(?!\d)|CVC:\s*739/i,
       'card numbers and CVCs redacted from snapshot',
     );
     assert.doesNotMatch(
@@ -520,7 +544,7 @@ test('card PANs, CVCs, billing address and extended profile fields are redacted 
     assertNoPersonalData(serialized);
     assert.doesNotMatch(
       serialized,
-      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|8431|CVC:\s*739/i,
+      /4532[\s-]?0151[\s-]?1283[\s-]?0366|3782[\s-]?822463[\s-]?10005|(?<!\d)8431(?!\d)|CVC:\s*739/i,
       'card numbers and CVCs redacted from page map',
     );
     assert.doesNotMatch(

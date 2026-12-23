@@ -16,7 +16,9 @@
  * `step`: the answer's place in `steps`. `kind`: 'essay' for a written answer, else the box's. `by`: 'you', 'ai' (as it
  * wrote it), 'edited' (it wrote it, the words are yours now), 'rules' (your profile) or 'page'. `local`: shown to you and
  * never put in a prompt (right to work, salary, notice, contact details). `doubt`: what the fact check said of an AI
- * answer you left as it was. `left`: answers not kept; `more`: ones there was no room for.
+ * answer you left as it was. `left`: answers not kept; `more`: ones there was no room for. Sent again with other answers,
+ * the copy is still of what went first, and says what the later ones said otherwise: `later`: [{ at, answers, letter,
+ * cv, files }].
  */
 (function (root) {
   'use strict';
@@ -30,6 +32,7 @@
   const MEMORY = 2e6; // characters of them together; Chrome before 112 has 1 MB for everything a session keeps
   const SMALL_MEMORY = 600e3;
   const ASKS = 3; // times the question comes up on a page
+  const LATER = 3; // times an application was sent again, in its copy
   const OWN_WORDS = 12; // words a written answer has at least for the AI to draw on it (answers.js relevantPrevious)
 
   const norm = (text) => JTF.util.normalize(text);
@@ -342,6 +345,35 @@
     return [...out.values()];
   }
 
+  /**
+   * The copy of an application that was sent again (`at`): where the second only adds to the first (the employer's
+   * questionnaire, a page after it), the second; else the first as it was, with what the second said otherwise beside it.
+   * What went first is never written over.
+   */
+  function together(first, next, at) {
+    if (!first) return next;
+    const said = (a) => `${questionOf(a)}#${norm(a.value)}`;
+    const other = (list, than) => list.filter((a) => !than.some((b) => said(b) === said(a)));
+    const files = (r) => r.files || [];
+    const text = (r) => ((r.letter || {}).text || '').trim();
+    const cv = (r) => (r.cv || {}).name || '';
+    const lost =
+      other(first.answers, next.answers).length ||
+      (text(first) && text(first) !== text(next)) ||
+      (cv(first) && cv(first) !== cv(next)) ||
+      files(first).some((f) => !files(next).includes(f));
+    if (!lost) return { ...next, ...(first.later ? { later: first.later } : {}) };
+    const more = {
+      at,
+      answers: other(next.answers, first.answers),
+      letter: text(next) && text(next) !== text(first) ? next.letter : null,
+      cv: cv(next) && cv(next) !== cv(first) ? next.cv : null,
+      files: files(next).filter((f) => !files(first).includes(f)),
+    };
+    if (!more.answers.length && !more.letter && !more.cv && !more.files.length) return first;
+    return { ...first, later: [...(first.later || []), more].slice(-LATER) };
+  }
+
   /* ------------------------------------------------------------ in words */
 
   /** How a copy names its answers: by the question, and by its section too where the form asked the same in another. */
@@ -359,6 +391,18 @@
     const { letter, cv, posting, files = [] } = record;
     const part = (title, body) => (body ? `${title}\n\n${body}` : '');
     const line = namer(record);
+    const again = ({ at, answers, letter: other, cv: tailored, files: more = [] }) =>
+      part(
+        `Sent again on ${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}, with:`,
+        [
+          ...answers.map((a) => (isWritten(a) ? part(a.question, a.value) : `${a.question}: ${a.value}`)),
+          part('Cover letter', other && other.text.trim()),
+          part('CV: what was changed', tailored && tailored.changes.map((c) => `- ${c}`).join('\n')),
+          more.map((f) => `- ${f}`).join('\n'),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      );
     return [
       [name, when].filter(Boolean).join('\n'),
       ...written.map((a) => part(line(a), a.value)),
@@ -366,6 +410,7 @@
       part('Cover letter', letter && letter.text.trim()),
       part('CV: what was changed', cv && cv.changes.map((c) => `- ${c}`).join('\n')),
       part('Other files', files.map((f) => `- ${f}`).join('\n')),
+      ...(record.later || []).map(again),
       part('The job as it was advertised', posting && posting.text),
     ]
       .filter(Boolean)
@@ -373,7 +418,8 @@
   }
 
   /** Everything in it that was sent, to be searched: the questions, the answers, the letter, the files' names. */
-  const words = (record) =>
+  const words = (record) => [record, ...(record.later || [])].map(wordsOf).filter(Boolean).join('\n');
+  const wordsOf = (record) =>
     [
       ...record.answers.flatMap((a) => [a.section, a.question, a.value]),
       (record.letter || {}).text,
@@ -396,6 +442,10 @@
       ...record.answers.map((a) => ({ where: a.section, text: a.question })),
       ...record.answers.map((a) => ({ where: '', text: a.section })),
       { where: 'Files', text: [(record.cv || {}).name, ...(record.files || [])].filter(Boolean).join(', ') },
+      ...(record.later || []).flatMap((l) => [
+        ...l.answers.map((a) => ({ where: `Sent again: ${a.question}`, text: a.value })),
+        { where: 'Sent again: cover letter', text: (l.letter || {}).text || '' },
+      ]),
     ];
     let best = null;
     for (const { where, text: said } of places)
@@ -530,6 +580,7 @@
           company: str(whose.company, 120),
           role: str(whose.role, 160),
           ...build(sheet.steps, { ...known, job, letter, was, sent: why === 'send' }),
+          ...(!again && so && so.later ? { later: so.later } : {}),
         };
         if (!copy.answers.length && !copy.letter && !copy.files.length && !copy.cv) return false;
         if (settings.keepSent) {
@@ -584,14 +635,15 @@
         const held = (await store.getCopies())[appId];
         if (settings.keepSent) {
           if (held && held.next) {
-            await store.saveRecord(held.next);
+            await store.saveRecord(together(await store.getRecord(appId), held.next, Date.now()));
             await store.forgetCopies([appId]);
           }
           await store.stampRecords();
           return false;
         }
         if (!held) return false;
-        if (held.next) await remember(appId, { ...held, copy: held.next, next: undefined });
+        if (held.next)
+          await remember(appId, { ...held, copy: together(held.copy, held.next, Date.now()), next: undefined });
         return tabId != null && toAsk(appId);
       }).catch(failed('could not note when this application was sent'));
       if (ask) question(tabId);
@@ -634,6 +686,6 @@
     };
   }
 
-  JTF.record = { create, build, revisions, text, words, find, namer, isWritten, ASK, KEPT_HERE, NOT_KEPT };
+  JTF.record = { create, build, together, revisions, text, words, find, namer, isWritten, ASK, KEPT_HERE, NOT_KEPT };
   if (typeof module === 'object' && module.exports) module.exports = JTF.record;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

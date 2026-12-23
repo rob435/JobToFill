@@ -8,7 +8,7 @@ const { load, installChrome } = require('./helpers');
 
 const JTF = load();
 const lib = (name) => require(path.join('..', '..', 'extension', 'lib', `${name}.js`));
-for (const name of ['jobpage', 'tracker', 'answers', 'letter', 'lastlook']) lib(name);
+for (const name of ['jobpage', 'tracker', 'employer', 'answers', 'letter', 'lastlook']) lib(name);
 const { findings, covered, create } = JTF.lastlook;
 
 const PROFILE = {
@@ -444,6 +444,138 @@ test('your own file, this employer’s, and one several letters share are no fin
   assert.deepEqual(look([upload('cv for a man of ideas.pdf')]), []);
 });
 
+/* --------------------------------------------------- this employer, before */
+
+const APPLIED = { type: 'compliance.previouslyApplied', label: 'Applied here before', kind: 'radio' };
+const BEFORE = 'Have you previously applied to IMC?';
+const DEC = Date.UTC(2026, 11, 13, 12);
+/** What lib/employer.js says of this form: an application sent to IMC on 13 December. */
+const sentHere = (more = {}) => ({
+  employer: { name: 'IMC Trading', names: ['IMC Trading', 'imc'] },
+  appliedHere: [
+    { role: 'Graduate Software Engineer', at: DEC, state: 'sent', reached: 'applied', same: false, ...more },
+  ],
+  today: new Date(2026, 11, 23),
+});
+
+test('a “No” to having applied before, where the log has an application there', () => {
+  const no = row(BEFORE, 'No', { ...APPLIED, by: 'you', could: 'Yes', expected: 'Yes', agrees: false });
+  const [f, ...rest] = look([no], sentHere());
+  assert.equal(rest.length, 0);
+  assert.equal(`${f.level} ${f.kind}`, 'first before');
+  assert.equal(f.saw, 'Previously applied says “No”.');
+  assert.equal(f.should, 'You applied to IMC Trading on 13 December (Graduate Software Engineer).');
+  assert.deepEqual(f.fix, { label: 'Change it to Yes', was: 'No' });
+  assert.equal(f.by, 'typed by you');
+  // A year other than this one is said, a role nobody knows isn't, and a list without a plain Yes has no button.
+  const old = look([{ ...no, could: '' }], sentHere({ at: Date.UTC(2025, 9, 2, 12), role: '' }))[0];
+  assert.equal(old.should, 'You applied to IMC Trading on 2 October 2025.');
+  assert.equal(old.fix, null);
+  // "Is this your first application to us?" is the other way about.
+  const first = row('Is this your first application to IMC?', 'Yes', { ...APPLIED, by: 'page', could: 'No' });
+  const [g] = look([first], sentHere());
+  assert.equal(g.saw, '“Is this your first application to IMC?” says “Yes”.');
+  assert.equal(g.fix.label, 'Change it to No');
+  // "I have not previously applied to IMC" is too.
+  const never = row('I have not previously applied to IMC', 'Yes', { ...APPLIED, by: 'page', could: 'No' });
+  assert.equal(look([never], sentHere())[0].fix.label, 'Change it to No');
+  // Another firm the question names is called what it is.
+  const both = { ...no, question: 'Have you previously applied to IMC or IMC Financial Markets?' };
+  const [other] = look([both], sentHere({ firm: 'IMC Financial Markets' }));
+  assert.equal(other.should, 'You applied to IMC Financial Markets on 13 December (Graduate Software Engineer).');
+  // On a step left behind there is nothing to press.
+  const [behind] = look([], sentHere(), { earlier: [step(2, [no])] });
+  assert.equal(behind.where.step, 'step 2');
+  assert.equal(behind.row, null);
+  assert.equal(behind.fix, null);
+});
+
+test('having applied before: no word where the log doesn’t say so for certain', () => {
+  const no = (question, value = 'No') => row(question, value, { ...APPLIED, by: 'you' });
+  const none = (rows, ctx) => assert.deepEqual(look(rows, ctx), []);
+  none([no(BEFORE)]);
+  none([no(BEFORE)], { ...sentHere(), appliedHere: undefined });
+  none([no(BEFORE, 'Yes')], sentHere());
+  none([no('Is this your first application to IMC?')], sentHere());
+  // Not in the time it asks of, not this role, a firm of another name, and what may be this very application.
+  none([no('Have you applied to IMC in the last 12 months?')], sentHere({ at: Date.UTC(2025, 6, 1) }));
+  none([no('Have you applied for this role before?')], sentHere());
+  none([no('Have you applied to Optiver before?')], sentHere());
+  none([no(BEFORE)], sentHere({ same: null, own: true }));
+  // Nor one the log can't tell of: turned down, for another role, a like name's, or only pressed.
+  none([no('Have you previously applied to IMC and been unsuccessful?')], sentHere());
+  none([no('Have you applied to the IMC Trading Intern position before?')], sentHere());
+  none([no(BEFORE)], sentHere({ firm: 'IMC Financial Markets' }));
+  none([no(BEFORE)], sentHere({ state: 'pressed', reached: 'filled' }));
+  // Your own custom answer is yours.
+  none([{ ...no(BEFORE), type: 'custom', by: 'rules' }], sentHere());
+  // A box for the details isn't the question, and an answer kept from the background isn't read.
+  none([no('If yes, please tell us which role', 'N/A')], sentHere());
+  none([{ ...no(BEFORE, ''), state: 'filled', hidden: 'private' }], sentHere());
+});
+
+const ROLES = [
+  { company: 'IMC Trading', role: 'Quant Analyst Internship 2027 (R-10223)' },
+  { company: 'IMC', role: 'Quantitative Researcher - Graduate' },
+  { company: 'Optiver', role: 'Marketing Intern' },
+];
+const LETTER = 'Cover letter';
+const forRole = (role, text, more = {}, ctx = {}) =>
+  look([essay(LETTER, `${text} Thank you for reading this.`, more)], { roles: ROLES, ...ctx }, { role });
+
+test('a letter for another role at this employer is said', () => {
+  const [f, ...rest] = forRole('Data Engineer', 'I am applying for the Quant Analyst internship at IMC.', {
+    by: 'you',
+  });
+  assert.equal(rest.length, 0);
+  assert.equal(`${f.level} ${f.kind}`, 'first role');
+  assert.equal(f.saw, '“I am applying for the Quant Analyst internship at IMC.”');
+  assert.equal(f.should, 'This application is for Data Engineer.');
+  assert.equal(
+    f.say,
+    '“Cover letter” speaks of the Quant Analyst internship, and this application is for Data Engineer',
+  );
+  assert.deepEqual(
+    kinds(forRole('Data Engineer (R-10555)', 'I am very interested in the Quantitative Research role.')),
+    ['check role'],
+  );
+  assert.deepEqual(
+    kinds(forRole('Quantitative Trader', 'Please accept my application for the Quantitative Researcher job in Leeds.')),
+    ['first role'],
+  );
+});
+
+test('a role it is right to name, or hardly one, is no finding', () => {
+  const none = (...args) => assert.deepEqual(forRole(...args), [], args[1]);
+  none('Quant Analyst', 'I am applying for the Quant Analyst internship.');
+  none('Quantitative Analytics Intern', 'I am applying for the Quant Analyst internship.');
+  none('', 'I am applying for the Quant Analyst internship.');
+  none('Summer Internship 2027', 'I am applying for the Quant Analyst internship.');
+  none('Data Engineer', 'I am applying for the summer internship at IMC.');
+  none('Data Engineer', 'I am applying for the Data Engineer role.');
+  // Something you did or applied for, both roles in one breath, or another firm's.
+  none('Data Engineer', 'Last summer I was a Quant Analyst intern, and I liked the work.');
+  none('Data Engineer', 'I also applied for the Quant Analyst internship last year.');
+  none('Data Engineer', 'My application for the Data Engineer role follows one for the Quant Analyst internship.');
+  none('Data Engineer', 'I am applying for the Marketing internship.');
+  // A kind of work, no job of theirs.
+  none('Risk Analyst', 'I am interested in marketing roles and in quant analyst positions that touch risk.');
+  none('Risk Analyst', 'I am interested in a quant analyst role one day, and in the quant side of this one.');
+  // The advert speaks of that role itself.
+  none(
+    'Trading Programme Europe',
+    'I am applying for the Quant Analyst internship.',
+    {},
+    { posting: 'You join as a Quantitative Analyst intern on our desk.' },
+  );
+  // A question about other roles.
+  const other = essay(
+    'Which other roles are you interested in?',
+    'I am interested in the Quant Analyst internship as well.',
+  );
+  assert.deepEqual(look([other], { roles: ROLES }, { role: 'Data Engineer' }), []);
+});
+
 /* ----------------------------------------------------------------- length */
 
 test('longer than the question says: 142 words under “in 100 words”, never 103', () => {
@@ -727,7 +859,7 @@ beforeEach(() => {
 });
 
 /** The background's half over a given view and log. */
-async function background(shown, { log = [], letters = [], run = null } = {}) {
+async function background(shown, { log = [], letters = [], run = null, aboutHere } = {}) {
   await chrome.storage.local.set({ history: log, letters });
   const { profile } = await store.getActive();
   Object.assign(profile.contact, PROFILE.contact);
@@ -737,7 +869,7 @@ async function background(shown, { log = [], letters = [], run = null } = {}) {
     reads++;
     return { ...shown, profileId: profile.id };
   };
-  return { ...create({ store, sheets: { read }, aiRun: async () => ({ run }) }), reads: () => reads };
+  return { ...create({ store, sheets: { read }, aiRun: async () => ({ run }), aboutHere }), reads: () => reads };
 }
 const LOG = [{ id: 'h1', date: Date.now(), url: 'https://optiver.example/1', company: 'Optiver', role: 'Trader' }];
 const JOIN = 'I am excited to join Optiver and its trading floor this summer.';
@@ -801,4 +933,30 @@ test('line(): one sentence for a toast, with the count of the rest', async () =>
   );
   assert.equal(await say([essay('Why IMC?', '', { by: '' }), row('A', 'b'), row('City', '', { required: true })]), '');
   assert.equal(await say([school], { run: { status: 'running', items: [] } }), '', 'not while the AI is at work');
+});
+
+test('look(): what the log has of this employer, and the other roles there', async () => {
+  const asks = [];
+  const aboutHere = async (tab, profile) => {
+    asks.push([tab, profile.id]);
+    return { ...sentHere({ at: Date.now() - 86400e3 }), today: undefined };
+  };
+  const rows = [
+    row(BEFORE, 'No', { ...APPLIED, by: 'you' }),
+    essay(LETTER, 'I am applying for the Quant Analyst internship.'),
+  ];
+  const v = view(rows, { role: 'Data Engineer' });
+  const log = [
+    { id: 'h2', date: Date.now(), url: 'https://imc.example/2', company: 'IMC', role: 'Quant Analyst Internship' },
+  ];
+  const r = await (await background(v, { log, aboutHere })).look(7);
+  assert.deepEqual(kinds(r.findings), ['first before', 'first role']);
+  assert.deepEqual(asks[0][0], { id: 7, url: v.url, title: 'Apply' });
+  // This job under another name, in its own entry of the log or one of its address, is no other job.
+  for (const own of [{ id: 'a1' }, { url: `${v.url}?step=2`, id: 'h3' }]) {
+    const job = view([rows[1]], { role: 'Data Engineer', url: 'https://job-boards.greenhouse.io/imc/jobs/4412345' });
+    const known = [{ ...log[0], url: 'https://job-boards.greenhouse.io/imc/jobs/4412345/apply', ...own }];
+    if (own.url) known[0].url = `${job.url}?gh_src=x`;
+    assert.deepEqual((await (await background(job, { log: known })).look(7)).findings, []);
+  }
 });

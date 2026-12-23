@@ -11,7 +11,7 @@ import * as dates from './dates.js';
 import * as records from './record.js';
 import * as tonight from './tonight.js';
 
-const { store, tracker: T, housekeeping: H, jobs: J } = globalThis.JTF;
+const { store, util, tracker: T, housekeeping: H, jobs: J } = globalThis.JTF;
 const DAY = 24 * 3600 * 1000;
 
 const state = {
@@ -103,6 +103,8 @@ function needWords(a) {
   if (need === 'interview') return 'Prepare for the interview';
   if (need === 'test')
     return TEST_WORDS[((a.events || []).find((e) => e.kind === 'test') || {}).detail] || 'Do the test';
+  if (need === 'pressed')
+    return `You pressed Submit ${util.dayWords(a.pressed.at)}, but JobToFill didn’t see it go through. Did it?`;
   if (need === 'late') return `It closed on ${dayText(closes)}`;
   if (need === 'send')
     return days == null
@@ -546,6 +548,13 @@ function roleText(a) {
   return el('span', role ? { textContent: role } : { className: 'muted', textContent: 'The page named no role' });
 }
 
+/** Of a second go at a job that was sent before (store.js addHistory), or a third: when the first was. */
+function secondGo(a) {
+  const first = T.goesBefore([...state.apps, ...state.old], a).pop();
+  const at = first && T.sentAt(first);
+  return at ? el('div', { className: 'muted small', textContent: `Again: first applied ${dateText(at)}` }) : null;
+}
+
 /** An application as a button names it to a screen reader: "Jane Street, Software Engineer Intern". */
 const named = (a) => [firm(a), employer(a).role].filter(Boolean).join(', ');
 
@@ -566,6 +575,17 @@ const sentButton = (a) =>
     dataset: { key: `sent:${a.id}` },
     attrs: { 'aria-label': `I sent it: ${named(a)}` },
     onclick: () => change({ action: 'sent', ids: [a.id] }, `${firm(a)} is marked as applied.`),
+  });
+
+/** The other answer to “Did it?”: it is asked once, and the application is one still to send. */
+const notSentButton = (a) =>
+  el('button', {
+    type: 'button',
+    className: 'small',
+    textContent: 'No',
+    dataset: { key: `not-sent:${a.id}` },
+    attrs: { 'aria-label': `No, it didn’t go through: ${named(a)}` },
+    onclick: () => change({ action: 'not-sent', ids: [a.id] }, `${firm(a)} stays marked as not sent.`),
   });
 
 /** What's next for an application, and under it what that rests on: its last email, or when an unsent one is put away. */
@@ -600,7 +620,7 @@ function appRow(a) {
       el('strong', { textContent: firm(a) }),
       a.location ? el('div', { className: 'muted small', textContent: a.location }) : null,
     ),
-    el('td', { className: 'role' }, roleText(a), records.link(a, page)),
+    el('td', { className: 'role' }, roleText(a), secondGo(a), records.link(a, page)),
     el(
       'td',
       { className: 'stage-cell' },
@@ -613,6 +633,7 @@ function appRow(a) {
       'td',
       { className: 'more' },
       a.stage === 'filled' ? sentButton(a) : null,
+      a.stage === 'filled' && a.pressed ? notSentButton(a) : null,
       el('button', {
         type: 'button',
         className: 'small ghost',
@@ -948,9 +969,30 @@ const settled = () =>
     if (state.pending) refresh();
   }, 0);
 
+/** Open at one application (#app-…: “See what I sent” on a page): shown whatever is filtered, unfolded, in view. */
+function showOne() {
+  const id = (location.hash.match(/^#app-(.+)$/) || [])[1];
+  if (id && state.old.some((a) => a.id === id)) {
+    $('#old').open = true;
+    $(`#old-list [data-id="${CSS.escape(id)}"]`).scrollIntoView({ block: 'center' });
+    return;
+  }
+  if (!id || !state.apps.some((a) => a.id === id)) return;
+  Object.assign(state, { filter: 'all', query: '' });
+  $('#search').value = '';
+  state.open.add(id);
+  records.unfold(id);
+  refresh().then(() => {
+    const row = document.querySelector(`.app[data-id="${CSS.escape(id)}"]`);
+    if (row) row.scrollIntoView({ block: 'start' });
+  });
+}
+
 async function boot() {
   await load();
   render();
+  showOne();
+  window.addEventListener('hashchange', showOne);
   $('#track').addEventListener('change', async (e) => {
     state.settings = await store.saveSettings({ trackApplications: e.target.checked });
     render();

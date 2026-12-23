@@ -101,6 +101,11 @@ test('desk: three applications at a time, the oldest asked next, and one gone qu
   const quiet = at('running', 0, { at: now - desk.STALE - 1 });
   assert.equal(desk.stale(quiet, now), true);
   assert.equal(desk.nextUp([...busy, quiet, ...queue], now).length, 1);
+  // Begun, and the browser stopped the worker before it opened the writing tab: nobody will ever say more of it.
+  const unopened = { ...at('running', 0, { at: now - 61e3 }), studioTabId: null };
+  assert.equal(desk.stale(unopened, now), true);
+  assert.equal(desk.stale({ ...unopened, at: now - 30e3 }, now), false);
+  assert.equal(desk.stale({ ...unopened, studioTabId: 9 }, now), false);
   // A place in the queue can wait as long as it takes, and one only promised takes none.
   assert.equal(desk.stale(at('queued', 0, { at: 0 }), now), false);
   assert.equal(desk.nextUp([at('wanted', 0), ...busy, ...queue], now).length, 1);
@@ -141,4 +146,26 @@ test('a long list is said by its first few, never “3 mores” nor two “and�
   assert.equal(sayList(['“A”', '“B”', '“C”', '“D”'], 3), '“A”, “B”, “C” and 1 more');
   assert.equal(sayList(['“A”', '“B”', '“C”', '“D”', '“E”', '“F”'], 3), '“A”, “B”, “C” and 3 more');
   assert.equal(sayList(['a', 'b', 'c', 'd']), 'a, b, c and d');
+});
+
+test('desk: a letter written before is dated as a person would, and has a button for new ones', () => {
+  const now = new Date(2026, 11, 23, 10, 0).getTime();
+  const since = (...at) => desk.since(new Date(...at).getTime(), now);
+  assert.equal(since(2026, 11, 23, 9, 55), 'from earlier today');
+  assert.equal(since(2026, 11, 22, 23, 50), 'from yesterday', 'ten hours ago, and yesterday');
+  assert.equal(since(2026, 11, 21, 12, 0), 'from Monday');
+  assert.equal(since(2026, 11, 9, 12, 0), 'from 9 December');
+  assert.equal(since(2025, 11, 9, 12, 0), 'from 9 December 2025');
+  // A clock put back since says no day at all.
+  assert.equal(since(2026, 11, 25, 12, 0), 'from before');
+  assert.equal(desk.ACTIONS.anew, 'Write new ones');
+});
+
+test('desk: of a letter and a CV written before, what is missing is all that is written', () => {
+  const [text, cv] = ['Dear…', { name: 'cv.pdf' }];
+  assert.equal(desk.missing({ text, cv }), '');
+  assert.equal(desk.missing({ text, cv: null }), 'cv');
+  assert.equal(desk.missing({ text: '', cv }), 'letter');
+  assert.equal(desk.missing({ text: '', cv: null }), 'both');
+  assert.equal(desk.missing(null), 'both');
 });

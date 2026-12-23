@@ -3812,3 +3812,355 @@ test('whose job: a name somebody wrote goes before one worked out from an addres
   assert.equal(jp.employerOf({ company: 'Oliver Wyman' }, { company: 'Marsh McLennan' }, null), 'Oliver Wyman');
   assert.equal(jp.employerOf(null, {}, null), '');
 });
+
+/* ------------------------------------------------------ is it closed? */
+
+const shows = (body, { title = '', lang = 'en-GB', head = '' } = {}) =>
+  parseHTML(
+    `<!doctype html><html lang="${lang}"><head><title>${title}</title>${head}</head><body>${body}</body></html>`,
+  ).document;
+const ADVERT = `<h2>What you’ll do</h2>${'<p>You will build models with the team, present what you find and be taught how the desk works each week.</p>'.repeat(6)}`;
+
+// What closed jobs' pages showed in December 2026 (Trackr's open links, trimmed), and what is read of it.
+const CLOSED = {
+  'Teamtailor (Dare), over the whole advert and its data': [
+    'https://careers.dare.global/jobs/8360237-graduate-trading-analyst?utm_source=Trackr',
+    `<main><h1>Graduate Trading Analyst</h1><h2 class="font-company-header text-2xl">This position is no longer active</h2><p>Either the position was filled, or the ad has expired.</p><h3>Trading Summer Internship 2027</h3>${ADVERT}</main>`,
+    'This position is no longer active',
+  ],
+  'EY, in small print under the role': [
+    'https://ukstudents.ey.com/?jobs=%26program%5B%5D%3D41&paged=0',
+    `<main><h1>EY UK Early Careers</h1><div role="tab"><h3>Audit Summer Internship – July 2027 intake</h3><p><em>Applications for this role are closed.</em> Explore this role and join our talent community</p></div>${ADVERT}</main>`,
+    'Applications for this role are closed.',
+  ],
+  'tal.net (Morgan Stanley), at the foot of a long page': [
+    'https://morganstanley.tal.net/vx/lang-en-GB/candidate/so/pm/1/pl/1/opp/22345-2027-Off-cycle-Internship/en-GB',
+    `<h1>2027 Investment Management Off-cycle Internship</h1>${ADVERT}<span>Job Level Intern Program <strong>This program is no longer active.</strong></span>`,
+    'This program is no longer active.',
+  ],
+  'GIC, by the programme’s name': [
+    'https://gic.careers/programmes/gic-internship-programme/?utm_source=Trackr',
+    `<h1>GIC Internship Programme</h1><div><p class="has-text-inverted-color">Applications for 2027 GIC Internship Programme are now closed.</p></div>${ADVERT}<a href="/apply-tips">How to apply</a>`,
+    'Applications for 2027 GIC Internship Programme are now closed.',
+  ],
+  'Legal & General, over a list of other roles': [
+    'https://careers.legalandgeneral.com/job/graduate-investment-programme-london-2027-in-london-jid-9448',
+    '<h2>This vacancy has now expired. Please see similar roles below...</h2><ul><li><h3><a href="/job/data-analyst-in-hove-jid-9501">Data Analyst</a></h3><a href="/job/data-analyst-in-hove-jid-9501/apply">Apply</a></li><li><h3><a href="/job/actuary-in-hove-jid-9502">Actuary</a></h3></li><li><h3><a href="/job/underwriter-in-hove-jid-9503">Underwriter</a></h3></li></ul>',
+    'This vacancy has now expired.',
+  ],
+  'SuccessFactors (HSBC, TfL, National Grid), with its search boxes': [
+    'https://apply.careers.hsbc.com/emergingtalent/job/Sheffield-Tech-Insight-Programme-S1-4NB/1376923057/',
+    '<div role="main"><p><strong>Sorry, this position has been filled.</strong></p><form><input name="q" placeholder="Search by Keyword"><input name="locationsearch" placeholder="Search by Location"><select name="optionsFacetsDD_country"></select><select name="optionsFacetsDD_department"></select></form></div>',
+    'Sorry, this position has been filled.',
+  ],
+  'Salesforce (Xeinadin), a message in a table': [
+    'https://xeinadin.my.salesforce-sites.com/recruit/fRecruit__ApplyJob?vacancyNo=VN2565',
+    '<h2>Job Details:</h2><table role="presentation"><tr><td>Error:</td><td><div class="messageText">That job is no longer open for applications.</div></td></tr></table>',
+    'That job is no longer open for applications.',
+  ],
+  'current-vacancies (Energia), in a label over a sign-in': [
+    'https://energiagroup.current-vacancies.com/Jobs/Advert/4377746?cid=1964&t=Trading-Placement',
+    `<h1>Trading Placement</h1><div><label>Sorry - this vacancy is no longer available.</label><p>Your email address (required) <input type="email"></p><button>Apply Now</button></div>${ADVERT}`,
+    'Sorry - this vacancy is no longer available.',
+  ],
+  'ATS (Arbuthnot Latham), with a condition after it': [
+    'https://careers.arbuthnotlatham.co.uk/vacancies/2907/lending-apprenticeship-2027.html',
+    "<h3><span>Sorry, we couldn't find the vacancy you are looking for. If you bookmarked this page, this vacancy may have expired. Please remove it.</span></h3>",
+    "Sorry, we couldn't find the vacancy you are looking for.",
+  ],
+  Oracle: [
+    'https://jpmc.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/job/210775295',
+    '<h1>This job is no longer available.</h1><p>Browse other jobs.</p>',
+    'This job is no longer available.',
+  ],
+  Apple: [
+    'https://jobs.apple.com/en-gb/details/200696753-2114/software-engineer-internship',
+    '<h1>Page not found.</h1><p>Sorry, this role does not exist or is no longer available.</p>',
+    'Sorry, this role does not exist or is no longer available.',
+  ],
+  'an employer in the first person': [
+    'https://careers.example.com/jobs/4521-summer-analyst',
+    `<h1>Summer Analyst</h1><p>We are no longer accepting applications for this role.</p>${ADVERT}`,
+    'We are no longer accepting applications for this role.',
+  ],
+  'a job that takes none': [
+    'https://careers.example.com/jobs/4521-summer-analyst',
+    `<h1>Summer Analyst</h1><div role="alert">This job isn’t accepting applications any more.</div>${ADVERT}`,
+    'This job isn’t accepting applications any more.',
+  ],
+  'the day it closed': [
+    'https://careers.example.com/jobs/4521-summer-analyst',
+    `<h1>Summer Analyst</h1><p>This vacancy closed on 29 November 2026.</p>${ADVERT}`,
+    'This vacancy closed on 29 November 2026.',
+  ],
+  'said bare, on a job’s own page with no way to apply': [
+    'https://careers.example.com/jobs/4521-summer-analyst',
+    `<h1>Summer Analyst</h1><p>Applications are now closed.</p>${ADVERT}`,
+    'Applications are now closed.',
+  ],
+  'a badge': [
+    'https://careers.example.com/jobs/4521-summer-analyst',
+    `<h1>Summer Analyst</h1><span>Job closed</span>${ADVERT}`,
+    'Job closed',
+  ],
+  German: [
+    'https://karriere.example.de/stellen/4521-praktikum',
+    '<h1>Praktikum Data Science</h1><p>Diese Stelle ist leider nicht mehr verfügbar.</p>',
+    'Diese Stelle ist leider nicht mehr verfügbar.',
+  ],
+  French: [
+    'https://carrieres.example.fr/offres/4521-stage-analyste',
+    '<h1>Stage Analyste</h1><p>Cette offre n’est plus disponible.</p>',
+    'Cette offre n’est plus disponible.',
+  ],
+};
+
+test('closed: a job’s page says so in its own words, wherever on it they are', () => {
+  for (const [name, [url, body, quote]] of Object.entries(CLOSED))
+    assert.deepEqual(jp.closedHere(shows(body), url), { quote, how: 'words' }, name);
+});
+
+const FORM =
+  '<form><label>First name <input name="first_name"></label><label>Last name <input name="last_name"></label><label>Email <input type="email" name="email"></label><label>CV <input type="file" name="cv"></label><button>Submit application</button></form>';
+test('closed: never by what is hidden, may be, was another’s, or stands over an application form', () => {
+  const url = 'https://careers.example.com/jobs/4521-vacation-scheme';
+  const h1 = '<h1>Vacation Scheme</h1>';
+  for (const [name, body, at = url] of [
+    [
+      'Phenom’s hidden template (NERA, PwC, Thales), an open job',
+      `${h1}<a href="/apply">Apply Now</a><div style="display:none"><h2>We're sorry… the job you are trying to apply for has been filled.</h2><p>Maybe you would like to consider the Categories below :</p></div>${ADVERT}`,
+      'https://careers.marsh.com/global/en/job/R_363208/NERA-Summer-Intern-2027-London',
+    ],
+    [
+      'UBS’s hidden template',
+      `${h1}<button>Easy Apply</button><div hidden>The job posting you are looking for has expired or the position has already been filled.</div>${ADVERT}`,
+    ],
+    [
+      'Lidl’s “once”',
+      `${h1}<p>Once a vacancy has closed, we are unable to consider further applications, so please submit yours soon.</p>${ADVERT}`,
+    ],
+    [
+      'Nomura’s “when”',
+      `${h1}<p>We recruit on a rolling basis and therefore reserve the right to close the vacancy when all the roles have been filled.</p>${ADVERT}`,
+    ],
+    [
+      'Trowers’ “once the deadline has passed”',
+      `${h1}<p>You will hear whether you have been successful after this initial stage once the vacancy deadline has passed, as we do not recruit on a rolling basis.</p>${ADVERT}`,
+    ],
+    [
+      'AllHires’ table of deadlines',
+      '<h3>Deadlines</h3><table><tr><th>Scheme</th><th>Deadline</th></tr><tr><td>Open Day 2026</td><td>Deadline passed</td></tr><tr><td>Training Contract</td><td>02/04/2027</td></tr></table>',
+      'https://hfw.grad.allhires.com/app/',
+    ],
+    [
+      'Squire Patton Boggs’ open days',
+      `<h1>Trainee solicitor programme</h1><p>Applications for our 2026 open days are now closed.</p>${ADVERT}`,
+    ],
+    [
+      'last year’s, and when this year’s open',
+      `<h1>Vacation Scheme 2028</h1><p>Applications for our 2027 vacation scheme are now closed.</p>${ADVERT}`,
+    ],
+    ['said bare beside a way to apply', `${h1}<p>Applications are now closed.</p><a href="/apply/22">Apply now</a>`],
+    [
+      'said bare on no job’s page',
+      '<h1>Early careers</h1><p>Applications are now closed.</p>',
+      'https://example.com/early-careers',
+    ],
+    [
+      'of each of several jobs',
+      `<h1>Our roles</h1><ul><li><h3>Analyst</h3>This job is closed.</li><li><h3>Trader</h3>Open</li></ul>`,
+    ],
+    ['agencies’', `${h1}<p>This vacancy is closed to recruitment agencies.</p>${ADVERT}`],
+    ['by post', `${h1}<p>We are no longer accepting paper applications.</p>${ADVERT}`],
+    ['by email', `${h1}<p>We are no longer accepting applications by email.</p>${ADVERT}`],
+    ['part of it', `${h1}<p>The role is no longer available on a part-time basis.</p>${ADVERT}`],
+    [
+      'what may be',
+      `${h1}<p>This advert may be closed early.</p><p>The vacancy will be closed when it is filled.</p>${ADVERT}`,
+    ],
+    [
+      'a question',
+      `${h1}<details open><summary>Can I apply once this job is closed?</summary>This job is closed.</details>${ADVERT}`,
+    ],
+    ['a job in the menu', `<nav><p>This job is closed.</p></nav>${h1}${ADVERT}`],
+    ['over its own form', `${h1}<p>This position is no longer active.</p>${FORM}`],
+    ['a page that is no job’s', '<h1>Page not found</h1>', 'https://example.com/training-contracts'],
+    ['a glitch', '<h1>Something went wrong</h1><p>Please refresh the page.</p>'],
+    ['a posting still open', `${h1}<a href="/apply/22">Apply now</a>${ADVERT}`],
+  ])
+    assert.equal(jp.closedHere(shows(body), at), null, name);
+});
+
+test('closed: the board’s own redirect, and a job’s page that isn’t there', () => {
+  const drw = 'https://job-boards.greenhouse.io/drweng?error=true';
+  const list = '<h1>Current openings at DRW</h1><a href="/drweng/jobs/7012001">Trader</a>';
+  assert.deepEqual(jp.closedHere(shows(list), drw), { quote: '', how: 'address' });
+  assert.deepEqual(jp.closedHere(shows(`<div>The job you are looking for is no longer open.</div>${list}`), drw), {
+    quote: 'The job you are looking for is no longer open.',
+    how: 'address',
+  });
+  for (const url of [
+    'https://apply.workable.com/grayce/?not_found=true',
+    'https://careers-gtsx.icims.com/jobs/search?ss=1&notFound=1&in_iframe=1',
+  ])
+    assert.equal(jp.closedHere(shows(list), url)?.how, 'address', url);
+  // The same words in any other site's address say nothing of a job.
+  assert.equal(jp.closedHere(shows(list), 'https://careers.example.com/jobs?error=true'), null);
+  // Workday, whose posting is a page that "doesn’t exist".
+  const bp = 'https://bpinternational.wd3.myworkdayjobs.com/en-US/bpCareers/job/London/Trading-Intern_RQ116634';
+  const message = '<div data-automation-id="errorMessage">The page you are looking for doesn’t exist.</div>';
+  const said = { quote: 'The page you are looking for doesn’t exist.', how: 'page' };
+  assert.deepEqual(jp.closedHere(shows(message), bp), said);
+  assert.deepEqual(jp.closedHere(shows(message), `${bp}/apply/applyManually`), said);
+  assert.equal(jp.closedHere(shows(message), 'https://bpinternational.wd3.myworkdayjobs.com/en-US/bpCareers'), null);
+  // Lever, by its tab's title.
+  const lever = 'https://jobs.lever.co/cirrus/6ed76ce8-4156-4b60-b120-403538bd66cd';
+  const page404 =
+    '<h2>Sorry, we couldn’t find anything here</h2><p>The job posting you’re looking for might have closed, or it has been removed. (404 error)</p>';
+  assert.deepEqual(jp.closedHere(shows(page404, { title: 'Not found – 404 error' }), lever), {
+    quote: 'Not found – 404 error',
+    how: 'page',
+  });
+});
+
+test('closed: a day gone by is only a doubt, said apart', () => {
+  const now = new Date(2026, 11, 23, 15).getTime();
+  const past = (body, head = '') => jp.pastClose(shows(body, { head }), 'https://acme.example/jobs/1', now);
+  assert.equal(past('<p>Applications close on 29 November 2026.</p>'), '2026-11-29');
+  assert.equal(past('<p>The closing date is 30th October 2026</p>'), '2026-10-30');
+  assert.equal(past('<p>Deadline: 1 December 2026</p>'), '2026-12-01');
+  assert.equal(past('<p>Please apply by November 30, 2026.</p>'), '2026-11-30');
+  const ld = (o) =>
+    `<script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', title: 'Intern', description: 'x', ...o })}</script>`;
+  assert.equal(past('', ld({ validThrough: '2026-11-29T23:59:00' })), '2026-11-29');
+  // The site's own guess, so many days after it was posted; one still ahead; today; another of the page's dates ahead.
+  assert.equal(past('', ld({ validThrough: '2026-11-29', datePosted: '2026-10-30' })), '');
+  assert.equal(past('', ld({ validThrough: '2027-01-29' })), '');
+  assert.equal(past('<p>Applications close on 23 December 2026.</p>'), '');
+  assert.equal(past('<p>Applications close on 29 November 2026.</p><p>Applications close on 9 January 2027.</p>'), '');
+  // Not a day of the programme, a day that could be two, one without its year, or of something else.
+  for (const s of [
+    'The internship ends on 29 November 2026.',
+    'Applications close on 11/12/2026.',
+    'Applications close on 29 November.',
+    'Applications for our open days close on 29 November 2026.',
+    'Applications opened on 1 September 2026.',
+  ])
+    assert.equal(past(`<p>${s}</p>`), s.includes('11/12') ? '2026-12-11' : '', s);
+});
+
+test('Workday’s own data: its last day is the one before its endDate, and one that takes no more is closed', () => {
+  const url = 'https://gresearch.wd103.myworkdayjobs.com/G-Research/job/London-UK/Quant-Research-Internship_R3691';
+  const day = (n) => {
+    const d = new Date(Date.now() + n * 86400000);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
+  };
+  const posting = (o) => {
+    const data = json('api-workday.json');
+    Object.assign(data.jobPostingInfo, o);
+    return jp.fromApi('workday', data, url);
+  };
+  assert.equal(posting({ endDate: day(20) }).closes, day(19));
+  assert.equal(posting({ endDate: day(31), startDate: day(0) }).closes, day(30), 'the employer’s own, never a guess');
+  assert.equal('closes' in posting({}), false);
+  assert.equal('closes' in posting({ endDate: day(0) }), false, 'gone by');
+  assert.equal('closes' in posting({ endDate: 'soon' }), false);
+  assert.equal(posting({ canApply: false }).closed, true);
+  assert.equal('closed' in posting({}), false);
+  // What it answers for a job it no longer shows, and for one there never was.
+  const not = (code, status) => jp.closedInApi('workday', { errorCode: code, httpStatus: status }, status);
+  assert.equal(not('S22', 403), true);
+  assert.equal(not('S21', 404), false);
+  assert.equal(jp.closedInApi('workday', null, 403), false, 'a refusal of its own');
+  assert.equal(jp.closedInApi('greenhouse', { errorCode: 'S22' }, 403), false);
+  assert.equal(jp.closedInApi('workday', { jobPostingInfo: { canApply: false } }, 200), true);
+  assert.equal(jp.closedInApi('workday', { jobPostingInfo: { canApply: true } }, 200), false);
+});
+
+test('find: a job Workday still has but shows no more is said to be closed, not lost', async () => {
+  const url =
+    'https://gresearch.wd103.myworkdayjobs.com/en-US/G-Research/job/London-UK/Quant-Research-Internship_R3691/apply';
+  const ctx = { url, host: new URL(url).hostname, ats: jp.ats(url), title: '', company: '', jobIds: [], links: [] };
+  const answer = (status, body) => async (to) => ({
+    ok: false,
+    status,
+    url: to,
+    headers: { get: () => 'application/json' },
+    text: async () => JSON.stringify(body),
+  });
+  const S22 = { errorCode: 'S22', httpStatus: 403, message: 'permission denied', messageParams: {} };
+  const closed = await jp.find(ctx, { fetch: answer(403, S22) });
+  assert.equal(closed.posting, null);
+  assert.match(closed.reasons.join('; '), /says this job is closed or no longer available/);
+  const lost = await jp.find(ctx, { fetch: answer(404, { errorCode: 'S21', httpStatus: 404 }) });
+  assert.doesNotMatch(lost.reasons.join('; '), /closed/);
+});
+
+test('closed: what the person is told, in the page’s own words', () => {
+  assert.equal(
+    jp.closedText({ quote: 'Sorry, this position has been filled.', how: 'words' }),
+    'This job is closed: the page says “Sorry, this position has been filled”.',
+  );
+  assert.equal(
+    jp.closedText({ quote: 'The page you are looking for doesn’t exist.', how: 'page' }),
+    'This job’s page isn’t there any more: it says “The page you are looking for doesn’t exist”.',
+  );
+  assert.equal(
+    jp.closedText({ quote: '', how: 'address' }),
+    'This job is closed: its job board sent you on to the jobs it has now.',
+  );
+});
+
+test('a page’s own way to its application: to one begun before too, never a word about applying', () => {
+  const link = (text) =>
+    jp.applyLink(shows(`<main><a href="/apply/22">${text}</a></main>`), 'https://acme.example/jobs/22');
+  for (const text of [
+    'Apply now',
+    'Continue Application', // (a Workday posting you left half done)
+    'Continue your application',
+    'Resume your application',
+    'Finish your application',
+    'Finish application',
+    'Start my application',
+  ])
+    assert.equal(link(text)?.url, 'https://acme.example/apply/22', text);
+  for (const text of [
+    'Continue',
+    'View application',
+    'Withdraw your application',
+    'How to apply',
+    'Track your application',
+  ])
+    assert.equal(link(text), null, text);
+});
+
+test('the sentences a page shows: each paragraph’s own, never what is hidden or in its scripts', () => {
+  const { sentencesWith } = globalThis.JTF.util;
+  const said = (body) => sentencesWith(shows(body), /closed/i).map((s) => s.text);
+  assert.deepEqual(said('<p>Hello. This job is <b>closed</b>. Bye.</p>'), ['Hello.', 'This job is closed.', 'Bye.']);
+  assert.deepEqual(said('<div>Role <span>Job closed</span><p>About us</p></div>'), ['Job closed']);
+  assert.deepEqual(said('<div>Job closed<p>About us</p></div>'), ['Job closed']);
+  assert.deepEqual(said('<script>"Job closed"</script><p hidden>Job closed</p><template>Job closed</template>'), []);
+});
+
+test('the day a text writes: one, none, or two it could be', () => {
+  const now = new Date(2026, 11, 23, 15).getTime();
+  const days = (text, o) =>
+    globalThis.JTF.util.daysIn(text, { now, ...o }).map((t) => new Date(t).toLocaleDateString('en-CA'));
+  assert.deepEqual(days('on December 3, 2026'), ['2026-12-03']);
+  assert.deepEqual(days('3rd of December 2026'), ['2026-12-03']);
+  assert.deepEqual(days('3 Sept 2026'), ['2026-09-03']);
+  assert.deepEqual(days('2026-12-03T10:00'), ['2026-12-03']);
+  assert.deepEqual(days('03/12/2026'), ['2026-12-03', '2026-03-12']);
+  assert.deepEqual(days('03/12/2026', { lang: 'en-GB' }), ['2026-12-03']);
+  assert.deepEqual(days('12/03/2026', { lang: 'en-US' }), ['2026-12-03']);
+  assert.deepEqual(days('23.12.2026', { lang: 'de' }), ['2026-12-23']);
+  assert.deepEqual(days('12/25/2026'), ['2026-12-25']);
+  assert.deepEqual(days('25/12/2026', { past: true }), [], 'still ahead');
+  // Without its year: the last one gone by, for what is past; nothing for what may be ahead.
+  assert.deepEqual(days('on 3 December', { past: true }), ['2026-12-03']);
+  assert.deepEqual(days('on 30 December', { past: true }), ['2025-12-30']);
+  assert.deepEqual(days('on 3 December'), []);
+  for (const none of ['31 February 2026', 'in December 2026', 'you may 3 times', '1.5.2'])
+    assert.deepEqual(days(none), [], none);
+});

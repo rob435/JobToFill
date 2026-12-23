@@ -66,6 +66,15 @@
     return out;
   }
 
+  /** Is what a row holds, or a fill will put in it, the letter or the CV written for this very job (`made`)? */
+  function madeFor(row, made) {
+    const its = (made || {})[row.type];
+    if (!its) return false;
+    if (row.state !== 'filled') return row.fills;
+    const flat = (s) => String(s).replace(/\s+/g, ' ').trim().slice(0, 1000);
+    return row.kind === 'file' ? row.files.includes(its) : !!row.value && flat(row.value) === flat(its);
+  }
+
   /**
    * In every frame of a page: its address, whether it is big enough to hold a form, and the frames it shows. A frame
    * shown by one and heard from by none is one that can't be read (a sandboxed one, another extension's).
@@ -135,7 +144,8 @@
    * `callFrames`, `execute` and `readTrail` as the background has them, `area()` session storage, `hosts(url)` the tab's
    * own application hosts, `jobOf(tabId, url, profileId)` the job found for the tab, `why(code)` why a box is empty, in
    * words, `worked(tabId)` has a fill or the AI been at work in it, `cantRead(tabId)` why a tab can't be read, in
-   * words, `held(tabId, profileId)` the uploads a fill leaves for what is written for the job: { held, code }.
+   * words, `held(tabId, profileId)` the uploads a fill leaves for what is written for the job, and what was: { held, code,
+   * made: { [type]: its file's name, or the letter's text } }.
    */
   function create({
     api,
@@ -223,7 +233,10 @@
         .filter((f) => f && !f.error && Array.isArray(f.rows))
         .sort((a, b) => a.frameId - b.frameId)
         .map((f) => ({ ...f, rows: f.rows.slice(0, ROWS).map((r) => ({ ...clean(r), frameId: f.frameId })) }));
-      const rows = frames.flatMap((f) => f.rows).map((r) => (r.why ? { ...r, whyWords: why(r.why) || '' } : r));
+      const rows = frames
+        .flatMap((f) => f.rows)
+        .map((r) => (r.why ? { ...r, whyWords: why(r.why) || '' } : r))
+        .map((r) => (madeFor(r, uploads.made) ? { ...r, made: true } : r));
       const old = await recordOf(tabId);
       const rec =
         asked && !old ? await change(tabId, (now) => forPage(tabId, tab.url, now)) : await forPage(tabId, tab.url, old);

@@ -56,6 +56,9 @@ const TYPES = {
   '.pdf': 'application/pdf',
 };
 
+/** The day so many days from today, as a posting writes one: "2027-01-15". */
+export const inDays = (days) => new Date(Date.now() + days * 86400e3).toISOString().slice(0, 10);
+
 export function serve(port = 0) {
   const server = http.createServer(async (req, res) => {
     // A form sent here (iCIMS's résumé box sends its whole page) comes back as the page it asked for.
@@ -72,6 +75,8 @@ export function serve(port = 0) {
     if (/^application_form\/[0-9a-f]+$/.test(file)) file = 'greenhouse-questionnaire.html';
     // Teamtailor's list of jobs (/jobs?department=…) and one job's own page (/jobs/8832270-technology-internship-2027).
     if (/^jobs(\/\d+-[\w-]+)?$/.test(file)) file = 'jobs-list.html';
+    // …and one of another site's that has closed (/vacancies/8360237-graduate-trading-analyst).
+    if (/^vacancies\/\d+-[\w-]+$/.test(file)) file = 'pages/closed-posting.html';
     // A SuccessFactors classic site's application after Apply (/portalcareer?_s.crb=…, a session token alone).
     if (file === 'portalcareer') file = 'successfactors-apply.html';
     if (file.includes('..')) {
@@ -88,7 +93,9 @@ export function serve(port = 0) {
         return;
       }
       const built = file.match(/^build\/([\w-]+)\.js$/);
-      const body = built ? await bundle(built[1]) : await readFile(path.join(dir, file));
+      let body = built ? await bundle(built[1]) : await readFile(path.join(dir, file));
+      // A closing day still to come, whenever the tests run (letters/posting-closing.html).
+      if (file.endsWith('-closing.html')) body = String(body).replace(/%in (\d+) days%/g, (_, days) => inDays(days));
       const headers = { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' };
       // csp-*.html pages get a strict policy, like many real application sites.
       if (file.startsWith('csp-'))

@@ -15,7 +15,7 @@
 }
 .tonight-row {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) 148px 28px;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) minmax(148px, max-content) 28px;
   align-items: center;
   gap: 4px 14px;
   min-height: 44px;

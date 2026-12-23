@@ -78,7 +78,7 @@ test('a frame that goes away is said to be gone, and the run carries on with the
     [tabId, [0, 999999]],
   );
   assert.deepEqual(
-    states.map((s) => [s.frameId, s.error, s.gone]),
+    states.map((s) => [s.frameId, s.error, s.away]),
     [
       [0, undefined, undefined],
       [999999, undefined, true],

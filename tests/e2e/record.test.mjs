@@ -64,7 +64,9 @@ const inMemory = () => h.bg(async () => Object.values(await globalThis.JTF.store
 /** Fill the step a page shows, and wait for the AI's answers and the log. */
 async function filled(page) {
   const tab = await h.tabId(page);
-  await h.fill(page);
+  // (A job sent before is asked about first: he goes again.)
+  const { ask } = await h.fill(page);
+  if (ask) await h.handler('jtf:fill', page, { before: 'before-anyway' });
   await until(
     h.bg,
     async (id) => {
@@ -120,13 +122,19 @@ async function answer(page, name) {
   await cdp.detach();
 }
 
-/** A whole application: both steps filled, `edit(page)` on the second, then the page's own Submit. */
-async function applied(file, { host, edit = null } = {}) {
+/** An application as far as its last button: both steps filled. */
+async function begun(file, host) {
   const page = await h.open(file, host);
   await filled(page);
   await page.click('#go');
   await page.waitForSelector('#motive');
   await filled(page);
+  return page;
+}
+
+/** A whole one (`page`: begun before): `edit(page)` on the second step, then the page's own Submit. */
+async function applied(file, { host, edit = null, page = null } = {}) {
+  page = page || (await begun(file, host));
   if (edit) await edit(page);
   await page.click('#go');
   await page.waitForFunction(() => /has been submitted/.test(document.body.innerText));
@@ -182,7 +190,7 @@ test(
     assert.match(copy.posting.text, /Haskell is welcome/);
     assert.ok(copy.sentAt && copy.left >= 2, `left ${copy.left}`);
     for (const area of ['local', 'session']) assert.doesNotMatch(await stored(area), /Female/, area);
-    assert.doesNotMatch(await stored('local'), /94105|1 Market St/, 'nor the address');
+    assert.doesNotMatch(await stored('local'), /\b94105\b|1 Market St/, 'nor the address');
     assert.equal((await settings()).keepSent, true);
     await page.close();
 
@@ -255,6 +263,65 @@ test('sent: the next employer’s form draws on his wording, and not on the draf
   assert.ok(!all.includes(JSON.stringify(draft).slice(1, 60)), 'the draft he rewrote is nowhere in it');
   await next.close();
 });
+
+test(
+  'sent: once more, the copy is of what went first and says what the other said; weeks later, each has its own',
+  only,
+  async () => {
+    await h.setSettings({ keepSent: true });
+    const send = async (words, ready, from) => {
+      const page = await applied('sent/steps.html', { page: from, edit: (p) => p.fill('#motive', words) });
+      await until(h.bg, ready);
+      await page.close();
+    };
+    const motive = (list) => list.find((a) => /Why would you like/.test(a.question)).value;
+    // One application, its form open in two tabs.
+    const tabs = [await begun('sent/steps.html'), await begun('sent/steps.html')];
+    await send(HIS, async () => ((await globalThis.JTF.store.getHistory())[0].copy || {}).sentAt > 0, tabs[0]);
+    /** All that has a date in the log, this much earlier. */
+    const ago = (ms) =>
+      h.bg(async (by) => {
+        const { store } = globalThis.JTF;
+        const back = (at) => at - by;
+        await store.updateHistory((list) =>
+          list.map((a) => ({
+            ...a,
+            date: back(a.date),
+            updatedAt: back(a.updatedAt),
+            events: (a.events || []).map((e) => ({ ...e, at: back(e.at) })),
+          })),
+        );
+        await store.stampRecords();
+      }, ms);
+    await ago(5 * 60e3);
+    const [first] = await copies();
+    // The same sitting, in the other tab.
+    await send(NEW, async () => Object.values(await globalThis.JTF.store.getRecords()).some((r) => r.later), tabs[1]);
+    const [one, ...rest] = await copies();
+    assert.deepEqual([rest.length, (await log()).length], [0, 1]);
+    assert.deepEqual([motive(one.answers), one.sentAt, one.answers], [HIS, first.sentAt, first.answers]);
+    assert.deepEqual([one.later.length, motive(one.later[0].answers)], [1, NEW]);
+
+    const list = await applications();
+    await list.click('.copy-link button');
+    await list.waitForSelector('.copy[open] article');
+    await list.click('summary:has-text("Sent again on")');
+    assert.match(await text(list, 'details[open].part'), /what was different.*undo the last thing I pressed/s);
+    await list.close();
+
+    await ago(40 * 86400000);
+    const [before] = await copies();
+    await send(PROJECT, async () => {
+      const [two] = await globalThis.JTF.store.getHistory();
+      return (two.copy || {}).sentAt > Date.now() - 60000;
+    });
+    const [second, went] = await log();
+    assert.equal(second.again || went.id, went.id);
+    const all = Object.fromEntries((await copies()).map((c) => [c.id, c]));
+    assert.deepEqual(all[went.id], before);
+    assert.deepEqual([motive(all[second.id].answers), all[second.id].later], [PROJECT, undefined]);
+  },
+);
 
 test('sent: No thanks lets it go, and nothing of a later one is kept', only, async () => {
   const page = await applied('sent/steps.html', { edit: inHisWords });

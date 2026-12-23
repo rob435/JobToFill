@@ -15,6 +15,7 @@ import {
   tell,
   sectionFor,
 } from '../ui/common.js';
+import { drawBefore } from '../ui/before.js';
 import * as beside from '../panel/open.js';
 
 const { store, util, ai, fields, passwords } = globalThis.JTF;
@@ -40,7 +41,16 @@ let jobToolsOpen = false;
 let quickRunning = false;
 let learnEntries = [];
 
-const send = (message) => api.runtime.sendMessage({ tabId: tab.id, ...message });
+// The popup is gone at the first click on the page: a question for it is then asked there (background.js popups).
+const OPEN = `jtf-popup:${crypto.randomUUID()}`;
+let port = null;
+function send(message) {
+  if (!port) {
+    port = api.runtime.connect({ name: OPEN });
+    port.onDisconnect.addListener(() => (port = null)); // Chromium stopped the background: the next one is told again
+  }
+  return api.runtime.sendMessage({ tabId: tab.id, popup: OPEN, ...message });
+}
 
 function openOptions(section) {
   api.tabs.create({ url: api.runtime.getURL('options/options.html') + (section ? '#' + section : '') });
@@ -105,14 +115,15 @@ const readTonight = async () => {
 };
 
 /** Put this page on tonight's list: its letter and CV are written now, and its form filled when you come back to the tab. */
-async function addTonight() {
-  if (onTonight && onTonight.on) return openPage('tracker/tracker.html');
+async function addTonight({ before = '' } = {}) {
+  if (onTonight && onTonight.on && !before) return openPage('tracker/tracker.html');
   const consent = aiSetUp ? requestAiConsent() : null; // straight from the press
   const button = $('#tonight-add');
   button.disabled = true;
   if (consent) await consent;
-  const r = await send({ type: 'jtf:night-add' }).catch((err) => ({ error: String(err.message || err) }));
+  const r = await send({ type: 'jtf:night-add', before }).catch((err) => ({ error: String(err.message || err) }));
   button.disabled = false;
+  if (r.ask) return showBefore(r.ask, true);
   const said = $('#tonight-said');
   said.classList.toggle('error', !!r.error);
   said.textContent =
@@ -205,6 +216,42 @@ function renderSetupPrompt(profile) {
   const p = profile || {};
   const named = (p.personal && (p.personal.firstName || p.personal.lastName)) || (p.contact && p.contact.email);
   $('#setup-profile').hidden = !!named;
+}
+
+/* --------------------------------------------- before an application is begun */
+
+/** What there is to say of the page before anything is begun (lib/before.js); `loud`: it was asked just now. */
+const showBefore = (view, loud = false) => drawBefore($('#before'), view, pressBefore, { loud });
+
+const readBefore = async () => {
+  if (offPage || !tab) return null;
+  const r = await send({ type: 'jtf:before' }).catch(() => null);
+  if ($('#before').hidden) showBefore(r && r.view);
+  return r && r.view;
+};
+
+/** The one thing of all your applications that can't wait (a test due tonight), under what is said of this page. */
+async function readPressing() {
+  const { id, text } = (await send({ type: 'jtf:pressing' }).catch(() => null)) || {};
+  const button = $('#pressing');
+  button.hidden = !text;
+  button.textContent = text || '';
+  button.onclick = () => openPage('tracker/tracker.html', `#app-${id}`);
+}
+
+/**
+ * A button of that question. One that begins something is pressed for you again, with the answer (Firefox asks for the
+ * AI's permission only straight from the click); any other is the background's to do.
+ */
+async function pressBefore(id, view) {
+  const begin = { fill, quick: quickApply, auto: autopilot, night: addTonight, answer: answerWithAi }[view.way];
+  if (/^before-(anyway|other|carry)$/.test(id) && begin) {
+    showBefore(null);
+    return begin({ before: id });
+  }
+  const r = await send({ type: 'jtf:before-answer', press: id }).catch((err) => ({ said: String(err.message || err) }));
+  if (!r || r.waiting) return window.close();
+  showBefore(r.said ? { text: r.said } : null);
 }
 
 /* ----------------------------------------------------------------- fill */
@@ -363,11 +410,15 @@ function aiButton(text, onclick, primary) {
 }
 
 /** Ask the background to answer what's left on the page (consent first in Firefox, straight from the click). */
-async function answerWithAi() {
+async function answerWithAi({ before = '' } = {}) {
   const consent = requestAiConsent();
   if (!(await consent)) return renderAi({ status: 'consent', asked: 0 });
   renderAi({ status: 'running', stage: 'job', asked: 0 });
-  const r = await send({ type: 'jtf:ai-answer' });
+  const r = await send({ type: 'jtf:ai-answer', before });
+  if (r && r.ask) {
+    renderAi(null);
+    return showBefore(r.ask, true);
+  }
   if (r && r.error) renderAi({ status: 'error', error: r.error, code: 'page' });
   else if (r) renderAi(r);
 }
@@ -436,11 +487,14 @@ function renderAi(run) {
       'opt-in-required': () => aiButton('Open AI settings', () => openOptions('letters')),
       'blocked-form-kind': () => null,
     }[run.status];
-    const button = act ? act() : aiButton('Answer them with AI', answerWithAi, true);
+    const button = act ? act() : aiButton('Answer them with AI', () => answerWithAi(), true);
     body.push(el('p', { className: 'result-list', textContent: NOT_ASKED[run.status] }));
     if (button) body.push(el('div', { className: 'result-actions' }, button));
   } else if (run.status === 'error') {
-    head.append(el('h2', { textContent: 'AI answers' }), aiButton('Try again', answerWithAi));
+    head.append(
+      el('h2', { textContent: 'AI answers' }),
+      aiButton('Try again', () => answerWithAi()),
+    );
     const said = el('p', { className: 'result-list' });
     tell(said, run.error || 'Something went wrong.', { url: run.url });
     body.push(said);
@@ -459,7 +513,7 @@ function renderAi(run) {
       el('h2', {
         textContent: filled ? `AI answered ${plural(filled, 'question')}` : 'AI answers',
       }),
-      aiButton('Answer empty ones', answerWithAi),
+      aiButton('Answer empty ones', () => answerWithAi()),
     );
     if (filled)
       body.push(
@@ -556,7 +610,7 @@ function consentLine(n) {
 // An AI key is set up (read when the popup opens): Fill this page then asks Firefox's permission for it from the click.
 let aiSetUp = false;
 
-async function fill() {
+async function fill({ before = '' } = {}) {
   // Straight from the click, before any wait: Firefox only asks for a permission then.
   const consent = aiSetUp ? requestAiConsent() : Promise.resolve(false);
   const button = $('#fill');
@@ -569,9 +623,11 @@ async function fill() {
     // The rules, the AI's answers (whatever "Answer new questions with AI" says: this button is the one that answers
     // everything), then a check of the page (the run card below says how that goes).
     await consent;
-    const msg = { type: 'jtf:fill', action: 'fill', check: true, ai: true };
+    const msg = { type: 'jtf:fill', action: 'fill', check: true, ai: true, before };
     if (currentFormKind === 'checkout' && selectedCardId) msg.cardId = selectedCardId;
     const res = await send(msg);
+    if (res && res.ask) return showBefore(res.ask, true);
+    showBefore(null);
     applyPageState(res);
     renderResult(res);
   } catch (err) {
@@ -688,7 +744,7 @@ const applyButton = (apply) =>
 
 /** A button of the card: the background does it (the AI's permission, in Firefox, asked straight from the click). */
 async function pressCard(press) {
-  if (/^(retry|tailor|paste)$/.test(press) && !(await requestAiConsent())) return;
+  if (/^(retry|tailor|paste|anew)$/.test(press) && !(await requestAiConsent())) return;
   const r = await send({ type: 'jtf:card', press }).catch((err) => ({ error: err.message }));
   if (r && r.error) return showQuickError(new Error(r.error));
   await renderQuick();
@@ -699,7 +755,7 @@ async function pressCard(press) {
  * tab (the studio page) that the background opens. If the AI key, its consent or site access is missing, the
  * normal studio opens instead so its setup cards can ask. The consent prompt must come straight from the click.
  */
-async function quickApply() {
+async function quickApply({ before = '' } = {}) {
   const consent = requestAiConsent();
   const line = $('#quick-status');
   line.hidden = false;
@@ -707,7 +763,11 @@ async function quickApply() {
   line.textContent = 'Quick apply: starting…';
   const [granted, access, config] = await Promise.all([consent, hasSiteAccess(), store.aiConfig()]);
   if (!granted || !access || ai.problem(config) || !(await hasAiConsent())) return writeLetter();
-  const r = await send({ type: 'jtf:quick-start' });
+  const r = await send({ type: 'jtf:quick-start', before });
+  if (r && r.ask) {
+    line.hidden = true;
+    return showBefore(r.ask, true);
+  }
   if (r && r.error) {
     line.classList.add('error');
     line.textContent = r.error;
@@ -784,12 +844,16 @@ function renderRun(run) {
  * background; the card says where it is. Firefox's AI permission is asked straight from the click; without it (or
  * without an AI key) it still fills what your profile answers, and says so.
  */
-async function autopilot() {
+async function autopilot({ before = '' } = {}) {
   const consent = requestAiConsent();
   tab = tab || (await tabFound);
   renderRun({ kind: 'auto', state: 'running', message: 'starting…', startedAt: Date.now() });
   await consent;
-  const r = await send({ type: 'jtf:autopilot' });
+  const r = await send({ type: 'jtf:autopilot', before });
+  if (r && r.ask) {
+    renderRun(null);
+    return showBefore(r.ask, true);
+  }
   if (r && r.error) renderRun({ kind: 'auto', state: 'error', message: r.error, startedAt: Date.now() });
 }
 
@@ -861,10 +925,13 @@ async function renderWatchNews() {
   $('#watch-news').hidden = false;
 }
 
-/** Applications from before JobToFill could tell whether one was sent: only you know, and Applications asks. */
-async function renderEarlier() {
+/**
+ * Applications from before JobToFill could tell whether one was sent: only you know, and Applications asks. Not under
+ * the same question of this page's own (`view`: “You filled this in on 20 December. Did you send it?”): one at a time.
+ */
+async function renderEarlier(view) {
   const { count, since } = (await send({ type: 'jtf:earlier' }).catch(() => null)) || {};
-  if (!count) return;
+  if (!count || /^(filled|pressed)$/.test(((await view) || {}).kind)) return;
   const day = new Date(since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   $('#earlier-text').textContent = `Did you send ${count === 1 ? 'this application' : `these ${count} applications`}?`;
   $('#earlier-why').textContent =
@@ -1207,7 +1274,7 @@ async function init() {
     ? api.tabs.get(+forced)
     : api.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0]);
   // Ready at once: a Fill pressed while the popup is still starting waits for the tab instead of doing nothing.
-  $('#fill').addEventListener('click', fill);
+  $('#fill').addEventListener('click', () => fill());
   tab = await tabFound;
 
   $('#version').textContent = 'v' + api.runtime.getManifest().version;
@@ -1240,7 +1307,7 @@ async function init() {
     jobToolsOpen = !jobToolsOpen;
     renderContext();
   });
-  $('#tonight-add').addEventListener('click', addTonight);
+  $('#tonight-add').addEventListener('click', () => addTonight());
   $('#write-letter').addEventListener('click', writeLetter);
   $('#quick-apply').addEventListener('click', () => quickApply().catch((err) => showQuickError(err)));
   $('#autopilot').addEventListener('click', () =>
@@ -1294,6 +1361,9 @@ async function init() {
     renderRun(latest && latest.run);
   }
 
+  const view = readBefore();
+  readPressing();
+  renderEarlier(view);
   const pageState = !offPage
     ? send({ type: 'jtf:step-state', action: 'stepState' }).catch(() => null)
     : Promise.resolve(null);
@@ -1304,7 +1374,6 @@ async function init() {
     renderAccess(),
     renderQuick(),
     renderWatchNews(),
-    renderEarlier(),
     readTonight(),
   ]);
   applyPageState(st);

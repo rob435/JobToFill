@@ -926,13 +926,41 @@
       // in one box takes your answer; a box of its own that starts "If so…" is the follow-up.
       { not: /^if (yes|so)\b|^(which|what) (firm|company)\b/ },
     ),
-    // "Have you applied to Marshall Wace before?"
+    // "Have you applied to Marshall Wace before?"; what the log shows was sent there answers it (DEFS).
     R(
       'compliance.previouslyApplied',
-      /\b(previously|ever|already) applied\b|\bapplied (to|for|with|at)\b.{0,60}\b(before|previously|in the past|last year|this year)\b|\bhave you applied (to|for|with)\b|\bengaged in the (recruit(ing|ment)|hiring|interview) process\b|\b(have|did) you (ever |previously )?(been )?interview(ed)? (with|at|for)\b(?!.*\b(affiliates?|portfolio|subsidiar\w*|group compan\w*)\b)/,
+      /\b(previously|ever|already) applied\b(?! (?!(to|for|with|at|in|within|on|here|before|previously|and|or|through|via|directly|during|since|over|this|last|if|please|online|again)\b)[a-z])|\bapplied (to|for|with|at)\b.{0,60}\b(before|previously|in the past|last year|this year)\b|\bhave you applied (to|for|with|here|before|previously|and|or|directly)\b|^have you\b.*\b(worked|employed|interned|interviewed)\b.*\bor (ever |previously )*appl(y|ied)\b|\bapplied here (before|previously|in the past)\b|^did you (ever |previously )?apply (to|for|with|here)\b.{0,60}\b(before|previously|in the past|last (year|season|cycle)|this year)\b|\bengaged in the (recruit(ing|ment)|hiring|interview) process\b|\b(have|did) you (ever |previously ){0,2}(been )?interview(ed)? (with|at|for|by)\b(?!.*\b(affiliates?|portfolio|subsidiar\w*|group compan\w*)\b)/,
       // "If yes, when?" after it is its follow-up; "Have you ever applied… before? If yes, please list dates and
       // position." in one box is the question.
-      { kinds: CHOICE.concat(LONG_TEXT), not: /^if (yes|so)\b|\bwhen and\b/ },
+      // (Nor "What position have you applied for?", which is this one, "Have you applied to any other employer?", or what
+      // is no job: IMC's "Have you applied for or received any fellowships so far?", "Have you ever applied machine learning…?".)
+      {
+        kinds: CHOICE.concat(LONG_TEXT),
+        not: /^if (yes|so)\b|\bwhen and\b|^(which|what) (role|position|job|vacancy|programme|program|internship) (have|did) you\b(?!.*\b(previously|before|in the past)\b)|^(which|what) (\w+ )?(firms?|compan(y|ies)|employers?|banks?|organi[sz]ations?) (have|did) you\b|\b(to|with|at|for|by) (any |an)?(other|different|competing) (\w+ )?(firms?|compan(y|ies)|employers?|banks?|organi[sz]ations?)\b|\bapplied (to|for) (or \w+ )?((an?|any|your|the) )?(\w+ ){0,3}(visas?|settled status|citizenship|scholarships?|fellowships?|bursar(y|ies)|grants?|funding|loans?|licen[cs]es?|patents?|clearance|permits?|ucas)\b(?! \w+ (role|position|job|internship|programme|program)\b)|\bapplied to university\b|\bskills?\b.{0,40}\bapplied\b/,
+      },
+    ),
+    // The same asked without "applied … before": "Have you previously submitted an application to Acme?", "Do you have a
+    // previous application with us?", "Are you a returning applicant?", "Are you re-applying?".
+    R(
+      'compliance.previouslyApplied',
+      /^(have|did) you ((ever|previously|already|before) )*(submit|submitted|make|made|send|sent|complete|completed|put in) (an?|any|another) ((previous|prior|earlier|separate) )?(job )?applications? (to|with|at|for|before|here|previously|in the past)\b|^(do|have) you (have |had |got )?(an?|any) (previous|prior|earlier|past) (job )?applications?\b|^are you (an? )?(returning|repeat|previous|former|past) (applicant|candidate)s?\b|^(are|have) you (currently |previously )?re ?appl(ying|ied)\b|^is this (application )?an? re ?application\b/,
+      {
+        kinds: CHOICE.concat(LONG_TEXT),
+        not: /\b(visas?|settled status|citizenship|universit\w*|college|course|degree|ucas|scholarships?|bursar\w*|funding|loan|licen[cs]e)\b|\bto (any )?other\b/,
+      },
+    ),
+    // Its opposite: "Is this your first application to Acme?", "Are you a first-time applicant?" (DEFS turns the answer
+    // round). Never "Is this your first application for an internship?", which is not about this employer.
+    R(
+      'compliance.previouslyApplied',
+      /^(is|will|would) (this|it) (be )?(your|the) (very )?first (ever )?(application|time (that )?((you|i) )?((have|ve|are|re) )?appl\w+)\b|^are you a first time applicant\b/,
+      { kinds: CHOICE.concat(LONG_TEXT), not: /\bfor (an?|any) (?!.*\b(at|with|to|within)\b)/ },
+    ),
+    // "Please list any other positions you have applied for at our firm": never the firms you have worked at.
+    R(
+      'compliance.previouslyApplied',
+      /^(please )?(list|state|name|give|specify|provide|detail|tell us|which|what)\b(?=.*\b(roles?|positions?|jobs?|vacanc(y|ies)|programmes?|programs?|internships?|schemes?)\b).{0,40}\b(other|another|previous(ly)?|past|prior|additional)\b.{0,60}\b(you (have |ve )?((previously|already|ever) )?applied|applications? (to|with) (us|our))\b/,
+      { kinds: LONG_TEXT, not: /\bother (firms?|compan(y|ies)|employers?|banks?|organi[sz]ations?)\b/ },
     ),
     // "Do you require any reasonable adjustments to participate in the recruitment process?", Lloyds' "For the Job
     // Insight Assessment do you require an industry standard adjustment of 25%?" (extra time).
@@ -1026,7 +1054,7 @@
     // apply for": the page's own.
     R(
       'job.applyingFor',
-      /^(please )?((select|choose|state|enter|specify|indicate|name|which|what|the|your|is|s) ){0,3}(job|position|role|vacancy|post)( title)?( (that|which))? (you (are|re) (applying|interested in)|you (want|wish|would like) to apply|(are|do|would) you (applying|want to apply|wish to apply|like to apply)|(being )?(applying|applied))( (for|to))?( (at|with) .+)?$/,
+      /^(please )?((select|choose|state|enter|specify|indicate|name|which|what|the|your|is|s) ){0,3}(job|position|role|vacancy|post)( title)?( (that|which))? (you (are|re) (applying|interested in)|you (want|wish|would like) to apply|(are|do|would) you (applying|want to apply|wish to apply|like to apply)|(being )?(applying|applied)|have you applied)( (for|to))?( (at|with) .+)?$/,
       { kinds: CHOICE.concat(TEXTISH) },
     ),
     // Menzies' "Which intake would you be looking to join?", Onyx's "Which cohort are you applying for?", Beltways'
@@ -1436,7 +1464,7 @@
     ),
     R(
       'compliance.previouslyEmployed',
-      /^have you worked for (?!(an?|any|another|other|more|less|over|under|at least|the|years?|\d|clients?|charit|startups?|start ups?)\b)[a-z][a-z ]{1,30}$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^are you (a |an )?(current|existing|internal) (\w+ ){0,4}(employee|applicant|candidate|colleague|staff member)$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
+      /^have you ((previously|ever|already) )*worked here\b|^are you (an? )?(current or former|former|ex|previous|past) (?!(government|civil|public|federal|state|military|regulat\w*|agency|big|bank|fund|auditor)\b)(\w+ ){1,3}(employee|staff member|intern|contractor|worker|colleague)$|^have you worked for (?!(an?|any|another|other|more|less|over|under|at least|the|years?|\d|clients?|charit|startups?|start ups?)\b)[a-z][a-z ]{1,30}$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (us|our (company|firm|group|organi[sz]ation|business))\b|^are you (a |an )?(current|existing|internal) (\w+ ){0,4}(employee|applicant|candidate|colleague|staff member)$|^(do|are) you (currently |presently )?(directly )?(work|working|employed) (for|by|at|with) (?!(an?|any|another|other|the moment|present|home|this time)\b)[a-z][a-z ]{1,40}$|\b(i am a |are you a )?(current|previous|former|past|ex) (employee|staff member|intern|contractor|worker) (of|at|with|for)\b|\b(previously|ever|before) (completed|done|undertaken|had) (an? )?(internship|placement|work placement|work experience)\b.*\b(at|with|for)\b|\b(previously|ever|formerly|before|in the past) (been )?(worked|employed|work|been employed|interned|an? (employee|intern|contractor|staff member|worker))\b.*\b(for|at|by|with|of)\b|\b(current or former|former|ex) (employee|staff member|intern)\b|\bhave you (ever )?worked (for|at|with) (us|our)\b|\bworked (for|at) [a-z ]+ (before|previously|in the past)\b|\bbeen employed (by|at|with) [a-z ]+ (before|previously|in the past)\b/,
       {
         kinds: CHOICE.concat(LONG_TEXT),
         // Capital One's "If you … have previously worked, at Capital One…, please provide your Employee ID" wants the ID.

@@ -3,8 +3,14 @@
  *
  * Kept as plain JSON in storage.local "passwords" (like the AI keys, and in the backup file with them):
  *   { version: 1, defaultPassword, defaultCardId,
- *     credentials: [{ id, host, portal?, username, password, note, createdAt, updatedAt, previousPassword? }],
+ *     credentials: [{ id, host, portal?, employer?, username, password, note, createdAt, updatedAt, previousPassword?,
+ *                     pending? }],
  *     cards: [{ id, label, name, number, expMonth, expYear, cvc, billingPostalCode }] }
+ * `portal` tells apart the employers of a shared host (findCredential), `employer` is its name (the page's, or typed in
+ * Settings); `pending`: made for a sign-up form, and no site has taken it yet.
+ * Beside them, storage.local "portalAccounts": what is known of a job portal's account without a login for it,
+ *   { [site and employer]: { exists?, asked?, no? } } (times: the site said an account exists there; you were asked
+ *   whether to remember a sign-in; you said not to). No email and no password.
  * Only the background hands them to a page: during a fill you started, on HTTPS, into visible fields.
  */
 (function (root) {
@@ -370,6 +376,24 @@
     return matches[0] || null;
   }
 
+  const PLACES = 'portalAccounts';
+  const MOST_PLACES = 400;
+
+  /** What is known of the account at a site and employer (signin.placeOf) beside its login: { exists?, asked?, no? }. */
+  const placeKnown = async (place) => ((await local().get(PLACES))[PLACES] || {})[place] || {};
+
+  /** Add to it; the longest unused go first once there are very many. */
+  function notePlace(place, patch) {
+    const run = queue.then(async () => {
+      const all = (await local().get(PLACES))[PLACES] || {};
+      const kept = Object.entries({ ...all, [place]: { ...all[place], ...patch, at: Date.now() } });
+      kept.sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+      await local().set({ [PLACES]: Object.fromEntries(kept.slice(0, MOST_PLACES)) });
+    });
+    queue = run.catch(() => {});
+    return run;
+  }
+
   function defaultCard(data, cardId) {
     const cards = (data && data.cards) || [];
     const card =
@@ -488,6 +512,8 @@
     write,
     update,
     findCredential,
+    placeKnown,
+    notePlace,
     normalizeCard,
     defaultCard,
     legacy,

@@ -524,3 +524,60 @@ test('a job closes when its posting says, else when Trackr does, and never on a 
   assert.equal(await closes({}, trackr(null)), '');
   assert.equal(await closes({}, null), '');
 });
+
+const { completion } = require('../../extension/lib/tab-jobs.js');
+const { tracker } = globalThis.JTF;
+// A one-page form, logged by its first fill before the posting behind it was read.
+const logged = (more) => ({
+  id: 'a',
+  date: 1,
+  updatedAt: 1,
+  stage: 'filled',
+  url: 'https://jobs.acme.example/apply?jobId=R-1234',
+  host: 'jobs.acme.example',
+  title: 'Apply',
+  company: '',
+  role: 'Apply',
+  location: '',
+  jobUrl: '',
+  ...more,
+});
+const post = {
+  company: 'Acme Capital',
+  title: 'Operations Analyst',
+  location: 'London',
+  url: 'https://www.acme.example/jobs/r-1234',
+  closes: '2027-01-15',
+  description: 'You will reconcile trades every day.',
+};
+
+test('the job found after a form was logged completes its entry: employer, role, place, posting and closing day', () => {
+  assert.deepEqual(completion(logged(), post), {
+    company: 'Acme Capital',
+    role: 'Operations Analyst',
+    location: 'London',
+    jobUrl: post.url,
+    closes: '2027-01-15',
+  });
+  // What the log knows stays: only what is missing is put in.
+  const known = logged({
+    company: 'Acme',
+    role: 'Ops Analyst (2027)',
+    location: 'Leeds',
+    jobUrl: 'https://x.example/1',
+  });
+  assert.deepEqual(completion(known, post), { closes: '2027-01-15' });
+  assert.equal(completion({ ...known, closes: '2026-12-31' }, post), null);
+});
+
+test('…never one that was sent, put away, another firm’s or another job’s, nor from a job that wasn’t found', () => {
+  const sent = tracker.advance(logged(), { kind: 'sent', at: 5, messageId: 'page:a' });
+  assert.equal(completion(sent, post), null);
+  assert.equal(completion(logged({ old: { at: 5 } }), post), null);
+  assert.equal(completion(null, post), null);
+  assert.equal(completion(logged(), null), null);
+  assert.equal(completion(logged({ company: 'Globex' }), post), null, 'another employer');
+  assert.equal(completion(logged(), { ...post, url: 'https://jobs.acme.example/apply?jobId=R-5678' }), null);
+  // Nothing found but what the page itself says, which the fill read already.
+  assert.equal(completion(logged(), { company: 'Careers', title: 'Apply', url: logged().url, description: '' }), null);
+});

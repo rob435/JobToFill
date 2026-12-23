@@ -2,132 +2,18 @@
  * JobToFill — the dates of an application, on Applications: what's next with its day ("Do the coding test: due Friday
  * 23:59"), the link to the test or the call, a calendar file, Done, and which day it is when an email could mean two;
  * in a row's More, every date with the sentence it came from, and a date set by hand. What a date is now is
- * lib/tracker.js's to say (next, dateState); the changes go through the background (editDates). `page`: see tracker.js.
+ * lib/tracker.js's to say (next, dateState), in lib/due.js's words; the changes go through the background (editDates). `page`: see tracker.js.
  */
 import { download, el } from '../ui/common.js';
 
 const { tracker: T, when: W, ics } = globalThis.JTF;
+const { nameOf, upper, clock, daysTo, timed, fullText, words } = globalThis.JTF.due;
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
-/* ---------------------------------------------------------------- words */
-
-const DO = {
-  video: 'Record the video interview',
-  coding: 'Do the coding test',
-  game: 'Do the game-based test',
-  assessment: 'Do the online test',
-};
-const NAMES = {
-  video: 'video interview',
-  coding: 'coding test',
-  game: 'game-based test',
-  assessment: 'online test',
-};
-/** What a date is of: "coding test", "assessment centre", "interview", "offer", "closing date". */
-const nameOf = (d) =>
-  d.kind === 'test'
-    ? NAMES[d.detail] || 'test'
-    : d.kind === 'interview'
-      ? d.detail || 'interview'
-      : d.kind === 'offer'
-        ? 'offer'
-        : 'closing date';
-const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-
-const two = (n) => String(n).padStart(2, '0');
-const clock = (t) => `${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}`;
-/** Whole days from today to a moment's day, by the calendar. */
-const daysTo = (t, now) => Math.round((new Date(t).setHours(12, 0, 0, 0) - new Date(now).setHours(12, 0, 0, 0)) / DAY);
-const timed = (d) => !d.allDay && !d.approx;
-
-/** A day and its time in full: "Fri 4 Dec, 23:59"; with its year once it is more than half a year away. */
-function fullText(d, now = Date.now()) {
-  const day = new Date(d.at).toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    ...(Math.abs(d.at - now) > 180 * DAY ? { year: 'numeric' } : {}),
-  });
-  return `${day.replace(',', '')}${timed(d) ? `, ${clock(d.at)}` : ''}`;
-}
-
-/** The same as it is said of what is close: "today 23:59", "tomorrow", "Friday 23:59". */
-function nearText(d, now) {
-  const days = daysTo(d.at, now);
-  if (days < 0 || days > 6 || (d.approx && days > 1)) return fullText(d, now);
-  const day =
-    days === 0 ? 'today' : days === 1 ? 'tomorrow' : new Date(d.at).toLocaleDateString('en-GB', { weekday: 'long' });
-  return `${day}${timed(d) ? ` ${clock(d.at)}` : ''}`;
-}
-
-/** What is left of the last three hours: "2 hours", "40 minutes"; rounded down, so never more than there is. '' before. */
-function leftText(d, now) {
-  const left = d.at - now;
-  if (!timed(d) || left < 0 || left >= 3 * HOUR) return '';
-  const [hours, minutes] = [Math.floor(left / HOUR), Math.floor(left / 60000)];
-  return hours ? `${hours} hour${hours === 1 ? '' : 's'}` : minutes > 1 ? `${minutes} minutes` : 'a minute';
-}
-
-/** A day that has gone: "on 4 Dec", "today at 17:00". */
-const goneText = (d, page, now) =>
-  daysTo(d.at, now) === 0 && timed(d) ? `today at ${clock(d.at)}` : `on ${page.dateText(d.at)}`;
-
-const COUNT = { 2: 'Two', 3: 'Three', 4: 'Four' };
-
-/** What a date asks of you, in words. */
-function words(d, now) {
-  const left = leftText(d, now);
-  const near = `${d.approx ? 'about ' : ''}${nearText(d, now)}`;
-  if (d.kind === 'test') return `${DO[d.detail] || 'Do the test'}: due ${left ? `in ${left}` : near}`;
-  if (d.kind === 'offer') {
-    if (left) return `Reply to the offer: due in ${left}`;
-    return `Reply to the offer: ${daysTo(d.at, now) === 0 && !d.approx ? `due ${near}` : `by ${near}`}`;
-  }
-  const what = upper(nameOf(d));
-  if (timed(d) && d.at <= now) return `${what}: began at ${clock(d.at)}`;
-  return left ? `${what} at ${clock(d.at)}, in ${left}` : `${what} ${near}`;
-}
-
-/** What an application needs next when a date, or a test, an interview or an offer, says so: its words, or null. */
-function needOf(a, page, now) {
-  const closes = page.state.closes[a.id];
-  const n = T.next(a, { now, closes });
-  const d = n.date;
-  if (n.need === 'ask') {
-    if (!d.ask) return { ...n, words: `A new email says ${fullText(d, now)}. Use it?` };
-    const said = d.words
-      ? `“${d.words}” could be ${COUNT[d.ask.length].toLowerCase()} dates`
-      : `${COUNT[d.ask.length]} dates in the email`;
-    return { ...n, words: `${said}: which is it?` };
-  }
-  if (d && d.kind === 'close') {
-    if (n.need === 'late') return { ...n, words: `It closed ${goneText(d, page, now)}` };
-    if (n.days > 7) return { ...n, words: `Send it by ${fullText(d, now)}` };
-    const day = n.days > 1 ? `in ${n.days} days` : nearText(d, now);
-    return {
-      ...n,
-      words: `Send it: closes ${leftText(d, now) ? `in ${leftText(d, now)}` : timed(d) ? nearText(d, now) : day}`,
-    };
-  }
-  if (n.need === 'send' && n.days === 0) return { ...n, words: 'Send it: closes today' };
-  if (n.need === 'lapsed' || (n.need === '' && d && !d.done && d.kind !== 'interview' && d.at))
-    return {
-      ...n,
-      words: `The ${d.kind === 'offer' ? 'reply to the offer' : nameOf(d)} was due ${goneText(d, page, now)}`,
-    };
-  if (n.need === '' && d && d.done)
-    return { ...n, words: d.kind === 'offer' ? 'You answered the offer' : `${upper(nameOf(d))} done, waiting to hear` };
-  if (!/^(?:test|interview|offer)$/.test(n.need)) return null;
-  if (d) return { ...n, words: words(d, now) };
-  // Its email gave no date, or it was put here by hand.
-  const event = n.event || (a.events || []).find((e) => e.kind === n.need && !e.ignored) || { kind: n.need };
-  const bare = {
-    test: { ...DO, assessment: '' }[event.detail] || 'Do the test',
-    interview: 'Prepare for the interview',
-  };
-  return { ...n, event, words: bare[n.need] || 'Reply to the offer' };
-}
+/** What an application needs next when a date says so (lib/due.js), with this page's way of writing a day. */
+const needOf = (a, page, now) =>
+  globalThis.JTF.due.needOf(a, { now, closes: page.state.closes[a.id], dateText: page.dateText });
 
 /* -------------------------------------------------------------- calendar */
 

@@ -2,6 +2,47 @@
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
+
+  /**
+   * What the job found for a tab adds to its application's entry of the log, or null. A one-page form is logged by its
+   * first fill, before the posting behind it is read: its employer, role, place, posting and closing day are put in then.
+   * Only what the entry has nothing for (a step's heading, “My information”, is no role), and never on one that was sent or
+   * put away, nor from another job or another employer's.
+   */
+  function completion(entry, job) {
+    const { application, tracker } = JTF;
+    if (!entry || !job || entry.old || tracker.standing(entry) !== 'filled') return null;
+    if ([entry.url, entry.jobUrl].some((url) => application.otherJob(url, job.url))) return null;
+    if (entry.company && job.company && application.sameFirm(entry.company, job.company) === false) return null;
+    const out = {};
+    const put = (key, value, max) => value && !entry[key] && (out[key] = String(value).slice(0, max));
+    // (With no posting behind it, a job is only what the page said, which the fill read already.)
+    if (job.description || job.summary) {
+      put('company', job.company, 120);
+      put('location', job.location, 120);
+      // (A page that doesn't say whose job it is hardly names it: “Apply now” is logged as a role called “now”.)
+      const guessed = !entry.company || !tracker.roleKey(entry.role);
+      const role = tracker.roleKey(job.title) ? job.title.slice(0, 160) : '';
+      if (guessed && role && role !== entry.role) out.role = role;
+      if (job.url !== entry.url) put('jobUrl', job.url);
+    }
+    put('closes', job.closes);
+    return Object.keys(out).length ? out : null;
+  }
+
+  // What a form about an application already made calls itself ("Addepar Internship Questionnaire", "Further
+  // questions", "Your interview"; "Graduate Quantity Surveyor" is a job).
+  const FOLLOWS =
+    /questionnaire|\bsurvey\b|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
+  const followsUp = (title) => FOLLOWS.test(title || '');
+
+  /** Does a page say it follows an application already made, and is about no job of its own (no posting, no job id)? */
+  function isFollowUp(context) {
+    if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId))
+      return false;
+    return /\/application_form\//.test(context.url || '') || followsUp(context.title);
+  }
+
   /**
    * `findPosting(context, opts)` and `moreAbout(context, posting, opts)`: jobpage.find and jobpage.related, where a
    * DOMParser is; `scrape(url)`: a page read in a background tab; `judge(context, posting)`: the AI's opinion on whether
@@ -524,11 +565,6 @@
       };
     }
 
-    // What a form about an application already made calls itself ("Addepar Internship Questionnaire", "Further
-    // questions", "Your interview").
-    const FOLLOWS =
-      /questionnaire|survey|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
-
     /**
      * The application in the log a page follows up, when the page is about no job of its own (no posting, no job id: a
      * recruiter's questionnaire): the one whose employer its heading or words name, as an email of theirs would be put on
@@ -536,9 +572,7 @@
      * doesn't say it follows one: “Risk Analyst” at a firm you applied to for “Operations Analyst” is another application.
      */
     async function followedApplication(context, profileId) {
-      if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId))
-        return null;
-      if (!/\/application_form\//.test(context.url || '') && !FOLLOWS.test(context.title || '')) return null;
+      if (!isFollowUp(context)) return null;
       const apps = (await store.getHistory()).filter(
         (h) => (!h.profileId || h.profileId === profileId) && h.url !== context.url && (h.company || h.title),
       );
@@ -553,6 +587,6 @@
 
     return { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob, sourceOf };
   }
-  JTF.tabJobs = { create };
+  JTF.tabJobs = { create, followsUp, isFollowUp, completion };
   if (typeof module === 'object' && module.exports) module.exports = JTF.tabJobs;
 })(globalThis);

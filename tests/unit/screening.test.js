@@ -313,6 +313,41 @@ test('how did you hear: LinkedIn by default, matched however the form spells it'
   assert.equal(hear('LinkedIn', 'Online job board', 'Other'), 'Online job board');
 });
 
+test('how did you hear: a job opened from Trackr says so, unless you said where yourself', () => {
+  const p = british(); // (as a new profile has it: LinkedIn, and nobody's choice)
+  const from = { heardFrom: 'Trackr' };
+  const hear = (...o) => {
+    const v = ask(p, 'job.referralSource', 'How did you hear about us?', { ...from, options: opts(...o) });
+    return v && picks(opts(...o), v)[0];
+  };
+  assert.equal(hear('LinkedIn', 'Job board', 'Other'), 'Job board');
+  assert.equal(hear('LinkedIn', 'Indeed', 'Other job board', 'Other'), 'Other job board');
+  assert.equal(hear('LinkedIn', 'Online Job Board', 'Friend'), 'Online Job Board');
+  assert.equal(hear('LinkedIn', 'Indeed', 'Company website', 'Other'), 'Other');
+  assert.equal(hear('LinkedIn', 'Trackr', 'Other'), 'Trackr');
+  assert.equal(ask(p, 'job.referralSource', 'Please specify', { ...from, part: 'specify' }).text, 'Trackr');
+  assert.equal(ask(p, 'job.referralSource', 'How did you hear about us?', { ...from, kind: 'text' }).text, 'Trackr');
+  assert.equal(ask(p, 'job.referralSource', 'How did you hear about us?', { kind: 'text' }).text, 'LinkedIn');
+  // Which is no referral. (Nor is LinkedIn; a blank says nothing of it.)
+  const referred = 'Were you referred by a current employee?';
+  assert.equal(ask(p, 'job.referred', referred, from).text, 'No');
+  assert.equal(ask(p, 'job.referred', referred).text, 'No');
+  p.job.referralSource = '';
+  assert.equal(ask(p, 'job.referred', referred), null);
+  assert.equal(ask(p, 'job.referred', referred, from).text, 'No');
+  assert.equal(hear('LinkedIn', 'Job board', 'Other'), 'Job board', 'one left blank');
+  // Your own answer, and “-”. A LinkedIn an older profile holds may be yours.
+  const heard = (q) => ask(q, 'job.referralSource', 'How did you hear about us?', { ...from, kind: 'text' });
+  p.job.referralSource = 'Bright Network';
+  assert.equal(heard(p).text, 'Bright Network');
+  assert.equal(heard(fields.upgradeProfile({ job: { referralSource: 'LinkedIn' } })).text, 'LinkedIn');
+  assert.equal(heard(fields.upgradeProfile(fields.createProfile())).text, 'Trackr');
+  Object.assign(p.job, { referralSource: 'LinkedIn', referralDefault: false });
+  assert.equal(heard(p).text, 'LinkedIn');
+  p.job.referralSource = '-';
+  assert.equal(ask(p, 'job.referralSource', 'How did you hear about us?', from), null);
+});
+
 /* ------------------------------------------------------- interview availability */
 
 const SLOTS = opts(
@@ -792,4 +827,367 @@ test('Lloyds: grade expected or obtained, studying at that level or higher, and 
   assert.equal(ask(p, 'job.adjustments', 'Do you require an industry standard adjustment of 25%?'), null);
   p.job.adjustments = 'No';
   assert.equal(ask(p, 'job.adjustments', 'Do you require an industry standard adjustment of 25%?').text, 'No');
+});
+
+/* ------------------------------------------- applied here before, by the log */
+
+const DEC = new Date(2026, 11, 23); // Wednesday 23 December 2026
+const YN = opts('Yes', 'No');
+/** An application the log has at this employer, as lib/employer.js hands it to the rules. */
+const sent = (role, y, m, d, extra) => ({
+  role,
+  at: new Date(y, m - 1, d, 12).getTime(),
+  state: 'sent',
+  reached: 'applied',
+  same: false,
+  ...extra,
+});
+const ANALYST = sent('Operations Analyst', 2026, 12, 13);
+const LAST_YEAR = sent('Data Engineer', 2025, 10, 4, { state: 'rejected' });
+/** What "applied before?" (or "worked before?") gets on Acme's form: the option picked, or the words for a text box. */
+function onAcme(
+  p,
+  question,
+  { log = [], options = YN, kind = 'radio', type = 'compliance.previouslyApplied', ...more } = {},
+) {
+  const v = ask(p, type, question, {
+    kind,
+    asked: question,
+    today: DEC,
+    options: kind === 'textarea' || kind === 'text' ? null : options,
+    ...(log.length ? { appliedHere: log } : {}),
+    employer: { name: 'Acme', names: ['Acme', 'Acme Capital Ltd'] },
+    ...more,
+  });
+  if (!v) return null;
+  return kind === 'textarea' || kind === 'text' ? v.text : picks(options, v)[0] || null;
+}
+const says = (previouslyApplied) => {
+  const p = british();
+  p.compliance.previouslyApplied = previouslyApplied;
+  return p;
+};
+
+test('applied here before: the log says so, over a No for employers in general', () => {
+  const asked = [
+    'Have you applied to us before?',
+    'Have you previously applied to Acme?',
+    'Have you ever submitted an application to Acme Capital?',
+    'Are you a returning applicant?',
+    'Have you been engaged in the recruiting process, spoken to anyone about a role at Acme or interviewed for a position?',
+  ];
+  for (const q of asked)
+    for (const said of ['No', '', 'Yes'])
+      assert.equal(onAcme(says(said), q, { log: [ANALYST] }), 'Yes', `${q} (${said})`);
+  // A log with nothing in it says nothing: what the profile says stands, and a blank one stays blank.
+  for (const q of asked) {
+    assert.equal(onAcme(says('No'), q), 'No', q);
+    assert.equal(onAcme(says(''), q), null, q);
+  }
+  // The other way round.
+  const first = 'Is this your first application to Acme?';
+  assert.equal(onAcme(says('No'), first, { log: [ANALYST] }), 'No');
+  assert.equal(onAcme(says(''), first, { log: [ANALYST] }), 'No');
+  assert.equal(onAcme(says('No'), first), 'Yes');
+  assert.equal(onAcme(says('Yes'), first), 'No');
+  assert.equal(onAcme(says(''), first), null);
+  const thisYear = 'Is this your first application to us this year?';
+  assert.equal(onAcme(says('No'), thisYear, { log: [ANALYST] }), 'No');
+  assert.equal(onAcme(says('No'), thisYear), 'Yes');
+  assert.equal(onAcme(says('Yes'), thisYear), null);
+  // What isn't about a job here at all.
+  for (const q of ['Have you applied for a visa before?', 'Have you applied to any other companies?'])
+    for (const log of [[ANALYST], []]) assert.equal(onAcme(says('No'), q, { log }), null, q);
+  // A recruiting system's own name for it, all in one word.
+  const system = { log: [ANALYST], employer: { name: 'dadavidson', names: ['dadavidson'] } };
+  assert.equal(onAcme(says('No'), 'Have you applied to D.A. Davidson Companies before?', system), 'Yes');
+  // Another firm of the group, or the employer under a name the log hasn't got: nobody can tell.
+  assert.equal(onAcme(says('No'), 'Have you previously applied to Fabrikam Partners?', { log: [ANALYST] }), null);
+});
+
+test('applied here before: within a time, for this role, and interviewed', () => {
+  const old = [LAST_YEAR]; // 4 October 2025: more than a year ago
+  const both = [ANALYST, LAST_YEAR];
+  const q12 = 'Have you applied to Acme in the last 12 months?';
+  assert.equal(onAcme(says('No'), q12, { log: both }), 'Yes');
+  assert.equal(onAcme(says('No'), q12, { log: old }), 'No');
+  assert.equal(onAcme(says(''), q12, { log: old }), null); // the log may not have everything
+  assert.equal(onAcme(says('No'), 'Have you applied to us within the past six (6) months?', { log: both }), 'Yes');
+  assert.equal(onAcme(says('No'), 'Have you applied to us within the past six (6) months?', { log: old }), 'No');
+  assert.equal(onAcme(says('No'), 'Have you applied to Acme in the past two years?', { log: old }), 'Yes');
+  assert.equal(
+    onAcme(says('No'), 'Have you already applied for another role at Acme this season?', { log: both }),
+    'Yes',
+  );
+  assert.equal(
+    onAcme(says('No'), 'Have you already applied for another role at Acme this season?', { log: old }),
+    'No',
+  );
+  // This role: a second go at it, not another job there.
+  const role = 'Have you previously applied for this role?';
+  assert.equal(onAcme(says('No'), role, { log: [ANALYST] }), 'No');
+  assert.equal(onAcme(says('No'), role, { log: [{ ...ANALYST, same: true }] }), 'Yes');
+  assert.equal(onAcme(says('No'), role, { log: [{ ...ANALYST, same: null }] }), null);
+  // IMC's, which takes "similar" ones: only you know what is.
+  const similar =
+    'Have you previously applied to this role or a similar role with us this season? i.e any 2027 roles or programmes?';
+  assert.equal(onAcme(says('No'), similar, { log: [{ ...ANALYST, same: true }] }), 'Yes');
+  assert.equal(onAcme(says('No'), similar, { log: [ANALYST] }), null);
+  assert.equal(onAcme(says('No'), similar, { log: old }), 'No');
+  // Applied, and never seen to be interviewed: no Yes, and no more a No.
+  const met = 'Have you interviewed with Acme before?';
+  assert.equal(onAcme(says('No'), met, { log: [ANALYST] }), null);
+  assert.equal(onAcme(says('No'), met, { log: [{ ...ANALYST, state: 'rejected', reached: 'interview' }] }), 'Yes');
+  assert.equal(onAcme(says('No'), met), 'No');
+  assert.equal(onAcme(says('No'), 'Have you applied to or interviewed with Acme before?', { log: [ANALYST] }), 'Yes');
+  // Left for you, and said why: neither missing from the profile nor the AI's.
+  const ctx = { question: util.normalize(met), asked: met, kind: 'radio', appliedHere: [ANALYST], today: DEC };
+  assert.equal(fields.leftEmpty('compliance.previouslyApplied', says('No'), ctx), true);
+  assert.equal(fields.leftWhy('compliance.previouslyApplied', says('No'), ctx), 'before');
+  assert.equal(fields.leftEmpty('compliance.previouslyApplied', says('No'), { ...ctx, appliedHere: undefined }), false);
+});
+
+test('applied here before: whatever else the question asks has to be so too', () => {
+  const all = { ...ANALYST, role: 'Software Engineer Intern 2027' };
+  const met = { ...LAST_YEAR, reached: 'interview' };
+  const HAUL = 'Have you applied to the Haul Truck Operator position in the last 3 months?';
+  const MAVEN = 'Have you applied to any of our 2027 Intern or Graduate programs?';
+  const TURNED = 'Have you previously applied to Acme and been unsuccessful?';
+  const FLOW =
+    'Have you applied and been rejected for the Acme Trading Intern position in Hong Kong within the last 12 months?';
+  // Something nobody told the log: left for you, whatever the profile says.
+  for (const [q, app] of [
+    [HAUL, ANALYST],
+    [MAVEN, ANALYST],
+    [MAVEN, LAST_YEAR],
+    [TURNED, ANALYST],
+    [FLOW, ANALYST],
+    ['Have you applied for our Ads quality rater opportunity?', ANALYST],
+    ['Have you previously applied for a Summer Internship at Acme?', ANALYST],
+    ['Have you previously applied to our London office?', ANALYST],
+    ['Have you ever applied to Acme through an agency?', ANALYST],
+    ['Have you applied to Acme in the last few months?', ANALYST],
+    ['Have you previously applied to Acme and been interviewed?', ANALYST],
+    // (Applied over a year ago: the interview may have been since.)
+    ['Have you previously interviewed with Acme within the past year?', met],
+  ])
+    for (const said of ['No', '']) assert.equal(onAcme(says(said), q, { log: [app] }), null, `${q} (${said})`);
+  // The same, where it is so; and what only makes a question wider.
+  for (const [q, app] of [
+    [HAUL, { ...ANALYST, role: 'Haul Truck Operator' }],
+    [MAVEN, all],
+    [TURNED, LAST_YEAR],
+    ['Have you previously applied for an internship at Acme?', all],
+    ['Have you applied to Acme in 2026?', ANALYST],
+    ['Have you applied for a role at Acme, across any of our offices, in the last 24 months?', ANALYST],
+    ['Have you ever applied to a full time or internship position with Acme in the past?', ANALYST],
+    ['Have you applied to Acme or any of its affiliates before?', ANALYST],
+    ['Have you applied to Acme or Acme Securities before?', ANALYST],
+    ['Have you spoken to anyone about a role at Acme Capital or applied for a position?', ANALYST],
+    ['Have you previously interned or worked at Acme, or applied before?', ANALYST],
+  ])
+    assert.equal(onAcme(says('No'), q, { log: [app] }), 'Yes', q);
+  assert.equal(onAcme(says('No'), 'Have you applied to Acme in 2025?', { log: [ANALYST] }), 'No');
+  // The other way round, or either way.
+  for (const q of [
+    'I have not previously applied to Acme',
+    'Please confirm that you have not applied to any other role at Acme this year',
+  ]) {
+    assert.equal(onAcme(says('No'), q, { log: [ANALYST] }), 'No', q);
+    assert.equal(onAcme(says('No'), q), 'Yes', q);
+  }
+  for (const log of [[ANALYST], []])
+    assert.equal(onAcme(says('No'), 'Have you not applied to Acme before?', { log }), null);
+  // (A note after it is no part of it.)
+  const note = 'Have you applied to us before? If you have not applied before, please select “No”.';
+  assert.equal(onAcme(says('No'), note, { log: [ANALYST] }), 'Yes');
+  assert.equal(onAcme(says('No'), note), 'No');
+});
+
+test('applied or worked here before, in one question: either is a Yes', () => {
+  const q = 'Have you worked for or applied for a position at the company before?'; // Excel Sports Management
+  const p = says('No');
+  p.compliance.previouslyEmployed = 'No';
+  assert.equal(onAcme(p, q), 'No');
+  assert.equal(onAcme(p, q, { log: [ANALYST] }), 'Yes');
+  p.experience = [{ company: 'Acme', title: 'Summer Intern', startDate: '2025-06', endDate: '2025-08' }];
+  assert.equal(onAcme(p, q), 'Yes');
+  assert.equal(onAcme(p, 'Have you applied to Acme before?'), 'No');
+  assert.equal(onAcme(p, 'Have you applied to or worked for Acme in the last 12 months?'), null);
+  // Not known whether you worked there: no No.
+  p.experience = [];
+  p.compliance.previouslyEmployed = '';
+  assert.equal(onAcme(p, q), null);
+});
+
+test('applied here before: a list with more than one Yes, by when it was', () => {
+  const MW = opts('Yes - in a previous year', 'Yes- this year', 'No'); // Marshall Wace
+  const q = 'Have you applied to Acme before?';
+  const at = (log, options = MW) => onAcme(says('No'), q, { log, options });
+  assert.equal(at([ANALYST]), 'Yes- this year');
+  assert.equal(at([ANALYST, LAST_YEAR]), 'Yes- this year');
+  assert.equal(at([LAST_YEAR]), 'Yes - in a previous year');
+  // March 2026, now December: this year, and last year's intake. Which of them they mean is theirs to say.
+  assert.equal(at([sent('Analyst', 2026, 3, 2)]), null);
+  const WHEN = opts('No', 'Yes, within the last 12 months', 'Yes, more than 12 months ago');
+  assert.equal(at([ANALYST], WHEN), 'Yes, within the last 12 months');
+  assert.equal(at([LAST_YEAR], WHEN), 'Yes, more than 12 months ago');
+  assert.equal(at([LAST_YEAR], opts('Yes, in the last 6 months', 'No')), null);
+  assert.equal(at([ANALYST], opts('Yes (please give details below)', 'No')), 'Yes (please give details below)');
+  // The one Yes there is says more than the log does.
+  const DOWN = opts('Yes, and I was unsuccessful', 'No');
+  assert.equal(at([ANALYST], DOWN), null);
+  assert.equal(at([LAST_YEAR], DOWN), 'Yes, and I was unsuccessful');
+  assert.equal(at([ANALYST], opts('Yes, through an agency', 'Yes, directly', 'No')), null);
+  assert.equal(at([ANALYST], opts('Yes', 'No', 'Cannot Recall')), 'Yes');
+  assert.equal(at([], MW), 'No');
+});
+
+test('applied here before: a firm of a like name, and one whose button was only pressed', () => {
+  const sister = { ...ANALYST, firm: 'Acme Securities' };
+  const pressed = { ...ANALYST, state: 'pressed' };
+  const why = (question, app) =>
+    fields.leftWhy('compliance.previouslyApplied', says('No'), {
+      question: util.normalize(question),
+      asked: question,
+      kind: 'radio',
+      today: DEC,
+      employer: { name: 'Acme', names: ['Acme'] },
+      appliedHere: [app],
+    });
+  const [plain, group] = [
+    'Have you applied to Acme before?',
+    'Have you applied to Acme or any of its affiliates before?',
+  ];
+  // It is another firm, unless the question names it. Whether it is an affiliate is for you to say.
+  assert.equal(onAcme(says('No'), plain, { log: [sister] }), 'No');
+  assert.equal(onAcme(says('No'), 'Have you applied to Acme or Acme Securities before?', { log: [sister] }), 'Yes');
+  assert.equal(onAcme(says('No'), group, { log: [sister] }), null);
+  assert.equal(why(group, sister), 'alike');
+  // Nobody saw it go: neither a Yes nor a No.
+  assert.equal(onAcme(says('No'), plain, { log: [pressed] }), null);
+  assert.equal(why(plain, pressed), 'pressed');
+  assert.equal(onAcme(says('No'), plain, { log: [pressed, LAST_YEAR] }), 'Yes');
+});
+
+test('applied here before: which and when, in a box of its own', () => {
+  const both = [ANALYST, LAST_YEAR];
+  const box = (q, log, more) => onAcme(says('No'), q, { log, kind: 'textarea', ...more });
+  const graham = 'Have you ever applied for Acme employment before? If yes, please list dates and position.';
+  assert.equal(box(graham, [ANALYST]), 'Operations Analyst, December 2026');
+  assert.equal(box(graham, both), 'Operations Analyst, December 2026; Data Engineer, October 2025');
+  assert.equal(box(graham, []), 'No');
+  assert.equal(box('Have you applied to Acme before?', [ANALYST]), 'Yes');
+  assert.equal(
+    box('If you have applied to Acme before, please give details', [ANALYST]),
+    'Operations Analyst, December 2026',
+  );
+  assert.equal(box('Which other roles have you applied for here?', both), 'Operations Analyst; Data Engineer');
+  assert.equal(
+    box('Which other roles have you applied for here?', [{ ...ANALYST, same: true }, LAST_YEAR]),
+    'Data Engineer',
+  );
+  // The box after it ("If yes, …"), which goes by the question before it too.
+  const after = (q, log, about = 'have you applied to acme before') => box(q, log, { part: 'details', about });
+  assert.equal(after('If yes, please provide details', [ANALYST]), 'Operations Analyst, December 2026');
+  assert.equal(after('If yes, when did you apply?', both), 'December 2026; October 2025');
+  assert.equal(after('If yes, which role?', both), 'Operations Analyst; Data Engineer');
+  assert.equal(
+    after('If yes, which role?', both, 'have you applied to us in the last 12 months'),
+    'Operations Analyst',
+  );
+  assert.equal(after('If yes, please provide details', []), null);
+  // What the log hasn't got, and what won't fit: yours.
+  assert.equal(after('If yes, please provide your candidate reference number', [ANALYST]), null);
+  assert.equal(after('If yes, what has changed since your last application?', [ANALYST]), null);
+  assert.equal(after('If yes, which team?', [ANALYST]), null);
+  assert.equal(box('How many times have you applied to Acme?', [ANALYST]), null);
+  // (DivcoWest's.)
+  const frame = 'If yes, please share for which role and estimated time frame.';
+  assert.equal(after(frame, [ANALYST]), 'Operations Analyst, December 2026');
+  // When you applied isn't when they met you.
+  const met = [{ ...ANALYST, reached: 'interview' }];
+  assert.equal(after('If yes, when?', met, 'have you interviewed with acme before'), null);
+  assert.equal(after('If yes, which role?', [{ ...ANALYST, role: '' }]), null);
+  assert.equal(
+    after('If yes, please provide details', both, undefined),
+    'Operations Analyst, December 2026; Data Engineer, October 2025',
+  );
+  assert.equal(
+    onAcme(says('No'), graham, { log: both, kind: 'text', maxLength: 40 }),
+    'Operations Analyst, December 2026',
+  );
+  assert.equal(onAcme(says('No'), graham, { log: both, kind: 'text', maxLength: 10 }), null);
+});
+
+test('worked here before: this employer among your jobs, however the question names it', () => {
+  const p = british();
+  p.compliance.previouslyEmployed = 'No';
+  p.experience = [
+    { company: 'Acme Capital Ltd', title: 'Summer Intern', startDate: '2025-06', endDate: '2025-08', current: false },
+    { company: 'Greggs', title: 'Team Member', startDate: '2025-09', endDate: '', current: true },
+  ];
+  const worked = (q, more) => onAcme(p, q, { type: 'compliance.previouslyEmployed', ...more });
+  for (const q of [
+    'Have you worked for us before?',
+    'Have you previously worked here?',
+    'Are you a current or former employee of Acme?',
+    'Are you a current or former Acme employee?',
+    'Have you previously completed an internship or work experience at Acme?',
+    'Have you ever been employed by our company?',
+    'Have you previously been employed by Acme Capital?',
+  ])
+    assert.equal(worked(q), 'Yes', q);
+  assert.equal(worked('Are you currently employed by Acme?'), 'No');
+  assert.equal(worked('Do you currently work for us?'), 'No');
+  // Another employer, or nobody's name known: what the profile says.
+  assert.equal(worked('Have you worked for us before?', { employer: { name: 'Fabrikam', names: ['Fabrikam'] } }), 'No');
+  assert.equal(worked('Have you worked for us before?', { employer: null }), 'No');
+  // "Citadel" isn't "Citadel Securities".
+  assert.equal(
+    worked('Have you worked for us before?', {
+      employer: { name: 'Acme Capital Securities', names: ['Acme Capital Securities'] },
+    }),
+    'No',
+  );
+  // Bridgewater's list of ways: an intern was no full-time employee.
+  const WAYS = opts(
+    'No',
+    'Yes - Full Time Employee',
+    'Yes - Temporary Hire',
+    'Yes – Intern',
+    'Yes - Consultant or Vendor',
+  );
+  assert.equal(worked('Have you ever worked for Acme before?', { options: WAYS }), 'Yes – Intern');
+  p.experience[0].title = 'Operations Assistant';
+  assert.equal(worked('Have you ever worked for Acme before?', { options: WAYS }), null);
+  assert.equal(worked('Have you ever worked for Acme before?'), 'Yes');
+  // An internship there is what it says: not any job.
+  assert.equal(worked('Have you previously completed an internship at Acme?'), null);
+  // What isn't that work: too long ago, another way of working, somebody else's, or the opposite.
+  p.experience[0] = { company: 'Acme', title: 'Summer Intern', startDate: '2024-06', endDate: '2024-08' };
+  for (const [q, is] of [
+    ['Have you been employed by Acme in the past year?', null],
+    ['Have you been employed by Acme in the past three years?', 'Yes'],
+    ['Have you ever worked for Acme as a contractor?', null],
+    ['Have you previously been employed by us on a full-time basis?', null],
+    ['Have you ever worked for Acme as an employee, intern or contractor?', 'Yes'],
+    ['Have you worked for Acme in any capacity (including as a contractor)?', 'Yes'],
+    ['I was previously employed directly by Acme, not as a sub-contractor.', 'Yes'],
+    ['Have you worked for an Acme customer in the past ten years?', null],
+    ['Have you previously worked for an Acme company?', 'Yes'],
+    ['Have you ever worked for a health insurance company?', null],
+    ['Have you ever worked for our company under a different name?', null],
+    ['Have you ever been employed by the U.S. Government in a civilian or military capacity?', null],
+    ['Were you previously employed by Acme and dismissed for misconduct?', null],
+    ['I have not previously worked for Acme', 'No'],
+  ])
+    assert.equal(worked(q), is, q);
+  const note =
+    'Have you worked for Fabrikam within the past two years? If you have not worked for it, please select “No.”';
+  assert.equal(worked(note), 'No');
+  // One you still have.
+  p.experience[0] = { company: 'Acme', title: 'Placement Student', startDate: '2026-09', endDate: '', current: true };
+  assert.equal(worked('Are you currently employed by us?'), 'Yes');
+  assert.equal(worked('Are you a current or former employee?'), 'Yes');
 });

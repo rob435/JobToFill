@@ -18,6 +18,7 @@
  *   dateState(app, date, now)       → what a date is now: 'due', 'past', 'done', 'ask', 'new', 'instead' or 'aside'
  *   settleDates(app, now)           → the links of tests done and calls long over removed
  *   sentAt(app)                     → when it was sent, as far as is known (0: no sign it was)
+ *   knownAs(company, { group })     → the names an employer goes by ("JPMC", "J.P. Morgan"), [] when it has but one
  *   worth(message, apps, { me })    → is a message listed without its body worth reading in full?
  *   plainText(html)                 → an email's body as text, without the thread it quotes
  *   classify({ from, subject, text })  → { kind: 'received'|'test'|'interview'|'offer'|'rejected'|null, detail, quote }
@@ -30,12 +31,14 @@
  *
  * An application is a log entry (store.addHistory): { id, date (first filled), url, host, title, filled, profile,
  * company, role, location, jobUrl, ats, jobId, events: [{ at, kind, detail, subject, from, quote, messageId }],
- * manual: { stage, at } (set by hand), stage, reached, stageAt, notes, closes (the day the posting or Trackr says its
+ * manual: { stage, at } (set by hand), stage, reached, stageAt, pressed: { at, host } (you pressed what sends it, and
+ * nothing has said since that it went or didn't: applied-tabs.js), notes, closes (the day the posting or Trackr says its
  * form closes), dates: [{ id (the email's messageId, or "you:…"), kind: 'test'|'interview'|'offer'|'close', detail, at,
  * ends, allDay, approx, by: 'you'|'email', quote, link, from, set (when it was said), done, ask (the dates it could be),
  * words (how the email put it), mail (its link is in the email), uid (what its calendar file is known by) }], old: { at } (put with the old attempts: filled,
  * and no sign it was ever sent, see housekeeping.js; `again`: the id of a later entry for the same role, `into`: this
- * is the copy of an entry merged into that one), kept (taken back out of them by hand) }. Stages go filled →
+ * is the copy of an entry merged into that one), kept (taken back out of them by hand), sentOn (the last fill before an email or you said
+ * it was sent, whatever was filled since: sentAt()) }. Whether there was one for a job before is again.js. Stages go filled →
  * applied → test → interview → offer; 'rejected' and 'withdrawn' end one, keeping how far it got in `reached`. An event
  * is an employer's email, or 'sent': the page itself said so after the last button was pressed (applied.js). Pure: no storage, no
  * network; runs in the background, extension pages and Node.
@@ -124,6 +127,48 @@
     ],
   ];
 
+  // One employer under two names, neither of them in the other.
+  const KNOWN_AS = [
+    ['PwC', 'PricewaterhouseCoopers'],
+    ['EY', 'Ernst & Young'],
+    ['BofA', 'Bank of America', 'Merrill Lynch'],
+    ['JPMorgan', 'J.P. Morgan', 'JPMorganChase', 'JPMC'],
+    ['Goldman Sachs', 'Goldman'],
+    ['Citi', 'Citigroup', 'Citibank'],
+    ['RBC', 'Royal Bank of Canada'],
+    ['BNY', 'BNY Mellon', 'Bank of New York Mellon'],
+    ['Société Générale', 'SocGen'],
+    ['LSEG', 'London Stock Exchange Group'],
+    ['SIG', 'Susquehanna'],
+    ['BCG', 'Boston Consulting Group'],
+    ['GSK', 'GlaxoSmithKline'],
+    ['P&G', 'Procter & Gamble'],
+    ['JLR', 'Jaguar Land Rover'],
+    ['JLL', 'Jones Lang LaSalle'],
+    ['TfL', 'Transport for London'],
+    ['Octopus Energy', 'Octoenergy'],
+    ['Amazon', 'AWS'],
+  ];
+  // Firms of one group: either's name may stand on the other's form, but each hires for itself.
+  const GROUPS = [
+    ['UBS', 'Credit Suisse'],
+    ['JLL', 'LaSalle'],
+    ['TikTok', 'ByteDance'],
+    ['Google', 'Alphabet', 'DeepMind', 'YouTube'],
+    ['Meta', 'Facebook', 'Instagram', 'WhatsApp'],
+    ['Microsoft', 'GitHub', 'LinkedIn'],
+  ];
+
+  /** The names an employer goes by, its own among them ("JPMC", "J.P. Morgan"); `group`: its sister firms' too. */
+  function knownAs(company, { group = false } = {}) {
+    // ("JP Morgan Asset Management" starts with one of them, however it is spaced.)
+    const starts = fold(company)
+      .split(' ')
+      .map((w, i, all) => all.slice(0, i + 1).join(''));
+    const rows = group ? [...KNOWN_AS, ...GROUPS] : KNOWN_AS;
+    return [...new Set(rows.filter((names) => names.some((n) => starts.includes(compact(n)))).flat())];
+  }
+
   /** The path's part at `i`, unless it is one of `skip`'s ("embed", "jobs"). */
   function part(u, i, skip) {
     const parts = u.pathname.split('/').filter(Boolean);
@@ -164,17 +209,26 @@
   }
 
   /**
-   * An employer's name and the role from a page title, for an entry logged before either was kept: Greenhouse's "Job
-   * Application for Software Engineer Intern at Jane Street", Lever's "Jane Street - Software Engineer Intern".
+   * An employer's name and the role from a page title, for an entry logged before either was kept, or whose page was gone
+   * before it could be read: Greenhouse's "Job Application for Software Engineer Intern at Jane Street", Lever's "Jane
+   * Street - Software Engineer Intern", and the other way round, "Data Engineer | Acme Capital careers". `known`: the
+   * employer, where the entry has it.
    */
-  function fromTitle(title) {
-    const t = flat(title);
+  function fromTitle(title, known = '') {
+    const t = flat(title).replace(/^apply\s*[:–—-]\s+/i, '');
     let m = t.match(
       /^(?:job application for |apply for |application for |apply to )?(.+?) at ([^|–—]+?)(?:\s*[|–—].*)?$/i,
     );
     if (m) return { role: m[1], company: m[2] };
-    m = t.match(/^([^|–—-]{2,60}?)\s+[-–—|]\s+(.+)$/);
-    return m ? { company: m[1], role: m[2] } : { company: '', role: '' };
+    m = t.match(/^(.{2,80}?)\s+[-–—|]\s+(.+)$/);
+    if (!m) return { company: '', role: '' };
+    const [, first, rest] = m;
+    const [second] = rest.split(/\s+[-–—|]\s+/);
+    const firm = second.replace(/\s+(?:careers?|jobs)$/i, '');
+    const isFirm = (s) => !!known && nameForms(known).includes(nameForms(s)[0]);
+    const isRole = (s) => ROLE_WORD.test(fold(s)) && !roleWords(s).every((w) => EVERY.test(w));
+    const roleFirst = isFirm(firm) || (!isFirm(first) && isRole(first) && !isRole(rest));
+    return roleFirst ? { role: first, company: firm } : { company: first, role: rest };
   }
 
   /**
@@ -200,9 +254,9 @@
    */
   function employerOf(app) {
     const a = app || {};
-    const titled = fromTitle(a.title);
+    const titled = fromTitle(a.title, a.company);
     const company = flat(a.company) || flat(titled.company);
-    const role = flat(a.role) || flat(titled.role);
+    const role = flat(a.role) || flat(mailedRole(a)) || flat(titled.role);
     const slug = slugOf(a.url) || slugOf(a.jobUrl) || compact(str(a.atsCompany));
     const domains = [...new Set([ownDomain(a.url), ownDomain(a.jobUrl)].filter(Boolean))];
     const forms = [];
@@ -218,15 +272,28 @@
   const titleCase = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 
   // What a step of an application is headed, no role: "My Information", "Education", "Step 2 of 5", "Review".
-  const STEP =
-    /^(?:my |your |the )*(?:information|experience|personal|profile|contact|details?|education|employment|work|qualifications?|skills|questions?|application|apply|review|summary|submit|documents?|uploads?|cv|resume|cover letter|additional|voluntary|self[- ]identif\w*|equal|diversity|eeo|disclosures?|declarations?|terms|consent|account|sign ?in|log ?in|welcome|step|page|start|confirm\w*)\b(?![^|–—-]*\b(?:intern\w*|placement|analyst|engineer|graduate|scheme|programme|program|trainee|associate|developer|scientist|manager|assistant|consultant|designer)\b)/i;
+  const STEP_WORD =
+    'information|experience|personal|profile|contact|details?|education|employment|work|qualifications?|skills|questions?|application|apply|review|summary|submit|documents?|uploads?|cv|resume|cover letter|additional|voluntary|self[- ]identif\\w*|equal|diversity|eeo|disclosures?|declarations?|terms|consent|account|sign ?in|log ?in|welcome|step|page|start|confirm\\w*';
+  const STEP = new RegExp(`^(?:my |your |the )*(?:${STEP_WORD})\\b`, 'i');
+  const ONLY_STEP = new RegExp(`^(?:(?:${STEP_WORD}|my|your|the|and|of|to|form|history|\\d+)\\b[\\s,:&/()]*)+$`, 'i');
+
+  /**
+   * Is a heading a step's? Not when it names a job ("Application Support Analyst"), also after a dash ("Information
+   * Technology - 12 Month Placement Scheme"), unless all before that is a step's ("My Information - Summer Analyst");
+   * nor "Work Experience 2027".
+   */
+  function isStep(heading) {
+    if (!STEP.test(heading) || /^work experience\b.*\b20\d\d\b/i.test(heading)) return false;
+    const [first] = heading.split(/[|–—]|\s-\s/);
+    return !ROLE_WORD.test(fold(ONLY_STEP.test(first.trim()) ? first : heading));
+  }
 
   /**
    * A role as two pages of one job write it: "Summer Analyst (R-10223)" → "summer analyst". '' for a step's heading.
    */
   function roleKey(role) {
     const r = flat(role);
-    if (!r || STEP.test(r)) return '';
+    if (!r || isStep(r)) return '';
     return fold(
       r.replace(/[([]?\b(?:JR|REQ|R|ID|Ref)?[-_ #.:]*\d{4,}(?!\d)[)\]]?/gi, (m) =>
         /^\W*(?:19|20)\d\d\W*$/.test(m) ? m : ' ',
@@ -424,6 +491,24 @@
     return best ? ties.indexOf(best) : -1;
   }
 
+  /** How an application stands, for saying that there was one: 'rejected', 'withdrawn', 'sent', 'pressed' or 'filled'. */
+  function standing(app) {
+    const { stage } = settle({ ...app });
+    if (OUTCOMES.includes(stage)) return stage;
+    return sentAt(app) ? 'sent' : app.pressed ? 'pressed' : 'filled';
+  }
+
+  /**
+   * Are two entries never to be made one: two goes at one job (`again`: the id of the one before, which may have been
+   * deleted since), or two roles, as the person said (`unlike`: the entries and pages it is another role than)?
+   */
+  const twice = (a, b) =>
+    (a.unlike || []).includes(b.id) ||
+    (b.unlike || []).includes(a.id) ||
+    a.again === b.id ||
+    b.again === a.id ||
+    (!!(a.again || b.again) && !!sentAt(a) && !!sentAt(b));
+
   /** The entry an id stands for: its own, or the one it was merged into (and that one, once, into another). */
   function keeper(apps, id) {
     const find = (x) => (apps || []).find((a) => a.id === x);
@@ -524,6 +609,9 @@
       updatedAt: Math.max(a.updatedAt || a.date || 0, b.updatedAt || b.date || 0),
       filled: Math.max(a.filled || 0, b.filled || 0),
     });
+    // The day it was sent, where only an email or you say that it was: the last fill before that, whatever is filled since.
+    const sent = [a, b].map(sentAt).filter(Boolean);
+    if (sent.length) out.sentOn = Math.min(...sent);
     if (events.size) out.events = [...events.values()].sort((x, y) => y.at - x.at).slice(0, MAX_EVENTS);
     if (notes.length) out.notes = notes.join('\n');
     if (manual) out.manual = manual;
@@ -533,11 +621,25 @@
     const closes = [a, b].map((e) => str(e.closes)).filter(Boolean);
     const open = closes.filter((day) => day >= dayKey(b.date || 0));
     if (closes.length) out.closes = (open.length ? open : closes).sort()[0];
+    for (const k of ['passed', 'unlike']) if (a[k] || b[k]) out[k] = [...new Set([...(a[k] || []), ...(b[k] || [])])];
+    if (a.asked || b.asked) out.asked = Math.max(a.asked || 0, b.asked || 0);
+    if ([...events.values()].some((e) => e.kind === 'sent')) delete out.pressed; // one of them is said to have gone
     if (a.kept || b.kept) out.kept = Math.max(a.kept || 0, b.kept || 0);
     if (!a.added || !b.added) delete out.added;
     if (a.old && b.old && !real(out)) out.old = { at: Math.max(a.old.at || 0, b.old.at || 0) };
     else delete out.old;
     return settle(out);
+  }
+
+  /** The goes at one job before this one, the last first: a third's `again` names the second, and that one's the first. */
+  function goesBefore(apps, app) {
+    const out = [];
+    for (let a = app; a && a.again; a = out[out.length - 1]) {
+      const before = apps.find((x) => x.id === a.again);
+      if (!before || out.includes(before)) break;
+      out.push(before);
+    }
+    return out;
   }
 
   /**
@@ -563,11 +665,16 @@
       ];
     };
     const mark = (a, i) => marks(a).forEach((k) => seen.set(k, (seen.get(k) || new Set()).add(i)));
-    for (const next of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
+    for (const a of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
+      // (The one it is another go after may have been made one with another.)
+      const next = moved[a.again] ? { ...a, again: moved[a.again] } : a;
+      const before = goesBefore(out, next);
       const near = [...new Set(marks(next).flatMap((k) => [...(seen.get(k) || [])]))].sort((x, y) => x - y);
       const ties = next.kept
         ? []
-        : near.filter((n) => !out[n].kept).map((n) => [n, tie(out[n], next, next.date || 0, { stored: true })]);
+        : near
+            .filter((n) => !out[n].kept && !twice(out[n], next) && !before.includes(out[n]))
+            .map((n) => [n, tie(out[n], next, next.date || 0, { stored: true })]);
       const [i] = ties.find(([, t]) => t === 'job') || [];
       if (i != null) {
         moved[next.id] = out[i].id;
@@ -590,13 +697,14 @@
   /* ----------------------------------------------- was it real, was it sent */
 
   /**
-   * Any sign that an entry is an application, not an attempt: the page or an email said it was sent, a stage, a note or
-   * a date set by hand, news of any kind, put in from an email, or taken back out of the old attempts.
+   * Any sign that an entry is an application, not an attempt: the page or an email said it was sent, you pressed what sends
+   * it, a stage, a note or a date set by hand, news of any kind, put in from an email, or taken back out of the old attempts.
    */
   function real(a) {
     return !!(
       a &&
       (a.manual ||
+        a.pressed ||
         str(a.notes) ||
         a.kept ||
         a.added ||
@@ -612,8 +720,9 @@
     ((a.filled || 0) <= 2 || /^(?:localhost|127\.0\.0\.1|\[::1\])$|\.(?:test|localhost|invalid)$/.test(a.host || ''));
 
   /**
-   * When an application was sent: the page's own word for it, else (an email or you say it was) its last fill before
-   * the first of them. 0 when nothing says so.
+   * When an application was sent: the page's own word for it, else (an email or you say it was) when you pressed what
+   * sends it, or its last fill before the first of them, which a fill since leaves in `sentOn` (mergeApps). 0 when
+   * nothing says so.
    */
   function sentAt(app) {
     const a = settle({ ...app });
@@ -622,7 +731,8 @@
     const said = events.filter((e) => e.kind === 'sent').map((e) => e.at);
     if (said.length) return Math.min(...said);
     const first = Math.min(...events.map((e) => e.at), (a.manual && a.manual.at) || Infinity);
-    return a.updatedAt && a.updatedAt <= first ? a.updatedAt : a.date || 0;
+    if (a.pressed && a.pressed.at <= first) return a.pressed.at;
+    return [a.updatedAt, a.sentOn].find((at) => at && at <= first) || a.date || 0;
   }
 
   /* ---------------------------------------------------------------- emails */
@@ -753,11 +863,13 @@
 
   /** Does the message name the role ("Software Engineer Intern", "2027 Summer Analyst")? */
   function namesRole(p, role) {
-    const r = fold(role)
+    const whole = fold(role);
+    const r = whole
       .replace(/\b(19|20)\d\d\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    return r.length >= 4 && (has(p.subject, r) || has(p.text, r));
+    // (As written too: "Software Engineer - 2027 Grads" has its year in the middle.)
+    return r.length >= 4 && [r, whole].some((x) => has(p.subject, x) || has(p.text, x));
   }
 
   // Words of an email about an application, in its subject: worth reading even from a sender no fill names.
@@ -978,7 +1090,7 @@
   const APPLIED_FOR =
     /\b(?:application|applying|applied|candidacy|considered|interest)(?: \([^)]*\))? (?:for|to|in) (?:the |our |a |an )?(?:(?:position|role|post) of )?(.{3,120}?)(?= (?:role|position|vacancy|opportunity|post)\b| (?:at|with|here|in our|has|was|is|and|we|on)\b|[.,;:!?\n]|$)/gi;
   const ROLE_WORD =
-    /\b(?:intern|interns|internships?|placement|analyst|engineer\w*|graduate|scheme|programme|program|trainee|apprentice\w*|associate|developer|scientist|manager|assistant|consultant|designer|trader|researcher|officer|advis[eo]r|accountant|solicitor|specialist|administrator|architect|actuar\w*|off ?cycle|spring week)\b/;
+    /\b(?:intern|interns|internships?|placement|analyst|engineer\w*|graduate|scheme|programme|program|trainee|apprentice\w*|associate|developer|scientist|manager|assistant|consultant|designer|trader|researcher|officer|executive|advis[eo]r|accountant|solicitor|paralegal|specialist|administrator|technician|architect|actuar\w*|off ?cycle|spring week)\b/;
   // Words a firm's every programme shares: "Summer Internship" alone doesn't say which of two.
   const EVERY =
     /^(?:intern|graduate|placement|summer|winter|spring|autumn|week|year|off|cycle|full|time|industrial|early|careers?)$/;
@@ -992,14 +1104,23 @@
         w.replace(/^(intern(?=s$|ships?$)|engineer|analyst|research|trad(?=er|ing)|consult(?=ant|ing)).*$/, '$1'),
       );
 
+  /** The roles an email's words say an application was for: "Thank you for applying to our Summer Analyst Programme". */
+  const rolesIn = (text) =>
+    [...str(text).matchAll(APPLIED_FOR)].map((m) => m[1]).filter((r) => ROLE_WORD.test(fold(r)));
+
+  /** The role an entry made from an email was for: its title is the subject, “Thank you for applying to Summer Analyst”. */
+  function mailedRole(a) {
+    if (a.role || a.url) return '';
+    const words = [a.title, ...(a.events || []).flatMap((e) => [e.subject, e.quote])];
+    return words.flatMap((w) => rolesIn(str(w).replace(/[“”"]/g, '')))[0] || '';
+  }
+
   /** The roles an email says the application was for, each as words without the employer's name: [] when it names none. */
   function rolesSaid(p, employer) {
     const firm = new Set(
       employer.forms.concat(employer.caps).flatMap((f) => f.split(' ').flatMap((w) => [w, `${w}s`])),
     );
-    return [...p.raw.matchAll(APPLIED_FOR)]
-      .map((m) => m[1])
-      .filter((r) => ROLE_WORD.test(fold(r)))
+    return rolesIn(p.raw)
       .map((r) => roleWords(r).filter((w) => !firm.has(w)))
       .filter((w) => w.length);
   }
@@ -1056,18 +1177,50 @@
       };
     if (best.length === 1) return { id: best[0].app.id, why: `${best[0].e.company} named in ${where}` };
     const named = forRole(p, best);
-    // Between two of the role it names, or when it names none: the one that isn't an old attempt, never sent.
-    const could = named || best;
+    // Between two of the role it names, or when it names none: the one that was sent, else the one that isn't an old attempt.
+    // (Two goes at one job are for one role, whichever of their pages named it.)
+    const goes = (s) => best.filter((o) => o === s || o.app.again === s.app.id || s.app.again === o.app.id);
+    const could = named ? [...new Set(named.flatMap(goes))] : best;
     const live = could.filter((s) => !s.app.old);
-    const [hit] = could.length === 1 ? could : live.length === 1 ? live : [];
+    const one = could.length === 1 ? could[0] : theSent(message, could, at + slack);
+    const hit = one || (live.length === 1 ? live[0] : null);
     const firm = best[0].e.company;
-    if (hit) return { id: hit.app.id, why: `${hit.e.company} named in ${where}${named ? ', and the role' : ''}` };
+    const how = `${named ? ', and the role' : ''}${one && could.length > 1 ? `, and ${one.which}` : ''}`;
+    if (hit) return { id: hit.app.id, why: `${hit.e.company} named in ${where}${how}` };
     const why = !named
       ? 'it doesn’t say which role'
       : named.length
         ? 'more than one is for the role it names'
         : 'none is for the role it names';
-    return { ambiguous: best.map((s) => s.app.id), why: `you applied to ${firm} ${best.length} times and ${why}` };
+    // (One of them may only have been filled in.)
+    const many = best.every((s) => sentAt(s.app))
+      ? `you applied to ${firm} ${best.length} times`
+      : `the log has ${best.length} applications to ${firm}`;
+    return { ambiguous: best.map((s) => s.app.id), why: `${many} and ${why}` };
+  }
+
+  // News only an application that was sent can have. ("Thank you for applying" may be the first word that one was.)
+  const SENT_ONLY = ['test', 'interview', 'offer', 'rejected'];
+
+  /**
+   * Which of several applications at one firm an email is for, by which were sent (before `by`): a test, an interview, an
+   * offer or a rejection (`message.kind`, else classify()) is for the only one that was; of several goes at one job
+   * (`again`), it is for the last. → that one of `could`, with `which` it is in words, or null.
+   */
+  function theSent(message, could, by) {
+    // (One you pressed Submit on may well have gone, its page's word for it missed.)
+    const went = ({ app }) => sentAt(app) || (app.pressed && app.pressed.at) || 0;
+    const sent = could.filter((s) => went(s) && went(s) <= by);
+    const first = (id) => {
+      for (let k = 0; k < could.length; k++) id = (could.find((s) => s.app.id === id) || { app: {} }).app.again || id;
+      return id;
+    };
+    if (!sent.length || new Set(sent.map((s) => first(s.app.id))).size > 1) return null;
+    const kind = message.kind || (message.from ? classify(message).kind : '');
+    if (sent.length < could.length && !SENT_ONLY.includes(kind)) return null;
+    const last = sent.reduce((x, y) => (went(y) > went(x) ? y : x));
+    const did = sentAt(last.app) ? 'sent' : 'pressed Submit on';
+    return { ...last, which: `the ${sent.length > 1 ? 'last' : 'only'} one you ${did}` };
   }
 
   /* ----------------------------------------------------------------- stages */
@@ -1377,6 +1530,7 @@
     a.events.sort((x, y) => y.at - x.at);
     a.events = a.events.slice(0, MAX_EVENTS);
     delete a.old; // it was sent after all
+    if (event.kind === 'sent') delete a.pressed; // answered: said to have gone
     return settle(takeDate(a, event));
   }
 
@@ -1388,6 +1542,7 @@
       const before = settle({ ...app });
       a.manual = { stage, at: now, ...(OUTCOMES.includes(stage) ? { reached: before.reached } : {}) };
       delete a.old;
+      if (stage === 'filled') delete a.pressed; // you say that it didn't go
     }
     return settle(a);
   }
@@ -1410,7 +1565,8 @@
         : a.reached === 'test'
           ? 'Rejected after a test'
           : 'Rejected at the CV screen';
-    return a.stage && a.stage !== 'filled' ? LABELS[a.stage] || '' : 'Not sent yet';
+    if (a.stage && a.stage !== 'filled') return LABELS[a.stage] || '';
+    return a.pressed ? 'Not confirmed' : 'Not sent yet';
   }
 
   const NEWS_DAYS = 14; // an invitation this old was answered, or is past answering
@@ -1419,15 +1575,19 @@
    * What an application needs from you now: { need, group, due }. `need`: 'offer', 'interview' or 'test' (one with a
    * date, or that came in the last fortnight), 'ask' (an email's dates to choose from), 'lapsed' (a test whose day has
    * gone, for a week), 'send' (never sent; `days` to its deadline where there is one), 'late' (its deadline passed first),
-   * 'chase' (no reply for SILENT_DAYS), or '' (nothing). `group` and `due` put a list in that order: what has a day to
-   * it, what was never sent, what to chase, what is waiting, what is over; `due` is in days from now, by the clock.
-   * With dates of its own: `date` the one it is about, `at` its moment, `also` the others still to come, and `event` the
-   * email of one that has none.
+   * 'pressed' (you pressed what sends it, and nothing says that it went), 'chase' (no reply for SILENT_DAYS), or ''
+   * (nothing). `group` and `due` put a list in that order: what has a day to it, what was never sent, what to chase, what
+   * is waiting, what is over; `due` is in days from now, by the clock. With dates of its own: `date` the one it is about,
+   * `at` its moment, `also` the others still to come, and `event` the email of one that has none.
    */
   function next(app, { now = Date.now(), closes = '' } = {}) {
     const a = settle({ ...app });
     if (a.old || OUTCOMES.includes(a.stage)) return { need: '', group: 4, due: 0 };
-    if (a.stage === 'filled') return toSend(a, now, closes);
+    if (a.stage === 'filled') {
+      const s = toSend(a, now, closes);
+      if (!a.pressed) return s;
+      return { need: 'pressed', group: s.group, due: s.group ? 0 : s.due, ...(s.days >= 0 ? { days: s.days } : {}) };
+    }
     const live = liveDates(a, now);
     const all = [...live, ...undated(a, now)].sort((x, y) => x.group - y.group || x.due - y.due);
     if (all.length) {
@@ -1619,9 +1779,17 @@
     LABELS,
     SILENT_DAYS,
     employerOf,
+    knownAs,
+    mailedRole,
+    firmOf,
+    whereOf,
+    fold,
+    compact,
     sameApplication,
     findApplication,
+    standing,
     mergeApps,
+    goesBefore,
     mergeDuplicates,
     keeper,
     restore,
@@ -1658,6 +1826,7 @@
     lastNews,
     namings,
     namedIn,
+    jobKeys,
   };
   JTF.tracker = tracker;
   if (typeof module === 'object' && module.exports) module.exports = tracker;

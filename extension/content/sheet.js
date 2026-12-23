@@ -198,7 +198,7 @@
       const scanned = page.scan(payload);
       const { fields, results } = withGone(scanned);
       const { context } = scanned;
-      context.jobLocation = page.place(payload);
+      Object.assign(context, page.about(payload));
       const privacy = JTF.redact.privateFields(
         fields.map((f) => f.desc),
         results,

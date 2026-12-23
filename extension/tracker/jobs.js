@@ -1,8 +1,9 @@
 /* JobToFill — find and shortlist opportunities. No network request until Load listings or Refresh. */
 import { $, $$, api, el, plural, requestAiConsent } from '../ui/common.js';
-const { jobs: J, store, discover: D, housekeeping: H, night, formAddress } = globalThis.JTF;
+const { jobs: J, store, discover: D, housekeeping: H, night, formAddress, employer } = globalThis.JTF;
 const size = 30;
 let profile,
+  profiles = {},
   key,
   history = [],
   jobs = [],
@@ -15,6 +16,8 @@ let profile,
 const date = (iso) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const shortDate = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+/** The same, with the year of one from another season: an attempt put away can be from last autumn. */
+const pastDate = (at) => shortDate(at) + (Date.now() - at > 300 * 86400000 ? ' ' + new Date(at).getFullYear() : '');
 const number = (n) => n.toLocaleString('en-GB');
 const option = (value, textContent = value) => el('option', { value, textContent });
 const interests = () => $$('#interests input:checked').map((e) => e.value);
@@ -167,6 +170,13 @@ function marksOf(r) {
   return el('div', { className: 'marks' }, el('div', { className: 'row' }, star, add, until), text, box);
 }
 
+/** A role's own board says it has closed, or shows it (again). It moves to where it belongs when the list is next drawn. */
+async function boardSays(r, closed) {
+  const listed = jobs.find((j) => j.key === r.key);
+  if (listed) listed.goneAt = closed ? Date.now() : 0;
+  if (saved.has(r.key) && !!saved.get(r.key).goneAt !== closed) await mark(r, { goneAt: closed ? Date.now() : 0 });
+}
+
 /** One explicit board check. Results belong to this profile and page only, never to the public list cache. */
 const checks = new Map();
 const expanded = new Set();
@@ -198,16 +208,20 @@ function checkButton(r, info) {
       });
     const check = checks.get(r.key);
     const result = await check.pending;
+    // Kept with the saved role, whether or not this is still on show: its shortlist then says Closed.
+    if (/^(found|closed)$/.test(result.status)) await boardSays(r, result.status === 'closed');
     if (checks.get(r.key) !== check || !panel.isConnected) return;
     if (result.status !== 'found') {
       expanded.delete(r.key);
       checks.delete(r.key);
       panel.textContent =
-        result.status === 'missing'
-          ? 'The board couldn’t find this advert. It may have closed.'
-          : result.status === 'different'
-            ? 'The board returned a different role or employer. Check the link before applying.'
-            : 'Couldn’t confirm the advert. Open the employer’s link to check.';
+        result.status === 'closed'
+          ? 'This job has closed.'
+          : result.status === 'missing'
+            ? 'The board couldn’t find this advert. It may have closed.'
+            : result.status === 'different'
+              ? 'The board returned a different role or employer. Check the link before applying.'
+              : 'Couldn’t confirm the advert. Open the employer’s link to check.';
       return;
     }
     panel.replaceChildren(
@@ -329,7 +343,8 @@ async function getReady() {
   said = [
     r.added ? DONE[planned()] : '',
     r.full ? 'Tonight’s list is full: ' + plural(r.full, 'role was', 'roles were') + ' left out.' : '',
-    !r.added && !r.full ? 'They are on tonight’s list already.' : '',
+    ...(r.sent || []).map((x) => `${x.company || x.role || 'One of them'} was left out: you applied to it ${x.when}.`),
+    !r.added && !r.full && !(r.sent || []).length ? 'They are on tonight’s list already.' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -337,6 +352,19 @@ async function getReady() {
   tonight = await store.getTonight(profile.id);
   render(false);
   $('#ready-list').focus({ preventScroll: true });
+}
+
+/** What the log says of a role: [its words, their tone, what they mean where that needs saying]. */
+function appliedWords({ sent, at, stage, ended, tried, likely }) {
+  if (likely)
+    return [
+      'Looks applied, ' + pastDate(at),
+      'unsent',
+      'You applied to a role of this name at this employer, at another address. Check it isn’t this one.',
+    ];
+  if (tried) return ['Tried ' + pastDate(at) + ', not sent', 'unsent'];
+  if (stage === 'rejected') return ['Turned down' + (ended ? ' ' + pastDate(ended) : ''), ''];
+  return sent ? ['Applied ' + pastDate(at), 'sent'] : ['Filled ' + pastDate(at) + ', not sent', 'unsent'];
 }
 
 function row(r) {
@@ -352,12 +380,9 @@ function row(r) {
   paintSaved(save, r);
   const line = (textContent, className = 'muted small') => el('p', { textContent, className });
   const badges = [];
-  const chip = (textContent, tone = '') => badges.push(el('span', { className: 'pill ' + tone, textContent }));
-  if (r.app)
-    chip(
-      r.app.sent ? 'Applied ' + shortDate(r.app.at) : 'Filled ' + shortDate(r.app.at) + ', not sent',
-      r.app.sent ? 'sent' : 'unsent',
-    );
+  const chip = (textContent, tone = '', title = '') =>
+    badges.push(el('span', { className: 'pill ' + tone, textContent, ...(title && { title }) }));
+  if (r.app) chip(...appliedWords(r.app));
   if (showingSaved && listed(r)) chip('On tonight’s list', 'sent');
   if (r.shut) chip('Closed', 'warn');
   else if (r.state !== 'Listed') chip(r.state, r.state === 'Upcoming' ? '' : 'warn');
@@ -381,6 +406,7 @@ function row(r) {
     canGetReady(r) ? tickOf(r, where) : line(where, 'employer'),
     title,
     line([r.kind, r.sources.join(' + '), new URL(r.url).hostname].join('  ·  ')),
+    r.says ? line('Trackr: ' + r.says) : null,
     badges.length ? el('div', { className: 'badges' }, badges) : null,
     r.reasons.length ? line('Matches ' + r.reasons.join(' · '), 'match small') : null,
     showingSaved ? marksOf(r) : null,
@@ -392,7 +418,9 @@ function row(r) {
     el(
       'div',
       { className: 'timing' },
-      line(timing, r.due != null && r.due >= 0 && r.due <= 7 ? 'urgent' : ''),
+      r.goneAt
+        ? line('No longer taking applications')
+        : line(timing, r.due != null && r.due >= 0 && r.due <= 7 ? 'urgent' : ''),
       r.state !== 'Upcoming' && (r.posted || r.opens)
         ? line((r.posted ? 'Posted ' : 'Opened ') + date(r.posted || r.opens))
         : null,
@@ -453,8 +481,10 @@ function rerank() {
   const mine = new Map([...removed, ...saved]);
   const rows = showingSaved
     ? [...mine.values()].map((r) => ({ ...(available.get(r.key) || r), ...J.marksOf(r) }))
-    : jobs;
-  ranked = J.rank(rows, { profile, history, interests: interests() });
+    : jobs.map((r) => ({ ...r, goneAt: r.goneAt || (saved.get(r.key) || {}).goneAt || 0 }));
+  // (Sent under your “Finance” profile, it is applied to under “Tech” as well.)
+  const log = employer.yours(history, profile, profiles);
+  ranked = J.rank(rows, { profile, history: log, interests: interests(), among: showingSaved ? jobs : [] });
   if (showingSaved) for (const r of ranked) r.shut = H.closed(r, Date.now());
   const kind = $('#kind').value;
   const kinds = [...new Set(ranked.map((r) => r.kind))].sort();
@@ -593,7 +623,10 @@ function sourcesChanged() {
 }
 
 async function init() {
-  ({ profile } = await store.getActive());
+  ({
+    profile,
+    all: { profiles },
+  } = await store.getActive());
   key = 'shortlist:' + profile.id;
   const prefs = 'jobInterests:' + profile.id;
   $('#profile').textContent = profile.name;
@@ -646,7 +679,8 @@ async function init() {
     if (changes.history || changes.profiles || otherTab) {
       if (otherTab) for (const e of $$('#interests input')) e.checked = updated.includes(e.value);
       if (changes.profiles?.newValue?.[profile.id]) {
-        profile = changes.profiles.newValue[profile.id];
+        profiles = changes.profiles.newValue;
+        profile = profiles[profile.id];
         checks.clear();
         expanded.clear();
         $('#profile').textContent = profile.name;

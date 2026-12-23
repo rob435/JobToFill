@@ -28,6 +28,7 @@ What to do when something doesn’t work, and what JobToFill can’t do yet.
 - Press _It’s right_: it is gone for this application, unless you change the answer. _Undo_ brings it back.
 - **“Your profile says …”**: _Last look_ sets the form against your profile. If the profile is the one that is wrong, correct it on the settings page.
 - **“This application is to …”** with the wrong employer: JobToFill read the wrong name off the page. Tell us with a snapshot, as below.
+- **“You applied to …”** when you didn’t: the log has that application as sent. Correct it on the _Applications_ page.
 - **It named a firm you meant to name**: it knows only the firms in your application log and your saved letters, and speaks up when one is where you say why you want this job.
 - **“JobToFill doesn’t know whose application this is”**: the page’s title, its address and the job’s posting don’t name the employer, so it says nothing of other firms’ names or files. Check those yourself on this one.
 - **“Step 1 wasn’t seen”**: JobToFill wasn’t open on that step, so what is on it wasn’t checked. Go back to it on the page and it is read.
@@ -78,6 +79,7 @@ The popup (and the message on the page) says why and what to do: the field and t
 - “Press the site’s own Apply button”: the page only describes the job. Press its _Apply_, and the form it leads to is filled by itself.
 - “Its tab went on to another page”: _Open again_ opens the application afresh and leaves your tab as it is.
 - “The page didn’t load”: check your connection and press _Try again_.
+- “Its page says this job is closed”: the job is taking no more applications. If you think it is wrong, open it and press _Apply for me_ on its form.
 - “It opened a list of jobs”: the address in the shortlist leads to a list. Open the job itself there, then press _Apply for me_.
 - “Waiting: 20 are ready for you already”: send some of those, or take them off the list, and the next ones are opened.
 
@@ -108,6 +110,8 @@ The settings page and the popup offer to restore the backup file JobToFill keeps
 
 There is no application form on the page: only a search, filters, or a sign-up for job alerts, which JobToFill leaves alone. Open the job, press its _Apply_ button, then press the same JobToFill button on the form. If it is wrong about the page, right-click a box › _Insert from profile_ still fills that box.
 
+“This job is closed” gives the page's own words for it. JobToFill says so only on a page with no application form: where the page is wrong and the form still opens, press the button there.
+
 “The form on this page is for writing to the employer” means that its only form is a contact form (name, e-mail address, message). The application is behind the page's own _Apply_ link: the popup's button opens it where the page has one. _Fill_ still fills the contact form when you want to write to them.
 
 ## “The form is gone” or “the page couldn’t take the file”
@@ -135,7 +139,8 @@ There is no application form on the page: only a search, filters, or a sign-up f
 - “Enter manually” cover-letter boxes that only appear after a click aren’t opened for you.
 - _Add another_ is clicked only in sections headed _Education_, _Work Experience_ or _Languages_ (and the like); other repeating sections (websites, certifications) are left as they are.
 - It never solves CAPTCHAs (it waits for you), and won’t run on browser pages or extension stores.
-- Signing in for you covers sign-in and sign-up forms with a password box. Email-first sign-ins (Oracle Recruiting Cloud’s “Email address → Next → PIN”, iCIMS’s “Next”, Eightfold’s “Continue with email”) are filled but their _Next_ is left for you; the PIN or code that follows is still typed in from your inbox. Sign-up forms with security questions (some Taleo sites) stop and say what’s left to fill. SuccessFactors’ older “Choose File → Upload” document dialog isn’t driven; attach the file there by hand.
+- Signing in for you covers sign-in and sign-up forms with a password box. Email-first sign-ins (Oracle Recruiting Cloud’s “Email address → Next → PIN”, iCIMS’s “Next”) are filled but their _Next_ is left for you; the password page that follows is then filled and signed in, and a PIN or code still typed in from your inbox. Sign-up forms with security questions (some Taleo sites) stop and say what’s left to fill. SuccessFactors’ older “Choose File → Upload” document dialog isn’t driven; attach the file there by hand.
+- “You have an account with … here, but it didn’t take your default password”: JobToFill won’t create a second one, nor send that password again for half an hour. Press the site’s _Forgot your password?_, set it to your default password, and press Fill. If it’s wrong and you never had an account there, press _Create Account_ yourself.
 - The cover letter writer and AI answers need an AI provider account (Anthropic for Claude, OpenRouter, DeepSeek or similar). Their checks catch invented numbers, skills, names and claims, but read the letter and every orange-outlined answer before you submit: the AI can still describe something more strongly than you would, or pick a preference you wouldn’t.
 - AI answers read a custom dropdown’s options by opening it. Searchable lists (schools, cities) are answered by typing, so an unusual option may not be found.
 - The job description is found and checked for 97% of the live postings tested (236 graduate and internship roles from Trackr’s UK, US, Hong Kong, French and German trackers, across 25+ job sites) when you open the application from the job’s page, and for 86% when you land on the application directly. No posting for another job was ever accepted as the same job. Some employers (Amazon, law firm portals, SuccessFactors’ newer career sites such as apply.careers.hsbc.com) send _Apply_ to a sign-in page that drops the job’s ID: start from the job’s page, switch on the browsing-history search, or paste the description.

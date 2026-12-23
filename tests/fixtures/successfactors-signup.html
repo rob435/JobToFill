@@ -197,7 +197,8 @@
         const account = { email: $('fbclc_userName').value, password: $('fbclc_pwd').value, code: $('fbclc_ituCode').value, phone: $('fbclc_phoneNumber').value, country: $('fbclc_country').value };
         sessionStorage.setItem('createClicked', JSON.stringify(account));
         // ?exists=1: the email already has an account; the site answers with the sign-up page and a message.
-        if (params.get('exists')) {
+        const made = sessionStorage.getItem('sfAccount'); // successfactors-login.html?account=
+        if (params.get('exists') || (made && made !== 'none')) {
           location.href = 'successfactors-signup.html?company=MoodysProd&dpcs=0&error=exists';
           return false;
         }

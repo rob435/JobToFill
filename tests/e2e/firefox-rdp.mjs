@@ -5,19 +5,30 @@ import net from 'node:net';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** What `promise` comes to, or an error that names what was waited for: nothing here waits for good. */
+export function within(ms, what, promise) {
+  let timer;
+  const late = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Firefox: no answer to “${what}” in ${ms / 1000} s`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 export class RemoteDebugger {
   static async connect(port, timeout = 20000) {
     const deadline = Date.now() + timeout;
     for (;;) {
+      let client = null;
       try {
         const socket = await new Promise((resolve, reject) => {
           const s = net.connect(port, '127.0.0.1', () => resolve(s));
           s.once('error', reject);
         });
-        const client = new RemoteDebugger(socket);
-        await client.greeting;
+        client = new RemoteDebugger(socket);
+        await within(5000, 'greeting', client.greeting);
         return client;
       } catch (err) {
+        if (client) client.close();
         if (Date.now() > deadline) {
           throw new Error(`Could not connect to Firefox's debugger on port ${port}: ${err.message}`, { cause: err });
         }
@@ -30,11 +41,22 @@ export class RemoteDebugger {
     this.socket = socket;
     this.buffer = Buffer.alloc(0);
     this.replies = new Map(); // actor -> queue of { resolve, reject } for pending requests
-    this.waiting = new Map(); // resultID -> resolve, for evaluateJSAsync
+    this.waiting = new Map(); // resultID -> { resolve, reject }, for evaluateJSAsync
     this.results = new Map(); // resultID -> evaluationResult packets that arrived before anyone waited
     this.listeners = new Set(); // (event packet) => void
     this.greeting = new Promise((resolve, reject) => this.queue('root').push({ resolve, reject }));
+    this.greeting.catch(() => {});
     socket.on('data', (chunk) => this.receive(chunk));
+    socket.on('error', () => {}); // (said by the close that follows)
+    socket.on('close', () => this.gone());
+  }
+
+  /** The connection is closed: whoever still waits for an answer is told. */
+  gone() {
+    const waiting = [...[...this.replies.values()].flat(), ...this.waiting.values()];
+    this.replies.clear();
+    this.waiting.clear();
+    for (const { reject } of waiting) reject(new Error('Firefox closed the debugger’s connection'));
   }
 
   queue(actor) {
@@ -58,9 +80,9 @@ export class RemoteDebugger {
 
   dispatch(packet) {
     if (packet.type === 'evaluationResult') {
-      const resolve = this.waiting.get(packet.resultID);
+      const pending = this.waiting.get(packet.resultID);
       this.waiting.delete(packet.resultID);
-      if (resolve) resolve(packet);
+      if (pending) pending.resolve(packet);
       else this.results.set(packet.resultID, packet);
     } else if (packet.type && !packet.error) {
       for (const listener of this.listeners) listener(packet);
@@ -72,12 +94,15 @@ export class RemoteDebugger {
     }
   }
 
+  /** One request and its reply. (What an evaluation comes to is said later, in a packet of its own: that may take long.) */
   request(to, type, props) {
-    return new Promise((resolve, reject) => {
+    const reply = new Promise((resolve, reject) => {
+      if (this.socket.destroyed) return reject(new Error('Firefox closed the debugger’s connection'));
       this.queue(to).push({ resolve, reject });
       const body = JSON.stringify({ to, type, ...props });
       this.socket.write(`${Buffer.byteLength(body)}:${body}`);
     });
+    return within(60000, type, reply);
   }
 
   /**
@@ -128,7 +153,8 @@ export class RemoteDebugger {
   evaluationResult(resultID) {
     const early = this.results.get(resultID);
     this.results.delete(resultID);
-    return early ? Promise.resolve(early) : new Promise((resolve) => this.waiting.set(resultID, resolve));
+    if (early) return Promise.resolve(early);
+    return new Promise((resolve, reject) => this.waiting.set(resultID, { resolve, reject }));
   }
 
   async stringOf(grip) {

@@ -154,6 +154,18 @@ test('before a fill: what it will put in waits, and isn’t yours to settle yet'
   assert.deepEqual(names(after).needs, ['Why us?']);
 });
 
+test('the CV tailored for this job, and its letter, are never said to be your profile’s', async () => {
+  const { coming, whose } = await parts;
+  const cv = row('CV', { kind: 'file', type: 'file.resume', by: 'rules', files: ['ada_cv_acme.pdf'], made: true });
+  assert.equal(whose(cv), 'your CV, tailored for this job');
+  assert.equal(whose({ ...cv, made: false }), 'your profile');
+  assert.equal(whose({ ...cv, by: 'you' }), 'you', 'you attached it');
+  assert.equal(whose(row('Cover letter', { type: 'coverLetter', by: 'rules', made: true })), 'written for this job');
+  assert.equal(coming({ ...cv, fills: true }), 'Your tailored CV');
+  assert.equal(coming({ ...cv, type: 'file.coverLetter', fills: true }), 'Your cover letter');
+  assert.equal(coming({ ...cv, fills: true, made: false }), 'Your saved file');
+});
+
 test('the AI’s writing, and whatever it wasn’t sure of, is to be read; opened and left it is filled, until it changes', async () => {
   const { groups, restsOn } = await parts;
   const essay = full('Tell us about a project', 'I built a reconciliation tool.', 'ai', { kind: 'textarea' });

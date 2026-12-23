@@ -62,6 +62,7 @@ test('night: every code a run can end with has words of its own, and the buttons
   assert.deepEqual(say({ code: 'signin' }), ['Sign in or create your account', ['Open']]);
   assert.deepEqual(say({ code: 'noform' })[0], 'Press the site’s own Apply button, then Apply for me');
   assert.deepEqual(say({ code: 'noform', about: 'list' })[0], 'It opened a list of jobs: open the job itself');
+  assert.deepEqual(say({ code: 'noform', about: 'closed' })[0], 'Its page says this job is closed');
   assert.deepEqual(say({ code: 'captcha' }), ['Do the “I’m not a robot” check', ['Open']]);
   assert.deepEqual(say({ code: 'terms', about: '“I have read the privacy notice”' }), [
     'Tick “I have read the privacy notice”',

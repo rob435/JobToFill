@@ -51,6 +51,7 @@
       >
         Open beside the page
       </button>
+      <section id="before" class="before" aria-live="polite" hidden></section>
       <p id="page-note" class="note" hidden>
         JobToFill can’t work on this page: browser pages, extension pages and add-on stores are off-limits. Open a job application or
         checkout page, then click the JobToFill button again.
@@ -104,7 +105,7 @@
         class="link small quick-last"
         type="button"
         hidden
-        title="See the letter and CV from your last Quick apply. They are kept until the browser closes."
+        title="See the letter and CV from your last Quick apply. Here until the browser closes; those of an application you haven’t sent stay with it."
       >
         Last quick apply
       </button>
@@ -125,6 +126,7 @@
       <section id="result" class="card" hidden aria-live="polite"></section>
       <section id="ai" class="card ai" hidden aria-live="polite"></section>
 
+      <button id="pressing" class="link small pressing" type="button" hidden title="Show it in Applications"></button>
       <div class="tools" role="group" aria-label="Tools for this page">
         <button id="write-letter" class="tool" type="button" title="Find this job’s description and write a cover letter for it">
           <svg viewBox="0 0 24 24" aria-hidden="true">

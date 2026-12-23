@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- Teamtailor's page of a job that has closed (careers.dare.global, December 2026): the whole advert and its data stay
+     up, "This position is no longer active" over them, its Apply button gone; what is left to fill is a sign-up for news.
+     ?as=hidden is Phenom's page of a job still OPEN: its template for a closed one is in the page, out of sight.
+     ?as=maybe says when it might close. ?as=form still has its application. -->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Graduate Trading Analyst - Harrow Capital</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"JobPosting","title":"Graduate Trading Analyst","datePosted":"2026-09-01","validThrough":"2026-11-29T23:59:00+00:00","hiringOrganization":{"@type":"Organization","name":"Harrow Capital"},"jobLocation":{"@type":"Place","address":{"@type":"PostalAddress","addressLocality":"London"}},"description":"&lt;p&gt;You will sit with the desk from your first week, build the models our traders price from and be taught how each market works.&lt;/p&gt;&lt;h2&gt;What you’ll do&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Price trades and explain the risk in them&lt;/li&gt;&lt;li&gt;Write the tools the desk uses each morning, in Python&lt;/li&gt;&lt;li&gt;Present what you find to the team every Friday&lt;/li&gt;&lt;/ul&gt;&lt;h2&gt;What we look for&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;A degree in a numerical subject&lt;/li&gt;&lt;li&gt;Clear writing and an interest in markets&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;You can apply for one role at a time.&lt;/p&gt;"}</script>
+<style>.ph-hide{display:none}</style>
+</head>
+<body>
+<nav><a href="/jobs">All jobs</a> <a href="/">Career site</a></nav>
+<main>
+  <h1>Graduate Trading Analyst</h1>
+  <p>Trading · London</p>
+  <div id="closed" class="text-center">
+    <h2 class="font-company-header text-2xl">This position is no longer active</h2>
+    <p>Either the position was filled, or the ad has expired.</p>
+  </div>
+  <a id="apply" class="ph-hide" href="/apply/8360237">Apply for this job</a>
+  <div id="template" class="ph-hide">
+    <h2>We’re sorry… the job you are trying to apply for has been filled.</h2>
+    <p>Maybe you would like to consider the categories below:</p>
+  </div>
+  <p id="maybe" class="ph-hide">Once the vacancy has closed, we are unable to consider further applications. We reserve the right to close the role when it has been filled.</p>
+  <article>
+    <p>You will sit with the desk from your first week, build the models our traders price from and be taught how each market works.</p>
+    <h3>What you’ll do</h3>
+    <ul><li>Price trades and explain the risk in them</li><li>Write the tools the desk uses each morning, in Python</li><li>Present what you find to the team every Friday</li></ul>
+    <h3>What we look for</h3>
+    <ul><li>A degree in a numerical subject</li><li>Clear writing and an interest in markets</li></ul>
+    <p>You can apply for one role at a time.</p>
+  </article>
+  <section>
+    <h3>Connect with us</h3>
+    <form id="connect" onsubmit="return false">
+      <label for="news">Email me about new jobs</label> <input id="news" type="email" name="email">
+      <button>Connect</button>
+    </form>
+  </section>
+  <div id="form"></div>
+</main>
+<script>
+  const as = new URLSearchParams(location.search).get('as');
+  const show = (id, on) => document.getElementById(id).classList.toggle('ph-hide', !on);
+  if (as) document.getElementById('connect').remove(); // a sign-up is a form, if no application's
+  if (as) show('closed', as === 'form');
+  if (as) show('apply', as !== 'form');
+  if (as === 'maybe') show('maybe', true);
+  if (as === 'form')
+    document.getElementById('form').innerHTML =
+      '<form onsubmit="return false"><label>First name <input name="first_name" autocomplete="given-name"></label><label>Last name <input name="last_name" autocomplete="family-name"></label><label>Email <input type="email" name="email"></label><label>CV <input type="file" name="resume"></label><button>Submit application</button></form>';
+</script>
+</body>
+</html>

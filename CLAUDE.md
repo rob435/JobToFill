@@ -86,11 +86,17 @@ detail. Keep the README short: only what everyone needs.
 - **What went in stays in:** `content/keep.js` watches the boxes a fill filled and puts back what the page empties (a
   form redrawn once the CV was read), quietly and twice at most, never against the person. A box already right is never
   written again: `tests/e2e/steady.test.mjs` counts what is opened, focused and rewritten.
+- **Before an application is begun**, every way of starting one (a button, the shortcut, the panel, the studio, _Tonight_) asks
+  `lib/before.js` first: was there one for this job (`lib/again.js` `tracker.earlier()`, never `tie()`, which answers whether a
+  fill belongs to an entry), what the page says of itself (`background.js` `pageSays()`), what the employer's rules are
+  (`lib/advert.js`), what was sent there under any of the person's profiles (`lib/employer.js`). A new way of starting must
+  ask it too; a doubt is a line, never a question.
 - **Around an application**, by modules that take what they need injected, each with its unit test: which CV may go
   in (`lib/desk.js`: never the untailored one while a tailored one is asked for), was it sent (`content/applied.js`,
   `lib/applied.js`, `applied-tabs.js`: said only on proof, an email or a confirmation page), what was sent
   (`lib/record.js`), what is put away and deleted when (`lib/housekeeping.js`, the limits in `docs/development.md`),
-  what is wrong before sending (`lib/lastlook.js`: by rules, silent when unsure), several at once (`lib/night.js`,
+  what is wrong before sending (`lib/lastlook.js`: by rules, silent when unsure), signing in before
+  creating an account (`lib/signin.js`), what can't wait (`lib/due.js`), several at once (`lib/night.js`,
   `night-run.js`: _Tonight_), dates in emails and calendar files (`lib/when.js`, `ics.js`).
 - **AI answers:** `answerRound` (background) → `answers.answer(chat, …)` with `ai.chat` (`lib/ai.js`: Claude
   through Anthropic's API, and OpenAI-compatible: OpenRouter, DeepSeek, custom). Pipelines take `chat` injected, so they run in Node tests.

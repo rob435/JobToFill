@@ -11,6 +11,15 @@ window.SF = (function () {
     box.style.display = 'block';
   }
 
+  /** Is this sign-in's password wrong for the account the address gave (?account=, kept for the tab)? Each try is kept. */
+  const given = new URLSearchParams(location.search).get('account');
+  if (given) sessionStorage.setItem('sfAccount', given);
+  function refuses(password) {
+    sessionStorage.setItem('tries', String(+(sessionStorage.getItem('tries') || 0) + 1));
+    const right = sessionStorage.getItem('sfAccount');
+    return !!right && right !== password;
+  }
+
   /**
    * The reCAPTCHA widget: only a trusted click (a person, or the test driving the browser) solves it. Any script
    * click is counted in sessionStorage.untrustedCaptcha, which the tests check stays unset.
@@ -115,5 +124,5 @@ window.SF = (function () {
     });
   }
 
-  return { error, fakeRecaptcha, tile, otpStep };
+  return { error, refuses, fakeRecaptcha, tile, otpStep };
 })();

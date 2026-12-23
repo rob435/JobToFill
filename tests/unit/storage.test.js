@@ -336,7 +336,16 @@ test('store: every part of the backup file rewrites it when it changes; temporar
   ];
   for (const key of kept) assert.equal(store.backsUp(key), true, key);
   // …and nothing temporary does.
-  for (const key of ['letters', 'quickApply', 'quickStatus', 'discoverCache', 'backupInfo', 'history', 'watch:w'])
+  for (const key of [
+    'letters',
+    'quickApply',
+    'quickStatus',
+    'discoverCache',
+    'backupInfo',
+    'history',
+    'past',
+    'watch:w',
+  ])
     assert.equal(store.backsUp(key), false, key);
 });
 
@@ -382,12 +391,19 @@ test('store: passwords and cards go in the backup as they are, and come back fro
   });
   const backup = JSON.parse(JSON.stringify(await store.exportData()));
   assert.equal(backup.passwords.credentials[0].password, 'Acme-Pass-1');
+  assert.equal(backup.portalAccounts, undefined, 'none known');
   assert.equal(backup.vault, undefined);
   assert.equal((await store.exportData({ passwords: false })).passwords, undefined, 'unless left out');
+
+  // A portal that said it has an account of yours isn't asked for another after a reinstall.
+  await passwords.notePlace('shell.wd3.myworkdayjobs.com', { exists: 1 });
+  Object.assign(backup, JSON.parse(JSON.stringify(await store.exportData())));
+  assert.equal((await store.exportData({ passwords: false })).portalAccounts, undefined);
 
   installChrome();
   await store.importData(backup);
   const data = await passwords.read();
+  assert.equal((await passwords.placeKnown('shell.wd3.myworkdayjobs.com')).exists, 1);
   assert.equal(data.defaultPassword, 'Default-1');
   assert.equal(passwords.findCredential(data, 'acme.myworkdayjobs.com').password, 'Acme-Pass-1');
   assert.equal(passwords.defaultCard(data).number, '4242424242424242');
@@ -556,7 +572,12 @@ test('store: a chosen letter follows its application across pages, not to other 
   assert.equal(await find(7, 'https://other.example/apply'), null, 'another site');
 
   await store.saveLetter({ id: chosen.id, attachedAt: Date.now() - 4 * 86400000 });
-  assert.equal(await find(7, unused.url), null, 'old choices expire');
+  assert.equal(await find(7, unused.url), chosen.id, 'its number: for as long as it is kept');
+  assert.equal(
+    await find(7, 'https://acme.wd3.myworkdayjobs.com/x/flow/review'),
+    null,
+    'without one, old choices expire',
+  );
   await store.removeLetter(chosen.id);
   assert.deepEqual(await store.getLetters(), []);
 });
@@ -802,6 +823,111 @@ test('store: a second application in the same tab leaves the first one’s lette
   await store.clearQuickApply();
 });
 
+/** A quick letter for each of these applications of the log, as Quick apply leaves them. */
+async function written(ids, more = {}) {
+  const app = (id) => ({
+    id,
+    date: 1,
+    updatedAt: 1,
+    stage: 'filled',
+    url: `https://x.example/jobs/${id}`,
+    letterId: `l-${id}`,
+  });
+  await store.updateHistory(() => ids.map((id) => ({ ...app(id), ...more[id] })));
+  for (const id of ids)
+    await store.saveLetter({ id: `l-${id}`, quick: true, text: `letter ${id}`, cv: { name: 'cv.pdf' } });
+}
+// (The worker has the tracker, which knows an application that was sent; a page without it keeps a letter when unsure.)
+require('../../extension/lib/tracker.js');
+const lettersKept = async () => (await store.getLetters()).map((l) => l.id).sort();
+
+test('store: a letter and CV are kept while their application waits to be sent, after a restart too', async () => {
+  await written(['a', 'b', 'c', 'd', 'e'], {
+    b: { stage: 'applied', events: [{ kind: 'sent', at: 5, messageId: 'page:b' }] },
+    c: { old: { at: 5 } },
+    d: { stage: 'withdrawn', manual: { stage: 'withdrawn', at: 5 } },
+    e: { letterId: 'l-gone' },
+  });
+  await store.clearQuickApply(); // the browser starts
+  assert.deepEqual(await lettersKept(), ['l-a'], 'sent, put away, withdrawn or written again: gone');
+  // Removed from the log, it goes with the next look.
+  await store.updateHistory((list) => list.filter((a) => a.id !== 'a'));
+  await store.sweepQuickLetters();
+  assert.deepEqual(await lettersKept(), []);
+});
+
+test('store: a letter written before the log named them stays with its application too: the update takes none', async () => {
+  // What 1.2.0.43 left: an entry with no letterId, and the letter by its job; the results went with the update.
+  const board = 'https://boards.greenhouse.io/acme/jobs';
+  await written(['1111111', '2222222', '3333333'], {
+    1111111: { url: `${board}/1111111`, letterId: undefined },
+    2222222: { url: `${board}/2222222`, letterId: undefined, stage: 'applied', events: [{ kind: 'sent', at: 5 }] },
+    3333333: { url: `${board}/3333333`, letterId: undefined },
+  });
+  for (const id of ['1111111', '2222222', '3333333', '4444444'])
+    await store.saveLetter({ id: `l-${id}`, quick: true, url: `${board}/${id}`, attachedAt: Date.now() });
+  await store.sweepQuickLetters(['l-3333333']);
+  assert.deepEqual(await lettersKept(), ['l-1111111'], 'sent, cleared by the person, or in no log: gone');
+});
+
+test('store: the sixth letter of an evening takes none of the first five’s away', async () => {
+  const ids = ['1', '2', '3', '4', '5', '6', '7'];
+  await written(ids);
+  for (const id of ids) await store.saveQuickApply({ tabId: Number(id), letterId: `l-${id}`, company: `Firm ${id}` });
+  await store.sweepQuickLetters();
+  assert.equal((await store.getQuickResults()).length, 5);
+  assert.deepEqual(
+    await lettersKept(),
+    ids.map((id) => `l-${id}`),
+  );
+});
+
+test('store: “Clear” deletes a letter whatever the log says, and nothing brings it back', async () => {
+  await written(['a', 'b']);
+  await store.saveQuickApply({ id: 'r1', tabId: 1, letterId: 'l-a' });
+  await store.saveQuickApply({ id: 'r2', tabId: 2, letterId: 'l-b' });
+  await store.forgetQuickResults('r1');
+  assert.deepEqual(await lettersKept(), ['l-b']);
+  await store.forgetQuickResults();
+  assert.deepEqual(await lettersKept(), []);
+  // A late word (its PDF laid out again) is no reason to have it back.
+  assert.equal(await store.saveLetter({ id: 'l-a', pdfStale: false }, { existingOnly: true }), null);
+  assert.deepEqual([await lettersKept(), await store.getOldLetters()], [[], []]);
+});
+
+test('store: with no application log, a letter lasts as long as its result, and the log cleared takes them all', async () => {
+  await written(['a']);
+  await store.saveSettings({ logApplications: false });
+  await store.sweepQuickLetters();
+  assert.deepEqual(await lettersKept(), []);
+  await store.saveSettings({ logApplications: true });
+  await written(['a', 'b']);
+  await store.saveLetter({ id: 'mine', text: 'from the letter studio' });
+  await store.clearHistory();
+  assert.deepEqual(await lettersKept(), ['mine']);
+});
+
+test('store: Clear on “Last quick apply”, a page with no field definitions, takes the letter with the result', async (t) => {
+  await written(['a', 'b']);
+  const result = await store.saveQuickApply({ letterId: 'l-a', letter: { text: 'x' } });
+  const { fields } = JTF;
+  t.after(() => (JTF.fields = fields));
+  delete JTF.fields;
+  await store.forgetQuickResults(result.id);
+  assert.deepEqual(await lettersKept(), ['l-b']);
+});
+
+test('store: twenty-five letters at most, whoever wrote them: yours go to the older ones', async () => {
+  await store.saveLetter({ id: 'mine', text: 'from the letter studio' });
+  await written(Array.from({ length: 30 }, (_, i) => `${i}`));
+  await store.sweepQuickLetters();
+  assert.equal((await store.getLetters()).length, 25);
+  assert.deepEqual(
+    (await store.getOldLetters()).map((l) => l.id),
+    ['mine'],
+  );
+});
+
 test('store: a tab’s job is kept for the application, a failed lookup only for minutes, and goes with the tab', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-12T09:00:00Z') });
   const job = { company: 'Acme', title: 'Analyst', location: 'London', description: 'Reconcile trades every day.' };
@@ -882,4 +1008,25 @@ test('store: interview availability and contact preference get their defaults, a
   // The defaults alone are not data worth backing up.
   installChrome();
   assert.equal(await store.hasData(), false);
+});
+
+test('store: what stays of deleted applications goes in the backup with the log, and comes back in place of what is here', async () => {
+  installChrome();
+  const line = (id) => ({ id, url: `https://${id}.example.com/`, company: 'Acme', role: 'Analyst', gone: true });
+  const entry = { id: 'h', url: 'https://acme.example.com/apply', host: 'acme.example.com', date: 1, updatedAt: 1 };
+  await store.getActive();
+  await chrome.storage.local.set({ history: [entry], past: [line('a')] });
+  assert.equal((await store.exportData({ history: false })).past, undefined, 'without the log');
+  const backup = JSON.parse(JSON.stringify(await store.exportData()));
+  assert.deepEqual(backup.past, [line('a')]);
+  await chrome.storage.local.set({ history: [], past: [line('b')] });
+  await store.importData(backup);
+  assert.deepEqual([(await store.getHistory()).length, await store.getPast()], [1, [line('a')]]);
+  // A backup from before: its log is the log, and what was deleted from this one says nothing of it.
+  await store.importData({ ...backup, past: undefined });
+  assert.deepEqual(await store.getPast(), []);
+  await chrome.storage.local.set({ past: [line('b')] });
+  await store.importData({ ...backup, history: undefined, past: undefined });
+  assert.deepEqual(await store.getPast(), [line('b')]);
+  await assert.rejects(store.importData({ ...backup, past: ['x'] }), /invalid past/);
 });

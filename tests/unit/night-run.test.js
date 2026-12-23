@@ -126,7 +126,7 @@ function browser() {
         remove: async (k) => void delete session[k],
       }),
       why: () => 'missing',
-      documentsIn: async () => ({ desk: null, letter: null }),
+      documentsIn: async () => ({ desk: null, letter: b.letter }),
       attach: async () => ({}),
       nowhere: async (tabId) => b.place[tabId] || '',
       signInPage: async () => false,
@@ -289,6 +289,42 @@ test('night-run: one after another goes past what isn’t there to be filled, an
   assert.equal(b.session.nightWalk, undefined);
 });
 
+test('night-run: stopped while the next form is looked for, none is brought to the front', async () => {
+  const b = browser();
+  const w = b.worker();
+  const list = b.open('https://list.example/', { active: true });
+  const [one, two] = [await prepared(b, w, 1), await prepared(b, w, 2)];
+  const { get } = b.tabs;
+  b.tabs.get = (id) => {
+    // Your press, while its tab is asked after.
+    if (id === one.tabId) delete b.session.nightWalk;
+    return get.call(b.tabs, id);
+  };
+  await w.run.handlers['jtf:night-walk']({ on: true }, { tab: { ...list } });
+  await settled();
+  const { nightWalk } = b.session;
+  delete b.session.nightWalk; // (nothing goes on watching, whatever comes of this)
+  assert.deepEqual([b.filled, nightWalk], [[], undefined]);
+  assert.equal(get.call(b.tabs, list.id).active, true);
+  assert.equal(get.call(b.tabs, two.tabId).active, false);
+});
+
+test('night-run: a fill that ends as it is put on the list is said to be over', async () => {
+  const b = browser();
+  const w = b.worker();
+  const url = 'https://acme.example/apply/1';
+  const { id } = b.open(url, { active: true });
+  const run = { kind: 'fill', state: 'running', filled: 3, startedAt: Date.now() - 200 };
+  const over = { ...run, state: 'stopped', code: 'missing', message: '', finishedAt: Date.now() };
+  let looks = 0;
+  Object.defineProperty(b.runs, id, { get: () => (looks++ ? over : run) });
+  const entry = { id: 'a1', url, profileId: 'p', company: 'Acme', role: 'Intern', filled: 3 };
+  await w.run.saw(id, { entry, url });
+  await settled();
+  assert.equal(b.lists.p.length, 1);
+  assert.notEqual(b.lists.p[0].state, 'filling');
+});
+
 test('night-run: the popup, on a tab that went from one application to another: this one is offered, and put on the list', async () => {
   const b = browser();
   const w = b.worker();
@@ -403,4 +439,36 @@ test('night-run: another profile’s list waits for its turn, and a private wind
   const hidden = b.open('https://firm9.example/jobs/9', { incognito: true });
   assert.ok((await w.run.handlers['jtf:night-add']({ tabId: hidden.id })).error);
   assert.deepEqual(b.lists.q || [], []);
+});
+
+test('night-run: a job whose page says it is closed is stopped before its letter and CV are paid for', async () => {
+  for (const about of ['closed', 'list']) {
+    const b = browser();
+    const w = b.worker();
+    b.place = new Proxy({}, { get: () => about }); // whichever tab it opens in
+    await w.run.handlers['jtf:night-add']({ roles: [role(1)] });
+    await settled();
+    const [item] = b.lists.p;
+    assert.deepEqual([item.state, item.code, item.about], ['stopped', 'noform', about]);
+    assert.deepEqual(b.wrote, []);
+  }
+});
+
+test('night-run: a letter and CV there already are used, and one of the two missing is all that is written', async () => {
+  const text = 'Dear Acme…';
+  const cv = { name: 'cv.pdf' };
+  for (const [letter, wrote] of [
+    [{ id: 'l1', text, cv }, 0],
+    [{ id: 'l1', text, cv: null }, 1],
+    [{ id: 'l1', text: '', cv }, 1],
+  ]) {
+    const b = browser();
+    b.letter = letter;
+    const w = b.worker();
+    await w.run.handlers['jtf:night-add']({ roles: [role(1)] });
+    await settled();
+    assert.equal(b.wrote.length, wrote, JSON.stringify(letter));
+    const [item] = b.lists.p;
+    if (!wrote) assert.deepEqual([item.state, item.docs, item.letterId], ['prepared', 'both', 'l1']);
+  }
 });

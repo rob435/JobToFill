@@ -299,9 +299,10 @@
    * (allowed()), also what the kinds of question it lets the AI answer need: the full legal name for a typed
    * signature, the profile's declarations, the date of birth. The adjustments answer goes only when health questions
    * can (allowed, or with answer `guidance`, as withheld() lets them through): never beside a question about something
-   * else.
+   * else. `here`: what the log knows (lib/employer.js toTell()): `appliedBefore`, that an application was sent to this
+   * employer before, never which or when; null, or `workedBefore` null, where the profile's answer may not be so.
    */
-  function applicationFacts(profile, allow, guidance) {
+  function applicationFacts(profile, allow, guidance, here = {}) {
     const may = allowed(allow);
     const guided = !!String(guidance || '').trim();
     const j = profile.job || {};
@@ -332,8 +333,12 @@
       j.clearance && `Security clearance held: ${j.clearance}`,
       j.clearanceEligible && `Could obtain security clearance: ${j.clearanceEligible}`,
       (may.health || guided) && j.adjustments && `Needs adjustments in the recruitment process: ${j.adjustments}`,
-      c.previouslyEmployed && `Has worked for this employer before: ${c.previouslyEmployed}`,
-      c.previouslyApplied && `Has applied to this employer before: ${c.previouslyApplied}`,
+      here.workedBefore !== null &&
+        c.previouslyEmployed &&
+        `Has worked for this employer before: ${c.previouslyEmployed}`,
+      here.appliedBefore !== null &&
+        (here.appliedBefore || c.previouslyApplied) &&
+        `Has applied to this employer before: ${here.appliedBefore ? 'Yes' : c.previouslyApplied}`,
       // Who they are, and where, is theirs to say: only that there are none goes before the legal kind is switched on.
       c.relatives &&
         (may.legal || M().canonicalOf(c.relatives) === 'no') &&
@@ -364,7 +369,7 @@
   function candidateText(input) {
     const { profile, kit, cvText } = input;
     const guidance = input.guidance != null ? input.guidance : kit && kit.answerNotes;
-    const facts = applicationFacts(profile, input.allow, guidance);
+    const facts = applicationFacts(profile, input.allow, guidance, input.here);
     return [L().materials(profile, kit, cvText, allowed(input.allow)), facts && `\nApplication facts:\n${facts}`]
       .filter(Boolean)
       .join('\n');
@@ -1617,7 +1622,7 @@
     const material = general
       ? generalProfileText({ ...inp, allow: may, guidance })
       : L().materials(inp.profile, inp.kit, inp.cvText, may);
-    const facts = general ? '' : applicationFacts(inp.profile, may, guidance);
+    const facts = general ? '' : applicationFacts(inp.profile, may, guidance, inp.here);
     const candidate =
       (general ? material : candidateText({ ...inp, allow: may, guidance })) +
       (guidance.trim() ? `\n\nAnswer guidance:\n${guidance.trim()}` : '');

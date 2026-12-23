@@ -233,11 +233,11 @@
    * The background's part. `sheets` reads the row afresh (lib/sheets.js); `callFrames`, `pickFormKind` and
    * `aiAllowedForKind` say whose form it is, as "Answer with AI" asks; `jobFor` finds the job (looked up when it must be),
    * `knownTabJob` only what the tab already knows; `cvTextFor`, `aiConsent`, `humanApplication`, `readTrail`, `hostOf` as
-   * the background has them.
+   * the background has them, and `aboutHere` as answer-session.js has it.
    */
   function create(deps) {
     const { api, store, sheets, callFrames, pickFormKind, aiAllowedForKind, jobFor, knownTabJob } = deps;
-    const { cvTextFor, aiConsent, humanApplication, readTrail, hostOf } = deps;
+    const { cvTextFor, aiConsent, humanApplication, readTrail, hostOf, aboutHere } = deps;
     const running = new Map(); // tabId -> { id, controller, page }: the row whose answer is being written, and where
     const route = (url) => JTF.application.pageUrl(url) || url;
 
@@ -332,7 +332,11 @@
       if (formKind === 'job') job.company = job.company || found.view.company || '';
       signal.throwIfAborted();
       if (formKind === 'job' && U.applicationDisallowsAi(job.description)) throw no('human');
-      const [cvText, all] = await Promise.all([cvTextFor(m.profile, m.kit), store.answerBank(m.profile.id)]);
+      const [cvText, all, before] = await Promise.all([
+        cvTextFor(m.profile, m.kit),
+        store.answerBank(m.profile.id),
+        formKind === 'job' && aboutHere ? aboutHere(tab, m.profile).catch(() => null) : null,
+      ]);
       // What was written for this very question here is what is being changed, not an earlier answer to go by.
       const asks = normalize(row.question);
       const here = (b) =>
@@ -364,6 +368,7 @@
           ...{ profile, kit, cvText, job, bank, guidance, allow, settings, formKind, anyForm, page },
           today: Date.now(),
           host: hostOf(tab.url),
+          ...(before ? { here: before } : {}),
         },
         [item],
         { signal },

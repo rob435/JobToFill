@@ -95,7 +95,7 @@ function form(boxes, more = {}) {
     },
     busy: () => page.filling,
     step: () => page.st,
-    place: () => '',
+    about: () => ({ jobLocation: '' }),
     value(f, r, profile, context) {
       const d = decide.field(f.desc, r, profile, context, { ctx: { secrets: null } });
       return d.action === 'fill' ? d.value : null;
@@ -642,7 +642,7 @@ test('a step seen again takes its own place, and the oldest give way: fifteen st
 });
 
 /** The background's part, with one tab showing `frames`. */
-function background(frames, { url = 'https://jobs.example.com/apply', facts, worked = false } = {}) {
+function background(frames, { url = 'https://jobs.example.com/apply', facts, worked = false, made } = {}) {
   const held = {};
   const calls = [];
   const tab = { id: 7, url, title: 'Apply' };
@@ -666,6 +666,7 @@ function background(frames, { url = 'https://jobs.example.com/apply', facts, wor
       why: (code) => ({ unknown: 'nothing answers it' })[code],
       cantRead: async () => 'JobToFill can’t run on this page.',
       worked: async () => worked,
+      held: async () => ({ made }),
     }),
   );
   return b;
@@ -689,6 +690,27 @@ test('the frames of a page as one list, the top’s first, with the words for wh
   assert.deepEqual(view.rows.map((r) => [r.frameId, r.question, r.whyWords]), [[0, 'On top', undefined], [4, 'In the frame', 'nothing answers it']]); // prettier-ignore
   assert.equal(view.application, true);
   assert.equal((await b.read(8)).closed, true);
+});
+
+test('the CV and letter written for this job are told from the ones your profile has, by what their boxes show', async () => {
+  const made = { 'file.resume': 'ada_cv_acme.pdf', coverLetter: 'Dear Acme,\n\nI check trades.' };
+  const file = (name, more) => ({ type: 'file.resume', kind: 'file', by: 'rules', files: name ? [name] : [], ...more });
+  const letter = (value) => ({ type: 'coverLetter', kind: 'textarea', state: 'filled', value });
+  const rows = [
+    file('ada_cv_acme.pdf', { state: 'filled' }),
+    file('ada_cv.pdf', { state: 'filled' }),
+    file('', { state: 'empty', fills: true }),
+    file('', { state: 'empty' }),
+    letter('Dear Acme,\n\nI check trades.'),
+    letter('Dear Acme,\n\nI check every trade.'),
+    { type: 'email', state: 'filled', value: 'ada@example.com' },
+  ];
+  const read = async (made) => (await background([page(rows)], { made }).read(7)).rows.map((r) => !!r.made);
+  assert.deepEqual(await read(made), [true, false, true, false, true, false, false]);
+  assert.deepEqual(
+    await read(undefined),
+    rows.map(() => false),
+  );
 });
 
 test('a frame you can see that nothing could be read from is counted, and a captcha’s or a tracker’s isn’t', () => {

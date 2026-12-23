@@ -498,7 +498,10 @@
     const addCardCvc = (raw) => {
       const digits = String(raw || '').trim();
       if (/^\d{3,4}$/.test(digits))
-        add(`(?<![\\p{L}\\p{N}_-])${exact(digits)}(?![\\p{L}\\p{N}_-])`, '[card]', { strict: true });
+        // (Not the trace's own counts, which would leave it no JSON: "optionCount": 249.)
+        add(`(?<![\\p{L}\\p{N}_-]|"(?:ms|index|optionCount)": )${exact(digits)}(?![\\p{L}\\p{N}_-])`, '[card]', {
+          strict: true,
+        });
     };
     for (const c of more.cards || []) {
       if (!c) continue;

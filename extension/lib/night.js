@@ -356,9 +356,10 @@
     },
     signin: () => 'Sign in or create your account',
     noform: (it) =>
-      it.about === 'list'
-        ? 'It opened a list of jobs: open the job itself'
-        : 'Press the site’s own Apply button, then Apply for me',
+      ({
+        list: 'It opened a list of jobs: open the job itself',
+        closed: 'Its page says this job is closed',
+      })[it.about] || 'Press the site’s own Apply button, then Apply for me',
     captcha: () => 'Do the “I’m not a robot” check',
     terms: (it) => (it.about ? `Tick ${it.about}` : 'Tick what the page asks you to agree to'),
     dialog: (it) => (it.about ? `The page is asking ${quoted(it.about)}` : 'The page is asking you something'),
@@ -370,6 +371,7 @@
     error: (it) => it.line || 'Something went wrong there',
     closed: () => 'Its tab was closed',
     noload: () => 'The page didn’t load',
+    asks: (it) => it.about || 'You applied to this before',
     nothing: () => 'JobToFill filled nothing here: open it and look',
     unread: () => 'JobToFill couldn’t read the page again: open it and look',
     gone: () => 'What was filled in isn’t on the page any more',
@@ -435,6 +437,7 @@
     const again = { id: 'again', label: 'Try again' };
     if (item.code === 'held') return [{ id: 'again', label: 'Get it ready' }];
     if (item.code === 'noload') return [again];
+    if (item.code === 'asks' && item.tabId != null) return [open, { ...again, label: 'Get it ready anyway' }];
     if (/^(waiting|opening|writing)$/.test(item.state)) return [];
     if (item.state === 'closed' || item.tabId == null || (item.state === 'prepared' && item.away))
       return [{ id: 'open', label: 'Open again' }];

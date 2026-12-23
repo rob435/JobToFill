@@ -1,0 +1,51 @@
+<!doctype html>
+<!--
+  An email-first sign-in that stays on its page (Eightfold's, Workable's): "Continue" checks the email and opens the
+  password box under it, a moment later, with "Sign In". Moodys-Pass-24 signs in. sessionStorage keeps what was pressed
+  ("continued"), each try ("tries") and who signed in ("signedIn"); then the page offers "Sign Out".
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in - Acme Careers</title>
+    <style>
+      body { font: 16px/1.5 Arial, sans-serif; margin: 24px; }
+      label { display: block; margin: 12px 0 4px; }
+      input { width: 340px; height: 36px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Sign in to apply</h1>
+      <form id="form">
+        <label for="email">Email address</label>
+        <input type="email" id="email" name="email" autocomplete="username" required />
+        <div id="more"></div>
+        <p><button type="submit" id="continue">Continue</button></p>
+      </form>
+      <div id="msg" role="alert"></div>
+    </main>
+    <script>
+      const count = (k) => sessionStorage.setItem(k, String(+(sessionStorage.getItem(k) || 0) + 1));
+      const $ = (id) => document.getElementById(id);
+      $('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!$('password')) {
+          count('continued');
+          setTimeout(() => {
+            $('more').innerHTML =
+              '<label for="password">Password</label><input type="password" id="password" name="password" autocomplete="current-password" />';
+            $('continue').textContent = 'Sign In';
+          }, 700);
+          return;
+        }
+        count('tries');
+        if ($('password').value !== 'Moodys-Pass-24') return void ($('msg').textContent = 'Incorrect email or password.');
+        sessionStorage.setItem('signedIn', $('email').value);
+        setTimeout(() => {
+          document.querySelector('main').innerHTML = '<h1>My applications</h1><p>None yet.</p><a href="#">Sign Out</a>';
+        }, 300);
+      });
+    </script>
+  </body>
+</html>

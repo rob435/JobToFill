@@ -212,6 +212,13 @@ button.letter svg {
   color: var(--danger);
   text-align: left;
 }
+/* A test due tonight: the colour Applications gives it. */
+button.pressing {
+  justify-self: center;
+  padding: 2px 6px;
+  color: var(--warn);
+  font-size: 12.5px;
+}
 button.quick-last {
   justify-self: center;
   margin-top: -6px;

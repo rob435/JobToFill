@@ -6,6 +6,7 @@
  *   applications(list, { now, since, days, asked }) → the log: duplicates merged, applications never sent put with the
  *                                               old attempts after `days` and removed OLD_DAYS later; the links of
  *                                               tests done and calls long over removed (tracker.settleDates)
+ *   tombstone(app)                            → the line that stays of one it deletes, to know the job by, or null
  *   earlier(list, { since, answered }) → those from before it was noted whether one was sent: only you know
  *   shortlist(items, { now, since, applied }) → Find jobs' shortlist: closed roles noted, and removed CLOSED_DAYS later
  *   shelve(list, limit, now)                  → { list, over }: what a full list pushes out, for its shelf
@@ -16,7 +17,8 @@
  * OLD_DAYS, CLOSED_DAYS or SHELF_DAYS; the clocks of what was there before start with `since` (the first run after an
  * update, or a restored backup). An application from before `since` may have been sent with nobody noting it: it is
  * never removed before the Applications page asked which were (`asked`, when it did). Each rule gives back the very list
- * it was given when nothing is due, so a second run writes nothing.
+ * it was given when nothing is due, so a second run writes nothing. An application you pressed Submit on (`pressed`) is
+ * not on these clocks: it stays in the list until you, an email or its page say whether it went.
  */
 (function (root) {
   'use strict';
@@ -49,11 +51,15 @@
     return Math.max(left, (!T.weak(a) && Date.parse(`${a.closes}T00:00`) + 2 * DAY) || 0);
   }
 
+  /** When the person said on its form that one isn't sent (“Did you send it?” → “Carry on”, lib/before.js); 0 for never. */
+  const toldOf = (a) => ((a.passed || []).includes('filled') && a.asked) || 0;
+
   /**
    * When an old attempt is removed for good, or null: it isn't one, "Never" is chosen, it is from before `since` and
    * the person hasn't been asked yet whether it was sent, or it is the copy of a merged one that was sent or noted.
    */
-  function goneFrom(a, { since = 0, days = DEFAULT_TIDY, asked = 0 } = {}) {
+  function goneFrom(a, { since = 0, days = DEFAULT_TIDY, asked: all = 0 } = {}) {
+    const asked = all || (a && toldOf(a));
     if (!days || !a || !a.old || ((a.date || 0) < since && !asked)) return null;
     if (a.old.into && JTF.tracker.real(a)) return null;
     return Math.max(a.old.at || 0, since, (a.date || 0) < since ? asked : 0) + OLD_DAYS * DAY;
@@ -61,14 +67,16 @@
 
   /**
    * The applications from before it was noted whether one was sent, which only the person can say, those put away since
-   * among them. None once it is answered.
+   * among them. None once it is answered; nor one answered on its own form (“Did you send it?” → “Carry on”).
    */
   function earlier(list, { since = 0, answered = 0 } = {}) {
     if (!since || answered) return [];
-    return (list || []).filter((a) => (a.date || 0) < since && !(a.old && a.old.into) && !JTF.tracker.real(a));
+    return (list || []).filter(
+      (a) => (a.date || 0) < since && !(a.old && a.old.into) && !toldOf(a) && !JTF.tracker.real(a),
+    );
   }
 
-  /** The log as it should be now: { list, moved (ids merged into another), old (put away), removed }. */
+  /** The log as it should be now: { list, moved (ids merged into another), old (put away), removed, gone (those) }. */
   function applications(list, { now = Date.now(), since = 0, days = DEFAULT_TIDY, asked = 0 } = {}) {
     const T = JTF.tracker;
     const merged = T.mergeDuplicates(list, now);
@@ -77,7 +85,7 @@
       : merged.list;
     const before = new Set((list || []).filter((a) => a.old).map((a) => a.id));
     const again = merged.list.filter((a) => a.old && !before.has(a.id)).length;
-    const out = { moved: merged.moved, old: again, removed: 0 };
+    const out = { moved: merged.moved, old: again, removed: 0, gone: [] };
     let changed = all !== list;
     const next = [];
     for (const app of all) {
@@ -94,6 +102,7 @@
       const gone = goneFrom(a, { since, days, asked });
       if (gone != null && now >= gone) {
         out.removed++;
+        out.gone.push(a);
         continue;
       }
       const old = oldFrom(a, { since, days });
@@ -104,6 +113,22 @@
     }
     changed = changed || !!(out.old || out.removed);
     return { ...out, list: changed ? next : list };
+  }
+
+  // What stays of an application the log lets go: enough to know the job by when it is opened again, and to say when that
+  // was. Not its notes, its emails' words or its dates.
+  const LINE = ['id', 'url', 'jobUrl', 'company', 'role', 'location', 'ats', 'jobId', 'atsCompany', 'host', 'profileId', 'date', 'updatedAt', 'pressed', 'filled']; // prettier-ignore
+
+  /** That line, or null for what was hardly an application (a box or two) and for the copy of a merged entry. */
+  function tombstone(a) {
+    if (!a || (a.old && a.old.into) || JTF.tracker.weak(a)) return null;
+    const line = Object.fromEntries(LINE.filter((k) => a[k]).map((k) => [k, a[k]]));
+    if (a.title && !(a.company && a.role)) line.title = a.title;
+    // One that was sent (only a log over its limit lets it go) says when, and how it ended.
+    const events = (a.events || []).filter((e) => !e.ignored).map(({ kind, at }) => ({ kind, at }));
+    if (events.length) line.events = events;
+    if (a.manual) line.manual = a.manual;
+    return { ...line, gone: true };
   }
 
   /**
@@ -231,6 +256,7 @@
     goneFrom,
     earlier,
     applications,
+    tombstone,
     trim,
     closed,
     roleGone,

@@ -1531,6 +1531,8 @@
   const DETAILS_OF = {
     'compliance.government': 'compliance.governmentDetails',
     'compliance.relatives': 'compliance.relativesDetails',
+    // (Which role and when, from the log: no box of the profile's.)
+    'compliance.previouslyApplied': 'compliance.previouslyApplied',
   };
   // A question that hangs on the answer before it: "If yes, please explain", "If so, please specify the type of degree…",
   // "If you answered no the above question, are you willing to relocate…", "If other, please specify".
@@ -2151,8 +2153,12 @@
         return;
       for (let j = i - 1; j >= Math.max(0, i - 2); j--) {
         const prev = results[j] && DETAILS_OF[results[j].type];
+        // ("If yes, please specify" after "How did you hear about us?" isn't the one before that's.)
+        if (prev === results[j]?.type && j < i - 1 && !/^if\b/.test(norm(questionText(descs[i - 1])))) continue;
         if (prev) {
           results[i] = { type: prev, part: null, score: 1, source: 'follow-up', sectionScope: scopes[i] };
+          if (prev === results[j].type)
+            Object.assign(results[i], { part: 'details', about: norm(questionText(descs[j])) });
           // Not asked after a "No": nothing for the popup to say your profile lacks.
           if (LIST_KINDS.includes(descs[j].kind)) results[i].follows = j;
           return;
@@ -4525,7 +4531,8 @@
     // the option itself for a parent's degree).
     if (v.avoid) {
       const avoid = typeof v.avoid === 'function' ? v.avoid : (o) => v.avoid.test(o.n);
-      for (let k = opts.length - 1; k >= 0; k--) if (avoid(opts[k])) opts.splice(k, 1);
+      const all = opts.slice();
+      for (let k = opts.length - 1; k >= 0; k--) if (avoid(opts[k], all)) opts.splice(k, 1);
       if (!opts.length) return -1;
     }
 

@@ -136,6 +136,9 @@ export function verdict(view, g, check = null) {
 
 /** Who put in what a row holds, or will. */
 export const WHO = { rules: 'your profile', ai: 'AI', you: 'you', page: 'the page' };
+const MADE = { 'file.resume': 'your CV, tailored for this job', default: 'written for this job' };
+/** The same of a row: a tailored CV isn't your profile's. `by`: who, where the row itself doesn't say. */
+export const whose = (row, by = row.by) => (row.made && by !== 'you' ? MADE[row.type] || MADE.default : WHO[by] || '');
 
 /** What a row holds, as it may be shown: a private answer and a password only as answered. */
 export function shown(row) {
@@ -147,7 +150,8 @@ export function shown(row) {
 /** What Fill this page will put in an empty row. */
 export function coming(row) {
   if (!row.fills) return 'The AI answers it from your CV and the job';
-  if (row.kind === 'file') return 'Your saved file';
+  if (row.kind === 'file')
+    return !row.made ? 'Your saved file' : row.type === 'file.resume' ? 'Your tailored CV' : 'Your cover letter';
   return row.expected || 'Your answer, not shown here';
 }
 

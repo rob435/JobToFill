@@ -39,7 +39,7 @@
  * links to: the one its search, its address or Trackr's programme names is followed).
  *
  * A posting is { url, title, company, location, jobIds, description, source, ats, datePosted, closes (the day its form
- * closes, where its page says one), employmentType, confidence }; description is plain text with blank-line paragraphs and "• " bullets.
+ * closes, where its page says one), closed (true where its board's data says so), employmentType, confidence }; description is plain text with blank-line paragraphs and "• " bullets.
  */
 (function (root) {
   'use strict';
@@ -1270,9 +1270,10 @@
    * gone by (the form is open in front of you) or over 400 days off, one before it was posted, or one of the defaults
    * above. A midnight is the day as written; the small hours ("2027-01-01T04:59:59Z", New York's 31 December) are the
    * end of the day before. The day it was posted is the day written, wherever you are: "2026-11-20T09:00:00Z" is still
-   * the 20th at four in the morning in New York.
+   * the 20th at four in the morning in New York. `past`: the day only when it has gone by (pastClose()); `sure`: a day the
+   * employer set, whatever number of days after the posting it is.
    */
-  function closingDay(value, posted = '', now = Date.now()) {
+  function closingDay(value, posted = '', now = Date.now(), { past = false, sure = false } = {}) {
     const dayIn = (v, written) => {
       const m = String(v || '')
         .trim()
@@ -1287,16 +1288,16 @@
     const day = dayIn(value);
     if (!day) return '';
     const from = (t, d = day) => Math.round((d - new Date(t).setHours(12, 0, 0, 0)) / 86400000);
-    if (from(now) < 0 || from(now) > 400) return '';
+    if (past ? from(now) >= 0 : from(now) < 0 || from(now) > 400) return '';
     const since = dayIn(posted, true);
     const guess = (d) => DEFAULT_CLOSES.includes(from(since, d));
-    if (since && (from(since) <= 0 || guess(day) || guess(dayIn(value, true)))) return '';
+    if (!sure && since && (from(since) <= 0 || guess(day) || guess(dayIn(value, true)))) return '';
     const two = (n) => String(n).padStart(2, '0');
     return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
   }
 
   function makePosting(fields) {
-    const closes = closingDay(fields.closes, fields.datePosted);
+    const closes = closingDay(fields.closes, fields.datePosted, Date.now(), { sure: !!fields.closesSure });
     const p = {
       url: fields.url || '',
       title: field(fields.title, 200),
@@ -1310,6 +1311,7 @@
       employmentType: fields.employmentType ? clean(fields.employmentType, 80) : null,
       confidence: fields.confidence || 0.5,
       ...(closes ? { closes } : {}),
+      ...(fields.closed ? { closed: true } : {}),
     };
     if (p.url) for (const id of urlJobIds(p.url)) if (!p.jobIds.includes(id)) p.jobIds.push(id);
     p.location = placeWithoutCompany(p.location, p.company);
@@ -2813,7 +2815,271 @@
     return fromDocument(parseDocument(html), url);
   }
 
+  /* ------------------------------------------------------ is it closed? */
+
+  const Q = "[’']";
+  const A_JOB =
+    '(?:job|position|role|vacancy|post|posting|advert|opportunity|program(?:me)?|internship|placement|scheme|opening|requisition)';
+  // What may follow without it being about something else: not "closed to recruitment agencies", "no longer available on a
+  // part-time basis", "closed for 2026 entry".
+  const AND_THAT = `(?=[\\s"”’')]*$|[!.,;:]| [-–—] | (?:or|and|but|so|as|because|please)\\b| (?:for|to) (?:new |further |any )*(?:applications?|applicants)\\b|(?: any ?more| any longer| at (?:this|the) (?:time|moment))?[!. ]*$)`;
+  const SHUT = [
+    `(?:is|are) (?:now |currently |already |sadly |unfortunately )*(?:no longer (?:accepting (?:new |any |further )*applications|taking applications|available|active|open|live|online|advertised|posted)|closed|expired|filled|unavailable)`,
+    `(?:is(?:n${Q}t| not)|${Q}s not) (?:currently )?accepting (?:new |any |further )*applications`,
+    `(?:has|have) (?:now |already |either |since |sadly |unfortunately |recently )*(?:been )?(?:closed|expired|filled|removed|deleted|withdrawn)`,
+    `closed(?= on [^.!?]{0,20}\\d)`, // (the day, below)
+    `no longer exists?`,
+    `does(?:n${Q}t| not) exist`,
+    `(?:could(?:n${Q}t| not)|can(?:not|${Q}t)) be found`,
+  ].join('|');
+  // "This position is no longer active" (Teamtailor), "Sorry, this position has been filled." (SuccessFactors), "That job is
+  // no longer open for applications.", "The job you are trying to apply for has been filled.", "Applications for this role
+  // are closed." (EY), "couldn't find the vacancy you are looking for", "We are no longer accepting applications for this role".
+  const SHUT_HERE = [
+    `\\b(?:this|that|the) (?:requested |above |specified )?(?:job )?${A_JOB}(?: posting| advert| you(?:${Q}re| are| were|${Q}ve| have)? [^.!?]{3,40}?)?,? (?:${SHUT})(?: on [^.!?]{0,20}\\d[^.!?]{0,20})?${AND_THAT}`,
+    `\\bapplications? (?:for|to) (?:this|the) (?:job )?${A_JOB} (?:is|are|has|have) (?:now |currently |already )*(?:been )?closed${AND_THAT}`,
+    `\\b(?:could(?:n${Q}t| not)|can(?:not|${Q}t)) find (?:this|that|the) (?:job )?${A_JOB}\\b`,
+    `\\b(?:no longer|not (?:currently )?) ?accepting (?:new |any |further )*applications for (?:this|the) (?:job )?${A_JOB}${AND_THAT}`,
+  ].map((s) => new RegExp(s, 'i'));
+  const SHUT_INTL = [
+    /\b(?:diese|die) (?:stelle|position|stellenanzeige|stellenausschreibung|ausschreibung|anzeige) (?:ist|wurde) [^.!?]{0,30}(?:nicht mehr (?:verfügbar|aktiv|online|offen|ausgeschrieben)|bereits besetzt|geschlossen|abgelaufen|deaktiviert)[!. ]*$/iu,
+    /(?:^|\s)(?:cette (?:offre|annonce)|ce poste|l[’']offre)(?: d[’']emploi| de stage)? (?:n[’']est (?:malheureusement )?plus (?:disponible|active|en ligne|d[’']actualité)|est (?:expirée|clôturée|pourvue?)|a (?:expiré|été pourvue?))[!. ]*$/iu,
+    /\b(?:esta|la) (?:oferta|vacante)(?: de empleo)? (?:ya no está (?:disponible|activa)|ha (?:caducado|expirado)|está cerrada)[!. ]*$/iu,
+    /(?:^|\s)(?:questa (?:offerta|posizione)|questo annuncio|l[’'](?:offerta|annuncio))(?: di lavoro)? (?:non è più (?:disponibile|attiv[ao])|è (?:scadut[ao]|chius[ao]))[!. ]*$/iu,
+    /\bdeze (?:vacature|functie) is (?:helaas )?(?:niet meer (?:beschikbaar|actief|open)|gesloten|verlopen|vervuld)[!. ]*$/iu,
+  ];
+  // By a name: "Applications for 2027 GIC Internship Programme are now closed." Whose, the page's headings settle.
+  const SHUT_NAMED = new RegExp(
+    `^\\W*applications? (?:for|to) (?:the |our )?(.{4,90}?) (?:is|are|has|have) (?:now |currently |already )*(?:been )?closed[!. ]*$`,
+    'i',
+  );
+  // Whole texts that name no job: a badge, "Applications are now closed.", "No longer accepting applications" (LinkedIn).
+  const SHUT_BARE = new RegExp(
+    `^\\W*(?:sorry[,. ]*)?(?:(?:job|vacancy|position|role|posting|advert) (?:is )?(?:now )?(?:closed|expired|filled|unavailable|no longer available)|applications? (?:(?:is|are|have|has) )?(?:now |currently )*(?:been )?closed|(?:we${Q}?(?: a)?re )?(?:now )?no longer accepting applications|closed for applications)\\W*$`,
+    'i',
+  );
+  const SHUT_WORDS =
+    /clos|expired|filled|no longer|n[’']t (?:be )?(?:find|found|accept|exist)|not (?:be )?(?:find|found|currently|accepting|exist)|unavailable|removed|deleted|withdrawn|nicht mehr|besetzt|geschlossen|abgelaufen|deaktiviert|plus |expiré|clôturé|pourvu|ya no|caducado|cerrada|non è più|scadut|chius|niet meer|gesloten|verlopen|vervuld/i;
+  // "Once a vacancy has closed, we are unable to consider…" (Lidl), "reserve the right to close the vacancy when…".
+  const NOT_YET =
+    /\b(?:once|when|whenever|if|after|until|unless|before|should|may|might|could be|reserve|will|would)\b/i;
+  // A job's page that isn't there: Workday's "The page you are looking for doesn’t exist.", Lever's "Not found – 404 error".
+  const NO_PAGE = new RegExp(
+    `^\\W*(?:(?:error )?404\\b|(?:page|job|not) (?:was )?not found\\b|not found\\b|(?:sorry,? )?(?:the|this) (?:requested )?page (?:you(?:${Q}re| are| were|${Q}ve)? [^.!?]{3,40}?)?(?:does(?:n${Q}t| not) exist|no longer exists|(?:could(?:n${Q}t| not)|can(?:not|${Q}t)) be found))`,
+    'i',
+  );
+  // The boards' own redirects from a job that has gone to their list of the ones they have.
+  const SENT_ON = {
+    greenhouse: /[?&]error=true\b/i,
+    workable: /[?&]not_found=true\b/i,
+    icims: /[?&]notfound=(?:1|true)\b/i,
+  };
+
+  // A job's number after what it is one of: "/vacancies/2907/lending-apprenticeship-2027.html", "/jobs/4521-analyst".
+  const NUMBERED =
+    /\/(?:jobs?|vacanc(?:y|ies)|positions?|roles?|openings?|opportunit(?:y|ies)|postings?)\/(?!20\d\d\b)\d{3,}\b/i;
+
+  /** Is an address one job's? (A list's, or a page of an employer's own about its schemes, is not.) */
+  const isJobs = (url) => {
+    const u = parseUrl(url);
+    if (ats(url).jobId || looksLikeJobPage(url)) return true;
+    return !!u && !LIST_PAGE.test(u.pathname + u.search) && (NUMBERED.test(u.pathname) || !!urlJobIds(url)[0]);
+  };
+
+  /** Does a page show an application form: a file to add, or your name or phone among a few boxes? Not a search's. */
+  function showsForm(doc) {
+    const asks = qa(doc, ASKS).filter((el) => !el.closest('nav, header, footer, [role="search"]'));
+    const drop = asks.filter((el) => el.getAttribute('type') === 'file');
+    if (drop.some((el) => U.shown(el) || (el.parentElement && U.shown(el.parentElement)))) return true;
+    const boxes = asks.filter((el) => U.shown(el));
+    const named = (el) =>
+      ['name', 'id', 'aria-label', 'placeholder', 'autocomplete', 'data-automation-id'].some((k) =>
+        /(first|last|full|given|family|legal)[-_ ]?name|surname|phone|\btel\b|vorname|nachname|prénom/i.test(
+          el.getAttribute(k) || '',
+        ),
+      );
+    return boxes.length >= 3 && boxes.some(named);
+  }
+
+  /** Is a statement one item of a list, a row of a table of data, an answer in an FAQ, or the site's own menu's? */
+  function aside(el) {
+    if (el.closest('nav, footer, details, dl, select, textarea, blockquote, [role="navigation"], [role="contentinfo"]'))
+      return true;
+    const list = el.closest('ul, ol, [role="list"]');
+    const table = el.closest('table');
+    return (
+      (!!list && list.children.length > 1) ||
+      (!!table && (!!table.querySelector('th') || table.querySelectorAll('tr').length > 6))
+    );
+  }
+
+  /**
+   * Does the page say that its own job is closed: { quote, how } or null. `how`: 'words' ("This position is no longer
+   * active", wherever on the page it is shown), 'address' (the board sent you on to its list: Greenhouse's "?error=true";
+   * `quote` '' where it says nothing) or 'page' (a job's address with no page: "The page you are looking for doesn’t
+   * exist"). Read off a page as it is shown, never one fetched. In doubt null: never by what is out of sight (Phenom's
+   * and UBS's hidden "has been filled", in the page of every open job), what may be ("Once a vacancy has closed…"), what
+   * is another's ("Applications for our 2026 open days are now closed"), nor over an application form. A closing date
+   * gone by is no proof: pastClose() has that.
+   */
+  function closedHere(doc, url) {
+    if (!doc || !doc.body) return null;
+    const pageUrl = url || (doc.location && doc.location.href) || '';
+    if (showsForm(doc)) return null;
+    const title = clean(String(doc.title || '').replace(/<!--[\s\S]*?-->/g, ''), 300);
+    const found = U.sentencesWith(doc, SHUT_WORDS).filter(
+      ({ text, el }) => text.length < 300 && !/\?\W*$/.test(text) && !aside(el),
+    );
+    const jobs = isJobs(pageUrl);
+    const said = (text) => {
+      const at = SHUT_HERE.concat(SHUT_INTL).map((re) => re.exec(text));
+      const m = at.find(Boolean);
+      if (!m || NOT_YET.test(text.slice(0, m.index)) || NOT_YET.test(m[0])) return '';
+      if (U.daysIn(text).some((t) => t > Date.now())) return ''; // ("The role is closed on 9 January 2099.")
+      // From its own first word, where a line beside it runs into it: "Job Level Intern Program This program is…".
+      return clean(m.index && /^\p{Lu}/u.test(m[0]) ? text.slice(m.index) : text, 200);
+    };
+    const hits = found.map(({ text }) => said(text)).filter(Boolean);
+    const sentOn = SENT_ON[ats(pageUrl).name];
+    if (sentOn && sentOn.test(pageUrl)) return { quote: hits[0] || '', how: 'address' };
+    // (The same of each of several jobs is a list of them.)
+    if (hits.length && (jobs || (hits.length < 3 && !(listsJobs(doc, pageUrl) && !/\byou\b/i.test(hits[0])))))
+      return { quote: hits[0], how: 'words' };
+    const ways = () => U.applyWays(doc, pageUrl).length > 0;
+    const heads = qa(doc, 'h1')
+      .filter((h) => U.shown(h))
+      .map((h) => clean(h.textContent, 200));
+    const named = found.find(({ text }) => SHUT_NAMED.test(text));
+    if (named && isNamed(SHUT_NAMED.exec(named.text)[1], heads.concat(title), heads[0], ways))
+      return { quote: clean(named.text, 200), how: 'words' };
+    if (!jobs) return null;
+    const bare = found.find(({ text }) => SHUT_BARE.test(text)) || (SHUT_BARE.test(title) && { text: title });
+    if (bare && !ways()) return { quote: clean(bare.text, 200), how: 'words' };
+    if (NO_PAGE.test(title)) return { quote: clean(title, 200), how: 'page' };
+    const gone = qa(doc, 'h1, h2, [role="alert"], [data-automation-id="errorMessage"]')
+      .filter((el) => U.shown(el))
+      .map((el) => clean(el.textContent, 200))
+      .find((t) => NO_PAGE.test(t));
+    return gone ? { quote: gone, how: 'page' } : null;
+  }
+
+  /** What the person is told of a job closedHere() found closed, in the page's own words. */
+  function closedText({ quote, how } = {}) {
+    const said = `“${String(quote || '').replace(/[\s.]+$/, '')}”`;
+    if (how === 'page') return `This job’s page isn’t there any more: it says ${said}.`;
+    if (!quote) return 'This job is closed: its job board sent you on to the jobs it has now.';
+    return `This job is closed: the page says ${said}.`;
+  }
+
+  // Reading the words of a page this big would hold it up for seconds: Leathes Prior's has 60,000 elements, all its news.
+  const HUGE = 20000;
+
+  /**
+   * What a page says of its own job, all at once (background.js pageSays): { before, closed, past, text, posting (is `text`
+   * the posting's own?), form (an application form is on it), boards (a job board's page is in a frame of it) }. `applied`
+   * is lib/applied.js. A page of more than HUGE elements gives no `text`.
+   */
+  function says(doc, url, applied) {
+    const safe = (read, other) => {
+      try {
+        return read();
+      } catch (err) {
+        return other; // (a page can be anything: what it says of one thing never costs what it says of another)
+      }
+    };
+    const list = () => !isJobs(url) && listsJobs(doc, url);
+    const before = safe(() => applied.before(doc), null);
+    const closed = safe(() => closedHere(doc, url), null);
+    const words = safe(() => {
+      if (doc.getElementsByTagName('*').length > HUGE) return {};
+      const read = withoutForm(doc);
+      const posting = fromDocument(doc, url, read);
+      const own = posting && isRealDescription(posting.description) ? posting.description : '';
+      return { text: (own || pageWords(doc, read)).slice(0, 20000), posting: !!own };
+    }, {});
+    return {
+      before: before && safe(list, true) ? null : before,
+      closed,
+      past: safe(() => pastClose(doc, url), ''),
+      text: words.text || '',
+      posting: !!words.posting,
+      form: safe(() => showsForm(doc), false),
+      boards: safe(() => qa(doc, 'iframe[src]').some((f) => !!ats(new URL(f.src, url).href).name), false),
+    };
+  }
+
+  /**
+   * Is what a sentence names ("2027 GIC Internship Programme") the page's own programme? All its words are in the page's
+   * headings and no other year is; and it is the whole of the first heading, or the page has no way to apply (`ways`).
+   */
+  function isNamed(name, titles, head, ways) {
+    const parts = (s) =>
+      norm(s)
+        .split(' ')
+        .filter((w) => w && !/^(the|our|a|an|of|for|and|programmes?|programs?)$/.test(w));
+    const years = (s) => String(s).match(/\b20\d\d\b/g) || [];
+    const mine = parts(name).filter((w) => !/^20\d\d$/.test(w));
+    const on = new Set(titles.flatMap(parts));
+    if (!mine.length || !mine.every((w) => on.has(w))) return false;
+    const theirs = titles.flatMap(years);
+    if (years(name).length && theirs.length && !years(name).some((y) => theirs.includes(y))) return false;
+    return parts(head || '').every((w) => mine.includes(w) || years(name).includes(w)) || !ways();
+  }
+
+  // "Applications close on 29 November 2026", "The closing date is 30th October 2026", "Deadline: 1 December 2026".
+  const CLOSES_ON =
+    /^\W*(?:(?:the |our )?(?:application )?(?:closing date|deadline)(?: for (?:all )?applications?)?(?: (?:for|to) (?:this|the) \w+)?(?: is|:)?|(?:applications?|(?:this|the) (?:job|role|position|vacancy|programme|program|scheme)) (?:for (?:this|the) \w+ )?(?:will )?(?:close[sd]?|closing|must be (?:received|submitted) by|are due)(?: on| by|:)?|(?:please )?apply (?:by|before)|closes(?: on|:)?)(?: at)? (.*)$/i;
+
+  /**
+   * The last of the closing days a page gives, as "2026-11-29", when it is gone by, else ''. A doubt to tell the person of,
+   * never that the job is closed: employers extend a deadline and leave the date. From the posting's own data (never the
+   * site's guess: DEFAULT_CLOSES) and the page's words, with the year written.
+   */
+  function pastClose(doc, url, now = Date.now()) {
+    const iso = (t) => {
+      const d = new Date(t);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    };
+    const typed = [];
+    for (const s of qa(doc, 'script[type^="application/ld+json"]')) {
+      const json = parseJsonLoose(s.textContent);
+      if (json) collectTyped(json, 'JobPosting', typed);
+    }
+    const valid = typed.length === 1 ? [[asText(typed[0].validThrough), asText(typed[0].datePosted)]] : [];
+    const days = [];
+    for (const [value, posted] of valid) {
+      if (closingDay(value, posted, now)) return '';
+      days.push(closingDay(value, posted, now, { past: true }));
+    }
+    const lang = (doc.documentElement && doc.documentElement.getAttribute('lang')) || '';
+    for (const { text, el, block } of U.sentencesWith(doc, /clos(?:es|ed?|ing)\b|deadline|appl(?:y|ications?)\b/i)) {
+      if (el.closest('nav, footer, li, th, [role="navigation"]') && !/^\W*[\w ]{4,30}:/.test(text)) continue;
+      // (Its day may be in the box beside it: <dt>Closing date</dt><dd>29 November 2026</dd>.)
+      const beside = /^\W*[\w ]{4,30}\W*$/.test(text) && block.nextElementSibling;
+      const m = CLOSES_ON.exec(beside ? `${text} ${clean(beside.textContent, 60)}` : `${text} `);
+      if (m && /\b20\d\d\b/.test(m[1])) days.push(...U.daysIn(m[1].slice(0, 60), { lang }).map(iso));
+    }
+    const last = days.filter(Boolean).sort().pop() || '';
+    return last && last < iso(now) ? last : '';
+  }
+
   /* -------------------------------------------------------------- fromApi */
+
+  /** The day before one written "2026-12-31", or ''. */
+  function dayBefore(value) {
+    const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(value || ''));
+    return m ? new Date(Date.UTC(+m[1], m[2] - 1, m[3] - 1)).toISOString().slice(0, 10) : '';
+  }
+
+  /**
+   * Does a job board's data say the job is closed? Workday's: one that can't be applied for, or one it still has and no
+   * longer shows: HTTP 403 with "S22" ("permission denied"); a 404 ("S21") is an address that was never a job's.
+   */
+  function closedInApi(kind, json, status) {
+    if (kind !== 'workday' || !json || typeof json !== 'object') return false;
+    if (status === 403) return json.errorCode === 'S22';
+    return !!json.jobPostingInfo && json.jobPostingInfo.canApply === false;
+  }
 
   function fromApi(kind, json, url) {
     if (!json || typeof json !== 'object') return null;
@@ -2885,6 +3151,10 @@
             description: htmlToText(info.jobDescription || ''),
             employmentType: info.timeType,
             datePosted: info.startDate || info.postedOn,
+            // (Its endDate is the first day it is gone: the posting says "7 days left" on the 24th for the 31st's.)
+            closes: dayBefore(info.endDate),
+            closesSure: true,
+            closed: info.canApply === false,
           };
         break;
       }
@@ -3228,7 +3498,9 @@
     // Closed jobs: boards redirect to an error page ("?error=true", "notFound=1") or say so.
     context.gone =
       saysGone(doc, !!(posting && /json-ld|microdata/.test(posting.source))) ||
-      /[?&](notfound|error)=(1|true)\b/i.test(pageUrl);
+      /[?&](not_?found|error)=(1|true)\b/i.test(pageUrl) ||
+      // (Of a page as it is shown only: one fetched can't say what is out of sight.)
+      (typeof doc.body.checkVisibility === 'function' && !!closedHere(doc, pageUrl));
 
     // A video player, captcha or tracking frame inside the application page says nothing about the job.
     let framed;
@@ -4146,6 +4418,10 @@
       ' ',
     ),
   );
+
+  /** A job title's words as two titles are compared by them; `own`: only those that say which job, not what kind. */
+  const titleWords = (title, ctx, { own = false } = {}) =>
+    keyTokens(title, ctx).filter((t) => !own || !ROLE_WORDS.has(t));
 
   /** 0..1 how alike two job titles are once years, seasons, synonyms, company and place names are set aside. */
   function titleSimilarity(a, b, ctx) {
@@ -5144,6 +5420,7 @@
       return have.some((r) => completeness(r.posting.description) === 'full') || (have.length > 0 && more-- <= 0);
     };
     const closed = [];
+    let notShown = false; // (its board's own data says it is closed)
     const controllers = new Set();
 
     async function load(c) {
@@ -5167,7 +5444,13 @@
           }),
         ]);
         if (!res) return outcome('no response');
-        if (res.ok === false) return outcome(`HTTP ${res.status || 'error'}`);
+        if (res.ok === false) {
+          const refused = req && res.status === 403 && typeof res.text === 'function' ? await res.text() : '';
+          if (!closedInApi(req && req.kind, parseJsonLoose(refused), res.status))
+            return outcome(`HTTP ${res.status || 'error'}`);
+          notShown = true;
+          return outcome('closed: the job board no longer shows this job');
+        }
         const type = (res.headers && typeof res.headers.get === 'function' && res.headers.get('content-type')) || '';
         let body = typeof res.text === 'function' ? await res.text() : null;
         let json = null;
@@ -5391,7 +5674,7 @@
         verdict: best ? 'different' : null,
         reasons: [
           ...(best ? best.cmp.reasons : ['no job description found']),
-          ...(ctx.gone ? ['the job board says this job is closed or no longer available'] : []),
+          ...(ctx.gone || notShown ? ['the job board says this job is closed or no longer available'] : []),
           ...(closed.length
             ? ['the job’s page now redirects to a general careers page: the job is probably closed']
             : []),
@@ -5431,6 +5714,11 @@
     apiRequests,
     fromApi,
     applicationContext,
+    closedHere,
+    closedText,
+    says,
+    pastClose,
+    closedInApi,
     listsJobs,
     applyLink,
     ownPosting,
@@ -5462,6 +5750,7 @@
     urlJobIds,
     textJobIds,
     titleSimilarity,
+    titleWords,
     companyMatch,
     trackrHint,
     trackrRequests,

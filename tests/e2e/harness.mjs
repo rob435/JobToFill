@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../fixtures/serve.mjs';
-import { RemoteDebugger } from './firefox-rdp.mjs';
+import { RemoteDebugger, within } from './firefox-rdp.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const EXTENSION = path.join(root, 'extension');
@@ -193,10 +193,24 @@ async function firefoxDriver() {
       'network.stricttransportsecurity.preloadlist': false,
     },
   });
-  await browser.installExtension(EXTENSION);
-  const rdp = await RemoteDebugger.connect(debuggerPort);
-  const consoleFor = await rdp.watchExtension(manifest.browser_specific_settings.gecko.id);
-  const background = await consoleFor('_generated_background_page');
+  let rdp = null;
+  /** Firefox is gone after this, whatever it says: one left open keeps the test's own process from ending. */
+  const close = async () => {
+    if (rdp) rdp.close();
+    const own = browser.process();
+    await within(20000, 'close', browser.close()).catch(() => own && own.kill('SIGKILL'));
+  };
+  let consoleFor;
+  let background;
+  try {
+    await browser.installExtension(EXTENSION);
+    rdp = await RemoteDebugger.connect(debuggerPort);
+    consoleFor = await rdp.watchExtension(manifest.browser_specific_settings.gecko.id);
+    background = await consoleFor('_generated_background_page');
+  } catch (err) {
+    await close();
+    throw err;
+  }
   const bg = (fn, arg) => rdp.call(background, fn, arg);
   return {
     browser,
@@ -217,14 +231,19 @@ async function firefoxDriver() {
         close: () => bg((id) => globalThis.JTF.api.tabs.remove(id), tab),
       };
     },
-    async close() {
-      rdp.close();
-      await browser.close();
-    },
+    close,
   };
 }
 
 /* ---------------------------------------------------------------- harness */
+
+let open = 0; // browsers in use
+let leaving = null;
+/** The last browser was closed a while ago and the process still runs: it says what keeps it, and ends. */
+function leave() {
+  console.error(`Still here with no browser open, for ${process.getActiveResourcesInfo().join(', ')}`);
+  process.exit();
+}
 
 /** The service worker is announced before its scripts have run: wait until background.js has (its last line). */
 async function backgroundReady(driver) {
@@ -242,6 +261,7 @@ async function backgroundReady(driver) {
  * (scripts/hidden-tabs.mjs).
  */
 export async function launch(options) {
+  clearTimeout(leaving);
   const server = await serve(0);
   const port = server.address().port;
   let driver = null;
@@ -259,6 +279,16 @@ export async function launch(options) {
         await sleep(50);
       }
     }
+    // (Firefox opens it too, and Puppeteer doesn't list an extension's pages: the background is asked.)
+    if (isFirefox) {
+      const opened = async () => {
+        const { tabs, runtime } = globalThis.JTF.api;
+        const settings = runtime.getURL('options/options.html');
+        return (await tabs.query({})).some((t) => (t.url || '').split('#')[0] === settings);
+      };
+      for (const deadline = Date.now() + 15000; !(await driver.bg(opened)); await sleep(50))
+        if (Date.now() > deadline) throw new Error('Settings did not open on first install');
+    }
     await driver.bg(() => globalThis.JTF.store.loadAll());
     // Tests that want the automatic backup file, or acknowledgement boxes ticked, switch them on themselves.
     await driver.bg(() => globalThis.JTF.store.saveSettings({ autoBackup: false, consents: false }));
@@ -268,6 +298,7 @@ export async function launch(options) {
     throw err;
   }
 
+  open += 1;
   const h = {
     ...driver,
     port,
@@ -330,6 +361,8 @@ export async function launch(options) {
     async close() {
       await driver.close();
       server.close();
+      open -= 1;
+      if (!open) leaving = setTimeout(leave, 30000).unref();
     },
   };
   return h;
@@ -382,3 +415,53 @@ export async function until(call, fn, arg, timeout = 10000) {
     await sleep(100);
   }
 }
+
+/* ------------------------------------------------- what a page's toasts say */
+
+/** Keep what a page's toasts say, on its <html>, and their (closed) shadow root for a button to be pressed. */
+export async function listen(h, page) {
+  await h.bg(
+    async (id) => {
+      await globalThis.JTFBackground.ensureInjected(id);
+      await globalThis.JTF.api.scripting.executeScript({
+        target: { tabId: id, frameIds: [0] },
+        func: () => {
+          const attach = Element.prototype.attachShadow;
+          Element.prototype.attachShadow = function (init) {
+            return (globalThis.__toastRoot = attach.call(this, init));
+          };
+          const show = globalThis.__jtf.toast;
+          globalThis.__jtf.toast = (message, opts) => {
+            const root = document.documentElement;
+            const said = JSON.parse(root.dataset.toasts || '[]');
+            const actions = ((opts && opts.actions) || []).map((a) => a.label);
+            root.dataset.toasts = JSON.stringify([...said, { message, actions }]);
+            return show(message, opts);
+          };
+        },
+      });
+    },
+    await h.tabId(page),
+  );
+}
+
+/** What a page that is listened to has said: [{ message, actions: ['Undo', …] }]. */
+export const toasts = (page) => page.$eval('html', (el) => JSON.parse(el.dataset.toasts || '[]'));
+
+/** Press a button of the toast a page that is listened to shows. */
+export const pressToast = async (h, page, label) =>
+  h.bg(
+    async ([id, words]) => {
+      const [r] = await globalThis.JTF.api.scripting.executeScript({
+        target: { tabId: id, frameIds: [0] },
+        func: (what) => {
+          const button = [...globalThis.__toastRoot.querySelectorAll('button')].find((b) => b.textContent === what);
+          if (button) button.click();
+          return !!button;
+        },
+        args: [words],
+      });
+      return r.result;
+    },
+    [await h.tabId(page), label],
+  );
