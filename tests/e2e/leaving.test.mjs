@@ -64,6 +64,16 @@ test('a page left in the middle of its fill doesn’t hold up the next page’s'
   await page.close();
 });
 
+test('a page left as soon as Fill was pressed is the only one that press was for', only, async () => {
+  const page = await h.open('workday.html');
+  await start(page, 'quick', { ai: false });
+  await goOn(page);
+  await until(ended, 'quick', undefined, 5000).catch(() => {});
+  assert.match(((await ended('quick')) || {}).error || '', /^The page changed/);
+  assert.equal(await value(page, '#first'), '', 'the next one waits for a press of its own');
+  await page.close();
+});
+
 test('nor does one that waits for the AI', only, async () => {
   await h.bg(async (baseUrl) => {
     const { store } = globalThis.JTF;

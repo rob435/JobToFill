@@ -660,8 +660,13 @@ function fillTab(tabId, options) {
       if (plain && running.plain && (!running.own || opts.pilot)) return running.done;
       if (!opts.auto) await Promise.race([running.done.catch(() => {}), fillStuck(tabId)]);
     }
-    const first = await askFirst(tabId, opts, plain);
-    return first && first.ask ? asked(first.ask) : fillOnce(tabId, { ...opts, line: (first && first.line) || '' });
+    const asks = askFirst(tabId, opts, plain);
+    const first = await asks;
+    if (first && first.ask) return asked(first.ask);
+    // (Left while it was looked up: the page there now is not the one Fill was pressed on.)
+    const own = opts.auto || opts.pilot || opts.advance;
+    if (asks && !own && !(await entry.page.here())) return { error: PAGE_LEFT };
+    return fillOnce(tabId, { ...opts, line: (first && first.line) || '' });
   })();
   tabFills.set(tabId, entry);
   const clear = () => {
@@ -932,7 +937,8 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     await store.patchQuickStatus(owing.tabId, owing.id, { owes: '' });
   }
   // What the gate says without asking (lib/before.js) comes first: it is about the whole application.
-  if (opts.line) summary.notes.unshift(opts.line);
+  // (That the job is closed, where there is nothing to fill, is what the fill itself says.)
+  if (opts.line && opts.line !== summary.says) summary.notes.unshift(opts.line);
   const top = frames.find((f) => f.frameId === 0);
   // Logged on the side: reading the employer and the role off the page never holds up the fill.
   // Only genuine job applications (with profile fields filled) are logged (never checkouts, accounts, or general forms).

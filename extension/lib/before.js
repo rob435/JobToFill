@@ -17,6 +17,7 @@
   const DAY = 24 * HOUR;
   const JUST_SENT = 30 * 60e3; // sent from this tab so lately: its next page is a survey, not a second go
   const LEFT = 6 * HOUR; // filled longer ago than this, in another tab: it was left, or sent unnoticed
+  const FORGOT = 7 * DAY; // “Carry on” answers “Did you send it?” this long: after it, it may well have gone unseen
   const SEASON = 200 * DAY; // how long another role at the same employer is worth a mention
   const SENT_BADGE = 'Sent';
   const SHOWN = 60e3; // the question stays on the page this long
@@ -129,14 +130,16 @@
 
   // What costs money or minutes is asked about where a plain fill only says a line.
   const SPENDS = /^(quick|auto|letter|night)$/;
-  // A closed job's own page has no form to fill, and Tonight and Apply for me say so for themselves; a letter can be
-  // written for it all the same.
+  // A closed job: a letter can be written for it all the same, and a fill (of the sign-up for news its page still has)
+  // says so in a line. Tonight and Apply for me say it for themselves.
   const WRITES = /^(quick|letter)$/;
   const OVER = /^(rejected|withdrawn)$/;
   // What is said in the middle of one, where a sign-in stood before the page that names the job.
   const REPEAT = ['sent', 'page', 'pressed'];
   // What is only said, and stops nothing.
   const LINES = ['past', 'twin', 'late'];
+  // Asked of an application of the log, and kept with it; the others are asked of the job itself.
+  const ITS_OWN = /^(sent|pressed|filled|past)$/;
 
   /**
    * Does a fill never marked as sent look like an application begun? One of a box or two doesn't, nor, on a system that
@@ -166,6 +169,7 @@
       state === 'filled' && now - hit.at > LEFT && begun(hit.app) && 'filled',
       limit && spent.length >= limit.n && 'limit',
       wait && turned && 'wait',
+      closed && way === 'fill' && 'closed',
       (state === 'past' || OVER.test(state)) && 'past',
       fit.length && 'unfit',
       twin && 'twin',
@@ -173,7 +177,7 @@
     ].filter((k) => k && !passed.includes(k) && (!only || REPEAT.includes(k)));
     const [kind] = kinds;
     if (!kind) return null;
-    const stop = !LINES.includes(kind) && !(kind === 'unfit' && !SPENDS.test(way));
+    const stop = !LINES.includes(kind) && !(/^(unfit|closed)$/.test(kind) && !SPENDS.test(way));
     return { kind, stop, text: WORDS[kind](f, now) };
   }
 
@@ -193,6 +197,10 @@
   /** Did the person say this page is another role than `app`? */
   const unlike = (app, here) => (app.unlike || []).some((name) => namesOf(here).includes(name));
 
+  /** Was this asked about the application a `hit` is, and does the answer still hold? */
+  const answered = ({ app, at }, kind, now) =>
+    (app.passed || []).includes(kind) && !(kind === 'filled' && now - at > FORGOT);
+
   /**
    * The earlier application there is something to say of: tracker.earlier() without those the person said are another
    * role, and (`asking`) those already asked about.
@@ -206,7 +214,7 @@
       const { pageUrl } = JTF.application;
       // Of one deleted from the log only a line stayed: its number tells it, never its names alone.
       const sure = !hit.app.gone || hit.sure === 'sure';
-      if (sure && !(asking && (hit.app.passed || []).includes(kind)))
+      if (sure && !(asking && answered(hit, kind, now)))
         return { ...hit, samePage: !!here.url && pageUrl(hit.app.url) === pageUrl(here.url) };
       out.push(hit.app.id);
     }
@@ -239,6 +247,15 @@
       return rec && sameJob(rec.url, url) && Date.now() - rec.at < DAY ? rec : { passed: [] };
     }
 
+    /**
+     * The same for the entry a fill of this tab makes. What was said of the application before it stays with that one:
+     * this one, gone ahead with and sent, is news again.
+     */
+    async function forEntry(tabId, url) {
+      const { passed, ...rec } = await went(tabId, url);
+      return { ...rec, passed: passed.filter((kind) => !ITS_OWN.test(kind)) };
+    }
+
     async function note(tabId, url, patch) {
       const old = await went(tabId, url);
       const passed = [...new Set([...(old.passed || []), ...(patch.passed || [])])];
@@ -267,7 +284,9 @@
       const url = (tab && tab.url) || '';
       if (!/^(https?|file):/.test(url)) return null;
       const { profile, all } = await store.getActive();
-      const [apps, held, gone] = await Promise.all([mineOf(profile, all.profiles), mine(tabId), went(tabId, url)]);
+      const [apps, holds, gone] = await Promise.all([mineOf(profile, all.profiles), mine(tabId), went(tabId, url)]);
+      // (Known here by the number in its address alone, to see it sent: this tab hasn't filled it.)
+      const held = holds.filter((a) => a.at || a.sent);
       // This tab's own application isn't one before it, until it was sent (and what it asks right after is still its).
       const sentAt = (id) => JTF.tracker.sentAt(apps.find((x) => x.id === id) || {});
       const skip = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
@@ -282,16 +301,23 @@
           f.hit = earlier(apps, page, now, { skip, asking });
         }
       }
-      let found = pick(f, way, { now, only, passed: asking ? gone.passed : [] });
+      // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then.)
+      const was = asking ? earlier(apps, page, now, {}) : null;
+      const before = (was && was.sure !== 'maybe' && was.state !== 'past' && was.app.passed) || [];
+      const passed = asking ? [...gone.passed, ...before.filter((kind) => !ITS_OWN.test(kind))] : [];
+      let found = pick(f, way, { now, only, passed });
       // (What the site says itself comes before what the log can't tell: one filled, or pressed, may well have gone.)
       if (asking && !(found && found.kind === 'sent')) {
         const said = await Promise.resolve(pageSays(tabId)).catch(() => null);
         // (What the log has already, and was asked about or has only just gone, isn't news on the site's word.)
-        const known = said && said.before && !f.hit && earlier(apps, page, now, {});
+        const known = said && said.before && !f.hit && was;
         const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
         f.said = old ? { ...said, before: null } : said;
+        // (Known by its number alone so far: what the employer says goes by its name, and by where the job is.)
+        if (said && !only && page.follows === undefined)
+          page = (await hereOf(tabId, tab, profile.id).catch(() => null)) || page;
         if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, skip, now));
-        found = pick(f, way, { now, only, passed: gone.passed }) || found;
+        found = pick(f, way, { now, only, passed }) || found;
       }
       return { url, page, apps, held, f, found };
     }
@@ -378,8 +404,10 @@
       if (!known || !known.found) return null;
       const { found, url } = known;
       if (!found.stop) {
+        // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
+        if (way === 'night') return { line: found.text };
         if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
-        else await note(tabId, url, { passed: [found.kind] });
+        else if (found.kind !== 'closed') await note(tabId, url, { passed: [found.kind] });
         return { line: found.text };
       }
       const q = await keep(tabId, way, known, press);
@@ -395,8 +423,11 @@
       if (waiting && sameJob(waiting.url, known.url)) return { ...viewOf(waiting), waiting: true };
       const { f, found, apps, page, held } = known;
       if (found) {
-        const passed = [...((f.hit.app && f.hit.app.passed) || []), ...(await went(tabId, known.url)).passed];
-        if (!found.stop || passed.includes(found.kind)) return { kind: found.kind, stop: false, text: found.text };
+        const { kind, stop, text } = found;
+        // (Answered already: what is known, without the question.)
+        if (answered(f.hit, kind, Date.now()) || (await went(tabId, known.url)).passed.includes(kind))
+          return { kind, stop: false, text: text.replace(/ Did (?:you send )?it\?$/, '') };
+        if (!stop) return { kind, stop, text };
         return viewOf(await keep(tabId, 'fill', known, {}));
       }
       const written = await docs(tabId, held, apps).catch(() => '');
@@ -423,7 +454,8 @@
 
     /** Of these roles ({ url, company, role }), those an application of the log was sent for: [{ url, company, role, when }]. */
     async function sentFor(roles, profileId) {
-      const apps = await store.getHistory();
+      const { all } = await store.getActive();
+      const apps = await mineOf(all.profiles[profileId] || { id: profileId }, all.profiles);
       return roles.flatMap((r) => {
         const here = { ...byAddress(r.url, profileId), company: r.company || '', role: r.role || '' };
         const hit = earlier(apps, here, Date.now(), { asking: true });
@@ -565,7 +597,7 @@
         .catch(() => {});
     });
 
-    return { ask, view, answer, press, went, look, sentFor, mark };
+    return { ask, view, answer, press, went: forEntry, look, sentFor, mark };
   }
 
   const before = { JUST_SENT, LEFT, SEASON, dayWords, jobName, pick, actionsOf, earlier, namesOf, create };
