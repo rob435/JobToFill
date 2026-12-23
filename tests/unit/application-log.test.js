@@ -667,7 +667,13 @@ test('log: finished the next day in another tab, it is known by the job’s numb
   const tab = tabs();
   const { id } = await tab.fill(workday());
   assert.equal(await tab.open(9, `${WD}/Summer-Analyst_R205154/apply/applyManually?start=4`), true);
+  assert.deepEqual(await tab.held(9), [], 'filled elsewhere: lib/before.js asks about it here');
   await tab.press(9);
+  assert.deepEqual(
+    (await tab.held(9)).map((a) => a.id),
+    [id],
+    'what comes after its button is a part of it',
+  );
   assert.ok((await only()).pressed);
   assert.deepEqual(await tab.says(9), { ok: true, id });
   assert.equal((await only()).stage, 'applied');

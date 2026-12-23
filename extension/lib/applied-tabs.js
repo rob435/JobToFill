@@ -67,8 +67,16 @@
       return application.matches(entry, { url, tabId, profileId, trail }) ? last.id : '';
     }
 
-    /** The applications a tab has held, the last first: [{ id, sent, at }] (a step of one of them is no second go at it). */
-    const held = async (tabId) => (await read(tabId)).apps.map(({ id, sent, at }) => ({ id, sent, at }));
+    /**
+     * The applications a tab has held, the last first: [{ id, sent, at }] (a step of one of them is no second go at it).
+     * One only known by its number, filled in another tab, isn't among them before its button is pressed here: it is
+     * asked about first.
+     */
+    async function held(tabId) {
+      const { apps, press } = await read(tabId);
+      const own = apps.filter((a) => a.at || a.sent || (press && press.app === a.id));
+      return own.map(({ id, sent, at }) => ({ id, sent, at }));
+    }
 
     /** A fill was logged: this tab holds that application now, and its pages are watched for the word that it went. */
     async function note(tabId, entry, { url, hosts = [], made = false } = {}) {
