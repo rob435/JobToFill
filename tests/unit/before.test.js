@@ -222,6 +222,8 @@ async function gate(says = '', holds = async () => []) {
     here: async (...at) => here(...at),
     pageSays: async () => ({ before: null, closed: null, past: '', text: says }),
     docsFor: async () => null,
+    readTrail: async () => [],
+    drawn: async () => {},
     showToast: async () => {},
   });
   /** The job opened in a new tab, `days` ago: what is asked there, one answer after another. → the kinds asked. */
@@ -239,7 +241,7 @@ async function gate(says = '', holds = async () => []) {
     }
     // …and it is filled, as logApplication() writes it.
     const { profile } = await store.getActive();
-    const { passed, anew, carry } = await g.went(id, tabs.get(id).url);
+    const { passed, anew, carry } = await g.went(id, here(id, tabs.get(id), profile.id));
     const { id: made } = await store.addHistory(
       { ...here(id, tabs.get(id), profile.id), filled: 9, ...(passed.length ? { passed } : {}) },
       { anew, carry },
@@ -380,6 +382,8 @@ async function onLever(apps, said = null) {
     mine: async () => [],
     here: async () => ({ url: LEVER }),
     pageSays: async () => said,
+    readTrail: async () => [],
+    drawn: async () => {},
     showToast: async () => {},
   });
 }
@@ -390,7 +394,7 @@ test('before: going again where they turned you down is a second go at that job'
   const gate = await onLever([app('a', 0, { ...DAYS_AGO(30), events: [no] })]);
   assert.match((await gate.ask(1, 'fill')).line, /^They turned you down for this before/);
   // (A test they send for it is this one's then: tracker.match goes by it.)
-  const { anew } = await gate.went(1, LEVER);
+  const { anew } = await gate.went(1, { url: LEVER });
   const second = await JTF.store.addHistory({ url: LEVER, filled: 12, role: '', company: '' }, { anew });
   assert.deepEqual([second.again, second.role], ['a', 'Operations Analyst']);
 });
@@ -442,6 +446,8 @@ function over(log) {
     here: async (id) => tabs[id].page,
     pageSays: async (id) => ({ before: null, closed: null, past: '', text: '', ...tabs[id].says }),
     docsFor: async () => null,
+    readTrail: async () => [],
+    drawn: async () => {},
     showToast: async () => {},
   });
   const open = (page, says = {}, id = Object.keys(tabs).length + 1) => {
@@ -458,7 +464,7 @@ function over(log) {
       answer: (what) => b.answer(id, `before-${what}`),
       view: async () => ((await b.view(id)) || {}).kind || '',
       says: async () => ((await b.view(id)) || {}).text || '',
-      went: () => b.went(id, tabs[id].url),
+      went: () => b.went(id, tabs[id].page),
     };
   };
   return { open, log: () => log };
@@ -616,4 +622,90 @@ test('before: an address all of an employer’s jobs share says nothing of which
   await first.answer('other');
   assert.equal(await open({ url, company: 'HSBC', role: 'Global Banking Internship 2027' }).ask(), null);
   assert.equal((await open({ url, company: 'HSBC', role: 'Global Banking Internship' }).ask())[0], 'sent');
+});
+
+/** The gate itself, over a log of `apps`, for a tab at `page`: what it needs of the browser is made up. */
+function onPage(apps, page, patch = {}) {
+  const event = { addListener() {} };
+  const profile = { id: 'p', name: 'Ada', data: {} };
+  const kept = {};
+  const store = {
+    getHistory: async () => apps,
+    getPast: async () => [],
+    getActive: async () => ({ profile, all: { profiles: { p: profile }, order: ['p'] }, settings: {} }),
+    updateHistory: async (change) => (apps = change(apps)),
+  };
+  const area = {
+    get: async (key) => ({ [key]: kept[key] }),
+    set: async (all) => void Object.assign(kept, all),
+    remove: async (keys) => [].concat(keys).forEach((key) => delete kept[key]),
+  };
+  const deps = {
+    api: {
+      tabs: { get: async () => ({ id: 1, url: page.url, title: '' }), onUpdated: event, onRemoved: event },
+      storage: { onChanged: event },
+    },
+    store,
+    area: () => area,
+    mine: async () => [],
+    here: async () => page,
+    readTrail: async () => [],
+    drawn: async () => {},
+    pageSays: async () => null,
+    showToast: async () => {},
+  };
+  const own = typeof patch === 'function' ? patch({ store, area }) : patch;
+  return before.create({ ...deps, ...own });
+}
+
+test('before: a storage that fails, reading or writing, never stops a fill', async () => {
+  const page = { url: 'https://acme.com/jobs/10101' };
+  const fails = async () => {
+    throw new Error('Resource::kQuotaBytes quota exceeded');
+  };
+  const asks = (patch) => onPage([app('a', 20, page)], page, patch).ask(1, 'fill');
+  const words = (await asks()).ask.text;
+  assert.match(words, /^You applied to this on /);
+  assert.equal(await asks(({ store }) => ({ store: { ...store, getHistory: fails } })), null);
+  assert.equal((await asks(({ area }) => ({ area: () => ({ ...area, get: fails }) }))).ask.text, words);
+  assert.deepEqual(
+    await asks(({ area }) => ({ area: () => ({ ...area, set: fails }) })),
+    { line: words },
+    'filled, and said',
+  );
+});
+
+test('before: one application is asked about once, also where the advert takes one a year', async () => {
+  const page = { url: 'https://acme.com/jobs/10101', company: 'Acme', role: 'Operations Analyst' };
+  const text = 'Please note that you can only apply to one vacancy per intake year.';
+  const pageSays = async () => ({ before: null, closed: null, past: '', text });
+  const once = onPage([app('a', 20, page)], page, { pageSays });
+  assert.equal((await once.ask(1, 'fill')).ask.kind, 'sent');
+  assert.equal((await once.answer(1, 'before-anyway')).go, true);
+  assert.equal(await once.ask(1, 'fill'), null);
+  // One sent for another of its roles is news.
+  const other = app('b', 9, { url: 'https://acme.com/jobs/20202', role: 'Trading Intern' });
+  const twice = onPage([app('a', 20, page), other], page, { pageSays });
+  await twice.ask(1, 'fill');
+  await twice.answer(1, 'before-anyway');
+  assert.match((await twice.ask(1, 'fill')).ask.text, /You applied there for Trading Intern on /);
+});
+
+test('before: an answer is about the job it was given for, also where a site has one address for all its forms', async () => {
+  const url = 'https://apply.careers.acme.com/';
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const says = { before: { quote: 'You have already applied for this job' }, closed: null, past: '', text: '' };
+  const g = onPage([], page, { pageSays: async () => says });
+  const kind = async () => ((await g.ask(1, 'fill')) || { ask: {} }).ask.kind;
+  assert.equal(await kind(), 'page');
+  assert.equal((await g.view(1)).waiting, true);
+  assert.deepEqual(await g.answer(1, 'before-anyway'), { ok: true, go: true });
+  assert.equal(await kind(), undefined, 'not asked twice');
+  page.role = 'Your application'; // its next step, which names no job
+  assert.equal(await kind(), undefined);
+  page.role = 'Trading Intern';
+  assert.equal(await kind(), 'page', 'the next job there');
+  page.role = 'Data Scientist';
+  assert.equal(await g.view(1), null, 'a question about another job isn’t shown');
+  assert.deepEqual(await g.answer(1, 'before-record'), { ok: false, go: false });
 });

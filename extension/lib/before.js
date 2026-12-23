@@ -231,12 +231,27 @@
   /**
    * The question for a tab. `deps`: { api, store, area (session storage), mine (async (tabId) => the applications this
    * tab has held: [{ id, sent, at }]), here (async (tabId, tab, profileId) => its page as a log entry, with `follows`:
-   * a form about an application already made), pageSays (async (tabId) => { before, closed, past, text }), docsFor (async (tabId) => the letter and CV there are
-   * for its page: { letterId, at, has: { letter, cv } }), showToast,
+   * a form about an application already made), readTrail (async (tabId) => where the tab has been), drawn (async (tabId)
+   * => once its page has its form, or is through with drawing), pageSays (async (tabId) => { before, closed, past, text }),
+   * docsFor (async (tabId) => the letter and CV there are for its page: { letterId, at, has: { letter, cv } }), showToast,
    * openEntry (async (id) => shows an application of the log), change (async (action, id) => the log's own "sent"),
    * again ({ fill, quick, auto, night, answer }: what a press started, (tabId, opts)) }.
    */
-  function create({ api, store, area, mine, here: hereOf, pageSays, docsFor, showToast, openEntry, change, again }) {
+  function create({
+    api,
+    store,
+    area,
+    mine,
+    here: hereOf,
+    readTrail,
+    drawn,
+    pageSays,
+    docsFor,
+    showToast,
+    openEntry,
+    change,
+    again,
+  }) {
     const { application } = JTF;
     const askKey = (tabId) => `before:${tabId}`;
     const wentKey = (tabId) => `went:${tabId}`;
@@ -245,29 +260,50 @@
       ((await area()
         .get(key)
         .catch(() => ({}))) || {})[key] || null;
-    // (On one host: another employer's "/careers/apply" has no number either, and is another job for all that.)
-    const sameJob = (a, b) =>
-      !!a && !!b && application.jobIdentity(a).host === application.jobIdentity(b).host && !application.otherJob(a, b);
 
-    /** What was answered in this tab about the job its page is of: { passed, anew, other, carry }. */
-    async function went(tabId, url) {
+    /**
+     * Is a tab, now at `here` (an entry, or as much of one as is known), still on the job of `rec` ({ page, at }: where it
+     * was asked, and when)? By its number or its names; many addresses name no job, and some sites have one for all their
+     * forms (apply.careers.hsbc.com/): there, with no name to go by, the way the tab took tells. On another site only the
+     * names do: “Carry on” at Acme says nothing of Zenith's form, opened in that tab next.
+     */
+    async function stillOn(tabId, rec, here) {
+      const [a, b] = [rec.page.url, here.url].map((url) => application.behind(url || ''));
+      if (application.otherJob(a, b)) return false;
+      const { earlier: find, roleKey } = JTF.tracker;
+      const same = find([{ ...rec.page, id: 'then', date: rec.at, updatedAt: rec.at }], here);
+      if (same && same.sure !== 'maybe') return true;
+      if (!same && [rec.page, here].every((p) => p.company && roleKey(p.role))) return false;
+      const entry = { url: a, jobIds: rec.page.jobId ? [rec.page.jobId] : [], tabId, at: rec.at };
+      return application.matches(entry, { url: b, tabId, trail: await readTrail(tabId).catch(() => []) });
+    }
+
+    /** What was answered in this tab about the job its page (`here`) is of: { passed, anew, other, carry }. */
+    async function went(tabId, here) {
       const rec = await read(wentKey(tabId));
-      return rec && sameJob(rec.url, url) && Date.now() - rec.at < DAY ? rec : { passed: [] };
+      return rec && Date.now() - rec.at < DAY && (await stillOn(tabId, rec, here)) ? rec : { passed: [] };
     }
 
     /**
      * The same for the entry a fill of this tab makes. What was said of the application before it stays with that one:
      * this one, gone ahead with and sent, is news again.
      */
-    async function forEntry(tabId, url) {
-      const { passed, ...rec } = await went(tabId, url);
+    async function forEntry(tabId, here) {
+      const { passed, ...rec } = await went(tabId, here);
       return { ...rec, passed: passed.filter((kind) => !ITS_OWN.test(kind)) };
     }
 
-    async function note(tabId, url, patch) {
-      const old = await went(tabId, url);
+    async function note(tabId, page, patch) {
+      const old = await went(tabId, page);
       const passed = [...new Set([...(old.passed || []), ...(patch.passed || [])])];
-      await area().set({ [wentKey(tabId)]: { ...old, ...patch, passed, url, at: Date.now() } });
+      await area().set({ [wentKey(tabId)]: { ...old, ...patch, passed, page, at: Date.now() } });
+    }
+
+    /** A page as it is kept with a question: named after the application it is of, where its own words weren't read. */
+    function kept({ follows, ...page }, hit) {
+      const of = hit && hit.sure === 'sure' ? hit.app : {};
+      const names = ['company', 'role', 'location'].map((k) => [k, page[k] || of[k] || '']);
+      return { ...page, ...Object.fromEntries(names) };
     }
 
     /** What the page's address alone gives of an application: enough to know a job by its number. */
@@ -285,33 +321,39 @@
 
     /**
      * What is known of the job in a tab. `asking`: before something is begun, when its page is read for what it says
-     * itself; else only as far as the log goes (the popup being opened), its words read (`names`) only on a job's page.
+     * itself; else only as far as the log goes (the popup being opened), its words read (`names`) only on a job's page, or
+     * where a question is `waiting`: is it still that job's?
      */
-    async function look(tabId, way, { asking = true, names = true, only = null, own = '', now = Date.now() } = {}) {
+    async function look(tabId, way, opts = {}) {
+      const { asking = true, names = true, waiting = null, only = null, own = '', now = Date.now() } = opts;
+      // (Fill pressed while a React page still says "Loading": it has no name to know the job by yet.)
+      if (asking) await drawn(tabId).catch(() => {});
       const tab = await api.tabs.get(tabId).catch(() => null);
       const url = (tab && tab.url) || '';
       if (!/^(https?|file):/.test(url)) return null;
       const { profile, all } = await store.getActive();
-      const [apps, holds, gone] = await Promise.all([mineOf(profile, all.profiles), mine(tabId), went(tabId, url)]);
+      const [apps, holds] = await Promise.all([mineOf(profile, all.profiles), mine(tabId)]);
       // (Known here by the number in its address alone, to see it sent: this tab hasn't filled it.)
       const held = holds.filter((a) => a.at || a.sent);
       // This tab's own application isn't one before it, until it was sent (and what it asks right after is still its).
       const sentAt = (id) => JTF.tracker.sentAt(apps.find((x) => x.id === id) || {});
       const its = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
-      // (Nor one that this was said to be another role than, whatever its next step is headed.)
-      const skip = [...its, gone.other];
       const f = { hit: null };
       let page = byAddress(url, profile.id);
-      if (apps.length) {
-        f.hit = earlier(apps, page, now, { skip, asking });
+      let gone = await went(tabId, page);
+      // (Nor one that this was said to be another role than, whatever its next step is headed.)
+      const find = () => earlier(apps, page, now, { skip: [...its, gone.other], asking });
+      if (apps.length || asking || waiting) {
+        f.hit = find();
         // (A job's number on a recruiting system says it all. One in an employer's own address may be a campaign's, and a
         // law firm's "/careers/vacation-scheme" is its winter one's, then its spring one's: what the page is headed tells.)
         const told = !!f.hit && f.hit.sure === 'sure' && f.hit.why === 'number' && !!page.ats;
-        if (!told && (asking || (names && jobby(url, apps)))) {
+        if (!told && (asking || waiting || (names && jobby(url, apps)))) {
           page = (await hereOf(tabId, tab, profile.id).catch(() => null)) || page;
           // A questionnaire about an application already made is a part of it.
           if (page.follows) return null;
-          f.hit = earlier(apps, page, now, { skip, asking });
+          gone = await went(tabId, page);
+          f.hit = find();
         }
       }
       // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then.)
@@ -408,10 +450,11 @@
     const viewOf = (q) => q && { kind: q.kind, stop: q.stop, text: q.text, way: q.way, actions: actionsOf(q) };
 
     /** A question kept for the tab until it is answered. */
-    async function keep(tabId, way, { url, f, found }, press) {
+    async function keep(tabId, way, { page, f, found }, press) {
       const app = found.kind === 'limit' ? f.spent[0].app : found.kind === 'wait' ? f.turned.app : f.hit && f.hit.app;
       const about = /^(page|closed|unfit|twin|late)$/.test(found.kind) ? null : app;
-      const q = { ...found, way, press, url, at: Date.now(), id: about ? about.id : '', copy: !!(about && about.copy) };
+      const of = { id: about ? about.id : '', copy: !!(about && about.copy) };
+      const q = { ...found, ...of, way, press, page: kept(page, f.hit), at: Date.now() };
       if (found.kind === 'page') q.said = f.said.before;
       await area().set({ [askKey(tabId)]: q });
       return q;
@@ -431,35 +474,46 @@
         return null;
       });
       if (!known || !known.found) return null;
-      const { found, url } = known;
-      if (!found.stop) {
-        // (Filled now, it is a second go at the one that ended: the emails to come are for that one.)
-        const { app, sure } = known.f.hit || {};
-        if (found.kind === 'past' && sure !== 'maybe') await note(tabId, url, { anew: app.id });
-        // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
-        if (way === 'night') return { line: found.text };
-        if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
-        else if (found.kind !== 'closed') await note(tabId, url, { passed: [found.kind] });
+      const { found, page } = known;
+      const here = kept(page, known.f.hit);
+      try {
+        if (!found.stop) {
+          // (Filled now, it is a second go at the one that ended: the emails to come are for that one.)
+          const { app, sure } = known.f.hit || {};
+          if (found.kind === 'past' && sure !== 'maybe') await note(tabId, here, { anew: app.id });
+          // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
+          if (way === 'night') return { line: found.text };
+          if (found.kind === 'past') await pass(app.id, 'past');
+          else if (found.kind !== 'closed') await note(tabId, here, { passed: [found.kind] });
+          return { line: found.text };
+        }
+        const q = await keep(tabId, way, known, press);
+        if (toast) await show(tabId);
+        return { ask: viewOf(q) };
+      } catch (err) {
+        // (No room left to keep the question, and an answer would find none: it is filled, with that said beside it.)
+        console.warn('JobToFill: could not ask about an earlier application:', err);
         return { line: found.text };
       }
-      const q = await keep(tabId, way, known, press);
-      if (toast) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
-      return { ask: viewOf(q) };
+    }
+
+    /** The question waiting for a tab, on its page. */
+    async function show(tabId) {
+      const q = await read(askKey(tabId));
+      if (q) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
     }
 
     /** What the popup and the panel say of a tab when they are opened: the question waiting, else what the log knows. */
     async function view(tabId, { names = true } = {}) {
-      const known = await look(tabId, 'fill', { asking: false, names });
-      if (!known) return null;
       const waiting = await read(askKey(tabId));
-      // (Gone on to another page without an answer: that one is looked up for itself.)
-      if (waiting && application.pageUrl(waiting.url) === application.pageUrl(known.url))
-        return { ...viewOf(waiting), waiting: true };
+      const known = await look(tabId, 'fill', { asking: false, names, waiting });
+      if (!known) return null;
       const { f, found, apps, page, held } = known;
+      if (waiting && (await stillOn(tabId, waiting, page))) return { ...viewOf(waiting), waiting: true };
       let fact = null;
       if (found) {
         const { kind, stop, text } = found;
-        const told = answered(f.hit, kind, Date.now()) || (await went(tabId, known.url)).passed.includes(kind);
+        const told = answered(f.hit, kind, Date.now()) || (await went(tabId, page)).passed.includes(kind);
         if (stop && !told) return viewOf(await keep(tabId, 'fill', known, {}));
         // (Answered already: what is known, without the question, and after what is of more use now.)
         fact = { kind, stop: false, text: told ? text.replace(/ Did (?:you send )?it\?$/, '') : text };
@@ -517,6 +571,8 @@
     /** …and that it counts against another one there, said once: not again on that one's form, a tab further on. */
     const spend = async (id) => ((await store.getHistory()).some((a) => a.id === id) ? pass(id, 'spent') : null);
 
+    const ONWARD = /^(anyway|other|carry)$/; // the answers that begin what was pressed after all
+
     /**
      * An answer to a tab's question ('before-anyway', …): { ok, go: true when what was pressed is to be begun after all,
      * said: what came of it }.
@@ -534,23 +590,28 @@
         return { ok: true, go: false, waiting: true };
       }
       await area().remove(askKey(tabId));
+      const { profile } = await store.getActive();
+      const tab = await api.tabs.get(tabId).catch(() => null);
+      const known = tab && tab.url ? await hereOf(tabId, tab, profile.id).catch(() => null) : null;
+      const page = known || (tab && tab.url ? byAddress(tab.url, profile.id) : q.page);
+      // A site that goes from one job to the next without loading a page keeps the question up: an answer to it says
+      // nothing of the job there now, which is asked about in its turn.
+      if (!(await stillOn(tabId, q, page)))
+        return ONWARD.test(what) ? { ok: true, go: true } : { ok: false, go: false };
       if (what === 'sent') {
         await pass(q.id, q.kind);
         await change('sent', q.id);
         return { ok: true, go: false, said: 'Noted: it’s in Applications as sent.' };
       }
-      if (what === 'record') return recorded(tabId, q);
+      if (what === 'record') return recorded(page, profile, q);
       if (what === 'other') {
-        const { profile } = await store.getActive();
-        const tab = await api.tabs.get(tabId).catch(() => null);
-        const page = (tab && (await hereOf(tabId, tab, profile.id).catch(() => null))) || { url: q.url };
         await mend(q.id, (a) => ({ ...a, unlike: [...new Set([...(a.unlike || []), ...namesOf(page)])].slice(-12) }));
-        await note(tabId, q.url, { other: q.id });
+        await note(tabId, q.page, { other: q.id });
         return { ok: true, go: true };
       }
       if (q.id && /^(sent|pressed|filled)$/.test(q.kind)) await pass(q.id, q.kind);
       if (q.id && /^(limit|wait)$/.test(q.kind)) await spend(q.id);
-      await note(tabId, q.url, {
+      await note(tabId, q.page, {
         passed: [q.kind],
         ...(q.kind === 'sent' ? { anew: q.id } : /^(pressed|filled)$/.test(q.kind) ? { carry: q.id } : {}),
       });
@@ -558,10 +619,7 @@
     }
 
     /** The site said it had this application already: it goes into the log as sent, on the entry there is or a new one. */
-    async function recorded(tabId, q) {
-      const { profile } = await store.getActive();
-      const tab = await api.tabs.get(tabId).catch(() => null);
-      const page = (tab && (await hereOf(tabId, tab, profile.id).catch(() => null))) || { url: q.url };
+    async function recorded(page, profile, q) {
       const now = Date.now();
       const words = q.said || {};
       const event = {
@@ -569,7 +627,7 @@
         at: words.at || now,
         subject: words.quote || 'The site said so',
         quote: words.quote || '',
-        from: new URL(q.url).hostname,
+        from: new URL(q.page.url).hostname,
         messageId: `already:${JTF.util.uid()}`,
       };
       await store.updateHistory((list) => {
@@ -597,7 +655,11 @@
     async function press(tabId, id) {
       const q = await read(askKey(tabId));
       const r = await answer(tabId, id);
-      if (!r.ok) return { error: 'That question isn’t open any more. Press Fill again.' };
+      if (!r.ok) {
+        const error = 'That question was about another page, or is answered already. Press Fill again.';
+        await showToast(tabId, error, { duration: 8000 });
+        return { error };
+      }
       if (!r.go && r.said) await showToast(tabId, r.said, { duration: 8000 });
       const begin = r.go && again[q.way];
       return begin ? begin(tabId, q.press || {}) : r;
@@ -639,7 +701,7 @@
         .catch(() => {});
     });
 
-    return { ask, view, answer, press, went: forEntry, look, sentFor, mark };
+    return { ask, show, view, answer, press, went: forEntry, look, sentFor, mark };
   }
 
   const before = { JUST_SENT, LEFT, SEASON, dayWords, jobName, pick, actionsOf, earlier, namesOf, create };

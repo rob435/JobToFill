@@ -41,7 +41,16 @@ let jobToolsOpen = false;
 let quickRunning = false;
 let learnEntries = [];
 
-const send = (message) => api.runtime.sendMessage({ tabId: tab.id, ...message });
+// The popup is gone at the first click on the page: a question for it is then asked there (background.js popups).
+const OPEN = `jtf-popup:${crypto.randomUUID()}`;
+let port = null;
+function send(message) {
+  if (!port) {
+    port = api.runtime.connect({ name: OPEN });
+    port.onDisconnect.addListener(() => (port = null)); // Chromium stopped the background: the next one is told again
+  }
+  return api.runtime.sendMessage({ tabId: tab.id, popup: OPEN, ...message });
+}
 
 function openOptions(section) {
   api.tabs.create({ url: api.runtime.getURL('options/options.html') + (section ? '#' + section : '') });
@@ -107,7 +116,7 @@ const readTonight = async () => {
 
 /** Put this page on tonight's list: its letter and CV are written now, and its form filled when you come back to the tab. */
 async function addTonight({ before = '' } = {}) {
-  if (onTonight && onTonight.on) return openPage('tracker/tracker.html');
+  if (onTonight && onTonight.on && !before) return openPage('tracker/tracker.html');
   const consent = aiSetUp ? requestAiConsent() : null; // straight from the press
   const button = $('#tonight-add');
   button.disabled = true;

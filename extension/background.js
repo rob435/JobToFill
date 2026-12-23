@@ -2285,6 +2285,7 @@ async function addJobReader(tabId, frameIds) {
 }
 
 const PAGE_SAYS = 4000; // a page that hasn't answered by then says nothing
+const DRAWN_WAIT = 6000; // longer than a page waits for its own form (content/main.js drawn())
 const SAYS_FILES = { util: 'lib/util.js', applied: 'lib/applied.js', jobpage: JOB_FILE };
 
 /**
@@ -2300,7 +2301,8 @@ function pageSays(tabId) {
     const [top] = await readSays(tabId, [0]);
     if (!top) return nothing;
     // The job may be in a board's frame: iCIMS's own, Greenhouse's on an employer's page.
-    const inside = top.boards ? await readSays(tabId, await boardFrames(tabId)).catch(() => []) : [];
+    const boards = top.boards ? (await boardFrames(tabId).catch(() => [])).map((b) => b.frameId) : [];
+    const inside = await readSays(tabId, boards).catch(() => []);
     const all = [top, ...inside];
     const say = (key) => (all.find((f) => f[key]) || top)[key];
     const words = all.find((f) => f.posting) || all.find((f) => f.text) || top;
@@ -2310,14 +2312,24 @@ function pageSays(tabId) {
   return within(read(), PAGE_SAYS, null, nothing);
 }
 
-/** The frames of a tab that show a job board's page. */
+/** The frames of a tab that show a job board's page: [{ frameId, url }]. */
 async function boardFrames(tabId) {
   const at = await execute(tabId, null, { func: () => location.href, injectImmediately: true });
   const board = (r) => r.frameId && r.result && jobpage.ats(r.result).name;
   return at
     .filter(board)
-    .map((r) => r.frameId)
+    .map((r) => ({ frameId: r.frameId, url: r.result }))
     .slice(0, 3);
+}
+
+/**
+ * The job board's form an employer's own page holds, by its address: "acme.com/careers/apply" names no job, and the
+ * Greenhouse frame in it does (…/embed/job_app?for=acme&token=4412345). null for none, or for several jobs' frames.
+ */
+async function boardJob(tabId, url) {
+  if (jobpage.ats(url).jobId) return null;
+  const its = (await boardFrames(tabId).catch(() => [])).filter((b) => jobpage.ats(b.url).jobId);
+  return its.length === 1 ? its[0] : null;
 }
 
 /** What the pages in some of a tab's frames say (pageSays): one call, and where its files aren't there yet, they go in. */
@@ -2388,6 +2400,8 @@ const before = globalThis.JTF.before.create({
   mine: (tabId) => appliedTabs.held(tabId),
   here: async (tabId, tab, profileId) =>
     jobHere(tabId, { url: tab.url, host: hostOf(tab.url), title: tab.title || '' }, profileId, true),
+  readTrail,
+  drawn: (tabId) => within(callFrames(tabId, 'drawn', [], [0]), DRAWN_WAIT, null, null),
   pageSays: (tabId) => pageSays(tabId),
   docsFor: (tabId) => docsFor(tabId),
   showToast: (...args) => showToast(...args),
@@ -4770,6 +4784,9 @@ async function pilotRun(tabId, run) {
       return;
     }
     if (letter && !desks.missing(letter) && !(desk && desk.letter === 'failed')) return;
+    // Past a sign-in the page may be the first to say which job this is: asked before its letter is paid for.
+    const first = uploads ? null : await before.ask(tabId, 'auto', { toast: false, only: 'repeat' });
+    if (first && first.ask) return first.ask;
     say('letters', 'writing your cover letter and tailoring your CV…');
     const q = await quickStart(tabId, { pilot: true, again: true }).catch((err) => ({
       error: String((err && err.message) || err),
@@ -4826,8 +4843,9 @@ async function pilotRun(tabId, run) {
           return done('stopped', says, null, 'noform', nowhere || 'job');
         }
       }
-      await startLetters();
+      const ask = await startLetters();
       if (signal.aborted) continue;
+      if (ask) return done('stopped', ask.text, ask, 'asks', ask.text);
       say('filling', `filling in your details${where()}…`);
       // Only the first fill may write over what is there (Settings › Overwrite): later ones never touch what you typed.
       const summary = await fillTab(tabId, {
@@ -6452,11 +6470,9 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
   const trail = await readTrail(tabId).catch(() => []);
   const [sameTab, went] = await Promise.all([
     appliedTabs.current(tabId, { url: top.url, profileId, trail }).catch(() => ''),
-    before.went(tabId, top.url),
+    before.went(tabId, { ...job, url: top.url }),
   ]);
-  const { anew, other, carry } = went;
-  // (What was asked of the one before is on that one: this one, once it is sent, is news again.)
-  const passed = (went.passed || []).filter((kind) => !/^(sent|pressed|filled)$/.test(kind));
+  const { anew, other, carry, passed } = went;
   const fill = { ...job, filled, profile: profileName, ...(passed.length ? { passed } : {}) };
   if (letter && letter.quick) fill.letterId = letter.id;
   const entry = await store.addHistory(fill, { sameTab, trail, follows, anew, other, carry });
@@ -6480,15 +6496,20 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
  */
 async function jobHere(tabId, top, profileId, read = false) {
   const known = await knownTabJob(tabId, top.url, profileId).catch(() => null);
+  const board = await boardJob(tabId, top.url);
   let page = null;
+  let inner = null; // the board's own page, which names the job where the one around it says "Join us"
   if (read || !known || !known.company || !known.title) {
-    const [frame] = await readJobPages(tabId, [0]).catch(() => []);
+    const frames = await readJobPages(tabId, board ? [0, board.frameId] : [0]).catch(() => []);
+    const frame = frames.find((f) => f.frameId === 0);
     page = frame && !frame.error && application.pageUrl(top.url) === application.pageUrl(frame.url) ? frame : null;
+    inner = (board && frames.find((f) => f.frameId === board.frameId && !f.error)) || null;
   }
   const k = known || {};
-  const p = page || {};
-  const ats = p.ats && p.ats.name ? p.ats : jobpage.ats(top.url);
-  const posting = p.posting && p.posting.url ? p.posting.url : '';
+  const p = { ...(page || {}) };
+  if (inner && inner.title) Object.assign(p, { title: inner.title, company: inner.company || p.company });
+  const ats = p.ats && p.ats.name ? p.ats : jobpage.ats(board ? board.url : top.url);
+  const posting = p.posting && p.posting.url ? p.posting.url : board ? board.url : '';
   // When its form closes, as the posting or Trackr says. (None says nothing: a date known before stays.)
   const closes = k.closes || (p.posting && p.posting.closes) || '';
   return {
@@ -7247,6 +7268,14 @@ const CONTENT_ONLY = new Set([
 const isExtensionPage = (sender) => !!sender.url && sender.url.startsWith(api.runtime.getURL(''));
 const isContentScript = (sender) => !!sender.tab && !isExtensionPage(sender);
 
+// The popups open now, by the name each gives with what it sends.
+const popups = new Set();
+api.runtime.onConnect.addListener((port) => {
+  if (!port.name.startsWith('jtf-popup:')) return;
+  popups.add(port.name);
+  port.onDisconnect.addListener(() => popups.delete(port.name));
+});
+
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const type = msg && (msg.type || (msg.action && ACTION_TYPES[msg.action]));
   const handler = type && HANDLERS[type];
@@ -7255,6 +7284,11 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!allowed) return false;
   Promise.resolve()
     .then(() => handler(msg, sender))
+    .then((r) => {
+      // Asked of a popup that has closed meanwhile (a click on the page is enough): on the page, or nobody would know.
+      if (r && r.ask && msg.popup && !popups.has(msg.popup)) before.show(msg.tabId).catch(() => {});
+      return r;
+    })
     .then(sendResponse, async (err) => sendResponse({ error: await explainError(err, msg.tabId) }));
   return true;
 });

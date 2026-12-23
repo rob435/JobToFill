@@ -280,6 +280,31 @@ test('before: the popup says it as it opens, and its buttons answer', async () =
   await page.close();
 });
 
+test('before: a popup closed before it could ask leaves the question to the page', async () => {
+  for (const button of ['#fill', '#quick-apply', '#autopilot', '#tonight-add']) {
+    await had({ url: h.url(JOB) });
+    const page = await h.open(JOB);
+    await listen(h, page);
+    const popup = await h.extPage(`popup/popup.html?tab=${await h.tabId(page)}`);
+    await until(popup.call, () => !document.querySelector('#before').hidden);
+    // (A page still drawing itself: there is time to click on it.)
+    await page.evaluate(() => {
+      const main = document.querySelector('main');
+      const busy = Object.assign(document.createElement('p'), { textContent: 'Loading' });
+      busy.setAttribute('role', 'progressbar');
+      main.before(busy);
+      main.hidden = true;
+      setTimeout(() => (busy.remove(), (main.hidden = false)), 2500);
+    });
+    await popup.call((sel) => document.querySelector(sel).click(), button);
+    await wait(500);
+    await popup.close();
+    assert.ok(await asked(page, /^You applied to this /), button);
+    assert.equal(await boxes(page), 0, button);
+    await page.close();
+  }
+});
+
 test('before: the panel asks in its own place', async () => {
   await had({ url: h.url(JOB) });
   const page = await h.open(JOB);
@@ -316,6 +341,43 @@ test('before: Tonight leaves out a role that was applied to, and says so', async
   assert.match((await item()).about, /^You applied/);
 });
 
+test('before: “Get it ready anyway” in Tonight’s own tab, from the popup and from the panel', async () => {
+  const item = () =>
+    h.bg(async () => {
+      const { store } = globalThis.JTF;
+      const [x] = await store.getTonight((await store.getActive()).profile.id);
+      return x && { state: x.state, code: x.code };
+    });
+  for (const from of ['popup', 'panel']) {
+    await had({ url: 'https://acme.example/jobs/9' });
+    const page = await h.open(`${JOB}?from=${from}`);
+    const tab = await h.tabId(page);
+    assert.ok((await h.handler('jtf:night-add', page)).ask, from);
+    // (As Tonight leaves one it opened itself and stopped at: on the list, with its question.)
+    await h.bg(
+      async ([tabId, url]) => {
+        const { store } = globalThis.JTF;
+        const base = { id: `n${tabId}`, url, form: url, tabId, state: 'stopped', code: 'asks', about: 'x' };
+        const at = { addedAt: Date.now(), updatedAt: Date.now() };
+        await store.updateTonight((await store.getActive()).profile.id, () => [{ ...base, ...at, started: true }]);
+      },
+      [tab, page.url()],
+    );
+    const view = await h.extPage(`${from}/${from}.html?tab=${tab}`);
+    await until(view.call, () => document.querySelector('[data-press="before-anyway"]'));
+    await view.call(() => document.querySelector('[data-press="before-anyway"]').click());
+    await until(async () => ((await item()) || {}).code !== 'asks').catch(async (err) => {
+      throw new Error(`${from}: ${err.message}: ${JSON.stringify(await item())}`);
+    });
+    await view.close().catch(() => {});
+    await page.close();
+    await h.bg(async () => {
+      const { store } = globalThis.JTF;
+      await store.updateTonight((await store.getActive()).profile.id, () => []);
+    });
+  }
+});
+
 test('before: the letter studio asks before it writes', async () => {
   await had({ url: h.url(JOB) });
   const page = await h.open(JOB);
@@ -326,6 +388,19 @@ test('before: the letter studio asks before it writes', async () => {
   assert.equal(ai.calls.length, calls);
   await studio.call(() => document.querySelector('[data-press="before-anyway"]').click());
   await until(studio.call, () => document.querySelector('#before').hidden);
+  await studio.close();
+  await page.close();
+});
+
+test('before: the letter studio goes on when its question was answered in the popup', async () => {
+  await had({ url: h.url(JOB) });
+  const page = await h.open(JOB);
+  const studio = await h.extPage(`studio/studio.html?tab=${await h.tabId(page)}`);
+  await until(studio.call, () => document.querySelectorAll('#before button').length === 3);
+  assert.equal((await h.handler('jtf:before-answer', page, { press: 'before-anyway' })).go, true);
+  await studio.call(() => document.querySelector('[data-press="before-anyway"]').click());
+  await until(studio.call, () => !/Nothing is written yet/.test(document.querySelector('#job-body').textContent));
+  assert.equal(await studio.call(() => document.querySelector('#before').hidden), true);
   await studio.close();
   await page.close();
 });
@@ -376,6 +451,104 @@ test('before: past a sign-in, the page that names the job is still looked up; th
   const own = await h.bg((id) => globalThis.JTFBackground.fillTab(id, { advance: true }), await h.tabId(later));
   assert.equal(own.ask, undefined, 'one left half done is carried on with');
   await later.close();
+});
+
+test('before: Apply for me asks about the job it finds past a sign-in', chromium, async () => {
+  const site = /^https:\/\/careers\.acme-example\.com\//;
+  const signIn = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head><body><main>
+    <h1>Sign in</h1><form id="f"><label for="e">Email address</label><input id="e" type="email" name="email" required>
+    <label for="p">Password</label><input id="p" type="password" name="p" autocomplete="current-password" required>
+    <button type="submit">Sign In</button></form></main><script>document.getElementById('f').onsubmit = (e) => {
+    e.preventDefault(); location.href = '/in'; };</script></body></html>`;
+  await h.context.route(site, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: /\/in$/.test(route.request().url()) ? fixture(JOB) : signIn,
+    }),
+  );
+  const accounts = (list) =>
+    h.bg((l) => globalThis.JTF.passwords.update((d) => Object.assign(d, { credentials: l })), list);
+  const account = { id: 'c1', host: 'careers.acme-example.com', username: 'ada@example.com', updatedAt: 1 };
+  await accounts([{ ...account, password: 'Acme-Pass-24' }]);
+  await had({ url: 'https://acme.example/jobs/9' });
+  const page = await h.context.newPage();
+  await page.goto('https://careers.acme-example.com/start');
+  const [tabs, calls] = [await tabCount(), ai.calls.length];
+  assert.deepEqual(await h.handler('jtf:autopilot', page), { ok: true }, 'nothing is known of it yet');
+  const status = async () => h.bg((id) => globalThis.JTFBackground.runStatus(id), await h.tabId(page));
+  const run = await until(
+    async () => {
+      const r = await status();
+      return r && r.state !== 'running' && r;
+    },
+    null,
+    null,
+    60000,
+  );
+  assert.deepEqual([run.state, run.code, /\/in$/.test(page.url())], ['stopped', 'asks', true], JSON.stringify(run));
+  await wait(1500);
+  assert.equal(await tabCount(), tabs, 'no letter studio is opened');
+  assert.deepEqual([ai.calls.length, await boxes(page)], [calls, 0]);
+  await accounts([]);
+  await h.context.unroute(site);
+  await page.close();
+});
+
+test('before: Fill pressed on a page still drawing itself asks once it names its job', chromium, async () => {
+  const site = /^https:\/\/careers\.acme-example\.com\//;
+  const [form] = fixture(JOB).match(/<main[\s\S]*<\/main>/);
+  await h.context.route(site, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Careers</title></head><body>
+      <div id="app"><div role="progressbar">Loading</div></div><script>setTimeout(() => {
+      document.title = 'Graduate Software Engineer | Acme';
+      document.getElementById('app').innerHTML = ${JSON.stringify(form)}; }, 1500);</script></body></html>`,
+    }),
+  );
+  await had({ url: 'https://acme.example/jobs/9' });
+  const page = await h.context.newPage();
+  await page.goto('https://careers.acme-example.com/apply');
+  await listen(h, page);
+  const r = await shortcut(page);
+  assert.equal(r.ask && r.ask.kind, 'sent', JSON.stringify(r));
+  assert.equal(await boxes(page), 0);
+  await h.context.unroute(site);
+  await page.close();
+});
+
+test('before: a job in a Greenhouse frame on the employer’s page is known by its number', chromium, async () => {
+  const sites = [/^https:\/\/careers\.acme-example\.com\//, /^https:\/\/boards\.greenhouse\.io\//];
+  const board = 'https://boards.greenhouse.io/embed/job_app?for=acme&amp;token=4412345';
+  const bodies = [
+    `<!doctype html><html lang="en"><head><title>Join us</title></head><body><h1>Join us</h1>
+     <iframe src="${board}" width="700" height="900"></iframe></body></html>`,
+    fixture(JOB),
+  ];
+  for (const [i, site] of sites.entries())
+    await h.context.route(site, (route) => route.fulfill({ contentType: 'text/html', body: bodies[i] }));
+  const open = async () => {
+    const page = await h.context.newPage();
+    await page.goto('https://careers.acme-example.com/apply');
+    await listen(h, page);
+    return page;
+  };
+  await had({ url: 'https://boards.greenhouse.io/acme/jobs/4412345', role: 'Software Engineer, New Grad' });
+  let page = await open();
+  assert.equal(((await shortcut(page)).ask || {}).kind, 'sent');
+  await page.close();
+  // One applied for there is in the log by its name and number too.
+  await had();
+  page = await open();
+  assert.ok((await shortcut(page)).filled >= 4);
+  await until(async () => (await history()).length === 1);
+  const [entry] = await history();
+  assert.deepEqual(
+    [entry.role, entry.company, entry.ats, entry.jobId],
+    ['Graduate Software Engineer', 'Acme', 'greenhouse', '4412345'],
+  );
+  for (const site of sites) await h.context.unroute(site);
+  await page.close();
 });
 
 test('before: an old attempt and an entry an email made are looked at too', async () => {
@@ -534,6 +707,76 @@ test('before: the site says you applied already: it goes in the log as sent, on 
     assert.equal((await ask(again, 'jtf:fill'))[0], 'sent');
     await again.close();
   }
+});
+
+test('before: an answer about one job says nothing of the next one opened in that tab', async () => {
+  // Neither address names a job ("acme.com/apply"): only the names on them tell the two apart.
+  const next = h.url(`${JOB}?firm=Zenith&role=Data+Analyst+Intern`, '127.0.0.1');
+  const fills = async (page) => {
+    await page.goto(next);
+    await listen(h, page);
+    const r = await shortcut(page);
+    assert.ok(r.filled >= 4, JSON.stringify(r.ask));
+    await until(h.bg, async () => (await globalThis.JTF.store.getHistory()).some((a) => a.company === 'Zenith'));
+    return history();
+  };
+  // Not asked yet: another page is none of it, in the popup or the panel.
+  await had({ url: h.url(JOB) });
+  let page = await h.open(JOB);
+  await listen(h, page);
+  assert.equal((await shortcut(page)).ask.kind, 'sent');
+  await page.goto(next);
+  assert.equal((await h.handler('jtf:before', page)).view, null);
+  await page.close();
+  for (const [app, button] of [
+    [{ sent: false }, 'Carry on'],
+    [{ sent: true }, 'Fill it anyway'],
+  ]) {
+    await had({ url: h.url(JOB), ...app });
+    page = await h.open(JOB);
+    await listen(h, page);
+    await shortcut(page);
+    assert.equal(await pressToast(h, page, button), true);
+    await until(async () => (await boxes(page)) >= 4);
+    await wait(500);
+    const log = await fills(page);
+    const zenith = log.find((a) => a.company === 'Zenith');
+    assert.deepEqual([zenith.role, zenith.again, zenith.passed], ['Data Analyst Intern', undefined, undefined], button);
+    const first = log.find((a) => a.id === 'had0');
+    assert.deepEqual([first.company, first.url], ['Acme', h.url(JOB)], `${button}: the first stays its own`);
+    await page.close();
+  }
+  // What the site says of the next one is asked about in its turn.
+  await had();
+  const says = `says=${encodeURIComponent('You have already applied for this job.')}`;
+  page = await h.open(`${JOB}?${says}`);
+  await listen(h, page);
+  await shortcut(page);
+  assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
+  await until(async () => (await boxes(page)) >= 4);
+  await page.goto(`${next}&${says}`);
+  assert.equal(((await shortcut(page)).ask || {}).kind, 'page');
+  await page.close();
+});
+
+test('before: a question still up when the site goes on to another job isn’t answered for that one', async () => {
+  const at = `${JOB}?job=10101&says=${encodeURIComponent('You have already applied for this job.')}`;
+  await had();
+  const page = await h.open(at);
+  await listen(h, page);
+  const { ask: q } = await shortcut(page);
+  assert.equal(q.kind, 'page');
+  // (An address that changes without a page being loaded: the notice stays.)
+  await page.evaluate(() => {
+    history.pushState({}, '', '?job=20202&role=Data+Scientist');
+    document.getElementById('role').textContent = 'Data Scientist';
+    document.title = 'Data Scientist | Acme';
+    document.querySelector('#main p').remove();
+  });
+  assert.equal(await pressToast(h, page, 'Add it to Applications'), true);
+  assert.ok(await asked(page, /about another page/));
+  assert.deepEqual(await history(), [], 'nobody said the second was applied for');
+  await page.close();
 });
 
 test('before: Submit pressed with no word that it went, and an application deleted from the log since', async () => {

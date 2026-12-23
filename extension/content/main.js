@@ -2833,6 +2833,16 @@
     return scan(profile);
   }
 
+  /** Once a page still drawing itself shows its form (what a fill waits for too), or is through: it says what job it is. */
+  async function drawn() {
+    const boxes = () => Array.from(document.querySelectorAll('input, select, textarea')).some(JTF.dom.isVisible);
+    let waited = 0;
+    for (; waited < 4000 && stillDrawing() && !boxes(); waited += 200)
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    if (waited) await settle(1200, 250);
+    return { waited };
+  }
+
   // How long a form that is drawn but still hidden is waited for: a slow answer from the site, not a form never shown.
   const VEIL_WAIT = 10000;
 
@@ -5199,6 +5209,7 @@
     },
     learn: serial(learn),
     jobContext,
+    drawn,
     writingPolicy,
     /** Where the job is, as a fill reads it from this page (for the detection benchmark's reading of a saved page). */
     jobLocation: () => ({ jobLocation: jobLocation(null) }),
