@@ -245,7 +245,7 @@
    */
   function next(s) {
     const stop = (why) => ({ do: 'stop', why });
-    const known = !!(s.evidence || s.exists);
+    const known = !!(s.evidence || s.exists || s.locked); // (what is locked is an account)
     const over = s.locked || s.refusals >= MOST;
     if (s.kind === 'chooser') return { do: 'to-email' };
     if (s.kind === 'signup') {

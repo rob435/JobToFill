@@ -5648,7 +5648,7 @@ async function signinNoted(msg, sender) {
   if (msg.reset || msg.other) await dropHand(tabId);
   if (msg.signup) await noteSignins(place, (rec, now) => ({ ...rec, creating: now }));
   if (msg.reset) {
-    await noteSignins(place, (rec) => ({ ...rec, tries: [] }));
+    await noteSignins(place, (rec) => ({ ...rec, tries: [], lockedAt: 0 }));
     await endFlow(tabId);
   } else if (msg.other && flow && flow.signin) await endFlow(tabId);
   if (msg.reset || msg.other) return { ok: true };
@@ -5815,6 +5815,15 @@ async function siteAnswer(tabId, flow, page, opts) {
   if (flow.stage === 'verify-email') {
     if (opts && opts.auto) return { lines: [] };
     flow.stage = 'link-opened';
+  }
+
+  // The account is locked: left alone for a while, on this page or any other of the site's; and there is one.
+  if (page.locked === 'yes') {
+    await noteSignins(place, (rec, now) => ({ ...rec, lockedAt: now }));
+    await passwords.notePlace(place, { exists: Date.now() });
+    await dropHand(tabId);
+    flow.signin = null;
+    return null;
   }
 
   if (page.badLogin || page.absent) {
@@ -6253,7 +6262,8 @@ api.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.url && RESET_PAGE.test(info.url.replace(/^https?:\/\/[^/]+/, ''))) {
     const site = signin.placeOf(hostOf(info.url), '');
     withSignins(({ places }) => {
-      for (const [place, rec] of Object.entries(places)) if (place.startsWith(site)) rec.tries = [];
+      for (const [place, rec] of Object.entries(places))
+        if (place.startsWith(site)) Object.assign(rec, { tries: [], lockedAt: 0 });
     }).catch(() => {});
   }
   if (info.status === 'complete') handLook(tabId).catch(() => {});

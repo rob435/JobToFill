@@ -45,6 +45,7 @@ const TABLE = [
   ['Fill again, the default refused minutes ago', { ...LOGIN, ...KNOWN, refusals: 1 }, 'stop', 'refused'],
   ['three wrong sign-ins', { ...LOGIN, next: true, refusals: 3, bad: true }, 'stop', 'enough'],
   ['the account is locked', { ...LOGIN, ...KNOWN, next: true, locked: true }, 'stop', 'locked'],
+  ['…on a page that opens on sign-up', { ...SIGNUP, next: true, locked: true }, 'to-signin', 'known'],
   ['no such account, says the page', { ...LOGIN, next: true, absent: true }, 'to-signup', 'absent'],
   ['…though you applied there', { ...LOGIN, ...KNOWN, next: true, absent: true }, 'stop', 'absent'],
 

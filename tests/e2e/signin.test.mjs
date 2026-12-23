@@ -373,6 +373,22 @@ test('a site slow to answer: nothing else is sent meanwhile, and its refusal is 
   await next.page.close();
 });
 
+test('a locked account is left alone, on the page opened anew too, and no other is created', { skip }, async () => {
+  const { page, id } = await start(`${WD}?fresh=1&lock=1&existing=Another-Pass-99`);
+  await eventually(async () => /says the account is locked/.test(await toast(page)), 30000, 'the lock to be said');
+  await over(id);
+  for (const url of [`${WD}?existing=Another-Pass-99`, `${WD}?view=login`]) {
+    await page.goto(url);
+    await sleep(600);
+    await press(id);
+    await eventually(async () => /says the account is locked/.test(await toast(page)), 20000, 'said again');
+    await over(id);
+  }
+  assert.equal(await stored(page, 'tries'), '1', 'each wrong sign-in would lock it for longer');
+  assert.equal(await stored(page, 'creates'), null);
+  await page.close();
+});
+
 /* ---------------------------------------------------- signed in by hand */
 
 /** Workday's sign-in, an account known there and no password for it: Fill leaves it to you. */
