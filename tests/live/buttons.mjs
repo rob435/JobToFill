@@ -4,7 +4,7 @@
 // answered, what the check put right and what it left, what the page still wants, and a full-page screenshot.
 //
 // Nothing is ever sent. JobToFill never submits; on top of that every request that leaves this machine and isn't a
-// read (GET, HEAD, OPTIONS) is aborted at the browser, and counted. The few reads some boards make as POSTs (Ashby's
+// read (GET, HEAD, OPTIONS) is aborted at the browser, and counted (an upload to a file store is answered there instead). The few reads some boards make as POSTs (Ashby's
 // GraphQL queries, Phenom's widgets) go through only when they carry none of the applicant's details. Presses of
 // buttons that read like Submit, form submissions and pages that look like a confirmation are flagged.
 //
@@ -48,6 +48,7 @@ const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])$/;
 // The applicant's details: a request that carries any of them is never let through.
 const PERSONAL = [
   SURVEY_PROFILE.contact.email,
+  SURVEY_PROFILE.contact.schoolEmail,
   SURVEY_PROFILE.contact.phone,
   SURVEY_PROFILE.contact.phone.replace(/\D/g, ''),
   SURVEY_PROFILE.address.line1,
@@ -63,7 +64,7 @@ function personal(req) {
   return PERSONAL.some((p) => body.includes(p) || url.includes(encodeURIComponent(p)) || url.includes(p));
 }
 
-/** A read some boards send as a POST: a GraphQL query (Ashby's posting), Phenom's widgets and its lists. */
+/** A read some boards send as a POST: a GraphQL query (Ashby's posting), Phenom's widgets and its lists, Yello's lists. */
 function readPost(req) {
   const url = new URL(req.url());
   const body = req.postData() || '';
@@ -83,8 +84,51 @@ function readPost(req) {
     );
   }
   if (/^\/widgets\/?$/.test(url.pathname)) return true;
+  // A page of a dropdown's options (SMBC's "Were you previously employed by SMBC?"), asked with nothing chosen in it yet.
+  if (/\/external\/fields\/[\w-]+\/choices\/search\/?$/.test(url.pathname))
+    return [...new URLSearchParams(body)].every(([k, v]) => /^(authenticity_token|page|q|term|search)$/.test(k) || !v);
   if (/\/applySubmit\/?$/.test(url.pathname)) return /^apply(Get|Fetch)/i.test((json() || {}).ddoKey || '');
   return false;
+}
+
+/**
+ * What a file store answers an upload with, said here in its place: the file never leaves, and the page carries on as it
+ * would (Workable shows "Sorry, an unknown error occurred." in place of its form when its upload is refused). An upload to
+ * Amazon's S3, Pinpoint's two steps (where to put it, then the file), and Paylocity's. Null for any other request.
+ */
+function storeAnswers(req, url) {
+  const headers = {
+    'access-control-allow-origin': req.headers().origin || '*',
+    'access-control-allow-credentials': 'true',
+    'access-control-expose-headers': 'ETag, Location',
+  };
+  if (/(^|\.)s3[.-][\w.-]*amazonaws\.com$/.test(url.hostname))
+    return { status: 204, headers: { ...headers, etag: '"stand-in"', location: `${url.origin}/stand-in` } };
+  // Paylocity loads its page anew when a request fails ("Failed to fetch"): its own upload, and its look at the email.
+  const json = (body) => ({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(body) });
+  if (/\/Recruiting\/Jobs\/FileUpload\/?$/.test(url.pathname)) return json({ fileStoreId: 1, isSuccessResult: true });
+  if (/\/Jobs\/GetEnhancedEmailValidation$/.test(url.pathname))
+    return json({ isValid: true, suggestedEmailAddress: '' });
+  if (!/\/active_storage\/direct_uploads$/.test(url.pathname)) return null;
+  let blob = {};
+  try {
+    blob = JSON.parse(req.postData() || '{}').blob || {};
+  } catch {
+    // Not the JSON it always is: an answer without the file's name does.
+  }
+  const direct = {
+    url: 'https://stand-in.s3.amazonaws.com/upload',
+    headers: { 'Content-Type': blob.content_type || '' },
+  };
+  const body = {
+    ...blob,
+    id: 1,
+    key: 'stand-in',
+    signed_id: 'stand-in',
+    attachable_sgid: 'stand-in',
+    direct_upload: direct,
+  };
+  return { status: 200, headers, contentType: 'application/json', body: JSON.stringify(body) };
 }
 
 /** Abort every request off this machine that isn't a read; `tally()` is the current run's record of them. */
@@ -102,6 +146,10 @@ async function guard(context, tally) {
     const line = `${req.method()} ${url.host}${url.pathname}${op ? `?op=${op}` : ''}`.slice(0, 160);
     if (!/^https?:$/.test(url.protocol) || LOCAL.test(url.hostname)) return route.continue().catch(() => {});
     if (READS.has(req.method())) {
+      if (personal(req)) {
+        t.blocked.push(`${line} [applicant data]`);
+        return route.abort('blockedbyclient').catch(() => {});
+      }
       if (req.isNavigationRequest() && CONFIRMATION.test(url.pathname + url.search)) t.confirmations.push(req.url());
       return route.continue().catch(() => {});
     }
@@ -110,6 +158,8 @@ async function guard(context, tally) {
       return route.continue().catch(() => {});
     }
     t.blocked.push(line + (personal(req) ? ' [applicant data]' : ''));
+    const answer = storeAnswers(req, url);
+    if (answer) return route.fulfill(answer).catch(() => {});
     return route.abort('blockedbyclient').catch(() => {});
   });
 }
@@ -275,11 +325,11 @@ export async function press(h, button, tabId, started) {
     let quick = null;
     let said = '';
     while (Date.now() < deadline) {
-      quick = await h.bg(() => globalThis.JTF.store.getQuickStatus()).catch(() => null);
+      quick = await h.bg((id) => globalThis.JTF.store.getQuickStatus(id), tabId).catch(() => null);
       if (quick && quick.message !== said)
         console.log(`    quick ${quick.state}: ${String(quick.message).slice(0, 150)}`);
       said = quick && quick.message;
-      if (quick && quick.state !== 'running') break;
+      if (quick && !/^(queued|running)$/.test(quick.state)) break;
       await sleep(1500);
     }
     // The check starts with the fill the letter's arrival makes; a Quick apply that failed may never start one.

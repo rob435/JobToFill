@@ -335,6 +335,27 @@ test('right to work where the job is: the page’s location line or its own word
     assert.equal(await selectedText(again, '#q_sponsor'), 'No');
     assert.equal(await value(again, '#q_context'), 'I have the right to work and do not need visa sponsorship.');
     await again.close();
+    // Beltways: a town no map of cities lists, under a plain "Location" label.
+    const labelled = await h.open('work-rights.html?label=1');
+    await h.fill(labelled);
+    assert.equal(await selectedText(labelled, '#q_based'), 'No');
+    assert.equal(await selectedText(labelled, '#q_sponsor'), 'Yes');
+    await labelled.close();
+    // Quick apply's first fill comes before the job is found: once it says Kentucky, our own answers are put right, and
+    // the one the person has changed since is theirs.
+    const unsaid = await h.open('work-rights.html?unsaid=1');
+    await h.fill(unsaid);
+    assert.equal(await selectedText(unsaid, '#q_sponsor'), 'No');
+    assert.equal(await selectedText(unsaid, '#q_based'), 'Yes');
+    await typeInto(unsaid, '#q_context', 'I hold an L-1 visa.');
+    await h.bg(
+      ([id, url]) => globalThis.JTF.store.setTabJob(id, { host: 'localhost', url, job: { location: 'Hebron, KY' } }),
+      [await h.tabId(unsaid), unsaid.url()],
+    );
+    await h.fill(unsaid);
+    assert.equal(await selectedText(unsaid, '#q_sponsor'), 'Yes', 'worked out again from where the job is');
+    assert.equal(await value(unsaid, '#q_context'), 'I hold an L-1 visa.');
+    await unsaid.close();
   } finally {
     await h.setProfile({ personal: original.personal, address: original.address });
   }
@@ -366,6 +387,27 @@ test('Ashby-style form: Yes/No toggle buttons, ARIA radios and checkboxes, label
   assert.equal(await checked(page, '#src6'), false, 'one long option keeps the list a list');
   assert.equal(await checked(page, '#deg0'), true);
   assert.equal(await checked(page, '#deg1'), false);
+  // A question tied to none of its boxes still says it is required: left empty, it is never "everything is in".
+  const required = await h.bg(
+    async (id) => {
+      const [res] = await globalThis.JTF.api.scripting.executeScript({
+        target: { tabId: id },
+        func: () => {
+          const { JTF } = globalThis;
+          const fields = JTF.dom.collect(document).filter((f) => JTF.dom.isRequired(f));
+          return fields.map((f) => JTF.util.cleanLabel(JTF.matcher.questionText(f.desc), 40));
+        },
+      });
+      return res.result;
+    },
+    await h.tabId(page),
+  );
+  assert.deepEqual(required, [
+    'Where are you currently located?',
+    'Are you authorized to work in the countr…',
+    'Degree Type',
+    'Gender',
+  ]);
   await page.close();
 });
 
@@ -410,7 +452,8 @@ test('Ashby: boxes named after their option under two questions, a long Yes besi
 test('acknowledgement groups: every statement you agree to, never an opt-in or an SMS sign-up', async () => {
   const page = await h.open('consent-groups.html');
   const r = await h.fill(page);
-  assert.equal(r.consents, 2, 'two acknowledgement groups; the SMS question is not one');
+  // (Said as boxes: “3 acknowledgement boxes are left for you to tick”.)
+  assert.equal(r.consents, 3, 'two boxes of one question, one of the next; not its opt-in, nor the SMS question');
   assert.equal(await checked(page, '#pp0'), false, 'left for you by default');
   await page.close();
   try {
@@ -481,8 +524,8 @@ test('Pinpoint custom questions: Yes/No inside a page-wide fieldset, school vs d
   assert.equal(await value(page, '#answers_3_text'), '', 'an Abitur grade is not your degree GPA');
   assert.equal(await value(page, '#answers_4_text'), '3.9');
   assert.equal(await value(page, '#answers_5_text'), 'Analytical Engines Inc');
-  assert.equal(await checked(page, '#process_information'), false, 'acknowledgements are left for you by default');
-  assert.equal(r.consents, 1, '"Allow us to process your personal information" is an acknowledgement');
+  assert.equal(await checked(page, '#process_information'), false);
+  assert.equal(r.consents, 0, 'its own words above say it is for contacting you with future jobs: an opt-in, yours');
   await page.close();
 });
 
@@ -710,6 +753,25 @@ test('one fill at a time per tab: Fill pressed twice joins the running fill, and
   );
   assert.ok(all.filled > 15);
   assert.equal(letter.filled, 1, 'its own fill, after the first');
+  await page.close();
+});
+
+test('Fill pressed while the check fills the page is a fill of its own, never an answer from the check’s', async () => {
+  const page = await h.open('greenhouse-remix.html');
+  const tabId = await h.tabId(page);
+  // The check's own fill (checkAfter), which read the settings before "Always tick these" changed them.
+  await h.bg((id) => {
+    globalThis.checksFill = globalThis.JTFBackground.fillTab(id, { pilot: true, ai: false, keep: true });
+  }, tabId);
+  await until(async () => (await value(page, '#first_name')) === 'Ada');
+  const [own, pressed] = await h.bg(async (id) => {
+    await globalThis.JTF.store.saveSettings({ consents: true });
+    return Promise.all([globalThis.checksFill, globalThis.JTFBackground.fillTab(id, { flow: true })]);
+  }, tabId);
+  await h.setSettings({ consents: false });
+  assert.equal(own.consents, 1, 'the check’s fill left the box');
+  assert.equal(pressed.consents, 0, 'the one you pressed ticks it');
+  assert.equal(await page.$eval('input[name="question_1004[]"]', (e) => e.checked), true);
   await page.close();
 });
 
@@ -1169,7 +1231,7 @@ test('Oracle-style country comboboxes and nickname boxes: aliases, mouse-only an
     ]);
     assert.deepEqual(await picked('country-b'), ['United Kingdom (GB)', 'United Kingdom (GB)']);
     assert.deepEqual(await picked('country-c'), ['Great Britain', 'Great Britain']);
-    assert.equal(await value(page, '#preferred-name'), 'Ada Lovelace', 'legal name, never the profile nickname');
+    assert.equal(await value(page, '#preferred-name'), 'Ada', 'legal name, never the profile nickname');
     assert.equal(await value(page, '#preferred-full'), 'Ada Lovelace');
     assert.equal(await value(page, '#legal-first'), 'Ada');
     await page.close();

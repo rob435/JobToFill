@@ -296,6 +296,11 @@ test('application questions whose wording used to slip through', () => {
   assert.equal(sel('What degree are you currently pursuing?'), 'edu.degree');
   assert.equal(sel('Which degree are you studying for?'), 'edu.degree');
   assert.equal(sel('Type of degree'), 'edu.degree');
+  // Five Rings: the degree after this one is nobody's to guess.
+  const next = ['Bachelor’s', 'Master’s', 'PhD or Doctorate', 'Other'];
+  assert.equal(sel('If so, please specify the type of degree you plan to pursue.', ...next), null);
+  assert.equal(sel('Which degree would you like to study?', ...next), null);
+  assert.equal(sel('Please select the degree you are pursuing or plan to pursue', ...next), 'edu.degree');
   assert.notEqual(sel('Are you currently pursuing a degree?', 'Yes', 'No'), 'edu.degree');
   assert.notEqual(sel('What degree are you currently pursuing?', 'Yes', 'No'), 'edu.degree');
   assert.equal(sel('What is your expected graduation date?'), 'edu.end');
@@ -520,8 +525,9 @@ test('contact and identity questions that only look like personal fields', () =>
   assert.equal(ask('Do you hold any other citizenships?', 'select', ['Yes', 'No']), 'personal.dualNationality');
   assert.equal(ask('Dual nationality'), 'personal.dualNationality');
   assert.equal(ask('Pronouns'), 'pronouns');
-  assert.equal(ask('How do you pronounce your name?'), null, 'neither your pronouns nor your name');
-  assert.equal(ask('Name pronunciation'), null);
+  // Neither your pronouns nor your name.
+  assert.equal(ask('How do you pronounce your name?'), 'name.pronunciation');
+  assert.equal(ask('Name pronunciation'), 'name.pronunciation');
   assert.equal(ask('Has a bonding company ever denied you coverage?', 'select', ['Yes', 'No']), null);
   // The box for "Other" is for an answer the profile doesn't have.
   assert.equal(ask('If you selected Other, please specify'), null);
@@ -551,6 +557,28 @@ test('skills and spoken languages', () => {
   assert.equal(inEntry('Speaking', 'combo'), 'lang.level:speaking');
   assert.equal(inEntry('Overall', 'select'), 'lang.level:overall');
   assert.equal(inEntry('Proficiency Level', 'combo'), 'lang.level:proficiency level');
+  // However a tenant words them: a required "Comprehension", "Reading Proficiency", "Understanding" and the like.
+  for (const asked of [
+    'Comprehension*',
+    'Listening',
+    'Understanding',
+    'Reading Proficiency',
+    'Writing Proficiency',
+    'Overall Proficiency',
+    'Level of proficiency in reading',
+    'Reading / Writing',
+    'Fluency Level',
+    'How well do you speak it?',
+  ])
+    assert.match(inEntry(asked, 'combo'), /^lang\.level:/, asked);
+  for (const tick of ['Native', 'Fluent', 'Mother tongue', 'Is this your native language?'])
+    assert.equal(inEntry(tick, 'checkbox', { inputType: 'checkbox' }), 'lang.native', tick);
+  assert.equal(inEntry('Language Name', 'combo'), 'lang.name', 'not yours');
+  const LEVELS = opts('Beginner', 'Intermediate', 'Advanced', 'Fluent');
+  const own = (label, section) => typeOf(desc({ label, section }, { kind: 'select', options: LEVELS }));
+  assert.match(own('What is your level of French?', 'Questions'), /^lang\.level/);
+  assert.match(own('Reading', 'French'), /^lang\.level/, 'under a heading that names the language');
+  assert.equal(own('What is your level of Python?', 'Questions'), null, 'no spoken language');
   assert.equal(typeOf(desc({ label: 'Language' })), 'languages');
   assert.equal(typeOf(desc({ label: 'Speaking' }, { kind: 'select' })), null, 'no language entry around it');
 });
@@ -636,7 +664,8 @@ test('real screening questions from graduate application forms', () => {
       'Do you have an immediate family member or domestic partner employed by Ernst & Young, that engages in audit work?',
       'text',
     ),
-    null,
+    'compliance.acquaintances',
+    'the auditors, not the employer: yours to say',
   );
   // Never a subject: Yes or No, from whether yours is one of those named (Appian).
   assert.equal(
@@ -814,7 +843,7 @@ test('salary currency and pay period boxes are not the salary; a green card is n
         { kind: 'select', options: currencies },
       ),
     ),
-    null,
+    'job.salaryCurrency',
   );
   assert.equal(
     typeOf(
@@ -1417,7 +1446,7 @@ test('degree classification is its own question; A-levels, UCAS points and a rol
   assert.equal(ask('Grade', 'select', ['1st', '2:1', '2:2', 'Pass']), 'edu.classification');
   assert.equal(ask('A-level grades'), 'edu.gpa', 'answered from a school entry, never the degree class');
   assert.equal(ask('Predicted A-level grades'), 'edu.gpa');
-  assert.equal(ask('UCAS points'), null);
+  assert.equal(ask('UCAS points'), 'edu.ucasPoints', 'added up from A-level grades');
   assert.equal(ask('GPA'), 'edu.gpa');
   assert.equal(ask('Overall Result (GPA)'), 'edu.gpa', 'Workday asks for the GPA');
   assert.equal(
@@ -1537,8 +1566,83 @@ test('Accenture on Pinpoint: degree results, Degree or equivalent, a postgraduat
   assert.equal(pick(), 'Care Leaver');
   p.eeo.carer = 'Yes';
   assert.equal(pick(), 'Primary carer for a close relative ');
+  // Da Vinci: what is agreed to, not how to take it back.
+  const keep =
+    'I consent to Da Vinci retaining my personal data after the recruitment process has ended so that Da Vinci may ' +
+    'contact me about future job opportunities. I understand that I can withdraw my consent at any time.';
+  assert.match(util.cleanLabel(keep, 80), /^I consent to Da Vinci retaining my personal data/);
+  // Oxford Economics: what is chosen, not how many.
+  const teams =
+    'Please select the top 3 teams that you would prefer to be placed with during the programme. You will spend the ' +
+    'year with one of the teams. Please select at least 3 up to a maximum of 3';
+  assert.match(util.cleanLabel(teams, 80), /^Please select the top 3 teams/);
+  // Where the count comes with what is chosen, or taking it back with what is agreed to, it is the ask.
+  const offices = 'We have offices in London, Paris, Milan, New York, Chicago, Singapore, Tokyo and in Sydney. ';
+  const upTo = 'Please select up to 3 locations you would like to work in.';
+  assert.ok(util.cleanLabel(offices + upTo, 100).endsWith(upTo));
+  const texts = 'I agree to receive text messages about future roles and can opt out at any time.';
+  assert.ok(
+    util.cleanLabel(`We may write to you about other roles, by e-mail or by text. ${texts}`, 100).endsWith(texts),
+  );
   // A label without a question is cut as before.
   assert.equal(util.cleanLabel('word '.repeat(80), 50), 'word '.repeat(10).trim() + '…');
+});
+
+test('a long question cut for the popup still reads as one: from its own start, never the middle of a sentence', () => {
+  // Optiver: an employer's rule on AI at its end is kept only where there is room for what leads to it.
+  const promise =
+    'By submitting this application, you confirm and agree that you will complete any assessment for Optiver ' +
+    'independently and without the use of AI, and that breaking this rule may lead to the withdrawal of your application.';
+  assert.match(
+    util.cleanLabel(promise, 80),
+    /^By submitting this application, you confirm and agree that you will.*…$/,
+  );
+  assert.match(
+    util.cleanLabel(promise, 130),
+    /^By submitting this application, .*… complete any .* without the use of AI$/,
+  );
+  // D.A. Davidson: initials end no sentence…
+  const sponsor =
+    'Will you now or in the future require D.A. Davidson Companies to commence ("sponsor") an immigration case to ' +
+    'lawfully employ you in the United States (for example, H-1B or other employment-based immigration case)?';
+  assert.match(util.cleanLabel(sponsor, 160), /^Will you now or in the future require D\.A\. Davidson/);
+  const asked = (question) => matcher.questionText({ kind: 'radio', signals: { question } });
+  const called =
+    ' This is sometimes called "sponsorship" for an employment-based visa status, in the words of the law.';
+  assert.match(asked(sponsor + called), /^Will you now or in the future require D\.A\. Davidson Companies/);
+  assert.equal(matcher.asksInNote('Work Authorization', sponsor), sponsor, 'nor for the rules');
+  // …but the U.S. does where the next one starts.
+  const us =
+    'We are not able to help with permits for people who are not yet able to work in the U.S. Do you need one from us now?';
+  assert.match(util.cleanLabel(us, 80), /… Do you need one from us now\?$/);
+  const tell =
+    'We can only take people who are already able to work in the U.S. Please describe your visa in a few words.';
+  assert.equal(util.cleanLabel(tell, 60), 'Please describe your visa in a few words.');
+  assert.match(util.cleanLabel(tell.replace('Please describe', 'Describe') + ' Is it yours?', 60), /^We can only take/);
+  // (Told or asked, a sentence of its own: matcher reads the last that asks.)
+  assert.equal(
+    tell.replace('Please describe', 'Describe').split(new RegExp(`(?<=[.?])${util.ENDS_ONE}\\s+`)).length,
+    2,
+  );
+  // "z. B." and "p. ex." end none either.
+  const german =
+    'Bitte beschreiben Sie Ihre Erfahrung im Studium und im Beruf. Haben Sie bereits mit Datenbanken (z. B. PostgreSQL) gearbeitet?';
+  assert.equal(util.cleanLabel(german, 80), 'Haben Sie bereits mit Datenbanken (z. B. PostgreSQL) gearbeitet?');
+  const french =
+    'Avez-vous déjà travaillé avec des outils bureautiques (p. ex. Excel, Word) dans un cadre professionnel ?';
+  assert.match(util.cleanLabel(french, 60), /^Avez-vous déjà travaillé/);
+  // A follow-up alone doesn't say what it follows: the question before it does.
+  const licensed =
+    'Are you presently licensed in the insurance or securities industry? If so, are the disclosures on your Form U-4 up to date?';
+  assert.equal(util.shortName(licensed, 80), 'Are you presently licensed in the insurance or securities industry?…');
+  assert.equal(util.shortName(licensed, 200), licensed);
+  assert.equal(util.shortName('If so, please give details', 80), 'If so, please give details');
+  const octopus = "When would you be available to start in this position? Or what's the length of your notice period?";
+  assert.equal(util.shortName(octopus, 80), 'When would you be available to start in this position?…');
+  // Two of them: still by what was asked first.
+  const twice =
+    'Have you worked for us before? If so, when? If yes, in which office, and who was your manager at the time you were there?';
+  assert.match(util.shortName(twice, 80), /^Have you worked for us before\?/);
 });
 
 test('UK degree classes however a list spells them', () => {
@@ -1691,7 +1795,7 @@ test('live survey (Glasgow undergraduate): what each education and background qu
     ['Name of secondary school', 'edu.school'],
     ['What year did you graduate from high school?', 'edu.end:year'],
     ['Year of completion of A-levels', 'edu.end:year'],
-    ['UCAS points', null],
+    ['UCAS points', 'edu.ucasPoints'],
     // Workday's education dates.
     ['From (Actual)', 'gen.start'],
     ['To (Actual or Expected)', 'gen.end'],
@@ -1779,8 +1883,8 @@ test('ordinal lists that are not degree classes: dates, rankings, years of study
 
 test('boxes that are not yours to fill from the profile: a name "if different", a second or university email', () => {
   // DRW: the legal name is only asked for when it differs from the preferred one.
-  assert.equal(typeOf(desc('Legal First Name (if different from preferred name)')), null);
-  assert.equal(typeOf(desc('Legal Last Name (if different from preferred name)')), null);
+  assert.equal(typeOf(desc('Legal First Name (if different from preferred name)')), 'name.legalIfDifferent');
+  assert.equal(typeOf(desc('Legal Last Name (if different from preferred name)')), 'name.legalIfDifferent');
   assert.equal(typeOf(desc('Preferred Name')), 'name.preferred');
   assert.equal(typeOf(desc('Alternate Email')), 'email.alternate', 'yours to add, never the AI’s');
   assert.equal(typeOf(desc('Confirm email')), 'email.confirm');
@@ -2075,4 +2179,201 @@ test('a long question flattened into one label still asks its last question, pas
     'Do you NOT require sponsorship to work in the UK?',
   ])
     assert.equal(typeOf(desc(q, { kind: 'select', options: opts('Yes', 'No') })), 'job.authorized', q);
+});
+
+test('Trackr’s forms: what each misread question really asks', () => {
+  const YN = ['Yes', 'No'];
+  const ask = (question, kind = 'text', options = null) =>
+    typeOf(desc({ question }, { kind, options: options ? opts(...options) : null }));
+  const cases = [
+    // StepStone's programme for students of colour is called Sponsors for Educational Opportunity: no visa in it.
+    [
+      'Are you currently participating in the Sponsors for Educational Opportunity (SEO) program?',
+      'combobox',
+      null,
+      null,
+    ],
+    ['What are your achieved/predicted grades at College and University?', 'textarea', null, 'edu.summary'], // Dains
+    ['What grade did you achieve at University?', 'radio', ['1st Class', '2:1', '2:2'], 'edu.classification'], // Acturis
+    ['Please provide details of the university modules you are currently taking.', 'textarea', null, null],
+    ['Please state which subject you are currently studying', 'textarea', null, 'edu.field'], // Mako
+    ['Primary Location of Interest', 'combobox', null, 'job.locations'], // William Blair
+    ['Sex Assigned at Birth (required for health benefits)', 'combobox', null, 'eeo.gender'],
+    ['What is the gender you were assigned at birth?', 'combobox', null, 'eeo.gender'], // mthree
+    ['Genre', 'combobox', null, 'eeo.gender'],
+    ['Quel genre de poste recherchez-vous ?', 'text', null, null], // "what kind of job"
+    [
+      'Undergraduate degree GPA (or current GPA if currently enrolled in undergrad).',
+      'select',
+      ['>=3.7', '3.5 - 3.7', '3.0-3.4', '<2.5'],
+      'edu.gpa',
+    ],
+    ['GPA/Grade (Major) Achieved', 'number', null, 'edu.gpa'], // D. E. Shaw
+    ['GPA/Grade (Major) Total', 'number', null, 'edu.gpaScale'],
+    ['GPA/Grade (Cumulative) Total', 'number', null, 'edu.gpaScale'],
+    [
+      'If applicable, please indicate if you hold any additional passports',
+      'select',
+      ['Afghanistan', 'France', 'United Kingdom'],
+      'personal.dualNationality',
+    ],
+    [
+      'If you are currently employed, what is the length of your notice period or non compete (weeks and months)?',
+      'textarea',
+      null,
+      'job.noticePeriod',
+    ],
+    [
+      'If you are an undergraduate considering a master’s degree following graduation, when is your potential master’s graduation date?',
+      'combobox',
+      null,
+      null,
+    ], // Akuna
+    [
+      'Please indicate years experience in related field (including internships)',
+      'select',
+      ['0-1', '1-2', '2-3', '3-5'],
+      'job.yearsExperience',
+    ],
+    [
+      'Please select the track that you feel best aligns with your skills and interests (please bear in mind that allocation to teams will be dependent on a number of factors)',
+      'checkboxes',
+      [
+        'C++ -- Roles involving development of real time, distributed systems',
+        'Python -- Roles involving applications',
+      ],
+      null,
+    ],
+    [
+      'Engineering Discipline Which engineering discipline are you most interested in developing within',
+      'radio',
+      ['Structural Design', 'Civil Infrastructure Design', 'Unsure / Open to Either'],
+      null,
+    ], // Curtins
+    [
+      'Degree Status * ? Please indicate whether degree completed or in progress.',
+      'select',
+      ['Graduated', 'Incomplete', 'Now Attending/Enrolled', 'On Hold'],
+      'edu.completed',
+    ], // D. E. Shaw
+    [
+      'Do you have in-depth experience with at least one major programming language and exposure to object-oriented programming (e.g., C#, Java or C++)? Please provide details',
+      'textarea',
+      null,
+      null,
+    ], // Acturis
+    [
+      'Which programming language would you like to work with during your internship?',
+      'select',
+      ['C++', 'Python'],
+      null,
+    ],
+    ['Is English your primary language?', 'combobox', null, 'languages'],
+    // Where you live now says nothing about where you would live then.
+    ['If successful, where will you live during your employment?', 'text', null, null],
+    [
+      'If your eligibility for employment in the United States is based on a visa, state the type of visa and expiration date of such visa',
+      'text',
+      null,
+      'job.visaDetails',
+    ], // Crédit Agricole
+    [
+      'Have you previously taken part in an FT Early careers programme? e.g. FT Talent Challenge, FT News School, work experience etc.',
+      'combobox',
+      null,
+      null,
+    ],
+    [
+      'Please confirm that you understand the following and meet this criteria: This role is part of StepStone’s First STEP Program, our entry level early careers program designed for graduating undergraduate students. The anticipated start date for this position is August 2027 and is open to any undergraduate.',
+      'combobox',
+      null,
+      'consent',
+    ],
+    // Curtins: a right to work without sponsorship is the right to work's, never the sponsorship's.
+    [
+      'Right to work Do you have permanent and unrestricted right to work in the UK for the duration of your employment, without requiring current or future visa sponsorship?',
+      'radio',
+      YN,
+      'job.authorized',
+    ],
+  ];
+  const wrong = cases
+    .map(([q, kind, o, want]) => ({ q: q.slice(0, 90), want, got: ask(q, kind, o) }))
+    .filter((c) => c.got !== c.want);
+  assert.deepEqual(wrong, []);
+});
+
+test('"institutional clients" names no school; "Institutional affiliation" does', () => {
+  const channel =
+    'Preferred Channel Our team works across two channels: Account Management, where you will help expand relationships with existing accounts, and New Business, where you will prospect and win new institutional clients. Which pathway do you feel best aligns with your skillset?';
+  const list = { kind: 'combobox', options: opts('Account Management', 'New Business') };
+  assert.equal(typeOf(desc(channel, list)), null);
+  assert.equal(typeOf(desc('Which institutional clients have you worked with?')), null);
+  for (const q of ['Institution', 'Name of institution', 'Educational institution', 'Institutional affiliation'])
+    assert.equal(typeOf(desc(q)), 'edu.school', q);
+});
+
+test('what a written question says it doesn’t want is not what it asks', () => {
+  const asks = (question, kind) => (matcher.classify(desc({ label: question, question }, { kind })) || {}).type;
+  for (const kind of ['textarea', 'text']) {
+    for (const question of [
+      'Describe a time you led a team. We are an equal opportunity employer and do not discriminate on grounds of gender, race or age.',
+      'Please tell us about a project you are proud of. Please do not include your date of birth, gender or nationality.',
+      'Is there anything else you would like us to know? Do not include your date of birth or a photograph.',
+    ])
+      assert.equal(asks(question, kind), undefined, question);
+    assert.equal(asks('Tell us about yourself. Please do not include your date of birth.', kind), 'summary');
+    assert.equal(asks('Write a short bio (do not mention your age, gender or marital status)', kind), 'summary');
+    // Asked for all the same, with such a line beside it.
+    assert.equal(asks('Please state your date of birth. We do not discriminate on grounds of age.', kind), 'dob');
+    assert.equal(asks('Gender (we do not discriminate on grounds of gender)', kind), 'eeo.gender');
+    assert.equal(asks('If you do not give your date of birth we cannot process your application', kind), 'dob');
+  }
+});
+
+test('Paylocity’s job and school entries: a company’s website is no name, and “School Type” is the kind of school it is', () => {
+  const box = (question, attrs, patch) => desc({ nearby: question, attrs }, { kind: 'text', ...patch });
+  const page = [
+    box('Company Name', 'workHistoryCompanyName0'),
+    box('Position', 'workHistoryPosition0'),
+    box('Company Website', 'workHistoryCompanyUrl0'),
+    box('Company Phone Number', 'workHistoryCompanyPhone0'),
+    box('Start Date', 'txt-workHistory-startDate-0'),
+    ...[0, 1].flatMap((i) => [
+      box('School Name', `educationHistoryName${i}`),
+      box('Area of Study', `educationHistoryAreaOfStudy${i}`),
+      box('School Type', '', { kind: 'combo' }),
+      box('GPA', `educationHistoryGpa${i}`),
+      box('Did you Graduate?', '', { kind: 'combo' }),
+    ]),
+  ];
+  const p = fields.createProfile('Student');
+  p.education = [
+    { ...fields.blankEducation(), school: 'University College London', degree: 'BSc' },
+    { ...fields.blankEducation(), school: 'Highbury Grove School', degree: 'A-Levels' },
+  ];
+  const { results } = matcher.plan(page, p, { jobContext: true });
+  assert.deepEqual(
+    results.map((r) => (r && r.type ? `${r.type} ${r.index}` : null)),
+    [
+      ...['exp.company 0', 'exp.title 0', null, null, 'exp.start 0'],
+      ...['edu.school 0', 'edu.field 0', 'edu.schoolType 0', 'edu.gpa 0', 'edu.completed 0'],
+      ...['edu.school 1', 'edu.field 1', 'edu.schoolType 1', 'edu.gpa 1', 'edu.completed 1'],
+    ],
+  );
+  const kind = (index) => fields.resolve('edu.schoolType', p, { jobContext: true, index, kind: 'combo' });
+  const listed = opts(
+    '--',
+    'Unspecified',
+    'High School',
+    'Community College',
+    'College / University',
+    'Graduate School',
+  );
+  assert.deepEqual(
+    [kind(0), kind(1)].map((v) => matcher.matchOption(listed, v)),
+    [4, 2],
+  );
+  // Asked by itself, it is the school you went to at 11 to 16.
+  assert.equal(typeOf(desc('What type of school did you attend?', { kind: 'select' })), 'eeo.schoolType');
 });

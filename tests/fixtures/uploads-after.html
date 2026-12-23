@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- What four sites show of a CV once it was given to them, each as captured while its upload was held up or failed.
+     ?site=greenhouse (Hasbro, Optiver): the box and its buttons go for a bar with no word beside it, which stays; &in: the
+     file's name takes the bar's place. pinpoint (MNI, CFC): the box goes for good, and a chip with the file's name and a ×
+     stands in its place. teamtailor (Nordic Semiconductor, PKF Smith Cooper): the box is emptied, and the browser's own words
+     for the failure stand under it (or &says). jobvite (HNI): the box, in a popup at the end of the page, keeps its file, and what the
+     page says stands under the "Select" button; the cover letter's has one of its own. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply: Graduate Analyst</title>
+<style>
+  body { font: 14px sans-serif; } form { width: 640px; margin: 0 auto; } .row { margin: 14px 0; } label { display: block; }
+  .visually-hidden, .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+  .hidden { display: none; } .file-upload__progressbar { width: 100%; height: 8px; background: #ddd; }
+  .bp3-tag { display: inline-flex; background: #dfd; padding: 4px 8px; } .drop { position: relative; border: 1px dashed #999; padding: 20px; }
+  #attachmentDropdown { position: absolute; left: 20px; top: 20px; opacity: 0.99; } .jv-error, .error { color: #c00; }
+</style></head>
+<body>
+<h1>Graduate Analyst</h1>
+<form id="apply">
+<div class="row"><label for="first_name">First Name <span>*</span></label><input id="first_name" name="first_name" autocomplete="given-name" required></div>
+<div class="row"><label for="last_name">Last Name <span>*</span></label><input id="last_name" name="last_name" autocomplete="family-name" required></div>
+<div class="row"><label for="email">Email <span>*</span></label><input id="email" name="email" type="email" required></div>
+<div id="upload"></div>
+<div class="row"><label for="phone">Phone <span>*</span></label><input id="phone" name="phone" type="tel" required></div>
+<button type="submit">Submit application</button>
+</form>
+<pre id="state"></pre>
+<script>
+  const q = new URLSearchParams(location.search);
+  const state = { uploads: [], submits: 0 };
+  const show = () => (document.querySelector('#state').textContent = JSON.stringify(state));
+  const upload = document.querySelector('#upload');
+  const given = (input, then) => input.addEventListener('change', () => {
+    if (!input.files.length) return;
+    const { name } = input.files[0];
+    state.uploads.push(name);
+    show();
+    then(name);
+  });
+  const sites = {
+    greenhouse() {
+      upload.innerHTML = '<div class="field-wrapper"><div role="group" aria-labelledby="upload-label-resume" aria-required="true" class="file-upload" data-allow-s3="false"><div id="upload-label-resume" class="label upload-label">Resume/CV<span class="required">*</span></div><div class="file-upload__wrapper"><div class="button-container"><div class="secondary-button"><div><button type="button" class="btn btn--pill">Attach</button><label class="visually-hidden" for="resume">Attach</label><input id="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf"></div></div><div class="secondary-button"><button type="button" class="btn btn--pill">Enter manually</button></div></div><p id="accepted-filetypes" class="file-upload__filetypes">Accepted file types: pdf, doc, docx, txt, rtf</p></div></div></div>';
+      const wrapper = upload.querySelector('.file-upload__wrapper');
+      given(upload.querySelector('#resume'), (name) => setTimeout(() => {
+        wrapper.innerHTML = '<div role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" class="file-upload__progressbar"><span style="width: 0%;"></span></div>';
+        if (q.has('in')) setTimeout(() => (wrapper.innerHTML = `<div class="file-upload__filename"><p class="body">${name}</p><button type="button" aria-label="Remove file"><svg width="12" height="12"></svg></button></div>`), 4000);
+      }, 50));
+    },
+    pinpoint() {
+      upload.innerHTML = '<div class="col-md-1-1"><div class="external-form__label"><div class="external-form__label--required">Résumé / CV</div><span>Accepted file formats are .pdf and .docx</span></div><div id="Shared::Form::Filefield-react-component-1"><div class="file-field file-field--themed"><input accept=".pdf,.docx" class="file-field__input" id="application_form[application][cv]" type="file"><label for="application_form[application][cv]" class="file-field__label"><div>Attach Résumé / CV</div><div class="file-field__progress" style="width: 0%;"></div></label></div></div></div>';
+      const field = upload.querySelector('.file-field');
+      given(field.querySelector('input'), (name) => setTimeout(() => (field.parentElement.innerHTML = `<div><span class="bp3-tag bp3-intent-success bp3-minimal bp3-round"><span class="bp3-fill bp3-text-overflow-ellipsis"><div><a target="_blank" class="link" rel="noreferrer" title="${name}">${name}</a><input type="hidden" name="application_form[application][cv]" id="application_form[application][cv]" value="signed"></div></span><button aria-label="Remove" type="button" class="bp3-tag-remove"><span icon="small-cross" class="bp3-icon bp3-icon-small-cross"><svg width="16" height="16"></svg></span></button></span></div>`), 400));
+    },
+    teamtailor() {
+      const box = '<input type="file" class="dz-hidden-input" required id="candidate_resume_remote_url" aria-label="Drop your file or upload, Upload resume" style="position:absolute;top:0;left:0;height:100%;width:100%;cursor:pointer;opacity:0;">';
+      upload.innerHTML = `<div data-controller="forms--inputs--upload" id="upload_resume_field"><label for="candidate_resume_remote_url">Upload resume<sup data-asterisk="true" aria-hidden="true">*</sup><span class="sr-only">Required</span></label><div class="drop" data-forms--inputs--upload-target="trigger"><span>Drop your file or <u>upload</u></span>${box}</div><div data-forms--inputs--upload-target="previewsContainer"></div><p class="mt-12 items-center flex hidden" data-forms--inputs--upload-target="errorContainer"><svg width="12" height="12"></svg><span data-forms--inputs--upload-target="errorMsg"></span></p></div>`;
+      const arm = () => given(upload.querySelector('input'), () => setTimeout(() => {
+        upload.querySelector('input').outerHTML = box;
+        upload.querySelector('[data-forms--inputs--upload-target="errorMsg"]').textContent = q.get('says') || 'TypeError: Failed to fetch';
+        upload.querySelector('[data-forms--inputs--upload-target="errorContainer"]').classList.remove('hidden');
+        arm();
+      }, 300));
+      arm();
+    },
+    jobvite() {
+      const part = (label, id) => `<h3 class="jv-step-header" id="${id}">Add ${label} <span>(optional)</span></h3><div class="jv-apply-with jv-apply-section"><div><button jv-add-attachment="{ social: true }" attachment-label="${label}" class="jv-button" type="button" aria-haspopup="true" aria-labelledby="${id}">Select</button></div><ul class="jv-file-list"></ul></div>`;
+      upload.innerHTML = part('Resume', 'jv-resume-header') + part('Cover Letter', 'jv-cover-header');
+      const sections = upload.querySelectorAll('.jv-apply-section');
+      ['Resume', 'Cover Letter'].forEach((label, i) => {
+        document.body.insertAdjacentHTML('beforeend', `<div id="attachmentDropdown" class="jv-dropdown"><label for="file-input-${i}">File</label><input id="file-input-${i}" type="file"></div>`);
+        given(document.querySelector(`#file-input-${i}`), () => setTimeout(() => sections[i].querySelector('.jv-error') || sections[i].insertAdjacentHTML('beforeend', '<p class="jv-error ng-binding ng-scope">Could not upload file.</p>'), 300));
+      });
+    },
+  };
+  sites[q.get('site')]();
+  document.addEventListener('submit', (e) => (e.preventDefault(), state.submits++, show()));
+  show();
+</script>
+</body>
+</html>

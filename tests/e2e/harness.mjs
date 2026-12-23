@@ -6,6 +6,7 @@
 // Tests only use what both drivers share: page.goto/$eval/$$eval/focus/frames/reload/close.
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -110,12 +111,20 @@ const headless = !process.env.HEADED;
 
 /* ---------------------------------------------------------------- drivers */
 
-async function chromiumDriver() {
+// Playwright's switches that keep a hidden tab, or a covered window, as quick as the one in front.
+const NEVER_SLOW = [
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+];
+
+async function chromiumDriver({ keepsPages = !!process.env.KEEPS_PAGES, slowsHidden = false } = {}) {
   const { chromium } = await import('playwright');
   const profileDir = await mkdtemp(path.join(os.tmpdir(), 'jtf-e2e-'));
   const context = await chromium.launchPersistentContext(profileDir, {
     channel: 'chromium',
     headless,
+    ignoreDefaultArgs: [...(keepsPages ? ['--disable-back-forward-cache'] : []), ...(slowsHidden ? NEVER_SLOW : [])],
     args: [
       `--disable-extensions-except=${EXTENSION}`,
       `--load-extension=${EXTENSION}`,
@@ -227,20 +236,25 @@ async function backgroundReady(driver) {
   throw new Error('The extension’s background never finished starting.');
 }
 
-export async function launch() {
+/**
+ * `keepsPages` (KEEPS_PAGES=1 for a whole run): Chromium keeps the page you leave, frozen, for its Back button, as the
+ * browser people use does (Playwright switches that off). Firefox always does. `slowsHidden`: it slows hidden tabs too
+ * (scripts/hidden-tabs.mjs).
+ */
+export async function launch(options) {
   const server = await serve(0);
   const port = server.address().port;
   let driver = null;
   try {
-    driver = isFirefox ? await firefoxDriver() : await chromiumDriver();
+    driver = isFirefox ? await firefoxDriver() : await chromiumDriver(options);
     await backgroundReady(driver);
     // A fresh Chromium profile opens Settings after the install-time backup check.
     // Chrome can reuse the first blank tab we create and interrupt its navigation.
     // Watch Playwright's pages because Chromium can reuse an existing tab or create one.
     if (!isFirefox) {
-      const options = driver.extUrl('options/options.html');
+      const settings = driver.extUrl('options/options.html');
       const deadline = Date.now() + 15000;
-      while (!driver.context.pages().some((page) => page.url().split('#')[0] === options)) {
+      while (!driver.context.pages().some((page) => page.url().split('#')[0] === settings)) {
         if (Date.now() > deadline) throw new Error('Settings did not open on first install');
         await sleep(50);
       }
@@ -349,6 +363,13 @@ export async function frameWith(page, urlPart, selector) {
     await sleep(100);
   }
   throw new Error(`No frame ${urlPart} with ${selector}`);
+}
+
+/** The groups the panel puts a page's rows in (panel/groups.js, a module without a page): groups(view, run, options). */
+export async function panelGroups(...args) {
+  createRequire(import.meta.url)('../../extension/lib/util.js');
+  const { groups } = await import('../../extension/panel/groups.js');
+  return groups(...args);
 }
 
 /** Poll `fn` (run in an extension page or the background) until it returns something truthy. */

@@ -43,7 +43,8 @@ const aiOrigins = new Set();
 before(async () => {
   h = await launch();
   ai = await mockAi();
-  const profileId = await h.setProfile(PROFILE);
+  // (Relatives at the employer are said: that is never the AI's to deny, and a run stops at it otherwise.)
+  const profileId = await h.setProfile({ ...PROFILE, compliance: { relatives: 'No' } });
   await h.bg(
     async ([id, url, base]) => {
       const { store } = globalThis.JTF;
@@ -277,6 +278,71 @@ test('Fill this page: Undo while the AI answers stops the check, and nothing com
   }
 });
 
+test('a form drawn but kept out of sight while the page loads is waited for, and one never shown is said', async () => {
+  // Brevan Howard's: only the upload is to be seen when Fill is pressed, and the rest shows once the run would be over.
+  const page = await open('veiled.html?for=6000');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  const held = await page.evaluate(() => window.held);
+  assert.equal(held.givenName, 'Ada', told(run));
+  assert.equal(held.familyName, 'Lovelace');
+  assert.ok(held.email && held.phone && held.addressLine1 && held.city && held.postalCode, JSON.stringify(held));
+  assert.deepEqual([run.state, run.left], ['done', []], told(run));
+  await page.close();
+  const never = await open('veiled.html?for=never');
+  await fillThisPage(never);
+  const stopped = await runEnds(never, 'fill');
+  assert.equal(stopped.state, 'stopped');
+  assert.match(stopped.message, /^The page hasn’t shown the rest of its form yet, so it isn’t filled in\./);
+  assert.deepEqual(await never.evaluate(() => window.held), {});
+  assert.equal(await never.evaluate(() => window.sent || 0), 0);
+  await never.close();
+});
+
+test('Fill this page: Paylocity’s phone error is on its row alone, and the county is no street address', async () => {
+  const before = await h.profile();
+  const from = ai.calls.length;
+  await h.setProfile({
+    contact: { ...before.contact, phone: '7700 900123', phoneCountryCode: '+44' },
+    address: {
+      ...before.address,
+      line1: '12 Gower Street',
+      line2: '',
+      city: 'London',
+      state: 'Greater London',
+      postalCode: 'WC1E 6BT',
+      country: 'United Kingdom',
+    },
+    job: { ...before.job, referralSource: 'Trackr' },
+  });
+  const page = await open('paylocity.html');
+  try {
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    const s = await state(page);
+    const held = (id) => page.$eval(`[id="${id}"]`, (el) => el.value);
+    assert.equal(await held('public-site-address-line-1'), '12 Gower Street');
+    assert.equal(await held('public-site-address-city'), 'London');
+    assert.equal(await held('public-site-address-admin-area'), 'Greater London', 'it once said “12 Gower Street”');
+    assert.equal(await held('public-site-address-postal-code'), 'WC1E 6BT');
+    // "Invalid phone number format", in a row marked form-error: written the next way, and said once at most.
+    assert.equal(await held('info.cellPhone'), '+447700900123');
+    assert.deepEqual(s.phones, ['+44 7700 900123', '+447700900123']);
+    assert.equal(await page.$eval('#cell', (el) => el.className), 'form-group');
+    assert.deepEqual([run.state, run.left], ['done', []], told(run));
+    // Nobody referred you when you heard of it from a job site: never the AI's to answer.
+    assert.equal(await held('referredBy'), '');
+    assert.ok(!askedSince(from).some((q) => /Referred by/.test(q.question)));
+    // The dialog over the page closes once the CV is in.
+    assert.equal(s.resume, 'ada_cv.pdf');
+    assert.equal(await page.$('#force'), null);
+    await nothingSent(page);
+  } finally {
+    await h.setProfile({ contact: before.contact, address: before.address, job: before.job });
+    await page.close();
+  }
+});
+
 test('Apply for me: every step of a Workday application that checks each one, up to Review, never Submit', async () => {
   const from = ai.calls.length;
   const page = await open('workday-validate.html?t=a');
@@ -465,9 +531,18 @@ test('Apply for me: a step its essay doesn’t pass is pressed again once the AI
   }
 });
 
-test('Apply for me: a Workday application whose essay no profile answers reaches Review with the AI’s', async () => {
+test('Apply for me: a Workday application that says nothing of its job stops at the CV, then reaches Review with yours', async () => {
   const page = await open('workday-steps.html?values=1');
-  const run = await applyForMe(page);
+  const stop = await applyForMe(page);
+  assert.equal(stop.state, 'stopped', told(stop));
+  assert.match(
+    stop.message,
+    /^Stopped at the CV .*couldn’t find this job’s description.*not filled with your usual CV/,
+  );
+  assert.equal((await state(page)).step, 2);
+  // “Attach my usual CV”: said once, and the application is carried on with, its essay the AI's.
+  assert.deepEqual(await h.handler('jtf:card', page, { press: 'usual' }), { ok: true });
+  const run = await runEnds(page, 'auto');
   const s = await state(page);
   assert.equal(run.state, 'done', told(run));
   assert.equal(run.final, true);
@@ -612,8 +687,10 @@ test(
   },
 );
 
-test('Apply for me on one-page forms: filled, letter and tailored CV in, and left for you to submit', async () => {
+test('Apply for me on one-page forms: filled, and left for you to submit, never with the usual CV unsaid', async () => {
+  // (The first three say nothing of their job but its title: their CV is yours to choose.)
   for (const file of ['greenhouse.html', 'lever.html', 'ashby.html', 'letters/apply.html?job=R-1234']) {
+    const described = /apply/.test(file);
     const from = ai.calls.length;
     const page = await open(file);
     const run = await applyForMe(page);
@@ -631,20 +708,25 @@ test('Apply for me on one-page forms: filled, letter and tailored CV in, and lef
     assert.ok(run.filled > 3, `${file}: filled ${run.filled}`);
     // Each upload with a file has the tailored CV or the letter: never the usual CV in the tailored one's place.
     const files = await page.$$eval('input[type="file"]', (els) => els.map((el) => (el.files[0] || {}).name || ''));
-    assert.ok(
+    assert.equal(
       files.some((n) => /^ada_lovelace_cv/.test(n)),
+      described,
       `${file}: ${files}`,
     );
+    assert.equal(run.state, described ? 'done' : 'stopped', `${file}: ${told(run)}`);
     assert.ok(!files.includes('ada_cv.pdf'), `${file}: ${files}`);
     rulesOnly(askedSince(from));
     await nothingSent(page);
     await quickIdle();
     await page.close();
   }
-  // Greenhouse's form is taken for the last step: ready to submit.
+  // Greenhouse's form is taken for the last step: with the CV chosen, ready to submit.
   const page = await open('greenhouse.html?again=1');
-  const run = await applyForMe(page);
+  await applyForMe(page);
+  await h.handler('jtf:card', page, { press: 'usual' });
+  const run = await runEnds(page, 'auto');
   assert.equal(run.final, true, told(run));
+  assert.equal(await page.$eval('#resume', (el) => el.files[0].name), 'ada_cv.pdf');
   await quickIdle();
   await page.close();
 });
@@ -719,7 +801,405 @@ test('Apply for me on a sign-in page stops and says so, with nothing pressed', a
   }
 });
 
+/* ------------------------------------------------- no application on the page */
+
+/** What each of the page's boxes holds, and how often its own forms were sent. */
+const untouched = (page) =>
+  page.$eval('body', (body) => ({
+    boxes: [...body.querySelectorAll('input, select')].map((el) => (el.type === 'checkbox' ? el.checked : el.value)),
+    sent: body.querySelector('#sent').textContent,
+  }));
+
+const START = {
+  'Fill this page': async (page) => (await fillThisPage(page)).says,
+  'Fill + letter & CV': async (page) => (await h.handler('jtf:quick-start', page)).error,
+  'Apply for me': async (page) => (await applyForMe(page)).message,
+};
+
+for (const [button, press] of Object.entries(START)) {
+  const short = button.replace(' this page', '');
+  test(`${button} on a list of jobs: says what to do, writes nothing, and leaves its search and filters alone`, async () => {
+    // PKF's and Jane Street's lists: a letter and CV were written, the AI answered the filters, and the run ended
+    // "Everything the page asks for is in."
+    const from = ai.calls.length;
+    const written = () => h.bg(async () => ((await globalThis.JTF.store.getQuickApply()) || {}).createdAt || null);
+    const last = await written();
+    const page = await open('jobs?department=');
+    const before = await untouched(page);
+    const said = await press(page);
+    assert.equal(said, `This is a list of jobs. Open the job, press Apply, then press ${short} here.`);
+    await sleep(400);
+    assert.deepEqual(await untouched(page), before);
+    assert.equal(ai.calls.length, from, 'nothing asked');
+    assert.equal(await written(), last, 'nothing written');
+    const run = await runOf(page);
+    assert.ok(!run || run.state === 'stopped', told(run || {}));
+    await page.close();
+  });
+}
+
+test('A job’s own page with a sign-up for alerts: Fill and Apply for me say to press Apply, and fill nothing', async () => {
+  for (const button of ['Fill this page', 'Apply for me']) {
+    const page = await open('jobs/8832270-technology-internship-2027');
+    const before = await untouched(page);
+    assert.match(
+      await START[button](page),
+      /This page describes the job: its application form isn’t on it. Press Apply/,
+    );
+    assert.deepEqual(await untouched(page), before, button);
+    await nothingSent(page);
+    await page.close();
+  }
+});
+
+test('Fill + letter & CV on a job’s own page writes for the job, and leaves its sign-up for alerts alone', async () => {
+  const page = await open('jobs/8832270-technology-internship-2027');
+  const before = await untouched(page);
+  const from = ai.calls.length;
+  assert.equal((await h.handler('jtf:quick-start', page)).ok, true);
+  await quickIdle();
+  const { state: ended, message } = await h.bg(() => globalThis.JTF.store.getQuickStatus());
+  assert.equal(ended, 'done', message);
+  assert.ok(ai.calls.length > from, 'written');
+  assert.deepEqual(await untouched(page), before);
+  await nothingSent(page);
+  await page.close();
+});
+
+/** What each box of a contact form holds, in the page or in its frame. */
+const inContact = async (page) => {
+  const frame = page.frames().find((f) => /contact-frame/.test(f.url())) || page.mainFrame();
+  return frame.$$eval('form input, form textarea, form select', (els) =>
+    Object.fromEntries(els.filter((e) => e.value && !/^(checkbox|submit)$/.test(e.type)).map((e) => [e.id, e.value])),
+  );
+};
+
+test('A firm’s contact form is no application: no letter, nothing filled for one, and where the application is', async () => {
+  // Cripps, Leathes Prior and Broadfield: their contact forms got "Company: UCL Economics & Finance Society" and "Job
+  // title: Treasurer", a letter and a CV were written, and it was called done.
+  const writes = 'The form on this page is for writing to the employer, not for applying.';
+  for (const [form, link] of [
+    ['full', { text: 'Apply now', url: h.url('apply-elsewhere.html?job=1164') }],
+    ['frame', { text: 'Apply now', url: h.url('apply-elsewhere.html?job=1164') }],
+    ['team', { text: 'Apply Here' }],
+  ]) {
+    const from = ai.calls.length;
+    const page = await open(`contact-page.html?form=${form}`);
+    if (form === 'frame') await page.waitForSelector('iframe');
+    const quick = await h.handler('jtf:quick-start', page);
+    assert.equal(
+      quick.error,
+      `${writes} Press the page’s own “${link.text}”, then press Fill + letter & CV there.`,
+      form,
+    );
+    assert.deepEqual([quick.nowhere, quick.apply], ['contact', link]);
+    const run = await applyForMe(page);
+    assert.equal(run.state, 'stopped', told(run));
+    assert.equal(run.message, `${writes} Press the page’s own “${link.text}”, then press Apply for me there.`);
+    assert.deepEqual(run.apply, link);
+    assert.deepEqual(await inContact(page), {}, form);
+    assert.equal(ai.calls.length, from, 'nothing asked, nothing written');
+    await page.close();
+  }
+});
+
+test('popup: a contact form’s page has a button that opens the application it links to', playwright, async () => {
+  const page = await open('contact-page.html?form=full&popup=1');
+  const popup = await h.context.newPage();
+  const ways = async () =>
+    popup.$$eval('button', (els) => els.map((b) => b.textContent).filter((t) => /^Open “/.test(t)));
+  try {
+    await applyForMe(page);
+    await popup.goto(h.extUrl(`popup/popup.html?tab=${await h.tabId(page)}`));
+    await popup.waitForSelector('#run .pill');
+    assert.deepEqual(await ways(), ['Open “Apply now”']);
+    // (No application here: the two job buttons wait behind “Job tools”.)
+    await popup.click('#job-tools-toggle');
+    await popup.click('#quick-apply');
+    await until(
+      async () => /writing to the employer/.test(await popup.textContent('#quick-status')),
+      null,
+      null,
+      20000,
+    );
+    assert.equal(await popup.isVisible('#quick-actions button'), true);
+    const [opened] = await Promise.all([h.context.waitForEvent('page'), popup.click('#quick-actions button')]);
+    await opened.waitForURL(/apply-elsewhere/);
+    assert.equal(opened.url(), h.url('apply-elsewhere.html?job=1164'));
+    assert.deepEqual(await inContact(page), {}, 'and the page itself is as it was');
+    await opened.close();
+  } finally {
+    if (!popup.isClosed()) await popup.close();
+    await page.close();
+  }
+});
+
+test('Fill this page on a contact form fills it as any form, and says that it isn’t the application', async () => {
+  const from = ai.calls.length;
+  const page = await open('contact-page.html?form=team');
+  const summary = await fillThisPage(page);
+  assert.deepEqual(await inContact(page), { n: 'Ada Lovelace', e: 'ada@example.com', p: '+1 415 555 0100' });
+  assert.match(summary.notes[0], /^This is a form for writing to the employer, not the application: .*“Apply Here”\.$/);
+  assert.equal(summary.jobContext, false, 'and no application is logged');
+  assert.equal(ai.calls.length, from);
+  // The same boxes and a CV (Roxel): an application, filled as one.
+  const roxel = await open('contact-page.html?form=cv');
+  const filled = await fillThisPage(roxel);
+  assert.equal(filled.apply, undefined);
+  assert.equal((await inContact(roxel)).n, 'Ada Lovelace');
+  assert.ok(await roxel.$eval('#cv', (el) => el.files.length));
+  await runEnds(roxel, 'fill');
+  await roxel.close();
+  // A small firm's posting whose one form is a message, and no "Apply" anywhere: how it takes applications.
+  const small = await open('contact-page.html?form=team&of=small');
+  await small.evaluate(() => {
+    document.getElementById('days').remove();
+    const posting = { '@context': 'https://schema.org', '@type': 'JobPosting', title: 'Trainee Solicitor' };
+    const ld = Object.assign(document.createElement('script'), { type: 'application/ld+json' });
+    ld.textContent = JSON.stringify({
+      ...posting,
+      description: 'Trainees sit in four seats over two years. '.repeat(12),
+    });
+    document.head.append(ld);
+  });
+  const where = (p) =>
+    h.tabId(p).then((id) => h.bg(([t, profile]) => globalThis.JTFBackground.nowhereIn(t, { profile }), [id, PROFILE]));
+  assert.equal(await where(small), '');
+  assert.equal(await where(page), 'contact');
+  await small.close();
+  // The same boxes where the page says how to apply, in words of its own, or its button does: nothing else to press.
+  const says = (html) => (p) =>
+    p.evaluate((h) => {
+      document.getElementById('days').remove();
+      document.querySelector('main > p').outerHTML = h;
+    }, html);
+  const button = (p) =>
+    p.evaluate(() => {
+      document.getElementById('days').remove();
+      document.querySelector('form button').outerHTML = '<input type="submit" value="Apply now">';
+    });
+  for (const [is, how] of [
+    ['', says('<p>Please complete the following form to apply for the internship.</p>')],
+    ['', says('<p>To apply, send us your details and a few words about yourself.</p>')],
+    ['', says('<p>Ten weeks in London. <a href="#contact">Apply now</a></p>')],
+    ['', button],
+    // (An "Apply now" that opens elsewhere, by a script of the page's: the form is still for writing.)
+    ['contact', says('<p>Our window is open. <button type="button">Apply now</button></p>')],
+    ['contact', says('<p>We take on six trainees a year.</p>')],
+    // (Its question is yours to write, though the page is about an internship.)
+    [
+      'contact',
+      (p) =>
+        p.evaluate(() => {
+          document.title = 'Summer Internship | Harrow LLP';
+          document.querySelector('h1').textContent = 'Summer Internship';
+          document.querySelector('label[for="m"]').textContent = 'How can we help you?';
+        }),
+    ],
+  ]) {
+    const one = await open('contact-page.html?form=team&of=wording');
+    await how(one);
+    assert.equal(await where(one), is, await one.$eval('main', (el) => el.innerText.slice(0, 200)));
+    const done = await fillThisPage(one);
+    assert.equal((await inContact(one)).n, 'Ada Lovelace');
+    const other = /writing to the employer, not the application/.test(done.notes.join(' '));
+    assert.equal(other, !!done.apply, 'and said to be something else only where there is something else');
+    if (!is) assert.equal(done.apply, undefined);
+    else
+      assert.deepEqual([done.jobContext, done.pending], [false, 0], 'nothing asked of the AI, no application logged');
+    if (done.checking) await runEnds(one, 'fill');
+    await one.close();
+  }
+  await page.close();
+});
+
+test('A form that goes away is said to have gone, with the page’s words, never called done', async () => {
+  // Workable (Control Risks): "Sorry, an unknown error occurred" in place of the form once its CV upload failed. A
+  // chat's box beside it isn't the form.
+  for (const said of ['Sorry, an unknown error occurred', '']) {
+    const page = await open('cv-parse.html');
+    await page.$eval(
+      '#resume',
+      (el, words) =>
+        el.addEventListener('change', () =>
+          setTimeout(
+            () =>
+              (document.body.innerHTML = `<h1>${words || 'Smith & Cooper'}</h1><a href="/">Home</a><iframe src="/chat-box.html"></iframe>`),
+            600,
+          ),
+        ),
+      said,
+    );
+    const summary = await fillThisPage(page);
+    assert.ok(summary.filled >= 4, JSON.stringify(summary));
+    const run = await runEnds(page, 'fill');
+    assert.equal(run.state, 'stopped', told(run));
+    assert.match(
+      run.message,
+      said ? /The form is gone: the page says “Sorry, an unknown error/ : /no longer on this page/,
+    );
+    await page.close();
+  }
+});
+
 /* --------------------------------------------------------- Fill this page */
+
+test('Fill this page: an answer the page had chosen already is in, not asked for again', async () => {
+  // CFC (Pinpoint): “Country code”, required, on "United Kingdom (+44)" from the start, was put in three times and left
+  // for you as "your profile has no answer the page takes". +44 is the United Kingdom's, never Jersey's, wherever it
+  // stands in the list.
+  const original = await h.profile();
+  try {
+    await h.setProfile({
+      contact: { ...original.contact, phoneCountryCode: '+44', phone: '07386 526574' },
+      address: { ...original.address, country: 'United Kingdom' },
+      job: { ...original.job, authorized: 'Yes', sponsorship: 'No' },
+    });
+    for (const at of ['GB', 'US']) {
+      const page = await open(`pinpoint-phone.html?at=${at}`);
+      await fillThisPage(page);
+      const run = await runEnds(page, 'fill');
+      assert.equal(run.state, 'done', told(run));
+      assert.deepEqual(run.left, []);
+      assert.equal(await value(page, '#application_form_application_phone_iso2'), 'GB', at);
+      assert.equal(await page.$eval('[name=sponsor][value=no]', (el) => el.checked), true);
+      await nothingSent(page);
+      await page.close();
+    }
+  } finally {
+    await h.setProfile(original);
+  }
+});
+
+test('Fill this page: a box that keeps only figures is asked about again, and what the page rewrites is still JobToFill’s', async () => {
+  await forgetAnswers();
+  const from = ai.calls.length;
+  const page = await open('keeps-figures.html');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  // The page made "." and "202003." of these answers in words: asked again, told so, one is answered with the year. The other's number
+  // isn't in the material: its box is empty, with what the page did said, never left holding the ".".
+  assert.equal(await value(page, '#QA_2'), '2016', told(run));
+  assert.equal(await value(page, '#QA_1'), '');
+  assert.equal(await value(page, '#QA_3'), '3', 'the one number of “3 years.”');
+  const [first, again] = askedSince(from).filter((q) => /first work on a live project/.test(q.question));
+  assert.equal(first.pageError, undefined);
+  assert.match(again.pageError, /kept nothing of “The year I joined .+”: it may take only a number/);
+  assert.equal(run.state, 'stopped', told(run));
+  assert.deepEqual(
+    run.left.map((l) => [l.question.slice(0, 18), l.message]),
+    [['What year of study', 'The box kept nothing of “Final year.”: it may take only a number.']],
+  );
+  // Who the panel says each answer is from: the phone number the page wrote its own way and the team it drew again too.
+  const rows = await h.bg(async (id) => (await globalThis.JTFBackground.sheets.read(id)).rows, await h.tabId(page));
+  const by = Object.fromEntries(rows.map((r) => [r.question.replace(/ \*$/, '').slice(0, 20), r.by]));
+  assert.deepEqual(by, {
+    'First name': 'rules',
+    'Last name': 'rules',
+    Email: 'rules',
+    Phone: 'rules',
+    'What year of study w': '',
+    'Which year did you f': 'ai',
+    'Which team would you': 'ai',
+    'How long is your cou': 'ai',
+  });
+  await nothingSent(page);
+  await page.close();
+});
+
+test('Fill this page: a list taken for one of schools that names none is still the AI’s to answer', async () => {
+  // MNI: "…win new institutional clients. Which pathway do you feel best aligns with your skillset?" was read as your
+  // school once its choices had been seen, and left as a list without yours.
+  const page = await open('pinpoint.html?ask=pathway');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  const chosen = JSON.parse(await text(page, '#state'));
+  const answer = (n) => chosen[`application_form_application_answers_attributes_${n}_text_answer`];
+  assert.match(answer(13) || '', /^(Account Management|New Business)$/, told(run));
+  assert.match(answer(14) || '', /^(Education|Finance|Government)$/, told(run));
+  assert.deepEqual(run.left, []);
+  await nothingSent(page);
+  await page.close();
+});
+
+test('Fill this page: an upload the page couldn’t take is tried once more, then said, never called done', async () => {
+  // Pinpoint: "Upload failed. Please try again." under an empty box, while the run said "Everything the page asks for
+  // is in."
+  for (const fails of [1, 9]) {
+    const page = await open(`pinpoint-phone.html?fails=${fails}`);
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    assert.equal(await page.evaluate(() => window.uploads), 2, 'tried twice, never more');
+    if (fails === 1) {
+      assert.equal(run.state, 'done', told(run));
+      assert.equal(await fileName(page, '.file-field__input'), 'ada_cv.pdf');
+    } else {
+      assert.equal(run.state, 'stopped', told(run));
+      assert.deepEqual(run.left, [
+        {
+          question: 'Résumé / CV',
+          message: 'Upload failed. Please try again.',
+          why: 'the page says “Upload failed. Please try again.”: attach it yourself',
+        },
+      ]);
+    }
+    await nothingSent(page);
+    await page.close();
+  }
+});
+
+test('Fill this page: a CV the form asks for and the profile hasn’t got is said, though its box is hidden', async () => {
+  const id = await h.bg(async () => {
+    const { profile } = await globalThis.JTF.store.getActive();
+    globalThis.keptCv = await globalThis.JTF.store.getDoc(profile.id, 'resume');
+    await globalThis.JTF.store.removeDoc(profile.id, 'resume');
+    return profile.id;
+  });
+  try {
+    const page = await open('pinpoint-phone.html?cv=required');
+    await fillThisPage(page);
+    const run = await runEnds(page, 'fill');
+    assert.equal(run.state, 'stopped', told(run));
+    assert.deepEqual(run.left, [
+      {
+        question: 'Attach Résumé / CV',
+        message: 'required',
+        why: 'your profile has no file for it: add one in Settings, or attach it here',
+      },
+    ]);
+    await page.close();
+  } finally {
+    await h.bg((profileId) => globalThis.JTF.store.setDoc(profileId, 'resume', globalThis.keptCv), id);
+  }
+});
+
+test('Fill this page: with your CV in, another upload the form requires is still said to be empty', async () => {
+  // Five Rings, DRW, Aprio, AQR: "Please upload your most recent transcript.*", its box hidden behind "Attach", under
+  // "Everything the page asks for is in."
+  const page = await open('greenhouse-transcripts.html');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  assert.equal(await fileName(page, '#resume'), 'ada_cv.pdf');
+  assert.equal(run.state, 'stopped', told(run));
+  assert.deepEqual(run.left, [
+    {
+      question: 'Please provide a recent transcript of your undergraduate studies.',
+      message: 'required',
+      why: 'your profile has no file for it: add one in Settings, or attach it here',
+    },
+  ]);
+  await page.close();
+});
+
+test('Fill this page: a number Workable turns down is said in its words, though its classes are only hashes', async () => {
+  const page = await open('workable.html?phone=bad');
+  await fillThisPage(page);
+  const run = await runEnds(page, 'fill');
+  const phone = (run.left || []).find((x) => x.question === 'Phone');
+  assert.equal(phone && phone.message, 'The phone number is invalid.', told(run));
+  await nothingSent(page);
+  await page.close();
+});
 
 test('Fill this page: the AI’s answers, then a check of the page (a run of kind “fill”), and no step pressed', async () => {
   await forgetAnswers();
@@ -917,6 +1397,16 @@ test(
     await popup.click('#autopilot');
     await popup.waitForSelector('#run:not([hidden])');
     await popup.waitForSelector('#run .pill', { timeout: 120000 });
+    // The page says nothing of the job but its title: no CV was tailored for it, and yours goes in on your word.
+    assert.equal((await popup.textContent('#run .pill')).trim(), 'Needs you');
+    assert.match(await popup.textContent('#run .run-msg'), /^Stopped at the CV\..*not filled with your usual CV/);
+    assert.deepEqual(await popup.$$eval('#run .result-actions button', (els) => els.map((b) => b.textContent)), [
+      'Paste the description',
+      'Try again',
+      'Attach my usual CV',
+    ]);
+    await popup.click('#run .result-actions button:has-text("Attach my usual CV")');
+    await popup.waitForSelector('#run .pill.ok', { timeout: 120000 });
     assert.equal((await popup.textContent('#run .pill')).trim(), 'Ready to submit');
     assert.match(await popup.textContent('#run .run-head'), /^Apply for me/);
     assert.match(

@@ -26,7 +26,7 @@
   <body>
     <!--
       BambooHR's careers page (Eastdil Secured's 2027 Summer Internship and Ashton Fire's form): Fabric's dropdowns are
-      a button, aria-haspopup="true" and named "Country United States" (the label and the choice), over a hidden
+      a button, aria-haspopup="true" (since then "listbox": All Options) and named "Country United States" (the label and the choice), over a hidden
       <select> that holds just the chosen id with no text; the <label for> points at that select. The menu, a
       role="menu" of role="menuitem" rows under a "Search..." box, is only made when the button is clicked, appended
       to <body>, and kept hidden there once closed. A click only opens it when it is a mouse's (detail 1): the click
@@ -93,14 +93,14 @@
       }
 
       // Fabric's Select: the toggle button, the hidden <select> holding the chosen id, the menu made on first open.
-      function fabricSelect(label, key, { name, items, value = null, required = true, onPick = () => {} }) {
+      function fabricSelect(label, key, { name, items, value = null, required = true, popup = 'listbox', onPick = () => {} }) {
         const id = `fab-select${++uid}`;
         const menuId = `fab-menu${++menuUid}`;
         const box = el(`<div class="MuiFormControl-root" data-fabric-component="SelectField InputWrapper">
           <div class="fabric-SelectField-label-labelWrapper"><label class="MuiFormLabel-root MuiInputLabel-root" data-shrink="false" for="${id}">${esc(label)}${star(required)}</label></div>
           <div class="fabric-1vlsppk-root MuiBox-root"><div class="fab-Select" data-fabric-component="Select">
             <div style="display: inline-block;"><div class="fab-SelectToggle__container">
-              <button data-menu-id="${menuId}" aria-expanded="false" aria-haspopup="true" aria-label="" tabindex="0" aria-disabled="false" class="fab-SelectToggle fab-SelectToggle--width6 fab-SelectToggle--sizeMedium" type="button">
+              <button data-menu-id="${menuId}" aria-expanded="false" aria-haspopup="${popup}" aria-label="" tabindex="0" aria-disabled="false" class="fab-SelectToggle fab-SelectToggle--width6 fab-SelectToggle--sizeMedium" type="button">
                 <div class="fab-SelectToggle__outerFacade"><div class="fab-SelectToggle__innerFacade fab-SelectToggle__innerFacade--form"></div></div>
                 <div class="fab-SelectToggle__guts fab-SelectToggle__guts--form"><div class="fab-SelectToggle__content"></div><div class="fab-SelectToggle__toggleButton"><svg aria-hidden="true" viewBox="0 0 320 512" width="10" height="10"><path d="M137 374L9 246h302z"></path></svg></div></div>
               </button>
@@ -129,13 +129,13 @@
           button.focus();
           onPick(row);
         };
-        const list = () => wrap.querySelector('[role="menu"]');
+        const list = () => wrap.querySelector('.fab-MenuList');
         const fillList = (query) => {
           const q = query.trim().toLowerCase();
           const shown = rows.filter((r) => r.text.toLowerCase().includes(q));
           list().innerHTML = '';
           shown.forEach((r, i) => {
-            const opt = el(`<div class="fab-MenuOption fab-MenuOption--sizeMedium MuiBox-root" id="menu-item-${++itemUid}" role="menuitem" tabindex="-1"><div class="fab-MenuOption__content"><div class="fab-MenuOption__row"><div>${esc(r.text)}</div></div></div></div>`);
+            const opt = el(`<div class="fab-MenuOption fab-MenuOption--sizeMedium MuiBox-root" id="menu-item-${++itemUid}" role="${popup === 'listbox' ? 'option' : 'menuitem'}" tabindex="-1"><div class="fab-MenuOption__content"><div class="fab-MenuOption__row"><div>${esc(r.text)}</div></div></div></div>`);
             opt.addEventListener('click', () => pick(r));
             opt.addEventListener('mouseenter', () => setActive(i));
             list().append(opt);
@@ -154,8 +154,8 @@
           if (!wrap) {
             wrap = el(`<div data-fabric-component="Select Menu" style="z-index: 1030; position: absolute;" data-helium-id="${menuId}">
               <div class="fab-MenuVessel fab-MenuVessel--bottom" data-menu-id="${menuId}"><div class="fab-MenuVessel__list">
-                <div class="fab-MenuVessel__search"><label class="fab-MenuSearch"><input aria-label="Search" class="fab-MenuSearch__input" placeholder="Search..." type="text" value="" /></label></div>
-                <div id="${menuId}" class="fab-MenuList" role="menu"></div>
+                <div class="fab-MenuVessel__search"><label class="fab-MenuSearch"><input aria-label="Search" class="fab-MenuSearch__input" placeholder="Search..." type="text" value=""${popup === 'listbox' ? ` role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="${menuId}"` : ''} /></label></div>
+                <div id="${menuId}" class="fab-MenuList" role="${popup === 'listbox' ? 'listbox' : 'menu'}" tabindex="-1" aria-label="${label}"></div>
               </div></div>
             </div>`);
             document.body.append(wrap);
@@ -224,7 +224,29 @@
           state[key] = f ? f.name : '';
           box.querySelector('.name').textContent = f ? f.name : 'No file selected';
           show();
+          if (f && refuses) refuse();
         });
+        // ?upload=fails (All Options: the file never gets to its server) and ?upload=once (the first time alone): the box
+        // lets go of the file a moment later and says so under it (?says=…: in other words; ?keeps: its name still there).
+        const asked = new URLSearchParams(location.search);
+        const refuses = asked.get('upload');
+        let given = 0;
+        const refuse = () => {
+          given++;
+          (window.given ||= {})[key] = given;
+          box.querySelector('[data-fabric-component="InlineMessage"]')?.remove();
+          input.setAttribute('aria-invalid', 'false');
+          if (refuses === 'once' && given > 1) return;
+          setTimeout(() => {
+            input.value = '';
+            state[key] = '';
+            if (!asked.has('keeps')) box.querySelector('.name').textContent = 'No file selected';
+            input.setAttribute('aria-invalid', 'true');
+            input.setAttribute('aria-describedby', `file-upload-status-message-${hiddenName}`);
+            input.insertAdjacentHTML('afterend', `<div data-fabric-component="LayoutBox"><div data-fabric-component="InlineMessage" id="file-upload-status-message-${hiddenName}"><div><p data-fabric-component="BodyText">${esc(asked.get('says') || 'Please try uploading again')}</p></div></div></div>`);
+            show();
+          }, 600);
+        };
         return box;
       }
 
@@ -268,7 +290,7 @@
         upload('Resume', 'resume', 'resumeFileId'),
         textField('Date Available', 'dateAvailable', { id: `FabricTextField-${++uid}`, name: '', required: true, placeholder: 'mm/dd/yyyy' }),
         textField('LinkedIn URL', 'linkedinUrl'),
-        fabricSelect('Highest Education Obtained', 'educationLevel', { name: 'educationLevelId', items: EDUCATION }),
+        fabricSelect('Highest Education Obtained', 'educationLevel', { name: 'educationLevelId', items: EDUCATION, popup: 'true' }),
         textField('College/University', 'educationInstitutionName', { required: true }),
         textField('Undergraduate University', 'undergraduateUniversity', { name: 'customQuestionAnswers.short_880', required: true }),
         textField('Undergraduate Degree', 'undergraduateDegree', { name: 'customQuestionAnswers.short_881', required: true }),

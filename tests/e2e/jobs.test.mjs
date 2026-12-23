@@ -105,20 +105,41 @@ test(
     );
     await a.waitForFunction(() => !document.querySelector('.posting'));
     await a.uncheck('#hide');
-    assert.match(await a.textContent('.posting'), /In applications/);
+    assert.match(await a.textContent('.posting'), /Filled \d+ \w+, not sent/);
     opening.closingDate = date(-1);
     await a.click('#refresh');
     await a.waitForSelector('#refresh:enabled:visible');
     await a.reload();
     await a.waitForSelector('#load:enabled');
-    await a.click('#saved');
+    // Back with roles saved: the shortlist is what the page opens on, its closed roles in a group of their own.
+    assert.equal(await a.getAttribute('#saved', 'aria-pressed'), 'true');
+    assert.equal(await a.locator('#roles .posting').count(), 0);
+    assert.equal(await a.textContent('#closed-title'), 'Closed (2)');
+    await a.click('#closed-title');
     assert.equal(await a.locator('.posting').count(), 2);
     assert.equal(
       await a.locator('.posting .pill.warn').filter({ hasText: 'Closed' }).count(),
       2,
       'fresh deadlines stay on the offline shortlist',
     );
-    await a.locator('.save').first().click();
+    // A note put on one, then the role taken off and put back: the note is still there.
+    const card = a.locator('.posting').first();
+    assert.match(await card.textContent(), /Leaves your shortlist on \d+ \w+/);
+    await card.locator('.marks .link').click();
+    await card.locator('textarea').fill('Ask Grace'); // kept as it is typed, without leaving the box
+    await a.waitForFunction(() => /Stays on your shortlist/.test(document.querySelector('.posting').textContent));
+    await card.locator('.save').click();
+    await b.waitForFunction(() => document.querySelector('#saved').textContent === 'Shortlist (1)');
+    await card.locator('.save').click();
+    await b.waitForFunction(() => document.querySelector('#saved').textContent === 'Shortlist (2)');
+    // A month later the other has gone, and the one with a note is still there.
+    const later = await h.bg(async (ms) => {
+      const { store } = globalThis.JTF;
+      await globalThis.JTFBackground.tidyUp({ force: true });
+      await globalThis.JTFBackground.tidyUp({ force: true, now: Date.now() + ms });
+      return (await store.getShortlist((await store.getActive()).profile.id)).map((r) => r.note);
+    }, 31 * 86400000);
+    assert.deepEqual(later, ['Ask Grace']);
     await b.waitForFunction(() => document.querySelector('#saved').textContent === 'Shortlist (1)');
     assert.equal(calls.length, 5);
     assert.ok(calls.every((c) => c.startsWith('GET ')));

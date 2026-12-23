@@ -70,6 +70,40 @@ const QUESTIONS = {
 };
 const OFFICES = opts(['Chicago', 'London', 'New York', 'Singapore']);
 
+// ?data keeps what the live boards keep once they have drawn themselves: every question with its list's options, in the
+// app's own memory only (the script that brought it is gone from the page by then).
+const asked = (id, type, list) => ({ fields: [{ name: id, type: `multi_value_${type}_select`, values: list }] });
+if (new URLSearchParams(location.search).has('data'))
+  window.__remixContext = {
+    state: {
+      loaderData: {
+        root: {},
+        'routes/$url_token_.jobs_.$job_post_id': {
+          jobPost: {
+            questions: [
+              { fields: [{ name: 'first_name', type: 'input_text' }] },
+              asked('question_1003', 'single', QUESTIONS.sponsorship),
+              asked('question_1005', 'single', QUESTIONS.school),
+              asked('question_1006[]', 'multi', QUESTIONS.degree),
+              asked('question_1007', 'single', QUESTIONS.graduation),
+              asked('question_1008', 'single', QUESTIONS.offers),
+              asked('question_1011', 'single', QUESTIONS.source),
+            ],
+            demographic_questions: {
+              questions: [
+                {
+                  id: 'offices',
+                  answer_type: { key: 'MULTI_SELECT' },
+                  answer_options: OFFICES.map((o) => ({ name: o.label })),
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  };
+
 // ?databricks adds Databricks' own questions (boards-api.greenhouse.io/v1/boards/databricks/jobs/8133715002):
 // "How did you hear about this job?" as free text, and the US sanctions question and its follow-up, both multi-selects.
 const DATABRICKS = new URLSearchParams(location.search).has('databricks');
@@ -103,6 +137,59 @@ const RELOCATION = opts([
   'Mumbai',
   'Sydney',
 ]);
+
+// ?followups adds questions that hang on the list above them, as Solomon Partners, DV Trading, FT Partners, Menzies and
+// Norwest ask them, and two whose lists say what is asked once they are open (Oxford Economics' degree is a subject, General
+// Matter's status none of someone British's): [id, question, its options or null for a text box, required].
+const YES_NO = ['Yes', 'No'];
+const FOLLOW_UPS = !new URLSearchParams(location.search).has('followups')
+  ? []
+  : [
+      ['right', 'Are you legally authorized to work in the United States for any employer?', YES_NO, true],
+      [
+        'sponsor',
+        'If you answered yes to the above, will you now or in the future require sponsorship for an employment-authorized visa status?',
+        YES_NO,
+        true,
+      ],
+      ['firm', 'Do you have relevant internship experience at a proprietary trading firm?', YES_NO, true],
+      ['which', 'If yes, select your most recent proprietary trading firm experience', ['Jane Street', 'DRW'], false],
+      ['details', 'If other, please specify', null, false],
+      ['held', 'Do you hold one of the following:', ['US Citizen', 'H-1B', 'Green Card', 'TN Visa', 'Other'], true],
+      [
+        'status',
+        "If you answered 'Other' to the previous question, please explain your work authorization status",
+        null,
+        false,
+      ],
+      [
+        'intake',
+        'Which intake would you be looking to join?',
+        ['January 2027', 'September 2027', 'January 2028'],
+        true,
+      ],
+      ['employer', 'Will you now, or in the future, require Norwest to sponsor an employment visa?', YES_NO, true],
+      ['explain', 'If yes, please explain', null, false],
+      [
+        'studying',
+        'What degree are you currently studying?',
+        [
+          'Economics',
+          'Applied / Quantitative Economics',
+          'Economics combined with another subject',
+          'Mathematics / Statistics / Data Science',
+          'Other Economics-related degree',
+          'My degree is not related to Economics or a relevant quantitative subject',
+        ],
+        true,
+      ],
+      [
+        'person',
+        'This job requires access to export-controlled information, a condition of which, absent certain exceptions, is US person status. Please confirm whether you are a (1) US Citizen, (2) Lawful Permanent Resident, or (3) Qualifying Asylee.',
+        ['US Citizen', 'Lawful Permanent Resident', 'Qualifying Asylee'],
+        true,
+      ],
+    ];
 
 // Greenhouse wraps the control in a div that opens the menu on keyup and toggles it on mouseup.
 function Control(props) {
@@ -303,10 +390,12 @@ function App() {
     source: label(s.source),
     offices: label(s.offices),
     relocation: s.relocation.map((v) => RELOCATION.find((o) => o.value === v).label),
+    ...Object.fromEntries(FOLLOW_UPS.map(([id, , list]) => [id, list ? label(s[id]) : s[id] || null])),
     ...(DATABRICKS ? { sanctions: label(s.sanctions), sanctionsFollowUp: label(s.sanctionsFollowUp) } : {}),
   };
   return (
     <>
+      {FOLLOW_UPS.length > 0 && <h2 className="section-header">Apply for this job</h2>}
       <form id="application-form" className="application--form" onSubmit={(e) => e.preventDefault()}>
         <div className="application--questions">
           <Text
@@ -485,6 +574,14 @@ function App() {
             </>
           )}
         </div>
+        {FOLLOW_UPS.map(([id, question, list, required], i) => {
+          const common = { key: id, id: `question_20${i}`, label: question, required, onChange: set(id) };
+          return list ? (
+            <GhSelect {...common} options={opts(list)} value={s[id] || null} />
+          ) : (
+            <Text {...common} value={s[id]} />
+          );
+        })}
         <button type="submit" className="btn btn--pill">
           Submit application
         </button>

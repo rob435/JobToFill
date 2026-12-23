@@ -23,9 +23,9 @@ const state = async (page) => JSON.parse(await text(page, '#state'));
 
 test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chosen selects with hidden labels', async () => {
   const original = await h.profile();
-  // A British maths student at UCL, graduating in June 2027, who speaks French.
+  // A British maths student at UCL, graduating in June 2027, who speaks French fluently.
   await h.setProfile({
-    personal: { nationality: 'British' },
+    personal: { nationality: 'British', pronouns: 'she/her' },
     contact: { phoneCountryCode: '+44', phone: '7700 900123', schoolEmail: 'ada.lovelace.24@ucl.ac.uk' },
     address: { line1: '1 Gower St', city: 'London', state: '', postalCode: 'WC1E 6BT', country: 'United Kingdom' },
     job: { referralSource: 'LinkedIn', otherOffers: 'No' },
@@ -41,7 +41,7 @@ test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chose
         endDate: '2027-06',
       },
     ],
-    languages: 'English, French',
+    languages: 'English, French (fluent)',
   });
   try {
     const page = await h.open('janestreet.html');
@@ -71,9 +71,22 @@ test('Jane Street: dropdowns without ARIA, a collapsed "How did you hear", chose
     assert.equal(s.ft_employment_start_year, '2027');
     assert.equal(s.languages_spoken, 'French');
     assert.equal(s.resume, 'ada_cv.pdf');
+    // Drawn tick boxes: once "self-describe, please specify:" was ticked, with your pronouns typed beside it.
+    assert.deepEqual(await page.$$eval('.pronouns-option.checked', (l) => l.map((el) => el.dataset.pronouns)), [
+      'she/her/hers',
+    ]);
+    assert.equal(s.pronouns, '');
     // Every dropdown closed again.
     assert.equal(await page.$$eval('.standard-dropdown.open', (l) => l.length), 0);
     await page.close();
+
+    // As the page is now: "Month" and "Year" under one question, in dropdowns that hold two text boxes each.
+    const now = await h.open('janestreet.html?dropdowns');
+    await now.waitForSelector('#education_level_chosen');
+    await h.fill(now);
+    const { ft_employment_start_month: month, ft_employment_start_year: year } = await state(now);
+    assert.deepEqual([month, year], ['June', '2027'], '“When do you expect to begin full time employment?”');
+    await now.close();
   } finally {
     await h.setProfile({
       personal: original.personal,

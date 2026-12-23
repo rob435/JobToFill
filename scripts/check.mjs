@@ -38,6 +38,8 @@ const referenced = [
   manifest.background.service_worker,
   manifest.action.default_popup,
   manifest.options_ui.page,
+  manifest.side_panel.default_path,
+  manifest.sidebar_action.default_panel,
   ...Object.values(manifest.icons),
   ...Object.values(manifest.action.default_icon),
 ];
@@ -76,8 +78,10 @@ for (const html of files.filter((x) => x.endsWith('.html'))) {
   );
 }
 for (const [where, list] of Object.entries(loads)) {
-  if (list.includes('lib/store.js') && !list.slice(0, list.indexOf('lib/store.js')).includes('lib/application.js'))
-    problems.push(`${where} must load lib/application.js before lib/store.js`);
+  // (housekeeping.js: without it, a full list of letters or answers would drop what it should put on its shelf.)
+  for (const needed of ['lib/application.js', 'lib/housekeeping.js'])
+    if (list.includes('lib/store.js') && !list.slice(0, list.indexOf('lib/store.js')).includes(needed))
+      problems.push(`${where} must load ${needed} before lib/store.js`);
   const at = list.indexOf('lib/fields.js');
   if (at >= 0 && JSON.stringify(list.slice(at - parts.length, at)) !== JSON.stringify(parts))
     problems.push(`${where} must load ${parts.join(', ')} just before lib/fields.js`);

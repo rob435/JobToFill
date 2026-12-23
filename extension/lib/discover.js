@@ -2248,6 +2248,27 @@
 
   /* ------------------------------------------------------------------ AI */
 
+  // suggest()'s reply, as strict decoding takes it. (Written out: the Jobs page loads this file without letter.js.)
+  const FIRMS_SCHEMA = {
+    name: 'firms',
+    schema: {
+      type: 'object',
+      properties: {
+        firms: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: Object.fromEntries(['name', 'website', 'city', 'why'].map((k) => [k, { type: 'string' }])),
+            required: ['name', 'website', 'city', 'why'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['firms'],
+      additionalProperties: false,
+    },
+  };
+
   /**
    * Ask the AI for more firms like the query, then keep only those that check out: in the registry, or with
    * a website that names them plus an SEC registration or a Wikipedia article (for tech, a careers page will
@@ -2283,7 +2304,7 @@
             (angle ? `\nFocus: ${String(angle).trim()}` : ''),
         },
       ],
-      { json: true, temperature: 0.3, maxTokens: 2500, signal },
+      { json: true, schema: FIRMS_SCHEMA, effort: 'low', temperature: 0.3, maxTokens: 2500, signal },
     );
     const ideas = (json && Array.isArray(json.firms) ? json.firms : []).slice(0, max);
     const found = [];

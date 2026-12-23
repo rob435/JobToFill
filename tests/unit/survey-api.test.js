@@ -91,7 +91,7 @@ test('survey: a blank need not be eligible for a draft, and a human-only prompt 
 test('survey: draft choices exclude disabled options and only include safe guesses from the rules', async () => {
   const questions = [
     desc('How did you hear about us?', { kind: 'select', options: opts('LinkedIn', 'Indeed') }),
-    desc('Country of residence', { kind: 'select', options: opts('Spain', 'Italy') }),
+    desc('Country of residence', { kind: 'select', options: opts('Spain', 'Italy', 'Rest of the world') }),
     desc(
       { question: 'Which desk interests you most?', preamble: 'Pick one or more.' },
       {
@@ -104,11 +104,12 @@ test('survey: draft choices exclude disabled options and only include safe guess
   ];
   questions[2].options[1].disabled = true;
   const { items } = await replay(questions);
-  assert.deepEqual(items[0].guess, { type: 'job.referralSource', value: 'Trackr' });
-  assert.equal(items[1].guess, null);
-  assert.deepEqual(items[2].options, ['Seat A', 'Seat B']);
-  assert.ok(items[2].multiple && items[2].required);
-  assert.equal(items[2].context, 'Pick one or more.');
+  // Where Trackr isn't listed the source is the person's to pick, never the AI's (OCU Group got "LinkedIn").
+  assert.equal(items.length, 2);
+  assert.equal(items[0].guess, null);
+  assert.deepEqual(items[1].options, ['Seat A', 'Seat B']);
+  assert.ok(items[1].multiple && items[1].required);
+  assert.equal(items[1].context, 'Pick one or more.');
 });
 
 test('survey: private answers never accompany the next question, even when the profile filled them', async () => {

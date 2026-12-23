@@ -8,7 +8,7 @@
   const JTF = (root.JTF = root.JTF || {});
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
-  const { detailsIfYes, simple, val, yesWithDetails } = P;
+  const { detailsIfYes, optionTexts, val, yesWithDetails } = P;
 
   // Places named in sanctions statements; two in one sentence make it one ("…of Cuba, Iran, North Korea, or Syria").
   const SANCTIONED_PLACE =
@@ -17,10 +17,13 @@
   // "If you selected a response to the prior question other than "none of the above," please confirm…"
   const SANCTIONS_FOLLOW_UP =
     /\bother than (the )?none of (the above|these|them)\b|\b(if|where) (you|any) (selected|ticked|chose|checked|answered|picked)\b(?! (yes|no)\b).*\b(prior|previous|above|preceding|first) question\b/;
+  const CLEAN_RECORD =
+    /\b(clean|clear) (criminal |police )?record\b|\b(no|free (of|from)) (unspent )?(criminal )?convictions?\b/;
   const CITIZEN_WORDS = /\b(citizen\w*|nationals?|nationality|passports?)\b/;
   const PERMANENT_RESIDENT = /\bpermanent(ly)? residen\w*|\bgreen card\b/;
   const RESIDENT_WORDS = /\b(residen\w*|reside|resided|residing|live|lives|lived|living|located|based|domiciled)\b/;
   // "…a comprehensively sanctioned country", "subject to US embargo (E:1/E:2 countries)": the usual list.
+  const KNOWS_ANYONE = /\b(do|did) you (personally )?know (an?|any\w*|some\w*)\b|\bfriends?\b/;
   const ANY_SANCTIONED = /\bsanction\w*|\bembargo\w*|\bofac\b|\be [12]\b|\bcountry group e\b/;
   // The US as the authority ("U.S. sanctions", "subject to US embargo"), not a place you could be from.
   const SANCTIONING =
@@ -28,6 +31,15 @@
 
   const or3 = (list) => (list.includes(true) ? true : list.includes(null) ? null : false);
   const and3 = (a, b) => (a === false || b === false ? false : a === true && b === true ? true : null);
+
+  /** Does a question name this employer ("Lidl GB" in "Are you currently directly employed by Lidl?")? */
+  function employerNamed(company, question) {
+    const name = U.normalize(String(company).replace(/\([^)]*\)/g, ' '))
+      .replace(/\b(ltd|limited|plc|llp|llc|inc|gmbh|group|holdings|uk|gb)\b/g, ' ')
+      .replace(/ +/g, ' ')
+      .trim();
+    return name.length > 2 && ` ${question} `.includes(` ${name} `);
+  }
 
   /** What sanctions statements are judged by: your nationalities, where you live (and its region), relocation. */
   function sanctionFacts(p) {
@@ -157,21 +169,44 @@
       label: 'Worked here before',
       path: 'compliance.previouslyEmployed',
       get(p, ctx) {
+        const q = ctx.question || '';
         const v = val(p.compliance.previouslyEmployed);
+        // Your work history settles it: Lidl among your jobs is a Yes to "Have you ever worked for Lidl?", whatever you
+        // said of other employers, and no job at all now a No to "Are you an internal applicant?".
+        const current =
+          /^(do|are) you (currently |presently )?(directly )?(work|working|employed)\b|^are you (a |an )?(current|existing|internal)\b|^i am a current\b/.test(
+            q,
+          );
+        const jobs = (p.experience || []).filter((e) => e && !U.isBlank(e.company));
+        const here = jobs.filter((e) => employerNamed(e.company, q));
+        if (here.length && current) return val(here.some((e) => e.current) ? 'Yes' : 'No');
+        if (here.length && /\b(worked|employed|(employee|intern|contractor) (of|at|with|for))\b/.test(q))
+          return val('Yes');
+        if (!v && current && jobs.length && !jobs.some((e) => e.current)) return val('No');
         // FDM's "Do you currently work for us?": someone who worked here before may not now, so only a No answers it.
         // Nor does a Yes say you are re-joining after a career break, were made redundant there or took part in one
         // of its programmes (Lloyds).
-        const now =
-          /^(do|are) you (currently |presently )?(work|working|employed)\b|^i am a current (employee|staff member|worker|contractor)\b|^are you re ?joining\b|\bmade redundant by\b|\b(taken part|participated) in\b/.test(
-            ctx.question || '',
-          );
+        const now = current || /^are you re ?joining\b|\bmade redundant by\b|\b(taken part|participated) in\b/.test(q);
         return v && now && v.canonical !== 'no' ? null : v;
       },
     },
     'compliance.relatives': {
       label: 'Relatives working here',
       path: 'compliance.relatives',
-      get: (p, ctx) => yesWithDetails(p.compliance.relatives, p.compliance.relativesDetails, ctx),
+      // "Do you know anyone at First Analysis?" asks for more than relatives: someone met at an event counts. A relative
+      // there is a Yes; no relatives there says nothing, so it is yours to answer.
+      get(p, ctx) {
+        const none = JTF.matcher.canonicalOf(p.compliance.relatives) === 'no';
+        if (none && KNOWS_ANYONE.test(ctx.question || '')) return null;
+        return yesWithDetails(p.compliance.relatives, p.compliance.relativesDetails, ctx);
+      },
+    },
+    'compliance.acquaintances': {
+      label: 'People you know there',
+      get: () => null,
+      leave: true,
+      why: 'people',
+      derived: true,
     },
     'compliance.relativesDetails': {
       label: 'Relatives working here: details',
@@ -191,7 +226,7 @@
         // "You, any member of your household, or any business partner…": a statement about you and them.
         const self =
           !family ||
-          (/^you\b|\b(you or|you and|yourself|are you (a|an|currently|now|ever|or)|have you (ever )?(been|held|worked)|were you)\b/.test(
+          (/^you\b|\b(you or|you and|yourself|are you (a|an|currently|now|ever|or)\b(?! (immediate |close )?(family|relative))|have you (ever )?(been|held|worked)|were you)\b/.test(
             q,
           ) &&
             !/\bare you related\b/.test(q));
@@ -218,8 +253,28 @@
       },
     },
 
-    'compliance.criminal': simple('Criminal convictions', 'compliance.criminal'),
-    'compliance.regulatory': simple('Regulatory or disciplinary action', 'compliance.regulatory'),
+    'compliance.criminal': {
+      label: 'Criminal convictions',
+      path: 'compliance.criminal',
+      get(p, ctx) {
+        const v = val(p.compliance.criminal);
+        // Volcore's "Do you have a clean criminal record (excluding spent convictions and traffic offenses)?": Yes with
+        // nothing to declare. With something, the question may not count it: yours to answer.
+        if (!v || !CLEAN_RECORD.test(ctx.question || '')) return v;
+        return v.canonical === 'no' ? val('Yes') : null;
+      },
+    },
+    'compliance.regulatory': {
+      label: 'Regulatory or disciplinary action',
+      path: 'compliance.regulatory',
+      // D.A. Davidson's "If you answered "Yes" to either licensing question above, have you ever been disciplined…?"
+      // [Yes | No | N/A]: which of No and N/A hangs on licences your profile doesn't name.
+      get: (p, ctx) =>
+        /^if you (have )?(answered|said|selected) yes\b/.test(ctx.question || '') &&
+        optionTexts(ctx).some((t) => /^(n ?a|not applicable)$/.test(t))
+          ? null
+          : val(p.compliance.regulatory),
+    },
     // "Do any of the following apply to you?" over statements ("You are currently serving as a Government Official…",
     // "…subject to post-employment restrictions…") and "None of these apply to me": each statement is answered as the
     // Yes / No question it is (matcher.declarationList), "None…" only when every one is a No. Left for you when your
@@ -247,5 +302,5 @@
     },
   });
 
-  Object.assign(P, { SANCTIONS_FOLLOW_UP, TWO_SANCTIONED_PLACES, sanctionsApplies });
+  Object.assign(P, { KNOWS_ANYONE, SANCTIONS_FOLLOW_UP, TWO_SANCTIONED_PLACES, sanctionsApplies });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

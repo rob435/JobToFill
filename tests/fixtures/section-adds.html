@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Apply: Trainee Solicitor</title>
+  <!-- Titles in a <div>, and the "Add" that is theirs or isn't.
+       ?card: Leathes Prior's search card, "Employment" over "Service for Business", above a form whose only "+ Add" is its links'.
+       ?label: a list called "Education" by a <div> two deep, as its other boxes are, and the same links.
+       ?header: "Experience" and "Education" each in a header with their own "+ Add", the rows drawn under it in no list. ?foot: the same with
+       each "+ Add" under its rows. -->
+  <style> .row { display: flex; gap: 12px; } .field { margin: 8px 0; } </style>
+</head>
+<body>
+  <h1>Trainee Solicitor: job application</h1>
+  <main></main>
+  <pre id="state"></pre>
+  <script>
+    const query = new URLSearchParams(location.search);
+    const state = { adds: [], submits: 0 };
+    const show = () => (document.querySelector('#state').textContent = JSON.stringify(state));
+    const named = (label, control) => `<div class="field"><div class="label"><div>${label}</div></div><div>${control}</div></div>`;
+    const box = (label, id) => named(label, `<input id="${id}" aria-label="${label}">`);
+    const you = box('First name', 'first') + box('Last name', 'last') + box('Email', 'email');
+        const header = (title, add) => `<div class="section"><div class="row"><div>${title}</div><button type="button" data-add="${add}">+ Add</button></div><div class="rows"></div></div>`;
+    const foot = (title, add) => `<div class="section"><div>${title}</div><div class="rows"></div><button type="button" data-add="${add}">+ Add</button></div>`;
+    const links = foot('Websites', 'link');
+    const card = '<div class="card"><div class="card_text"><div class="card_title">Employment</div><div class="card_sub">Service for Business</div></div></div>';
+    const list = named('Education', '<select id="level"><option value="">Select</option><option>High school</option><option>Bachelor’s</option></select>');
+    const own = query.has('foot') ? foot : header;
+    const body = query.has('card') ? you + links : query.has('label') ? you + list + links : you + own('Experience', 'job') + own('Education', 'school') + links;
+    document.querySelector('main').innerHTML = `${query.has('card') ? card : ''}<form>${body}<button>Submit application</button></form>`;
+    const rows = {
+      link: (n) => box('Link', `link-${n}`),
+      job: (n) => box('Company', `company-${n}`) + box('Job title', `title-${n}`),
+      school: (n) => box('School', `school-${n}`) + box('Degree', `degree-${n}`),
+    };
+    document.addEventListener('click', (e) => {
+      const add = e.target.closest('[data-add]');
+      if (!add) return;
+      const into = add.closest('.section').querySelector('.rows');
+      state.adds.push(add.dataset.add);
+      into.insertAdjacentHTML('beforeend', `<div>${rows[add.dataset.add](into.children.length)}</div>`);
+      show();
+    });
+    document.addEventListener('submit', (e) => (e.preventDefault(), state.submits++, show()));
+    show();
+  </script>
+</body>
+</html>

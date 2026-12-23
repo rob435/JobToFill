@@ -9,10 +9,10 @@ import {
   plural,
   toolbarPinned,
 } from '../ui/common.js';
-import { group, sectionHead, table } from './controls.js';
+import { grid, group, sectionHead, table } from './controls.js';
 import { setupComplete, setupSteps } from './setup.js';
 
-const { store, tracker } = globalThis.JTF;
+const { store, tracker, housekeeping } = globalThis.JTF;
 
 /* ------------------------------------------------------------ history */
 
@@ -21,12 +21,11 @@ function toCsv(history) {
   const header = ['Date', 'Employer', 'Role', 'Stage', 'Title', 'URL', 'Site', 'Fields filled', 'Profile'];
   const rows = history.map((h) => {
     const e = tracker.employerOf(h);
-    const stage = tracker.settle({ ...h }).stage;
     return [
       new Date(h.date).toISOString(),
       e.company,
       e.role,
-      tracker.LABELS[stage],
+      tracker.stageWords(tracker.settle({ ...h })),
       h.title,
       h.url,
       h.host,
@@ -81,7 +80,7 @@ async function followGroup(settings) {
     ),
     inbox
       ? null
-      : el('p', { className: 'hint', textContent: 'Needs your inbox connected first: Settings › Email codes.' }),
+      : el('p', { className: 'muted', textContent: 'Needs your inbox connected first: Settings › Email codes.' }),
     el(
       'div',
       { className: 'row' },
@@ -95,12 +94,103 @@ async function followGroup(settings) {
   );
 }
 
+/** Settings › Application log › "Tidy away applications I never sent after": how long an attempt stays in the list. */
+function tidyGroup(settings, old) {
+  const words = { 7: '1 week', 14: '2 weeks', 30: '1 month', 0: 'Never' };
+  const pick = el(
+    'select',
+    {
+      name: 'tidyAttempts',
+      onchange: () => store.saveSettings({ tidyAttempts: Number(pick.value) }),
+    },
+    housekeeping.TIDY_DAYS.map((n) => el('option', { value: String(n), textContent: words[n] })),
+  );
+  pick.value = String(housekeeping.tidyDays(settings));
+  return group(
+    'Old attempts',
+    `An application you filled and never sent moves out of your list into “Old attempts” on the Applications page, where you can restore it for ${housekeeping.OLD_DAYS} days before it is deleted. One that was sent, had an email about it, or has a note or a stage you set always stays.`,
+    grid(
+      el(
+        'label',
+        { className: 'field' },
+        el('span', { textContent: 'Tidy away applications I never sent after' }),
+        pick,
+      ),
+    ),
+    old
+      ? el('p', { className: 'muted', textContent: `${plural(old, 'old attempt')} on the Applications page now.` })
+      : null,
+  );
+}
+
+/**
+ * Settings › Application log › "Keep a copy of what I send": what is in one, and all of them deleted. The background is
+ * told, as it holds the copies from before the person had said (lib/record.js).
+ */
+function copiesGroup(settings, copies, refresh) {
+  const off = settings.logApplications === false;
+  const send = async (message) => {
+    const r = await api.runtime.sendMessage(message).catch((err) => ({ error: String(err.message || err) }));
+    if (r && r.error) alert(`Couldn’t do that: ${r.error}`);
+    refresh();
+  };
+  const remove = () => {
+    const what = copies === 1 ? 'the copy' : `all ${copies} copies`;
+    if (confirm(`Delete ${what} of what you sent? Your applications stay in the log.`))
+      send({ type: 'jtf:record-delete', all: true });
+  };
+  return group(
+    'What you sent',
+    null,
+    el(
+      'label',
+      { className: 'check top' },
+      el('input', {
+        type: 'checkbox',
+        name: 'keepSent',
+        checked: settings.keepSent === true,
+        disabled: off,
+        onchange: (e) => send({ type: 'jtf:record-choose', keep: e.target.checked }),
+      }),
+      el(
+        'span',
+        {},
+        el('strong', { textContent: 'Keep a copy of what I send' }),
+        el('br'),
+        el('span', {
+          className: 'muted',
+          textContent:
+            'Your answers and letter, what was changed in your CV, and the job’s description if JobToFill read it, with each application on the Applications page. In this browser and your backup file. Never diversity, health, legal or ID answers, passwords or cards. Off: the copies already made stay until you delete them.',
+        }),
+      ),
+    ),
+    off
+      ? el('p', {
+          className: 'muted',
+          textContent: 'Needs the application log, which is off: Settings › Settings › “Keep an application log”.',
+        })
+      : null,
+    copies
+      ? el(
+          'div',
+          { className: 'row spaced' },
+          el('span', {
+            className: 'muted',
+            textContent: `${plural(copies, 'copy', 'copies')} ${copies === 1 ? 'is' : 'are'} kept.`,
+          }),
+          el('button', { type: 'button', className: 'danger', textContent: 'Delete all copies', onclick: remove }),
+        )
+      : null,
+  );
+}
+
 export async function renderHistory({ refresh }) {
-  const history = await store.getHistory();
+  const all = await store.getHistory();
+  const copies = (await store.recordIds()).length;
+  const history = all.filter((h) => !h.old);
   const settings = await store.getSettings();
   const rows = history.map((h) => {
     const e = tracker.employerOf(h);
-    const stage = tracker.settle({ ...h }).stage;
     return el(
       'tr',
       {},
@@ -113,23 +203,26 @@ export async function renderHistory({ refresh }) {
           ? el('a', { href: h.url, target: '_blank', rel: 'noopener', textContent: e.role || h.title || h.url })
           : e.role || h.title || '',
       ),
-      el('td', { textContent: tracker.LABELS[stage] || '' }),
+      el('td', { textContent: tracker.stageWords(tracker.settle({ ...h })) }),
       el('td', { className: 'mono', textContent: h.host }),
       el('td', { textContent: String(h.filled) }),
       el('td', { textContent: h.profile || '' }),
     );
   });
   const clear = async () => {
-    if (!confirm('Clear the application log?')) return;
+    const also = copies ? ', and the copies kept with it' : '';
+    if (!confirm(`Clear the application log, old attempts included${also}?`)) return;
     await store.clearHistory();
     refresh();
   };
   return [
     sectionHead(
       'Application log',
-      'Every job application you filled, so you can keep track of where you applied, and with the tracker how far each got. Stored only in this browser.',
+      'Every job application you filled, when it was sent, and with the tracker how far each got. Stored only in this browser.',
     ),
     await followGroup(settings),
+    copiesGroup(settings, copies, refresh),
+    tidyGroup(settings, all.length - history.length),
     group(
       plural(history.length, 'application'),
       null,
@@ -149,7 +242,7 @@ export async function renderHistory({ refresh }) {
           type: 'button',
           className: 'danger',
           textContent: 'Clear log',
-          disabled: !rows.length,
+          disabled: !all.length,
           onclick: clear,
         }),
       ),
@@ -177,7 +270,11 @@ const TOGGLES = [
     'Tick acknowledgement boxes',
     'Privacy-notice, “I confirm” and “I agree with the terms and conditions” checkboxes. Marketing and talent-pool opt-ins are never ticked. Off: they are left for you.',
   ],
-  ['logApplications', 'Keep an application log', 'Remember each job application page you filled.'],
+  [
+    'logApplications',
+    'Keep an application log',
+    'Remember each job application you filled, and note when its page says it was sent. Read on your device; nothing is sent anywhere.',
+  ],
   [
     'accountFlow',
     'Sign in and create job-portal accounts for me',

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en-GB">
+<!--
+  An application that takes everything and says nothing is wrong, for the last look before it is sent: a school list with
+  the applicant's own on it (?short: without), an essay with its limit in the question, a CV upload, a required tick. In
+  two steps; ?one asks it on one page. ?parsed: the site has read a CV of somebody else's, or read yours wrongly, and
+  gives the school as "Concordia University" before anything is filled; window.parse(field, value) does the same later.
+  window.held is what the form itself registered of each field, by its own events; window.sent counts presses of the
+  button that would send it, window.pressed those of Next.
+-->
+<head>
+  <meta charset="utf-8">
+  <title>Trading Intern - Northmoor Capital</title>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "JobPosting",
+      "title": "Trading Intern",
+      "hiringOrganization": { "@type": "Organization", "name": "Northmoor Capital" },
+      "jobLocation": { "@type": "Place", "address": { "@type": "PostalAddress", "addressLocality": "London", "addressCountry": "GB" } },
+      "description": "<p>Northmoor Capital trades systematically in rates and commodities. Our summer interns join a trading desk for ten weeks, price what the desk trades, and present what they learned to the partners. You will write Python every day and work with large and untidy data sets. We look for students of mathematics, economics, physics, computer science or a related subject who like to take things apart.</p><p>Requirements: strong probability and statistics; good Python; a project you can talk about in depth.</p>"
+    }
+  </script>
+  <style>
+    :root { color-scheme: light; }
+    body { background: #f4f6f5; color: #1d2622; font: 15px/1.5 system-ui, sans-serif; margin: 0; }
+    header { background: #1d4d3b; color: #fff; padding: 20px 28px; }
+    header p { margin: 0; opacity: .8; }
+    h1 { font-size: 23px; font-weight: 600; margin: 2px 0 0; }
+    main { margin: 0 auto; max-width: 620px; padding: 22px 28px 90px; }
+    section { background: #fff; border: 1px solid #dbe2de; border-radius: 6px; margin: 0 0 18px; padding: 6px 22px 20px; }
+    h2 { font-size: 17px; margin: 14px 0 4px; }
+    .field { margin: 14px 0 0; }
+    .field > label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    input:not([type=checkbox], [type=file]), select, textarea { border: 1px solid #b3beb8; border-radius: 4px; box-sizing: border-box; font: inherit; font-size: 14px; padding: 8px 9px; width: 100%; }
+    textarea { min-height: 130px; }
+    .tick { align-items: start; display: flex; font-size: 13px; gap: 8px; }
+    button { background: #1d4d3b; border: 0; border-radius: 4px; color: #fff; font: inherit; font-weight: 600; padding: 10px 20px; }
+  </style>
+</head>
+<body>
+  <header><p>Northmoor Capital</p><h1>Trading Intern</h1></header>
+  <main>
+    <form id="form" onsubmit="window.sent++; return false"></form>
+  </main>
+  <script>
+    const query = new URLSearchParams(location.search);
+    window.sent = 0;
+    window.pressed = 0;
+    window.held = {};
+    if (query.has('parsed')) window.held.school = 'Concordia University';
+
+    const SCHOOLS = ['Concordia University', 'University of Cambridge', 'University of Edinburgh', 'University of Leeds'];
+    if (!query.has('short')) SCHOOLS.push('University College London (UCL)');
+    const field = (id, label, input, required = true) =>
+      `<div class="field"><label for="${id}">${label}${required ? ' *' : ''}</label>` +
+      `${input || `<input id="${id}" name="${id}"${required ? ' required' : ''}>`}</div>`;
+    const list = (id, options) =>
+      `<select id="${id}" name="${id}" required><option value="">Select…</option>${options.map((o) => `<option>${o}</option>`).join('')}</select>`;
+    const essay = (id, required) => `<textarea id="${id}" name="${id}"${required ? ' required' : ''}></textarea>`;
+
+    const PARTS = [
+      () => `<section aria-labelledby="h1"><h2 id="h1">About you</h2>
+        ${field('first_name', 'First name')}${field('last_name', 'Last name')}${field('email', 'Email')}
+      </section>
+      <section aria-labelledby="h2"><h2 id="h2">Education</h2>
+        ${field('school', 'School', list('school', SCHOOLS))}
+        ${field('degree', 'Degree', list('degree', ["Bachelor's Degree", "Master's Degree", 'Doctorate']))}
+      </section>`,
+      () => `<section aria-labelledby="h3"><h2 id="h3">Your application</h2>
+        ${field('resume', 'CV', '<input type="file" id="resume" name="resume" accept=".pdf,.docx" required>')}
+        ${field('why', 'Why do you want to work here? (100 words)', essay('why', true))}
+        ${field('else', 'Why Northmoor Capital rather than a bank?', essay('else', false), false)}
+      </section>
+      <section aria-labelledby="h4"><h2 id="h4">Before you send it</h2>
+        <div class="field"><label class="tick"><input type="checkbox" id="declare" name="declare" required><span>I confirm that what I have written is true and complete. *</span></label></div>
+      </section>`,
+    ];
+    const one = query.has('one');
+    const form = document.getElementById('form');
+    let at = 0;
+
+    /** What the site reads out of a CV by itself: in the box, with nobody's hand in it. */
+    window.parse = (id, value) => {
+      const box = document.getElementById(id);
+      window.held[id] = box.value = value;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const keep = (e) => {
+      const { id, type, checked, value } = e.target;
+      window.held[id] = type === 'checkbox' ? checked : value;
+    };
+    form.addEventListener('input', keep);
+    form.addEventListener('change', keep);
+
+    function draw() {
+      form.innerHTML =
+        (one ? '' : `<p role="progressbar" aria-valuetext="Step ${at + 1} of 2">Step ${at + 1} of 2</p>`) +
+        (one ? PARTS.map((p) => p()).join('') : PARTS[at]()) +
+        `<button type="${one || at ? 'submit' : 'button'}" id="go">${one || at ? 'Submit application' : 'Next'}</button>`;
+      for (const box of form.elements) if (box.type !== 'file' && window.held[box.id]) box.value = window.held[box.id];
+      if (one || at) return;
+      document.getElementById('go').addEventListener('click', () => {
+        if (![...form.elements].every((box) => box.reportValidity())) return;
+        window.pressed++;
+        at++;
+        draw();
+      });
+    }
+    draw();
+  </script>
+</body>
+</html>

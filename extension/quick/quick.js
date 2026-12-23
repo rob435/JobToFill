@@ -1,12 +1,12 @@
 /*
- * JobToFill — the last quick apply: the letter and CV it made, kept only until the next quick apply,
- * "Clear", or the browser closing (see store.saveQuickApply). Opened from the popup's "Last quick apply".
+ * JobToFill — the last quick applies: the letter and CV each made, kept only until "Clear" or the browser closing, a few
+ * applications' at most (see store.saveQuickApply). Opened from the popup's "Last quick apply".
  */
 import { $, api, download, el } from '../ui/common.js';
 
 const { store } = globalThis.JTF;
 
-const state = { record: null, showing: 'letter', urls: {} };
+const state = { record: null, chosen: '', showing: 'letter', urls: {} };
 
 /** A data URL as a Blob, without fetch (so no CSP rule can get in the way). */
 function dataUrlToBlob(dataUrl, fallbackType) {
@@ -32,7 +32,11 @@ function show(which) {
   $('#tab-cv').setAttribute('aria-selected', String(which === 'cv'));
   const doc = rec[which];
   $('#preview').hidden = !doc;
-  $('#no-cv').hidden = !!doc;
+  $('#none').hidden = !!doc;
+  $('#none').textContent =
+    which === 'cv'
+      ? 'No tailored CV was made for this application.'
+      : 'No cover letter was written for this application.';
   $('#download-pdf').hidden = !doc;
   $('#download-tex').hidden = !(which === 'cv' && doc && doc.tex);
   const changes = which === 'cv' && doc && doc.changes && doc.changes.length ? doc.changes : [];
@@ -49,11 +53,34 @@ const FORM_KIND_LABELS = {
   general: 'form',
 };
 
+const jobOf = (rec) => [rec.role, rec.company].filter(Boolean).join(' at ') || 'Application';
+
+/** “The job was read from careers.acme.com (412 words)”, with the address a link. */
+function readFrom(found) {
+  const line = $('#read');
+  line.hidden = !found || !found.url;
+  if (line.hidden) return;
+  let host = found.url;
+  try {
+    host = new URL(found.url).hostname;
+  } catch (err) {
+    /* shown as it is */
+  }
+  const link = el('a', { href: found.url, target: '_blank', rel: 'noopener', textContent: host });
+  line.replaceChildren('The job was read from ', link, ` (${found.words} words)`);
+}
+
 async function render() {
   for (const url of Object.values(state.urls)) URL.revokeObjectURL(url);
   state.urls = {};
-  state.record = await store.getQuickApply();
+  const kept = await store.getQuickResults();
+  // The newest, unless another was chosen (and is still there).
+  state.record = kept.find((r) => r.id === state.chosen) || kept[0] || null;
   const rec = state.record;
+  $('#which').hidden = kept.length < 2;
+  $('#which').replaceChildren(
+    ...kept.map((r) => el('option', { value: r.id, textContent: jobOf(r), selected: r === rec })),
+  );
   $('#empty').hidden = !!rec;
   $('#result').hidden = !rec;
   $('#clear').hidden = !rec;
@@ -61,7 +88,8 @@ async function render() {
     ? new Date(rec.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
     : '';
   if (!rec) return;
-  $('#job').textContent = [rec.role, rec.company].filter(Boolean).join(' at ') || 'Application';
+  $('#job').textContent = jobOf(rec);
+  readFrom(rec.found);
   let host = '';
   try {
     host = new URL(rec.tabUrl).hostname;
@@ -94,10 +122,14 @@ $('#download-tex').onclick = () => {
     download(new Blob([cv.tex], { type: 'application/x-tex' }), (cv.name || 'cv.pdf').replace(/\.pdf$/i, '') + '.tex');
 };
 $('#clear').onclick = async () => {
-  await store.clearQuickApply();
+  await store.forgetQuickResults(state.record.id);
   await render();
 };
-// A newer quick apply replaces this one while the page is open.
+$('#which').onchange = (e) => {
+  state.chosen = e.target.value;
+  render();
+};
+// A newer quick apply is shown when it comes in while the page is open, unless another was chosen.
 api.storage.onChanged.addListener((changes) => changes.quickApply && render());
 
 render();

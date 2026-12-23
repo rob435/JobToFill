@@ -50,6 +50,8 @@
       search: row ? row[2] : text,
       iso2: row ? row[0] : '',
       iso3: row ? row[1] : '',
+      // England is none of the American north-east: Atlas SP's "NY Metro / New England".
+      ...(row && row[0] === 'GB' ? { avoid: /\bnew (england|south wales)\b/ } : {}),
     });
   }
 
@@ -194,15 +196,28 @@
     const span = (text) => JTF.matcher.optionSpan(text);
     let m =
       q.match(/\bbetween (.+?) and (.+)$/) ||
+      // StepStone's "…open to any undergraduate students graduating from December 2026 through June 2027."
+      q.match(
+        /\bgraduating (?:from |in )?((?:[a-z]+ )?(?:19|20)\d{2}) (?:through|to|until|till) ((?:[a-z]+ )?(?:19|20)\d{2})$/,
+      ) ||
       q.match(/\beither (.+?) or (.+)$/) ||
       q.match(/\bgraduat\w* (?:in )?(.+?(?:19|20)\d{2}) or (.+?(?:19|20)\d{2})$/);
+    // Scale AI's "…my graduation date will be either Fall 2026 or Spring 2027": a June graduate's term is the spring one, as
+    // in a list of terms.
+    const term = (text) => {
+      const s = span(text);
+      return s && /\bspring\b/.test(text) && /\bgraduat/.test(q) && s[1] % 12 === 4 ? [s[0], s[1] + 1] : s;
+    };
     let range = null;
     if (m) {
-      const a = span(m[1]);
-      const b = span(m[2]);
+      let a = span(m[1]);
+      const b = term(m[2]);
+      // "…in Winter of 2028 or Spring of 2029?": the winter before that spring, December's, as in a list's own terms.
+      if (a && b && /\bwinter\b/.test(m[1]) && Math.floor(b[0] / 12) === Math.floor(a[0] / 12) + 1)
+        a = [a[0] + 11, a[1] + 12];
       if (a && b) range = [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
-    } else if ((m = q.match(/\b(before|by|after|in) ((?:[a-z]+ )?(?:19|20)\d{2})\b/))) {
-      const a = span(m[2]);
+    } else if ((m = q.match(/\b(before|by|after|in) (?:the )?(?:class of )?((?:[a-z]+ )?(?:19|20)\d{2})\b/))) {
+      const a = term(m[2]);
       if (a)
         range =
           m[1] === 'after' ? [a[1] + 1, Infinity] : m[1] === 'in' ? a : [-Infinity, m[1] === 'by' ? a[1] : a[0] - 1];
@@ -236,7 +251,7 @@
     )
       return null;
     if (
-      !/\bavailab|\bstart|\bready\b|\bcommence|\bjoin|\bsuit(s|able)?\b|\bconvenient\b|\bwork for (me|you)\b|\bable to work\b|\bfree to\b/.test(
+      !/\bavailab|\bstart|\bready\b|\bcommence|\bjoin|\bsuit(s|able)?\b|\bconvenient\b|\bwork for (me|you)\b|\bable to (work|commit)\b|\bfree to\b/.test(
         q,
       )
     )
@@ -279,13 +294,15 @@
     const head = q.slice(0, year.index + 4);
     const range = q.match(/\bfrom (.+?) (?:to|until|till|through) /);
     const phrase = range
-      ? range[1] + ' ' + year[0]
-      : head.replace(/^.*?\b(from|on|by|in|for|around|before|as of)\b /, '');
+      ? range[1].replace(year[0], '') + ' ' + year[0]
+      : head.replace(/^.*?\b(from|on|by|in|for|around|before|as of|over|during|between)\b /, '');
     const span = JTF.matcher.optionSpan(
       phrase.replace(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/g, ''),
     );
     if (!span) return null;
-    let ok = at <= (range ? span[0] : span[1]);
+    // CFC's "…commit to 9 weeks over June - August 2027?": early enough to fit them in.
+    const weeks = !range && span[1] > span[0] && q.match(/\b(\d{1,2}) weeks?\b/);
+    let ok = at <= (range ? span[0] : span[1] - (weeks ? Math.floor(+weeks[1] / 4.35) : 0));
     const dm = phrase.match(DAY_MONTH);
     if (ok && dm && start.day && span[0] === span[1] && at === span[0]) ok = start.day <= +(dm[1] || dm[4]);
     return val(ok ? 'Yes' : 'No');
@@ -314,7 +331,7 @@
 
   // "…Otherwise, enter N/A.", "If not, please write 'None'", "(enter N/A if not applicable)": a box's word for No.
   const OTHERWISE =
-    /\bor (?:just )?(?:enter|write|type|put|input),? (n a|na|none|not applicable|nil|nothing)$|\b(?:otherwise|if (?:not|no|none|not applicable|you (?:answered|selected|said|chose) no|(?:you )?(?:haven t|have not|were not|weren t|are not|aren t|did not|didn t|do not|don t)(?: \w+){1,3}))\b,? (?:please )?(?:enter|write|type|put|input|insert|state|answer|fill in)(?: in)? (n a|na|none|not applicable|nil|no|nothing|0)\b|\b(?:enter|write|type|put|input|insert|indicate|state|answer) (n a|na|none|not applicable|nil) (?:if|where|when) (?:not applicable|it does not apply|this does not apply|not|no|none|n a|you (?:answered|selected|said) no|you (?:do not|don t) have)\b/;
+    /\bor (?:just )?(?:enter|write|type|put|input),? (n a|na|none|not applicable|nil|nothing)$|\b(?:otherwise|if (?:not|no|none|not applicable|you (?:answered|selected|said|chose) no|(?:you )?(?:haven t|have not|were not|weren t|are not|aren t|did not|didn t|do not|don t)(?: \w+){1,3}))\b,? (?:then )?(?:please )?(?:enter|write|type|put|input|insert|state|say|answer|fill in)(?: in)? (n a|na|none|not applicable|nil|no|nothing|0)\b|\b(?:enter|write|type|put|input|insert|indicate|state|answer) (n a|na|none|not applicable|nil) (?:if|where|when) (?:not applicable|it does not apply|this does not apply|not|no|none|n a|you (?:answered|selected|said) no|you (?:do not|don t) have)\b/;
   const OTHERWISE_WORDS = {
     'n a': 'N/A',
     na: 'NA',
@@ -333,6 +350,11 @@
   }
 
   /** "N/A" for a text box that asks only "if applicable" ("Postgraduate Degree (if applicable)"), or null. */
+  // Qube's "Please enter N/A if not applicable.", Lincoln's help "If you did not take these tests, please type “N/A”.".
+  const SAYS_NA = /\b(write|enter|type|put|input) (n a|not applicable)\b/;
+  /** Does a box, or the help under it, say to write "N/A" when there is nothing to give? */
+  const saysNa = (ctx) => LONG_TEXT.includes(ctx.kind) && SAYS_NA.test(`${ctx.question || ''} ${ctx.help || ''}`);
+
   // An option saying the question doesn't apply: SpaceX's "Other/Not Applicable", "Not applicable/Do not recall".
   const NA_OPTION = /\bnot applicable\b|^n ?a\b|\bdoes not apply\b|\bdoesn t apply\b/;
   /** "N/A" for what doesn't apply to you: a box that says "if applicable", or a list's own N/A option. */
@@ -344,17 +366,32 @@
     const asked = P.eduLevelOf(ctx.question || '');
     const na =
       CHOICE.includes(ctx.kind) &&
-      optionTexts(ctx).find((t) => {
-        const n = U.normalize(t);
-        const level = P.eduLevelOf(n);
-        return (
-          NA_OPTION.test(n) &&
-          !/\b(complete|completed|graduated|achieved|finished)\b/.test(n) &&
-          (!level || level === asked)
-        );
-      });
+      (ctx.options || [])
+        .map((o) => (o && typeof o === 'object' ? o.text : o))
+        .find((t) => {
+          const n = U.normalize(t);
+          const level = P.eduLevelOf(n);
+          return (
+            NA_OPTION.test(n) &&
+            !/\b(complete|completed|graduated|achieved|finished)\b/.test(n) &&
+            (!level || level === asked)
+          );
+        });
     return na ? val(na, { otherwise: true, canonical: null, candidates: [na] }) : null;
   }
+
+  // Boxes that ask for a list of what you may not have: Akuna's "If you have upcoming deadlines, please indicate which company
+  // and when the deadline is", PDT's "If you have any time constraints or competing offer deadlines…, please list them
+  // here.", Xantium's "If applicable, please share any Notice Period, Garden Leave, and/or Non-Compete lengths…".
+  const LIST_THEM =
+    /^if (you have|there are|any|applicable)\b.*\b(list|indicate|share|specify|provide|give|state|tell us|let us know|include|detail|describe)\b/;
+  const NOTHING = ['no', 'none', 'n a', 'no notice', 'nil', '0'];
+  /** Is your answer to a box that asks for such a list that there is nothing to put in it? */
+  const nothingToList = (answer, ctx) =>
+    LONG_TEXT.includes(ctx.kind) && LIST_THEM.test(ctx.question || '') && NOTHING.includes(U.normalize(answer || ''));
+  /** An answer to such a box: with nothing to list, "None" where the page insists and otherwise empty, never "No". */
+  const listedOr = (answer, ctx) =>
+    !nothingToList(answer, ctx) ? val(answer) : ctx.required ? val('None', { otherwise: true, canonical: null }) : null;
 
   const at = (path, wrap) => (p) => (wrap || val)(U.getPath(p, path));
   const simple = (label, path, wrap) => ({ label, path, get: at(path, wrap) });
@@ -392,6 +429,14 @@
     return opts.length > 0 && opts.length <= 3 && opts.every((o) => JTF.matcher.canonicalOf(o.text));
   }
 
+  /**
+   * Does a list take a yes or a no? By its options, or by its question while its menu hasn't been opened: Plural's "Are you
+   * expecting to receive, or have you already achieved, a 2.1 or above…?".
+   */
+  const asksYesNo = (desc, text) =>
+    hasYesNoOptions(desc) ||
+    (!(desc.options || []).length && /^(are|did|do|does|have|has|is|will|would|can) (you|your)\b/.test(text));
+
   // "1st Stage Video Interview Availability — Please select ALL dates/times for which you are available", "Which of
   // these slots work for you?", "Assessment centre dates", "Select your preferred interview slot(s)".
   const INTERVIEW_SLOTS =
@@ -404,6 +449,7 @@
     // A referee's name, email or phone: not in your profile, and never yours.
     referee: { label: 'Referee details', get: () => null, leave: true, derived: true },
     // The site's own search box or language switcher (matcher.classify): nothing of yours goes in, nor the AI's.
+    securityCheck: { label: 'Security check', get: () => null, leave: true, derived: true },
     page: { label: 'The page’s own control', get: () => null, leave: true, derived: true },
     // A box for the answer a list above didn't have, "or write N/A if you selected another answer" (see matcher.plan).
     na: { label: 'N/A for another answer', get: () => val('N/A', { otherwise: true, canonical: null }), derived: true },
@@ -436,11 +482,15 @@
     countryVal,
     dateVal,
     detailsIfYes,
+    asksYesNo,
     hasYesNoOptions,
     linkVal,
     listVal,
     namedInProfile,
+    listedOr,
     notApplicable,
+    saysNa,
+    nothingToList,
     numberVal,
     optionTexts,
     otherwiseVal,

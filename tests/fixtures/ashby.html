@@ -62,6 +62,10 @@
         position: absolute;
         width: 1px;
       }
+      ._required::after {
+        content: '*';
+        color: #b00020;
+      }
     </style>
   </head>
   <body>
@@ -90,15 +94,20 @@
         <input id="_systemfield_email" type="email" placeholder="hello@example.com..." />
       </div>
       <div class="entry">
-        <label for="_systemfield_location">Where are you currently located?</label>
+        <label class="_heading _required" for="_systemfield_location">Where are you currently located?</label>
         <div><input id="loc" placeholder="Start typing..." aria-autocomplete="list" aria-haspopup="listbox" role="combobox" /></div>
       </div>
       <div class="entry">
         <label for="q-start">When can you start a new role?</label>
         <div class="react-datepicker-wrapper"><input id="start" type="text" placeholder="Pick date..." /></div>
+        <div class="react-datepicker-popper" id="start-calendar" hidden>
+          <div class="react-datepicker">
+            <div class="react-datepicker__month" role="listbox" aria-label="month 2026-06"><div role="option" class="react-datepicker__day">1</div></div>
+          </div>
+        </div>
       </div>
       <div class="entry" data-q="auth">
-        <label for="q-auth">Are you authorized to work in the country where the job is located?</label>
+        <label class="_heading _required" for="q-auth">Are you authorized to work in the country where the job is located?</label>
         <div class="yesno">
           <button aria-pressed="false" data-option="yes">Yes</button><button aria-pressed="false" data-option="no">No</button
           ><input type="checkbox" tabindex="-1" name="q-auth" />
@@ -147,13 +156,13 @@
         </div>
       </fieldset>
       <fieldset>
-        <label for="q-degree">Degree Type</label>
+        <label class="_heading _required" for="q-degree">Degree Type</label>
         <div><span><input type="checkbox" id="deg0" name="Undergraduate/Bachelors" /></span><label for="deg0">Undergraduate/Bachelors</label></div>
         <div><span><input type="checkbox" id="deg1" name="Master's" /></span><label for="deg1">Master's</label></div>
         <div><span><input type="checkbox" id="deg2" name="PhD" /></span><label for="deg2">PhD</label></div>
       </fieldset>
       <fieldset>
-        <label for="q-gender">Gender</label>
+        <label class="_heading _required" for="q-gender">Gender</label>
         <div class="desc"><p>Input gender</p></div>
         <div><input type="radio" id="g1" name="gender" value="Male" /><label for="g1">Male</label></div>
         <div><input type="radio" id="g2" name="gender" value="Female" /><label for="g2">Female</label></div>
@@ -215,6 +224,16 @@
           render();
         });
       }
+      // react-datepicker: its calendar opens with the box and goes to the month it reads in what is typed (MM/dd/yyyy).
+      const start = document.getElementById('start');
+      const calendar = document.getElementById('start-calendar');
+      start.addEventListener('focus', () => (calendar.hidden = false));
+      start.addEventListener('keydown', (e) => e.key === 'Escape' && (calendar.hidden = true));
+      start.addEventListener('input', () => {
+        const [, month, day, year] = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec(start.value) || [];
+        if (month && month <= 12 && day <= 31) calendar.querySelector('[role="listbox"]').setAttribute('aria-label', `month ${year}-${month}`);
+      });
+      document.addEventListener('mousedown', (e) => calendar.contains(e.target) || e.target === start || (calendar.hidden = true));
       render();
     </script>
   </body>

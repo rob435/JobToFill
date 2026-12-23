@@ -1,0 +1,97 @@
+/* Tonight, on Applications: a row is the job, what it says of itself, and its button. */
+#tonight .card-head {
+  min-height: 28px;
+}
+#tonight-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#tonight-groups h3 {
+  margin-top: 10px;
+}
+#tonight-groups h3:first-child {
+  margin-top: 0;
+}
+.tonight-row {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr) 148px 28px;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 44px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+.tonight-row p {
+  overflow-wrap: anywhere;
+}
+.tonight-row.way .tonight-line {
+  color: var(--muted);
+}
+/* The closing date follows the words, or goes to a line of its own, where its dot is cut off. */
+.tonight-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  overflow: hidden;
+}
+.tonight-closes {
+  position: relative;
+  white-space: nowrap;
+}
+.tonight-closes .dot {
+  position: absolute;
+  left: -11px;
+  color: var(--muted);
+  font-weight: 400;
+  white-space: pre;
+}
+.tonight-closes.soon {
+  color: var(--warn);
+  font-weight: 600;
+}
+.tonight-do {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+.tonight-do button {
+  white-space: nowrap;
+}
+.tonight-off {
+  grid-column: 4;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+.tonight-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* Narrow: the job with its ×, then what it says, then the button. */
+@media (max-width: 720px) {
+  .tonight-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 0;
+  }
+  .tonight-off {
+    grid-area: 1 / 2;
+    align-self: start;
+    margin-top: -3px;
+  }
+  .tonight-line,
+  .tonight-do {
+    grid-column: 1 / -1;
+  }
+  .tonight-do {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}

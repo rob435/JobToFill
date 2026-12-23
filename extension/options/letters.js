@@ -1,5 +1,5 @@
 /* JobToFill settings — cover letters: the AI model, what to write about, example letters, layout. */
-import { api, download, el, modelPicker, plural, requestAiConsent } from '../ui/common.js';
+import { api, download, el, modelPicker, plural, requestAiConsent, tell, workspaceBox } from '../ui/common.js';
 import { control, grid, group, sectionHead, table } from './controls.js';
 import { cvFonts, cvReport } from '../ui/cvcheck.js';
 
@@ -19,7 +19,8 @@ async function aiGroup() {
   cfg.models = { ...(cfg.models || {}) };
   if (cfg.models[cfg.provider] == null && cfg.model) cfg.models[cfg.provider] = cfg.model;
   const modelOf = (id) => cfg.models[id] || '';
-  const status = el('span', { className: 'muted', attrs: { 'aria-live': 'polite' } });
+  const status = el('span', { id: 'ai-status', className: 'muted', attrs: { 'aria-live': 'polite' } });
+  const say = (words, { at = status, ...more } = {}) => tell(at, words, more);
 
   const provider = el(
     'select',
@@ -42,8 +43,12 @@ async function aiGroup() {
     spellcheck: false,
   });
   const keyLink = el('a', { target: '_blank', rel: 'noopener' });
-  const saved = el('small', { className: 'muted' });
+  const where = el('span', {}, 'Get one at ', keyLink, '. ');
+  const saved = el('span', { id: 'ai-keys-saved' });
+  // A key that's plainly someone else's is said under its own box.
+  const keyNote = el('small', { id: 'ai-key-note', className: 'error', attrs: { role: 'alert' } });
   const baseField = el('label', { className: 'field wide' }, el('span', { textContent: 'API address' }), base);
+  const workspace = workspaceBox({ name: 'ai-workspace', value: cfg.workspace, onChange: () => saveWorkspace() });
   const checkbox = (name, checked, text) => {
     const box = el('input', { type: 'checkbox', name, checked });
     return [box, el('label', { className: 'check' }, box, el('span', { textContent: text }))];
@@ -61,7 +66,7 @@ async function aiGroup() {
   const [fast, fastRow] = checkbox(
     'ai-fast',
     cfg.fast === true,
-    'Fast mode: Claude Opus writes up to 2.5× as fast, at twice the price (about 20¢ a letter)',
+    'Fast mode: Claude writes up to 2.5× as fast, at twice the price',
   );
   const fastNote = el('small', { className: 'muted' });
   // What the person chose, kept while a model without fast mode shows the switch off.
@@ -77,12 +82,13 @@ async function aiGroup() {
   // The provider's suggested models in a list, with what each is good for; any other id it offers can be typed.
   const picker = modelPicker({
     name: 'ai-model',
-    list: (id) => ai.models({ provider: id, baseUrl: base.value.trim(), apiKey: key.value.trim() }),
+    list: (id) =>
+      ai.models({ provider: id, baseUrl: base.value.trim(), apiKey: key.value, workspace: workspace.value }),
     onChange: () => (syncFast(), saveSettings()),
   });
   picker.set(cfg.provider, modelOf(cfg.provider));
   const current = () => ({ provider: provider.value, model: picker.value, baseUrl: base.value.trim() });
-  // Fast mode is Claude's, and only Opus has it: the switch says so for any other model.
+  // Fast mode is Claude's, on some models: the switch says so for any other.
   const syncFast = () => {
     const claude = provider.value === 'anthropic';
     const able = ai.hasFastMode(provider.value, picker.value);
@@ -90,49 +96,146 @@ async function aiGroup() {
     fast.disabled = !able;
     fast.checked = able && wantFast;
     fastNote.textContent = able
-      ? 'A research preview from Anthropic. If your key can’t use it yet, Claude writes at its usual speed and Test connection says so.'
-      : 'Only Claude Opus has a fast mode: choose Claude Opus 5.5 to use it.';
+      ? 'If your key can’t use it yet, Claude writes at its usual speed and Test connection says so.'
+      : 'Of the current Claude models, only Fable 5.2 has a fast mode.';
   };
   const sync = () => {
     const p = ai.PROVIDERS[provider.value];
     key.placeholder = p.keyHint || '';
     baseField.hidden = provider.value !== 'custom';
+    where.hidden = !p.keyUrl;
     keyLink.href = p.keyUrl || '#';
     keyLink.textContent = p.keyUrl ? p.keyUrl.replace(/^https:\/\//, '') : '';
     showSaved();
     syncFast();
+    syncWorkspace();
+  };
+  const syncWorkspace = async () => {
+    if (await workspace.sync(provider.value, key.value)) say(ai.workspaceNeeded('below'), { at: keyNote });
+  };
+  /** Saves the workspace's ID; false when it plainly isn't one. */
+  const saveWorkspace = async () => {
+    say('');
+    if (!workspace.check()) return false;
+    keyNote.replaceChildren();
+    await store.saveAiSettings({ workspace: workspace.value });
+    await syncWorkspace();
+    say('Saved.');
+    return true;
   };
   // What's on screen belongs to the provider shown when it was typed: note it before anything waits,
   // so a quick switch of provider can't file a key or model under the wrong one.
   const saveSettings = async () => {
     const now = current();
     cfg.models = { ...cfg.models, [now.provider]: now.model };
-    await store.saveAiSettings({
+    const kept = await store.saveAiSettings({
       ...now,
       fallback: fallback.checked,
       backupKeys: backupKeys.checked,
       fast: wantFast,
     });
-    status.textContent = 'Saved.';
+    showMoved(kept.moved);
+    say('Saved.');
   };
-  const saveKey = async () => {
-    const id = provider.value;
-    const value = key.value.trim();
+  const keep = async (id, value) => {
     if (value) keys[id] = value;
     else delete keys[id];
     showSaved();
     await store.setAiKey(value, id);
-    status.textContent = 'Saved.';
   };
+  /** Saves the key as its provider gave it; false when it is plainly another provider's, or no API key at all. */
+  const saveKey = async () => {
+    const id = provider.value;
+    const value = (key.value = ai.cleanKey(key.value));
+    const trouble = value && ai.keyTrouble(id, value);
+    keyNote.replaceChildren();
+    if (!trouble) {
+      await keep(id, value);
+      await syncWorkspace();
+      say('Saved.');
+      return true;
+    }
+    const other = trouble.provider;
+    say('');
+    say(trouble.message, {
+      at: keyNote,
+      url: other ? '' : ai.PROVIDERS[id].keyUrl,
+      // In the wrong box: one press puts it in the right one and shows that provider.
+      action: other && {
+        textContent: `Use it with ${ai.PROVIDERS[other].label}`,
+        onclick: async () => {
+          await keep(other, value);
+          if (other === 'custom' && !base.value.trim()) base.value = 'https://api.openai.com/v1';
+          provider.value = other;
+          await switchProvider();
+          if (other === 'custom') await saveSettings();
+        },
+      },
+    });
+    return false;
+  };
+
+  // The models a newer one took the place of (store.moveModels): what each was, and the way back to it.
+  const movedBox = el('div', { id: 'ai-moved', className: 'callout stack' });
+  function showMoved(moved = {}) {
+    const named = (p, id) => (ai.suggestions(p).find((m) => m.id === id) || {}).name || ai.modelName(id);
+    const lines = Object.entries(moved).filter(([, m]) => keys[m.provider]);
+    const settle = async (id, options) => {
+      const kept = await store.settleMovedModel(id, options);
+      if (!options && id !== 'discover') {
+        cfg.models = { ...kept.models };
+        if (provider.value === id) picker.set(id, modelOf(id));
+        syncFast();
+      }
+      showMoved(kept.moved);
+      say('Saved.');
+    };
+    movedBox.replaceChildren(
+      ...lines.map(([id, m]) => {
+        const [was, now] = [named(m.provider, m.from), named(m.provider, m.to)];
+        const place = id === 'discover' ? 'On Discover you now use' : `With ${ai.PROVIDERS[id].label} you now use`;
+        return el(
+          'p',
+          {},
+          m.gone
+            ? `${ai.PROVIDERS[m.provider].label} has switched ${was} off. ${place} ${now}. `
+            : `${place} ${now}, which took ${was}’s place${/5[.-]5$/.test(m.from) ? ' at the same price' : ''}.${
+                // Opus 5.6 and Fable: what's sent isn't kept at all for the others.
+                /30 days/.test(ai.describe(m.provider, m.to)) ? ' Anthropic keeps what it’s sent for 30 days.' : ''
+              } `,
+          m.gone
+            ? null
+            : el('button', {
+                type: 'button',
+                className: 'link',
+                textContent: `Go back to ${was}`,
+                onclick: () => settle(id),
+              }),
+          m.gone ? null : ' · ',
+          el('button', {
+            type: 'button',
+            className: 'link',
+            textContent: 'OK',
+            attrs: { 'aria-label': `OK, keep ${now}` },
+            onclick: () => settle(id, { keep: true }),
+          }),
+        );
+      }),
+    );
+    movedBox.hidden = !lines.length;
+  }
   // Each provider keeps its own key and model: switching shows the ones saved for it.
-  provider.addEventListener('change', async () => {
+  const switchProvider = async () => {
+    keyNote.replaceChildren();
+    workspace.say('');
     key.value = keys[provider.value] || '';
     picker.set(provider.value, modelOf(provider.value));
     sync();
     cfg.provider = provider.value;
     await store.saveAiSettings({ provider: provider.value, baseUrl: base.value.trim() });
-    status.textContent = 'Saved.';
-  });
+    say('Saved.');
+  };
+  provider.addEventListener('change', switchProvider);
   key.addEventListener('change', saveKey);
   for (const input of [base, fallback, backupKeys]) input.addEventListener('change', saveSettings);
   fast.addEventListener('change', () => {
@@ -140,30 +243,39 @@ async function aiGroup() {
     saveSettings();
   });
   sync();
+  showMoved(cfg.moved);
 
   const test = async () => {
     const consent = requestAiConsent(); // straight from the click, as Firefox requires
     await saveSettings();
-    await saveKey();
-    if (!(await consent)) {
-      status.textContent = 'JobToFill needs your permission to send letters’ material to the AI provider.';
-      return;
-    }
-    status.textContent = 'Testing…';
+    if (!(await saveKey())) return key.focus();
+    if (!workspace.field.hidden && !(await saveWorkspace())) return workspace.focus();
+    if (!(await consent)) return say('JobToFill needs your permission to send letters’ material to the AI provider.');
+    say('Testing…');
+    const config = { ...(await store.aiConfig()), fallback: null };
     try {
-      const config = await store.aiConfig();
-      const r = await ai.test({ ...config, fallback: null });
-      status.textContent = `Works: ${r.model} answered in ${(r.ms / 1000).toFixed(1)} s${
-        r.fast === true ? ' in fast mode' : ''
-      }.${r.fast === false ? ' Fast mode wasn’t available to this key, so it answered at the usual speed.' : ''}`;
+      // A busy provider can keep it waiting: then it says so.
+      const r = await ai.test(config, { onProgress: (p) => p.stage === 'waiting' && say(ai.doing(config, p)) });
+      const works = `Works: ${ai.modelName(r.model)} answered in ${(r.ms / 1000).toFixed(1)} s`;
+      // The model chosen didn't answer itself: say why (Opus 5.6 needs data kept for 30 days).
+      if (r.fallback) say(`${works}, standing in: ${r.fallback.reason}.`, { url: r.fallback.url });
+      else if (r.fast === false)
+        say(`${works}. Fast mode wasn’t available to this key, so it answered at the usual speed.`);
+      else say(`${works}${r.fast ? ' in fast mode' : ''}.`);
     } catch (err) {
-      status.textContent = err.message;
+      if (err.code !== 'workspace') return say(err.message, err);
+      // Said where it's put right: under the key for one that needs an ID, under the ID for one it can't use.
+      await syncWorkspace();
+      say('Not connected yet: see the workspace’s ID above.');
+      if (config.workspace) workspace.say(err.message);
+      workspace.focus();
     }
   };
 
   return group(
     'AI model',
-    'Cover letters, tailored CVs and answers to the questions a fill leaves are written by the model you choose, with your own API key. With Claude, Sonnet 5.5 is the all-rounder (about 5¢ a letter), Haiku 5.5 the quickest and cheapest (well under 1¢) and Opus 5.5 the most capable (about 10¢). OpenRouter offers the same Claude models beside DeepSeek V4.1 Flash, if you’d rather keep one account. Each provider keeps its own key and model. Keys are stored only in this browser and in your own backup file.',
+    'Cover letters, tailored CVs and answers to the questions a fill leaves are written by the model you choose, with your own API key. Under each model is what it’s good for and roughly what a letter costs, thinking included. Claude Sonnet 5.6 is the one to start with; OpenRouter offers the same Claude models beside DeepSeek V4.1 Flash, if you’d rather keep one account. Each provider keeps its own key and model. Keys are stored only in this browser and in your own backup file.',
+    movedBox,
     grid(
       el('label', { className: 'field' }, el('span', { textContent: 'Provider' }), provider),
       el('label', { className: 'field' }, el('span', { textContent: 'Model' }), ...picker.parts),
@@ -173,9 +285,11 @@ async function aiGroup() {
         { className: 'field wide' },
         el('span', { textContent: 'API key' }),
         key,
-        el('small', {}, 'Get one at ', keyLink),
-        saved,
+        keyNote,
+        // One line: a field has four rows of the grid, and the note above takes one when there is something to say.
+        el('small', {}, where, saved),
       ),
+      workspace.field,
     ),
     el('div', { className: 'stack' }, fastRow, fastNote, fallbackRow, backupRow),
     el(
@@ -721,8 +835,10 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
     if (any.checked && !(await requestAiConsent())) any.checked = false;
     await store.saveSettings({ aiAnyForm: any.checked });
   });
-  const entries = (await store.getAnswers()).filter((e) => e.profileId === profile.id);
-  const rows = entries.slice(0, 30).map((e) =>
+  const [entries, older] = (await Promise.all([store.getAnswers(), store.getOldAnswers()])).map((list) =>
+    list.filter((e) => e.profileId === profile.id),
+  );
+  const answersRow = (e, act) =>
     el(
       'tr',
       {},
@@ -739,25 +855,25 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
             { className: 'answers-list' },
             (e.items || []).flatMap((i) => [
               el('dt', { textContent: i.question }),
-              el('dd', { textContent: Array.isArray(i.value) ? i.value.join('; ') : i.value }),
+              el(
+                'dd',
+                {},
+                Array.isArray(i.value) ? i.value.join('; ') : String(i.value),
+                i.draft != null
+                  ? el('small', { textContent: i.draft ? ' (as you changed it)' : ' (as you wrote it)' })
+                  : null,
+              ),
             ]),
           ),
         ),
       ),
       el('td', { textContent: String((e.items || []).length) }),
-      el(
-        'td',
-        {},
-        el('button', {
-          type: 'button',
-          className: 'small danger',
-          textContent: 'Delete',
-          onclick: async () => {
-            await store.removeAnswers(e.id);
-            refresh();
-          },
-        }),
-      ),
+      el('td', { className: 'row' }, act),
+    );
+  const rows = entries.map((e) =>
+    answersRow(
+      e,
+      deleteButton(() => store.removeAnswers(e.id), refresh),
     ),
   );
   return group(
@@ -778,7 +894,7 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
           el('small', {
             className: 'muted',
             textContent:
-              'Uses your API key above. When it’s off, the popup still offers “Answer them with AI” for one page.',
+              'Uses your API key above. When it’s off, the shortcut and right-click fill without the AI; the popup’s buttons still answer with it.',
           }),
         ),
       ),
@@ -835,8 +951,23 @@ async function answersGroup(kit, saveKit, settings, profile, refresh) {
       ),
     ),
     rows.length
-      ? table(['When', 'Application (click to see the answers)', 'Answers', ''], rows)
+      ? table(['When', 'Application (click to see the answers)', 'Answers', ''], rows.slice(0, 30))
       : el('p', { className: 'empty', textContent: 'No AI answers yet.' }),
+    rows.length > 30
+      ? el(
+          'details',
+          {},
+          el('summary', { textContent: `${plural(rows.length - 30, 'earlier application')}` }),
+          table(['When', 'Application (click to see the answers)', 'Answers', ''], rows.slice(30)),
+        )
+      : null,
+    shelfGroup('answers', older, {
+      title: 'Older answers',
+      hint: 'JobToFill reuses the answers of your last 80 applications. These came before them.',
+      headers: ['When', 'Application (click to see the answers)', 'Answers', ''],
+      row: answersRow,
+      refresh,
+    }),
   );
 }
 
@@ -886,17 +1017,60 @@ async function findingGroup(settings) {
         el('br'),
         el('small', {
           className: 'muted',
-          textContent:
-            'Your AI model searches the web for the job (Claude’s web search or OpenRouter’s web plugin, about 2 to 5 cents a search on your key) with the employer’s name, the job’s title and its address, never anything about you. Off, the letter studio offers it as a button.',
+          textContent: `Your AI model searches the web for the job (Claude’s web search or OpenRouter’s web plugin, about ${ai.costWords(ai.COSTS.search)} a search on your key) with the employer’s name, the job’s title and its address, never anything about you. Off, the letter studio offers it as a button.`,
         }),
       ),
     ),
   );
 }
 
+const deleteButton = (remove, refresh) =>
+  el('button', {
+    type: 'button',
+    className: 'small danger',
+    textContent: 'Delete',
+    onclick: async () => {
+      await remove();
+      refresh();
+    },
+  });
+
+/**
+ * What a full list pushed out (store.unshelve: 'letters' or 'answers'), shut until asked for: each can be put back, or
+ * deleted, for half a year.
+ */
+function shelfGroup(key, items, { title, hint, headers, row, refresh }) {
+  if (!items.length) return null;
+  const { shelfGone, SHELF_DAYS } = globalThis.JTF.housekeeping;
+  return el(
+    'details',
+    { className: 'shelf', dataset: { shelf: key } },
+    el('summary', { textContent: `${title} (${items.length})` }),
+    el('p', { className: 'hint', textContent: `${hint} Each is deleted ${SHELF_DAYS} days after it came here.` }),
+    table(
+      headers,
+      items.map((x) =>
+        row(x, [
+          el('button', {
+            type: 'button',
+            className: 'small',
+            textContent: 'Put back',
+            title: `Deleted on ${new Date(shelfGone(x)).toLocaleDateString()}`,
+            onclick: async () => {
+              await store.unshelve(key, x.id);
+              refresh();
+            },
+          }),
+          deleteButton(() => store.dropShelved(key, x.id), refresh),
+        ]),
+      ),
+    ),
+  );
+}
+
 async function recentGroup(refresh) {
-  const letters = await store.getLetters();
-  const rows = letters.map((l) =>
+  const [letters, older] = await Promise.all([store.getLetters(), store.getOldLetters()]);
+  const letterRow = (l, act) =>
     el(
       'tr',
       {},
@@ -921,16 +1095,13 @@ async function recentGroup(refresh) {
               },
             })
           : null,
-        el('button', {
-          type: 'button',
-          className: 'small danger',
-          textContent: 'Delete',
-          onclick: async () => {
-            await store.removeLetter(l.id);
-            refresh();
-          },
-        }),
+        act,
       ),
+    );
+  const rows = letters.map((l) =>
+    letterRow(
+      l,
+      deleteButton(() => store.removeLetter(l.id), refresh),
     ),
   );
   return group(
@@ -942,6 +1113,13 @@ async function recentGroup(refresh) {
           className: 'empty',
           textContent: 'None yet. On a job application, open the JobToFill popup and click “Write cover letter”.',
         }),
+    shelfGroup('letters', older, {
+      title: 'Older letters',
+      hint: 'Letters before your last 25.',
+      headers: ['When', 'Job', '', ''],
+      row: letterRow,
+      refresh,
+    }),
   );
 }
 

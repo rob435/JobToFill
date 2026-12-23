@@ -184,6 +184,22 @@ test('passwords left in an old encrypted vault move over once from the settings 
   await settings.close();
 });
 
+test('Undo pressed while the check after a fill is about to fill again: the form stays as Undo left it', async () => {
+  const form = await h.open('greenhouse.html');
+  const tab = await h.tabId(form);
+  const since = Date.now();
+  await h.handler('jtf:fill', form);
+  assert.equal(await value(form, '#first_name'), 'Ada');
+  await h.handler('jtf:undo', form);
+  const again = (began) =>
+    h.bg(([id, at]) => globalThis.fillTab(id, { pilot: true, ai: false, since: at }), [tab, began]);
+  await again(since);
+  assert.equal(await value(form, '#first_name'), '');
+  await again(Date.now());
+  assert.equal(await value(form, '#first_name'), 'Ada', 'one that began after it fills');
+  await form.close();
+});
+
 test('the popup fills the page it points at', async () => {
   const form = await h.open('greenhouse.html');
   const tabId = await h.tabId(form);

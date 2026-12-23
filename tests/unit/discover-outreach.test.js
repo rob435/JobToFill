@@ -106,8 +106,8 @@ test('outreach: without a hook or an ask, draft()’s messages are byte for byte
     assert.equal(seen.length, 2);
     return sha(seen.join('\n=====\n'));
   };
-  const GB = '9604809cb6a56ab52f9ceac8b4357bc32a006fc0efa40912d65e7c5a48ce3fb6';
-  const US = '9b95564fd5560a750a449754adcfd1835d6a2d888f7f63b9ed93f45a98ccbaeb';
+  const GB = '7c38db497944d6a4de27354600397db85deb9c97cc9a6196ea6b8b5e889bc981';
+  const US = '9b8e7dff6a2e862e1b6e3ce32c93b7f7ad12d2574123e7841742e8ffd866ce17';
   const us = { ...firm, country: 'US' };
   for (const extra of [{}, { ask: 'internship', hook: null }, { ask: 'anything', hook: {} }]) {
     assert.equal(
@@ -502,7 +502,7 @@ test('outreach: readPage() keeps what the page says and drops what it doesn’t'
   const now = new Date(2026, 9, 3).getTime();
   const r = await O.readPage(chat, { firm, url: 'https://acme.com/careers', text: page, now });
   assert.match(calls[0].messages[1].content, /Firm: Acme Capital LLP\nAddress: https:\/\/acme\.com\/careers/);
-  assert.match(calls[0].messages[1].content, /Page:\nCareers at Acme Capital/);
+  assert.match(calls[0].messages[1].content, /<page>\nCareers at Acme Capital/);
   assert.deepEqual(r.emails, ['careers@acme.com'], 'the address spelt out with [at] and [dot] counts');
   assert.deepEqual(r.contacts, [{ name: 'Jane Smith', title: 'Head of Talent', email: 'jane.smith@acme.com' }]);
   assert.equal(r.programmes.length, 1);

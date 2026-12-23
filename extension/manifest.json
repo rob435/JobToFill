@@ -23,6 +23,18 @@
     "page": "options/options.html",
     "open_in_tab": true
   },
+  "side_panel": {
+    "default_path": "panel/panel.html"
+  },
+  "sidebar_action": {
+    "default_title": "JobToFill beside the page",
+    "default_panel": "panel/panel.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    },
+    "open_at_install": false
+  },
   "background": {
     "service_worker": "background.js",
     "scripts": [
@@ -40,11 +52,13 @@
       "lib/fields-rules.js",
       "lib/fields.js",
       "lib/matcher.js",
+      "lib/sensitive.js",
       "lib/account.js",
       "lib/redact.js",
       "lib/passwords.js",
       "lib/application.js",
       "lib/profile-edits.js",
+      "lib/housekeeping.js",
       "lib/store.js",
       "lib/ai.js",
       "lib/letter.js",
@@ -55,10 +69,23 @@
       "lib/doctext.js",
       "lib/otp.js",
       "lib/nylas.js",
+      "lib/when.js",
+      "lib/ics.js",
       "lib/tracker.js",
       "lib/tab-jobs.js",
+      "lib/desk.js",
       "lib/answer-session.js",
       "lib/discover.js",
+      "lib/jobs.js",
+      "lib/applied.js",
+      "lib/applied-tabs.js",
+      "lib/sheets.js",
+      "lib/lastlook.js",
+      "lib/rework.js",
+      "lib/record.js",
+      "lib/form-address.js",
+      "lib/night.js",
+      "lib/night-run.js",
       "background.js"
     ]
   },
@@ -70,7 +97,8 @@
     "contextMenus",
     "alarms",
     "downloads",
-    "offscreen"
+    "offscreen",
+    "sidePanel"
   ],
   "optional_permissions": ["history"],
   "host_permissions": ["<all_urls>"],
@@ -80,6 +108,12 @@
         "default": "Alt+Shift+F"
       },
       "description": "Fill the current page"
+    },
+    "open-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+K"
+      },
+      "description": "Open JobToFill beside the page"
     },
     "_execute_action": {
       "suggested_key": {

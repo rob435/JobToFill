@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Intern Software Developer – Point Capital</title>
+    <!-- Squarepoint's own application form: its lists are drawn at the end of <body> and are display: none while their box
+         is off screen (Floating UI's `hide`), whatever they found. The location's comes from a server. -->
+    <style>
+      body { margin: 0; font: 16px/1.5 sans-serif }
+      main { max-width: 800px; margin: 0 auto }
+      article { height: 2200px }
+      .row { margin: 0 0 90px }
+      label { display: block }
+      input, select { width: 100%; height: 40px; box-sizing: border-box }
+      .menu { position: absolute; max-height: 300px; overflow-y: auto; background: #fff; border: 1px solid #ccc }
+      ul { margin: 0; padding: 0; list-style: none }
+      li { padding: 8px }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Intern Software Developer</h1>
+        <p>About the job. You will work with experienced engineers on systems for trading and research.</p>
+      </article>
+      <form id="form">
+        <h2>Apply for this job</h2>
+        <div class="row"><label for="first">First Name*</label><input id="first" name="first_name" required /></div>
+        <div class="row"><label for="last">Last Name*</label><input id="last" name="last_name" required /></div>
+        <div class="row"><label for="email">Email*</label><input id="email" type="email" name="email" required /></div>
+        <div class="row"><label id="location-label" for="location">Location (City)*</label><span class="combo" data-id="location" data-remote></span></div>
+        <fieldset>
+          <legend>Education</legend>
+          <div class="row"><label id="school-0-label" for="school-0">School<span aria-hidden="true">*</span></label><span class="combo" data-id="school-0"></span></div>
+          <div class="row"><label for="degree-0">Degree<span aria-hidden="true">*</span></label><select id="degree-0" name="degree@0"><option value="" disabled selected>Select an option</option><option>Bachelor</option><option>Master</option><option>PhD</option><option>Other</option></select></div>
+        </fieldset>
+        <fieldset>
+          <legend>Education</legend>
+          <div class="row"><label id="school-1-label" for="school-1">School<span aria-hidden="true">*</span></label><span class="combo" data-id="school-1"></span></div>
+          <div class="row"><label for="degree-1">Degree<span aria-hidden="true">*</span></label><select id="degree-1" name="degree@1"><option value="" disabled selected>Select an option</option><option>Bachelor</option><option>Master</option><option>PhD</option><option>Other</option></select></div>
+        </fieldset>
+        <div class="row group">
+          <label for="region" class="group-data-[invalid]:text-[#D32F2F] [&:user-invalid]:text-red">Please select the region you are currently located in<span aria-hidden="true">*</span></label>
+          <select id="region" name="region" required><option value="" disabled selected>Select an option</option><option>AMER</option><option>APAC</option><option>EMEA</option></select>
+        </div>
+        <button>Submit application</button>
+      </form>
+    </main>
+    <pre id="state" hidden>{}</pre>
+    <script>
+      const SCHOOLS = ['Addis Ababa University', 'Imperial College London', 'Other', 'University of Cambridge', 'University of Oxford'];
+      for (let i = 1; i <= 465; i++) SCHOOLS.push(`Institute of Technology ${i}`);
+      SCHOOLS.sort();
+      const PLACES = ['San Francisco, California, United States of America', 'San Francisco, Cebu, Philippines', 'South San Francisco, California, United States of America', 'London, Westminster, United Kingdom'];
+      const chosen = {};
+      window.opened = {};
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (const at of document.querySelectorAll('.combo')) {
+        const id = at.dataset.id;
+        const remote = 'remote' in at.dataset;
+        const box = Object.assign(document.createElement('input'), { id, type: 'text', placeholder: 'Select an option', autocomplete: 'off', required: true });
+        for (const [k, v] of Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id + '-listbox' })) box.setAttribute(k, v);
+        at.replaceWith(box);
+        let menu = null;
+        let asked = 0;
+        const place = () => {
+          if (!menu) return;
+          const r = box.getBoundingClientRect();
+          const seen = r.bottom > 0 && r.top < innerHeight;
+          Object.assign(menu.style, { left: r.left + 'px', top: scrollY + r.bottom + 4 + 'px', width: r.width + 'px', display: seen ? '' : 'none' });
+        };
+        const draw = (items) => {
+          menu.firstElementChild.replaceChildren(
+            ...items.map((text, i) => {
+              const li = Object.assign(document.createElement('li'), { id: `${id}-option-${i}`, textContent: text });
+              li.setAttribute('role', 'option');
+              li.setAttribute('aria-selected', 'false');
+              li.addEventListener('click', () => ((chosen[id] = text), (box.value = text), close(), state()));
+              return li;
+            }),
+          );
+          place();
+        };
+        const list = async (typed) => {
+          const n = ++asked;
+          if (!remote) return draw(SCHOOLS.filter((s) => s.toLowerCase().includes(typed.toLowerCase())));
+          draw([]);
+          if (!typed) return;
+          await wait(500);
+          if (menu && n === asked) draw(PLACES.filter((s) => s.toLowerCase().includes(typed.toLowerCase())));
+        };
+        const open = () => {
+          if (menu) return;
+          window.opened[id] = (window.opened[id] || 0) + 1;
+          menu = Object.assign(document.createElement('div'), { className: 'menu', innerHTML: `<ul id="${id}-listbox" role="listbox"></ul>` });
+          document.body.append(menu);
+          box.setAttribute('aria-expanded', 'true');
+          list('');
+        };
+        const close = () => {
+          if (menu) menu.remove();
+          menu = null;
+          box.setAttribute('aria-expanded', 'false');
+          box.value = chosen[id] || '';
+        };
+        addEventListener('scroll', place, { passive: true });
+        box.addEventListener('click', open);
+        box.addEventListener('keydown', (e) => (e.key === 'Escape' ? close() : e.key === 'ArrowDown' && open()));
+        box.addEventListener('input', () => (open(), list(box.value)));
+        box.addEventListener('blur', () => setTimeout(close, 20));
+      }
+      function state() {
+        const picks = Object.fromEntries([...document.querySelectorAll('select')].map((s) => [s.id, s.value]));
+        document.querySelector('#state').textContent = JSON.stringify({ ...chosen, ...picks });
+      }
+      document.addEventListener('change', state);
+      document.querySelector('#form').addEventListener('submit', (e) => e.preventDefault());
+    </script>
+  </body>
+</html>

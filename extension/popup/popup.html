@@ -43,6 +43,14 @@
         <span>Fill this page</span>
         <kbd id="shortcut" hidden></kbd>
       </button>
+      <button
+        id="open-panel"
+        class="quiet"
+        type="button"
+        title="A list that stays open while you use the page: every question on it, what went in, who put it there, and what is left for you"
+      >
+        Open beside the page
+      </button>
       <p id="page-note" class="note" hidden>
         JobToFill can’t work on this page: browser pages, extension pages and add-on stores are off-limits. Open a job application or
         checkout page, then click the JobToFill button again.
@@ -84,18 +92,30 @@
             <span>Apply for me</span>
           </button>
         </div>
+        <button id="tonight-add" class="quiet" type="button" hidden>Get this ready for later</button>
+        <p id="tonight-said" class="note" role="status" hidden></p>
       </div>
       <section id="run" class="card run" hidden aria-live="polite"></section>
       <p id="quick-status" class="note quick-status" hidden aria-live="polite"></p>
+      <div id="quick-actions" class="result-actions quick-actions" hidden></div>
+      <p id="quick-job" class="note quick-status" hidden></p>
       <button
         id="quick-last"
         class="link small quick-last"
         type="button"
         hidden
-        title="See the letter and CV from your last Quick apply. They are kept only until the next one or until the browser closes."
+        title="See the letter and CV from your last Quick apply. They are kept until the browser closes."
       >
         Last quick apply
       </button>
+
+      <section id="earlier" class="card banner" hidden>
+        <p><strong id="earlier-text"></strong><br /><span id="earlier-why"></span></p>
+        <div class="choices">
+          <button id="earlier-open" class="primary small" type="button">Show me</button>
+          <button id="earlier-later" class="ghost small" type="button">Not now</button>
+        </div>
+      </section>
 
       <section id="watch-news" class="card banner" hidden>
         <p><strong id="watch-news-text"></strong><br />New internships at firms on your Discover watchlist.</p>
@@ -210,6 +230,7 @@
     <script src="../lib/matcher.js"></script>
     <script src="../lib/passwords.js"></script>
     <script src="../lib/application.js"></script>
+    <script src="../lib/housekeeping.js"></script>
     <script src="../lib/store.js"></script>
     <script src="../lib/ai.js"></script>
     <script type="module" src="popup.js"></script>

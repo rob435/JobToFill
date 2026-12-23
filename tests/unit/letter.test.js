@@ -1,12 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load } = require('./helpers');
+const { load, flat } = require('./helpers');
 
 const JTF = load();
 require('../../extension/lib/ai.js');
 require('../../extension/lib/letter.js');
-const { ai, letter: L, fields } = JTF;
+const { letter: L, fields } = JTF;
 
 const profile = fields.upgradeProfile({
   personal: { firstName: 'Ada', lastName: 'Lovelace' },
@@ -89,6 +89,18 @@ test('letter: invented numbers, unclaimed skills and the wrong company are caugh
   assert.ok(check.severe >= 3);
 });
 
+test('letter: a legal form in the firm’s own name is no claim to a tool', () => {
+  // PAI Partners, "PAI PARTNERS SAS" on its page.
+  const named = structuredClone(good);
+  named.paragraphs[3] = 'I would welcome the chance to join PAI PARTNERS SAS next summer.';
+  const check = (letter) => L.checkLetter(letter, { ...ctx, company: 'PAI PARTNERS SAS' }).errors.join('\n');
+  assert.doesNotMatch(check(named), /sas/i);
+  named.paragraphs[2] = 'I report in SAS every week.';
+  assert.match(check(named), /doesn’t mention sas/);
+  // A firm of one word is named as its product is.
+  assert.deepEqual(L.unbackedSkills('I used Bloomberg every day.', '', '', 'Bloomberg'), ['bloomberg']);
+});
+
 test('letter: placeholders, markdown, dashes, stock phrases and a missing company', () => {
   const bad = {
     salutation: 'Dear Hiring Team,',
@@ -109,6 +121,16 @@ test('letter: placeholders, markdown, dashes, stock phrases and a missing compan
     /Mention Acme Capital/,
   ])
     assert.match(all, re);
+});
+
+test('letter: the job title’s own brackets are no placeholder', () => {
+  // Charles River Associates.
+  const role = 'Analyst (European Competition practice) [2027 Bachelor’s graduates]';
+  const named = structuredClone(good);
+  named.paragraphs[0] = named.paragraphs[0].replace('Operations Summer Analyst', role.replace('’', "'"));
+  const faults = (posting) => L.checkLetter(named, { ...ctx, posting }).faults.join('\n');
+  assert.doesNotMatch(faults(`${role}\nJoin us.`), /placeholder/);
+  assert.match(faults('Join us.'), /placeholder, “\[2027/);
 });
 
 test('letter: each severe error is also said for the person, as the letter writes it, never as the model’s instruction', () => {
@@ -176,6 +198,7 @@ test('letter: contact line, date and companies from example letters', () => {
 function scripted(replies) {
   const calls = [];
   const chat = async (messages, opts) => {
+    messages = flat(messages);
     calls.push({ messages: structuredClone(messages), opts });
     const next = replies.shift();
     if (!next) throw new Error('unexpected call');
@@ -212,6 +235,15 @@ test('letter: write() sends failed checks back, audits facts and keeps the best 
   assert.equal(result.header.name, 'Ada Lovelace');
   assert.equal(result.header.date, '1 October 2025');
   assert.match(L.asText(result), /^Dear Acme Capital Recruitment Team,\n\nI am applying/);
+});
+
+test('letter: an employer that asks for no AI, in words only the model caught, gets no letter', async () => {
+  const { chat, calls } = scripted([{ salutation: '', paragraphs: [], closing: '', stop: 'Acme asks for no AI.' }]);
+  const analysis = L.cleanAnalysis({ company: 'Acme Capital', role: 'Operations Summer Analyst' }, posting, {});
+  await assert.rejects(L.write(chat, { profile, kit, cvText: '', posting, analysis }), {
+    message: JTF.util.NO_AI_REASON,
+  });
+  assert.equal(calls.length, 1, 'and is not asked again');
 });
 
 test('letter: when every draft fails, the least wrong one is returned with what is left to check', async () => {
@@ -293,335 +325,6 @@ test('letter: keyword coverage tolerates plurals and verb forms', () => {
   assert.deepEqual(c.missing, ['process improvement', 'VBA']);
 });
 
-/* --------------------------------------------------------------------- ai */
-
-function fakeFetch(responses) {
-  const seen = [];
-  const fn = async (url, init) => {
-    seen.push({ url, body: init.body ? JSON.parse(init.body) : null, headers: init.headers });
-    const r = responses.shift();
-    if (r instanceof Error) throw r;
-    return {
-      ok: r.status < 400,
-      status: r.status,
-      text: async () => JSON.stringify(r.body),
-      json: async () => r.body,
-    };
-  };
-  fn.seen = seen;
-  return fn;
-}
-
-const reply = (content, extra) => ({
-  status: 200,
-  body: { model: 'm', choices: [{ message: { content }, finish_reason: 'stop' }], ...extra },
-});
-const cfg = { provider: 'openrouter', apiKey: ' sk-or-test ', model: '' };
-
-test('ai: JSON replies are parsed, the default model and headers are used', async () => {
-  const fetch = fakeFetch([reply('```json\n{"ok": true}\n```', { usage: { cost: 0.001 } })]);
-  const r = await ai.chat(cfg, { messages: [{ role: 'user', content: 'hi' }], json: true, fetch });
-  assert.deepEqual(r.json, { ok: true });
-  assert.equal(r.usage.cost, 0.001);
-  const sent = fetch.seen[0];
-  assert.equal(sent.url, 'https://openrouter.ai/api/v1/chat/completions');
-  assert.equal(sent.body.model, 'deepseek/deepseek-v4.1-flash');
-  assert.deepEqual(sent.body.response_format, { type: 'json_object' });
-  assert.deepEqual(sent.body.reasoning, { enabled: false });
-  assert.equal(sent.headers.Authorization, 'Bearer sk-or-test');
-});
-
-test('ai: retries server errors and bad JSON, explains key and credit problems', async () => {
-  const fetch = fakeFetch([{ status: 503, body: {} }, reply('not json'), reply('{"a":1}')]);
-  const r = await ai.chat(cfg, { messages: [], json: true, fetch });
-  assert.deepEqual(r.json, { a: 1 });
-  assert.equal(fetch.seen.length, 3);
-
-  await assert.rejects(
-    ai.chat(cfg, { messages: [], fetch: fakeFetch([{ status: 401, body: { error: { message: 'no' } } }]) }),
-    /rejected the API key/,
-  );
-  await assert.rejects(ai.chat(cfg, { messages: [], fetch: fakeFetch([{ status: 402, body: {} }]) }), /out of credit/);
-  await assert.rejects(ai.chat({ ...cfg, apiKey: '' }, { messages: [], fetch: fakeFetch([]) }), /API key/);
-});
-
-test('ai: a provider without JSON mode is asked again without it', async () => {
-  const fetch = fakeFetch([
-    { status: 400, body: { error: { message: 'response_format is not supported' } } },
-    reply('{"ok":true}'),
-  ]);
-  const r = await ai.chat({ provider: 'deepseek', apiKey: 'k' }, { messages: [], json: true, fetch });
-  assert.deepEqual(r.json, { ok: true });
-  assert.equal(fetch.seen[0].url, 'https://api.deepseek.com/chat/completions');
-  assert.equal(fetch.seen[1].body.response_format, undefined);
-  assert.equal(fetch.seen[0].body.reasoning, undefined, 'only OpenRouter gets the reasoning switch');
-});
-
-test('ai: a model that sets its own temperature is asked again without one', async () => {
-  const fetch = fakeFetch([
-    { status: 400, body: { error: { message: '`temperature` is not supported for this model.' } } },
-    reply('{"ok":true}'),
-  ]);
-  const r = await ai.chat(
-    { provider: 'openrouter', apiKey: 'k', model: 'anthropic/claude-opus-5.5' },
-    { messages: [], json: true, temperature: 0.4, fetch },
-  );
-  assert.deepEqual(r.json, { ok: true });
-  // A model the provider doesn't have is still said as much, and not asked again.
-  await assert.rejects(
-    ai.chat(cfg, {
-      messages: [],
-      fetch: fakeFetch([{ status: 400, body: { error: { message: 'The model `x/y` does not exist' } } }]),
-    }),
-    (err) => err.code === 'model' && /doesn’t offer the model/.test(err.message),
-  );
-  assert.equal(fetch.seen[0].body.temperature, 0.4);
-  assert.equal('temperature' in fetch.seen[1].body, false);
-  assert.equal(fetch.seen.length, 2);
-});
-
-const claudeReply = (text, extra) => ({
-  status: 200,
-  body: {
-    model: 'claude-sonnet-5-5',
-    stop_reason: 'end_turn',
-    content: [
-      { type: 'thinking', thinking: '', signature: 'x' },
-      { type: 'text', text },
-    ],
-    usage: { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0 },
-    ...extra,
-  },
-});
-const claude = { provider: 'anthropic', apiKey: ' sk-ant-test ', model: '' };
-
-test('ai: Claude through Anthropic’s Messages API, its system prompt cached, its cost counted', async () => {
-  const fetch = fakeFetch([claudeReply('{"ok": true}')]);
-  const r = await ai.chat(claude, {
-    messages: [
-      { role: 'system', content: 'Rules.' },
-      { role: 'user', content: 'Write.' },
-      { role: 'assistant', content: '{"draft": 1}' },
-      { role: 'user', content: 'Fix it.' },
-    ],
-    json: true,
-    temperature: 0.4,
-    maxTokens: 3000,
-    fetch,
-  });
-  assert.deepEqual(r.json, { ok: true });
-  const { url, headers, body } = fetch.seen[0];
-  assert.equal(url, 'https://api.anthropic.com/v1/messages');
-  assert.equal(headers['x-api-key'], 'sk-ant-test');
-  assert.equal(headers['anthropic-version'], '2023-06-01');
-  assert.equal(headers['anthropic-dangerous-direct-browser-access'], 'true');
-  assert.equal(headers.Authorization, undefined);
-  assert.equal(body.model, 'claude-sonnet-5-5', 'Sonnet unless another is chosen');
-  assert.deepEqual(body.system, [{ type: 'text', text: 'Rules.', cache_control: { type: 'ephemeral' } }]);
-  assert.deepEqual(
-    body.messages.map((m) => m.role),
-    ['user', 'assistant', 'user'],
-  );
-  assert.deepEqual(body.cache_control, { type: 'ephemeral' });
-  assert.deepEqual(body.output_config, { effort: 'low' }, 'no reasoning asked for is low effort');
-  assert.equal(body.max_tokens, 7000, 'room for thinking on top of the reply');
-  for (const k of ['temperature', 'response_format', 'reasoning']) assert.equal(k in body, false, k);
-  assert.equal(r.usage.prompt_tokens, 3000);
-  assert.equal(r.usage.completion_tokens, 500);
-  assert.equal(r.usage.cost, (1000 * 2 + 2000 * 0.2 + 500 * 10) / 1e6);
-  assert.equal(r.model, 'claude-sonnet-5-5');
-
-  const writing = fakeFetch([claudeReply('Dear team')]);
-  await ai.chat({ ...claude, model: 'claude-opus-5-5' }, { messages: [], reasoning: 'medium', fetch: writing });
-  assert.deepEqual(writing.seen[0].body.output_config, { effort: 'medium' });
-  assert.equal(writing.seen[0].body.system, undefined);
-});
-
-test('ai: Claude’s refusals, cut-off replies, empty credit and its model list', async () => {
-  const refused = fakeFetch([claudeReply('', { stop_reason: 'refusal', content: [] })]);
-  await assert.rejects(
-    ai.chat(claude, { messages: [{ role: 'user', content: 'x' }], fetch: refused }),
-    (err) => err.code === 'refusal' && /declined/.test(err.message),
-  );
-  assert.equal(refused.seen.length, 1, 'a refusal is not asked again');
-
-  const cut = fakeFetch([claudeReply('', { stop_reason: 'max_tokens', content: [] }), claudeReply('{"ok":true}')]);
-  const r = await ai.chat(claude, {
-    messages: [{ role: 'user', content: 'x' }],
-    json: true,
-    maxTokens: 1000,
-    fetch: cut,
-  });
-  assert.deepEqual(r.json, { ok: true });
-  assert.equal(cut.seen[1].body.max_tokens, cut.seen[0].body.max_tokens * 2, 'more room the second time');
-
-  const broke = fakeFetch([
-    {
-      status: 400,
-      body: {
-        type: 'error',
-        error: {
-          type: 'invalid_request_error',
-          message: 'Your credit balance is too low to access the Anthropic API.',
-        },
-      },
-    },
-    reply('{"ok":true}'),
-  ]);
-  const backed = await ai.chat(
-    { ...claude, fallback: { provider: 'openrouter', apiKey: 'sk-or' } },
-    { messages: [{ role: 'user', content: 'x' }], json: true, fetch: broke },
-  );
-  assert.deepEqual(backed.fallback.to, 'OpenRouter', 'out of credit: the other provider answers');
-  assert.match(backed.fallback.reason, /out of credit/);
-
-  const listed = fakeFetch([
-    { status: 200, body: { data: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }] } },
-  ]);
-  assert.deepEqual(await ai.models(claude, { fetch: listed }), ['claude-sonnet-5-5', 'claude-haiku-5-5']);
-  assert.equal(listed.seen[0].url, 'https://api.anthropic.com/v1/models?limit=100');
-  assert.equal(listed.seen[0].headers['x-api-key'], 'sk-ant-test');
-});
-
-test('ai: Claude doesn’t think first unless asked to, spelt the way each model takes it', async () => {
-  const sent = async (model, options = {}) => {
-    const fetch = fakeFetch([claudeReply('{"ok": true}')]);
-    await ai.chat({ ...claude, model }, { messages: [{ role: 'user', content: 'x' }], json: true, fetch, ...options });
-    return fetch.seen[0].body;
-  };
-  assert.deepEqual((await sent('')).thinking, { type: 'between_tools' }, 'Sonnet 5.5, the default');
-  assert.deepEqual((await sent('claude-haiku-5-5')).thinking, { type: 'disabled' });
-  assert.deepEqual((await sent('claude-opus-4-8')).thinking, { type: 'disabled' });
-  const opus = await sent('claude-opus-5-5');
-  assert.equal('thinking' in opus, false, 'Opus 5.5 always thinks: low effort is the least');
-  assert.deepEqual(opus.output_config, { effort: 'low' });
-  assert.deepEqual((await sent('', { reasoning: 'none' })).thinking, { type: 'between_tools' }, 'none is none too');
-  const writing = await sent('claude-haiku-5-5', { reasoning: 'medium' });
-  assert.equal('thinking' in writing, false, 'asked to reason: it thinks, as much as the effort says');
-  assert.deepEqual(writing.output_config, { effort: 'medium' });
-});
-
-test('ai: a setting a Claude model refuses is left out, then and on every later call', async () => {
-  const refuse = (message) => ({
-    status: 400,
-    body: { type: 'error', error: { type: 'invalid_request_error', message } },
-  });
-  // A model that turns thinking off another way, in the words Sonnet 5.5 uses.
-  let fetch = fakeFetch([
-    refuse(
-      '"thinking.type.disabled" is not supported for this model. Use "thinking.type.between_tools" for the lowest thinking setting, or "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.',
-    ),
-    claudeReply('{"ok": true}'),
-  ]);
-  const later = { ...claude, model: 'claude-sonnet-6' };
-  const r = await ai.chat(later, { messages: [], json: true, fetch });
-  assert.deepEqual(r.json, { ok: true });
-  assert.deepEqual(fetch.seen[0].body.thinking, { type: 'disabled' });
-  assert.equal('thinking' in fetch.seen[1].body, false, 'asked again without it');
-  assert.deepEqual(fetch.seen[1].body.output_config, { effort: 'low' }, 'the effort it also names stays');
-  fetch = fakeFetch([claudeReply('{"ok": true}')]);
-  await ai.chat(later, { messages: [], json: true, fetch });
-  assert.equal(fetch.seen.length, 1, 'no second 400');
-  assert.equal('thinking' in fetch.seen[0].body, false);
-
-  // Haiku 4.5 takes no effort at all.
-  fetch = fakeFetch([refuse('output_config.effort: not supported on this model'), claudeReply('{"ok": true}')]);
-  await ai.chat({ ...claude, model: 'claude-haiku-4-5' }, { messages: [], json: true, fetch });
-  assert.equal('output_config' in fetch.seen[1].body, false);
-  assert.deepEqual(fetch.seen[1].body.thinking, { type: 'disabled' });
-
-  // A 400 about something else is still an error, not a setting to drop.
-  fetch = fakeFetch([refuse('messages: text content blocks must be non-empty')]);
-  await assert.rejects(ai.chat({ ...claude, model: 'claude-haiku-5-5' }, { messages: [], fetch }), /non-empty/);
-  assert.equal(fetch.seen.length, 1);
-});
-
-test('ai: fast mode on Claude Opus: asked for with its beta, priced at its premium, dropped when unavailable', async () => {
-  const fastOpus = { ...claude, model: 'claude-opus-5-5', fast: true };
-  const fastReply = (text) => {
-    const r = claudeReply(text, { model: 'claude-opus-5-5' });
-    r.body.usage = { ...r.body.usage, speed: 'fast' };
-    return r;
-  };
-  let fetch = fakeFetch([fastReply('{"ok": true}')]);
-  let r = await ai.chat(fastOpus, { messages: [{ role: 'user', content: 'x' }], json: true, fetch });
-  assert.equal(fetch.seen[0].body.speed, 'fast');
-  assert.equal(fetch.seen[0].headers['anthropic-beta'], 'fast-mode-2026-02-01');
-  assert.equal(r.usage.speed, 'fast');
-  assert.equal(r.usage.cost, (2 * (1000 * 4 + 2000 * 0.2 + 500 * 20)) / 1e6, 'twice the price');
-
-  // Only Opus has it; and only when it's switched on.
-  for (const config of [
-    { ...claude, fast: true },
-    { ...claude, model: 'claude-haiku-5-5', fast: true },
-    { ...claude, model: 'claude-opus-5-5' },
-  ]) {
-    fetch = fakeFetch([claudeReply('{"ok": true}')]);
-    r = await ai.chat(config, { messages: [], json: true, fetch });
-    assert.equal('speed' in fetch.seen[0].body, false, config.model);
-    assert.equal(fetch.seen[0].headers['anthropic-beta'], undefined);
-    assert.equal(r.usage.speed, undefined);
-  }
-  assert.equal(ai.hasFastMode('anthropic', 'claude-opus-5-5'), true);
-  assert.equal(ai.hasFastMode('anthropic', ''), false, 'the default is Sonnet');
-  assert.equal(ai.hasFastMode('openrouter', 'anthropic/claude-opus-5.5'), false, 'Anthropic’s own API only');
-
-  // Its own rate limit used up: on at the usual speed straight away, without the beta.
-  fetch = fakeFetch([{ status: 429, body: { error: { message: 'rate_limit_error' } } }, claudeReply('{"ok": true}')]);
-  const started = Date.now();
-  r = await ai.chat(fastOpus, { messages: [], json: true, fetch });
-  assert.deepEqual(r.json, { ok: true });
-  assert.ok(Date.now() - started < 1000, 'no waiting');
-  assert.equal('speed' in fetch.seen[1].body, false);
-  assert.equal(fetch.seen[1].headers['anthropic-beta'], undefined);
-  fetch = fakeFetch([fastReply('{"ok": true}')]);
-  await ai.chat(fastOpus, { messages: [], json: true, fetch });
-  assert.equal(fetch.seen[0].body.speed, 'fast', 'a rate limit passes: the next call is fast again');
-
-  // A key that can't use it yet: the usual speed, the setting left out from then on, and Test connection says so.
-  const notYet = { ...fastOpus, model: 'claude-opus-5' };
-  fetch = fakeFetch([
-    {
-      status: 403,
-      body: { error: { type: 'permission_error', message: 'Fast mode is not available to this organization.' } },
-    },
-    claudeReply('{"ok": true}'),
-    claudeReply('{"ok": true}'),
-  ]);
-  const t = await ai.test(notYet, { fetch });
-  assert.equal(t.fast, false);
-  assert.equal('speed' in fetch.seen[1].body, false);
-  await ai.chat(notYet, { messages: [], json: true, fetch });
-  assert.equal(fetch.seen.length, 3, 'no second refusal');
-  assert.equal('speed' in fetch.seen[2].body, false);
-  assert.equal((await ai.test(fastOpus, { fetch: fakeFetch([fastReply('{"ok": true}')]) })).fast, true);
-  assert.equal('fast' in (await ai.test(claude, { fetch: fakeFetch([claudeReply('{"ok": true}')]) })), false);
-  // A wrong key is still a wrong key.
-  fetch = fakeFetch([{ status: 403, body: { error: { type: 'permission_error', message: 'Invalid API key' } } }]);
-  await assert.rejects(ai.chat(fastOpus, { messages: [], fetch }), /rejected the API key/);
-});
-
-test('ai: the models each provider suggests, said in words', () => {
-  assert.deepEqual(
-    ai.suggestions('anthropic').map((m) => m.id),
-    ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
-  );
-  assert.ok(ai.suggestions('openrouter').some((m) => m.id === 'anthropic/claude-sonnet-5.5'));
-  assert.equal(ai.describe('anthropic', 'claude-haiku-5-5'), 'Fast and the cheapest: well under 1¢ a letter.');
-  assert.equal(ai.describe('openrouter', 'some/other-model'), '');
-  assert.deepEqual(ai.suggestions('custom'), []);
-  assert.equal(Object.keys(ai.PROVIDERS)[0], 'anthropic', 'Claude comes first in the list');
-});
-
-test('ai: custom providers need an https address', () => {
-  assert.match(ai.problem({ provider: 'custom', apiKey: 'k', model: 'm', baseUrl: 'ftp://x' }), /API address/);
-  assert.equal(ai.problem({ provider: 'custom', apiKey: 'k', model: 'm', baseUrl: 'https://x.example/v1/' }), null);
-  assert.equal(
-    ai.resolve({ provider: 'custom', baseUrl: 'https://x.example/v1/chat/completions' }).base,
-    'https://x.example/v1',
-  );
-});
-
 test('letter: a tailored CV may not drop a school or employer', () => {
   const cvText = 'University of Leeds, BSc Mathematics, 2024 – 2027\nNorthwind, Data intern, 2025\nSkills: Python';
   const tailored = {
@@ -651,6 +354,7 @@ test('letter: the candidate’s own instructions count as facts; a failed audit 
   told.paragraphs[2] = 'I am also fluent in French, which I used for 2 years as a volunteer translator.';
   let calls = 0;
   const chat = async (messages) => {
+    messages = flat(messages);
     calls++;
     if (/strict fact-checker/.test(messages[0].content)) throw new Error('provider down');
     return { json: told };
@@ -678,38 +382,6 @@ test('letter: postings in other languages are recognised', () => {
   const fr =
     'Nous recherchons pour notre équipe à Paris un stagiaire. Vos missions : vous participez à l’analyse des données et vous travaillez avec les équipes de nos clients. Votre profil : une formation en finance et le goût du travail en équipe. Nous vous offrons un environnement stimulant et des responsabilités dès votre arrivée dans les bureaux.';
   assert.equal(L.postingLanguage(fr), 'fr');
-});
-
-test('ai: JSON after thinking text, with trailing commas, still parses', () => {
-  assert.deepEqual(ai.parseJson('<think>maybe {a:1}</think>\n{"ok": true, "list": [1, 2,],}'), {
-    ok: true,
-    list: [1, 2],
-  });
-  assert.deepEqual(ai.parseJson('Here you go:\n```json\n{"a": "b"}\n```'), { a: 'b' });
-  assert.throws(() => ai.parseJson('no json here'), /not valid JSON/);
-});
-
-test('ai: a rate limit waits for Retry-After before trying again', async () => {
-  let n = 0;
-  const started = Date.now();
-  const fetch = async () => {
-    n++;
-    if (n === 1)
-      return {
-        ok: false,
-        status: 429,
-        headers: { get: (h) => (h === 'retry-after' ? '1' : null) },
-        text: async () => '{}',
-      };
-    return {
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
-    };
-  };
-  const r = await ai.chat(cfg, { messages: [], json: true, fetch });
-  assert.deepEqual(r.json, { ok: true });
-  assert.ok(Date.now() - started >= 950, 'waited about a second');
 });
 
 test('letter: HTML entities from pages never reach the letter', () => {
@@ -762,49 +434,6 @@ test('letter: a letter a few words under the target is a warning, far under is a
   assert.ok(!check.errors.some((e) => /short/i.test(e)));
   assert.ok(check.warnings.some((w) => /A little short/.test(w)));
   assert.ok(L.checkLetter(good, { ...ctx, minWords: count + 60 }).errors.some((e) => /Too short/.test(e)));
-});
-
-test('ai: another provider stands in when one is out of credit or down, not when the key is wrong', async () => {
-  const both = {
-    provider: 'openrouter',
-    apiKey: 'sk-or',
-    fallback: { provider: 'deepseek', apiKey: 'sk-ds', model: '' },
-  };
-  let fetch = fakeFetch([{ status: 402, body: {} }, reply('{"a":1}')]);
-  let r = await ai.chat(both, { messages: [], json: true, fetch });
-  assert.deepEqual(r.json, { a: 1 });
-  assert.equal(fetch.seen[1].url, 'https://api.deepseek.com/chat/completions');
-  assert.equal(fetch.seen[1].body.model, 'deepseek-chat', 'its own model, not OpenRouter’s');
-  assert.equal(fetch.seen[1].headers.Authorization, 'Bearer sk-ds');
-  assert.equal(fetch.seen[1].body.reasoning, undefined, 'OpenRouter’s reasoning setting stays with OpenRouter');
-  assert.deepEqual([r.fallback.from, r.fallback.to], ['OpenRouter', 'DeepSeek']);
-  assert.match(r.fallback.reason, /out of credit/);
-
-  // Down after its retries.
-  fetch = fakeFetch([{ status: 503, body: {} }, { status: 503, body: {} }, { status: 503, body: {} }, reply('ok')]);
-  r = await ai.chat(both, { messages: [], fetch });
-  assert.equal(r.text, 'ok');
-  assert.equal(fetch.seen.length, 4);
-
-  // A rejected key is the person's to fix: no stand-in hides it.
-  fetch = fakeFetch([{ status: 401, body: {} }, reply('ok')]);
-  await assert.rejects(ai.chat(both, { messages: [], fetch }), /rejected the API key/);
-  assert.equal(fetch.seen.length, 1);
-});
-
-test('ai: DeepSeek’s own API gets replies it accepts', async () => {
-  const ds = { provider: 'deepseek', apiKey: 'sk-ds' };
-  const cut = { status: 200, body: { model: 'm', choices: [{ message: { content: '' }, finish_reason: 'length' }] } };
-  const fetch = fakeFetch([cut, structuredClone(cut), reply('x')]);
-  const r = await ai.chat(ds, { messages: [], maxTokens: 6000, fetch });
-  assert.equal(r.text, 'x');
-  assert.deepEqual(
-    fetch.seen.map((s) => s.body.max_tokens),
-    [6000, 8192, 8192],
-    'never above its 8,192 limit',
-  );
-  assert.equal(fetch.seen[0].body.model, 'deepseek-chat');
-  assert.equal(fetch.seen[0].url, 'https://api.deepseek.com/chat/completions');
 });
 
 /* ------------------------------------------------------------ master CV */
@@ -950,7 +579,7 @@ test('letter: tailor() edits the master CV, keeps frozen fields byte-identical a
   );
   assert.equal(calls.length, 2, 'the first reply invented facts and was sent back');
   assert.match(calls[0].messages[1].content, /"heading":"Barclays"/, 'the model sees the master as JSON');
-  assert.match(calls[0].messages[1].content, /Extra details from the candidate:\nMaintains an open-source CLI/);
+  assert.match(calls[0].messages[0].content, /Extra details from the candidate:\nMaintains an open-source CLI/);
   assert.doesNotMatch(calls[0].messages[1].content, /Barclays Capital/);
   assert.deepEqual(result.check.errors, []);
   assert.deepEqual(L.frozenDiffs(MASTER, result.cv), []);
@@ -964,7 +593,7 @@ test('letter: tailor() edits the master CV, keeps frozen fields byte-identical a
   assert.deepEqual(cvtex.parse(cvtex.render(result.cv)).cv, cvtex.normalize(result.cv));
 });
 
-test('letter: with Your story the writer is its advocate and mines it; without one the prompt is as it was', async () => {
+test('letter: with Your story the writer looks there first; without one the prompt has nothing about it', async () => {
   const analysis = L.cleanAnalysis({ company: 'Acme Capital', role: 'Operations Summer Analyst' }, posting, {});
   const run = async (p) => {
     const { chat, calls } = scripted([good, { unsupported: [] }]);
@@ -974,15 +603,14 @@ test('letter: with Your story the writer is its advocate and mines it; without o
   const plain = await run(profile);
   const moments = 'Found the bug in our group project’s import a week before the deadline.';
   const told = await run({ ...profile, story: { ...profile.story, moments } });
-  assert.doesNotMatch(plain[0].content, /Your aim/);
+  const LINE =
+    /\n- The material ends with a part headed “About the candidate, in their own words”[^\n]*use what isn’t on the CV[^\n]*/;
+  assert.doesNotMatch(plain[0].content, LINE);
+  assert.match(told[0].content, LINE);
+  const rules = (m) => m[0].content.split('</candidate_material>')[1];
+  assert.equal(rules(told).replace(LINE, ''), rules(plain), 'nothing else changes');
   assert.match(
     told[0].content,
-    /\n\nYour aim is to get the candidate an interview for this job\. Read all of CANDIDATE MATERIAL, above all the part of the candidate’s material headed “About the candidate, in their own words”/,
-  );
-  assert.match(told[0].content, /even when it isn’t on the CV/);
-  assert.equal(told[0].content.replace(/\n\nYour aim[\s\S]*?pleading\./, ''), plain[0].content, 'nothing else changes');
-  assert.match(
-    told[1].content,
     /About the candidate, in their own words:\nMoments that show how they work:\nFound the bug/,
   );
 });
@@ -1026,7 +654,7 @@ test('letter: tailor() brings a project from Your story onto the master CV in pl
   assert.deepEqual(result.fromStory, { added: ['Trading engine'], dropped: ['eBaySpy'] });
   assert.deepEqual(result.check.errors, [], 'its numbers and tools are from Your story, and eBaySpy only made room');
   assert.match(calls[0].messages[0].content, /You may also bring in up to two projects from it/);
-  assert.match(calls[0].messages[1].content, /About the candidate, in their own words:\nProjects:\nTrading engine/);
+  assert.match(calls[0].messages[0].content, /About the candidate, in their own words:\nProjects:\nTrading engine/);
   // Every other frozen part of the CV is the master's.
   for (const title of ['Education', 'Experience', 'Achievements', 'Skills'])
     assert.deepEqual(
@@ -1091,18 +719,19 @@ test('letter: a CV rebuilt from its file may take a project from Your story too,
   assert.deepEqual(result.fromStory, { added: ['Trading engine'], dropped: [] });
 });
 
-test('letter: the CV writer reads all of Your story, not the 6,000 characters the rest of the material gets', async () => {
+test('letter: the CV writer reads the material every other call about the candidate starts with, Your story to its end', async () => {
   const long = { ...profile.story, ...STORY, moments: 'Fixed the import before the deadline. '.repeat(120) };
   const { chat, calls } = scripted([swapped()]);
   const p = { ...profile, story: long };
   await L.tailor(chat, { profile: p, kit: { ...kit, cvMaster: MASTER }, cvText: '', analysis: engineerJob });
-  const user = calls[0].messages[1].content;
+  const { content } = calls[0].messages[0];
   assert.match(
-    user,
+    content,
     /\nWhy this kind of work:\nI like work where the answer can be checked\./,
     'the last box still arrives',
   );
-  assert.match(user, /Name: Ada Lovelace/);
+  assert.match(content, /Name: Ada Lovelace/);
+  assert.ok(content.includes(L.materials(p, { ...kit, cvMaster: MASTER }, '')), 'the same words as the letter gets');
 });
 
 test('letter: tailor() without a master still rebuilds the CV from the file text', async () => {
@@ -1112,7 +741,8 @@ test('letter: tailor() without a master still rebuilds the CV from the file text
   ]);
   const result = await L.tailor(chat, { profile, kit, cvText, analysis: { keywords: ['Python'], requirements: [] } });
   assert.equal(result.cv.name, 'Ada Lovelace');
-  assert.match(calls[0].messages[1].content, /text extracted from their file/);
+  assert.match(calls[0].messages[0].content, /headed “CV:”, the text extracted from their file/);
+  assert.match(calls[0].messages[0].content, /\nCV:\nAda Lovelace\nSkills: Python, SQL, Excel/);
 });
 
 test('letter: a CV rebuilt from text has no tech list under a project’s name, and label rows, whatever the model sent', () => {
@@ -1295,6 +925,7 @@ test('letter: a posting that says little is read with the pages found about it, 
   ];
   const asked = [];
   const chat = async (messages) => {
+    messages = flat(messages);
     asked.push(messages);
     return { json: { isPosting: true, company: '3i', role: 'Internship' } };
   };
@@ -1308,13 +939,17 @@ test('letter: a posting that says little is read with the pages found about it, 
     /MORE ABOUT THE JOB[^\n]*\n--- Intern, Frankfurt · Frankfurt, Germany \(https:\/\/3i\.wd103/,
   );
   assert.match(more[1].content, /Support in preparing investment proposals/);
-  assert.ok(more[1].content.indexOf('Posting:') < more[1].content.indexOf('MORE ABOUT THE JOB'), 'the posting first');
+  assert.ok(
+    more[1].content.indexOf('<job_posting>') < more[1].content.indexOf('MORE ABOUT THE JOB'),
+    'the posting first',
+  );
   assert.equal(L.relatedBlock(short), '');
 
   // The letter's prompt carries them too, and its rule on employer facts says so.
   const analysis = L.cleanAnalysis({ company: '3i', role: 'Internship' }, short, {});
   const letters = [];
   const write = async (messages, opts) => {
+    messages = flat(messages);
     if (/write job application cover letters/.test(messages[0].content)) letters.push(messages);
     return { json: opts && opts.json && /fact-checker/.test(messages[0].content) ? { unsupported: [] } : good };
   };
@@ -1326,16 +961,17 @@ test('letter: a posting that says little is read with the pages found about it, 
     analysis,
     today: Date.parse('2025-10-01'),
   });
-  assert.match(letters[0][0].content, /use only what the JOB POSTING and MORE ABOUT THE JOB say/);
-  assert.match(letters[0][1].content, /JOB POSTING:\n[\s\S]*MORE ABOUT THE JOB[\s\S]*CANDIDATE MATERIAL:/);
+  assert.match(letters[0][0].content, /use only what <job_posting> and <more_about_the_job> say/);
+  assert.match(letters[0][1].content, /<job_posting>\n[\s\S]*<more_about_the_job>\n[\s\S]*MORE ABOUT THE JOB/);
   await L.write(write, { profile, kit, cvText: '', posting: short, analysis, today: Date.parse('2025-10-01') });
-  assert.match(letters.at(-1)[0].content, /About the employer, use only what the JOB POSTING says\./);
+  assert.match(letters.at(-1)[0].content, /About the employer and the job, use only what <job_posting> says,/);
   assert.doesNotMatch(letters.at(-1)[1].content, /MORE ABOUT THE JOB/);
 });
 
 test('letter: the web search for a job keeps only pages the search itself returned, never anything about you', async () => {
   let sent = null;
   const search = async (messages, opts) => {
+    messages = flat(messages);
     sent = { messages, opts };
     return {
       json: {
@@ -1398,4 +1034,20 @@ test('letter: the web search for a job keeps only pages the search itself return
   assert.match(brief, /Employer: 3i\nJob title: Intern, London/);
   assert.doesNotMatch(brief, /Ada|Lovelace|ada@example\.com|07700/);
   assert.equal(sent.opts.json, true);
+});
+
+test('brief: an employer nobody is called is left out, and the letter is to the hiring team', () => {
+  require('../../extension/lib/jobpage.js');
+  const at = (company, model) => L.cleanAnalysis({ company: model, role: 'Analyst' }, { ...posting, company }, {});
+  // The names letters were addressed to in the trial (Hypersonica, METECS, Fide Partners), and Insight Partners'.
+  for (const no of ['20200213143415_he7amntgwtkaj9s4', 'offers, offices and team', 'Yello Enterprise'])
+    assert.equal(at(no, '').company, '', no);
+  assert.equal(
+    L.letterOptions({ analysis: at('offers, offices and team', ''), profile }).salutation,
+    'Dear Hiring Team,',
+  );
+  const insight = at('Insight Partners - Internal Recruiting', 'Insight Partners - Internal Recruiting');
+  assert.equal(insight.company, 'Insight Partners');
+  assert.equal(L.letterOptions({ analysis: insight, profile }).salutation, 'Dear Insight Partners Recruitment Team,');
+  assert.equal(at('Acme Capital', 'Internal Recruiting').company, 'Acme Capital', 'the posting’s name instead');
 });

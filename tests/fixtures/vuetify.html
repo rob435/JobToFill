@@ -1,0 +1,96 @@
+<!doctype html>
+<!-- Husco's application (hireful, Vuetify 1.5): v-autocomplete lists. Its menu hangs at the top of the app, drawn when
+     first opened, its options plain links in a role="list", no role="option" anywhere; the box points to none of it; and
+     only a real press outside closes it (its "click-outside" ignores events a script made), so whatever is typed and not
+     chosen stays in the box, over "No data available". -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Undergraduate Placement - Husco careers</title>
+<style>
+  body { font: 14px sans-serif; } .layout { margin: 14px 40px; width: 460px; } .v-input__slot { display: flex; border-bottom: 1px solid #888; }
+  .v-select__slot { display: flex; width: 100%; position: relative; } .v-select__slot input { flex: 1; border: 0; outline: 0; height: 30px; }
+  .v-menu__content { position: absolute; background: #fff; box-shadow: 0 2px 6px #0006; overflow: auto; min-width: 300px; }
+  .v-list__tile { display: flex; height: 36px; padding: 0 16px; align-items: center; color: inherit; } .material-icons { font-family: 'Material Icons'; font-size: 0; width: 24px; }
+</style></head>
+<body>
+<div id="app" data-app="true" class="application theme--light"><div class="application--wrap"><main class="v-content">
+<h1>Please complete our application form</h1>
+<div class="layout row wrap"><div class="flex xs12"><label for="firstname">First name <span>*</span></label></div><div class="v-input v-text-field"><div class="v-input__slot"><input id="firstname" name="firstname" required type="text"></div></div></div>
+<div class="layout row wrap"><div class="flex xs12"><label for="lastname">Last name <span>*</span></label></div><div class="v-input v-text-field"><div class="v-input__slot"><input id="lastname" name="lastname" required type="text"></div></div></div>
+<div id="lists"></div>
+</main></div></div>
+<pre id="state"></pre>
+<script>
+  const yesNo = ['Yes', 'No'];
+  const lists = [
+    ['source-autocomplete', 'How did you hear about this role?', ['Indeed', 'LinkedIn', 'Company Website', 'Referral', 'University', 'Other'], 'source-autocomplete-menu'],
+    ['Are_you_interested_in_working_within_our_Design_Engineering_team?YesNo0', 'Are you interested in working within our Design Engineering team?', yesNo, 'v-autocomplete__content'],
+    ['Are_you_interested_in_working_within_our_Quality_team?YesNo1', 'Are you interested in working within our Quality team?', yesNo, 'v-autocomplete__content'],
+    ['country2', 'Country', ['France', 'Germany', 'Italy'], 'v-autocomplete__content'],
+  ];
+  const model = {};
+  const app = document.querySelector('#app');
+  const show = () => {
+    document.querySelector('#state').textContent = JSON.stringify({
+      model,
+      boxes: lists.map(([id]) => document.getElementById(id).value),
+      open: document.querySelectorAll('.menuable__content__active').length,
+    });
+  };
+  for (const [id, question, items, menuClass] of lists) {
+    document.querySelector('#lists').insertAdjacentHTML('beforeend', `<div class="layout row wrap"><div class="flex xs12"><label for="${id}" class="jk--hireful-app-form-label">${question} <span class="hireful--dividers-asterisk-color">*</span></label></div><div class="flex xs12"><div class="v-input v-text-field v-select v-autocomplete theme--light"><div class="v-input__control"><div class="v-input__slot"><div class="v-select__slot"><input id="${id}" required="required" type="text" autocomplete="off" role="combobox"><div class="v-input__append-inner"><div class="v-input__icon v-input__icon--append"><i aria-hidden="true" class="v-icon material-icons theme--light">arrow_drop_down</i></div></div></div><div class="v-menu"></div></div></div></div></div></div>`);
+    const input = document.getElementById(id);
+    const box = input.closest('.v-input');
+    let menu = null;
+    let search = '';
+    model[id] = null;
+    const draw = () => {
+      const found = items.filter((t) => !search || search === model[id] || t.toLowerCase().includes(search.toLowerCase()));
+      const tile = (tag, t) => `<div role="listitem"><${tag} class="v-list__tile ${tag === 'a' ? 'v-list__tile--link ' : ''}theme--light"><div class="v-list__tile__content"><div class="v-list__tile__title">${t}</div></div></${tag}></div>`;
+      menu.innerHTML = `<div class="v-select-list v-card theme--light"><div role="list" class="v-list theme--light">${found.map((t) => tile('a', t)).join('') || tile('div', 'No data available')}</div></div>`;
+      menu.querySelectorAll('a').forEach((a, i) => {
+        a.addEventListener('mousedown', (e) => e.preventDefault());
+        a.addEventListener('click', () => {
+          model[id] = input.value = found[i];
+          search = '';
+          toggle(false);
+        });
+      });
+    };
+    const toggle = (on) => {
+      if (on && !menu) {
+        menu = document.createElement('div');
+        app.prepend(menu);
+      }
+      if (!menu) return;
+      menu.className = `v-menu__content theme--light ${on ? 'menuable__content__active ' : ''}${menuClass}`;
+      const r = box.getBoundingClientRect();
+      menu.style.cssText = `max-height: 300px; top: ${r.top + scrollY}px; left: ${r.left + scrollX}px; z-index: 8; ${on ? '' : 'display: none;'}`;
+      box.classList.toggle('v-select--is-menu-active', on);
+      box.classList.toggle('v-input--is-focused', on);
+      input.setAttribute('aria-expanded', on);
+      if (on) draw();
+      show();
+    };
+    const away = () => {
+      search = '';
+      input.value = model[id] || '';
+      toggle(false);
+    };
+    box.querySelector('.v-input__slot').addEventListener('click', () => toggle(true));
+    input.addEventListener('input', () => {
+      search = input.value;
+      if (!search) model[id] = null;
+      toggle(true);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' || e.key === 'Escape') away();
+      else if (e.key === 'ArrowDown' || e.key === 'Enter') toggle(true);
+    });
+    document.addEventListener('click', (e) => {
+      if (e.isTrusted && !box.contains(e.target) && !(menu && menu.contains(e.target))) away();
+    });
+  }
+  show();
+</script>
+</body>
+</html>

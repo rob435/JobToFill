@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- What is left for you on real applications, a box of each that a fill can't answer, and what a page writes that is no
+     error. In the order of the page: Phenom's number the page turns down (?phone=phenom: Brevan Howard; ?phone=pair:
+     Squarepoint, said of the dial code too), SMBC's number-only Zip Code, Marshall Wace's Master's grade, Nordic
+     Semiconductor's address lookup, a start date after all it offers (Pinterest), Jump Trading's offers, Oxford Economics'
+     teams, Oppenheimer's choice behind two buttons, Fillout's transparent alerts (Volcore), "mmWave" as Word pasted it
+     (Cambridge Consultants), Thales' two boxes of which one is to be ticked, a referee, uploads that fail (?upload=fails:
+     Volitility, said by the box; tile: Brevan Howard's Phenom, said under its tiles; toast: Ashby, in a corner; once: turned
+     down the first time alone, beside Solomon Partners' transcript, which the profile hasn't got; mute: Crédit Agricole's, only
+     marked invalid), a second referee in a form of its own, as Corient
+     draws each, a page that draws its boxes again, by other names, once it has the CV (?redraw: Phenom), a list blank for a
+     moment (?blank: RBC's), and Beltways' newsletter in the footer. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply: Summer Analyst</title>
+<style>
+  body { font: 14px sans-serif; } form, footer { width: 640px; margin: 0 auto; } .row { margin: 14px 0; } label { display: block; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+  .btn { display: inline-block; border: 1px solid #999; padding: 6px 18px; } .btn.active { background: #ddd; }
+  .faint { opacity: 0; transform: scale(0.5); } .error-msg { color: #c00; }
+</style></head>
+<body>
+<h1>Summer Analyst</h1>
+<p><span class="TextRun">Has an interest in radio frequency or microwave/<span class="NormalTextRun SpellingErrorV2Themed SCXW28631274">mmWave</span> design</span></p>
+<form id="apply">
+<div class="row"><label for="fn">First Name <span>*</span></label><input id="fn" required></div>
+<div class="row"><label for="ln">Last Name <span>*</span></label><input id="ln" required></div>
+<div class="row"><label for="email">Email <span>*</span></label><input id="email" type="email" required></div>
+<div class="row"><label for="ph">Your phone number <span>*</span></label><input id="ph" type="tel" aria-describedby="ph-error" required><div class="fillout-error-validation-message faint" role="alert" id="ph-error"><div></div><span class="sr-only">Your phone number:</span></div></div>
+<div id="phenom"></div>
+<div class="row" id="device" hidden><label for="device-type">Phone Device Type <span>*</span></label><select id="device-type"><option value="">Please select</option><option value="LANDLINE">Landline</option><option value="MOBILE">Mobile</option></select></div>
+<div class="row"><label for="zip">Zip Code <span>*</span></label><input id="zip" type="number" required></div>
+<div class="row"><label for="address">Address <span>*</span></label><input id="address" name="address" autocomplete="off" aria-describedby="address-error" required><div id="address-error" class="error-msg" role="alert"></div></div>
+<div class="row"><label for="masters">What Masters degree qualification were you (or do you expect to be) awarded? <span>*</span></label><select id="masters" required><option value="">Select...</option><option>Distinction, equivalent to US 3.7-4.0 GPA</option><option>Merit, equivalent to US 3.0-3.7 GPA</option><option>Pass, equivalent to US 2.7-3 GPA</option></select></div>
+<div class="row"><label for="when">What is the earliest date you can start? <span>*</span></label><select id="when" required><option value="">Select...</option><option>1 April 2027</option><option>3 May 2027</option></select></div>
+<div class="row"><label for="offers">Do you have any other offers or deadlines we should be aware of? <span>*</span></label><select id="offers" required><option value="">Select...</option><option>Yes</option><option>No</option></select></div>
+<div class="row"><label for="offers2">If you said yes above, please tell us about your offers and deadlines.</label><textarea id="offers2"></textarea></div>
+<div class="row"><label for="teams"><span class="external-form__label--title external-form__label--required">Please select the top 3 teams that you would prefer to be placed with during the programme.</span><div><div><span>Please select at least 3 up to a maximum of 3</span></div></div></label><select id="teams" multiple required size="5"><option>Macro Forecasting &amp; Analysis (London)</option><option>Economic Impact (London)</option><option>Cities and Regions (London)</option><option>Industry (Oxford)</option></select></div>
+<div class="row radio-group future-consideration"><label class="l10n radio-label js-contact-preference-type">Would you like to be considered for other positions now or in the future at Oppenheimer &amp; Co. Inc.?</label><div class="radio-input"><div class="btn-group" data-toggle="buttons"><label class="btn btn-default"><input type="radio" name="future-consideration" autocomplete="off" value="true" class="sr-only" required="required"><span>Yes</span></label><label class="btn btn-default"><input type="radio" name="future-consideration" autocomplete="off" value="false" class="sr-only" required="required"><span>No</span></label></div></div></div>
+<div class="row form-group"><label for="selectone"><b>Please select one option: * </b></label></div>
+<div class="row checkbox"><label><input type="checkbox" aria-labelledby="fitScoreYes-label" id="fitScoreYes" required aria-required="true"><span class="checkmark">*</span><span id="fitScoreYes-label">I have read the Privacy Notice and I agree to the recruiter being assisted by an AI-enabled tool in the recruitment process.</span></label></div>
+<div class="row checkbox"><label><input type="checkbox" aria-labelledby="fitScoreNo-label" id="fitScoreNo" required aria-required="true"><span class="checkmark">*</span><span id="fitScoreNo-label"><p>I have read the Privacy Notice and I do not agree to the recruiter being assisted by an AI-enabled tool in the recruitment process.</p></span></label></div>
+<fieldset class="row"><legend>References</legend>
+<div class="row"><label for="reference_0_firstName">First Name <span>*</span></label><input id="reference_0_firstName" required></div>
+<div class="row"><label for="reference_0_email">Email <span>*</span></label><input id="reference_0_email" required></div></fieldset>
+<div class="row"><label for="cv">Resume <span>*</span></label><input id="cv" type="file" aria-describedby="cv-error" required><div id="cv-error" class="error-msg" role="alert"></div><p>Please name your file Surname_First name_CV.pdf.</p></div>
+<p>Unable to upload your CV, please e-mail it to us instead.</p>
+<div id="tiles"></div>
+<button type="submit">Submit application</button>
+</form>
+<div><h2>Second reference</h2></div><form id="reference-1"><div class="row"><label for="jobPostingApplication_reference_1_lastName">Last Name <span>*</span></label><input id="jobPostingApplication_reference_1_lastName" required></div><div class="row"><label for="jobPostingApplication_reference_1_relationship">Relationship</label><input id="jobPostingApplication_reference_1_relationship"></div></form>
+<footer><div class="form-block_newsletter"><div class="label">join the ride</div><form name="wf-form-Newsletter" class="form_newsletter-2" aria-label="Newsletter"><input name="email" data-name="Email" placeholder="Email address" type="email" id="newsletter" required><input type="submit" value="Submit"></form></div></footer>
+<pre id="state"></pre>
+<script>
+  const q = new URLSearchParams(location.search);
+  const state = { uploads: 0, submits: 0 };
+  const show = () => (document.querySelector('#state').textContent = JSON.stringify(state));
+  const say = (id, words) => {
+    document.getElementById(`${id}-error`).textContent = words;
+    document.getElementById(id).setAttribute('aria-invalid', String(!!words));
+  };
+  // Phenom's mobile number (?phone=phenom: Brevan Howard), its row and message as the site draws them, for any number typed.
+  if (q.get('phone') === 'phenom') {
+    document.querySelector('#phenom').innerHTML = '<div class="row form-group field field-string"><label class="col-12 control-label" for="phoneWidget.mobile" id="phoneWidget.mobile-label">Mobile Number<span class="required" aria-hidden="true">*</span></label><div class="col-12"><input aria-label="Mobile Number" class="form-control" required autocomplete="tel" id="phoneWidget.mobile" type="text" aria-required="true" aria-invalid="false"></div></div>';
+    const box = document.getElementById('phoneWidget.mobile');
+    box.addEventListener('input', () => setTimeout(() => {
+      if (box.getAttribute('aria-describedby')) return;
+      box.setAttribute('aria-invalid', 'true');
+      box.setAttribute('aria-describedby', 'phoneWidget.mobile-errorMsg');
+      box.closest('.row').className += ' field-error has-error has-danger';
+      box.closest('.row').insertAdjacentHTML('beforeend', '<div class="col"><ul id="phoneWidget.mobile-errorMsg" class="error-detail bs-callout bs-callout-info" role="presentation" tabindex="0"><li role="list" class="text-danger" aria-label="Enter valid phone number">Enter valid phone number</li></ul></div>');
+    }, 200));
+  }
+  // One message said of both (Squarepoint), until the step is sent.
+  if (q.get('phone') === 'pair') {
+    document.querySelector('#phenom').innerHTML = '<div class="row"><label for="dial">Phone Number dialling code <span>*</span></label><select id="dial" required aria-invalid="true" aria-describedby="pair-error"><option value="">Select...</option><option value="US" selected>+1</option><option value="GB">+44</option></select></div><div class="row"><label for="num">Phone Number <span>*</span></label><input id="num" type="tel" required aria-invalid="true" aria-describedby="pair-error"><div id="pair-error" class="error-msg" role="alert">Enter a valid phone number</div></div>';
+  }
+  // A box the page starts with a value of its own in, and turns down (?code: Squarepoint's dial code).
+  if (q.has('code')) document.querySelector('#phenom').innerHTML = '<div class="row"><label for="code">Reference code <span>*</span></label><input id="code" value="SA-2027" required aria-invalid="true" aria-describedby="code-error"><div id="code-error" class="error-msg" role="alert">This code is invalid.</div></div>';
+  // Phenom drawing its list again (?blank: RBC's "Phone Device Type"): blank whatever is chosen, until JobToFill has outlined it
+  // as one to check; then the answer that was put in shows after all.
+  if (q.has('blank')) {
+    const list = document.querySelector('#device-type');
+    let chosen = '';
+    document.querySelector('#device').hidden = false;
+    list.required = true;
+    list.addEventListener('change', () => (chosen = list.value || chosen, (list.value = '')));
+    const timer = setInterval(() => {
+      if (!/220, 38, 38/.test(list.style.outline)) return;
+      clearInterval(timer);
+      list.value = chosen;
+      state.red = true;
+      show();
+    }, 50);
+  }
+  // The lookup is down (a slow server, or one that is blocked): what was typed stays, the page wants a suggestion chosen.
+  document.querySelector('#address').addEventListener('input', () => setTimeout(() => say('address', 'Unable to fetch address suggestions. Please try again.'), 200));
+  if (q.has('redraw')) {
+    document.querySelector('#phenom').innerHTML = '<div class="row"><label for="home">Country <span>*</span></label><select id="home" required><option value="US">United States of America</option><option value="GB">United Kingdom</option></select></div>';
+    document.querySelector('#home').addEventListener('change', (e) => setTimeout(() => (e.target.value = 'US'), 60));
+  }
+  if (q.get('upload') === 'once') document.querySelector('#tiles').innerHTML = '<div class="row"><label for="tr">Please provide an unofficial or official transcript saved in the file format (Last name, First name_School Transcript.pdf). <span>*</span></label><input id="tr" type="file" required></div>';
+  document.querySelector('#cv').addEventListener('change', (e) => {
+    if (!e.target.files.length) return;
+    state.uploads++;
+    show();
+    if (q.get('upload') === 'tile') setTimeout(() => (document.querySelector('#tiles').innerHTML = '<div class="text-danger"><p>Unable to upload resume. Choose another.</p></div>'), 300);
+    if (q.get('upload') === 'toast') setTimeout(() => document.body.insertAdjacentHTML('beforeend', `<div class="_toasts_1bmj4_58"><h2>Error</h2><p class="_message_1bmj4_46">${e.target.files[0].name} failed to upload</p></div>`), 300);
+    if (q.has('redraw')) setTimeout(() => ['fn', 'ln', 'email'].forEach((id) => {
+      const old = document.getElementById(id);
+      const box = old.cloneNode();
+      for (const a of ['data-jtf-hl', 'style']) box.removeAttribute(a);
+      old.replaceWith(box);
+      // (The country it began with, till then, whatever is chosen.)
+      if (id === 'fn') {
+        const list = document.querySelector('#home');
+        const british = list.cloneNode(true);
+        for (const a of ['data-jtf-hl', 'style']) british.removeAttribute(a);
+        list.replaceWith(british);
+        british.value = 'GB';
+      }
+      const words = { fn: 'Given Name(s) ', ln: 'Family Name ' }[id];
+      if (words) document.querySelector(`label[for="${id}"]`).firstChild.data = words;
+      setTimeout(() => (box.value = old.value), 500);
+    }), 300);
+    // (Too late for the fill to see: the check after it is the one to put it right.)
+    if (q.get('upload') === 'once') setTimeout(() => (state.uploads > 1 ? say('cv', '') : ((e.target.value = ''), say('cv', 'Upload failed. Please try again.'))), state.uploads > 1 ? 300 : 2000);
+    if (q.get('upload') === 'mute') setTimeout(() => ((e.target.value = ''), e.target.setAttribute('aria-invalid', 'true')), 300);
+    if (q.get('upload') === 'fails') setTimeout(() => ((e.target.value = ''), say('cv', 'Unable to upload resume. Choose another.')), 300);
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target.type === 'radio') for (const b of document.querySelectorAll('.btn')) b.classList.toggle('active', b.contains(e.target));
+  });
+  document.addEventListener('submit', (e) => (e.preventDefault(), state.submits++, show()));
+  show();
+</script>
+</body>
+</html>

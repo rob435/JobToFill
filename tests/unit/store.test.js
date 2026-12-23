@@ -409,3 +409,248 @@ test('store: mergeLearned updates safe profile paths, ignores invalid/secret pat
 
   await assert.rejects(store.mergeLearned('does-not-exist', { profilePatches: { skills: 'C' } }), /Profile not found/);
 });
+
+test('store: a letter or an application’s answers a full list pushes out can be put back', async () => {
+  for (let i = 1; i <= 27; i++)
+    await store.saveLetter({
+      firm: `Firm ${i}`,
+      letter: { paragraphs: [`Letter ${i}`] },
+      header: { name: 'Ada' },
+      text: `Letter ${i}`,
+      pdf: { name: 'x.pdf', size: 9, dataUrl: 'data:application/pdf;base64,AAAA' },
+    });
+  assert.equal((await store.getLetters()).length, 25);
+  const old = await store.getOldLetters();
+  assert.deepEqual(
+    old.map((l) => [l.firm, l.text, l.pdf, l.pdfStale]),
+    [
+      ['Firm 2', 'Letter 2', null, true],
+      ['Firm 1', 'Letter 1', null, true],
+    ],
+    'its PDF is laid out again from its text',
+  );
+  await store.unshelve('letters', old[1].id);
+  const [top] = await store.getLetters();
+  assert.deepEqual([top.firm, top.old], ['Firm 1', undefined]);
+  assert.deepEqual(
+    (await store.getOldLetters()).map((l) => l.firm),
+    ['Firm 3', 'Firm 2'],
+  );
+  await store.dropShelved('letters', old[0].id);
+  await store.dropShelved('letters', null);
+  assert.deepEqual(await store.getOldLetters(), []);
+  // One of Quick apply's own lasts only as long as its result.
+  await chrome.storage.local.set({ letters: Array.from({ length: 25 }, (_, i) => ({ id: `q${i}`, quick: true })) });
+  await store.saveLetter({ firm: 'New', text: 'x' });
+  assert.deepEqual(await store.getOldLetters(), []);
+});
+
+test('store: older answers travel in a backup and come back to their shelf', async () => {
+  const saved = (i) => ({
+    id: `a${i}`,
+    at: i,
+    url: `https://x.example/${i}`,
+    entries: [{ question: 'Why?', answer: 'x' }],
+  });
+  await chrome.storage.local.set({ answers: Array.from({ length: 80 }, (_, i) => saved(i + 1)) });
+  await store.saveAnswers({
+    url: 'https://y.example',
+    profileId: 'p',
+    entries: [{ question: 'Why us?', answer: 'y' }],
+  });
+  assert.deepEqual(
+    (await store.getOldAnswers()).map((e) => e.id),
+    ['a80'],
+  );
+  await store.saveProfile({ id: 'p1', name: 'Ada' });
+  const backup = await store.exportData({ history: true });
+  assert.equal(backup.answers.length, 81);
+  installChrome();
+  await store.importData(structuredClone(backup));
+  assert.equal((await store.getAnswers()).length, 80);
+  assert.deepEqual(
+    (await store.getOldAnswers()).map((e) => e.id),
+    ['a80'],
+  );
+  assert.ok((await store.getTidy()).since > 0, 'and its time starts again');
+});
+
+test('store: a full disk lets go of what a page fetches again, never of anything written', async () => {
+  const real = chrome.storage.local;
+  let room = false;
+  chrome.storage.local = {
+    ...real,
+    set: async (items) => {
+      if (!room && !('jobsCache' in items && Object.keys(items).length === 1)) throw new Error('QUOTA_BYTES exceeded');
+      return real.set(items);
+    },
+    remove: async (keys) => {
+      room = true;
+      return real.remove(keys);
+    },
+  };
+  await real.set({
+    jobsCache: { a: 1 },
+    discoverCache: { trackr: { at: 1 }, queue: { items: ['draft'] }, typed: { x: 1 } },
+  });
+  await store.saveLetter({ firm: 'Acme', text: 'Dear Acme' });
+  const kept = real._dump();
+  assert.deepEqual([kept.letters[0].text, kept.jobsCache], ['Dear Acme', undefined]);
+  assert.deepEqual(kept.discoverCache, { queue: { items: ['draft'] }, typed: { x: 1 } });
+  await real.set({ jobsCache: { a: 1 } });
+  // Still no room: the failure is said, and the review queue and the addresses typed by hand are as they were.
+  room = false;
+  chrome.storage.local.remove = async (keys) => real.remove(keys);
+  await assert.rejects(store.saveLetter({ firm: 'Umbrella', text: 'x' }), /QUOTA/);
+  assert.deepEqual(real._dump().discoverCache, { queue: { items: ['draft'] }, typed: { x: 1 } });
+  // Nothing left to let go of: the same.
+  room = false;
+  await real.remove(['jobsCache', 'discoverCache']);
+  await assert.rejects(store.saveLetter({ firm: 'Initech', text: 'x' }), /QUOTA/);
+});
+
+test('store: the shortlist is changed under one lock, and never past its limit', async () => {
+  const add = (n) => store.updateShortlist('p1', (list) => [...list, { url: `https://x.example/${n}` }]);
+  await Promise.all([add(1), add(2), add(3)]);
+  assert.equal((await store.getShortlist('p1')).length, 3);
+  assert.equal((await store.updateShortlist('p1', () => null)).length, 3);
+  await chrome.storage.local.set({ 'shortlist:p1': Array.from({ length: 1000 }, () => ({})) });
+  await assert.rejects(add(4), /shortlist is full \(1,000 roles\)/);
+  assert.equal((await store.updateShortlist('p1', (l) => l.slice(1))).length, 999);
+});
+
+const OLD_AI = { provider: 'openrouter', model: '', baseUrl: '', models: {}, fallback: true, backupKeys: true };
+/** The settings as an earlier version left them (`ai` has no `moved` yet), then as they read now. */
+async function upgraded(ai, more, aiKeys = { openrouter: 'sk-or-1' }) {
+  installChrome();
+  await chrome.storage.local.set({ aiKeys, settings: { revision: 2, ai: { ...OLD_AI, ...ai }, ...more } });
+  return (await store.getSettings()).ai;
+}
+
+test('store: a model Settings used to suggest moves to the one that took its place, once, with a way back', async () => {
+  let ai = await upgraded({
+    provider: 'anthropic',
+    model: 'claude-sonnet-5-5',
+    models: { anthropic: 'claude-sonnet-5-5', openrouter: 'anthropic/claude-opus-5.5', deepseek: 'deepseek-reasoner' },
+  });
+  assert.deepEqual(ai.models, {
+    anthropic: 'claude-sonnet-5-6',
+    openrouter: 'anthropic/claude-opus-5.6',
+    deepseek: 'deepseek-flash',
+  });
+  assert.equal(ai.model, 'claude-sonnet-5-6');
+  assert.deepEqual(ai.moved, {
+    anthropic: { provider: 'anthropic', from: 'claude-sonnet-5-5', to: 'claude-sonnet-5-6' },
+    openrouter: { provider: 'openrouter', from: 'anthropic/claude-opus-5.5', to: 'anthropic/claude-opus-5.6' },
+    deepseek: { provider: 'deepseek', from: 'deepseek-reasoner', to: 'deepseek-flash', gone: true },
+  });
+  assert.deepEqual((await chrome.storage.local.get('settings')).settings.ai.models, ai.models, 'kept, not worked out');
+
+  // Back again: and it stays, however often the settings are read or saved.
+  await store.settleMovedModel('anthropic');
+  ai = (await store.getSettings()).ai;
+  assert.deepEqual([ai.model, ai.models.anthropic], ['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+  assert.deepEqual(Object.keys(ai.moved), ['openrouter', 'deepseek']);
+  await store.saveAiSettings({ fallback: false });
+  assert.equal((await store.aiConfig()).model, 'claude-sonnet-5-5');
+  // "OK" leaves the new one, and says no more about it; a model its provider switched off can't be gone back to.
+  await store.settleMovedModel('openrouter', { keep: true });
+  await store.settleMovedModel('deepseek');
+  ai = (await store.getSettings()).ai;
+  assert.deepEqual([ai.models.openrouter, ai.models.deepseek], ['anthropic/claude-opus-5.6', 'deepseek-flash']);
+  assert.deepEqual(ai.moved, {});
+});
+
+test('store: every older Claude moves to the current one of its kind, and what is current, dated or chosen since stays', async () => {
+  for (const [from, to] of [
+    ['claude-opus-5', 'claude-opus-5-6'],
+    ['claude-opus-4-8', 'claude-opus-5-6'],
+    ['claude-sonnet-4-6', 'claude-sonnet-5-6'],
+    ['claude-haiku-4-5', 'claude-haiku-5-5'],
+    ['claude-fable-5-1', 'claude-fable-5-2'],
+  ]) {
+    const ai = await upgraded({ provider: 'anthropic', model: from, models: { anthropic: from } });
+    assert.deepEqual([ai.model, ai.moved.anthropic.from], [to, from]);
+  }
+  // Current already, or a dated id, typed to stay put.
+  for (const model of ['claude-haiku-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5-20260901', 'claude-sonnet-5-6']) {
+    const ai = await upgraded({ provider: 'anthropic', model, models: { anthropic: model } });
+    assert.deepEqual([ai.model, ai.moved], [model, {}]);
+  }
+  // Their own server may call a model anything.
+  const own = await upgraded({ provider: 'custom', model: 'deepseek-chat', models: { custom: 'deepseek-chat' } });
+  assert.deepEqual([own.model, own.moved], ['deepseek-chat', {}]);
+  // Opus 5.6 has no fast mode, and takes 5.5's place all the same.
+  const opus = { provider: 'anthropic', model: 'claude-opus-5-5', models: { anthropic: 'claude-opus-5-5' } };
+  assert.equal((await upgraded({ ...opus, fast: true })).model, 'claude-opus-5-6');
+  assert.equal((await upgraded({ ...opus, fast: false })).model, 'claude-opus-5-6');
+  // Chosen since the move: the note goes with the next choice.
+  await store.saveAiSettings({ fallback: false, provider: 'anthropic', model: 'claude-opus-5-6' });
+  assert.ok((await store.getSettings()).ai.moved.anthropic);
+  await store.saveAiSettings({ provider: 'anthropic', model: 'claude-opus-5-5' });
+  assert.deepEqual((await store.getSettings()).ai.moved, {});
+  assert.equal((await store.getSettings()).ai.model, 'claude-opus-5-5', 'and this one stays');
+
+  installChrome();
+  await store.saveAiSettings({ provider: 'anthropic', model: 'claude-sonnet-5-5' });
+  assert.equal((await store.getSettings()).ai.model, 'claude-sonnet-5-5', 'chosen on this version');
+});
+
+test('store: the AI starts on Claude, and whoever set another provider up stays on it', async () => {
+  installChrome();
+  assert.deepEqual([(await store.aiConfig()).provider, (await store.aiConfig()).model], ['anthropic', '']);
+  // An earlier version's OpenRouter, never set up: Claude, with nothing to say about a model that was never chosen.
+  const ai = await upgraded({}, {}, {});
+  assert.deepEqual([ai.provider, ai.model, ai.moved], ['anthropic', '', {}]);
+  // Chosen since, before the key is there: it stays chosen.
+  await store.saveAiSettings({ provider: 'openrouter' });
+  assert.equal((await store.getSettings()).ai.provider, 'openrouter');
+
+  const on = async (...args) => (await upgraded(...args)).provider;
+  assert.equal(await on({}), 'openrouter', 'it has a key');
+  assert.equal(await on({}, {}, { deepseek: 'sk-1' }), 'openrouter', 'a key for the stand-in');
+  assert.equal(await on({ model: 'deepseek/x' }, {}, {}), 'openrouter', 'a model was chosen');
+  assert.equal(await on({ provider: 'deepseek' }, {}, {}), 'deepseek');
+  assert.equal(
+    await on({ provider: 'custom', baseUrl: 'http://localhost:11434/v1' }, {}, {}),
+    'custom',
+    'needs no key',
+  );
+  // Older still: one key, and no word of a provider.
+  installChrome();
+  await chrome.storage.local.set({ aiKey: 'sk-or-old', settings: { revision: 2 } });
+  assert.deepEqual(await store.getAiKeys(), { openrouter: 'sk-or-old' });
+  assert.equal((await store.aiConfig()).provider, 'openrouter');
+});
+
+test('store: a choice left to the default follows it and says so; Discover’s model and old backups move too', async () => {
+  // Claude chosen, the key pasted, the model never touched.
+  let ai = await upgraded({ provider: 'anthropic' });
+  assert.equal(ai.model, '');
+  assert.deepEqual([ai.moved.anthropic.from, ai.moved.anthropic.to], ['claude-sonnet-5-5', 'claude-sonnet-5-6']);
+  await store.settleMovedModel('anthropic');
+  assert.equal((await store.aiConfig()).model, 'claude-sonnet-5-5');
+  // The version before kept one model, for the provider chosen then.
+  ai = await upgraded({ provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' });
+  assert.equal(ai.model, 'anthropic/claude-sonnet-5.6');
+
+  const discoverAi = { provider: 'anthropic', model: 'claude-opus-5-5' };
+  ai = await upgraded({ provider: 'openrouter', model: '' }, { discoverAi });
+  assert.equal((await store.getSettings()).discoverAi.model, 'claude-opus-5-6');
+  assert.deepEqual(ai.moved, {
+    discover: { provider: 'anthropic', from: 'claude-opus-5-5', to: 'claude-opus-5-6' },
+  });
+  const backup = JSON.parse(JSON.stringify(await store.exportData()));
+  await store.settleMovedModel('discover');
+  assert.equal((await store.getSettings()).discoverAi.model, 'claude-opus-5-5');
+  assert.deepEqual((await store.getSettings()).ai.models, { openrouter: '' }, 'Settings’ own choice is left alone');
+
+  // Restoring a backup from before moves what's in it; one made since is taken as it is.
+  installChrome();
+  await store.importData({ ...backup, settings: { ...backup.settings, ai: { ...OLD_AI, provider: 'anthropic' } } });
+  assert.ok((await store.getSettings()).ai.moved.anthropic);
+  installChrome();
+  const kept = { ...backup.settings.ai, moved: {}, provider: 'anthropic', model: 'claude-sonnet-5-5' };
+  await store.importData({ ...backup, settings: { ...backup.settings, ai: kept } });
+  assert.equal((await store.getSettings()).ai.model, 'claude-sonnet-5-5');
+});

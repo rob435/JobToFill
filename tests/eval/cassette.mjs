@@ -15,10 +15,11 @@ export class ReplayError extends Error {
   }
 }
 
-/** Options as recorded: all but the abort signal. */
+/** Options as recorded: all but the abort signal and the progress listener. */
 export function recordable(options) {
   const rest = { ...options };
   delete rest.signal;
+  delete rest.onProgress;
   return rest;
 }
 

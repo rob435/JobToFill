@@ -23,12 +23,13 @@
    * Canonical form for all text comparisons: camelCase split, lowercase,
    * accents stripped, every run of punctuation collapsed to one space.
    * "LinkedIn URL*" -> "linked in url", "e-mail" -> "e mail".
+   * An acronym's plural stays whole: "GCSEs", "CVs".
    */
   function normalize(input) {
     if (input == null) return '';
     return String(input)
       .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+      .replace(/([A-Z]+)([A-Z](?!s\b)[a-z])/g, '$1 $2')
       .toLowerCase()
       .normalize('NFKD')
       .replace(/[̀-ͯ]/g, '')
@@ -85,6 +86,23 @@
 
   const NO_AI_REASON = 'The employer asks you to complete this application without AI.';
 
+  // Words a sentence starts with: "…to work in the U.S. Do you…", "…in the U.K. Describe a time…".
+  const STARTS =
+    'Are|Do|Does|Did|Have|Has|Is|Was|Were|Will|Would|Can|Could|Should|May|Must|What|Which|When|Where|Who|Whose|Why|How|' +
+    'If|Please|This|These|That|Those|The|There|An|We|Our|You|Your|He|She|They|Their|It|Its|My|In|On|For|To|As|At|By|With|' +
+    'From|All|Any|Both|Each|Some|Other|Only|No|Not|Note|And|But|Or|So|Also|Because|Since|While|Although|However|Once|' +
+    'After|Before|Describe|Explain|Tell|Provide|Give|Select|Choose|Indicate|Specify|Enter|List|Share|Confirm|Include|' +
+    'Upload|Attach|Answer|Briefly|Kindly|Successful|Applicants|Candidates|I';
+
+  /**
+   * After a full stop in a pattern: not one that ends no sentence, as in "(e.g. Masters, PhD)", "(z. B. Python)" or a name's
+   * initials ("…require D.A. Davidson Companies to commence…", "Are you a U.S. Citizen?").
+   */
+  const ENDS_ONE =
+    '(?<!\\b(?:[Ee]\\.g|[Ii]\\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St|[Zz]|[Zz]\\.\\s?B|[Dd]\\.\\s?h|[Uu]\\.\\s?a|bzw|ggf|inkl|evtl|[Pp]\\.\\s?ex|[Pp]ar ex)\\.)' +
+    `(?<!\\b[A-Z]\\.[A-Z]\\.(?!\\s+["“'(]?(?:${STARTS})\\b))`;
+  const SENTENCES = new RegExp(`(?<=[.!?…])${ENDS_ONE}\\s+(?!(?:Inc|Ltd|LLC|LLP|Corp|Limited)\\b)(?=["“'(]?[A-Z])`);
+
   /**
    * Human-readable label: collapsed whitespace, no required markers. One longer than `max` is cut short, keeping what
    * it asks when the cut would lose it (its last question, else its last "Please …"): Accenture's "Accenture is
@@ -98,29 +116,54 @@
     s = s
       .replace(/\s*\((required|optional)\)\s*$/i, '')
       // A trailing "*" marks a required field, except in a grade: "A*", "D**".
-      .replace(/(^|[\s,(/])([AD]\*{1,2})[\s:]*$|[\s*:]+$/, (m, pre, grade) => (grade ? pre + grade : ''))
+      .replace(/(^|[\s,(/])([AD]\*{1,2})[\s:]*$|[\s*✱:]+$/, (m, pre, grade) => (grade ? pre + grade : ''))
       .replace(/^\*+\s*/, '');
     if (s.length <= max) return s;
+    // (Not with next to nothing before it: Optiver's "By submitting this application, you confirm…" in 80 characters was
+    // "By… complete any assessment for Optiver independently and without the use of AI".)
     const instruction = noAiInstruction(s);
-    if (instruction && instruction.length < max - 2 && !noAiInstruction(s.slice(0, max)))
+    if (instruction && max - instruction.length - 2 > 40 && !noAiInstruction(s.slice(0, max)))
       return s.slice(0, max - instruction.length - 2).trim() + '… ' + instruction;
-    // "(e.g. Masters, PhD)" ends no sentence.
-    const sentences = s.split(
-      /(?<=[.!?…])(?<!\b(?:[Ee]\.g|[Ii]\.e|[Ee]tc|vs|[Ii]ncl|[Aa]pprox|[Cc]f|Mr|Mrs|Ms|Dr|St)\.)\s+(?=["“'(]?[A-Z])/,
-    );
-    // "Please note…" asks nothing.
-    const please = (t) => /^please\b(?! (note|be aware|bear in mind|remember)\b)/i.test(t);
-    // Nor is what you are asked to agree to lost: "…or calling on 0345… I have read and understood".
-    const ack = (t) => /^I (have )?(read|reviewed|understood|understand|confirm|agree|accept|acknowledge)\b/.test(t);
+    // (Nor does "Oppenheimer & Co. Inc. that pertain to your job application?" end one.)
+    const sentences = s.split(SENTENCES);
+    // "Please note…" asks nothing, nor does "Please select at least 3 up to a maximum of 3" (Oxford Economics); "Please
+    // select up to 3 locations you'd like to be considered for" does.
+    const count =
+      /^please (select|choose|tick|pick) (at least|up to|exactly|a (min|max)imum of) \w+( (options?|choices?|answers?))?( (and |up )?to a maximum of \w+)?\W*$/i;
+    const please = (t) => /^please\b(?! (note|be aware|bear in mind|remember)\b)/i.test(t) && !count.test(t);
+    // Nor is what you are asked to agree to lost: "…or calling on 0345… I have read and understood". But how to take it
+    // back is not what you'd agree to (Da Vinci's "I consent to Da Vinci retaining my personal data… I understand that I
+    // can withdraw my consent at any time.").
+    const takesBack =
+      /^I (also )?(understand|acknowledge|accept|agree|confirm) (that )?I (can|may|could|am able|have the right|am free)\b.{0,40}\b(withdraw|revoke|unsubscribe|opt out)\b/;
+    const ack = (t) =>
+      /^I (have )?(read|reviewed|understood|understand|confirm|agree|accept|acknowledge)\b/.test(t) &&
+      !takesBack.test(t);
     const end = sentences[sentences.length - 1];
     const ask =
       (ack(end) && end) ||
       sentences.filter((t) => /\?$/.test(t)).pop() ||
       sentences.filter(ack).pop() ||
       sentences.filter(please).pop();
-    if (ask && ask !== sentences[0] && ask.length <= max / 2 && s.lastIndexOf(ask) + ask.length > max)
-      return s.slice(0, max - ask.length - 2).trim() + '… ' + ask;
+    // A long ask is kept too, with less of what leads to it, or none.
+    const room = ask ? max - ask.length - 2 : 0;
+    if (ask && ask !== sentences[0] && ask.length <= max && s.lastIndexOf(ask) + ask.length > max)
+      return room > 40 ? s.slice(0, room).trim() + '… ' + ask : ask;
     return s.slice(0, max).trim() + '…';
+  }
+
+  /**
+   * A question's short name, as it is said to the person: cleanLabel's, but never one that follows on from what was cut
+   * away. D.A. Davidson's "Are you presently licensed in the insurance or securities industry? If so, are the disclosures
+   * on your Form U-4 up to date?" goes by what it asks first, as does Octopus Energy's "When would you be available to start
+   * in this position? Or what's the length of your notice period?".
+   */
+  function shortName(input, max) {
+    const name = cleanLabel(input, max);
+    if (!/^(if (so|yes|no|not)|or|and)\b/i.test(name)) return name;
+    const all = cleanLabel(input, 2000);
+    const before = all.slice(0, Math.max(0, all.lastIndexOf(name.replace(/…$/, '')))).trim();
+    return before ? shortName(before, max - 1).replace(/…$/, '') + '…' : name;
   }
 
   function tokens(input) {
@@ -210,10 +253,60 @@
     return `data:${type};base64,${btoa(bin)}`;
   }
 
+  // The words of a page's own way to its application: "Apply now" (Cripps), "Apply Here" (Leathes Prior).
+  const APPLY_WORDS =
+    /^\W*(apply( (now|here|online|today|directly))?( (for|to) (this|the|our) .{3,60})?|(start|begin|complete) (your |an |the )?application|(go|continue|proceed) to (the )?application( form)?|application form)\W*$/i;
+
+  /**
+   * A page's own ways to its application, by what they say: [{ text, url }], `url` '' where a script opens it. Never one
+   * that only goes down the page, to the form at its foot, nor that form's own button.
+   */
+  function applyWays(doc, url) {
+    const seen = (el) => !el.closest('[hidden]') && (!el.getClientRects || el.getClientRects().length > 0);
+    const downPage = (hash) => {
+      const to = hash.length > 1 && doc.getElementById(decodeURIComponent(hash.slice(1)));
+      return !!to && (seen(to) || !to.children.length);
+    };
+    const ways = [];
+    // (Leathes Prior's page has six thousand links and buttons, its "Apply Here"s the last of them.)
+    for (const el of Array.from(doc.querySelectorAll('a[href], button, [role="button"]')).slice(0, 20000)) {
+      const says = String(el.textContent || el.getAttribute('aria-label') || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      // (A button inside a link is that link.)
+      if (!APPLY_WORDS.test(says) || !seen(el) || (el.closest('a[href]') || el) !== el) continue;
+      try {
+        const u = new URL(el.getAttribute('href') || url, url);
+        if (!/^(https?|javascript):$/.test(u.protocol)) continue;
+        // (A single-page site's "#/apply/22" is another page.)
+        const here = u.href.replace(/#.*$/, '') === String(url).replace(/#.*$/, '') && !/^#!?\/\w/.test(u.hash);
+        const presses = u.protocol === 'javascript:' || here;
+        if (presses && (el.closest('form') || downPage(u.hash))) continue;
+        ways.push({ text: says.replace(/^\W+|[^\w)!?]+$/g, ''), url: presses ? '' : u.href });
+      } catch (err) {
+        /* no address */
+      }
+    }
+    return ways;
+  }
+
+  /** A list as it's said, a long one by its first few: "“A” and “B”", "“A”, “B”, “C” and 2 more". */
+  function sayList(items, max = Infinity) {
+    const said = items.length > max ? [...items.slice(0, max), `${items.length - max} more`] : items;
+    return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0] || '';
+  }
+
   const util = {
+    /** A chat message's text, whether its content is a string or parts ([{ text, cache }]). */
+    textOf: (content) =>
+      Array.isArray(content)
+        ? content.map((p) => (typeof p === 'string' ? p : p.text)).join('')
+        : String(content ?? ''),
     MONTHS,
     normalize,
     cleanLabel,
+    shortName,
+    ENDS_ONE,
     noAiInstruction,
     applicationDisallowsAi,
     NO_AI_REASON,
@@ -229,6 +322,8 @@
     hostMatches,
     isFirefox,
     dataUrl,
+    sayList,
+    applyWays,
   };
   JTF.util = util;
 

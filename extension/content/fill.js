@@ -36,12 +36,35 @@
     for (const type of ['keydown', 'keyup']) el.dispatchEvent(new KeyboardEvent(type, keyInit(k)));
   }
 
+  // A button that is part of a field's own widget: a list, its rows, a tick box. A press on it is an answer.
+  const ANSWERS = ['combobox', 'listbox', 'option', 'checkbox', 'radio', 'switch'].map((r) => `[role="${r}"]`).join();
+
   /**
-   * Would a click send its form: a <button> of no type (or type="submit") in a form, or a submit or image input? An
-   * upload dialog's bare <button>Cancel</button> or its "Upload File" submits the whole application around it.
+   * Would a click here send the form: on, or inside, a <button> of no type (or type="submit") in a form, or a submit or
+   * image input? An upload dialog's bare <button>Cancel</button> or its "Upload File" submits the whole application
+   * around it. A widget's own row or box (<button role="option"><span>Yes</span></button>) is pressed all the same, as
+   * nothing is sent while the fill presses (see unsent).
    */
-  const submits = (el) =>
-    !!el && !!el.form && /^(button|input)$/.test(el.localName) && (el.type === 'submit' || el.type === 'image');
+  function submits(el) {
+    const b = el && el.closest && el.closest('button, input');
+    return !!b && !!b.form && (b.type === 'submit' || b.type === 'image') && !b.matches(ANSWERS);
+  }
+
+  /** Make a press, and let no form go by it, whatever the button's type or the page's own handlers say. */
+  function unsent(el, press) {
+    const stop = (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    // (A form in a shadow root keeps its submit event to itself.)
+    const roots = new Set([el.ownerDocument.defaultView, el.getRootNode()]);
+    for (const root of roots) root.addEventListener('submit', stop, true);
+    try {
+      press();
+    } finally {
+      for (const root of roots) root.removeEventListener('submit', stop, true);
+    }
+  }
 
   /**
    * Click like a mouse. Every click the fill makes goes through here, and none ever lands on a control that sends its
@@ -68,7 +91,7 @@
     el.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }));
     el.dispatchEvent(new PointerEvent('pointerup', init));
     el.dispatchEvent(new MouseEvent('mouseup', mouse));
-    el.dispatchEvent(new MouseEvent('click', mouse));
+    unsent(el, () => el.dispatchEvent(new MouseEvent('click', mouse)));
     return true;
   }
 
@@ -92,10 +115,20 @@
     el.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
     setNativeValue(el, value);
     el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
+    enterDate(el, value);
     fire(el, 'change');
     el.dispatchEvent(new FocusEvent('blur'));
     el.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
     fitMask(el, value);
+  }
+
+  /**
+   * Press Enter on a date typed into a combobox over a calendar: Fillout's takes it only then, as a person's keyboard
+   * gives it. Left without, it shows the date and says "Field is required". (No form goes by it: see unsent.)
+   */
+  function enterDate(el, value) {
+    if (el.getAttribute('role') !== 'combobox' || el.getAttribute('aria-haspopup') !== 'dialog') return;
+    if (/^\d[\d\s./-]*\d$/.test(value)) unsent(el, () => key(el, 'Enter'));
   }
 
   /**
@@ -245,6 +278,7 @@
       el.dispatchEvent(new KeyboardEvent('keyup', init));
     }
     if (el.value !== text && !textTook(el, text)) return typeValue(el, text);
+    enterDate(el, text);
     fire(el, 'change');
     el.blur();
     el.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
@@ -386,19 +420,84 @@
     return takesKeys(el) ? [typeKeys, typeValue, pasteText] : [typeValue, typeKeys, pasteText];
   }
 
+  // The way that boxes marked "MM/YYYY" (or whatever their placeholder is) kept their text, by document: Workable's
+  // masked dates take keys alone, so each after the first is typed at once, and gone into once.
+  const waysKept = new WeakMap();
+
+  // el -> every text written into it, and what the page made of each: JobToFill's own, whatever the box holds now.
+  const triedIn = new WeakMap();
+
   /**
    * Write `text` the first way the box keeps it; resolves to that way's index, or -1 when none did. An editor that
    * applies a paste a moment later (Lexical) is given that moment before the next way is tried on top of it.
    */
-  async function writeText(el, text, from, strict) {
+  async function writeText(el, text, strict) {
     const ways = writeWays(el);
-    for (let i = from || 0; i < ways.length; i++) {
+    const kept = waysKept.get(el.ownerDocument) || new Map();
+    waysKept.set(el.ownerDocument, kept);
+    const like = el.placeholder ? `${el.placeholder}|${el.className}` : '';
+    const first = Math.min(kept.get(like) || 0, ways.length - 1);
+    const mine = triedIn.get(el) || new Set();
+    triedIn.set(el, mine.add(text));
+    for (const i of [first, ...ways.keys()].filter((n, k) => !k || n !== first)) {
       await ways[i](el, text);
-      if (textTook(el, text, strict)) return i;
+      mine.add(valueIn(el));
       if (isEditable(el)) for (let waited = 0; waited < 200 && !textTook(el, text); waited += 25) await sleep(25);
-      if (textTook(el, text, strict)) return i;
+      if (!textTook(el, text, strict)) continue;
+      if (like) kept.set(like, i);
+      return i;
     }
     return -1;
+  }
+
+  // el -> the answer a box kept nothing of, however it was written ("Yes." in a box that takes figures only).
+  const refusedIn = new WeakMap();
+  const digits = (t) => String(t).replace(/\D/g, '');
+
+  /** Is what the box holds only the figures of an answer in words: "." of "Yes.", "20162020" of "2016 to 2020"? */
+  function onlyFigures(el, text) {
+    const left = textIn(el);
+    if (!left.trim() || isEditable(el)) return false;
+    return !bare(left) || (/\p{L}/u.test(text) && !/\p{L}/u.test(left) && digits(left) === digits(text));
+  }
+
+  /** The one number an answer in words gives ("3" of "3rd year", "30000" of "£30,000 a year"), or ''. */
+  function itsNumber(text) {
+    const all = /[\p{L}\p{Sc}]/u.test(text) ? text.match(/\d[\d,]*(?:\.\d+)?/g) || [] : [];
+    return all.length === 1 ? all[0].replace(/,/g, '') : '';
+  }
+
+  // "1st" is no GPA of 1, nor "2:1" one of 2.1.
+  const isGrade = (v) => !!v && /^(class|grade)$/.test(v.kind);
+
+  /** Note whether the box kept its answer; the figures it made of one in words say something else, so they go. */
+  function noteKept(el, text, kept) {
+    if (kept) return void refusedIn.delete(el);
+    const left = textIn(el);
+    if (!bare(text) || (left.trim() && !onlyFigures(el, text))) return;
+    refusedIn.set(el, text);
+    if (left) typeValue(el, '');
+  }
+
+  // Boxes that turned an answer down for not being a number: Paylocity's "Must be a numeric value" of a GPA of "2:1".
+  const figuresOnly = new WeakSet();
+  const NUMERIC = /\bnumeric\b|\bmust be a (valid )?number\b|\bonly (numbers|digits)\b|\b(numbers|digits) only\b/;
+  const isNumber = (text) => /^\s*[-+]?[\d., ]*\d[\d., ]*%?\s*$/.test(text);
+
+  /**
+   * An answer the page says must be a number, and that isn't one: the number in it ("3" of "3 years"), else taken out, as
+   * it would only stop the form being sent. True when nothing is left of it.
+   */
+  async function clearUnfit(el, text, said, v) {
+    if (!NUMERIC.test(JTF.util.normalize(said)) || isNumber(text)) return false;
+    if (!isGrade(v) && itsNumber(text) && (await writeText(el, itsNumber(text))) >= 0) {
+      await sleep(150);
+      if (!complaint(el)) return false;
+    }
+    figuresOnly.add(el);
+    refusedIn.set(el, text);
+    await writeText(el, '');
+    return true;
   }
 
   /* ------------------------------------------------------- will it pass? */
@@ -433,13 +532,25 @@
   // More of what an error-styled message says: "can't be blank", "Please answer this question", "Error: …".
   const PROBLEM_TEXT =
     /\b(error|can t be (blank|empty)|cannot be (blank|empty)|please (complete|answer)|is missing|not (a )?valid|try again)\b/;
+  // "Field is required" over a box that shows its text: the page never heard it typed, however it is written.
+  const UNHEARD = /\b(required|can t be (blank|empty)|cannot be (blank|empty)|is missing)\b/;
   const ERROR_CLASS =
     /\b(error|invalid|danger|is-invalid|has-error|feedback|validation|warning)\b|--error|__error|-error\b/i;
 
   // Workday marks a field's message by its automation id ("errorMessage", "inputAlert"), not a class.
   const ERROR_ID = /error|alert|invalid/i;
   const errorNode = (n) =>
-    ERROR_CLASS.test(n.getAttribute('class') || '') || ERROR_ID.test(n.getAttribute('data-automation-id') || '');
+    ERROR_CLASS.test(dom().marksOf(n)) || ERROR_ID.test(n.getAttribute('data-automation-id') || '');
+  // Workable's classes are hashes: its message is named by its id alone (<span id="phone_error">The phone number is invalid.</span>).
+  const NAMED_ERROR = /(^|[_-])(error|invalid)([_-]|$)|[a-z]Error$/;
+
+  /** The notes in a box's row that is itself marked as in error. */
+  function notesIn(row, el) {
+    if (!dom().ERROR_ROW.test(dom().marksOf(row))) return [];
+    return Array.from(row.querySelectorAll('div, p, span, small, li'))
+      .filter((n) => !n.children.length && !n.contains(el) && !n.closest('label, button') && dom().isVisible(n))
+      .map((n) => dom().textOf(n));
+  }
 
   /**
    * True when Constraint Validation reports a genuine mismatch: ignores patternMismatch caused by an empty
@@ -495,6 +606,7 @@
         if (n.querySelector('input, select, textarea') || !dom().isVisible(n)) continue;
         said.push(dom().textOf(n));
       }
+      said.push(...notesIn(a, el));
     }
     const text = said.map((t) => JTF.util.cleanLabel(t, 160)).find((t) => ERROR_TEXT.test(JTF.util.normalize(t)));
     if (text) return text;
@@ -523,9 +635,11 @@
     for (const id of (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)) {
       const ref = byId(id);
       if (!ref || !dom().isVisible(ref)) continue;
-      const errorish = [ref, ...ref.querySelectorAll('[class], [role], [data-automation-id]')].some(
-        (n) => n.getAttribute('role') === 'alert' || errorNode(n),
-      );
+      const errorish =
+        NAMED_ERROR.test(id) ||
+        [ref, ...ref.querySelectorAll('[class], [role], [data-automation-id]')].some(
+          (n) => n.getAttribute('role') === 'alert' || errorNode(n),
+        );
       if (errorish || marked) said.push(dom().textOf(ref));
     }
     for (let a = el.parentElement, i = 0; a && i < 4; a = a.parentElement, i++) {
@@ -535,6 +649,7 @@
         if (n.querySelector('input, select, textarea') || !dom().isVisible(n)) continue;
         said.push(dom().textOf(n));
       }
+      said.push(...notesIn(a, el));
     }
     if (v && v.customError && el.validationMessage) said.push(el.validationMessage);
     const text = said
@@ -544,10 +659,19 @@
     return marked ? 'marked invalid' : '';
   }
 
+  /** Has the person changed this box, before JobToFill was in the page too? The browser remembers that much. */
+  function editedByHand(el) {
+    try {
+      return el.matches(':user-valid, :user-invalid');
+    } catch (err) {
+      return false; // Chrome before 119
+    }
+  }
+
   /** Checked state of a native radio/checkbox or an ARIA one (role="radio", aria-pressed buttons). */
   function isChecked(el) {
     if (el.localName === 'input') return el.checked;
-    return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
+    return dom().isChosen(el);
   }
 
   /**
@@ -562,7 +686,7 @@
       if (enabledRow(el) && isChecked(el) !== checked) key(el, ' ');
       return;
     }
-    el.click();
+    unsent(el, () => el.click());
     await Promise.resolve();
     if (enabledRow(el) && el.checked !== checked) {
       el.checked = checked;
@@ -578,10 +702,19 @@
     return !!s && !M().isPlaceholder(JTF.util.normalize(s));
   };
 
+  // What the page had chosen already and a fill found to be your answer: a list's option, a radio button. It looks like
+  // the page's default still, and a check would ask for it again (Pinpoint's required "Country code", on "United
+  // Kingdom (+44)" from the start).
+  const settled = new WeakMap();
+  const optionSays = (opt) => (opt ? `${opt.value}\n${JTF.util.normalize(opt.text)}` : '');
+
   function isUntouchedSelect(el) {
+    // A list that takes several starts with none chosen, its first option included.
+    if (el.multiple) return Array.from(el.options).every((o) => !o.selected || o.defaultSelected);
     const opt = el.options[el.selectedIndex];
     if (!opt) return true;
     if (M().isPlaceholder(JTF.util.normalize(opt.text)) || opt.value === '') return true;
+    if (settled.get(el) === optionSays(opt)) return false;
     const defaults = Array.from(el.options).filter((o) => o.defaultSelected);
     return defaults.length ? defaults.includes(opt) : el.selectedIndex === 0;
   }
@@ -646,26 +779,26 @@
   }
 
   /**
-   * The selected values ("chips") of a react-select style widget, looking only inside its own
-   * container. Hidden helper inputs don't count as neighbours: react-select's required-field shim, nor a box a
-   * widget keeps its value in out of sight by its class alone (Workday's form kit puts `<input type="text"
-   * class="css-77hcv">`, display: none, with no aria-hidden and no tabindex, beside its Selects).
+   * Does a wrapper of a dropdown hold another field too? Hidden helper inputs don't count: react-select's required-field
+   * shim, nor a box a widget keeps its value in out of sight by its class alone (Workday's form kit puts `<input
+   * type="text" class="css-77hcv">`, display: none, with no aria-hidden and no tabindex, beside its Selects).
    */
+  const holdsOthers = (wrapper, el) =>
+    Array.from(wrapper.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="combobox"]')).some(
+      (c) =>
+        c !== el &&
+        !dom().containsAcross(c, el) &&
+        c.getAttribute('aria-hidden') !== 'true' &&
+        c.tabIndex >= 0 &&
+        dom().isVisible(c, { ignoreOpacity: true }),
+    );
+
+  /** The selected values ("chips") of a react-select style widget, looking only inside its own container. */
   function chipsOf(el) {
     const selector = isMulti(el) ? `${CHIP}, ${TAG}` : CHIP;
     let a = dom().parentOf(el);
     for (let i = 0; a && i < 5; i++, a = dom().parentOf(a)) {
-      const others = Array.from(
-        a.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="combobox"]'),
-      ).filter(
-        (c) =>
-          c !== el &&
-          !dom().containsAcross(c, el) &&
-          c.getAttribute('aria-hidden') !== 'true' &&
-          c.tabIndex >= 0 &&
-          dom().isVisible(c, { ignoreOpacity: true }),
-      );
-      if (others.length) return [];
+      if (holdsOthers(a, el)) return [];
       const all = Array.from(a.querySelectorAll(selector));
       if (all.length) return all.filter((c) => !all.some((o) => o !== c && o.contains(c)));
     }
@@ -702,14 +835,32 @@
     return picks.filter((t) => box.includes(' ' + JTF.util.normalize(t) + ' '));
   }
 
+  // What a widget draws in its box beside the choice: the mark that empties it (select2's "×").
+  const CLEAR_MARK = /^[×✕✖⨯]$/;
+
+  /** What the box of a widget over a hidden <select> shows as chosen, in words: one, or one per tag of a list of several. */
+  function wordsShown(el, native) {
+    const aside = (n) =>
+      CLEAR_MARK.test((n.textContent || '').trim()) || /placeholder/i.test(String(n.getAttribute('class') || ''));
+    if (!native.multiple)
+      return [el.localName === 'input' ? el.value.trim() : dom().textOf(el, aside)].filter(isRealText);
+    const tags = Array.from(boxOf(el).querySelectorAll('[class*="selection__choice"]'));
+    return tags
+      .filter((t) => !tags.some((o) => o !== t && o.contains(t)))
+      .map((t) => dom().textOf(t, aside))
+      .filter(isRealText);
+  }
+
   /**
-   * What the hidden <select> behind a dropdown widget holds (see dom.standsFor), as option texts: the widget's true
-   * value. Its placeholder ("Select an Option", shown in chosen's box as the box's own value) is no value.
+   * What the hidden <select> behind the dropdown widget `el` holds (see dom.standsFor), as option texts: the widget's
+   * true value. Its placeholder ("Select an Option", shown in chosen's box as the box's own value) is no value. An option
+   * it chose without words of its own is what the box shows: SMBC's select2 is fed `{ id, label }` by its server, reads
+   * `text`, and so keeps a blank option behind its "No".
    */
-  function nativePicks(native) {
-    return Array.from(native.selectedOptions)
-      .filter((o) => o.value !== '' && !M().isPlaceholder(JTF.util.normalize(o.text)))
-      .map((o) => o.text);
+  function nativePicks(native, el) {
+    const chosen = Array.from(native.selectedOptions).filter((o) => o.value !== '');
+    if (chosen.length && !chosen.some((o) => o.text.trim())) return wordsShown(el, native);
+    return chosen.filter((o) => !M().isPlaceholder(JTF.util.normalize(o.text))).map((o) => o.text);
   }
 
   /**
@@ -768,14 +919,14 @@
   function hasValue(field) {
     const { el, kind, members } = field;
     const native = (kind === 'combo' || kind === 'combobox') && dom().standsFor(el);
-    if (native) return nativePicks(native).length > 0;
+    if (native) return nativePicks(native, el).length > 0;
     switch (kind) {
       case 'select':
         return !isUntouchedSelect(el);
       case 'radio':
         // Every member's default is noted at the first look, not only those checked then.
         members.forEach(pageDefault);
-        return members.some((m) => isChecked(m) && !pageDefault(m));
+        return members.some((m) => isChecked(m) && (!pageDefault(m) || settled.has(m)));
       case 'checkboxes':
         members.forEach(pageDefault);
         return members.some((m) => isChecked(m) !== pageDefault(m));
@@ -805,6 +956,22 @@
     }
   }
 
+  /** What a list's box shows as chosen: its chips, else the words it keeps beside its input. */
+  function chosenIn(el) {
+    const chips = chipsOf(el)
+      .map((c) => dom().textOf(c))
+      .filter(isRealText);
+    if (chips.length) return chips;
+    return [...new Set([...keptChips(el), ...shownChoices(el), besideText(el)].filter(isRealText))];
+  }
+
+  /** How many of its choices a field that takes several holds. */
+  function choicesHeld({ el, kind, members }) {
+    if (kind === 'checkboxes') return members.filter(isChecked).length;
+    if (kind === 'select') return Array.from(el.selectedOptions).filter((o) => o.value !== '').length;
+    return kind === 'combobox' ? chosenIn(el).length : 1;
+  }
+
   /**
    * Does what the control already shows say the same as `v`? A country the site picked from where your connection
    * seems to be ("Italy" on Workday, a chip "Italy (+39)") doesn't, for a profile in the United Kingdom.
@@ -816,7 +983,7 @@
     const native = dom().standsFor(el);
     const chips = kind === 'combobox' && !isRealText(el.value) ? chipsOf(el).map((c) => dom().textOf(c)) : [];
     const shown = native
-      ? nativePicks(native)
+      ? nativePicks(native, el)
       : kind === 'combo'
         ? [comboText(el)]
         : isRealText(el.value)
@@ -829,7 +996,7 @@
   function currentValue(field) {
     const { el, kind, members } = field;
     const native = (kind === 'combo' || kind === 'combobox') && dom().standsFor(el);
-    if (native) return nativePicks(native).join(', ');
+    if (native) return nativePicks(native, el).join(', ');
     switch (kind) {
       case 'select':
         return isUntouchedSelect(el) ? '' : (el.options[el.selectedIndex] || {}).text || '';
@@ -853,12 +1020,7 @@
       }
       case 'combobox': {
         const val = el.value.trim();
-        if (isRealText(val)) return val;
-        const chips = chipsOf(el)
-          .map((c) => dom().textOf(c))
-          .filter(isRealText);
-        if (chips.length) return chips.join(', ');
-        return [...new Set([...keptChips(el), ...shownChoices(el), besideText(el)].filter(isRealText))].join(', ');
+        return isRealText(val) ? val : chosenIn(el).join(', ');
       }
       default: {
         const shown = partsValue(el);
@@ -878,6 +1040,17 @@
   const OPEN_FIRST_WAIT = 220;
   const OPEN_FALLBACK_WAIT = 450;
   const SEARCH_WAIT = 2500;
+  // How many times longer a page too busy to answer is waited for, by the clock.
+  const BUSY_PAGE = 5;
+  // A Workday prompt always answers a search: with a list, with "No Items.", or by picking the only match. How long it is
+  // given with nothing on the page saying that it is at work, and with its popup saying so.
+  const PROMPT_WAIT = 5000;
+  const PROMPT_BUSY_WAIT = 15000;
+  // How long a pick is given to register, once the click is made, before it is made another way: a prompt's goes to the
+  // server first; a list that closed at once may show the choice on the widget's next render.
+  const PICK_WAIT = 250;
+  const CLOSED_PICK_WAIT = 600;
+  const PROMPT_PICK_WAIT = 2000;
   // Escalating microtask-first check schedule: 0ms microtask check for synchronous/React updates, then 15->30->50ms.
   const FAST_WAIT = [0, 15, 30, 50, 50, 50, 50];
   // Animation frames stop in background tabs. A menu that opened before the user switched tabs
@@ -897,7 +1070,7 @@
   };
 
   const LISTBOX_LIKE =
-    '[role="listbox"], ul[class*="listbox" i], ul[class*="result" i], ul[class*="option" i], ul[class*="dropdown" i], ul[class*="suggest" i], ul[class*="autocomplete" i], ul.iti__country-list, [class*="listbox-results" i], [class*="listbox-drop" i], [class*="dropdown-menu" i], [class*="dropdown-results" i], [class*="select-menu" i], [class*="cx-select" i][class*="list" i], [class*="select__menu" i]';
+    '[role="listbox"], ul[class*="listbox" i], ul[class*="result" i], ul[class*="option" i], ul[class*="dropdown" i], ul[class*="suggest" i], ul[class*="autocomplete" i], ul.iti__country-list, [class*="listbox-results" i], [class*="listbox-drop" i], [class*="dropdown-menu" i], [class*="dropdown-results" i], [class*="select-menu" i], [class*="cx-select" i][class*="list" i], [class*="select__menu" i], .v-menu__content';
 
   /**
    * The row of chips a Workday prompt shows for what was picked ("Italy (+39)"), or any list of nothing but picked
@@ -924,9 +1097,14 @@
     return false;
   }
 
-  /** Search prompts that submit their query on Enter (Workday selectinput, or comboboxes whose hint asks for Enter). */
+  /** A Workday search prompt ("School or University", "Skills"): what is picked shows as a chip, never as its text. */
+  const isPrompt = (el) =>
+    el.getAttribute('data-uxi-widget-type') === 'selectinput' ||
+    (el.localName === 'input' && !!dom().closestAcross(el, '[data-automation-id="multiSelectContainer"]'));
+
+  /** Search prompts that submit their query on Enter (a Workday prompt, or comboboxes whose hint asks for Enter). */
   function searchesOnEnter(el) {
-    if (el.getAttribute('data-uxi-widget-type') === 'selectinput') return true;
+    if (isPrompt(el)) return true;
     if (el.localName !== 'input') return false;
     const isCombo = el.getAttribute('role') === 'combobox' || el.hasAttribute('aria-autocomplete');
     if (!isCombo) return false;
@@ -1093,6 +1271,13 @@
   const NO_RESULTS =
     /^(no (results?|matches|options|items|data)( found)?|nothing found|loading|searching|type to search)/i;
 
+  /** Does an open list say it has nothing for what was typed ("No options" in react-select's menu)? */
+  function saysNone(el) {
+    const lb = listboxFor(el);
+    const said = lb ? (dom().textOf(lb) || '').trim() : '';
+    return /^no|^nothing/i.test(said) && NO_RESULTS.test(said);
+  }
+
   /** The rows of a list, however the widget marks them up (ARIA roles first, then <li>, then class names). */
   function optionsIn(lb) {
     // A row announced to screen readers is a message ("Please enter 2 or more characters" in select2), not a choice.
@@ -1101,7 +1286,8 @@
         const t = (dom().textOf(o) || o.getAttribute('aria-label') || '').trim();
         return t && !NO_RESULTS.test(t) && !o.matches('[role="alert"], [role="status"], [aria-live]');
       });
-    for (const sel of [OPTION_ROLES, MENUITEM_ROLES, '[data-testid^="searchSelect-option-"]']) {
+    // (Vuetify 1's rows are links in a role="list": Husco's "Yes" and "No".)
+    for (const sel of [OPTION_ROLES, MENUITEM_ROLES, '[data-testid^="searchSelect-option-"]', '.v-list__tile']) {
       const found = Array.from(lb.querySelectorAll(sel));
       // Rows kept for screen readers only, none of them on screen (Ant Design's 0×0 role="listbox" naming the
       // highlighted row and its neighbours): the rows people see and click are the other ones, whatever they carry.
@@ -1200,6 +1386,24 @@
     return /^(loading|searching)/i.test(txt);
   }
 
+  /**
+   * Bring a box into view whose open list is hidden for want of it: Squarepoint's menus (Floating UI's `hide`) are
+   * display: none while their box is off screen, whatever they found. The page goes back to its place once the fill is
+   * over (main.js inPlace). Returns whether it did.
+   */
+  function bringOut(el) {
+    if (el.getAttribute('aria-expanded') !== 'true') return false;
+    const ids = `${el.getAttribute('aria-controls') || ''} ${el.getAttribute('aria-owns') || ''}`.trim();
+    const root = el.getRootNode();
+    const lb = ids && ids.split(/\s+/).reduce((n, id) => n || root.getElementById?.(id), null);
+    if (!lb || dom().isVisible(lb)) return false;
+    const { top, bottom } = el.getBoundingClientRect();
+    const high = el.ownerDocument.defaultView.innerHeight;
+    if (top >= 0 && bottom <= high) return false;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return true;
+  }
+
   const optionsKey = (opts) =>
     opts.length +
     '|' +
@@ -1208,9 +1412,20 @@
       .map((o) => o.textContent)
       .join('|');
 
+  // A list whose rows outlive a search by this much asks its site for the answer, whatever it says meanwhile: Sesame's
+  // dialling codes keep "Afghanistan +93" for half a second, say "No results", then list "United Kingdom +44" 0.5 s later.
+  const ASKS_SITE = 200;
+  // How long such lists are given in all, each, for searches that come to nothing. Rows give the time back.
+  const PATIENCE = 4000;
+  const patience = new WeakMap();
+
   /**
    * MutationObserver-backed option waiter: confirms immediately after 1 rAF (~16ms) once options are present with no
-   * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading.
+   * spinner, wakes immediately when async nodes mount, bails at 350ms with no spinner or 900ms+ when loading. A search
+   * just made in a prompt (`staleList`: the list it showed before) waits for the prompt's own answer instead, however
+   * long the server takes: a fast one costs nothing, and a slow one isn't given up on as its results arrive. What is
+   * counted is the time the page had to answer in, not the clock: on a slow laptop a page still busy with what was typed
+   * (Element Plus's university search, its "Loading" a second away) got no chance to say it is looking.
    */
   async function waitForOptions(el, timeout, previous, staleList, done, minNoSpinnerWait) {
     const start = Date.now();
@@ -1263,44 +1478,74 @@
 
     let sawLoading = false;
     let empty = 0;
+    let elapsed = 0;
+    let broughtOut = false;
+    const answers = staleList !== undefined && isPrompt(el);
+    let emptied = -1; // when the rows from before the search went, or -1
+    const staleRow = answers ? currentOptions(el)[0] : null;
     try {
       while (true) {
         if (done && done()) return [];
         const loading = isLoading(el);
         if (loading) sawLoading = true;
         const opts = currentOptions(el);
-        const elapsed = Date.now() - start;
         const key = optionsKey(opts);
-        const fresh = previous == null || key !== previous;
+        // The same names drawn anew are this search's answer too.
+        const fresh = previous == null || key !== previous || (!!staleRow && opts.length > 0 && opts[0] !== staleRow);
         // If an open menu still holds its pre-query options, give debounced remote searches (e.g. iCIMS 500ms keyup)
         // up to 900ms before bailing, while keeping 350ms fast-bail for empty/unopened lists.
         const awaitingDebounce = previous != null && opts.length > 0 && !fresh;
-        const noSpinnerBail = Math.min(timeout, Math.max(awaitingDebounce ? 900 : 350, minNoSpinnerWait || 0));
-        const loadingBail = Math.max(timeout, 900);
-        const loadingCap = Math.max(timeout * 2, 1400);
+        if (emptied < 0 && previous && !opts.length) emptied = elapsed;
+        const asks = !answers && previous != null && !opts.length && (emptied >= ASKS_SITE || patience.has(el));
+        if (asks && !patience.has(el)) patience.set(el, PATIENCE);
+        const slow = asks && listboxFor(el) ? Math.max(0, emptied) + patience.get(el) : 0;
+        const most = timeout >= SEARCH_WAIT ? Math.max(timeout, slow) : timeout;
+        const noSpinnerBail = answers
+          ? PROMPT_WAIT
+          : Math.min(most, Math.max(awaitingDebounce ? 900 : 350, minNoSpinnerWait || 0, slow));
+        const loadingBail = answers ? PROMPT_WAIT : Math.max(most, 900);
+        const loadingCap = answers ? PROMPT_BUSY_WAIT : Math.max(timeout * 2, 1400);
 
         // Options present, fresh, and no spinner: confirm after 1 rAF (~16ms).
         if (opts.length && fresh && !loading) {
           await nextFrame();
           if (done && done()) return [];
           const again = currentOptions(el);
-          if (again.length && optionsKey(again) === key && !isLoading(el)) return again;
-          if (Date.now() - start >= loadingCap) return [];
+          if (again.length && optionsKey(again) === key && !isLoading(el)) {
+            if (patience.has(el)) patience.set(el, PATIENCE);
+            return again;
+          }
+          if (Date.now() - start >= loadingCap * BUSY_PAGE) return [];
+          continue;
+        }
+
+        // Open, and still nothing to see: hidden until its box is in view? Then it has its time from there.
+        if (!opts.length && !broughtOut && elapsed >= 60 && (broughtOut = bringOut(el))) {
+          elapsed = 0;
           continue;
         }
 
         // An empty menu that replaced staleList and stopped loading ("No Items.") won't fill up later.
         if (!opts.length && !loading && staleList !== undefined) {
           const list = listboxFor(el);
-          if (list && list !== staleList && ++empty >= 2) return opts;
-        }
+          if (list && (list !== staleList || (answers && sawLoading)) && ++empty >= 2) return opts;
+        } else if (!opts.length && !loading && sawLoading && saysNone(el) && ++empty >= 2)
+          // "No options" once "Loading…" is gone: the server's answer (Greenhouse's schools). No use waiting for more.
+          return opts;
 
-        if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) return opts;
+        if (!loading && elapsed >= (sawLoading ? loadingBail : noSpinnerBail)) {
+          if (asks) patience.set(el, Math.max(0, patience.get(el) - elapsed));
+          return opts;
+        }
         if (elapsed >= (loading ? loadingCap : loadingBail)) return opts;
 
         const targetWait = loading ? loadingCap : sawLoading ? loadingBail : noSpinnerBail;
         const step = Math.min(40, Math.max(10, targetWait - elapsed));
+        const from = Date.now();
         await waitSignal(step);
+        // A wait of 40 ms that took 300 is 40: the page was at work for the rest. The clock still ends it, later.
+        elapsed += Math.min(step, Date.now() - from);
+        if (Date.now() - start >= targetWait * BUSY_PAGE) elapsed = Math.max(elapsed, targetWait);
       }
     } finally {
       if (obs) obs.disconnect();
@@ -1321,6 +1566,11 @@
       .filter((t) => t && !M().isPlaceholder(JTF.util.normalize(t)) && !/^no (options|results)/i.test(t));
     return [...new Set(texts)];
   }
+
+  // How many rows a list that asks its site for more shows at a time.
+  const PAGEFULS = new Set([
+    10, 12, 15, 16, 20, 24, 25, 30, 32, 40, 48, 50, 60, 64, 75, 80, 100, 120, 128, 150, 200, 250, 500,
+  ]);
 
   /** Type like a person: key events around the input event, so widgets that open on keyup notice. */
   function typeQuery(el, query) {
@@ -1381,7 +1631,7 @@
     return waitForOptions(el, waitMs);
   }
 
-  async function openMenu(el, searchable, preferOpen) {
+  async function openMenu(el, searchable, preferOpen, suggests) {
     let opts = currentOptions(el);
     if (opts.length) return opts;
     // Already marked open with a visible listbox: wait briefly instead of double-triggering (avoids React #185 loops).
@@ -1408,7 +1658,7 @@
     }
     // Search-only inputs only list matches after typing: skip second click wait unless we specifically want unfiltered
     // options first (e.g. EEO "Decline to answer" whose site wording is often "Prefer not to say").
-    if (isInput && searchable && order[1] === 'click' && !hint && !preferOpen) return opts;
+    if (isInput && searchable && !preferOpen && (suggests || (order[1] === 'click' && !hint))) return opts;
     if (!opts.length && !listboxFor(el)) {
       opts = await tryOpen(el, order[1], OPEN_FALLBACK_WAIT);
       if (opts.length) setOpenerHint(doc, kindKey, order[1]);
@@ -1427,6 +1677,8 @@
       q = String(q || '').trim();
       if (q && !out.some((x) => x.toLowerCase() === q.toLowerCase())) out.push(q);
     };
+    // A school: its full name, then what tells it apart. Every search asks the server, and more of them find no more.
+    if (v.kind === 'school') return { full: M().schoolQueries(v.text), narrow: null };
     if (v.kind === 'list') (v.items || []).slice(0, 3).forEach(add);
     add(v.search);
     add(v.text.length <= 60 ? v.text : '');
@@ -1462,27 +1714,36 @@
     if (have.length >= 3 && have !== JTF.util.normalize(typed || '') && (want.includes(have) || have.includes(want)))
       return true;
     if (chipsOf(el).some((c) => JTF.util.normalize(dom().textOf(c)).includes(want))) return true;
+    // A listbox that is its own button (Google Forms) holds every option's text: the one it marks is the pick.
+    const rows = el.getAttribute('role') === 'listbox' ? Array.from(el.querySelectorAll(OPTION_ROLES)) : [];
+    if (rows.some((o) => o.getAttribute('aria-selected') === 'true'))
+      return rows.some(
+        (o) => o.getAttribute('aria-selected') === 'true' && JTF.util.normalize(dom().textOf(o)).includes(want),
+      );
     const own = el.localName === 'input' ? JTF.util.normalize(besideText(el)) : JTF.util.normalize(dom().textOf(el));
     return !!own && own.includes(want);
   }
 
   const ACTIVE_ROW =
     /\b(active|highlight(ed)?|focus(ed)?|hover(ed)?|selected|current)\b|--(active|focused|highlighted)/i;
+  /** Is `option` the row the keyboard is on: the one the widget names (aria-activedescendant), else the one marked so? */
   function isActiveRow(el, option) {
     const id = el.getAttribute('aria-activedescendant');
-    if (id && option.id === id) return true;
+    if (id) return option.id === id;
     for (let n = option, i = 0; n && i < 3; n = n.parentElement, i++) {
       if (n.getAttribute('aria-selected') === 'true' || ACTIVE_ROW.test(String(n.className || ''))) return true;
     }
     return false;
   }
 
-  /** Walk the highlight down with ArrowDown until `option` is the active row, then press Enter. */
+  /**
+   * Walk the highlight down with ArrowDown until `option` is the active row, then press Enter: false, and no Enter, when
+   * the list never shows that row as the active one (Enter would take whichever it is on).
+   */
   async function chooseByKeyboard(el, option) {
-    if (submits(el)) return;
+    if (submits(el)) return false;
     const list = currentOptions(el);
-    const idx = list.indexOf(option);
-    if (idx < 0) return;
+    if (!list.includes(option)) return false;
     const doc = el.ownerDocument;
     const lb = listboxFor(el);
     // For non-<input> comboboxes/listboxes (buttons, divs), keys may need to go to whichever of el or lb holds focus.
@@ -1491,18 +1752,15 @@
     if (typeof target.focus === 'function') target.focus({ preventScroll: true });
     key(target, 'ArrowDown');
     await sleep(25);
-    if (!list.some((o) => isActiveRow(target, o) || isActiveRow(el, o))) {
-      // No visible highlight to follow: the first press lands on the first row.
-      for (let i = 0; i < idx; i++) key(target, 'ArrowDown');
-    } else {
-      for (let i = 0; i < list.length && !isActiveRow(target, option) && !isActiveRow(el, option); i++) {
-        key(target, 'ArrowDown');
-        await sleep(15);
-      }
+    const on = () => isActiveRow(target, option) || isActiveRow(el, option);
+    for (let i = 0; i < list.length && !on(); i++) {
+      key(target, 'ArrowDown');
+      await sleep(15);
     }
     await sleep(15);
+    if (!on()) return false;
     key(target, 'Enter');
-    await sleep(30);
+    return true;
   }
 
   /**
@@ -1525,7 +1783,7 @@
     const native = el && dom().standsFor(el);
     if (native) {
       const text = JTF.util.normalize(dom().textOf(option));
-      return nativePicks(native).some((t) => JTF.util.normalize(t) === text);
+      return nativePicks(native, el).some((t) => JTF.util.normalize(t) === text);
     }
     return (
       option.getAttribute('aria-selected') === 'true' &&
@@ -1539,7 +1797,7 @@
    * spaces: where a pick shows as a chip or tag. Downshift's multiple-selection recipe draws plain <span>s before its
    * input; Element Plus shows the choice (or a tag per choice) beside an input that stays empty.
    */
-  function boxText(el) {
+  function boxOf(el) {
     let box = el;
     const body = el.ownerDocument && (el.ownerDocument.body || el.ownerDocument.documentElement);
     for (let a = dom().parentOf(el), i = 0; a && i < 5 && a !== body; a = dom().parentOf(a), i++) {
@@ -1549,9 +1807,24 @@
       if (others.some((c) => !own(c))) break;
       box = a;
     }
+    return box;
+  }
+  function boxText(el) {
     const lb = listboxFor(el);
     const menu = (n) => n === lb || n.matches('[role="listbox"], [role="option"]');
-    return ' ' + JTF.util.normalize(dom().textOf(box, menu)) + ' ';
+    return ' ' + JTF.util.normalize(dom().textOf(boxOf(el), menu)) + ' ';
+  }
+
+  /**
+   * All a dropdown says of what it holds: its box's text and chips, its own value (what was typed to search it, once
+   * cleared, is no news), the name or title of a button that shows a flag, and the hidden inputs it keeps for the form.
+   */
+  function shownState(el, typed) {
+    const kept = boxOf(el).querySelectorAll('input[type="hidden"], input[aria-hidden="true"]');
+    const own = el.localName === 'input' ? el.value || typed : '';
+    const chips = chipsOf(el).map((c) => dom().textOf(c));
+    const named = [el.getAttribute('aria-label'), el.title];
+    return [boxText(el), own, ...named, ...chips, ...Array.from(kept, (i) => i.value)].join('|');
   }
 
   /** Does `text` show in the box (`after`) more often than it did (`before`): a new chip for it? */
@@ -1565,9 +1838,9 @@
    * Did the <select> behind a widget take the row `text`: that option, or, for a row that makes a new one ("Add
    * Machine Learning…" in Tom Select), a new option it names? `before`: what it held before the click.
    */
-  function nativeTook(native, text, before) {
+  function nativeTook(native, el, text, before) {
     const want = JTF.util.normalize(text);
-    return nativePicks(native)
+    return nativePicks(native, el)
       .map((t) => JTF.util.normalize(t))
       .some((t) => t === want || (!!t && !before.includes(t) && want.includes(t)));
   }
@@ -1576,89 +1849,167 @@
   const takesSeveral = new WeakSet();
 
   /**
-   * Where a mouse pressing `el` lands: what is on top at its middle, when that is inside it. A click only travels up
-   * from there: Workday's search results (role="option", menuItem) only hear the mouse go over them, and take the
-   * click in the promptLeafNode inside, which a click on the row itself never reaches.
+   * The row that says what `option` said when the list was read (`was`): itself, or the one drawn in its place. A list
+   * is drawn anew as the mouse goes over it, as it scrolls, or a moment after it shows (Workday's), and a click on the
+   * row read before reaches nothing.
    */
-  function underPointer(el) {
-    const r = el.getBoundingClientRect();
-    const root = el.getRootNode();
-    const hit =
-      typeof root.elementFromPoint === 'function'
-        ? root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-        : null;
-    return hit && el.contains(hit) ? hit : el;
+  function rowFor(el, option, was) {
+    const same = (o) => {
+      const now = describeOptions([o])[0];
+      return now.text === was.text && now.value === was.value;
+    };
+    if (enabledRow(option) && same(option)) return option;
+    const rows = currentOptions(el).filter(same);
+    return rows.length === 1 ? rows[0] : null;
   }
 
+  /**
+   * The radio or tick box a row has of its own, when it has just one: "the button to the left" of a school in Workday's
+   * search results. It is what a person presses, and on some lists the only thing in the row that takes a click.
+   */
+  function rowControl(row) {
+    const own = Array.from(
+      row.querySelectorAll('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]'),
+    ).filter((c) => !c.disabled && c.getAttribute('aria-disabled') !== 'true');
+    return own.length === 1 ? own[0] : null;
+  }
+
+  /**
+   * The innermost element holding all a row says. A click only travels up: Workday's search results (role="option",
+   * menuItem) only hear the mouse go over them, and take the click in the promptLeafNode inside, which a click on the row
+   * itself never reaches. Not whatever lies on top at the row's middle, which can be a cookie bar or nothing at all.
+   */
+  function rowHeart(row) {
+    const text = dom().textOf(row);
+    for (let at = row; ;) {
+      const next = text && Array.from(at.children).find((c) => dom().textOf(c) === text);
+      if (!next) return at;
+      at = next;
+    }
+  }
+
+  /** A row that opens rows of its own: a Workday category ("United Kingdom ›" over its schools), a submenu. */
+  const isBranch = (row) =>
+    row.matches('[aria-haspopup]:not([aria-haspopup="false"]), [aria-expanded="false"]') ||
+    !!row.querySelector('[data-uxi-multiselectlistitem-hassubitems="true"]');
+
+  /** Would a dropdown that took a pick say so: a prompt (its chip), a button with text on it, a box typed into? */
+  const saysPick = (el, typed, want) =>
+    isPrompt(el) ||
+    (el.localName === 'input'
+      ? !!typed && !want.includes(JTF.util.normalize(typed))
+      : !!JTF.util.normalize(dom().textOf(el)) && !want.includes(JTF.util.normalize(dom().textOf(el))));
+
+  /**
+   * Choose `option` in `el`'s open list, and say it is chosen only once the widget has taken it. The row's own radio or
+   * tick box is pressed when it has one, else the innermost element with its text; the next way only when that registered
+   * nothing; then the keyboard, for widgets that take nothing else. The row is found again by its text before each if
+   * the list was drawn anew, and one chosen already is left as it is. Returns the option's text, { text, kept } for one
+   * that joined others with nothing to know it by, { drilled } for a category that opened its own rows, or null.
+   */
   async function choose(el, option) {
     if (!option || !enabledRow(option)) return null;
+    const was = describeOptions([option])[0];
     const text = dom().textOf(option);
-    const snapshot = describeOptions([option])[0];
     const want = JTF.util.normalize(text);
+    const held = (c) => want && JTF.util.normalize(dom().textOf(c)) === want;
+    if (isTicked(option, el) || chipsOf(el).some(held)) return text;
     const typed = el.localName === 'input' ? el.value : '';
+    const native = dom().standsFor(el);
+    const seen = {
+      typed,
+      rows: optionsKey(currentOptions(el)),
+      box: boxText(el),
+      state: shownState(el, typed),
+      open: el.getAttribute('aria-expanded') === 'true',
+      native,
+      picks: native ? nativePicks(native, el).map((t) => JTF.util.normalize(t)) : [],
+    };
     if (option.scrollIntoView) option.scrollIntoView({ block: 'nearest' });
-    const spot = underPointer(option);
     for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) {
       const Ctor = type.startsWith('pointer') ? PointerEvent : MouseEvent;
       const isEnter = type.endsWith('enter');
       // pointerenter/mouseenter never bubble per DOM spec (bubbling enter causes React/Floating-UI error #185 loops).
-      (isEnter ? option : spot).dispatchEvent(new Ctor(type, { bubbles: !isEnter, composed: !isEnter }));
+      const at = isEnter ? option : rowHeart(option);
+      at.dispatchEvent(new Ctor(type, { bubbles: !isEnter, composed: !isEnter }));
     }
-    const before = currentOptions(el);
-    const box = boxText(el);
-    const native = dom().standsFor(el);
-    const held = native ? nativePicks(native).map((t) => JTF.util.normalize(t)) : [];
-    // Virtualised menus can recycle the node as scrolling or hovering it changes the window.
-    const now = describeOptions([option])[0];
-    if (!enabledRow(option) || now.text !== snapshot.text || now.value !== snapshot.value) return null;
-    pointerClick(spot);
-    // Registered once the value shows, or the menu closes behind the click (zero-delay microtask check first, then
-    // escalating backoff 15ms -> 30ms -> 50ms). A category opening sub-options (Workday's "Social Media") says drilled.
-    for (const delay of FAST_WAIT) {
-      if (delay === 0) await sleep(0);
-      else await sleep(delay);
+    let row = null;
+    let pressed = null;
+    for (const way of [rowControl, rowHeart]) {
+      // Between two drawings of a list there may be no row at all.
+      for (let i = 0; i < 6 && !(row = rowFor(el, option, was)); i++) await sleep(30);
+      if (!row) return null;
+      const spot = way(row);
+      if (!spot || spot === pressed || !pointerClick(spot)) continue;
+      pressed = spot;
+      const took = await registered(el, { option: row, was, text, want, spot, ...seen });
+      if (took || !listboxFor(el)) return took;
+    }
+    // Some widgets (including non-<input> comboboxes) only take the keyboard: highlight the option, then press Enter.
+    // Never a prompt, whose Enter searches again.
+    row = isPrompt(el) ? null : rowFor(el, option, was);
+    if (!row || !(await chooseByKeyboard(el, row))) return null;
+    return registered(el, { option: row, was, text, want, spot: null, ...seen });
+  }
+
+  /**
+   * Wait for the widget to say it took a row just pressed: its chip, tick, text or hidden value, or the <select> it
+   * stands in for; a list that closed is no proof on its own. `seen` is what choose() knew before the press.
+   */
+  async function registered(el, seen) {
+    const { option, was, text, want, spot, typed, native } = seen;
+    const start = Date.now();
+    let ticked = false;
+    for (let i = 0; ; i++) {
+      await sleep(FAST_WAIT[i] ?? 50);
+      const list = listboxFor(el);
+      // Closed by its own word, though its menu is still sliding out of sight (Ant Design's takes 300 ms and more).
+      const shut = !list || (seen.open && el.getAttribute('aria-expanded') === 'false');
+      const row = rowFor(el, option, was);
       // The <select> a widget stands in for has the option: registered, whatever the widget shows (chosen's menu
       // stays in place, clipped, once closed).
-      if (native && nativeTook(native, text, held)) return text;
-      // A row that ticks its own box while the menu stays open for the next pick: a list that takes several, though
-      // its chip shows at once (Workday's Skills; its single-choice prompts have radios and close).
-      if (listboxFor(el) && option.querySelector('input[type="checkbox"]') && isTicked(option, el)) {
-        takesSeveral.add(el);
-        return text;
+      if (native && nativeTook(native, el, text, seen.picks)) return text;
+      const news = shownState(el, typed) !== seen.state;
+      if (list && row && isTicked(row, el)) {
+        // A row that ticks its own box while the menu stays open for the next pick: a list that takes several, though
+        // its chip shows at once (Workday's Skills; its single-choice prompts have radios and close). The box just
+        // pressed ticks itself, so something else has to show it too, or nothing else ever will.
+        const box = !!row.querySelector('input[type="checkbox"]');
+        ticked = true;
+        if (news || spot !== rowControl(row)) {
+          if (box) takesSeveral.add(el);
+          return text;
+        }
       }
       // A menu that stays open ticks the item itself (Teamtailor shows "a, b, c, +2" once there are more than three).
-      if (selectionShows(el, text, typed) || !listboxFor(el) || isTicked(option, el)) return text;
+      if (selectionShows(el, text, typed)) return text;
+      if (shut && (news || (!list && !saysPick(el, typed, want)))) return text;
       // A chip beside the box while the menu stays open for the next pick, the row gone from it: a multi-select
       // (`kept`), though its list never said so.
-      if (chipAdded(box, boxText(el), text)) {
+      if (chipAdded(seen.box, boxText(el), text)) {
         keptPicks.set(el, [...(keptPicks.get(el) || []), text]);
         return { text, kept: true };
       }
       // Or the box shows the pick (a tag) while the menu stays open: Element Plus's multiple el-select, whose menu
       // doesn't say aria-multiselectable. A single choice's menu is closing by now; one still open takes several.
-      if (want && !box.includes(want) && boxText(el).includes(want)) {
+      if (want && !seen.box.includes(want) && boxText(el).includes(want)) {
         for (const w of FAST_WAIT) {
           if (!listboxFor(el)) break;
-          if (w === 0) await Promise.resolve();
-          else await sleep(w);
+          await sleep(w);
         }
         if (listboxFor(el)) takesSeveral.add(el);
         return text;
       }
+      // A category opening sub-options (Workday's "Social Media"): its own rows in the list's place, or below it.
       const now = currentOptions(el);
-      if (!option.isConnected && now.length && optionsKey(now) !== optionsKey(before)) return { drilled: true };
+      if (now.length && optionsKey(now) !== seen.rows && (row ? isBranch(row) : !option.isConnected))
+        return { drilled: true };
+      const wait = isPrompt(el) ? PROMPT_PICK_WAIT : list ? PICK_WAIT : CLOSED_PICK_WAIT;
+      if (Date.now() - start >= wait) break;
     }
-    // Some widgets (including non-<input> comboboxes) only take the keyboard: highlight the option, then press Enter.
-    if (option.isConnected && !submits(el)) {
-      await chooseByKeyboard(el, option);
-      for (const delay of [0, 15, 30, 50, 50]) {
-        if (delay === 0) await Promise.resolve();
-        else await sleep(delay);
-        if ((native && nativeTook(native, text, held)) || selectionShows(el, text, typed) || !listboxFor(el))
-          return text;
-      }
-    }
-    return null;
+    if (!ticked) return null;
+    if (isTicked(rowFor(el, option, was) || option, el)) takesSeveral.add(el);
+    return text;
   }
 
   /**
@@ -1717,30 +2068,41 @@
     return !isMenuOpen(el);
   }
 
+  /** Something a click does something to: a control, or a heading that folds its section ("Education ▾"). */
+  const PRESSABLE =
+    'a, button, input, select, textarea, label, summary, [onclick], [tabindex]:not([tabindex="-1"]), [aria-expanded], [aria-controls], [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="link"], [role="combobox"]';
+
   /**
-   * Pick a safe non-interactive element to receive an outside click that closes stubborn menus (Workable, Rippling,
-   * valueList, Workday Skills) without clicking any button/link/submit or dismissing a surrounding modal.
+   * The headings and paragraphs of the page (`scope`) an outside click could land on without pressing anything: none that
+   * is a control, is in one, or looks like one to the mouse (cursor: pointer).
    */
-  function neutralClickTarget(el, inModal) {
-    const doc = el.ownerDocument;
+  function quietSpots(el, scope) {
     const lb = listboxFor(el);
-    const scope = inModal || el.form || doc.body;
-    if (!scope) return null;
-    const safe = (n) =>
-      n &&
-      n !== el &&
-      !dom().containsAcross(n, el) &&
-      !dom().containsAcross(el, n) &&
-      (!lb || (!dom().containsAcross(lb, n) && !dom().containsAcross(n, lb))) &&
-      !submits(n) &&
-      !dom().closestAcross(
-        n,
-        'a, button, input, select, textarea, label, [role="button"], [role="option"], [role="menuitem"], [role="link"], [role="combobox"]',
-      );
-    for (const n of scope.querySelectorAll('h1, h2, h3, h4, h5, p, legend')) {
-      if (dom().isVisible(n) && safe(n)) return n;
+    const apart = (a, b) => !dom().containsAcross(a, b) && !dom().containsAcross(b, a);
+    return Array.from(scope.querySelectorAll('h1, h2, h3, h4, h5, p, legend')).filter(
+      (n) =>
+        apart(n, el) &&
+        (!lb || apart(n, lb)) &&
+        dom().isVisible(n) &&
+        !dom().closestAcross(n, PRESSABLE) &&
+        n.ownerDocument.defaultView.getComputedStyle(n).cursor !== 'pointer',
+    );
+  }
+
+  /**
+   * Click outside a menu that nothing else closes (Workable, Rippling, value lists, Workday's Skills), on nothing in
+   * particular: the page's body, which is all the widgets listen for, and its first quiet spot if that isn't enough. A
+   * form in a modal is clicked inside it, as its backdrop would close it all.
+   */
+  async function clickAway(el, inModal) {
+    const doc = el.ownerDocument;
+    if (!inModal) {
+      pointerClick(doc.body);
+      if (await waitClosed(el)) return;
     }
-    return inModal || doc.body;
+    const spot = quietSpots(el, inModal || el.form || doc.body)[0] || inModal;
+    if (spot) pointerClick(spot);
+    await waitClosed(el);
   }
 
   async function closeMenuOnce(el) {
@@ -1761,9 +2123,7 @@
           el.blur();
           focusOut(el);
         }
-        const target = neutralClickTarget(el, inModal);
-        if (target) pointerClick(target);
-        await waitClosed(el);
+        await clickAway(el, inModal);
       }
       return;
     }
@@ -1780,15 +2140,13 @@
     }
 
     // Still open (Workable's <input role="combobox">, Rippling's menuList, value lists, Workday Skills):
-    // blur typed inputs and click a safe neutral target outside the menu so outside-click listeners close it cleanly.
+    // blur typed inputs and click outside the menu, so the listeners for that close it.
     if (isMenuOpen(el)) {
       if (typed) {
         el.blur();
         focusOut(el);
       }
-      const target = neutralClickTarget(el, null);
-      if (target) pointerClick(target);
-      await waitClosed(el);
+      await clickAway(el, null);
     }
     await menuGone(el);
   }
@@ -1878,22 +2236,54 @@
   }
 
   /**
-   * Pick one option for `v` in an open (or openable) dropdown, skipping options already chosen.
-   * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open.
+   * Take back what a prompt picked that isn't yours, chip by chip with its own ×: a search for "Glasgow" whose only match
+   * is Glasgow Caledonian picks it unasked. Other chips stay.
    */
-  async function pickOne(el, v, searchable, already, asyncSuggest) {
+  async function dropChips(el, chips) {
+    for (const chip of chips) {
+      const text = dom().textOf(chip);
+      const off = chip.querySelector(
+        '[data-automation-id="DELETE_charm"], [aria-label^="Remove" i], [title^="Remove" i]',
+      );
+      if (off) pointerClick(off);
+      for (let i = 0; i < 20 && chipsOf(el).some((c) => dom().textOf(c) === text); i++) await sleep(25);
+    }
+  }
+
+  /**
+   * The category to open for `v` in a list of nothing but categories (isBranch): the country your school is in, or the
+   * only one there is. Its index in `opts`, or -1.
+   */
+  function branchFor(opts, v) {
+    if (!opts.length || !opts.every(isBranch)) return -1;
+    const row = opts.length > 1 && v.place ? JTF.fields.placeCountry(v.place) : null;
+    if (!row) return opts.length > 1 ? -1 : 0;
+    return M().matchOption(describeOptions(opts), JTF.fields.countryVal(row[2]));
+  }
+
+  /**
+   * Pick one option for `v` in an open (or openable) dropdown, skipping options already chosen.
+   * Returns { chosen: text | null, opts, multi } — `multi` is read while the menu is open. `adds`: one of several to
+   * add, which a list of tags may take though it doesn't offer it.
+   */
+  async function pickOne(el, v, searchable, already, asyncSuggest, adds) {
     const isDecline = v && (v.canonical === 'decline' || (M().canonicalOf && M().canonicalOf(v.text) === 'decline'));
-    // A Workday prompt or async Places/Mapbox location autocomplete lists nothing before typing: go straight to typing.
-    const straight = searchable && (searchesOnEnter(el) || (asyncSuggest && !el.value)) && !v.many && !isDecline;
+    // A Workday prompt lists nothing before typing: go straight to it. So does a Places autocomplete, but it is opened
+    // first: "Where are you currently based?" may be a closed list of countries, to be read and not searched by city.
+    const straight = searchable && searchesOnEnter(el) && !v.many && !isDecline;
     if (straight) el.focus({ preventScroll: true });
-    let opts = straight ? [] : await openMenu(el, searchable, isDecline);
+    let opts = straight ? [] : await openMenu(el, searchable, isDecline, asyncSuggest);
     // The menu offered options when it opened, though a search may find none later.
     const offered = opts.length > 0;
-    // What it listed then, whole: a list that isn't typed into, with every row in the page (see `listed` below).
-    const whole = !searchable && !virtualScroller(listboxFor(el), opts, el) ? offeredTexts(describeOptions(opts)) : [];
+    // What it listed then, before anything was typed, with every row in the page (see `listed` below).
+    const whole = !virtualScroller(listboxFor(el), opts, el) ? offeredTexts(describeOptions(opts)) : [];
     const multi = isMulti(el);
     // A dropdown button whose menu has a search box of its own (select2, Choices): typing goes there.
     const box = searchable ? el : menuSearchBox(el);
+    // Is that all it has? A list that opens on a page of a longer one isn't: Greenhouse's 2,466 schools and Tudor's 360
+    // subjects show the first hundred, iCIMS's countries the first 25 under "— Make a Selection —".
+    const pageful = [opts.length, whole.length].some((n) => PAGEFULS.has(n));
+    let complete = whole.length > 0 && !(box && pageful);
     const pick = (value = v) => {
       const listed = describeOptions(opts);
       // A multi-select takes every slot or statement that fits, one per call, judged with the ones it took already
@@ -1910,55 +2300,107 @@
     };
     // A virtual list (only the rows in view are in the page) with a search box is searched rather than read through
     // (Revolut's universities), and the option it offers for anything it lacks ("Other – not listed") waits until no
-    // search found yours.
+    // search found yours. So does a prompt's.
+    const prompt = isPrompt(el);
     const virtual = !searchable && !v.many ? virtualScroller(listboxFor(el), opts, el) : null;
-    const yours = virtual && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
+    const yours = (virtual || prompt) && box && v.fallback ? Object.assign({}, v, { fallback: null }) : v;
+    // What stands in for yours where the list hasn't got it: the value's own fallback, or a school's "Other", as in a
+    // <select> (fields-education leaves that one out of a search box, whose matches may still be on their way): each
+    // name for it is searched for, as Pinterest's list has only "School Not Listed". Not in a prompt, whose page says when
+    // "Others" is the one to pick.
+    const instead =
+      yours !== v
+        ? v
+        : v.kind === 'school' && !v.fallback && !prompt
+          ? Object.assign({}, v, { fallback: ['Other', 'Not listed'], genericOther: true })
+          : null;
     let idx = pick(yours);
     if (idx < 0 && virtual && !box) ({ opts, idx } = await findInVirtualList(el, virtual, v, already));
-    // Statements and slots are judged against the whole list as it opened: typing would only hide some.
-    if (idx < 0 && box && !v.many) {
+    // On the first page of a longer list, one only like yours is kept until yours was searched for: "Applied Economics"
+    // is in Tudor's first hundred, "Economics" isn't.
+    const same = (text) => (v.candidates || []).some((c) => JTF.util.normalize(c) === JTF.util.normalize(text));
+    let spare = '';
+    if (idx >= 0 && box && whole.length && !complete && /^(school|subject)$/.test(v.kind)) {
+      spare = dom().textOf(opts[idx]);
+      if (same(spare)) spare = '';
+      else idx = -1;
+    }
+    let picksItself = false;
+    /**
+     * Type `query` and wait for its results, leaving them in `opts` and yours in `idx`. Returns the choice a prompt made
+     * itself: Workday picks a search's only match ("United Kingdom" among its phone codes: the chip is there 0.4 s later
+     * and no list is ever shown), so a chip that wasn't there before the search, and is your answer. One that isn't is
+     * taken off again.
+     */
+    const search = async (query, value, minWait) => {
+      const enters = searchesOnEnter(el);
+      // Not yet this search's answer: the results an earlier one left open (Workday's Skills keeps its list open
+      // after each pick, until the next search replaces it).
+      const before = optionsKey(opts.length ? opts : currentOptions(el));
+      const shown = enters ? listboxFor(el) : undefined;
+      const held = chipsOf(el).map((c) => dom().textOf(c));
+      const added = () => (enters ? chipsOf(el).filter((c) => !held.includes(dom().textOf(c))) : []);
+      const isYours = (c) => M().matchOption([{ text: dom().textOf(c), value: '' }], value) === 0;
+      const ask = async () => {
+        if (dom().deepActiveElement(box.ownerDocument) !== box) box.focus({ preventScroll: true });
+        typeQuery(box, query);
+        if (enters) key(el, 'Enter');
+        opts = await waitForOptions(el, SEARCH_WAIT, before, shown, enters ? () => added().length > 0 : null, minWait);
+        idx = pick(value);
+        const chips = added();
+        picksItself = chips.length > 0;
+        const mine = chips.find(isYours);
+        const text = mine ? dom().textOf(mine) : null;
+        await dropChips(el, mine ? [] : chips);
+        return text;
+      };
+      let took = await ask();
+      // If another widget's delayed timer stole focus and cleared our query mid-search, reclaim focus and retry once.
+      const lost = !box.value && dom().deepActiveElement(box.ownerDocument) !== box;
+      if (!took && !picksItself && idx < 0 && !listboxFor(el) && lost) took = await ask();
+      // Results that only have the rows in view in the page: yours may be further down, or a better one than the first.
+      const long = !took && (prompt || v.kind === 'school') ? virtualScroller(listboxFor(el), opts, el) : null;
+      if (long && !(idx >= 0 && JTF.util.normalize(dom().textOf(opts[idx])) === JTF.util.normalize(v.text)))
+        ({ opts, idx } = await findInVirtualList(el, long, value, already));
+      // Results under categories of their own: the one your school's country is in, or the only one there is.
+      if (!took && idx < 0) idx = branchFor(opts, value);
+      return took;
+    };
+    const itsOwn = (took) => ({ chosen: took, opts: [], multi, offered: true, listed: [] });
+    // The list as it opened, once what was typed is taken out again.
+    const unfilter = async () => {
+      if (!box || !box.value) return;
+      const before = optionsKey(opts);
+      clearQuery(box);
+      opts = await waitForOptions(el, 900, before);
+    };
+    // Has the list had its say on yours: what it has, or that it has nothing? Not while it is still loading.
+    let answered = complete;
+    let heard = offered; // …and has it shown anything at all, opened or searched?
+    // Statements and slots are judged against the whole list as it opened: typing would only hide some. So it would of
+    // any list that shows all it has (Maven's countries, searched for "London", "London, Greater London"…); one of
+    // schools or of things to add, or with a search box of its own (Sesame's dialling codes, "Afghanistan +93" and
+    // "Albania +355" first), may show only a few to start with, so it gets one search.
+    const readWhole = complete && box === el && !adds && v.kind !== 'school';
+    if (idx < 0 && box && !v.many && !readWhole) {
       const { full, narrow } = searchQueries(v);
-      const queryMinWait = asyncSuggest ? 900 : 0;
       let sawAny = false;
-      for (const query of narrow ? [...full, narrow] : full) {
+      let unheard = 0;
+      for (const query of complete ? full.slice(0, 1) : narrow ? [...full, narrow] : full) {
         // A single word is a last resort: when the full spelling already listed options, they were all
         // judged above, and a vaguer query would only invite the wrong pick.
         if (query === narrow && sawAny) break;
-        // Not yet this search's answer: the results an earlier one left open (Workday's Skills keeps its list open
-        // after each pick, until the next search replaces it).
-        const before = optionsKey(opts.length ? opts : currentOptions(el));
-        const shown = searchesOnEnter(el) ? listboxFor(el) : undefined;
-        // Workday picks a search's only match itself ("United Kingdom" among its phone codes: the chip is there
-        // 0.4 s later and no list is ever shown): a chip that wasn't there before the search, and is your answer.
-        const held = chipsOf(el).map((c) => dom().textOf(c));
-        const itself = () =>
-          chipsOf(el)
-            .map((c) => dom().textOf(c))
-            .find((t) => t && !held.includes(t) && M().matchOption([{ text: t, value: '' }], yours) === 0);
-        if (dom().deepActiveElement(box.ownerDocument) !== box) box.focus({ preventScroll: true });
-        typeQuery(box, query);
-        if (searchesOnEnter(el)) key(el, 'Enter');
-        opts = await waitForOptions(el, SEARCH_WAIT, before, shown, searchesOnEnter(el) ? itself : null, queryMinWait);
-        // If another widget's delayed timer stole focus and cleared our query mid-search, reclaim focus and retry once.
-        if (pick(yours) < 0 && !box.value && dom().deepActiveElement(box.ownerDocument) !== box) {
-          box.focus({ preventScroll: true });
-          typeQuery(box, query);
-          if (searchesOnEnter(el)) key(el, 'Enter');
-          opts = await waitForOptions(
-            el,
-            SEARCH_WAIT,
-            before,
-            shown,
-            searchesOnEnter(el) ? itself : null,
-            queryMinWait,
-          );
-        }
-        const took = searchesOnEnter(el) ? itself() : null;
-        if (took) return { chosen: took, opts: [], multi, offered: true, listed: [] };
-        if (opts.length) sawAny = true;
-        idx = pick(yours);
+        // (A list of schools is nearly always a server's: asked 0.3 to 0.5 s after the last key, then on its way.)
+        const took = await search(query, yours, asyncSuggest ? 900 : v.kind === 'school' ? 700 : 0);
+        if (took) return itsOwn(took);
+        if (opts.length) sawAny = heard = true;
         if (idx >= 0) break;
-        if (!opts.length && !listboxFor(el) && !asyncSuggest) break; // no suggestions at all: not a dropdown
+        answered = !isLoading(el) && (opts.length > 0 || saysNone(el));
+        // Typing only hid some of what it showed: that was all it has, and none of it is yours.
+        complete = complete || (opts.length > 0 && offeredTexts(describeOptions(opts)).every((t) => whole.includes(t)));
+        if (complete) break;
+        // No suggestions at all: not a dropdown (one that asks a server for them gets a second search to show some).
+        if (!opts.length && !listboxFor(el) && !picksItself && (!asyncSuggest || ++unheard > 1)) break;
       }
       // Searchable EEO comboboxes (Rippling, Pinpoint): typing "Decline to answer" filters out "Prefer not to say" /
       // "I do not wish to disclose". Clear the filter and match against unfiltered options (or decline stems).
@@ -1980,16 +2422,26 @@
         }
       }
     }
-    // Yours isn't in it: the option for that, searched for by its name ("Other").
-    for (const query of idx < 0 && yours !== v && box.isConnected ? v.fallback.slice(0, 2) : []) {
-      const before = optionsKey(opts.length ? opts : currentOptions(el));
-      typeQuery(box, query);
-      opts = await waitForOptions(el, SEARCH_WAIT, before);
-      idx = pick();
-      if (idx >= 0) break;
+    if (idx < 0 && spare) {
+      await unfilter();
+      idx = opts.findIndex((o) => dom().textOf(o) === spare);
     }
+    // Yours isn't in it: the option for that, among all it has, or searched for by its name ("Other").
+    if (idx < 0 && instead && complete) {
+      await unfilter();
+      idx = pick(instead);
+    } else if (idx < 0 && instead && box && (answered || yours !== v))
+      for (const query of instead.fallback.slice(0, prompt ? 1 : 2)) {
+        if (!box.isConnected) break;
+        const took = await search(query, instead);
+        if (took) return itsOwn(took);
+        if (opts.length) heard = true;
+        if (idx >= 0) break;
+      }
     // `listed`: the options read when none was yours, for whoever answers the question next (see fillCombo).
-    if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole };
+    // (A Workday prompt always answers, with "No Items." when it has none: never silent.)
+    const silent = !!box && !heard && !prompt;
+    if (idx < 0) return { chosen: null, opts, multi, offered, listed: whole, silent };
     let chosen = await choose(el, opts[idx]);
     // A two-level list (Workday's "Social Media" > "LinkedIn"): the category opened its own options; pick from those.
     for (let depth = 0; chosen && chosen.drilled && depth < 2; depth++) {
@@ -2043,6 +2495,7 @@
    * Pick `v` in a custom dropdown. { status: 'filled', value } or { status: 'nomatch', options }: the options the
    * list offered when none of them was yours (a button's menu, read whole as it opened; none for a box that searches
    * as you type), so the question can be looked at again with them and never needs opening a second time to ask.
+   * `silent`: it showed nothing at all, whatever was typed: its server may only have been slow or down for a moment.
    */
   async function fillCombo(field, v) {
     const el = field.el;
@@ -2065,17 +2518,19 @@
     const chosen = [];
     let sawOptions = false;
     let listed = [];
+    let silent = false;
     let multi = isMulti(el);
     const queue = multi && items ? items.slice() : [v];
 
     const asyncSuggest = searchable && !v.many && isAsyncSuggestCombo(field, v);
     while (queue.length) {
       const value = queue.shift();
-      const r = await pickOne(el, value, searchable, chosen, asyncSuggest);
+      const r = await pickOne(el, value, searchable, chosen, asyncSuggest, !!items);
       if (r.listed && r.listed.length) listed = r.listed;
+      silent = !!r.silent;
       if (r.opts.length || r.offered || listboxFor(el)) sawOptions = true;
       if (r.chosen) chosen.push(r.chosen);
-      else if (isInput && !buttonInput(el)) {
+      else if (isInput && !buttonInput(el) && (sawOptions || !searchable || v.many || searchesOnEnter(el))) {
         clearQuery(el);
         // Emptied, a filtering menu lists every option again on its next render, the first one highlighted (Downshift
         // picks that one when the box loses focus): let it render, so it is closed below rather than blurred.
@@ -2087,6 +2542,8 @@
         queue.push(...items.filter((it) => !chosen.some((c) => M().matchOption([{ text: c }], it) === 0)));
       }
       if (!multi && r.multi && v.many) multi = true;
+      // As many as the page asks for: Tudor's "Choose one of our office locations." under a list that takes several.
+      if (v.maxChoices && chosen.length >= v.maxChoices) break;
       // Every slot or statement that fits: ask again until none is left.
       if (multi && v.many && r.chosen && chosen.length < 40) queue.push(v);
       if (!multi) break;
@@ -2103,14 +2560,14 @@
       el.blur();
       await sleep(60);
       if (el.value === full) return { status: 'filled', value: full, typed: true };
-      return { status: 'nomatch' };
+      return { status: 'nomatch', silent };
     }
 
     await closeMenu(el);
     if (isInput) el.blur();
     return chosen.length
       ? { status: 'filled', value: chosen.join(', ') }
-      : { status: 'nomatch', options: listed, multi };
+      : { status: 'nomatch', options: listed, multi, silent };
   }
 
   /**
@@ -2153,7 +2610,7 @@
         return enabledRow(row) && item.text === want.text && (want.value == null || item.value === want.value);
       };
       const matches = currentOptions(el).filter(same);
-      let target = matches.length === 1 ? matches[0] : null;
+      let target = matches.length === 1 ? matches[0] : matches.find((row) => row === want.el) || null;
       if (!matches.length && box) {
         const r = await findInVirtualList(el, box, { text: want.text, candidates: [] }, []);
         target = r.idx >= 0 && same(r.opts[r.idx]) ? r.opts[r.idx] : null;
@@ -2183,6 +2640,11 @@
     }
   }
 
+  // A list that takes several, by its box's class: react-select's "react-select__value-container--is-multi", Ant Design's
+  // mode="multiple" ("ant-select-multiple"), with no aria-multiselectable.
+  const SEVERAL = '[class*="is-multi" i], [class*="isMulti" i], [class*="--multi" i], [class*="select-multiple" i]';
+  const saysSeveral = (el) => !!dom().closestAcross(el, SEVERAL);
+
   function isMulti(el) {
     if (takesSeveral.has(el)) return true;
     const vl = dom().valueList(el);
@@ -2195,17 +2657,13 @@
     // A menu of ticks ("How did you hear about us?" on Teamtailor) takes several.
     if (lb && lb.querySelector('[role="menuitemcheckbox"]')) return true;
     if (el.getAttribute('aria-multiselectable') === 'true') return true;
-    // Ant Design's mode="multiple" says so only in its class ("ant-select-multiple"): no aria-multiselectable.
-    return !!dom().closestAcross(
-      el,
-      '[class*="is-multi" i], [class*="isMulti" i], [class*="--multi" i], [class*="select-multiple" i]',
-    );
+    return saysSeveral(el);
   }
 
   /* ------------------------------------------------------------ popups */
 
   const POPUP =
-    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .vc-date-picker-content, .flatpickr-calendar.open, .ant-picker-dropdown, .ui-datepicker, .air-datepicker, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
+    '[role="listbox"], [role="dialog"], [role="grid"], .react-datepicker-popper, .vc-date-picker-content, .flatpickr-calendar.open, .ant-picker-dropdown, .ui-datepicker, .air-datepicker, .datepicker-dropdown, [class*="datepicker" i][class*="popper" i], [class*="DayPicker" i]';
 
   /**
    * The popups on the page: `shown` (visible), and `present` (laid out, however transparent). A picker fading in
@@ -2243,8 +2701,11 @@
       ];
       return opened.filter((p) => !dom().containsAcross(p, el));
     };
-    // Widgets open on focus synchronously: nothing new now means nothing to close (and no time lost per box).
+    // Widgets open on focus synchronously: nothing new now means nothing to close (and no time lost per box). Tally's
+    // calendar is drawn a moment after, and stood open over the next question.
+    if (!fresh().length && isCalendarBox(el)) await sleep(60);
     if (!fresh().length) return;
+    if (fresh().some((p) => p.matches(CALENDAR) || p.querySelector(CALENDAR))) calendars.add(el);
     // Escape or a click outside would also close a modal the form itself sits in, or cancel an Ant Design RangePicker
     // after only its first box is typed: leave those alone.
     const modal = '[role="dialog"], [aria-modal="true"]';
@@ -2272,10 +2733,12 @@
   const CALENDAR_INPUT_CLASS = /\b(flatpickr-input|hasDatepicker|datepicker|date-picker|air-datepicker)\b/i;
   const CALENDAR =
     '.react-datepicker, .flatpickr-calendar.open, .ant-picker-dropdown, .MuiDateCalendar-root, .air-datepicker, .datepicker-dropdown, .ui-datepicker';
+  const calendars = new WeakSet(); // plain boxes seen to open one (bootstrap-datepicker marks nothing on its box)
   const isCalendarBox = (el) =>
     !!el &&
     el.localName === 'input' &&
-    (!!dom().vCalendar(el) ||
+    (calendars.has(el) ||
+      !!dom().vCalendar(el) ||
       !!dom().closestAcross(el, CALENDAR_INPUT) ||
       CALENDAR_INPUT_CLASS.test(String(el.className || '')) ||
       el.hasAttribute('data-datepicker') ||
@@ -2453,7 +2916,7 @@
           now.querySelectorAll(
             '.MuiPickersDay-root, button[role="gridcell"], [role="gridcell"] button, td.day:not(.old):not(.new), .air-datepicker-cell.-day-:not(.-other-month-)',
           ),
-        ).find((c) => +c.textContent.trim() === want.day);
+        ).find((c) => !c.matches('.MuiPickersDay-dayOutsideMonth') && +c.textContent.trim() === want.day);
     }
     if (cell && !cellOff(cell)) {
       pointerClick(cell);
@@ -2475,12 +2938,20 @@
     return new File([bytes], doc.name, { type: doc.type || 'application/octet-stream', lastModified: Date.now() });
   }
 
+  // upload -> how often the same documents were put into it: a page that couldn't take them twice is left alone.
+  const sent = new WeakMap();
+  /** How often this upload was given the documents it was given last. */
+  const timesSent = (el) => (sent.get(el) || { times: 0 }).times;
+
   /**
    * Put one document or several (in that order) into a file box. `keep`: after the files it already holds, but for
    * those named in `keep.except` and those of the same name as a new one, which give way to the new ones.
    */
   function setFile(el, docs, keep) {
     const files = [].concat(docs).map(dataUrlToFile);
+    const names = files.map((f) => f.name).join('\n');
+    const before = sent.get(el);
+    sent.set(el, { names, times: before && before.names === names ? before.times + 1 : 1 });
     const gone = new Set([...files.map((f) => f.name), ...((keep && keep.except) || [])]);
     const dt = new DataTransfer();
     if (keep) for (const f of Array.from(el.files || [])) if (!gone.has(f.name)) dt.items.add(f);
@@ -2488,6 +2959,29 @@
     el.files = dt.files;
     fire(el, 'input');
     fire(el, 'change');
+  }
+
+  /**
+   * Show an upload kept folded away until you say how you'll give your CV, once the file is in it: JazzHR's "Attach
+   * resume or Paste resume" stood there as before, with nothing to say your CV was attached. Only where pasting it is
+   * the other way: an "Upload resume" alone beside a hidden box opens the file picker, or a menu of its own.
+   */
+  function unfold(el) {
+    let fold = null;
+    for (let a = el.parentElement, i = 0; a && i < 4 && !fold; a = a.parentElement, i++)
+      if (getComputedStyle(a).display === 'none') fold = a;
+    if (!fold || !fold.parentElement || getComputedStyle(el).display === 'none') return;
+    const opens = Array.from(
+      fold.parentElement.querySelectorAll('button, a[href="#"], a:not([href]), [role="button"]'),
+    );
+    const ways = opens.filter((b) => dom().isVisible(b) && !fold.contains(b)).map((b) => ({ b, text: triggerText(b) }));
+    const attach = ways.find(({ text }) => UPLOAD_TRIGGER.test(text) && !CLOUD_OPTION.test(text));
+    if (!attach || !ways.some(({ text }) => /\bpaste\b/.test(text))) return;
+    // (The page's own click on the box that is now showing would open the picker: caught, as attachVia's is.)
+    const shut = (e) => e.target.type === 'file' && e.preventDefault();
+    el.addEventListener('click', shut, true);
+    pointerClick(attach.b);
+    setTimeout(() => el.removeEventListener('click', shut, true), 300);
   }
 
   /* ------------------------------------------------------ upload menus */
@@ -2746,7 +3240,149 @@
     return { status: 'filled', confirmed: shows() || !!(input.files && input.files.length > 0), target: trigger.box };
   }
 
+  /* ------------------------------------------------- a file already taken */
+
+  // An upload's own way to take back a file it lists: Greenhouse's "Remove file", Workday's "Delete ada_cv.pdf", a bare
+  // "×". Those words alone, never a "Delete my application" that happens to stand near.
+  const TAKE_OUT =
+    /^(remove|delete|clear|discard|entfernen|loschen|supprimer|retirer|eliminar|quitar|borrar|rimuovi|elimina|verwijderen)( (this|the|your|my))?( (uploaded|attached|selected))?( (file|files|attachment|resume|cv|curriculum vitae|cover letter|letter|document|upload|item|icon|button))*$/;
+  const FILE_EXT = /\.(pdf|docx?|rtf|odt|txt|pages)\b/i;
+
+  /** Does a text name this file ("ada_cv.pdf · 92 KB"), and not one that only ends alike ("my_ada_cv.pdf")? */
+  function namesFile(text, name) {
+    const [t, n] = [text.toLowerCase(), name.toLowerCase()];
+    const at = t.indexOf(n);
+    return at >= 0 && !/[\w-]/.test(t[at - 1] || '') && !/\w/.test(t[at + n.length] || '');
+  }
+
+  /** The texts under an element that name a file, one for each place on the page. */
+  function fileTexts(root) {
+    const out = [];
+    const walker = root.ownerDocument.createTreeWalker(root, 4);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (FILE_EXT.test(n.data)) out.push(n.data.trim());
+    return out;
+  }
+
+  // What an upload's own label says as well: a CV called "CV.pdf" isn't in a box for being asked for by "Resume/CV".
+  const DOC_WORDS =
+    /^(?:(?:my|the|new|final|cv|resume|curriculum|vitae|vita|lebenslauf|cover|letter|motivation|anschreiben|lettre|transcripts?|documents?|application|portfolio|file|upload|\d{1,2})(?: |$))+$/;
+
+  /**
+   * Does part of a page show this document: by its name without the ending, as some list it, or, where the name is one
+   * any label has in it (or `whole`), as a file ("CV.pdf", "cv_1.pdf")?
+   */
+  function showsFile(root, name, whole = false) {
+    const [, stem, ext] = /^(.*?)(\.[a-z0-9]+)?$/is.exec(String(name || ''));
+    const plain = JTF.util.normalize(stem);
+    if (!plain) return false;
+    if (!whole && !DOC_WORDS.test(plain)) return JTF.util.normalize(root.textContent || '').includes(plain);
+    const words = plain.replace(/ /g, '[^a-z0-9]+');
+    const own = new RegExp(`(?<![\\w-])${words}\\)?(?:[ _(-]*\\d+\\)?)*\\${ext || '.'}(?!\\w)`, 'i');
+    return fileTexts(root).some((t) => own.test(t.normalize('NFKD').replace(/\p{M}/gu, '')));
+  }
+
+  /**
+   * The files an upload on the page lists as taken, of those `names`: [{ name, button, root }], `button` the file's own
+   * Remove. The nearest file to it is its own: with two about ("ada_cv.pdf, transcript.pdf · Clear") it is neither's.
+   */
+  function takenFiles(doc, names) {
+    const out = [];
+    for (const button of dom().queryAllDeep(doc, TRIGGERS)) {
+      if (button.disabled || submits(button) || !dom().isVisible(button)) continue;
+      if (button.localName === 'a' && !/^(#|javascript:|$)/i.test((button.getAttribute('href') || '').trim())) continue;
+      const words = [button.getAttribute('aria-label'), button.getAttribute('title'), dom().textOf(button)].filter(
+        Boolean,
+      );
+      const own = names.find((n) => words.some((w) => namesFile(w, n)));
+      const plain = (w) => JTF.util.normalize(own ? w.toLowerCase().replace(own.toLowerCase(), ' ') : w);
+      if (
+        !button.matches('[data-automation-id="delete-file"]') &&
+        !words.some((w) => /^[x×✕✖]$/i.test(w.trim()) || TAKE_OUT.test(plain(w)))
+      )
+        continue;
+      let name = own;
+      for (let row = button, n = 0; !name && row && n < 6; row = dom().parentOf(row), n++) {
+        if (row.querySelector && row.querySelector('input:not([type="hidden"]):not([type="file"]), select, textarea'))
+          break;
+        const texts = row.ownerDocument && row.nodeType === 1 ? new Set(fileTexts(row)) : new Set();
+        if (!texts.size) continue;
+        if (texts.size === 1) name = names.find((n) => namesFile([...texts][0], n));
+        break;
+      }
+      if (name) out.push({ name, button, root: button.getRootNode() });
+    }
+    return out;
+  }
+
+  /**
+   * Take a file back out of its upload with its own Remove (see takenFiles), and wait for the page to have let it go. A
+   * question first ("Remove this file?") is answered with the same words. False when it is still listed.
+   */
+  async function takeOut({ name, button, root }) {
+    const page = button.ownerDocument;
+    const from = root.nodeType === 9 ? root.body : root;
+    const count = () => fileTexts(from).filter((t) => namesFile(t, name)).length;
+    const [listed, shown] = [count(), new Set(shownDialogs(page))];
+    const asks = () => shownDialogs(page).filter((d) => !shown.has(d));
+    if (!pointerClick(button)) return false;
+    let answered = false;
+    for (let waited = 0; waited < 5000; waited += 100) {
+      await sleep(100);
+      if (count() < listed) return true;
+      const sure =
+        !answered &&
+        asks()
+          .flatMap((d) => Array.from(d.querySelectorAll('button, [role="button"]')))
+          .find((b) => TAKE_OUT.test(triggerText(b)));
+      if (sure) answered = pointerClick(sure);
+    }
+    if (asks().length) await closeDialogs(page, asks());
+    return false;
+  }
+
   /* ------------------------------------------------------------- dates */
+
+  /** Go into a date box, to see whether a calendar comes with it. */
+  function opensCalendar(el, before) {
+    if (isCalendarBox(el)) return;
+    focusIn(el);
+    if (calendarOf(el, before)) calendars.add(el);
+  }
+
+  /** Does a box say this day, however it writes it ("28 Jun 2027", "06/28/27")? */
+  function saysDay(text, d) {
+    const said = JTF.util.normalize(text);
+    const nums = (said.match(/\d+/g) || []).map(Number);
+    const take = (...any) => {
+      const i = nums.findIndex((n) => any.includes(n));
+      return i >= 0 && nums.splice(i, 1).length > 0;
+    };
+    const named = MONTH_NAMES.findIndex((n) => new RegExp(`(^|[^a-z])${n}`).test(said));
+    if (named >= 0 ? named + 1 !== d.month : !take(d.month)) return false;
+    return take(d.year) ? !d.day || take(d.day) : (!d.day || take(d.day)) && take(d.year % 100);
+  }
+
+  /** A calendar that reads its box as keys come up (bootstrap-datepicker) is told of a date put in from script. */
+  const keyUp = (el) =>
+    el.dispatchEvent(new KeyboardEvent('keyup', { key: '7', code: 'Digit7', keyCode: 55, which: 55, bubbles: true }));
+
+  /**
+   * A date just written, once the calendar it opened is closed: `wrote`, or the next way of writing it, for one that reads
+   * the box its own way as it closes (bootstrap-datepicker made "04/22/2027" of DN Capital's "28 June 2027"). '' when none
+   * leaves that day in the box: a wrong date is never left behind.
+   */
+  async function keepDate(el, d, ways, wrote, before) {
+    for (const text of [wrote, ...ways.filter((w) => w !== wrote)]) {
+      if (text !== wrote && (await writeText(el, text)) < 0) continue;
+      keyUp(el);
+      await closePopups(el, before);
+      if (textTook(el, text) || saysDay(textIn(el), d)) return text;
+      if (!calendars.has(el)) return wrote;
+    }
+    typeValue(el, '');
+    await closePopups(el, before);
+    return '';
+  }
 
   /**
    * The day and month order of a date box that shows no format, on a page whose language doesn't settle it ("en",
@@ -2758,7 +3394,9 @@
     const m = /^(\d{1,2})([/.-])(\d{1,2})\2\d{4}$/.exec(text);
     if (el.localName !== 'input' || !m || +m[1] > 12 || +m[3] > 12 || m[1] === m[3]) return text;
     const lang = String(desc.lang || '').toLowerCase();
-    if (/[-_]/.test(lang) || (lang && !/^en\b/.test(lang))) return text;
+    // (The page's region says how a person there writes it; a calendar put on the box has an order of its own.)
+    const settled = /[-_]/.test(lang) || (!!lang && !/^en\b/.test(lang));
+    if (settled && !isCalendarBox(el)) return text;
     const s = desc.signals || {};
     if (/\b(dd|mm)\b/i.test([desc.placeholderRaw, s.label, s.describedby].join(' '))) return text;
     const inOrder = (value, order) => M().formatForText(value, Object.assign({}, desc, { lang: order }));
@@ -2766,6 +3404,26 @@
     const gb = inOrder(v, 'en-GB');
     if (us === gb || (text !== us && text !== gb)) return text;
     const [mine, other] = text === us ? ['en-US', 'en-GB'] : ['en-GB', 'en-US'];
+    // A box whose calendar opens with it shows how it reads a date: the real one, typed once, settles it ("11/02/2026"
+    // brings Ashby's to November 2026), with no other date shown on the way.
+    if (isCalendarBox(el)) {
+      const before = openPopups(el.ownerDocument);
+      const shows = () => {
+        const calendar = calendarOf(el, before);
+        return calendar && shownPeriod(calendar);
+      };
+      el.focus({ preventScroll: true });
+      for (let waited = 0; waited < 60 && !shows(); waited += 20) await sleep(20);
+      if (shows()) {
+        typeValue(el, text);
+        keyUp(el);
+        await sleep(60);
+        const at = shows();
+        if (at && at.year === v.date.year && at.month === v.date.month) return text;
+        if (at && at.year === v.date.year && at.month === v.date.day) return inOrder(v, other);
+      }
+    }
+    if (settled) return text;
     const thirteenth = Object.assign({}, v, { date: Object.assign({}, v.date, { day: 13 }) });
     const said = complaint(el);
     const refused = async (order) => {
@@ -2866,11 +3524,31 @@
     return added;
   }
 
+  let phenomAt = 0;
+  /**
+   * Phenom's form (RBC, Molson Coors, Brevan Howard) saves itself a fifth of a second after the last box was changed, as
+   * it was at that change, and its email box doesn't start that wait again: an email typed within it was gone a moment
+   * later. The email waits for it, and every other box for the one before it to be drawn.
+   */
+  async function phenomTurn(el) {
+    if (!el.closest('.phenom-form-container')) return;
+    const wait = phenomAt + (/email/i.test(`${el.type} ${el.id} ${el.name}`) ? 400 : 60) - Date.now();
+    if (wait > 0) await sleep(wait);
+  }
+
   /**
    * Fill one scanned field with resolved value `v`.
    * Returns { status: 'filled' | 'skipped' | 'nomatch' | 'error', reason? }.
    */
   async function apply(field, v, opts) {
+    await phenomTurn(field.el);
+    const done = await put(field, v, opts);
+    if (done.status === 'filled') phenomAt = Date.now();
+    return done;
+  }
+
+  /** What apply() does, once the page is ready for it. */
+  async function put(field, v, opts) {
     const { el, kind, members, desc } = field;
     const history = opts.history;
     // A password or card number is only typed into a box a person can see (a widget's 2 px box at 2% opacity is
@@ -2879,7 +3557,12 @@
       return { status: 'skipped', reason: 'too small or faint to see' };
     // `correct`: what the site chose for you is replaced when it isn't yours (a country taken from your IP address).
     const had = hasValue(field);
-    const correcting = had && !opts.overwrite && !!opts.correct && !agrees(field, v);
+    // Written over, a list that takes several is only added to: one that holds as many as the page asks for (Tudor's
+    // "Choose one of our office locations.") keeps yours, and any other makes way.
+    const full = had && opts.overwrite && kind === 'combobox' && choicesHeld(field) >= (v.maxChoices || Infinity);
+    const yours = (text) => (v.items || [v.text]).some((x) => M().matchOption([{ text }], JTF.fields.val(x)) === 0);
+    if (full && chosenIn(el).some(yours)) return { status: 'skipped', reason: 'has value' };
+    const correcting = full || (had && !opts.overwrite && !!opts.correct && !agrees(field, v));
     if (had && !opts.overwrite && !correcting) return { status: 'skipped', reason: 'has value' };
     try {
       switch (kind) {
@@ -2914,6 +3597,7 @@
           history.push(previous);
           if (many) indices.forEach((i) => (el.options[i].selected = true));
           else el.selectedIndex = indices[0];
+          settled.set(el, optionSays(el.options[indices[0]]));
           fire(el, 'input');
           fire(el, 'change');
           focusOut(el);
@@ -2923,7 +3607,10 @@
           const [idx] = JTF.decide.picks(desc, v);
           if (idx == null || !enabledRow(members[idx])) return { status: 'nomatch' };
           // Already your answer (a page that writes the checked attribute makes every choice look like its default).
-          if (isChecked(members[idx])) return { status: 'skipped', reason: 'has value' };
+          if (isChecked(members[idx])) {
+            settled.set(members[idx], true);
+            return { status: 'skipped', reason: 'has value' };
+          }
           members.forEach(pageDefault);
           history.push({ el, kind, members, prev: members.map(isChecked) });
           await setChecked(members[idx], true);
@@ -2937,7 +3624,8 @@
           if (!picks.length || picks.some((i) => !enabledRow(members[i]))) return { status: 'nomatch' };
           history.push({ el, kind, members, prev: members.map(isChecked) });
           for (const i of picks) await setChecked(members[i], true);
-          return { status: 'filled', target: members[picks[0]], check: { targets: picks.map((i) => members[i]) } };
+          const targets = picks.map((i) => members[i]);
+          return { status: 'filled', target: targets[0], targets, check: { targets } };
         }
         case 'checkbox': {
           // One option of a checklist ("London" under "Which offices…?"), or a yes/no box.
@@ -2953,6 +3641,7 @@
           if (!docs.length) return { status: 'nomatch' };
           history.push({ el, kind, prev: el.files });
           setFile(el, docs, v.keep);
+          unfold(el);
           const hadFiles = !!(el.files && el.files.length > 0);
           return { status: 'filled', check: { count: docs.length, names: docs.map((d) => d.name), hadFiles } };
         }
@@ -3001,7 +3690,8 @@
           // country picker follows it ("+33" -> "+44 7700 900123").
           if (v.kind === 'phone' && v.international && /^\+\d{1,4}$/.test((el.value || '').trim()))
             text = M().formatForText(Object.assign({}, v, { text: v.international }), desc);
-          if (!text) return { status: 'nomatch' };
+          if (!text || (figuresOnly.has(el) && !isNumber(text) && (isGrade(v) || !itsNumber(text))))
+            return { status: 'nomatch' };
           history.push({ el, kind, prev: textIn(el) });
           // Readonly datepicker (Flatpickr, Bootstrap/Air/MUI/Ant): pick via calendar first so JS state updates.
           if (el.readOnly && v.date && isCalendarBox(el)) {
@@ -3024,7 +3714,10 @@
           const trackPopups = mayOpenPopup(el, kind, v);
           const before = trackPopups ? openPopups(el.ownerDocument) : null;
           const said = complaint(el);
-          if (v.date && v.kind === 'date') text = await dateOrderAsked(el, v, desc, text);
+          if (v.date && v.kind === 'date') {
+            if (before && el.localName === 'input') opensCalendar(el, before);
+            text = await dateOrderAsked(el, v, desc, text);
+          }
           // The other ways to write it, for a box that turns this one down: those its own rules (pattern, length,
           // type) accept go first, so "+44 7700 900123" never meets a box that only takes digits.
           const variants = [
@@ -3037,17 +3730,24 @@
           // A phone number must keep every digit: a mask that cut "+1 415 555 0100" to "(141) 555-5010" didn't take it.
           const strict = v.kind === 'phone';
           let wrote = ways[0];
-          let way = await writeText(el, wrote, 0, strict);
+          let way = await writeText(el, wrote, strict);
           // Not kept, or rejected at once by its rules (a pattern or type the attributes didn't show): the next way of
           // writing it ("415 555 0100" for a US mask), and the first back when none does.
           const rejected = () => hasRealValidityError(el);
           for (let i = 1; i < Math.min(ways.length, 8) && (way < 0 || rejected()); i++)
-            way = await writeText(el, (wrote = ways[i]), 0, strict);
-          if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), 0, strict);
-          if (before) await closePopups(el, before);
+            way = await writeText(el, (wrote = ways[i]), strict);
+          if ((way < 0 || rejected()) && wrote !== ways[0]) way = await writeText(el, (wrote = ways[0]), strict);
+          // A box that takes figures only, given an answer in words with one number in it: that number.
+          if (way < 0 && !isGrade(v) && itsNumber(wrote) && onlyFigures(el, wrote))
+            way = await writeText(el, (wrote = itsNumber(wrote)), strict);
+          if (way >= 0 && before && v.kind === 'date' && v.date && v.date.day) {
+            wrote = await keepDate(el, v.date, ways, wrote, before);
+            if (!wrote) [way, wrote] = [-1, ways[0]];
+          } else if (before) await closePopups(el, before);
           // A date box that takes no typing at all (Phenom's month boxes) gets its date from its calendar.
           if (way < 0 && v.date && isCalendarBox(el) && (await pickInCalendar(el, v)))
             return { status: 'filled', check: { text: textIn(el), ways: [textIn(el)], way, said, calendar: true } };
+          noteKept(el, wrote, way >= 0);
           return { status: 'filled', check: { text: wrote, ways, way, said, strict } };
         }
       }
@@ -3058,19 +3758,19 @@
 
   /* ------------------------------------------------------ check and repair */
 
-  /** Check whether a file upload container shows one of the uploaded filenames or a confirmation message. */
+  /**
+   * Does an upload's box show one of these files, or say that it has one or is still taking it? (“Uploading…” stands
+   * four boxes up on Access Capital's form, which has made a new file box by then.)
+   */
   function fileShowsUploaded(el, names) {
     const body = el.ownerDocument && (el.ownerDocument.body || el.ownerDocument.documentElement);
     let box = dom().parentOf(el);
-    for (let i = 0; box && i < 3 && box !== body; i++) {
+    const others = (a) =>
+      Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some((c) => c !== el);
+    for (let i = 0; box && i < 5 && box !== body && !(i > 2 && others(box)); i++) {
+      const at = box;
       const text = JTF.util.normalize(box.textContent || '');
-      if (
-        (names || []).some((n) => {
-          const stem = JTF.util.normalize(String(n || '').replace(/\.[a-z0-9]+$/i, ''));
-          return !!stem && text.includes(stem);
-        }) ||
-        /\b(uploaded|attached|file selected)\b/.test(text)
-      )
+      if ((names || []).some((n) => showsFile(at, n)) || /\b(uploaded|uploading|attached|file selected)\b/.test(text))
         return true;
       box = dom().parentOf(box);
     }
@@ -3157,7 +3857,8 @@
 
   /**
    * Put right what `verify` finds wrong, once the page has had its say. A box emptied or put back gets the text
-   * again, the other ways first (key by key, a paste: the page undid what was set from script); one whose rules or
+   * again, the other ways first (key by key, a paste: the page undid what was set from script), and so does one the page
+   * calls empty while it shows it ("Field is required"), a date from its calendar if need be; one whose rules or
    * messages turn it down gets the other ways of writing it ("07700 900123", "30/06/2027", "linkedin.com/in/ada")
    * until one is taken, else the first back. Returns verify's verdict afterwards, `fixed` when it took a repair.
    */
@@ -3189,7 +3890,7 @@
     } else if (check.calendar) {
       // Picked from its calendar, and the calendar is still the only way in.
       if (await pickInCalendar(el, v)) check.text = textIn(el);
-    } else if (first.lost) {
+    } else if (first.lost || UNHEARD.test(JTF.util.normalize(first.refused))) {
       const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       const ways = writeWays(el);
       const order = ways.map((w, i) => i).filter((i) => i !== check.way);
@@ -3201,12 +3902,17 @@
       }
       // A calendar or suggestion list the writing opened is closed again, as after the first fill.
       if (before) await closePopups(el, before);
+      if (first.refused && v && v.date && isCalendarBox(el) && !verify(field, check).ok) await pickInCalendar(el, v);
     } else {
       const before = mayOpenPopup(el, kind, v) ? openPopups(el.ownerDocument) : null;
       let fixed = false;
+      let same = 0;
+      const shown = textIn(el);
       for (const text of check.ways.slice(0, 8)) {
         if (text === check.text) continue;
-        if ((await writeText(el, text, 0, check.strict)) < 0) continue;
+        if ((await writeText(el, text, check.strict)) < 0) continue;
+        // A box that writes each of them its own way ("7700 900123" in Workable's phone box) has the same number still.
+        if (textIn(el) === shown && ++same > 1) break;
         await sleep(150);
         const said = complaint(el);
         if (!said || said === check.said) {
@@ -3215,20 +3921,24 @@
           break;
         }
       }
-      if (!fixed) await writeText(el, check.ways[0], 0, check.strict);
+      const unfit = !fixed && (await clearUnfit(el, check.ways[0], first.refused, v));
+      if (!fixed && !unfit && !complaint(el)) check.text = textIn(el);
+      else if (!fixed && !unfit && textIn(el) !== shown) await writeText(el, check.ways[0], check.strict);
       if (before) await closePopups(el, before);
+      if (unfit) return { ok: false, unfit, refused: first.refused };
     }
     const now = verify(field, check);
+    if (check.text && !now.gone) noteKept(el, check.text, !now.lost);
     return now.ok ? { ok: true, fixed: true } : now;
   }
 
   /**
-   * Undo a dropdown pick with the widget's own clear (×) button, or each chip's remove button.
-   * Returns false when the widget offers no way to clear it.
+   * Undo a dropdown pick with the widget's own clear (×) button, or each chip's remove button; never the one of the
+   * dropdown beside it. Returns false when the widget offers no way to clear it.
    */
   function clearPicked(el) {
     let a = dom().parentOf(el);
-    for (let i = 0; a && i < 5; i++, a = dom().parentOf(a)) {
+    for (let i = 0; a && i < 5 && !holdsOthers(a, el); i++, a = dom().parentOf(a)) {
       const clear = a.querySelector(
         '[class*="clear-indicator"], [class*="clearIndicator"], [aria-label="Clear" i], [aria-label*="clear selection" i], [title="Clear" i], [title^="Remove all" i], [title*="clear selection" i]',
       );
@@ -3309,6 +4019,7 @@
         const was = heldNow(h);
         if (h.after !== undefined && h.after !== was) continue;
         const before = ticks(h);
+        settled.delete(h.el);
         if (h.menu) {
           if (!(await unpick(h.el, h.prev))) continue;
         } else if (h.kind === 'select') {
@@ -3375,30 +4086,221 @@
   /* --------------------------------------------------------- highlight */
 
   const highlighted = [];
+  const unlit = new WeakSet(); // boxes whose outline was taken off this very moment
 
-  function highlightTarget(el) {
-    if (!el) return null;
-    return el.type === 'radio' || el.type === 'checkbox'
-      ? (el.labels && el.labels[0]) || el
-      : el.type === 'file'
-        ? el.parentElement || el
-        : el;
+  /** Is what just changed on this box its outline, not the page's doing? Known until its watchers have heard of it. */
+  const outlined = (el) => el.hasAttribute('data-jtf-hl') || unlit.has(el);
+
+  function unmark(target) {
+    target.removeAttribute('data-jtf-hl');
+    unlit.add(target);
+    setTimeout(() => unlit.delete(target), 0);
   }
 
-  function applyHighlightNow(el, how) {
-    const target = highlightTarget(el);
+  // How many of the frame's turns (a fill, the AI's answers, a check) are driving the page's fields right now.
+  let driving = 0;
+
+  /** Run `fn`, which goes from field to field: what it focuses on the way keeps its outline (see applyHighlightNow). */
+  async function whileDriving(fn) {
+    driving++;
+    try {
+      return await fn();
+    } finally {
+      driving--;
+    }
+  }
+
+  // What holds more than one control and its words: an outline round it would say nothing of which box is meant.
+  const NOT_A_BOX = 'html, body, form, fieldset, label, main, section, table, tr, td';
+  // (Not the <legend> MUI's outline keeps its gap open with.)
+  const NAMES_BOX = ':is(label, legend, h1, h2, h3, h4, h5, h6, [role="heading"]):not([aria-hidden="true"] *)';
+  const LEAST = { width: 24, height: 14 };
+
+  /** Is there enough of it on show for an outline to go round: not react-select's 2px input, nor a hidden upload's empty wrapper? */
+  function hasSize(el) {
+    const r = el.getBoundingClientRect();
+    return r.width >= LEAST.width && r.height >= LEAST.height && dom().inSight(el) && !clippedAway(el);
+  }
+
+  /** Does an element draw the box its control sits in: a border, a ring of shadow (Element Plus), MUI's notched outline? */
+  function drawsBox(el) {
+    const s = getComputedStyle(el);
+    const clear = /^transparent$|, 0\)$/;
+    if (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none' && !clear.test(s.borderBottomColor))
+      return true;
+    if (s.boxShadow !== 'none' && !/^(rgba\([^)]*, 0\)[^,]*,?\s*)+$/.test(s.boxShadow)) return true;
+    // (Greenhouse draws its boxes as an outline. "auto" is the browser's own ring, round what has the focus.)
+    if (parseFloat(s.outlineWidth) > 0 && !/^(none|auto)$/.test(s.outlineStyle) && !clear.test(s.outlineColor))
+      return true;
+    return !!el.querySelector(':scope > fieldset[aria-hidden="true"]');
+  }
+
+  /** What is around a control and nothing else of the form, nearest first: up to its label, its row or another field. */
+  function wrappersOf(el) {
+    const out = [];
+    const file = el.type === 'file';
+    const own = Array.from(el.labels || []);
+    const others = (a) =>
+      file
+        ? Array.from(a.querySelectorAll('input:not([type="hidden"]), select, textarea')).some((c) => c !== el)
+        : holdsOthers(a, el);
+    for (let a = dom().parentOf(el), i = 0; a && i < 7; a = dom().parentOf(a), i++) {
+      if (a.matches(NOT_A_BOX) || others(a)) break;
+      // (A hidden upload's own label is its button.)
+      if (Array.from(a.querySelectorAll(NAMES_BOX)).some((n) => !(file && own.includes(n)))) break;
+      out.push(a);
+    }
+    return out;
+  }
+
+  /** The button that opens a hidden upload kept elsewhere on the page (Breezy's "Upload Resume *"), when only one can be it. */
+  function uploadButton(el) {
+    const role = uploadRole([el.name, el.id, ...Array.from(el.labels || [], (l) => dom().textOf(l))].join(' '));
+    const found = dom()
+      .queryAllDeep(el.form || el.ownerDocument, TRIGGERS)
+      .filter((b) => {
+        const text = triggerText(b);
+        if (!UPLOAD_TRIGGER.test(text) || CLOUD_OPTION.test(text) || uploadRole(text) !== role) return false;
+        return hasSize(b) && !(b.parentElement || b).querySelector('input[type="file"]');
+      });
+    return found.length === 1 ? found[0] : null;
+  }
+
+  /**
+   * The box drawn round a control and its label together (Greenhouse's: "First Name" inside the frame, over a bare input,
+   * whose own outline would cut through the label's letters): nearest first, holding no other field and little else. A
+   * list is as tall as the chips in it: Harris Associates' "White (Not Hispanic or Latino): A person having origins in any…"
+   * puts its input on a second line, and only a line under the chip was outlined.
+   */
+  function frameOf(el) {
+    const tall = (...nodes) => {
+      const at = nodes.map((n) => n.getBoundingClientRect()).filter((r) => r.height > 0);
+      return at.length ? Math.max(...at.map((r) => r.bottom)) - Math.min(...at.map((r) => r.top)) : 0;
+    };
+    const chips = dom().isComboInput(el) ? chipsOf(el) : [];
+    for (let a = dom().parentOf(el), i = 0; a && i < 7; a = dom().parentOf(a), i++) {
+      if (a.matches(NOT_A_BOX) || holdsOthers(a, el)) return null;
+      if (!drawsBox(a)) continue;
+      const label = Array.from(el.labels || []).find((l) => a.contains(l) && dom().isVisible(l));
+      return label && hasSize(a) && tall(a) <= tall(el, ...chips) + tall(label) + 40 ? a : null;
+    }
+    return null;
+  }
+
+  /**
+   * A tick box as it is drawn: itself, or the box a see-through one lies over (Ant Design's). Null when all there is to
+   * see of it is its words.
+   */
+  function tickOf(el) {
+    const at = el.getBoundingClientRect();
+    if (at.width < 10 || at.height < 10 || !dom().inSight(el, { ignoreOpacity: true })) return null;
+    if (dom().isVisible(el)) return el;
+    const box = dom().parentOf(el);
+    const r = box.getBoundingClientRect();
+    return dom().isVisible(box) && r.width < at.width + 8 && r.height < at.height + 8 ? box : null;
+  }
+
+  /** Are a tick box's words round it or on a line with it, not over it in a row of their own (Dayforce's "Not Completed")? */
+  function besideTick(words, tick) {
+    if (words.contains(tick)) return true;
+    const [w, t] = [words, tick].map((n) => n.getBoundingClientRect());
+    return Math.min(w.bottom, t.bottom) - Math.max(w.top, t.top) > 2;
+  }
+
+  /**
+   * What a person sees of a field, for its outline: a dropdown's own box, not the bare input in it, which react-select
+   * hides once an option is chosen (Greenhouse, Pinpoint) or leaves a few pixels wide beside the chips; a tick box's
+   * words; the button or drop zone of a hidden upload. Null when nothing of it shows (a wrapper with no height would be
+   * a line across the page: Breezy's "Upload Resume").
+   */
+  function highlightTarget(el) {
+    if (!el) return null;
+    const labels = Array.from(el.labels || []);
+    if (el.type === 'radio' || el.type === 'checkbox') {
+      const words = labels.find((l) => dom().textOf(l) && hasSize(l));
+      const tick = words ? tickOf(el) : null;
+      if (tick && !besideTick(words, tick)) return tick;
+      return words || (dom().isVisible(el) ? el : wrappersOf(el).find(hasSize)) || labels[0] || el;
+    }
+    if (el.type === 'file') {
+      if (hasSize(el)) return el;
+      const around = wrappersOf(el);
+      // (Its tile before the words over it: Squarepoint's "Resume*", then the drop zone, a label too.)
+      const drawn = [...labels.filter((l) => l.contains(el)), ...labels.filter((l) => !l.contains(el))];
+      return around.find(hasSize) || drawn.find((l) => hasSize(l) && !holdsOthers(l, el)) || uploadButton(el) || null;
+    }
+    // (chosen's search box draws one of its own, in a menu that is closed; select2's is a bare <textarea>.)
+    const typed = el.localName === 'input' || el.localName === 'textarea';
+    const inside = typed && (dom().isComboInput(el) || !!dom().standsFor(el));
+    const framed = typed && !drawsBox(el) ? frameOf(el) : null;
+    if (framed) return framed;
+    if (hasSize(el) && !(inside && !drawsBox(el))) return el;
+    const around = wrappersOf(el).filter(hasSize);
+    return around.find(drawsBox) || (hasSize(el) ? el : around[0]) || el;
+  }
+
+  /** Is a field on show though its own box is hidden: a round button by its words (Workable), an upload by its button? */
+  function onShow({ el, kind, members }) {
+    const drawn = kind === 'file' ? [el.parentElement, ...(el.labels || [])] : [];
+    if (/^(radio|checkbox|checkboxes|file)$/.test(kind)) drawn.push(...(members || [el]).map(highlightTarget));
+    return drawn.some((n) => n && dom().isVisible(n));
+  }
+
+  /**
+   * How far off a box its outline is drawn: `gap`, or less, down to inside it, where a box around it would cut the line off,
+   * or the edge of the page (a form in a frame with no margin). Squarepoint's sections hide what stands out of them, with
+   * 1px to spare: a ticked option had a line over it and one under.
+   */
+  function offsetOf(target, width, gap) {
+    const at = target.getBoundingClientRect();
+    const { body, documentElement, defaultView } = target.ownerDocument;
+    const from = at.left + defaultView.scrollX;
+    let room = Math.min(width + gap, from, documentElement.scrollWidth - from - at.width);
+    for (let a = dom().parentOf(target); a && a !== body && a !== documentElement; a = dom().parentOf(a)) {
+      const { overflowX, overflowY } = getComputedStyle(a);
+      if ((overflowX === 'visible' && overflowY === 'visible') || dom().escapes(target, a)) continue;
+      const box = a.getBoundingClientRect();
+      // (What it scrolls to is on show too.)
+      const across = /^(auto|scroll)$/.test(overflowX);
+      const down = /^(auto|scroll)$/.test(overflowY);
+      const left = box.left + a.clientLeft - (across ? a.scrollLeft : 0);
+      const top = box.top + a.clientTop - (down ? a.scrollTop : 0);
+      if (overflowX !== 'visible')
+        room = Math.min(room, at.left - left, left + (across ? a.scrollWidth : a.clientWidth) - at.right);
+      if (overflowY !== 'visible')
+        room = Math.min(room, at.top - top, top + (down ? a.scrollHeight : a.clientHeight) - at.bottom);
+    }
+    return `${Math.max(-width, Math.floor(room + 0.1) - width)}px`;
+  }
+
+  /** Draw an outline whatever the page says of its own: react-select's box has "outline: 0 !important" (Pinpoint's lists). */
+  function outline(target, line, offset, priority = 'important') {
+    target.style.setProperty('outline', line, priority);
+    target.style.setProperty('outline-offset', offset, priority);
+  }
+
+  const COLOURS = { fill: HIGHLIGHT, ai: AI_HIGHLIGHT, check: CHECK_HIGHLIGHT };
+  const hueOf = (how) => (how === 'check' ? 'check' : how === true || how === 'ai' ? 'ai' : 'fill');
+
+  function applyHighlightNow(el, how, target = highlightTarget(el), offset = target && offsetOf(target, 2, 1)) {
     if (!target || !target.style) return;
-    // A field to check takes the place of its fill outline.
-    if (how === 'check') clearOne(target);
-    if (highlighted.some((h) => h.target === target)) return;
-    const ai = how === true || how === 'ai';
-    highlighted.push({ target, outline: target.style.outline, offset: target.style.outlineOffset });
+    const hue = hueOf(how);
+    if (hue === 'check' && switchedOff(el)) return clearOff();
+    // A field to check takes the place of its fill outline, and one put right (or answered again by someone else) of that.
+    const lit = highlighted.find((h) => h.target === target || h.el === el);
+    if (lit && lit.target === target && lit.hue === hue) return;
+    if (lit) clearOne(lit.target);
+    highlighted.push({ target, el, hue, outline: target.style.outline, offset: target.style.outlineOffset });
     target.setAttribute('data-jtf-hl', '1');
-    target.style.outline = `2px ${ai ? 'dashed' : 'solid'} ${how === 'check' ? CHECK_HIGHLIGHT : ai ? AI_HIGHLIGHT : HIGHLIGHT}`;
-    target.style.outlineOffset = '1px';
-    const clear = () => clearOne(target);
-    target.addEventListener('focus', clear, { once: true });
-    target.addEventListener('mousedown', clear, { once: true });
+    outline(target, `2px ${hue === 'ai' ? 'dashed' : 'solid'} ${COLOURS[hue]}`, offset);
+    // Gone once the person goes into the box: never for a fill going back to it, which would only draw it again.
+    const clear = (e) => {
+      if (!e.isTrusted || (e.type === 'focus' && driving)) return;
+      for (const type of ['focus', 'mousedown']) target.removeEventListener(type, clear, true);
+      clearOne(target);
+    };
+    // (Caught on the way in: the focus goes to the input inside a dropdown's box.)
+    for (const type of ['focus', 'mousedown']) target.addEventListener(type, clear, true);
   }
 
   /** Outline a filled field: solid purple, dashed orange for the AI's answers (`how`: true or 'ai'), red to check. */
@@ -3426,10 +4328,11 @@
         .map((item) => {
           const el = item && item.nodeType === 1 ? item : item && item.el;
           const how = item && item.nodeType !== 1 && item.how !== undefined ? item.how : on === true ? false : on;
-          return el ? { el, how } : null;
+          const target = el && highlightTarget(el);
+          return target ? { el, how, target, offset: offsetOf(target, 2, 1) } : null;
         })
         .filter(Boolean);
-      for (const { el, how } of resolved) applyHighlightNow(el, how);
+      for (const { el, how, target, offset } of resolved) applyHighlightNow(el, how, target, offset);
     };
     if (typeof requestAnimationFrame === 'function') {
       return new Promise((resolve) => {
@@ -3443,29 +4346,35 @@
     return Promise.resolve();
   }
 
+  const flashing = new WeakMap(); // a box being shown -> how it looked before, and the timer that puts that back
+
   /** Smoothly scroll `el` into view and briefly flash a purple reveal ring (Contract 2: "Jump to next required"). */
   function scrollAndFlash(el) {
-    const target = highlightTarget(el);
+    const target = highlightTarget(el) || (el && el.parentElement);
     if (!target || !target.isConnected) return false;
     const win = target.ownerDocument && target.ownerDocument.defaultView;
     const still = win && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (typeof target.scrollIntoView === 'function')
       target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: still ? 'auto' : 'smooth' });
     if (target.style) {
-      const prevOutline = target.style.outline;
-      const prevOffset = target.style.outlineOffset;
-      const prevShadow = target.style.boxShadow;
-      const hadHl = target.hasAttribute('data-jtf-hl');
+      // Shown again before the last flash was over: what comes back is how it looked before that one.
+      const was = flashing.get(target) || {
+        outline: target.style.outline,
+        offset: target.style.outlineOffset,
+        shadow: target.style.boxShadow,
+        hl: target.hasAttribute('data-jtf-hl'),
+      };
+      clearTimeout(was.over);
+      flashing.set(target, was);
       target.setAttribute('data-jtf-hl', '1');
-      target.style.outline = `3px solid ${HIGHLIGHT}`;
-      target.style.outlineOffset = '2px';
+      outline(target, `3px solid ${HIGHLIGHT}`, offsetOf(target, 3, 2));
       target.style.boxShadow = '0 0 0 6px rgba(124, 92, 255, 0.25)';
-      setTimeout(() => {
+      was.over = setTimeout(() => {
+        flashing.delete(target);
         if (!target.isConnected) return;
-        target.style.outline = prevOutline;
-        target.style.outlineOffset = prevOffset;
-        target.style.boxShadow = prevShadow;
-        if (!hadHl && !highlighted.some((h) => h.target === target)) target.removeAttribute('data-jtf-hl');
+        outline(target, was.outline, was.offset, was.outline && was.hl ? 'important' : '');
+        target.style.boxShadow = was.shadow;
+        if (!was.hl && !highlighted.some((h) => h.target === target)) unmark(target);
       }, 1600);
     }
     return true;
@@ -3475,11 +4384,19 @@
     const i = highlighted.findIndex((h) => h.target === target);
     if (i < 0) return;
     const h = highlighted[i];
-    h.target.style.outline = h.outline;
-    h.target.style.outlineOffset = h.offset;
-    h.target.removeAttribute('data-jtf-hl');
+    outline(h.target, h.outline, h.offset, '');
+    unmark(h.target);
     highlighted.splice(i, 1);
   }
+
+  /** A box switched off since it was outlined asks for nothing: Ashby's "End Date", once "Still Student?" is ticked. */
+  const switchedOff = (el) => !!el && (el.disabled || el.getAttribute('aria-disabled') === 'true');
+  function clearOff() {
+    for (const h of highlighted.filter((x) => switchedOff(x.el))) clearOne(h.target);
+  }
+
+  /** Is this field outlined as one to check? */
+  const inRed = (el) => highlighted.some((h) => h.hue === 'check' && (h.el === el || h.target === highlightTarget(el)));
 
   function clearHighlights() {
     while (highlighted.length) clearOne(highlighted[0].target);
@@ -3499,7 +4416,7 @@
     if (prev === text) return { status: 'skipped', reason: 'same' };
     if (history) history.push({ el, kind, prev });
     const before = openPopups(el.ownerDocument);
-    const way = await writeText(el, text, 0, false);
+    const way = await writeText(el, text, false);
     await closePopups(el, before);
     return way < 0 ? { status: 'failed', reason: 'not kept' } : { status: 'filled', said: complaint(el) };
   }
@@ -3507,6 +4424,8 @@
   // el -> what JobToFill last left in it. Its own typing fires events the browser marks as trusted, as a person's
   // typing is (execCommand's input, the change on blur): main.js tells the two apart by the value they left.
   const wrote = new WeakMap();
+  /** Did JobToFill leave `value` in this box, or try to on the way (the page writes it its own way a moment later)? */
+  const wroteIt = (el, value) => wrote.get(el) === value || !!(triedIn.get(el) || new Set()).has(value);
   /** The value a box holds, as an input or change event leaves it. */
   const valueIn = (el) =>
     el.isContentEditable
@@ -3538,25 +4457,43 @@
     heldNow,
     repair: noting(repair),
     rewrite: noting(rewrite),
-    wrote: (el) => wrote.get(el),
+    wroteIt,
+    refusedIn: (el) => refusedIn.get(el) || '',
+    figuresOnly: (el) => figuresOnly.has(el),
     valueIn,
     complaint,
     problemOf,
+    editedByHand,
     undo,
     hasValue,
     currentValue,
     highlight,
     highlightBatch,
+    whileDriving,
     clearHighlights,
     scrollAndFlash,
+    outlined,
+    inRed,
+    clearOff,
+    agrees,
+    choicesHeld,
+    saysSeveral,
+    onShow,
     typeValue,
     peekOptions,
     openAndRead,
     uploadTriggers,
+    timesSent,
     attachVia,
+    takenFiles,
+    fileTexts,
+    showsFile,
+    takeOut,
+    fileShowsUploaded,
     closeDialogs,
     pointerClick,
     submits,
+    unsent,
     snapshot,
     restore,
   };

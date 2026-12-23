@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Widgets made of <button>s nobody gave a type: each one also submits the form it is in. -->
+<html lang="en"><head><meta charset="utf-8"><title>Trading Intern - Acme Capital</title></head>
+<body><h1>Trading Intern</h1><h2>Application at Acme Capital</h2>
+<form id="f">
+<p><label for="first_name">First name</label><input id="first_name" name="first_name"></p>
+<p><label for="last_name">Last name</label><input id="last_name" name="last_name"></p>
+<p><label for="email">Email</label><input id="email" name="email" type="email"></p>
+<div><span id="l1">Are you legally authorized to work in the United States?</span>
+<button type="button" id="work" role="combobox" aria-labelledby="l1" aria-haspopup="listbox" aria-controls="lb1" aria-expanded="false">Select…</button>
+<div id="lb1" role="listbox" hidden><button role="option"><span>Yes</span></button><button role="option"><span>No</span></button></div></div>
+<div><span id="l2">Will you now or in the future require sponsorship?</span>
+<button id="visa" role="combobox" aria-labelledby="l2" aria-haspopup="listbox" aria-controls="lb2" aria-expanded="false">Select…</button>
+<div id="lb2" role="listbox" hidden><button role="option"><span>Yes</span></button><button role="option"><span>No</span></button></div></div>
+<div><button id="over18" role="checkbox" aria-checked="false" aria-labelledby="l3"></button><span id="l3">I am over 18 years old</span></div>
+<button id="send">Submit application</button>
+</form>
+<sending-list></sending-list>
+<script>
+window.sent = 0;
+document.addEventListener('submit', (e) => { e.preventDefault(); window.sent++; });
+function list(root, button, box) {
+  const open = (on) => { box.hidden = !on; button.setAttribute('aria-expanded', on); };
+  button.addEventListener('click', () => open(box.hidden));
+  box.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) { button.textContent = o.textContent; open(false); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') open(false); });
+}
+const $ = (id) => document.getElementById(id);
+list(document, $('work'), $('lb1'));
+list(document, $('visa'), $('lb2'));
+$('over18').addEventListener('click', (e) => e.currentTarget.setAttribute('aria-checked', e.currentTarget.getAttribute('aria-checked') !== 'true'));
+// The same in a component of its own, whose form keeps its submit event inside.
+customElements.define('sending-list', class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML = `<form><span id="l">Are you at least 18 years of age?</span><button id="age" role="combobox" aria-labelledby="l" aria-haspopup="listbox" aria-controls="lb" aria-expanded="false">Select…</button><div id="lb" role="listbox" hidden><button role="option"><span>Yes</span></button><button role="option"><span>No</span></button></div></form>`;
+    root.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); window.sent++; });
+    list(root, root.getElementById('age'), root.getElementById('lb'));
+  }
+});
+</script></body></html>

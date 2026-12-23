@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const JTF = require('./helpers').load();
+const { load, flat } = require('./helpers');
+const JTF = load();
 const L = require('../../extension/lib/letter');
 const A = require('../../extension/lib/answers');
 const profile = JTF.fields.upgradeProfile({ personal: { firstName: 'Ada', lastName: 'Example' }, skills: 'Python' });
@@ -60,9 +61,9 @@ test('an unparseable fact check cannot silently clear an essay or a letter', asy
     { unsupported: [{ id: 'q1', quote: 'words absent from the draft' }] },
   ]) {
     const chat = async (m) => ({
-      json: /fact-checker/.test(m[0].content)
+      json: /fact-checker/.test(flat(m)[0].content)
         ? verdict
-        : /cover letters/.test(m[0].content)
+        : /cover letters/.test(flat(m)[0].content)
           ? letter
           : {
               answers: [
@@ -141,8 +142,8 @@ test('doubted answers from older versions cannot become evidence in the next app
 test('a style fix cannot sneak a new unverified claim past the original fact check', async () => {
   const inserted = 'I also ran the entire team.';
   const chat = async (m) => {
-    const system = m[0].content;
-    const last = m.at(-1).content;
+    const system = flat(m)[0].content;
+    const last = flat(m).at(-1).content;
     if (/fact-checker/.test(system))
       return {
         json: { unsupported: last.includes(inserted) ? [{ id: 'q1', quote: inserted, problem: 'not stated' }] : [] },

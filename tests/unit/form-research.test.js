@@ -120,10 +120,10 @@ test('a location text box can ask for the country instead of, or alongside, the 
   assert.equal(ask(p, 'Location (City, Country)').text, 'London, United Kingdom');
   assert.equal(ask(p, 'Current city and country of residence', 'textarea').text, 'London, United Kingdom');
   assert.equal(ask(p, 'City, State and Country').text, 'London, Greater London, United Kingdom');
-  assert.equal(ask(p, 'Location').text, 'London, Greater London');
+  assert.equal(ask(p, 'Location').text, 'London, United Kingdom');
   assert.equal(ask(p, 'Current city').text, 'London');
   assert.equal(ask(p, 'Location (City, State)').text, 'London, Greater London');
-  assert.equal(ask(p, 'Location (City, Country)', 'combobox').text, 'London, Greater London');
+  assert.equal(ask(p, 'Location (City, Country)', 'combobox').text, 'London, United Kingdom');
   assert.equal(ask(p, 'Location (City, Country)', 'select', opts('London, Canada', 'London, UK')).text, 'London, UK');
   Object.assign(p.address, { city: 'Glasgow', state: 'Glasgow City' });
   assert.equal(ask(p, q).text, 'Glasgow, Scotland');
@@ -335,7 +335,8 @@ test('a conditional N/A needs a preceding No in the same form and section', () =
   }
   assert.equal(page(p, year)[0].text, undefined);
   assert.equal(page(p, previous, { ...year, formIndex: 2 })[1].text, undefined);
-  assert.equal(page(p, previous, { ...year, signals: { ...year.signals, section: 'Education' } })[1].text, undefined);
+  const under = (d, section) => ({ ...d, signals: { ...d.signals, section } });
+  assert.equal(page(p, under(previous, 'Employment'), under(year, 'Education'))[1].text, undefined);
   assert.equal(page(p, previous, desc('If yes, what was your last year of employment?'))[1].text, undefined);
 });
 

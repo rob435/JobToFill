@@ -8,8 +8,15 @@
  *   doc:<id>:<which>  { name, type, size, dataUrl, updatedAt }   (resume / coverLetter / transcript files)
  *   history       the application log, newest first: [{ id, date (first filled), updatedAt, url, host, title, filled,
  *                 profile, company, role, location, jobUrl, ats, jobId, and what the tracker read of it (tracker.js):
- *                 events, manual, stage, reached, stageAt, notes }]
- *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups
+ *                 events, manual, stage, reached, stageAt, notes, old, kept, and, with a copy of what it sent (record:<id>),
+ *                 copy: { answers (how many), at, letterId, sentAt } }]
+ *   record:<id>   a copy of what an application sent, by its id in the log (lib/record.js); written only while
+ *                 settings.keepSent is true, in a backup with the log
+ *   (session) copy:<id>  the same, in memory only, until the person has said whether copies are kept (lib/record.js)
+ *   shortlist:<id> saved public job listings per profile, kept locally outside the application log and backups, each
+ *                 with what the person put on it: { savedAt, star, note } and when it was first seen closed (closedAt)
+ *   tidy          housekeeping (tidyUp): { since (what was there before starts its clocks then), ranAt, asked (when
+ *                 Applications first asked which from before `since` were sent), answered, hinted (the popup said so) }
  *   tracker       the application tracker's own state: { checkedAt (mail read up to), seen: [message id], unsorted:
  *                 [{ messageId, at, from, subject, quote, kind, detail, apps: [id], why }], lastRun }; never in a backup
  *   passwords     saved logins, your default password and payment cards, plain JSON (passwords.js); in backups
@@ -19,11 +26,11 @@
  *                 spelling, paper, voice: { tone, focus, sample, avoid }, cv: { updatedAt, text } (resume file),
  *                 cvTex (the user's CV as LaTeX, as pasted) and cvMaster (cvtex.parse() of it: the model tailoring edits) }
  *   aiKeys        the AI providers' API keys ({ anthropic, openrouter, deepseek, custom }); in backups unless off
- *   letters       generated letters, newest first (see saveLetter)
- *   answers       answers the AI wrote, per application, newest first (see saveAnswers)
+ *   letters       generated letters, newest first (see saveLetter), and oldLetters, those a full list pushed out
+ *   answers       answers the AI wrote, per application, newest first (see saveAnswers), and oldAnswers, likewise
  *   (session) tabjob:<tabId>  the job found for the application open in a tab (see setTabJob)
- *   quickApply    the one result of the last "Quick apply" (see saveQuickApply), and quickStatus, its progress.
- *                 In storage.session where there is one (memory only), else storage.local; never in a backup.
+ *   quickApply    what the last few Quick applies wrote (see getQuickResults), and quickStatus, each application tab's
+ *                 progress (see getQuickStatuses). In storage.session where there is one (memory only), else storage.local; never in a backup.
  *   nylas         the Nylas connection for verification codes: { apiKey, region, grantId, email }; in backups
  *   finderKeys    the email finder's key for Discover ({ hunter }); in backups with the AI keys, unless that's off
  *                 with the AI keys
@@ -63,13 +70,31 @@
     autoBackup: true,
     passwordStrategy: 'generate',
     logApplications: true,
+    // Keep a copy of what each application sent (lib/record.js): null until the person has been asked, then what they
+    // said. Until then copies are in memory only.
+    keepSent: null,
+    // Applications filled and never sent are put with the old attempts after this many days (7, 14, 30; 0 never):
+    // housekeeping.js applications().
+    tidyAttempts: 14,
     // The application tracker reads employers' emails in the connected inbox (Nylas) to follow each application
     // (background.js runTracker). Off unless switched on.
     trackApplications: false,
     // models: the model chosen for each provider; fallback: use another provider you have a key for when
-    // this one is out of credit or down; backupKeys: keep the API keys in the backup file; fast: Claude Opus's fast
-    // mode (twice the price).
-    ai: { provider: 'openrouter', model: '', baseUrl: '', models: {}, fallback: true, backupKeys: true, fast: false },
+    // this one is out of credit or down; backupKeys: keep the API keys in the backup file; fast: Claude's fast mode,
+    // on the models that have one (twice the price); moved: { [provider or 'discover']: { provider, from, to, gone } },
+    // the models a new generation took the place of (moveModels), for Settings to say so. Settings saved without it
+    // haven't been looked at yet. workspace: the ID of the one an Anthropic key for a whole organisation is used in.
+    ai: {
+      provider: 'anthropic',
+      model: '',
+      baseUrl: '',
+      workspace: '',
+      models: {},
+      fallback: true,
+      backupKeys: true,
+      fast: false,
+      moved: {},
+    },
     searchHistory: false,
     // A job whose description can't be found, or says little about the work, is looked for on the web by the person's
     // AI model (its web search, at their cost) by itself; off, the letter studio offers it as a button.
@@ -129,15 +154,46 @@
   };
 
   const DOC_TYPES = ['resume', 'coverLetter', 'transcript'];
-  const HISTORY_LIMIT = 500;
+  const HISTORY_LIMIT = 2000;
+  const RECORD_LIMIT = 500;
   const TRACKER_SEEN_LIMIT = 5000;
+  // Every fill reads the letters and the answers whole, so the lists stay short; what they push out goes on a shelf of
+  // its own, shown in Settings, where it can be put back (housekeeping.js shelve).
   const LETTER_LIMIT = 25;
+  const OLD_LETTER_LIMIT = 100;
+  const OLD_ANSWERS_LIMIT = 300;
+  const SHORTLIST_LIMIT = 1000;
   const WATCH_LIMIT = 200;
   const SEEN_LIMIT = 1000;
   const CAREERS_CACHE_LIMIT = 300;
   const OUTREACH_LIMIT = 2000;
   const OUTREACH_STATUSES = ['drafted', 'sent', 'replied', 'closed'];
-  const area = () => JTF.api.storage.local;
+  const local = () => JTF.api.storage.local;
+  // Caches a page fetches again when asked, let go when the disk (or, without unlimitedStorage, the quota) is full.
+  async function setOrMakeRoom(items) {
+    try {
+      await local().set(items);
+    } catch (err) {
+      const { jobsCache, discoverCache } = await local()
+        .get(['jobsCache', 'discoverCache'])
+        .catch(() => ({}));
+      const lists = jobsCache && !('jobsCache' in items);
+      const mine = !('discoverCache' in items) && JTF.housekeeping && JTF.housekeeping.rebuildable(discoverCache);
+      if (!lists && !mine) throw err;
+      if (lists) await local().remove('jobsCache');
+      // Written over the whole one, never after removing it: its queue and typed addresses are the person's.
+      if (mine) await local().set({ discoverCache: mine });
+      await local().set(items);
+    }
+  }
+  const area = () => ({
+    get: (keys) => local().get(keys),
+    set: setOrMakeRoom,
+    remove: (keys) => local().remove(keys),
+  });
+
+  /** The name of everything stored, without reading what it holds where the browser can say. */
+  const storedKeys = async () => (local().getKeys ? local().getKeys() : Object.keys(await local().get(null)));
 
   // The queue orders calls in this context. The Web Lock also covers the background and other
   // extension tabs, each of which has its own copy of this script and the same storage area.
@@ -199,7 +255,7 @@
   }
 
   async function loadAll() {
-    const data = await area().get(['profiles', 'profileOrder', 'settings']);
+    const data = await area().get(['profiles', 'profileOrder', 'settings', 'aiKeys', 'aiKey']);
     let profiles = record(data.profiles) ? data.profiles : {};
     let order = orderedIds(profiles, data.profileOrder);
     const settings = withDefaults(data.settings);
@@ -209,6 +265,7 @@
       settings.revision = 2;
       dirty = true;
     }
+    if (moveModels(data.settings, settings, !!data.aiKey || Object.keys(data.aiKeys || {}).length > 0)) dirty = true;
     if (!order.length) {
       // Fixed id: several contexts (worker, popup, settings tab) may create the first profile at once.
       const p = JTF.fields.createProfile('My profile');
@@ -277,7 +334,13 @@
     const nextOrder = order.filter((x) => x !== id);
     if (settings.activeProfileId === id) settings.activeProfileId = nextOrder[0];
     await area().set({ profiles, profileOrder: nextOrder, settings });
-    await area().remove([...DOC_TYPES.map((w) => docKey(id, w)), kitKey(id), `shortlist:${id}`, `jobInterests:${id}`]);
+    await area().remove([
+      ...DOC_TYPES.map((w) => docKey(id, w)),
+      kitKey(id),
+      `shortlist:${id}`,
+      `jobInterests:${id}`,
+      `tonight:${id}`,
+    ]);
   });
 
   async function setActive(id) {
@@ -449,6 +512,82 @@
   const FALLBACK_ORDER = ['anthropic', 'openrouter', 'deepseek'];
   const aiSettings = (settings) => Object.assign({}, DEFAULT_SETTINGS.ai, (settings && settings.ai) || {});
 
+  // The Claude models a newer one of the same kind took the place of, none of them cheaper than what replaced it.
+  const CLAUDE_NEXT = {
+    'sonnet-5.6': ['sonnet-5.5', 'sonnet-5', 'sonnet-4.6', 'sonnet-4.5'],
+    'opus-5.6': ['opus-5.5', 'opus-5', 'opus-4.8', 'opus-4.7', 'opus-4.6', 'opus-4.5'],
+    'haiku-5.5': ['haiku-4.5'],
+    'fable-5.2': ['fable-5.1', 'fable-5'],
+  };
+  /** CLAUDE_NEXT with the ids as one provider writes them: { 'claude-sonnet-5-5': { to: 'claude-sonnet-5-6' }, … }. */
+  const claudeNext = (id) =>
+    Object.fromEntries(
+      Object.entries(CLAUDE_NEXT).flatMap(([to, olds]) => olds.map((old) => [id(old), { to: id(to) }])),
+    );
+  // Every replaced model and what it is now (`gone`: its provider switched it off, so there is no going back). And each
+  // provider's default before, which a choice left alone meant.
+  const NEXT_MODELS = {
+    anthropic: claudeNext((m) => `claude-${m.replace('.', '-')}`),
+    openrouter: claudeNext((m) => `anthropic/claude-${m}`),
+    deepseek: {
+      'deepseek-chat': { to: 'deepseek-flash', gone: true },
+      'deepseek-reasoner': { to: 'deepseek-flash', gone: true },
+    },
+  };
+  const LAST_DEFAULTS = { anthropic: 'claude-sonnet-5-5', deepseek: 'deepseek-chat' };
+
+  /**
+   * Moves each saved model that a newer one took the place of to that one, once: `saved`, the settings as stored,
+   * changed in `settings`; true when it did anything. Every older Claude goes to the current one of its kind, however it
+   * was chosen; a dated id ("claude-sonnet-5-5-20260901") was typed to stay put. What moved is noted in ai.moved, for the
+   * way back. Somebody who never set the AI up (OpenRouter, the default before, with no model chosen and no key for
+   * anything: `keyed`) starts on Claude, the default now.
+   */
+  function moveModels(saved, settings, keyed) {
+    if (!saved || (saved.ai && saved.ai.moved)) return false;
+    const ai = { ...aiSettings(settings), provider: (saved.ai && saved.ai.provider) || 'openrouter' };
+    const models = Object.assign({}, ai.models);
+    const untouched = ai.provider === 'openrouter' && !keyed && !ai.model && !Object.values(models).some(Boolean);
+    if (untouched) ai.provider = DEFAULT_SETTINGS.ai.provider;
+    else if (models[ai.provider] == null) models[ai.provider] = ai.model || '';
+    const discover = settings.discoverAi;
+    const moved = {};
+    const next = (provider, model) => NEXT_MODELS[provider]?.[model];
+    for (const [provider, model] of Object.entries(models)) {
+      const from = model || LAST_DEFAULTS[provider];
+      const to = next(provider, from);
+      if (!to) continue;
+      moved[provider] = { provider, from, ...to };
+      // A choice left to the default follows the default.
+      if (model) models[provider] = to.to;
+    }
+    const to = next(discover.provider, discover.model);
+    if (to) {
+      moved.discover = { provider: discover.provider, from: discover.model, ...to };
+      settings.discoverAi = { ...discover, model: to.to };
+    }
+    settings.ai = { ...ai, models, model: models[ai.provider] || '', moved };
+    return true;
+  }
+
+  /** Settles one of ai.moved: the model it was (moveModels' way back), or with `keep` the one it was moved to. */
+  const settleMovedModel = exclusive(async function settleMovedModel(id, { keep = false } = {}) {
+    const settings = await getSettings();
+    const ai = aiSettings(settings);
+    const { [id]: was, ...moved } = ai.moved;
+    if (!was) return ai;
+    settings.ai = { ...ai, moved };
+    if (!keep && !was.gone && id === 'discover') {
+      const d = settings.discoverAi;
+      if (d.provider === was.provider && d.model === was.to) settings.discoverAi = { ...d, model: was.from };
+    } else if (!keep && !was.gone && ['', was.to].includes(modelFor(ai, id))) {
+      settings.ai.models = { ...ai.models, [id]: was.from };
+      if (ai.provider === id) settings.ai.model = was.from;
+    }
+    await area().set({ settings });
+    return settings.ai;
+  });
+
   /** The API keys, one per provider: { openrouter: 'sk-or-…', deepseek: 'sk-…' }. (Older versions kept one.) */
   async function getAiKeys() {
     const got = await area().get(['aiKeys', 'aiKey']);
@@ -481,7 +620,10 @@
     await area().remove('aiKey');
   });
 
-  /** Change the AI settings: { provider, model, baseUrl, fallback, backupKeys, fast }; models are kept per provider. */
+  /**
+   * Change the AI settings: { provider, model, baseUrl, workspace, fallback, backupKeys, fast }; models are kept per
+   * provider.
+   */
   const saveAiSettings = exclusive(async function saveAiSettings(patch) {
     const settings = await getSettings();
     const prev = aiSettings(settings);
@@ -491,6 +633,10 @@
     if (ai.models[prev.provider] == null && prev.model) ai.models[prev.provider] = prev.model;
     if ('model' in patch) ai.models[ai.provider] = String(patch.model || '').trim();
     else ai.model = ai.models[ai.provider] != null ? ai.models[ai.provider] : '';
+    // A model of the person's own choosing since: nothing left to say about the one it was moved to.
+    const was = ai.moved[ai.provider];
+    if (was && ![was.to, ''].includes(ai.models[ai.provider] || ''))
+      ai.moved = Object.fromEntries(Object.entries(ai.moved).filter(([id]) => id !== ai.provider));
     settings.ai = ai;
     await area().set({ settings });
     return ai;
@@ -502,6 +648,12 @@
     return provider === ai.provider ? ai.model || '' : '';
   }
 
+  /** What goes with every request to a provider: Claude's fast mode (left out by ai.js for others) and workspace. */
+  const withEach = (ai) => (provider) => ({
+    ...(ai.fast === true ? { fast: true } : {}),
+    ...(provider === 'anthropic' && ai.workspace ? { workspace: ai.workspace } : {}),
+  });
+
   /**
    * The AI settings with the key, ready for JTF.ai. With fallback on, another provider you have a key for
    * comes along as `fallback`, for when the chosen one is out of credit, rate-limited or down.
@@ -509,19 +661,24 @@
   async function aiConfig() {
     const [settings, keys] = await Promise.all([getSettings(), getAiKeys()]);
     const ai = aiSettings(settings);
-    // Fast mode is Claude's (Opus only): ai.js leaves it out for any other provider or model.
-    const fast = ai.fast === true ? { fast: true } : {};
+    const also = withEach(ai);
     const config = {
       provider: ai.provider,
       model: modelFor(ai, ai.provider),
       // The address is only for "Other" providers; Claude, OpenRouter and DeepSeek have their own.
       baseUrl: ai.provider === 'custom' ? ai.baseUrl || '' : '',
       apiKey: keys[ai.provider] || '',
-      ...fast,
+      ...also(ai.provider),
     };
     const other = ai.fallback !== false && FALLBACK_ORDER.find((id) => id !== ai.provider && keys[id]);
     if (other)
-      config.fallback = { provider: other, model: modelFor(ai, other), baseUrl: '', apiKey: keys[other], ...fast };
+      config.fallback = {
+        provider: other,
+        model: modelFor(ai, other),
+        baseUrl: '',
+        apiKey: keys[other],
+        ...also(other),
+      };
     return config;
   }
 
@@ -552,17 +709,23 @@
     const d = discoverAiSettings(settings);
     if (!d.provider || !keys[d.provider]) return { ...(await aiConfig()), source: 'settings', effort: d.effort };
     const ai = aiSettings(settings);
-    const fast = ai.fast === true ? { fast: true } : {};
+    const also = withEach(ai);
     const config = {
       provider: d.provider,
       model: d.model || modelFor(ai, d.provider),
       baseUrl: d.provider === 'custom' ? ai.baseUrl || '' : '',
       apiKey: keys[d.provider],
-      ...fast,
+      ...also(d.provider),
     };
     const other = ai.fallback !== false && FALLBACK_ORDER.find((id) => id !== d.provider && keys[id]);
     if (other)
-      config.fallback = { provider: other, model: modelFor(ai, other), baseUrl: '', apiKey: keys[other], ...fast };
+      config.fallback = {
+        provider: other,
+        model: modelFor(ai, other),
+        baseUrl: '',
+        apiKey: keys[other],
+        ...also(other),
+      };
     return { ...config, source: 'discover', effort: d.effort };
   }
 
@@ -632,8 +795,66 @@
     if ((existingOnly && i < 0) || (expectedText !== undefined && letters[i]?.text !== expectedText)) return null;
     if (i >= 0) letters[i] = Object.assign(letters[i], entry);
     else letters.unshift(Object.assign({ id: JTF.util.uid(), createdAt: Date.now() }, entry));
-    await area().set({ letters: letters.slice(0, LETTER_LIMIT) });
+    await area().set(await shelved('letters', letters));
     return i >= 0 ? letters[i] : letters[0];
+  });
+
+  // What each list's shelf is called, holds and keeps of an entry: a letter's PDF is laid out again from its text when
+  // it is asked for (background.js freshLetterPdf), a tailored CV's can't be; Quick apply's own letters never go on it.
+  const SHELVES = {
+    letters: {
+      shelf: 'oldLetters',
+      limit: LETTER_LIMIT,
+      keep: OLD_LETTER_LIMIT,
+      fits: (l) => !l.quick,
+      slim: (l) => (l.letter && l.header ? { ...l, pdf: null, pdfStale: true } : l),
+    },
+    answers: { shelf: 'oldAnswers', limit: 80, keep: OLD_ANSWERS_LIMIT, fits: () => true, slim: (e) => e },
+  };
+
+  /** A list within its limit, and its shelf with what that pushed out on top: { [key]: list, [shelf]: … } to store. */
+  async function shelved(key, list, shelf) {
+    const s = SHELVES[key];
+    const same = shelf ? { [s.shelf]: shelf } : {};
+    if (list.length <= s.limit || !JTF.housekeeping) return { [key]: list.slice(0, s.limit), ...same };
+    const { list: kept, over } = JTF.housekeeping.shelve(list, s.limit, Date.now());
+    const put = over.filter(s.fits).map(s.slim);
+    if (!put.length) return { [key]: kept, ...same };
+    const before = shelf || (await getShelf(s.shelf));
+    const ids = new Set(put.map((x) => x.id));
+    return { [key]: kept, [s.shelf]: [...put, ...before.filter((x) => !ids.has(x.id))].slice(0, s.keep) };
+  }
+
+  async function getShelf(shelf) {
+    const list = (await area().get(shelf))[shelf];
+    return Array.isArray(list) ? list.filter(record) : [];
+  }
+  const getOldLetters = () => getShelf('oldLetters');
+  const getOldAnswers = () => getShelf('oldAnswers');
+
+  /** Put an older letter or an application's older answers back at the top of its list (key: 'letters' | 'answers'). */
+  const unshelve = exclusive(async function unshelve(key, id) {
+    const { shelf } = SHELVES[key];
+    const old = await getShelf(shelf);
+    const found = old.find((x) => x.id === id);
+    if (!found) return null;
+    const back = { ...found };
+    delete back.old;
+    const list = [back, ...((await area().get(key))[key] || [])];
+    // One write: off the shelf and on the list, and what the list now pushes out in its turn on the shelf.
+    await area().set(
+      await shelved(
+        key,
+        list,
+        old.filter((x) => x.id !== id),
+      ),
+    );
+    return back;
+  });
+
+  const dropShelved = exclusive(async function dropShelved(key, id) {
+    const { shelf } = SHELVES[key];
+    await area().set({ [shelf]: id == null ? [] : (await getShelf(shelf)).filter((x) => x.id !== id) });
   });
 
   // Re-read both the stored draft and its destination inside the write lock. Updating a
@@ -644,12 +865,14 @@
     if (!letter) return { error: 'That letter no longer exists.' };
     if (letter.profileId !== settings.activeProfileId)
       return { error: 'The active profile changed while the letter was being written. No document was attached.' };
-    const { url, trail } = await destination();
+    // `same`: the caller has made sure the page is this letter's application, where its address alone can't say.
+    const { url, trail, same } = await destination(letter);
     if (!url) return { error: 'The application tab was closed.' };
-    if (url !== confirmedUrl && !JTF.application.canAttach(letter, url, trail))
+    if (url !== confirmedUrl && !same && !JTF.application.canAttach(letter, url, trail))
       return { error: 'The tab moved to a different job. No document was attached.' };
-    const anchor = url === confirmedUrl ? url : JTF.application.anchor(letter.url, url);
-    Object.assign(letter, { tabId, attachedAt: Date.now(), url: anchor });
+    const also = same && JTF.application.carriedOn(letter, url);
+    const anchor = also ? letter.url : url === confirmedUrl ? url : JTF.application.anchor(letter.url, url);
+    Object.assign(letter, { tabId, attachedAt: Date.now(), url: anchor, ...(also ? { also } : {}) });
     await area().set({ letters });
     return { letter };
   });
@@ -661,66 +884,187 @@
   /* ------------------------------------------------------------ quick apply */
 
   const QUICK_KEYS = ['quickApply', 'quickStatus'];
+  // The letters and CVs kept for “Last quick apply”: a few, as people apply in several tabs at once.
+  const QUICK_RESULTS = 5;
   const quickAreas = () => {
     const s = JTF.api.storage;
     return s.session ? [s.session, s.local] : [s.local];
   };
 
   /**
-   * The result of the last Quick apply: { createdAt, tabUrl, company, role, letter: { text, pdf, name },
-   * cv: { pdf, name, tex, changes } | null, note } (pdf: data URL). There is only ever one: saving replaces it.
-   * It lives in memory-only session storage where the browser has it, so it is gone when the browser closes.
+   * What Quick apply wrote, newest first: [{ id, createdAt, tabId, letterId, tabUrl, company, role, letter: { text, pdf,
+   * name } | null, cv: { pdf, name, tex, changes } | null, note }] (pdf: data URL), one per application. They live in
+   * memory-only session storage where the browser has it, so they are gone when the browser closes.
    */
-  async function getQuickApply() {
+  async function getQuickResults() {
     for (const a of quickAreas()) {
       const got = (await a.get('quickApply').catch(() => ({}))).quickApply;
-      if (got) return got;
+      if (Array.isArray(got) && got.length) return got;
     }
-    return null;
+    return [];
+  }
+
+  const getQuickApply = async () => (await getQuickResults())[0] || null;
+
+  async function setQuickResults(list) {
+    const [first, ...rest] = quickAreas();
+    for (const a of rest) await a.remove('quickApply').catch(() => {});
+    if (!list.length) return first.remove('quickApply');
+    try {
+      await first.set({ quickApply: list });
+    } catch (err) {
+      // Session storage is small; local storage has room for the PDFs.
+      await first.remove('quickApply').catch(() => {});
+      for (const a of rest) await a.set({ quickApply: list });
+      if (!rest.length) throw err;
+    }
   }
 
   const saveQuickApply = exclusive(async function saveQuickApply(record) {
-    const [first, ...rest] = quickAreas();
-    const entry = Object.assign({ createdAt: Date.now() }, record);
-    for (const a of rest) await a.remove('quickApply').catch(() => {});
-    try {
-      await first.set({ quickApply: entry });
-    } catch (err) {
-      // Session storage is small; local storage has room for two PDFs.
-      for (const a of rest) await a.set({ quickApply: entry });
-      if (!rest.length) throw err;
-    }
+    const entry = Object.assign({ id: JTF.util.uid(), createdAt: Date.now() }, record);
+    // One written again for the same application takes the place of the one before; another application's, asked for in
+    // the same tab, stays.
+    const { jobIdentity, otherJob } = JTF.application;
+    const said = (r) => JTF.util.normalize(`${r.company || ''} | ${r.role || ''}`);
+    const again = (r) => {
+      if (entry.letterId && r.letterId === entry.letterId) return true;
+      if (entry.tabId == null || r.tabId !== entry.tabId || otherJob(r.tabUrl, entry.tabUrl)) return false;
+      const { id } = jobIdentity(entry.tabUrl);
+      return (!!id && id === jobIdentity(r.tabUrl).id) || said(r) === said(entry);
+    };
+    await setQuickResults([entry, ...(await getQuickResults()).filter((r) => !again(r))].slice(0, QUICK_RESULTS));
     return entry;
   });
 
-  /** Quick apply's progress: { state: 'running' | 'done' | 'error', message, tabId, studioTabId, at }. */
-  async function getQuickStatus() {
-    return (
+  /**
+   * Quick apply's progress, one record per application tab: { id, tabId, studioTabId, url, state: 'wanted' | 'queued' |
+   * 'running' | 'done' | 'error', message, at, … } (see lib/desk.js for the rest). Without a tab, the latest of any.
+   */
+  async function getQuickStatuses() {
+    const got = (
+      await quickAreas()[0]
+        .get('quickStatus')
+        .catch(() => ({}))
+    ).quickStatus;
+    return Object.values(got || {}).filter((s) => s && typeof s === 'object');
+  }
+
+  async function getQuickStatus(tabId) {
+    const all = await getQuickStatuses();
+    if (tabId !== undefined) return all.find((s) => s.tabId === tabId) || null;
+    return all.sort((a, b) => b.at - a.at)[0] || null;
+  }
+
+  /** Change the records under the write lock: `change({ [tabId]: status })` edits them in place and returns the answer. */
+  const editQuickStatus = exclusive(async function editQuickStatus(change) {
+    const all =
       (
         await quickAreas()[0]
           .get('quickStatus')
           .catch(() => ({}))
-      ).quickStatus || null
-    );
+      ).quickStatus || {};
+    const out = change(all);
+    await quickAreas()[0].set({ quickStatus: all });
+    return out;
+  });
+
+  /** A tab's record, in place of the one it had. */
+  const setQuickStatus = (status) =>
+    editQuickStatus((all) => (all[status.tabId] = Object.assign({}, status, { at: Date.now() })));
+
+  // A run's record: the tab's own, or one that went on in another tab since (moveQuickStatus), as its studio knows it.
+  const runOf = (all, tabId, id) =>
+    all.find((s) => s.id === id && (s.tabId === tabId || (s.was || []).includes(tabId))) || null;
+
+  /** The record of the run `id` asked for in a tab, wherever its application is now; null once it was replaced. */
+  const getQuickRun = async (tabId, id) => runOf(await getQuickStatuses(), tabId, id);
+
+  /** Add to a tab's record, when it is still the same run (`id`): a late word from one replaced since says nothing. */
+  const patchQuickStatus = (tabId, id, patch) =>
+    editQuickStatus((all) => {
+      const old = runOf(Object.values(all), tabId, id);
+      return old && Object.assign(old, patch, { at: Date.now() });
+    });
+
+  /** A record goes on as another tab's, which has none of its own: the first tab is for another application now. */
+  const moveQuickStatus = (tabId, to) =>
+    editQuickStatus((all) => {
+      const old = all[tabId];
+      if (!old || all[to]) return null;
+      delete all[tabId];
+      return (all[to] = { ...old, tabId: to, formTab: null, was: [...(old.was || []), tabId] });
+    });
+
+  const removeQuickStatus = (tabId) => editQuickStatus((all) => delete all[tabId]);
+
+  /** What is on a profile's list for tonight (lib/night-run.js); without one, on everyone's. */
+  async function getTonight(profileId) {
+    const { profileOrder: ids } = await area().get('profileOrder');
+    const mine = (ids || []).filter((id) => !profileId || id === profileId);
+    const got = mine.length ? await area().get(mine.map((id) => `tonight:${id}`)) : {};
+    return Object.values(got).flatMap((t) => (t && Array.isArray(t.items) ? t.items : []));
   }
 
-  async function setQuickStatus(status) {
-    const next = Object.assign({}, status, { at: Date.now() });
-    await quickAreas()[0].set({ quickStatus: next });
+  /**
+   * Change a profile's list for tonight: `fn(items)` returns it as it should be, read fresh under the same lock as every
+   * other write (a run ends while the page takes another item off). Null, or the same list, changes nothing.
+   */
+  const updateTonight = exclusive(async function updateTonight(profileId, fn) {
+    const { profileOrder: ids } = await area().get('profileOrder');
+    const before = await getTonight(profileId);
+    const next = (ids || []).includes(profileId) ? await fn(before) : null;
+    if (!next || next === before) return before;
+    if (next.length) await area().set({ [`tonight:${profileId}`]: { items: next } });
+    else await area().remove(`tonight:${profileId}`);
     return next;
-  }
+  });
 
-  /** Letters saved by Quick apply (flagged `quick`): they exist only so the form fill can attach them. */
-  const removeQuickLetters = exclusive(async function removeQuickLetters() {
-    const letters = await getLetters();
-    const keep = letters.filter((l) => !l.quick);
+  /** Quick apply's letters (flagged `quick`) that no result and no application still at work needs. */
+  const sweepQuickLetters = exclusive(async function sweepQuickLetters() {
+    const [letters, results, statuses, history, tonight] = await Promise.all([
+      getLetters(),
+      getQuickResults(),
+      getQuickStatuses(),
+      getHistory(),
+      getTonight(),
+    ]);
+    // Nor one that was sent (its application's copy names it), nor one written ahead for Tonight.
+    const sent = history.map((a) => a.copy).filter((c) => c && c.sentAt);
+    const needed = new Set([...results, ...statuses, ...sent, ...tonight].map((x) => x.letterId).filter(Boolean));
+    const keep = letters.filter((l) => !l.quick || needed.has(l.id));
     if (keep.length !== letters.length) await area().set({ letters: keep });
   });
 
-  /** Forget the last Quick apply: its record, its progress and the letter kept for the form. */
+  /**
+   * Forget one of Quick apply's results (or, without an id, them all) and the letter kept for its form. An application
+   * still being written for keeps its place: its uploads must go on waiting.
+   */
+  const forget = exclusive(async function forget(id) {
+    const gone = (await getQuickResults()).filter((r) => !id || r.id === id);
+    await setQuickResults(
+      (await getQuickResults()).filter((r) => !gone.includes(r) && !gone.some((g) => g.id === r.id)),
+    );
+    const letters = new Set(gone.map((r) => r.letterId).filter(Boolean));
+    const all =
+      (
+        await quickAreas()[0]
+          .get('quickStatus')
+          .catch(() => ({}))
+      ).quickStatus || {};
+    for (const [key, s] of Object.entries(all))
+      if (/^(done|error)$/.test(s.state) && (!id || letters.has(s.letterId))) delete all[key];
+    await quickAreas()[0].set({ quickStatus: all });
+  });
+
+  async function forgetQuickResults(id) {
+    await forget(id);
+    await sweepQuickLetters();
+  }
+
+  /** Forget Quick apply altogether (the browser started afresh): its results, its progress and its letters. */
   async function clearQuickApply() {
     for (const a of quickAreas()) await a.remove(QUICK_KEYS).catch(() => {});
-    await removeQuickLetters();
+    await sweepQuickLetters();
   }
 
   async function letterFor(where) {
@@ -728,8 +1072,6 @@
   }
 
   /* ------------------------------------------------------------ AI answers */
-
-  const ANSWERS_LIMIT = 80;
 
   async function getAnswers() {
     return (await area().get('answers')).answers || [];
@@ -768,7 +1110,7 @@
       list.splice(list.indexOf(old), 1);
       list.unshift(old);
     } else list.unshift({ id: JTF.util.uid(), at: now, ...entry });
-    await area().set({ answers: list.slice(0, ANSWERS_LIMIT) });
+    await area().set(await shelved('answers', list));
     return old || list[0];
   });
 
@@ -776,9 +1118,63 @@
     await area().set({ answers: (await getAnswers()).filter((e) => e.id !== id) });
   });
 
-  /** Written answers from every application, for the model to reuse: [{ question, answer, company, at }]. */
+  /**
+   * A written answer the person changed in the form, remembered as they left it. It is their own word from then on:
+   * `draft` keeps what the AI had written, and goes again when they put that back.
+   */
+  const editAnswer = exclusive(async function editAnswer(where, { key, value }) {
+    const list = await getAnswers();
+    const now = Date.now();
+    const item = list
+      .filter((e) => JTF.application.matches(e, where, now))
+      .flatMap((e) => e.items || [])
+      .find((i) => i.key === key && i.kind === 'essay');
+    if (!item || item.value === value) return false;
+    const draft = item.draft ?? item.value;
+    const words = (t) => String(t).replace(/\s+/g, ' ').trim();
+    item.value = value;
+    if (words(value) === words(draft)) delete item.draft;
+    else {
+      item.draft = draft;
+      // What the draft rested on, and what was said about it, no longer speak for these words.
+      delete item.evidence;
+      item.warnings = [];
+    }
+    await area().set({ answers: list });
+    return true;
+  });
+
+  /**
+   * A written answer as the person left it in the form, where editAnswer() couldn't tell (a rich text editor, a draft
+   * that was in doubt and so never saved, one they wrote from nothing): their own word, `draft` what the AI had written,
+   * or ''. `entry`: the application's saved answers by `id`, else whose they are (as saveAnswers takes them); `item`:
+   * { key, question, value, draft }. With `value` null the draft they rewrote goes, and nothing is put in its place.
+   */
+  const reviseAnswer = exclusive(async function reviseAnswer(entry, { key, question, value, draft = '' }, trail = []) {
+    const list = await getAnswers();
+    const now = Date.now();
+    const at = entry.id ? list.find((e) => e.id === entry.id) : null;
+    const old = at || list.find((e) => JTF.application.matches(e, { ...entry, trail }, now));
+    const rest = ((old && old.items) || []).filter((i) => i.key !== key);
+    if (value == null) {
+      if (!old || rest.length === old.items.length) return false;
+      old.items = rest;
+      await area().set({ answers: list.filter((e) => e !== old || rest.length) });
+      return true;
+    }
+    const item = { key, question, kind: 'essay', value, basis: 'yours', warnings: [], draft };
+    if (old) old.items = [item, ...rest];
+    else list.unshift({ ...entry, id: JTF.util.uid(), at: now, items: [item] });
+    await area().set(await shelved('answers', list));
+    return true;
+  });
+
+  /**
+   * Written answers from every application, for the model to reuse: [{ question, answer, company, at, own }]. `own`:
+   * the person wrote or changed it; otherwise it is the AI's draft, never proof of what it says. Theirs come first.
+   */
   async function answerBank(profileId) {
-    return (await getAnswers())
+    const bank = (await getAnswers())
       .filter((e) => !profileId || e.profileId === profileId)
       .flatMap((e) =>
         (e.items || [])
@@ -788,8 +1184,15 @@
               typeof i.value === 'string' &&
               !(i.warnings || []).some((w) => /^check this is true/i.test(w)),
           )
-          .map((i) => ({ question: i.question, answer: i.value, company: e.company || '', at: e.at })),
+          .map((i) => ({
+            question: i.question,
+            answer: i.value,
+            company: e.company || '',
+            at: e.at,
+            own: i.draft != null,
+          })),
       );
+    return bank.sort((a, b) => Number(b.own) - Number(a.own));
   }
 
   /* ------------------------------------------------------------- tab jobs */
@@ -840,40 +1243,195 @@
     return list.filter((h) => h && typeof h === 'object').map((h) => (h.id ? h : { ...h, id: legacyId(h) }));
   }
 
-  // What the first step found of the job stays: a later step's heading ("My Information") is no better a role. A later
-  // step only fills in what is still missing.
+  // Without the tracker's rules (a page that only reads the log): what the first step found of the job stays.
   const STICKY = ['company', 'role', 'location', 'jobUrl', 'ats', 'jobId', 'atsCompany', 'title'];
+  const withinLimit = (list) =>
+    JTF.housekeeping && JTF.tracker ? JTF.housekeeping.trim(list, HISTORY_LIMIT) : list.slice(0, HISTORY_LIMIT);
 
   /**
-   * Log an application. A later step of the same one (the same page within the hour, the same job id on the same site,
-   * or the same employer and role within 14 days: JTF.tracker.sameApplication) updates its entry, keeping the date it
-   * was first filled. → the entry.
+   * Log an application. A fill of one already in the log (another step, a refill, the form opened again, the posting's
+   * address and the form's: JTF.tracker.findApplication) updates its entry with the richest of both, keeping the date
+   * it was first filled. `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has
+   * been. → the entry.
    */
-  const addHistory = exclusive(async function addHistory(entry) {
+  const addHistory = exclusive(async function addHistory(entry, { sameTab = '', trail = [] } = {}) {
     const history = await getHistory();
     const now = Date.now();
-    const same = JTF.tracker
-      ? (h) => JTF.tracker.sameApplication(h, entry, now)
-      : (h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000;
-    const recent = history.find(same);
-    if (recent) {
-      const filled = Math.max(recent.filled || 0, entry.filled || 0);
-      for (const [k, v] of Object.entries(entry)) if (!(STICKY.includes(k) && recent[k])) recent[k] = v;
-      Object.assign(recent, { updatedAt: now, filled });
-    } else history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
-    await area().set({ history: history.slice(0, HISTORY_LIMIT) });
-    return recent || history[0];
+    const T = JTF.tracker;
+    const i = T
+      ? T.findApplication(history, entry, now, { sameTab, trail })
+      : history.findIndex((h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000);
+    if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
+    else if (T) history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
+    else {
+      const filled = Math.max(history[i].filled || 0, entry.filled || 0);
+      for (const [k, v] of Object.entries(entry)) if (!(STICKY.includes(k) && history[i][k])) history[i][k] = v;
+      Object.assign(history[i], { updatedAt: now, filled });
+    }
+    const out = history[Math.max(i, 0)];
+    await area().set({ history: withinLimit(history) });
+    return out;
   });
 
   /** Change the log: `fn(history)` returns it as it should be (read fresh and written at once). */
   const updateHistory = exclusive(async function updateHistory(fn) {
     const next = (await fn(await getHistory())) || [];
-    await area().set({ history: next.slice(0, HISTORY_LIMIT) });
+    await area().set({ history: withinLimit(next) });
     return next;
   });
 
-  async function clearHistory() {
+  /** The log emptied, and with it every copy of what its applications sent. */
+  const clearHistory = exclusive(async function clearHistory() {
+    await dropRecords(await recordKeys());
+    await forgetCopies();
     await area().set({ history: [] });
+  });
+
+  /* ----------------------------------------- what was sent (lib/record.js) */
+
+  const recordKey = (id) => `record:${id}`;
+  const recordKeys = async () => (await storedKeys()).filter((k) => k.startsWith('record:'));
+  /** Which applications have a copy kept, one removed today among them (its copy goes with the daily tidy). */
+  const recordIds = async () => (await recordKeys()).map((k) => k.slice('record:'.length));
+  const dropRecords = async (keys) => keys.length && area().remove(keys);
+
+  /** The copies in memory, from before the person said whether to keep any: { [application id]: … }. */
+  async function getCopies() {
+    const all = (await (sessionArea() ? sessionArea().get(null) : {})) || {};
+    const mine = Object.entries(all).filter(([k]) => k.startsWith('copy:'));
+    return Object.fromEntries(mine.map(([k, v]) => [k.slice('copy:'.length), v]));
+  }
+
+  async function forgetCopies(ids) {
+    const keys = (ids || Object.keys(await getCopies())).map((id) => `copy:${id}`);
+    if (sessionArea() && keys.length) await sessionArea().remove(keys);
+  }
+
+  /** The copies kept of these applications (without `ids`, of all): { [id]: copy }, without those that have none. */
+  async function getRecords(ids) {
+    const keys = ids ? ids.map(recordKey) : await recordKeys();
+    if (!keys.length) return {};
+    const got = Object.values(await area().get(keys)).filter(record);
+    return Object.fromEntries(got.map((r) => [r.id, r]));
+  }
+
+  const getRecord = async (id) => (await getRecords([id]))[id] || null;
+
+  /** What an entry of the log says of the copy kept with it, so that its row can say so without reading it. */
+  const marked = (app, r) => ({
+    ...app,
+    copy: { answers: r.answers.length, at: r.at, letterId: (r.letter && r.letter.id) || '', sentAt: r.sentAt || 0 },
+  });
+  const sentOf = (app) => (JTF.tracker ? JTF.tracker.sentAt(app) : (app.copy && app.copy.sentAt) || 0);
+
+  /**
+   * Keep a copy of what an application sent, with its entry of the log. Not while the person hasn't said that copies are
+   * kept, or has said they aren't, unless one is put `back` (Undo); nor for an application the log no longer has. →
+   * the copy as kept, or null.
+   */
+  const saveRecord = exclusive(async function saveRecord(rec, { back = false } = {}) {
+    const settings = await getSettings();
+    if (!back && (settings.keepSent !== true || settings.logApplications === false)) return null;
+    const history = await getHistory();
+    const app = JTF.tracker ? JTF.tracker.keeper(history, rec.id) : history.find((a) => a.id === rec.id);
+    if (!app) return null;
+    const kept = { ...rec, id: app.id, sentAt: sentOf(app) };
+    // One write: an entry never says it has a copy that isn't there.
+    await area().set({
+      [recordKey(app.id)]: kept,
+      history: history.map((a) => (a === app ? marked(a, kept) : a)),
+    });
+    return kept;
+  });
+
+  /** Delete the copies of these applications, or 'all' of them; their entries in the log stay. → how many went. */
+  const removeRecords = exclusive(async function removeRecords(ids) {
+    const all = ids === 'all';
+    const keys = (await recordIds()).filter((id) => all || ids.includes(id)).map(recordKey);
+    const history = await getHistory();
+    const has = (a) => a.copy && (all || ids.includes(a.id));
+    if (history.some(has)) await area().set({ history: history.map((a) => (has(a) ? unmarked(a) : a)) });
+    await dropRecords(keys);
+    await forgetCopies(all ? undefined : ids);
+    return keys.length;
+  });
+
+  const unmarked = (app) => {
+    const a = { ...app };
+    delete a.copy;
+    return a;
+  };
+
+  /**
+   * Say on each copy, and on its entry, when its application was sent as the log has it by now: its page said so while
+   * the browser was closing, an email did, you did, or you took that back. → how many changed.
+   */
+  const stampRecords = exclusive(async function stampRecords() {
+    const history = await getHistory();
+    const off = history.filter((a) => a.copy && !(a.old && a.old.into) && (a.copy.sentAt || 0) !== sentOf(a));
+    if (!off.length) return 0;
+    const kept = await getRecords(off.map((a) => a.id));
+    const set = {
+      history: history.map((a) => (off.includes(a) ? { ...a, copy: { ...a.copy, sentAt: sentOf(a) } } : a)),
+    };
+    for (const a of off) if (kept[a.id]) set[recordKey(a.id)] = { ...kept[a.id], sentAt: sentOf(a) };
+    await area().set(set);
+    return off.length;
+  });
+
+  /**
+   * Which of two copies of one application stands for it: the one that was sent before one that wasn't (the form opened
+   * again later says nothing of what went), else the newer.
+   */
+  const better = (a, b) => (!a || (b && (!!b.sentAt - !!a.sentAt || b.at - a.at) > 0) ? b : a);
+
+  /**
+   * The copies as they should be now, for tidyUp(): each with the entry its own was joined to, none without an entry,
+   * no more than RECORD_LIMIT (over it, the oldest of the applications that ended, then of the rest, lose the job's
+   * description, then go); and every entry saying what it has. → { set, gone (keys), history }.
+   */
+  async function tidyRecords(keys, history, moved) {
+    const T = JTF.tracker;
+    const out = { set: {}, gone: [], history };
+    if (!T || (!keys.length && !history.some((a) => a.copy))) return out;
+    const kept = new Map();
+    for (const key of keys) {
+      const id = key.slice('record:'.length);
+      const app = T.keeper(history, id) || T.keeper(history, moved[id]);
+      if (!app || app.id !== id) out.gone.push(key);
+      if (!app) continue;
+      const r = (await area().get(key))[key];
+      if (record(r) && Array.isArray(r.answers)) kept.set(app.id, better(kept.get(app.id), r));
+      else out.gone.push(key);
+    }
+    const byId = new Map(history.map((a) => [a.id, a]));
+    const rank = (id) => (T.OUTCOMES.includes(T.settle({ ...byId.get(id) }).stage) ? 0 : 1);
+    const over = [...kept.keys()]
+      .map((id) => ({ id, rank: rank(id), at: T.lastNews(byId.get(id)) || 0 }))
+      .sort((x, y) => x.rank - y.rank || x.at - y.at)
+      .slice(0, Math.max(0, kept.size - RECORD_LIMIT));
+    for (const { id } of over) {
+      const r = kept.get(id);
+      if (r.posting && r.posting.text) kept.set(id, { ...r, posting: { ...r.posting, text: '' }, shortened: true });
+      else {
+        kept.delete(id);
+        out.gone.push(recordKey(id));
+      }
+    }
+    const was = await getRecords([...kept.keys()]);
+    for (const [id, r] of kept) {
+      const next = { ...r, id, sentAt: sentOf(byId.get(id)) };
+      kept.set(id, next);
+      if (JSON.stringify(next) !== JSON.stringify(was[id])) out.set[recordKey(id)] = next;
+    }
+    out.history = history.map((a) => {
+      const r = kept.get(a.id);
+      if (!r) return a.copy ? unmarked(a) : a;
+      const next = marked(a, r);
+      return JSON.stringify(a.copy) === JSON.stringify(next.copy) ? a : next;
+    });
+    if (out.history.every((a, i) => a === history[i])) out.history = history;
+    return out;
   }
 
   /** The application tracker's state (see the top of this file). */
@@ -890,6 +1448,103 @@
     next.unsorted = (next.unsorted || []).slice(0, 200);
     await area().set({ tracker: next });
     return next;
+  });
+
+  /* -------------------------------------------------------------- shortlist */
+
+  const shortlistKey = (profileId) => `shortlist:${profileId}`;
+
+  async function getShortlist(profileId) {
+    const key = shortlistKey(profileId);
+    const list = (await area().get(key))[key];
+    return Array.isArray(list) ? list : [];
+  }
+
+  /**
+   * Change a profile's shortlist: `fn(list)` returns it as it should be, read fresh under the same lock as every other
+   * write (two Find jobs tabs, housekeeping). Null from `fn`, or a list over SHORTLIST_LIMIT, changes nothing.
+   */
+  const updateShortlist = exclusive(async function updateShortlist(profileId, fn) {
+    const before = await getShortlist(profileId);
+    const next = await fn(before);
+    if (!next) return before;
+    if (next.length > SHORTLIST_LIMIT && next.length > before.length)
+      throw new Error(`Your shortlist is full (${SHORTLIST_LIMIT.toLocaleString('en-GB')} roles): remove some first.`);
+    await area().set({ [shortlistKey(profileId)]: next });
+    return next;
+  });
+
+  /* ----------------------------------------------------------- housekeeping */
+
+  async function getTidy() {
+    const t = (await area().get('tidy')).tidy;
+    return record(t) ? t : { since: 0, ranAt: 0 };
+  }
+
+  /** Note on it when the person was asked about the applications from before, and answered (housekeeping.js earlier). */
+  const setTidy = exclusive(async function setTidy(patch) {
+    const next = { ...(await getTidy()), ...patch };
+    await area().set({ tidy: next });
+    return next;
+  });
+
+  const TIDY_EVERY = 20 * 3600000;
+
+  /**
+   * Put away and remove what is due (the rules and their days: housekeeping.js): the log's duplicates and attempts
+   * never sent, closed roles on the shortlists, older letters and answers, emails left to sort, stale caches, and what
+   * a firm no longer watched left behind. Once a day whoever asks (`force` runs it now); only what changed is written.
+   * → { old, removed, merged, roles } or null when it isn't time.
+   */
+  const tidyUp = exclusive(async function tidyUp({ now = Date.now(), force = false } = {}) {
+    const H = JTF.housekeeping;
+    const tidy = await getTidy();
+    // (A clock put back must not stop it for good.)
+    if (!force && tidy.ranAt && now >= tidy.ranAt && now - tidy.ranAt < TIDY_EVERY) return null;
+    const since = tidy.since || now;
+    const settings = await getSettings();
+    const keys = await storedKeys();
+    const set = {};
+    const history = await getHistory();
+    const apps = H.applications(history, { now, since, days: H.tidyDays(settings), asked: tidy.asked });
+    if (apps.list !== history) set.history = withinLimit(apps.list);
+    if (keys.includes('tracker')) {
+      const t = await getTracker();
+      const unsorted = H.unsorted(t.unsorted, { now, moved: apps.moved });
+      if (unsorted !== t.unsorted) set.tracker = { ...t, unsorted };
+    }
+    let roles = 0;
+    const live = apps.list.filter((a) => !a.old);
+    for (const key of JTF.jobs ? keys.filter((k) => k.startsWith('shortlist:')) : []) {
+      const id = key.slice('shortlist:'.length);
+      const list = JTF.jobs.restore((await area().get(key))[key]);
+      const applied = JTF.jobs.applications(live, { id });
+      const next = H.shortlist(list, { now, applied: (r) => (applied.get(r.key) || {}).sent });
+      if (next === list) continue;
+      roles += list.length - next.length;
+      set[key] = next;
+    }
+    for (const { shelf, keep } of Object.values(SHELVES)) {
+      if (!keys.includes(shelf)) continue;
+      const list = await getShelf(shelf);
+      const next = H.shelf(list, { now, since, limit: keep });
+      if (next !== list) set[shelf] = next;
+    }
+    const cached = await area().get(['jobsCache', 'discoverCache']);
+    const fresh = H.caches(cached, now);
+    for (const k of ['jobsCache', 'discoverCache']) if (fresh[k] !== cached[k]) set[k] = fresh[k];
+    const watched = new Set((await getWatchlist()).map((w) => `watch:${w.id}`));
+    const orphans = keys.filter((k) => k.startsWith('watch:') && !watched.has(k));
+    // Copies of what was sent go where their applications went: written there first, then taken from where they were.
+    const sent = await tidyRecords(
+      keys.filter((k) => k.startsWith('record:')),
+      set.history || history,
+      apps.moved,
+    );
+    if (sent.history !== (set.history || history)) set.history = sent.history;
+    await area().set({ ...set, ...sent.set, tidy: { ...tidy, since, ranAt: now } });
+    if (orphans.length || sent.gone.length) await area().remove([...orphans, ...sent.gone]);
+    return { old: apps.old, removed: apps.removed, merged: Object.keys(apps.moved).length, roles };
   });
 
   /* ---------------------------------------------------------------- backups */
@@ -1200,8 +1855,13 @@
       if (passwords) out.passwords = passwords;
       if (vault) out.vault = vault;
     }
-    if (opts.history) out.history = await getHistory();
-    const answers = await getAnswers();
+    if (opts.history) {
+      out.history = await getHistory();
+      const records = await getRecords();
+      if (Object.keys(records).length) out.records = records;
+    }
+    // Older answers go with the rest, marked as they are on their shelf.
+    const answers = [...(await getAnswers()), ...(await getOldAnswers())];
     if (answers.length) out.answers = answers;
     const watchlist = await getWatchlist();
     if (watchlist.length) out.watchlist = watchlist;
@@ -1257,7 +1917,17 @@
       if (data[key] !== undefined && !record(data[key])) invalid(key);
     for (const key of ['history', 'answers', 'watchlist'])
       if (data[key] !== undefined && !rows(data[key])) invalid(key);
+    if (data.records !== undefined && !(record(data.records) && Object.values(data.records).every(sentCopy)))
+      invalid('copies of applications');
   }
+
+  /** Is this a copy of what an application sent, as saveRecord() keeps them? */
+  const sentCopy = (r) =>
+    record(r) &&
+    typeof r.id === 'string' &&
+    !!r.id &&
+    Array.isArray(r.answers) &&
+    r.answers.every((a) => record(a) && typeof a.question === 'string' && typeof a.value === 'string');
 
   const importData = exclusive(async function importData(data) {
     checkBackup(data);
@@ -1265,8 +1935,20 @@
     const profiles = {};
     for (const id of order) profiles[id] = JTF.fields.upgradeProfile({ ...data.profiles[id], id });
     const set = { profiles, profileOrder: order, settings: withDefaults(data.settings) };
-    if (data.history) set.history = data.history;
-    if (Array.isArray(data.answers)) set.answers = data.answers;
+    if (data.history) {
+      set.history = data.history;
+      // News the restored log hasn't got was read already: the next look at the inbox reads it again, from the oldest
+      // application still open.
+      const { tracker } = await area().get('tracker');
+      if (tracker) set.tracker = { ...tracker, checkedAt: 0, seen: [], windows: [], lastRun: null };
+      for (const r of Object.values(data.records || {})) set[recordKey(r.id)] = r;
+    }
+    if (Array.isArray(data.answers)) {
+      set.answers = data.answers.filter((e) => !e.old);
+      set.oldAnswers = data.answers.filter((e) => e.old);
+    }
+    // What a backup brings back is given its full time again before any of it is put away or removed.
+    set.tidy = { since: Date.now(), ranAt: 0 };
     if (Array.isArray(data.watchlist)) set.watchlist = data.watchlist.filter((w) => w && w.id && w.firm);
     if (data.outreach && typeof data.outreach === 'object') set.outreach = outreachOf(data.outreach);
     if (data.passwords && typeof data.passwords === 'object') set.passwords = data.passwords;
@@ -1328,6 +2010,7 @@
     getAiKeys,
     setAiKey,
     saveAiSettings,
+    settleMovedModel,
     aiConfig,
     saveDiscoverAi,
     discoverAiConfig,
@@ -1339,6 +2022,10 @@
     getLetters,
     EDIT_PREFIX,
     keepOnClose,
+    getOldLetters,
+    getOldAnswers,
+    unshelve,
+    dropShelved,
     saveLetter,
     attachLetter,
     removeLetter,
@@ -1347,20 +2034,45 @@
     answersFor,
     saveAnswers,
     removeAnswers,
+    editAnswer,
+    reviseAnswer,
     answerBank,
     getTabJob,
     setTabJob,
     removeTabJob,
     otherJob: JTF.application.otherJob,
     getQuickApply,
+    getQuickResults,
     saveQuickApply,
     getQuickStatus,
+    getQuickStatuses,
     setQuickStatus,
+    getQuickRun,
+    patchQuickStatus,
+    moveQuickStatus,
+    removeQuickStatus,
+    getTonight,
+    updateTonight,
+    sweepQuickLetters,
+    forgetQuickResults,
     clearQuickApply,
     getHistory,
     addHistory,
     updateHistory,
     clearHistory,
+    getCopies,
+    forgetCopies,
+    recordIds,
+    getRecord,
+    getRecords,
+    saveRecord,
+    removeRecords,
+    stampRecords,
+    getShortlist,
+    updateShortlist,
+    getTidy,
+    setTidy,
+    tidyUp,
     getTracker,
     setTracker,
     getWatchlist,

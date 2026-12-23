@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Review - Trading Intern - Acme Capital</title>
+    <meta name="candidate" content="Epilepsy" />
+    <script>
+      window.__STATE__ = { candidate: { nino: 'QQ123456C', gender: 'Female', health: 'Epilepsy' } };
+    </script>
+    <script type="application/json" id="__NEXT_DATA__">{"props":{"nino":"QQ123456C","condition":"Epilepsy"}}</script>
+  </head>
+  <body>
+    <!-- The last page of an application: everything given on the steps before, shown as plain text in each of the ways
+         review pages show it (a list, a table by rows and by columns, "Label: value" lines, cards, buttons named after
+         what they edit), with the job's own facts beside it. Ada Lovelace is the tests' fictional applicant. -->
+    <h1>Trading Intern</h1>
+    <ul id="job">
+      <li>Location: London</li>
+      <li>Salary: £45,000 pro rata</li>
+      <li>Contract: ten-week internship</li>
+    </ul>
+    <p id="promise">We are an equal opportunities employer: gender, race and disability play no part in who we hire.</p>
+    <h3>What we offer</h3>
+    <ul id="benefits">
+      <li>Health insurance</li>
+      <li>25 days of holiday</li>
+      <li>A pension from day one</li>
+    </ul>
+    <h2>Review your application to Acme Capital</h2>
+
+    <dl id="list">
+      <dt>Name</dt>
+      <dd>Ada Lovelace</dd>
+      <dt>Phone</dt>
+      <dd>020 7946 0991</dd>
+      <dt>Date of birth</dt>
+      <dd>3 March 1991</dd>
+      <dt>National Insurance number</dt>
+      <dd>QQ 12 34 56 C</dd>
+      <dt>Passport number</dt>
+      <dd title="912345678">912345678</dd>
+      <dt>Gender</dt>
+      <dd><span class="answer answer--female" data-answer="Female">Female</span></dd>
+      <dt>Do you have any health conditions?</dt>
+      <dd>Epilepsy</dd>
+      <dt>Degree</dt>
+      <dd>Bachelor of Science</dd>
+    </dl>
+
+    <table id="rows">
+      <tr><th scope="row">Sexual orientation</th><td>Bisexual</td></tr>
+      <tr><td>Social security number</td><td>078-05-1120</td></tr>
+      <tr><td>Do you have a criminal record?</td><td>Yes, a caution in 2019</td></tr>
+      <tr><td>Expected salary</td><td>£52,250</td></tr>
+    </table>
+
+    <table id="columns">
+      <thead><tr><th>Document</th><th>Passport number</th><th>Expires</th></tr></thead>
+      <tbody>
+        <tr><td>Passport</td><td>812345679</td><td>2031</td></tr>
+        <tr><td>Old passport</td><td>712345670</td><td>2021</td></tr>
+      </tbody>
+    </table>
+
+    <table id="asked">
+      <thead><tr><th>Question</th><th>Your answer</th></tr></thead>
+      <tbody>
+        <tr><td>Do you have any unspent convictions?</td><td>Yes, Shoplifting</td></tr>
+        <tr><td>What is your religion?</td><td>Quaker</td></tr>
+      </tbody>
+    </table>
+    <template id="kept"><p>Gender: Female</p></template>
+
+    <section id="lines">
+      <p>Date of birth: <time datetime="1991-03-14">14 March 1991</time></p>
+      <p>Gender <strong>Female</strong></p>
+      <p><strong>Religion:</strong> Quaker</p>
+      <p>Disability: Yes, I am dyslexic<br />Marital status: Civil partner<br />City: San Francisco</p>
+      <p>Do you need any reasonable adjustments? Extra time for my dyslexia</p>
+    </section>
+
+    <div id="cards">
+      <div class="card">
+        <div class="card__label">Ethnicity</div>
+        <div class="card__value card__value--mixed" data-value="mixed-white-asian">Mixed White and Asian</div>
+      </div>
+      <div class="card">
+        <h4>Have you ever been convicted of a criminal offence?</h4>
+        <p>Yes</p>
+        <p>Shoplifting, spent since 2020</p>
+      </div>
+      <div class="card">
+        <label>Which religion do you follow?</label>
+        <span role="note" aria-label="Quaker">Quaker</span>
+        <a href="#edit" aria-label="Edit Which religion do you follow? Quaker">Edit</a>
+      </div>
+      <div class="card">
+        <h4>Why do you want to work at Acme Capital?</h4>
+        <p>Because my uncle Bertram traded wheat there for thirty years, and I grew up on his stories.</p>
+      </div>
+      <div class="card">
+        <h4>Name of a referee</h4>
+        <p>Mary Somerville</p>
+      </div>
+    </div>
+
+    <button type="button" id="edit-veteran" aria-label="Edit veteran status: I am a protected veteran">Edit</button>
+    <p id="again">Your passport 912345678 will be checked before you start. Resume at https://jobs.acme.example/continue?email=grace%40example.org&token=s3cr3tT0ken</p>
+    <a id="resume" href="https://jobs.acme.example/continue?email=grace%40example.org&token=s3cr3tT0ken" data-url="/continue?email=grace%40example.org&token=s3cr3tT0ken" data-candidate='{"nino":"QQ123456C"}' data-session="eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJRUTEyMzQ1NkMifQ.c2lnbmF0dXJl">Finish later</a>
+    <p id="upload">Attached: Grace-Passport-Scan.pdf</p>
+
+    <form>
+      <input type="hidden" name="nino" value="QQ123456C" />
+      <p><label for="extra">Anything to add?</label><textarea id="extra"></textarea></p>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

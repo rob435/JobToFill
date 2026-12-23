@@ -1,0 +1,217 @@
+/* JobToFill — the panel beside the page: one written answer being changed, in its own row. */
+/* The answer and what is doubted of it are in the editor then: not twice. */
+.ask-row:has(.rework.ready) .doubt,
+.ask-row:has(.rework) .full,
+.ask-row:has(.rework) :is(.from, blockquote):not(.rework *) {
+  display: none;
+}
+/* "Too long to change here", in the button's place. */
+.acts > .help {
+  align-self: center;
+  margin: 0;
+}
+.rework {
+  display: grid;
+  gap: 11px;
+  min-width: 0;
+}
+.rw-edit,
+.rw-new,
+.rw-asks,
+.rw-note {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.rw-box {
+  display: block;
+  min-height: 84px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+}
+/* While the AI writes, the text can be read and copied, not typed in. */
+.rw-box:read-only {
+  background: none;
+  color: var(--muted);
+}
+.rework p {
+  margin: 0;
+}
+.rw-count {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.rw-box + .rw-count {
+  margin-top: -2px;
+}
+.rw-count.warn {
+  color: var(--warn);
+  font-weight: 550;
+}
+.rw-said {
+  display: grid;
+  gap: 4px;
+}
+.rw-said:empty,
+.rw-new:empty {
+  display: none;
+}
+.rw-doubt {
+  position: relative;
+  padding-left: 19px;
+  font-size: 12.5px;
+  color: var(--warn);
+}
+.rw-doubt::before {
+  content: '⚠\FE0E';
+  position: absolute;
+  left: 0;
+}
+.rw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rw-row .link {
+  padding: 4px 2px;
+  font-size: 12.5px;
+}
+.rw-asks {
+  padding-top: 11px;
+  border-top: 1px solid var(--border-strong);
+}
+.rw-line {
+  display: flex;
+  gap: 8px;
+}
+.rw-line input {
+  flex: 1;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.rw-line button {
+  flex: none;
+}
+.rework .help .link,
+.rw-note .link,
+.rw-note a {
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rw-busy {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 6px 6px 11px;
+  border-radius: 8px;
+  background: var(--primary-weak);
+  font-size: 12.5px;
+}
+.rw-busy::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--primary);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+.rw-busy button {
+  margin-left: auto;
+}
+
+/* The new version, on a sheet of its own; the one before it folded under it. */
+.rw-new {
+  gap: 10px;
+  padding: 11px 12px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.rw-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.rw-head .rw-count {
+  margin-left: auto;
+}
+.rw-text {
+  white-space: pre-line;
+  line-height: 1.5;
+}
+.rw-text mark {
+  background: var(--warn-weak);
+  color: inherit;
+  box-shadow: 0 1.5px 0 var(--warn);
+}
+.rw-new details {
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.rw-new summary {
+  cursor: pointer;
+  list-style: none;
+  border-radius: 4px;
+}
+.rw-new summary::-webkit-details-marker {
+  display: none;
+}
+.rw-new summary strong {
+  font-weight: 550;
+  color: var(--muted);
+}
+.rw-new summary strong::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 9px 2px 2px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.rw-new [open] summary strong::before {
+  transform: rotate(45deg);
+}
+.rw-new details p {
+  margin-top: 7px;
+  color: var(--muted);
+}
+
+/* What came of the last press. */
+.rw-note {
+  justify-items: start;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+.rw-note.done {
+  background: var(--ok-weak);
+}
+.rw-note:is(.missing, .changed, .gone) {
+  background: var(--warn-weak);
+}
+.rw-note:is(.trouble, .refused) {
+  background: var(--danger-weak);
+}
+/* The accent is hard to read on a colour. */
+.rw-note .link,
+.rw-note a {
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rw-busy::before {
+    animation: none;
+    border-right-color: var(--primary);
+    opacity: 0.6;
+  }
+}

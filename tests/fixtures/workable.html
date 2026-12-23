@@ -121,8 +121,9 @@
         draw();
       });
       input.addEventListener('input', draw);
+      // (Its calendar has no date after today's: "06/2027" typed for a degree still going is cleared too.)
       input.addEventListener('blur', () => {
-        if (digits.length < 6) digits = '';
+        if (digits.length < 6 || new Date(+digits.slice(2), digits.slice(0, 2) - 1) > new Date()) digits = '';
         draw();
       });
     }
@@ -249,6 +250,15 @@
         });
       document.body.append(ask);
     }
+    // ?geo: the address Workable works out from where your connection seems to be, put in as the form is drawn.
+    if (location.search.includes('geo')) document.getElementById('address').value = 'Columbus, United States of America';
+    // ?phone=bad: a number the page has checked and won't have, whatever it is. Its message is named by its id alone.
+    if (location.search.includes('phone=bad'))
+      document.getElementById('phone').addEventListener('blur', (e) => {
+        if (!e.target.value || document.getElementById('phone_error')) return;
+        e.target.setAttribute('aria-describedby', 'phone_error');
+        e.target.closest('label').insertAdjacentHTML('afterend', '<div class="styles--2v-7u"><div class="styles--1VNPc"><span class="styles--33eUF styles--3VVrr styles--1_cM- styles--3D541" id="phone_error">The phone number is invalid.</span><span class="styles--f-uLT styles--3VVrr" id="phone_helper">The hiring team may use this number to contact you about this job.</span></div></div>');
+      });
     // ?cookieform: a cookie banner drawn inside the application's form, its buttons without a type (so they submit it).
     if (location.search.includes('cookieform')) {
       const banner = document.createElement('div');

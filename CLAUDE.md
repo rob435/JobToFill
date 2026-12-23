@@ -15,11 +15,14 @@ detail. Keep the README short: only what everyone needs.
   entry editor it opened, a plain button inside that editor once it holds what the fill put in; with the opt-in
   setting, a step's "Next" / "Save and Continue", never anything `submits()` names); when a cookie banner covers one
   of those, the banner's own "Decline all" (`declinesCookies()`), never its "Accept". Other code only drives a
-  field's own widget (a dropdown, a calendar's arrows, a chip's ×, an upload tile's "From Device", a dialog's Close)
-  and never presses anything that would submit a form (`fill.js`'s submit check).
+  field's own widget (a dropdown, a calendar's arrows, a chip's ×, an upload tile's "From Device", a dialog's Close;
+  an upload's own "Remove" or "Delete" for a file JobToFill put there, and the site's "Remove this file?", when the
+  tailored one takes its place: `fill.takenFiles()`) and never presses anything that would submit a form (`fill.js`'s
+  submit check).
 - **Nothing leaves the browser** except to the AI provider the person chose (with their key) and Nylas for codes.
   `docs/privacy.md` is a promise: a new data flow needs an opt-in and a line there.
-- **What the AI never sees** (`lib/answers.js` `withheld()`): passwords, card and bank details, and marketing /
+- **What the AI never sees** (`lib/answers.js` `withheld()`, by the one list of what is private, in six languages:
+  `lib/sensitive.js` `category()`): passwords, card and bank details, and marketing /
   talent-pool / SMS opt-ins, whatever the settings. Unless the person switches that kind on (Settings › _Cover
   letters & AI_ › _Questions the AI may also answer_, `settings.aiSensitive`, all off by default): diversity /
   equal-opportunity questions (any language), declarations and consents, ID numbers and the date of birth; legal,
@@ -28,8 +31,12 @@ detail. Keep the README short: only what everyone needs.
   option, never an inference; legal and health questions are answered, where the material says nothing, as someone
   with nothing to declare; an ID is used only as the material writes it (`inMaterial()`). With nothing switched on
   the prompts are byte for byte the ones the eval measured (`tests/unit/answers.test.js` hashes them). A withheld
-  question's answer never rides along as the question before another (`decide.hidesAnswer`, `questionJson`). A fact
-  the material doesn't give (a number, an ID, a test score asked on its own) is skipped, never guessed; a written
+  question's answer never rides along as the question before another (`decide.follows`, `questionJson`), among saved
+  or earlier answers (`sendable()`), or in what a page shows: a page filled in reads "Gender Female", so its words are
+  taken without its form (`jobpage.withoutForm()`), what is left goes through `answers.fromPage()`, and an address goes
+  as `letter.jobAddress()` (no email or token from its query). `tests/e2e/unsent.test.mjs` reads the requests. A fact
+  the material doesn't give (a number, an ID, a test score asked on its own) is skipped, never guessed; nor is a yes or no about the
+  person's life that no list knows (“Do you hear voices?”) kept unless their own words settle it (`ownLife()`). A written
   answer, letter or tailored CV the fact checks doubt still goes in, the doubt said beside it, never a stop. Grades are never converted between systems (a 2:1 never
   becomes a GPA, nor a GPA a class); the one thing worked out is a UK or Irish university's class from the average
   mark the person gives ("68%" is a 2:1), as those universities award classes by it (`markClass()` in
@@ -64,19 +71,33 @@ detail. Keep the README short: only what everyone needs.
   (`decide.OUTCOMES`: kept, filled, left, skipped, blank, unknown, missing, nomatch, failed), recorded by element in
   `main.js` (`state.outcomes`) at every way out of `fillOne`. Later stages read it: a closed list (options only while
   its menu is open) left unsettled is opened once, its options remembered (`state.options`, which `scan()` puts on
-  its descriptor) and the rules look again; `pendingQuestions` passes the outcome to `forAi()`. A new stage asks the
+  its descriptor) and the rules look again (a Greenhouse board says what its lists offer: `pageAsks()` reads it from the
+  page before a fill, `dom.takeLists()` puts it on the descriptors); `pendingQuestions` passes the outcome to `forAi()`. A new stage asks the
   record what happened; it never infers it from the page or from the question's text (twenty dropdowns can all read
   "Select One").
 - **A question is what the field asks, never what it shows.** A long legend is read line by line (`dom.linesOf`,
   `matcher.asks`): the asking line is `signals.question`, the rest `signals.preamble` (context for the AI and the
   help text, never classified). Anything keyed by question text (`answers.questionKey`, `answerField`'s fallback,
   the `follows` link) must refuse an ambiguous match rather than take the first.
+- **The form as it stands is read in one place:** `content/sheet.js` (a frame's rows: question, value, who put it in, why it
+  is empty, whether the profile agrees), put together by `lib/sheets.js` (`read()`, the steps left behind, `jtf:sheet*`)
+  for `panel/` (the panel beside the page) and whatever is built on it. It reads: `set()` is its one write, on a press.
+  What a person answered to a private kind of question never leaves the page, only that they did.
+- **What went in stays in:** `content/keep.js` watches the boxes a fill filled and puts back what the page empties (a
+  form redrawn once the CV was read), quietly and twice at most, never against the person. A box already right is never
+  written again: `tests/e2e/steady.test.mjs` counts what is opened, focused and rewritten.
+- **Around an application**, by modules that take what they need injected, each with its unit test: which CV may go
+  in (`lib/desk.js`: never the untailored one while a tailored one is asked for), was it sent (`content/applied.js`,
+  `lib/applied.js`, `applied-tabs.js`: said only on proof, an email or a confirmation page), what was sent
+  (`lib/record.js`), what is put away and deleted when (`lib/housekeeping.js`, the limits in `docs/development.md`),
+  what is wrong before sending (`lib/lastlook.js`: by rules, silent when unsure), several at once (`lib/night.js`,
+  `night-run.js`: _Tonight_), dates in emails and calendar files (`lib/when.js`, `ics.js`).
 - **AI answers:** `answerRound` (background) → `answers.answer(chat, …)` with `ai.chat` (`lib/ai.js`: Claude
   through Anthropic's API, and OpenAI-compatible: OpenRouter, DeepSeek, custom). Pipelines take `chat` injected, so they run in Node tests.
 - **Letters and CVs:** `studio/studio.js` → `letter.analyse()` / `letter.write()` / `letter.tailor()`; PDFs by
   `lib/pdfdoc.js` (own TeX-style typesetter, embedded fonts in `fonts/`).
-- `options/`, `popup/`, `studio/`, `discover/`, `map/`, `quick/`, `ui/` are extension pages (ES modules for `ui/`
-  and `options/`); `ui/theme.css` is their shared look.
+- `options/`, `popup/`, `panel/`, `studio/`, `discover/`, `map/`, `quick/`, `ui/` are extension pages (ES modules for
+  `ui/`, `panel/` and `options/`); `ui/theme.css` is their shared look.
 - Chromium's background is a service worker with no `DOMParser`: HTML parsing goes through `offscreen/`.
   `JTF.api` (in `lib/util.js`) is `browser.*` in Firefox and `chrome.*` elsewhere.
 
@@ -122,8 +143,9 @@ npm run test:e2e    # every e2e file (minutes); CI also runs the Firefox list in
 Done means: `npm run lint` clean, `npm run test:unit` green, the e2e files for every area you touched green (all of
 them for changes to `dom.js`, `fill.js`, `matcher.js` or `fields*.js`), and the docs updated for any behaviour a
 person would notice: `docs/features.md` for what it does, `docs/settings.md` for a new setting, `docs/privacy.md` for a
-new data flow. Firefox isn't installed in cloud sessions; CI covers it, so keep tests to what both drivers share (see
-`tests/e2e/harness.mjs`).
+new data flow. Firefox isn't installed in cloud sessions; CI covers it (to debug one of its failures, unpack
+a build from archive.mozilla.org outside the repository and set `FIREFOX_BIN`), so keep tests to what both drivers share
+(see `tests/e2e/harness.mjs`).
 
 ## Style
 

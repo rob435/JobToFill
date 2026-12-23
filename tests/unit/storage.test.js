@@ -517,6 +517,16 @@ test('store: each AI provider keeps its own key and model; another key stands in
   assert.equal((await store.aiConfig()).fallback.model, 'claude-haiku-5-5', 'switching provider keeps it');
   await store.saveAiSettings({ fast: false });
   assert.equal('fast' in (await store.aiConfig()), false);
+
+  // The workspace an Anthropic key is used in goes with Claude, chosen or standing in, and with no other provider.
+  assert.equal('workspace' in (await store.aiConfig()).fallback, false, 'none unless it was given');
+  await store.saveAiSettings({ workspace: 'wrkspc_01Ab' });
+  config = await store.aiConfig();
+  assert.deepEqual(['workspace' in config, config.fallback.workspace], [false, 'wrkspc_01Ab']);
+  await store.saveDiscoverAi({ provider: 'anthropic' });
+  assert.equal((await store.discoverAiConfig()).workspace, 'wrkspc_01Ab', 'on Discover too');
+  await store.saveAiSettings({ provider: 'anthropic' });
+  assert.equal((await store.aiConfig()).workspace, 'wrkspc_01Ab');
 });
 
 test('store: a chosen letter follows its application across pages, not to other jobs', async () => {
@@ -633,7 +643,44 @@ test('AI answers are kept per application: never reused for another job in the s
   );
 });
 
-test('store: quick apply keeps one temporary result, replaced each time, in session memory, never in a backup', async () => {
+test('an AI answer the person changes in the form is remembered as theirs, and as the AI’s again when they put it back', async () => {
+  const { store } = load();
+  await chrome.storage.local.clear();
+  const url = 'https://job-boards.greenhouse.io/figma/jobs/5555501';
+  const draft = 'I built a tool that 200 people use, and won a prize for it.';
+  const evidence = [{ quote: 'a tool', from: 'material' }];
+  await store.saveAnswers({
+    profileId: 'p',
+    url,
+    tabId: 7,
+    company: 'Figma',
+    items: [
+      { key: 'proj#', question: 'Describe a project', kind: 'essay', value: draft, evidence, warnings: ['short'] },
+      { key: 'how#', question: 'How did you hear?', kind: 'choice', value: 'LinkedIn' },
+    ],
+  });
+  const bank = async () => (await store.answerBank('p')).map((b) => [b.answer, b.own]);
+  assert.deepEqual(await bank(), [[draft, false]], 'the AI’s draft');
+  const where = { profileId: 'p', tabId: 7, url };
+  const edit = (value, key = 'proj#') => store.editAnswer(where, { key, value });
+
+  const mine = 'I built a tool that 200 people use.';
+  assert.equal(await edit(mine), true);
+  assert.deepEqual(await bank(), [[mine, true]], 'without the claim they took out');
+  const [item] = await store.answersFor(where);
+  assert.deepEqual([item.value, item.draft, item.evidence, item.warnings], [mine, draft, undefined, []]);
+
+  assert.equal(await edit(draft.replace(', and', ',\n and')), true);
+  assert.equal((await bank())[0][1], false, 'put back as the AI wrote it');
+  assert.equal(await edit('Indeed', 'how#'), false, 'a choice is a choice');
+  assert.equal(await edit('x', 'gone#'), false);
+  assert.equal(
+    await store.editAnswer({ ...where, url: url.replace('5555501', '7777702') }, { key: 'proj#', value: 'x' }),
+    false,
+  );
+});
+
+test('store: quick apply keeps its results for now, the latest first, in session memory, never in a backup', async () => {
   assert.equal(await store.getQuickApply(), null);
   await store.saveQuickApply({
     company: 'Acme',
@@ -645,13 +692,13 @@ test('store: quick apply keeps one temporary result, replaced each time, in sess
     cv: null,
   });
   const got = await store.getQuickApply();
-  assert.equal(got.company, 'Globex', 'the second replaced the first');
+  assert.equal(got.company, 'Globex', 'the latest first');
   assert.equal(got.letter.text, 'two');
   assert.ok(got.createdAt > 0);
   assert.ok('quickApply' in chrome.storage.session._dump());
   assert.ok(!('quickApply' in chrome.storage.local._dump()), 'not written to disk');
 
-  await store.setQuickStatus({ state: 'running', message: 'writing letter' });
+  await store.setQuickStatus({ tabId: 1, state: 'running', message: 'writing letter' });
   assert.equal((await store.getQuickStatus()).state, 'running');
 
   // A profile with data, so there is something to export.
@@ -671,6 +718,88 @@ test('store: quick apply keeps one temporary result, replaced each time, in sess
     (await store.getLetters()).map((l) => l.id),
     ['keep'],
   );
+});
+
+test('store: each tab’s application has a record of its own, and a late word from a run replaced since says nothing', async () => {
+  await store.setQuickStatus({ id: 'a', tabId: 1, state: 'running', message: 'writing the letter…' });
+  await store.setQuickStatus({ id: 'b', tabId: 2, state: 'queued', message: 'waiting for its turn…' });
+  await store.patchQuickStatus(1, 'a', { message: 'tailoring your CV…' });
+  assert.equal((await store.getQuickStatus(1)).message, 'tailoring your CV…');
+  assert.equal((await store.getQuickStatus(2)).state, 'queued');
+  assert.equal(await store.patchQuickStatus(2, 'a', { state: 'done' }), null);
+  assert.equal((await store.getQuickStatus(2)).state, 'queued');
+  assert.equal(await store.getQuickStatus(3), null);
+  // Fifty words at once from two studios: none is lost.
+  await Promise.all(
+    Array.from({ length: 50 }, (_, i) => store.patchQuickStatus((i % 2) + 1, i % 2 ? 'b' : 'a', { [`n${i}`]: i })),
+  );
+  const all = await store.getQuickStatuses();
+  assert.equal(
+    all.reduce((n, s) => n + Object.keys(s).filter((k) => /^n\d/.test(k)).length, 0),
+    50,
+  );
+  await store.removeQuickStatus(1);
+  assert.deepEqual(
+    (await store.getQuickStatuses()).map((s) => s.id),
+    ['b'],
+  );
+});
+
+test('store: the last five Quick applies are kept, one an application, each with its letter until it is cleared', async () => {
+  for (let i = 0; i < 7; i++) {
+    await store.saveLetter({ id: `l${i}`, quick: true, text: `letter ${i}` });
+    await store.saveQuickApply({ tabId: i, letterId: `l${i}`, company: `Firm ${i}` });
+  }
+  const results = await store.getQuickResults();
+  assert.deepEqual(
+    results.map((r) => r.company),
+    ['Firm 6', 'Firm 5', 'Firm 4', 'Firm 3', 'Firm 2'],
+  );
+  // Written again for the same application (tried again): one result, not two.
+  await store.saveQuickApply({ tabId: 6, letterId: 'l6', company: 'Firm 6', cv: { name: 'cv.pdf' } });
+  assert.equal((await store.getQuickResults()).filter((r) => r.company === 'Firm 6').length, 1);
+  // One that no result needs, but its application is still at it, stays.
+  await store.setQuickStatus({ id: 'x', tabId: 0, state: 'running', letterId: 'l0' });
+  await store.sweepQuickLetters();
+  const kept = async () => (await store.getLetters()).map((l) => l.id).sort();
+  assert.deepEqual(await kept(), ['l0', 'l2', 'l3', 'l4', 'l5', 'l6']);
+  await store.forgetQuickResults(results.find((r) => r.company === 'Firm 3').id);
+  assert.deepEqual(await kept(), ['l0', 'l2', 'l4', 'l5', 'l6']);
+  await store.forgetQuickResults();
+  assert.deepEqual(await store.getQuickResults(), []);
+  assert.deepEqual(await kept(), ['l0'], 'the one being written for keeps its place');
+  assert.equal((await store.getQuickStatus(0)).state, 'running');
+});
+
+test('store: a second application in the same tab leaves the first one’s letter and CV; one written again takes its place', async () => {
+  const board = 'https://boards.greenhouse.io';
+  const write = async (id, tabUrl, more) => {
+    await store.saveLetter({ id, quick: true, text: `letter ${id}`, useCv: true, cv: { name: `${id}.pdf` } });
+    await store.setQuickStatus({ id: `run ${id}`, tabId: 7, state: 'done', letterId: id, url: tabUrl });
+    await store.saveQuickApply({ tabId: 7, letterId: id, tabUrl, ...more });
+    await store.sweepQuickLetters();
+  };
+  const kept = async () => [
+    (await store.getQuickResults()).map((r) => r.letterId),
+    (await store.getLetters()).map((l) => l.id).sort(),
+  ];
+  const acme = { company: 'Acme', role: 'Analyst' };
+  await write('a', `${board}/acme/jobs/1111111`, acme);
+  await write('b', `${board}/globex/jobs/2222222`, { company: 'Globex', role: 'Trader' });
+  assert.deepEqual(await kept(), [
+    ['b', 'a'],
+    ['a', 'b'],
+  ]);
+  // Its own number, whatever step the tab is on; and one address for every job, told apart by the job.
+  await write('a2', `${board}/acme/jobs/1111111?step=2`, { company: 'Acme Capital', role: 'Analyst, London' });
+  await write('c', 'https://apply.careers.acme.example/', acme);
+  await write('d', 'https://apply.careers.acme.example/', { company: 'Acme', role: 'Trader' });
+  await write('d2', 'https://apply.careers.acme.example/', { company: 'Acme', role: 'Trader' });
+  assert.deepEqual(await kept(), [
+    ['d2', 'c', 'a2', 'b'],
+    ['a2', 'b', 'c', 'd2'],
+  ]);
+  await store.clearQuickApply();
 });
 
 test('store: a tab’s job is kept for the application, a failed lookup only for minutes, and goes with the tab', async (t) => {

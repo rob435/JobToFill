@@ -7,10 +7,15 @@ import {
   fillShortcut,
   hasAiConsent,
   hasSiteAccess,
+  NOT_ASKED,
+  NOT_SETTINGS,
   plural,
   requestAiConsent,
   requestSiteAccess,
+  tell,
+  sectionFor,
 } from '../ui/common.js';
+import * as beside from '../panel/open.js';
 
 const { store, util, ai, fields, passwords } = globalThis.JTF;
 
@@ -40,25 +45,6 @@ const send = (message) => api.runtime.sendMessage({ tabId: tab.id, ...message })
 function openOptions(section) {
   api.tabs.create({ url: api.runtime.getURL('options/options.html') + (section ? '#' + section : '') });
   window.close();
-}
-
-/** The settings section that holds the data for a field type. */
-function sectionFor(type) {
-  if (!type) return 'personal';
-  const prefixes = {
-    'links.': 'links',
-    'job.': 'work',
-    'compliance.': 'work',
-    'edu.': 'education',
-    'exp.': 'experience',
-    'eeo.': 'eeo',
-    'file.': 'documents',
-    'cc.': 'passwords',
-    'account.': 'passwords',
-    'billing.': 'personal',
-  };
-  for (const [prefix, section] of Object.entries(prefixes)) if (type.startsWith(prefix)) return section;
-  return ['skills', 'languages', 'summary', 'coverLetter'].includes(type) ? 'writing' : 'personal';
 }
 
 /* ----------------------------------------------------- context & cards */
@@ -93,6 +79,50 @@ function renderContext() {
   toggle.setAttribute('aria-expanded', String(jobToolsOpen));
   toggle.querySelector('.chev').textContent = jobToolsOpen ? '▾' : '▸';
   row.hidden = tuck && !jobToolsOpen;
+  renderTonight();
+}
+
+// Where this page is on tonight's list (night-run.js onList), once it is known.
+let onTonight = null;
+
+/** Offered on a page that isn't on tonight's list; one put there for later says so, and leads to the list. */
+function renderTonight() {
+  const later = !!onTonight && onTonight.on && /^(waiting|opening|writing|prepared)$/.test(onTonight.state);
+  const button = $('#tonight-add');
+  button.hidden = offPage || $('#letter-row').hidden || !onTonight || (onTonight.on && !later);
+  button.textContent = later ? 'On tonight’s list ✓' : 'Get this ready for later';
+  button.title = later
+    ? 'See it on Applications'
+    : aiSetUp
+      ? 'Writes its cover letter and CV while you do something else, and fills the form when you come back to this tab. It never presses Submit.'
+      : 'Fills the form when you come back to this tab. It never presses Submit.';
+}
+
+const readTonight = async () => {
+  if (offPage || !tab) return;
+  onTonight = await send({ type: 'jtf:night-on' }).catch(() => null);
+  renderTonight();
+};
+
+/** Put this page on tonight's list: its letter and CV are written now, and its form filled when you come back to the tab. */
+async function addTonight() {
+  if (onTonight && onTonight.on) return openPage('tracker/tracker.html');
+  const consent = aiSetUp ? requestAiConsent() : null; // straight from the press
+  const button = $('#tonight-add');
+  button.disabled = true;
+  if (consent) await consent;
+  const r = await send({ type: 'jtf:night-add' }).catch((err) => ({ error: String(err.message || err) }));
+  button.disabled = false;
+  const said = $('#tonight-said');
+  said.classList.toggle('error', !!r.error);
+  said.textContent =
+    r.error ||
+    (aiSetUp
+      ? 'JobToFill is writing its cover letter and CV. The form is filled when you come back to this tab.'
+      : 'The form is filled when you come back to this tab.');
+  said.hidden = false;
+  await readTonight();
+  button.focus();
 }
 
 /** Show inline saved-card pills on checkout pages when more than one card is stored. */
@@ -216,6 +246,15 @@ function renderResult(r) {
       el('div', { className: 'result-head' }, el('span', { className: 'pill bad', textContent: 'Can’t fill' })),
       el('p', { className: 'result-list', textContent: explain(r.error) }),
     );
+  // A list of jobs, or the job's own page: what to do instead, in the background's words, and the page's own way there.
+  if (r.nowhere) {
+    const way = applyButton(r.apply);
+    return showResult(
+      el('div', { className: 'result-head', textContent: 'No application on this page.' }),
+      el('p', { className: 'result-list', textContent: r.says }),
+      way.length ? el('div', { className: 'result-actions' }, ...way) : null,
+    );
+  }
   // A page of questions none of the rules know (iCIMS's "Job Specific Questions") has fields: the AI's to answer.
   if (!r.detected && !r.unknown)
     return showResult(
@@ -246,6 +285,9 @@ function renderResult(r) {
           onclick: () => openOptions(sectionFor(r.missingTypes[0])),
         })
       : null,
+    // What a fill asks about the CV and letter: “Tailor it for this job”, “Try again”, “Attach my usual CV”.
+    ...cardButtons(r.actions),
+    ...applyButton(r.apply),
   );
   const emptyReq = Number(r.emptyRequiredCount) || 0;
   const jumpButton = emptyReq
@@ -281,7 +323,7 @@ function renderResult(r) {
           className: 'result-list',
           textContent: `Used the cover letter you wrote for ${r.letter.company || 'this job'}.`,
         })
-      : r.wantsLetter && !r.quickHeld
+      : r.wantsLetter && !r.held
         ? el(
             'p',
             { className: 'result-list' },
@@ -326,19 +368,45 @@ async function answerWithAi() {
   if (!(await consent)) return renderAi({ status: 'consent', asked: 0 });
   renderAi({ status: 'running', stage: 'job', asked: 0 });
   const r = await send({ type: 'jtf:ai-answer' });
-  if (r && r.error) renderAi({ status: 'error', error: r.error });
+  if (r && r.error) renderAi({ status: 'error', error: r.error, code: 'page' });
   else if (r) renderAi(r);
 }
+
+/** The words of the person's own an answer rests on, two at most, so they can see why it says what it says; '' for none. */
+const yours = (evidence) =>
+  (evidence || [])
+    .filter((e) => e.from === 'material')
+    .slice(0, 2)
+    .map((e) => `“${e.quote.length > 110 ? `${e.quote.slice(0, 109).trimEnd()}…` : e.quote}”`)
+    .join(' · ');
+
+/** What the AI's answers knew of the job: the page its description was read from, or that none was found. */
+const jobLine = (found) =>
+  found.url && found.quality !== 'none'
+    ? sourceLine(found)
+    : [
+        'JobToFill found no description of this job, so the answers draw on your material and the form alone. ',
+        el('button', {
+          className: 'link',
+          type: 'button',
+          textContent: 'Give it the description',
+          onclick: writeLetter,
+        }),
+      ];
 
 /** The AI step's card: progress while it runs, then what it answered and what it left for you. */
 function renderAi(run) {
   const box = $('#ai');
+  // Several times a second while the model writes: only its own line changes then, and Stop stays under the pointer.
+  const now = run && run.status === 'running' ? [run.asked, run.stage, run.company].join('|') : '';
+  if (now && box.dataset.run === now) return void ($('.ai-doing', box).textContent = run.doing || '');
+  box.dataset.run = now;
   if (run && run.status === 'done' && !run.asked) {
     box.hidden = false;
     box.replaceChildren(el('p', { className: 'result-list', textContent: 'No empty questions left on this page.' }));
     return;
   }
-  if (!run || (!run.asked && run.status !== 'running' && run.status !== 'error')) {
+  if (!run || (!run.asked && !NOT_ASKED[run.status] && run.status !== 'running' && run.status !== 'error')) {
     box.hidden = true;
     return;
   }
@@ -358,36 +426,33 @@ function renderAi(run) {
         className: 'result-list',
         textContent: (STAGES[run.stage] || 'Working…') + (run.company ? ` (${run.company})` : ''),
       }),
+      // Never read out: "1,240 characters so far" would talk over the stage above, the fill's result and Stop.
+      el('p', { className: 'result-list ai-doing', textContent: run.doing || '', attrs: { 'aria-live': 'off' } }),
     );
-  } else if (run.status === 'setup' || run.status === 'off' || run.status === 'consent') {
-    head.append(el('h2', { textContent: `${plural(run.asked, 'question')} still empty` }));
-    const why = {
-      setup:
-        'Connect an AI model with your own key (Claude, OpenRouter, DeepSeek or another provider) and it answers questions like these from your CV and the job.',
-      off: 'AI answers are switched off in Settings › Cover letters & AI. You can still have these answered once.',
-      consent: 'JobToFill needs your permission to send your CV and the job to your AI provider.',
+  } else if (NOT_ASKED[run.status]) {
+    head.append(el('h2', { textContent: run.asked ? `${plural(run.asked, 'question')} still empty` : 'AI answers' }));
+    const act = {
+      setup: () => aiButton('Set up AI answers', () => openOptions('letters'), true),
+      'opt-in-required': () => aiButton('Open AI settings', () => openOptions('letters')),
+      'blocked-form-kind': () => null,
     }[run.status];
-    body.push(
-      el('p', { className: 'result-list', textContent: why }),
-      el(
-        'div',
-        { className: 'result-actions' },
-        run.status === 'setup'
-          ? aiButton('Set up AI answers', () => openOptions('letters'), true)
-          : aiButton('Answer them with AI', answerWithAi, true),
-      ),
-    );
+    const button = act ? act() : aiButton('Answer them with AI', answerWithAi, true);
+    body.push(el('p', { className: 'result-list', textContent: NOT_ASKED[run.status] }));
+    if (button) body.push(el('div', { className: 'result-actions' }, button));
   } else if (run.status === 'error') {
     head.append(el('h2', { textContent: 'AI answers' }), aiButton('Try again', answerWithAi));
-    body.push(
-      el('p', { className: 'result-list', textContent: run.error || 'Something went wrong.' }),
-      // A rejected key, a model that's gone, credit run out: all put right in the AI settings.
-      el(
-        'div',
-        { className: 'result-actions' },
-        aiButton('Open AI settings', () => openOptions('letters')),
-      ),
-    );
+    const said = el('p', { className: 'result-list' });
+    tell(said, run.error || 'Something went wrong.', { url: run.url });
+    body.push(said);
+    // A rejected key, a model that's gone, credit run out: all put right in the AI settings.
+    if (!NOT_SETTINGS.has(run.code))
+      body.push(
+        el(
+          'div',
+          { className: 'result-actions' },
+          aiButton('Open AI settings', () => openOptions('letters')),
+        ),
+      );
   } else {
     const filled = run.filled || 0;
     head.append(
@@ -405,6 +470,12 @@ function renderAi(run) {
             (run.cost ? ` (AI cost: $${run.cost.toFixed(4)})` : ''),
         }),
       );
+    if (filled && run.fallback) {
+      const said = el('p', { className: 'result-list' });
+      tell(said, `${run.fallback.to} stood in: ${run.fallback.reason.replace(/\.$/, '')}.`, { url: run.fallback.url });
+      body.push(said);
+    }
+    if (run.job) body.push(el('p', { className: 'result-list small' }, ...jobLine(run.job)));
     const items = (run.items || []).filter((i) => i.filled);
     if (items.length)
       body.push(
@@ -420,6 +491,9 @@ function renderAi(run) {
               i.warnings && i.warnings.length
                 ? el('div', { className: 'ai-warn', textContent: i.warnings.join(' · ') })
                 : null,
+              yours(i.evidence)
+                ? el('div', { className: 'ai-note', textContent: `from your material: ${yours(i.evidence)}` })
+                : null,
               i.reused
                 ? el('div', { className: 'ai-note', textContent: 'written earlier for this application' })
                 : null,
@@ -427,7 +501,7 @@ function renderAi(run) {
           ),
         ),
       );
-    const left = (run.skipped || []).filter((x) => x.question);
+    const left = (run.skipped || []).filter((x) => x.question && !x.asIs);
     if (left.length)
       body.push(
         el(
@@ -517,27 +591,107 @@ function writeLetter() {
 
 /* ---------------------------------------------------------- quick apply */
 
-const QUICK_STALE = 15 * 60e3;
-
-/** The status line under the buttons, and the small "Last quick apply" tab when a result is kept. */
+/**
+ * How the letter and CV of this tab's application stand (the background knows whose page it is), what the job was read
+ * from, and the small "Last quick apply" tab when a result is kept.
+ */
 async function renderQuick() {
-  const [status, record] = await Promise.all([store.getQuickStatus(), store.getQuickApply()]);
+  const [view, record] = await Promise.all([
+    tab && !offPage ? send({ type: 'jtf:desk' }).catch(() => null) : null,
+    store.getQuickApply(),
+  ]);
   $('#quick-last').hidden = !record;
+  const desk = view && view.desk;
   const line = $('#quick-status');
-  const mine = status && tab && status.tabId === tab.id && Date.now() - status.at < QUICK_STALE;
-  line.hidden = !mine;
-  line.classList.toggle('error', !!mine && status.state === 'error');
-  if (mine)
-    line.textContent =
-      status.state === 'running'
-        ? `Quick apply: ${status.message}`
-        : status.state === 'done'
-          ? `Quick apply ${status.message}. Review before submitting.`
-          : status.message;
+  line.hidden = !desk;
+  line.classList.toggle('error', !!(view && view.bad));
+  if (desk)
+    tell(
+      line,
+      view.text ||
+        { running: `Quick apply: ${desk.message}`, done: `Quick apply ${desk.message}. Review before submitting.` }[
+          desk.state
+        ] ||
+        desk.message,
+      { url: view.url },
+    );
+  const buttons = cardButtons(view && view.actions);
+  $('#quick-actions').hidden = !buttons.length;
+  $('#quick-actions').replaceChildren(...buttons);
+  renderFound(desk && desk.found);
   // Never back on for a page JobToFill can't run on (init turned it off).
-  quickRunning = !!mine && status.state === 'running';
+  quickRunning = !!desk && /^(queued|running)$/.test(desk.state);
   $('#quick-apply').disabled = offPage || quickRunning;
   renderContext();
+}
+
+/** The page a job's description was read from, how much of the job it gives, and a way to give another. */
+function renderFound(found) {
+  const line = $('#quick-job');
+  line.hidden = !found || !found.url;
+  if (!line.hidden)
+    line.replaceChildren(
+      ...sourceLine(found),
+      ' ',
+      el('button', {
+        className: 'link',
+        type: 'button',
+        textContent: 'Wrong job? Paste it',
+        onclick: () => pressCard('paste'),
+      }),
+    );
+}
+
+const WHOLE = {
+  full: 'the whole description',
+  partial: 'part of the description',
+  thin: 'it says little about the work',
+};
+
+/** “Job description: careers.acme.com (412 words, the whole description)”, the address a link. */
+function sourceLine(found) {
+  let host = found.url;
+  try {
+    host = new URL(found.url).hostname.replace(/^www\./, '');
+  } catch (err) {
+    /* not an address: said as it is */
+  }
+  const how = [found.words ? plural(found.words, 'word') : '', WHOLE[found.quality] || ''].filter(Boolean).join(', ');
+  return [
+    'Job description: ',
+    el('a', { href: found.url, target: '_blank', rel: 'noopener', textContent: host, title: found.title || '' }),
+    how ? ` (${how}).` : '.',
+  ];
+}
+
+const cardButtons = (actions) =>
+  (actions || []).map(({ id, label }) =>
+    el('button', { className: 'small', type: 'button', textContent: label, onclick: () => pressCard(id) }),
+  );
+
+/** The page's own way to its application (“Apply now”), opened beside it: nothing on the page itself is pressed. */
+const applyButton = (apply) =>
+  apply && apply.url
+    ? [
+        el('button', {
+          className: 'small',
+          type: 'button',
+          textContent: `Open “${apply.text}”`,
+          title: apply.url,
+          onclick: () => {
+            api.tabs.create({ url: apply.url, windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id });
+            window.close();
+          },
+        }),
+      ]
+    : [];
+
+/** A button of the card: the background does it (the AI's permission, in Firefox, asked straight from the click). */
+async function pressCard(press) {
+  if (/^(retry|tailor|paste)$/.test(press) && !(await requestAiConsent())) return;
+  const r = await send({ type: 'jtf:card', press }).catch((err) => ({ error: err.message }));
+  if (r && r.error) return showQuickError(new Error(r.error));
+  await renderQuick();
 }
 
 /**
@@ -557,6 +711,9 @@ async function quickApply() {
   if (r && r.error) {
     line.classList.add('error');
     line.textContent = r.error;
+    const way = applyButton(r.apply);
+    $('#quick-actions').replaceChildren(...way);
+    $('#quick-actions').hidden = !way.length;
   } else await renderQuick();
 }
 
@@ -615,7 +772,9 @@ function renderRun(run) {
         )
       : null;
   // replaceChildren writes a null as the text "null": only what there is goes in.
-  card.replaceChildren(...[head, message, left].filter(Boolean));
+  const buttons = running ? [] : [...cardButtons(run.card && run.card.actions), ...applyButton(run.apply)];
+  const actions = buttons.length ? el('div', { className: 'result-actions' }, ...buttons) : null;
+  card.replaceChildren(...[head, message, left, actions].filter(Boolean));
   card.hidden = false;
   $('#autopilot').disabled = offPage || (running && run.kind === 'auto');
 }
@@ -651,6 +810,17 @@ function openPageMap() {
   const url = api.runtime.getURL('map/map.html') + '?tab=' + tab.id;
   api.tabs.create({ url, windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id });
   window.close();
+}
+
+/** The list that stays open beside the page (panel/): opened first thing in the click, or the browser refuses. */
+function openPanel() {
+  beside.open(tab).then(
+    () => window.close(),
+    (err) => {
+      $('#page-note').textContent = `The panel couldn’t be opened: ${err.message || err}`;
+      $('#page-note').hidden = false;
+    },
+  );
 }
 
 /**
@@ -689,6 +859,17 @@ async function renderWatchNews() {
   if (!fresh) return;
   $('#watch-news-text').textContent = `${fresh} new on your watchlist`;
   $('#watch-news').hidden = false;
+}
+
+/** Applications from before JobToFill could tell whether one was sent: only you know, and Applications asks. */
+async function renderEarlier() {
+  const { count, since } = (await send({ type: 'jtf:earlier' }).catch(() => null)) || {};
+  if (!count) return;
+  const day = new Date(since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  $('#earlier-text').textContent = `Did you send ${count === 1 ? 'this application' : `these ${count} applications`}?`;
+  $('#earlier-why').textContent =
+    `Filled before ${day}, when JobToFill couldn’t tell yet. None is deleted before you’ve looked.`;
+  $('#earlier').hidden = false;
 }
 
 async function undo() {
@@ -1038,6 +1219,7 @@ async function init() {
   if (offPage) {
     for (const id of [
       '#fill',
+      '#open-panel',
       '#inspect',
       '#learn',
       '#pagemap',
@@ -1051,10 +1233,14 @@ async function init() {
     $('#fill').setAttribute('aria-describedby', 'page-note');
   }
 
+  // Told now which page the panel is for: the click itself may only open it.
+  if (!offPage) beside.ready(tab).catch(() => {});
+  $('#open-panel').addEventListener('click', openPanel);
   $('#job-tools-toggle').addEventListener('click', () => {
     jobToolsOpen = !jobToolsOpen;
     renderContext();
   });
+  $('#tonight-add').addEventListener('click', addTonight);
   $('#write-letter').addEventListener('click', writeLetter);
   $('#quick-apply').addEventListener('click', () => quickApply().catch((err) => showQuickError(err)));
   $('#autopilot').addEventListener('click', () =>
@@ -1074,6 +1260,11 @@ async function init() {
   $('#applications').addEventListener('click', () => openPage('tracker/tracker.html'));
   $('#pagemap').addEventListener('click', openPageMap);
   $('#watch-news-open').addEventListener('click', () => openDiscover('#watch'));
+  $('#earlier-open').addEventListener('click', () => openPage('tracker/tracker.html'));
+  $('#earlier-later').addEventListener('click', async () => {
+    $('#earlier').hidden = true;
+    await store.setTidy({ hinted: Date.now() });
+  });
   $('#learn-save').addEventListener('click', saveLearned);
   $('#learn-close').addEventListener('click', () => ($('#learn-panel').hidden = true));
   $('#open-options').addEventListener('click', () => openOptions());
@@ -1113,6 +1304,8 @@ async function init() {
     renderAccess(),
     renderQuick(),
     renderWatchNews(),
+    renderEarlier(),
+    readTonight(),
   ]);
   applyPageState(st);
 }

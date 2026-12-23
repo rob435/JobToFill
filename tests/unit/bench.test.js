@@ -87,10 +87,10 @@ test('bench: an entry found by another key when the page is read again, or only 
 test('bench: what the AI never sees stays empty, as the AI round leaves it', () => {
   const p = fields.createProfile('Test');
   const descs = [
-    desc({ question: 'Marital status' }, { kind: 'radio', options: opts('Single', 'Married') }),
+    desc({ question: 'Number of children' }, { kind: 'radio', options: opts('None', 'One') }),
     desc('Why us?', { kind: 'textarea' }),
   ];
-  const withheld = (item) => (/marital/i.test(item.question) ? 'personal' : null);
+  const withheld = (item) => (/children/i.test(item.question) ? 'personal' : null);
   const out = decide.page(descs, p, { withheld });
   assert.deepEqual(
     out.map((e) => [!!e.ai, e.withheld || null]),
@@ -102,6 +102,6 @@ test('bench: what the AI never sees stays empty, as the AI round leaves it', () 
   const item = decide.aiItem(descs[0], null);
   assert.deepEqual(
     [item.question, item.options, item.kind, item.multiple],
-    ['Marital status', ['Single', 'Married'], 'radio', false],
+    ['Number of children', ['None', 'One'], 'radio', false],
   );
 });

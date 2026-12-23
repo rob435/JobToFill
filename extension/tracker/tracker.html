@@ -7,26 +7,123 @@
     <link rel="icon" href="../icons/icon32.png" />
     <link rel="stylesheet" href="../ui/theme.css" />
     <link rel="stylesheet" href="tracker.css" />
+    <link rel="stylesheet" href="tonight.css" />
+    <link rel="stylesheet" href="record.css" />
+    <link rel="stylesheet" href="dates.css" />
   </head>
   <body>
     <header class="topbar">
-      <img src="../icons/icon32.png" alt="" width="24" height="24" />
-      <h1>Applications</h1>
-      <span class="muted small">Every application you filled, and how far it got</span>
-      <a href="jobs.html">Find jobs</a>
+      <nav aria-label="Job tools">
+        <img src="../icons/icon32.png" alt="" width="26" height="26" />
+        <strong>JobToFill</strong>
+        <a href="jobs.html">Find jobs</a>
+        <a href="../discover/discover.html">Discover firms</a>
+        <a href="tracker.html" aria-current="page">Applications</a>
+      </nav>
     </header>
 
-    <div class="page">
-      <section id="setup" class="card setup" hidden>
+    <main id="page" class="page" hidden>
+      <div class="heading">
         <div>
-          <h2>Follow your applications in your inbox</h2>
-          <p class="muted">
-            JobToFill reads the emails employers send you (“Thank you for applying”, “complete your online assessment”, “we’d like to invite
-            you to interview”, “Unfortunately…”) and moves each application on by itself: applied → test → interview → offer. You then see
-            where you’re being cut. It reads your inbox through Nylas, the connection you set up for codes; it never sends, moves or deletes
-            an email, and nothing goes to the AI.
-          </p>
+          <h1>Applications</h1>
+          <p class="muted">Every application you filled, and how far it got.</p>
         </div>
+      </div>
+
+      <section id="copies" class="card" hidden></section>
+
+      <section id="tonight" class="card" aria-labelledby="tonight-title" hidden></section>
+
+      <section id="status" class="card row-card" aria-label="Your inbox" hidden>
+        <p id="status-text" class="muted small" role="status" aria-live="polite"></p>
+        <div class="row">
+          <button id="check" type="button">Check my inbox now</button>
+          <button id="stop-tracking" class="link small" type="button">Stop following</button>
+        </div>
+      </section>
+
+      <section id="overview" class="card" aria-labelledby="overview-title">
+        <div class="card-head">
+          <h2 id="overview-title">How far they got</h2>
+          <span id="totals" class="muted small"></span>
+        </div>
+        <ol id="funnel" class="funnel" aria-label="Stages"></ol>
+        <p id="rejections" class="small"></p>
+        <div id="diagnosis">
+          <h3>Where you’re being cut</h3>
+          <ul id="diagnosis-list" class="plain findings"></ul>
+        </div>
+      </section>
+
+      <section id="unsorted" class="card" aria-labelledby="unsorted-title" hidden>
+        <div class="card-head">
+          <h2 id="unsorted-title">Emails to sort</h2>
+        </div>
+        <p class="muted small">News of an application that names no employer you applied to, or several: say which one it’s about.</p>
+        <ul id="unsorted-list" class="plain unsorted"></ul>
+      </section>
+
+      <section id="list" class="card" aria-labelledby="list-title">
+        <div class="card-head">
+          <h2 id="list-title">Your applications</h2>
+          <div id="tools" class="row">
+            <label class="sort small"
+              ><span class="muted">Sort by</span>
+              <select id="sort">
+                <option value="next">What needs doing</option>
+                <option value="new">Newest first</option>
+                <option value="employer">Employer, A to Z</option>
+              </select>
+            </label>
+            <button id="export" class="small" type="button">Export CSV</button>
+          </div>
+        </div>
+        <div id="earlier" class="notice" hidden>
+          <p id="earlier-text"></p>
+          <div class="row">
+            <button id="earlier-show" class="small" type="button">Show them</button>
+            <button id="earlier-sent" class="small" type="button">I sent all of these</button>
+            <button id="earlier-none" class="small ghost" type="button">I didn’t send these</button>
+          </div>
+        </div>
+        <div id="filters" class="filters">
+          <div id="chips" class="chips" role="group" aria-label="Show"></div>
+          <input id="search" type="search" placeholder="Search employers, roles and notes" aria-label="Search applications" />
+        </div>
+        <div id="note" class="note" role="status" aria-live="polite"></div>
+        <div class="table-wrap">
+          <table id="apps" aria-labelledby="list-title">
+            <thead>
+              <tr>
+                <th scope="col">Employer</th>
+                <th scope="col">Role</th>
+                <th scope="col">Stage</th>
+                <th scope="col">When</th>
+                <th scope="col">What’s next</th>
+                <th scope="col"><span class="visually-hidden">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="empty" class="empty" hidden></div>
+        <details id="old" hidden>
+          <summary id="old-title">Old attempts</summary>
+          <div class="old-head">
+            <p id="old-text" class="muted small"></p>
+            <button id="old-delete" class="small danger" type="button">Delete all</button>
+          </div>
+          <ul id="old-list" class="plain"></ul>
+        </details>
+      </section>
+
+      <section id="setup" class="card setup" aria-labelledby="setup-title" hidden>
+        <h2 id="setup-title">Follow your applications in your inbox</h2>
+        <p class="muted">
+          JobToFill reads the emails employers send you (“complete your online assessment”, “we’d like to invite you to interview”,
+          “Unfortunately…”) and moves each application on by itself, so you see where you’re being cut. It reads your inbox through Nylas,
+          the connection you set up for codes. It never sends, moves or deletes an email, and nothing goes to the AI.
+        </p>
         <label class="check">
           <input id="track" type="checkbox" />
           <span><strong>Follow my applications in my inbox</strong></span>
@@ -36,66 +133,7 @@
           <button id="open-email" class="link small" type="button">Open it</button>
         </p>
       </section>
-
-      <section id="status" class="card row-card" hidden>
-        <p id="status-text" class="muted small" role="status" aria-live="polite"></p>
-        <div class="row">
-          <button id="check" type="button">Check my inbox now</button>
-          <button id="stop-tracking" class="link small" type="button">Stop following</button>
-        </div>
-      </section>
-
-      <section id="overview" class="card">
-        <div class="card-head">
-          <h2>How far they got</h2>
-          <span id="totals" class="muted small"></span>
-        </div>
-        <ol id="funnel" class="funnel" aria-label="Stages"></ol>
-        <p id="rejections" class="small"></p>
-      </section>
-
-      <section id="diagnosis" class="card">
-        <h2>Where you’re being cut</h2>
-        <ul id="diagnosis-list" class="plain findings"></ul>
-      </section>
-
-      <section id="unsorted" class="card" hidden>
-        <div class="card-head">
-          <h2 id="unsorted-title">Emails to sort</h2>
-        </div>
-        <p class="muted small">News of an application that names no employer you applied to, or several: say which one it’s about.</p>
-        <ul id="unsorted-list" class="plain unsorted"></ul>
-      </section>
-
-      <section id="list" class="card">
-        <div class="card-head">
-          <h2>Your applications</h2>
-          <div class="row">
-            <button id="export" class="small" type="button">Export CSV</button>
-          </div>
-        </div>
-        <div class="filters">
-          <div id="chips" class="chips" role="group" aria-label="Show"></div>
-          <input id="search" type="search" placeholder="Search employers, roles, emails and notes" aria-label="Search applications" />
-        </div>
-        <div class="table-wrap">
-          <table id="apps">
-            <thead>
-              <tr>
-                <th>Employer</th>
-                <th>Role</th>
-                <th>Applied</th>
-                <th>Stage</th>
-                <th>Latest</th>
-                <th><span class="visually-hidden">More</span></th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p id="empty" class="muted" hidden>Nothing yet. Fill a job application and it shows up here.</p>
-      </section>
-    </div>
+    </main>
 
     <script src="../lib/util.js"></script>
     <script src="../lib/geo.js"></script>
@@ -111,8 +149,17 @@
     <script src="../lib/fields-rules.js"></script>
     <script src="../lib/fields.js"></script>
     <script src="../lib/application.js"></script>
+    <script src="../lib/housekeeping.js"></script>
     <script src="../lib/store.js"></script>
+    <script src="../lib/when.js"></script>
+    <script src="../lib/ics.js"></script>
     <script src="../lib/tracker.js"></script>
+    <script src="../lib/jobpage.js"></script>
+    <script src="../lib/discover.js"></script>
+    <script src="../lib/discover-sources.js"></script>
+    <script src="../lib/jobs.js"></script>
+    <script src="../lib/record.js"></script>
+    <script src="../lib/night.js"></script>
     <script type="module" src="tracker.js"></script>
   </body>
 </html>

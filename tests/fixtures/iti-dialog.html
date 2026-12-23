@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SMBC-style application: intl-tel-input's country in a dialog</title>
+  <!-- SMBC's phone number (recsolu, intl-tel-input 26 and on): the country button is named only "Change country, selected
+       United States (+1)" and opens a dialog whose search box, a combobox, holds the list. The dial code shows beside
+       the number, which goes in without it. What was chosen, how often the dialog opened and every value the number
+       took are in #state. -->
+  <style>
+    .iti { position: relative; display: inline-block; }
+    .iti__country-container { position: absolute; inset: 0 auto 0 0; padding: 1px; z-index: 1; }
+    .iti__selected-country { height: 100%; padding: 0 6px; border: 0; background: #eee; }
+    .iti__dropdown-content { position: absolute; top: 100%; left: 0; width: 280px; background: #fff; border: 1px solid #888; }
+    .iti__country-list { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow-y: auto; }
+    .iti__country { padding: 6px; }
+    .iti__hide { display: none; }
+    .iti__tel-input { height: 32px; padding-left: 74px; }
+  </style>
+</head>
+<body>
+  <h1>Application</h1>
+  <form id="apply">
+    <p><label for="1">First Name</label><br><input id="1" name="first_name" required></p>
+    <p><label for="2">Last Name</label><br><input id="2" name="last_name" required></p>
+    <div class="control-group"><label for="7" class="required">Phone Number<span class="sr-only"> required</span></label>
+      <div class="iti iti--allow-dropdown iti--show-flags iti--inline-dropdown"><div class="iti__country-container"><button type="button" class="iti__selected-country" aria-expanded="false" aria-label="Change country, selected United States (+1)" aria-haspopup="dialog" aria-controls="iti-0__dropdown-content" title="United States"><div class="iti__selected-country-primary"><div class="iti__flag iti__us"></div><div class="iti__arrow" aria-hidden="true"></div></div><div class="iti__selected-dial-code">+1</div></button><div id="iti-0__dropdown-content" class="iti__dropdown-content iti__hide" role="dialog" aria-modal="true"><div class="iti__search-input-wrapper"><input id="iti-0__search-input" type="search" class="iti__search-input" placeholder="Search" role="combobox" aria-expanded="true" aria-label="Search" aria-controls="iti-0__country-listbox" aria-autocomplete="list" autocomplete="off"></div><ul class="iti__country-list" id="iti-0__country-listbox" role="listbox" aria-label="List of countries"></ul></div></div><input type="tel" name="phone_number" id="7" class="required iti__tel-input" aria-required="true" autocomplete="off"></div></div>
+    <button type="submit">Submit application</button>
+  </form>
+  <pre id="state"></pre>
+  <script>
+    const COUNTRIES = [['us', 'United States', 1], ['ca', 'Canada', 1], ['fr', 'France', 33], ['it', 'Italy', 39], ['gb', 'United Kingdom', 44], ['gg', 'Guernsey', 44], ['je', 'Jersey', 44]];
+    const $ = (s) => document.querySelector(s);
+    const button = $('.iti__selected-country'), dialog = $('.iti__dropdown-content'), search = $('.iti__search-input'), list = $('.iti__country-list'), tel = $('#\\37');
+    const state = { country: 'us', opened: 0, took: [], submitted: 0 };
+    const show = () => ($('#state').textContent = JSON.stringify(state));
+    const draw = () => (list.innerHTML = COUNTRIES.filter(([, n, c]) => `${n} +${c}`.toLowerCase().includes(search.value.trim().toLowerCase())).map(([iso, n, c]) => `<li id="iti-0__item-${iso}" class="iti__country" tabindex="-1" role="option" aria-selected="${iso === state.country}" data-dial-code="${c}" data-country-code="${iso}"><div class="iti__flag iti__${iso}"></div><span class="iti__country-name">${n}</span> <span class="iti__dial-code">+${c}</span></li>`).join(''));
+    const open = (yes) => { if (yes === !dialog.classList.contains('iti__hide')) return; dialog.classList.toggle('iti__hide', !yes); button.setAttribute('aria-expanded', String(yes)); if (yes) { state.opened++; search.value = ''; draw(); search.focus(); } show(); };
+    const choose = (iso) => { const [, n, c] = COUNTRIES.find((x) => x[0] === iso); state.country = iso; button.title = n; button.setAttribute('aria-label', `Change country, selected ${n} (+${c})`); $('.iti__selected-dial-code').textContent = `+${c}`; draw(); show(); };
+    button.addEventListener('click', () => open(dialog.classList.contains('iti__hide')));
+    search.addEventListener('input', draw);
+    search.addEventListener('keydown', (e) => { if (e.key === 'Escape') open(false); if (e.key === 'Enter') { e.preventDefault(); const o = list.querySelector('li'); if (o) { choose(o.dataset.countryCode); open(false); tel.focus(); } } });
+    list.addEventListener('click', (e) => { const o = e.target.closest('li'); if (o) { choose(o.dataset.countryCode); open(false); tel.focus(); } });
+    document.addEventListener('mousedown', (e) => { if (!e.target.closest('.iti__country-container')) open(false); });
+    // A number typed with its code picks the country by it, as the library does.
+    tel.addEventListener('input', () => { const m = /^\+(\d{1,3})/.exec(tel.value.replace(/\s/g, '')); const by = m && COUNTRIES.find(([, , c]) => m[1].startsWith(String(c))); if (by && by[2] !== COUNTRIES.find((x) => x[0] === state.country)[2]) choose(by[0]); if (state.took[state.took.length - 1] !== tel.value) state.took.push(tel.value); show(); });
+    $('#apply').addEventListener('submit', (e) => { e.preventDefault(); state.submitted++; show(); });
+    draw(); show();
+  </script>
+</body>
+</html>

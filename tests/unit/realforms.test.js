@@ -70,7 +70,7 @@ test('real forms: a bar on your A-level grades, in a subject or overall, from yo
   const isio = radio(
     'Our early career opportunities within our Actuarial and Consulting team require successful candidates to have achieved an Maths A-Level grade B or higher regardless of degree subject. Please confirm if you have obtained this.',
   );
-  assert.equal(typeOf(isio), 'edu.classAtLeast');
+  assert.equal(typeOf(isio), 'edu.resultsMet');
   assert.deepEqual(decided([isio]), ['Yes']);
   assert.deepEqual(decided([radio('Do you have AAB or above at A-level (or equivalent)?')]), ['Yes']);
   assert.deepEqual(decided([radio('Do you have A*A*A* or above at A-level?')]), ['No']);
@@ -312,12 +312,12 @@ test('real forms: a follow-up whose condition the list before it rules out never
     decided([school, unlisted]).map((x) => x !== 'ai'),
     [true, true],
   );
-  // Nothing chosen says nothing: the AI may still answer it.
+  // Nothing chosen yet: it waits for that, and is asked once it is a yes.
   const unknown = desc(
     { label: 'Have you worked here before?' },
     { kind: 'select', options: opts('Option A', 'Option B') },
   );
-  assert.equal(decided([unknown, deadline])[1], 'ai');
+  assert.notEqual(decided([unknown, deadline])[1], 'ai');
 });
 
 test('real forms: a link asked for in so many words, and what the box is called', () => {

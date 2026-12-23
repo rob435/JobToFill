@@ -112,6 +112,7 @@
         placementType: '',
         departments: '',
         employmentType: '',
+        internshipLength: '',
         nightsWeekends: '',
         satScore: '',
         actScore: '',
@@ -136,6 +137,8 @@
         // Security clearance (defence / engineering): the level you hold, and whether you could get one.
         clearance: '',
         clearanceEligible: '',
+        // "Do you hold a full UK driving licence?": Full, Provisional or No.
+        drivingLicence: '',
       },
       eeo: {
         gender: '',
@@ -147,6 +150,7 @@
         genderIdentitySame: '',
         religion: '',
         neurodivergent: '',
+        maritalStatus: '',
         // UK social-mobility monitoring
         schoolType: '',
         freeSchoolMeals: '',

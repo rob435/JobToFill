@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apply - Risk Analyst - Acme Capital</title>
+  </head>
+  <body>
+    <!-- What the panel beside the page is not to show: codes and a bank's numbers, the box for more on a private answer,
+         and what the page says of either (a complaint in other words, a count of a text cut short, a list of tags). -->
+    <h1>Risk Analyst</h1>
+    <h2>Apply to Acme Capital</h2>
+    <form onsubmit="return false">
+      <p><label for="first_name">First name</label><input id="first_name" value="Grace" /></p>
+      <p><label for="email">Email</label><input id="email" type="email" value="grace@navy.example" /></p>
+      <p><label for="resume">CV</label><input id="resume" type="file" /></p>
+      <p><label for="t1">Enter the token from your authenticator app</label><input id="t1" value="482913" /></p>
+      <p><label for="t2">Token</label><input id="t2" value="tok-77fe19" /></p>
+      <p><label for="t3">SWIFT</label><input id="t3" value="NWBKGB2L" /></p>
+      <fieldset>
+        <legend>Do you have a disability?</legend>
+        <label><input type="radio" name="dis" checked /> Yes</label>
+        <label><input type="radio" name="dis" /> No</label>
+      </fieldset>
+      <p><label for="nature">Nature of condition</label><textarea id="nature">Narcolepsy, since 2016</textarea></p>
+      <p><label for="language">What is your ethnic group?</label><input id="language" value="Mixed: Yoruba and Kurdish" /></p>
+      <p><label for="other">If other, please specify</label><input id="other" value="Yoruba" /></p>
+      <p>
+        <label for="health">Which of these apply to your health?</label>
+        <input id="health" value="Epilepsy, asthma" aria-invalid="true" aria-describedby="health-error" />
+        <span id="health-error" class="error" role="alert">Epilepsy and asthma can’t both be the main condition</span>
+      </p>
+      <p>
+        <label for="dob">Date of birth</label>
+        <input id="dob" value="31/08/2010" aria-invalid="true" aria-describedby="dob-error" />
+        <span id="dob-error" class="error" role="alert">31 August 2010 is less than 18 years ago</span>
+      </p>
+      <p>
+        <label for="notice">Notice period</label><input id="notice" value="Seven weeks" aria-describedby="notice-help" />
+        <span id="notice-help">Seven weeks is longer than most</span>
+      </p>
+      <button type="submit">Next</button>
+    </form>
+  </body>
+</html>

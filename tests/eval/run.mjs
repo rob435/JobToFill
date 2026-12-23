@@ -3,10 +3,14 @@
 // with config.json, cassette.jsonl (the calls), results.json (per case and question) and summary.json.
 //
 //   node tests/eval/run.mjs --suite answers|letters|all --provider anthropic|openrouter|deepseek|custom --model <id>
-//        [--base-url https://…] [--fast] [--split train|test|all] [--cases N] [--reps N] [--concurrency 4]
-//        [--label name] [--judge] [--out dir]
+//        [--base-url https://…] [--effort low|medium|high] [--fast] [--split train|test|all] [--cases N] [--reps N]
+//        [--concurrency 4] [--label name] [--judge] [--out dir]
 //   node tests/eval/run.mjs --replay <runDir> [--replay-loose] [--judge]   the recorded replies, no provider
 //   node tests/eval/run.mjs --provider fake --model oracle|null            scripted replies: a harness check
+//   --suite probes   three made-up forms that ask what the real ones seldom do (never part of "all")
+//   --suite rework   answers changed as the panel beside the page asks for it (lib/rework.js), before and after written
+//                    out to read in pairs.md (never part of "all")
+//   --brief          each form's job read by letter.analyse() first, as it is once a letter has been written for it
 //
 // Keys come from the environment: ANTHROPIC_API_KEY (Claude, and the judge), OPENROUTER_API_KEY, DEEPSEEK_API_KEY,
 // AI_API_KEY (custom).
@@ -32,6 +36,8 @@ export const KEYS = {
   custom: 'AI_API_KEY',
 };
 const SUITES = ['answers', 'letters'];
+const APART = ['probes', 'rework']; // asked for by name: "all" stays what earlier runs measured
+const EFFORTS = ['low', 'medium', 'high'];
 // ai.js's error codes every later case would hit too: a rejected key, no credit, an unknown model, no address.
 const FATAL = new Set(['key', 'credit', 'model', 'setup']);
 
@@ -57,7 +63,7 @@ export function providerConfig(JTF, { provider, model, baseUrl, fast }, env = pr
   if (bad) throw new Error(`${label}: ${bad}${provider === 'custom' ? ' (--base-url, --model)' : ''}`);
   // The extension leaves fast mode out for a model without one; a run asked to measure it shouldn't.
   if (fast && !JTF.ai.hasFastMode(provider, model))
-    throw new Error('--fast is Claude Opus’s fast mode: --provider anthropic --model claude-opus-5-5.');
+    throw new Error('--fast is Claude’s fast mode: --provider anthropic --model claude-opus-5-5 or claude-fable-5-2.');
   if (fast) config.fast = true;
   return config;
 }
@@ -76,8 +82,31 @@ async function fileHash(name) {
     .slice(0, 12);
 }
 
-/** Answer one form's leftover questions, as the extension does after a fill. */
-async function runAnswers(JTF, form, chat, signal) {
+/** Answer one form's leftover questions, as the extension does after a fill (brief: with the job read first). */
+/**
+ * The questions of a form that the extension's own rules fill, or leave for the person, today: { id: the field's type }.
+ * The data was frozen when the rules knew less ("Website" was nobody's then), and an answer to a question the AI is no
+ * longer asked says nothing about the prompts. They are still asked here, so that a recorded run replays as it was.
+ */
+export function ownedByRules(JTF, form, profile) {
+  const descs = form.items.map((it) => ({
+    kind: it.kind,
+    options: (it.options || []).map((o) => ({ text: o, value: o })),
+    required: it.required,
+    maxLength: it.maxLength,
+    signals: { label: it.question, question: it.question, help: it.help || '', section: it.section || '' },
+  }));
+  const page = JTF.decide.page(descs, profile);
+  return Object.fromEntries(
+    form.items.flatMap((it, i) => (page[i].type && !page[i].ai ? [[it.id, page[i].type]] : [])),
+  );
+}
+
+/** An employer that wants no AI in its application: the extension writes nothing for it (util.applicationDisallowsAi). */
+const banned = (JTF, form) => JTF.util.applicationDisallowsAi(form.description);
+
+async function runAnswers(JTF, form, chat, signal, { brief } = {}) {
+  if (banned(JTF, form)) return { noAi: true, questions: [] };
   const { profile, kit, cvText } = candidate(JTF, form.kit);
   // As background.js gives it: the answer guidance in settings and the profile's extra details.
   const guidance = [kit.answerNotes, profile.extraDetails]
@@ -92,6 +121,7 @@ async function runAnswers(JTF, form, chat, signal) {
     description: form.description,
     companyNotes: form.companyNotes,
   };
+  if (brief) job.brief = await JTF.letter.analyse(chat, job, {}, { signal });
   const items = form.items.map(({ label, ...item }) => item);
   const out = await JTF.answers.answer(
     chat,
@@ -99,11 +129,14 @@ async function runAnswers(JTF, form, chat, signal) {
     items,
     { signal },
   );
-  return { questions: grade.gradeAnswers(form, out, (it) => JTF.answers.answerKind(it)) };
+  const owned = ownedByRules(JTF, form, profile);
+  const questions = grade.gradeAnswers(form, out, (it) => JTF.answers.answerKind(it));
+  return { questions: questions.map((q) => (owned[q.id] ? { ...q, rules: owned[q.id] } : q)) };
 }
 
 /** Read the posting and write the letter, as the studio does. */
 async function runLetter(JTF, p, chat, signal) {
+  if (banned(JTF, p)) return { noAi: true };
   const L = JTF.letter;
   const { profile, kit, cvText } = candidate(JTF, p.kit);
   const posting = { company: p.company, title: p.title, location: p.location, url: p.url, description: p.description };
@@ -125,13 +158,67 @@ async function runLetter(JTF, p, chat, signal) {
   };
 }
 
+/** Change one answer, as the panel asks for it: the same question, change and reading of the reply (lib/rework.js). */
+async function runRework(JTF, c, chat, signal) {
+  const { rework: R, answers: A } = JTF;
+  const { profile, kit, cvText } = candidate(JTF, c.kit);
+  const { company, title, location, url, description, companyNotes, ask, now, again } = c;
+  const row = { question: c.question, help: c.help || '', section: '', placeholder: '', kind: 'textarea', type: '' };
+  Object.assign(row, { maxLength: c.maxLength || 0, required: false });
+  // What the AI wrote is no proof of itself; what the person wrote is their word.
+  const drafts = c.by === 'ai' ? [now] : [];
+  const item = R.asking(row, { ask, words: ask === 'unproven' ? c.doubts : c.words, now, drafts, again });
+  const job = { company, title, location, url, description, companyNotes };
+  const out = await A.answer(chat, { profile, kit, cvText, job, bank: [], guidance: '', today: TODAY_MS }, [item], {
+    signal,
+  });
+  const r = R.outcome(row, out);
+  const theirs = c.by === 'you' ? now : '';
+  const sources = [A.candidateText({ profile, kit, cvText }), description, title, theirs].join('\n');
+  const graded = grade.gradeRework(c, r, { sources, aim: item.revise.aim });
+  // As a written answer, for the judge.
+  const written = { id: 'a', question: c.question, kind: 'essay', outcome: 'answered', value: graded.value };
+  const { question, words: asked } = c;
+  return {
+    change: { question, before: now, asked: item.revise.change, ...(asked ? { words: asked } : {}) },
+    rework: graded,
+    ...(graded.value ? { questions: [written] } : {}),
+  };
+}
+
+/** A run's changed answers, before and after, for someone to read. */
+export function pairs(rows) {
+  const count = (s) => (String(s).match(/\S+/g) || []).length;
+  const quote = (s) => String(s).replace(/^/gm, '> ');
+  return rows
+    .filter((r) => r.suite === 'rework' && r.rework)
+    .map(({ id, rep, company, change: c, rework: g }) =>
+      [
+        `## ${id}${rep > 1 ? ` (${rep})` : ''}: ${g.grade}${g.problems.length ? ` (${g.problems.join('; ')})` : ''}`,
+        `**${c.question}** ${company}`,
+        `Asked: ${c.asked}`,
+        `Before, ${count(c.before)} words:`,
+        quote(c.before),
+        g.value ? `After, ${count(g.value)} words:` : 'Nothing written:',
+        quote(g.value || g.reason || ''),
+        ...(g.quotes && g.quotes.length ? [`Rests on: ${g.quotes.map((q) => `“${q}”`).join(', ')}`] : []),
+        ...(g.warnings || []).map((w) => `- ${w}`),
+      ].join('\n\n'),
+    )
+    .join('\n\n');
+}
+
 /** A call as results.json keeps it (the full exchange is in the cassette). */
 function callSummary(call, model) {
   const served = (call.reply && call.reply.model) || model;
   const c = call.reply ? callCost(call.reply.usage, served) : { cost: null };
+  const asked = call.options || {};
   return {
     i: call.i,
     model: served,
+    // How hard it was asked to think, and the form it was held to, for each kind of call.
+    effort: asked.effort || asked.reasoning || 'low',
+    ...(asked.schema ? { schema: asked.schema.name } : {}),
     ms: call.ms,
     cost: c.cost,
     tokens: call.reply && call.reply.usage ? tokens(call.reply.usage) : null,
@@ -143,10 +230,10 @@ function callSummary(call, model) {
 /** Per-suite numbers for a set of rows: quality, cost and time, and the judge's grades. */
 export function summarise(rows) {
   const out = {};
-  for (const suite of SUITES) {
+  for (const suite of [...SUITES, ...APART]) {
     const of = rows.filter((r) => r.suite === suite);
     if (!of.length) continue;
-    const quality = suite === 'answers' ? grade.aggregateAnswers : grade.aggregateLetters;
+    const quality = { letters: grade.aggregateLetters, rework: grade.aggregateRework }[suite] || grade.aggregateAnswers;
     const judged = (list) => list.flatMap((r) => [r.judge, ...(r.questions || []).map((q) => q.judge)]).filter(Boolean);
     const numbers = (list) => ({
       ...quality(list),
@@ -164,9 +251,9 @@ export function summarise(rows) {
 }
 
 /**
- * Run the suites. Options: suite, split, cases (per suite), reps, concurrency, label, provider, model, baseUrl, fast,
- * replay (a run directory), loose, judge, out (runs directory), chat (a stand-in model, for tests), judgeClient,
- * env, signal, log. Returns { dir, results, summary }.
+ * Run the suites. Options: suite, split, cases (per suite), reps, concurrency, label, provider, model, baseUrl, effort
+ * (for every call, in place of each pipeline's own), fast, replay (a run directory), loose, judge, out (runs
+ * directory), chat (a stand-in model, for tests), judgeClient, env, signal, log. Returns { dir, results, summary }.
  */
 export async function runEval(opts = {}) {
   const log = opts.log || console.log;
@@ -175,23 +262,26 @@ export async function runEval(opts = {}) {
   const source = opts.replay ? JSON.parse(await readFile(path.join(opts.replay, 'config.json'), 'utf8')) : null;
   // A replay runs the recorded run's cases unless told otherwise (and judges only when asked to again).
   const recorded = source
-    ? Object.fromEntries(['suite', 'split', 'cases', 'reps', 'concurrency', 'label'].map((k) => [k, source[k]]))
+    ? Object.fromEntries(
+        ['suite', 'split', 'cases', 'reps', 'concurrency', 'label', 'brief'].map((k) => [k, source[k]]),
+      )
     : {};
   const o = { ...recorded, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)) };
   const suites = !o.suite || o.suite === 'all' ? SUITES : [o.suite];
-  if (suites.some((s) => !SUITES.includes(s))) throw new Error(`--suite is answers, letters or all, not “${o.suite}”.`);
+  if (suites.some((s) => ![...SUITES, ...APART].includes(s)))
+    throw new Error(`--suite is answers, letters, all, probes or rework, not “${o.suite}”.`);
   const split = o.split || 'all';
   const reps = Math.max(1, +o.reps || 1);
 
   let base = null;
   let model;
   let baseUrl = '';
-  const forms = (await loadData('answers')).forms;
+  const forms = [...(await loadData('answers')).forms, ...(await loadData('probes')).forms];
   if (source) model = source.model;
   else if (opts.chat) model = o.model || 'stand-in';
   else if (o.provider === 'fake') {
     model = `fake-${o.model || 'oracle'}`;
-    base = fakeChat(o.model || 'oracle', { forms });
+    base = fakeChat(o.model || 'oracle', { forms, changes: (await loadData('rework')).cases });
   } else {
     const config = providerConfig(
       JTF,
@@ -207,9 +297,11 @@ export async function runEval(opts = {}) {
   const tape = source ? await readCassette(opts.replay) : null;
 
   const fast = source ? !!source.fast : !!o.fast;
+  const effort = (source ? source.effort : o.effort) || null;
+  if (effort && !EFFORTS.includes(effort)) throw new Error(`--effort is low, medium or high, not “${effort}”.`);
   const name = opts.replay
     ? `replay-${slug(source.label || source.model)}`
-    : slug(o.label || `${model}${fast ? '-fast' : ''}`);
+    : slug(o.label || [model, effort, fast && 'fast'].filter(Boolean).join('-'));
   const dir = path.join(o.out || RUNS, `${new Date().toISOString().replace(/[:.]/g, '-')}-${name}`);
   await mkdir(dir, { recursive: true });
   const config = {
@@ -220,14 +312,21 @@ export async function runEval(opts = {}) {
     concurrency: +o.concurrency || 4,
     provider: source ? source.provider : o.provider || (opts.chat ? 'stand-in' : 'openrouter'),
     model,
+    effort,
     fast,
     baseUrl: source ? source.baseUrl : baseUrl,
     label: o.label || null,
     judge: !!o.judge,
     replayOf: opts.replay ? path.relative(process.cwd(), opts.replay) : null,
     loose: !!o.loose,
+    brief: !!o.brief,
     today: TODAY,
-    data: { answers: await fileHash('answers'), letters: await fileHash('letters') },
+    data: {
+      answers: await fileHash('answers'),
+      letters: await fileHash('letters'),
+      probes: await fileHash('probes'),
+      rework: await fileHash('rework'),
+    },
     started: new Date().toISOString(),
     node: process.version,
   };
@@ -255,11 +354,15 @@ export async function runEval(opts = {}) {
       ? replaying(tape, t.key, { loose: o.loose, makeError: (e) => new JTF.ai.AIError(e.message, e) })
       : base;
     const rec = recording(chat, t.key, record);
+    // Set for the whole run, the effort is part of what's recorded: a replay asks the same way.
+    const ask = effort
+      ? (messages, options) => rec.chat(messages, { ...options, reasoning: undefined, effort })
+      : rec.chat;
     const started = performance.now();
     const row = { suite: t.suite, id: t.id, rep: t.rep, split: t.split, company: t.data.company, title: t.data.title };
     try {
-      const run = t.suite === 'answers' ? runAnswers : runLetter;
-      Object.assign(row, await run(JTF, t.data, rec.chat, opts.signal));
+      const run = { letters: runLetter, rework: runRework }[t.suite] || runAnswers;
+      Object.assign(row, await run(JTF, t.data, ask, opts.signal, { brief: o.brief }));
       row.error = null;
     } catch (err) {
       row.error = `${err.name || 'Error'}: ${err.message || err}`;
@@ -299,12 +402,14 @@ export async function runEval(opts = {}) {
   const partial = rows.length < tasks.length || !!(opts.signal && opts.signal.aborted);
 
   let judgeGrades = [];
+  let judgeModel = null;
   if (o.judge && partial) log('Judge skipped: the run stopped before every case was done.');
   if (o.judge && !partial) {
     const client = opts.judgeClient || (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN ? await anthropic() : null);
     if (!client) log('Judge skipped: set ANTHROPIC_API_KEY to grade written answers and letters with Claude.');
     else {
       const J = await import('./judge.mjs');
+      judgeModel = J.JUDGE_MODEL;
       const cache = new Map();
       if (opts.replay)
         for (const line of (await readFile(path.join(opts.replay, 'judge.jsonl'), 'utf8').catch(() => '')).split('\n'))
@@ -340,7 +445,7 @@ export async function runEval(opts = {}) {
     // Apart from the runs' own cost: what grading them cost, and how much of the rubric came from the cache.
     judge: judgeGrades.length
       ? {
-          model: 'claude-opus-5-5',
+          model: judgeModel,
           grades: judgeGrades.length,
           calls: paid.length,
           cost: sum((g) => g.cost),
@@ -351,6 +456,7 @@ export async function runEval(opts = {}) {
       : null,
   };
   await writeFile(path.join(dir, 'summary.json'), JSON.stringify(summary, null, 1));
+  if (suites.includes('rework')) await writeFile(path.join(dir, 'pairs.md'), `${pairs(results.cases)}\n`);
   return { dir, results, summary };
 }
 
@@ -374,12 +480,14 @@ async function main() {
     reps: args.reps,
     concurrency: args.concurrency,
     label: args.label && args.label !== true ? args.label : undefined,
+    brief: args.brief ? true : undefined,
     provider: args.provider,
     model: args.model && args.model !== true ? args.model : undefined,
     baseUrl: args['base-url'],
     replay: args.replay && args.replay !== true ? args.replay : undefined,
     loose: args['replay-loose'] ? true : undefined,
     judge: args.judge ? true : undefined,
+    effort: args.effort,
     fast: args.fast ? true : undefined,
     out: args.out,
     signal: controller.signal,
@@ -394,6 +502,8 @@ async function main() {
     console.log(
       `judge (${j.model}): ${j.grades} grades, ${j.calls} calls, $${j.cost.toFixed(4)}, ${j.cacheReadTokens} cached input tokens`,
     );
+  for (const [id, list] of Object.entries((summary.suites.rework || {}).problems || {}))
+    console.log(`  ${id}: ${list.join('; ')}`);
   console.log(`${summary.partial ? 'Partial results' : 'Results'} in ${path.relative(process.cwd(), dir)}`);
 }
 

@@ -8,7 +8,7 @@
   const JTF = (root.JTF = root.JTF || {});
   const U = JTF.util;
   const P = (JTF.fieldParts = JTF.fieldParts || {});
-  const { namedInProfile, simple, val, withSpellings } = P;
+  const { namedInProfile, optionTexts, simple, val, withSpellings } = P;
 
   // The ways UK social-mobility questions word each answer the settings page offers.
   const SCHOOL_TYPES = {
@@ -144,6 +144,29 @@
     'Other sexual orientation': ['Other', 'I identify in another way', 'Prefer to self-describe'],
   };
 
+  // Marital status as UK monitoring forms list it ("Married / Civil Partnership", "Co-habiting", "Never married").
+  const MARITAL = {
+    Single: ['Single', 'Never married', 'Single (never married)', 'Single / never married', 'Unmarried'],
+    Married: [
+      'Married',
+      'Married / civil partnership',
+      'Married or in a civil partnership',
+      'Married / civil partnered',
+    ],
+    'In a civil partnership': [
+      'In a civil partnership',
+      'Civil partnership',
+      'Civil partner',
+      'Civil partnered',
+      'Married / civil partnership',
+      'Married or in a civil partnership',
+    ],
+    'Living with a partner': ['Living with a partner', 'Cohabiting', 'Co-habiting', 'Living with partner', 'Partnered'],
+    Separated: ['Separated', 'Separated / divorced', 'Divorced / separated'],
+    Divorced: ['Divorced', 'Separated / divorced', 'Divorced / separated'],
+    Widowed: ['Widowed', 'Widow / widower', 'Surviving partner'],
+  };
+
   // Ethnic groups and subgroups as UK (ONS 2001/2011/2021) and US (EEO) forms list them. `words` name the group
   // in an option; each subgroup is [key, settings label, words, Asian region]. A stored answer is free text
   // ("Asian – Chinese", or an older broad "Asian"): parseEthnicity reads answers and options the same way.
@@ -189,15 +212,20 @@
       words:
         /\bmixed\b|\bmultiple ethnic\b|\btwo or more\b|\bmulti ?racial\b|\bbi ?racial\b|\bwhite and (black|asian)\b|\b(black|asian) and white\b/,
       subs: [
-        ['whiteasian', 'White and Asian', /\bwhite and asian\b|\basian and white\b/],
-        ['whiteblackafrican', 'White and Black African', /\bwhite and black african\b|\bblack african and white\b/],
+        ['whiteasian', 'White and Asian', /\bwhite (and )?asian\b|\basian (and )?white\b/],
+        [
+          'whiteblackafrican',
+          'White and Black African',
+          /\bwhite (and )?black african\b|\bblack african (and )?white\b/,
+        ],
         [
           'whiteblackcaribbean',
           'White and Black Caribbean',
-          /\bwhite and black carr?ib+ean\b|\bblack carr?ib+ean and white\b/,
+          /\bwhite (and )?black carr?ib+ean\b|\bblack carr?ib+ean (and )?white\b/,
         ],
         // Lists that stop at "White and Black": either of the two above (never offered in settings).
-        ['whiteblack', 'White and Black', /\bwhite and black\b|\bblack and white\b/, null, true],
+        ['whiteblack', 'White and Black', /\bwhite (and )?black\b|\bblack (and )?white\b/, null, true],
+        ['blackasian', 'Black and Asian', /\bblack (and )?asian\b|\basian (and )?black\b/, null, true],
       ],
     },
     {
@@ -253,7 +281,7 @@
     {
       key: 'other',
       label: 'Other',
-      words: /^(any )?other( ethnic(ity| group| background)?)?\b|\bother ethnic\b/,
+      words: /^(any |an)?other( ethnic(ity| group| background)?)?\b|\b(an)?other ethnic\b/,
       subs: [],
     },
   ];
@@ -267,17 +295,47 @@
   // US EEO's broad categories: a group, whatever subgroup words they contain.
   const US_BROAD = /^(black or african american|african american or black|hispanic or latin[aox]+|white|asian)$/;
 
+  const WHITE_SUBS = ETHNIC_GROUPS.find((g) => g.key === 'white').subs.map(([key]) => key);
+
+  // What an option's words come to beside its group's name: where a people is from ("North American", "New Zealander").
+  const FILLER =
+    /^(white|caucasian|black|asian|pacific|islanders?|and|or|ethnicity|heritage|backgrounds?|descent|origins?)$/;
+  const COMPASS = /^(north|south|east|west|central|middle|northern|southern|eastern|western|new)$/;
+  const DEMONYM = /(an|ish|ese|der|ch|ic)$|^(eu|eea)$/;
+  const EUROPE = /(?<!\b(east|eastern|south|southern|central) )\beuropean\b/;
+
   /**
-   * What an ethnicity answer or option names: { group, groups, sub, region, other } — "Asian or Asian British -
-   * Other Asian background" is { group: 'asian', other: true }, "Chinese - Chinese" { group: 'asian', sub: 'chinese' },
-   * "Asian (Not Hispanic or Latinx)" { group: 'asian' }. Null when it names no group (or declines).
+   * Where an Asian, Black or White option that names none of the group's own peoples says it is of: 'europe' (Mountain
+   * Warehouse's "White - European"), 'british' ("Black - British"), 'american' ("Asian American"), 'elsewhere' ("White -
+   * North American", "Eastern European"). Null when it names the group alone ("White or European", "White/Caucasian",
+   * "Asian and Asian British", "Asian - please specify").
+   */
+  function peopleOf(group, raw, tail, parts) {
+    if (!['asian', 'black', 'white'].includes(group)) return null;
+    if (parts < 2 && /[/,;]|\b(or|and)\b/i.test(raw)) return null;
+    const words = tail.split(' ').filter((w) => !FILLER.test(w));
+    const said = words.join(' ');
+    if (!words.length || (said !== 'middle eastern' && words.every((w) => COMPASS.test(w)))) return null;
+    if (!words.every((w) => COMPASS.test(w) || DEMONYM.test(w))) return null;
+    if (EUROPE.test(said)) return parts < 2 && tail === 'european' ? null : 'europe';
+    return /^(british|american)$/.test(said) ? said : 'elsewhere';
+  }
+
+  /**
+   * What an ethnicity answer or option names: { group, groups, sub, subs, people, region, other, not } — "Asian or Asian
+   * British - Other Asian background" is { group: 'asian', other: true }, "Chinese - Chinese" { group: 'asian', sub:
+   * 'chinese' }, "Asian (Not Hispanic or Latinx)" { group: 'asian' }, "White - British/Irish" { group: 'white', subs:
+   * ['british', 'irish'] }, "White - North American" { group: 'white', people: 'elsewhere' }, "White (non-British)" {
+   * group: 'white', other: true, not: ['british'] }. Null when it names no group (or declines).
    */
   function parseEthnicity(text) {
-    // "(Not Hispanic or Latinx)" qualifies a US category; it names no second group.
-    const raw = String(text || '').replace(
-      /\(?\s*not\s+(hispanic|latin[a-z]*)(\s+or\s+(hispanic|latin[a-z]*))?\s*\)?/gi,
-      ' ',
-    );
+    const raw = String(text || '')
+      // "(Not Hispanic or Latinx)" qualifies a US category; it names no second group.
+      .replace(/\(?\s*not\s+(hispanic|latin[a-z]*)(\s+or\s+(hispanic|latin[a-z]*))?\s*\)?/gi, ' ')
+      // "White & Black African" is a mixed background, never the "Black African" in it.
+      .replace(/\s*&(amp;)?\s*/gi, ' and ')
+      // G-Research's "White - Irish (United Kingdom)" says whose list it is.
+      .replace(/(\s[-–—]\s.*\S)\s*\((united kingdom|uk|united states|usa?)\)\s*$/i, '$1');
     const all = U.normalize(raw);
     if (!all || (JTF.matcher && JTF.matcher.canonicalOf(all) === 'decline')) return null;
     const parts = raw.split(/\s*[:–—]\s*|\s+-\s+/).filter((x) => x.trim());
@@ -285,23 +343,33 @@
     const tail = parts.length > 1 ? U.normalize(parts.slice(1).join(' ')) : all;
     let groups = ETHNIC_GROUPS.filter((g) => g.words.test(head)).map((g) => g.key);
     if (groups.includes('mixed')) groups = ['mixed']; // "White and Black African" is one mixed group
-    const other = /\b(any )?other\b|\bnot listed\b/.test(tail) && !/\bother pacific islander\b/.test(tail);
+    // "White (non-British)" is for the others, "White - Non European" for none of these; the Scottish census's "White -
+    // Other British" is a Briton's.
+    const non = groups[0] === 'white' && tail.match(/\bnon (british|uk|european)\b( (or )?irish\b)?/);
+    const not = !non ? [] : non[1] === 'european' ? WHITE_SUBS : ['british', ...(non[2] ? ['irish'] : [])];
+    const other =
+      !!non ||
+      (/\b(any |an)?other\b(?! (white )?british\b)|\bnot listed\b/.test(tail) &&
+        !/\bother pacific islander\b/.test(tail));
     let sub = null;
+    let subs = [];
     let subGroup = null;
     let region = null;
     // "Any other Black, Black British or Caribbean background" names no subgroup.
     if (!US_BROAD.test(all) && !other) {
       // Subgroups of the groups the option names (any group when it names none: "Chinese", "Arab").
       const pool = ETHNIC_GROUPS.filter((g) => !groups.length || groups.includes(g.key) || groups.includes('other'));
+      // "Middle Eastern or North African" is the group's own name.
+      const peoples = (g, words) =>
+        g.subs.filter(([key, , re]) => re.test(words) && !(key === 'northafrican' && /\bmiddle eastern\b/.test(words)));
       for (const g of pool) {
-        // "Middle Eastern or North African" is the group's own name.
-        const hits = g.subs.filter(
-          ([key, , re]) => re.test(tail) && !(key === 'northafrican' && /\bmiddle eastern\b/.test(tail)),
-        );
+        // mthree's "Asian Indian - British" names it before the dash.
+        const hits = peoples(g, tail === 'british' && g.key !== 'white' ? head : tail);
         if (!hits.length) continue;
         subGroup = g.key;
         // "Black, Black British, Caribbean or African" names the whole group, not one subgroup.
         if (hits.length === 1 || g.key === 'mixed') [sub, , , region] = hits[0];
+        else subs = hits.map(([key]) => key);
         break;
       }
     }
@@ -319,8 +387,16 @@
       groups: [...new Set([...groups, group])],
       named,
       sub,
+      subs,
+      // Nothing but those peoples ("White - British/Irish"), rather than the group with some of them as examples.
+      only: subs.length > 0 && parts.length > 1 && !/\b(e g|eg|etc|includ\w+|such as|for example)\b/.test(tail),
+      people:
+        sub || subs.length || region || other || !named || US_BROAD.test(all)
+          ? null
+          : peopleOf(group, raw, tail, parts.length),
       region: region || null,
       other: !sub && other,
+      not,
     };
   }
 
@@ -363,7 +439,21 @@
 
   // What each type of field is filled with.
   Object.assign((P.DEFS = P.DEFS || {}), {
-    'eeo.gender': simple('Gender', 'eeo.gender'),
+    'eeo.gender': {
+      label: 'Gender',
+      path: 'eeo.gender',
+      get(p, ctx) {
+        const v = val(p.eeo.gender);
+        // "What is the gender you were assigned at birth?" is your gender's only when you say they are the same: left to
+        // you until you have, never taken for granted.
+        if (!v || !/\bat birth\b/.test(ctx.question || '')) return v;
+        const same = val(p.eeo.genderIdentitySame);
+        if (same?.canonical === 'decline') return same;
+        return /^(male|female|man|woman|prefer not|decline)/.test(U.normalize(v.text)) && same?.canonical === 'yes'
+          ? v
+          : null;
+      },
+    },
     'eeo.race': { label: 'Race / ethnicity', path: 'eeo.race', get: (p) => ethnicityVal(p.eeo.race) },
     // A Hispanic / Latino ethnicity answers the separate US "Are you Hispanic or Latino?" question too.
     'eeo.hispanic': {
@@ -414,7 +504,7 @@
         const away = (ctx.options || []).find((o) =>
           /\bnot (applying|based)\b.*\bnorthern ireland\b/.test(U.normalize(o.text)),
         );
-        const places = JTF.geo.placesNamed(ctx.jobLocation || '');
+        const places = JTF.geo.placesIn(ctx.jobLocation || '');
         if (!away || !places.length || places.some((pl) => pl.region === 'Northern Ireland')) return null;
         return val(away.text, { canonical: null });
       },
@@ -423,6 +513,11 @@
       label: 'Religion or belief',
       path: 'eeo.religion',
       get: (p) => withSpellings(p.eeo.religion, RELIGIONS),
+    },
+    'eeo.maritalStatus': {
+      label: 'Marital status',
+      path: 'eeo.maritalStatus',
+      get: (p) => withSpellings(p.eeo.maritalStatus, MARITAL),
     },
     'eeo.neurodivergent': simple('Neurodivergent', 'eeo.neurodivergent'),
     'eeo.postcodeAt14': simple('Home postcode at age 14', 'eeo.postcodeAt14'),
@@ -468,7 +563,13 @@
           if (v.canonical === 'no') return val('Yes');
         }
         const unsettled = v && PARENT_LEVEL_UNSETTLED[v.canonical];
-        if (unsettled) v.avoid = (o) => unsettled(U.normalize(o.text.replace(/\([^)]*\)/g, ' ')));
+        // Markel's [Above degree level (e.g. MA) | Degree or equivalent | Below degree level]: which of the first two isn't said.
+        const higher = v?.canonical === 'yes' && optionTexts(ctx).some((t) => /^above degree\b/i.test(t));
+        if (unsettled)
+          v.avoid = (o) => {
+            const n = U.normalize(o.text.replace(/\([^)]*\)/g, ' '));
+            return unsettled(n) || (higher && !/^yes\b/.test(n));
+          };
         return v;
       },
     },
@@ -483,6 +584,22 @@
       label: 'Socio-economic background (household earner’s job at 14)',
       get(p, ctx) {
         const v = val(p.eeo.parentOccupation);
+        // CFC's [I was eligible for free school meals… | Neither parent completed a University degree | Neither of the above |
+        // Both of the above | Prefer not to say]: from what you said of each, once both are said.
+        const texts = optionTexts(ctx);
+        const at = [/\bfree school meals?\b/, /\b(neither|no|none of my) parents?\b.*\b(degree|university)\b/].map(
+          (re) => texts.findIndex((t) => re.test(t)),
+        );
+        if (at.every((i) => i >= 0) && texts.includes('neither of the above')) {
+          const said = [p.eeo.freeSchoolMeals, p.eeo.parentsDegree].map((t) => JTF.matcher.canonicalOf(t));
+          if (said.some((s) => s === 'decline')) return val('Prefer not to say');
+          if (!said.every((s) => s === 'yes' || s === 'no')) return null;
+          const [meals, first] = [said[0] === 'yes', said[1] === 'no'];
+          if (meals && first && !texts.includes('both of the above')) return null;
+          const pick =
+            meals && first ? 'both of the above' : meals ? texts[at[0]] : first ? texts[at[1]] : 'neither of the above';
+          return val(ctx.options[texts.indexOf(pick)].text, { canonical: null });
+        }
         // Bain's "Do you identify with the experience of growing up in a lower socio-economic household?": Yes for
         // a working-class background or free school meals, else No.
         const lower = /\b(lower|low income|disadvantaged)\b/.test(ctx.question || '');

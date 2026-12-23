@@ -246,6 +246,124 @@ test('web components: open shadow roots are kept as declarative shadow DOM, valu
   await Promise.all([view.close(), page.close()]);
 });
 
+test('sealed components and what a page hides: in the copy and on the map, without the person', async () => {
+  const page = await h.open('controls.html?snapshot');
+  await h.fill(page);
+  // What a page keeps out of sight can name the person too: a follow-up, its options, a value it sends by itself.
+  await page.evaluate(() => {
+    document.querySelector('label[for=visa-type]').textContent = 'Which visa does Ada Lovelace hold?';
+    document.querySelector('label[for=notice-other]').textContent = 'Your notice (we have ada@example.com)';
+    document.querySelector('label[for=hp1]').textContent = 'Call (415) 555-0100';
+    document.querySelector('#hp1').value = 'typed 94105';
+    document.querySelector('#visa-type').value = 'I love engines';
+    document.querySelector('label[for=visa-yes]').textContent = 'Yes, Ada';
+    document.querySelector('#refs-head').textContent = 'Referees of Ada Lovelace';
+    document.querySelector('input[name=job_id]').name = 'applicant[ada@example.com]';
+    const list = document.createElement('div');
+    list.hidden = true;
+    list.innerHTML =
+      '<label for="who">Apply as</label><select id="who"><option>Ada Lovelace</option><option>A guest</option></select>';
+    document.querySelector('#application').append(list);
+  });
+  const html = await snapshot(page);
+  assertNoPersonalData(html);
+  assert.equal(html.match(/<!--closed on the page-->/g).length, 2, 'both sealed boxes, one inside another component');
+  const view = await open(html, 'controls.html');
+  assert.deepEqual(
+    await view.$eval('sealed-input', (el) => {
+      const input = el.shadowRoot.querySelector('input');
+      return [el.shadowRoot.querySelector('label').textContent, input.value, input.hasAttribute('data-jtf-had-value')];
+    }),
+    ['LinkedIn profile', '', true],
+  );
+  const t = await trace(view);
+  assert.match(t.pageMap, /\nCONTROLS 39: 8 fields, 4 hidden until you answer something, /);
+  assert.match(
+    t.pageMap,
+    / {2}x\d+ text "Which visa does \[first name\] \[last name\] hold\?" \(hidden until f5 is "Yes, \[first name\]"\)\n/,
+  );
+  assert.match(t.pageMap, /"Your notice \(we have \[email\]\)"/);
+  assert.match(t.pageMap, /in the closed section "Referees of \[first name\] \[last name\]"/);
+  assert.match(t.pageMap, /"Apply as" \[\[first name\] \[last name\] \| A guest\] \(hidden\)/);
+  assert.match(t.pageMap, /"Call \[phone\]" \(decoy/);
+  // The structure as well as the text, in the map this browser shows too: what they hold is on neither.
+  for (const values of ['redacted', 'state']) {
+    const { map, text } = await h.handler('jtf:pagemap', page, { values });
+    assert.ok(!/typed 94105|I love engines|secret-token/.test(JSON.stringify(map) + text), values);
+    if (values === 'redacted') assertNoPersonalData(JSON.stringify(map) + text);
+  }
+  await Promise.all([view.close(), page.close()]);
+});
+
+test('equal-opportunity answers a page hides or greys out are in neither the copy nor the map', async () => {
+  const page = await h.open('kept-answers.html');
+  await h.fill(page);
+  const html = await snapshot(page);
+  const view = await open(html, 'kept-answers.html');
+  const picked = (selector) =>
+    view.$$eval(selector, (all) => all.map((el) => el.outerHTML).filter((x) => / (selected|checked)=/.test(x)));
+  assert.deepEqual(await picked('#gender option, #ethnicity option, [name=hispanic]'), [], 'which one is picked');
+  assert.equal(await view.$$eval('#gender option, #ethnicity option', (all) => all.length), 6, 'the choices stay');
+  // What a hidden list holds is there for the bug report, when it says nothing about who the person is.
+  assert.equal((await picked('#source option')).length, 1);
+  const SAYS = /protected veteran|have a disability|Bisexual/i;
+  assert.doesNotMatch(html, SAYS);
+  assert.match(html, /Disability status/);
+  const t = await trace(view);
+  assert.match(t.pageMap, /"Veteran status(?: Required)?"/, 'the question stays');
+  for (const values of ['redacted', 'state']) {
+    const { map, text } = await h.handler('jtf:pagemap', page, { values });
+    const said = JSON.stringify(map) + text;
+    assert.doesNotMatch(said, SAYS, values);
+    assert.doesNotMatch(text, /chosen "(Female|Yes|Black or African American)"/, values);
+  }
+  await Promise.all([view.close(), page.close()]);
+});
+
+test('a page whose questions can’t be read still gives none of its choices away', async () => {
+  const page = await h.open('kept-answers.html');
+  await h.fill(page);
+  await h.bg(
+    (tabId) =>
+      globalThis.JTF.api.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          globalThis.JTF.matcher.plan = () => {
+            throw new Error('unreadable');
+          };
+        },
+      }),
+    await h.tabId(page),
+  );
+  const html = await snapshot(page);
+  const view = await open(html, 'kept-answers.html');
+  assert.equal((await trace(view)).frames[0].problem, 'unreadable');
+  assert.equal(await view.$$eval('[selected], [checked]', (all) => all.length), 0);
+  assert.doesNotMatch(html, /protected veteran|have a disability|Bisexual/i);
+  await Promise.all([view.close(), page.close()]);
+});
+
+test('what is typed in an editor’s own frame stays out', async () => {
+  const page = await h.open('editor-frames.html?snapshot');
+  await h.fill(page);
+  await page.evaluate(() => {
+    document.querySelector('#hobbies_ifr').contentDocument.body.innerHTML = '<p>I love engines</p>';
+    document.querySelector('#old_rte').contentDocument.body.innerHTML = '<div>Ada Lovelace, I love engines</div>';
+    document.querySelector('.ck-content').innerHTML = '<p>I love engines</p>';
+  });
+  const html = await snapshot(page);
+  assertNoPersonalData(html);
+  assert.doesNotMatch(html, /I would love to join/);
+  assert.match(html, /What do you do outside work\?/);
+  // The editor's page is the field: what is typed in it is no text of the page, in the map this browser shows either.
+  for (const values of ['redacted', 'state']) {
+    const { map, text } = await h.handler('jtf:pagemap', page, { values });
+    assert.doesNotMatch(JSON.stringify(map) + text, /I would love to join|I love engines/, values);
+    if (values === 'redacted') assertNoPersonalData(JSON.stringify(map) + text);
+  }
+  await page.close();
+});
+
 test('a form in a cross-origin frame comes after the page, in a template named after the frame', async () => {
   const page = await h.open('embed.html');
   await frameWith(page, '127.0.0.1', '#first_name');
@@ -417,4 +535,214 @@ test('card PANs, CVCs, billing address and extended profile fields are redacted 
     }, original);
     await page.close();
   }
+});
+
+// What each page shows of its applicant besides what the profile has of her, and what a bug is reproduced with.
+const REVIEW = {
+  // prettier-ignore
+  gone: [
+    '7946', '3 March 1991', '14 March', '1991-03', 'QQ', '912345678', '812345679', '712345670', 'Female', 'female', 'Epilepsy', 'Bisexual',
+    '078-05', 'caution', '52,250', 'Quaker', 'dyslexi', 'Civil partner', 'Mixed', 'mixed', 'Shoplifting', 'Bertram',
+    'Somerville', 'protected veteran', 'grace%40', 's3cr3t', 'eyJ', 'Grace-Passport',
+  ],
+  // prettier-ignore
+  stays: [
+    'Location: London', 'Salary: £45,000 pro rata', 'gender, race and disability play no part in who we hire',
+    'Health insurance', '25 days of holiday', 'Sexual orientation', 'Do you have a criminal record?',
+    'Bachelor of Science', 'City: San Francisco', 'Why do you want to work at Acme Capital?', 'Anything to add?',
+    'Edit veteran status: [private answer]', 'Marital status: [private answer]', 'https://jobs.acme.example/continue',
+  ],
+};
+const TURNED_DOWN = {
+  // prettier-ignore
+  gone: [
+    '31/12/1990', 'QQ123456', 'grace.at', '97 is', 'Bertram', 'protected veteran', '“Yes”', 'chosen "Yes"', 'pill--on',
+    'aria-valuenow', 'December',
+  ],
+  // prettier-ignore
+  stays: [
+    'is not valid for Date of birth', '[ID number] is not a valid National Insurance number',
+    '[value] is too long. Please enter at most 26.', 'How did you hear about us?', 'Veteran status',
+    'Do you have any unspent convictions?', 'LinkedIn',
+  ],
+};
+
+/** The copy and the redacted map of a page, each without what `gone` names and with what `stays`. */
+async function assertCopies(page, { gone, stays }) {
+  const html = await snapshot(page);
+  const mapped = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+  assert.equal(mapped.error, undefined, mapped.error);
+  const map = `${JSON.stringify(mapped.map)}\n${mapped.text}`;
+  for (const [what, text] of Object.entries({ snapshot: html, map })) {
+    assertNoPersonalData(text);
+    for (const s of gone) assert.ok(!text.includes(s), `${s} is in the ${what}`);
+  }
+  for (const s of stays) for (const text of [html, mapped.text]) assert.ok(text.includes(s), `${s} is kept`);
+  return { html, map: mapped.text };
+}
+
+test('a review page: what it shows of your answers as text is in neither the copy nor the map', async () => {
+  const page = await h.open('review-answers.html');
+  const { html } = await assertCopies(page, REVIEW);
+  await page.close();
+  // The copy is laid out as the page was: each answer's own element, with a word for what was in it.
+  const copy = await open(html, 'review.html');
+  const rows = await copy.$$eval('dt, #rows tr > :first-child, #columns tbody td', (els) =>
+    els.map((n) => (n.closest('#columns') ? n.textContent : `${n.textContent}: ${n.nextElementSibling.textContent}`)),
+  );
+  assert.deepEqual(rows, [
+    'Name: [name]',
+    'Phone: [phone]',
+    'Date of birth: [date of birth]',
+    'National Insurance number: [ID number]',
+    'Passport number: [ID number]',
+    'Gender: [private answer]',
+    'Do you have any health conditions?: [private answer]',
+    'Degree: Bachelor of Science',
+    'Sexual orientation: [private answer]',
+    'Social security number: [ID number]',
+    'Do you have a criminal record?: [private answer]',
+    'Expected salary: [value]',
+    '[value]',
+    '[ID number]',
+    '[value]',
+    '[value]',
+    '[ID number]',
+    '[value]',
+  ]);
+  assert.deepEqual(await copy.$$eval('#asked td', (els) => els.map((n) => n.textContent)), [
+    'Do you have any unspent convictions?',
+    '[private answer]',
+    'What is your religion?',
+    '[private answer]',
+  ]);
+  assert.equal(await copy.$$eval('#cards .card', (cards) => cards.length), 5);
+  await copy.close();
+});
+
+test('a step sent back: a message, a name or a mirror that repeats an answer says only that there was one', async () => {
+  const page = await h.open('turned-down.html');
+  const { html, map } = await assertCopies(page, TURNED_DOWN);
+  await page.close();
+  assert.match(map, /unspent convictions\?".*\[Yes \| No\]/, 'the choices stay, not which was made');
+  assert.doesNotMatch(map, /medical condition.*chosen "/);
+  assert.match(map, /How did you hear about us\?".*chosen "LinkedIn"/, 'any other pick stays');
+  const copy = await open(html, 'turned-down.html');
+  assert.equal(await copy.$eval('#nin', (n) => n.getAttribute('aria-label')), 'National Insurance number [ID number]');
+  assert.equal(await copy.$eval('#veteran', (n) => n.getAttribute('aria-label')), 'Veteran status Required');
+  assert.equal(await copy.$eval('.grow', (n) => n.getAttribute('data-replicated-value')), '[value]');
+  assert.equal(await copy.$eval('#start-day', (n) => n.getAttribute('aria-valuemax')), '31');
+  assert.equal(await copy.$eval('#conv', (n) => n.selectedOptions[0].text), 'Select');
+  assert.equal(await copy.$$eval('[name=med]:checked', (n) => n.length), 0);
+  assert.equal(await copy.$eval('#source', (n) => n.selectedOptions[0].text), 'LinkedIn');
+  await copy.close();
+});
+
+const LAYOUTS = {
+  // prettier-ignore
+  gone: [
+    'affray', 'hypo kit', 'Demigirl', 'Type 1 diabetes', 'Rastafarian', 'have had one in the past', 'QQ', 'Black Caribbean',
+    '533014227', 'Separated', 'Pansexual', 'Seven weeks', 'Fibromyalgia', 'Bertram', 'Leeds', 'Dalit', 'xe/xem', 'quiet room',
+    'Narcolepsy', 'Tourette', 'Transmasculine', 'Barbadian', 'registered blind', 'GP letter', 'epilepsy', 'BRP', 'eyJldGhu',
+    '1991-03-14',
+  ],
+  // prettier-ignore
+  stays: [
+    'Graduate Risk Analyst', 'Acme Capital', 'Do you have any unspent criminal convictions?', 'We will treat this in confidence.',
+    'What is your gender?', 'Religion or belief', 'Please check one of the boxes below:', 'National Insurance number',
+    'Passport no.', 'Marital status', 'Response', 'Caste', 'easonable adjustments', 'Gender identity', 'Nationality',
+  ],
+};
+
+test('a review whose markup says nowhere which words are answers: none is in the copy or on the map', async () => {
+  const page = await h.open('review-layouts.html');
+  const { html } = await assertCopies(page, LAYOUTS);
+  await page.close();
+  const copy = await open(html, 'review-layouts.html');
+  const cells = (id) => copy.$$eval(`#${id} tr`, (rows) => rows.map((r) => [...r.cells].map((c) => c.textContent)));
+  assert.deepEqual(await cells('taleo'), [
+    ['National Insurance number', '[ID number]', 'Edit'],
+    ['Ethnic group', '[private answer]', 'Edit'],
+    ['Passport no.', '[ID number]', 'Edit'],
+  ]);
+  assert.deepEqual(await cells('pairs'), [
+    ['City', 'San Francisco', 'Marital status', '[private answer]'],
+    ['Sexual orientation', '[private answer]', 'Notice period', '[value]'],
+  ]);
+  assert.deepEqual(await cells('numbered'), [
+    ['#', 'Question', 'Response'],
+    ['1', 'Do you have a disability?', '[private answer]'],
+    ['2', 'Why do you want to work here?', '[value]'],
+  ]);
+  assert.equal(await copy.$eval('#taleo a[title]', (a) => a.title), 'Edit ethnic group ([private answer])');
+  assert.equal(await copy.$$eval('#cards .MuiChip-root', (chips) => chips.length), 2, 'the chips themselves stay');
+  await copy.close();
+});
+
+test('a review in a language no rule knows, and one of screening questions alone, keep every question and no answer', async () => {
+  const finnish = await h.open('review-finnish.html');
+  await assertCopies(finnish, {
+    gone: ['14.3.1991', 'Nainen', '140391', 'Epilepsia', '2016'],
+    stays: ['Tarkista hakemuksesi', 'Syntymäaika', 'Sukupuoli', 'Henkilötunnus', 'Vamma tai pitkäaikaissairaus'],
+  });
+  await finnish.close();
+  const screening = await h.open('review-screening.html');
+  await assertCopies(screening, {
+    gone: ['61,300', 'Okafor', 'Leeds', 'do the same', 'fell out'],
+    stays: ['What is your current salary?', 'Who told you about this role?', 'Why are you leaving your current job?'],
+  });
+  await screening.close();
+});
+
+test('an employer’s own words about everything private stay as they were, and so does a long private question', async () => {
+  const page = await h.open('own-words.html');
+  const text = (p) => p.$eval('body', (b) => b.innerText.replace(/\s+/g, ' ').trim());
+  const was = await text(page);
+  const html = await snapshot(page);
+  const { map } = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+  assert.doesNotMatch(JSON.stringify(map), /\[(private answer|value|ID number|name)\]/);
+  await page.close();
+  const copy = await open(html, 'own-words.html');
+  assert.equal(await text(copy), was);
+  assert.equal(await copy.title(), 'Quantitative Research Internship - Acme Capital');
+  await copy.close();
+});
+
+test('real dropdown libraries: a snapshot has the options of a private question, and no sign of the one picked', async () => {
+  const page = await h.open('private-lists.html');
+  await page.waitForSelector('body[data-ready]');
+  const html = await snapshot(page);
+  const mapped = await h.handler('jtf:pagemap', page, { values: 'redacted' });
+  await page.close();
+  const copy = await open(html, 'private-lists.html');
+  // Each option once, in its list; the chip, the shown choice and what they are called are gone.
+  const said = await copy.$$eval('body *', (all) =>
+    all
+      .filter((el) => !el.closest('script, option'))
+      .flatMap((el) => [
+        ...[...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data),
+        ...[...el.attributes].map((a) => a.value),
+      ])
+      .filter((t) => /Rastafarian|Quaker|Widowed|Caribbean|Chinese|Pansexual/.test(t)),
+  );
+  assert.deepEqual(said, []);
+  assert.deepEqual(await copy.$$eval('#belief option', (all) => all.map((o) => o.outerHTML)), [
+    '<option>Rastafarian</option>',
+    '<option>Quaker</option>',
+    '<option>Hindu</option>',
+  ]);
+  assert.equal(await copy.$$eval('#marital option[selected], #belief option[selected]', (all) => all.length), 0);
+  assert.equal(await copy.$$eval('[aria-activedescendant], [aria-selected=true]', (all) => all.length), 0);
+  await copy.close();
+  assert.doesNotMatch(mapped.text, /chosen "(Rasta|Quaker|Widowed|Pansexual|Black|Chinese)|Remove item: [RQ]/);
+});
+
+test('a review made of a real library’s parts gives none of its answers', async () => {
+  const page = await h.open('private-lists.html?review');
+  await page.waitForSelector('body[data-ready]');
+  await assertCopies(page, {
+    gone: ['Transmasculine', 'Kurdish', 'Fibromyalgia', 'Tourette', 'Agender', '533014227', 'Zoroastrian'],
+    stays: ['Gender', 'Ethnic group', 'Disabilities', 'Gender identity', 'Passport number', 'Religion', 'Leeds'],
+  });
+  await page.close();
 });

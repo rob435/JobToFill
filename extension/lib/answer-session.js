@@ -70,19 +70,34 @@
       return keys;
     }
 
+    /**
+     * What a question no answer went into leaves you: `asIs`, nothing, as a tick box alone that the page doesn't ask
+     * for says no as it stands (Jane Street's “I don't have a school email.”), once the AI has read it (`unread`: its
+     * reply failed); `optional`, yours if you like.
+     */
+    const leftOf = (it, { withheld, unread } = {}) => {
+      const optional = !!it && !!it.optional;
+      return { optional, asIs: optional && it.kind === 'checkbox' && !withheld && !unread };
+    };
+
     async function answerRound(tabId, pending, ctx) {
       const { profile, settings, config, controller, report, tab } = ctx;
       const formKind = ctx.formKind || 'job';
       // Ids are per frame: the model gets them unique.
       const items = pending.map((p) => ({ ...p, id: `${p.frameId}:${p.id}` }));
       if (!aiAllowedForKind(formKind, settings, ctx.anyForm).ok)
-        return { keys: items.map((it) => answers.questionKey(it)), answered: 0, filled: 0, items: [], skipped: [] };
+        return { keys: items.map((it) => answers.askedKey(it)), answered: 0, filled: 0, items: [], skipped: [] };
       const personal = () => ({
-        keys: items.map((it) => answers.questionKey(it)),
+        keys: items.map((it) => answers.askedKey(it)),
         answered: 0,
         filled: 0,
         items: [],
-        skipped: items.map((it) => ({ question: it.question, reason: util.NO_AI_REASON, withheld: 'human' })),
+        skipped: items.map((it) => ({
+          question: it.question,
+          reason: util.NO_AI_REASON,
+          withheld: 'human',
+          ...leftOf(it, { withheld: 'human' }),
+        })),
       });
       await validateRun(tabId, ctx);
       if (formKind === 'job' && (await humanApplication(tabId))) return personal();
@@ -110,7 +125,7 @@
       // What the model declined a moment ago on this page it would decline again: a fill JobToFill makes itself doesn't
       // ask a second time (one the person presses, or "Answer with AI", does).
       const before = declinedOn(tabId, tab.url, profile.id);
-      const again = ctx.again ? items.filter((it) => !taken.has(it.id) && before.has(answers.questionKey(it))) : [];
+      const again = ctx.again ? items.filter((it) => !taken.has(it.id) && before.has(answers.askedKey(it))) : [];
       for (const it of again) taken.add(it.id);
       const rest = items.filter((it) => !taken.has(it.id));
       let written = { answers: [], skipped: [], calls: 0 };
@@ -123,17 +138,31 @@
             ctx.job = { company: '', title: (tab && tab.title) || '', url: (tab && tab.url) || '' };
           }
         }
-        report({ stage: 'writing', company: ctx.job.company || '' });
+        const read = formKind === 'job' && !ctx.anyForm ? { job: ctx.job.source || { quality: 'none' } } : {};
+        report({ stage: 'writing', company: ctx.job.company || '', ...read });
         if (formKind === 'job' && util.applicationDisallowsAi(ctx.job.description)) return personal();
         const [cvText, bank] = await Promise.all([cvTextFor(profile, kit), store.answerBank(profile.id)]);
+        // The batches run side by side: the card gets one line for what they are all doing (`run.doing`).
+        const watched = llm.watch(config, (doing) => report({ doing }));
         const chat = async (messages, options) => {
           // Check the current page before every provider call, including repairs and factual audits.
           await validateRun(tabId, ctx);
           if (!(await aiConsent())) throw new Error('AI permission was withdrawn.');
           if (formKind === 'job' && (await humanApplication(tabId))) throw new Error(util.NO_AI_REASON);
           controller.signal.throwIfAborted();
-          const r = await llm.chat(config, { messages, ...options, signal: controller.signal });
+          ctx.heard?.();
+          const r = await watched((tell) =>
+            llm.chat(config, {
+              messages,
+              ...options,
+              signal: controller.signal,
+              onProgress: (p) => (ctx.heard?.(), tell(p)),
+            }),
+          );
+          ctx.heard?.();
           if (r.usage && typeof r.usage.cost === 'number') ctx.cost = (ctx.cost || 0) + r.usage.cost;
+          // Another model or provider answered instead: the card says which, and why.
+          if (r.fallback) report({ fallback: r.fallback });
           return r;
         };
         const runAnswers = typeof answers.answerBatch === 'function' ? answers.answerBatch : answers.answer;
@@ -177,7 +206,7 @@
           .filter((a) => frameOf(a.id) === frameId)
           .map((a) => {
             const it = byId.get(a.id);
-            const out = { ...a, id: localId(a.id), question: it.question };
+            const out = { ...a, id: localId(a.id), question: it.question, key: answers.askedKey(it) };
             // A fix: it may take the place of the answer JobToFill put there, and the field then waits for the page.
             if (it.said != null)
               Object.assign(out, { overwrite: !!it.overwrite, said: it.said, pageError: it.pageError });
@@ -208,12 +237,13 @@
             items: kept.map((a) => {
               const it = byId.get(a.id);
               return {
-                key: answers.questionKey(it),
+                key: answers.askedKey(it),
                 question: it.question,
                 kind: a.kind,
                 value: a.value,
                 basis: a.basis,
                 warnings: a.warnings,
+                ...(a.evidence ? { evidence: a.evidence } : {}),
               };
             }),
           },
@@ -221,14 +251,18 @@
         );
       }
       return {
-        keys: items.map((it) => answers.questionKey(it)),
+        keys: items.map((it) => answers.askedKey(it)),
         answered: all.length,
         filled,
         items: all.map((a) => ({
+          id: a.id,
           question: byId.get(a.id).question,
+          about: answers.category(byId.get(a.id)) || '',
+          type: byId.get(a.id).type || '',
           value: a.value,
           basis: a.basis,
           warnings: a.warnings || [],
+          evidence: a.evidence || [],
           reused: !!a.reused,
           filled: status.get(a.id) === 'filled',
         })),
@@ -236,19 +270,25 @@
           ...written.skipped.map((x) => {
             const it = byId.get(x.id);
             // Kept back by a setting is no answer of the model's: asked again as soon as the setting allows.
-            if (it && !x.withheld) before.set(answers.questionKey(it), x.reason);
-            return { question: (it || {}).question || '', reason: x.reason, withheld: x.withheld || null };
+            if (it && !x.withheld) before.set(answers.askedKey(it), x.reason);
+            return {
+              question: (it || {}).question || '',
+              reason: x.reason,
+              withheld: x.withheld || null,
+              ...leftOf(it, x),
+            };
           }),
           ...again.map((it) => ({
             question: it.question,
-            reason: before.get(answers.questionKey(it)),
+            reason: before.get(answers.askedKey(it)),
             withheld: null,
+            ...leftOf(it),
           })),
         ],
       };
     }
 
-    return { validateRun, answerRound, forgetDeclines: (tabId) => declined.delete(tabId) };
+    return { validateRun, answerRound, cvTextFor, forgetDeclines: (tabId) => declined.delete(tabId) };
   }
   JTF.answerSession = { create };
 })(globalThis);

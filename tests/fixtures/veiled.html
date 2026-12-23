@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en-GB">
+<!--
+  Brevan Howard's application (Phenom): the upload shows at once, and the form under it is drawn with "visibility:
+  hidden" until the site's settings come back, which can take longer than a whole fill. ?for=5000: how long it stays
+  hidden, in milliseconds (?for=never: it does). window.held is what the form itself registered of each box.
+-->
+<head>
+  <meta charset="utf-8">
+  <title>2027 Summer Internship Programme, London - Harrowgate Capital</title>
+  <script type="application/ld+json">
+    { "@context": "https://schema.org", "@type": "JobPosting", "title": "2027 Summer Internship Programme",
+      "hiringOrganization": { "@type": "Organization", "name": "Harrowgate Capital" },
+      "jobLocation": { "@type": "Place", "address": { "@type": "PostalAddress", "addressLocality": "London", "addressCountry": "GB" } },
+      "description": "<p>Harrowgate Capital invests in macro and relative value. Our summer interns spend ten weeks with a trading team in London, learn how a portfolio is built and present an idea of their own to the partners. We look for penultimate-year students of any numerate subject who follow markets and write some Python.</p><p>Requirements: strong numeracy, curiosity about markets, and a project you can explain.</p>" }
+  </script>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 700px; padding: 24px; }
+    .upload { background: #f3f3f0; padding: 20px; text-align: center; }
+    .upload label { background: #16202b; color: #fff; display: inline-block; padding: 8px 18px; }
+    .upload input { display: none; }
+    .form-group { margin: 12px 0; }
+    .form-group > label { display: block; }
+    .form-control { box-sizing: border-box; height: 34px; width: 100%; }
+  </style>
+</head>
+<body>
+  <h1>You are applying for: 2027 Summer Internship Programme, London</h1>
+  <ol class="steps"><li aria-current="step">My Information</li><li>My Experience</li><li>Application Questions</li><li>Review</li></ol>
+  <div class="upload">
+    <p>Make it easier to complete your application by uploading your curriculum vitae (PDF, 1MB max)</p>
+    <label for="cv">Upload CV</label><input type="file" id="cv" name="resume" accept=".pdf,.docx">
+    <p id="took"></p>
+  </div>
+  <form id="form" class="ph-form" onsubmit="window.sent = (window.sent || 0) + 1; return false">
+    <h2>My Information</h2>
+  </form>
+  <script>
+    const wait = new URLSearchParams(location.search).get('for') || '5000';
+    const form = document.getElementById('form');
+    window.held = {};
+    const row = (id, label, html) => {
+      const div = document.createElement('div');
+      div.className = 'form-group';
+      div.innerHTML = `<label for="${id}">${label}<span aria-hidden="true">*</span></label>${html}`;
+      form.append(div);
+    };
+    const text = (id, label, type = 'text') =>
+      row(id, label, `<input class="form-control" type="${type}" id="${id}" name="${id}" required aria-required="true">`);
+    text('givenName', 'Given Name(s)');
+    text('familyName', 'Family Name');
+    text('addressLine1', 'Address Line 1');
+    text('city', 'City or Town');
+    text('postalCode', 'Postal Code');
+    text('email', 'Email', 'email');
+    text('phone', 'Phone Number', 'tel');
+    form.insertAdjacentHTML('beforeend', '<button type="submit">Next</button>');
+    form.style.visibility = 'hidden';
+    form.addEventListener('input', (e) => (window.held[e.target.name] = e.target.value));
+    if (wait !== 'never') setTimeout(() => (form.style.visibility = ''), Number(wait));
+    document.getElementById('cv').addEventListener('change', (e) => {
+      document.getElementById('took').textContent = [...e.target.files].map((f) => f.name).join(', ');
+    });
+  </script>
+</body>
+</html>

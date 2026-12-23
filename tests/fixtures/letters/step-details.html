@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- The first step of an application that carries on at another address: the employer's own site takes your details,
+     then its portal (?next=…, another host) asks for the documents, naming no job of its own. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apply: Operations Analyst – Acme Capital</title>
+  </head>
+  <body>
+    <header>
+      <span class="company">Acme Capital</span>
+      <h1>Operations Analyst</h1>
+      <p>Job ID R-1234 · London</p>
+      <a href="posting.html?id=R-1234">View job description</a>
+    </header>
+    <form>
+      <p class="progress">Step 1 of 2</p>
+      <label for="first">First name</label><input id="first" name="first_name" /> <label for="last">Last name</label
+      ><input id="last" name="last_name" /> <label for="email">Email</label><input id="email" type="email" name="email" />
+      <a id="onward" class="button" href="step-documents.html">Continue to your documents</a>
+    </form>
+    <script>
+      const next = new URLSearchParams(location.search).get('next');
+      if (next) document.querySelector('#onward').href = next;
+    </script>
+  </body>
+</html>

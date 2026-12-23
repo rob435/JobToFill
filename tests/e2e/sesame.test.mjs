@@ -33,6 +33,14 @@ test('Sesame identifies the real required fields and drives its search menu, pla
   await page.close();
 });
 
+test('A list that says “No results” while it asks its server is waited for, and never picked from by guess', async () => {
+  const page = await h.open('sesame.html?lag=2200');
+  await h.fill(page);
+  assert.equal(await page.$eval('#state', (e) => e.dataset.dial), '+44');
+  assert.equal(await page.$$eval('[data-testid=dropdown-content]', (els) => els.length), 0);
+  await page.close();
+});
+
 test('A disabled calendar day stays empty', async () => {
   const page = await h.open('sesame.html?disabled');
   await h.fill(page);

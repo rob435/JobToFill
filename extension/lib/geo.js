@@ -320,13 +320,19 @@
     return [...new Map(rows.filter(Boolean).map((row) => [row[0], row])).values()];
   }
 
-  /** The words a list of citizenship options may use for a nationality (or two): names, demonyms, "EU". */
+  // Hypersonica's "…candidates must hold citizenship of an EU or NATO member state."
+  const NATO = new Set(
+    'AL BE BG CA HR CZ DK EE FI FR DE GR HU IS IT LV LT LU ME NL MK NO PL PT RO SK SI ES SE TR GB US'.split(' '),
+  );
+
+  /** The words a list of citizenship options may use for a nationality (or two): names, demonyms, "EU", "NATO". */
   function citizenWords(value) {
     const rows = nationalities(value);
     const words = rows.length === 1 ? countryCandidates(value) : [];
     for (const row of rows) {
       words.push(...row.slice(2), row[0], row[1], ...demonyms(row[0]));
       if (EUROPEAN.has(row[0])) words.push('EU', 'EEA', 'European', 'European Union');
+      if (NATO.has(row[0])) words.push('NATO');
     }
     return [...new Set(words.map(norm).filter(Boolean))];
   }
@@ -550,22 +556,68 @@
     return out;
   }
 
-  /** The countries a job's location names: "New York, NY" and "Remote - US" the US, "London" the UK. */
-  function countriesIn(location) {
-    const named = placesNamed(location);
-    const out = new Set(named.map((p) => p.country));
-    const parts = String(location || '')
+  /** A location line's parts: "Hebron, KY", "London / Dallas, TX", "Remote - US". */
+  const locationParts = (location) =>
+    String(location || '')
       .split(/[,;/|()\n]|\s[-–—]\s/)
-      .map((part) => part.trim());
-    for (const [k, s] of parts.entries()) {
-      // "Perth, WA" is Western Australia; "Seattle, WA" Washington.
-      if (k > 0 && australianRegion(s, parts[k - 1])) {
-        out.add('AU');
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+  // Offices as much as states: "London, NY" and "London, Washington" name two places.
+  const OFFICE_TOO = /^(ny|new york|dc|washington|la)$/;
+
+  /**
+   * The American or Canadian state a town is given with ("Hebron, KY", "London, Ontario", "Perth, WA" in Australia), as
+   * { country, region }, or null: a country's code after one of its towns ("Berlin, DE", "Mumbai, IN", "Toronto, CA").
+   */
+  function stateAfter(part, town, whole) {
+    if (australianRegion(part, town)) return { country: 'AU', region: norm(part).toUpperCase() };
+    if (!town || findCountry(town) || OFFICE_TOO.test(norm(part))) return null;
+    const row = findCountry(part);
+    for (const country of ['US', 'CA']) {
+      const coded = /^[A-Z]{2}$/.test(part);
+      const region = REGIONS[country].find((r) => (coded ? r[0] === part : norm(r[1]) === norm(part)));
+      if (!region || /^Armed Forces/.test(region[1])) continue;
+      // "Tbilisi, Georgia" is the country; "KA, IN" after Bangalore India.
+      if (row && (!coded || whole.some((pl) => pl.country === row[0]))) return null;
+      return { country, region: region[0] };
+    }
+    return null;
+  }
+
+  /** A location line read: { places, left }, the places it names and the parts that are no town's state. */
+  function readLocation(location) {
+    const whole = placesNamed(location);
+    const places = [];
+    const left = [];
+    let town = '';
+    for (const part of locationParts(location)) {
+      const state = stateAfter(part, town, whole);
+      town = state ? '' : part;
+      if (!state) {
+        left.push(part);
         continue;
       }
+      const there = placesNamed(left.pop()).filter((p) => p.country === state.country && p.region === state.region);
+      places.push(...there, { type: 'region', ...state });
+    }
+    return places.length ? { places: [...placesNamed(left.join(', ')), ...places], left } : { places: whole, left };
+  }
+
+  /**
+   * The places a job's location line names (as placesNamed), a town given with its state being that state's alone:
+   * "Birmingham, AL" is never England's, "Manchester, NH" and "Dublin, CA" neither, "Cambridge, MA" is by Boston.
+   */
+  const placesIn = (location) => readLocation(location).places;
+
+  /** The countries a job's location names: "New York, NY" and "Remote - US" the US, "London" the UK. */
+  function countriesIn(location) {
+    const { places: named, left } = readLocation(location);
+    const out = new Set(named.map((p) => p.country));
+    for (const s of left) {
       const state = /^[A-Z]{2}$/.test(s) && REGIONS.US.some((r) => r[0] === s && !/^Armed Forces/.test(r[1]));
       const row = /^[A-Z]{2,3}$/.test(s) ? findCountry(s) : null;
-      // "Chicago, IL" and "Indianapolis, IN" are US states; "Berlin, DE" and "Mumbai, IN" are countries.
+      // "Remote - CA" is California; "Berlin, DE" and "Mumbai, IN" are countries.
       if (state && (out.has('US') || !row || !named.length)) out.add('US');
       else if (row) out.add(row[0]);
     }
@@ -629,6 +681,7 @@
     countriesNamed,
     nationalitiesNamed,
     visaCountries,
+    placesIn,
     placesNamed,
     countriesIn,
     whereIs,

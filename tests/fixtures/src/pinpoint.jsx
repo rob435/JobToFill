@@ -89,6 +89,25 @@ const QUESTIONS = [
     true,
   ],
 ];
+// ?ask=pathway: MNI's list (mnimarkets.pinpointhq.com), and one worded the same way.
+const PATHWAY = 'Which pathway do you feel best aligns with your skillset?';
+if (new URLSearchParams(location.search).get('ask') === 'pathway')
+  QUESTIONS.push(
+    [
+      13,
+      'Preferred Channel',
+      `Our team works across two channels: Account Management, where you will help expand relationships with existing accounts, and New Business, where you will prospect and win new institutional clients. ${PATHWAY}`,
+      ['Account Management', 'New Business'],
+      false,
+    ],
+    [
+      14,
+      'Preferred Sector',
+      `Each of our teams looks after one kind of client, a bank, a council or a college, and gets to know it well over the length of the programme. ${PATHWAY}`,
+      ['Education', 'Finance', 'Government'],
+      false,
+    ],
+  );
 
 function Question({ index, title, info, options, multi, onChange }) {
   const id = `application_form_application_answers_attributes_${index}_text_answer`;

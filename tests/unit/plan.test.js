@@ -169,7 +169,7 @@ test('value resolution', () => {
   const p = sample();
   const ctx = (extra) => Object.assign({ jobContext: true, index: 0 }, extra);
   assert.equal(fields.resolve('name.full', p).text, 'Ada Lovelace');
-  assert.equal(fields.resolve('name.preferred', p).text, 'Ada Lovelace', 'full legal name by default');
+  assert.equal(fields.resolve('name.preferred', p).text, 'Ada', 'the legal first name by default');
   assert.equal(fields.resolve('phone', p, ctx()).text, '+44 20 7946 0958');
   assert.equal(fields.resolve('phone', p, ctx({ hasCountryCodeField: true })).text, '20 7946 0958');
   assert.equal(fields.resolve('location', p).text, 'London, United Kingdom');
@@ -271,7 +271,21 @@ test('"Will you graduate between X and Y?" is answered from your graduation date
   assert.equal(grad('Will you graduate between December 2026 and July 2027?'), 'Yes');
   assert.equal(grad('Will you graduate between December 2028 and July 2029?'), 'No');
   assert.equal(grad('I confirm that my graduation date will be either Spring 2027 or Summer 2027'), 'Yes');
-  assert.equal(grad('I confirm that my graduation date will be either Fall 2026 or Spring 2027'), 'No');
+  // June is the end of the spring term, as it is in a list of terms.
+  assert.equal(grad('I confirm that my graduation date will be either Fall 2026 or Spring 2027'), 'Yes');
+  assert.equal(grad('I confirm that my graduation date will be either Spring 2026 or Fall 2026'), 'No');
+  assert.equal(grad('Will you graduate in Spring 2027?'), 'Yes');
+  assert.equal(grad('Will you graduate by Spring 2027?'), 'Yes');
+  assert.equal(grad('Will you graduate after Spring 2027?'), 'No');
+  assert.equal(grad('Will you graduate before Spring 2027?'), 'No');
+  assert.equal(grad('Are you graduating in Spring 2026?'), 'No');
+  // The winter before that spring, not the one a year earlier.
+  const winter = 'Are you graduating from your undergraduate program in Winter of 2026 or Spring of 2027?';
+  p.education[0].endDate = '2026-06';
+  assert.equal(grad(winter), 'No');
+  p.education[0].endDate = '2026-12';
+  assert.equal(grad(winter), 'Yes');
+  p.education[0].endDate = '2027-06';
   assert.equal(grad('Will you graduate before 2028?'), 'Yes');
   assert.equal(grad('Will you graduate by 2027?'), 'Yes');
   assert.equal(grad('Will you graduate after 2027?'), 'No');
@@ -333,10 +347,12 @@ test('degree, location, skills and languages adapt to the question', () => {
     ),
     [1, 2],
   );
-  assert.deepEqual(ask(p, 'languages', 'Which languages are you fluent in other than English?').items, [
-    'French',
-    'German',
-  ]);
+  // Fluent only in what you say you speak that well: with nothing said, it is yours to answer.
+  const FLUENT = 'Which languages are you fluent in other than English?';
+  assert.equal(ask(p, 'languages', FLUENT), null);
+  p.languages = 'English, French (C1), German (fluent), Italian (basic)';
+  assert.deepEqual(ask(p, 'languages', FLUENT).items, ['French', 'German']);
+  p.languages = 'English, French, German';
   assert.equal(ask(p, 'languages', 'Languages').text, 'English, French, German');
   p.languages = 'English';
   assert.equal(ask(p, 'languages', 'Which languages are you fluent in other than English?'), null);
@@ -384,9 +400,9 @@ test('Workday language entries: one per language you list, its fluency, and neve
   assert.deepEqual(
     fields.languageEntries(p).map((e) => [e.name, e.level]),
     [
-      ['English', 5],
-      ['Spanish', 3],
-      ['German', 1],
+      ['English', 70],
+      ['Spanish', 45],
+      ['German', 15],
     ],
   );
   assert.equal(at('lang.name', 1).text, 'Spanish');
@@ -420,7 +436,7 @@ test('Workday language entries: one per language you list, its fluency, and neve
     fields.languageEntries(p).map((e) => [e.name, e.level]),
     [
       ['English', 0],
-      ['French', 3],
+      ['French', 51],
       ['Italiano', 0],
     ],
   );
@@ -430,8 +446,8 @@ test('Workday language entries: one per language you list, its fluency, and neve
   assert.deepEqual(
     fields.languageEntries(p).map((e) => [e.name, e.level]),
     [
-      ['English', 5],
-      ['Spanish', 2],
+      ['English', 70],
+      ['Spanish', 30],
     ],
   );
 });
@@ -1004,6 +1020,12 @@ test('status lists: never "not authorized" when you are, your citizenship when i
   assert.equal(matcher.matchOption(base, ask(p, 'job.sponsorship', q)), -1);
   p.personal.nationality = 'American';
   assert.equal(matcher.matchOption(base, ask(p, 'job.sponsorship', q)), 3);
+  // …for a job in Texas, from Britain: which visa it would take isn't known, but not being authorised there is.
+  const british = student();
+  Object.assign(british.personal, { nationality: 'British' });
+  Object.assign(british.address, { city: 'Glasgow', state: '', country: 'United Kingdom' });
+  const texas = { jobLocation: 'Austin, TX' };
+  assert.equal(matcher.matchOption(base, ask(british, 'job.sponsorship', q, texas)), 0);
   // William Blair: "Please specify your eligibility to work in Germany."
   const de = opts('German Citizen', 'European Citizen', 'I Hold a Student Visa', 'I Require Sponsorship');
   const eligibility = 'Please specify your eligibility to work in Germany.';
@@ -1391,6 +1413,93 @@ test('ethnicity: the most specific option offered, then up the hierarchy', () =>
   const p = student();
   p.eeo.race = 'Black – African American';
   assert.equal(matcher.matchOption(grouped, fields.resolve('eeo.race', p, {})), 3);
+});
+
+test('ethnicity: an option that names other people is never yours, however the list words them', () => {
+  const british = 'White – British';
+  // Mountain Warehouse: "White - European" stood first, and was taken for a Briton (and for an Irishman, a Roma…).
+  const mountain = [
+    'East Asian (e.g., Chinese, Japanese, Korean)',
+    'Black - African',
+    'Mixed - White & Black',
+    'Mixed - White & Asian',
+    'Mixed - Black & Asian',
+    'White - European',
+    'White - British/Irish',
+    'White - North American',
+    'White - Australian/New Zealander',
+    'White - Roma/Gypsy/Traveller',
+    'Indigenous - Other',
+    'Jewish',
+    'Other',
+    'Prefer not to say',
+  ];
+  assert.equal(race(british, mountain), 'White - British/Irish');
+  assert.equal(race('White – Irish', mountain), 'White - British/Irish');
+  assert.equal(race('White – Gypsy or Irish Traveller', mountain), 'White - Roma/Gypsy/Traveller');
+  assert.equal(race('White – Any other White background', mountain), null, 'which of the four is yours to say');
+  assert.equal(race('White', mountain), null);
+  assert.equal(race('White - European', mountain), 'White - European', 'your own words');
+  assert.equal(race('Mixed – White and Asian', mountain), 'Mixed - White & Asian');
+  // A Briton is European where no option says British, and never American.
+  assert.equal(race(british, ['White - North American', 'White - European', 'White - Other']), 'White - European');
+  assert.equal(race(british, ['White - North American', 'White - Other']), 'White - Other');
+  assert.equal(race(british, ['White - North American', 'Black - African', 'Asian - Chinese']), null);
+  assert.equal(race('White', ['White - European', 'Black - African', 'Asian - Chinese']), 'White - European');
+  // UVIMCO, Solomon Partners and US EEO name the group alone, whatever words they say it in.
+  for (const white of ['White or European', 'White/Caucasian', 'White (European)', 'White or Caucasian', 'Caucasian'])
+    assert.equal(race(british, ['Black or African descent', white, 'Asian']), white);
+  const origins = 'White (Not Hispanic or Latino): A person having origins in any of the original peoples of Europe';
+  const harris = ['Black or African American (Not Hispanic or Latino): A person having origins in Africa', origins];
+  assert.equal(race(british, harris), origins);
+  assert.equal(race('Black – African', harris), harris[0]);
+  assert.equal(race(british, ETH.us), 'White');
+  // "White & Black African" is a mixed background: "African" stands on its own further up the list.
+  const ampersands = ['African', 'Any Other Ethnic Group', 'British', 'Caribbean', 'White', 'White & Asian'];
+  ampersands.push('White & Black African', 'White &amp; Black Caribbean', 'Eastern European');
+  assert.equal(race('Black – African', ampersands), 'African');
+  assert.equal(race('Black – Caribbean', ampersands), 'Caribbean');
+  assert.equal(race('Mixed – White and Black Caribbean', ampersands), 'White &amp; Black Caribbean');
+  assert.equal(race('White – Roma', ampersands), 'White', 'never "Eastern European"');
+  // G-Research's list says whose it is after every option.
+  const gresearch = ['Irish', 'British', 'Other', 'Other European'].map((x) => `White - ${x} (United Kingdom)`);
+  assert.equal(race(british, gresearch), 'White - British (United Kingdom)');
+  assert.equal(race('White – Roma', gresearch), 'White - Other (United Kingdom)');
+  // Markel's "another"; Octopus's and mthree's "British" isn't known of someone who said "Asian – Chinese".
+  assert.equal(race('White', ['White – Irish', 'White – another White background']), null);
+  assert.equal(race('Asian – Filipino', ['Asian British', 'Asian - Chinese', 'Asian - Other']), 'Asian - Other');
+  assert.equal(race('Asian – Chinese', ['Asian Chinese- British', 'Asian-Chinese']), 'Asian-Chinese');
+  assert.equal(
+    race('Asian – Indian', ['Asian Bangladeshi-British', 'Asian Indian - British']),
+    'Asian Indian - British',
+  );
+  assert.equal(race('Asian – Chinese', ['Asian British', 'Black British', 'White British']), 'Asian British');
+});
+
+test('ethnicity: a group named in American words, or named twice, is still the group; “non-British” is not', () => {
+  const british = 'White – British';
+  // Deliveroo and Cambridge Consultants list "Hispanic"; US lists say "Asian American" for the whole group.
+  assert.equal(race('Hispanic / Latino', ['Hispanic', 'White', 'Black', 'Asian']), 'Hispanic');
+  assert.equal(race('Hispanic – Mexican', ['Hispanic', 'White', 'Black', 'Asian']), 'Hispanic');
+  const american = ['White American', 'Black American', 'Asian American', 'Hispanic American', 'Other'];
+  assert.equal(race('Asian – Chinese', american), 'Asian American');
+  assert.equal(race('Black – African American', american), 'Black American');
+  assert.equal(race('Hispanic / Latino', american), 'Hispanic American');
+  assert.equal(race(british, american), null, 'a Briton is not a White American');
+  assert.equal(race('Asian – Chinese', ['Asian American', 'Asian - Other']), 'Asian - Other');
+  assert.equal(race('Asian – Chinese', ['White', 'Black', 'Asian Pacific Islander']), 'Asian Pacific Islander');
+  assert.equal(race('Black – African American', ['American', 'British', 'Black']), 'Black', 'a nationality, no group');
+  const twice = ['Asian and Asian British', 'Black and Black British', 'White', 'Asian - Other'];
+  assert.equal(race('Asian – Chinese', twice), 'Asian and Asian British');
+  // Those a Briton is not, wherever they stand in the list.
+  assert.equal(race(british, ['White European (non-British)', 'White British']), 'White British');
+  assert.equal(race('White – Irish', ['White British', 'White (non-British)']), 'White (non-British)');
+  assert.equal(race(british, ['White - Non European', 'White - European']), 'White - European');
+  for (const other of ['White - EU', 'White - Middle Eastern', 'White (North American)', 'White Hispanic'])
+    assert.equal(race(british, [other, 'White - Other']), 'White - Other', other);
+  // Scotland's census: "British" is among the others there.
+  const scotland = ['White - Scottish', 'White - Other British', 'White - Irish', 'White - Polish', 'White - Other'];
+  assert.equal(race(british, scotland), 'White - Other British');
 });
 
 test('ethnicity: old broad answers keep filling as before', () => {
@@ -1806,7 +1915,7 @@ test('nickname-style boxes always get the legal name, never the profile preferre
   const p = sample();
   p.personal.preferredName = 'Countess';
   const name = (question) => fields.resolve('name.preferred', p, { question: util.normalize(question) }).text;
-  assert.equal(name('Preferred name'), 'Ada Lovelace');
+  assert.equal(name('Preferred name'), 'Ada');
   assert.equal(name('Preferred full name'), 'Ada Lovelace');
   assert.equal(name('Display name'), 'Ada Lovelace');
   assert.equal(name('Preferred first name'), 'Ada');
@@ -2141,6 +2250,15 @@ test('a school picks the same institution from a list, never a similarly named o
     pick('London School of Economics', 'London School of Economics and Political Science', 'London Business School'),
     'London School of Economics and Political Science',
   );
+  // Ashby's search says each one's country and web address after its name (Insight Partners).
+  const ashby = [
+    'University College London Qatar Qatar ucl.ac.uk',
+    'Unity University College Ethiopia uu.edu.et',
+    'University of London United Kingdom london.ac.uk',
+    'University College London United Kingdom ucl.ac.uk',
+  ];
+  assert.equal(pick('University College London', ...ashby), ashby[3]);
+  assert.equal(pick('University of Leeds', 'Leeds Beckett University United Kingdom leedsbeckett.ac.uk'), null);
 });
 
 test('"Degree Type" (Alloyed): an MEng is an integrated master’s, an MSc a master’s, a Scottish MA (Hons) a bachelor’s', () => {
@@ -2406,8 +2524,10 @@ test('live survey: US work questions that name no country by name — visa words
   const visa = 'Will you require any Visa sponsorship now or in the future?';
   assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Chicago' }), 'Yes');
   assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Amsterdam, North Holland, Netherlands' }), 'Yes');
-  // A job in London or New York: the London answer stands.
-  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, New York' }), 'No');
+  // A job in London or New York: no one answer is true of both, so it's left (Marshall Wace's "London; New York").
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, New York' }), null);
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'London, Leeds' }), 'No');
+  assert.equal(choose(p, 'job.sponsorship', visa, yn, { jobLocation: 'Chicago, New York' }), 'Yes');
   assert.equal(choose(p, 'job.sponsorship', visa, yn), 'No');
   // "…the country you live in" is about home, wherever the job is.
   const home = 'Are you authorized to work in the country where you live?';
@@ -2526,7 +2646,9 @@ test('live survey: "Are you located in London?", commuting and working somewhere
   assert.equal(yes('location.in', 'Are you based in Scotland?'), 'Yes');
   assert.equal(yes('location.in', 'Are you based in England?'), 'No');
   assert.equal(yes('location.in', 'Are you located in the United States?'), 'No');
-  // Commuting is the same metro area.
+  // Commuting is the same metro area, or a move there: "Yes" to relocating answers "able to commute", never where you live.
+  assert.equal(yes('location.commute', 'Are you able to commute into our London office?'), 'Yes');
+  p.job.relocate = 'No';
   assert.equal(yes('location.commute', 'Are you able to commute into our London office?'), 'No');
   assert.equal(yes('location.commute', 'Do you live within commuting distance of our London office?'), 'No');
   assert.equal(
@@ -2536,6 +2658,7 @@ test('live survey: "Are you located in London?", commuting and working somewhere
   assert.equal(yes('location.commute', 'Are you able to commute to our office?', { jobLocation: 'Edinburgh' }), 'No');
   assert.equal(yes('location.commute', 'Are you able to commute to our office?', { jobLocation: 'Glasgow' }), 'Yes');
   assert.equal(yes('location.commute', 'Are you able to commute to our office?'), null);
+  p.job.relocate = 'Yes';
   // Willing to work there: yes where you live or will relocate to; with "onsite 5 days a week", your on-site answer too.
   assert.equal(yes('job.workIn', 'Willing to work in London?'), 'Yes');
   assert.equal(yes('job.workIn', 'Would you be willing to be based in our London office?'), 'Yes');
@@ -2617,6 +2740,32 @@ test('geo: places in sentences and job locations', () => {
   assert.deepEqual(countries('London, England, New York, New York').sort(), ['GB', 'US']);
   assert.deepEqual(countries('San Francisco, California / New York, New York'), ['US']);
   assert.deepEqual(countries('Hybrid'), []);
+  // A town given with its state is that state's: "Manchester, NH" once made a British applicant authorised in the US.
+  for (const line of [
+    'Hebron, KY', // Beltways
+    'Birmingham, AL',
+    'Birmingham, Alabama',
+    'Manchester, NH',
+    'London, OH',
+    'Paris, TX',
+    'Dublin, CA',
+    'Oxford, MS',
+    'Cambridge, MA',
+    'Vancouver, WA, USA',
+    'Remote, CA',
+    'Wilmington, DE',
+  ])
+    assert.deepEqual(countries(line), ['US'], line);
+  for (const line of ['London, ON', 'London, Ontario', 'Toronto, CA', 'Toronto, ON, CA', 'Waterloo, Ontario, Canada'])
+    assert.deepEqual(countries(line), ['CA'], line);
+  assert.deepEqual(countries('Bangalore, KA, IN'), ['IN']);
+  // …while an office's code is a second place.
+  for (const line of ['London, NY', 'London, New York', 'London, Washington', 'London / Dallas, TX'])
+    assert.deepEqual(countries(line).sort(), ['GB', 'US'], line);
+  assert.deepEqual(
+    geo.placesIn('Cambridge, MA').map((pl) => pl.metro || pl.region),
+    ['boston', 'MA'],
+  );
   // A longer name wins: New York is not York, Northern Ireland not Ireland.
   assert.deepEqual(
     geo.placesNamed('Do you have the right to work in Northern Ireland?').map((pl) => pl.country),
@@ -3067,8 +3216,11 @@ test('"Overall Result (GPA)": your class when the page takes your own grading sy
   assert.equal(gpa('GPA', SHELL_HELP).text, '2:1', 'the page says another system is fine');
   assert.equal(gpa('GPA', 'If your university does not use GPA, enter your degree classification').text, '2:1');
   assert.equal(gpa('Overall Result (GPA)').text, '2:1', 'as before, with nothing else said');
+  // A plain box headed "GPA" takes the class as written, "cumulative" or not (Tidal Partners, PDT, Xantium).
+  assert.equal(gpa('GPA').text, '2:1');
+  assert.equal(gpa('What is your cumulative undergraduate GPA?').text, '2:1');
   // Boxes that want a GPA number never get "2:1" or a converted number.
-  assert.equal(gpa('GPA'), null);
+  assert.equal(gpa('GPA', '', { kind: 'number' }), null);
   assert.equal(gpa('Cumulative GPA (out of 4.0)'), null);
   assert.equal(gpa('Overall Result (GPA)', 'Enter your GPA on a 0-4.0 scale.'), null, 'only a GPA on that scale');
   assert.equal(gpa('Overall Result (GPA)', SHELL_HELP, { kind: 'number' }), null, 'a number box');
@@ -3470,7 +3622,7 @@ test('round-up from the survey: code samples, AI disclosures, ranked lists, relo
   // The city alone where only the city is asked.
   for (const label of ['Current city', 'Which city are you based in?'])
     assert.equal(ask(p, type(label), label, { kind: 'text' }).text, 'Glasgow', label);
-  assert.equal(ask(p, 'location', 'Current location', { kind: 'text' }).text, 'Glasgow, Scotland');
+  assert.equal(ask(p, 'location', 'Current location', { kind: 'text' }).text, 'Glasgow, United Kingdom');
   // "State (If N/A, Select Other)" on a US list for someone in Scotland.
   const states = ['AL', 'AK', 'AZ', 'CA', 'NY', 'TX', 'WA', 'Other'];
   const na = 'State (If N/A, Select Other)';
@@ -3710,6 +3862,12 @@ test('Jane Street: when the degree began, full-time start, a second major, inter
   assert.equal(ask(p, 'email.school', school).text, 'ada.lovelace.24@ucl.ac.uk');
   p.contact.schoolEmail = 'a.lovelace@student.gla.ac.uk';
   assert.equal(ask(p, 'email.school', school).text, 'a.lovelace@student.gla.ac.uk');
+  // SMBC's takes no other (read as an email box like any other, from its id).
+  for (const how of ['email', 'email.school'])
+    assert.equal(ask(p, how, 'College Email Address (must end in .edu)'), null, how);
+  p.contact.schoolEmail = 'ada@college.example.edu';
+  for (const how of ['email', 'email.school'])
+    assert.equal(ask(p, how, 'College Email Address (must end in .edu)').text, 'ada@college.example.edu', how);
 
   // A dial-code picker with no label of its own.
   const codes = ['Canada (+1)', 'Guernsey (+44)', 'Isle of Man (+44)', 'Jersey (+44)', 'United Kingdom (+44)'];
@@ -4462,6 +4620,13 @@ test('niche-form dry runs: "If so" in the same box, N/A unless Other, "or type N
   assert.equal(choose(p, 'job.locations', second, ashton, { kind: 'radio' }), null);
   p.job.locations = 'London, Manchester';
   assert.equal(choose(p, 'job.locations', second, ashton, { kind: 'radio' }), 'Manchester');
+  // Point72's offices have no London: New York is your first there, and there is no second.
+  p.job.locations = 'London, New York';
+  const offices = ['Chicago', 'Florida', 'New York', 'San Francisco'];
+  const only = 'N/A - Only interested in 1st choice';
+  assert.equal(choose(p, 'job.locations', 'First choice office location', offices), 'New York');
+  assert.equal(choose(p, 'job.locations', 'Second choice office location', [...offices, only]), only);
+  assert.equal(choose(p, 'job.locations', 'Second choice office location', offices), null);
 });
 
 test('niche-form dry runs: opt-ins left alone, one-box addresses, "Known As", a bare "Title", and the smaller gaps', () => {
@@ -4556,7 +4721,8 @@ test('niche-form dry runs: opt-ins left alone, one-box addresses, "Known As", a 
     ),
     'No',
   );
-  assert.equal(typeOf('If successful, where will you live during your employment?', 'text'), 'location');
+  // Menzies: where you live now says nothing about where you would live then.
+  assert.equal(typeOf('If successful, where will you live during your employment?', 'text'), null);
   assert.equal(
     typeOf(
       'Have you ever been in the care of a local authority at any stage in your life, regardless of the duration?',
@@ -4690,6 +4856,56 @@ test('iCIMS (AMD’s Candidate Profile): each Education and job entry’s own bo
   assert.equal(fields.leftEmpty('edu.school', p, { entry: true, index: 0, question: 'school' }), false, 'none: AI may');
 });
 
+test('Paylocity (Advantage Capital, CCK): an employer’s address under a title that is no heading is never yours', () => {
+  // The rows of "Work History 1", under a <div>: only their ids say whose "Address Line 1" it is.
+  const p = glasgow();
+  Object.assign(p.address, { line1: '12 Castle Street', city: 'Inverness', state: 'Highland', postalCode: 'IV2 3EG' });
+  p.experience = [Object.assign(fields.blankExperience(), { company: 'Calder Partners', title: 'Intern' })];
+  const box = (label, id, extra) => desc({ label, id }, extra);
+  const own = 'public-site-address';
+  const job = 'public-candidate-work-history-address-0';
+  const { results: plan } = matcher.plan(
+    [
+      box('Last Name', 'info.lastName'),
+      box('Address Line 1', `${own}-address-1`),
+      box('Zip Code', `${own}-zip`),
+      box('Company Name', 'workHistory.companyName.0'),
+      box('Position', 'workHistory.position.0'),
+      box('Address Line 1', `${job}-address-1`, { kind: 'combobox' }),
+      box('Address Line 2 (optional)', `${job}-address-2`),
+      box('City', `${job}-city`),
+      box('State', `${job}-us-state`, { kind: 'combobox' }),
+      box('Zip Code', `${job}-zip`),
+      box('School Name', 'educationHistory.name.0'),
+    ],
+    p,
+  );
+  assert.deepEqual(
+    plan.map((r) => r.type),
+    [
+      'name.last',
+      'address.line1',
+      'address.postalCode',
+      'exp.company',
+      'exp.title',
+      null,
+      null,
+      'exp.location',
+      null,
+      null,
+      'edu.school',
+    ],
+  );
+  // …and whose it is, for the list of what is left: “Address Line 1 (first job entry)”.
+  for (const i of [5, 6, 8, 9]) assert.deepEqual(plan[i].of, { kind: 'exp', index: 0 });
+  assert.equal(plan[1].of, undefined);
+
+  // A box after a school that only its place puts there is left as before, but not called the school's: it may be yours.
+  const flat = ['First Name', 'School', 'Degree', 'Zip Code'].map((label) => box(label, ''));
+  const { results } = matcher.plan(flat, p, {});
+  assert.deepEqual([results[3].type, results[3].dropped, results[3].of], [null, 'address.postalCode', undefined]);
+});
+
 test('iCIMS: a school its list hasn’t got goes into the box after it; a list that took yours leaves the box', () => {
   const p = glasgow();
   const page = [desc('School', { kind: 'combo' }), desc('If your school is not listed, enter it here')];
@@ -4763,5 +4979,151 @@ test('one-off questions about your degree open no second education entry', () =>
       [null, 0],
       ['edu.degree', 0],
     ],
+  );
+});
+
+test('Armstrong Watson: subjects and grades are those of the qualification asked about', () => {
+  const p = computingScientist();
+  p.education.push({
+    school: 'Highbury Grove',
+    degree: 'A-levels',
+    field: 'Mathematics, Physics, Economics',
+    gpa: 'A*AA',
+  });
+  const rows = [
+    desc(
+      { question: 'Do you hold a minimum of 96 UCAS points obtained at A Level?' },
+      { kind: 'radio', options: opts('Yes', 'No') },
+    ),
+    desc(
+      {
+        question:
+          'Please list subjects studied and grades achieved at A Level, Scottish Highers or BTEC Level 3 and above.',
+      },
+      { kind: 'textarea' },
+    ),
+    desc(
+      { question: 'Do you hold a minimum of 7 GCSEs or 6 National 5s at Grade 5 (C) or above?' },
+      { kind: 'radio', options: opts('Yes', 'No') },
+    ),
+    desc({ question: 'Please list subjects studied and grades achieved.' }, { kind: 'textarea' }),
+  ];
+  const { results } = matcher.plan(rows, p);
+  const said = (i) => decide.field(rows[i], results[i], p, {}, {}).value?.text || '';
+  // Both of the qualifications it names that the profile holds.
+  assert.equal(
+    said(1),
+    'Advanced Highers: Mathematics A, Physics A, Computing Science B\nA-levels: Mathematics A*, Physics A, Economics A',
+  );
+  // It once said "Economics, 2:1", the degree's, for GCSEs the profile hasn't got.
+  assert.equal(results[3].type, 'edu.resultsList');
+  assert.equal(said(3), '');
+  p.education.push({ school: 'Highbury Grove', degree: 'GCSEs', field: 'Mathematics, English', gpa: '9, 8' });
+  assert.equal(said(3), 'Mathematics 9, English 8');
+});
+
+test('Warburg Pincus: "Work Authorization" over a question about sponsorship is about sponsorship', () => {
+  const p = computingScientist();
+  p.job.authorized = 'I have the right to work in the UK; I would need sponsorship elsewhere.';
+  // The page's label is a heading, the question its note, as content/dom.js reads them.
+  const note =
+    'Will you now, or in the future, require sponsorship to legally work in the US? Note, Warburg has the ability to sponsor work authorization.';
+  const box = desc(
+    { question: note.split(' Note,')[0], group: 'Work Authorization', describedby: note },
+    { kind: 'combobox', options: opts('Yes', 'No') },
+  );
+  assert.equal(matcher.plan([box], p).results[0].type, 'job.sponsorship');
+  const typeOf = (q) =>
+    (matcher.classify(desc({ question: q }, { kind: 'combobox', options: opts('Yes', 'No') })) || {}).type;
+  for (const q of [
+    'Do you need a visa to legally work in the UK?',
+    'Will you need our support to legally work in Canada?',
+  ])
+    assert.equal(typeOf(q), 'job.sponsorship', q);
+  for (const q of ['Can you legally work in the US?', 'Are you legally able to work in the US without sponsorship?'])
+    assert.equal(typeOf(q), 'job.authorized', q);
+  // Help at work is never a visa.
+  for (const q of ['Do you need any support or adjustments to work?', 'Will you require any assistance at work?'])
+    assert.notEqual(typeOf(q), 'job.sponsorship', q);
+});
+
+test('Trackr’s forms: a box that names its list, and "current" questions after an education block', () => {
+  const p = computingScientist();
+  p.education.push({
+    school: 'Shawlands Academy',
+    degree: 'Advanced Highers',
+    field: 'Maths, Physics',
+    endDate: '2023-06',
+  });
+  const block = () => [
+    desc({ label: 'School' }, { kind: 'combobox' }),
+    desc({ label: 'Degree' }, { kind: 'combobox' }),
+    desc({ label: 'Discipline' }, { kind: 'combobox' }),
+  ];
+  const typed = (rows) =>
+    matcher
+      .plan(rows, p)
+      .results.slice(3)
+      .map((r) => [r.type, r.index || 0, !!r.unlisted, r.follows ?? null]);
+  // mthree, two lists after the one it is for; Stripe, in the same place.
+  for (const q of [
+    'If you selected "Other" as your school above, please enter the name of your school/ college/ university/ bootcamp here.',
+    'We are always aiming to keep our school list inclusive of all institutions. If you did not see your University listed in the previous question, please let us know your school name here.',
+  ])
+    assert.deepEqual(typed([...block(), desc({ label: q })]), [['edu.school', 0, true, 0]], q);
+  // Tower: the degree's again, never the school entry.
+  assert.deepEqual(
+    typed([
+      ...block(),
+      desc({ label: 'Current University' }),
+      desc({ label: 'Expected Graduation Date' }),
+      desc({ label: 'Major(s)' }),
+      desc({ label: 'Start month/year of university and end month/year of university' }),
+    ]).map(([type, index]) => [type, index]),
+    [
+      ['edu.school', 0],
+      ['edu.end', 0],
+      ['edu.field', 0],
+      ['edu.dates', 0],
+    ],
+  );
+  // LionTree, Readystate, Roark: a grade the block's entries never asked for, right under its second one, is your
+  // degree's; it once got the school's "AAB". Five Rings' "grading scale used by your current school" too.
+  for (const q of ['What is your GPA?', 'What is your current GPA?', 'Current Cumulative GPA', 'Major'])
+    assert.deepEqual(
+      typed([...block().slice(0, 2), ...block().slice(0, 2), desc({ label: q })])
+        .at(-1)
+        .slice(0, 2),
+      [q === 'Major' ? 'edu.field' : 'edu.gpa', 0],
+      q,
+    );
+  // Where each entry asks for its grade, the second one's is the second's.
+  const graded = () => [...block(), desc({ label: 'GPA' })];
+  assert.deepEqual(
+    typed([...graded(), ...graded()])
+      .at(-1)
+      .slice(0, 2),
+    ['edu.gpa', 1],
+  );
+  // …while a second block of the same boxes is still the next entry.
+  assert.deepEqual(
+    typed([...block(), ...block()]).map(([type, index]) => [type, index]),
+    [
+      ['edu.school', 1],
+      ['edu.degree', 1],
+      ['edu.field', 1],
+    ],
+  );
+  // William Blair: a question of its own after a list of places, never "please specify".
+  const own = matcher.plan(
+    [
+      desc({ label: 'Primary Location of Interest' }, { kind: 'combobox' }),
+      desc({ label: 'Please explain your interest in New York.' }, { kind: 'textarea' }),
+    ],
+    p,
+  );
+  assert.deepEqual(
+    own.results.map((r) => (r && r.type) || null),
+    ['job.locations', null],
   );
 });

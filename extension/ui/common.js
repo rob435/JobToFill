@@ -23,13 +23,32 @@ export function el(tag, props, ...children) {
   return node;
 }
 
+/** The settings section that holds the data for a field type. */
+export function sectionFor(type) {
+  if (!type) return 'personal';
+  const prefixes = {
+    'links.': 'links',
+    'job.': 'work',
+    'compliance.': 'work',
+    'edu.': 'education',
+    'exp.': 'experience',
+    'eeo.': 'eeo',
+    'file.': 'documents',
+    'cc.': 'passwords',
+    'account.': 'passwords',
+    'billing.': 'personal',
+  };
+  for (const [prefix, section] of Object.entries(prefixes)) if (type.startsWith(prefix)) return section;
+  return ['skills', 'languages', 'summary', 'coverLetter'].includes(type) ? 'writing' : 'personal';
+}
+
 /* ---------------------------------------------------------- AI models */
 
 const ANOTHER = '\u0000another';
 
 /**
  * The model chooser of the AI settings and the letter studio: the provider's suggested models in a list, with a line
- * on what the chosen one is good for ("Claude Haiku 5.5: fast and the cheapest…"), and "Another model…" for any id
+ * on what the chosen one is good for ("Fast and the cheapest, …"), and "Another model…" for any id
  * the provider offers, typed with the provider's own list (`list(provider)` → ids, fetched when the box is first
  * used). A provider without suggestions ("Other") just gets the box. `onChange(id)` follows every choice.
  * Returns { parts (the elements, for a .field), set(provider, model), value }.
@@ -108,6 +127,91 @@ export function download(blob, filename) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A link to another site, in a tab of its own. */
+const away = (href, textContent) => el('a', { href, target: '_blank', rel: 'noopener', textContent });
+
+/**
+ * What came of asking the AI, in `at`: the words, then where it's put right as a link with a plain name (AIError's
+ * `url`: “Add credit”), or a button (`action`: its properties).
+ */
+export const tell = (at, words, { url = '', action } = {}) =>
+  at.replaceChildren(
+    words,
+    ...(url ? [' ', away(url, globalThis.JTF.ai.linkName(url))] : []),
+    ...(action ? [' ', el('button', { type: 'button', className: 'link', ...action })] : []),
+  );
+
+// Trouble the AI settings have no part in: it passes by itself (a busy provider, a connection that dropped), was asked
+// for (Stop), or is put right elsewhere (Allow; a page JobToFill can't run on).
+export const NOT_SETTINGS = new Set(['stopped', 'network', 'timeout', 'rate', 'overloaded', 'access', 'page']);
+
+// Why the AI answered nothing, when nothing was asked of it yet.
+export const NOT_ASKED = {
+  setup:
+    'Connect an AI model with your own key (Claude, OpenRouter, DeepSeek or another provider) and it answers questions like these from your CV and the job.',
+  off: 'AI answers are switched off in Settings › Cover letters & AI. You can still have these answered once.',
+  consent: 'JobToFill needs your permission to send your CV and the job to your AI provider.',
+  'opt-in-required':
+    'This doesn’t look like a job application. To have the AI answer other forms too, switch on “Answer open questions on any form” in Settings › Cover letters & AI.',
+  'blocked-form-kind': 'JobToFill never uses AI on sign-in, sign-up and checkout pages.',
+};
+
+/**
+ * The box for the workspace an Anthropic key is used in. Only a key for a whole organisation needs one, so it is
+ * hidden until a request has said so, or while it has something in it. `sync(provider, key)` shows or hides it → is it
+ * needed and still empty? `check()` tidies what was pasted → can it be sent? `say(words)` puts a note under it.
+ */
+export function workspaceBox({ name, value = '', onChange = () => {} }) {
+  const { ai } = globalThis.JTF;
+  const box = el('input', {
+    type: 'text',
+    name,
+    value,
+    placeholder: 'wrkspc_…',
+    autocomplete: 'off',
+    spellcheck: false,
+  });
+  const note = el('small', { id: `${name}-note`, className: 'error', attrs: { role: 'alert' } });
+  const field = el(
+    'label',
+    { className: 'field wide', id: `${name}-field`, hidden: true },
+    el('span', { textContent: 'Workspace ID' }),
+    box,
+    note,
+    el(
+      'small',
+      {},
+      'In the ID column at ',
+      away(ai.WORKSPACES_URL, ai.WORKSPACES_URL.replace(/^https:\/\//, '')),
+      '. A key made inside a workspace needs none.',
+    ),
+  );
+  let asked = '';
+  const say = (words) => note.replaceChildren(words);
+  box.addEventListener('change', () => onChange());
+  return {
+    field,
+    say,
+    focus: () => box.focus(),
+    get value() {
+      return box.value.trim();
+    },
+    async sync(provider, apiKey) {
+      const now = (asked = `${provider} ${apiKey}`);
+      const needed = provider === 'anthropic' && (await ai.needsWorkspace({ provider, apiKey }));
+      if (now !== asked) return false; // another provider or key since
+      field.hidden = provider !== 'anthropic' || !(needed || box.value.trim());
+      return needed && !box.value.trim();
+    },
+    check() {
+      box.value = ai.cleanWorkspace(box.value);
+      const trouble = ai.workspaceTrouble(box.value);
+      say(trouble);
+      return !trouble;
+    },
+  };
 }
 
 /** "1 firm", "3 firms"; "2 people" with the plural given. */

@@ -63,6 +63,41 @@ test('Pinpoint’s Singleselect and Multiselect: "How did you hear…?" and inte
   await page.close();
 });
 
+test('A follow-up waits for the list above it, its menu closed until it is asked', async () => {
+  const original = await h.profile();
+  const british = {
+    personal: { nationality: 'British' },
+    job: { workCountries: 'United Kingdom', startDate: '2027-07-01' },
+    education: [{ school: 'University College London', degree: 'BSc', field: 'Economics', endDate: '2027-06' }],
+  };
+  await h.setProfile(british);
+  try {
+    const page = await h.open('greenhouse-remix.html?followups');
+    await page.waitForSelector('#question_207');
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined);
+    const s = await state(page);
+    assert.deepEqual([s.right, s.sponsor], ['No', 'Yes'], 'a starred list with no “N/A” asks everyone');
+    assert.deepEqual([s.firm, s.which, s.details], [null, null, null], 'nobody has answered the one they hang on');
+    assert.equal(s.held, 'Other');
+    assert.match(s.status, /^British citizen\. I don’t have the right to work in the United States/);
+    assert.equal(s.intake, 'September 2027');
+    // Norwest: the box under the list is about it, though the list's own input is far deeper in the page than the box.
+    assert.equal(s.employer, 'Yes');
+    assert.match(s.explain, /^I don’t have the right to work in the United States and would need visa sponsorship/);
+    // Oxford Economics: a BSc by the question, a subject once the list is open.
+    assert.equal(s.studying, 'Economics');
+    // General Matter: none of the three is true of someone British, and the reason doesn't say to choose the nearest.
+    assert.equal(s.person, null);
+    const { rows } = await h.bg((id) => globalThis.JTFBackground.sheets.read(id), await h.tabId(page));
+    assert.match(rows.find((x) => /US person status/.test(x.question)).whyWords, /none of its choices is true of you/);
+    assert.equal(await page.$$eval('.select__menu', (menus) => menus.length), 0, 'every menu closed again');
+    await page.close();
+  } finally {
+    await h.setProfile({ personal: original.personal, job: original.job, education: original.education });
+  }
+});
+
 test('Accenture on Pinpoint: degree results from an average mark, "Other" for a GPA, the age question', async () => {
   const original = await h.profile();
   // A British second-year at UCL who needs no sponsor, wrote "68%" as their grade and no class, and (to tell the two
@@ -303,5 +338,72 @@ test('saved screening facts drive both preview and fill, with no guess for an om
   } finally {
     await page.close();
     await h.setProfile({ personal: original.personal, contact: original.contact, job: original.job });
+  }
+});
+
+test('starred boxes about a case that isn’t yours take “N/A”: Capula’s “If you have selected ‘Other’…”', async () => {
+  const original = await h.profile();
+  await h.setProfile({ ...PROFILE, compliance: { ...PROFILE.compliance, previouslyEmployed: 'No' } });
+  try {
+    const page = await h.open('not-yours.html');
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined);
+    assert.equal(await value(page, '#school'), 'University of Cambridge');
+    for (const box of ['#other', '#details', '#referred']) assert.equal(await value(page, box), 'N/A', box);
+    assert.equal(await value(page, '#more'), '', 'a box the page doesn’t insist on is left alone');
+    assert.equal(await value(page, '#heard'), 'LinkedIn');
+    // The job alerts under it have a form of their own: nothing goes in, and nothing in it is left for you to do.
+    assert.equal(await value(page, '#alert_email'), '');
+    assert.equal(r.emptyRequiredCount, 0);
+    await page.close();
+
+    const summed = await h.open('not-yours.html?sum');
+    await h.fill(summed);
+    assert.equal(await value(summed, '#sum'), '', 'a sum that keeps robots out is yours');
+    const left = await h.bg(
+      async ([tabId, profile]) => {
+        const settings = await globalThis.JTF.store.getSettings();
+        const [f] = await globalThis.JTFBackground.callFrames(tabId, 'problems', [{ profile, settings }]);
+        return f.items.map((it) => [it.question, it.why]);
+      },
+      [await h.tabId(summed), await h.profile()],
+    );
+    assert.deepEqual(left, [['Security Check * 10 × 4 =', 'human']]);
+    await summed.close();
+  } finally {
+    await h.setProfile(original);
+  }
+});
+
+test('Lever (D.A. Davidson): five employers wanted of someone with two, "N/A" in the rest as the form says', async () => {
+  const original = await h.profile();
+  const job = (company, title, startDate, endDate, current) => ({
+    ...{ company, title, startDate, endDate, current, location: 'London, UK', description: 'Sector notes.' },
+    ...{ employerPhone: '', reasonForLeaving: '' },
+  });
+  await h.setProfile({
+    experience: [
+      job('Finch & Partners', 'Summer Analyst Intern', '2025-07', '2025-08', false),
+      job('Economics Society', 'Treasurer', '2025-09', '', true),
+    ],
+  });
+  try {
+    const page = await h.open('lever-employment.html');
+    const r = await h.fill(page);
+    assert.equal(r.error, undefined);
+    const card = (n) => `[name="cards[980aae51-27b1-4928-ab12-3b6d14769972][field${n}]"]`;
+    const rows = await page.evaluate(
+      (names) => names.map((q) => (document.querySelector(`${q}:checked`) || document.querySelector(q)).value),
+      Array.from({ length: 46 }, (_, n) => card(n)),
+    );
+    assert.equal(rows[1], 'Finch & Partners');
+    assert.equal(rows[10], 'Economics Society');
+    assert.equal(rows[15], 'Present', 'a job you still have');
+    assert.deepEqual([rows[2], rows[9], rows[11], rows[18]], ['', '', '', ''], 'theirs to know: yours to add');
+    for (const from of [19, 28, 37])
+      assert.deepEqual(rows.slice(from, from + 9), ['N/A', 'N/A', 'No', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A']);
+    await page.close();
+  } finally {
+    await h.setProfile(original);
   }
 });

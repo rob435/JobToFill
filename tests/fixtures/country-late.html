@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apply: Quantitative Research Summer Analyst, Northmoor Bank</title>
+    <!--
+      RBC's form on Phenom comes with the United States chosen. Another country's own fields (its titles, no states, its
+      dialling code) are asked for once it is chosen and drawn seconds later; what went in meanwhile is lost with the old
+      ones, and from then on the title comes and goes with each box typed in, as the page swaps between two copies of it.
+      Drawn, it asks for them a second time and puts back its copy of the form from before (the dialling code with it).
+      ?blank is Molson Coors' (Phenom too): no country chosen and an empty list of states to begin with; a moment after
+      one is chosen a loader lies over the page until its fields are in, and then the form is as it was when it asked.
+      &timer is what every Phenom form does besides: a fifth of a second after the last box was changed it saves the form as
+      it was at that change and shows that. Its email box doesn't start the wait again, so an email typed within it is lost;
+      and a change made before the one before it was drawn is worked out from the form without that one.
+    -->
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 32px auto; max-width: 620px; }
+      .row { margin: 12px 0; }
+      .widget-loader { position: fixed; inset: 0; background: rgb(255 255 255 / 60%); }
+      .hidden { display: none; }
+      label { display: block; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Quantitative Research Summer Analyst</h1>
+    <div class="phenom-form-container"><form id="form" onsubmit="return false"></form></div>
+    <div class="widget-loader hidden"></div>
+    <script>
+      const STATES = ['Alabama', 'Alaska', 'Arizona', 'California', 'Colorado', 'New York', 'Texas', 'Washington'];
+      const LATE = +new URLSearchParams(location.search).get('late') || 1800;
+      const BLANK = new URLSearchParams(location.search).has('blank');
+      const STATIC = new URLSearchParams(location.search).has('static');
+      const form = document.getElementById('form');
+      let own = 'US'; // whose fields are drawn
+      let model = BLANK ? {} : { country: 'US', dial: 'US_1' };
+      let other = null; // the page's second copy, once it was typed in while it waited
+      const list = (id, words, options) =>
+        `<div class="row"><label for="${id}">${words}</label><select id="${id}">${options
+          .map(([v, t]) => `<option value="${v}">${t}</option>`)
+          .join('')}</select></div>`;
+      const box = (id, words) => `<div class="row"><label for="${id}">${words} *</label><input id="${id}" required /></div>`;
+      const none = ['', 'Please Select'];
+      const titles = () => [none, ...['Dr.', 'Miss.', 'Mr.', 'Mrs.', 'Ms.', 'Mx.'].map((t) => [`${t}_${own}`, t])];
+      form.innerHTML =
+        list('country', 'Country', [...(BLANK ? [none] : []), ['US', 'United States of America'], ['GB', 'United Kingdom'], ['FR', 'France']]) +
+        list('nameTitle', 'Title', titles()) +
+        box('firstName', 'First Name') +
+        box('lastName', 'Last Name') +
+        box('addressLine1', 'Address Line 1') +
+        box('city', 'City') +
+        list('region', 'State', BLANK ? [none] : [none, ...STATES.map((s) => [s, s])]) +
+        box('postalCode', 'Postal Code') +
+        box('email', 'Email') +
+        list('dial', 'Country Phone Code', [...(BLANK ? [none] : []), ['US_1', 'United States of America (+1)'], ['GB_44', 'United Kingdom (+44)'], ['FR_33', 'France (+33)']]) +
+        list('deviceType', 'Phone Device Type', [none, ['MOBILE', 'Mobile'], ['HOME', 'Home']]);
+      /** Another country's fields: its own titles, and no states. */
+      function draw() {
+        form.nameTitle.replaceChildren(...titles().map(([v, t]) => new Option(t, v)));
+        if (form.region) form.region.closest('.row').remove();
+        show();
+      }
+      function show() {
+        for (const el of form.elements) if (el.value !== (model[el.id] || '')) el.value = model[el.id] || '';
+      }
+      let asked = false;
+      show();
+      const TIMER = new URLSearchParams(location.search).has('timer');
+      let drawn = model;
+      let saving = 0;
+      /** The form as it was at this change, saved and shown once no other box has been changed for a fifth of a second. */
+      function saveLater(then) {
+        clearTimeout(saving);
+        saving = setTimeout(() => {
+          drawn = model = then;
+          show();
+        }, 200);
+      }
+      form.addEventListener('change', (e) => {
+        const { id, value } = e.target;
+        model = { ...(TIMER ? drawn : model), [id]: value };
+        if (TIMER) {
+          setTimeout(() => (drawn = model));
+          if (id !== 'email') saveLater(model);
+        }
+        if (id === 'country' && BLANK) {
+          const loader = document.querySelector('.widget-loader');
+          let then;
+          setTimeout(() => {
+            then = { ...model };
+            loader.classList.remove('hidden');
+          }, 900);
+          setTimeout(() => {
+            loader.classList.add('hidden');
+            own = value;
+            model = then;
+            draw();
+          }, 900 + LATE);
+        } else if (id === 'country' && value !== own && !STATIC) {
+          asked = true;
+          const then = { ...model };
+          const code = { GB: 'GB_44', FR: 'FR_33' }[value];
+          const early = () => {
+            if (Object.keys(model).length > Object.keys(then).length) other = { ...model, nameTitle: '' };
+          };
+          setTimeout(() => {
+            own = value;
+            early();
+            model = { ...then, dial: code };
+            draw();
+          }, LATE);
+          setTimeout(() => {
+            early();
+            model = then;
+            show();
+          }, LATE + 500);
+          setTimeout(() => {
+            asked = false;
+            early();
+            model = { ...then, dial: code };
+            show();
+          }, LATE + 1500);
+        } else if (!asked && other && e.target.localName === 'input') {
+          other = { ...other, [id]: value };
+          [model, other] = [{ ...other }, { ...model }];
+          show();
+        }
+      });
+    </script>
+  </body>
+</html>

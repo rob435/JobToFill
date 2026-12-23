@@ -56,6 +56,21 @@ button.big {
   border-radius: 10px;
 }
 
+/* Beside the main button, not against it: full width, no more than its words and an edge. */
+button.quiet {
+  width: 100%;
+  margin-top: -4px;
+  padding: 7px;
+  font-size: 13px;
+  border-color: var(--border);
+  color: var(--text);
+  background: transparent;
+}
+button.quiet:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
 button.letter {
   display: flex;
   align-items: center;
@@ -139,6 +154,10 @@ button.letter svg {
 .letter-row button.pilot {
   border-width: 2px;
   font-weight: 650;
+}
+/* Tonight's list, under the two: as far from them as they are from each other. */
+#tonight-add {
+  margin-top: 0;
 }
 
 /* What the latest run did: Fill this page's check, Fill + letter & CV's, Apply for me's steps. */
@@ -295,6 +314,10 @@ button.big.busy::after {
 }
 .card.banner strong {
   font-size: 13.5px;
+}
+.card.banner .choices {
+  display: grid;
+  gap: 4px;
 }
 .card.banner.warn {
   background: var(--warn-weak);
@@ -487,6 +510,10 @@ footer {
   button.big.busy::after {
     animation: none;
   }
+}
+.ai-doing {
+  min-height: 1.5em;
+  font-variant-numeric: tabular-nums;
 }
 .ai-list {
   list-style: none;

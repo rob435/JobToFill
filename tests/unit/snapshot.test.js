@@ -7,8 +7,13 @@ const { load, desc } = require('./helpers');
 
 const JTF = load();
 require('../../extension/lib/redact.js');
+require('../../extension/lib/answers.js');
+require('../../extension/content/dom.js');
+require('../../extension/content/review.js');
+require('../../extension/content/given.js');
 require('../../extension/content/snapshot.js');
 const { redactor } = JTF.redact;
+globalThis.CSS = globalThis.CSS || { escape: (s) => String(s) };
 
 const PROFILE = {
   personal: { firstName: 'Ada', lastName: 'Lovelace', preferredName: '', dob: '1990-12-10' },
@@ -466,4 +471,151 @@ test('the fill trace notes each step of a fill, capped, never a value', () => {
   // Capped: the newest entries stay.
   for (let i = 0; i < 320; i++) JTF.snapshot.note(field, { step: 'fill', status: 'filled' });
   assert.equal(JTF.snapshot.trace.length, 300);
+});
+
+test('a private dropdown still on its prompt keeps it: there is no answer to leave out', () => {
+  const html = (shown) =>
+    `<html><body><div><label id="l">Veteran status</label><button id="v" aria-haspopup="listbox" aria-label="Veteran status ${shown} Required">${shown}</button></div></body></html>`;
+  const copy = (shown) => {
+    const { document } = parseHTML(html(shown));
+    const el = document.getElementById('v');
+    const field = { el, kind: 'combo', members: [el], desc: desc('Veteran status', { kind: 'combo' }) };
+    const out = JTF.snapshot.serialize(document, { profile: {}, fields: [field], results: [{ type: 'eeo.veteran' }] });
+    const b = parseHTML(`<!doctype html>${out}`).document.getElementById('v');
+    return [b.textContent, b.getAttribute('aria-label')];
+  };
+  assert.deepEqual(copy('Select One'), ['Select One', 'Veteran status Select One Required']);
+  // (Named by its question alone, as it was before: a copy opened again asks what the page did.)
+  assert.deepEqual(copy('I am a protected veteran'), ['', 'Veteran status Required']);
+});
+
+test('what a web component, a date box or a page’s own state holds of you is left out of its attributes', () => {
+  const { document } = parseHTML(
+    `<html><body><sl-input id="a" value="Quaker"></sl-input><sl-option id="b" value="uk">UK</sl-option>
+     <input id="c" role="spinbutton" aria-valuenow="12" aria-valuetext="December" aria-valuemax="12">
+     <div id="d" data-c='{"nino":"QQ123456C"}' data-props="%7B%22a%22%3A1%7D" data-options="[1, 2]" data-session="eyJhbGciOiJI.eyJzdWIiOiJR.c2ln" data-id="question-0000-1111-2222-3333"></div></body></html>`,
+  );
+  const html = JTF.snapshot.serialize(document, { profile: {} });
+  const doc = parseHTML(`<!doctype html>${html}`).document;
+  const names = (id) => [...doc.getElementById(id).attributes].map((a) => `${a.name}=${a.value}`).sort();
+  assert.deepEqual(names('a'), ['data-jtf-had-value=', 'id=a']);
+  assert.deepEqual(names('b'), ['id=b', 'value=uk']);
+  assert.deepEqual(names('c'), ['aria-valuemax=12', 'id=c', 'role=spinbutton']);
+  assert.deepEqual(names('d'), [
+    'data-id=question-0000-1111-2222-3333',
+    'data-options=[1, 2]',
+    'data-session=[id]',
+    'id=d',
+  ]);
+});
+
+test('an answer in a template, a time’s own date, a frame’s name, a style’s address or a drawing’s title goes too', () => {
+  const { document } = parseHTML(
+    `<html><body><template id="t"><p>Gender: Female</p></template><p>Date of birth: <time datetime="1991-03-14">14 March 1991</time></p>
+     <iframe id="f" name="user=grace@navy.example"></iframe><i id="s" style="background:url(/p?token=s3cr3t);color:red"></i>
+     <svg id="v"><title>Gender: Female</title></svg><style>i::after{content:"grace@navy.example"}@import "/a.css?family=Inter";</style></body></html>`,
+  );
+  const html = JTF.snapshot.serialize(document, { profile: {} });
+  assert.match(html, /<template id="t"><p>Gender: \[private answer\]<\/p><\/template>/);
+  assert.match(html, /Date of birth: <time>\[date of birth\]<\/time>/);
+  assert.match(html, /<iframe id="f" name="user=\[email\]">/);
+  assert.match(html, /<title>Gender: \[private answer\]<\/title>/);
+  assert.match(html, /content:"\[email\]"\}@import "\/a\.css\?family=Inter"/);
+  assert.match(html, /style="background:url\(\/p\?\[query\]\);color:red"/);
+});
+
+/** A field of a page for the snapshot, answered or not. */
+const fieldOf = (document, id, kind, label, options) => {
+  const el = document.getElementById(id);
+  return { el, kind, members: [el], desc: desc(label, { kind, options: options || null }) };
+};
+
+test('nothing in the markup says which private option was picked: a library’s own marks, a chip’s name, its position', () => {
+  const { document } = parseHTML(`<html><body>
+    <div class="choices"><label for="r">Religion or belief</label>
+      <select id="r" multiple><option selected>Rastafarian</option><option selected>Quaker</option><option>Hindu</option></select>
+      <div class="choices__list"><div class="choices__item" data-id="1"><span>Rastafarian</span><button aria-label="Remove item: Rastafarian">Remove item</button></div>
+        <div class="choices__item" data-id="2"><span>Quaker</span><button aria-label="Remove item: Quaker">Remove item</button></div></div></div>
+    <div class="ts"><label for="m">Marital status</label><input id="m" role="combobox" aria-controls="ml" aria-activedescendant="m-opt-3">
+      <div id="ml" role="listbox"><div role="option" id="m-opt-1">Single</div><div role="option" id="m-opt-3" class="active selected" aria-selected="true" tabindex="0">Widowed</div></div></div>
+    <a href="#" title="Edit religion (Rastafarian)" data-review-gender-value="Demigirl">Edit</a>
+    <div id="w" data-answer="Woman" data-props="eyJldGhuaWNpdHkiOiJCbGFjayBDYXJpYmJlYW4iLCJuaW5vIjoiU040ODIxMDdCIn0="></div></body></html>`);
+  const html = JTF.snapshot.serialize(document, {
+    profile: {},
+    fields: [
+      fieldOf(document, 'r', 'select', 'Religion or belief', [
+        { text: 'Rastafarian' },
+        { text: 'Quaker' },
+        { text: 'Hindu' },
+      ]),
+      fieldOf(document, 'm', 'combobox', 'Marital status'),
+    ],
+    results: [{ type: 'eeo.religion' }, { type: 'eeo.maritalStatus' }],
+  });
+  const doc = parseHTML(`<!doctype html>${html}`).document;
+  assert.deepEqual(
+    [...doc.querySelectorAll('option')].map((o) => o.outerHTML),
+    ['<option>Rastafarian</option>', '<option>Quaker</option>', '<option>Hindu</option>'],
+  );
+  assert.equal(html.match(/Rastafarian|Quaker/g).length, 2, 'only the options themselves');
+  assert.doesNotMatch(html, /activedescendant="m-opt-3"|aria-selected="true"|Demigirl|data-answer="Woman"|eyJldGhu/);
+  assert.equal(html.match(/Widowed/g).length, 1);
+  assert.match(html, /title="Edit religion \(\[private answer\]\)"/);
+});
+
+test('a long private question stays whole, answered or not', () => {
+  const asked =
+    'This role requires a UK security clearance, which we apply for once you have joined us and which can take several months to come through, depending on where you have lived. You can start before it does, on work that needs none. Are you a British Citizen?';
+  for (const picked of ['', ' selected']) {
+    const { document } = parseHTML(
+      `<html><body><li><div class="application-label">${asked}</div><div><select id="c"><option value="">Select…</option><option${picked}>Yes</option><option>No</option></select></div></li></body></html>`,
+    );
+    const field = fieldOf(document, 'c', 'select', asked, [{ text: 'Yes' }, { text: 'No' }]);
+    // (As matcher.questionText() shortens it: its start, "…", its end.)
+    field.desc.signals.question = `${asked.slice(0, 120)}… ${asked.slice(-60)}`;
+    const html = JTF.snapshot.serialize(document, { profile: {}, fields: [field], results: [{ type: 'citizen' }] });
+    assert.ok(html.includes(asked), picked);
+    assert.doesNotMatch(html, /selected/);
+  }
+});
+
+test('an answer or a token goes from an id, a placeholder, an app’s own address and a picture’s name', () => {
+  const token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.dBjftJeZ4CVPmB92K27uhbUJU1p1r';
+  const { document } = parseHTML(`<html><body>
+    <div class="f"><label for="g">Gender</label><input id="g" value="Demigirl" placeholder="Demigirl"></div>
+    <div class="f"><label for="h">First name</label><input id="h" value="Folasade" placeholder="e.g. Ada"></div>
+    <div><div>Ethnic group</div><div id="kurdish">Kurdish</div></div>
+    <a href="#/verify/${token}?email=ada">Verify</a><a href="#section-2">Skip</a>
+    <img src="p.png" alt="Passport of Folasade Adeyemi, 533014227"></body></html>`);
+  const html = JTF.snapshot.serialize(document, {
+    profile: {},
+    fields: [fieldOf(document, 'g', 'text', 'Gender'), fieldOf(document, 'h', 'text', 'First name')],
+    results: [{ type: 'eeo.gender' }, { type: 'name.first' }],
+  });
+  assert.doesNotMatch(html, /Demigirl|kurdish|eyJhbGci|email=ada|533014227/i);
+  assert.match(html, /placeholder="\[value\]"/);
+  assert.match(html, /placeholder="e\.g\. Ada"/);
+  assert.match(html, /href="#\/verify\/\[id\]"/);
+  assert.match(html, /href="#section-2"/);
+});
+
+test('an answer’s classes stay where they say nothing of it', () => {
+  const { document } = parseHTML(`<html><body>
+    <div><p>Disabilities</p><div><span class="chip chip--grey">Narcolepsy</span><span class="chip chip--grey">Tourette’s</span></div></div>
+    <dl><dt>What is your nationality?</dt><dd class="answer flag-sk">Slovak</dd>
+      <dt>Do you have any unspent convictions?</dt><dd class="answer badge-success"><b class="v is-no">No</b></dd>
+      <dt>City</dt><dd class="answer badge-success">Hull</dd></dl></body></html>`);
+  const html = JTF.snapshot.serialize(document, { profile: {}, fields: [], results: [] });
+  assert.equal(html.match(/class="chip chip--grey"/g).length, 2);
+  assert.equal(html.match(/<dd class="answer">/g).length, 2);
+  assert.doesNotMatch(html, /flag-sk|is-no|Slovak|Narcolepsy/);
+});
+
+test('a private dropdown’s own box stays out of sight, and “Required” alone is no name for it', () => {
+  const { document } = parseHTML(`<html><body><fieldset><legend>What is your religion?</legend><div>
+    <button id="b" aria-haspopup="listbox" aria-label=" Sikh Required" style="color: red">Sikh</button><input type="text" style="display: none; top: 0"></div></fieldset></body></html>`);
+  const fields = [fieldOf(document, 'b', 'combo', 'What is your religion?')];
+  const html = JTF.snapshot.serialize(document, { profile: {}, fields, results: [{ type: 'eeo.religion' }] });
+  assert.match(html, /<input type="text" style="display: none">/);
+  assert.doesNotMatch(html, /Sikh|color: red|aria-label/);
 });

@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load, desc, opts } = require('./helpers');
 
-const { fields, decide } = load();
+const { fields, decide, matcher } = load();
 
 /** A UCL economics student with a CV, as the survey applicant. */
 function student() {
@@ -139,6 +139,24 @@ test('hidesAnswer: the field before a question for the AI never passes on a priv
     assert.equal(decide.hidesAnswer(type), false, String(type));
 });
 
+test('follows: the question before one for the AI, without what its list shows', () => {
+  const veteran = desc({ aria: 'Veteran status I am a protected veteran Required' }, { kind: 'combo' });
+  const on = decide.follows(veteran, 'eeo.veteran', 'I am a protected veteran', null, { needed: true, by: 'rules' });
+  assert.deepEqual(
+    [on.question, on.context, on.type, on.answer, on.answered],
+    ['Veteran status', 'Veteran status', 'eeo.veteran', '', true],
+  );
+  const office = desc('Which office?', { kind: 'select', options: opts('London', 'Paris') });
+  const of = (value, next) => {
+    const { question, options, answer, answered } = decide.follows(office, null, value, null, next);
+    return [question, options, answer, answered];
+  };
+  const which = ['Which office?', ['London', 'Paris']];
+  assert.deepEqual(of('London', { needed: true }), [...which, 'London', false]);
+  assert.deepEqual(of('London'), [...which, '', true], 'only where the next question needs it');
+  assert.deepEqual(of(''), [...which, '', false]);
+});
+
 test('forAi: what the rules leave empty goes to the AI for the kinds the candidate allows, and only those', () => {
   const p = student();
   const ALL = { eeo: true, consent: true, legal: true, health: true, identity: true };
@@ -249,6 +267,21 @@ test('forAi: a list the rules misread goes without their guess; a dropdown’s o
   );
   assert.deepEqual(decide.forAi(asked, county, p, ctx, null, null, null, 'nomatch'), { guess: null });
   assert.equal(decide.forAi(asked, county, p, ctx, null, null, null, 'missing'), null);
+  // One that does list countries, or their codes, was read right: yours is further down, and nobody else picks one.
+  const codes = desc(
+    { question: 'Prefix' },
+    { kind: 'combo', options: opts('Afghanistan +93', 'Åland Islands +358', 'Albania +355', 'Algeria +213') },
+  );
+  const code = { type: 'phone.countryCode', score: 0.9, source: 'rule' };
+  assert.equal(decide.forAi(codes, code, p, ctx, null, null, null, 'nomatch'), null);
+  const bare = desc({ question: 'Prefix' }, { kind: 'combo', options: opts('+93', '+358', '+355') });
+  assert.equal(decide.forAi(bare, code, p, ctx, null, null, null, 'nomatch'), null);
+  const named = desc({ question: 'Country' }, { kind: 'combo', options: opts('Afghanistan', 'Albania', 'Algeria') });
+  const country = { type: 'address.country', score: 0.9, source: 'rule' };
+  assert.equal(decide.forAi(named, country, p, ctx, null, null, null, 'nomatch'), null);
+  const rest = desc({ question: 'Country' }, { kind: 'combo', options: opts('Spain', 'Italy', 'Rest of the world') });
+  assert.deepEqual(decide.forAi(rest, country, p, ctx, null, null, null, 'nomatch'), { guess: null });
+  assert.deepEqual(decide.forAi(asked, code, p, ctx, null, null, null, 'nomatch'), { guess: null });
   // Never a diversity question or an acknowledgement, whatever its options.
   assert.equal(
     decide.forAi(asked, { type: 'eeo.gender', score: 1, source: 'rule' }, p, ctx, null, null, null, 'nomatch'),
@@ -273,6 +306,27 @@ test('forAi: a list the rules misread goes without their guess; a dropdown’s o
   assert.deepEqual(decide.forAi(rightToWork, around, p, ctx, null), { guess: null });
   const own = { type: 'job.sponsorship', score: 1, source: 'rule' };
   assert.deepEqual(decide.forAi(rightToWork, own, p, ctx, null), { guess: { type: 'job.sponsorship', value: 'No' } });
+});
+
+test('forAi: a school read from the words around a question, over a list that names none, is no school', () => {
+  const p = student();
+  const ctx = { today: new Date(2026, 10, 13) };
+  const around = (text) =>
+    `${text} and gets to know it well over the length of the programme. Which pathway do you feel best aligns with your skillset?`;
+  const q = around('Each of our teams looks after one kind of client, a bank, a council or a college,');
+  const list = (...texts) => desc(q, { kind: 'combobox', options: opts(...texts) });
+  const ask = (d, r) => decide.forAi(d, r, p, ctx, null, null, null, 'nomatch');
+  const teams = list('Education', 'Finance', 'Institutional Sales');
+  const read = matcher.classify(teams);
+  assert.deepEqual([read.type, read.score < 0.6], ['edu.school', true]);
+  assert.deepEqual(ask(teams, read), { guess: null, misread: true });
+  // A list of schools, or one with an "Other", is what it was taken for; so is a question that asks for yours itself.
+  const school = { type: 'edu.school', value: p.education[0].school };
+  assert.deepEqual(ask(list('University of Leeds', 'Durham University'), read), { guess: school });
+  assert.deepEqual(ask(list('Education', 'Other'), read), { guess: school });
+  assert.deepEqual(ask(teams, { type: 'edu.school', score: 1, source: 'rule' }), { guess: school });
+  // Not read yet: what its options are isn't known.
+  assert.deepEqual(ask(desc(q, { kind: 'combobox', options: null }), read), { guess: school });
 });
 
 test('page: Lloyds’ questionnaire, each field as a fill leaves it', () => {

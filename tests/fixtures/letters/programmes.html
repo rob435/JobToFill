@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- A list of programmes, as Trackr's: each opens in a new tab that isn't told where it came from. ?go=: where. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Summer internships 2027</title>
+  </head>
+  <body>
+    <h1>Summer internships</h1>
+    <a id="go" target="_blank" rel="noopener noreferrer">Apply</a>
+    <script>
+      document.querySelector('#go').href = new URLSearchParams(location.search).get('go');
+    </script>
+  </body>
+</html>

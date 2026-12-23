@@ -25,12 +25,13 @@ export function candidate(JTF, kit) {
 }
 
 /**
- * The cases of a suite: answers (one per form) or letters (one per posting), for a split, the first `limit`.
- * Each is { suite, id, split, data } where data is the form or posting.
+ * The cases of a suite: answers and probes (one per form), letters (one per posting) or rework (one per answer to
+ * change), for a split (the made-up ones, probes and rework, have none), the first `limit`.
+ * Each is { suite, id, split, data } where data is the form or posting, or the answer with the job it is for.
  */
 export async function loadCases(suite, { split = 'all', limit } = {}) {
   const file = await loadData(suite);
-  const list = suite === 'answers' ? file.forms : file.cases;
-  const picked = list.filter((c) => split === 'all' || c.split === split);
+  const list = file.forms || file.cases.map((c) => ({ ...(file.jobs || {})[c.job], ...c }));
+  const picked = list.filter((c) => split === 'all' || ['probes', 'rework'].includes(suite) || c.split === split);
   return picked.slice(0, limit > 0 ? limit : picked.length).map((c) => ({ suite, id: c.id, split: c.split, data: c }));
 }

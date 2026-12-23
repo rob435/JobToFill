@@ -243,6 +243,12 @@ details ul {
 .steps .detail:empty {
   display: none;
 }
+/* What the model is doing now, under the steps; its line stays when there is nothing to say, so nothing jumps. */
+.doing {
+  min-height: 1.5em;
+  margin: 8px 0 0 21px;
+  font-variant-numeric: tabular-nums;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -282,6 +288,7 @@ details ul {
 }
 .checks li::before {
   flex: none;
+  min-width: 11px;
   font-weight: 700;
 }
 .checks li.ok::before {
@@ -295,6 +302,113 @@ details ul {
 .checks li.bad::before {
   content: '✗';
   color: var(--danger);
+}
+#cv-result {
+  display: grid;
+  gap: 12px;
+}
+
+/* Why: what the letter rests on, where the CV shows what they want, and what changed in it. */
+.why > summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.why > :not(summary) {
+  margin-top: 8px;
+}
+.why p {
+  font-size: 12.5px;
+}
+.why ul,
+.why ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text);
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.why li {
+  display: grid;
+  gap: 4px;
+  padding: 9px 0 9px 10px;
+  border-left: 2px solid transparent;
+  border-top: 1px solid var(--border);
+}
+.why li:first-child {
+  border-top: 0;
+}
+.why li.here {
+  border-left-color: var(--primary);
+}
+.why q,
+.proof {
+  color: var(--muted);
+}
+.why q {
+  quotes: '“' '”';
+}
+.why-start {
+  justify-self: start;
+  text-align: left;
+}
+.why-row,
+.wording {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+}
+.why-row q {
+  display: block;
+}
+.why-who {
+  font-size: 11.5px;
+  line-height: 20px;
+  color: var(--muted);
+}
+.why :is(.needs, .changes) li {
+  padding-left: 0;
+  border-left: 0;
+}
+.needs li {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+}
+.need {
+  font-weight: 600;
+}
+.proof b {
+  display: block;
+  color: var(--text);
+  font-weight: 400;
+}
+.needs .gap .proof {
+  color: var(--warn);
+}
+#cv-changes {
+  display: grid;
+  gap: 14px;
+}
+#cv-changes h3 {
+  margin: 0;
+  font-size: 13px;
+}
+#cv-changes del {
+  color: var(--danger);
+  text-decoration-thickness: 1px;
+}
+#cv-changes ins {
+  color: var(--ok);
+  font-weight: 550;
+  text-decoration: none;
+}
+@media (max-width: 640px) {
+  .needs li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 .ask {
   display: flex;

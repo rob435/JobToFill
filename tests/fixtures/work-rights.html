@@ -37,6 +37,15 @@
       p.innerHTML = '<span>This role is based in our </span><a href="#offices"><span>London </span></a><span>office.</span>';
       document.querySelector('.job__title').after(p);
     }
+    // ?label=1: "Location" over its value, in no list this extension knows (Beltways'). ?unsaid=1: nothing says where.
+    if (/[?&]unsaid=/.test(location.search)) document.querySelector('fieldset').remove();
+    if (/[?&](label|unsaid)=/.test(location.search)) document.querySelector('.job__location').remove();
+    if (/[?&]label=/.test(location.search)) {
+      const tile = document.createElement('div');
+      tile.className = 'client_info-tile';
+      tile.innerHTML = '<div class="label">Location</div><div class="text-size-large">Hebron, KY</div>';
+      document.querySelector('.job__title').after(tile);
+    }
   </script>
 </body>
 </html>

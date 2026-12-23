@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Technology Internship - Application - Acme Capital</title>
+  </head>
+  <body>
+    <!-- A careers site that reads the CV on its server: the answer comes back seconds after the upload, long after a
+         fill has finished, and the page draws the boxes it owns again, empty where the CV said nothing. `?late=` is
+         how long it takes (ms); `?wipes=` how many times it empties the school email again after that; `?reads=` a
+         phone number it found, which takes the place of what is there; `?select=0` leaves the list alone. -->
+    <h1>Technology Internship</h1>
+    <section id="job-description">
+      <h2>About the role</h2>
+      <p>
+        Acme Capital is hiring technology interns for its London office. You will build and test Python services that
+        reconcile trades every night, write data quality checks in SQL and explain what broke to the traders and
+        engineers who depend on them.
+      </p>
+      <h2>What we look for</h2>
+      <ul>
+        <li>You are studying for a degree in computer science, mathematics or a related subject.</li>
+        <li>You write clear Python or SQL and test what you write.</li>
+        <li>You explain technical problems plainly to people who are not engineers.</li>
+      </ul>
+      <p>The internship runs for ten weeks from June. We welcome applications from all backgrounds.</p>
+    </section>
+    <form id="form">
+      <div class="field">
+        <label for="resume">Resume/CV *</label><input id="resume" type="file" name="resume" required />
+        <p id="status"></p>
+      </div>
+      <div class="field"><label for="first">First name *</label><input id="first" name="first_name" required /></div>
+      <div class="field"><label for="last">Last name *</label><input id="last" name="last_name" required /></div>
+      <div class="field"><label for="email">Email *</label><input id="email" type="email" name="email" required /></div>
+      <div class="field"><label for="phone">Phone</label><input id="phone" type="tel" name="phone" /></div>
+      <div class="field" id="school-email-box">
+        <label for="school-email">School email</label><input id="school-email" type="email" name="school_email" />
+      </div>
+      <div class="field"><label for="city">City</label><input id="city" name="city" /></div>
+      <div class="field">
+        <label for="country">Country</label>
+        <select id="country" name="country">
+          <option value="">Select…</option>
+          <option>Ireland</option>
+          <option>United Kingdom</option>
+          <option>United States</option>
+        </select>
+      </div>
+    </form>
+    <script>
+const query = new URLSearchParams(location.search);
+const late = Number(query.get('late') || 5000);
+let wipes = Number(query.get('wipes') || 0);
+const by = (id) => document.getElementById(id);
+/** Draw the school email's box again, as a framework does when the CV's answers arrive. */
+const redraw = () => {
+  by('school-email-box').innerHTML =
+    '<label for="school-email">School email</label><input id="school-email" type="email" name="school_email" />';
+};
+globalThis.parsed = 0;
+by('resume').addEventListener('change', () => {
+  by('status').textContent = 'Reading your CV…';
+  setTimeout(() => {
+    for (const id of ['first', 'last', 'city']) by(id).value = '';
+    if (query.get('select') !== '0') by('country').selectedIndex = 0;
+    if (query.get('reads')) by('phone').value = query.get('reads');
+    redraw();
+    by('status').textContent = 'We’ve read your CV';
+    globalThis.parsed++;
+    // A page that won't have the box filled: it empties it each time it is.
+    const watch = setInterval(() => {
+      if (!wipes) return clearInterval(watch);
+      if (!by('school-email').value) return;
+      wipes--;
+      setTimeout(redraw, 300);
+    }, 100);
+  }, late);
+});
+    </script>
+  </body>
+</html>

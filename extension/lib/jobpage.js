@@ -8,16 +8,23 @@
  *   htmlToText(html)              → plain text: paragraphs, "• " bullets, entities decoded
  *   apiRequests(url)              → [{ url, method, headers, body, kind, page }] public ATS JSON endpoints
  *   fromApi(kind, json, url)      → posting | null   (url: the job page the request was made for)
- *   applicationContext(doc, url)  → { url, host, ats, title, company, location, jobIds, referrer, canonical,
- *                                     links: [{ url, text }], posting, pageText }   JSON-serialisable
+ *   applicationContext(doc, url, fields) → { url, host, ats, title, company, location, jobIds, referrer, canonical,
+ *                                     links: [{ url, text }], posting, pageText }   JSON-serialisable; pageText without
+ *                                     the page's form (`fields`: its fields' elements), as posting is
  *   candidates(context)           → [{ url, reason, weight, request? }] best first
  *   historyQuery(context, now?)   → [{ text, startTime, maxResults }] for chrome.history.search
  *   rankHistory(context, items)   → candidates from history items { url, title, lastVisitTime, visitCount }
  *   compare(context, posting)     → { score: 0..1, verdict: 'same'|'different'|'unsure', reasons: [] }
- *   find(context, { fetch, historySearch, now, budget, timeout, trackrTimeout, related, site, onHistory })
+ *   openTabCandidates(context, tabs) → [{ id, url, reason, weight }] the browser's other tabs that may show the job
+ *   completeness(text)            → 'full' | 'partial' | 'thin' | 'none': how much of the job a description gives
+ *   advert(text)                  → does a page's text read as a job's advert, not as a form or a review of one?
+ *   safeFetch(url, init)          → fetch for reading job pages: no cookies, nothing that looks like an action
+ *   find(context, { fetch, historySearch, items, read, now, budget, timeout, trackrTimeout, related, site, onHistory })
  *                                 → Promise<{ posting, verdict, reasons, source, tried: [{ url, outcome }], hint? }>
  *                                   hint: { source: 'Trackr', company, programme, deadline, … } when the user came
- *                                   from Trackr (a hint for matching, never the description)
+ *                                   from Trackr (a hint for matching, never the description). items: history read
+ *                                   already; read: postings read in other tabs, [{ url, reason, weight, posting }].
+ *                                   It looks past a teaser for the whole description (MORE_LOOKS pages at most)
  *   trackrHint(context, items)    → { region, industry, season, type, links } | null  (referrer, trail, history)
  *   thin(text)                    → does a posting say little about the work (3i's "register your interest…")?
  *   related(context, posting, { fetch, items, site, timeout })
@@ -31,8 +38,8 @@
  * employer's own careers and programme pages the page links to) and listed (on a page that is no one job, the jobs it
  * links to: the one its search, its address or Trackr's programme names is followed).
  *
- * A posting is { url, title, company, location, jobIds, description, source, ats, datePosted,
- * employmentType, confidence }; description is plain text with blank-line paragraphs and "• " bullets.
+ * A posting is { url, title, company, location, jobIds, description, source, ats, datePosted, closes (the day its form
+ * closes, where its page says one), employmentType, confidence }; description is plain text with blank-line paragraphs and "• " bullets.
  */
 (function (root) {
   'use strict';
@@ -50,6 +57,9 @@
   const JOB_HEADING_INTL =
     /(stellenbeschreibung|ihre aufgaben|deine aufgaben|aufgabengebiet|ihr profil|dein profil|das bringst du mit|das bringen sie mit|was (dich|sie) erwartet|anforderungen|qualifikationen|wir bieten|das bieten wir|was wir bieten|description (du|de) poste|descriptif du poste|vos missions|votre mission|missions? principales|le poste|profil recherché|votre profil|le profil|compétences (requises|recherchées)|qualifications requises|ce que nous offrons|nous vous offrons|pourquoi nous rejoindre|responsabilità|requisiti|descrizione (del ruolo|della posizione)|cosa offriamo|il tuo profilo|responsabilidades|requisitos|funciones|ofrecemos|tu perfil|functieomschrijving|wat ga je doen|wat vragen wij|wat bieden wij)/i;
   const isJobHeading = (t) => JOB_HEADING.test(t) || JOB_HEADING_INTL.test(t);
+  // An insight event's or spring week's page, a line of its own (G-Research's "Eligibility", "Event details").
+  const EVENT_HEADING =
+    /^\W*(eligibility( criteria| requirements)?|who (can|should) apply\??|am i eligible\??|(event|programme|program) (details|overview|outline|dates))\W*$/im;
   // Other headings a job advert's sections have (only used to find the advert's extent on a page).
   const SECTION_HEADING =
     /^(your (mission|tasks|team|day|future)|why (us|join|work)|about (us|the company|[\w&.' -]{2,40})$|who we are|our (offer|team|culture)|we offer|perks|tasks|ihre aufgaben|ihr profil|wir bieten|missions?|profil)/i;
@@ -57,7 +67,7 @@
   // (Not one job shown from a search: TikTok's and ByteDance's /search/{id}, Google's /jobs/results/{id}-{slug},
   // Brassring's PageType=JobDetails&jobid=.)
   const LIST_PAGE =
-    /^(?![^#]*([?&]pagetype=jobdetails\b|\/(search|results)\/\d{6,}([-/?#]|$)))[\s\S]*?(([?&](q|query|keywords?|search|k)=)|\/(search|jobs\/?$|careers\/?$|job-search|search-results|results|saved-?jobs|jobs\/search|joblist|(job-|current-|open-)?openings\/?$|(open-)?positions\/?$|open-roles\/?$|(current-)?vacancies\/?$|all-jobs\/?$|find-a-(job|role)\/?$|job-offers\/?$|stellenangebote\/?$|offres(-d-emploi)?\/?$|go\/[^/]+\/\d+\/?$))/i;
+    /^(?![^#]*([?&]pagetype=jobdetails\b|\/(search|results)\/\d{6,}([-/?#]|$)))[\s\S]*?(([?&](q|query|keywords?|search|k)=)|\/(search|jobs\/?$|careers\/?$|job-search|search-results|results|saved-?jobs|jobs\/search|joblist|(job-|current-|open-)?openings\/?$|(open-)?positions\/?$|open-roles\/?$|(current-)?vacancies\/?$|all-jobs\/?$|find-a-(job|role)\/?$|jobs\/all\/[\da-f]{8}-|job-offers\/?$|stellenangebote\/?$|offres(-d-emploi)?\/?$|go\/[^/]+\/\d+\/?$))/i;
   const BOT_WALL =
     /^(attention required|just a moment|access denied|access forbidden|forbidden|request blocked|you have been blocked|are you a robot|security check|checking your browser|performing security verification|403\b)/i;
   const SEARCH_HOST =
@@ -119,8 +129,9 @@
   function urlKey(url) {
     const u = parseUrl(url);
     if (!u) return String(url || '');
-    u.hash = '';
-    return (u.origin + u.pathname.replace(/\/+$/, '') + u.search).toLowerCase();
+    // (A site drawn by one page keeps its pages' addresses after the #: Husco's "#/applicant/194", "#/job/details/194".)
+    const route = /^#!?\/./.test(u.hash) ? u.hash.replace(/\/+$/, '') : '';
+    return (u.origin + u.pathname.replace(/\/+$/, '') + u.search + route).toLowerCase();
   }
 
   function compact(s) {
@@ -296,6 +307,108 @@
     }
   }
 
+  /* ---------------------------------------------- the page without its form */
+
+  // What asks the person something. (Sesame's advert is itself a role="textbox", one nobody can type in.)
+  const ASKS = [
+    `input${['submit', 'button', 'reset', 'image', 'search', 'hidden'].map((t) => `:not([type="${t}"])`).join('')}`,
+    'select',
+    'textarea',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[aria-haspopup="listbox"]',
+    ...['combobox', 'listbox', 'textbox', 'radiogroup', 'radio', 'checkbox', 'switch', 'spinbutton'].map(
+      (role) => `[role="${role}"]:not([contenteditable="false"])`,
+    ),
+  ].join();
+
+  /**
+   * A page's words without its form, as the AI may have them. A page read after a fill shows "Gender Female" and "Yes, I
+   * have a disability" in its dropdowns, and some in a plain box nothing says is one, so every question goes with the
+   * words around it, and of the text between questions only what reads as an advert stays (readsAsAdvert). `fields`:
+   * the elements the fill's own reader takes for fields (content/dom.js), which knows more kinds of them than ASKS.
+   * → { body, twin(el), of(el) }: a copy of the page's body, an element's copy there (null when it went), and the element
+   * to read its words from: itself when it asks nothing, else that copy.
+   */
+  function withoutForm(doc, fields) {
+    // (A field inside a component stands for the component, whose options may be the page's own: Shoelace's <sl-select>.)
+    const onPage = (el) => (!el || doc.body.contains(el) ? el : onPage(el.getRootNode().host));
+    const asks = [...new Set([...qa(doc.body, ASKS), ...(fields || []).map(onPage).filter(Boolean)])];
+    if (!asks.length) return asItIs(doc);
+    const body = doc.body.cloneNode(true);
+    const copies = qa(body, '*');
+    const twins = new Map(qa(doc.body, '*').map((el, i) => [el, copies[i]]));
+    const boxes = asks.map((el) => twins.get(el)).filter(Boolean);
+    for (const el of boxes) if (el.tagName !== 'INPUT') el.textContent = '';
+    /** The most around one question that is still about it: its label, its help and what it shows. */
+    const blockOf = (box) => {
+      let block = box;
+      for (let el = box.parentNode; el && el !== body; el = el.parentNode) {
+        const n = words(el.textContent);
+        if (n > 60 || (n > 25 && boxes.some((other) => other !== box && el.contains(other)))) break;
+        block = el;
+      }
+      return block;
+    };
+    const blocks = new Set(boxes.filter((el) => body.contains(el)).map(blockOf));
+    // The text between one question and the next, a line at a time.
+    const stretches = [[]];
+    let line = null;
+    const walk = (node, item) => {
+      if (node.nodeType === 3 && node.textContent.trim()) {
+        if (!line) stretches[stretches.length - 1].push((line = { nodes: [], item }));
+        line.nodes.push(node);
+      }
+      if (node.nodeType !== 1 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/i.test(node.tagName)) return;
+      const inline = INLINE_TAG.test(node.tagName) || node.tagName === 'A';
+      if (!inline) line = null;
+      // A form starts a part of its own, but not one around the page and its heading, as ASP.NET's are.
+      const form = node.tagName === 'FORM' && !q(node, 'h1') && boxes.some((box) => node.contains(box));
+      if (blocks.has(node) || form) stretches.push([]);
+      if (!blocks.has(node)) node.childNodes.forEach((n) => walk(n, item || node.tagName === 'LI'));
+      if (!inline) line = null;
+    };
+    walk(body, false);
+    const parts = stretches.map((lines, i) => {
+      for (const l of lines) l.text = clean(l.nodes.map((n) => n.textContent).join(' '), 5000);
+      // A question's own heading and label come just before it.
+      let end = lines.length;
+      if (i < stretches.length - 1) while (end && !lines[end - 1].item && words(lines[end - 1].text) < 12) end--;
+      return lines.slice(0, end);
+    });
+    // With no advert, the words the page opens with ("Thank you for your interest in Addepar").
+    const adverts = parts.filter(readsAsAdvert);
+    const kept = new Set((adverts.length ? adverts : parts.slice(0, 1)).flat());
+    for (const l of stretches.flat()) if (!kept.has(l)) for (const text of l.nodes) text.remove();
+    for (const block of blocks) block.remove();
+    const twin = (el) => (body.contains(twins.get(el) || null) ? twins.get(el) : null);
+    return { body, twin, of: (el) => (asks.some((ask) => el.contains(ask)) ? twin(el) : el) };
+  }
+
+  /** The same reading of a page that shows nothing of the person: one fetched without their cookies, or with no form. */
+  const asItIs = (doc) => ({ body: doc.body, twin: (el) => el, of: (el) => el });
+
+  // A job advert's heading, and a form's too ("About you", over your name and email).
+  const FORM_HEADING = /^(about you|your (profile|experience)|who you are)\b/i;
+
+  /** Do these lines ([{ text, item: a list's }]) read as part of a job's advert, not as a form's words? */
+  function readsAsAdvert(lines) {
+    const says = lines.filter((l) => !/\?\s*$/.test(l.text)).map((l) => ({ ...l, n: words(l.text) }));
+    const sum = (list) => list.reduce((n, l) => n + l.n, 0);
+    const headed = says.some((l) => l.n <= 10 && isJobHeading(l.text) && !FORM_HEADING.test(l.text));
+    const enough =
+      sum(says.filter((l) => l.n >= 12)) >= 150 || (headed && sum(says.filter((l) => l.n >= (l.item ? 5 : 12))) >= 25);
+    return enough && !isLegalText(lines.map((l) => l.text).join('\n'));
+  }
+
+  /** The same of a text, a line at a time: a page's words that may be sent as the job's description. */
+  const advert = (text) =>
+    readsAsAdvert(
+      String(text || '')
+        .split('\n')
+        .filter((l) => l.trim())
+        .map((l) => ({ text: l.replace(/^•\s*/, ''), item: /^•/.test(l) })),
+    );
+
   /* --------------------------------------------------------------- ATS URLs */
 
   /** Which applicant tracking system serves this URL, for which company, which job, and which step. */
@@ -339,6 +452,9 @@
       const stage = lower[2] === 'apply' ? 'application' : id && !lower[2] ? 'description' : 'unknown';
       return set('lever', parts[0], id, stage);
     }
+    // An employer's own form for a Lever job: careers.veeva.com/gv-form/?id={uuid}&lever-source=Trackr
+    if (qp.has('lever-source') && UUID_RE.test(qp.get('id') || ''))
+      return set('lever', companyFromHost(host), qp.get('id').toLowerCase(), 'application');
 
     // Ashby: jobs.ashbyhq.com/{org}/{uuid}[/application]; company sites with ?ashby_jid=
     if (host === 'jobs.ashbyhq.com') {
@@ -561,6 +677,24 @@
       return set('tal.net', host.split('.')[0].replace(/campus$|careers$/, ''), id, stage);
     }
 
+    // Tribepad, on the employer's own domain (William Grant & Sons): /members/modules/job/detail.php?record={id} or
+    // /jobs/job/{slug}/{id}; apply: /members/?j={id}
+    if (lower[0] === 'members') {
+      const id = /\/modules\/job(v2)?\/detail\.php$/.test(u.pathname.toLowerCase()) ? qp.get('record') : qp.get('j');
+      if (/^\d+$/.test(id || ''))
+        return set('tribepad', companyFromHost(host), id, qp.get('record') === id ? 'description' : 'application');
+    }
+
+    // Paylocity: recruiting.paylocity.com/Recruiting/Jobs/Details/{id}; apply: …/Jobs/Apply/{id}
+    if (host === 'recruiting.paylocity.com' && /^(details|apply)$/.test(lower[2]) && /^\d+$/.test(parts[3] || ''))
+      return set('paylocity', null, parts[3], lower[2] === 'details' ? 'description' : 'application');
+    // (An employer's jobs there: …/jobs/All/{the board's own id}/CCK-Internship-Opportunities.)
+    if (host === 'recruiting.paylocity.com' && lower[2] === 'all') return set('paylocity', null, null, 'unknown');
+
+    // Moorepay: hr.moorepay.co.uk/hr/recruitment/job/{employer's code}/{id}; apply: …/job-apply/{code}/{id}
+    if (host === 'hr.moorepay.co.uk' && /^job(-apply)?$/.test(lower[2]) && /^\d+$/.test(parts[4] || ''))
+      return set('moorepay', null, parts[4], lower[2] === 'job' ? 'description' : 'application');
+
     // Sainoo: (www|{co}).sainoo.com/jobs/{id}[/apply] (France)
     if (/(^|\.)sainoo\.com$/.test(host) && lower[0] === 'jobs' && /^\d+$/.test(parts[1] || '')) {
       const co = host.split('.')[0];
@@ -614,6 +748,14 @@
       return set('bamboohr', host.split('.')[0], id, stage);
     }
 
+    // Dayforce: jobs.dayforcehcm.com[/{lang}]/{client}/{site}/jobs/{id}[/apply[/manualApplication]] (Corient)
+    if (host === 'jobs.dayforcehcm.com') {
+      const j = lower.indexOf('jobs');
+      const id = j >= 2 && /^\d+$/.test(parts[j + 1] || '') ? parts[j + 1] : null;
+      const stage = id ? (has('apply') ? 'application' : 'description') : 'unknown';
+      return set('dayforce', j >= 2 ? parts[j - 2] : null, id, stage);
+    }
+
     // Jobvite: jobs.jobvite.com/{co}/job/{id}[/apply]
     if (/(^|\.)jobvite\.com$/.test(host)) {
       const j = lower.indexOf('job');
@@ -621,6 +763,10 @@
       const stage = id ? (has('apply') ? 'application' : 'description') : 'unknown';
       return set('jobvite', j > 0 ? parts[0] : host.split('.')[0], id, stage);
     }
+
+    // Jobvite's board drawn into an employer's own page, which its query says: HNI's Jobvite.aspx?p=job%2FoCSAAfwo%2Fapply.
+    const jv = (qp.get('p') || '').match(/^\/?job\/(o\w{5,})(\/apply)?\/?$/);
+    if (jv) return set('jobvite', null, jv[1], jv[2] ? 'application' : 'description');
 
     // A few more hosted boards that have a job page and a separate apply step.
     if (/\.breezy\.hr$/.test(host) && lower[0] === 'p' && parts[1]) {
@@ -632,6 +778,12 @@
       const id = p >= 0 ? parts[p + 1] : null;
       const stage = id ? (has('applications', 'apply') ? 'application' : 'description') : 'unknown';
       return set('pinpoint', host.split('.')[0], id, stage);
+    }
+    // Live Vacancies (hireful): husco.livevacancies.co.uk/#/applicant/194, the job a page before it at #/job/details/194.
+    if (/\.livevacancies\.co\.uk$/.test(host)) {
+      const at = u.hash.match(/^#\/(?:!\/)?(applicant|job\/details)\/(\w+)/) || [];
+      const stage = !at[1] ? 'unknown' : at[1] === 'applicant' ? 'application' : 'description';
+      return set('livevacancies', host.split('.')[0], at[2] || null, stage);
     }
     if (host === 'ats.rippling.com') {
       const j = lower.indexOf('jobs');
@@ -742,6 +894,8 @@
       'reqid',
     ]) {
       const v = u.searchParams.get(key);
+      // (Greenhouse's token is the job's number; another site's is a way in: "&token=8f3a-…".)
+      if (key === 'token' && !/^\d+$/.test(v || '')) continue;
       if (v && /\d/.test(v) && v.length <= 40 && !/^(19|20)\d\d$/.test(v)) ids.push(v);
     }
     // The same names in another case ("ReqId=751069" on SAP's easy-apply pages).
@@ -834,9 +988,9 @@
     const add = (href, reason) => {
       if (href && urlKey(href) !== urlKey(url)) out.push({ url: href, reason });
     };
-    const cut = (re) => {
+    const cut = (re, by = '') => {
       const v = new URL(u.href);
-      v.pathname = v.pathname.replace(re, '') || '/';
+      v.pathname = v.pathname.replace(re, by) || '/';
       v.hash = '';
       return v.href;
     };
@@ -930,13 +1084,36 @@
           for (const id of ids) add(`${u.origin}${a.base}/job/${id}`, 'the job page');
         }
         break;
+      case 'jobvite':
+        if (a.stage === 'application' && /\/apply/i.test(u.pathname))
+          add(cut(/\/apply\/?.*$/i), 'the Jobvite job page');
+        else if (a.stage === 'application') {
+          const v = new URL(u.href);
+          v.searchParams.set('p', `job/${a.jobId}`);
+          add(v.href, 'the job page');
+        }
+        break;
+      case 'livevacancies':
+        if (a.stage === 'application') add(`${u.origin}/#/job/details/${a.jobId}`, 'the job page');
+        break;
       case 'recruitee':
         if (a.stage === 'application') add(cut(/\/c\/new\/?$/i), 'the Recruitee job page');
         break;
       case 'tal.net':
         if (a.stage === 'application') add(cut(/\/(apply|application|form|register|login)(\/.*)?$/i), 'the job page');
         break;
+      case 'tribepad':
+        if (a.stage === 'application')
+          add(`${u.origin}/members/modules/job/detail.php?record=${a.jobId}`, 'the job page');
+        break;
+      case 'paylocity':
+        if (a.stage === 'application') add(cut(/\/jobs\/apply\//i, '/Jobs/Details/'), 'the job page');
+        break;
+      case 'moorepay':
+        if (a.stage === 'application') add(cut(/\/job-apply\//i, '/job/'), 'the job page');
+        break;
       case '50skills':
+      case 'dayforce':
         if (a.stage === 'application') add(cut(/\/apply(\/.*)?$/i), 'the job page');
         break;
       case 'teamtailor':
@@ -1085,7 +1262,41 @@
       .join(' / ');
   }
 
+  // The closing dates a site's software puts on every job when nobody gave one: so many days after it was posted.
+  const DEFAULT_CLOSES = [30, 60, 90, 180, 365];
+
+  /**
+   * The day a posting says its form closes ("validThrough"), as "2027-01-15", or '' when it can't be meant: no date, one
+   * gone by (the form is open in front of you) or over 400 days off, one before it was posted, or one of the defaults
+   * above. A midnight is the day as written; the small hours ("2027-01-01T04:59:59Z", New York's 31 December) are the
+   * end of the day before. The day it was posted is the day written, wherever you are: "2026-11-20T09:00:00Z" is still
+   * the 20th at four in the morning in New York.
+   */
+  function closingDay(value, posted = '', now = Date.now()) {
+    const dayIn = (v, written) => {
+      const m = String(v || '')
+        .trim()
+        .replace(/([+-]\d\d)(\d\d)$/, '$1:$2')
+        .match(/^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?\s*(?:Z|[+-]\d\d:\d\d)?)?$/);
+      const at = m && new Date(+m[1], m[2] - 1, +m[3], 12);
+      if (!at || at.getMonth() !== m[2] - 1 || at.getDate() !== +m[3]) return null;
+      const t = !written && m[4] && m[4] + m[5] !== '0000' ? new Date(m[0].replace(' ', 'T')) : null;
+      if (!t || isNaN(t)) return at;
+      return new Date(t.getFullYear(), t.getMonth(), t.getDate() - (t.getHours() < 7 ? 1 : 0), 12);
+    };
+    const day = dayIn(value);
+    if (!day) return '';
+    const from = (t, d = day) => Math.round((d - new Date(t).setHours(12, 0, 0, 0)) / 86400000);
+    if (from(now) < 0 || from(now) > 400) return '';
+    const since = dayIn(posted, true);
+    const guess = (d) => DEFAULT_CLOSES.includes(from(since, d));
+    if (since && (from(since) <= 0 || guess(day) || guess(dayIn(value, true)))) return '';
+    const two = (n) => String(n).padStart(2, '0');
+    return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+  }
+
   function makePosting(fields) {
+    const closes = closingDay(fields.closes, fields.datePosted);
     const p = {
       url: fields.url || '',
       title: field(fields.title, 200),
@@ -1098,6 +1309,7 @@
       datePosted: fields.datePosted ? String(fields.datePosted).slice(0, 40) : null,
       employmentType: fields.employmentType ? clean(fields.employmentType, 80) : null,
       confidence: fields.confidence || 0.5,
+      ...(closes ? { closes } : {}),
     };
     if (p.url) for (const id of urlJobIds(p.url)) if (!p.jobIds.includes(id)) p.jobIds.push(id);
     p.location = placeWithoutCompany(p.location, p.company);
@@ -1118,7 +1330,7 @@
   // prettier-ignore
   const JOB_SECTIONS = [
     /responsibilit|what you('|’)?ll (do|be doing|work on)|what you will (do|work on)|your (role|impact|tasks|mission|day)|the role\b|role overview|about the (role|job|position|programme|program|internship|training contract|scheme)|job (description|summary|purpose)|key (duties|accountabilities)|duties|seats?\b|rotations?\b|ihre aufgaben|deine aufgaben|aufgaben|vos missions|missions?\b|le poste|descriptif du poste/i,
-    /requirements?|qualifications?|what (we('|’)?re|we are) looking for|what we look for|who you are|about you|your profile|skills (and|&) experience|experience (and|&) skills|essential|desirable|nice to have|ihr profil|dein profil|profil recherché|votre profil|compétences|you have\b|you('|’)?ll (need|bring)|you will (need|bring)/i,
+    /requirements?|qualifications?|what (we('|’)?re|we are) looking for|what we look for|who you are|about you|your profile|skills (and|&) experience|experience (and|&) skills|essential|desirable|nice to have|ihr profil|dein profil|profil recherché|votre profil|compétences|you have\b|you('|’)?ll (need|bring)|you will (need|bring)|\beligib(le|ility)\b/i,
     /benefits|what we offer|wir bieten|perks|salary|compensation|avantages|nous offrons|why join/i,
     /\b(apply|application|deadline|closing date|start date|duration|full[- ]time|part[- ]time|contract|internship|graduate|candidates?|bewerbung|candidature|stage)\b/i,
   ];
@@ -1142,12 +1354,27 @@
     );
   }
 
+  /**
+   * How much of the job a description gives: 'full' (what you'd do and what they ask of you, or a long text about the
+   * work without those headings), 'partial' (one of the two, or little of both), 'thin' (says little about the work:
+   * see thin()), or 'none' (no description: a line or two, a privacy notice, a cookie notice).
+   */
+  function completeness(text) {
+    const s = String(text || '').slice(0, 30000);
+    const n = words(s);
+    if (n < 40 || isLegalText(s)) return 'none';
+    if (thin(s)) return 'thin';
+    if (n >= 120 && JOB_SECTIONS[0].test(s) && JOB_SECTIONS[1].test(s)) return 'full';
+    return n >= 350 && (s.match(WORK_CUES) || []).length >= 8 ? 'full' : 'partial';
+  }
+  const FULLNESS = { full: 3, partial: 2, thin: 1, none: 0 };
+
   /** Does this look like a job description rather than a form, a list or legal small print? */
   function isRealDescription(text, strict) {
     const n = words(text);
     if (n < (strict ? 80 : 40)) return false;
     if (isLegalText(text)) return false;
-    if (isJobHeading(text)) return true;
+    if (isJobHeading(text) || EVENT_HEADING.test(text)) return true;
     if (strict) return false;
     const hits = (
       String(text).match(
@@ -1231,6 +1458,7 @@
       description,
       source: 'json-ld',
       datePosted: asText(o.datePosted),
+      closes: asText(o.validThrough),
       employmentType: asText(o.employmentType),
       confidence: 0.95,
     });
@@ -1383,7 +1611,7 @@
     return best && !aboutAnotherJob(best, url, heading, docTitle, pageStart) ? best : null;
   }
 
-  function fromMicrodata(doc, url) {
+  function fromMicrodata(doc, url, read) {
     const scope = q(doc, '[itemtype*="JobPosting"]');
     if (!scope) return null;
     const prop = (name) => {
@@ -1406,7 +1634,7 @@
       });
       location = uniq(bits).join(', ') || shortText(locEl, 120);
     }
-    const description = descEl ? elText(descEl) : '';
+    const description = descEl ? elText(read.of(descEl)) : '';
     if (!description) return null;
     return makePosting({
       url,
@@ -1417,6 +1645,7 @@
       description,
       source: 'microdata',
       datePosted: prop('datePosted'),
+      closes: prop('validThrough'),
       employmentType: prop('employmentType'),
       confidence: 0.9,
     });
@@ -1441,6 +1670,9 @@
     { ats: 'avature', title: ['.banner__text__title', 'h1.title', 'h2.title', '.section__header__text h2.title', '.article--details h1, .article--details h2'], company: [], location: [], description: ['.article--details .article__content', '.job-description', '.article__content'], each: true },
     { ats: 'tal.net', title: ['#vac_desc h1', 'h1.section'], company: [], location: [], description: ['#vac_desc .form-view', '#vac_desc'] },
     { ats: 'jobvite', title: ['.jv-header'], company: [], location: ['.jv-job-detail-meta'], description: ['.jv-job-detail-description'] },
+    // (The firm's name over Paylocity's form, hidden where it has a logo.)
+    { ats: 'paylocity', title: [], company: ['#LayoutLogoName'], location: [], description: [] },
+    { ats: 'livevacancies', title: ['.jk-title-wrapper.my-3 .jk--widget-header-text'], company: [], location: ['.jk-title-wrapper .v-chip [title]'], description: ['.job-advert-layout'] },
     { ats: 'breezy', title: ['.banner h1', '.position-header h1'], company: [], location: ['.location'], description: ['.description'] },
     { ats: null, title: ['[itemprop="title"]', '.job-title', '.jobTitle', '.posting-title'], company: [], location: ['.job-location', '.location'], description: ['.job-description', '.jobDescription', '#job-description', '#jobDescription', '.job-details', '.job-detail', '.job-content', '.posting-description', '.vacancy-description', '[class*="JobDescription"]'] },
   ];
@@ -1483,7 +1715,8 @@
     return '';
   }
 
-  function fromAtsDom(doc, url, name) {
+  function fromAtsDom(doc, url, name, read) {
+    const part = (el) => ({ html: (read.of(el) || {}).innerHTML || '' });
     for (const rule of DOM_RULES) {
       if (rule.ats && rule.ats !== name) continue;
       let description = '';
@@ -1491,14 +1724,12 @@
         const els = [];
         for (const s of rule.description)
           for (const el of qa(doc, s)) if (!els.some((e) => e.contains(el) || el.contains(e))) els.push(el);
-        description = joinParts(
-          els.filter((el) => !(rule.skip && el.matches && el.matches(rule.skip))).map((el) => ({ html: el.innerHTML })),
-        );
+        description = joinParts(els.filter((el) => !(rule.skip && el.matches && el.matches(rule.skip))).map(part));
       } else {
         for (const s of rule.description) {
           // each: a description split over several blocks of the same kind (Avature's collapsible sections).
           const el = rule.each ? null : q(doc, s);
-          const t = rule.each ? joinParts(qa(doc, s).map((e) => ({ html: e.innerHTML }))) : el ? elText(el) : '';
+          const t = rule.each ? joinParts(qa(doc, s).map(part)) : el ? elText(read.of(el)) : '';
           if (words(t) >= 40) {
             description = t;
             break;
@@ -1595,9 +1826,9 @@
   }
 
   /** A SuccessFactors classic job page's posting: the description sits in its form, in .joqReqDescription. */
-  function fromSfClassic(doc, url) {
+  function fromSfClassic(doc, url, read) {
     const el = q(doc, '.joqReqDescription') || q(doc, '.externalPosting');
-    const description = el ? elText(el) : '';
+    const description = el ? elText(read.of(el)) : '';
     if (words(description) < 40) return null;
     const sf = sfClassic(doc);
     const tenant = ats(url).company || sf.company;
@@ -1648,7 +1879,7 @@
     let best = null;
     let bestScore = 0;
     let seen = 0;
-    const walk = (node, depth) => {
+    const walk = (node, depth, parent) => {
       if (!node || typeof node !== 'object' || depth > 14 || ++seen > 30000) return;
       if (Array.isArray(node)) {
         for (const n of node.slice(0, 500)) walk(n, depth + 1);
@@ -1662,14 +1893,18 @@
           else if (TITLE_KEYS.test(k) && !title && v.length < 200) title = v;
         }
       }
-      if (desc.length >= 300) {
-        const score = Math.min(desc.length, 20000) + (title ? 5000 : 0);
+      // Dayforce keeps the text in a part of its own ({ jobTitle, jobPostingContent: { jobDescription } }), and beside it
+      // the board's "Job Applicant Privacy Notice", as long as any advert.
+      const of = title || !parent ? { node, title } : parent;
+      if (desc.length >= 300 && !/\b(privacy|cookies?|terms (of|and))\b/i.test(title)) {
+        const score = Math.min(desc.length, 20000) + (of.title ? 5000 : 0);
         if (score > bestScore) {
           bestScore = score;
-          best = { node, desc, title };
+          best = { node: of.node, desc, title: of.title };
         }
       }
-      for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v, depth + 1);
+      for (const v of Object.values(node))
+        if (v && typeof v === 'object') walk(v, depth + 1, title ? { node, title } : null);
     };
     walk(json, 0);
     if (!best) return null;
@@ -1683,7 +1918,13 @@
           if (item && typeof item === 'object')
             extras.push({ title: item.text || item.title, html: item.content || item.text || '' });
     }
-    const loc = node.location || node.locationName || node.jobLocation || node.city || node.PrimaryLocation;
+    const loc =
+      node.location ||
+      node.locationName ||
+      node.jobLocation ||
+      node.city ||
+      node.PrimaryLocation ||
+      ((node.postingLocations || [])[0] || {}).formattedAddress;
     return {
       title: htmlToText(best.title),
       description: joinParts([{ html: best.desc }, ...extras]),
@@ -1694,7 +1935,7 @@
             ? asText(loc.name || loc.city || loc.fullLocation || loc.label)
             : '',
       company: asText(node.companyName || node.company_name || node.company || node.hiringOrganization || ''),
-      id: node.id || node.jobId || node.reqId || node.requisitionId || node.Id || null,
+      id: node.id || node.jobId || node.jobPostingId || node.reqId || node.requisitionId || node.Id || null,
     };
   }
 
@@ -1772,18 +2013,21 @@
     return false;
   }
 
-  function genericPosting(doc, url) {
-    const body = doc.body;
-    if (!body) return null;
-    const clone = body.cloneNode(true);
-    // An accordion's toggle buttons are its section headings ("Vos missions", "Profil recherché").
-    for (const b of qa(clone, 'button[aria-controls], button[aria-expanded], [class*="accordion"] > button')) {
+  /** An accordion's toggle buttons are its section headings ("Vos missions", "Profil recherché"). */
+  function headAccordions(root) {
+    for (const b of qa(root, 'button[aria-controls], button[aria-expanded], [class*="accordion"] > button')) {
       const t = clean(b.textContent, 80);
       if (!t || !b.ownerDocument) continue;
       const h = b.ownerDocument.createElement('h3');
       h.textContent = t;
       b.replaceWith(h);
     }
+  }
+
+  function genericPosting(doc, url, read) {
+    if (!read.body) return null;
+    const clone = read.body.cloneNode(true);
+    headAccordions(clone);
     // (A read-only "form" with no fields is how some boards lay out the advert itself, e.g. Oleeo's form-view, and so
     // is one around the page's heading: ASP.NET sites put the whole page in one, Talentsoft's form#aspnetForm.
     // Collapsed sections — accordions, "Read more" — are hidden until clicked but are the advert's own text.)
@@ -1919,35 +2163,135 @@
   /* --------------------------------------------------------- page headings */
 
   const GENERIC_TITLE =
-    /^(apply|application|apply now|apply for this (job|position|role)|job application|(candidate |application )?(form|questionnaire|survey)$|start your application|my information|personal (information|details)|sign in|log in|login|create (an )?account|already (have an account|registered)|new users? register|choose your sign ?in option|log ?in(to)? (to )?your account|returning (users?|candidates?)|careers?|jobs?|job search|search jobs|welcome|home|current vacancies|open positions|join us|thank you|are you still with us\??|work summary|job application form|candidate (home|experience)|review|submit|resume|cv|error\s*\d*\b|\d{3}\b|internal server error|access denied|forbidden|too many requests|just a moment|attention required|page not found|listings|search results|current openings|(\w+ )?candidate portal|(join )?(our |the [\w&'’ .-]{1,40} )?talent (community|network|pool)|sign up|your personal space|who we are|my (profile|account|applications?)|dashboard|create (a |your )?profile|register|your privacy|privacy (policy|notice|statement|settings|preferences|cent(er|re))|(your )?cookies?( (policy|settings|preferences|notice|consent|declaration|choices))?|(vacancy|job|role|position|opportunity) details|details|manage (cookies|consent|preferences)|we (use|value) (cookies|your privacy)|terms (of use|and conditions)|legal (notice|information)|disclaimer|imprint|impressum|datenschutz\w*|mentions légales|politique de confidentialité|view this (site|page) in|(choose|select|change) (your )?(language|country|region|location)|.{0,60}\bequal (employment )?opportunit(y|ies)\b.*|.{0,40}\bis an? (equal|e-verify)\b.*)\b/i;
+    /^(apply|application|manual application|apply now|apply for this (job|position|role)|job application|(candidate |application )?(form|questionnaire|survey)$|start your application|my information|personal (information|details)|sign in|log in|login|create (an )?account|already (have an account|registered)|new users? register|choose your sign ?in option|log ?in(to)? (to )?your account|returning (users?|candidates?)|careers?|jobs?|job search|search jobs|welcome|home|current vacancies|open positions|join us|thank you|are you still with us\??|work summary|job application form|candidate (home|experience)|review|submit|resume|cv|error\s*\d*\b|\d{3}\b|internal server error|access denied|forbidden|too many requests|just a moment|attention required|page not found|listings|search results|current openings|(\w+ )?candidate portal|(join )?(our |the [\w&'’ .-]{1,40} )?talent (community|network|pool)|sign up|your personal space|who we are|my (profile|account|applications?)|dashboard|create (a |your )?profile|register|your privacy|privacy (policy|notice|statement|settings|preferences|cent(er|re))|(your )?cookies?( (policy|settings|preferences|notice|consent|declaration|choices))?|(vacancy|job|role|position|opportunity) details|details|manage (cookies|consent|preferences)|we (use|value) (cookies|your privacy)|terms (of use|and conditions)|legal (notice|information)|disclaimer|imprint|impressum|datenschutz\w*|mentions légales|politique de confidentialité|view this (site|page) in|(choose|select|change) (your )?(language|country|region|location)|.{0,60}\bequal (employment )?opportunit(y|ies)\b.*|.{0,40}\bis an? (equal|e-verify)\b.*)\b/i;
   const notGeneric = (t) => !GENERIC_TITLE.test(t);
   const SITE_PIECE =
-    /^(workday|careers?|jobs?|job board|lever|greenhouse|ashby|smartrecruiters|workable|icims|taleo|avature|eightfold|oracle|apply|application|home|(job|vacancy|role|position) details?|job description|careers? (site|page|portal)|kernel ats|d[ée]tails? (du poste|de l['’]offre)|candidate experience( page)?)$/i;
+    /^(workday|dayforce( jobs)?|careers?|jobs?|job board|lever|greenhouse|ashby|smartrecruiters|workable|icims|taleo|avature|eightfold|oracle|apply|application|home|(job|vacancy|role|position) details?|job description|careers? (site|page|portal)|kernel ats|d[ée]tails? (du poste|de l['’]offre)|candidate experience( page)?)$/i;
 
   const NOT_A_FIRM =
     /^((jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|spring|summer|autumn|fall|winter)\s+(19|20)\d\d|(19|20)\d\d(\s*[-/]\s*(19|20)?\d\d)?(\s+(start|intake|entry|cohort))?|\d+\s*[- ]?\s*(weeks?|months?|years?)|full[- ]time|part[- ]time|permanent|temporary|internships?|graduates?)$/i;
 
-  /** Without Workday's legal-entity code: "3003 Accenture (UK) Limited Company", "11105 Expedia, Inc.". */
-  const firmName = (s) => String(s || '').replace(/^\s*(?!(19|20)\d\d\b)\d{3,6}\s+(?=\p{L})/u, '');
+  /*
+   * The employer's name goes into the letter, the AI's answers and the names of the files the employer opens, so a wrong
+   * one is worse than none. cleanCompany() turns down what is no firm's name wherever it was read; employerOn() picks
+   * between those a page gives: the job's own data first, then one its address bears out, then one that two places on the
+   * page agree on, and last what the address itself calls it.
+   */
 
-  function cleanCompany(s) {
-    if (
-      /^\s*(false|true|null|undefined|none|n\/a|company( name| logo)?|your company|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|greenhouse|lever|workday|ashby|smartrecruiters|workable|icims|taleo|successfactors|oracle|avature|eightfold|phenom|jobvite|recruitee|personio|teamtailor|bamboohr|pinpoint|breezy|allhires|candidats|ambertrack|vacancy filler|apply4law|oleeo|cezanne|eploy|tribepad|hireful|jobtrain|networx|webitrent|hibob|zoho recruit|50skills|kernel( ats)?|pageup( people)?|pageuppeople|general data protection regulation( \(gdpr\))?|gdpr|cloudflare|privacy( policy| notice)?|cookies?( policy)?)\s*$/i.test(
-        String(s || ''),
+  // Whose form it is on, not whose application it is ("JazzHr" is the logo over METECS's form), in their hosts' spellings
+  // too ("Dayforce HCM" is the tab of jobs.dayforcehcm.com). They hire as well: `sure` says that it is the employer.
+  // prettier-ignore
+  const VENDOR =
+    /^\s*(greenhouse|lever|(my)?workday( ?jobs| ?site)?|ashby(hq)?|smart ?recruiters|workable|icims|taleo|success ?factors|sapsf|oracle( ?cloud)?|avature|eightfold|phenom( ?people)?|jobvite|recruitee|personio|teamtailor|bamboo ?hr|ceridian|dayforce( ?jobs| ?hcm)?|factorial( ?hr)?|fillout|typeform|jotform|tally( ?forms)?|airtable|hubspot|google forms|(microsoft|office) forms|cloud microsoft|survey ?monkey|pinpoint( ?hq)?|breezy( ?hr)?|jazz ?hr|apply ?to ?job|allhires|candidats|ambertrack|vacancy ?filler|apply4law|oleeo|tal ?net|cezanne( ?hr)?|e-?ploy|tribepad|paylocity|paycom|paycor|adp|ukg|ultipro|rippling|hireful|jobtrain|networx|webitrent|hibob|zoho( ?recruit)?|50skills|yello|recsolu|kernel( ?ats)?|page ?up( ?people)?|live ?vacancies|gti ?solutions|target ?connect|test ?gorilla|hire ?vue|handshake|join ?handshake|linkedin|indeed|trackr|cloudflare|chargebee|stripe|recaptcha|youtube|vimeo)(,? (inc|ltd|limited|llc|gmbh)\.?)?\s*$/i;
+  // Atlassian's jobs on careers-americas.icims.com are "Americas (External)"'s.
+  const A_REGION = /^\s*(the )?((north|latin|south) america|americas|emea|apac|amer|latam|europe|asia( pacific)?)\s*$/i;
+  // (With the sites that take applications in others' names, whatever their address says: Eurazeo's on tally.so, Teneo's
+  // on brightnetwork.ambertrack.co.uk, Augusta & Co's on grb.uk.com, a start-up's on Y Combinator's "Work at a Startup".)
+  const NO_COMPANY =
+    /^\s*(false|true|null|undefined|unknown|none|n\/a|(the )?company( name| logo)?|(the |your )?(company|employer)|confidential|(company )?name withheld|logo|brand|site name|home|careers?|jobs?|log ?in|sign ?in|apply|powered ?by( .*)?|yello enterprise|tally( forms)?|(be ?)?applied|bright ?network|gradcracker|grb|graduate( recruitment)? bureau( \(grb\))?|general data protection regulation( \(gdpr\))?|gdpr|privacy( policy| notice)?|cookies?( policy)?|google forms|(microsoft|office) forms|y combinator|(the )?trackr)\s*$/i;
+  // Words a page's title puts round a firm's name, never one by themselves: "Internal Recruiting" (Insight Partners'
+  // Ashby board), "Summer 2028 Application" (CCK Strategies' tab), "Join Our Team".
+  // prettier-ignore
+  const PLAIN_WORD =
+    /^(with|join|apply|now|here|internal|external|candidate|survey|questionnaire|careers?|jobs?|boards?|internships?|interns?|placements?|summer|winter|spring|autumn|fall|off|cycle|grad(uate)?s?|programmes?|programs?|schemes?|weeks?|days?|years?|students?|campus|early|talent|community|network|pool|opportunit(y|ies)|vacanc(y|ies)|positions?|openings?|roles?|applications?|forms?|online|portals?|login|sign|accounts?|information|details|page|site|website|step|teams?|offers?|recruit(ing|ment|er|ers)?|hiring|department|division|candidature|candidatura|bewerbung|karriere|solicitud|available|current|search|welcome|advertised|\d+)$/;
+  // Plain beside one of those, but a firm's own on their own: "Global Careers", "Insight Week"; Global, Home Group, the
+  // Open University.
+  const HALF_PLAIN =
+    /^(the|and|of|at|for|in|to|a|an|my|your|our|us|not|associates?|experienced|professionals?|global|group|home|insight|open|people|offices?|company|university|college|school|limited|ltd|plc)$/;
+  // A job or a page taken for a firm: "Private Equity Analyst Application" (not "Science Applications International").
+  const A_ROLE =
+    /\b(application|analyst|intern|internships?|engineer(?!['’]s)|developer|roles|vacanc(y|ies)|start date|advertised|talent (community|pool|network))\b|\s(placement|scheme)$/i;
+  // (And where the job's data gives it: "Developer Express" and "The Intern Group" are firms.)
+  const A_POSTING =
+    /\b(application|internships?|roles|vacanc(y|ies)|start date|advertised|talent (community|pool|network))\b|\s(placement|scheme)$/i;
+  // A field of work, a department or a heading's words: "Quantitative Research", "Global Markets", "Corporate Finance".
+  // prettier-ignore
+  const A_FIELD =
+    /^((quantitative|investment|global|corporate|commercial|private|public|personal|asset|wealth|software|data|risk|audit|assurance|tax|legal|finance|financial|banking|bank|markets?|research|trading|sales|engineering|technology|operations|marketing|consulting|consultancy|equity|equities|management|services|strategy|science|product|design|compliance|insurance|accounting|human|resources|law|and|equality|diversity|monitoring|work|experience|education|details)( |$))+$/;
+  // A file's or a tenant's own number: "20200213143415_he7amntgwtkaj9s4" (METECS on JazzHR), "3fa26c54-8f5e-48b4".
+  const IS_CODE = (w) =>
+    /^\d{6,}$/.test(w) ||
+    (w.length >= 8 && (w.match(/\d/g) || []).length >= 3 && /\d[a-z]+\d|\d{5,}|^[\da-f]+$/i.test(w));
+
+  // A small word a firm's name may have in it: "Bank of America", "Banque de France", "Johannes und Partner".
+  const JOINING_WORD =
+    /^(of|and|the|for|at|in|on|by|to|with|d[eiu]|del|della|des|la|le|les|et|en|und|von|van|der|den|zu|y|e|og|och)$/;
+
+  // Of those words, the ones no firm is called by: the bank Current, Step, Page Group and Insight Global are.
+  const NOT_HIRING =
+    /^(now|here|spring|fall|campus|weeks?|days?|years?|network|community|page|step|teams?|offers?|online|current|search|welcome|talent|\d+)$/;
+
+  /**
+   * Without Workday's legal-entity code: "3003 Accenture (UK) Limited Company", "11105 Expedia, Inc.". (Not a number that
+   * is the name: "1789 Capital Management", "365 Retail Markets".)
+   */
+  const firmName = (s) =>
+    String(s || '').replace(
+      /^\s*(?!(19|20)\d\d\b)\d{3,6}\s+(?!(capital|asset|investments?|partners|ventures|retail|reit|group|media|studios?)\b)(?=\p{L})/iu,
+      '',
+    );
+
+  /** Only such words, and so no firm (`sure`, of the job's own data: one of them must be about hiring). */
+  const plainWords = (s, sure = false) => {
+    // (By the words as written: "PageGroup" and "ApplyBoard" are names.)
+    const all =
+      String(s)
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu) || [];
+    return (
+      all.some((w) => PLAIN_WORD.test(w) && !(sure && NOT_HIRING.test(w))) &&
+      all.every((w) => PLAIN_WORD.test(w) || HALF_PLAIN.test(w))
+    );
+  };
+
+  /**
+   * A firm's name without what a page put round it, or '' for what is no firm's; nor a place ("London"), an applicant
+   * system ("Greenhouse") or words that may be the page's own ("we are social", "Developer Express"), unless `sure`: the
+   * job's data or its address says that is who is hiring.
+   */
+  function cleanCompany(s, sure = false) {
+    const none = (t) => NO_COMPANY.test(t) || A_REGION.test(t) || (!sure && VENDOR.test(t));
+    if (none(String(s || ''))) return '';
+    // "Insight Partners - Internal Recruiting", "Search Jobs and Careers at Cargill", "Graduate Group at Brevan Howard":
+    // the name, without the rest.
+    const said = firmName(field(s, 300))
+      .replace(
+        /^.*\b((careers?|jobs?|work(ing)?|life|vacancies|opportunities|roles)\s+(at|with|for)|(group|team|recruit(ing|ment)|talent|graduates?|students?)\s+at)\s+/i,
+        '',
       )
-    )
-      return '';
+      // "Lazard Student Careers", "Farrans Team Careers", "BDO USA Campus Careers" (Oracle's tabs), "WSP in the UK".
+      .replace(/\s+(students?|graduates?|campus|team|(future|emerging) talent)(?=\s+careers?$)/i, '')
+      .replace(/\s+in the (UK|US|USA)$/, '');
+    const [first, ...rest] = said.split(/\s+[|–—:-]+\s+/);
+    const kept = rest.length && rest.every((p) => plainWords(p) || NO_COMPANY.test(p) || VENDOR.test(p)) ? first : said;
+    if (plainWords(kept, sure)) return '';
     const out = clean(
-      firmName(field(s, 300))
+      kept
         .replace(
-          /\b(candidate experience page|candidate experience|careers? (site|page|portal)|careers?|jobs?|job board|recruiting|recruitment|talent community)\b/gi,
+          /\b(candidate experience( (page|site))?|((external|internal) )?careers?( (site|page|portal))?|jobs?|job board|recruiting|recruitment|talent community)\b/gi,
           ' ',
+        )
+        // "CCK Internship Opportunities" (CCK Strategies' board on Paylocity), "Acme Early Careers", "Lazard Student" (its
+        // students' site on Oracle). (Not the "Programme" of the World Food Programme, nor Unite Students.)
+        .replace(
+          /(\s+(early|emerging|graduate|internships?|intern|student|campus|trainee|apprentice(ship)?|placement))*\s+(opportunit(y|ies)|vacanc(y|ies)|openings|internships?)\s*$|(\s+(early|emerging|graduate|internships?|intern|student|trainee|apprentice(ship)?|placement))+\s+(programmes?|programs?)\s*$|\s+((early|emerging|future) talent|early|student|campus)\s*$/i,
+          '',
+        )
+        .replace(
+          sure
+            ? /\s+(yello enterprise|\((external|internal)\))\s*$/i
+            : /\s+(yello enterprise|hr|\((external|internal)\))\s*$/i,
+          '',
         )
         .replace(/\s+[|–—-]\s*$/, '')
         .replace(/^\s*[|–—-]\s+/, '')
         .replace(/\s*\blogo\b\s*/gi, ' ')
         // An image's file name used as its alt text: "Marsh_48px", "acme-logo.svg".
         .replace(/[_-]?\d+px\b|\.(png|svg|jpe?g|gif|webp)\b/gi, '')
+        // A company's code in the employer's own books: "JAA-Jones Lang LaSalle Limited" (JLL's postings on Workday),
+        // "Amazon EU SARL (UK Branch) - D67".
+        .replace(/^[A-Z]{2,4}-(?=[A-Z][a-z]\S*( \S+)+ (Limited|Ltd|LLC|LLP|Inc|PLC|GmbH)\.?$)/, '')
+        .replace(/(\s*\(\w+ branch\))?\s+-\s+[A-Z]\d{1,3}\s*$/i, '')
         // A requisition number the tab's title puts last: "Hang Seng Bank (HK) (55392)".
         .replace(/\s*\(\s*[A-Z]{0,4}[-_]?\d{3,}[\w-]*\s*\)\s*$/i, '')
         .replace(/_/g, ' '),
@@ -1955,11 +2299,21 @@
     )
       .replace(/[\s|–—:,-]+$/, '')
       // "Amazon." (not "Expedia, Inc." or "Acme Co.").
-      .replace(/(?<!\b(inc|ltd|co|corp|plc|llc|llp|sa|ag|bv|nv|lp))\.$/i, '');
+      .replace(/(?<!\b(inc|ltd|co|corp|plc|llc|llp|sa|ag|bv|nv|lp|l\.p|l\.l\.c|l\.l\.p|s\.a|b\.v|n\.v))\.$/i, '');
+    if (!out || none(out) || plainWords(out, sure) || (sure ? A_POSTING : A_ROLE).test(out)) return '';
+    if (out.split(/[\s-]+/).some(IS_CODE) || (!sure && A_FIELD.test(norm(out)))) return '';
+    // "Control Risks Summer 2027 Consulting", of a tab with the programme in it.
+    if (/\s(19|20)\d\d\b/.test(out)) return '';
+    // A phrase of the page's, not a name: "offers, offices and team" (Fide Partners' tab on Factorial), "Investing in
+    // private assets across Europe" (Access Capital Partners').
+    const small = out.split(/\s+/).filter((w) => /^\p{Ll}{2,}/u.test(w) && !JOINING_WORD.test(w));
+    const phrase = small.length > 1 || (/\s/.test(out) && !/[\p{Lu}\p{Lo}\d]/u.test(out));
+    if (phrase && (!sure || /,/.test(out) || words(out) > 4)) return '';
     // A piece of the tab's title that is no firm: "JANUARY 2027", "2027 Start", "6-months", "Summer 2027", nor a place
     // ("Willkie | United Kingdom").
     const place = U.tokens(out);
-    if (place.length && (place.every((t) => LOCATION_FILLER.has(t)) || CITIES.includes(place.join(' ')))) return '';
+    if (!sure && place.length && (place.every((t) => LOCATION_FILLER.has(t)) || CITIES.includes(place.join(' '))))
+      return '';
     return NOT_A_FIRM.test(out) ? '' : out;
   }
 
@@ -1969,13 +2323,23 @@
     return companyInText(slug, texts) || slugTitle(slug);
   }
 
-  // A tenant ID's environment suffix: SuccessFactors' "MoodysProd" and "exxonmobilP" are Moody's and ExxonMobil.
-  const bareTenant = (slug) => String(slug).replace(/([a-z]{2})(?:Prod|PROD|Production|P)$/, '$1');
+  // A tenant's environment, not its name: SuccessFactors' "MoodysProd" and "exxonmobilP" are Moody's and ExxonMobil,
+  // Lever's "hypersonica-prod" is Hypersonica (and Workable's "control-risks-6" Control Risks).
+  const bareTenant = (slug) =>
+    String(slug)
+      .replace(/([a-z]{2})(?:Prod|PROD|Production|P)$/, '$1')
+      .replace(
+        /(\w{2})[-_.](prod(uction)?|pre-?prod|uat|staging|stage|sandbox|sbx|test|testing|dev|demo|live)\d*$/i,
+        '$1',
+      )
+      .replace(/(\w{3})[-_]\d$/, '$1');
 
   /** The page's own spelling of a company slug ("sargentlundy" → "Sargent & Lundy"), or ''. */
   function companyInText(slug, texts) {
     const bare = bareTenant(slug);
-    const target = compact(bare.replace(/(careers?|jobs?|hr|recruiting|inc|llc|ltd)$/i, '')) || compact(bare);
+    const target =
+      compact(bare.replace(/(careers?|jobs?|hr|recruiting|campus|internships?|inc|llc|ltd)$/i, '')) || compact(bare);
+    let small = '';
     for (const text of texts || []) {
       const ws = String(text || '')
         .split(/\s+/)
@@ -1985,18 +2349,22 @@
         let acc = '';
         for (let n = 0; n < 4 && i + n < ws.length; n++) {
           acc += compact(ws[i + n]);
-          if (acc === target && acc.length >= 2)
-            return clean(
+          if (acc === target && acc.length >= 2) {
+            const said = clean(
               ws
                 .slice(i, i + n + 1)
                 .join(' ')
                 .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}.&)]+$/gu, ''),
             );
+            // (Written small, it may only be a word of the page's own: a firm whose name is small is so throughout.)
+            if (/[\p{Lu}\p{Lo}\d]/u.test(said)) return said;
+            small = small || said;
+          }
           if (acc.length >= target.length) break;
         }
       }
     }
-    return '';
+    return small;
   }
 
   function slugTitle(slug) {
@@ -2006,24 +2374,202 @@
     return s.length <= 4 && !/\s/.test(s) ? s.toUpperCase() : s.replace(/(^|\s)\p{Ll}/gu, (c) => c.toUpperCase());
   }
 
+  // Systems whose tenants are codes as often as names: "hdpc.fa.us2.oraclecloud.com" is Goldman Sachs, "ghr.wd1" Bank of
+  // America, "stonefleming" on Dayforce Corient, "hsbcholdin" on SuccessFactors HSBC.
+  const CODED = /^(oracle|workday|dayforce|successfactors|taleo|cornerstone|ukg)$/;
+  /** The employer as a board's address names it, or '' where that is a code of the system's own. */
+  const slugFirm = (a) => {
+    // (Where a Workday board's own name says the same, it is no code: vanguard/vanguard_external, "Vanguard";
+    // clearwateranalytics/Clearwater_Analytics_Careers, "Clearwater Analytics".)
+    const site = cleanCompany(`${slugTitle(String(a.site || '').replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 '))} Careers`);
+    if (site && site.length > 4 && compact(site) === compact(a.company || '')) return site;
+    const name = a.company && !CODED.test(a.name || '') ? slugTitle(a.company) : '';
+    // ("mw-tech-grad" is Marshall Wace, and nobody writes "Langanengineeringandenvironmentalservicesllc".)
+    const unread =
+      (norm(name)
+        .split(' ')
+        .some((w) => PLAIN_WORD.test(w)) &&
+        /[-_ ]/.test(name)) ||
+      /^\S{19,}$/.test(name);
+    return unread ? '' : cleanCompany(name, true);
+  };
+
+  const HOST_WORD =
+    /^(www\d*|jobs?|careers?|apply|application|applications?|recruit(ing|ment)?|hr|hire|hiring|talent|work|join|my|app|apps|web|portal|early|earlycareers|students?|graduates?|campus|secure|online|login|sso|candidates?|external|global|group|uk|us|eu|en|emea|co|com|org|net|io|cloud|fa|ocs|wd\d+)$/;
+  // Sites that hold anybody's form or job, so their address names no employer: Google's and Microsoft's forms
+  // ("docs.google.com" is not Google's job), HubSpot's share.hsforms.com, a job board's copy of the posting.
+  // prettier-ignore
+  const ANYBODYS =
+    /(^|\.)((docs|sites|accounts)\.google\.com|login\.microsoftonline\.com|forms\.gle|withgoogle\.com|forms\.office\.com|forms\.cloud\.microsoft|hsforms\.(com|net)|(airtable|typeform|jotform|surveymonkey|smartsheet|monday|fillout|formstack|wufoo|qualtrics|cognitoforms|adp|netsuite|wellfound|otta|join|dover|gem|welcometothejungle|totaljobs|milkround|jobteaser|ratemyplacement|higherin|ycombinator|workatastartup|the-trackr)\.(com|co\.uk|eu)|tally\.so|paperform\.co|notion\.(site|so)|(reed|targetjobs|charityjob)\.co\.uk|prospects\.ac\.uk|(glassdoor|efinancialcareers)\.[a-z.]+)$/;
+  /**
+   * What an address calls the employer: its tenant on a board, each name in its host ("smbc.recsolu.com" → smbc). `own`:
+   * without a site's name for one of its parts, a word its page may use as well ("studio.acme.com": "join our Studio").
+   */
+  function addressNames(url, a, own = false) {
+    const u = parseUrl(url);
+    const host = u && !ANYBODYS.test(u.hostname) ? u.hostname.toLowerCase() : '';
+    // (An applicant system's own site is an employer's too, "stripe.com/jobs", but not its boards.)
+    const maker = (l) => VENDOR.test(l.replace(/[-_]/g, ' '));
+    const all = host.split('.').slice(0, -1);
+    const itself = /^((www|careers?|jobs?)\.)?[\w-]+\.\w+$/.test(host) && !a.name;
+    const labels = all
+      .filter((l) => itself || !maker(l))
+      .filter((l) => !own || all.some(maker) || l === companyFromHost(host))
+      .map((l) =>
+        l.replace(/^(careers?|jobs?|join|apply)[-_]?(?=\w{3})|(?<=\w{3})[-_]?(careers?|jobs?|recruiting|hr)$/g, ''),
+      );
+    // (A board's own name for its employer may be a plain word: global.wd3.myworkdayjobs.com is Global's.)
+    const tenant = a.company ? bareTenant(a.company).toLowerCase() : '';
+    return uniq([tenant, ...labels.filter((l) => !HOST_WORD.test(l))]).filter(
+      (l) => l.length >= 2 && !NO_COMPANY.test(l.replace(/[-_]/g, ' ')) && !IS_CODE(l),
+    );
+  }
+  /** A page's words 400 at a time, as companyInText() reads them. */
+  function paragraphs(text) {
+    const ws = String(text || '').split(/\s+/);
+    const out = [];
+    for (let i = 0; i < ws.length && i < 6000; i += 396) out.push(ws.slice(i, i + 400).join(' '));
+    return out;
+  }
+  /** Does the address bear a name out ("Fide Partners" on fidepartners.factorial.com)? */
+  const borneOut = (name, names) => {
+    // ("waterfallam" is Waterfall Asset Management's.)
+    const [first = '', second] = norm(name).split(' ');
+    return names.some(
+      (n) =>
+        companyMatch(name, n.replace(/[-_]+/g, ' ')) === true ||
+        compact(name) === compact(n) ||
+        (first.length >= 6 && second && compact(n).startsWith(first)),
+    );
+  };
+
+  /** A name read on a page, as `sure` where its address bears it out (cleanCompany): "Zurich", "Stripe", "Step". */
+  const readName = (c, names) => {
+    const name = cleanCompany(c, true);
+    // ("Underwriting at Allianz", on careers.allianz.com.)
+    const at = cleanCompany((String(c || '').match(/\sat\s+(\S.*)$/) || [])[1], true);
+    if (at && borneOut(at, names)) return at;
+    return name && borneOut(name, names) ? name : cleanCompany(c);
+  };
+
+  /** Do a page's words give a name to a firm: "join Acme", "At Bank of America, we…", "Balyasny … Homepage"? */
+  function saidOfFirm(name, text) {
+    const esc = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(
+      `\\b([Ii]n|[Tt]o|[Aa]t|[Ww]ith|[Jj]oin|[Jj]oining|[Ff]rom|[Ff]or|[Aa]bout|[Bb]y|[Ww]hy)\\s+(the\\s+)?${esc}(?![\\p{L}\\p{N}])|(^|[^\\p{L}\\p{N}])${esc}\\s+[Hh]ome ?[Pp]age`,
+      'u',
+    ).test(String(text || ''));
+  }
+
+  const LEGAL_END = /\b(limited|ltd|plc|llp|llc|inc|corp|corporation|gmbh)\b\.?$/i;
+  const bareFirm = (name) =>
+    companyTokens(name)
+      .filter((t) => t !== 'services')
+      .join('');
+
+  /**
+   * The employer among the names a page gives: { name, guessed } (`guessed`: only the address has it, in its own
+   * spelling). `sure`: from the job's own data or its board's; `shown`: from the tab's title, the site's name, a logo;
+   * `legal`: who the page's © names; `names`: what the address calls it, `own` those that are no other word of the page's; `texts`: where they may be
+   * spelled; `text`: what the page says, for whether a name is a firm's;
+   * `placed`: those of `shown` that stand beside the job's own title, or are what the site calls itself.
+   */
+  function employerOn({
+    sure = [],
+    shown = [],
+    legal = '',
+    names,
+    own: terms,
+    texts = [],
+    text = '',
+    tenant,
+    placed = [],
+  }) {
+    const can = (list) => list.map((c) => readName(c, names)).filter(Boolean);
+    const data = sure.map((c) => cleanCompany(c, true)).filter(Boolean);
+    const page = can([...shown, legal]);
+    // (The job's own data first: Oliver Wyman's jobs are on careers.marshmclennan.com.)
+    const own = data.find((c) => borneOut(c, names)) || data[0];
+    // (Written small, an address in the page's text is only that: "waterfallam.com".)
+    const spelledIn = (list, n) =>
+      cleanCompany((companyInText(n, list).match(/^.*[\p{Lu}\p{Lo}\d].*$/u) || [''])[0], true);
+    const spelled = terms.map((n) => spelledIn(texts, n)).find(Boolean) || '';
+    // ("RPC", as its tab has it, not its logo's "rpc-logo".)
+    const cased = (n) => (/\p{Lu}/u.test(n) ? n : spelledIn(texts, compact(n)) || n);
+    // (Greenhouse's board of GSA Capital, "gsacapital", calls it "GSA", and Battery Ventures' "Battery": the whole name,
+    // where the page has it.)
+    const whole = (n) =>
+      norm(spelled).startsWith(`${norm(n)} `) && cleanCompany(spelled.slice(n.length)) ? spelled : cased(n);
+    if (own) return { name: whole(own), guessed: false };
+    const borne = page.find((c) => borneOut(c, names));
+    // ("HSBC", where the tab says "HSBC Global Services Limited"; but "Fabrikam Capital", not the address's "fabrikam".
+    // "Koch", not the "Koch IP Holdings, LLC" only its © names.)
+    const legalOnly = LEGAL_END.test(borne || '') && bareFirm(borne) === bareFirm(spelled);
+    const holder = !can(shown).includes(borne) && norm(borne || '').startsWith(`${norm(spelled)} `);
+    if (borne) return { name: spelled && (legalOnly || holder) ? spelled : whole(borne), guessed: false };
+    // (Two of the page's own names before the site's: "Markel" on clientsites.sanctuarygraduates.co.uk, a recruiter's.)
+    const agreed = page.find((c, i) => page.some((d, j) => j !== i && companyMatch(c, d) === true));
+    const said = agreed || spelled || page.find((c) => saidOfFirm(c, text));
+    // (An address's name of some length is looked for further down: "Brevan Howard" is only in its page's small print.)
+    const deep = said || terms.map((n) => (n.length >= 6 ? spelledIn(paragraphs(text), n) : '')).find(Boolean);
+    if (deep) return { name: cased(deep), guessed: false };
+    const slug = slugFirm(tenant || {});
+    // (Nothing else bears it out, but it stands beside the job's own heading: "Vacancy details - Royal Bank of Canada".)
+    const name = slug || can(placed)[0] || '';
+    return { name, guessed: !!name };
+  }
+
+  /** Whose job it is, of what each reading named: a name somebody wrote before one worked out from an address. */
+  const employerOf = (posting, context, hint) => {
+    const read = [posting, context].filter((x) => x && x.company);
+    const said = read.find((x) => !x.companyGuessed) || (hint && hint.company ? hint : null) || read[0];
+    return said ? said.company : '';
+  };
+
   /** Title and company from document.title patterns, cross-checked with the page's headings. */
-  function titleParts(docTitle, headings) {
+  function titleParts(docTitle, headings, names = []) {
     const t = field(String(docTitle || '').replace(/<!--[\s\S]*?-->/g, ''), 300)
+      // (Yello's own name, which it writes after the job's: "SMBC | 2028 Summer Intern Program … Yello Enterprise".)
+      .replace(/\s+Yello Enterprise\s*$/i, '')
       .replace(
-        /^(job application for|application for|apply for|apply to|applying for|apply|application|career opportunities|job opportunity|job details|job|vacancy|stellenangebot|stellenanzeige|offre d['’]emploi|offre)\s*[:\-–—]?\s+/i,
+        /^(new application|job application for|application for|apply for|apply to|applying for|apply|application|career opportunities|job opportunity|job details|job|vacancy|stellenangebot|stellenanzeige|offre d['’]emploi|offre)\s*[:\-–—|]?\s+/i,
         '',
       )
       // (Bending Spoons' tab: "| Graduate product manager".)
       .replace(/^[\s|–—·•:-]+|[\s|–—·•:-]+$/g, '')
       .trim();
+    // Greenhouse's "Job Application for {job} at {firm}": the job as its heading has it, whatever is in either ("2027
+    // Graham Capital Summer Internship – CT / NYC at Graham Capital Management, L.P.").
+    const job = headings.find((h) => words(h) > 1 && t.toLowerCase().startsWith(`${h.toLowerCase()} at `));
+    const read = (c) => readName(c, names);
+    if (job && read(t.slice(job.length + 4)))
+      return { title: job, company: read(t.slice(job.length + 4)), placed: true };
     let m = t.match(/^(.+?)\s+(?:at|@)\s+(.+)$/i);
-    if (m && !/[|–—]/.test(m[2]) && !/\s[|–—]\s/.test(m[1])) return { title: m[1].trim(), company: cleanCompany(m[2]) };
+    if (m && !/[|–—]/.test(m[2]) && !/\s[|–—]\s/.test(m[1]))
+      return { title: m[1].trim(), company: read(m[2]), placed: true };
     const pieces = t
       .split(/\s+[|–—·•]\s+|\s+-\s+|\s*::\s*/)
       .map((p) => p.trim())
       .filter((p) => p && !SITE_PIECE.test(p));
     if (!pieces.length) return { title: '', company: '' };
-    const companyOf = (p) => cleanCompany(p.replace(/^(careers?|jobs?|work|life)\s+(at|with)\b\s*/i, ''));
+    // "… - Vertiv Careers", "… - Bank of England Future Talent - Careers": the tab ends in whose careers site it is
+    // (all that Oracle's form says of the employer).
+    const last = /\bcareers?$/i.test(t) ? pieces[pieces.length - 1] : '';
+    // Which of the pieces is the employer: the one the address bears out, else one that says it is their careers site,
+    // else the last that can be a firm's name.
+    const firmPiece = (list) => {
+      const firms = list
+        .map((piece) => ({
+          piece,
+          company: read(piece === last ? piece.replace(/(\s+careers?)?$/i, ' Careers') : piece),
+        }))
+        .filter((x) => x.company);
+      return (
+        firms.find((x) => borneOut(x.company, names)) ||
+        firms.find((x) => /careers?|jobs/i.test(x.piece)) ||
+        firms.pop() || { piece: '', company: '' }
+      );
+    };
     // A heading the tab title holds whole, its dashes too ("Crédit Agricole CIB - 2027 Summer Internship - Distribution
     // & Asset Rotation" over the h1 "2027 Summer Internship - Distribution & Asset Rotation"): the title, and the rest
     // of the tab title names the company.
@@ -2036,12 +2582,22 @@
     );
     if (whole) {
       const rest = pieces.filter((p) => !norm(whole).includes(norm(p)));
-      return { title: whole, company: companyOf(rest.find((p) => /careers?|jobs/i.test(p)) || rest.pop() || '') };
+      return { title: whole, company: firmPiece(rest).company, placed: true };
     }
     const hs = headings.map(norm).filter(Boolean);
     let ti = pieces.findIndex((p) => hs.includes(norm(p)));
     if (ti < 0)
       ti = pieces.findIndex((p) => hs.some((h) => h.length > 6 && (norm(p).includes(h) || h.includes(norm(p)))));
+    // "Summer Analyst (Undergraduate) - Waterfall Asset Management - Career Page", over JazzHR's heading of the firm.
+    if (ti > 0 && JOBBY_TITLE.test(pieces[0]) && !JOBBY_TITLE.test(pieces[ti])) ti = 0;
+    // "Access Capital Partners - Investing in private assets across Europe", over neither: the firm's own name is not
+    // the job, nor is what it says of itself. (Paylocity's: "CCK Internship Opportunities - Tax Intern - Summer 2028
+    // Application".)
+    if (ti < 0 && borneOut(cleanCompany(pieces[0], true), names)) {
+      const at = pieces.findIndex((p, i) => i && JOBBY_TITLE.test(p));
+      const title = at > 0 ? pieces.slice(at).join(' - ') : '';
+      return { title: title.replace(/\s+Application$/, ''), company: cleanCompany(pieces[0], true), placed: true };
+    }
     const titleIdx = ti >= 0 ? ti : 0;
     // The page's heading says more than the tab's piece of it ("Stage Analyste M&A – Paris (H/F)"): use it.
     const fuller =
@@ -2054,15 +2610,29 @@
           )
         : null;
     const others = pieces.filter((_, i) => i !== titleIdx);
-    const companyPiece = others.find((p) => /careers?|jobs/i.test(p)) || others[others.length - 1] || '';
-    const company = companyOf(companyPiece);
+    const { piece: companyPiece, company } = firmPiece(others);
     // "2027 | EMEA | London | Sales & Trading | Apprentice Programme | Goldman Sachs": the title has pipes in it.
     if (ti < 0 && pieces.length >= 3 && words(pieces[titleIdx].replace(/\d+/g, '')) < 1)
       return { title: pieces.filter((p) => p !== companyPiece).join(' | '), company };
     m = pieces[titleIdx].match(/^(.+?)\s+(?:at|@)\s+(.+)$/i);
-    if (m) return { title: m[1].trim(), company: company || cleanCompany(m[2]) };
-    return { title: fuller || pieces[titleIdx], company };
+    if (m) return { title: m[1].trim(), company: company || read(m[2]), placed: true };
+    const placed = ti >= 0 || GENERIC_TITLE.test(pieces[titleIdx]) || (!!last && companyPiece === last);
+    return { title: fuller || pieces[titleIdx], company, placed };
   }
+
+  /** What the logo over a page is called. */
+  const logoAltOf = (doc) =>
+    attr(doc, 'header img[alt]', 'alt') ||
+    attr(doc, '[class*="logo"] img[alt]', 'alt') ||
+    attr(doc, 'img[class*="logo"][alt]', 'alt');
+
+  /** Whose page its small print says it is: "© 2026 Brevan Howard. All rights reserved." */
+  const copyrightOf = (doc) => {
+    const m = String((doc.body && doc.body.textContent) || '').match(
+      /(?:©|\(c\)|\bcopyright\b)[\s©]*(?:(?:19|20)\d\d[\s,–-]*)*(?:by\s+)?(\p{Lu}[^.|©\n]{1,60})/iu,
+    );
+    return m && /^\p{Lu}/u.test(m[1]) ? m[1].replace(/\s*(all rights reserved|(19|20)\d\d).*$/i, '') : '';
+  };
 
   function headingTexts(doc) {
     // (Not one hidden in a closed menu: Talentsoft's "Suivez nous" in a display:none social-links box; nor a
@@ -2139,8 +2709,11 @@
       .some((h) => GONE.test(clean(h.textContent, 200)));
   }
 
-  /** The job posting on this page (best structured source first), or null. */
-  function fromDocument(doc, url) {
+  /**
+   * The job posting on this page (best structured source first), or null. `read`: the page without its form
+   * (withoutForm()), for one that may show what the person put in it; a page fetched without their cookies is as it is.
+   */
+  function fromDocument(doc, url, read = doc && asItIs(doc)) {
     if (!doc) return null;
     const pageUrl = url || (doc.location && doc.location.href) || '';
     const a = ats(pageUrl);
@@ -2148,14 +2721,14 @@
     for (const step of [
       fromJsonLd,
       fromMicrodata,
-      (d, u) => (a.name === 'successfactors' ? fromSfClassic(d, u) : null),
-      (d, u) => fromAtsDom(d, u, a.name),
+      (d, u) => (a.name === 'successfactors' ? fromSfClassic(d, u, read) : null),
+      (d, u) => fromAtsDom(d, u, a.name, read),
       fromEmbeddedJson,
       genericPosting,
     ]) {
       let p;
       try {
-        p = step(doc, pageUrl);
+        p = step(doc, pageUrl, read);
       } catch (err) {
         p = null;
       }
@@ -2181,10 +2754,13 @@
     if (posting.source === 'page-text' && a.name === 'icims' && !/[?&]in_iframe=1\b/.test(pageUrl)) return null;
     // Fill what the chosen source left out from the page itself.
     const heads = headingTexts(doc);
-    const parts = titleParts(doc.title || '', heads);
+    const names = addressNames(pageUrl, a);
+    const parts = titleParts(doc.title || '', heads, names);
     // The heading the tab title names first: Talentsoft's first h2 is its sign-in box's "Connexion Espace candidat".
-    const named = heads.find((h) => words(h) >= 2 && norm(doc.title || '').includes(norm(h)));
-    if (!posting.title) posting.title = named || heads[0] || parts.title || metaContent(doc, ['og:title']);
+    // (Not the firm's own, as over every job of Waterfall Asset Management's on JazzHR.)
+    const jobs = heads.filter((h) => !parts.company || norm(h) !== norm(parts.company));
+    const named = jobs.find((h) => words(h) >= 2 && norm(doc.title || '').includes(norm(h)));
+    if (!posting.title) posting.title = named || jobs[0] || parts.title || metaContent(doc, ['og:title']);
     // Page text whose headings are boilerplate ("WWT is an Equal Opportunity Employer"): its first line that reads
     // like a job title ("Technology & Analytics Intern- 2027").
     if (posting.source === 'page-text' && (!posting.title || !JOBBY_TITLE.test(posting.title))) {
@@ -2196,15 +2772,19 @@
       if (line) posting.title = line;
     }
     if (!posting.company && a.name === 'sesame') posting.company = prettyCompany(a.company, [posting.description]);
-    if (!posting.company) {
-      const og = cleanCompany(metaContent(doc, ['og:site_name', 'application-name']));
-      const texts = [doc.title, og, heads.join(' '), posting.description.slice(0, 3000)];
-      posting.company =
-        (a.company && companyInText(a.company, texts)) ||
-        parts.company ||
-        og ||
-        (a.company ? slugTitle(a.company) : '') ||
-        '';
+    else {
+      const og = metaContent(doc, ['og:site_name', 'application-name']);
+      const text = posting.description.slice(0, 3000);
+      const firm = employerOn({
+        sure: [posting.company],
+        shown: [parts.company, og, logoAltOf(doc)],
+        legal: copyrightOf(doc),
+        placed: [parts.placed && parts.company, og],
+        own: addressNames(pageUrl, a, true),
+        ...{ names, tenant: a, text, texts: [doc.title, og, heads.join(' '), text] },
+      });
+      posting.company = firm.name;
+      if (firm.guessed) posting.companyGuessed = true;
     }
     if (!posting.location) {
       for (const rule of DOM_RULES)
@@ -2476,11 +3056,12 @@
     if (!p || !p.description || words(p.description) < 20) return null;
     if (kind && kind === a.name && a.jobId) p.jobIds = [...(p.jobIds || []), a.jobId];
     let guessed = false;
+    p.company = cleanCompany(p.company, true);
     if (!p.company && a.company) {
-      p.company = companyInText(a.company, [p.description.slice(0, 3000)]);
+      p.company = cleanCompany(companyInText(a.company, [p.description.slice(0, 3000)]), true);
       if (!p.company) {
-        p.company = slugTitle(a.company);
-        guessed = true;
+        p.company = slugFirm(a);
+        guessed = !!p.company;
       }
     }
     const made = makePosting({
@@ -2500,6 +3081,7 @@
   const LINK_TEXT =
     /\b(view|see|read|show|open|back to|return to|full|original)\b.{0,25}\b(job|posting|position|role|description|details|vacancy|opportunity|advert|listing)\b|\bjob (description|details|posting|summary|advert)\b|\bposition (description|details)\b|\bview (the )?(full )?(job|description)\b/i;
 
+  /** All a page shows, its form and the person's answers included: to look for a name or a place in, never for the AI. */
   function visibleText(doc) {
     const body = doc.body;
     if (!body) return '';
@@ -2511,6 +3093,34 @@
     }
     if (!t) t = htmlToText(body.innerHTML || '');
     return tidy(t).slice(0, 20000);
+  }
+
+  /**
+   * What a page shows of the job, for the AI when nothing better is found: `read` (withoutForm()) without what is out of
+   * sight and the site's own header, menus and footer ("Signed in as Ada Lovelace"); '' when it is all a form.
+   */
+  function pageWords(doc, read) {
+    const view = doc.defaultView;
+    const clone = read.body.cloneNode(true);
+    if (view && typeof view.getComputedStyle === 'function') {
+      const copies = qa(clone, '*');
+      const at = new Map(qa(read.body, '*').map((el, i) => [el, copies[i]]));
+      const drop = (el) => {
+        for (const child of el.children) {
+          const copy = at.get(read.twin(child));
+          if (!copy) continue;
+          const { display, visibility } = view.getComputedStyle(child);
+          if (display === 'none') copy.remove();
+          else drop(child);
+          if (visibility === 'hidden') for (const n of [...copy.childNodes]) if (n.nodeType === 3) n.remove();
+        }
+      };
+      drop(doc.body);
+    }
+    for (const el of qa(clone, 'header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"]'))
+      if (!q(el, 'h1, main, article') && !el.closest('main, article, [role="main"]')) el.remove();
+    headAccordions(clone);
+    return htmlToText(clone.innerHTML).slice(0, 20000);
   }
 
   function pageLinks(doc, url, context) {
@@ -2558,8 +3168,11 @@
       .map(({ url: href, text }) => ({ url: href, text }));
   }
 
-  /** Everything this page says about the job being applied for (runs in the page; JSON-serialisable). */
-  function applicationContext(doc, url) {
+  /**
+   * Everything this page says about the job being applied for (runs in the page; JSON-serialisable). `fields`: the
+   * elements the fill's reader takes for fields, whose words are the person's (see withoutForm).
+   */
+  function applicationContext(doc, url, fields) {
     const pageUrl = url || (doc && doc.location && doc.location.href) || '';
     const u = parseUrl(pageUrl);
     let a = ats(pageUrl);
@@ -2591,14 +3204,17 @@
     const canon = attr(doc, 'link[rel="canonical"]', 'href') || metaContent(doc, ['og:url']);
     const cu = canon && parseUrl(canon, pageUrl);
     context.canonical = cu && urlKey(cu.href) !== urlKey(pageUrl) ? cu.href : '';
-    context.pageText = visibleText(doc);
+    const shown = visibleText(doc);
 
-    let posting;
-    try {
-      posting = fromDocument(doc, pageUrl);
-    } catch (err) {
-      posting = null;
-    }
+    let posting = null;
+    if (doc.body)
+      try {
+        const read = withoutForm(doc, fields);
+        context.pageText = pageWords(doc, read);
+        posting = fromDocument(doc, pageUrl, read);
+      } catch (err) {
+        posting = null;
+      }
     // Only a real description counts; a generic block of text on an application form doesn't, nor a privacy notice
     // in the page's data (Dayforce's "Job Applicant Privacy Notice").
     if (
@@ -2632,8 +3248,6 @@
       return context;
     }
     const heads = headingTexts(doc);
-    // "Sesame - Overview" and "Sesame - Application personal details" name neither job nor employer.
-    const parts = titleParts(a.name === 'sesame' ? '' : doc.title || '', heads);
     let atsTitle = (sf && sf.title) || '';
     let atsCompany = '';
     let atsLocation = (sf && sf.location) || '';
@@ -2643,21 +3257,23 @@
       atsCompany = atsCompany || firstText(doc, rule.company, 120);
       atsLocation = atsLocation || firstText(doc, rule.location, 150);
     }
-    const og = cleanCompany(metaContent(doc, ['og:site_name', 'application-name']));
-    const logoAlt =
-      a.name === 'sesame'
-        ? ''
-        : cleanCompany(
-            attr(doc, 'header img[alt]', 'alt') ||
-              attr(doc, '[class*="logo"] img[alt]', 'alt') ||
-              attr(doc, 'img[class*="logo"][alt]', 'alt'),
-          );
+    const names = addressNames(pageUrl, a).concat(compact(cleanCompany(atsCompany)) || []);
+    // "Sesame - Overview" and "Sesame - Application personal details" name neither job nor employer.
+    const parts = titleParts(a.name === 'sesame' ? '' : doc.title || '', heads, names);
+    const og = metaContent(doc, ['og:site_name', 'application-name']);
+    const logoAlt = a.name === 'sesame' ? '' : logoAltOf(doc);
     const ogTitle = metaContent(doc, ['og:title', 'twitter:title']);
     // (Nor the site's own name: Atlassian's tab says "Job Details | Atlassian", its h1 the job.)
     const firstLabel = context.host.replace(/^www\./, '').split('.')[0];
     const firmOnly = (t) =>
       !JOBBY_TITLE.test(t) && [firstLabel, siteLabel(pageUrl)].some((n) => n && companyMatch(t, n) === true);
-    const titleOk = (t) => t && !GENERIC_TITLE.test(t) && !siteTitle(t) && words(t) <= 20 && !firmOnly(t);
+    const titleOk = (t) =>
+      t &&
+      !GENERIC_TITLE.test(t) &&
+      !siteTitle(t) &&
+      words(t) <= 20 &&
+      !firmOnly(t) &&
+      (JOBBY_TITLE.test(t) || norm(t) !== norm(parts.company));
     // An identity provider's sign-in page ("IBMid", "Amazon Passport") says nothing about the job, nor does a site's
     // home, search or sign-in page that a sign-in wall lands on ("SEARCH FOR JOBS…", "Our Strategy").
     const landing =
@@ -2676,6 +3292,11 @@
         ? (u.pathname.split('/').map(safeDecode)[3] || '').replace(/^(login|candidate|apply|job)$/i, '')
         : '';
     const slugJob = clean(icimsSlug.replace(/-+/g, ' ')).replace(/(^|\s)\p{Ll}/gu, (c) => c.toUpperCase());
+    // TestGorilla's page of a test: "Bluesmith Information Systems" over "Technical Specialist at Bluesmith Information
+    // Systems".
+    const roleAt = heads
+      .map((h) => h.match(/^(.+?)\s+at\s+(.+)$/i))
+      .find((m) => m && heads.some((h) => norm(h) === norm(m[2])));
     const req = sf && sf.jobId ? new RegExp(`\\s*\\(${sf.jobId}\\)$`) : null;
     context.title =
       (landing
@@ -2689,30 +3310,32 @@
             (/json-ld|microdata/.test(posting.source) || (posting.source !== 'page-text' && a.stage !== 'application'))
               ? posting.title
               : '',
-            ...(idp || unnamed ? [] : [parts.title, heads[0], ogTitle]),
+            ...(idp || unnamed ? [] : [roleAt && roleAt[1], parts.title, heads[0], ogTitle]),
           ]
       )
         .map((t) => (req ? field(t, 200).replace(req, '') : field(t, 200)))
         .find(titleOk) || '';
-    // A company slug reads better in the page's own spelling: "jumptrading" → "Jump Trading".
-    const named = [posting && posting.source !== 'page-text' && posting.company, atsCompany, parts.company, og, logoAlt]
-      .map(cleanCompany)
-      .filter((c) => c && norm(c) !== norm(context.title) && !GENERIC_TITLE.test(c));
-    const texts = [doc.title, og, logoAlt, ogTitle, heads.join(' '), context.pageText.slice(0, 4000)];
-    const spelled = a.company ? companyInText(a.company, texts) : '';
-    const slugKey = a.company ? compact(a.company) : '';
-    context.company =
-      named.find((c) => slugKey && (compact(c).includes(slugKey) || slugKey.includes(compact(c)))) ||
-      spelled ||
-      named[0] ||
-      (a.company ? slugTitle(a.company) : '') ||
-      headingFirm(context.title, context.pageText) ||
-      '';
+    // (A job's title is no firm's name, nor is a step's: "Create an account".)
+    const other = (c) => c && norm(c) !== norm(context.title) && !GENERIC_TITLE.test(c);
+    const firm = employerOn({
+      sure: [
+        posting && posting.source !== 'page-text' && !posting.companyGuessed && posting.company,
+        atsCompany,
+        // (SuccessFactors writes its own tabs: "Career Opportunities: {title} - {company} ({requisition})".)
+        sf && /\(\d+\)\s*$/.test(doc.title || '') && parts.company,
+        roleAt && roleAt[2],
+      ].filter(other),
+      shown: [parts.company, og, logoAlt].filter(other),
+      legal: [copyrightOf(doc)].find(other),
+      placed: [parts.placed && parts.company, og].filter(other),
+      own: addressNames(pageUrl, a, true),
+      ...{ names, tenant: a, text: shown },
+      texts: [doc.title, og, logoAlt, ogTitle, heads.join(' '), shown.slice(0, 4000)],
+    });
+    context.company = (!firm.guessed && firm.name) || headingFirm(context.title, shown) || firm.name;
+    if (context.company && firm.guessed && context.company === firm.name) context.companyGuessed = true;
     context.location = placeWithoutCompany(
-      field(
-        (posting && posting.location) || atsLocation || fieldLocation(doc) || textLocation(context.pageText) || '',
-        200,
-      ),
+      field((posting && posting.location) || atsLocation || fieldLocation(doc) || textLocation(shown) || '', 200),
       context.company,
     );
     plainFields(context);
@@ -2728,7 +3351,7 @@
       a.jobId,
       ...urlJobIds(pageUrl),
       ...(context.canonical ? urlJobIds(context.canonical) : []),
-      ...textJobIds(`${doc.title || ''}\n${context.pageText.slice(0, 6000)}`),
+      ...textJobIds(`${doc.title || ''}\n${shown.slice(0, 6000)}`),
       ...(posting ? posting.jobIds : []),
     ]).slice(0, 12);
     context.links = pageLinks(doc, pageUrl, context);
@@ -2745,6 +3368,9 @@
     const a = ctx.ats && 'stage' in ctx.ats ? ctx.ats : ats(ctx.url || '');
     return (ctx.jobIds || []).length > 0 || a.stage !== 'unknown';
   }
+
+  /** Does the page's own title name a job ("Operations Analyst"), not a step of a form ("Your documents")? */
+  const namesJob = (ctx) => !!ctx && JOBBY_TITLE.test(ctx.title || '');
 
   /** The links on a list of jobs that each go to one job: [{ url, text }], at most 80. */
   function listedJobs(doc, url) {
@@ -2768,6 +3394,68 @@
       if (out.length >= 80) break;
     }
     return out;
+  }
+
+  // An address that is a list's though LIST_PAGE doesn't know it: Natixis's "/our-job-offers", Azets's
+  // "/current-opportunities-uk", Squarepoint's "/open-opportunities", Oleeo's "/jobboard/vacancy/1/adv/".
+  const LIST_NAME =
+    /[/-](jobs|vacancies|opportunities|openings|positions|roles|job-?offers)(-[a-z]+)?\/?$|\/job[-_]?board(\/|$)/i;
+  const OF_JOBS =
+    /(^|[./_-])(jobs?|careers?|vacanc(y|ies)|recruit(ing|ment)?|recrutement|(open|current)[_-]?(positions|openings|roles|jobs))([./_-]|$)/i;
+  // The front page of a site that is only for its jobs, and what one has: AQR's "careers.aqr.com/" ("Search all openings
+  // & job descriptions"), Cargill's "careers.cargill.com/en" ("Search Jobs").
+  const JOBS_HOST = /^(www\.)?([a-z]+-?)?(careers?|jobs?|karriere|vacancies|recruitment)[.-]|\.(jobs|careers)$/i;
+  const FRONT_PATH = /^\/?([a-z]{2}([-_][a-z]{2})?\/?){0,2}(home|index)?(\.\w{3,4})?\/?$/i;
+  const JOB_SEARCH =
+    /^\W*(search|find|browse|explore|view|see|filter)\b.{0,25}\b(jobs?|careers?|openings?|roles?|positions?|opportunit(y|ies)|vacanc(y|ies))\b|^\W*(current|open|all|our|latest) (jobs|openings|roles|positions|opportunities|vacancies)\b/i;
+
+  /**
+   * Is this page a list of jobs to choose from? Three links or more that each go to one job by their addresses, or on
+   * a page whose own address is a list's or a search's; or a list by its address on a job board or a careers site
+   * (Oracle draws its jobs late, a search may find two). Never a page that is one job by its own data (similar jobs
+   * are listed under it).
+   */
+  function listsJobs(doc, url) {
+    const u = parseUrl(url);
+    if (!u || ownPosting(doc, url)) return false;
+    const named = LIST_PAGE.test(u.pathname + u.search) || LIST_NAME.test(u.pathname);
+    const at = ats(url);
+    if (named && at.stage === 'unknown' && (at.name || OF_JOBS.test(u.hostname + u.pathname))) return true;
+    const one =
+      at.stage !== 'unknown' ||
+      at.jobId ||
+      /\d/.test(u.hash) ||
+      /[?&]\w*(job|jid|req|vacancy|posting)\w*=/i.test(u.search);
+    if (!one && JOBS_HOST.test(u.hostname) && FRONT_PATH.test(u.pathname))
+      return qa(doc, 'input, button, a[href], label, h1, h2, h3')
+        .slice(0, 3000)
+        .some((el) =>
+          JOB_SEARCH.test(
+            clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.textContent || '', 80),
+          ),
+        );
+    const listed = listedJobs(doc, url);
+    if (listed.length < 3) return false;
+    return named || listed.filter((l) => looksLikeJobPage(l.url) || ats(l.url).jobId).length >= 3;
+  }
+
+  /** Does a page say in its own data (JSON-LD, microdata) that it is one job? */
+  function ownPosting(doc, url) {
+    const posting = fromDocument(doc, url);
+    return !!posting && /json-ld|microdata/.test(posting.source || '');
+  }
+
+  /**
+   * The page's own way to its application (util.applyWays): { text, url }, or null where it has none. Where several go to
+   * different ones (Leathes Prior's three assessment days, each its own "Apply Here"), or a button opens it, which and
+   * how is yours: { text } alone.
+   */
+  function applyLink(doc, url) {
+    const ways = U.applyWays(doc, url);
+    if (!ways.length) return null;
+    const [{ text, url: to }] = ways;
+    const one = to && ways.every((w) => w.url && urlKey(w.url) === urlKey(to));
+    return one ? { text, url: to } : { text };
   }
 
   /** A list page's context for comparing a job it names: without its own title, and its company only if the site's. */
@@ -2923,7 +3611,13 @@
       const prev = out.get(key);
       if (!prev || prev.weight < weight) out.set(key, { url: u.href, reason, weight, ...(extra || {}) });
     };
-    const pages = uniq([ctx.pasted, ctx.url, ctx.canonical]);
+    // (A form drawn from its board into an empty page of the employer's leads to the job page on that board: HNI's
+    // Jobvite.aspx?p=job/oCSAAfwo/apply, around jobs.jobvite.com/hnicareers/job/oCSAAfwo/apply.)
+    const framed = (ctx.frames || []).filter((url) => {
+      const { stage, jobId } = ats(url);
+      return stage === 'application' && jobId && (!ctxAts.jobId || idsMatch(ctxAts.jobId, jobId));
+    });
+    const pages = uniq([ctx.pasted, ctx.url, ctx.canonical, ...framed]);
     if (ctx.pasted) {
       for (const r of apiRequests(ctx.pasted))
         add(r.url, 'the job board’s data for the address you gave', 1, { request: r, structural: true });
@@ -3216,6 +3910,40 @@
       };
     });
     return out.sort((x, y) => y.weight - x.weight).slice(0, 6);
+  }
+
+  /**
+   * The browser's other open tabs ([{ id, url, title }]) that may show this job's page, best first: one with its number
+   * or its title, or a job page on the same site or by the same employer that doesn't say which job it is. They are read
+   * as they stand (a page that needs scripts or signing in is already there), so only these are, never another job's.
+   */
+  function openTabCandidates(context, tabs) {
+    const ctx = context || {};
+    const out = [];
+    for (const tab of tabs || []) {
+      const u = tab && parseUrl(tab.url);
+      if (!u || !/^https?:$/.test(u.protocol) || urlKey(u.href) === urlKey(ctx.url)) continue;
+      if (searchEngine(u) || isTrackr(u.href) || LIST_PAGE.test(u.pathname + u.search) || LOGIN_PAGE.test(u.pathname))
+        continue;
+      if (ats(u.href).stage === 'application') continue;
+      const sig = visitSignals(ctx, u.href, tab.title);
+      // Another of the employer's jobs: another number on the same board, or a title that names another ("Payroll
+      // Manager" beside a trading internship).
+      const [mine, theirs] = [ctx.ats || ats(ctx.url || ''), ats(u.href)].map((a) => a.jobId);
+      const numbered = sig.sameAts && !!mine && !!theirs && !idsMatch(mine, theirs);
+      const titled = sig.ts != null && sig.ts < 0.3 && namesJob(ctx) && namesJob(tab);
+      if (!sig.idHit && (numbered || titled)) continue;
+      const near = sig.jobPage && (sig.sameSite || sig.companyHit);
+      // Its address says it is a job's page, or the employer's own (acme.com/careers/summer-analyst): never an email
+      // about it ("Operations Analyst - Gmail").
+      const employer = compact(ctx.company);
+      const own = sig.sameSite || (employer.length >= 3 && compact(u.hostname).includes(employer));
+      const says = sig.idHit || (sig.ts != null && sig.ts >= 0.5);
+      if (!near && !(says && (sig.jobPage || own))) continue;
+      const weight = (sig.idHit ? 0.9 : 0.4) + (sig.ts != null && sig.ts >= 0.5 ? 0.3 * sig.ts : 0) + (near ? 0.1 : 0);
+      out.push({ id: tab.id, url: u.href, reason: 'open in another tab', weight });
+    }
+    return out.sort((x, y) => y.weight - x.weight).slice(0, 3);
   }
 
   /* --------------------------------------------------------------- Trackr */
@@ -3644,6 +4372,22 @@
 
   /* ----------------------------------------------------------------- find */
 
+  // Never fetch addresses that might do something when opened.
+  const UNSAFE =
+    /logout|log-out|signout|sign-out|unsubscribe|delete|remove|withdraw|cancel|confirm|verify|activate|reset|token=|password/i;
+
+  /** fetch for reading job pages: GET only (or a JSON API's POST), nothing that looks like an action, no cookies. */
+  function safeFetch(url, init) {
+    const method = ((init && init.method) || 'GET').toUpperCase();
+    const isApi = !!(init && init.headers && /json/i.test(JSON.stringify(init.headers)));
+    if (UNSAFE.test(url) && !isApi) return Promise.reject(new Error('skipped: looks like an action link'));
+    if (method !== 'GET' && !(method === 'POST' && isApi)) return Promise.reject(new Error('skipped: not a page load'));
+    return root.fetch(url, { credentials: 'omit', redirect: 'follow', ...init });
+  }
+
+  // How many more pages are read once the job is found but its description isn't whole.
+  const MORE_LOOKS = 3;
+
   function looksLikeShell(html) {
     const body = String(html || '').replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, ' ');
     const text = htmlToText(body);
@@ -3687,6 +4431,8 @@
    */
   function thin(text) {
     const n = words(text);
+    // One that lists what you'd do and what they look for says it, however shortly.
+    if (n >= 80 && JOB_SECTIONS.slice(0, 2).every((re) => re.test(text))) return false;
     if (n < 90) return true;
     const cues = (
       String(text || '')
@@ -4264,23 +5010,41 @@
     const deferred = (advert && askBoard) || plainPage ? here : null;
     if (advert && !askBoard) {
       const cmp = compare(ctx, here);
-      if (cmp.verdict !== 'different')
-        return {
+      if (cmp.verdict !== 'different') {
+        tried.push({
+          url: ctx.url || '',
+          outcome: `same: the description is on this page (${ctx.posting.title || 'untitled'})`,
+        });
+        const own = {
           posting: ctx.posting,
           verdict: 'same',
           reasons: ['the description is on this page'],
           source: ctx.url,
-          tried: [
-            {
-              url: ctx.url || '',
-              outcome: `same: the description is on this page (${ctx.posting.title || 'untitled'})`,
-            },
-          ],
         };
+        // One that gives only part of the job (two lines above the form, and "see the full description on our site") is
+        // kept, and the rest is looked for; the job's own page on its board has all the board has, unless it says little.
+        const whole = completeness(here.description);
+        if (whole === 'full' || (whole === 'partial' && ctxAts0.stage === 'description')) return { ...own, tried };
+        results.push({
+          c: { url: ctx.url, weight: 1, reason: own.reasons[0] },
+          posting: here,
+          cmp: { score: 1, verdict: 'same', reasons: own.reasons },
+        });
+      }
+    }
+    // Pages of this job read already, where they were open (another tab): compared like the rest.
+    for (const r of opts.read || []) {
+      const cmp = compare(ctx, r.posting);
+      results.push({ c: { url: r.url, weight: r.weight || 0.8, reason: r.reason }, posting: r.posting, cmp });
+      tried.push({
+        url: r.url,
+        outcome: `${r.reason}: ${cmp.verdict} (${cmp.score.toFixed(2)}): ${r.posting.title || 'untitled'}`,
+      });
     }
 
     let list = candidates(ctx, opts.now);
-    const items = [];
+    const items = [...(opts.items || [])];
+    if (items.length && !ctx.pasted) list = list.concat(rankHistory(ctx, items, opts.now));
     if (opts.historySearch && !ctx.pasted) {
       try {
         for (const query of historyQuery(ctx, opts.now)) {
@@ -4312,7 +5076,7 @@
     const tracker = !ctx.pasted ? trackrHint(ctx, items) : null;
     const hintLookup = tracker && trackrRequests(tracker).length ? lookupTrackr(tracker) : null;
     // Nothing to look up: say why, so the studio can tell the user (and never report an empty search).
-    if (!list.length && !hintLookup && !deferred) {
+    if (!list.length && !hintLookup && !deferred && !results.length) {
       const why = ctx.gone
         ? 'the job board says this job is closed or no longer available'
         : 'nothing to look up: this page has no job address, job ID or link to the job';
@@ -4371,7 +5135,14 @@
       return { found: null, log };
     }
 
-    const isDone = () => results.some((r) => r.cmp.verdict === 'same' && r.cmp.score >= 0.9);
+    // Settled by this job's own whole description. One that is this job's but gives only part of it is kept while a few
+    // more places are tried: the board's own text may be a teaser for the employer's page.
+    const sure = () => results.filter((r) => r.cmp.verdict === 'same' && r.cmp.score >= 0.9);
+    let more = MORE_LOOKS;
+    const isDone = () => {
+      const have = sure();
+      return have.some((r) => completeness(r.posting.description) === 'full') || (have.length > 0 && more-- <= 0);
+    };
     const closed = [];
     const controllers = new Set();
 
@@ -4571,7 +5342,27 @@
       else r.verdict = r.cmp.verdict;
     }
     const rank = { same: 3, likely: 2, unsure: 1, different: 0 };
-    results.sort((x, y) => rank[y.verdict] - rank[x.verdict] || y.cmp.score - x.cmp.score || y.c.weight - x.c.weight);
+    const full = (r) => FULLNESS[completeness(r.posting.description)];
+    results.sort(
+      (x, y) =>
+        rank[y.verdict] - rank[x.verdict] ||
+        (x.verdict === 'same' ? full(y) - full(x) : 0) ||
+        Math.round(10 * y.cmp.score) - Math.round(10 * x.cmp.score) ||
+        full(y) - full(x) ||
+        y.cmp.score - x.cmp.score ||
+        y.c.weight - x.c.weight,
+    );
+    // The whole description on a page that names this very job, over a teaser of it that is only surer to be it.
+    if (results[0] && results[0].verdict === 'same' && full(results[0]) < FULLNESS.partial) {
+      const whole = results.findIndex(
+        (r) =>
+          r.verdict === 'likely' &&
+          full(r) === FULLNESS.full &&
+          r.cmp.reasons.includes('title matches') &&
+          !r.cmp.reasons.some((x) => /differs/.test(x)),
+      );
+      if (whole > 0) results.unshift(...results.splice(whole, 1));
+    }
     const best = results[0];
     // The board didn't answer for the job on this page: the page's own text, without its confirmation.
     if (deferred && (!best || rank[best.verdict] < rank.likely) && compare(ctx, deferred).verdict !== 'different') {
@@ -4616,12 +5407,12 @@
         : best.cmp.reasons;
     return withHint({ posting: best.posting, verdict: best.verdict, reasons, source: best.c.url, tried });
 
-    /** The Trackr hint goes with the answer; it also names the company when the posting only guessed it. */
+    /** The Trackr hint goes with the answer; it also names the company when the posting doesn't, or only guessed. */
     function withHint(out) {
       if (!hint) return out;
       if (
         out.posting &&
-        out.posting.companyGuessed &&
+        (out.posting.companyGuessed || !out.posting.company) &&
         hint.company &&
         companyMatch(out.posting.company, hint.company) !== true
       )
@@ -4632,18 +5423,29 @@
 
   const jobpage = {
     ats,
+    cleanCompany,
+    employerOf,
     fromDocument,
     fromHtml,
     htmlToText,
     apiRequests,
     fromApi,
     applicationContext,
+    listsJobs,
+    applyLink,
+    ownPosting,
     candidates,
     historyQuery,
     rankHistory,
+    openTabCandidates,
+    looksLikeJobPage,
+    namesJob,
     compare,
     find,
+    safeFetch,
     thin,
+    completeness,
+    advert,
     related,
     readPage,
     siblingRequest,
@@ -4652,6 +5454,7 @@
     namedLink,
     listNames,
     // Exposed for the unit tests (and the eval's dataset builder: descriptionUrls).
+    closingDay,
     descriptionUrls,
     words,
     jobStructure,

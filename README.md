@@ -46,11 +46,13 @@ Firefox updates JobToFill by itself. In Chrome, unzip a newer release over the s
 | Fill a page, AI answers and all       | **Alt+Shift+F**, or the JobToFill button › _Fill this page_ |
 | Get the letter, CV and form in one go | JobToFill button › _Fill + letter & CV_                     |
 | Go through every step, up to _Submit_ | JobToFill button › _Apply for me_                           |
+| See every question                    | **Alt+Shift+K**, or the button › _Open beside the page_     |
 | Undo a fill                           | _Undo_ in the popup, or in the message on the page          |
 | Write a cover letter                  | JobToFill button › _Write cover letter_                     |
 | Remember answers you typed            | JobToFill button › _Learn from this page_                   |
 | Put one detail into a box             | Right-click the box › _Insert from profile_                 |
 | Compare openings and save a shortlist | JobToFill button › _Find jobs_ › _Load listings_            |
+| Get several applications ready        | Tick them on your shortlist › _Get these ready_             |
 | Look beyond the main job boards       | JobToFill button › _Discover internships_                   |
 | See how far each application got      | JobToFill button › _Applications_                           |
 
@@ -58,10 +60,10 @@ More: [docs/using.md](docs/using.md).
 
 ## AI (optional)
 
-JobToFill works without AI. With your own API key it also answers the questions it doesn’t know and writes cover letters. You pay the provider directly: a letter costs from a tenth of a cent to about 10¢, depending on the model.
+JobToFill works without AI. With your own API key it also answers the questions it doesn’t know and writes cover letters. You pay the provider directly: a letter costs from under 1¢ to about 30¢, depending on the model (about 6¢ with Claude Sonnet).
 
-1. Get a key from [OpenRouter](https://openrouter.ai/settings/keys), [Anthropic (Claude)](https://console.anthropic.com/settings/keys) or [DeepSeek](https://platform.deepseek.com/api_keys).
-2. Paste it into Settings › _Cover letters & AI_ and click **Test connection**.
+1. Get a key from [Anthropic (Claude, the one to start with)](https://platform.claude.com/settings/keys), [OpenRouter](https://openrouter.ai/settings/keys) or [DeepSeek](https://platform.deepseek.com/api_keys).
+2. Paste it into Settings › _Cover letters & AI_, with the provider it’s from, and click **Test connection**.
 
 Under _Your voice_, press **Use warm and direct** for a conversational style that leads with what you did and who it helped. You can also add a sample in your own words.
 
