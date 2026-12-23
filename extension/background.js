@@ -5894,14 +5894,16 @@ async function flowDecide(tabId, flow, page, opts) {
   const host = page.host;
   const stop = (line) => ({ lines: [line], end: true, clicked: flow.clicks.map((c) => c.label) });
   if (page.kind === 'verify') {
+    const told = opts.auto && flow.stage === 'verify';
     flow.stage = 'verify';
     if (await otpReady()) {
       await watchOtp(tabId).catch(() => {});
       return { lines: ['Waiting for the code emailed to you: JobToFill types it in and carries on.'] };
     }
-    return stop(
-      'Enter the code emailed to you (connect your inbox under JobToFill › Email codes to have it typed in).',
-    );
+    // (Yours to type: the flow goes on from there, so the account just made is known to be one once it has let you in.)
+    const line =
+      'Enter the code emailed to you (connect your inbox under JobToFill › Email codes to have it typed in).';
+    return { lines: told ? [] : [line], clicked: flow.clicks.map((c) => c.label) };
   }
   // Its own "Sign In" on a sign-up page was pressed moments ago, and the page hasn't answered yet.
   const last = flow.clicks[flow.clicks.length - 1];

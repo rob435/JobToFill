@@ -392,6 +392,35 @@ test('a password you are half way through typing is yours to send', { skip }, as
   await page.close();
 });
 
+test(
+  'a new account whose emailed code you type yourself is known to be one once it lets you in',
+  { skip },
+  async () => {
+    const { page, id } = await start(`${SF}&account=none`);
+    await page.waitForURL(/successfactors-signup\.html/, { timeout: 30000 });
+    await eventually(async () => (await flowOf(id)).waiting, 20000, 'the terms to be waited for');
+    await page.click('#dataPrivacyId');
+    await page.click('#dpcsAccept');
+    await page.waitForSelector('#passcode', { timeout: 20000 });
+    await eventually(
+      async () => /Enter the code emailed to you/.test(await toast(page)),
+      20000,
+      'the code to be asked for',
+    );
+    assert.deepEqual(
+      (await credentials()).map((c) => !!c.pending),
+      [true],
+    );
+    await sleep(2000);
+    await page.fill('#passcode', '482913');
+    await page.click('#continueBtn');
+    await page.waitForURL(/successfactors-apply\.html/, { timeout: 20000 });
+    await eventually(async () => (await credentials()).every((c) => !c.pending), 20000, 'the account to be a sure one');
+    await over(id);
+    await page.close();
+  },
+);
+
 test('a locked account is left alone, on the page opened anew too, and no other is created', { skip }, async () => {
   const { page, id } = await start(`${WD}?fresh=1&lock=1&existing=Another-Pass-99`);
   await eventually(async () => /says the account is locked/.test(await toast(page)), 30000, 'the lock to be said');
