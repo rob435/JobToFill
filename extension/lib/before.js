@@ -310,15 +310,29 @@
 
     // The jobs an employer's own rule on applying again is about: its students' and graduates'.
     const EARLY =
-      /\b(?:intern(?:ship)?s?|grad(?:uate)?s?|placements?|insights?|spring|summer|winter|off-?cycle|students?|trainees?|apprentice(?:ship)?s?|early (?:careers?|talent)|programmes?|vacation|industrial|year in industry)\b/i;
+      /\b(?:intern(?:ship)?s?|(?:under)?grad(?:uate)?s?|placements?|insight|spring(?! boot)|summer|winter|off-?cycle|students?|trainees?|training contract|apprentice(?:ship)?s?|early (?:careers?|talent)|programmes?|vacation|year in industry)\b/i;
+    // ("Programme Manager", "Java Spring Developer", "Summer Campaign Lead": somebody else's jobs.)
+    const SURELY = /\b(?:intern(?:ship)?s?|(?:under)?grad(?:uate)?s?|placements?|trainees?|apprentice(?:ship)?s?)\b/i;
+    const LATER = /\b(?:managers?|directors?|leads?|heads?|principal|senior|vice president|vp|java)\b/i;
+    const early = (title) => EARLY.test(title) && (SURELY.test(title) || !LATER.test(title));
 
     /** What the advert and the employer say that the log and the profile answer: { limit, spent, wait, turned, fit }. */
     function employerSays(text, apps, page, profile, skip, now) {
       const { advert, tracker, geo } = JTF;
       const country = page.location || '';
       const { company, role } = tracker.employerOf(page);
-      const there = tracker.atFirm(apps, page, { skip }).filter((a) => a.state !== 'withdrawn');
-      const rule = company && EARLY.test(`${role} ${page.title || ''}`) ? advert.waitFor(company, { country }) : null;
+      const student = early(`${role} ${page.title || ''}`);
+      // (A Saturday job at Barclays is no application to its programmes. One an email made may not say what it was for.)
+      const there = tracker
+        .atFirm(apps, page, { skip })
+        .filter((a) => a.state !== 'withdrawn' && (!student || !a.role || early(a.role)));
+      const rule = company && student ? advert.waitFor(company, { country }) : null;
+      // One of this very job is asked about as such, and so is each once: what you said of it is on it (`spent`).
+      const same = ({ app }) => (tracker.earlier([app], page, now) || { sure: 'maybe' }).sure !== 'maybe';
+      const news = (list) => {
+        const others = list.filter((a) => a.state !== 'sent' || !same(a));
+        return others.length && !(others[0].app.passed || []).includes('spent') ? others : [];
+      };
       // (A rule for the UK counts what was sent there, or nobody knows where.)
       const counts = ({ app }) => {
         const at = rule && rule.country ? geo.countriesIn(app.location || '') : [];
@@ -330,14 +344,16 @@
       const line = advert.limitIn(text, { country });
       if (line && line.scope === 'firm' && (line.max || line.wait)) {
         const w = { when: 'sent', months: line.wait || 12, season: !line.wait };
-        const spent = there.filter(ends(w)).filter((a) => !line.atOnce || a.state === 'sent');
-        return { fit, limit: { n: line.max || 1, quote: line.quote }, spent };
+        // (A wait alone is for one they turned down: Monzo's “…have been unsuccessful, please wait 6 months”.)
+        const only = !line.max ? 'rejected' : line.atOnce ? 'sent' : '';
+        const spent = there.filter(ends(w)).filter((a) => !only || a.state === only);
+        return { fit, limit: { n: line.max || 1, quote: line.quote }, spent: news(spent) };
       }
       const own = rule && { quote: rule.words, company, country: rule.country };
       if (rule && rule.when === 'sent')
-        return { fit, limit: { ...own, n: 1 }, spent: there.filter(counts).filter(ends(rule)) };
+        return { fit, limit: { ...own, n: 1 }, spent: news(there.filter(counts).filter(ends(rule))) };
       const [no] = rule ? there.filter((a) => a.state === 'rejected' && counts(a)).filter(ends(rule)) : [];
-      if (!no) return { fit };
+      if (!no || (no.app.passed || []).includes('spent')) return { fit };
       const ended = endedAt(no.app);
       const until = advert.waitEnds(rule, { state: no.state, at: no.at, ended });
       return { fit, wait: { ...own, until }, turned: { app: no.app, at: ended || no.at } };
@@ -449,6 +465,8 @@
 
     /** Written on an application of the log: it was asked about this. */
     const pass = (id, kind) => mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), kind])] }));
+    /** …and that it counts against another one there, said once: not again on that one's form, a tab further on. */
+    const spend = async (id) => ((await store.getHistory()).some((a) => a.id === id) ? pass(id, 'spent') : null);
 
     /**
      * An answer to a tab's question ('before-anyway', …): { ok, go: true when what was pressed is to be begun after all,
@@ -482,6 +500,7 @@
         return { ok: true, go: true };
       }
       if (q.id && /^(sent|pressed|filled)$/.test(q.kind)) await pass(q.id, q.kind);
+      if (q.id && /^(limit|wait)$/.test(q.kind)) await spend(q.id);
       await note(tabId, q.url, {
         passed: [q.kind],
         ...(q.kind === 'sent' ? { anew: q.id } : /^(pressed|filled)$/.test(q.kind) ? { carry: q.id } : {}),

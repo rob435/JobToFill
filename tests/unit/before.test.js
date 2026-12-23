@@ -264,3 +264,72 @@ test('before: a question left on one employer’s page is no other’s in the sa
   await open(page, {}, tab.id).answer('anyway');
   assert.deepEqual((await open(next, {}, tab.id).went()).passed, []);
 });
+
+test('before: a rule for students counts what a student sent there, never a Saturday job', async () => {
+  const intern = {
+    url: 'https://barclays.wd3.myworkdayjobs.com/x/job/London/Technology-Summer-Internship-2027_JR-0000012345/apply',
+    company: 'Barclays',
+    role: 'Technology Summer Internship 2027',
+  };
+  const other = (role) => was('Barclays', role, 'https://barclays.wd3.myworkdayjobs.com/x/job/York/a_JR-0000099999');
+  assert.equal(
+    await gate([other('Customer Service Advisor')])
+      .open(intern)
+      .ask(),
+    null,
+  );
+  assert.equal(
+    (
+      await gate([other('Risk Spring Insight Programme')])
+        .open(intern)
+        .ask()
+    )[0],
+    'limit',
+  );
+  // …nor of a job that isn't theirs: “Programme Manager”, “Customer Insights Analyst”.
+  for (const role of ['Programme Manager', 'Java Spring Developer', 'Customer Insights Analyst'])
+    assert.equal(
+      await gate([other('Risk Summer Internship')])
+        .open({ ...intern, role })
+        .ask(),
+      null,
+      role,
+    );
+});
+
+test('before: “Fill it anyway” is not followed by the employer’s rule about that very application', async () => {
+  const url = 'https://barclays.wd3.myworkdayjobs.com/x/job/London/Technology-Summer-Internship-2027_JR-0000012345';
+  const role = 'Technology Summer Internship 2027';
+  const { open } = gate([was('Barclays', role, url)]);
+  const tab = open({ url, company: 'Barclays', role });
+  assert.equal((await tab.ask())[0], 'sent');
+  await tab.answer('anyway');
+  assert.equal(await tab.ask(), null);
+});
+
+test('before: a rule is said once for each application that counts, not again on the form a tab further on', async () => {
+  const text = 'You can only apply to one vacancy per intake year.';
+  const at = (n) => `https://acme.wd3.myworkdayjobs.com/x/job/London/a_R${n}`;
+  const page = { url: at(2222222), company: 'Acme', role: 'Risk Summer Analyst' };
+  const { open } = gate([was('Acme', 'Trading Summer Analyst', at(1111111))]);
+  const posting = open(page, { text });
+  assert.equal((await posting.ask('letter'))[0], 'limit');
+  await posting.answer('anyway');
+  assert.equal(await open({ ...page, url: `${page.url}/apply` }, { text }).ask(), null);
+});
+
+test('before: a wait before applying again is for those they turned down', async () => {
+  // Monzo's: said to someone whose first application is still being read, it would be wrong.
+  const text = 'If you’ve recently applied and have been unsuccessful, please wait 6 months before applying again.';
+  const at = (n) => `https://job-boards.greenhouse.io/acme/jobs/${n}`;
+  const page = { url: at(7000002), company: 'Acme', role: 'Backend Engineering Intern' };
+  const first = (more) => gate([was('Acme', 'Data Science Intern', at(7000001), more)]).open(page, { text });
+  assert.equal(await first().ask('letter'), null);
+  const no = {
+    events: [
+      { kind: 'sent', at: Date.now() - 20 * DAY },
+      { kind: 'rejected', at: Date.now() - DAY },
+    ],
+  };
+  assert.equal(((await first({ ...no, stage: 'rejected' }).ask('letter')) || [])[0], 'limit');
+});
