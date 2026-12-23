@@ -362,7 +362,8 @@ test('before: the popup says it as it opens, and its buttons answer', async () =
 });
 
 test('before: a popup closed before it could ask leaves the question to the page', async () => {
-  for (const button of ['#fill', '#quick-apply', '#autopilot', '#tonight-add']) {
+  // (Firefox gives the AI's permission to a real click alone: Fill + letter & CV goes to the letter studio there, for it.)
+  for (const button of ['#fill', ...(isFirefox ? [] : ['#quick-apply']), '#autopilot', '#tonight-add']) {
     await had({ url: h.url(JOB) });
     const page = await h.open(JOB);
     await listen(h, page);
