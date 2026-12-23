@@ -296,6 +296,36 @@ test('the passwords worth trying: this employer’s login, one with no employer 
   );
 });
 
+test('a login typed in Settings with an employer’s name is that employer’s, never one that merely sounds like it', () => {
+  const at = (employer, portal) => {
+    const data = { credentials: [cred('typed', { employer })], defaultPassword: '' };
+    return signin.candidates(data, { host: SF, portal, email: 'ada@example.com' }).length;
+  };
+  for (const [employer, portal] of [
+    ['Moody’s', MOODYS],
+    ['Moody’s Analytics', MOODYS],
+    ['Shell', 'company:shellplcT1'],
+    ['HSBC', 'company:hsbcbank'],
+    ['BP', 'company:BPprod'],
+    ['JP Morgan', 'company:jpmorganchase'],
+    ['Rolls-Royce plc', 'company:rollsroyce'],
+    ['The Access Group', 'company:accessgroup'],
+  ])
+    assert.equal(at(employer, portal.toLowerCase()), 1, `${employer} at ${portal}`);
+  for (const [employer, portal] of [
+    ['Bank of America', 'company:deutschebank'],
+    ['Boeing', 'company:ing'],
+    ['Disney', 'company:ey'],
+    ['Morgan Stanley', 'company:jpmorgan'],
+    ['Morgan Stanley', 'company:morgansindall'],
+    ['Royal Bank of Canada', 'company:royalmail'],
+    ['Citi', 'company:citizensbank'],
+    ['BP', 'company:bpp'],
+    ['Aon', 'company:chaone'],
+  ])
+    assert.equal(at(employer, portal), 0, `${employer} at ${portal}: its password would go to another employer`);
+});
+
 test('the employer’s name, only where the address gives one worth saying', () => {
   for (const [url, name] of [
     ['https://shell.wd3.myworkdayjobs.com/en-US/ShellCareers/login', 'Shell'],

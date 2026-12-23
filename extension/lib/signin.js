@@ -50,14 +50,30 @@
     return name.length >= 4 && !/\d/.test(name) ? name.replace(/(^| )\p{L}/gu, (c) => c.toUpperCase()) : '';
   }
 
-  /** Is the employer a login was saved with (“Moody’s”, typed in Settings) this one (company:moodysprod)? */
+  // What a recruiting system adds to an employer's name: "MoodysProd", "shellplcT1", "HSBCbank".
+  const ADDED =
+    /(?:prod(?:uction)?|plc|ltd|limited|inc|corp|llc|ag|group|holdings?|global|international|bank|careers?|jobs|uk|emea|eu|t\d|\d+)+$/;
+
+  /**
+   * Is the employer a login was saved with (“Moody’s”, typed in Settings) this one (company:moodysprod)? By its whole name
+   * or its first words, never a part of one: “Boeing” is not company:ing, nor “Bank of America” Deutsche Bank.
+   */
   function sounds(employer, { portal, firm }) {
-    const name = bare(employer);
-    if (!name) return false;
-    const first = bare(str(employer).split(/[\s,]+/)[0]);
-    return [bare(str(portal).replace(/^\w+:/, '')), bare(firm)]
-      .filter(Boolean)
-      .some((x) => x.includes(name) || name.includes(x) || (first.length >= 4 && x.includes(first)));
+    const said = str(employer).replace(/^the\s+/i, '');
+    const words = said
+      .split(/[\s,&/-]+/)
+      .map(bare)
+      .filter(Boolean);
+    const starts = words.map((_, i) => words.slice(0, i + 1).join(''));
+    const name = bare(said);
+    return [bare(str(portal).replace(/^\w+:/, '')), bare(firm)].filter(Boolean).some((x) => {
+      const theirs = x.replace(/^the/, '');
+      return (
+        starts.includes(theirs) ||
+        starts.includes(theirs.replace(ADDED, '')) ||
+        (name.length >= 6 && theirs.startsWith(name))
+      );
+    });
   }
 
   /** Is a saved login this very employer's: its own site's, or told apart on a shared one? */
