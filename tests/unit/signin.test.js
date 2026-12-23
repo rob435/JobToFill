@@ -413,6 +413,36 @@ test('what says an account exists here', () => {
   );
 });
 
+test('an email the portal sent an account of yours says there is one; an invitation from it doesn’t', () => {
+  assert.equal(signin.mailbox(`https://${WD}/en-US/AcmeCareers/login`), 'acme@myworkday.com');
+  assert.equal(signin.mailbox(`https://${SF}/career?company=MoodysProd`), '', 'no address of its own is known');
+  assert.equal(signin.mailbox('https://acme.wd3.myworkdayjobs.com.evil.example/login'), '');
+  const at = Date.UTC(2026, 9, 3, 12);
+  const mail = (subject, email = 'acme@myworkday.com') => ({ subject, from: [{ email }], date: at / 1000 });
+  const said = (...list) => signin.mailed(list, 'acme@myworkday.com');
+  for (const subject of ['Verify your candidate account', 'Thank you for applying to Acme', 'Reset your password'])
+    assert.equal(said(mail(subject)), at, subject);
+  assert.equal(said(mail('Your Application: Summer Intern', 'Acme@MyWorkday.com')), at);
+  for (const subject of ['Acme invites you to apply: Summer Intern', 'New jobs at Acme', ''])
+    assert.equal(said(mail(subject)), 0);
+  assert.equal(said(mail('Verify your candidate account', 'beta@myworkday.com')), 0, 'another employer’s');
+  assert.equal(said(), 0);
+  // What is known better goes first.
+  const here = { data: { credentials: [] }, host: WD, portal: '', url: APPLY, known: { mailed: at } };
+  assert.deepEqual(signin.evidence(here), { why: 'mailed', at, company: '' });
+  assert.equal(signin.evidence({ ...here, history: [sentApp()] }).why, 'sent');
+  assert.match(
+    signin.said('refused', {
+      firm: 'Acme',
+      host: WD,
+      evidence: signin.evidence(here),
+      tried: ['default'],
+      button: 'Create Account',
+    }),
+    /^Acme emailed you from this portal on 3 October( 2026)?, so you should have an account, but it didn’t take your default password\. .*If you never made one, press “Create Account” yourself\.$/,
+  );
+});
+
 test('on a host employers share, an application tells of its own employer’s account alone', () => {
   const at = (portal, history) => signin.evidence({ data: {}, host: SF, portal, url: `https://${SF}/career`, history });
   const byAddress = sentApp({

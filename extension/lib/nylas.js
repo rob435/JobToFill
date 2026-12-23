@@ -149,12 +149,13 @@
 
   /**
    * Messages received since `since` (ms), newest first: [{ id, subject, from, date, body, snippet }].
-   * `date` is in seconds, as Nylas gives it.
+   * `date` is in seconds, as Nylas gives it. `from`: only those one address sent.
    */
-  async function messages(config, { since, limit = 15, fetch: fetchImpl } = {}) {
+  async function messages(config, { since, from, limit = 15, fetch: fetchImpl } = {}) {
     if (!config || !config.grantId) throw new NylasError('Choose which inbox to read first.', { code: 'setup' });
     const params = {
       limit,
+      from,
       received_after: since ? Math.floor(since / 1000) : null,
       select: 'id,subject,from,date,body,snippet',
     };

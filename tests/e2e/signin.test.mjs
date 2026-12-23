@@ -323,6 +323,54 @@ test(
 );
 
 test(
+  'the portal’s own emails in your inbox say there is an account: none is created, whatever goes to a password',
+  { skip },
+  async () => {
+    const asked = [];
+    let subject = 'Verify your candidate account';
+    await h.context.route('https://api.us.nylas.com/**', (r) => {
+      asked.push(new URL(r.request().url()).searchParams.get('from'));
+      const from = [{ name: 'Acme', email: 'acme@myworkday.com' }];
+      const mail = { id: 'm1', subject, from, date: Date.UTC(2026, 9, 3, 12) / 1000, body: '', snippet: '' };
+      return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ request_id: 'r', data: [mail] }) });
+    });
+    const inbox = () =>
+      h.bg(() => {
+        const config = { apiKey: 'nyk_test_key', region: 'us', grantId: 'g1', email: 'ada@example.com' };
+        return globalThis.JTF.store.setNylas(config);
+      });
+    // Your default password is refused, and with none to try: neither time is “Create Account” pressed.
+    for (const [password, strategy, words, tries] of [
+      [DEFAULT_PASSWORD, 'default', /Acme emailed you from this portal on 3 October.* didn’t take your default/, '1'],
+      ['', 'generate', /Acme emailed you from this portal on 3 October.* doesn’t have its password/, null],
+    ]) {
+      await h.bg(() => globalThis.JTF.api.storage.local.remove('portalAccounts'));
+      await h.bg(() => globalThis.JTF.api.storage.session.clear());
+      await secrets([], password, strategy);
+      await inbox();
+      asked.length = 0;
+      const { page, id } = await start(`${WD}?fresh=1&existing=Another-Pass-99`);
+      await over(id);
+      assert.match(await toast(page), words);
+      assert.deepEqual([await stored(page, 'creates'), await stored(page, 'tries')], [null, tries]);
+      assert.deepEqual(await credentials(), [], 'and no password is made up for one');
+      assert.deepEqual([...new Set(asked)], ['acme@myworkday.com'], 'only that portal’s emails are asked for');
+      await page.close();
+    }
+    // A recruiter's invitation from the same address is no account: one is made.
+    subject = 'Acme invites you to apply: Summer Intern';
+    await h.bg(() => globalThis.JTF.api.storage.local.remove('portalAccounts'));
+    await h.bg(() => globalThis.JTF.api.storage.session.clear());
+    await secrets([]);
+    await inbox();
+    const { page } = await start(`${WD}?fresh=1`);
+    await eventually(() => stored(page, 'created'), 40000, 'the account to be created');
+    await page.close();
+    await h.context.unroute('https://api.us.nylas.com/**');
+  },
+);
+
+test(
   'nothing to try and an account there after all: it stops and says so, and next time goes to sign in',
   { skip },
   async () => {
