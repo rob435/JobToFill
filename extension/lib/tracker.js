@@ -209,17 +209,26 @@
   }
 
   /**
-   * An employer's name and the role from a page title, for an entry logged before either was kept: Greenhouse's "Job
-   * Application for Software Engineer Intern at Jane Street", Lever's "Jane Street - Software Engineer Intern".
+   * An employer's name and the role from a page title, for an entry logged before either was kept, or whose page was gone
+   * before it could be read: Greenhouse's "Job Application for Software Engineer Intern at Jane Street", Lever's "Jane
+   * Street - Software Engineer Intern", and the other way round, "Data Engineer | Acme Capital careers". `known`: the
+   * employer, where the entry has it.
    */
-  function fromTitle(title) {
-    const t = flat(title);
+  function fromTitle(title, known = '') {
+    const t = flat(title).replace(/^apply\s*[:–—-]\s+/i, '');
     let m = t.match(
       /^(?:job application for |apply for |application for |apply to )?(.+?) at ([^|–—]+?)(?:\s*[|–—].*)?$/i,
     );
     if (m) return { role: m[1], company: m[2] };
-    m = t.match(/^([^|–—-]{2,60}?)\s+[-–—|]\s+(.+)$/);
-    return m ? { company: m[1], role: m[2] } : { company: '', role: '' };
+    m = t.match(/^(.{2,80}?)\s+[-–—|]\s+(.+)$/);
+    if (!m) return { company: '', role: '' };
+    const [, first, rest] = m;
+    const [second] = rest.split(/\s+[-–—|]\s+/);
+    const firm = second.replace(/\s+(?:careers?|jobs)$/i, '');
+    const isFirm = (s) => !!known && nameForms(known).includes(nameForms(s)[0]);
+    const isRole = (s) => ROLE_WORD.test(fold(s)) && !roleWords(s).every((w) => EVERY.test(w));
+    const roleFirst = isFirm(firm) || (!isFirm(first) && isRole(first) && !isRole(rest));
+    return roleFirst ? { role: first, company: firm } : { company: first, role: rest };
   }
 
   /**
@@ -245,7 +254,7 @@
    */
   function employerOf(app) {
     const a = app || {};
-    const titled = fromTitle(a.title);
+    const titled = fromTitle(a.title, a.company);
     const company = flat(a.company) || flat(titled.company);
     const role = flat(a.role) || flat(mailedRole(a)) || flat(titled.role);
     const slug = slugOf(a.url) || slugOf(a.jobUrl) || compact(str(a.atsCompany));

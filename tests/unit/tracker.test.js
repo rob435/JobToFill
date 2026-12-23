@@ -375,6 +375,34 @@ test('tracker: the names an employer goes by', () => {
   assert.ok(T.knownAs('Credit Suisse', { group: true }).includes('UBS'));
 });
 
+test('tracker: the role and the employer from a page’s title alone, whichever comes first', () => {
+  const read = (title, company) => {
+    const e = T.employerOf({ title, company });
+    return [e.role, e.company];
+  };
+  for (const [title, role, company] of [
+    ['Data Engineer | Acme Capital careers', 'Data Engineer', 'Acme Capital'],
+    ['Operations Analyst (R-1234) | Acme Capital Careers', 'Operations Analyst (R-1234)', 'Acme Capital'],
+    ['Off-Cycle Analyst - Harrow Capital', 'Off-Cycle Analyst', 'Harrow Capital'],
+    ['Graduate Trading Analyst - Harrow Capital', 'Graduate Trading Analyst', 'Harrow Capital'],
+    ['Apply: Operations Analyst | Acme Capital', 'Operations Analyst', 'Acme Capital'],
+    ['Operations Intern 2027 - Acme Capital - Application Questions', 'Operations Intern 2027', 'Acme Capital'],
+    // As before: the employer first, and two that both read as a role.
+    ['Palantir - Software Engineer', 'Software Engineer', 'Palantir'],
+    ['Acme Capital careers | Data Engineer', 'Data Engineer', 'Acme Capital careers'],
+    ['Internship - Buy-out Fund of Funds (Paris or London)', 'Buy-out Fund of Funds (Paris or London)', 'Internship'],
+    ['Job Application for Software Engineer Intern at Jane Street', 'Software Engineer Intern', 'Jane Street'],
+  ])
+    assert.deepEqual(read(title), [role, company], title);
+  // The employer known, its name is no role.
+  assert.deepEqual(read('Markets 2027 | Jane Street', 'Jane Street'), ['Markets 2027', 'Jane Street']);
+  assert.deepEqual(read('Shell Assessed Internship Programme 2027 | Shell Careers', 'Shell'), [
+    'Shell Assessed Internship Programme 2027',
+    'Shell',
+  ]);
+  assert.deepEqual(read('Shell - Assessed Internship 2027', 'Shell'), ['Assessed Internship 2027', 'Shell']);
+});
+
 test('tracker: who an application is with, from what was logged', () => {
   assert.deepEqual(T.employerOf(APPS[4]), {
     company: 'Citadel',

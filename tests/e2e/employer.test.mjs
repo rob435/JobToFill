@@ -4,7 +4,7 @@
 // says a No put there by hand; and a job opened from Trackr was heard of there. Nothing is ever sent.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isFirefox, launch, PROFILE, typeInto, value } from './harness.mjs';
+import { isFirefox, launch, PROFILE, typeInto, until, value } from './harness.mjs';
 import { mockAi } from './mock-ai.mjs';
 
 let h;
@@ -32,9 +32,16 @@ const analyst = {
 };
 const log = (...entries) =>
   h.bg(
-    ([list, id]) => globalThis.JTF.api.storage.local.set({ history: list.map((e) => ({ profileId: id, ...e })) }),
+    ([list, id]) => globalThis.JTF.store.updateHistory(() => list.map((e) => ({ profileId: id, ...e }))).then(() => 0),
     [entries, profileId],
   );
+/** Fill `page`, until the log has it too: it is written after the fill, and not into the next test's. */
+const fill = async (page) => {
+  const from = Date.now();
+  const r = await h.fill(page);
+  await until(h.bg, (t) => globalThis.JTF.store.getHistory().then((l) => l.some((a) => a.updatedAt >= t)), from);
+  return r;
+};
 /** What the form holds, as the page has it. */
 const holds = (page) =>
   page.evaluate(() => {
@@ -63,14 +70,14 @@ after(async () => {
 test('applied there before: Yes from the log, with the role and when; without one, what the profile says', async () => {
   await log({ ...analyst, stage: 'filled', reached: 'filled', manual: undefined });
   const first = await h.open(FORM);
-  const r = await h.fill(first);
+  const r = await fill(first);
   assert.equal(r.error, undefined, r.error);
   assert.deepEqual(await holds(first), { applied: 'No', which: '', worked: 'No', heard: 'LinkedIn', sent: 0 });
   await first.close();
 
   await log(analyst);
   const page = await h.open(`${FORM}?utm_source=Trackr&utm_campaign=UK_Finance_2027`);
-  await h.fill(page);
+  await fill(page);
   const now = await holds(page);
   assert.deepEqual(now, {
     applied: 'Yes',
@@ -90,7 +97,7 @@ test('applied there before: Yes from the log, with the role and when; without on
     await api.storage.local.set({ history: history.map((a) => (mine && a.id === mine.id ? { ...a, ...sent } : a)) });
   }, page.url());
   await page.evaluate(() => (document.querySelector('#which').value = ''));
-  await h.fill(page);
+  await fill(page);
   assert.equal(await value(page, '#which'), `Operations Analyst, ${month}`);
   await page.close();
 });
@@ -99,7 +106,7 @@ test('one whose Submit was pressed and nobody saw go: left for you, with why', a
   const pressed = { at, host: analyst.host };
   await log({ ...analyst, stage: 'filled', reached: 'filled', manual: undefined, pressed });
   const page = await h.open(`${FORM}?pressed`);
-  await h.fill(page);
+  await fill(page);
   const now = await holds(page);
   assert.deepEqual([now.applied, now.which], ['', '']);
   const sheet = await h.handler('jtf:sheet', page, { asked: true });
@@ -115,7 +122,7 @@ test('worked there before: the employer the page names, against the profile’s 
     experience: [{ ...PROFILE.experience[0], company: 'Acme Capital Ltd' }, PROFILE.experience[1]],
   });
   const page = await h.open(`${FORM}?worked`);
-  await h.fill(page);
+  await fill(page);
   const now = await holds(page);
   assert.equal(now.worked, 'Yes');
   assert.equal(now.applied, 'No', 'an empty log says nothing: the profile’s own answer stands');
@@ -161,7 +168,7 @@ test('the AI is told that there was an application here before, never which or w
 test('Learn from this page: one form’s Yes is no answer for every employer', async () => {
   await log();
   const page = await h.open(`${FORM}?learn`);
-  await h.fill(page);
+  await fill(page);
   await page.click('#applied input[value="1"]');
   await page.click('#worked input[value="1"]');
   await typeInto(page, '#which', 'Trader, 2024');
@@ -178,7 +185,7 @@ test('Learn from this page: one form’s Yes is no answer for every employer', a
 test('the last look: a No the log contradicts, changed from there, and a letter for the other role', async () => {
   await log(analyst);
   const page = await h.open(`${FORM}?look`);
-  await h.fill(page);
+  await fill(page);
   await page.click('#applied input[value="0"]');
   await typeInto(page, '#note', 'I am applying for the Operations Analyst role because I like how your desks work.');
   const look = await h.handler('jtf:look', page);
@@ -217,7 +224,7 @@ test(
     await h.setProfile({ job: { referralSource: 'LinkedIn', referralDefault: true } });
     const heard = async (query) => {
       const page = await h.open(`${FORM}?utm_source=Trackr&${query}`);
-      await h.fill(page);
+      await fill(page);
       const { heard: said } = await holds(page);
       await page.close();
       return said;

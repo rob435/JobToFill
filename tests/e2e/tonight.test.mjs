@@ -144,9 +144,9 @@ const comes = async (firm, what, timeout = 90000) => {
 };
 /** The list as it reads: { 'Read and send (1)': ['IMC · Trading Intern | … | Open'] }. */
 const list = () =>
-  page.$$eval('#tonight-groups > h3', (heads) =>
+  page.evaluate(() =>
     Object.fromEntries(
-      heads.map((x) => [
+      [...document.querySelectorAll('#tonight-groups > h3')].map((x) => [
         x.textContent,
         [...x.nextElementSibling.children].map((li) =>
           [
