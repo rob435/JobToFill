@@ -189,6 +189,48 @@ test('Find jobs opens a saved role offline, separates profiles and removes a del
   assert.deepEqual(check, [2, 0, 0, false]);
 });
 
+test('Find jobs: a role you applied to under another profile of yours is one you applied to, a friend’s is not', async (t) => {
+  const h = await launch();
+  t.after(() => h.close());
+  const current = await h.setProfile(PROFILE);
+  await h.bg(async (id) => {
+    const { store, jobs, discover, api } = globalThis.JTF;
+    const { all } = await store.getActive();
+    const finance = await store.createProfile('Finance');
+    const friend = await store.createProfile('Grace');
+    const { personal, contact } = all.profiles[id];
+    await store.saveProfile({ ...finance, personal, contact });
+    const hers = { firstName: 'Grace', lastName: 'Hopper' };
+    await store.saveProfile({ ...friend, personal: hers, contact: { email: 'grace@example.org' } });
+    const url = (n) => `https://job-boards.greenhouse.io/acme/jobs/${n}`;
+    const row = (n) => ({ name: `Analyst ${n}`, url: url(n), company: { name: 'Acme' } });
+    const [board] = discover.trackrBoards();
+    const at = Date.now();
+    const sent = (n, profileId) => ({
+      ...{ id: 'a' + n, url: url(n), jobUrl: url(n), role: `Analyst ${n}`, company: 'Acme', profileId },
+      ...{ date: at, updatedAt: at, stage: 'applied', manual: { stage: 'applied', at } },
+    });
+    await api.storage.local.set({
+      ['shortlist:' + id]: jobs.trackr([row(4412345), row(4412346)], board),
+      history: [sent(4412345, finance.id), sent(4412346, friend.id)],
+    });
+  }, current);
+  const page = await h.extPage('tracker/jobs.html');
+  const said = await until(page.call, () => {
+    const cards = [...document.querySelectorAll('.posting')];
+    return (
+      cards.length === 2 && cards.map((c) => [c.querySelector('.title').textContent, /Applied/.test(c.textContent)])
+    );
+  });
+  assert.deepEqual(
+    new Map(said),
+    new Map([
+      ['Analyst 4412345', true],
+      ['Analyst 4412346', false],
+    ]),
+  );
+});
+
 test('Check advert: a job Workday’s board has closed is said to be, and the shortlist then has it under Closed', async (t) => {
   const h = await launch();
   t.after(() => h.close());
