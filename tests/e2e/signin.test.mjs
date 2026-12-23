@@ -333,6 +333,139 @@ test(
   },
 );
 
+/* ------------------------------------------- answers that say little */
+
+test(
+  'the first sign-in answered with “Create Account” again, and no word why: no account is asked for, and Fill signs in',
+  { skip },
+  async () => {
+    const { page, id } = await start(`${WD}?fresh=1&glitch=1&existing=${DEFAULT_PASSWORD}`);
+    await eventually(async () => (await stored(page, 'tries')) === '1', 30000, 'the sign-in');
+    await over(id);
+    assert.match(await toast(page), /came back without saying whether it took the sign-in/);
+    assert.equal(await stored(page, 'creates'), null, 'the page opening on it is no reason to create one');
+    await press(id);
+    await page.waitForURL(/workday\.html/, { timeout: 30000 });
+    assert.equal(await stored(page, 'creates'), null);
+    assert.equal(await stored(page, 'tries'), '2');
+    await page.close();
+  },
+);
+
+test('a site slow to answer: nothing else is sent meanwhile, and its refusal is heard', { skip }, async () => {
+  // Your own password, typed in and sent by Fill: the default one never takes its place while the site thinks.
+  const page = await h.newPage();
+  await page.goto(`${WD}?fresh=1&view=login&slow=6000&existing=My-Own-Pass-1`);
+  await sleep(400);
+  const id = await h.tabId(page);
+  await page.fill('[data-automation-id="email"]', EMAIL);
+  await page.fill('[data-automation-id="password"]', 'My-Own-Pass-1');
+  await press(id);
+  await page.waitForURL(/workday\.html/, { timeout: 30000 });
+  assert.deepEqual(JSON.parse(await stored(page, 'signedIn')), { username: EMAIL, password: 'My-Own-Pass-1' });
+  assert.equal(await stored(page, 'tries'), '1');
+  await page.close();
+  // The default one, refused six seconds later.
+  await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
+  const next = await start(`${WD}?fresh=1&view=login&slow=6000&existing=Another-Pass-99`);
+  await eventually(async () => /didn’t take your default/.test(await toast(next.page)), 30000, 'why it stopped');
+  assert.equal(await stored(next.page, 'tries'), '1');
+  await next.page.close();
+});
+
+test('a password you are half way through typing is yours to send', { skip }, async () => {
+  await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
+  const { page, id } = await start(`${WD}?fresh=1&view=login&existing=My-Own-Pass-1`);
+  await eventually(async () => (await stored(page, 'tries')) === '1', 20000, 'the default password to be refused');
+  // At once: JobToFill's own look at the page, three seconds after its press, falls in the middle of it.
+  await page.waitForSelector('[data-automation-id="errorMessage"], [role="alert"]', { timeout: 10000 });
+  await page.focus('[data-automation-id="password"]');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('My-Own-Pass-1', { delay: 400 });
+  await sleep(1500);
+  assert.equal(await stored(page, 'tries'), '1');
+  assert.equal(await value(page, '[data-automation-id="password"]'), 'My-Own-Pass-1');
+  await page.click('[data-automation-id="click_filter"]');
+  await page.waitForURL(/workday\.html/, { timeout: 20000 });
+  await eventually(async () => /Remember this sign-in/.test(await toast(page)), 20000, 'the question');
+  await over(id);
+  await page.close();
+});
+
+test(
+  'a new account whose emailed code you type yourself is known to be one once it lets you in',
+  { skip },
+  async () => {
+    const { page, id } = await start(`${SF}&account=none`);
+    await page.waitForURL(/successfactors-signup\.html/, { timeout: 30000 });
+    await eventually(async () => (await flowOf(id)).waiting, 20000, 'the terms to be waited for');
+    await page.click('#dataPrivacyId');
+    await page.click('#dpcsAccept');
+    await page.waitForSelector('#passcode', { timeout: 20000 });
+    await eventually(
+      async () => /Enter the code emailed to you/.test(await toast(page)),
+      20000,
+      'the code to be asked for',
+    );
+    assert.deepEqual(
+      (await credentials()).map((c) => !!c.pending),
+      [true],
+    );
+    await sleep(2000);
+    await page.fill('#passcode', '482913');
+    await page.click('#continueBtn');
+    await page.waitForURL(/successfactors-apply\.html/, { timeout: 20000 });
+    await eventually(async () => (await credentials()).every((c) => !c.pending), 20000, 'the account to be a sure one');
+    await over(id);
+    await page.close();
+  },
+);
+
+test('a locked account is left alone, on the page opened anew too, and no other is created', { skip }, async () => {
+  const { page, id } = await start(`${WD}?fresh=1&lock=1&existing=Another-Pass-99`);
+  await eventually(async () => /says the account is locked/.test(await toast(page)), 30000, 'the lock to be said');
+  await over(id);
+  for (const url of [`${WD}?existing=Another-Pass-99`, `${WD}?view=login`]) {
+    await page.goto(url);
+    await sleep(600);
+    await press(id);
+    await eventually(async () => /says the account is locked/.test(await toast(page)), 20000, 'said again');
+    await over(id);
+  }
+  assert.equal(await stored(page, 'tries'), '1', 'each wrong sign-in would lock it for longer');
+  assert.equal(await stored(page, 'creates'), null);
+  await page.close();
+});
+
+test(
+  'Google’s own sign-in, on the way to a job there, is yours alone: nothing tried, held or asked',
+  { skip },
+  async () => {
+    const sent = [];
+    await h.context.route('https://accounts.google.com/**', (r) => {
+      if (r.request().method() === 'POST') sent.push(r.request().postData());
+      return r.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: '<title>Sign in - Google Accounts</title><h1>Welcome</h1><p>to continue to Google Careers</p><form method="post"><label for="e">Email</label><input id="e" name="e" type="email" autocomplete="username"><label for="p">Enter your password</label><input id="p" name="p" type="password" autocomplete="current-password"><button>Sign in</button></form>',
+      });
+    });
+    await secrets([], DEFAULT_PASSWORD, 'generate');
+    const { page, id } = await start(
+      'https://accounts.google.com/signin?continue=https://careers.google.com/jobs/apply',
+    );
+    await sleep(1500);
+    assert.equal(await flowOf(id), null);
+    assert.deepEqual(sent, [], 'your default password is not your Google account’s');
+    assert.equal(await value(page, '#p'), '');
+    await page.fill('#p', 'My-Google-Pass-1');
+    await page.click('button');
+    await eventually(async () => sent.length === 1, 10000, 'the page’s own sign-in');
+    await sleep(500);
+    assert.ok(!(await held(id)), 'nor is what you type there held');
+    await page.close();
+  },
+);
+
 /* ---------------------------------------------------- signed in by hand */
 
 /** Workday's sign-in, an account known there and no password for it: Fill leaves it to you. */
@@ -380,6 +513,72 @@ test(
     await page.close();
   },
 );
+
+test(
+  'what the site refused is let go at once: sent by Fill, or left for “Create Account” or a new password',
+  { skip },
+  async () => {
+    const { page, id } = await yours('My-Own-Pass-1');
+    const type = (password) => page.fill('[data-automation-id="password"]', password);
+    // Refused with words nobody can read, it would be asked about once any other way in has worked.
+    await page.evaluate(() => sessionStorage.setItem('says', 'Something went wrong on our side.'));
+    for (const other of ['createAccountLink', 'forgotPasswordLink']) {
+      await page.goto(`${WD}?view=login`);
+      await sleep(600);
+      await h.bg((t) => globalThis.JTFBackground.fillTab(t, { toast: true }), id);
+      await signInByHand(page, 'My-Own-Pass-0');
+      await eventually(() => held(id), 5000, 'the sign-in to be noticed');
+      await page.click(`[data-automation-id="${other}"]`);
+      await eventually(async () => !(await held(id)), 3000, `${other}: the password to be let go`);
+    }
+    await page.evaluate(() => sessionStorage.removeItem('says'));
+    await page.goto(`${WD}?view=login`);
+    await sleep(600);
+    await page.fill('[data-automation-id="email"]', EMAIL);
+    await type('My-Own-Pass-0');
+    await press(id);
+    await over(id);
+    assert.ok(!(await held(id)), 'typed by you, sent by Fill, and refused');
+    assert.deepEqual(await credentials(), []);
+    await page.close();
+  },
+);
+
+test('an old refusal still showing is no answer to the password you type next, on a slow site', { skip }, async () => {
+  await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
+  const { page, id } = await start(`${WD}?fresh=1&view=login&existing=My-Own-Pass-1`);
+  await eventually(async () => /didn’t take your default/.test(await toast(page)), 30000, 'the refusal to be told');
+  await over(id);
+  await page.evaluate(() => sessionStorage.setItem('slow', '5000'));
+  await signInByHand(page, 'My-Own-Pass-1');
+  await page.waitForURL(/workday\.html/, { timeout: 20000 });
+  await eventually(async () => /Remember this sign-in for Acme\?/.test(await toast(page)), 20000, 'the question');
+  await page.close();
+});
+
+test('sign-ins typed in two tabs are each let go within their two minutes', { skip }, async () => {
+  const typedIn = async () => {
+    const { page, id } = await yours('My-Own-Pass-1');
+    await page.evaluate(() => sessionStorage.setItem('says', 'Something went wrong on our side.'));
+    await h.bg((t) => globalThis.JTFBackground.fillTab(t, { toast: true }), id);
+    await signInByHand(page, 'My-Own-Pass-0');
+    await eventually(() => held(id), 5000, 'the sign-in to be noticed');
+    return { page, id };
+  };
+  const first = await typedIn();
+  await sleep(1500);
+  const second = await typedIn();
+  const { expires } = await held(first.id);
+  const alarms = await h.bg(async () =>
+    (await globalThis.JTF.api.alarms.getAll()).map((a) => [a.name, a.scheduledTime]),
+  );
+  assert.ok(
+    alarms.some(([name, at]) => /^jtf-hand/.test(name) && at <= expires + 1000),
+    `the second’s alarm put off the first’s: ${JSON.stringify([expires, alarms])}`,
+  );
+  await first.page.close();
+  await second.page.close();
+});
 
 test('“Not here” is remembered, and the question asked once', { skip }, async () => {
   for (const asked of [true, false]) {

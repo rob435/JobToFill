@@ -216,8 +216,35 @@ test('what a page says after a submit', () => {
     'We could not sign you in.',
     'Login failed',
     'E-Mail-Adresse oder Kennwort ungültig',
+    // iCIMS's own, and others that name the two boxes in every other way.
+    'The password you entered is incorrect.',
+    'Password is not correct',
+    'Your login details are incorrect',
+    'The details you entered are not recognised.',
+    'We don’t recognise those details',
+    'Email and password do not match',
+    'The password you entered does not match our records.',
+    'That email and password combination didn’t work.',
+    'Username/password combination is not valid',
+    'Your sign in attempt was not successful.',
+    'Identifiant ou mot de passe incorrect.',
+    'Benutzername oder Passwort ist falsch',
+    'Ungültiger Benutzername oder Kennwort',
+    'El usuario o la contraseña no son correctos',
+    'Nome utente o password non validi',
+    'Ongeldige gebruikersnaam of wachtwoord',
   ];
   for (const t of bad) assert.equal(accounts.readMessages(t).badLogin, true, t);
+  // A wrong password, never a link to open: read as one, it was sent again on each Fill without being counted.
+  for (const t of [
+    'Please check your email and password and try again.',
+    'Check your email address and password, then try again.',
+    'Please verify your email and password and try again.',
+  ]) {
+    const said = accounts.readMessages(t);
+    assert.deepEqual(said, { exists: false, badLogin: true, verifyEmail: false }, t);
+    assert.equal(accounts.isVerifyNotice(t), false, t);
+  }
   for (const t of [
     'If you already have an account, sign in.',
     'Email address registered with us will receive updates.',
@@ -261,11 +288,22 @@ test('of the buttons that say “Submit”, a registration’s alone is an accou
     assert.equal(accounts.intent(text, page), null, text);
 });
 
+test('your everyday accounts’ own sign-ins are no job portal’s, wherever they send you on to', () => {
+  for (const host of ['accounts.google.com', 'www.linkedin.com', 'login.microsoftonline.com', 'appleid.apple.com'])
+    assert.equal(accounts.everyday(host), true, host);
+  for (const host of ['acme.wd3.myworkdayjobs.com', 'careers.google.com', 'www.metacareers.com', 'jobs.apple.com', ''])
+    assert.equal(accounts.everyday(host), false, host);
+});
+
 test('a sign-in that says the account is locked, or that there is no such account', () => {
   const locked = [
     ['Your account has been locked. Please try again in 30 minutes.', 'yes'],
     ['Your account is locked due to too many failed login attempts.', 'yes'],
     ['Too many failed sign-in attempts. Try again later.', 'yes'],
+    ['Account locked', 'yes'],
+    ['You have exceeded the number of allowed sign-in attempts.', 'yes'],
+    ['Votre compte est verrouillé.', 'yes'],
+    ['Ihr Konto wurde gesperrt.', 'yes'],
     // Workday says this of any wrong password: it settles nothing.
     ['You may have entered the wrong email address or password or your account might be locked.', 'maybe'],
     ['Your account may have been locked.', 'maybe'],
@@ -318,6 +356,16 @@ test('the employer behind a shared portal host, and CAPTCHA frames', () => {
   );
   assert.equal(accounts.portal('https://career5.sapsf.eu/portalcareer?company=AZGROUPPROD'), 'company:azgroupprod');
   assert.equal(accounts.portal('https://wd3.myworkdaysite.com/en-US/recruiting/acme/External'), 'tenant:acme');
+  for (const [url, tenant] of [
+    ['https://jobs.dayforcehcm.com/en-GB/crippspeople/CRIPPSEMERGINGTALENT/jobs/1164', 'crippspeople'],
+    ['https://careersmanager.pageuppeople.com/920/cw/en/job/498332/quality-engineering-graduate', '920'],
+    ['https://secure.dc3.pageuppeople.com/apply/920/gateway/default.aspx?c=apply&lJobID=498332', '920'],
+    ['https://recruiting.ultipro.com/ACM1000/JobBoard/abc/OpportunityDetail?opportunityId=8d1c', 'acm1000'],
+    ['https://sjobs.brassring.com/TGnewUI/Search/Home/Home?partnerid=25678&siteid=5275', '25678'],
+  ]) {
+    assert.equal(accounts.portal(url), `tenant:${tenant}`, url);
+    assert.equal(accounts.sharedHost(new URL(url).hostname), true, url);
+  }
   assert.equal(accounts.portal('https://acme.wd5.myworkdayjobs.com/en-US/careers/login'), '');
   assert.equal(accounts.portal('https://careers.example.com/login?company=Other'), '', 'not a shared portal');
   assert.equal(accounts.isCaptchaFrame('https://www.google.com/recaptcha/api2/anchor?ar=1&k=6Lc'), true);

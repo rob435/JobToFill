@@ -352,7 +352,7 @@
 
   /** Does this sign-in / sign-up page belong to a job portal (eligible for automatic accountFlow clicks)? */
   function isJobPortal(out, opts) {
-    if (out.formKind === 'checkout') return false;
+    if (out.formKind === 'checkout' || A().everyday(location.hostname)) return false;
     if (out.portal || out.system) return true;
     const hosts = (opts && opts.applicationHosts) || [];
     if (hosts.includes(location.hostname)) return true;
@@ -577,6 +577,7 @@
       // did that very one go from here already? Never the password. `username`: what the email box holds; `kept`: is that the person's own (or the site's) doing?
       passwords: 0,
       typed: '',
+      typedAt: 0, // when a key was last pressed in a password box here
       sent: false,
       username: '',
       kept: false,
@@ -653,6 +654,7 @@
 
     const hasValue = (i) => JTF.fill.hasValue(fields[i]);
     out.typed = whose(passwords.length ? fields[passwords[0]].el.value : '');
+    out.typedAt = typedAt;
     out.sent = !!out.typed && out.kind === 'login' && fields[passwords[0]].el.value === went;
     nameOf(out, fields, types);
     out.passwordFilled = passwords.length > 0 && passwords.every(hasValue) && confirms.every(hasValue);
@@ -736,6 +738,7 @@
   // and the password a sign-in last went with. All of it stood in the page's own boxes: nothing is sent or kept.
   const given = { password: '', mark: '', names: new Set() };
   let went = null;
+  let typedAt = 0;
 
   /** A fill has these for a sign-in or sign-up form ({ password, mark, username }): told from what the person types. */
   function gave(cred) {
@@ -1020,14 +1023,16 @@
     const typed = st.typed === 'yours' || st.typed === 'sent';
     const password = typed ? passwordBox(scan).el.value : '';
     sentFrom(st, scan);
-    tellSignin({ username: st.username, password, mark: typed ? '' : st.typed, portal: st.portal });
+    const again = st.badLogin || st.absent; // an earlier refusal still showing
+    tellSignin({ username: st.username, password, mark: typed ? '' : st.typed, portal: st.portal, again });
   }
 
   const FORGOT = /\b(?:forgot(?:ten)?|reset)\b/;
 
   /**
-   * Follow the person's own presses on a job portal's sign-in page: its "Sign In" (or Enter in one of its boxes), and its
-   * "Forgot your password?", after which a refused password may be right. `tell(msg)` takes what the background hears.
+   * Follow the person's own presses on a job portal's sign-in page: its "Sign In" (or Enter in one of its boxes), its
+   * "Forgot your password?", after which a refused password may be right, and its "Create Account" or "Sign in with
+   * Google", after which what they typed before is not what let them in. `tell(msg)` takes what the background hears.
    * Only their own (trusted) presses, never on a page that changes or resets a password.
    */
   function followSignins(scanner, tell) {
@@ -1045,8 +1050,13 @@
         const control = at && at.nodeType === 1 ? closestAcrossShadow(at, CLICKABLE) : null;
         if (!control || closestAcrossShadow(control, '[data-jtf-ui]')) return;
         const text = controlText(control);
-        if (FORGOT.test(U.normalize(text)) && queryAllDeep(document, 'input[type="password"]').length)
-          return void tell({ type: 'jtf:signin-noted', reset: true, portal: A().portal(location.href, hints()) });
+        const form = queryAllDeep(document, 'input[type="password"]').length > 0;
+        const noted = (what) => tell({ type: 'jtf:signin-noted', ...what, portal: A().portal(location.href, hints()) });
+        if (form && FORGOT.test(U.normalize(text))) return void noted({ reset: true });
+        const create = form && ['signup', 'to-signup'].includes(A().intent(text));
+        // (The sign-up form's own "Create Account" makes an account: only the way there from a sign-in asks for one.)
+        const signup = create && analyze(scanner()).kind === 'login';
+        if (create || OTHER_SERVICE.test(text)) return void noted({ other: true, signup });
         if (['signin', 'verify', 'only'].includes(A().intent(text)) && typedIn()) look();
       },
       true,
@@ -1054,8 +1064,10 @@
     document.addEventListener(
       'keydown',
       (e) => {
-        const at = e.isTrusted && e.key === 'Enter' && !e.isComposing && e.composedPath()[0];
-        if (at && at.localName === 'input' && typedIn()) look();
+        const at = e.isTrusted && e.composedPath()[0];
+        if (!at || at.localName !== 'input') return;
+        if (e.key === 'Enter' && !e.isComposing) return void (typedIn() && look());
+        if (at.type === 'password') typedAt = Date.now();
       },
       true,
     );

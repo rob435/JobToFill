@@ -137,15 +137,38 @@
   const BAD_LOGIN =
     /\b(invalid|incorrect|wrong|unrecogni[sz]ed|unknown) (user ?name|e ?mail( address)?|password|credentials|login|sign in|log in|combination)\b|\b(user ?name|e ?mail( address)?|password|login|credentials) (and|or|\/) (password|user ?name|e ?mail)( combination)? (is |are |was |were |you entered )*(invalid|incorrect|wrong|not (valid|correct|recogni[sz]ed))|\b(could not|couldn t|unable to|can t|cannot) (sign|log) (you )?in\b|\b(login|sign in|log in|authentication) (failed|unsuccessful|error)\b|\bpassword (is |was )?(incorrect|invalid|wrong)\b|\b(kennwort|passwort) ungultig\b|\bungultig(e)? (e mail|anmeldedaten|zugangsdaten)/;
 
+  // The rest of the ways to say so: "The password you entered is incorrect." (iCIMS), "Your login details are incorrect",
+  // "We don't recognise those details", "Email and password do not match", "Please check your email and password and try
+  // again"; and in the languages an employer's portal may be in ("Identifiant ou mot de passe incorrect").
+  const NOT_RIGHT = '(?:invalid|incorrect|wrong|not (?:valid|correct|recogni[sz]ed))';
+  const BAD_DETAILS = new RegExp(
+    [
+      `(?:password|credentials|details|combination|user ?name)(?: (?:you|ve|have|entered|provided|supplied|gave|given|and|or|is|are|was|were|that|password|user ?name|e ?mail|address|combination)){0,8} ${NOT_RIGHT}`,
+      '(?:password|credentials|details|combination)(?: \\w+){0,4} (?:do not|does not|did not|don t|doesn t|didn t) (?:match|work)',
+      '(?:not|don t|didn t|doesn t|unable to) recogni[sz]e (?:\\w+ ){0,3}(?:password|credentials|details|user ?name|e ?mail|login)',
+      '(?:check|verify|confirm) your (?:\\w+ ){0,3}(?:password|credentials|details)(?: \\w+){0,3} try again',
+      '(?:login|sign in|log in|sign on)(?: attempt)? (?:was |is |has )?(?:not successful|unsuccessful|failed)',
+      '(?:mot de passe|identifiants?)(?: \\w+){0,6} (?:incorrecte?s?|invalides?|erronee?s?|non valides?|ne correspond(?:ent)? pas)',
+      '(?:passwort|kennwort|benutzername|anmeldedaten|zugangsdaten)(?: \\w+){0,6} (?:falsch|ungultig|nicht (?:korrekt|richtig|gultig)|stimm(?:t|en) nicht)',
+      '(?:falsche|ungultige)[rsnm]? (?:e ?mail adresse|benutzername|passwort|kennwort|anmeldedaten|zugangsdaten)',
+      '(?:contrasena|usuario|credenciales)(?: \\w+){0,6} (?:incorrect[oa]s?|invalid[oa]s?|no (?:son|es) (?:correct|valid)[oa]s?|no coinciden?)',
+      '(?:password|utente|credenziali)(?: \\w+){0,6} (?:errat[aoie]|non (?:e |sono )?(?:valid[aoie]|corrett[aoie])|non corrispondono)',
+      '(?:wachtwoord|gebruikersnaam|inloggegevens)(?: \\w+){0,6} (?:onjuist|ongeldig|verkeerd)',
+      '(?:onjuiste?|ongeldige?|verkeerde?) (?:e ?mailadres|gebruikersnaam|wachtwoord|inloggegevens)',
+    ]
+      .map((x) => `\\b${x}\\b`)
+      .join('|'),
+  );
+
   // The account was made and waits for the link the site emailed: Workday's "An email has been sent to you. Please
   // verify your account." after "Create Account", and its "Verify your account before you sign in or request a
-  // verification email." when it is signed in to too soon.
+  // verification email." when it is signed in to too soon. Never "Please check your email and password and try again".
   const VERIFY_EMAIL =
-    /\b(an? |the )?(verification |confirmation |activation )?e ?mail (has been|was|have been|is being) sent\b|\bwe( ve| have)? (just )?(sent|e ?mailed) (you )?(an? )?(e ?mail|link|verification|activation|confirmation)\b|\b(please )?(verify|confirm|activate) your (account|e ?mail( address)?)\b|\bcheck your (e ?mail|inbox)\b|\b(account|e ?mail( address)?) (is |has )?not (yet )?(been )?(verified|activated|confirmed)\b|\bunverified (account|e ?mail)\b/;
+    /\b(an? |the )?(verification |confirmation |activation )?e ?mail (has been|was|have been|is being) sent\b|\bwe( ve| have)? (just )?(sent|e ?mailed) (you )?(an? )?(e ?mail|link|verification|activation|confirmation)\b|\b(please )?(verify|confirm|activate) your (account|e ?mail( address)?)\b(?! (?:address )?(?:and|or) (?:your )?(?:password|user ?name|try)\b)|\bcheck your (e ?mail|inbox)\b(?! (?:address )?(?:and|or) (?:your )?(?:password|user ?name|try)\b)|\b(account|e ?mail( address)?) (is |has )?not (yet )?(been )?(verified|activated|confirmed)\b|\bunverified (account|e ?mail)\b/;
 
   // The account is shut for now, or may be: Workday says of any wrong password "…or your account might be locked".
   const LOCKED =
-    /\b(account|user|profile|login|access)( \w+){0,3} (?:is|has been|was|have been|s been) (?:\w+ ){0,2}(?:locked|blocked|suspended|disabled)\b|\blocked out\b|\btoo many (?:\w+ ){0,3}(?:attempts|tries|logins|sign ins)\b|\bmaximum (?:number of )?(?:\w+ ){0,2}attempts\b/;
+    /\b(account|user|profile|login|access)( \w+){0,3} (?:is|has been|was|have been|s been) (?:\w+ ){0,2}(?:locked|blocked|suspended|disabled)\b|\blocked out\b|\baccount (?:locked|suspended|disabled)\b|\btoo many (?:\w+ ){0,3}(?:attempts|tries|logins|sign ins)\b|\bmaximum (?:number of )?(?:\w+ ){0,2}attempts\b|\bexceeded (?:\w+ ){0,6}attempts\b|\b(?:compte|konto|cuenta|account)(?: \w+){0,4} (?:verrouille|bloquee?|gesperrt|bloquead[ao]|bloccato|geblokkeerd|vergrendeld)\b/;
   const MAY_BE_LOCKED =
     /\b(?:might|may|could)(?: \w+){0,2} (?:be|have been)(?: \w+)? (?:locked|blocked|suspended|disabled)\b/;
   /** What a sign-in page says of a locked account: 'yes', 'maybe' or ''. */
@@ -171,7 +194,11 @@
   /** What a page's messages (errors, alerts) say about the account: { exists, badLogin, verifyEmail }. */
   function readMessages(text) {
     const t = norm(text).slice(0, 4000);
-    return { exists: EXISTS.test(t), badLogin: BAD_LOGIN.test(t), verifyEmail: VERIFY_EMAIL.test(t) };
+    return {
+      exists: EXISTS.test(t),
+      badLogin: BAD_LOGIN.test(t) || BAD_DETAILS.test(t),
+      verifyEmail: VERIFY_EMAIL.test(t),
+    };
   }
 
   // Frames that belong to CAPTCHA services: nothing is filled or clicked inside them. hCaptcha also runs from a customer's
@@ -183,16 +210,30 @@
   // Hosts many employers share, told apart by the address or the page (portal()).
   const SUCCESSFACTORS = /(^|\.)(successfactors\.(com|eu)|sapsf\.(com|eu|cn))$/;
   const WORKDAY_SITES = /(^|\.)myworkdaysite\.com$/;
+  // Dayforce (jobs.dayforcehcm.com/en-GB/crippspeople/…), PageUp (secure.dc3.pageuppeople.com/apply/920/…), UKG and
+  // BrassRing: the host, and where its address says whose it is.
+  const TENANTS = [
+    [/(^|\.)dayforcehcm\.com$/, (u) => u.pathname.match(/\/[a-z]{2}-[A-Z]{2}\/([^/]+)/)],
+    [/(^|\.)pageuppeople\.com$/, (u) => u.pathname.match(/^\/(?:apply\/)?(\d+)(?:\/|$)/i)],
+    [/(^|\.)ultipro\.(?:com|ca)$/, (u) => u.pathname.match(/^\/([^/]+)\/JobBoard/i)],
+    [/(^|\.)brassring\.com$/, (u) => u.search.match(/[?&]partnerid=(\d+)/i)],
+  ];
   /** Do employers share this host, so that a login there says whose it is, or is in doubt? */
   const sharedHost = (host) => {
     const h = String(host || '').toLowerCase();
-    return SUCCESSFACTORS.test(h) || WORKDAY_SITES.test(h);
+    return SUCCESSFACTORS.test(h) || WORKDAY_SITES.test(h) || TENANTS.some(([at]) => at.test(h));
   };
+
+  // Your own everyday accounts, which an employer's site may send you to: Google's careers site signs you in at
+  // accounts.google.com, whose address then says "careers" and "apply" too. No portal's: no password is tried there.
+  const EVERYDAY =
+    /^(?:accounts\.google\.com|login\.(?:live|microsoftonline|microsoft|yahoo)\.com|(?:appleid|idmsa|account)\.apple\.com)$|(?:^|\.)(?:linkedin|facebook|github)\.com$/;
+  const everyday = (host) => EVERYDAY.test(String(host || '').toLowerCase());
 
   /**
    * Which employer a shared portal host is for, so a login saved for one employer isn't taken for another's:
    * every SuccessFactors company lives on career8.successfactors.com (…?company=MoodysProd), and Workday's
-   * shared hosts carry the tenant in the path. '' when the host itself is the employer's.
+   * shared hosts (as Dayforce's, PageUp's…) carry the tenant in the path. '' when the host itself is the employer's.
    */
   function portal(url, hints) {
     let u;
@@ -212,7 +253,9 @@
       const m = u.pathname.match(/^\/(?:[a-z]{2}-[A-Z]{2}\/)?recruiting\/([^/]+)/);
       return m ? `tenant:${m[1].toLowerCase()}` : '';
     }
-    return '';
+    const [, tenant] = TENANTS.find(([at]) => at.test(host)) || [];
+    const m = tenant && tenant(u);
+    return m ? `tenant:${m[1].toLowerCase()}` : '';
   }
 
   // A contact form's own box ("Message*", "Your enquiry", "How can we help?"), and the rest of what one asks: who you are,
@@ -263,6 +306,7 @@
     unknownAccount,
     isCaptchaFrame,
     sharedHost,
+    everyday,
     portal,
   };
   JTF.accounts = accounts;

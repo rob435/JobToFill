@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load } = require('./helpers');
 
-const { signin } = load();
+const { signin, accounts } = load();
 
 const DAY = 24 * 3600e3;
 const NOW = Date.UTC(2026, 9, 20, 12);
@@ -45,11 +45,13 @@ const TABLE = [
   ['Fill again, the default refused minutes ago', { ...LOGIN, ...KNOWN, refusals: 1 }, 'stop', 'refused'],
   ['three wrong sign-ins', { ...LOGIN, next: true, refusals: 3, bad: true }, 'stop', 'enough'],
   ['the account is locked', { ...LOGIN, ...KNOWN, next: true, locked: true }, 'stop', 'locked'],
+  ['…on a page that opens on sign-up', { ...SIGNUP, next: true, locked: true }, 'to-signin', 'known'],
   ['no such account, says the page', { ...LOGIN, next: true, absent: true }, 'to-signup', 'absent'],
   ['…though you applied there', { ...LOGIN, ...KNOWN, next: true, absent: true }, 'stop', 'absent'],
 
   ['sent twice, and no answer anyone could read', { ...LOGIN, unsure: true }, 'stop', 'unsure'],
   ['…on a page that opens on sign-up', { ...SIGNUP, unsure: true }, 'to-signin', 'try'],
+  ['three sent, and nothing said of two', { ...LOGIN, next: true, refusals: 1, sends: 3 }, 'stop', 'unsure'],
 
   ['nothing to try, nothing known', LOGIN, 'to-signup', 'nothing'],
   ['…on a page with no way to create one', { kind: 'login' }, 'stop', 'nothing'],
@@ -188,6 +190,13 @@ test('played through: signed in first, created only where there is no account, w
   assert.deepEqual(next, { path: ['to-signin'], end: 'unknown', tries: [], creates: 0 });
 });
 
+test('every sign-in sent counts, answered or not', () => {
+  const rec = signin.refuse(signin.noteTry(signin.noteTry(signin.noteTry({}, 'a', NOW), 'a', NOW), 'b', NOW), 'b', NOW);
+  assert.equal(signin.refusals(rec, NOW), 1);
+  assert.equal(signin.sends(rec, NOW), 3, 'the site may count those it says nothing of');
+  assert.equal(signin.sends(rec, NOW + 31 * 60e3), 0);
+});
+
 test('no site can keep it clicking, and no password goes twice', () => {
   for (const opens of ['login', 'signup', 'chooser'])
     for (const sso of [false, true])
@@ -296,6 +305,36 @@ test('the passwords worth trying: this employer’s login, one with no employer 
   );
 });
 
+test('a login typed in Settings with an employer’s name is that employer’s, never one that merely sounds like it', () => {
+  const at = (employer, portal) => {
+    const data = { credentials: [cred('typed', { employer })], defaultPassword: '' };
+    return signin.candidates(data, { host: SF, portal, email: 'ada@example.com' }).length;
+  };
+  for (const [employer, portal] of [
+    ['Moody’s', MOODYS],
+    ['Moody’s Analytics', MOODYS],
+    ['Shell', 'company:shellplcT1'],
+    ['HSBC', 'company:hsbcbank'],
+    ['BP', 'company:BPprod'],
+    ['JP Morgan', 'company:jpmorganchase'],
+    ['Rolls-Royce plc', 'company:rollsroyce'],
+    ['The Access Group', 'company:accessgroup'],
+  ])
+    assert.equal(at(employer, portal.toLowerCase()), 1, `${employer} at ${portal}`);
+  for (const [employer, portal] of [
+    ['Bank of America', 'company:deutschebank'],
+    ['Boeing', 'company:ing'],
+    ['Disney', 'company:ey'],
+    ['Morgan Stanley', 'company:jpmorgan'],
+    ['Morgan Stanley', 'company:morgansindall'],
+    ['Royal Bank of Canada', 'company:royalmail'],
+    ['Citi', 'company:citizensbank'],
+    ['BP', 'company:bpp'],
+    ['Aon', 'company:chaone'],
+  ])
+    assert.equal(at(employer, portal), 0, `${employer} at ${portal}: its password would go to another employer`);
+});
+
 test('the employer’s name, only where the address gives one worth saying', () => {
   for (const [url, name] of [
     ['https://shell.wd3.myworkdayjobs.com/en-US/ShellCareers/login', 'Shell'],
@@ -340,6 +379,15 @@ test('what says an account exists here', () => {
   const sent = signin.evidence({ ...nothing, history: [sentApp()] });
   assert.deepEqual([sent.why, sent.company, sent.at], ['sent', 'Acme', NOW - 9 * DAY]);
   assert.equal(signin.evidence({ ...nothing, history: [sentApp({ host: 'other.wd3.myworkdayjobs.com' })] }), null);
+  // Cripps and another firm both on jobs.dayforcehcm.com: what was sent to one is no account at the other.
+  const DAYFORCE = 'jobs.dayforcehcm.com';
+  const cripps = sentApp({ host: DAYFORCE, url: `https://${DAYFORCE}/en-GB/crippspeople/TALENT/jobs/1164/apply` });
+  const at = (tenant) => {
+    const url = `https://${DAYFORCE}/en-GB/${tenant}/CANDIDATEPORTAL/login`;
+    return { ...nothing, host: DAYFORCE, portal: accounts.portal(url), url, history: [cripps] };
+  };
+  assert.equal(signin.evidence(at('crippspeople')).why, 'sent');
+  assert.equal(signin.evidence(at('stonefleming')), null);
   assert.equal(
     signin.evidence({ ...nothing, profileId: 'p1', history: [sentApp({ profileId: 'p2' })] }),
     null,

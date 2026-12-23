@@ -50,14 +50,30 @@
     return name.length >= 4 && !/\d/.test(name) ? name.replace(/(^| )\p{L}/gu, (c) => c.toUpperCase()) : '';
   }
 
-  /** Is the employer a login was saved with (“Moody’s”, typed in Settings) this one (company:moodysprod)? */
+  // What a recruiting system adds to an employer's name: "MoodysProd", "shellplcT1", "HSBCbank".
+  const ADDED =
+    /(?:prod(?:uction)?|plc|ltd|limited|inc|corp|llc|ag|group|holdings?|global|international|bank|careers?|jobs|uk|emea|eu|t\d|\d+)+$/;
+
+  /**
+   * Is the employer a login was saved with (“Moody’s”, typed in Settings) this one (company:moodysprod)? By its whole name
+   * or its first words, never a part of one: “Boeing” is not company:ing, nor “Bank of America” Deutsche Bank.
+   */
   function sounds(employer, { portal, firm }) {
-    const name = bare(employer);
-    if (!name) return false;
-    const first = bare(str(employer).split(/[\s,]+/)[0]);
-    return [bare(str(portal).replace(/^\w+:/, '')), bare(firm)]
-      .filter(Boolean)
-      .some((x) => x.includes(name) || name.includes(x) || (first.length >= 4 && x.includes(first)));
+    const said = str(employer).replace(/^the\s+/i, '');
+    const words = said
+      .split(/[\s,&/-]+/)
+      .map(bare)
+      .filter(Boolean);
+    const starts = words.map((_, i) => words.slice(0, i + 1).join(''));
+    const name = bare(said);
+    return [bare(str(portal).replace(/^\w+:/, '')), bare(firm)].filter(Boolean).some((x) => {
+      const theirs = x.replace(/^the/, '');
+      return (
+        starts.includes(theirs) ||
+        starts.includes(theirs.replace(ADDED, '')) ||
+        (name.length >= 6 && theirs.startsWith(name))
+      );
+    });
   }
 
   /** Is a saved login this very employer's: its own site's, or told apart on a shared one? */
@@ -207,6 +223,8 @@
   /** Was one sent as often as it may be, with no answer JobToFill could read? It may well have signed in. */
   const unsure = (rec, now) => fresh(rec, now).some((t) => !t.refused && t.n >= 2);
   const refusals = (rec, now) => fresh(rec, now).filter((t) => t.refused).length;
+  /** Every sign-in sent, whatever came of it: a site counts those it says nothing of too. */
+  const sends = (rec, now) => fresh(rec, now).reduce((n, t) => n + Math.max(1, t.n), 0);
   const within = (at, now) => !!at && now - at < RESTS;
 
   /* ------------------------------------------------------- what comes next */
@@ -218,14 +236,16 @@
    *              (one refused, or put in before) or '': an old "wrong password" on the page says nothing of the first two
    *   evidence   see evidence(); exists: this page has just said so
    *   bad, absent, locked   what the page says: wrong password, no such account, account locked
-   *   refusals   how many wrong sign-ins here in the last half hour; unsure: one went twice, and nothing said how it went
+   *   refusals   how many wrong sign-ins here in the last half hour; sends: those the site said nothing of too; unsure:
+   *              one went twice, and nothing said how it went
    *   toSignin, toSignup    the page's own links to the other form
-   *   creating   the sign-up form was gone to on purpose: by the person, or by the flow once signing in had failed
+   *   creating   the sign-up form was gone to on purpose: by the person, or by the flow once signing in had failed. Never
+   *              because a page opens on it by itself, which says nothing
    *   stuck      this password was put in the box once already and didn't stay
    */
   function next(s) {
     const stop = (why) => ({ do: 'stop', why });
-    const known = !!(s.evidence || s.exists);
+    const known = !!(s.evidence || s.exists || s.locked); // (what is locked is an account)
     const over = s.locked || s.refusals >= MOST;
     if (s.kind === 'chooser') return { do: 'to-email' };
     if (s.kind === 'signup') {
@@ -236,6 +256,7 @@
     }
     if (s.locked) return stop('locked');
     if (s.refusals >= MOST) return stop('enough');
+    if (s.sends >= MOST) return stop('unsure');
     if (s.absent) return !known && s.toSignup ? { do: 'to-signup', why: 'absent' } : stop('absent');
     if (s.typed === 'yours') return { do: 'signin', why: 'yours' };
     if (s.next) {
@@ -420,6 +441,7 @@
     refused,
     unsure,
     refusals,
+    sends,
     within,
     next,
     room,
