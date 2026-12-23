@@ -382,3 +382,30 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+/* What is said before an application is begun: a question stands out, a line doesn't. (popup, panel, studio) */
+.before {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.before p {
+  margin: 0;
+}
+.before.asks {
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  background: var(--warn-weak);
+  color: var(--text);
+  font-size: 13.5px;
+}
+.before.asks p {
+  font-weight: 550;
+}
+.before-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}

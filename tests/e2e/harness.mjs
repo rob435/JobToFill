@@ -382,3 +382,53 @@ export async function until(call, fn, arg, timeout = 10000) {
     await sleep(100);
   }
 }
+
+/* ------------------------------------------------- what a page's toasts say */
+
+/** Keep what a page's toasts say, on its <html>, and their (closed) shadow root for a button to be pressed. */
+export async function listen(h, page) {
+  await h.bg(
+    async (id) => {
+      await globalThis.JTFBackground.ensureInjected(id);
+      await globalThis.JTF.api.scripting.executeScript({
+        target: { tabId: id, frameIds: [0] },
+        func: () => {
+          const attach = Element.prototype.attachShadow;
+          Element.prototype.attachShadow = function (init) {
+            return (globalThis.__toastRoot = attach.call(this, init));
+          };
+          const show = globalThis.__jtf.toast;
+          globalThis.__jtf.toast = (message, opts) => {
+            const root = document.documentElement;
+            const said = JSON.parse(root.dataset.toasts || '[]');
+            const actions = ((opts && opts.actions) || []).map((a) => a.label);
+            root.dataset.toasts = JSON.stringify([...said, { message, actions }]);
+            return show(message, opts);
+          };
+        },
+      });
+    },
+    await h.tabId(page),
+  );
+}
+
+/** What a page that is listened to has said: [{ message, actions: ['Undo', …] }]. */
+export const toasts = (page) => page.$eval('html', (el) => JSON.parse(el.dataset.toasts || '[]'));
+
+/** Press a button of the toast a page that is listened to shows. */
+export const pressToast = async (h, page, label) =>
+  h.bg(
+    async ([id, words]) => {
+      const [r] = await globalThis.JTF.api.scripting.executeScript({
+        target: { tabId: id, frameIds: [0] },
+        func: (what) => {
+          const button = [...globalThis.__toastRoot.querySelectorAll('button')].find((b) => b.textContent === what);
+          if (button) button.click();
+          return !!button;
+        },
+        args: [words],
+      });
+      return r.result;
+    },
+    [await h.tabId(page), label],
+  );

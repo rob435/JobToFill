@@ -483,9 +483,16 @@
       .sort((p, q) => q.at - p.at);
   }
 
-  /** Are two entries two goes at one job (`again`: the id of the one before), never to be made one? */
+  /**
+   * Are two entries never to be made one: two goes at one job (`again`: the id of the one before), or two roles, as the
+   * person said (`unlike`: the entries and pages it is another role than)?
+   */
   const twice = (a, b) =>
-    a.again === b.id || b.again === a.id || (!!a.again && a.again === b.again && !!sentAt(a) && !!sentAt(b));
+    (a.unlike || []).includes(b.id) ||
+    (b.unlike || []).includes(a.id) ||
+    a.again === b.id ||
+    b.again === a.id ||
+    (!!a.again && a.again === b.again && !!sentAt(a) && !!sentAt(b));
 
   /** The entry an id stands for: its own, or the one it was merged into (and that one, once, into another). */
   function keeper(apps, id) {
@@ -596,6 +603,7 @@
     const closes = [a, b].map((e) => str(e.closes)).filter(Boolean);
     const open = closes.filter((day) => day >= dayKey(b.date || 0));
     if (closes.length) out.closes = (open.length ? open : closes).sort()[0];
+    for (const k of ['passed', 'unlike']) if (a[k] || b[k]) out[k] = [...new Set([...(a[k] || []), ...(b[k] || [])])];
     if (a.kept || b.kept) out.kept = Math.max(a.kept || 0, b.kept || 0);
     if (!a.added || !b.added) delete out.added;
     if (a.old && b.old && !real(out)) out.old = { at: Math.max(a.old.at || 0, b.old.at || 0) };

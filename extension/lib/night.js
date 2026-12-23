@@ -370,6 +370,7 @@
     error: (it) => it.line || 'Something went wrong there',
     closed: () => 'Its tab was closed',
     noload: () => 'The page didn’t load',
+    asks: (it) => it.about || 'You applied to this before',
     nothing: () => 'JobToFill filled nothing here: open it and look',
     unread: () => 'JobToFill couldn’t read the page again: open it and look',
     gone: () => 'What was filled in isn’t on the page any more',
@@ -435,6 +436,7 @@
     const again = { id: 'again', label: 'Try again' };
     if (item.code === 'held') return [{ id: 'again', label: 'Get it ready' }];
     if (item.code === 'noload') return [again];
+    if (item.code === 'asks' && item.tabId != null) return [open, { ...again, label: 'Get it ready anyway' }];
     if (/^(waiting|opening|writing)$/.test(item.state)) return [];
     if (item.state === 'closed' || item.tabId == null || (item.state === 'prepared' && item.away))
       return [{ id: 'open', label: 'Open again' }];

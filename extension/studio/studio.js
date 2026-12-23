@@ -17,6 +17,7 @@ import {
   tell,
   workspaceBox,
 } from '../ui/common.js';
+import { drawBefore } from '../ui/before.js';
 import { cvHeadline, cvReport } from '../ui/cvcheck.js';
 import { cvChanges, cvNeeds, letterWhy, whyDoubts, whyNow, whyOf } from './why.js';
 
@@ -1191,6 +1192,28 @@ async function tailorCv() {
   }
 }
 
+/* ------------------------------------------------------- before it is begun */
+
+/**
+ * You applied to this already, or it has closed (lib/before.js): asked before a letter is written and paid for. → true to
+ * go on. (Quick apply has asked on the page.)
+ */
+async function askedFirst(jobNote) {
+  const r = await send({ type: 'jtf:before-ask', tabId }).catch(() => null);
+  if (!r || !r.ask) return true;
+  jobNote('Nothing is written yet.');
+  return new Promise((resolve) => {
+    const press = async (id) => {
+      const said = await send({ type: 'jtf:before-answer', tabId, press: id }).catch(() => null);
+      if (said && said.waiting) return;
+      drawBefore($('#before'), said && said.said ? { text: said.said } : null);
+      if (said && said.go) jobNote('Looking at the application…');
+      resolve(!said || said.go);
+    };
+    drawBefore($('#before'), r.ask, press, { loud: true });
+  });
+}
+
 /* ------------------------------------------------------ earlier letters */
 
 /** What this profile already wrote for the same job (same page, job ID or posting), newest first. */
@@ -1983,7 +2006,7 @@ async function boot() {
   const begin = () => {
     if (tabId == null) return null;
     jobNote('Looking at the application…');
-    return quick ? quickApply() : run('job');
+    return quick ? quickApply() : askedFirst(jobNote).then((go) => go && run('job'));
   };
   const consent = async () => {
     if (await hasAiConsent()) return begin();

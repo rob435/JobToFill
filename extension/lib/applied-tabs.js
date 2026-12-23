@@ -61,6 +61,9 @@
       return application.matches(entry, { url, tabId, profileId, trail }) ? last.id : '';
     }
 
+    /** The applications a tab has held, the last first: [{ id, sent, at }] (a step of one of them is no second go at it). */
+    const held = async (tabId) => (await read(tabId)).apps.map(({ id, sent, at }) => ({ id, sent, at }));
+
     /** A fill was logged: this tab holds that application now, and its pages are watched for the word that it went. */
     async function note(tabId, entry, { url, hosts = [], made = false } = {}) {
       if (!entry || !entry.id) return;
@@ -210,7 +213,7 @@
       return true;
     }
 
-    return { note, current, watch, pressed, seen, undone, whichSent };
+    return { note, current, held, watch, pressed, seen, undone, whichSent };
   }
   JTF.appliedTabs = { create };
   if (typeof module === 'object' && module.exports) module.exports = JTF.appliedTabs;

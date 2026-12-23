@@ -7,6 +7,17 @@
    * DOMParser is; `scrape(url)`: a page read in a background tab; `judge(context, posting)`: the AI's opinion on whether
    * a posting is this job ({ same, confidence, reason, usage }), or null when there is none to ask.
    */
+  // What a form about an application already made calls itself ("Addepar Internship Questionnaire", "Further
+  // questions", "Your interview").
+  const FOLLOWS =
+    /questionnaire|survey|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
+
+  /** Does a page say it follows an application already made, and is about no job of its own (no posting, no job id)? */
+  function isFollowUp(context) {
+    if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId)) return false;
+    return /\/application_form\//.test(context.url || '') || FOLLOWS.test(context.title || '');
+  }
+
   function create({ api, store, readJobPages, findPosting, moreAbout, scrape, judge, firmSite, cantRun, answersWait }) {
     const { util, application, jobpage } = JTF;
     const ANSWERS_WAIT = answersWait || 25e3; // how long the AI's answers wait for the job to be found
@@ -524,11 +535,6 @@
       };
     }
 
-    // What a form about an application already made calls itself ("Addepar Internship Questionnaire", "Further
-    // questions", "Your interview").
-    const FOLLOWS =
-      /questionnaire|survey|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
-
     /**
      * The application in the log a page follows up, when the page is about no job of its own (no posting, no job id: a
      * recruiter's questionnaire): the one whose employer its heading or words name, as an email of theirs would be put on
@@ -536,9 +542,7 @@
      * doesn't say it follows one: “Risk Analyst” at a firm you applied to for “Operations Analyst” is another application.
      */
     async function followedApplication(context, profileId) {
-      if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId))
-        return null;
-      if (!/\/application_form\//.test(context.url || '') && !FOLLOWS.test(context.title || '')) return null;
+      if (!isFollowUp(context)) return null;
       const apps = (await store.getHistory()).filter(
         (h) => (!h.profileId || h.profileId === profileId) && h.url !== context.url && (h.company || h.title),
       );
@@ -553,6 +557,6 @@
 
     return { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob, sourceOf };
   }
-  JTF.tabJobs = { create };
+  JTF.tabJobs = { create, isFollowUp };
   if (typeof module === 'object' && module.exports) module.exports = JTF.tabJobs;
 })(globalThis);

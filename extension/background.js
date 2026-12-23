@@ -57,6 +57,7 @@ if (typeof importScripts === 'function') {
     'lib/form-address.js',
     'lib/night.js',
     'lib/night-run.js',
+    'lib/before.js',
   );
 }
 
@@ -620,7 +621,11 @@ const FILL_QUEUE_WAIT = 5 * 60e3; // the longest a fill waits for the one before
  * create the account, see accountStep), auto (a fill the account flow made itself, after one of its clicks),
  * advance (the next step's fill, after auto-advance clicked "Next"), page (the address it is for: none other is
  * filled), since (when the check it is for began: nothing goes in if Undo was pressed after that), announce (async
- * (summary, lines) => true when it said on the page what happened, before any click, in place of the fill's own toast).
+ * (summary, lines) => true when it said on the page what happened, before any click, in place of the fill's own toast),
+ * by (who drew what it says already: 'popup' or 'panel', so nothing is asked on the page as well).
+ *
+ * One the person started asks first (lib/before.js): on a job they applied to already it fills nothing, and answers with
+ * the question, { ask }.
  */
 function fillTab(tabId, options) {
   const opts = { toast: false, ...options };
@@ -632,7 +637,8 @@ function fillTab(tabId, options) {
       if (plain && running.plain && (!running.own || opts.pilot)) return running.done;
       if (!opts.auto) await Promise.race([running.done.catch(() => {}), fillStuck(tabId)]);
     }
-    return fillOnce(tabId, opts);
+    const first = await askFirst(tabId, opts, plain);
+    return first && first.ask ? asked(first.ask) : fillOnce(tabId, { ...opts, line: (first && first.line) || '' });
   })();
   tabFills.set(tabId, entry);
   const clear = () => {
@@ -642,6 +648,34 @@ function fillTab(tabId, options) {
   entry.done.then(clear, clear);
   return entry.done;
 }
+
+/**
+ * Is there something to ask before a fill (before.ask)? One the person started is asked everything; one JobToFill makes
+ * itself further on (the account flow's, Apply for me's, the next step's) only stops where the site now says that they
+ * have applied already, which many say no sooner than you are signed in.
+ */
+function askFirst(tabId, opts, plain) {
+  const own = opts.pilot || opts.auto || opts.advance;
+  if (opts.only || opts.keep || opts.reloaded || !(plain || own || opts.consents)) return null;
+  const { cardId, forceAi, check, flow } = opts;
+  return before.ask(tabId, opts.pilot ? 'auto' : 'fill', {
+    press: { toast: true, cardId, forceAi, check, flow },
+    toast: !opts.pilot && (own || opts.toast) && opts.by !== 'panel',
+    only: own ? 'page' : null,
+  });
+}
+
+/** What a fill that asked first answers: nothing was filled. */
+const asked = (ask) => ({
+  ask,
+  says: ask.text,
+  filled: 0,
+  detected: 0,
+  skipped: 0,
+  missing: [],
+  unmatched: [],
+  notes: [],
+});
 
 /** The page a tab's fill is for: { here(), end() }. One its own upload sends away to be read comes back (refill). */
 function followPage(tabId) {
@@ -862,6 +896,7 @@ async function fillFrames(tabId, opts, payload, letter, aiReady) {
     );
   }
   summary.letter = letter && letter.text ? { id: letter.id, company: letter.posting && letter.posting.company } : null;
+  if (opts.line) summary.notes.unshift(opts.line);
   const card = await documentsCard(tabId, summary, letter, opts.here);
   if (card) {
     summary.notes.unshift(card.text);
@@ -2188,6 +2223,31 @@ const { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob } = glo
 const appliedTabs = globalThis.JTF.appliedTabs.create({ api, store, execute, area: () => sessionArea(), siteOf });
 
 // The form as it stands, for the panel and what is built on it (lib/sheets.js, read by content/sheet.js).
+// What is asked before an application is begun (lib/before.js): every way of starting one goes through before.ask().
+const before = globalThis.JTF.before.create({
+  api,
+  store,
+  area: () => sessionArea(),
+  mine: (tabId) => appliedTabs.held(tabId),
+  here: async (tabId, tab, profileId) =>
+    jobHere(tabId, { url: tab.url, host: hostOf(tab.url), title: tab.title || '' }, profileId, true),
+  pageSays: (tabId) => (typeof pageSays === 'function' ? pageSays(tabId) : null),
+  showToast: (...args) => showToast(...args),
+  openEntry: (id) => openApplications(id),
+  change: (action, id) => editApplications({ action, id }),
+  again: {
+    fill: (tabId, press) => fillTab(tabId, press),
+    auto: (tabId) => autopilot(tabId),
+    quick: (tabId, press) => quickStart(tabId, press),
+    night: async (tabId) => {
+      const r = await night.addTab(tabId);
+      if (r.error) await showToast(tabId, r.error, { duration: 12000 });
+      return r;
+    },
+    answer: (tabId, press) => answerPage(tabId, press),
+  },
+});
+
 const sheets = globalThis.JTF.sheets.create({
   api,
   store,
@@ -2251,6 +2311,7 @@ const night = globalThis.JTF.nightRun.create({
   autopilot: (...args) => autopilot(...args),
   runStatus,
   showToast,
+  before,
   aiAvailable,
   humanApplication,
   readOpeners,
@@ -2828,6 +2889,9 @@ async function answerPage(tabId, opts = {}) {
   if (!kindGate.ok) return { status: kindGate.reason, asked: 0, answered: 0, filled: 0, items: [], skipped: [] };
   const pending = frames.flatMap((f) => (f.items || []).map((item) => ({ ...item, frameId: f.frameId })));
   if (!pending.length) return { status: 'done', asked: 0, answered: 0, filled: 0, items: [], skipped: [] };
+  const press = { toast: !!opts.toast };
+  const first = formKind === 'job' && (await before.ask(tabId, 'answer', { press, toast: opts.by !== 'popup' }));
+  if (first && first.ask) return { ask: first.ask };
   const run = answerWithAi(tabId, pending, {
     source: { url: sourceTab.url, profile, settings },
     toast: !!opts.toast,
@@ -2996,7 +3060,7 @@ const newDesk = (tab, profileId, patch) => ({
  * the worker), opened here as a background tab next to the application with ?quick=1; it reports progress
  * on the application's record and asks for the rest of the fill with 'jtf:quick-fill'. Options: pilot (Apply for me
  * asks: it makes its own fills), only ('cv' or 'letter': just that one), again (only what failed), paste (the studio
- * opens in front, for the description to be pasted).
+ * opens in front, for the description to be pasted), by ('popup': see fillTab). { ask } when there is something to ask first.
  */
 async function quickStart(tabId, opts = {}) {
   const tab = await api.tabs.get(tabId).catch(() => null);
@@ -3004,6 +3068,10 @@ async function quickStart(tabId, opts = {}) {
   const { profile } = await store.getActive();
   const { desk: old, letter } = await applicationHere(tabId, tab, profile.id);
   if (desks.working(old) && old.state !== 'wanted') return { error: 'Quick apply is already running.' };
+  // (Apply for me has asked for itself.)
+  const { by, ...press } = opts;
+  const first = opts.pilot ? null : await before.ask(tabId, 'quick', { press, toast: by !== 'popup' });
+  if (first && first.ask) return { ask: first.ask };
   // A list of jobs (PKF's, Jane Street's) has no job to write for, and its search and filters aren't yours to answer.
   if (!opts.pilot && !old && !opts.paste) {
     const nowhere = await nowhereIn(tabId, { profile, hosts: initialApplicationHosts(tab.url) }).catch(() => '');
@@ -3429,6 +3497,7 @@ const cardActions = (ids) => (ids || []).map((id) => ({ id, label: desks.ACTIONS
  */
 async function cardAction(tabId, action) {
   if (/^copies-/.test(action)) return records.choose(action === 'copies-keep', tabId);
+  if (/^before-/.test(action)) return before.press(tabId, action);
   const tab = await api.tabs.get(tabId).catch(() => null);
   if (!tab) return { error: 'The application tab was closed.' };
   const { profile } = await store.getActive();
@@ -3441,6 +3510,7 @@ async function cardAction(tabId, action) {
   if (action === 'paste') return quickStart(tabId, { ...again, paste: true });
   if (action === 'tailor') {
     const r = await quickStart(tabId, { only: 'cv', inPlace: true });
+    if (r.ask) return r;
     const said = r.error || 'Tailoring your CV for this job: it takes your usual one’s place here when it’s ready.';
     await showToast(tabId, said, { duration: 12000 });
     return r;
@@ -4097,13 +4167,21 @@ async function pageEmptied(tabId, fields) {
   return { ok: true };
 }
 
-/** "Apply for me" from the popup: { ok } once it has started (it runs on in the background), or { error }. */
-async function autopilot(tabId) {
+/**
+ * "Apply for me" from the popup: { ok } once it has started (it runs on in the background), { error }, or { ask } when
+ * there is something to ask first (`by`: see fillTab).
+ */
+async function autopilot(tabId, { by = '' } = {}) {
   const tab = await api.tabs.get(tabId).catch(() => null);
   if (!tab || !/^(https?|file):/.test(tab.url || '')) return { error: CANT_RUN };
-  const prior = runs.get(tabId);
-  if (prior && prior.kind === 'auto' && prior.state === 'running')
-    return { error: 'Apply for me is already running on this page.' };
+  const going = () => {
+    const prior = runs.get(tabId);
+    return !!prior && prior.kind === 'auto' && prior.state === 'running';
+  };
+  if (going()) return { error: 'Apply for me is already running on this page.' };
+  const first = await before.ask(tabId, 'auto', { toast: by !== 'popup' });
+  if (first && first.ask) return { ask: first.ask };
+  if (going()) return { ok: true }; // pressed twice while it looked
   const run = startRun(tabId, 'auto');
   run.done = pilotRun(tabId, run).catch((err) => finishRun(tabId, run, 'error', String((err && err.message) || err)));
   return { ok: true };
@@ -5582,9 +5660,29 @@ async function updateBadge() {
  * tab is then watched for the page that says it was sent (lib/applied-tabs.js).
  */
 async function logApplication(tabId, top, filled, profileName, profileId, hosts = []) {
+  const { follows, ...job } = await jobHere(tabId, top, profileId);
+  const trail = await readTrail(tabId).catch(() => []);
+  const [sameTab, went] = await Promise.all([
+    appliedTabs.current(tabId, { url: top.url, profileId, trail }).catch(() => ''),
+    before.went(tabId, top.url),
+  ]);
+  const { anew, other, carry, passed = [] } = went;
+  const fill = { ...job, filled, profile: profileName, ...(passed.length ? { passed } : {}) };
+  const entry = await store.addHistory(fill, { sameTab, trail, follows, anew, other, carry });
+  const made = entry.date === entry.updatedAt;
+  await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
+  night.saw(tabId, { entry, url: top.url }).catch(() => {});
+  return entry;
+}
+
+/**
+ * The job a tab's page is of, as the log writes it: found already for the tab, else as the page itself names it.
+ * `read`: read the page whatever is known, for whether its form only follows an application already made (`follows`).
+ */
+async function jobHere(tabId, top, profileId, read = false) {
   const known = await knownTabJob(tabId, top.url, profileId).catch(() => null);
   let page = null;
-  if (!known || !known.company || !known.title) {
+  if (read || !known || !known.company || !known.title) {
     const [frame] = await readJobPages(tabId, [0]).catch(() => []);
     page = frame && !frame.error && application.pageUrl(top.url) === application.pageUrl(frame.url) ? frame : null;
   }
@@ -5592,14 +5690,12 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
   const p = page || {};
   const ats = p.ats && p.ats.name ? p.ats : jobpage.ats(top.url);
   const posting = p.posting && p.posting.url ? p.posting.url : '';
-  const trail = await readTrail(tabId).catch(() => []);
-  const sameTab = await appliedTabs.current(tabId, { url: top.url, profileId, trail }).catch(() => '');
-  const fill = {
+  // When its form closes, as the posting or Trackr says. (None says nothing: a date known before stays.)
+  const closes = k.closes || (p.posting && p.posting.closes) || '';
+  return {
     url: top.url,
     host: top.host,
     title: top.title,
-    filled,
-    profile: profileName,
     profileId,
     company: String(k.company || p.company || '').slice(0, 120),
     role: String(k.title || p.title || '').slice(0, 160),
@@ -5608,15 +5704,20 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
     ats: ats.name || '',
     jobId: String(ats.jobId || (p.jobIds || [])[0] || ''),
     atsCompany: ats.company || '',
+    ...(closes ? { closes } : {}),
+    follows: !!page && globalThis.JTF.tabJobs.isFollowUp(page),
   };
-  // When its form closes, as the posting or Trackr says. (None says nothing: a date known before stays.)
-  const closes = k.closes || (p.posting && p.posting.closes) || '';
-  if (closes) fill.closes = closes;
-  const entry = await store.addHistory(fill, { sameTab, trail });
-  const made = entry.date === entry.updatedAt;
-  await appliedTabs.note(tabId, entry, { url: top.url, hosts, made }).catch(() => {});
-  night.saw(tabId, { entry, url: top.url }).catch(() => {});
-  return entry;
+}
+
+/** Applications, at one of them: a tab that shows it is brought forward, else a new one is opened. */
+async function openApplications(id) {
+  const url = api.runtime.getURL('tracker/tracker.html');
+  const open = api.runtime.getContexts ? await api.runtime.getContexts({ contextTypes: ['TAB'] }).catch(() => []) : [];
+  const there = open.find((c) => c.tabId >= 0 && String(c.documentUrl || '').split(/[?#]/)[0] === url);
+  const at = `${url}${id ? `#app-${id}` : ''}`;
+  if (!there) return void (await api.tabs.create({ url: at }));
+  await api.tabs.update(there.tabId, { active: true, url: at });
+  await api.windows.update(there.windowId, { focused: true }).catch(() => {});
 }
 
 // The inbox is read every few hours while the tracker is on, and when its page opens or asks.
@@ -5983,8 +6084,10 @@ const HANDLERS = {
   'jtf:fill': async (msg) => {
     const tabId = await tabIdOf(msg);
     if (tabId == null) return { error: CANT_RUN };
+    if (msg.before) await before.answer(tabId, msg.before);
     return fillTab(tabId, {
       toast: !!msg.toast,
+      by: msg.by || 'popup',
       flow: true,
       check: msg.check !== false,
       forceAi: !!msg.ai,
@@ -5993,7 +6096,8 @@ const HANDLERS = {
   },
   'jtf:autopilot': async (msg) => {
     const tabId = await tabIdOf(msg);
-    return tabId == null ? { error: CANT_RUN } : autopilot(tabId);
+    if (tabId != null && msg.before) await before.answer(tabId, msg.before);
+    return tabId == null ? { error: CANT_RUN } : autopilot(tabId, { by: 'popup' });
   },
   'jtf:run-status': async (msg) => {
     const tabId = await tabIdOf(msg);
@@ -6160,13 +6264,24 @@ const HANDLERS = {
     const run = aiRuns.get(msg.tabId);
     return run ? { run: runView(run) } : keptAiRun(msg.tabId).then((kept) => ({ run: kept }));
   },
-  'jtf:ai-answer': (msg) => answerPage(msg.tabId, { toast: !!msg.toast }),
+  'jtf:ai-answer': async (msg) => {
+    if (msg.before) await before.answer(msg.tabId, msg.before);
+    return answerPage(msg.tabId, { toast: !!msg.toast, by: 'popup' });
+  },
+  // What is asked before an application is begun (lib/before.js): the popup's and the panel's view of it, the studio's
+  // look before it writes, and an answer that begins nothing here ("I sent it", or one the asking page goes on from).
+  'jtf:before': async (msg) => ({ view: await before.view(msg.tabId, { names: msg.names !== false }) }),
+  'jtf:before-ask': async (msg) => (await before.ask(msg.tabId, 'letter', { toast: false })) || {},
+  'jtf:before-answer': (msg) => before.answer(msg.tabId, msg.press),
   'jtf:ai-stop': (msg) => {
     const run = aiRuns.get(msg.tabId);
     if (run && run.status === 'running') run.controller.abort();
     return { stopped: !!run };
   },
-  'jtf:quick-start': (msg) => quickStart(msg.tabId),
+  'jtf:quick-start': async (msg) => {
+    if (msg.before) await before.answer(msg.tabId, msg.before);
+    return quickStart(msg.tabId, { by: 'popup' });
+  },
   'jtf:desk': (msg) => deskView(msg.tabId),
   'jtf:card': (msg) => cardAction(msg.tabId, msg.press),
   'jtf:card-action': (msg, sender) =>
@@ -6463,6 +6578,7 @@ api.runtime.onStartup.addListener(async () => {
 
 // For debugging from the background console, and for the end-to-end tests.
 globalThis.JTFBackground = {
+  before,
   execute,
   aiRuns,
   openPanel,

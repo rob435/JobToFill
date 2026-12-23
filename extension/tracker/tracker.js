@@ -948,9 +948,25 @@ const settled = () =>
     if (state.pending) refresh();
   }, 0);
 
+/** Open at one application (#app-…: “See what I sent” on a page): shown whatever is filtered, unfolded, in view. */
+function showOne() {
+  const id = (location.hash.match(/^#app-(.+)$/) || [])[1];
+  if (!id || !state.apps.some((a) => a.id === id)) return;
+  Object.assign(state, { filter: 'all', query: '' });
+  $('#search').value = '';
+  state.open.add(id);
+  records.unfold(id);
+  refresh().then(() => {
+    const row = document.querySelector(`.app[data-id="${CSS.escape(id)}"]`);
+    if (row) row.scrollIntoView({ block: 'start' });
+  });
+}
+
 async function boot() {
   await load();
   render();
+  showOne();
+  window.addEventListener('hashchange', showOne);
   $('#track').addEventListener('change', async (e) => {
     state.settings = await store.saveSettings({ trackApplications: e.target.checked });
     render();

@@ -44,11 +44,12 @@
    * `attach(tabId, letterId, url)` a letter put to it, `nowhere(tabId)` 'list' where a tab shows jobs to choose from,
    * `signInPage(tabId)` whether it asks to sign in, `flowOf(tabId)` the sign-in under way in a tab, `sameSite(a, b)` whether
    * two addresses are one site's, `jobOf(tabId, url)` the job found for it, `why(code)` why a run left a
-   * box, in its words, `area()` session storage.
+   * box, in its words, `area()` session storage, `before` what is asked before an application is begun (lib/before.js).
    */
   function create(deps) {
     const { api, store, lastLook, sheets, quickStart, autopilot, runStatus, showToast, area } = deps;
     const { night, application, tracker, formAddress, util } = JTF;
+    const asks = deps.before || { ask: async () => null, answer: async () => null, sentFor: async () => null };
     // Tabs whose documents go in when they are opened, and every tab on the list: from storage, as often as it changes.
     const waits = new Set();
     const ours = new Set();
@@ -317,6 +318,9 @@
     /** Have the letter and CV written for the application in a tab. → what they come to at once, or null: they're under way. */
     async function write({ id: tabId, url }, item) {
       if ((await deps.nowhere(tabId)) === 'list') return { state: 'stopped', code: 'noform', about: 'list' };
+      // Nobody is there to be asked: an application there was before stops it here, before anything is paid for.
+      const first = await asks.ask(tabId, 'night', { toast: false, own: item.appId });
+      if (first && first.ask) return { state: 'stopped', code: 'asks', about: first.ask.text };
       const { profile, settings } = await store.getActive();
       if (!(await deps.aiAvailable(settings, { force: true })).ok)
         return { docs: (await store.getDoc(profile.id, 'resume')) ? 'noai' : 'bare' };
@@ -402,6 +406,7 @@
         ).catch(() => {});
       }
       const r = await autopilot(item.tabId);
+      if (r && r.ask) await patch(profileId, item.id, { state: 'stopped', code: 'asks', about: r.ask.text });
       if (r && r.error) await patch(profileId, item.id, { state: 'stopped', code: 'error', line: r.error });
     }
 
@@ -695,9 +700,14 @@
       updatedAt: Date.now(),
     });
 
-    /** Get roles of the shortlist ready: each opened in its turn, or taken from the tab it is open in. */
-    async function addRoles(roles, sender) {
+    /**
+     * Get roles of the shortlist ready: each opened in its turn, or taken from the tab it is open in. One you applied to
+     * already isn't put on the list, and is given back (`sent`: [{ company, role, when }]).
+     */
+    async function addRoles(asked, sender) {
       const { profile } = await store.getActive();
+      const sent = (await asks.sentFor(asked, profile.id)) || [];
+      const roles = asked.filter((r) => !sent.some((x) => x.url === r.url));
       const tabs = (await api.tabs.query({})).filter(isPlain);
       const windowId = isPlain(sender) ? sender.windowId : null;
       let added = 0;
@@ -732,14 +742,16 @@
         return next;
       });
       pump();
-      return { ok: true, added, full };
+      return { ok: true, added, full, sent };
     }
 
     /** Get the application in a tab ready for later: its form is filled when you come back to it. */
-    async function addTab(tabId) {
+    async function addTab(tabId, { by = '' } = {}) {
       const tab = await tabOf(tabId);
       if (!isPlain(tab) || !/^https?:/.test(tab.url || ''))
         return { error: 'JobToFill can’t put this page on the list.' };
+      const first = await asks.ask(tabId, 'night', { toast: by !== 'popup' });
+      if (first && first.ask) return { ask: first.ask };
       const { profile } = await store.getActive();
       const job = (await Promise.resolve(deps.jobOf(tabId, tab.url, profile.id)).catch(() => null)) || {};
       let full = false;
@@ -801,6 +813,13 @@
       const { profileId, item } = found;
       const tab = await tabOf(item.tabId);
       const afresh = { ...BLANK, started: false, seenAt: null, loadAt: Date.now() };
+      // “Get it ready anyway”: that is the answer to what stopped it.
+      if (item.code === 'asks' && tab) {
+        for (const press of ['before-anyway', 'before-carry']) await asks.answer(tab.id, press);
+        await patch(profileId, id, { ...afresh, state: 'opening' });
+        pump();
+        return { ok: true };
+      }
       if (/^(noload|held)$/.test(item.code)) {
         await patch(profileId, id, tab ? { ...afresh, state: 'opening' } : { ...afresh, state: 'waiting' });
         if (tab && item.code === 'noload') await api.tabs.reload(tab.id).catch(() => {});
@@ -1001,7 +1020,7 @@
             ? putBack(msg.items)
             : msg.roles
               ? addRoles(msg.roles.slice(0, night.LIMIT), tab)
-              : addTab(msg.tabId),
+              : asks.answer(msg.before ? msg.tabId : null, msg.before).then(() => addTab(msg.tabId, { by: 'popup' })),
         ),
         'jtf:night-open': say((msg) => open(msg.id)),
         'jtf:night-again': say((msg) => again(msg.id)),

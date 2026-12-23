@@ -15,6 +15,7 @@ import {
   requestSiteAccess,
   tell,
 } from '../ui/common.js';
+import { drawBefore } from '../ui/before.js';
 import {
   coming,
   doubtsOf,
@@ -53,6 +54,7 @@ const blank = (id) => ({
   run: null, // the last fill's check, or Apply for me
   ai: null, // the AI's last run
   notice: null, // what this panel's own Fill had to say
+  before: null, // what there is to say before the application is begun (lib/before.js)
   filling: false, // Fill was pressed, here or elsewhere, and the page isn't settled yet
   loading: false,
   open: null, // the row that is open
@@ -130,12 +132,15 @@ async function read() {
   afresh = false;
   if (!tab.id) return;
   const how = tab.asked ? { asked: true } : { known: true };
-  const [view, run, aiRun] = await Promise.all([
+  const [view, run, aiRun, first] = await Promise.all([
     ask({ type: 'jtf:sheet', tabId: tab.id, watch: FOLLOW, fresh, ...how }),
     ask({ type: 'jtf:run-status', tabId: tab.id }),
     ask({ type: 'jtf:ai-status', tabId: tab.id }),
+    // Once a page: what is known of it from the log, its own words read only where you asked for the page to be.
+    tab.beforeOf === tab.asked ? null : ask({ type: 'jtf:before', tabId: tab.id, names: tab.asked }),
   ]);
   if (tab.closed) return; // a look taken just before it went is no news of it
+  if (first && 'view' in first) Object.assign(tab, { before: first.view, beforeOf: tab.asked });
   if (run && 'run' in run) tab.run = run.run;
   if (aiRun && 'run' in aiRun) tab.ai = aiRun.run;
   const error = !view ? 'It gave no answer.' : view.error;
@@ -203,17 +208,31 @@ async function go(row) {
 }
 
 /** Fill this page, as the popup does: the rules, the AI's answers, then a check. The page's own toast has Undo. */
-async function fill() {
+async function fill({ before = '' } = {}) {
   const consent = aiReady ? requestAiConsent() : Promise.resolve(false); // Firefox asks only straight from the click
   const tab = now;
   Object.assign(tab, { filling: true, pressed: true, notice: null });
   drawHead();
   await consent.catch(() => false);
-  const r = (await ask({ type: 'jtf:fill', tabId: tab.id, check: true, ai: true, toast: true })) || {};
-  Object.assign(tab, { filling: false, pressed: false });
+  const press = { type: 'jtf:fill', check: true, ai: true, toast: true, by: 'panel', before };
+  const r = (await ask({ ...press, tabId: tab.id })) || {};
+  Object.assign(tab, { filling: false, pressed: false, before: r.ask || null });
+  if (r.ask) {
+    if (tab === now) drawHead();
+    return;
+  }
   tab.notice = r.error ? { text: r.error } : r.nowhere ? { text: r.says, tone: '' } : notAsked(r.ai);
   if (tab === now) drawHead();
   await refresh();
+}
+
+/** A button of what is said before an application is begun. */
+async function answerBefore(id, view) {
+  if (/^before-(anyway|other|carry)$/.test(id) && view.way === 'fill') return fill({ before: id });
+  const r = await ask({ type: 'jtf:card', press: id });
+  if (r && r.waiting) return;
+  now.before = r && r.said ? { text: r.said } : null;
+  drawHead();
 }
 
 const aiSettings = (textContent) => ({ textContent, onclick: () => openTab('options/options.html#letters') });
@@ -224,7 +243,7 @@ function notAsked(run) {
   if (!words) return null;
   const action = {
     setup: aiSettings('Set up AI answers'),
-    consent: { textContent: 'Allow', onclick: fill },
+    consent: { textContent: 'Allow', onclick: () => fill() },
     'opt-in-required': aiSettings('Open AI settings'),
   }[run.status];
   return { text: `${plural(run.asked, 'question')} still empty. ${words}`, tone: '', action };
@@ -279,9 +298,10 @@ function drawHead() {
     set(button, !known ? 'Read this page' : !rows ? 'Read it again' : busy ? 'Filling…' : 'Fill this page');
     button.disabled = busy;
     button.classList.toggle('busy', busy);
-    button.onclick = !known ? readThis : rows ? fill : () => refresh({ fresh: true });
+    button.onclick = !known ? readThis : rows ? () => fill() : () => refresh({ fresh: true });
   }
   $('#more').hidden = quiet || !known;
+  drawBefore($('#before'), quiet || !view ? null : now.before, answerBefore);
   $('#head').hidden = quiet || !view;
   document.body.classList.toggle('bare', quiet || !view); // nothing but a line of words: in the middle
   if (ALONE) document.title = `${$('#what').textContent || 'JobToFill'} · beside the page`;
@@ -783,6 +803,8 @@ function heard(news, state) {
 }
 
 api.tabs.onUpdated.addListener((id, change) => {
+  const known = id === now.id ? now : tabs.get(id);
+  if (known && (change.url || change.status === 'loading')) Object.assign(known, { before: null, beforeOf: undefined });
   if (id !== now.id) return;
   if (change.status === 'loading') {
     now.loading = true;

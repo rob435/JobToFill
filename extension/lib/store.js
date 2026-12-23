@@ -1253,12 +1253,13 @@
    * address and the form's: JTF.tracker.findApplication) updates its entry with the richest of both, keeping the date
    * it was first filled. One that was sent already is left as it is: another go at it is an entry of its own, which says
    * so (`again`: the first one's id), unless this fill `follows` it (an employer's questionnaire) or comes within the hour
-   * (the pages after its last step). `anew`: the id of the one the person said to go again at, or that this is no part of.
+   * (the pages after its last step). What the person said when asked (lib/before.js): `anew`, the id of the one they go
+   * again at; `carry`, of the one they carry on with; `other`, of the one this is another role than.
    * `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has been. → the entry.
    */
   const SITTING = 3600e3;
   const addHistory = exclusive(async function addHistory(entry, opts = {}) {
-    const { sameTab = '', trail = [], follows = false, anew = '' } = opts;
+    const { sameTab = '', trail = [], follows = false, anew = '', other = '', carry = '' } = opts;
     const history = await getHistory();
     const now = Date.now();
     const T = JTF.tracker;
@@ -1267,10 +1268,15 @@
       : history.findIndex((h) => h.url === entry.url && now - (h.updatedAt || h.date) < 3600000);
     const was = T && i >= 0 && history[i].id !== sameTab ? history[i] : null;
     const over = was && !follows && T.sentAt(was) && now - (was.updatedAt || was.date) >= SITTING;
-    if (was && (over || was.id === anew)) {
+    const kept = (id) => !!id && history.findIndex((h) => h.id === id) >= 0;
+    if (was && was.id === other) {
+      entry = { ...entry, unlike: [was.id] };
+      i = -1;
+    } else if (was && (over || was.id === anew)) {
       entry = { ...entry, again: was.id };
       i = -1;
-    }
+    } else if (i < 0 && kept(anew)) entry = { ...entry, again: anew };
+    else if (i < 0 && kept(carry)) i = history.findIndex((h) => h.id === carry);
     if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
     else if (T) history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
     else {

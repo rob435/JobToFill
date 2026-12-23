@@ -167,6 +167,9 @@ export function link(a, page) {
   );
 }
 
+/** Open the copy kept with an application, where there is one, when its row is drawn (tracker.js showOne). */
+export const unfold = (id) => open.add(id);
+
 /* ---------------------------------------------------------------- the copy */
 
 /** “3 Dec, 23:41”: with the time only where a page said it went, or for when the form was last read. */

@@ -329,7 +329,8 @@ async function getReady() {
   said = [
     r.added ? DONE[planned()] : '',
     r.full ? 'Tonight’s list is full: ' + plural(r.full, 'role was', 'roles were') + ' left out.' : '',
-    !r.added && !r.full ? 'They are on tonight’s list already.' : '',
+    ...(r.sent || []).map((x) => `${x.company || x.role || 'One of them'} was left out: you applied to it ${x.when}.`),
+    !r.added && !r.full && !(r.sent || []).length ? 'They are on tonight’s list already.' : '',
   ]
     .filter(Boolean)
     .join(' ');

@@ -86,6 +86,7 @@
       "lib/form-address.js",
       "lib/night.js",
       "lib/night-run.js",
+      "lib/before.js",
       "background.js"
     ]
   },
