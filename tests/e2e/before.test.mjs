@@ -234,6 +234,12 @@ test(
     assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
     assert.notEqual(await inPage('role'), 'alert');
     await page.close();
+    // (Applications, left open, asks “Did you send it?” itself each time the log changes, and the popup's card is then over.)
+    await until(h.bg, async () => {
+      const { tabs } = globalThis.JTF.api;
+      const list = (await tabs.query({})).find((t) => /\/tracker\/tracker\.html/.test(t.url || ''));
+      return !!list && tabs.remove(list.id).then(() => true);
+    });
   },
 );
 
