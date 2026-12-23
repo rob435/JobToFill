@@ -229,6 +229,23 @@ function gate(apps, page, patch = {}) {
   return before.create({ ...deps, ...own });
 }
 
+test('before: a storage that fails, reading or writing, never stops a fill', async () => {
+  const page = { url: 'https://acme.com/jobs/10101' };
+  const fails = async () => {
+    throw new Error('Resource::kQuotaBytes quota exceeded');
+  };
+  const asks = (patch) => gate([app('a', 20, page)], page, patch).ask(1, 'fill');
+  const words = (await asks()).ask.text;
+  assert.match(words, /^You applied to this on /);
+  assert.equal(await asks(({ store }) => ({ store: { ...store, getHistory: fails } })), null);
+  assert.equal((await asks(({ area }) => ({ area: () => ({ ...area, get: fails }) }))).ask.text, words);
+  assert.deepEqual(
+    await asks(({ area }) => ({ area: () => ({ ...area, set: fails }) })),
+    { line: words },
+    'filled, and said',
+  );
+});
+
 test('before: one application is asked about once, also where the advert takes one a year', async () => {
   const page = { url: 'https://acme.com/jobs/10101', company: 'Acme', role: 'Operations Analyst' };
   const text = 'Please note that you can only apply to one vacancy per intake year.';

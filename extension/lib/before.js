@@ -424,14 +424,20 @@
       });
       if (!known || !known.found) return null;
       const { found, page } = known;
-      if (!found.stop) {
-        if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
-        else await note(tabId, kept(page, known.f.hit), { passed: [found.kind] });
+      try {
+        if (!found.stop) {
+          if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
+          else await note(tabId, kept(page, known.f.hit), { passed: [found.kind] });
+          return { line: found.text };
+        }
+        const q = await keep(tabId, way, known, press);
+        if (toast) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
+        return { ask: viewOf(q) };
+      } catch (err) {
+        // (No room left to keep the question, and an answer would find none: it is filled, with that said beside it.)
+        console.warn('JobToFill: could not ask about an earlier application:', err);
         return { line: found.text };
       }
-      const q = await keep(tabId, way, known, press);
-      if (toast) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
-      return { ask: viewOf(q) };
     }
 
     /** What the popup and the panel say of a tab when they are opened: the question waiting, else what the log knows. */
