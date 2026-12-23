@@ -137,6 +137,8 @@
   const REPEAT = ['sent', 'page', 'pressed'];
   // What is only said, and stops nothing.
   const LINES = ['past', 'twin', 'late'];
+  // Asked of an application of the log, and kept with it; the others are asked of the job itself.
+  const ITS_OWN = /^(sent|pressed|filled|past)$/;
 
   /**
    * Does a fill never marked as sent look like an application begun? One of a box or two doesn't, nor, on a system that
@@ -239,6 +241,15 @@
       return rec && sameJob(rec.url, url) && Date.now() - rec.at < DAY ? rec : { passed: [] };
     }
 
+    /**
+     * The same for the entry a fill of this tab makes. What was said of the application before it stays with that one:
+     * this one, gone ahead with and sent, is news again.
+     */
+    async function forEntry(tabId, url) {
+      const { passed, ...rec } = await went(tabId, url);
+      return { ...rec, passed: passed.filter((kind) => !ITS_OWN.test(kind)) };
+    }
+
     async function note(tabId, url, patch) {
       const old = await went(tabId, url);
       const passed = [...new Set([...(old.passed || []), ...(patch.passed || [])])];
@@ -282,16 +293,20 @@
           f.hit = earlier(apps, page, now, { skip, asking });
         }
       }
-      let found = pick(f, way, { now, only, passed: asking ? gone.passed : [] });
+      // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then.)
+      const was = asking ? earlier(apps, page, now, {}) : null;
+      const answered = (was && was.sure !== 'maybe' && was.app.passed) || [];
+      const passed = asking ? [...gone.passed, ...answered.filter((kind) => !ITS_OWN.test(kind))] : [];
+      let found = pick(f, way, { now, only, passed });
       // (What the site says itself comes before what the log can't tell: one filled, or pressed, may well have gone.)
       if (asking && !(found && found.kind === 'sent')) {
         const said = await Promise.resolve(pageSays(tabId)).catch(() => null);
         // (What the log has already, and was asked about or has only just gone, isn't news on the site's word.)
-        const known = said && said.before && !f.hit && earlier(apps, page, now, {});
+        const known = said && said.before && !f.hit && was;
         const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
         f.said = old ? { ...said, before: null } : said;
         if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, skip, now));
-        found = pick(f, way, { now, only, passed: gone.passed }) || found;
+        found = pick(f, way, { now, only, passed }) || found;
       }
       return { url, page, apps, held, f, found };
     }
@@ -565,7 +580,7 @@
         .catch(() => {});
     });
 
-    return { ask, view, answer, press, went, look, sentFor, mark };
+    return { ask, view, answer, press, went: forEntry, look, sentFor, mark };
   }
 
   const before = { JUST_SENT, LEFT, SEASON, dayWords, jobName, pick, actionsOf, earlier, namesOf, create };

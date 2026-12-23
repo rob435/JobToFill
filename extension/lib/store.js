@@ -1342,8 +1342,12 @@
     if (i < 0) history.unshift({ id: JTF.util.uid(), date: now, updatedAt: now, stage: 'filled', ...entry });
     else if (T) {
       history[i] = T.mergeApps(history[i], { ...entry, date: now, updatedAt: now });
-      // Filled again, so it is still to be sent: what was pressed before is no longer asked about.
-      if (!T.sentAt(history[i])) delete history[i].pressed;
+      // Filled again, so it is still to be sent: what was pressed before is no longer asked about, and what is pressed
+      // from now on is (a site that never confirms, sent on the second day).
+      if (!T.sentAt(history[i])) {
+        delete history[i].pressed;
+        if (history[i].passed) history[i].passed = history[i].passed.filter((kind) => kind !== 'pressed');
+      }
     } else {
       const filled = Math.max(history[i].filled || 0, entry.filled || 0);
       for (const [k, v] of Object.entries(entry)) if (!(STICKY.includes(k) && history[i][k])) history[i][k] = v;

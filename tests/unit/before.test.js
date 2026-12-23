@@ -8,7 +8,8 @@ const { load } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
-for (const f of ['jobpage', 'tracker', 'again', 'signin', 'before']) require(path.join(LIB, `${f}.js`));
+for (const f of ['jobpage', 'tracker', 'again', 'signin', 'advert', 'tab-jobs', 'employer', 'before'])
+  require(path.join(LIB, `${f}.js`));
 const { before, tracker } = JTF;
 
 const DAY = 86400e3;
@@ -192,4 +193,93 @@ test('before: what was answered is never asked again', () => {
   // Gone ahead with, and sent: that second one is news again.
   const second = app('b', 2, { again: 'a' });
   assert.equal(before.earlier([second, { ...a, passed: ['sent'] }], here, NOW, { asking: true }).app.id, 'b');
+});
+
+/** The gate with the log behind it, as background.js joins them, and a tab for each day the job is opened. */
+async function gate(says = '') {
+  const { store } = JTF;
+  await store.clearHistory();
+  const tabs = new Map();
+  const on = { addListener() {} };
+  const { local, session } = globalThis.chrome.storage;
+  const here = (tabId, tab, profileId) => ({
+    url: tab.url,
+    host: 'acme.com',
+    profileId,
+    company: 'Acme',
+    role: tab.role || 'Operations Analyst',
+    location: 'London',
+  });
+  const g = before.create({
+    api: {
+      tabs: { get: async (id) => tabs.get(id), onUpdated: on, onRemoved: on },
+      storage: { local, session, onChanged: on },
+    },
+    store,
+    area: () => session,
+    mine: async () => [],
+    here: async (...at) => here(...at),
+    pageSays: async () => ({ before: null, closed: null, past: '', text: says }),
+    docsFor: async () => null,
+    showToast: async () => {},
+  });
+  /** The job opened in a new tab, `days` ago: what is asked there, one answer after another. → the kinds asked. */
+  const open = async (days, { answers = [], sends = false, presses = false, ...tab } = {}) => {
+    const id = tabs.size + 1;
+    const at = Date.now() - days * DAY;
+    tabs.set(id, { id, url: `https://acme.com/careers/operations-analyst/${7001}`, ...tab });
+    const asked = [];
+    for (;;) {
+      const r = await g.ask(id, 'fill');
+      if (!r || !r.ask) break;
+      asked.push(r.ask.kind);
+      if (!answers.length) return asked;
+      await g.answer(id, `before-${answers.shift()}`);
+    }
+    // …and it is filled, as logApplication() writes it.
+    const { profile } = await store.getActive();
+    const { passed, anew, carry } = await g.went(id, tabs.get(id).url);
+    const { id: made } = await store.addHistory(
+      { ...here(id, tabs.get(id), profile.id), filled: 9, ...(passed.length ? { passed } : {}) },
+      { anew, carry },
+    );
+    const event = { kind: 'sent', at, messageId: `page:${made}`, from: 'acme.com' };
+    await store.updateHistory((list) =>
+      list.map((a) => {
+        if (a.id !== made) return a;
+        const was = { ...a, date: at, updatedAt: at };
+        return sends ? tracker.advance(was, event) : { ...was, ...(presses ? { pressed: { at } } : {}) };
+      }),
+    );
+    return asked;
+  };
+  return { open, store };
+}
+
+test('before: gone ahead with and sent a second time, a third is asked about', async () => {
+  const { open } = await gate();
+  assert.deepEqual(await open(30, { sends: true }), []);
+  assert.deepEqual(await open(20, { answers: ['anyway'], sends: true }), ['sent']);
+  assert.deepEqual(await open(0), ['sent']);
+});
+
+test('before: an employer’s limit is asked about once for a job, not each day it is opened', async () => {
+  const { open, store } = await gate('You can only apply to one vacancy per intake year.');
+  const other = { url: 'https://acme.com/careers/risk-analyst/9002', role: 'Risk Analyst' };
+  assert.deepEqual(await open(30, { ...other, sends: true }), []);
+  assert.deepEqual(await open(3, { answers: ['anyway'] }), ['limit']);
+  assert.deepEqual(
+    await open(2, { answers: ['carry'] }),
+    ['filled'],
+    'the day after: nor right behind another question',
+  );
+  assert.deepEqual(await open(1), []);
+  assert.equal((await store.getHistory()).length, 2);
+});
+
+test('before: Submit pressed again on a site that never confirms is asked about again', async () => {
+  const { open } = await gate();
+  assert.deepEqual(await open(9, { presses: true }), []);
+  assert.deepEqual(await open(5, { answers: ['carry'], presses: true }), ['pressed']);
+  assert.deepEqual(await open(0), ['pressed']);
 });
