@@ -92,7 +92,7 @@
     limit: ({ limit, spent }, now) => {
       const [last, ...more] = spent;
       const role = last.role ? ` for ${last.role}` : '';
-      const others = more.length ? `, and ${more.length} more before it` : '';
+      const others = more.length ? `, and for ${more.length} more role${more.length === 1 ? '' : 's'} before that` : '';
       const says = limit.company ? whose(limit) : 'The advert';
       return `${says} says: ${quoted(limit.quote)}. You applied there${role} ${dayWords(last.at, now)}${others}.`;
     },

@@ -156,6 +156,11 @@ test('before: an employer that takes one application a year', () => {
     said({ limit: { n: 1, quote }, spent }).text,
     'The advert says: “You may only apply to one programme per recruitment cycle”. You applied there for Summer Analyst on 3 December.',
   );
+  const three = [...spent, { ...spent[0], at: ago(30) }, { ...spent[0], at: ago(40) }];
+  assert.match(
+    said({ limit: { n: 1, quote }, spent: three }).text,
+    / on 3 December, and for 2 more roles before that\.$/,
+  );
   assert.equal(said({ limit: { n: 3, quote }, spent }), null, 'three allowed, one spent');
   assert.equal(said({ limit: { n: 1, quote }, spent: [] }), null);
   // Its careers page's rule, which the advert leaves out.
