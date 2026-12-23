@@ -396,6 +396,8 @@
       if (!known || !known.found) return null;
       const { found, url } = known;
       if (!found.stop) {
+        // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
+        if (way === 'night') return { line: found.text };
         if (found.kind === 'past') await pass(known.f.hit.app.id, 'past');
         else await note(tabId, url, { passed: [found.kind] });
         return { line: found.text };

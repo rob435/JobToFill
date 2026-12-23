@@ -253,7 +253,7 @@ async function gate(says = '') {
     );
     return asked;
   };
-  return { open, store };
+  return { open, store, g, tabs };
 }
 
 test('before: gone ahead with and sent a second time, a third is asked about', async () => {
@@ -291,4 +291,15 @@ test('before: turned down for this very role, the employer’s rule on applying 
   const event = { kind: 'rejected', at: Date.now() - 20 * DAY, messageId: 'no', from: 'shell.example' };
   await store.updateHistory((list) => list.map((a) => tracker.advance(a, event)));
   assert.deepEqual(await open(0, job), ['wait']);
+});
+
+test('before: what Tonight has nobody to say to is said once you are there', async () => {
+  const { open, store, g, tabs } = await gate();
+  assert.deepEqual(await open(40, { sends: true }), []);
+  const event = { kind: 'rejected', at: Date.now() - 20 * DAY, messageId: 'no', from: 'acme.com' };
+  await store.updateHistory((list) => list.map((a) => tracker.advance(a, event)));
+  tabs.set(99, { id: 99, url: 'https://acme.com/careers/operations-analyst/7001' });
+  assert.match((await g.ask(99, 'night', { toast: false })).line, /^They turned you down for this before/);
+  assert.match((await g.ask(99, 'auto')).line, /^They turned you down for this before/);
+  assert.equal(await g.ask(99, 'auto'), null, 'and only once');
 });
