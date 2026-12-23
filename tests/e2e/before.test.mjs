@@ -315,6 +315,25 @@ test('before: the popup says it as it opens, and its buttons answer', async () =
   await page.close();
 });
 
+test('before: the popup asks once whether this page’s application was sent', async () => {
+  // Filled before JobToFill could tell: the popup has a card for those (“Did you send this application?”).
+  await had({ url: h.url(JOB), sent: false, days: 3 });
+  const open = async (at) => {
+    const page = await h.open(at);
+    const popup = await h.extPage(`popup/popup.html?tab=${await h.tabId(page)}`);
+    await until(popup.call, () => !document.querySelector('#tonight-add').hidden);
+    await wait(700);
+    const said = await popup.call(() =>
+      ['#before', '#earlier'].map((id) => document.querySelector(id)).map((b) => (b.hidden ? '' : b.textContent)),
+    );
+    await popup.close();
+    await page.close();
+    return said.map((s) => /Did you send (it|this application)\?/.test(s));
+  };
+  assert.deepEqual(await open(JOB), [true, false]);
+  assert.deepEqual(await open(`${JOB}?role=Data+Scientist&firm=Other`), [false, true], 'on another page, the card');
+});
+
 test('before: the panel asks in its own place', async () => {
   await had({ url: h.url(JOB) });
   const page = await h.open(JOB);
