@@ -85,13 +85,21 @@ test('before: every way of starting says so before a box is filled and before th
     'the panel': (page) => h.handler('jtf:fill', page, { ai: true, toast: true, by: 'panel' }),
     'Fill + letter & CV': (page) => h.handler('jtf:quick-start', page),
     'Apply for me': (page) => h.handler('jtf:autopilot', page),
+    'Answer them with AI': (page) => h.handler('jtf:ai-answer', page),
     Tonight: (page) => h.handler('jtf:night-add', page),
     'Write cover letter': (page) => h.handler('jtf:before-ask', page),
   };
-  for (const [name, start] of Object.entries(ways)) {
-    await had({ url });
+  // With a question for the AI on the page, so that a request it shouldn't have been sent would be counted.
+  const open = async () => {
     const page = await h.open(JOB);
     await listen(h, page);
+    const proud = '<label>Describe a project you are proud of <textarea name="proud"></textarea></label>';
+    await page.evaluate((html) => document.getElementById('error').insertAdjacentHTML('beforebegin', html), proud);
+    return page;
+  };
+  for (const [name, start] of Object.entries(ways)) {
+    await had({ url });
+    const page = await open();
     const [tabs, calls] = [await tabCount(), ai.calls.length];
     const r = await start(page);
     if (name === 'the right-click menu') assert.ok(await asked(page, /You applied to this/), name);
@@ -115,6 +123,12 @@ test('before: every way of starting says so before a box is filled and before th
     assert.equal(onPage, /shortcut|menu/.test(name) ? 1 : 0, `${name}: ${onPage} said on the page`);
     await page.close();
   }
+  // The same page with nothing in the log: the AI is asked.
+  await h.bg(() => globalThis.JTF.store.clearHistory());
+  const [page, calls] = [await open(), ai.calls.length];
+  assert.equal((await h.handler('jtf:fill', page, { ai: true })).ask, undefined);
+  await until(async () => ai.calls.length > calls, null, null, 30000);
+  await page.close();
 });
 
 test('before: “Fill it anyway” fills, keeps the first as it was, and never asks again', async () => {
