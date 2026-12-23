@@ -1216,12 +1216,17 @@ async function tailorCv() {
  */
 async function askedFirst(jobNote) {
   const r = await send({ type: 'jtf:before-ask', tabId }).catch(() => null);
-  if (!r || !r.ask) return true;
+  if (!r || !r.ask) {
+    drawBefore($('#before'), null);
+    return true;
+  }
   jobNote('Nothing is written yet.');
   return new Promise((resolve) => {
     const press = async (id) => {
       const said = await send({ type: 'jtf:before-answer', tabId, press: id }).catch(() => null);
       if (said && said.waiting) return;
+      // (Answered in the popup or on the page meanwhile: looked at afresh, with that answer known.)
+      if (said && !said.ok) return resolve(askedFirst(jobNote));
       drawBefore($('#before'), said && said.said ? { text: said.said } : null);
       if (said && said.go) jobNote('Looking at the application…');
       resolve(!said || said.go);

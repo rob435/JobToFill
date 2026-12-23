@@ -312,6 +312,19 @@ test('before: the letter studio asks before it writes', async () => {
   await page.close();
 });
 
+test('before: the letter studio goes on when its question was answered in the popup', async () => {
+  await had({ url: h.url(JOB) });
+  const page = await h.open(JOB);
+  const studio = await h.extPage(`studio/studio.html?tab=${await h.tabId(page)}`);
+  await until(studio.call, () => document.querySelectorAll('#before button').length === 3);
+  assert.equal((await h.handler('jtf:before-answer', page, { press: 'before-anyway' })).go, true);
+  await studio.call(() => document.querySelector('[data-press="before-anyway"]').click());
+  await until(studio.call, () => !/Nothing is written yet/.test(document.querySelector('#job-body').textContent));
+  assert.equal(await studio.call(() => document.querySelector('#before').hidden), true);
+  await studio.close();
+  await page.close();
+});
+
 test('before: the toolbar button says “Sent” on the posting itself, by its address alone', chromium, async () => {
   const at = 'https://job-boards.greenhouse.io/acmeinc/jobs/4412345';
   await had({ url: 'https://boards.greenhouse.io/acmeinc/jobs/4412345?gh_src=x' });
