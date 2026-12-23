@@ -761,6 +761,9 @@
       await change(profile.id, (list) => {
         const old = night.find(list, { tabId, url: tab.url });
         const still = !!old && standsAt(old, tab.url);
+        // (Stopped to ask about an earlier application, which has just been answered here: it is got ready after all.)
+        if (still && old.tabId === tabId && old.code === 'asks')
+          return list.map((x) => (x === old ? { ...x, ...afresh(), state: 'opening' } : x));
         if (still && old.tabId === tabId && !night.over(old)) return null;
         // (This tab went on from another application of the list: that one's is no longer here.)
         if (old && !still) list = list.map((x) => (x === old ? { ...x, ...gone('left') } : x));
@@ -809,29 +812,31 @@
       return { ok: true };
     }
 
+    /** An item as it was before it was begun. */
+    const afresh = () => ({ ...BLANK, started: false, seenAt: null, loadAt: Date.now() });
+
     /** Try an item again: its page loaded again, got ready after all, or filled again in front of you. */
     async function again(id) {
       const found = await mine(id);
       if (!found) return { error: 'It isn’t on the list any more.' };
       const { profileId, item } = found;
       const tab = await tabOf(item.tabId);
-      const afresh = { ...BLANK, started: false, seenAt: null, loadAt: Date.now() };
       // “Get it ready anyway”: that is the answer to what stopped it.
       if (item.code === 'asks' && tab) {
         for (const press of ['before-anyway', 'before-carry']) await asks.answer(tab.id, press);
-        await patch(profileId, id, { ...afresh, state: 'opening' });
+        await patch(profileId, id, { ...afresh(), state: 'opening' });
         pump();
         return { ok: true };
       }
       if (/^(noload|held)$/.test(item.code)) {
-        await patch(profileId, id, tab ? { ...afresh, state: 'opening' } : { ...afresh, state: 'waiting' });
+        await patch(profileId, id, tab ? { ...afresh(), state: 'opening' } : { ...afresh(), state: 'waiting' });
         if (tab && item.code === 'noload') await api.tabs.reload(tab.id).catch(() => {});
         pump();
       } else if (tab) {
         await focus(tab.id);
         await start(profileId, item, { again: true });
       } else {
-        await patch(profileId, id, afresh);
+        await patch(profileId, id, afresh());
         await openPage(profileId, item, true);
         pump();
       }
@@ -1012,6 +1017,7 @@
 
     return {
       ready,
+      addTab,
       waiting: (tabId) => waits.has(tabId),
       saw,
       ended,

@@ -298,6 +298,43 @@ test('before: Tonight leaves out a role that was applied to, and says so', async
   assert.match((await item()).about, /^You applied/);
 });
 
+test('before: “Get it ready anyway” in Tonight’s own tab, from the popup and from the panel', async () => {
+  const item = () =>
+    h.bg(async () => {
+      const { store } = globalThis.JTF;
+      const [x] = await store.getTonight((await store.getActive()).profile.id);
+      return x && { state: x.state, code: x.code };
+    });
+  for (const from of ['popup', 'panel']) {
+    await had({ url: 'https://acme.example/jobs/9' });
+    const page = await h.open(`${JOB}?from=${from}`);
+    const tab = await h.tabId(page);
+    assert.ok((await h.handler('jtf:night-add', page)).ask, from);
+    // (As Tonight leaves one it opened itself and stopped at: on the list, with its question.)
+    await h.bg(
+      async ([tabId, url]) => {
+        const { store } = globalThis.JTF;
+        const base = { id: `n${tabId}`, url, form: url, tabId, state: 'stopped', code: 'asks', about: 'x' };
+        const at = { addedAt: Date.now(), updatedAt: Date.now() };
+        await store.updateTonight((await store.getActive()).profile.id, () => [{ ...base, ...at, started: true }]);
+      },
+      [tab, page.url()],
+    );
+    const view = await h.extPage(`${from}/${from}.html?tab=${tab}`);
+    await until(view.call, () => document.querySelector('[data-press="before-anyway"]'));
+    await view.call(() => document.querySelector('[data-press="before-anyway"]').click());
+    await until(async () => ((await item()) || {}).code !== 'asks').catch(async (err) => {
+      throw new Error(`${from}: ${err.message}: ${JSON.stringify(await item())}`);
+    });
+    await view.close().catch(() => {});
+    await page.close();
+    await h.bg(async () => {
+      const { store } = globalThis.JTF;
+      await store.updateTonight((await store.getActive()).profile.id, () => []);
+    });
+  }
+});
+
 test('before: the letter studio asks before it writes', async () => {
   await had({ url: h.url(JOB) });
   const page = await h.open(JOB);
