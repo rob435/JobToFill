@@ -229,6 +229,22 @@ function gate(apps, page, patch = {}) {
   return before.create({ ...deps, ...own });
 }
 
+test('before: one application is asked about once, also where the advert takes one a year', async () => {
+  const page = { url: 'https://acme.com/jobs/10101', company: 'Acme', role: 'Operations Analyst' };
+  const text = 'Please note that you can only apply to one vacancy per intake year.';
+  const pageSays = async () => ({ before: null, closed: null, past: '', text });
+  const once = gate([app('a', 20, page)], page, { pageSays });
+  assert.equal((await once.ask(1, 'fill')).ask.kind, 'sent');
+  assert.equal((await once.answer(1, 'before-anyway')).go, true);
+  assert.equal(await once.ask(1, 'fill'), null);
+  // One sent for another of its roles is news.
+  const other = app('b', 9, { url: 'https://acme.com/jobs/20202', role: 'Trading Intern' });
+  const twice = gate([app('a', 20, page), other], page, { pageSays });
+  await twice.ask(1, 'fill');
+  await twice.answer(1, 'before-anyway');
+  assert.match((await twice.ask(1, 'fill')).ask.text, /You applied there for Trading Intern on /);
+});
+
 test('before: an answer is about the job it was given for, also where a site has one address for all its forms', async () => {
   const url = 'https://apply.careers.acme.com/';
   const page = { url, company: 'Acme', role: 'Operations Analyst' };

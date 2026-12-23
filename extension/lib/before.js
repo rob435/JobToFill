@@ -333,7 +333,10 @@
         const known = said && said.before && !f.hit && earlier(apps, page, now, {});
         const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
         f.said = old ? { ...said, before: null } : said;
-        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, skip, now));
+        // (One they were told of, and go on after all the same, doesn't come back as the one an advert takes a year.)
+        const told = f.hit ? null : earlier(apps, page, now, { skip });
+        const less = told ? [...skip, told.app.id] : skip;
+        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, less, now));
         found = pick(f, way, { now, only, passed: gone.passed }) || found;
       }
       return { url, page, apps, held, f, found };
