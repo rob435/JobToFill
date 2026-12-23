@@ -216,8 +216,35 @@ test('what a page says after a submit', () => {
     'We could not sign you in.',
     'Login failed',
     'E-Mail-Adresse oder Kennwort ungültig',
+    // iCIMS's own, and others that name the two boxes in every other way.
+    'The password you entered is incorrect.',
+    'Password is not correct',
+    'Your login details are incorrect',
+    'The details you entered are not recognised.',
+    'We don’t recognise those details',
+    'Email and password do not match',
+    'The password you entered does not match our records.',
+    'That email and password combination didn’t work.',
+    'Username/password combination is not valid',
+    'Your sign in attempt was not successful.',
+    'Identifiant ou mot de passe incorrect.',
+    'Benutzername oder Passwort ist falsch',
+    'Ungültiger Benutzername oder Kennwort',
+    'El usuario o la contraseña no son correctos',
+    'Nome utente o password non validi',
+    'Ongeldige gebruikersnaam of wachtwoord',
   ];
   for (const t of bad) assert.equal(accounts.readMessages(t).badLogin, true, t);
+  // A wrong password, never a link to open: read as one, it was sent again on each Fill without being counted.
+  for (const t of [
+    'Please check your email and password and try again.',
+    'Check your email address and password, then try again.',
+    'Please verify your email and password and try again.',
+  ]) {
+    const said = accounts.readMessages(t);
+    assert.deepEqual(said, { exists: false, badLogin: true, verifyEmail: false }, t);
+    assert.equal(accounts.isVerifyNotice(t), false, t);
+  }
   for (const t of [
     'If you already have an account, sign in.',
     'Email address registered with us will receive updates.',
@@ -266,6 +293,10 @@ test('a sign-in that says the account is locked, or that there is no such accoun
     ['Your account has been locked. Please try again in 30 minutes.', 'yes'],
     ['Your account is locked due to too many failed login attempts.', 'yes'],
     ['Too many failed sign-in attempts. Try again later.', 'yes'],
+    ['Account locked', 'yes'],
+    ['You have exceeded the number of allowed sign-in attempts.', 'yes'],
+    ['Votre compte est verrouillé.', 'yes'],
+    ['Ihr Konto wurde gesperrt.', 'yes'],
     // Workday says this of any wrong password: it settles nothing.
     ['You may have entered the wrong email address or password or your account might be locked.', 'maybe'],
     ['Your account may have been locked.', 'maybe'],
