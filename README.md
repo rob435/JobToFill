@@ -12,7 +12,7 @@ A browser extension for Chrome, Edge, Brave and Firefox that fills in job applic
 - **Writes cover letters and tailors your CV** to the job, from your CV and what you tell it under _Your story_: projects, results, why you want the work.
 - **Goes through the whole application** with _Apply for me_: every step, the AI’s answers, your letter and CV. When the site turns a step down, it reads what it says, fixes those fields and tries again, then stops at the step that submits.
 - **Tells you when you’ve applied to a job before**, before anything is filled in, and when a job has closed.
-- **Signs you in to job portals**, creates an account (with its own strong password) only where you have none, and types in the codes they email you.
+- **Signs you in to job portals**, creates an account (with its own strong password) only when nothing shows you have one, and types in the codes they email you.
 - **Finds smaller firms** including boutique advisers and early tech teams. [Explore tech firms](docs/discovery-research.md) adds YC and Seedcamp companies and helps you check for student and graduate roles.
 - **Fills everyday forms too**: sign-ups and checkouts, with your saved passwords and cards.
 - **Never submits.** You always press Submit yourself.
