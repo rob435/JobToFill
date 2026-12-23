@@ -382,3 +382,18 @@ test('before: a surveyor’s application is no survey about one', async () => {
   assert.equal((await open({ url, company: 'Acme', role: 'Graduate Quantity Surveyor' }).ask())[0], 'sent');
   assert.equal(await open({ url, company: 'Acme', role: 'Candidate Survey' }).ask(), null);
 });
+
+test('before: an address all of an employer’s jobs share says nothing of which one it is', async () => {
+  // HSBC's portal: only the names match, so it says which job it means…
+  const url = 'https://apply.careers.hsbc.com/';
+  const { open } = gate([was('HSBC', 'Global Banking Internship', url)]);
+  const first = open({ url, company: 'HSBC', role: 'Global Banking Internship 2027' });
+  assert.match(
+    (await first.ask())[1],
+    /^You applied for Global Banking Internship at HSBC \(London\) on .* looks like/,
+  );
+  // …and “It’s a different role” is about this one, not about whatever is there next.
+  await first.answer('other');
+  assert.equal(await open({ url, company: 'HSBC', role: 'Global Banking Internship 2027' }).ask(), null);
+  assert.equal((await open({ url, company: 'HSBC', role: 'Global Banking Internship' }).ask())[0], 'sent');
+});

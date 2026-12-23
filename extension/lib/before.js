@@ -190,15 +190,21 @@
     ].filter(Boolean);
   }
 
-  /** Did the person say this page is another role than `app`? */
-  const unlike = (app, here) => (app.unlike || []).some((name) => namesOf(here).includes(name));
+  /**
+   * Did the person say this page is another role than the application found there? By its address or what the job is
+   * called; found by name alone, by that name (HSBC's one address is every job's).
+   */
+  const unlike = ({ app, why }, here) =>
+    namesOf(here)
+      .slice(why === 'name' ? -1 : 0)
+      .some((name) => (app.unlike || []).includes(name));
 
   /**
    * The earlier application there is something to say of: tracker.earlier() without those the person said are another
    * role, and (`asking`) those already asked about.
    */
   function earlier(apps, here, now, { skip = [], asking = false } = {}) {
-    const out = [...skip, ...apps.filter((a) => unlike(a, here)).map((a) => a.id)];
+    const out = [...skip];
     for (;;) {
       const hit = JTF.tracker.earlier(apps, here, now, { skip: out });
       if (!hit) return null;
@@ -206,8 +212,8 @@
       const { pageUrl } = JTF.application;
       // Of one deleted from the log only a line stayed: its number tells it, never its names alone.
       const sure = !hit.app.gone || hit.sure === 'sure';
-      if (sure && !(asking && (hit.app.passed || []).includes(kind)))
-        return { ...hit, samePage: !!here.url && pageUrl(hit.app.url) === pageUrl(here.url) };
+      if (sure && !unlike(hit, here) && !(asking && (hit.app.passed || []).includes(kind)))
+        return { ...hit, samePage: !!here.url && hit.why !== 'name' && pageUrl(hit.app.url) === pageUrl(here.url) };
       out.push(hit.app.id);
     }
   }
