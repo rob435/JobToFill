@@ -300,6 +300,27 @@ test('log: a second go at a job that was sent is an entry of its own, and the fi
   }
 });
 
+test('log: a third go stays apart from the first, and a second from the one its first was made one with', async () => {
+  const at = (id, days, over) => sent(entry(id, days, workday(over)), Date.now() - days * DAY);
+  const three = [at('one', 60), at('two', 30, { again: 'one' }), at('three', 5, { again: 'two' })];
+  assert.deepEqual(T.mergeDuplicates(three).list, three);
+  assert.equal(T.goesBefore(three, three[2]).pop().id, 'one', 'the tracker: “Again: first applied …”');
+  assert.deepEqual(T.mergeDuplicates([three[2], three[0]]).moved, {}, 'the second deleted since');
+  // Filled from its posting, then at a step whose address named no job: one application, once that is known.
+  const first = [entry('try', 61, workday()), at('one', 60), at('two', 30, { again: 'one' })];
+  const { list, moved } = T.mergeDuplicates(first);
+  assert.deepEqual(
+    [list.map((a) => [a.id, a.again]), moved],
+    [
+      [
+        ['two', 'try'],
+        ['try', undefined],
+      ],
+      { one: 'try' },
+    ],
+  );
+});
+
 /* --------------------------------------------------------- nothing is lost */
 
 const LEVER = 'https://jobs.lever.co/acme/0f4a1a5e-7f3e-4d55-9d2e-1f8c6c1f2a11';

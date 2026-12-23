@@ -490,15 +490,15 @@
   }
 
   /**
-   * Are two entries never to be made one: two goes at one job (`again`: the id of the one before), or two roles, as the
-   * person said (`unlike`: the entries and pages it is another role than)?
+   * Are two entries never to be made one: two goes at one job (`again`: the id of the one before, which may have been
+   * deleted since), or two roles, as the person said (`unlike`: the entries and pages it is another role than)?
    */
   const twice = (a, b) =>
     (a.unlike || []).includes(b.id) ||
     (b.unlike || []).includes(a.id) ||
     a.again === b.id ||
     b.again === a.id ||
-    (!!a.again && a.again === b.again && !!sentAt(a) && !!sentAt(b));
+    (!!(a.again || b.again) && !!sentAt(a) && !!sentAt(b));
 
   /** The entry an id stands for: its own, or the one it was merged into (and that one, once, into another). */
   function keeper(apps, id) {
@@ -621,6 +621,17 @@
     return settle(out);
   }
 
+  /** The goes at one job before this one, the last first: a third's `again` names the second, and that one's the first. */
+  function goesBefore(apps, app) {
+    const out = [];
+    for (let a = app; a && a.again; a = out[out.length - 1]) {
+      const before = apps.find((x) => x.id === a.again);
+      if (!before || out.includes(before)) break;
+      out.push(before);
+    }
+    return out;
+  }
+
   /**
    * The log with one entry per application: { list (newest first), moved: { [id]: id kept }, copies }. Each entry is
    * asked of those before it as if it had just been filled. Two of one job (its number, its posting's address) become
@@ -644,12 +655,15 @@
       ];
     };
     const mark = (a, i) => marks(a).forEach((k) => seen.set(k, (seen.get(k) || new Set()).add(i)));
-    for (const next of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
+    for (const a of [...(apps || [])].sort((x, y) => (x.date || 0) - (y.date || 0))) {
+      // (The one it is another go after may have been made one with another.)
+      const next = moved[a.again] ? { ...a, again: moved[a.again] } : a;
+      const before = goesBefore(out, next);
       const near = [...new Set(marks(next).flatMap((k) => [...(seen.get(k) || [])]))].sort((x, y) => x - y);
       const ties = next.kept
         ? []
         : near
-            .filter((n) => !out[n].kept && !twice(out[n], next))
+            .filter((n) => !out[n].kept && !twice(out[n], next) && !before.includes(out[n]))
             .map((n) => [n, tie(out[n], next, next.date || 0, { stored: true })]);
       const [i] = ties.find(([, t]) => t === 'job') || [];
       if (i != null) {
@@ -1751,6 +1765,7 @@
     findApplication,
     standing,
     mergeApps,
+    goesBefore,
     mergeDuplicates,
     keeper,
     restore,
