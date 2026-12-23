@@ -335,6 +335,44 @@ test(
 
 /* ------------------------------------------- answers that say little */
 
+test(
+  'the first sign-in answered with “Create Account” again, and no word why: no account is asked for, and Fill signs in',
+  { skip },
+  async () => {
+    const { page, id } = await start(`${WD}?fresh=1&glitch=1&existing=${DEFAULT_PASSWORD}`);
+    await eventually(async () => (await stored(page, 'tries')) === '1', 30000, 'the sign-in');
+    await over(id);
+    assert.match(await toast(page), /came back without saying whether it took the sign-in/);
+    assert.equal(await stored(page, 'creates'), null, 'the page opening on it is no reason to create one');
+    await press(id);
+    await page.waitForURL(/workday\.html/, { timeout: 30000 });
+    assert.equal(await stored(page, 'creates'), null);
+    assert.equal(await stored(page, 'tries'), '2');
+    await page.close();
+  },
+);
+
+test('a site slow to answer: nothing else is sent meanwhile, and its refusal is heard', { skip }, async () => {
+  // Your own password, typed in and sent by Fill: the default one never takes its place while the site thinks.
+  const page = await h.newPage();
+  await page.goto(`${WD}?fresh=1&view=login&slow=6000&existing=My-Own-Pass-1`);
+  await sleep(400);
+  const id = await h.tabId(page);
+  await page.fill('[data-automation-id="email"]', EMAIL);
+  await page.fill('[data-automation-id="password"]', 'My-Own-Pass-1');
+  await press(id);
+  await page.waitForURL(/workday\.html/, { timeout: 30000 });
+  assert.deepEqual(JSON.parse(await stored(page, 'signedIn')), { username: EMAIL, password: 'My-Own-Pass-1' });
+  assert.equal(await stored(page, 'tries'), '1');
+  await page.close();
+  // The default one, refused six seconds later.
+  await h.bg((host) => globalThis.JTF.passwords.notePlace(`${host}|`, { exists: Date.now() }), WD_HOST);
+  const next = await start(`${WD}?fresh=1&view=login&slow=6000&existing=Another-Pass-99`);
+  await eventually(async () => /didn’t take your default/.test(await toast(next.page)), 30000, 'why it stopped');
+  assert.equal(await stored(next.page, 'tries'), '1');
+  await next.page.close();
+});
+
 /* ---------------------------------------------------- signed in by hand */
 
 /** Workday's sign-in, an account known there and no password for it: Fill leaves it to you. */

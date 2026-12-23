@@ -223,6 +223,8 @@
   /** Was one sent as often as it may be, with no answer JobToFill could read? It may well have signed in. */
   const unsure = (rec, now) => fresh(rec, now).some((t) => !t.refused && t.n >= 2);
   const refusals = (rec, now) => fresh(rec, now).filter((t) => t.refused).length;
+  /** Every sign-in sent, whatever came of it: a site counts those it says nothing of too. */
+  const sends = (rec, now) => fresh(rec, now).reduce((n, t) => n + Math.max(1, t.n), 0);
   const within = (at, now) => !!at && now - at < RESTS;
 
   /* ------------------------------------------------------- what comes next */
@@ -234,9 +236,11 @@
    *              (one refused, or put in before) or '': an old "wrong password" on the page says nothing of the first two
    *   evidence   see evidence(); exists: this page has just said so
    *   bad, absent, locked   what the page says: wrong password, no such account, account locked
-   *   refusals   how many wrong sign-ins here in the last half hour; unsure: one went twice, and nothing said how it went
+   *   refusals   how many wrong sign-ins here in the last half hour; sends: those the site said nothing of too; unsure:
+   *              one went twice, and nothing said how it went
    *   toSignin, toSignup    the page's own links to the other form
-   *   creating   the sign-up form was gone to on purpose: by the person, or by the flow once signing in had failed
+   *   creating   the sign-up form was gone to on purpose: by the person, or by the flow once signing in had failed. Never
+   *              because a page opens on it by itself, which says nothing
    *   stuck      this password was put in the box once already and didn't stay
    */
   function next(s) {
@@ -252,6 +256,7 @@
     }
     if (s.locked) return stop('locked');
     if (s.refusals >= MOST) return stop('enough');
+    if (s.sends >= MOST) return stop('unsure');
     if (s.absent) return !known && s.toSignup ? { do: 'to-signup', why: 'absent' } : stop('absent');
     if (s.typed === 'yours') return { do: 'signin', why: 'yours' };
     if (s.next) {
@@ -436,6 +441,7 @@
     refused,
     unsure,
     refusals,
+    sends,
     within,
     next,
     room,

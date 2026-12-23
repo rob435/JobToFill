@@ -50,6 +50,7 @@ const TABLE = [
 
   ['sent twice, and no answer anyone could read', { ...LOGIN, unsure: true }, 'stop', 'unsure'],
   ['…on a page that opens on sign-up', { ...SIGNUP, unsure: true }, 'to-signin', 'try'],
+  ['three sent, and nothing said of two', { ...LOGIN, next: true, refusals: 1, sends: 3 }, 'stop', 'unsure'],
 
   ['nothing to try, nothing known', LOGIN, 'to-signup', 'nothing'],
   ['…on a page with no way to create one', { kind: 'login' }, 'stop', 'nothing'],
@@ -186,6 +187,13 @@ test('played through: signed in first, created only where there is no account, w
   assert.deepEqual([none.creates, none.end], [1, 'unknown']);
   const next = play({ opens: 'signup', silent: true, account: 'Other' }, { evidence: { why: 'said' } });
   assert.deepEqual(next, { path: ['to-signin'], end: 'unknown', tries: [], creates: 0 });
+});
+
+test('every sign-in sent counts, answered or not', () => {
+  const rec = signin.refuse(signin.noteTry(signin.noteTry(signin.noteTry({}, 'a', NOW), 'a', NOW), 'b', NOW), 'b', NOW);
+  assert.equal(signin.refusals(rec, NOW), 1);
+  assert.equal(signin.sends(rec, NOW), 3, 'the site may count those it says nothing of');
+  assert.equal(signin.sends(rec, NOW + 31 * 60e3), 0);
 });
 
 test('no site can keep it clicking, and no password goes twice', () => {
