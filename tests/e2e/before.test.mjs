@@ -709,17 +709,20 @@ test('before: a page canâ€™t answer for you, and no message meant for JobToFillâ
       const [r] = await globalThis.JTF.api.scripting.executeScript({ target: { tabId }, func, args });
       return r.result;
     },
-    [id, [own, { tabId: id, id: 'before-anyway' }]],
+    [id, [[...own, 'jtf:signin-noted'], { tabId: id, id: 'before-anyway', press: 'before-anyway' }]],
   );
-  assert.deepEqual(heard, []);
+  assert.deepEqual(heard, ['jtf:signin-noted'], 'only what a page is there to say');
   const popup = await h.extPage(`popup/popup.html?tab=${id}`);
-  const taken = await popup.call(async (types) => {
-    const { api } = globalThis.JTF;
-    const out = [];
-    for (const type of types) if ((await api.runtime.sendMessage({ type }).catch(() => null)) != null) out.push(type);
-    return out;
-  }, fromPages);
-  assert.deepEqual(taken, []);
+  const taken = await popup.call(
+    async (types) => {
+      const { api } = globalThis.JTF;
+      const out = [];
+      for (const type of types) if ((await api.runtime.sendMessage({ type }).catch(() => null)) != null) out.push(type);
+      return out;
+    },
+    [...fromPages, 'jtf:before-answer'],
+  );
+  assert.deepEqual(taken, ['jtf:before-answer']);
   await popup.close();
   assert.deepEqual([await boxes(page), await files(page)], [0, 0]);
   await page.close();
