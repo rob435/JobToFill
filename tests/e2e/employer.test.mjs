@@ -35,11 +35,15 @@ const log = (...entries) =>
     ([list, id]) => globalThis.JTF.store.updateHistory(() => list.map((e) => ({ profileId: id, ...e }))).then(() => 0),
     [entries, profileId],
   );
-/** Fill `page`, until the log has it too: it is written after the fill, and not into the next test's. */
+/**
+ * Fill `page`, until the log has it too: it is written after the fill, and not into the next test's. (Nothing to fill,
+ * nothing logged: a box emptied by a test may have been put back before the fill, content/keep.js.)
+ */
 const fill = async (page) => {
   const from = Date.now();
   const r = await h.fill(page);
-  await until(h.bg, (t) => globalThis.JTF.store.getHistory().then((l) => l.some((a) => a.updatedAt >= t)), from);
+  const has = (t) => globalThis.JTF.store.getHistory().then((l) => l.some((a) => a.updatedAt >= t));
+  if (r.filled) await until(h.bg, has, from);
   return r;
 };
 /** What the form holds, as the page has it. */
