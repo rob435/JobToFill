@@ -9,6 +9,11 @@ import { el } from './common.js';
  * was just asked for, so the keyboard goes to it.
  */
 export function drawBefore(box, view, press, { loud = false } = {}) {
+  // Drawn already: left as it is. The panel draws its head at every change of the page, and a screen reader would hear the
+  // question each time, and the keyboard lose the button it was on.
+  const shows = JSON.stringify(view && [view.text, view.way, view.actions]);
+  if (!loud && box.dataset.shows === shows) return;
+  box.dataset.shows = shows;
   box.hidden = !view;
   box.className = `before${view && view.stop ? ' asks' : ''}`;
   if (!view) return box.replaceChildren();

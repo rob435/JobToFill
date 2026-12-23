@@ -5,7 +5,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { isFirefox, launch, listen, pressToast, PROFILE, RESUME_PDF, toasts, until } from './harness.mjs';
+import { isFirefox, launch, listen, pressToast, PROFILE, RESUME_PDF, toasts, typeInto, until } from './harness.mjs';
 import { mockAi } from './mock-ai.mjs';
 
 const DAY = 86400000;
@@ -320,9 +320,29 @@ test('before: the panel asks in its own place', async () => {
   const page = await h.open(JOB);
   const panel = await h.extPage(`panel/panel.html?tab=${await h.tabId(page)}`);
   await until(panel.call, () => document.querySelectorAll('#before button').length === 3);
+  // The keyboard stays on its button, and it is read out once, whatever changes on the page meanwhile.
+  await panel.call(() => document.querySelector('[data-press="before-anyway"]').focus());
+  await typeInto(page, 'input[name="linkedin"]', 'https://linkedin.com/in/ada');
+  await until(panel.call, () => /linkedin\.com\/in\/ada/.test(document.body.innerText));
+  assert.equal(await panel.call(() => document.activeElement.dataset.press), 'before-anyway');
+  await typeInto(page, 'input[name="linkedin"]', '');
   await panel.call(() => document.querySelector('[data-press="before-anyway"]').click());
   await until(async () => (await boxes(page)) >= 4);
   await until(panel.call, () => !document.querySelectorAll('#before button').length);
+  await panel.close();
+  await page.close();
+});
+
+test('before: answered on the page, the panel beside it doesn’t go on asking', async () => {
+  await had({ url: h.url(JOB) });
+  const page = await h.open(JOB);
+  await listen(h, page);
+  const panel = await h.extPage(`panel/panel.html?tab=${await h.tabId(page)}`);
+  await until(panel.call, () => document.querySelectorAll('#before button').length === 3);
+  await shortcut(page);
+  assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
+  await until(async () => (await boxes(page)) >= 4);
+  await until(panel.call, () => document.querySelector('#before').hidden);
   await panel.close();
   await page.close();
 });
