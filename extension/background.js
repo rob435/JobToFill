@@ -1619,8 +1619,9 @@ async function flowSecrets(msg, sender, fill, portal) {
   if (!fill.flow || !page || !(page.pure || page.emailFirst) || !sender.tab) return null;
   const tabId = sender.tab.id;
   const flow = await getFlow(tabId);
-  if (!page.jobPortal && !flow && !fill.flow.quick && !(await onJobTrail(tabId, sender.url))) return null;
   const { hostname: host } = new URL(sender.url);
+  if (globalThis.JTF.accounts.everyday(host)) return null;
+  if (!page.jobPortal && !flow && !fill.flow.quick && !(await onJobTrail(tabId, sender.url))) return null;
   const here = { ...page, host, portal: portal || (flow && flow.portal) || '', url: sender.url };
   const look = await signinLook(here, passwordAllowedIn(sender));
   if (msg.password === 'signup')
@@ -6078,8 +6079,8 @@ async function accountStep(tabId, frames, settings, opts) {
     /* not a web page */
   }
   if (!secure) return null;
-  // Never run account auto-submit on checkout pages.
-  if (page.formKind === 'checkout') {
+  // Never run account auto-submit on checkout pages, nor where your Google or LinkedIn account signs in.
+  if (page.formKind === 'checkout' || globalThis.JTF.accounts.everyday(page.host)) {
     if (flow) await endFlow(tabId);
     return null;
   }

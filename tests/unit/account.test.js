@@ -288,6 +288,13 @@ test('of the buttons that say “Submit”, a registration’s alone is an accou
     assert.equal(accounts.intent(text, page), null, text);
 });
 
+test('your everyday accounts’ own sign-ins are no job portal’s, wherever they send you on to', () => {
+  for (const host of ['accounts.google.com', 'www.linkedin.com', 'login.microsoftonline.com', 'appleid.apple.com'])
+    assert.equal(accounts.everyday(host), true, host);
+  for (const host of ['acme.wd3.myworkdayjobs.com', 'careers.google.com', 'www.metacareers.com', 'jobs.apple.com', ''])
+    assert.equal(accounts.everyday(host), false, host);
+});
+
 test('a sign-in that says the account is locked, or that there is no such account', () => {
   const locked = [
     ['Your account has been locked. Please try again in 30 minutes.', 'yes'],

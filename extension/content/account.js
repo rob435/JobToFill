@@ -352,7 +352,7 @@
 
   /** Does this sign-in / sign-up page belong to a job portal (eligible for automatic accountFlow clicks)? */
   function isJobPortal(out, opts) {
-    if (out.formKind === 'checkout') return false;
+    if (out.formKind === 'checkout' || A().everyday(location.hostname)) return false;
     if (out.portal || out.system) return true;
     const hosts = (opts && opts.applicationHosts) || [];
     if (hosts.includes(location.hostname)) return true;

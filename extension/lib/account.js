@@ -224,6 +224,12 @@
     return SUCCESSFACTORS.test(h) || WORKDAY_SITES.test(h) || TENANTS.some(([at]) => at.test(h));
   };
 
+  // Your own everyday accounts, which an employer's site may send you to: Google's careers site signs you in at
+  // accounts.google.com, whose address then says "careers" and "apply" too. No portal's: no password is tried there.
+  const EVERYDAY =
+    /^(?:accounts\.google\.com|login\.(?:live|microsoftonline|microsoft|yahoo)\.com|(?:appleid|idmsa|account)\.apple\.com)$|(?:^|\.)(?:linkedin|facebook|github)\.com$/;
+  const everyday = (host) => EVERYDAY.test(String(host || '').toLowerCase());
+
   /**
    * Which employer a shared portal host is for, so a login saved for one employer isn't taken for another's:
    * every SuccessFactors company lives on career8.successfactors.com (…?company=MoodysProd), and Workday's
@@ -300,6 +306,7 @@
     unknownAccount,
     isCaptchaFrame,
     sharedHost,
+    everyday,
     portal,
   };
   JTF.accounts = accounts;

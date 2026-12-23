@@ -437,6 +437,35 @@ test('a locked account is left alone, on the page opened anew too, and no other 
   await page.close();
 });
 
+test(
+  'Google’s own sign-in, on the way to a job there, is yours alone: nothing tried, held or asked',
+  { skip },
+  async () => {
+    const sent = [];
+    await h.context.route('https://accounts.google.com/**', (r) => {
+      if (r.request().method() === 'POST') sent.push(r.request().postData());
+      return r.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: '<title>Sign in - Google Accounts</title><h1>Welcome</h1><p>to continue to Google Careers</p><form method="post"><label for="e">Email</label><input id="e" name="e" type="email" autocomplete="username"><label for="p">Enter your password</label><input id="p" name="p" type="password" autocomplete="current-password"><button>Sign in</button></form>',
+      });
+    });
+    await secrets([], DEFAULT_PASSWORD, 'generate');
+    const { page, id } = await start(
+      'https://accounts.google.com/signin?continue=https://careers.google.com/jobs/apply',
+    );
+    await sleep(1500);
+    assert.equal(await flowOf(id), null);
+    assert.deepEqual(sent, [], 'your default password is not your Google account’s');
+    assert.equal(await value(page, '#p'), '');
+    await page.fill('#p', 'My-Google-Pass-1');
+    await page.click('button');
+    await eventually(async () => sent.length === 1, 10000, 'the page’s own sign-in');
+    await sleep(500);
+    assert.ok(!(await held(id)), 'nor is what you type there held');
+    await page.close();
+  },
+);
+
 /* ---------------------------------------------------- signed in by hand */
 
 /** Workday's sign-in, an account known there and no password for it: Fill leaves it to you. */
