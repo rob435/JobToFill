@@ -344,6 +344,17 @@ test('before: “It’s a different role” holds for its next steps, whatever t
   assert.equal(await step.ask(), null);
 });
 
+test('before: “Did you send it?” is not said again once you carry on', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const { open } = gate([was('Acme', 'Operations Analyst', url, { sent: false })]);
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const tab = open(page);
+  assert.equal((await tab.ask())[0], 'filled');
+  await tab.answer('carry');
+  assert.equal(await tab.view(), '');
+  assert.equal(await open(page).view(), '', 'nor in another tab');
+});
+
 test('before: one address for several jobs: what the page is headed tells them apart', async () => {
   const asks = async (from, role, to, now) =>
     ((await gate([was('Acme', role, from, { days: 60 })])

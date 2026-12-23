@@ -421,8 +421,11 @@
       const { f, found, apps, page, held } = known;
       if (found) {
         const passed = [...((f.hit.app && f.hit.app.passed) || []), ...(await went(tabId, known.url)).passed];
-        if (!found.stop || passed.includes(found.kind)) return { kind: found.kind, stop: false, text: found.text };
-        return viewOf(await keep(tabId, 'fill', known, {}));
+        const told = passed.includes(found.kind);
+        if (found.stop && !told) return viewOf(await keep(tabId, 'fill', known, {}));
+        // (“Did you send it?” is nothing to say once “Carry on” has answered it.)
+        if (!(told && /^(pressed|filled)$/.test(found.kind)))
+          return { kind: found.kind, stop: false, text: found.text };
       }
       const written = await docs(tabId, held, apps).catch(() => '');
       if (written) return { kind: 'docs', stop: false, text: written };
