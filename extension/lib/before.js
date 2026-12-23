@@ -305,6 +305,9 @@
         const known = said && said.before && !f.hit && was;
         const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
         f.said = old ? { ...said, before: null } : said;
+        // (Known by its number alone so far: what the employer says goes by its name, and by where the job is.)
+        if (said && !only && page.follows === undefined)
+          page = (await hereOf(tabId, tab, profile.id).catch(() => null)) || page;
         if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, skip, now));
         found = pick(f, way, { now, only, passed }) || found;
       }

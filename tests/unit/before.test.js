@@ -206,7 +206,7 @@ async function gate(says = '') {
     url: tab.url,
     host: 'acme.com',
     profileId,
-    company: 'Acme',
+    company: tab.company || 'Acme',
     role: tab.role || 'Operations Analyst',
     location: 'London',
   });
@@ -282,4 +282,13 @@ test('before: Submit pressed again on a site that never confirms is asked about 
   assert.deepEqual(await open(9, { presses: true }), []);
   assert.deepEqual(await open(5, { answers: ['carry'], presses: true }), ['pressed']);
   assert.deepEqual(await open(0), ['pressed']);
+});
+
+test('before: turned down for this very role, the employer’s rule on applying again is what is said, at the first press', async () => {
+  const { open, store } = await gate();
+  const job = { url: 'https://shell.example/jobs/57170', company: 'Shell', role: 'Assessed Internship Programme 2027' };
+  assert.deepEqual(await open(40, { ...job, sends: true }), []);
+  const event = { kind: 'rejected', at: Date.now() - 20 * DAY, messageId: 'no', from: 'shell.example' };
+  await store.updateHistory((list) => list.map((a) => tracker.advance(a, event)));
+  assert.deepEqual(await open(0, job), ['wait']);
 });
