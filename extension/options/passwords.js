@@ -213,6 +213,7 @@ function loginsGroup(data, profile, save) {
       const secret = secretInput(c.password, (password) => edit({ password }), '', `Password for ${c.host}`);
       secret.input.addEventListener('input', () => onType(c.id, { password: secret.input.value }));
       const user = el('input', {
+        className: 'username',
         value: c.username || '',
         autocomplete: 'off',
         attrs: { 'aria-label': `Username for ${c.host}` },
