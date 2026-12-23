@@ -200,8 +200,14 @@ test('before: what was answered is never asked again', () => {
   assert.equal(before.earlier([second, { ...a, passed: ['sent'] }], here, NOW, { asking: true }).app.id, 'b');
 });
 
+/** What a page's address says of its job: its number, on a recruiting system. */
+const board = (url) => {
+  const { name = '', jobId = '', company = '' } = JTF.jobpage.ats(url);
+  return { ats: name, jobId, atsCompany: company };
+};
+
 /** The gate with the log behind it, as background.js joins them, and a tab for each day the job is opened. */
-async function gate(says = '') {
+async function gate(says = '', { already = null, holds = async () => [] } = {}) {
   const { store } = JTF;
   await store.clearHistory();
   const tabs = new Map();
@@ -210,7 +216,8 @@ async function gate(says = '') {
   await session.remove(Object.keys(await session.get(null))); // (what was answered in the test before's tabs)
   const here = (tabId, tab, profileId) => ({
     url: tab.url,
-    host: 'acme.com',
+    host: new URL(tab.url).hostname,
+    ...board(tab.url),
     profileId,
     company: tab.company || 'Acme',
     role: tab.role || 'Operations Analyst',
@@ -223,14 +230,20 @@ async function gate(says = '') {
     },
     store,
     area: () => session,
-    mine: async () => [],
+    mine: holds,
     here: async (...at) => here(...at),
-    pageSays: async () => ({ before: null, closed: null, past: '', text: says }),
+    pageSays: async () => ({ before: already, closed: null, past: '', text: says }),
     docsFor: async () => null,
     readTrail: async () => [],
     drawn: async () => {},
     showToast: async () => {},
+    change: (...x) => change(...x),
   });
+  /** An entry of the log 'sent', or 'rejected', now. */
+  const change = (kind, id) => {
+    const event = { kind, at: Date.now(), messageId: `${kind}:${Date.now()}` };
+    return store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
+  };
   /** The job opened in a new tab, `days` ago: what is asked there, one answer after another. → the kinds asked. */
   const open = async (days, { answers = [], sends = false, presses = false, ...tab } = {}) => {
     const id = tabs.size + 1;
@@ -261,7 +274,7 @@ async function gate(says = '') {
     );
     return asked;
   };
-  return { open, store, g, tabs };
+  return { open, store, g, tabs, here, change };
 }
 
 test('before: gone ahead with and sent a second time, a third is asked about', async () => {
@@ -269,6 +282,23 @@ test('before: gone ahead with and sent a second time, a third is asked about', a
   assert.deepEqual(await open(30, { sends: true }), []);
   assert.deepEqual(await open(20, { answers: ['anyway'], sends: true }), ['sent']);
   assert.deepEqual(await open(0), ['sent']);
+});
+
+test('before: a second go sent from the tab where “Fill it anyway” was said is asked about there too', async () => {
+  const { open, store, g, tabs } = await gate();
+  assert.deepEqual(await open(30, { sends: true }), []);
+  const url = 'https://acme.com/careers/operations-analyst/7001';
+  tabs.set(99, { id: 99, url });
+  const kind = async () => ((await g.ask(99, 'fill')) || { ask: {} }).ask.kind;
+  assert.equal(await kind(), 'sent');
+  await g.answer(99, 'before-anyway');
+  assert.equal(await kind(), undefined);
+  const { anew } = await g.went(99, { url });
+  const job = { url, company: 'Acme', role: 'Operations Analyst', location: 'London', filled: 9 };
+  const { id } = await store.addHistory(job, { anew });
+  const event = { kind: 'sent', at: Date.now() + 1, messageId: 'page:2', from: 'acme.com' };
+  await store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
+  assert.equal(await kind(), 'sent', 'the one that went from here');
 });
 
 test('before: an employer’s limit is asked about once for a job, not each day it is opened', async () => {
@@ -344,6 +374,23 @@ test('before: Tonight leaves out a role sent with another profile of yours', asy
   const event = { kind: 'sent', at: Date.now() - DAY, messageId: 'page:1', from: 'acme.com' };
   await store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
   assert.equal((await g.sentFor([{ url, company: 'Acme', role: '' }], profile.id)).length, 1);
+});
+
+test('before: “Add it to Applications” is written on the one your other profile filled in', async () => {
+  const { store, g, tabs } = await gate('', { already: { quote: 'You have already applied for this job.' } });
+  const { profile } = await store.getActive();
+  const me = (p) => store.saveProfile({ ...p, contact: { ...p.contact, email: 'sam.okafor@example.com' } });
+  await me(profile);
+  const tech = await me(await store.createProfile('Tech'));
+  const url = 'https://acme.com/careers/operations-analyst/7003';
+  const { id } = await store.addHistory({ url, company: 'Acme', filled: 9, profileId: tech.id, profile: 'Tech' });
+  tabs.set(1, { id: 1, url });
+  assert.equal((await g.ask(1, 'fill')).ask.kind, 'page');
+  await g.answer(1, 'before-record');
+  assert.deepEqual(
+    (await store.getHistory()).map((a) => [a.id, a.stage, a.profile]),
+    [[id, 'applied', 'Tech']],
+  );
 });
 
 test('before: “Did you send it?”, answered while it was being filled, is asked again weeks after', async () => {
@@ -496,6 +543,18 @@ const was = (company, role, url, { days = 20, ...more } = {}) => {
   });
 };
 
+test('before: “They turned you down” about the first go leaves “Fill it anyway” with the one it was said of', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const no = { events: [40, 5].map((n, i) => ({ kind: i ? 'rejected' : 'sent', at: Date.now() - n * DAY })) };
+  const first = was('Acme', 'Operations Analyst', url, { ...no, id: 'one', stage: 'rejected' });
+  const second = was('Acme', 'Operations Analyst', url, { id: 'two', days: 10, again: 'one' });
+  const tab = over([second, first]).open({ url, company: 'Acme', role: 'Operations Analyst' });
+  assert.equal((await tab.ask())[0], 'sent');
+  await tab.answer('anyway');
+  assert.match((await tab.ask())[0], /^They turned you down/);
+  assert.equal((await tab.went()).anew, 'two');
+});
+
 test('before: a question left on one employer’s page is no other’s in the same tab, nor is its answer', async () => {
   const { open } = over([was('Acme', 'Graduate Engineer', 'https://apply.acme.com/')]);
   const page = { url: 'https://apply.acme.com/', company: 'Acme', role: 'Graduate Engineer' };
@@ -587,6 +646,23 @@ test('before: “It’s a different role” holds for its next steps, whatever t
   assert.equal(await step.ask(), null);
 });
 
+test('before: “It’s a different role” about one of the same name leaves the page of the one you sent as it was', async () => {
+  const page = { url: 'https://acme.com/careers/operations-analyst-2', company: 'Acme', role: 'Operations Analyst' };
+  const first = { ...page, url: 'https://acme.com/careers/operations-analyst' };
+  const { open } = over([was('Acme', 'Operations Analyst', first.url)]);
+  const tab = open(page);
+  assert.match((await tab.ask())[1], /looks like the same job/);
+  await tab.answer('other');
+  assert.equal(await open(page).ask(), null, 'remembered for that one');
+  assert.match((await open(first).ask())[1], /^You applied to this/);
+  // …unless its own page is what it was said of: the next intake, at the same address.
+  const own = over([was('Acme', 'Operations Analyst', first.url)]);
+  const there = own.open(first);
+  await there.ask();
+  await there.answer('other');
+  assert.equal(await own.open(first).ask(), null);
+});
+
 test('before: “Did you send it?” is not said again once you carry on', async () => {
   const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
   const { open } = over([was('Acme', 'Operations Analyst', url, { sent: false })]);
@@ -596,6 +672,107 @@ test('before: “Did you send it?” is not said again once you carry on', async
   await tab.answer('carry');
   assert.match(await tab.says(), /^You filled this in on \d+ \w+( \d+)?\.$/);
   assert.equal(await open(page).says(), await tab.says(), 'nor in another tab');
+});
+
+test('before: what the site says of an application you were asked about already is no news the day after', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const says = { before: { quote: 'You have already applied for this job.' } };
+  const first = was('Acme', 'Operations Analyst', url, { passed: ['sent'] });
+  const again = was('Acme', 'Operations Analyst', url, { id: 'b', sent: false, days: 1, again: 'Acme' });
+  assert.equal((await over([again, first]).open(page, says).ask())[0], 'filled', 'the second go, left yesterday');
+  // One they turned down is asked about as such, and that says it all: no line of it behind the answer, nor a tab on.
+  const no = { events: [20, 5].map((n, i) => ({ kind: i ? 'rejected' : 'sent', at: Date.now() - n * DAY })) };
+  const { open } = over([was('Acme', 'Operations Analyst', url, { ...no, stage: 'rejected' })]);
+  const tab = open(page, says);
+  assert.match((await tab.ask())[1], /Status: Rejected/);
+  await tab.answer('anyway');
+  assert.equal(await tab.ask(), null);
+  assert.equal(await open(page, says).ask(), null);
+});
+
+test('before: what was turned down since, and gone at again, isn’t stopped for by the site’s word or the advert’s', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst Intern' };
+  const says = { before: { quote: 'You have already applied for this job.' } };
+  const text = 'You can only apply to one vacancy per intake year.';
+  const no = { events: [20, 5].map((n, i) => ({ kind: i ? 'rejected' : 'sent', at: Date.now() - n * DAY })) };
+  const one = (passed) => over([was('Acme', 'Operations Analyst Intern', url, { ...no, stage: 'rejected', passed })]);
+  assert.match(
+    (
+      await one([])
+        .open(page, { ...says, text })
+        .ask()
+    )[1],
+    /Status: Rejected/,
+  );
+  // “Fill it anyway”, said while it was still with them: that they said no is news, in a line.
+  assert.match(
+    (
+      await one(['sent'])
+        .open(page, { ...says, text })
+        .ask()
+    )[0],
+    /^They turned you down for this before/,
+  );
+  const { open } = one([]);
+  const tab = open(page, { ...says, text });
+  await tab.ask();
+  await tab.answer('anyway');
+  assert.equal(await tab.ask(), null, 'one question for one application');
+  assert.equal((await one([]).open(page, { text }).ask())[0], 'limit', 'the site says nothing: the rule does');
+});
+
+test('before: what was gone on with at the second go is not asked about the day after, first go or not', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst Intern' };
+  const closed = { closed: { quote: 'No longer accepting applications' } };
+  const first = was('Acme', 'Operations Analyst Intern', url, { passed: ['sent'] });
+  const second = { id: 'b', sent: false, days: 0.1, again: 'Acme' };
+  const other = 'https://jobs.lever.co/acme/0c1d2c3d-1111-4222-8333-944455566677';
+  const asks = async (at, passed) => {
+    const again = was('Acme', at === url ? page.role : 'Risk Analyst Intern', at, { ...second, passed });
+    return ((await over([first, again]).open(page, closed).ask('quick')) || [])[0];
+  };
+  assert.equal(await asks(url, []), 'closed');
+  assert.equal(await asks(url, ['closed']), undefined);
+  assert.equal(await asks(other, ['closed']), 'closed', 'said of another job there');
+});
+
+test('before: a question left up in the popup goes once it is answered elsewhere, or what it held up is begun', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const ended = (tab) => tab.says().then((text) => !/\?$/.test(text));
+  // Two tabs of one job, asked in both, and answered in one of them.
+  const filled = over([was('Acme', 'Operations Analyst', url, { sent: false })]);
+  const [left, other] = [filled.open(page), filled.open(page)];
+  assert.deepEqual([(await left.ask())[0], (await other.ask())[0], await ended(left)], ['filled', 'filled', false]);
+  await other.answer('carry');
+  assert.equal(await ended(left), true);
+  // (Filled again in the other one since its Submit was pressed: there is a new one to press.)
+  const pressed = over([was('Acme', 'Operations Analyst', url, { sent: false, pressed: { at: Date.now() - DAY } })]);
+  const still = pressed.open(page);
+  assert.equal((await still.ask())[0], 'pressed');
+  delete pressed.log()[0].pressed;
+  assert.notEqual(await still.view(), 'pressed');
+  const limit = 'You can only apply to one vacancy per intake year.';
+  const next = { ...page, url: url.replace('0a1b', '0c1d'), role: 'Risk Analyst' };
+  const one = over([was('Acme', 'Operations Analyst', url)]);
+  const [here, there] = [one.open(next, { text: limit }), one.open(next, { text: limit })];
+  assert.deepEqual([(await here.ask())[0], (await there.ask())[0]], ['limit', 'limit']);
+  await there.answer('anyway');
+  assert.notEqual(await here.view(), 'limit');
+  // “Fill + letter & CV” stops for a closed job, a plain fill only says it: filled, its question is no question any more…
+  const closed = { closed: { quote: 'No longer accepting applications' } };
+  const tab = over([]).open(page, closed);
+  assert.equal((await tab.ask('quick'))[0], 'closed');
+  assert.equal(await tab.view(), 'closed');
+  assert.match((await tab.ask('fill'))[0], /^This job is closed/);
+  assert.equal(await tab.view(), '');
+  // …but the letter studio's own waits there for its answer.
+  await tab.ask('letter');
+  await tab.ask('fill');
+  assert.deepEqual(await tab.answer('anyway'), { ok: true, go: true });
 });
 
 test('before: one address for several jobs: what the page is headed tells them apart', async () => {
@@ -725,4 +902,132 @@ test('before: an answer is about the job it was given for, also where a site has
   page.role = 'Data Scientist';
   assert.equal(await g.view(1), null, 'a question about another job isn’t shown');
   assert.deepEqual(await g.answer(1, 'before-record'), { ok: false, go: false });
+});
+
+// Thirty events in any order, over the log as it is written: jobs opened, filled, sent, turned down, left for minutes or
+// weeks, in three tabs at once. A seed that fails gives its own story back: `random(seed, console.log)`.
+const AT = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-94445556667';
+const JOBS = [
+  { url: `${AT}1`, company: 'Acme', role: 'Operations Analyst' },
+  { url: `${AT}2`, company: 'Acme', role: 'Risk Analyst' },
+  { url: 'https://job-boards.greenhouse.io/zenith/jobs/4412345', company: 'Zenith', role: 'Operations Analyst' },
+];
+async function random(seed, clock, say = () => {}) {
+  let n = seed;
+  /** The next number from 0 to `max` (mulberry32). */
+  const dice = (max) => {
+    let t = (n += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % max;
+  };
+  const open = new Map(); // the tabs: { id, url, company, role, job, own, filledAt }
+  const mine = async (id) => (open.get(id).own ? [{ id: open.get(id).own, at: open.get(id).filledAt }] : []);
+  const { store, g, tabs, here, change } = await gate('', { holds: mine });
+  const jobOf = new Map(); // what each entry is of, by its id
+  const first = new Map(); // when each was first sent
+  const told = new Map(); // what was answered of each: 'id:kind' → when
+  /** Is a question still one: answered never, or a week ago of one that is still being filled in? */
+  const unanswered = ({ id, kind }, at = told.get(`${id}:${kind}`)) =>
+    !at || (kind === 'filled' && Date.now() - at > 7 * DAY);
+  const log = () => store.getHistory();
+  const waiting = async (id) => (await globalThis.chrome.storage.session.get(`before:${id}`))[`before:${id}`];
+  /** One press of Fill, its questions answered as the dice fall, and what it writes in the log. */
+  async function fill(tab) {
+    for (let again = 0; again < 4; again++) {
+      const list = await log();
+      const r = await g.ask(tab.id, 'fill');
+      const q = await g.view(tab.id);
+      say('fill', tab.id, tab.job, r ? (r.ask ? r.ask.text : r.line) : '');
+      // The last one sent is asked about, until that is answered; not in the half hour after, where it was sent from.
+      const [last] = list
+        .filter((a) => jobOf.get(a.id) === tab.job && tracker.sentAt(a))
+        .sort((a, b) => tracker.sentAt(b) - tracker.sentAt(a));
+      const just = last && last.id === tab.own && Date.now() - tracker.sentAt(last) < 30 * 60e3;
+      if (last && tracker.standing(last) === 'sent' && !just && !told.has(`${last.id}:sent`))
+        assert.equal(r && r.ask && r.ask.kind, 'sent', 'asked about the one that was sent');
+      if (!r || !r.ask) break;
+      const kept = await waiting(tab.id);
+      const { id, kind } = kept;
+      assert.equal(q.waiting && q.text, r.ask.text, 'the popup has the question');
+      assert.equal(jobOf.get(id), tab.job, 'about this job');
+      assert.ok(unanswered(kept), `${kind}: asked once`);
+      const word = { sent: ['anyway'], filled: ['sent', 'carry'] }[kind][dice(2)];
+      if (!word) return; // (left as it is)
+      const a = await g.answer(tab.id, `before-${word}`);
+      say('answer', word);
+      assert.ok(a.ok);
+      told.set(`${id}:${kind}`, Date.now());
+      if (!a.go) return;
+      if (word === 'anyway') tab.anew = id;
+    }
+    const was = await log();
+    const { profile } = await store.getActive();
+    const page = here(tab.id, tab, profile.id);
+    const { passed, anew, carry } = await g.went(tab.id, page);
+    // (As applied-tabs.js has it: the one this tab was filling this morning, and hasn't seen sent.)
+    const unsent = was.some((a) => a.id === tab.own && !tracker.sentAt(a));
+    const sameTab = unsent && Date.now() - tab.filledAt < DAY / 4 ? tab.own : '';
+    const made = await store.addHistory({ ...page, filled: 9, passed }, { sameTab, anew, carry });
+    const old = was.find((a) => a.id === made.id);
+    say('logged', made.id, old ? 'more of it' : 'new', made.again || '');
+    if (!old) jobOf.set(made.id, tab.job);
+    assert.equal(jobOf.get(made.id), tab.job, 'written on this job’s');
+    if (tab.anew) {
+      assert.ok(!old || !tracker.sentAt(old), '“Fill it anyway” leaves the one that was sent alone');
+      assert.ok(made.again && jobOf.get(made.again) === tab.job, 'and says what it is a second go at');
+    }
+    Object.assign(tab, { own: made.id, filledAt: Date.now(), anew: '' });
+  }
+  for (let i = 0; i < 30; i++) {
+    clock.tick(1000);
+    const all = [...open.values()];
+    const tab = all[dice(all.length || 1)];
+    const does = tab ? dice(12) : 0;
+    if (does < 2) {
+      // Another job, in a new tab or in one of the three.
+      const job = dice(3) % 2 ? dice(3) : 0;
+      const id = all.length < 3 ? all.length + 1 : tab.id;
+      const own = (open.get(id) || {}).job === job ? open.get(id) : {};
+      open.set(id, { ...own, ...JOBS[job], id, job });
+      say('open', id, job);
+    } else if (does < 3) {
+      Object.assign(tab, { url: `${JOBS[tab.job].url}/apply`, role: 'My Information' });
+      say('its form', tab.id);
+    } else if (does < 8) await fill(tab);
+    else if (does < 10) {
+      if (tab.own) await change('sent', tab.own);
+      say('sent', tab.own);
+    } else if (does < 11) {
+      const sent = (await log()).filter((a) => tracker.standing(a) === 'sent');
+      if (sent.length) await change('rejected', sent[dice(sent.length)].id);
+      say('turned down');
+    } else {
+      const days = [0.02, 0.3, 2, 9, 30][dice(5)];
+      clock.tick(days * DAY);
+      say('later', days);
+    }
+    for (const t of open.values()) tabs.set(t.id, t);
+    for (const a of await log()) {
+      const at = tracker.sentAt(a);
+      if (first.has(a.id)) assert.equal(at, first.get(a.id), 'the day it was sent stays');
+      if (at) first.set(a.id, at);
+    }
+    // Nothing the popup says anywhere is a question about another job, or one that was answered.
+    for (const t of open.values()) {
+      const [v, q] = [await g.view(t.id), await waiting(t.id)];
+      if (!v || !v.waiting) continue;
+      assert.equal(jobOf.get(q.id), t.job, 'a question of this tab’s job');
+      assert.ok(unanswered(q), 'and one nobody has answered');
+    }
+  }
+}
+
+test('before: whatever comes in whatever order, one question for one application, and no answer about another', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  for (let seed = 1; seed <= 24; seed++)
+    await random(seed, t.mock.timers).catch((err) => {
+      err.message = `seed ${seed}: ${err.message}`;
+      throw err;
+    });
 });

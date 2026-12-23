@@ -186,16 +186,20 @@
 
   /**
    * Did the person say this page is another role than the application found there? By its address or what the job is
-   * called; found by name alone, by that name (HSBC's one address is every job's).
+   * called; found by name alone, by that name (HSBC's one address is every job's). Said of another job with its own name,
+   * the name says nothing on the page of the application itself.
    */
   const unlike = ({ app, why }, here) =>
     namesOf(here)
       .slice(why === 'name' ? -1 : 0)
-      .some((name) => (app.unlike || []).includes(name));
+      .some((name) => (app.unlike || []).includes(name) && (why === 'name' || name !== namesOf(app)[1]));
 
   /** Was this asked about the application a `hit` is, and does the answer still hold? */
   const answered = ({ app, at }, kind, now) =>
     (app.passed || []).includes(kind) && !(kind === 'filled' && now - Math.max(at, app.asked || 0) > FORGOT);
+
+  /** Was “Fill it anyway” said of one, before they turned it down or after? */
+  const anyway = ({ app }) => (app.passed || []).includes('sent');
 
   /**
    * The earlier application there is something to say of: tracker.earlier() without those the person said are another
@@ -344,17 +348,25 @@
           f.hit = find();
         }
       }
-      // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then.)
       const was = asking ? earlier(apps, page, now, {}) : null;
-      const before = (was && was.sure !== 'maybe' && was.state !== 'past' && was.app.passed) || [];
-      const passed = asking ? [...gone.passed, ...before.filter((kind) => !ITS_OWN.test(kind))] : [];
+      // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then: the first
+      // go at this job, or the second.)
+      const before = (asking ? apps : []).flatMap((a) => {
+        const kinds = (a.passed || []).filter((kind) => !ITS_OWN.test(kind));
+        const its = kinds.length ? earlier([a], page, now, {}) : null;
+        return its && its.sure !== 'maybe' && its.state !== 'past' ? kinds : [];
+      });
+      // (…and what was said here, of the application there was then: one sent from this tab since is news.)
+      const news = !!f.hit && f.hit.at > gone.at;
+      const here = gone.passed.filter((kind) => !(news && ITS_OWN.test(kind)));
+      const passed = asking ? [...here, ...before] : [];
       let found = pick(f, way, { now, only, passed });
       // (What the site says itself comes before what the log can't tell: one filled, or pressed, may well have gone.)
       if (asking && !(found && found.kind === 'sent')) {
         const said = await Promise.resolve(pageSays(tabId)).catch(() => null);
         // (What the log has already, and was asked about or has only just gone, isn't news on the site's word.)
-        const known = said && said.before && !f.hit && was;
-        const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
+        const known = said && said.before && was && (!(f.hit && f.hit.app === was.app) || anyway(was));
+        const old = known && was.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(was.state);
         f.said = old ? { ...said, before: null } : said;
         // (Known by its number alone so far: what the employer says goes by its name, and by where the job is.)
         if (said && !only && page.follows === undefined)
@@ -397,7 +409,7 @@
       // One of this very job is asked about as such, and so is each once: what you said of it is on it (`spent`).
       const same = ({ app }) => (tracker.earlier([app], page, now) || { sure: 'maybe' }).sure !== 'maybe';
       const news = (list) => {
-        const others = list.filter((a) => a.state !== 'sent' || !same(a));
+        const others = list.filter((a) => !(a.state === 'sent' || anyway(a)) || !same(a));
         return others.length && !(others[0].app.passed || []).includes('spent') ? others : [];
       };
       // (A rule for the UK counts what was sent there, or nobody knows where.)
@@ -444,6 +456,7 @@
       const of = { id: about ? about.id : '', copy: !!(about && about.copy) };
       const q = { ...found, ...of, way, press, page: kept(page, f.hit), at: Date.now() };
       if (found.kind === 'page') q.said = f.said.before;
+      if (found.kind === 'sent') q.over = OVER.test(f.hit.state);
       // (“Fix my profile” opens at what the advert asks about.)
       if (found.kind === 'unfit')
         q.section = { sponsorship: 'work', nationality: 'personal' }[f.fit[0].kind] || 'education';
@@ -464,6 +477,7 @@
         console.warn('JobToFill: could not look for an earlier application:', err);
         return null;
       });
+      if (!only && !(known && known.found && known.found.stop)) await letGo(tabId);
       if (!known || !known.found) return null;
       const { found, page } = known;
       const here = kept(page, known.f.hit);
@@ -471,7 +485,8 @@
         if (!found.stop) {
           // (Filled now, it is a second go at the one that ended: the emails to come are for that one.)
           const { app, sure } = known.f.hit || {};
-          if (found.kind === 'past' && sure !== 'maybe') await note(tabId, here, { anew: app.id });
+          const { anew } = await went(tabId, here); // (…unless they said which one it is a second go at)
+          if (found.kind === 'past' && sure !== 'maybe') await note(tabId, here, { anew: anew || app.id });
           // (Tonight gets it ready with nobody there: it is said when the form is filled in front of them.)
           if (way === 'night') return { line: found.text };
           if (found.kind === 'past') await pass(app.id, 'past');
@@ -488,10 +503,32 @@
       }
     }
 
+    /**
+     * Something was begun here that asks nothing: what another way of starting asked (“Get it ready anyway”, of a form you
+     * then fill yourself) is over. The letter studio's is answered there, before it writes.
+     */
+    async function letGo(tabId) {
+      const q = await read(askKey(tabId));
+      if (q && q.way !== 'letter')
+        await area()
+          .remove(askKey(tabId))
+          .catch(() => {});
+    }
+
     /** The question waiting for a tab, on its page. */
     async function show(tabId) {
       const q = await read(askKey(tabId));
       if (q) await showToast(tabId, q.text, { actions: actionsOf(q), duration: SHOWN, asks: true });
+    }
+
+    /** Was a question answered since it was asked here: in another tab, or in Applications (“I sent it”, or deleted)? */
+    function settled({ id, kind }, apps) {
+      const app = apps.find((a) => a.id === id);
+      if (!id || !app) return !!id;
+      if (/^(limit|wait)$/.test(kind)) return (app.passed || []).includes('spent');
+      if (/^(filled|pressed)$/.test(kind) && JTF.tracker.sentAt(app)) return true;
+      if (kind === 'pressed' && !app.pressed) return true; // (filled again since)
+      return answered({ app, at: 0 }, kind, Date.now());
     }
 
     /** What the popup and the panel say of a tab when they are opened: the question waiting, else what the log knows. */
@@ -501,7 +538,7 @@
       if (!known) return null;
       const { f, found, apps, page, held } = known;
       // (The letter studio's own question is answered there: “Write it anyway” begins nothing from here.)
-      if (waiting && waiting.way !== 'letter' && (await stillOn(tabId, waiting, page)))
+      if (waiting && waiting.way !== 'letter' && !settled(waiting, apps) && (await stillOn(tabId, waiting, page)))
         return { ...viewOf(waiting), waiting: true };
       let fact = null;
       if (found) {
@@ -559,8 +596,8 @@
     }
 
     /** Written on an application of the log: it was asked about this. */
-    const pass = (id, kind) =>
-      mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), kind])], asked: Date.now() }));
+    const pass = (id, ...kinds) =>
+      mend(id, (a) => ({ ...a, passed: [...new Set([...(a.passed || []), ...kinds])], asked: Date.now() }));
     /** …and that it counts against another one there, said once: not again on that one's form, a tab further on. */
     const spend = async (id) => ((await store.getHistory()).some((a) => a.id === id) ? pass(id, 'spent') : null);
 
@@ -583,7 +620,7 @@
         return { ok: true, go: false, waiting: true };
       }
       await area().remove(askKey(tabId));
-      const { profile } = await store.getActive();
+      const { profile, all } = await store.getActive();
       const tab = await api.tabs.get(tabId).catch(() => null);
       const known = tab && tab.url ? await hereOf(tabId, tab, profile.id).catch(() => null) : null;
       const page = known || (tab && tab.url ? byAddress(tab.url, profile.id) : q.page);
@@ -596,13 +633,14 @@
         await change('sent', q.id);
         return { ok: true, go: false, said: 'Noted: it’s in Applications as sent.' };
       }
-      if (what === 'record') return recorded(page, profile, q);
+      if (what === 'record') return recorded(page, profile, all.profiles, q);
       if (what === 'other') {
         await mend(q.id, (a) => ({ ...a, unlike: [...new Set([...(a.unlike || []), ...namesOf(page)])].slice(-12) }));
         await note(tabId, q.page, { other: q.id });
         return { ok: true, go: true };
       }
-      if (q.id && ITS_OWN.test(q.kind)) await pass(q.id, q.kind);
+      // (“Status: Rejected” has said that they turned it down.)
+      if (q.id && ITS_OWN.test(q.kind)) await pass(q.id, q.kind, ...(q.over ? ['past'] : []));
       if (q.id && /^(limit|wait)$/.test(q.kind)) await spend(q.id);
       await note(tabId, q.page, {
         passed: [q.kind],
@@ -612,7 +650,7 @@
     }
 
     /** The site said it had this application already: it goes into the log as sent, on the entry there is or a new one. */
-    async function recorded(page, profile, q) {
+    async function recorded(page, profile, profiles, q) {
       const now = Date.now();
       const words = q.said || {};
       const event = {
@@ -624,7 +662,7 @@
         messageId: `already:${uid()}`,
       };
       await store.updateHistory((list) => {
-        const hit = earlier(list, page, now, {});
+        const hit = earlier(JTF.employer.yours(list, profile, profiles), page, now, {});
         if (hit && hit.sure === 'sure' && /^(sent|rejected|withdrawn)$/.test(hit.state)) return list;
         const own = hit && hit.sure !== 'maybe' && /^(filled|pressed)$/.test(hit.state) ? hit.app : null;
         // (On the day its Submit was pressed, or it was last filled, where the site gives none.)

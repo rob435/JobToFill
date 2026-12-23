@@ -415,6 +415,19 @@ test('before: answered on the page, the panel beside it doesn’t go on asking',
   await page.close();
 });
 
+test('before: answered in another tab of the job, the panel beside this one stops asking', async () => {
+  await had({ url: h.url(JOB) });
+  const [page, other] = [await h.open(JOB), await h.open(`${JOB}?ref=email`)];
+  await h.handler('jtf:fill', page, {});
+  const panel = await h.extPage(`panel/panel.html?tab=${await h.tabId(page)}`);
+  await until(panel.call, () => document.querySelectorAll('#before button').length === 3);
+  await h.handler('jtf:fill', other, {});
+  await h.handler('jtf:before-answer', other, { press: 'before-anyway' });
+  await until(panel.call, () => !document.querySelectorAll('#before button').length);
+  assert.match(await panel.call(() => document.querySelector('#before').innerText), /^You applied to this on /);
+  for (const p of [panel, page, other]) await p.close();
+});
+
 test('before: Tonight leaves out a role that was applied to, and says so', async () => {
   const url = h.url(`${JOB}?role=Data+Scientist&from=list`);
   await had({ url: 'https://boards.greenhouse.io/acmeinc/jobs/4412345', days: 6, role: 'Trading Intern' });
