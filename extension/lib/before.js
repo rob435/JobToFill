@@ -478,6 +478,7 @@
         console.warn('JobToFill: could not look for an earlier application:', err);
         return null;
       });
+      if (!only && !(known && known.found && known.found.stop)) await letGo(tabId);
       if (!known || !known.found) return null;
       const { found, page } = known;
       const here = kept(page, known.f.hit);
@@ -500,6 +501,18 @@
         console.warn('JobToFill: could not ask about an earlier application:', err);
         return { line: found.text };
       }
+    }
+
+    /**
+     * Something was begun here that asks nothing: what another way of starting asked (“Get it ready anyway”, of a form you
+     * then fill yourself) is over. The letter studio's is answered there, before it writes.
+     */
+    async function letGo(tabId) {
+      const q = await read(askKey(tabId));
+      if (q && q.way !== 'letter')
+        await area()
+          .remove(askKey(tabId))
+          .catch(() => {});
     }
 
     /** The question waiting for a tab, on its page. */

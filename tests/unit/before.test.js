@@ -332,6 +332,35 @@ test('before: Tonight writes nothing for a role that turned you down until you s
   assert.match((await g.ask(98, 'quick')).line, /^They turned you down for this before/);
 });
 
+test('before: a question of what you didn’t go on with is over once you fill the form yourself', async () => {
+  const { open, store, g, tabs } = await gate(`You must be graduating in ${new Date().getFullYear() + 4}.`);
+  const { profile } = await store.getActive();
+  await store.saveProfile({
+    ...profile,
+    education: [{ school: 'Leeds', degree: 'BSc', startDate: '2025-09', endDate: '2028-06' }],
+  });
+  assert.deepEqual(await open(40, { sends: true }), []);
+  const event = { kind: 'rejected', at: Date.now() - 5 * DAY, messageId: 'no', from: 'acme.com' };
+  await store.updateHistory((list) => list.map((a) => tracker.advance(a, event)));
+  tabs.set(97, { id: 97, url: 'https://acme.com/careers/operations-analyst/7001' });
+  tabs.set(98, { id: 98, url: 'https://acme.com/careers/risk-analyst/7002', role: 'Risk Analyst' });
+  // Tonight stops at one that turned you down, Fill + letter & CV at one you can’t take; Fill this page at neither.
+  for (const [id, way, kind] of [
+    [97, 'night', 'past'],
+    [98, 'quick', 'unfit'],
+  ]) {
+    assert.equal((await g.ask(id, way, { toast: false })).ask.kind, kind);
+    assert.equal((await g.view(id)).stop, true, `${kind}: still asked`);
+    assert.ok((await g.ask(id, 'fill')).line, `${kind}: filled, and said in a line`);
+    assert.ok(!((await g.view(id)) || {}).stop, `${kind}: no question beside the filled form`);
+  }
+  // (The letter studio’s own is answered there: it hasn’t written anything yet.)
+  tabs.set(99, { id: 99, url: 'https://acme.com/careers/credit-analyst/7003', role: 'Credit Analyst' });
+  assert.ok((await g.ask(99, 'letter', { toast: false })).ask);
+  assert.ok((await g.ask(99, 'fill')).line);
+  assert.deepEqual(await g.answer(99, 'before-carry'), { ok: true, go: true });
+});
+
 test('before: Tonight leaves out a role sent with another profile of yours', async () => {
   const { store, g } = await gate();
   const { profile } = await store.getActive();
