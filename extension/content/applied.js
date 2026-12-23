@@ -94,6 +94,12 @@
     (el && el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) ||
     '';
 
+  /** Is a button a search's own, among its filters (and not on a page that is called one, form and all)? */
+  function inFilters(button) {
+    const box = button.closest('[role="search"], [class*="filter" i], [id*="filter" i], [class*="facet" i]');
+    return !!box && !box.querySelector('input[type="file"], input[type="email"]');
+  }
+
   /** Is it an account's own form, a sign-up's "Submit" or a new password's: one with a password, no file and no text? */
   const ofAccount = (form) =>
     !!form.querySelector('input[type="password"]') && !form.querySelector('input[type="file"], textarea');
@@ -126,8 +132,8 @@
       if (!button) return;
       const text = String(wording(button)).replace(/\s+/g, ' ').trim();
       if (!A.sends(text)) return;
-      // "Apply" on a posting opens the form; under a form, it sends it.
-      if (/^apply(?: now)?$/i.test(text) && A.boxes(document) < 3) return;
+      // "Apply" on a posting opens the form; under a form, it sends it; under a job search's filters, it finds others.
+      if (/^apply(?: now)?$/i.test(text) && (A.boxes(document) < 3 || inFilters(button))) return;
       press(text, heldBack(button));
     },
     true,

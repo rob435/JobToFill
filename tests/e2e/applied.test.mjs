@@ -213,7 +213,17 @@ test('pressed: what the browser holds back, or the page turns down, is no press;
       );
     document.getElementById('join').addEventListener('submit', (e) => e.preventDefault());
   });
-  for (const id of ['#join-it', '#set-it']) {
+  // Nor is a job search's, back on the site's list of them: its "Apply" is of the filters.
+  await page.evaluate(() => {
+    const place = (name) => `<label><input type="checkbox"> ${name}</label>`;
+    document
+      .getElementById('main')
+      .insertAdjacentHTML(
+        'beforeend',
+        `<div class="job-filters">${['London', 'Leeds', 'Bath'].map(place).join('')}<button id="filter-it">Apply</button></div>`,
+      );
+  });
+  for (const id of ['#join-it', '#set-it', '#filter-it']) {
     await page.click(id);
     await wait(600);
     assert.deepEqual(await pressedOnes([false]), [false], id);
