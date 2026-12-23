@@ -5575,7 +5575,8 @@ async function signinTaken(tabId, who) {
   const firm = signin.firmAt(who.url);
   const { salt } = await noteSignins(place, () => null);
   const held = who.hand ? await handSignin(tabId) : null;
-  if (!held) {
+  // (Typed in a private window, the password isn't held: nothing to ask about.)
+  if (!held || !held.password) {
     await dropHand(tabId);
     if (who.hand) return null;
     const { email } = (await store.getActive()).profile.contact;

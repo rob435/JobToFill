@@ -3,11 +3,11 @@
 // served here from the fixtures: with the password saved for the employer or the default one, on pages that open on a
 // choice of ways in or on “Create Account” too; what is remembered of it; what is said when a site refuses it; and a
 // sign-in typed by hand. No account may be asked for where one exists: the fixtures keep every press.
-// Chromium: the made-up addresses are Playwright's to answer.
+// Chromium for most: the made-up addresses are Playwright's to answer. (“In either browser”: on this machine's own.)
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PROFILE, isFirefox, launch, value } from './harness.mjs';
+import { PROFILE, isFirefox, launch, listen, toasts, value } from './harness.mjs';
 
 process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
 
@@ -107,16 +107,14 @@ const secrets = (credentials, defaultPassword = DEFAULT_PASSWORD, passwordStrate
   );
 
 before(async () => {
-  if (isFirefox) return;
   h = await launch();
-  await serveSites(h.context);
+  if (h.context) await serveSites(h.context);
   await h.setProfile(PROFILE);
 });
 
 after(() => h && h.close());
 
 beforeEach(async () => {
-  if (isFirefox) return;
   await h.bg(async () => {
     const { api, store } = globalThis.JTF;
     await api.storage.session.clear();
@@ -505,6 +503,39 @@ test('“Generate password” on one employer’s form leaves another’s login 
     ],
   );
   assert.equal(await value(page, '#password'), list[2].password);
+  await page.close();
+});
+
+/* ---------------------------------------------------- in either browser */
+
+const noted = (msg, sender) =>
+  h.bg(([m, s]) => globalThis.JTFBackground.handlers['jtf:signin-noted'](m, s), [msg, sender]);
+
+test('in a private window a password typed by hand isn’t held, so nothing offers to remember it', async () => {
+  await secrets([], '', 'generate');
+  const page = await h.open('workday.html');
+  await listen(h, page);
+  const id = await h.tabId(page);
+  const url = page.url();
+  // On the way of a sign-in JobToFill was making, and of none.
+  for (const flow of [true, false]) {
+    if (flow)
+      await h.bg(
+        ([t, at]) => {
+          const on = { id: 'f', tabId: t, site: at, family: '', portal: '', clicks: [], stage: 'start' };
+          return globalThis.JTF.api.storage.session.set({ [`flow:${t}`]: { ...on, expires: Date.now() + 60e3 } });
+        },
+        [id, await h.bg((u) => globalThis.JTFBackground.siteOf(new URL(u).hostname), url)],
+      );
+    await noted({ username: EMAIL, password: 'My-Own-Pass-1' }, { url, tab: { id, incognito: true } });
+    assert.equal((await held(id)).password, '');
+    await eventually(async () => !(await held(id)) && !(await flowOf(id)), 25000, 'it to be let go');
+  }
+  assert.deepEqual(
+    (await toasts(page)).filter((t) => /Remember this/.test(t.message)),
+    [],
+  );
+  assert.deepEqual(await credentials(), []);
   await page.close();
 });
 
