@@ -255,13 +255,20 @@ test(
   'no account on a tenant with a choice of ways in: one try, refused, then the account is created',
   { skip },
   async () => {
+    await listenIn();
     const { page, id } = await start(`${WD}?fresh=1&sso=1&view=chooser`);
     const created = JSON.parse(await eventually(() => stored(page, 'created'), 40000, 'the account to be created'));
     assert.deepEqual(created, { email: EMAIL, password: DEFAULT_PASSWORD, existed: false });
     await over(id);
     assert.equal(await stored(page, 'tries'), '1', 'the default password was tried once first');
     assert.equal(await stored(page, 'creates'), '1');
-    assert.match(await toast(page), /Account created on acme\.wd3\.myworkdayjobs\.com|Account created with Acme/);
+    assert.match(await toast(page), /Account created with Acme\. Open the link it emailed you/);
+    // Told by the employer's name, never by its address on the recruiting system.
+    const told = (await h.bg(() => globalThis.told)).map(([words]) => words).join('\n');
+    assert.doesNotMatch(told, /acme\.wd3/);
+    assert.match(told, /Signing you in to Acme with your default password/);
+    assert.match(told, /Acme didn’t take your default password, and nothing says you have an account there/);
+    assert.match(told, /Creating your account with Acme here/);
     await page.close();
   },
 );

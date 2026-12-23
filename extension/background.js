@@ -5835,6 +5835,7 @@ const sentBack = (flow, page) =>
  */
 async function siteAnswer(tabId, flow, page, opts) {
   const { host } = page;
+  const site = signin.firmAt(page.url) || host; // “Shell”, not shell.wd3.myworkdayjobs.com
   const place = signin.placeOf(host, page.portal);
   if (page.kind === 'signup') {
     if (page.exists) await accountExisted(flow, place);
@@ -5883,12 +5884,14 @@ async function siteAnswer(tabId, flow, page, opts) {
     const stop = (line) => ({ lines: [line], end: true, clicked: flow.clicks.map((c) => c.label) });
     if (flow.linkOpened)
       return stop(
-        `${host} still says your account isn’t verified: open the link in its email yourself, then press Fill.`,
+        `${site} still says your account isn’t verified: open the link in its email yourself, then press Fill.`,
       );
     flow.stage = 'verify-email';
     // That notice stays on the page: it says nothing about the sign-in that follows.
     flow.seen = [...new Set([...(flow.seen || []), ...(page.notices || [])])];
-    const what = made ? `Account created on ${host}.` : `${host} wants your account verified first.`;
+    const what = made
+      ? `Account created ${site === host ? 'on' : 'with'} ${site}.`
+      : `${site} wants your account verified first.`;
     if (await otpReady()) {
       flow.expires = Math.max(flow.expires, Date.now() + VERIFY_WAIT);
       return {
@@ -5897,7 +5900,7 @@ async function siteAnswer(tabId, flow, page, opts) {
       };
     }
     return stop(
-      `${what} Open the link it emailed you, then press Fill: JobToFill signs you in. (Connect your inbox under JobToFill › Email codes to have the link opened for you.)`,
+      `${what} Open the link it emailed you, then press Fill: JobToFill signs you in. (Connect your inbox under Settings › Email codes to have the link opened for you.)`,
     );
   }
 
@@ -5931,8 +5934,7 @@ async function flowDecide(tabId, flow, page, opts) {
       return { lines: ['Waiting for the code emailed to you: JobToFill types it in and carries on.'] };
     }
     // (Yours to type: the flow goes on from there, so the account just made is known to be one once it has let you in.)
-    const line =
-      'Enter the code emailed to you (connect your inbox under JobToFill › Email codes to have it typed in).';
+    const line = 'Enter the code emailed to you (connect your inbox under Settings › Email codes to have it typed in).';
     return { lines: told ? [] : [line], clicked: flow.clicks.map((c) => c.label) };
   }
   // Its own "Sign In" on a sign-up page was pressed moments ago, and the page hasn't answered yet.
@@ -5948,7 +5950,7 @@ async function flowDecide(tabId, flow, page, opts) {
   // The sign-in is on its way still: the box as it went, and nothing said. Nothing else is sent meanwhile.
   if (page.kind === 'login' && thinking(flow, page))
     return {
-      lines: opts.auto ? [] : [`Waiting for ${host} to answer the sign-in…`],
+      lines: opts.auto ? [] : [`Waiting for ${signin.firmAt(page.url) || host} to answer the sign-in…`],
       clicked: flow.clicks.map((c) => c.label),
       act: async () => scheduleFlow(tabId, ANSWER_LOOK),
     };
@@ -5960,9 +5962,10 @@ async function flowDecide(tabId, flow, page, opts) {
   const step = signin.next(state);
   const place = signin.placeOf(host, page.portal);
   const { firm, next } = look;
+  const site = firm || host;
   const at = firm ? `with ${firm} here` : `on ${host}`;
   const tried = look.refused.map(passwordWords);
-  const refusal = `${host} didn’t take ${[...new Set(tried)].join(' or ') || 'that password'}`;
+  const refusal = `${site} didn’t take ${[...new Set(tried)].join(' or ') || 'that password'}`;
   // An error that is about neither the password nor the account: a box to put right, a session gone.
   const minds = page.exists || page.badLogin || page.absent || state.locked;
   if (page.errors && page.errors.length && !minds)
@@ -5972,7 +5975,7 @@ async function flowDecide(tabId, flow, page, opts) {
   if (flow.signin && opts.auto && page.kind !== 'chooser') {
     if (state.unsure || state.sends >= signin.MOST) return stop(signinSaid('unsure', page, look));
     const did = page.sent ? 'hasn’t answered the sign-in' : 'came back without saying whether it took the sign-in';
-    return stop(`${host} ${did}: sign in yourself, or press Fill to try once more.`);
+    return stop(`${site} ${did}: sign in yourself, or press Fill to try once more.`);
   }
   if (!opts.auto) flow.signin = null;
   const click = (which, line, after) =>
@@ -5980,10 +5983,10 @@ async function flowDecide(tabId, flow, page, opts) {
       ? clickStep(tabId, flow, page, which, line, after)
       : stop(`JobToFill stopped after ${plural(flow.clicks.length, 'step')}: finish here yourself.`);
   if (step.do === 'stop') return stop(signinSaid(step.why, page, look));
-  if (step.do === 'to-email') return click('to-email', `Choosing “${page.toEmail}” on ${host}…`);
+  if (step.do === 'to-email') return click('to-email', `Choosing “${page.toEmail}”…`);
   if (step.do === 'to-signin') {
     const line = {
-      exists: `An account with your email already exists on ${host}: going to “${page.toSignin}”…`,
+      exists: `${site} already has an account with your email: going to “${page.toSignin}”…`,
       known: `You have an account ${at}, so JobToFill signs in rather than create another: opening “${page.toSignin}”…`,
       try: `Signing in first, in case you have an account ${at}: opening “${page.toSignin}”…`,
     }[step.why];
@@ -5993,9 +5996,9 @@ async function flowDecide(tabId, flow, page, opts) {
     // Gone to on purpose, signing in having come to nothing: that form is what is wanted next (signin.next `creating`).
     await noteSignins(place, (rec, now) => ({ ...rec, creating: now }));
     const line = {
-      refused: `${refusal}, and nothing says you have an account ${at}: opening “${page.toSignup}” to create one…`,
-      absent: `${host} says there’s no account for your email: opening “${page.toSignup}” to create one…`,
-      nothing: `No account for ${host} in JobToFill yet: opening “${page.toSignup}” to create one…`,
+      refused: `${refusal}, and nothing says you have an account there: opening “${page.toSignup}” to create one…`,
+      absent: `${site} says there’s no account for your email: opening “${page.toSignup}” to create one…`,
+      nothing: `No account for ${site} in JobToFill yet: opening “${page.toSignup}” to create one…`,
     }[step.why];
     // (What it said of the password is no answer to this click.)
     flow.stale = page.notices || [];
@@ -6011,7 +6014,7 @@ async function flowDecide(tabId, flow, page, opts) {
     return stop(
       page.kind === 'signup'
         ? 'No password to create the account with: fill one in and press Fill again.'
-        : `No password for ${host}: sign in yourself.`,
+        : `No password for ${site}: sign in yourself.`,
     );
   const doing = page.kind === 'signup' ? 'creates the account' : 'signs you in';
   const typed = page.blockers.filter((b) => !b.wait);
@@ -6039,7 +6042,7 @@ async function flowDecide(tabId, flow, page, opts) {
   if ((!page.ready && !page.badLogin) || !page.submit)
     return stop(`JobToFill couldn’t find the button that ${doing}: finish here yourself.`);
   if (page.kind === 'signup')
-    return click('submit', `Creating your account on ${host} (clicking “${page.submit}”)…`, { stage: 'registered' });
+    return click('submit', `Creating your account ${at} (clicking “${page.submit}”)…`, { stage: 'registered' });
   // An older "wrong password" still showing says nothing of this one.
   if (page.badLogin) flow.stale = page.notices || [];
   const yours = step.why === 'yours';
@@ -6050,8 +6053,8 @@ async function flowDecide(tabId, flow, page, opts) {
     username: page.username || (next && next.username) || '',
   };
   const existing = flow.existed
-    ? `An account with your email already exists on ${host}: signing in`
-    : `Signing you in to ${host}`;
+    ? `${site} already has an account with your email: signing in`
+    : `Signing you in to ${site}`;
   return click(
     'submit',
     `${existing} with ${yours ? 'the password you typed' : passwordWords(next)} (clicking “${page.submit}”)…`,
@@ -6095,7 +6098,7 @@ async function accountStep(tabId, frames, settings, opts) {
     const clicked = flow.clicks.map((c) => c.label);
     const lines = [
       ...((applying || at) && clicked.length
-        ? [`Signed in: JobToFill clicked ${quote(clicked)} on the way here.`]
+        ? [`Signed in: JobToFill clicked ${quote([...new Set(clicked)])} on the way here.`]
         : []),
       ...(ask ? [ask.line] : []),
     ];
