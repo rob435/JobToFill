@@ -58,9 +58,9 @@ test('before: matched by name alone, it says which job it means', () => {
 });
 
 test('before: days as they are said', () => {
-  assert.equal(before.dayWords(NOW - 3600e3, NOW), 'today');
-  assert.equal(before.dayWords(ago(1), NOW), 'yesterday');
-  assert.equal(before.dayWords(ago(400), NOW), 'on 18 November 2025');
+  assert.equal(JTF.util.dayWords(NOW - 3600e3, NOW), 'today');
+  assert.equal(JTF.util.dayWords(ago(1), NOW), 'yesterday');
+  assert.equal(JTF.util.dayWords(ago(400), NOW), 'on 18 November 2025');
 });
 
 test('before: filled and never marked as sent is asked about once it has been left', () => {

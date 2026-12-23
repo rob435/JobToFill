@@ -353,20 +353,13 @@
 
   /* --------------------------------------------------------------- words */
 
-  /** "3 October", with the year when it isn't this one. */
-  function dayOf(at, now = Date.now()) {
-    const d = new Date(at);
-    const year = d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`;
-    return `${d.getDate()} ${JTF.util.monthName(d.getMonth() + 1).replace(/^./, (c) => c.toUpperCase())}${year}`;
-  }
-
   /** "You have an account with Shell here", by what says so. */
   function have({ evidence: e, firm, host }) {
     const here = firm ? `with ${firm} here` : `on ${host}`;
     const to = firm ? `to ${firm} here` : `on ${host}`;
-    if (e && e.why === 'sent') return `You applied ${to} on ${dayOf(e.at)}, so you have an account`;
+    if (e && e.why === 'sent') return `You applied ${to} on ${JTF.util.dayOf(e.at)}, so you have an account`;
     if (e && e.why === 'filled')
-      return `You filled in an application ${to} on ${dayOf(e.at)}, so you should have an account`;
+      return `You filled in an application ${to} on ${JTF.util.dayOf(e.at)}, so you should have an account`;
     return `You have an account ${here}`;
   }
 
@@ -425,7 +418,6 @@
 
   const signin = {
     PAST_SIGNIN,
-    RESTS,
     MOST,
     placeOf,
     firmAt,
@@ -448,7 +440,6 @@
     signedIn,
     handStep,
     keepLogin,
-    dayOf,
     said,
     which,
   };

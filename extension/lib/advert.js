@@ -810,7 +810,7 @@
     return new Date(d.getFullYear(), d.getMonth() + wait.months, d.getDate()).getTime();
   }
 
-  const advert = { sentences, limitIn, limitsIn, fitIn, windowOf, waitFor, waitEnds };
+  const advert = { sentences, limitIn, limitsIn, fitIn, waitFor, waitEnds };
   JTF.advert = advert;
   if (typeof module === 'object' && module.exports) module.exports = advert;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

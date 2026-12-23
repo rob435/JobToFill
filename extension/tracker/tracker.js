@@ -11,7 +11,7 @@ import * as dates from './dates.js';
 import * as records from './record.js';
 import * as tonight from './tonight.js';
 
-const { store, tracker: T, housekeeping: H, jobs: J } = globalThis.JTF;
+const { store, util, tracker: T, housekeeping: H, jobs: J } = globalThis.JTF;
 const DAY = 24 * 3600 * 1000;
 
 const state = {
@@ -95,13 +95,6 @@ const TEST_WORDS = {
   coding: 'Do the coding test',
   game: 'Do the game-based test',
 };
-/** The day you pressed Submit, as it is said: "today", "on 3 December", "on 3 December 2025" half a year on. */
-function pressedDay(ms) {
-  if (T.dayKey(ms) === T.dayKey(Date.now())) return 'today';
-  const year = Date.now() - ms > 180 * DAY ? { year: 'numeric' } : {};
-  return `on ${new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year })}`;
-}
-
 /** What an application needs from you, in words: "Send it: closes tomorrow", "Prepare for the interview". */
 function needWords(a) {
   const closes = state.closes[a.id];
@@ -111,7 +104,7 @@ function needWords(a) {
   if (need === 'test')
     return TEST_WORDS[((a.events || []).find((e) => e.kind === 'test') || {}).detail] || 'Do the test';
   if (need === 'pressed')
-    return `You pressed Submit ${pressedDay(a.pressed.at)}, but JobToFill didn’t see it go through. Did it?`;
+    return `You pressed Submit ${util.dayWords(a.pressed.at)}, but JobToFill didn’t see it go through. Did it?`;
   if (need === 'late') return `It closed on ${dayText(closes)}`;
   if (need === 'send')
     return days == null

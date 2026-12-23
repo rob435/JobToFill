@@ -194,6 +194,19 @@
     return short ? name.slice(0, 3) : name;
   }
 
+  /** "3 December", with the year when that is another one. */
+  function dayOf(at, now = Date.now()) {
+    const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' };
+    return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year });
+  }
+
+  /** "today", "yesterday", "on 3 December". */
+  function dayWords(at, now = Date.now()) {
+    const day = (t) => new Date(t).toDateString();
+    if (day(at) === day(now)) return 'today';
+    return day(at) === day(now - 24 * 3600e3) ? 'yesterday' : `on ${dayOf(at, now)}`;
+  }
+
   function getPath(obj, path) {
     return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
   }
@@ -389,6 +402,8 @@
     pad2,
     parseDate,
     monthName,
+    dayOf,
+    dayWords,
     getPath,
     setPath,
     uid,

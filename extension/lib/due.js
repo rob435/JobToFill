@@ -171,7 +171,7 @@
     return { app: first.app, what: first.what, due: first.due, text: first.words + (company ? ` (${company})` : '') };
   }
 
-  const due = { nameOf, upper, clock, daysTo, timed, fullText, nearText, words, needOf, pressing };
+  const due = { nameOf, upper, clock, daysTo, timed, fullText, words, needOf, pressing };
   JTF.due = due;
   if (typeof module === 'object' && module.exports) module.exports = due;
 })(globalThis);
