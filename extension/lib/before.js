@@ -272,7 +272,9 @@
       const [apps, held, gone] = await Promise.all([mineOf(profile, all.profiles), mine(tabId), went(tabId, url)]);
       // This tab's own application isn't one before it, until it was sent (and what it asks right after is still its).
       const sentAt = (id) => JTF.tracker.sentAt(apps.find((x) => x.id === id) || {});
-      const skip = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
+      const its = [own, ...held.map((a) => a.id)].filter((id) => !sentAt(id) || now - sentAt(id) < JUST_SENT);
+      // (Nor one that this was said to be another role than, whatever its next step is headed.)
+      const skip = [...its, gone.other];
       const f = { hit: null };
       let page = byAddress(url, profile.id);
       if (apps.length) {
@@ -295,7 +297,7 @@
         const known = said && said.before && !f.hit && earlier(apps, page, now, {});
         const old = known && known.sure !== 'maybe' && /^(sent|rejected|withdrawn)$/.test(known.state);
         f.said = old ? { ...said, before: null } : said;
-        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, skip, now));
+        if (said && !only) Object.assign(f, employerSays(said.text || '', apps, page, profile, its, now));
         found = pick(f, way, { now, only, passed: gone.passed }) || found;
       }
       return { url, page, apps, held, f, found };

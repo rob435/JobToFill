@@ -334,6 +334,16 @@ test('before: a wait before applying again is for those they turned down', async
   assert.equal(((await first({ ...no, stage: 'rejected' }).ask('letter')) || [])[0], 'limit');
 });
 
+test('before: “It’s a different role” holds for its next steps, whatever they are headed', async () => {
+  const { open } = gate([was('Acme', 'Operations Analyst', 'https://acme.example/one')]);
+  const page = { url: 'https://apply.acme.com/start', company: 'Acme', role: 'Operations Analyst' };
+  const tab = open(page);
+  assert.equal((await tab.ask())[0], 'sent');
+  await tab.answer('other');
+  const step = open({ ...page, url: 'https://apply.acme.com/two', role: 'Operations Analyst (London)' }, {}, tab.id);
+  assert.equal(await step.ask(), null);
+});
+
 test('before: one address for several jobs: what the page is headed tells them apart', async () => {
   const asks = async (from, role, to, now) =>
     ((await gate([was('Acme', role, from, { days: 60 })])
