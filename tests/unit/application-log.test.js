@@ -831,6 +831,31 @@ test('log: what was said of one job in a tab is never written on another’s ent
   assert.deepEqual(await log((a) => a.role), ['Graduate Data Analyst', 'Training Contract', 'Winter Vacation Scheme']);
 });
 
+test('log: “Carry on” goes on with the one it was said of, put away or not, never with one that was sent', async () => {
+  const one = sent(entry('one', 40, workday()), Date.now() - 40 * DAY);
+  const two = entry('two', 20, workday({ again: 'one' }));
+  const old = { ...two, old: { at: Date.now() - 6 * DAY } };
+  for (const history of [
+    [old, one],
+    [two, one],
+  ]) {
+    await local().set({ history });
+    assert.equal((await store.addHistory(workday(), { carry: 'two', anew: 'one' })).id, 'two');
+    assert.deepEqual(await log((a) => [a.id, !!a.old]), [['two', false], ['one', false]]); // prettier-ignore
+  }
+  // (Said of it this morning, and it went since: “Fill it anyway” is what was said last.)
+  await local().set({ history: [sent(two), one] });
+  assert.equal((await store.addHistory(workday(), { carry: 'two', anew: 'two' })).again, 'two');
+});
+
+test('log: “Carry on”, sent, and the pages after it: still that application, whatever they are headed', async () => {
+  // (The employer's own site: no number in its addresses, and once sent the tab no longer speaks for it.)
+  const acme = { url: 'https://careers.acme.com/scheme/apply', company: 'Acme', role: 'Summer Analyst' };
+  await local().set({ history: [sent(entry('one', 3, fill(acme)))] });
+  const page = fill({ ...acme, url: 'https://careers.acme.com/scheme/monitoring', role: 'Voluntary Disclosures' });
+  assert.equal((await store.addHistory(page, { carry: 'one' })).id, 'one');
+});
+
 test('log: told it was pressed, going at it again is an entry of its own, in the same tab too', async () => {
   installChrome();
   const tab = tabs();

@@ -1336,14 +1336,17 @@
       const app = id && history.find((h) => h.id === id);
       return !!app && !(T && T.earlier && T.roleKey(entry.role) && !T.earlier([app], entry, now));
     };
-    if (was && was.id === other) {
+    // (“Carry on” with one put away since: its number is also that of the one sent before it.)
+    const on = T && kept(carry) && !(was && was.id === sameTab) && T.keeper(history, carry);
+    if (on && !T.sentAt(on)) i = history.indexOf(on);
+    else if (was && was.id === other) {
       entry = { ...entry, unlike: [was.id] };
       i = -1;
     } else if (was && (over || was.id === anew)) {
       entry = { ...entry, again: was.id };
       i = -1;
     } else if (i < 0 && kept(anew)) entry = { ...entry, again: anew };
-    else if (i < 0 && kept(carry)) i = history.findIndex((h) => h.id === carry);
+    else if (i < 0 && on) i = history.indexOf(on);
     // Its page may only say “My Information”: it is the first one's job, or that one gets its emails.
     const first = T && i < 0 && entry.again && history.find((h) => h.id === entry.again);
     for (const k of first ? ['company', 'role', 'location', 'jobUrl'] : [])
