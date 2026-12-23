@@ -366,3 +366,79 @@ test('an everyday form: no saved answer to a private question goes along with it
   check(ai.calls);
   await page.close();
 });
+
+// What the application log, the sign-ins and the emails read hold of an employer: nothing of it but the Yes.
+const LOGGED = ['Zephyr', 'quite like', 'my notes', 'Referred by', 'zed.other', 'Saved-Pass', 'Usual-Pass', 'Vortex'];
+
+test('of the application log and the saved logins, the AI hears only that you applied here before', async () => {
+  await h.bg(async () => {
+    const { store, passwords, api } = globalThis.JTF;
+    const day = 86400e3;
+    const at = Date.now() - 40 * day;
+    const mine = { profileId: (await store.getActive()).profile.id, company: 'Acme Capital', updatedAt: at, date: at };
+    const url = 'https://boards.greenhouse.io/acmecapital/jobs/';
+    const sent = {
+      kind: 'sent',
+      at,
+      quote: 'we quite like you',
+      subject: 'Zephyr Analyst: thank you',
+      from: 'a@acme.example',
+    };
+    const [app, gone] = [
+      { ...mine, id: 'was', url: `${url}111`, role: 'Zephyr Analyst', filled: 12, events: [sent], notes: 'my notes' },
+      { ...mine, id: 'old', url: `${url}222`, role: 'Vortex Trader', gone: true, events: [{ kind: 'sent', at }] },
+    ];
+    await api.storage.local.set({
+      history: [{ ...app, stage: 'applied', reached: 'applied', referral: 'Referred by Zed' }],
+      past: [{ ...gone, stage: 'applied', reached: 'applied' }],
+    });
+    await passwords.update((data) => {
+      data.defaultPassword = 'Usual-Pass-1!';
+      const login = { id: 'c1', username: 'zed.other@uni.example', password: 'Saved-Pass-1!', createdAt: at };
+      data.credentials.push({ ...login, host: 'boards.greenhouse.io', employer: 'Acme Capital' });
+    });
+    await passwords.notePlace('boards.greenhouse.io|', { exists: at, asked: at });
+    // What was written for this job already would be used again, and the AI not asked.
+    for (const l of await store.getLetters()) await store.removeLetter(l.id);
+    await api.storage.session.remove('quickApply');
+  });
+  const said = [];
+  const none = (kind) => {
+    assert.ok(ai.calls.length, `the AI was asked (${kind})`);
+    const text = ai.calls.map((c) => JSON.stringify(c.json)).join('\n');
+    assert.deepEqual(
+      LOGGED.filter((words) => text.includes(words)),
+      [],
+      kind,
+    );
+    said.push(text);
+    check(ai.calls);
+  };
+  const page = await h.open('applied-before.html');
+  // “Which role and when?” is filled from the log; the box after it is the AI's.
+  await page.$eval('#which', (el) =>
+    el.insertAdjacentHTML('afterend', '<label for="more">Please give further details</label><textarea id="more">'),
+  );
+  await fillAndWait(page);
+  assert.match(await page.$eval('#which', (el) => el.value), /^Zephyr Analyst, /);
+  none('the answers');
+  assert.match(said[0], /Has applied to this employer before: Yes/);
+  await page.close();
+  const job = await h.open('jobs/93128/trading-intern/questions', ICIMS_HOST);
+  const from = Date.now();
+  const started = await h.handler('jtf:quick-start', job);
+  assert.deepEqual([started.error, started.ask], [undefined, undefined]);
+  // (The one before is over already.)
+  const done = async (since) => {
+    const s = await globalThis.JTF.store.getQuickStatus();
+    return s && s.startedAt >= since && s.state !== 'running' && s.state;
+  };
+  await until(h.bg, done, from, 60000);
+  none('the letter and the CV');
+  await job.close();
+  await h.bg(async () => {
+    const { passwords, api } = globalThis.JTF;
+    await api.storage.local.remove(['history', 'past', 'portalAccounts']);
+    await passwords.update((data) => Object.assign(data, { defaultPassword: '', credentials: [] }));
+  });
+});
