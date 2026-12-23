@@ -2399,6 +2399,12 @@ test('applied or worked here before, however it is asked', () => {
     'Have you applied here before?',
     'Have you applied before?',
     'Did you apply to Northwind last year?',
+    'Have you applied and been rejected for the Trading Intern position in Hong Kong within the last 12 months?',
+    'Have you previously interned or worked at Northwind, or applied before?',
+    'Have you worked for or applied for a position at the company before?',
+    'Have you ever previously interviewed for employment with Northwind?',
+    'Have you previously been interviewed by Northwind?',
+    'Have you previously applied for a Grants Officer role at Northwind?',
   ])
     assert.equal(ask(q), 'compliance.previouslyApplied', q);
   for (const q of [
@@ -2431,6 +2437,13 @@ test('applied or worked here before, however it is asked', () => {
     ['Have you submitted an application to university?', 'select'],
     ['Have you made any applications to other graduate schemes?', 'select'],
     ['When did you submit your application?', 'text'],
+    // IMC's, and Allegiant's.
+    ['Have you applied for or received any fellowships so far? If yes, please include the details below.', 'textarea'],
+    ['Have you applied to or are you currently in the hiring process with any other employer?', 'textarea'],
+    ['Have you applied to any other investment banks?', 'select'],
+    ['Have you previously applied for security clearance?', 'select'],
+    ['Have you ever applied machine learning to a real problem?', 'select'],
+    ['Which skills have you previously applied in a work setting?', 'textarea'],
   ])
     assert.notEqual(ask(q, kind), 'compliance.previouslyApplied', q);
 });

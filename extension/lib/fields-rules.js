@@ -929,13 +929,14 @@
     // "Have you applied to Marshall Wace before?"; what the log shows was sent there answers it (DEFS).
     R(
       'compliance.previouslyApplied',
-      /\b(previously|ever|already) applied\b|\bapplied (to|for|with|at)\b.{0,60}\b(before|previously|in the past|last year|this year)\b|\bhave you applied (to|for|with|here|before|previously)\b|\bapplied here (before|previously|in the past)\b|^did you (ever |previously )?apply (to|for|with|here)\b.{0,60}\b(before|previously|in the past|last (year|season|cycle)|this year)\b|\bengaged in the (recruit(ing|ment)|hiring|interview) process\b|\b(have|did) you (ever |previously )?(been )?interview(ed)? (with|at|for)\b(?!.*\b(affiliates?|portfolio|subsidiar\w*|group compan\w*)\b)/,
+      /\b(previously|ever|already) applied\b(?! (?!(to|for|with|at|in|within|on|here|before|previously|and|or|through|via|directly|during|since|over|this|last|if|please|online|again)\b)[a-z])|\bapplied (to|for|with|at)\b.{0,60}\b(before|previously|in the past|last year|this year)\b|\bhave you applied (to|for|with|here|before|previously|and|or|directly)\b|^have you\b.*\b(worked|employed|interned|interviewed)\b.*\bor (ever |previously )*appl(y|ied)\b|\bapplied here (before|previously|in the past)\b|^did you (ever |previously )?apply (to|for|with|here)\b.{0,60}\b(before|previously|in the past|last (year|season|cycle)|this year)\b|\bengaged in the (recruit(ing|ment)|hiring|interview) process\b|\b(have|did) you (ever |previously ){0,2}(been )?interview(ed)? (with|at|for|by)\b(?!.*\b(affiliates?|portfolio|subsidiar\w*|group compan\w*)\b)/,
       // "If yes, when?" after it is its follow-up; "Have you ever applied… before? If yes, please list dates and
       // position." in one box is the question.
-      // (Nor "What position have you applied for?", which is this one, or "Which other firms have you applied to?".)
+      // (Nor "What position have you applied for?", which is this one, "Have you applied to any other employer?", or what
+      // is no job: IMC's "Have you applied for or received any fellowships so far?", "Have you ever applied machine learning…?".)
       {
         kinds: CHOICE.concat(LONG_TEXT),
-        not: /^if (yes|so)\b|\bwhen and\b|^(which|what) (role|position|job|vacancy|programme|program|internship) (have|did) you\b(?!.*\b(previously|before|in the past)\b)|^(which|what) (\w+ )?(firms?|compan(y|ies)|employers?|banks?|organi[sz]ations?) (have|did) you\b/,
+        not: /^if (yes|so)\b|\bwhen and\b|^(which|what) (role|position|job|vacancy|programme|program|internship) (have|did) you\b(?!.*\b(previously|before|in the past)\b)|^(which|what) (\w+ )?(firms?|compan(y|ies)|employers?|banks?|organi[sz]ations?) (have|did) you\b|\b(to|with|at|for|by) (any |an)?(other|different|competing) (\w+ )?(firms?|compan(y|ies)|employers?|banks?|organi[sz]ations?)\b|\bapplied (to|for) (or \w+ )?((an?|any|your|the) )?(\w+ ){0,3}(visas?|settled status|citizenship|scholarships?|fellowships?|bursar(y|ies)|grants?|funding|loans?|licen[cs]es?|patents?|clearance|permits?|ucas)\b(?! \w+ (role|position|job|internship|programme|program)\b)|\bapplied to university\b|\bskills?\b.{0,40}\bapplied\b/,
       },
     ),
     // The same asked without "applied … before": "Have you previously submitted an application to Acme?", "Do you have a
