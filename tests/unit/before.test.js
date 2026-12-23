@@ -8,7 +8,8 @@ const { load } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
-for (const f of ['jobpage', 'tracker', 'again', 'signin', 'before']) require(path.join(LIB, `${f}.js`));
+for (const f of ['jobpage', 'tracker', 'again', 'employer', 'advert', 'signin', 'before'])
+  require(path.join(LIB, `${f}.js`));
 const { before, tracker } = JTF;
 
 const DAY = 86400e3;
@@ -192,4 +193,57 @@ test('before: what was answered is never asked again', () => {
   // Gone ahead with, and sent: that second one is news again.
   const second = app('b', 2, { again: 'a' });
   assert.equal(before.earlier([second, { ...a, passed: ['sent'] }], here, NOW, { asking: true }).app.id, 'b');
+});
+
+/** The gate itself, over a log of `apps`, for a tab at `page`: what it needs of the browser is made up. */
+function gate(apps, page, patch = {}) {
+  const event = { addListener() {} };
+  const profile = { id: 'p', name: 'Ada', data: {} };
+  const kept = {};
+  const store = {
+    getHistory: async () => apps,
+    getPast: async () => [],
+    getActive: async () => ({ profile, all: { profiles: { p: profile }, order: ['p'] }, settings: {} }),
+    updateHistory: async (change) => (apps = change(apps)),
+  };
+  const area = {
+    get: async (key) => ({ [key]: kept[key] }),
+    set: async (all) => void Object.assign(kept, all),
+    remove: async (keys) => [].concat(keys).forEach((key) => delete kept[key]),
+  };
+  const deps = {
+    api: {
+      tabs: { get: async () => ({ id: 1, url: page.url, title: '' }), onUpdated: event, onRemoved: event },
+      storage: { onChanged: event },
+    },
+    store,
+    area: () => area,
+    mine: async () => [],
+    here: async () => page,
+    readTrail: async () => [],
+    drawn: async () => {},
+    pageSays: async () => null,
+    showToast: async () => {},
+  };
+  const own = typeof patch === 'function' ? patch({ store, area }) : patch;
+  return before.create({ ...deps, ...own });
+}
+
+test('before: an answer is about the job it was given for, also where a site has one address for all its forms', async () => {
+  const url = 'https://apply.careers.acme.com/';
+  const page = { url, company: 'Acme', role: 'Operations Analyst' };
+  const says = { before: { quote: 'You have already applied for this job' }, closed: null, past: '', text: '' };
+  const g = gate([], page, { pageSays: async () => says });
+  const kind = async () => ((await g.ask(1, 'fill')) || { ask: {} }).ask.kind;
+  assert.equal(await kind(), 'page');
+  assert.equal((await g.view(1)).waiting, true);
+  assert.deepEqual(await g.answer(1, 'before-anyway'), { ok: true, go: true });
+  assert.equal(await kind(), undefined, 'not asked twice');
+  page.role = 'Your application'; // its next step, which names no job
+  assert.equal(await kind(), undefined);
+  page.role = 'Trading Intern';
+  assert.equal(await kind(), 'page', 'the next job there');
+  page.role = 'Data Scientist';
+  assert.equal(await g.view(1), null, 'a question about another job isn’t shown');
+  assert.deepEqual(await g.answer(1, 'before-record'), { ok: false, go: false });
 });

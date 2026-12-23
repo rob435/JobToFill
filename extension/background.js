@@ -2381,6 +2381,7 @@ const before = globalThis.JTF.before.create({
   mine: (tabId) => appliedTabs.held(tabId),
   here: async (tabId, tab, profileId) =>
     jobHere(tabId, { url: tab.url, host: hostOf(tab.url), title: tab.title || '' }, profileId, true),
+  readTrail,
   pageSays: (tabId) => pageSays(tabId),
   docsFor: (tabId) => docsFor(tabId),
   showToast: (...args) => showToast(...args),
@@ -6375,7 +6376,7 @@ async function logApplication(tabId, top, filled, profileName, profileId, hosts 
   const trail = await readTrail(tabId).catch(() => []);
   const [sameTab, went] = await Promise.all([
     appliedTabs.current(tabId, { url: top.url, profileId, trail }).catch(() => ''),
-    before.went(tabId, top.url),
+    before.went(tabId, { ...job, url: top.url }),
   ]);
   const { anew, other, carry, passed = [] } = went;
   const fill = { ...job, filled, profile: profileName, ...(passed.length ? { passed } : {}) };

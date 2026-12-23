@@ -515,6 +515,76 @@ test('before: the site says you applied already: it goes in the log as sent, on 
   }
 });
 
+test('before: an answer about one job says nothing of the next one opened in that tab', async () => {
+  // Neither address names a job ("acme.com/apply"): only the names on them tell the two apart.
+  const next = h.url(`${JOB}?firm=Zenith&role=Data+Analyst+Intern`, '127.0.0.1');
+  const fills = async (page) => {
+    await page.goto(next);
+    await listen(h, page);
+    const r = await shortcut(page);
+    assert.ok(r.filled >= 4, JSON.stringify(r.ask));
+    await until(h.bg, async () => (await globalThis.JTF.store.getHistory()).some((a) => a.company === 'Zenith'));
+    return history();
+  };
+  // Not asked yet: another page is none of it, in the popup or the panel.
+  await had({ url: h.url(JOB) });
+  let page = await h.open(JOB);
+  await listen(h, page);
+  assert.equal((await shortcut(page)).ask.kind, 'sent');
+  await page.goto(next);
+  assert.equal((await h.handler('jtf:before', page)).view, null);
+  await page.close();
+  for (const [app, button] of [
+    [{ sent: false }, 'Carry on'],
+    [{ sent: true }, 'Fill it anyway'],
+  ]) {
+    await had({ url: h.url(JOB), ...app });
+    page = await h.open(JOB);
+    await listen(h, page);
+    await shortcut(page);
+    assert.equal(await pressToast(h, page, button), true);
+    await until(async () => (await boxes(page)) >= 4);
+    await wait(500);
+    const log = await fills(page);
+    const zenith = log.find((a) => a.company === 'Zenith');
+    assert.deepEqual([zenith.role, zenith.again, zenith.passed], ['Data Analyst Intern', undefined, undefined], button);
+    const first = log.find((a) => a.id === 'had0');
+    assert.deepEqual([first.company, first.url], ['Acme', h.url(JOB)], `${button}: the first stays its own`);
+    await page.close();
+  }
+  // What the site says of the next one is asked about in its turn.
+  await had();
+  const says = `says=${encodeURIComponent('You have already applied for this job.')}`;
+  page = await h.open(`${JOB}?${says}`);
+  await listen(h, page);
+  await shortcut(page);
+  assert.equal(await pressToast(h, page, 'Fill it anyway'), true);
+  await until(async () => (await boxes(page)) >= 4);
+  await page.goto(`${next}&${says}`);
+  assert.equal(((await shortcut(page)).ask || {}).kind, 'page');
+  await page.close();
+});
+
+test('before: a question still up when the site goes on to another job isn’t answered for that one', async () => {
+  const at = `${JOB}?job=10101&says=${encodeURIComponent('You have already applied for this job.')}`;
+  await had();
+  const page = await h.open(at);
+  await listen(h, page);
+  const { ask: q } = await shortcut(page);
+  assert.equal(q.kind, 'page');
+  // (An address that changes without a page being loaded: the notice stays.)
+  await page.evaluate(() => {
+    history.pushState({}, '', '?job=20202&role=Data+Scientist');
+    document.getElementById('role').textContent = 'Data Scientist';
+    document.title = 'Data Scientist | Acme';
+    document.querySelector('#main p').remove();
+  });
+  assert.equal(await pressToast(h, page, 'Add it to Applications'), true);
+  assert.ok(await asked(page, /about another page/));
+  assert.deepEqual(await history(), [], 'nobody said the second was applied for');
+  await page.close();
+});
+
 test('before: Submit pressed with no word that it went, and an application deleted from the log since', async () => {
   const url = h.url(JOB);
   await had({ url, sent: false, days: 5, pressed: { at: Date.now() - 5 * DAY, host: '127.0.0.1' } });
