@@ -6926,7 +6926,9 @@ async function editApplications(msg) {
     });
   const CHANGES = {
     sent: sentByYou,
-    'not-sent': (a) => (a.pressed ? { ...a, pressed: undefined } : a),
+    // (Answered here, the same isn't asked again on its form tomorrow: lib/before.js.)
+    'not-sent': (a) =>
+      a.pressed ? { ...a, pressed: undefined, passed: [...new Set([...(a.passed || []), 'filled'])], asked: now } : a,
     restore: (a) => tracker.restore(a, now),
     'delete-old': (a) => (a.old ? null : a),
     remove: () => null,

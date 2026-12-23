@@ -399,6 +399,7 @@ test('one you pressed Submit on is asked about in its row: “I sent it” dates
   // (The list is drawn again as the log changes, a moment after the note.)
   await page.waitForSelector('#apps tr[data-id="globex"] .pill:has-text("Not sent yet")');
   assert.equal((await stored('globex')).pressed, undefined);
+  assert.deepEqual((await stored('globex')).passed, ['filled'], 'nor asked again on its form (lib/before.js)');
   await page.click('#note button');
   await page.waitForFunction((t) => document.querySelector('#apps').textContent.includes(t), asks);
   assert.equal((await stored('globex')).pressed.at, at);

@@ -196,7 +196,9 @@
 
   /** Was this asked about the application a `hit` is, and does the answer still hold? */
   const answered = ({ app, at }, kind, now) =>
-    (app.passed || []).includes(kind) && !(kind === 'filled' && now - Math.max(at, app.asked || 0) > FORGOT);
+    // (“Not sent yet”, set by hand in Applications since it was last filled, holds for good.)
+    (kind === 'filled' && (app.manual || {}).stage === 'filled' && app.manual.at >= at) ||
+    ((app.passed || []).includes(kind) && !(kind === 'filled' && now - Math.max(at, app.asked || 0) > FORGOT));
 
   /** Was “Fill it anyway” said of one, before they turned it down or after? */
   const anyway = ({ app }) => (app.passed || []).includes('sent');
