@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { browser, visit, EMAIL, UNI, USUAL } = require('./portal');
 
 const OTHER = 'Another-Pass-2!';
+const SF = { host: 'career8.successfactors.com', portal: 'company:acmeprod' };
 let w;
 before(async () => (w = await browser()));
 
@@ -140,4 +141,108 @@ test('you change the email, as it says to, and the password JobToFill put in is 
     p.logins().map((c) => [c.username, c.password]),
     [[UNI, OTHER]],
   );
+});
+
+/* ------------------------------------------------- every kind of portal */
+
+const OLD = 'Old-Pass-3!';
+// Each setting's values, as often as they are listed. Of the account and the logins saved: what they are, below.
+const KINDS = {
+  site: [{}, {}, SF, { host: 'careers.acme.com' }],
+  opens: ['login', 'signup'],
+  chooser: [false, false, true],
+  emailFirst: [false, false, false, true],
+  toSignup: [true, true, true, false],
+  toSignin: [true, true, true, false],
+  refuses: ['says', 'says', 'vague', 'silent', 'bounce', 'stays'],
+  absent: [false, true],
+  known: ['says', 'silent', 'vague'],
+  made: ['in', 'code', 'link', 'signin', 'code-signin'],
+  code: [false, false, true],
+  lock: [0, 3],
+  after: ['application', 'home'],
+  reload: [true, false],
+  delay: [400, 400, 5000],
+  keeps: [false, true],
+  manager: [null, null, null, [EMAIL, 'Browsers-4!']],
+  account: [null, [EMAIL, USUAL], [EMAIL, USUAL], [EMAIL, OTHER], [EMAIL, 'Theirs-5!'], [UNI, OTHER], [UNI, USUAL]],
+  strategy: ['default', 'generate'],
+  usual: [USUAL, USUAL, ''],
+  saved: ['', '', 'right', 'old', 'uni', 'nobody’s', 'another’s'],
+  sent: [false, false, true],
+  said: [false, false, true],
+};
+const SAVED = {
+  '': [],
+  right: [{ username: EMAIL, password: OTHER }],
+  old: [{ username: EMAIL, password: OLD }],
+  uni: [{ username: UNI, password: OTHER }],
+  'nobody’s': [{ username: EMAIL, password: OLD, portal: '' }], // (typed in Settings, with no employer)
+  'another’s': [{ username: EMAIL, password: OLD, portal: 'company:zenith' }],
+};
+
+/** The same numbers every time. */
+function dice(seed) {
+  return (n) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+}
+
+/** Three presses of Fill there, and what is wrong with what came of them ('' for nothing). */
+async function wrongs({ site, saved, strategy, usual, sent, said, ...rest }) {
+  // (Only a host employers share can tell another's login from this one's.)
+  const logins = SAVED[saved === 'another’s' && site !== SF ? '' : saved];
+  // (Workday asks for the email and the password together.)
+  const emailFirst = rest.emailFirst && !!site.host;
+  const p = await visit(w, { ...rest, emailFirst, ...site }, { usual, strategy, saved: logins, sent, said });
+  const out = [];
+  const check = (ok, what) => ok || out.push(what);
+  const own = logins.length > 0 && saved !== 'another’s' && !(saved === 'nobody’s' && site === SF);
+  const known = own || sent || said;
+  const reads = rest.refuses === 'says';
+  for (let i = 0; i < 3 && !p.inside(); i++) {
+    const from = p.log.length;
+    const words = await p.fill();
+    let gone = new Set();
+    for (const l of p.log.slice(from)) {
+      if (l.do === 'create') gone = new Set(); // (the account is there now)
+      if (l.do !== 'login') continue;
+      check(!gone.has(l.email + l.password), 'the same password twice after one press');
+      gone.add(l.email + l.password);
+    }
+    check(!p.stuck, 'a fill that never ended');
+    check(!p.flow() || p.flow().stage === 'verify', 'a flow left behind');
+    check(p.inside() || !/…$/.test(words), `last words that promise more: ${words.split('\n').pop()}`);
+    p.verify();
+  }
+  const tried = p.log.filter((l) => l.do === 'login');
+  const wrong = tried.filter((l) => !l.ok);
+  check(!(known && p.sent('create').length), '“Create Account” pressed where an account is known');
+  check(wrong.length <= 3, 'more than three wrong sign-ins');
+  if (reads && rest.made !== 'link' && !p.sent('create').length)
+    check(new Set(wrong.map((l) => l.email + l.password)).size === wrong.length, 'one refused in so many words, again');
+  // (Signing in comes first, on a page that may not lead back to “Create Account”.)
+  const reach = rest.toSignup || (rest.opens === 'signup' && !rest.toSignin);
+  if (reads && !rest.account && !known && reach && wrong.length < 3)
+    check(p.sent('create').length === 1, 'no account made, or two');
+  for (const c of p.logins()) {
+    const was = logins.findIndex((l) => l.password === c.password && l.username === c.username);
+    const there = p.db.get(c.username);
+    if (reads && was < 0 && !c.pending) check(there && there.password === c.password, 'a login kept that isn’t one');
+    if (saved === 'another’s' && was >= 0) check(c.portal === 'company:zenith', 'another employer’s login changed');
+  }
+  check(p.logins().length >= logins.length, 'a saved login gone');
+  check(!w.errors.length, `thrown: ${w.errors[0]}`);
+  return out.length ? `${out.join('; ')}\n${JSON.stringify(p.log)}` : '';
+}
+
+test('every kind of portal: no second account, no password sent twice, never a lock, always an end', async () => {
+  const roll = dice(+process.env.SEED || 7);
+  for (let i = 0; i < (+process.env.VISITS || 150); i++) {
+    const kind = Object.fromEntries(Object.entries(KINDS).map(([k, list]) => [k, list[roll(list.length)]]));
+    assert.equal(await wrongs(kind), '', `visit ${i}: ${JSON.stringify(kind)}`);
+  }
 });
