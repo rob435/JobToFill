@@ -231,7 +231,9 @@
       ((await area()
         .get(key)
         .catch(() => ({}))) || {})[key] || null;
-    const sameJob = (a, b) => !!a && !!b && !application.otherJob(a, b);
+    // (On one host: another employer's "/careers/apply" has no number either, and is another job for all that.)
+    const sameJob = (a, b) =>
+      !!a && !!b && application.jobIdentity(a).host === application.jobIdentity(b).host && !application.otherJob(a, b);
 
     /** What was answered in this tab about the job its page is of: { passed, anew, other, carry }. */
     async function went(tabId, url) {
@@ -392,7 +394,9 @@
       const known = await look(tabId, 'fill', { asking: false, names });
       if (!known) return null;
       const waiting = await read(askKey(tabId));
-      if (waiting && sameJob(waiting.url, known.url)) return { ...viewOf(waiting), waiting: true };
+      // (Gone on to another page without an answer: that one is looked up for itself.)
+      if (waiting && application.pageUrl(waiting.url) === application.pageUrl(known.url))
+        return { ...viewOf(waiting), waiting: true };
       const { f, found, apps, page, held } = known;
       if (found) {
         const passed = [...((f.hit.app && f.hit.app.passed) || []), ...(await went(tabId, known.url)).passed];

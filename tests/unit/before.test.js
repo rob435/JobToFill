@@ -8,7 +8,8 @@ const { load } = require('./helpers.js');
 
 const JTF = load();
 const LIB = path.join(__dirname, '..', '..', 'extension', 'lib');
-for (const f of ['jobpage', 'tracker', 'again', 'signin', 'before']) require(path.join(LIB, `${f}.js`));
+for (const f of ['jobpage', 'tracker', 'again', 'signin', 'employer', 'advert', 'desk', 'before', 'tab-jobs'])
+  require(path.join(LIB, `${f}.js`));
 const { before, tracker } = JTF;
 
 const DAY = 86400e3;
@@ -192,4 +193,74 @@ test('before: what was answered is never asked again', () => {
   // Gone ahead with, and sent: that second one is news again.
   const second = app('b', 2, { again: 'a' });
   assert.equal(before.earlier([second, { ...a, passed: ['sent'] }], here, NOW, { asking: true }).app.id, 'b');
+});
+
+/* ------------------------------------------------------------- a tab's question */
+
+/**
+ * The gate over a made-up browser with this log. `open(page, says, tab)`: a tab shows a page ({ url, company, role,
+ * location }) that says this of itself; → { ask(way), answer(what), view() }.
+ */
+function gate(log) {
+  const mem = {};
+  const tabs = {};
+  const profile = { ...JTF.fields.createProfile('Ada'), id: 'p1' };
+  const none = { addListener() {} };
+  const b = before.create({
+    api: { tabs: { get: async (id) => tabs[id], onUpdated: none, onRemoved: none }, storage: { onChanged: none } },
+    store: {
+      getActive: async () => ({ profile, all: { profiles: { p1: profile } } }),
+      getHistory: async () => log,
+      getPast: async () => [],
+      updateHistory: async (fn) => (log = await fn(log)),
+    },
+    area: () => ({
+      get: async (k) => (k in mem ? { [k]: structuredClone(mem[k]) } : {}),
+      set: async (o) => void Object.assign(mem, structuredClone(o)),
+      remove: async (ks) => [].concat(ks).forEach((k) => delete mem[k]),
+    }),
+    mine: async () => [],
+    here: async (id) => tabs[id].page,
+    pageSays: async (id) => ({ before: null, closed: null, past: '', text: '', ...tabs[id].says }),
+    docsFor: async () => null,
+    showToast: async () => {},
+  });
+  const open = (page, says = {}, id = Object.keys(tabs).length + 1) => {
+    const ats = JTF.jobpage.ats(page.url);
+    const named = { ats: ats.name || '', jobId: ats.jobId || '', atsCompany: ats.company || '', location: 'London' };
+    const follows = JTF.tabJobs.isFollowUp({ url: page.url, title: page.role, ats });
+    tabs[id] = { id, url: page.url, title: '', says, page: { ...named, profileId: 'p1', title: '', follows, ...page } };
+    return {
+      id,
+      ask: async (way = 'fill') => {
+        const r = await b.ask(id, way);
+        return r && (r.ask ? [r.ask.kind, r.ask.text] : [r.line]);
+      },
+      answer: (what) => b.answer(id, `before-${what}`),
+      view: async () => ((await b.view(id)) || {}).kind || '',
+      went: () => b.went(id, tabs[id].url),
+    };
+  };
+  return { open, log: () => log };
+}
+/** An application of a log the gate reads: sent `days` ago with a real clock. */
+const was = (company, role, url, { days = 20, ...more } = {}) => {
+  const at = Date.now() - days * DAY;
+  return app(company, 0, {
+    ...{ url, company, role, location: 'London', profileId: 'p1', date: at, updatedAt: at },
+    events: more.sent === false ? [] : [{ kind: 'sent', at }],
+    ...more,
+  });
+};
+
+test('before: a question left on one employer’s page is no other’s in the same tab, nor is its answer', async () => {
+  const { open } = gate([was('Acme', 'Graduate Engineer', 'https://apply.acme.com/')]);
+  const page = { url: 'https://apply.acme.com/', company: 'Acme', role: 'Graduate Engineer' };
+  const next = { url: 'https://www.zenith.example/careers/scheme/apply', company: 'Zenith', role: 'Law Scheme 2027' };
+  const tab = open(page);
+  assert.equal((await tab.ask())[0], 'sent');
+  assert.equal(await tab.view(), 'sent', 'kept until it is answered');
+  assert.equal(await open(next, {}, tab.id).view(), '');
+  await open(page, {}, tab.id).answer('anyway');
+  assert.deepEqual((await open(next, {}, tab.id).went()).passed, []);
 });
