@@ -678,6 +678,22 @@ test('before: what the site says of an application you were asked about already 
   assert.equal(await open(page, says).ask(), null);
 });
 
+test('before: what was gone on with at the second go is not asked about the day after, first go or not', async () => {
+  const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
+  const page = { url, company: 'Acme', role: 'Operations Analyst Intern' };
+  const closed = { closed: { quote: 'No longer accepting applications' } };
+  const first = was('Acme', 'Operations Analyst Intern', url, { passed: ['sent'] });
+  const second = { id: 'b', sent: false, days: 0.1, again: 'Acme' };
+  const other = 'https://jobs.lever.co/acme/0c1d2c3d-1111-4222-8333-944455566677';
+  const asks = async (at, passed) => {
+    const again = was('Acme', at === url ? page.role : 'Risk Analyst Intern', at, { ...second, passed });
+    return ((await over([first, again]).open(page, closed).ask('quick')) || [])[0];
+  };
+  assert.equal(await asks(url, []), 'closed');
+  assert.equal(await asks(url, ['closed']), undefined);
+  assert.equal(await asks(other, ['closed']), 'closed', 'said of another job there');
+});
+
 test('before: a question left up in the popup goes once it is answered elsewhere, or what it held up is begun', async () => {
   const url = 'https://jobs.lever.co/acme/0a1b2c3d-1111-4222-8333-944455566677';
   const page = { url, company: 'Acme', role: 'Operations Analyst' };
