@@ -30,23 +30,24 @@
     return Object.keys(out).length ? out : null;
   }
 
-  /**
-   * `findPosting(context, opts)` and `moreAbout(context, posting, opts)`: jobpage.find and jobpage.related, where a
-   * DOMParser is; `scrape(url)`: a page read in a background tab; `judge(context, posting)`: the AI's opinion on whether
-   * a posting is this job ({ same, confidence, reason, usage }), or null when there is none to ask.
-   */
   // What a form about an application already made calls itself ("Addepar Internship Questionnaire", "Further
   // questions", "Your interview"; "Graduate Quantity Surveyor" is a job).
   const FOLLOWS =
     /questionnaire|\bsurvey\b|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
+  const followsUp = (title) => FOLLOWS.test(title || '');
 
   /** Does a page say it follows an application already made, and is about no job of its own (no posting, no job id)? */
   function isFollowUp(context) {
     if (!context || context.posting || (context.jobIds || []).length || (context.ats && context.ats.jobId))
       return false;
-    return /\/application_form\//.test(context.url || '') || FOLLOWS.test(context.title || '');
+    return /\/application_form\//.test(context.url || '') || followsUp(context.title);
   }
 
+  /**
+   * `findPosting(context, opts)` and `moreAbout(context, posting, opts)`: jobpage.find and jobpage.related, where a
+   * DOMParser is; `scrape(url)`: a page read in a background tab; `judge(context, posting)`: the AI's opinion on whether
+   * a posting is this job ({ same, confidence, reason, usage }), or null when there is none to ask.
+   */
   function create({ api, store, readJobPages, findPosting, moreAbout, scrape, judge, firmSite, cantRun, answersWait }) {
     const { util, application, jobpage } = JTF;
     const ANSWERS_WAIT = answersWait || 25e3; // how long the AI's answers wait for the job to be found
@@ -586,6 +587,6 @@
 
     return { readTrail, readOpeners, jobContext, knownTabJob, jobFor, findJob, sourceOf };
   }
-  JTF.tabJobs = { create, isFollowUp, completion };
+  JTF.tabJobs = { create, followsUp, isFollowUp, completion };
   if (typeof module === 'object' && module.exports) module.exports = JTF.tabJobs;
 })(globalThis);

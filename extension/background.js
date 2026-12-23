@@ -2393,7 +2393,6 @@ const appliedTabs = globalThis.JTF.appliedTabs.create({
   readOpeners,
 });
 
-// The form as it stands, for the panel and what is built on it (lib/sheets.js, read by content/sheet.js).
 // What is asked before an application is begun (lib/before.js): every way of starting one goes through before.ask().
 const before = globalThis.JTF.before.create({
   api,
@@ -2422,6 +2421,7 @@ const before = globalThis.JTF.before.create({
   },
 });
 
+// The form as it stands, for the panel and what is built on it (lib/sheets.js, read by content/sheet.js).
 const sheets = globalThis.JTF.sheets.create({
   api,
   store,
@@ -3186,7 +3186,7 @@ async function applicationHere(tabId, tab, profileId) {
 
 /**
  * The letter and tailored CV there are already for the page a tab shows, which its next fill puts in: { letterId, at
- * (when they were written), has: { letter, cv }, title, company }, or null. Not while they are being written, nor where
+ * (when they were written), has: { letter, cv } }, or null. Not while they are being written, nor where
  * the employer rules AI out. Cheap: the page itself is only read where there is a letter that could be its own.
  */
 async function docsFor(tabId) {
@@ -3196,14 +3196,7 @@ async function docsFor(tabId) {
   const { desk, letter } = await applicationHere(tabId, tab, profile.id);
   const has = { letter: !!(letter && letter.text), cv: !!(letter && letter.useCv && letter.cv) };
   if ((!has.letter && !has.cv) || desks.working(desk) || (await humanApplication(tabId))) return null;
-  const { analysis, posting } = letter;
-  return {
-    letterId: letter.id,
-    at: letter.createdAt,
-    has,
-    title: (analysis && analysis.role) || (posting && posting.title) || '',
-    company: (analysis && analysis.company) || (posting && posting.company) || '',
-  };
+  return { letterId: letter.id, at: letter.createdAt, has };
 }
 
 const LETTER_IN_TAB = 6 * 3600e3; // how long a letter used in a tab is asked after on the pages that follow there

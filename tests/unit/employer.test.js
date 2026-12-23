@@ -8,6 +8,7 @@ load();
 require('../../extension/lib/jobpage.js');
 require('../../extension/lib/tracker.js');
 require('../../extension/lib/again.js');
+require('../../extension/lib/tab-jobs.js');
 const { past, yours, heardFrom, create } = require('../../extension/lib/employer.js');
 
 const NOW = Date.UTC(2026, 11, 23, 12);
@@ -205,5 +206,33 @@ test('the employer of a tab: the job known for it, its address, else a page that
   job = { company: 'Acme', title: 'Trader', url: 'https://acme.com/jobs/9' };
   assert.deepEqual(roles((await about(tab('https://forms.example.org/1'), profile)).appliedHere), [
     'Operations Analyst',
+  ]);
+});
+
+test('a surveyor’s form is a job’s, not a survey about the application before it', async () => {
+  installChrome();
+  const profile = { id: 'p1' };
+  const sent = (company, role, days) => entry(company, role, days - (Date.now() - NOW) / DAY);
+  const form = { id: 1, url: 'https://careers.acme.com/apply/surveyor', title: 'Graduate Quantity Surveyor | Acme' };
+  const about = (log, title = form.title, job = { company: 'Acme', title: 'Graduate Quantity Surveyor' }) =>
+    create({
+      store: { getHistory: async () => log, loadAll: async () => ({ profiles: { p1: profile } }) },
+      readTrail: async () => [],
+      readPage: async () => null,
+      jobOf: async () => job,
+    })
+      .about({ ...form, title }, profile)
+      .then(({ appliedHere = [] }) => appliedHere.map((a) => [a.role, a.same, a.own || false]));
+  const page = (path) => ({ url: `https://careers.acme.com/apply/${path}`, host: 'careers.acme.com' });
+  assert.deepEqual(await about([{ ...sent('Acme', 'Building Services Engineer', 40), ...page('engineer') }]), [
+    ['Building Services Engineer', false, false],
+  ]);
+  assert.deepEqual(await about([{ ...sent('Acme', 'Graduate Quantity Surveyor', 40), ...page('surveyor') }]), [
+    ['Graduate Quantity Surveyor', true, false],
+  ]);
+  // “Candidate survey” is about the application sent.
+  const survey = [{ ...sent('Acme', 'Operations Analyst', 40), ...page('operations') }];
+  assert.deepEqual(await about(survey, 'Candidate survey | Acme', { company: 'Acme', title: 'Candidate survey' }), [
+    ['Operations Analyst', null, true],
   ]);
 });

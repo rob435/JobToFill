@@ -1310,6 +1310,7 @@
     return past.length - next.length;
   });
 
+  const SITTING = 3600e3;
   /**
    * Log an application. A fill of one already in the log (another step, a refill, the form opened again, the posting's
    * address and the form's: JTF.tracker.findApplication) updates its entry with the richest of both, keeping the date
@@ -1319,7 +1320,6 @@
    * again at; `carry`, of the one they carry on with; `other`, of the one this is another role than.
    * `sameTab`: the id of the application the tab was already filling; `trail`: where the tab has been. → the entry.
    */
-  const SITTING = 3600e3;
   const addHistory = exclusive(async function addHistory(entry, opts = {}) {
     const { sameTab = '', trail = [], follows = false, anew = '', other = '', carry = '' } = opts;
     const history = await getHistory();

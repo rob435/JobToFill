@@ -17,11 +17,6 @@
 
   // A fill of a job sent less than this ago is the same sitting (store.addHistory): its thank-you page, a step after it.
   const SITTING = 3600e3;
-  // A form about an application already made ("Addepar Internship Questionnaire", "Additional information"): that one is
-  // no application before it.
-  const FOLLOWS =
-    /questionnaire|survey|follow[- ]?up|supplement|(additional|further|more|a few) (questions|information|details)|\binterview\b|next (step|stage|round)/i;
-
   const HEADING =
     /^(?:my|your|personal|contact|additional|application|apply|review|sign|log|create|welcome|step|page)\b/i;
 
@@ -134,13 +129,13 @@
     return '';
   }
 
+  const HELD = 5e3; // ms an answer is kept: a panel that is watching asks every second
+  const UNNAMED = 30e3; // ms until a page that named nobody is asked again
+
   /**
    * `readPage(tabId)`: the page's own applicationContext (lib/jobpage.js) or null, `readTrail(tabId)`: where the tab has
    * been, `jobOf(tabId, url, profileId)`: the job it is known to be about, or null.
    */
-  const HELD = 5e3; // ms an answer is kept: a panel that is watching asks every second
-  const UNNAMED = 30e3; // ms until a page that named nobody is asked again
-
   function create({ store, readPage, readTrail, jobOf }) {
     const told = new Map(); // tab → { key (its page and the profile), at, out }
     const read = new Map(); // what a tab's page said of its employer: { url, at, page }
@@ -175,6 +170,7 @@
 
     async function workOut(tab, profile, known) {
       const { jobpage, tracker } = JTF;
+      const { followsUp } = JTF.tabJobs;
       const [log, { profiles }, trail, job] = await Promise.all([
         store.getHistory(),
         store.loadAll(),
@@ -205,14 +201,15 @@
         title: '',
         profileId: profile.id,
         company,
-        role: FOLLOWS.test(role) ? '' : role,
+        role: followsUp(role) ? '' : role,
         location: k.location || (page && page.location) || '',
         jobUrl: k.url && k.url !== tab.url ? k.url : '',
         ats: ats.name || '',
         jobId: String(ats.jobId || ''),
         atsCompany: ats.company || '',
       };
-      const list = past(sent, here, Date.now(), { followUp: FOLLOWS.test(tab.title || '') });
+      // (A form about an application already made: that one is no application before it.)
+      const list = past(sent, here, Date.now(), { followUp: followsUp(tab.title) });
       const theirs = tracker.atFirm(sent, here).map(({ app }) => app.company);
       const names = [...new Set([company, ...theirs, ats.company].filter(Boolean).map(String))];
       out.employer = { name: names[0], names };

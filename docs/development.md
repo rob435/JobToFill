@@ -42,8 +42,10 @@ extension/
                        name, a fact not in the profile, the length asked for, blanks; one line of it for a toast
     applied-tabs.js    which tab holds which application of the log, and what its page reported checked again
     housekeeping.js    what is put away and later removed by itself (see "What is kept, and for how long")
-    tab-jobs.js        per-tab navigation and posting lookup, including shared in-flight reads
-    tab-jobs.js        the one posting finder: a tab's trail and openers, other tabs, history, what was found (read once)
+    tab-jobs.js        the one posting finder: a tab's trail and openers, other tabs, history, what was found (read once,
+                       reads under way shared)
+    before.js          what is asked before an application is begun, by every way of starting one: which question comes
+                       first and its words (pick(), pure), the question kept for its tab, and what each answer does
     employer.js        the employer a form is to: what was sent there before, and whether Trackr led to the job
     night.js           Tonight's rules (pure): which group an item is in and what it says, what "ready" takes, whose
                        turn it is to be opened or filled
@@ -120,7 +122,8 @@ extension/
     applied.js         after a fill, in that tab: your press of the button that sends it, and the page's word that it went
     otp.js             the code-box watcher, injected on its own into secure pages once Nylas is connected
   ui/                  shared styles and helpers for the popup and settings page (ES modules); cvcheck.js draws the CV
-                       check (its findings and the page's thumbnail) for the settings page and the studio
+                       check (its findings and the page's thumbnail) for the settings page and the studio, before.js what
+                       is said before an application is begun, for the popup, the panel and the studio
   popup/               toolbar popup
   panel/               the panel beside the page: panel.js draws the sheet and follows the page, groups.js (pure) says which
                        group a question is in and the words, look.js the last look at its top, open.js opens it from the
@@ -236,7 +239,7 @@ In `storage.session` (memory only, gone when the browser closes): `trail:`, `tab
 
 - `sheet:<tab>`: the panel's record of an application, `{ profileId, appId, url, company, role, at, steps, fine }`. What each step held when it was left: 15 steps of 160 rows, 400,000 characters (about 0.2 KB a row; the oldest steps go first, as Chrome before 112 has 1 MB for all of session storage). It starts afresh when the tab goes on to another application.
 - `copy:<application>`: the same copy before you said whether to keep any, `{ at, copy, next, revise }`: 12 applications, 2 MB together (600 KB before Chrome 112), the oldest going first, until you answer. Once copies are kept, only `next`: what was read of a form again more than a minute after it was sent, which takes the copy's place if it is sent too.
-- `before:<tab>`: the question asked before an application was begun there (`lib/before.js`), until it is answered: `{ kind, text, way, press, page, id }` (`page`: the job it was asked about). `went:<tab>`: the answers given in the tab, `{ passed, anew, other, carry, page, at }`, for the entry its fill makes. What lasts is on the entries of `history`: `passed` (the kinds of question already answered of it), `asked` (when the last was), `unlike` (the pages, titles and entries said to be another role) and `again` (the entry this is a second go at).
+- `before:<tab>`: the question asked before an application was begun there (`lib/before.js`), until it is answered: `{ kind, stop, text, way, press, page, id, at }` (`way` and `press`: how the fill was begun, for the answer to begin it again; `page`: the job it was asked about; `id`: the earlier application). `went:<tab>`: the answers given in the tab, `{ passed, anew, other, carry, page, at }`, for the entry its fill makes. What lasts is on the entries of `history`: `passed` (the kinds of question already answered of it; `spent`: it was brought up against another one there), `asked` (when the last was), `unlike` (the pages, titles and entries said to be another role) and `again` (the entry this is a second go at).
 - `nightWalk`: where _Fill them one after another_ is, `{ windowId, tabId, home, paused }`, only while it runs.
 - `airun:<tab>`: the AI's last run once it is over (its answers, what they rest on, the doubts), so it is there when Chromium has stopped the background worker: 200,000 characters (about 1.5 KB an answer; what the answers rest on goes first, then the oldest). Not shown on another application, whose own run takes its place.
 

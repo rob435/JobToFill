@@ -1228,7 +1228,6 @@ async function askedFirst(jobNote) {
       // (Answered in the popup or on the page meanwhile: looked at afresh, with that answer known.)
       if (said && !said.ok) return resolve(askedFirst(jobNote));
       drawBefore($('#before'), said && said.said ? { text: said.said } : null);
-      if (said && said.go) jobNote('Looking at the application…');
       resolve(!said || said.go);
     };
     drawBefore($('#before'), r.ask, press, { loud: true });
@@ -2029,10 +2028,14 @@ async function boot() {
   const jobNote = (text) =>
     tabId != null && $('#job-body').replaceChildren(el('p', { className: 'muted', textContent: text }));
   const waiting = (what) => jobNote(`JobToFill looks for this job’s description once ${what}.`);
-  const begin = () => {
-    if (tabId == null) return null;
-    jobNote('Looking at the application…');
-    return quick ? quickApply() : askedFirst(jobNote).then((go) => go && run('job'));
+  const begin = async () => {
+    if (tabId == null) return;
+    const looking = () => jobNote('Looking at the application…');
+    looking();
+    if (quick) return quickApply();
+    if (!(await askedFirst(jobNote))) return;
+    looking(); // (it said “Nothing is written yet.” while it asked)
+    return run('job');
   };
   const consent = async () => {
     if (await hasAiConsent()) return begin();

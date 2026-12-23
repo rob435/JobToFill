@@ -320,13 +320,6 @@
     return log && log.answer !== said ? log : null;
   }
 
-  /** “13 December”, with its year where that isn't this one. */
-  function dayOf(at, today = new Date()) {
-    const d = new Date(at);
-    const year = d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' };
-    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year });
-  }
-
   // What a letter says it is for: 'first' after these words, only worth a look after the others.
   const APPLYING_FOR = /\b(?:apply(?:ing)? (?:for|to)|application (?:for|to)|applicant for|considered for) /i;
   // (One job of theirs: "the …", not "interested in software engineering roles".)
@@ -968,7 +961,7 @@
         const role = JTF.employer.roleOf(before.app.role);
         add('before', 'first', at, {
           saw: `${yes ? 'Previously applied' : quote(called(row))} says ${quote(flat(row.value))}.`,
-          should: `You applied to ${with_.employer.name} on ${dayOf(before.app.at, with_.today)}${role ? ` (${role})` : ''}.`,
+          should: `You applied to ${with_.employer.name} on ${U.dayOf(before.app.at, with_.today)}${role ? ` (${role})` : ''}.`,
           fix: step ? '' : row.could || (list ? '' : yes ? 'Yes' : 'No'),
           by: BY[row.by],
         });

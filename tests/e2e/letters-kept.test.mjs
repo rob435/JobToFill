@@ -220,13 +220,7 @@ test('a letter and tailored CV written yesterday go in again, with your details,
 
   const page = await application(JOB);
   const has = await docsFor(page);
-  assert.deepEqual(has, {
-    letterId: was.id,
-    at: was.createdAt,
-    has: { letter: true, cv: true },
-    title: 'Operations Analyst',
-    company: 'Acme Capital',
-  });
+  assert.deepEqual(has, { letterId: was.id, at: was.createdAt, has: { letter: true, cv: true } });
   const r = await quick(page);
   assert.equal(r.reused, true);
   const card = await says(page, /cover letter and tailored CV/);

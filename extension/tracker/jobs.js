@@ -1,8 +1,9 @@
 /* JobToFill — find and shortlist opportunities. No network request until Load listings or Refresh. */
 import { $, $$, api, el, plural, requestAiConsent } from '../ui/common.js';
-const { jobs: J, store, discover: D, housekeeping: H, night, formAddress } = globalThis.JTF;
+const { jobs: J, store, discover: D, housekeeping: H, night, formAddress, employer } = globalThis.JTF;
 const size = 30;
 let profile,
+  profiles = {},
   key,
   history = [],
   jobs = [],
@@ -481,7 +482,9 @@ function rerank() {
   const rows = showingSaved
     ? [...mine.values()].map((r) => ({ ...(available.get(r.key) || r), ...J.marksOf(r) }))
     : jobs.map((r) => ({ ...r, goneAt: r.goneAt || (saved.get(r.key) || {}).goneAt || 0 }));
-  ranked = J.rank(rows, { profile, history, interests: interests(), among: showingSaved ? jobs : [] });
+  // (Sent under your “Finance” profile, it is applied to under “Tech” as well.)
+  const log = employer.yours(history, profile, profiles);
+  ranked = J.rank(rows, { profile, history: log, interests: interests(), among: showingSaved ? jobs : [] });
   if (showingSaved) for (const r of ranked) r.shut = H.closed(r, Date.now());
   const kind = $('#kind').value;
   const kinds = [...new Set(ranked.map((r) => r.kind))].sort();
@@ -620,7 +623,10 @@ function sourcesChanged() {
 }
 
 async function init() {
-  ({ profile } = await store.getActive());
+  ({
+    profile,
+    all: { profiles },
+  } = await store.getActive());
   key = 'shortlist:' + profile.id;
   const prefs = 'jobInterests:' + profile.id;
   $('#profile').textContent = profile.name;
@@ -673,7 +679,8 @@ async function init() {
     if (changes.history || changes.profiles || otherTab) {
       if (otherTab) for (const e of $$('#interests input')) e.checked = updated.includes(e.value);
       if (changes.profiles?.newValue?.[profile.id]) {
-        profile = changes.profiles.newValue[profile.id];
+        profiles = changes.profiles.newValue;
+        profile = profiles[profile.id];
         checks.clear();
         expanded.clear();
         $('#profile').textContent = profile.name;

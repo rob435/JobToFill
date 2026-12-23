@@ -3,7 +3,8 @@
  * to this on 3 December; the site says you have; it has closed; you filled this in and may have sent it; this employer
  * takes one application a year. One question at a time, the worst first (pick), asked from every way of starting (a
  * fill, Fill + letter & CV, Apply for me, a letter, Tonight) through one function (ask), and never twice: the answer is
- * written on the application it is about (`passed`: what was asked of it; `unlike`: the pages said to be another role).
+ * written on the application it is about (`passed`: what was asked of it, `asked`: when; `unlike`: the pages and entries
+ * said to be another role) and kept for the tab (`went:`), whose fill makes the next entry.
  * What only says something (turned down before, a job of the same name under another number) is a line, and stops nothing.
  *
  * Two halves: the rules and the words, which need no browser, and create(), which reads the log and the page for a tab
@@ -12,6 +13,7 @@
 (function (root) {
   'use strict';
   const JTF = (root.JTF = root.JTF || {});
+  const { dayOf, dayWords, normalize, uid } = JTF.util;
 
   const HOUR = 3600e3;
   const DAY = 24 * HOUR;
@@ -23,22 +25,6 @@
   const SHOWN = 60e3; // the question stays on the page this long
 
   /* ------------------------------------------------------------- words */
-
-  /** "today", "yesterday", "on 3 December", "on 3 December 2025" when that was another year. */
-  function dayWords(at, now = Date.now()) {
-    const day = (t) => new Date(t).toDateString();
-    if (day(at) === day(now)) return 'today';
-    if (day(at) === day(now - DAY)) return 'yesterday';
-    return `on ${dayOf(at, now)}`;
-  }
-
-  /** "3 December", with the year when that is another one. */
-  const dayOf = (at, now) =>
-    new Date(at).toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'long',
-      ...(new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }),
-    });
 
   /** “Operations Analyst at Acme (London)”, or what there is of it; '' for nothing. */
   function jobName(app) {
@@ -53,7 +39,7 @@
       .trim()
       .replace(/[.\s]+$/, '')}”`;
 
-  /** “Its advert”, or whose page says it and since when: “Barclays’ careers page”. */
+  /** Whose page says it: “Barclays’ careers page”, “Shell’s UK careers page”. */
   const whose = ({ company, country }) =>
     `${company}${/s$/i.test(company) ? '’' : '’s'} ${country === 'GB' ? 'UK ' : ''}careers page`;
 
@@ -194,7 +180,7 @@
     const { role } = JTF.tracker.employerOf(here);
     return [
       JTF.application.pageUrl(here.url),
-      role && [here.company, role].map((s) => JTF.util.normalize(s || '')).join('|'),
+      role && [here.company, role].map((s) => normalize(s || '')).join('|'),
     ].filter(Boolean);
   }
 
@@ -635,7 +621,7 @@
         subject: words.quote || 'The site said so',
         quote: words.quote || '',
         from: new URL(q.page.url).hostname,
-        messageId: `already:${JTF.util.uid()}`,
+        messageId: `already:${uid()}`,
       };
       await store.updateHistory((list) => {
         const hit = earlier(list, page, now, {});
@@ -646,7 +632,7 @@
         if (own) return list.map((a) => (a.id === own.id ? JTF.tracker.advance(a, { ...event, at }) : a));
         const entry = {
           ...page,
-          id: JTF.util.uid(),
+          id: uid(),
           date: event.at,
           updatedAt: event.at,
           filled: 0,
@@ -708,10 +694,10 @@
         .catch(() => {});
     });
 
-    return { ask, show, view, answer, press, went: forEntry, look, sentFor, mark };
+    return { ask, show, view, answer, press, went: forEntry, sentFor };
   }
 
-  const before = { JUST_SENT, LEFT, SEASON, dayWords, jobName, pick, actionsOf, earlier, namesOf, create };
+  const before = { jobName, pick, actionsOf, earlier, namesOf, create };
   JTF.before = before;
   if (typeof module === 'object' && module.exports) module.exports = before;
 })(globalThis);

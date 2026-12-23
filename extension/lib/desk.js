@@ -114,12 +114,9 @@
   function since(at, now = Date.now()) {
     const day = (t) => new Date(t).setHours(0, 0, 0, 0);
     const days = Math.round((day(now) - day(at)) / 86400e3);
-    const said = (options) => `from ${new Date(at).toLocaleDateString('en-GB', options)}`;
     if (!at || days < 0) return 'from before';
     if (days < 2) return days ? 'from yesterday' : 'from earlier today';
-    if (days < 7) return said({ weekday: 'long' });
-    const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' };
-    return said({ day: 'numeric', month: 'long', ...year });
+    return `from ${days < 7 ? new Date(at).toLocaleDateString('en-GB', { weekday: 'long' }) : JTF.util.dayOf(at, now)}`;
   }
 
   /** What the checks doubted in a letter and CV kept from before (`letter.doubts`), each until it was changed. */
