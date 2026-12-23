@@ -317,3 +317,20 @@ test('before: Tonight leaves out a role sent with another profile of yours', asy
   await store.updateHistory((list) => list.map((a) => (a.id === id ? tracker.advance(a, event) : a)));
   assert.equal((await g.sentFor([{ url, company: 'Acme', role: '' }], profile.id)).length, 1);
 });
+
+test('before: “Did you send it?”, answered while it was being filled, is asked again weeks after', async () => {
+  const { open, g, tabs } = await gate();
+  /** What the popup says of the job, opened in a tab of its own. */
+  const popup = async (id) => {
+    tabs.set(id, { id, url: 'https://acme.com/careers/operations-analyst/7001' });
+    return g.view(id);
+  };
+  assert.deepEqual(await open(30), []);
+  assert.deepEqual(await open(29, { answers: ['carry'] }), ['filled']);
+  assert.deepEqual(await open(27), [], 'an application of several days is asked about once');
+  assert.deepEqual((await popup(98)).actions.length, 2, 'the popup asks it too, by then');
+  assert.deepEqual(await open(0, { answers: ['carry'] }), ['filled'], 'sent since, for all anyone knows');
+  assert.deepEqual(await open(2), []);
+  const said = await popup(99);
+  assert.match(said.text, /^You filled this in on \d+ \w+\.$/, 'answered: no question with nothing to press');
+});

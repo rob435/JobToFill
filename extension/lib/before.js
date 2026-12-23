@@ -17,6 +17,7 @@
   const DAY = 24 * HOUR;
   const JUST_SENT = 30 * 60e3; // sent from this tab so lately: its next page is a survey, not a second go
   const LEFT = 6 * HOUR; // filled longer ago than this, in another tab: it was left, or sent unnoticed
+  const FORGOT = 7 * DAY; // “Carry on” answers “Did you send it?” this long: after it, it may well have gone unseen
   const SEASON = 200 * DAY; // how long another role at the same employer is worth a mention
   const SENT_BADGE = 'Sent';
   const SHOWN = 60e3; // the question stays on the page this long
@@ -195,6 +196,10 @@
   /** Did the person say this page is another role than `app`? */
   const unlike = (app, here) => (app.unlike || []).some((name) => namesOf(here).includes(name));
 
+  /** Was this asked about the application a `hit` is, and does the answer still hold? */
+  const answered = ({ app, at }, kind, now) =>
+    (app.passed || []).includes(kind) && !(kind === 'filled' && now - at > FORGOT);
+
   /**
    * The earlier application there is something to say of: tracker.earlier() without those the person said are another
    * role, and (`asking`) those already asked about.
@@ -208,7 +213,7 @@
       const { pageUrl } = JTF.application;
       // Of one deleted from the log only a line stayed: its number tells it, never its names alone.
       const sure = !hit.app.gone || hit.sure === 'sure';
-      if (sure && !(asking && (hit.app.passed || []).includes(kind)))
+      if (sure && !(asking && answered(hit, kind, now)))
         return { ...hit, samePage: !!here.url && pageUrl(hit.app.url) === pageUrl(here.url) };
       out.push(hit.app.id);
     }
@@ -295,8 +300,8 @@
       }
       // (An employer's limit gone on with yesterday, in another tab, is written on the application begun then.)
       const was = asking ? earlier(apps, page, now, {}) : null;
-      const answered = (was && was.sure !== 'maybe' && was.state !== 'past' && was.app.passed) || [];
-      const passed = asking ? [...gone.passed, ...answered.filter((kind) => !ITS_OWN.test(kind))] : [];
+      const before = (was && was.sure !== 'maybe' && was.state !== 'past' && was.app.passed) || [];
+      const passed = asking ? [...gone.passed, ...before.filter((kind) => !ITS_OWN.test(kind))] : [];
       let found = pick(f, way, { now, only, passed });
       // (What the site says itself comes before what the log can't tell: one filled, or pressed, may well have gone.)
       if (asking && !(found && found.kind === 'sent')) {
@@ -415,8 +420,11 @@
       if (waiting && sameJob(waiting.url, known.url)) return { ...viewOf(waiting), waiting: true };
       const { f, found, apps, page, held } = known;
       if (found) {
-        const passed = [...((f.hit.app && f.hit.app.passed) || []), ...(await went(tabId, known.url)).passed];
-        if (!found.stop || passed.includes(found.kind)) return { kind: found.kind, stop: false, text: found.text };
+        const { kind, stop, text } = found;
+        // (Answered already: what is known, without the question.)
+        if (answered(f.hit, kind, Date.now()) || (await went(tabId, known.url)).passed.includes(kind))
+          return { kind, stop: false, text: text.replace(/ Did (?:you send )?it\?$/, '') };
+        if (!stop) return { kind, stop, text };
         return viewOf(await keep(tabId, 'fill', known, {}));
       }
       const written = await docs(tabId, held, apps).catch(() => '');
