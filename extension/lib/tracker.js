@@ -247,7 +247,7 @@
     const a = app || {};
     const titled = fromTitle(a.title);
     const company = flat(a.company) || flat(titled.company);
-    const role = flat(a.role) || flat(titled.role);
+    const role = flat(a.role) || flat(mailedRole(a)) || flat(titled.role);
     const slug = slugOf(a.url) || slugOf(a.jobUrl) || compact(str(a.atsCompany));
     const domains = [...new Set([ownDomain(a.url), ownDomain(a.jobUrl)].filter(Boolean))];
     const forms = [];
@@ -1099,6 +1099,13 @@
   const rolesIn = (text) =>
     [...str(text).matchAll(APPLIED_FOR)].map((m) => m[1]).filter((r) => ROLE_WORD.test(fold(r)));
 
+  /** The role an entry made from an email was for: its title is the subject, “Thank you for applying to Summer Analyst”. */
+  function mailedRole(a) {
+    if (a.role || a.url) return '';
+    const words = [a.title, ...(a.events || []).flatMap((e) => [e.subject, e.quote])];
+    return words.flatMap((w) => rolesIn(str(w).replace(/[“”"]/g, '')))[0] || '';
+  }
+
   /** The roles an email says the application was for, each as words without the employer's name: [] when it names none. */
   function rolesSaid(p, employer) {
     const firm = new Set(
@@ -1764,7 +1771,7 @@
     SILENT_DAYS,
     employerOf,
     knownAs,
-    rolesIn,
+    mailedRole,
     firmOf,
     whereOf,
     fold,
